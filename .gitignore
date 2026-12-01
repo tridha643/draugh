@@ -1,0 +1,10 @@
+node_modules/
+web/node_modules/
+web/dist/
+.fallow/
+.board/
+data/
+.env
+.env.*
+.DS_Store
+*.log

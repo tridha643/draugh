@@ -1,0 +1,58 @@
+{
+  "name": "desk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "desk": "./src/main.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint -c oxlint.config.ts src test",
+    "fmt": "oxfmt src test",
+    "fmt:check": "oxfmt --check src test",
+    "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && fallow && fallow architecture && pnpm test && git diff HEAD --check",
+    "mutate": "fallow mutation --changed-since origin/main --allow-side-effects --typecheck --verdicts mutation-verdicts.json",
+    "mutate:all": "fallow mutation src --allow-side-effects --typecheck --verdicts mutation-verdicts.json",
+    "postinstall": "effect-tsgo patch",
+    "web:install": "pnpm --dir web install",
+    "web:dev": "pnpm --dir web dev",
+    "web:build": "pnpm --dir web build",
+    "web:check": "pnpm --dir web typecheck && pnpm --dir web build",
+    "daemon": "node src/main.ts daemon",
+    "serve": "node src/main.ts serve",
+    "mcp": "node src/main.ts mcp",
+    "enroll": "node src/main.ts enroll",
+    "auth": "node src/main.ts auth",
+    "board": "node src/main.ts board",
+    "marks": "node src/main.ts marks",
+    "read": "node src/main.ts read",
+    "put": "node src/main.ts put",
+    "ingest": "node src/main.ts ingest",
+    "ack": "node src/main.ts ack",
+    "watch": "node src/main.ts watch",
+    "guide": "node src/main.ts guide",
+    "test-card": "node src/main.ts test"
+  },
+  "dependencies": {
+    "@gdp-ts/core": "0.1.0",
+    "effect": "4.0.0-rc.112",
+    "playwright": "1.65.1"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "^0.24.3",
+    "@interfere/landmines": "0.0.0",
+    "@oxlint/plugins": "1.90.0",
+    "@types/node": "^24",
+    "fallow": "3.37.0",
+    "oxfmt": "0.77.0",
+    "oxlint": "1.90.0",
+    "typescript": "^7",
+    "vitest": "^5.1.0"
+  }
+}

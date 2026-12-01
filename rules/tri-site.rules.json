@@ -1,0 +1,93 @@
+{
+  "name": "tri-site-design-system",
+  "source": "https://tri-site.vercel.app",
+  "mode": "strict",
+  "tokens": {
+    "colors": {
+      "--void": "#09090b",
+      "--void-surface": "#111114",
+      "--void-rule": "#232329",
+      "--night": "#101028",
+      "--screen": "#0a0a1e",
+      "--ink": "#f2f2f2",
+      "--soft": "#adb0d0",
+      "--faint": "#7275a0",
+      "--rule": "#2a2c57",
+      "--blue": "#2f3cff",
+      "--blue-soft": "#98a0ff",
+      "--mark-human": "#f43f5e",
+      "--mark-human-light": "#d62839",
+      "--ground-light": "#ffffff",
+      "--surface-light": "#f6f6f7",
+      "--ink-light": "#111113",
+      "--rule-light": "#e5e5ea"
+    },
+    "typography": {
+      "display": {
+        "family": "Geist Serif",
+        "fallback": ["Newsreader", "Instrument Serif", "Iowan Old Style", "Georgia", "serif"],
+        "allowedWeights": [400],
+        "opticalMarginLeft": "-0.045em",
+        "textWrap": "balance"
+      },
+      "body": {
+        "family": "Instrument Sans",
+        "fallback": ["Geist", "system-ui", "sans-serif"],
+        "allowedWeights": [400, 500],
+        "textWrap": "pretty"
+      },
+      "mono": {
+        "family": "IBM Plex Mono",
+        "fallback": ["Geist Mono", "ui-monospace", "Menlo", "monospace"],
+        "allowedWeights": [400, 500]
+      }
+    },
+    "spacing": {
+      "baseGridPx": 4,
+      "allowedPx": [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 96],
+      "maxWrapPx": 1120
+    },
+    "radii": {
+      "framePx": 3,
+      "hoverWashPx": 12,
+      "allowedPx": [0, 2, 3, 4, 6, 8, 10, 12, 99, 9999]
+    }
+  },
+  "rules": {
+    "no-raw-color": {
+      "severity": "error",
+      "description": "Disallow hardcoded hex colors outside :root token definitions; use var(--night | --ink | --soft | --faint | --rule | --blue | --blue-soft)."
+    },
+    "no-bold-headings": {
+      "severity": "error",
+      "description": "Display serif stays 400 and body sans stays 400–500 (tri-site never uses 600/700/800/bold on sans or serif)."
+    },
+    "no-one-off-values": {
+      "severity": "error",
+      "description": "Disallow odd arbitrary padding/margin/gap values outside the tri-site spacing rhythm (e.g. 13px, 15px, 17px, 19px, 21px, 23px)."
+    },
+    "limit-per-view": {
+      "severity": "error",
+      "maxPrimaryActions": 1,
+      "description": "At most 1 primary action button per view/card; downgrade secondary actions to ghost/link."
+    },
+    "crisp-frame-radius": {
+      "severity": "error",
+      "maxFrameRadiusPx": 14,
+      "preferredFrameRadiusPx": 3,
+      "description": "Frames and screens use crisp architectural radii (3px on tri-site, <=14px max; no bubbly 18px–32px SaaS cards)."
+    },
+    "no-stacked-headers": {
+      "severity": "error",
+      "description": "Disallow multi-tier top chrome or boxed widget titlebars glued onto cards."
+    },
+    "require-reduced-motion": {
+      "severity": "error",
+      "description": "Any file defining @keyframes or CSS transitions must include @media (prefers-reduced-motion: reduce)."
+    },
+    "require-tabular-nums": {
+      "severity": "warn",
+      "description": "KPI/metric classes (.big, .kpi, .metric) should set font-variant-numeric: lining-nums tabular-nums."
+    }
+  }
+}
