@@ -140,6 +140,23 @@ button {
   pointer-events: none;
   will-change: transform;
   contain: strict;
+  transition: opacity 240ms var(--ease-out);
+}
+.bayer--hidden {
+  opacity: 0;
+}
+
+.bayer-gl {
+  position: absolute;
+  inset: 0;
+  image-rendering: pixelated;
+  opacity: 0;
+  pointer-events: none;
+  contain: strict;
+  transition: opacity 240ms var(--ease-out);
+}
+.bayer-gl--ready {
+  opacity: var(--dither-opacity);
 }
 
 .world {
@@ -936,6 +953,12 @@ button {
 
 /* Reduced motion: preserve subtle opacity/color cues while removing transform motion. */
 @media (prefers-reduced-motion: reduce) {
+  .bayer-gl {
+    display: none;
+  }
+  .bayer--hidden {
+    opacity: var(--dither-opacity);
+  }
   .status-dot--connecting {
     animation: none;
   }
