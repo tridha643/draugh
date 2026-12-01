@@ -1,19 +1,43 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent as ReactDragEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+} from "react";
 import { BayerBackground, type BayerBackgroundHandle } from "./components/BayerBackground";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { DeepDiveModal } from "./components/DeepDiveModal";
+import { FrameLayer } from "./components/FrameLayer";
+import { GenerateDialog, type DialogMode } from "./components/GenerateDialog";
+import { LaserOverlay, type LaserOverlayHandle } from "./components/LaserOverlay";
+import type { OverflowAction } from "./components/OverflowMenu";
 import { LineageLayer, SelectionOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
 import { arrowHead, lineagePath, noteAnchor, noteLeader, noteOffset } from "./engine/bindings";
 import { applyWheel, cameraTransform, fitBounds, IDENTITY, panBy, resetZoom, screenToWorld, unionBounds, zoomLabel, zoomStep, type Camera, type Viewport } from "./engine/camera";
+import { embedCardHtml, inkInRegion, normalizeEmbedUrl, regionMark, textToDiagramPrompt, wireframePrompt } from "./engine/generate";
 import {
+  addFrame,
   bringToFront,
+  bucketFill,
   cardAt,
   createSnapIndex,
+  deleteFrame,
+  deleteInk,
   eraseAt,
+  frameContents,
   historyShortcut,
+  lassoSelect,
   marqueeSelect,
+  MIN_FRAME_SIZE,
   moveCards,
+  moveFrame,
   normalizeRect,
+  renameFrame,
   resizeCard,
   shapeBounds,
   snapMoveIndexed,
@@ -23,11 +47,14 @@ import {
   type Guide,
   type SnapIndex,
 } from "./engine/interaction";
+import { diagramToInk, type DiagramGraph } from "./engine/mermaid";
+import { recognizeShape } from "./engine/shapeRecognizer";
 import { ArtifactCard, LOD_ZOOM } from "./primitives/ArtifactCard";
+import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { MarkNote } from "./primitives/MarkNote";
-import { useXPasteIngest, XPostCard } from "./primitives/XPostCard";
-import type { Board, Bounds, Card, Edge, Frame, InkPoint, InkShape, Mark, Point, RoughKind, Tool } from "./types";
+import { parseXUrl, useXPasteIngest, XPostCard } from "./primitives/XPostCard";
+import type { Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, Point, RoughKind, Tool } from "./types";
 import { useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -88,8 +115,26 @@ type Gesture =
       x2: number;
       y2: number;
       fill: boolean;
+      /** Draw-to-shape: snap the finished stroke to a rough primitive. */
+      recognize: boolean;
     }
-  | { kind: "erase"; result: Board };
+  | { kind: "erase"; result: Board }
+  | { kind: "frame-draw"; origin: Point }
+  | {
+      kind: "frame-move";
+      id: string;
+      origin: Point;
+      base: Board;
+      frameBase: Bounds;
+      moved: boolean;
+      dx: number;
+      dy: number;
+      session: MoveSession | null;
+      frameEl: HTMLElement | null;
+      inkEls: SVGElement[];
+    }
+  | { kind: "lasso"; points: Point[] }
+  | { kind: "laser" };
 
 type TextDraft = { readonly x: number; readonly y: number };
 
@@ -99,7 +144,12 @@ const ERASE_PX = 8;
 const DRAG_SLOP_PX = 3;
 const DOUBLE_TAP_MS = 350;
 const CAMERA_SETTLE_MS = 120;
-const SHAPE_TOOLS: Partial<Record<Tool, RoughKind>> = { rect: "rect", oval: "ellipse", line: "line", arrow: "arrow" };
+const SHAPE_TOOLS: Partial<Record<Tool, RoughKind>> = { rect: "rect", diamond: "diamond", oval: "ellipse", line: "line", arrow: "arrow" };
+/** Without tool lock (Q) these hand back to Select after one shape; pen, erase, laser, bucket and lasso stay armed. */
+const AUTO_SELECT: ReadonlySet<Tool> = new Set(["rect", "diamond", "oval", "line", "arrow", "text", "note", "frame", "autoshape"]);
+const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+const IMAGE_MAX_PX = 480;
+const TOAST_MS = 2600;
 
 const newId = (prefix: string): string => `${prefix}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 const newSeed = (): number => Math.floor(Math.random() * 2 ** 31);
@@ -149,6 +199,28 @@ function isShapeBigEnough(shape: InkShape, z: number): boolean {
   return Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) * z >= 4;
 }
 
+function readDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function imageSize(file: Blob): Promise<{ w: number; h: number }> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const size = { w: bitmap.width, h: bitmap.height };
+    bitmap.close();
+    return size;
+  } catch {
+    return { w: IMAGE_MAX_PX, h: 320 };
+  }
+}
+
+const imageFiles = (list: FileList | null | undefined): File[] => [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
+
 function materializeDraw(g: Extract<Gesture, { kind: "draw" }>): InkShape {
   if (g.drawKind === "stroke") {
     return { id: g.id, seed: g.seed, kind: "stroke", size: g.size, points: g.points };
@@ -189,6 +261,8 @@ export function App(): ReactElement {
   const bayerRef = useRef<BayerBackgroundHandle>(null);
   const activeInkRef = useRef<ActiveInkOverlayHandle>(null);
   const selectionRef = useRef<SelectionOverlayHandle>(null);
+  const laserRef = useRef<LaserOverlayHandle>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const zoomTextRef = useRef<HTMLButtonElement>(null);
 
   const [viewport, setViewport] = useState<Viewport>(() => ({ w: window.innerWidth, h: window.innerHeight }));
@@ -204,6 +278,13 @@ export function App(): ReactElement {
   const [diveId, setDiveId] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [focusMark, setFocusMark] = useState<string | null>(null);
+  const [toolLocked, setToolLocked] = useState(false);
+  const [inkSelection, setInkSelection] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedFrame, setSelectedFrame] = useState<string | null>(null);
+  const [editingFrame, setEditingFrame] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<DialogMode | null>(null);
+  const [toast, setToast] = useState<{ readonly id: number; readonly text: string } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
 
   const setToolFromPointer = useCallback((next: Tool) => {
@@ -269,8 +350,51 @@ export function App(): ReactElement {
 
   const state = useBoardState(fitTo);
   const { board, client } = state;
-  const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport });
-  live.current = { tool, spaceHeld, selection, engaged, state, viewport };
+  const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame });
+  live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame };
+
+  const showToast = useCallback((text: string) => {
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), text });
+    toastTimerRef.current = setTimeout(() => setToast(null), TOAST_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
+
+  /** Hand the tool back to Select after a one-shot creation unless tool lock (Q) is on. */
+  const afterCreate = useCallback(() => {
+    const { tool: current, toolLocked: locked } = live.current;
+    if (!locked && AUTO_SELECT.has(current)) setToolFromPointer("select");
+  }, [setToolFromPointer]);
+
+  const viewportWorld = useCallback((): Bounds => {
+    const r = rootRectRef.current;
+    return normalizeRect(screenToWorld(cameraRef.current, { x: 0, y: 0 }), screenToWorld(cameraRef.current, { x: r.width, y: r.height }));
+  }, []);
+
+  const viewCenter = useCallback((): Point => {
+    const v = viewportWorld();
+    return { x: v.x + v.w / 2, y: v.y + v.h / 2 };
+  }, [viewportWorld]);
+
+  const deleteSelection = useCallback((): boolean => {
+    const { selectedFrame: frameId, inkSelection: inkIds, state: s } = live.current;
+    const present = s.present();
+    let next = frameId ? deleteFrame(present, frameId) : present;
+    if (inkIds.size > 0) next = deleteInk(next, inkIds);
+    if (next === present) return false;
+    s.commitBoard(next);
+    setSelectedFrame(null);
+    setInkSelection(new Set());
+    return true;
+  }, []);
+
+  const openImagePicker = useCallback(() => imageInputRef.current?.click(), []);
 
   // ── viewport, wheel, keyboard ─────────────────────────────────────────────
   useEffect(() => {
@@ -332,10 +456,28 @@ export function App(): ReactElement {
       if (e.key === "Escape") {
         setEngaged(null);
         setSelection(new Set());
+        setInkSelection(new Set());
+        setSelectedFrame(null);
         setToolFromKeyboard("select");
         return;
       }
-      const next = e.altKey || e.shiftKey ? undefined : TOOL_KEYS.get(e.key.toLowerCase());
+      if ((e.key === "Backspace" || e.key === "Delete") && deleteSelection()) {
+        e.preventDefault();
+        return;
+      }
+      if (e.altKey) return;
+      if (e.shiftKey) {
+        if (e.code === "KeyX") setToolFromKeyboard("autoshape");
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === "q") {
+        setInstantUi(true);
+        setToolLocked((v) => !v);
+        return;
+      }
+      if (key === "9") return openImagePicker();
+      const next = TOOL_KEYS.get(key);
       if (next) setToolFromKeyboard(next);
     };
     const onKeyUp = (e: KeyboardEvent): void => {
@@ -347,22 +489,146 @@ export function App(): ReactElement {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [applyCamera, diveId, fit, setToolFromKeyboard]);
+  }, [applyCamera, deleteSelection, diveId, fit, openImagePicker, setToolFromKeyboard]);
 
-  useXPasteIngest((url) => {
+  const addLocalCard = useCallback((card: Card) => {
     const s = live.current.state;
-    if (client.online) {
-      void client.ingestX(url).then((ok) => {
-        if (ok && s.status !== "live") void s.reload();
-      });
-      return;
-    }
-    const vp = live.current.viewport;
-    const center = screenToWorld(cameraRef.current, { x: vp.w / 2, y: vp.h / 2 });
-    const card: Card = { id: newId("x-pending"), kind: "x-post", title: url, rev: 1, order: "", frame: { x: center.x - 200, y: center.y - 100, w: 400, h: 200 } };
     const present = s.present();
     s.commitBoard(bringToFront({ ...present, cards: [...present.cards, card] }, new Set([card.id])));
-  });
+  }, []);
+
+  const ingestXUrl = useCallback(
+    (url: string) => {
+      const s = live.current.state;
+      if (client.online) {
+        void client.ingestX(url).then((ok) => {
+          if (ok && s.status !== "live") void s.reload();
+        });
+        return;
+      }
+      const center = viewCenter();
+      addLocalCard({ id: newId("x-pending"), kind: "x-post", title: url, rev: 1, order: "", frame: { x: center.x - 200, y: center.y - 100, w: 400, h: 200 } });
+    },
+    [addLocalCard, client, viewCenter],
+  );
+
+  useXPasteIngest(ingestXUrl);
+
+  // ── insert image (9 / paste / drop) → POST /v1/assets → image card ───────
+  const insertImage = useCallback(
+    async (file: File, at?: Point) => {
+      const [uploaded, size] = await Promise.all([client.uploadAsset(file), imageSize(file)]);
+      const url = uploaded ?? (await readDataUrl(file));
+      const z = cameraRef.current.z;
+      const scale = Math.min(1, IMAGE_MAX_PX / size.w, IMAGE_MAX_PX / size.h) / z;
+      const w = size.w * scale;
+      const h = size.h * scale;
+      const c = at ?? viewCenter();
+      const frame = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+      const image: ImageContent = { url, alt: file.name || "image", naturalWidth: size.w, naturalHeight: size.h };
+      const id = newId("img");
+      const title = file.name || "image";
+      addLocalCard({ id, kind: "image", title, rev: 1, order: "", frame, image });
+      if (uploaded && (await client.createCard(id, { kind: "image", title, content: JSON.stringify(image), frame }))) await live.current.state.refresh();
+    },
+    [addLocalCard, client, viewCenter],
+  );
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent): void => {
+      if (isEditableTarget(e.target)) return;
+      const files = imageFiles(e.clipboardData?.files);
+      if (files.length === 0) return;
+      e.preventDefault();
+      for (const f of files) void insertImage(f);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [insertImage]);
+
+  // ── overflow: embed, diagrams, wireframe ─────────────────────────────────
+  const embedUrl = useCallback(
+    async (raw: string) => {
+      const xUrl = parseXUrl(raw);
+      if (xUrl) return ingestXUrl(xUrl);
+      const url = normalizeEmbedUrl(raw);
+      if (!url) return;
+      const z = cameraRef.current.z;
+      const c = viewCenter();
+      const frame = { x: c.x - 210 / z, y: c.y - 80 / z, w: 420 / z, h: 160 / z };
+      const title = new URL(url).hostname;
+      const html = embedCardHtml(url);
+      const id = newId("embed");
+      if (!client.online) {
+        addLocalCard({ id, kind: "html", title, rev: 1, order: "", frame, srcdoc: html });
+        return;
+      }
+      const ok = await client.createCard(id, { kind: "html", title, content: html, frame });
+      showToast(ok ? `Embedded ${title}` : "Embed was rejected");
+      if (ok) await live.current.state.refresh();
+    },
+    [addLocalCard, client, ingestXUrl, showToast, viewCenter],
+  );
+
+  const placeDiagram = useCallback(
+    (graph: DiagramGraph) => {
+      const s = live.current.state;
+      const present = s.present();
+      const ink = diagramToInk(graph, viewCenter(), { id: () => newId("ink"), seed: newSeed }, 1 / cameraRef.current.z);
+      s.commitBoard({ ...present, ink: [...present.ink, ...ink] });
+      showToast(`Placed ${graph.nodes.length} nodes · ${graph.edges.length} edges`);
+    },
+    [showToast, viewCenter],
+  );
+
+  const sendTextToDiagram = useCallback(
+    async (prompt: string) => {
+      const id = await client.postRegionMark(regionMark(textToDiagramPrompt(prompt), viewportWorld(), null, []));
+      showToast(id ? `Sent diagram request to agent (#${id})` : "Offline — diagram request not sent");
+    },
+    [client, showToast, viewportWorld],
+  );
+
+  const sendWireframe = useCallback(async () => {
+    const { selection: cards, inkSelection: inkIds, selectedFrame: frameId, state: s } = live.current;
+    const present = s.present();
+    const frame = present.frames.find((f) => f.id === frameId);
+    const picked = [...present.cards.filter((c) => cards.has(c.id)).map((c) => c.frame), ...present.ink.filter((i) => inkIds.has(i.id)).map(shapeBounds)];
+    const region = frame ?? unionBounds(picked) ?? viewportWorld();
+    const ink = inkInRegion(present, region);
+    const cardId = cards.size === 1 ? ([...cards][0] ?? null) : null;
+    const id = await client.postRegionMark(regionMark(wireframePrompt(region, ink.length), region, cardId, ink));
+    showToast(id ? `Sent wireframe to agent (#${id})` : "Offline — wireframe not sent");
+  }, [client, showToast, viewportWorld]);
+
+  const onAction = useCallback(
+    (action: OverflowAction) => {
+      switch (action) {
+        case "image":
+          return openImagePicker();
+        case "embed":
+        case "mermaid":
+        case "text-to-diagram":
+          return setDialog(action);
+        case "wireframe":
+          return void sendWireframe();
+        default:
+          return setToolFromPointer(action);
+      }
+    },
+    [openImagePicker, sendWireframe, setToolFromPointer],
+  );
+
+  const toggleLock = useCallback(() => {
+    setInstantUi(false);
+    setToolLocked((v) => !v);
+  }, []);
+
+  const onRenameFrame = useCallback((id: string, name: string) => {
+    setEditingFrame(null);
+    const s = live.current.state;
+    s.commitBoard(renameFrame(s.present(), id, name));
+  }, []);
 
   // ── pointer gestures ──────────────────────────────────────────────────────
   const localPoint = (e: { clientX: number; clientY: number }): Point => {
@@ -385,8 +651,10 @@ export function App(): ReactElement {
   const isDoubleTap = (id: string): boolean => {
     const now = performance.now();
     const last = lastTapRef.current;
-    lastTapRef.current = { id, t: now };
-    return last !== null && last.id === id && now - last.t < DOUBLE_TAP_MS;
+    const hit = last !== null && last.id === id && now - last.t < DOUBLE_TAP_MS;
+    // A consumed double-tap resets, so a quick third press starts fresh instead of re-triggering.
+    lastTapRef.current = hit ? null : { id, t: now };
+    return hit;
   };
 
   const createMoveSession = (ids: ReadonlySet<string>): MoveSession | null => {
@@ -457,11 +725,7 @@ export function App(): ReactElement {
     };
   };
 
-  const flushDragDom = (g: Extract<Gesture, { kind: "move" }>): void => {
-    const session = g.session;
-    if (!session) return;
-    const dx = g.lastDx;
-    const dy = g.lastDy;
+  const flushDragDom = (session: MoveSession, dx: number, dy: number, guides: readonly Guide[]): void => {
     const z = cameraRef.current.z;
 
     for (let i = 0; i < session.cards.length; i++) {
@@ -495,7 +759,48 @@ export function App(): ReactElement {
       }
     }
     selectionRef.current?.setDragOffset(dx, dy, true);
-    selectionRef.current?.setGuides(g.lastGuides);
+    selectionRef.current?.setGuides(guides);
+  };
+
+  /** Frame drag: frame, grouped cards and grouped ink move by DOM transform only; one commit on pointerup. */
+  const dragFrame = (g: Extract<Gesture, { kind: "frame-move" }>, world: Point): void => {
+    const dx = world.x - g.origin.x;
+    const dy = world.y - g.origin.y;
+    if (!g.moved && Math.hypot(dx, dy) * cameraRef.current.z < DRAG_SLOP_PX) return;
+    if (!g.moved) {
+      g.moved = true;
+      const inside = frameContents(g.base, g.frameBase);
+      const ids = new Set(inside.cards);
+      const worldEl = worldRef.current;
+      g.session = ids.size > 0 ? createMoveSession(ids) : null;
+      g.frameEl = worldEl?.querySelector<HTMLElement>(`.canvas-frame[data-frame-id="${CSS.escape(g.id)}"]`) ?? null;
+      g.inkEls = inside.ink.flatMap((id) => {
+        const el = worldEl?.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
+        return el ? [el] : [];
+      });
+      state.draggingRef.current = ids;
+    }
+    g.dx = dx;
+    g.dy = dy;
+    if (g.frameEl) g.frameEl.style.transform = `translate3d(${g.frameBase.x + dx}px, ${g.frameBase.y + dy}px, 0)`;
+    for (const el of g.inkEls) el.style.transform = `translate(${dx}px, ${dy}px)`;
+    if (g.session) flushDragDom(g.session, dx, dy, []);
+  };
+
+  const startFrameDrag = (e: ReactPointerEvent, id: string, world: Point): void => {
+    const present = state.present();
+    const frame = present.frames.find((f) => f.id === id);
+    if (!frame) return;
+    if (isDoubleTap(`frame:${id}`)) {
+      // Like the text tool: keep the browser's mousedown focus change from blurring the fresh title input.
+      e.preventDefault();
+      setEditingFrame(id);
+      return;
+    }
+    setSelectedFrame(id);
+    if (selection.size > 0) setSelection(new Set());
+    if (inkSelection.size > 0) setInkSelection(new Set());
+    begin({ kind: "frame-move", id, origin: world, base: present, frameBase: frame, moved: false, dx: 0, dy: 0, session: null, frameEl: null, inkEls: [] });
   };
 
   const startSelect = (e: ReactPointerEvent, world: Point): void => {
@@ -506,10 +811,15 @@ export function App(): ReactElement {
       begin({ kind: "resize", id, corner: handle.dataset.handle as Corner, origin: world, base: bringToFront(state.present(), new Set([id])), result: null });
       return;
     }
+    const frameId = target?.closest<HTMLElement>("[data-frame-label]")?.dataset.frameLabel;
+    if (frameId) return startFrameDrag(e, frameId, world);
+    if (selectedFrame !== null) setSelectedFrame(null);
+    if (!e.shiftKey && inkSelection.size > 0) setInkSelection(new Set());
     const id = target?.closest<HTMLElement>("[data-card-id]")?.dataset.cardId;
     if (id && isDoubleTap(id)) {
       // Double-click engages a live artifact so its iframe receives pointer events until Esc / click away.
-      if (board.cards.find((c) => c.id === id)?.kind !== "x-post") setEngaged(id);
+      const kind = board.cards.find((c) => c.id === id)?.kind;
+      if (kind !== "x-post" && kind !== "image") setEngaged(id);
       return;
     }
     if (id) {
@@ -536,7 +846,7 @@ export function App(): ReactElement {
     const mark: Mark = { id: newId("local"), label: nextMarkLabel(present.marks), cardId: card.id, status: "open", note: { text: "", ...noteOffset(card.frame, world) } };
     state.commitBoard({ ...present, marks: [...present.marks, mark] });
     setFocusMark(mark.id);
-    setToolFromPointer("select");
+    afterCreate();
   };
 
   const startDraw = (e: ReactPointerEvent, world: Point): void => {
@@ -546,13 +856,14 @@ export function App(): ReactElement {
       id: newId("ink"),
       seed: newSeed(),
       drawKind: rough ?? "stroke",
+      recognize: tool === "autoshape",
       size: PEN_PX / cameraRef.current.z,
       points: rough ? [] : [[world.x, world.y, e.pointerType === "pen" ? e.pressure : 0.5]],
       x1: world.x,
       y1: world.y,
       x2: world.x,
       y2: world.y,
-      fill: Boolean(rough && e.altKey && (rough === "rect" || rough === "ellipse")),
+      fill: Boolean(rough && e.altKey && (rough === "rect" || rough === "ellipse" || rough === "diamond")),
     };
     activeInkRef.current?.setDraft(materializeDraw(g));
     begin(g);
@@ -581,6 +892,26 @@ export function App(): ReactElement {
       begin({ kind: "erase", result });
       return;
     }
+    if (tool === "bucket") {
+      const present = state.present();
+      state.commitBoard(bucketFill(present, world));
+      return;
+    }
+    if (tool === "laser") {
+      laserRef.current?.push(screen.x, screen.y);
+      begin({ kind: "laser" });
+      return;
+    }
+    if (tool === "lasso") {
+      if (selection.size > 0) setSelection(new Set());
+      if (inkSelection.size > 0) setInkSelection(new Set());
+      begin({ kind: "lasso", points: [world] });
+      return;
+    }
+    if (tool === "frame") {
+      begin({ kind: "frame-draw", origin: world });
+      return;
+    }
     startDraw(e, world);
   };
 
@@ -600,7 +931,7 @@ export function App(): ReactElement {
     g.lastDx = dx + snap.dx;
     g.lastDy = dy + snap.dy;
     g.lastGuides = snap.guides;
-    flushDragDom(g);
+    flushDragDom(session, g.lastDx, g.lastDy, g.lastGuides);
   };
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
@@ -612,10 +943,23 @@ export function App(): ReactElement {
       g.last = screen;
       return;
     }
+    if (g.kind === "laser") {
+      laserRef.current?.push(screen.x, screen.y);
+      return;
+    }
     const world = screenToWorld(cameraRef.current, screen);
     switch (g.kind) {
       case "move":
         return dragMove(g, world);
+      case "frame-move":
+        return dragFrame(g, world);
+      case "frame-draw":
+        selectionRef.current?.setFramePreview(normalizeRect(g.origin, world));
+        return;
+      case "lasso":
+        g.points.push(world);
+        selectionRef.current?.setLasso(g.points);
+        return;
       case "resize":
         g.result = resizeCard(g.base, g.id, g.corner, world.x - g.origin.x, world.y - g.origin.y);
         state.setDraft(g.result);
@@ -653,12 +997,50 @@ export function App(): ReactElement {
     const placed: InkShape = target ? { ...shape, cardId: target.id } : shape;
     state.commitBoard({ ...present, ink: [...present.ink, placed] });
     state.queueInk(placed);
+    afterCreate();
   };
 
-  const onPointerUp = (): void => {
+  const finishFrameMove = (g: Extract<Gesture, { kind: "frame-move" }>): void => {
+    if (!g.moved) return;
+    for (const el of g.inkEls) el.style.transform = "";
+    if (g.session) for (const c of g.session.cards) c.el.style.willChange = "";
+    selectionRef.current?.setDragOffset(0, 0, false);
+    state.commitBoard(moveFrame(g.session?.base ?? g.base, g.id, g.dx, g.dy));
+  };
+
+  const finishFrameDraw = (g: Extract<Gesture, { kind: "frame-draw" }>, world: Point): void => {
+    selectionRef.current?.setFramePreview(null);
+    const rect = normalizeRect(g.origin, world);
+    const z = cameraRef.current.z;
+    if (rect.w * z < MIN_FRAME_SIZE || rect.h * z < MIN_FRAME_SIZE) return;
+    const id = newId("frame");
+    state.commitBoard(addFrame(state.present(), id, rect));
+    setSelectedFrame(id);
+    afterCreate();
+  };
+
+  const finishLasso = (g: Extract<Gesture, { kind: "lasso" }>): void => {
+    selectionRef.current?.setLasso(null);
+    const hit = lassoSelect(state.present(), g.points);
+    setSelection(new Set(hit.cards));
+    setInkSelection(new Set(hit.ink));
+  };
+
+  const finalizeDraw = (g: Extract<Gesture, { kind: "draw" }>): InkShape => {
+    const recognized = g.recognize ? recognizeShape(g.points) : null;
+    if (recognized) return { id: g.id, seed: g.seed, ...recognized };
+    if (g.drawKind === "stroke") return { id: g.id, seed: g.seed, kind: "stroke", size: g.size, points: g.points.slice() };
+    return { id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill };
+  };
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
     const g = gestureRef.current;
     if (!g) return;
     begin(null);
+    if (g.kind === "frame-move") return finishFrameMove(g);
+    if (g.kind === "frame-draw") return finishFrameDraw(g, screenToWorld(cameraRef.current, localPoint(e)));
+    if (g.kind === "lasso") return finishLasso(g);
+    if (g.kind === "laser") return;
     if (g.kind === "pan") {
       applyCamera(cameraRef.current, true);
       return;
@@ -681,13 +1063,7 @@ export function App(): ReactElement {
       state.setDraft(null);
     }
     if (g.kind === "marquee") selectionRef.current?.setMarquee(null);
-    if (g.kind === "draw") {
-      const finalized: InkShape =
-        g.drawKind === "stroke"
-          ? { id: g.id, seed: g.seed, kind: "stroke", size: g.size, points: g.points.slice() }
-          : { id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill };
-      finishDraw(finalized);
-    }
+    if (g.kind === "draw") finishDraw(finalizeDraw(g));
   };
 
   // ── marks & text ──────────────────────────────────────────────────────────
@@ -757,6 +1133,19 @@ export function App(): ReactElement {
   const frames = useMemo(() => new Map(board.cards.map((c) => [c.id, c.frame])), [board.cards]);
   const selectedCards = useMemo(() => board.cards.filter((c) => selection.has(c.id)), [board.cards, selection]);
   const diveCard = useMemo(() => (diveId ? board.cards.find((c) => c.id === diveId) : undefined), [board.cards, diveId]);
+  const inkBounds = useMemo(() => board.ink.filter((s) => inkSelection.has(s.id)).map(shapeBounds), [board.ink, inkSelection]);
+  const closeDialog = useCallback(() => setDialog(null), []);
+
+  const onDragOver = (e: ReactDragEvent<HTMLDivElement>): void => {
+    if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+  };
+  const onDrop = (e: ReactDragEvent<HTMLDivElement>): void => {
+    const files = imageFiles(e.dataTransfer.files);
+    if (files.length === 0) return;
+    e.preventDefault();
+    const at = screenToWorld(cameraRef.current, localPoint(e));
+    files.forEach((f, i) => void insertImage(f, { x: at.x + i * 24, y: at.y + i * 24 }));
+  };
 
   const effectiveTool: Tool = spaceHeld ? "hand" : tool;
   const farAway = camera.z < LOD_ZOOM;
@@ -771,14 +1160,19 @@ export function App(): ReactElement {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
       >
         <BayerBackground ref={bayerRef} initialCamera={camera} viewport={viewport} palette={state.palette} />
         <div ref={worldRef} className="world" style={{ transform: cameraTransform(camera) }}>
+          <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} />
           <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} />
           <div className="cards-layer" style={{ "--z": camera.z } as CSSProperties}>
             {board.cards.map((card) =>
               card.kind === "x-post" ? (
                 <XPostCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} />
+              ) : card.kind === "image" ? (
+                <ImageCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} />
               ) : (
                 <ArtifactCard
                   key={card.id}
@@ -801,11 +1195,34 @@ export function App(): ReactElement {
             })}
             {textDraft && <TextDraftInput at={textDraft} z={camera.z} onDone={onTextDone} />}
           </div>
-          <SelectionOverlay ref={selectionRef} selected={selectedCards} z={camera.z} showHandles={tool === "select"} />
+          <SelectionOverlay ref={selectionRef} selected={selectedCards} z={camera.z} showHandles={tool === "select"} inkBounds={inkBounds} />
         </div>
+        <LaserOverlay ref={laserRef} />
       </div>
 
-      <CollapsibleDock tool={tool} onTool={setToolFromPointer} instant={instantUi} />
+      <input
+        ref={imageInputRef}
+        className="visually-hidden"
+        type="file"
+        accept={IMAGE_ACCEPT}
+        tabIndex={-1}
+        aria-hidden="true"
+        data-image-input=""
+        onChange={(e) => {
+          const files = imageFiles(e.currentTarget.files);
+          e.currentTarget.value = "";
+          for (const f of files) void insertImage(f);
+        }}
+      />
+      <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} />
+      {dialog && (
+        <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onSend={(p) => void sendTextToDiagram(p)} onEmbed={(u) => void embedUrl(u)} />
+      )}
+      {toast && (
+        <div key={toast.id} className="toast" role="status">
+          {toast.text}
+        </div>
+      )}
       <ViewControls
         zoom={zoomLabel(camera)}
         zoomRef={zoomTextRef}

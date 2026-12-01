@@ -1,9 +1,11 @@
 import { getStroke } from "perfect-freehand";
 import rough from "roughjs";
+import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { noteLeader } from "../engine/bindings";
-import type { Card, InkPoint, InkShape, Mark } from "../types";
+import { diamondPoints, fillStyleOf } from "../engine/interaction";
+import type { Bounds, Card, InkPoint, InkShape, Mark } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
@@ -13,6 +15,24 @@ let generator: RoughGenerator | null = null;
 function roughGen(): RoughGenerator {
   generator ??= rough.svg(document.createElementNS(SVG_NS, "svg")).generator;
   return generator;
+}
+
+/** perfect-freehand outline polygon → closed SVG path using quadratic midpoints. */
+export function outlinePath(outline: readonly (readonly number[])[]): string {
+  if (outline.length < 2) return "";
+  const first = outline[0];
+  if (!first) return "";
+  const parts: string[] = new Array(outline.length + 2);
+  parts[0] = `M ${(first[0] ?? 0).toFixed(2)} ${(first[1] ?? 0).toFixed(2)} Q`;
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i];
+    const b = outline[(i + 1) % outline.length];
+    const ax = a?.[0] ?? 0;
+    const ay = a?.[1] ?? 0;
+    parts[i + 1] = `${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + (b?.[0] ?? 0)) * 0.5).toFixed(2)} ${((ay + (b?.[1] ?? 0)) * 0.5).toFixed(2)}`;
+  }
+  parts[outline.length + 1] = "Z";
+  return parts.join(" ");
 }
 
 /** perfect-freehand outline → closed SVG path using quadratic midpoints. */
@@ -35,40 +55,39 @@ export function strokePath(points: readonly InkPoint[], size: number): string {
     start: { taper: size * 2, cap: true },
     end: { taper: size * 3, cap: true },
   });
-  if (outline.length < 2) return "";
-  const first = outline[0];
-  if (!first) return "";
-  const parts: string[] = new Array(outline.length + 2);
-  parts[0] = `M ${(first[0] ?? 0).toFixed(2)} ${(first[1] ?? 0).toFixed(2)} Q`;
-  for (let i = 0; i < outline.length; i++) {
-    const a = outline[i];
-    const b = outline[(i + 1) % outline.length];
-    const ax = a?.[0] ?? 0;
-    const ay = a?.[1] ?? 0;
-    parts[i + 1] = `${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + (b?.[0] ?? 0)) * 0.5).toFixed(2)} ${((ay + (b?.[1] ?? 0)) * 0.5).toFixed(2)}`;
-  }
-  parts[outline.length + 1] = "Z";
-  return parts.join(" ");
+  return outlinePath(outline);
 }
 
+/** `stroke` = outline, `sketch` = hachure / cross-hatch lines, `solid` = filled wash. */
 interface RoughPath {
   readonly d: string;
-  readonly fill: boolean;
+  readonly kind: "stroke" | "sketch" | "solid";
 }
+
+const PATH_KINDS: Readonly<Record<string, RoughPath["kind"]>> = { fillSketch: "sketch", fillPath: "solid" };
+const pathKind = (type: string): RoughPath["kind"] => PATH_KINDS[type] ?? "stroke";
+
+/** SVG presentation per rough path kind: fill washes stay translucent so the work underneath still reads. */
+export const ROUGH_STYLE: Record<RoughPath["kind"], { fill: string; stroke: string; width: string; opacity: string }> = {
+  stroke: { fill: "none", stroke: INK, width: "1.6", opacity: "1" },
+  sketch: { fill: "none", stroke: INK, width: "0.7", opacity: "0.38" },
+  solid: { fill: INK, stroke: "none", width: "0", opacity: "0.2" },
+};
 
 const roughCache = new WeakMap<object, RoughPath[]>();
 
 function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth: number): RoughPath[] {
   const g = roughGen();
+  const style = fillStyleOf(shape);
   const opts = {
     seed: shape.seed,
     stroke: INK,
     strokeWidth,
     roughness: 1.1,
     bowing: 1.2,
-    fill: shape.fill ? INK : undefined,
-    fillStyle: "hachure",
-    hachureGap: 7,
+    fill: style === "none" ? undefined : INK,
+    fillStyle: style === "none" ? "hachure" : style,
+    hachureGap: style === "cross-hatch" ? 9 : 7,
     hachureAngle: -41,
     fillWeight: 0.7,
   };
@@ -77,13 +96,23 @@ function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth
   const y = Math.min(y1, y2);
   const w = Math.abs(x2 - x1);
   const h = Math.abs(y2 - y1);
-  const drawables =
-    shape.kind === "rect"
-      ? [g.rectangle(x, y, w, h, opts)]
-      : shape.kind === "ellipse"
-        ? [g.ellipse(x + w / 2, y + h / 2, w, h, opts)]
-        : [g.line(x1, y1, x2, y2, opts), ...(shape.kind === "arrow" ? arrowHeadLines(g, shape, opts) : [])];
-  return drawables.flatMap((d) => d.sets.map((set) => ({ d: g.opsToPath(set, 2), fill: set.type === "fillSketch" })));
+  const drawables = roughDrawables(g, shape, { x, y, w, h }, opts);
+  return drawables.flatMap((d) => d.sets.map((set) => ({ d: g.opsToPath(set, 2), kind: pathKind(set.type) })));
+}
+
+function roughDrawables(g: RoughGenerator, shape: Extract<InkShape, { x1: number }>, b: Bounds, opts: Options) {
+  switch (shape.kind) {
+    case "rect":
+      return [g.rectangle(b.x, b.y, b.w, b.h, opts)];
+    case "diamond":
+      return [g.polygon(diamondPoints(b).map((p): [number, number] => [p.x, p.y]), opts)];
+    case "ellipse":
+      return [g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w, b.h, opts)];
+    case "arrow":
+      return [g.line(shape.x1, shape.y1, shape.x2, shape.y2, opts), ...arrowHeadLines(g, shape, opts)];
+    default:
+      return [g.line(shape.x1, shape.y1, shape.x2, shape.y2, opts)];
+  }
 }
 
 function roughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth: number): RoughPath[] {
@@ -114,19 +143,20 @@ function cachedStroke(shape: Extract<InkShape, { kind: "stroke" }>): string {
 }
 
 export const InkShapeView = memo(function InkShapeView({ shape }: { readonly shape: InkShape }): ReactElement | null {
-  if (shape.kind === "stroke") return <path d={cachedStroke(shape)} fill={INK} stroke="none" />;
+  if (shape.kind === "stroke") return <path data-ink-id={shape.id} data-ink-kind="stroke" d={cachedStroke(shape)} fill={INK} stroke="none" />;
   if (shape.kind === "text") {
     return (
-      <text x={shape.x} y={shape.y} className="ink-text" fontSize={shape.size} fill={INK}>
+      <text data-ink-id={shape.id} data-ink-kind="text" x={shape.x} y={shape.y} className="ink-text" fontSize={shape.size} fill={INK}>
         {shape.text}
       </text>
     );
   }
   return (
-    <g>
-      {roughPaths(shape, 1.6).map((p, i) => (
-        <path key={i} d={p.d} fill="none" stroke={INK} strokeWidth={p.fill ? 0.7 : 1.6} strokeLinecap="round" opacity={p.fill ? 0.38 : 1} />
-      ))}
+    <g data-ink-id={shape.id} data-ink-kind={shape.kind} data-fill-style={fillStyleOf(shape)}>
+      {roughPaths(shape, 1.6).map((p, i) => {
+        const s = ROUGH_STYLE[p.kind];
+        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={s.width} strokeLinecap="round" opacity={s.opacity} />;
+      })}
     </g>
   );
 });
@@ -224,10 +254,13 @@ export const ActiveInkOverlay = memo(
               roughEl.appendChild(el);
               pool.push(el);
             }
+            const s = ROUGH_STYLE[spec.kind];
             el.style.display = "";
             el.setAttribute("d", spec.d);
-            el.setAttribute("stroke-width", spec.fill ? "0.7" : "1.6");
-            el.setAttribute("opacity", spec.fill ? "0.38" : "1");
+            el.setAttribute("fill", s.fill);
+            el.setAttribute("stroke", s.stroke);
+            el.setAttribute("stroke-width", s.width);
+            el.setAttribute("opacity", s.opacity);
           }
           for (let i = paths.length; i < pool.length; i++) {
             const p = pool[i];

@@ -1,0 +1,110 @@
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { normalizeEmbedUrl } from "../engine/generate";
+import { parseDiagram, parseMermaid, type DiagramGraph } from "../engine/mermaid";
+import { parseXUrl } from "../primitives/XPostCard";
+
+export type DialogMode = "mermaid" | "text-to-diagram" | "embed";
+
+interface GenerateDialogProps {
+  readonly mode: DialogMode;
+  readonly onClose: () => void;
+  readonly onPlace: (graph: DiagramGraph) => void;
+  readonly onSend: (prompt: string) => void;
+  readonly onEmbed: (url: string) => void;
+}
+
+const TITLES: Record<DialogMode, string> = { mermaid: "Mermaid to Excalidraw", "text-to-diagram": "Text to diagram", embed: "Web Embed" };
+
+const PLACEHOLDERS: Record<DialogMode, string> = {
+  mermaid: "flowchart TD\n  A[Sketch] --> B{Ready?}\n  B -->|yes| C((Ship))\n  B -- no --> A",
+  "text-to-diagram": "Describe a diagram for your agent, or type A -> B -> C to place it now",
+  embed: "https://…",
+};
+
+const IDLE_PRIMARY: Record<DialogMode, string> = { mermaid: "Insert", "text-to-diagram": "Send to agent", embed: "Embed" };
+
+const describe = (g: DiagramGraph | null): string =>
+  g ? `${g.nodes.length} node${g.nodes.length === 1 ? "" : "s"} · ${g.edges.length} edge${g.edges.length === 1 ? "" : "s"}` : "";
+
+function embedStatus(text: string): string {
+  if (!text.trim()) return "Paste a link";
+  if (parseXUrl(text)) return "X post → native card";
+  const url = normalizeEmbedUrl(text);
+  return url ? new URL(url).hostname : "Not a link";
+}
+
+interface Plan {
+  readonly status: string;
+  readonly primary: { readonly label: string; readonly run: () => void } | null;
+  readonly secondary: { readonly label: string; readonly run: () => void } | null;
+}
+
+function planFor(mode: DialogMode, text: string, p: GenerateDialogProps): Plan {
+  const trimmed = text.trim();
+  if (mode === "embed") {
+    const ok = parseXUrl(trimmed) !== null || normalizeEmbedUrl(trimmed) !== null;
+    return { status: embedStatus(text), primary: ok ? { label: "Embed", run: () => p.onEmbed(trimmed) } : null, secondary: null };
+  }
+  if (mode === "mermaid") {
+    const g = parseMermaid(text);
+    if (g) return { status: describe(g), primary: { label: "Insert", run: () => p.onPlace(g) }, secondary: null };
+    return { status: trimmed ? "Not a flowchart yet" : "graph / flowchart TD · LR", primary: null, secondary: null };
+  }
+  const g = parseDiagram(text);
+  const send = trimmed ? { label: "Send to agent", run: () => p.onSend(trimmed) } : null;
+  if (g) return { status: `Instant · ${describe(g)}`, primary: { label: "Place on canvas", run: () => p.onPlace(g) }, secondary: send };
+  return { status: trimmed ? "Your agent builds it" : "Prompt or arrow shorthand", primary: send, secondary: null };
+}
+
+/** Compact origin-aware dialog above the dock for Mermaid, Text to diagram and Web Embed. ⌘↵ runs the primary action. */
+export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialogProps): ReactElement {
+  const { mode, onClose } = props;
+  const [text, setText] = useState("");
+  const fieldRef = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
+  useEffect(() => fieldRef.current?.focus(), []);
+  const plan = useMemo(() => planFor(mode, text, props), [mode, text, props]);
+
+  const run = (action: Plan["primary"]): void => {
+    if (!action) return;
+    action.run();
+    onClose();
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent): void => {
+    e.stopPropagation();
+    if (e.key === "Escape") onClose();
+    else if (e.key === "Enter" && (e.metaKey || e.ctrlKey || mode === "embed")) {
+      e.preventDefault();
+      run(plan.primary);
+    }
+  };
+
+  return (
+    <div className="gen-dialog" role="dialog" aria-label={TITLES[mode]} data-mode={mode} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="gen-dialog__head">
+        <span className="gen-dialog__title">{TITLES[mode]}</span>
+        <button type="button" className="gen-dialog__close" aria-label="Close" onClick={onClose}>
+          Esc
+        </button>
+      </div>
+      {mode === "embed" ? (
+        <input ref={fieldRef} className="gen-dialog__field gen-dialog__field--line" value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
+      ) : (
+        <textarea ref={fieldRef} className="gen-dialog__field" rows={6} value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
+      )}
+      <div className="gen-dialog__foot">
+        <span className="gen-dialog__status" role="status">
+          {plan.status}
+        </span>
+        {plan.secondary && (
+          <button type="button" className="gen-btn gen-btn--ghost" onClick={() => run(plan.secondary)}>
+            {plan.secondary.label}
+          </button>
+        )}
+        <button type="button" className="gen-btn gen-btn--primary" disabled={!plan.primary} onClick={() => run(plan.primary)}>
+          {plan.primary?.label ?? IDLE_PRIMARY[mode]}
+        </button>
+      </div>
+    </div>
+  );
+});

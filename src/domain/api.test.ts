@@ -242,6 +242,7 @@ describe("domain/api", () => {
       "GET /v1/stream read",
       "POST /v1/webhooks webhooks",
       "DELETE /v1/webhooks/{id} webhooks",
+      "POST /v1/assets write",
       "GET /a/{id} read",
     ]);
     for (const methods of Object.values(doc.paths)) {

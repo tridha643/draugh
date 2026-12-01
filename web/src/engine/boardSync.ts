@@ -1,7 +1,8 @@
 import { generateNKeysBetween } from "fractional-indexing";
-import type { Board, Card, CardKind, ConnectionStatus, Edge, Frame, InkShape, Mark, MarkNoteData, MarkStatus, Palette, XPost } from "../types";
+import type { Board, Card, CardKind, ConnectionStatus, Edge, Frame, ImageContent, InkShape, Mark, MarkNoteData, MarkStatus, Palette, XPost } from "../types";
 import { PALETTES } from "../types";
 import { FALLBACK_BOARD } from "./fallbackBoard";
+import { toWireShapes, type RegionMark } from "./generate";
 
 export { FALLBACK_BOARD };
 
@@ -77,6 +78,14 @@ export function toXPost(v: unknown): XPost | undefined {
   };
 }
 
+/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight }`. */
+export function toImage(v: unknown): ImageContent | undefined {
+  if (!isObj(v) || typeof v.url !== "string" || !v.url) return undefined;
+  const w = num(v.naturalWidth, 0);
+  const h = num(v.naturalHeight, 0);
+  return { url: v.url, alt: str(v.alt, ""), ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}) };
+}
+
 export function toCard(v: unknown, prev?: Card): Card | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
   const frameSrc = isObj(v.frame) ? v.frame : v;
@@ -91,6 +100,7 @@ export function toCard(v: unknown, prev?: Card): Card | null {
     url: optStr(v.url) ?? prev?.url,
     pngUrl: optStr(v.pngUrl) ?? prev?.pngUrl,
     x: toXPost(v.x ?? v.post) ?? prev?.x,
+    image: toImage(v.image) ?? prev?.image,
   };
 }
 
@@ -140,7 +150,7 @@ export function normalizeBoard(json: unknown): { board: Board; palette: Palette 
   const rawMarks = arr(o.marks);
   const marks = rawMarks.map(toMark).filter((m): m is Mark => m !== null);
   const ink = [...arr(o.ink).filter(isInkShape), ...rawMarks.flatMap(markShapes)];
-  return { board: { cards, edges, marks, ink, seq: num(o.seq, 0) }, palette: isPalette(o.palette) ? o.palette : null };
+  return { board: { cards, frames: [], edges, marks, ink, seq: num(o.seq, 0) }, palette: isPalette(o.palette) ? o.palette : null };
 }
 
 // ── SSE live patches ────────────────────────────────────────────────────────
@@ -194,10 +204,15 @@ function upsertMark(board: Board, raw: unknown): Board | null {
 /** Merge a freshly fetched server snapshot into local board state, preserving local ink and active drags. */
 export function mergeServerBoard(local: Board, server: Board, dragging: ReadonlySet<string>): Board {
   const prevById = new Map(local.cards.map((c) => [c.id, c]));
-  const cards = ensureOrder(server.cards.map((c) => guardDrag(c, prevById.get(c.id), dragging)));
+  const cards = ensureOrder(
+    server.cards.map((c) => {
+      const prev = prevById.get(c.id);
+      return guardDrag(c.image || !prev?.image ? c : { ...c, image: prev.image }, prev, dragging);
+    }),
+  );
   const serverInkIds = new Set(server.ink.map((s) => s.id));
   const ink = [...local.ink.filter((s) => !serverInkIds.has(s.id)), ...server.ink];
-  return { cards, edges: server.edges, marks: server.marks, ink, seq: Math.max(local.seq, server.seq) };
+  return { cards, frames: local.frames, edges: server.edges, marks: server.marks, ink, seq: Math.max(local.seq, server.seq) };
 }
 
 function applyKnown(board: Board, ev: DeskEvent, dragging: ReadonlySet<string>): Board | null {
@@ -288,7 +303,31 @@ export class DeskClient {
   }
 
   async postMark(draft: MarkDraft): Promise<Mark | null> {
-    return toMark(await this.send("/v1/marks", "POST", draft, { "Idempotency-Key": newKey() }));
+    return toMark(await this.send("/v1/marks", "POST", { ...draft, shapes: toWireShapes(draft.shapes) }, { "Idempotency-Key": newKey() }));
+  }
+
+  /** Region mark (no card required); resolves to the server mark id (`m7`) or null when offline/rejected. */
+  async postRegionMark(mark: RegionMark): Promise<string | null> {
+    const saved = await this.send("/v1/marks", "POST", mark, { "Idempotency-Key": newKey() });
+    return isObj(saved) && typeof saved.id === "string" ? saved.id : null;
+  }
+
+  /** Create-only card write (`If-None-Match: *`). */
+  async createCard(id: string, body: { kind: CardKind; title: string; content: string; frame: Frame }): Promise<boolean> {
+    const payload = { ...body, frame: { ...body.frame, zIndex: 0 }, idempotencyKey: newKey() };
+    return (await this.send(`/v1/cards/${encodeURIComponent(id)}`, "PUT", payload, { "If-None-Match": "*" })) !== null;
+  }
+
+  /** Raw raster upload → `/a/<id>.<ext>`, or null when offline or rejected. */
+  async uploadAsset(file: Blob): Promise<string | null> {
+    if (!this.online) return null;
+    try {
+      const res = await fetch(`${this.base}/v1/assets`, { method: "POST", body: file, headers: { "content-type": file.type } });
+      const out: unknown = res.ok ? await res.json() : null;
+      return isObj(out) && typeof out.url === "string" ? `${this.base}${out.url}` : null;
+    } catch {
+      return null;
+    }
   }
 
   async resolveMark(id: string): Promise<boolean> {

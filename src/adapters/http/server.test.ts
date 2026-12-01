@@ -651,6 +651,88 @@ describe("adapters/http/server assets and static UI", () => {
   it("404s assets when no assets directory is configured", async () => {
     const { base } = await harness();
     expect((await call(base, "/a/shot.png")).status).toBe(404);
+    const upload = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: "x",
+    });
+    expect(upload.status).toBe(404);
+    expect(await bodyAs<ErrorBody>(upload)).toEqual({
+      error: { code: "not_found", message: "asset uploads are not configured" },
+    });
+  });
+
+  it("stores uploaded raster images and serves them back from /a/:id", async () => {
+    const uploads = mkdtempSync(join(tmpdir(), "desk-uploads-"));
+    const { base } = await harness({ assetsDir: join(uploads, "nested") });
+    const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+    const res = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "Image/PNG; charset=binary" },
+      body: png,
+    });
+    expect(res.status).toBe(201);
+    const out = await bodyAs<{ id: string; url: string; mimeType: string; bytes: number }>(res);
+    expect(out).toEqual({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      url: `/a/${out.id}.png`,
+      mimeType: "image/png",
+      bytes: 11,
+    });
+    const served = await call(base, out.url);
+    expect(served.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(png);
+    const jpeg = await bodyAs<{ url: string }>(
+      await call(base, "/v1/assets", { method: "POST", headers: { "content-type": "image/jpeg" }, body: "jpg" }),
+    );
+    expect(jpeg.url).toMatch(/\.jpeg$/);
+  });
+
+  it("rejects non-raster, empty, and oversized uploads", async () => {
+    const { base } = await harness({ assetsDir });
+    const svg = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "image/svg+xml" },
+      body: "<svg/>",
+    });
+    expect(svg.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(svg)).toMatchObject({
+      error: {
+        code: "bad_request",
+        message: "upload a PNG, JPEG, GIF, WebP, or AVIF image",
+        issues: [{ path: "content-type", message: "unsupported asset type 'image/svg+xml'" }],
+      },
+    });
+    const untyped = await call(base, "/v1/assets", { method: "POST", body: "x" });
+    expect(await bodyAs<ErrorBody>(untyped)).toMatchObject({
+      error: { issues: [{ message: "unsupported asset type 'text/plain'" }] },
+    });
+    const bare = await call(base, "/v1/assets", { method: "POST", body: Uint8Array.from([1]) });
+    expect(await bodyAs<ErrorBody>(bare)).toMatchObject({
+      error: { issues: [{ message: "unsupported asset type ''" }] },
+    });
+    const empty = await call(base, "/v1/assets", { method: "POST", headers: { "content-type": "image/png" } });
+    expect(await bodyAs<ErrorBody>(empty)).toMatchObject({
+      error: { code: "bad_request", message: "asset upload is empty" },
+    });
+    const huge = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: new Uint8Array(MAX_BODY_BYTES + 1),
+    });
+    expect(huge.status).toBe(413);
+  });
+
+  it("requires the write scope to upload", async () => {
+    const { base } = await harness({ assetsDir });
+    const token = await enrollAgent(base, ["read"]);
+    const res = await call(base, "/v1/assets", {
+      method: "POST",
+      token,
+      headers: { "content-type": "image/png" },
+      body: "x",
+    });
+    expect(res.status).toBe(403);
   });
 
   it("serves the built web UI without escaping its directory", async () => {

@@ -32,6 +32,13 @@ export interface XPost {
   readonly article?: { readonly title: string; readonly excerpt: string };
 }
 
+export interface ImageContent {
+  readonly url: string;
+  readonly alt: string;
+  readonly naturalWidth?: number;
+  readonly naturalHeight?: number;
+}
+
 export interface Card {
   readonly id: string;
   readonly kind: CardKind;
@@ -43,6 +50,8 @@ export interface Card {
   readonly url?: string;
   readonly pngUrl?: string;
   readonly x?: XPost;
+  /** Image cards: asset URL + intrinsic size (hydrated from the card's JSON content). */
+  readonly image?: ImageContent;
   /** Standalone-dev fallback only: inline document used when the sandbox origin is unreachable. */
   readonly srcdoc?: string;
 }
@@ -79,7 +88,8 @@ interface InkBase {
   readonly cardId?: string;
 }
 
-export type RoughKind = "rect" | "ellipse" | "line" | "arrow";
+export type RoughKind = "rect" | "diamond" | "ellipse" | "line" | "arrow";
+export type FillStyle = "none" | "hachure" | "cross-hatch" | "solid";
 
 export type InkShape =
   | (InkBase & { readonly kind: "stroke"; readonly points: readonly InkPoint[]; readonly size: number })
@@ -89,18 +99,47 @@ export type InkShape =
       readonly y1: number;
       readonly x2: number;
       readonly y2: number;
+      /** Legacy ⌥-drag hachure flag; `fillStyle` wins when present. */
       readonly fill?: boolean;
+      readonly fillStyle?: FillStyle;
     })
   | (InkBase & { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly size: number });
 
+/** Architectural grouping frame drawn under cards and ink. */
+export interface CanvasFrame {
+  readonly id: string;
+  readonly name: string;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
 export interface Board {
   readonly cards: readonly Card[];
+  readonly frames: readonly CanvasFrame[];
   readonly edges: readonly Edge[];
   readonly marks: readonly Mark[];
   readonly ink: readonly InkShape[];
   readonly seq: number;
 }
 
-export type Tool = "select" | "pen" | "arrow" | "note" | "hand" | "rect" | "oval" | "line" | "text" | "erase";
+export type Tool =
+  | "select"
+  | "pen"
+  | "arrow"
+  | "note"
+  | "hand"
+  | "rect"
+  | "diamond"
+  | "oval"
+  | "line"
+  | "text"
+  | "erase"
+  | "frame"
+  | "autoshape"
+  | "laser"
+  | "bucket"
+  | "lasso";
 
 export type ConnectionStatus = "connecting" | "live" | "offline";

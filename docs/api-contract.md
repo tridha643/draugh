@@ -181,6 +181,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/marks/:id/resolve` | **Human** (WhoIs) | Resolve mark (`403 forbidden` for agent tokens) |
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
 | `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
+| `POST /v1/assets` | `write` | Upload raw raster bytes (`Content-Type` PNG, JPEG, GIF, WebP, or AVIF, ≤ `MAX_BODY_BYTES`); `201 { id, url: "/a/<id>.<ext>", mimeType, bytes }` |
 | `GET /a/:id` | `read` | Uploaded asset serving (raster images `inline`; SVG/HTML/JSON forced `attachment` + `nosniff`) |
 | `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST`, palette CSS, oscillation-guarded bridge) |
 

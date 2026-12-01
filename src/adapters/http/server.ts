@@ -1,6 +1,7 @@
-import { readFile, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { extname, resolve, sep } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
   AckMarkRequest,
@@ -225,7 +226,9 @@ const tooLarge = (req: IncomingMessage): PayloadTooLargeError => {
 
 const toBuffer = (chunk: unknown): Buffer => (Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
 
-const readBody = (req: IncomingMessage): Promise<string> => {
+const EMPTY_BYTES = Buffer.alloc(0);
+
+const readBytes = (req: IncomingMessage): Promise<Buffer> => {
   if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) return Promise.reject(tooLarge(req));
   return new Promise((resolveBody, rejectBody) => {
     let first: Buffer | null = null;
@@ -250,11 +253,12 @@ const readBody = (req: IncomingMessage): Promise<string> => {
     req.once("error", rejectBody);
     req.once("end", () => {
       if (overflowed) return;
-      if (rest !== null) resolveBody(Buffer.concat(rest, size).toString("utf8"));
-      else resolveBody(first === null ? "" : first.toString("utf8"));
+      resolveBody(rest === null ? (first ?? EMPTY_BYTES) : Buffer.concat(rest, size));
     });
   });
 };
+
+const readBody = async (req: IncomingMessage): Promise<string> => (await readBytes(req)).toString("utf8");
 
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> =>
   Predicate.isObject(value) && !Array.isArray(value) ? value : {};
@@ -845,6 +849,31 @@ const asset = async (ctx: AuthedCtx): Promise<void> => {
   });
 };
 
+const mimeEssence = (raw: string | null): string =>
+  (raw ?? "")
+    .replace(/;[\s\S]*/, "")
+    .trim()
+    .toLowerCase();
+
+/** Raw raster bytes in, `<assetsDir>/<uuid>.<subtype>` out; non-raster types never land on disk. */
+const uploadAsset = async (ctx: AuthedCtx): Promise<void> => {
+  const root = orNotFound(ctx.caches.assetsRoot, "asset uploads are not configured");
+  const mimeType = mimeEssence(headerValue(ctx.req, "content-type"));
+  if (!isSafeInlineMime(mimeType)) {
+    throw new BadRequestError({
+      message: "upload a PNG, JPEG, GIF, WebP, or AVIF image",
+      issues: [{ path: "content-type", message: `unsupported asset type '${mimeType}'` }],
+    });
+  }
+  const bytes = await readBytes(ctx.req);
+  if (bytes.byteLength === 0) throw new BadRequestError({ message: "asset upload is empty", issues: [] });
+  const id = randomUUID();
+  const name = `${id}.${mimeType.slice("image/".length)}`;
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, name), bytes);
+  sendJson(ctx.res, 201, { id, url: `/a/${name}`, mimeType, bytes: bytes.byteLength });
+};
+
 const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
   const root = ctx.caches.webDistRoot;
   const name = ctx.url.pathname === "/" ? "index.html" : ctx.url.pathname.slice(1);
@@ -905,6 +934,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("POST", "/v1/test-card", "write", async (ctx) =>
     sendJson(ctx.res, 200, await ctx.opts.handlers.sendTestCard(ctx.caller)),
   ),
+  authed("POST", "/v1/assets", "write", uploadAsset),
   authed("PUT", "/v1/cards/:id", "write", putCard),
   authed("PATCH", "/v1/cards/:id/frame", "write", patchFrame),
   authed("POST", "/v1/cards/revert", "write", revertCard),

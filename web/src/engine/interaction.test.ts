@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Card, InkShape } from "../types";
 import {
+  addFrame,
+  bucketFill,
   bringToFront,
+  deleteFrame,
+  deleteInk,
+  fillStyleOf,
+  frameContents,
+  insideClosedShape,
+  lassoSelect,
+  moveFrame,
+  nextFillStyle,
+  nextFrameName,
+  pointInPolygon,
+  renameFrame,
   canRedo,
   canUndo,
   cardAt,
@@ -26,7 +39,7 @@ import {
 } from "./interaction";
 
 const card = (id: string, x: number, y: number, w = 100, h = 100, order = "a0"): Card => ({ id, kind: "html", title: id, rev: 1, order, frame: { x, y, w, h } });
-const board = (cards: Card[], ink: InkShape[] = []): Board => ({ cards, edges: [], marks: [], ink, seq: 0 });
+const board = (cards: Card[], ink: InkShape[] = []): Board => ({ cards, frames: [], edges: [], marks: [], ink, seq: 0 });
 
 const A = card("a", 0, 0, 100, 100, "a0");
 const B = card("b", 200, 0, 100, 100, "a1");
@@ -207,5 +220,119 @@ describe("⌘Z / ⌘⇧Z command stack", () => {
     const before = board([A, B]);
     const after = moveCards(before, new Set(["b"]), 5, 0);
     expect(changedFrames(before, after).map((c) => c.id)).toEqual(["b"]);
+  });
+});
+
+type Rough = Extract<InkShape, { x1: number }>;
+const rough = (id: string, kind: "rect" | "diamond" | "ellipse", x1: number, y1: number, x2: number, y2: number): Rough => ({ id, seed: 1, kind, x1, y1, x2, y2 });
+
+describe("diamond", () => {
+  const d = rough("d", "diamond", 0, 0, 100, 60);
+
+  it("hit-tests its four edges, not its bounding box corners", () => {
+    expect(hitTestShape(d, { x: 25, y: 15 }, 2)).toBe(true);
+    expect(hitTestShape(d, { x: 2, y: 2 }, 2)).toBe(false);
+    expect(hitTestShape(d, { x: 50, y: 30 }, 2)).toBe(false);
+    expect(hitTestShape({ ...d, fillStyle: "solid" }, { x: 50, y: 30 }, 2)).toBe(true);
+  });
+
+  it("is erasable by the scrub eraser", () => {
+    expect(eraseAt(board([], [d]), { x: 75, y: 15 }, 3).ink).toEqual([]);
+  });
+
+  it("insideClosedShape uses the L1 diamond, L2 ellipse and box rect", () => {
+    expect(insideClosedShape(d, { x: 50, y: 30 })).toBe(true);
+    expect(insideClosedShape(d, { x: 8, y: 8 })).toBe(false);
+    expect(insideClosedShape(rough("e", "ellipse", 0, 0, 100, 100), { x: 10, y: 10 })).toBe(false);
+    expect(insideClosedShape(rough("r", "rect", 0, 0, 100, 100), { x: 10, y: 10 })).toBe(true);
+    expect(insideClosedShape({ id: "l", seed: 1, kind: "line", x1: 0, y1: 0, x2: 10, y2: 10 }, { x: 5, y: 5 })).toBe(false);
+  });
+});
+
+describe("bucketFill", () => {
+  it("cycles none → hachure → cross-hatch → solid → none on the topmost closed shape", () => {
+    const under = rough("under", "rect", 0, 0, 200, 200);
+    const top = rough("top", "diamond", 50, 50, 150, 150);
+    let b = board([], [under, top]);
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      b = bucketFill(b, { x: 100, y: 100 });
+      const s = b.ink[1];
+      if (s?.kind === "diamond") seen.push(fillStyleOf(s));
+    }
+    expect(seen).toEqual(["hachure", "cross-hatch", "solid", "none"]);
+    expect(b.ink[0]).toBe(under);
+  });
+
+  it("falls through to the shape underneath and upgrades legacy fill", () => {
+    const legacy: InkShape = { ...rough("r", "rect", 0, 0, 200, 200), fill: true } as InkShape;
+    const next = bucketFill(board([], [legacy, rough("e", "ellipse", 150, 150, 200, 200)]), { x: 10, y: 10 });
+    expect(next.ink[0]).toMatchObject({ fillStyle: "cross-hatch", fill: undefined });
+  });
+
+  it("returns the same board when nothing closed is under the point", () => {
+    const b = board([], [rough("r", "rect", 0, 0, 10, 10)]);
+    expect(bucketFill(b, { x: 50, y: 50 })).toBe(b);
+    expect(nextFillStyle("solid")).toBe("none");
+  });
+});
+
+describe("lasso", () => {
+  const tri = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 0, y: 400 },
+  ];
+
+  it("ray-casts points against a polygon", () => {
+    expect(pointInPolygon({ x: 50, y: 50 }, tri)).toBe(true);
+    expect(pointInPolygon({ x: 300, y: 300 }, tri)).toBe(false);
+  });
+
+  it("selects cards and ink whose centers are enclosed", () => {
+    const ink = [rough("in", "rect", 10, 10, 30, 30), rough("out", "rect", 380, 380, 400, 400)];
+    expect(lassoSelect(board([A, B, C], ink), tri)).toEqual({ cards: ["a", "b"], ink: ["in"] });
+    expect(lassoSelect(board([A]), tri.slice(0, 2))).toEqual({ cards: [], ink: [] });
+  });
+
+  it("deletes selected ink", () => {
+    const b = board([], [rough("x", "rect", 0, 0, 1, 1)]);
+    expect(deleteInk(b, new Set(["x"])).ink).toEqual([]);
+    expect(deleteInk(b, new Set(["nope"]))).toBe(b);
+  });
+});
+
+describe("canvas frames", () => {
+  it("numbers frames, renames and deletes them", () => {
+    let b = addFrame(board([]), "f1", { x: 0, y: 0, w: 100, h: 100 });
+    b = addFrame(b, "f2", { x: 0, y: 0, w: 10, h: 10 });
+    expect(b.frames.map((f) => f.name)).toEqual(["Frame 1", "Frame 2"]);
+    expect(nextFrameName([{ id: "x", name: "Frame 9", x: 0, y: 0, w: 1, h: 1 }])).toBe("Frame 10");
+    expect(renameFrame(b, "f1", "  Hero  ").frames[0]?.name).toBe("Hero");
+    expect(renameFrame(b, "f1", "   ")).toBe(b);
+    expect(deleteFrame(b, "f1").frames.map((f) => f.id)).toEqual(["f2"]);
+    expect(deleteFrame(b, "zzz")).toBe(b);
+  });
+
+  it("moves a frame together with the cards and ink it groups", () => {
+    const ink: InkShape[] = [
+      rough("r", "rect", 10, 10, 20, 20),
+      { id: "s", seed: 1, kind: "stroke", size: 2, points: [[40, 40, 0.5], [60, 60, 0.5]] },
+      { id: "t", seed: 1, kind: "text", x: 80, y: 80, text: "hi", size: 10 },
+      rough("far", "rect", 900, 900, 910, 910),
+    ];
+    let b = addFrame(board([A, B], ink), "f", { x: -10, y: -10, w: 150, h: 150 });
+    expect(frameContents(b, b.frames[0]!)).toEqual({ cards: ["a"], ink: ["r", "s", "t"] });
+    b = moveFrame(b, "f", 100, 50);
+    expect(b.frames[0]).toMatchObject({ x: 90, y: 40 });
+    expect(b.cards.map((c) => [c.frame.x, c.frame.y])).toEqual([
+      [100, 50],
+      [200, 0],
+    ]);
+    expect(b.ink[0]).toMatchObject({ x1: 110, y1: 60 });
+    expect(b.ink[1]).toMatchObject({ points: [[140, 90, 0.5], [160, 110, 0.5]] });
+    expect(b.ink[2]).toMatchObject({ x: 180, y: 130 });
+    expect(b.ink[3]).toBe(ink[3]);
+    expect(moveFrame(b, "f", 0, 0)).toBe(b);
   });
 });

@@ -1,7 +1,7 @@
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { arrowHead, lineagePath } from "../engine/bindings";
 import { CORNERS, type Corner, type Guide } from "../engine/interaction";
-import type { Bounds, Card, Edge } from "../types";
+import type { Bounds, Card, Edge, Point } from "../types";
 
 /** System lineage connectors, drawn under the cards. Stroke widths are divided by zoom to stay hairline. */
 export const LineageLayer = memo(function LineageLayer({ cards, edges, z }: { cards: readonly Card[]; edges: readonly Edge[]; z: number }): ReactElement {
@@ -36,22 +36,41 @@ export interface SelectionOverlayHandle {
   setDragOffset(dx: number, dy: number, active: boolean): void;
   setGuides(guides: readonly Guide[]): void;
   setMarquee(rect: Bounds | null): void;
+  setLasso(points: readonly Point[] | null): void;
+  setFramePreview(rect: Bounds | null): void;
+}
+
+function setRect(el: SVGRectElement | null, rect: Bounds | null): void {
+  if (!el) return;
+  if (!rect) {
+    if (el.style.display !== "none") el.style.display = "none";
+    return;
+  }
+  el.style.display = "";
+  el.setAttribute("x", String(rect.x));
+  el.setAttribute("y", String(rect.y));
+  el.setAttribute("width", String(rect.w));
+  el.setAttribute("height", String(rect.h));
 }
 
 interface SelectionOverlayProps {
   readonly selected: readonly Card[];
   readonly z: number;
   readonly showHandles: boolean;
+  /** Bounds of lasso-selected ink, drawn as dashed boxes. */
+  readonly inkBounds: readonly Bounds[];
 }
 
 /** Selection outlines, 4-corner resize handles, marquee and snap guides with zero-React-re-render drag fast path. */
 export const SelectionOverlay = memo(
-  forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ selected, z, showHandles }, ref): ReactElement {
+  forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ selected, z, showHandles, inkBounds }, ref): ReactElement {
     const svgRef = useRef<SVGSVGElement>(null);
     const outlinesRef = useRef<SVGGElement>(null);
     const guideXRef = useRef<SVGLineElement>(null);
     const guideYRef = useRef<SVGLineElement>(null);
     const marqueeRef = useRef<SVGRectElement>(null);
+    const lassoRef = useRef<SVGPathElement>(null);
+    const framePreviewRef = useRef<SVGRectElement>(null);
 
     useImperativeHandle(
       ref,
@@ -95,17 +114,21 @@ export const SelectionOverlay = memo(
           if (gy && !hasY && gy.style.display !== "none") gy.style.display = "none";
         },
         setMarquee(rect: Bounds | null) {
-          const el = marqueeRef.current;
+          setRect(marqueeRef.current, rect);
+        },
+        setFramePreview(rect: Bounds | null) {
+          setRect(framePreviewRef.current, rect);
+        },
+        setLasso(points: readonly Point[] | null) {
+          const el = lassoRef.current;
           if (!el) return;
-          if (!rect) {
-            if (el.style.display !== "none") el.style.display = "none";
+          if (!points || points.length < 2) {
+            el.removeAttribute("d");
             return;
           }
-          el.style.display = "";
-          el.setAttribute("x", String(rect.x));
-          el.setAttribute("y", String(rect.y));
-          el.setAttribute("width", String(rect.w));
-          el.setAttribute("height", String(rect.h));
+          let d = `M ${points[0]?.x ?? 0} ${points[0]?.y ?? 0}`;
+          for (let i = 1; i < points.length; i++) d += ` L ${points[i]?.x ?? 0} ${points[i]?.y ?? 0}`;
+          el.setAttribute("d", `${d} Z`);
         },
       }),
       [],
@@ -140,7 +163,12 @@ export const SelectionOverlay = memo(
             })}
           </g>
         )}
+        {inkBounds.map((b, i) => (
+          <rect key={i} className="sel-ink" x={b.x - 4 / z} y={b.y - 4 / z} width={b.w + 8 / z} height={b.h + 8 / z} rx={3 / z} strokeDasharray={`${4 / z} ${3 / z}`} />
+        ))}
         <rect ref={marqueeRef} className="marquee" style={{ display: "none" }} />
+        <rect ref={framePreviewRef} className="frame-preview" rx={3} style={{ display: "none" }} />
+        <path ref={lassoRef} className="lasso" strokeDasharray={`${5 / z} ${4 / z}`} />
         <line ref={guideXRef} className="snap-guide" style={{ display: "none" }} />
         <line ref={guideYRef} className="snap-guide" style={{ display: "none" }} />
       </svg>

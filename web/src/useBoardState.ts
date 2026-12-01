@@ -4,7 +4,7 @@ import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, u
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type ConnectionStatus, type InkShape, type Mark, type Palette } from "./types";
 
-const EMPTY: Board = { cards: [], edges: [], marks: [], ink: [], seq: 0 };
+const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
 
 function storedPalette(): Palette {
@@ -175,5 +175,7 @@ export function useBoardState(onLoaded: (board: Board) => void) {
     queueInk,
     publishNote,
     reload,
+    /** Merge the server board in place; SSE never echoes this browser's own writes back to it. */
+    refresh: refreshRemote,
   };
 }

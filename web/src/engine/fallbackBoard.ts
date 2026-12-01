@@ -112,6 +112,7 @@ const ink: InkShape[] = [
 export const FALLBACK_BOARD: Board = {
   seq: 0,
   cards,
+  frames: [],
   edges: [
     { id: "e-brief-hero", from: "brief", to: "hero" },
     { id: "e-hero-mobile", from: "hero", to: "hero-mobile" },

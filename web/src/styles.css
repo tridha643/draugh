@@ -116,9 +116,17 @@ button {
 .canvas[data-tool="pen"],
 .canvas[data-tool="arrow"],
 .canvas[data-tool="rect"],
+.canvas[data-tool="diamond"],
 .canvas[data-tool="oval"],
-.canvas[data-tool="line"] {
+.canvas[data-tool="line"],
+.canvas[data-tool="frame"],
+.canvas[data-tool="autoshape"],
+.canvas[data-tool="lasso"],
+.canvas[data-tool="laser"] {
   cursor: crosshair;
+}
+.canvas[data-tool="bucket"] {
+  cursor: cell;
 }
 .canvas[data-tool="text"] {
   cursor: text;
@@ -178,6 +186,58 @@ button {
   overflow: visible;
   pointer-events: none;
 }
+.frames-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+}
+.canvas-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: var(--frame-radius);
+  outline: calc(1px / var(--z, 1)) solid var(--rule);
+  background: color-mix(in srgb, var(--surface) 38%, transparent);
+  pointer-events: none;
+}
+.canvas-frame[data-selected] {
+  outline-color: var(--blue);
+}
+.canvas-frame__title {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  padding-bottom: 6px;
+  transform: scale(calc(1 / var(--z, 1)));
+  transform-origin: 0 100%;
+  white-space: nowrap;
+}
+.canvas-frame__label,
+.canvas-frame__input {
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  color: var(--faint);
+}
+.canvas-frame__label {
+  pointer-events: auto;
+  cursor: move;
+}
+.canvas-frame[data-selected] .canvas-frame__label {
+  color: var(--blue-soft);
+}
+.canvas-frame__input {
+  width: 160px;
+  padding: 2px 4px;
+  margin: -3px -5px;
+  border: 1px solid var(--blue-soft);
+  border-radius: var(--frame-radius);
+  background: var(--ground);
+  color: var(--ink);
+  outline: none;
+  pointer-events: auto;
+}
+
 .layer--lineage {
   z-index: 0;
   fill: none;
@@ -304,6 +364,20 @@ button {
 .card[data-engaged] .card-body {
   outline-color: var(--blue-soft);
 }
+.card-body--image {
+  display: grid;
+  place-items: center;
+}
+.image-card__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
 .card-png {
   position: absolute;
   inset: 0;
@@ -537,6 +611,35 @@ button {
   stroke: var(--blue-soft);
   stroke-dasharray: 4 4;
 }
+.sel-ink {
+  stroke: var(--blue-soft);
+}
+.frame-preview {
+  fill: color-mix(in srgb, var(--surface) 38%, transparent);
+  stroke: var(--blue-soft);
+}
+.lasso {
+  fill: color-mix(in srgb, var(--blue) 6%, transparent);
+  stroke: var(--blue-soft);
+  stroke-linejoin: round;
+}
+
+/* ── laser pointer: screen-space, rAF-driven, never persisted ────────────── */
+
+.laser {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.laser__trail {
+  fill: var(--mark-human);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--mark-human) 80%, transparent))
+    drop-shadow(0 0 10px color-mix(in srgb, var(--mark-human) 45%, transparent));
+}
 
 /* ── fixed chrome: dock, view controls, palette switcher ─────────────────── */
 
@@ -681,6 +784,200 @@ button {
   height: 20px;
   margin: 0 4px;
   background: var(--rule);
+}
+
+/* ── ⋮ overflow menu, generate dialog, toast ─────────────────────────────── */
+
+.overflow-menu,
+.gen-dialog {
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: var(--chrome);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink);
+  pointer-events: auto;
+  transform-origin: bottom center;
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(4px) scale(0.95);
+  }
+}
+
+.overflow-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
+  z-index: 20;
+  display: grid;
+  min-width: 248px;
+  padding: 4px;
+}
+.overflow-item {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--frame-radius);
+  background: transparent;
+  color: var(--soft);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 140ms var(--ease-out);
+}
+.overflow-item:active {
+  transform: scale(0.98);
+}
+.overflow-item[data-active] {
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+  color: var(--ink);
+}
+.overflow-item:focus-visible {
+  outline: 1px solid var(--blue-soft);
+  outline-offset: -1px;
+}
+.overflow-item__label {
+  font: 400 13px/1 var(--sans);
+}
+.overflow-item__kbd {
+  font: 400 11px/1 var(--mono);
+  color: var(--faint);
+}
+.overflow-section {
+  margin: 4px 0 0;
+  padding: 8px 8px 4px;
+  border-top: 1px solid var(--rule);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+.gen-dialog {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  z-index: 20;
+  display: grid;
+  gap: 8px;
+  width: min(440px, calc(100vw - 32px));
+  padding: 12px;
+  translate: -50% 0;
+}
+.gen-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.gen-dialog__title,
+.gen-dialog__status,
+.gen-dialog__close {
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+}
+.gen-dialog__title {
+  color: var(--soft);
+}
+.gen-dialog__close {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--frame-radius);
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+.gen-dialog__field {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 12px/1.5 var(--mono);
+  resize: vertical;
+  outline: none;
+}
+.gen-dialog__field:focus {
+  border-color: var(--blue-soft);
+}
+.gen-dialog__field::placeholder {
+  color: var(--faint);
+}
+.gen-dialog__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gen-dialog__status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+.gen-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: transparent;
+  color: var(--soft);
+  font: 400 12px/1 var(--sans);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
+}
+.gen-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.gen-btn--primary {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: var(--swatch-light);
+}
+.gen-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  top: 16px;
+  z-index: 15;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: var(--chrome);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--soft);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  translate: -50% 0;
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.visually-hidden {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .view-controls {
@@ -924,6 +1221,14 @@ button {
   .dock-pill:hover {
     color: var(--ink);
   }
+  .overflow-item:hover {
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+    color: var(--ink);
+  }
+  .gen-btn--ghost:hover,
+  .gen-dialog__close:hover {
+    color: var(--ink);
+  }
   .icon-btn:hover:not(:disabled) {
     background: color-mix(in srgb, var(--ink) 7%, transparent);
     color: var(--ink);
@@ -972,7 +1277,12 @@ button {
   .zoom-readout,
   .palette-dot,
   .rev-pill,
-  .mark-note__resolve {
+  .mark-note__resolve,
+  .overflow-menu,
+  .overflow-item,
+  .gen-dialog,
+  .gen-btn,
+  .toast {
     transition-property: opacity, background-color, border-color, color;
     transition-duration: 120ms;
     transition-timing-function: ease;
@@ -981,7 +1291,10 @@ button {
   .dock-secondary,
   .dock-tooltip,
   .dive-panel,
-  .mark-note__inner {
+  .mark-note__inner,
+  .overflow-menu,
+  .gen-dialog,
+  .toast {
     transform: none;
   }
   .dock-tooltip {

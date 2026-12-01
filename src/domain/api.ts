@@ -357,6 +357,7 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/stream": { get: op("read", "SSE event stream resumable with since or Last-Event-ID") },
     "/v1/webhooks": { post: op("webhooks", "Register a tailnet-only HMAC-SHA256 webhook for mark.created") },
     "/v1/webhooks/{id}": { delete: op("webhooks", "Remove a registered webhook") },
+    "/v1/assets": { post: op("write", "Upload raw PNG, JPEG, GIF, WebP, or AVIF bytes; returns the /a/{id} URL") },
     "/a/{id}": { get: op("read", "Uploaded asset; raster images inline, everything else attachment + nosniff") },
   },
 });

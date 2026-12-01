@@ -1,5 +1,5 @@
 import { generateKeyBetween } from "fractional-indexing";
-import type { Board, Bounds, Card, Frame, InkShape, Point } from "../types";
+import type { Board, Bounds, CanvasFrame, Card, FillStyle, Frame, InkShape, Point } from "../types";
 
 export const SNAP_THRESHOLD_PX = 6;
 export const MIN_CARD_SIZE = 48;
@@ -304,6 +304,39 @@ function hitEllipse(b: Bounds, p: Point, radius: number, filled: boolean): boole
   return Math.abs(d - 1) * Math.min(rx, ry) <= radius;
 }
 
+/** Diamond vertices (top, right, bottom, left) inscribed in the bounds. */
+export function diamondPoints(b: Bounds): [Point, Point, Point, Point] {
+  const cx = b.x + b.w / 2;
+  const cy = b.y + b.h / 2;
+  return [
+    { x: cx, y: b.y },
+    { x: b.x + b.w, y: cy },
+    { x: cx, y: b.y + b.h },
+    { x: b.x, y: cy },
+  ];
+}
+
+type RoughShape = Extract<InkShape, { x1: number }>;
+
+/** Effective fill: `fillStyle` wins; legacy `fill: true` means hachure. */
+export function fillStyleOf(shape: RoughShape): FillStyle {
+  return shape.fillStyle ?? (shape.fill === true ? "hachure" : "none");
+}
+
+const isClosed = (shape: InkShape): shape is RoughShape & { kind: "rect" | "diamond" | "ellipse" } =>
+  shape.kind === "rect" || shape.kind === "diamond" || shape.kind === "ellipse";
+
+/** Point strictly inside the closed outline (rect, diamond via L1, ellipse via L2). */
+export function insideClosedShape(shape: InkShape, p: Point): boolean {
+  if (!isClosed(shape)) return false;
+  const b = shapeBounds(shape);
+  const nx = Math.abs(p.x - (b.x + b.w / 2)) / Math.max(1e-6, b.w / 2);
+  const ny = Math.abs(p.y - (b.y + b.h / 2)) / Math.max(1e-6, b.h / 2);
+  if (shape.kind === "diamond") return nx + ny <= 1;
+  if (shape.kind === "ellipse") return Math.hypot(nx, ny) <= 1;
+  return nx <= 1 && ny <= 1;
+}
+
 function rectOutline(b: Bounds): Point[] {
   return [
     { x: b.x, y: b.y },
@@ -322,10 +355,14 @@ export function hitTestShape(shape: InkShape, p: Point, radius: number): boolean
       return containsPoint(shapeBounds(shape), p);
     case "rect": {
       const b = shapeBounds(shape);
-      return (shape.fill === true && containsPoint(b, p)) || hitPolyline(rectOutline(b), p, radius);
+      return (fillStyleOf(shape) !== "none" && containsPoint(b, p)) || hitPolyline(rectOutline(b), p, radius);
+    }
+    case "diamond": {
+      const pts = diamondPoints(shapeBounds(shape));
+      return (fillStyleOf(shape) !== "none" && insideClosedShape(shape, p)) || hitPolyline([...pts, pts[0]], p, radius);
     }
     case "ellipse":
-      return hitEllipse(shapeBounds(shape), p, radius, shape.fill === true);
+      return hitEllipse(shapeBounds(shape), p, radius, fillStyleOf(shape) !== "none");
     default:
       return distanceToSegment(p, { x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 }) <= radius;
   }
@@ -335,6 +372,116 @@ export function hitTestShape(shape: InkShape, p: Point, radius: number): boolean
 export function eraseAt(board: Board, p: Point, radius: number): Board {
   const ink = board.ink.filter((s) => !hitTestShape(s, p, radius));
   return ink.length === board.ink.length ? board : { ...board, ink };
+}
+
+// ── bucket fill ─────────────────────────────────────────────────────────────
+
+export const FILL_CYCLE: readonly FillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
+
+export const nextFillStyle = (s: FillStyle): FillStyle => FILL_CYCLE[(FILL_CYCLE.indexOf(s) + 1) % FILL_CYCLE.length] ?? "none";
+
+/** Bucket fill: cycle none → hachure → cross-hatch → solid on the topmost closed shape under the point. */
+export function bucketFill(board: Board, p: Point): Board {
+  for (let i = board.ink.length - 1; i >= 0; i--) {
+    const shape = board.ink[i];
+    if (!shape || !isClosed(shape) || !insideClosedShape(shape, p)) continue;
+    const filled: InkShape = { ...shape, fill: undefined, fillStyle: nextFillStyle(fillStyleOf(shape)) };
+    return { ...board, ink: board.ink.map((s, j) => (j === i ? filled : s)) };
+  }
+  return board;
+}
+
+// ── lasso ───────────────────────────────────────────────────────────────────
+
+/** Even-odd ray casting. */
+export function pointInPolygon(p: Point, poly: readonly Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i];
+    const b = poly[j];
+    if (!a || !b) continue;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+const centerOf = (b: Bounds): Point => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+
+export interface LassoHit {
+  readonly cards: string[];
+  readonly ink: string[];
+}
+
+/** Cards and ink whose center falls inside the freehand lasso polygon. */
+export function lassoSelect(board: Board, poly: readonly Point[]): LassoHit {
+  if (poly.length < 3) return { cards: [], ink: [] };
+  return {
+    cards: board.cards.filter((c) => pointInPolygon(centerOf(c.frame), poly)).map((c) => c.id),
+    ink: board.ink.filter((s) => pointInPolygon(centerOf(shapeBounds(s)), poly)).map((s) => s.id),
+  };
+}
+
+export function deleteInk(board: Board, ids: ReadonlySet<string>): Board {
+  const ink = board.ink.filter((s) => !ids.has(s.id));
+  return ink.length === board.ink.length ? board : { ...board, ink };
+}
+
+// ── canvas frames ───────────────────────────────────────────────────────────
+
+export const MIN_FRAME_SIZE = 24;
+
+export function nextFrameName(frames: readonly CanvasFrame[]): string {
+  const n = frames.reduce((max, f) => Math.max(max, Number(/^Frame (\d+)$/.exec(f.name)?.[1] ?? 0)), 0);
+  return `Frame ${n + 1}`;
+}
+
+export function addFrame(board: Board, id: string, rect: Bounds): Board {
+  return { ...board, frames: [...board.frames, { id, name: nextFrameName(board.frames), ...rect }] };
+}
+
+export function renameFrame(board: Board, id: string, name: string): Board {
+  const trimmed = name.trim();
+  const frame = board.frames.find((f) => f.id === id);
+  if (!frame || !trimmed || trimmed === frame.name) return board;
+  return { ...board, frames: board.frames.map((f) => (f.id === id ? { ...f, name: trimmed } : f)) };
+}
+
+export function deleteFrame(board: Board, id: string): Board {
+  const frames = board.frames.filter((f) => f.id !== id);
+  return frames.length === board.frames.length ? board : { ...board, frames };
+}
+
+/** Cards and ink grouped by a frame: their centers sit inside it. */
+export function frameContents(board: Board, frame: Bounds): LassoHit {
+  return {
+    cards: board.cards.filter((c) => containsPoint(frame, centerOf(c.frame))).map((c) => c.id),
+    ink: board.ink.filter((s) => containsPoint(frame, centerOf(shapeBounds(s)))).map((s) => s.id),
+  };
+}
+
+export function translateShape(shape: InkShape, dx: number, dy: number): InkShape {
+  switch (shape.kind) {
+    case "stroke":
+      return { ...shape, points: shape.points.map(([x, y, p]) => [x + dx, y + dy, p] as const) };
+    case "text":
+      return { ...shape, x: shape.x + dx, y: shape.y + dy };
+    default:
+      return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy };
+  }
+}
+
+/** Move a frame together with every card and ink shape it groups. */
+export function moveFrame(board: Board, id: string, dx: number, dy: number): Board {
+  const frame = board.frames.find((f) => f.id === id);
+  if (!frame || (dx === 0 && dy === 0)) return board;
+  const inside = frameContents(board, frame);
+  const inkIds = new Set(inside.ink);
+  const moved = moveCards(board, new Set(inside.cards), dx, dy);
+  return {
+    ...moved,
+    frames: board.frames.map((f) => (f.id === id ? { ...f, x: f.x + dx, y: f.y + dy } : f)),
+    ink: board.ink.map((s) => (inkIds.has(s.id) ? translateShape(s, dx, dy) : s)),
+  };
 }
 
 // ── ⌘Z / ⌘⇧Z command stack ──────────────────────────────────────────────────

@@ -1,0 +1,59 @@
+import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
+import type { CanvasFrame } from "../types";
+
+interface FrameLayerProps {
+  readonly frames: readonly CanvasFrame[];
+  readonly selected: string | null;
+  readonly editing: string | null;
+  readonly z: number;
+  readonly onRename: (id: string, name: string) => void;
+}
+
+function FrameTitleInput({ frame, onDone }: { readonly frame: CanvasFrame; readonly onDone: (name: string) => void }): ReactElement {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  return (
+    <input
+      ref={ref}
+      className="canvas-frame__input"
+      defaultValue={frame.name}
+      aria-label="Frame name"
+      onPointerDown={(e) => e.stopPropagation()}
+      onBlur={(e) => onDone(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
+/** Grouping frames under cards and ink: hairline 3px outline + floating mono title (the drag/rename handle). */
+export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, z, onRename }: FrameLayerProps): ReactElement {
+  return (
+    <div className="frames-layer" style={{ "--z": z } as CSSProperties}>
+      {frames.map((f) => (
+        <div
+          key={f.id}
+          className="canvas-frame"
+          data-frame-id={f.id}
+          data-selected={selected === f.id || undefined}
+          style={{ transform: `translate3d(${f.x}px, ${f.y}px, 0)`, width: f.w, height: f.h }}
+        >
+          <div className="canvas-frame__title">
+            {editing === f.id ? (
+              <FrameTitleInput frame={f} onDone={(name) => onRename(f.id, name)} />
+            ) : (
+              <span className="canvas-frame__label" data-frame-label={f.id}>
+                {f.name}
+              </span>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+});
