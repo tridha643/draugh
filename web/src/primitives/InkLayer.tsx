@@ -3,7 +3,7 @@ import rough from "roughjs";
 import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
-import { noteLeader } from "../engine/bindings";
+import { leaderPath } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
 import { curveControl, elbowPoints, lineRouting, shapeBounds as rigShapeBounds } from "../engine/rigging";
 import type { Bounds, Card, InkPoint, InkShape, Mark, Point } from "../types";
@@ -247,10 +247,9 @@ export const InkLayer = memo(function InkLayer({ ink, marks, cards }: InkLayerPr
   return (
     <svg className="layer layer--ink" aria-hidden="true">
       {marks.map((m) => {
-        const frame = frames.get(m.cardId);
+        const frame = m.cardId === null ? undefined : frames.get(m.cardId);
         if (!frame || !m.note || m.status === "resolved") return null;
-        const { from, to } = noteLeader(frame, m.note);
-        return <line key={`lead-${m.id}`} data-leader-mark={m.id} className="note-leader" x1={from.x} y1={from.y} x2={to.x} y2={to.y + 14} />;
+        return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} className="note-leader" d={leaderPath(frame, m.note)} />;
       })}
       {ink.map((s) => (s.markId && hidden.has(s.markId) ? null : <InkShapeView key={s.id} shape={s} />))}
     </svg>

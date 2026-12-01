@@ -2,10 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyEvent, createInkQueue, DeskClient, mergeServerBoard, type DeskEvent } from "./engine/boardSync";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { postPalette } from "./primitives/ArtifactCard";
-import { PALETTES, type Board, type ConnectionStatus, type InkShape, type Mark, type Palette } from "./types";
+import { PALETTES, type Board, type ConnectionStatus, type Frame, type InkShape, type Mark, type Palette } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
+/** Quiet period before a sticky-note edit (typing, drag, tone) is sent as `PATCH /v1/marks/:id`. */
+const NOTE_SYNC_MS = 350;
+
+const frameOf = (board: Board, cardId: string | null): Frame | null =>
+  cardId === null ? null : (board.cards.find((c) => c.id === cardId)?.frame ?? null);
+const isLocalId = (id: string): boolean => id.startsWith("local-");
 
 function storedPalette(): Palette {
   try {
@@ -19,10 +25,11 @@ function storedPalette(): Palette {
 /** Replace a locally-created mark with the server's record (new id/label), re-pointing its ink. */
 function adoptServerMark(board: Board, localId: string | null, shapeIds: ReadonlySet<string>, mark: Mark): Board {
   const known = board.marks.some((m) => m.id === mark.id);
+  // The local note is fresher than the server echo (the human may still be typing), and keeps its React key.
   const marks = known
     ? board.marks.filter((m) => m.id !== localId)
     : localId
-      ? board.marks.map((m) => (m.id === localId ? { ...mark, note: mark.note ?? m.note } : m))
+      ? board.marks.map((m) => (m.id === localId ? { ...mark, note: m.note ?? mark.note, clientKey: m.clientKey ?? m.id } : m))
       : [...board.marks, mark];
   const ink = board.ink.map((s) => (shapeIds.has(s.id) || (localId && s.markId === localId) ? { ...s, markId: mark.id } : s));
   return { ...board, marks, ink };
@@ -54,9 +61,66 @@ export function useBoardState(onLoaded: (board: Board) => void) {
     setDraftState(next);
   }, []);
 
+  const noteDraftsRef = useRef(new Map<string, string>());
+  const noteTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const creatingRef = useRef(new Set<string>());
+
+  /** POST a local note once it has text (adopting the server id), else PATCH the server mark. */
+  const persistNote = useCallback((id: string) => {
+    const present = historyRef.current.present;
+    const found = present.marks.find((m) => m.id === id);
+    if (!client.online || !found?.note || found.status === "resolved") return;
+    const draft = noteDraftsRef.current.get(id);
+    const mark: Mark = draft === undefined ? found : { ...found, note: { ...found.note, text: draft } };
+    const frame = frameOf(present, mark.cardId);
+    if (!isLocalId(id)) {
+      void client.updateNote(mark, frame);
+      return;
+    }
+    if (!mark.note?.text.trim() || creatingRef.current.has(id)) return;
+    creatingRef.current.add(id);
+    void client.postNote(mark, frame).then((saved) => {
+      creatingRef.current.delete(id);
+      if (!saved) return;
+      const before = historyRef.current.present.marks.find((m) => m.id === id);
+      const lateDraft = noteDraftsRef.current.get(id);
+      noteDraftsRef.current.delete(id);
+      setHistory(rebase(historyRef.current, (b) => adoptServerMark(b, id, new Set(), saved)));
+      if (draftRef.current) setDraft(adoptServerMark(draftRef.current, id, new Set(), saved));
+      // Edits made while the POST was in flight land as one PATCH on the new id.
+      if (lateDraft !== undefined && lateDraft !== draft) noteDraftsRef.current.set(saved.id, lateDraft);
+      if (before?.note !== found.note || (lateDraft !== undefined && lateDraft !== draft)) persistNoteRef.current(saved.id);
+    });
+  }, [client, setDraft, setHistory]);
+  const persistNoteRef = useRef(persistNote);
+  persistNoteRef.current = persistNote;
+
+  /** Debounced note sync; `text` is the live (uncommitted) textarea value while the human types. */
+  const syncNote = useCallback((id: string, text?: string) => {
+    if (text !== undefined) noteDraftsRef.current.set(id, text);
+    const timers = noteTimersRef.current;
+    const pending = timers.get(id);
+    if (pending !== undefined) clearTimeout(pending);
+    timers.set(
+      id,
+      setTimeout(() => {
+        timers.delete(id);
+        persistNoteRef.current(id);
+      }, NOTE_SYNC_MS),
+    );
+  }, []);
+
+  /** Card frames PATCH immediately; changed sticky notes (text, tone, position) PATCH after a short debounce. */
   const syncFrames = useCallback((prev: Board, next: Board) => {
     for (const card of changedFrames(prev, next)) void client.patchFrame(card);
-  }, [client]);
+    if (prev.marks === next.marks) return;
+    const before = new Map(prev.marks.map((m) => [m.id, m.note]));
+    for (const m of next.marks) {
+      if (!m.note || !before.has(m.id) || before.get(m.id) === m.note) continue;
+      noteDraftsRef.current.delete(m.id);
+      syncNote(m.id);
+    }
+  }, [client, syncNote]);
 
   const commitBoard = useCallback((next: Board) => {
     const h = historyRef.current;
@@ -148,14 +212,14 @@ export function useBoardState(onLoaded: (board: Board) => void) {
     if (shape.cardId && client.online) inkQueue.push(shape.cardId, shape);
   }, [client, inkQueue]);
 
-  const publishNote = useCallback((mark: Mark) => {
-    if (!mark.note || !client.online) return;
-    void client.postMark({ cardId: mark.cardId, shapes: [], note: mark.note, surface: "board" }).then((saved) => {
-      if (saved) applyRemote((b) => adoptServerMark(b, mark.id, new Set(), saved));
-    });
-  }, [applyRemote, client]);
-
   useEffect(() => () => inkQueue.flushNow(), [inkQueue]);
+  useEffect(() => {
+    const timers = noteTimersRef.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
 
   return {
     client,
@@ -173,7 +237,7 @@ export function useBoardState(onLoaded: (board: Board) => void) {
     choosePalette,
     status,
     queueInk,
-    publishNote,
+    syncNote,
     reload,
     /** Merge the server board in place; SSE never echoes this browser's own writes back to it. */
     refresh: refreshRemote,

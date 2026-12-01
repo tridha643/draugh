@@ -1,5 +1,5 @@
-export type Palette = "light" | "black" | "night";
-export const PALETTES: readonly Palette[] = ["light", "black", "night"];
+export type Palette = "light" | "peach" | "black" | "night";
+export const PALETTES: readonly Palette[] = ["light", "peach", "black", "night"];
 
 export type CardKind = "html" | "md" | "diff" | "shader" | "x-post" | "image";
 
@@ -64,19 +64,27 @@ export interface Edge {
 
 export type MarkStatus = "open" | "seen" | "working" | "addressed" | "resolved";
 
+export type MarkTone = "default" | "butter" | "rose" | "mist" | "sage";
+export const MARK_TONES: readonly MarkTone[] = ["default", "butter", "rose", "mist", "sage"];
+
 export interface MarkNoteData {
   readonly text: string;
-  /** Offset from the target card's top-right corner, in world units. */
+  /** Card-anchored: offset from the card's top-right corner. Free-floating (`cardId: null`): world position. */
   readonly dx: number;
   readonly dy: number;
+  /** Sticky-note paper tone; absent means `default`. */
+  readonly tone?: MarkTone;
 }
 
 export interface Mark {
   readonly id: string;
   readonly label: string;
-  readonly cardId: string;
+  /** `null` for a free-floating sticky note dropped on empty canvas. */
+  readonly cardId: string | null;
   readonly status: MarkStatus;
   readonly note?: MarkNoteData;
+  /** Stable React key that survives the local → server id swap, so a focused note never remounts. */
+  readonly clientKey?: string;
 }
 
 export type InkPoint = readonly [number, number, number];

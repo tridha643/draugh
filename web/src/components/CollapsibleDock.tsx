@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import { PALETTES, type ConnectionStatus, type Palette, type Point, type Tool } from "../types";
 import { Icon, IconButton, type IconName } from "./icons";
-import { OVERFLOW_TOOLS, OverflowMenu, type OverflowAction } from "./OverflowMenu";
+import { DEFAULT_PINS, isCustomized, loadPins, MAX_PINS, savePins, togglePin, type PinId } from "../engine/dockPins";
+import { ALL_PINS, OVERFLOW_TOOLS, OverflowMenu, PIN_IDS, type OverflowAction, type PinSpec } from "./OverflowMenu";
 
 interface ToolSpec {
   readonly tool: Tool;
@@ -42,6 +43,29 @@ const OVERFLOW_SPECS: readonly ToolSpec[] = [
   { tool: "bucket", icon: "bucket", label: "Bucket fill", key: "B" },
   { tool: "lasso", icon: "lasso", label: "Lasso", key: "" },
 ];
+
+const PIN_BY_ID: ReadonlyMap<PinId, PinSpec> = new Map(ALL_PINS.map((p) => [p.id, p]));
+const SELECT_SPEC = CORE_TOOLS[0] as ToolSpec;
+
+const pinStorage = (): Storage | null => {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+};
+
+/** `desk.dock.pins`: the hotpath after Select, customized from the ⋮ menu. */
+function useDockPins() {
+  const [pins, setPins] = useState<PinId[]>(() => loadPins(pinStorage(), PIN_IDS));
+  const update = useCallback((next: PinId[]) => {
+    setPins(next);
+    savePins(pinStorage(), next);
+  }, []);
+  const toggle = useCallback((id: PinId) => update(togglePin(pins, id)), [pins, update]);
+  const reset = useCallback(() => update([...DEFAULT_PINS]), [update]);
+  return { pins, toggle, reset };
+}
 
 const TOOLTIP_DELAY_MS = 350;
 const TOOLTIP_GRACE_MS = 300;
@@ -165,6 +189,28 @@ const ToolButton = memo(function ToolButton({ spec, active, instant, onTool, tip
   );
 });
 
+/** Pinned one-shot action (insert image, embed, generate) on the hotpath. */
+const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { readonly spec: PinSpec; readonly onAction: (a: OverflowAction) => void; readonly tip: ReturnType<typeof useTooltipGroup> }): ReactElement {
+  return (
+    <span className="dock-slot" data-pinned-action={spec.id}>
+      <IconButton
+        icon={spec.icon}
+        label={spec.key ? `${spec.label} (${spec.key})` : spec.label}
+        suppressTitle
+        onClick={() => {
+          tip.dismiss();
+          onAction(spec.id as OverflowAction);
+        }}
+        onTooltipEnter={() => tip.enter(spec.id, spec.label, spec.key)}
+        onTooltipLeave={() => tip.leave(spec.id)}
+      />
+      <TooltipBubble item={tip.active?.id === spec.id ? tip.active : null} />
+    </span>
+  );
+});
+
+const toolSpecOf = (pin: PinSpec): ToolSpec | null => (pin.tool ? { tool: pin.tool, icon: pin.icon, label: pin.label, key: pin.key ?? "" } : null);
+
 interface CollapsibleDockProps {
   readonly tool: Tool;
   readonly onTool: (t: Tool) => void;
@@ -181,12 +227,17 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const tip = useTooltipGroup();
-  const current = [...CORE_TOOLS, ...SECONDARY_TOOLS, ...OVERFLOW_SPECS].find((s) => s.tool === tool) ?? CORE_TOOLS[0];
+  const { pins, toggle: togglePinned, reset: resetPins } = useDockPins();
+  const current = [...CORE_TOOLS, ...SECONDARY_TOOLS, ...OVERFLOW_SPECS].find((s) => s.tool === tool) ?? SELECT_SPEC;
   const expanded = state === "expanded";
   const tucked = state === "tucked";
   const overflowArmed = OVERFLOW_TOOLS.has(tool);
-  // Collapsed, a secondary or overflow tool would be invisible; surface it in its own slot.
-  const armed = !expanded && current && current.tool === tool && !CORE_TOOLS.some((c) => c.tool === tool) ? current : null;
+  const pinnedTools = new Set<Tool>(pins.flatMap((id) => PIN_BY_ID.get(id)?.tool ?? []));
+  const drawerTools = SECONDARY_TOOLS.filter((s) => !pinnedTools.has(s.tool));
+  const visible = tool === "select" || pinnedTools.has(tool) || (expanded && drawerTools.some((s) => s.tool === tool));
+  // Whatever is armed but not on the bar shows in its own slot, so the armed tool is always visible.
+  const armed = visible ? null : current;
+  const onPick = useCallback((spec: PinSpec) => (spec.tool ? onTool(spec.tool) : onAction(spec.id as OverflowAction)), [onAction, onTool]);
 
   return (
     <div className="dock-anchor" data-instant={instant || undefined}>
@@ -198,9 +249,13 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
         inert={tucked}
         data-expanded={expanded || undefined}
       >
-        {CORE_TOOLS.map((spec) => (
-          <ToolButton key={spec.tool} spec={spec} active={tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
-        ))}
+        <ToolButton spec={SELECT_SPEC} active={tool === "select"} instant={instant} onTool={onTool} tip={tip} />
+        {pins.map((id) => {
+          const pin = PIN_BY_ID.get(id);
+          const spec = pin && toolSpecOf(pin);
+          if (spec) return <ToolButton key={id} spec={spec} active={tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />;
+          return pin ? <ActionButton key={id} spec={pin} onAction={onAction} tip={tip} /> : null;
+        })}
         {armed && (
           <span className="dock-slot dock-slot--armed" data-armed-tool={armed.tool}>
             <IconButton
@@ -211,8 +266,8 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
               suppressTitle
               onClick={() => {
                 tip.dismiss();
-                if (overflowArmed) setMenuOpen(true);
-                else setState("expanded");
+                if (drawerTools.some((d) => d.tool === tool)) setState("expanded");
+                else setMenuOpen(true);
               }}
               onTooltipEnter={() => tip.enter("armed", armed.label, armed.key || undefined)}
               onTooltipLeave={() => tip.leave("armed")}
@@ -239,7 +294,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
               />
               <TooltipBubble item={tip.active?.id === "lock" ? tip.active : null} />
             </span>
-            {SECONDARY_TOOLS.map((spec) => (
+            {drawerTools.map((spec) => (
               <ToolButton key={spec.tool} spec={spec} active={tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
             ))}
           </div>
@@ -290,7 +345,18 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
         </span>
       </div>
 
-      {menuOpen && !tucked && <OverflowMenu tool={tool} onAction={onAction} onClose={closeMenu} />}
+      {menuOpen && !tucked && (
+        <OverflowMenu
+          tool={tool}
+          pins={pins}
+          canPin={pins.length < MAX_PINS}
+          customized={isCustomized(pins)}
+          onPick={onPick}
+          onTogglePin={togglePinned}
+          onReset={resetPins}
+          onClose={closeMenu}
+        />
+      )}
       {hint && !tucked && (
         <span key={hint} className="dock-hint" role="status">
           {hint}
@@ -432,7 +498,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
   );
 });
 
-const PALETTE_LABELS: Record<Palette, string> = { light: "Light", black: "Black", night: "Night" };
+const PALETTE_LABELS: Record<Palette, string> = { light: "Light", peach: "Cream Peach", black: "Pure Black", night: "Night Indigo" };
 const STATUS_LABELS: Record<ConnectionStatus, string> = { live: "Live — synced with Desk", connecting: "Connecting to Desk…", offline: "Offline — local sample board" };
 
 export const PaletteSwitcher = memo(function PaletteSwitcher({

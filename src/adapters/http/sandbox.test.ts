@@ -62,10 +62,20 @@ describe("adapters/http/sandbox palettes", () => {
     expect(paletteCss("light")).toContain("--desk-ground:var(--ground-light)");
     expect(paletteCss("light")).toContain("--desk-mark:var(--mark-human-light)");
     expect(paletteCss("light")).toContain("color-scheme:light");
+    const peach = paletteCss("peach");
+    expect(peach).toContain("--ground-peach:#faf2e9");
+    expect(peach).toContain("--desk-ground:var(--ground-peach)");
+    expect(peach).toContain("--desk-surface:var(--surface-peach)");
+    expect(peach).toContain("--desk-ink:var(--ink-peach)");
+    expect(peach).toContain("--desk-soft:var(--soft-peach)");
+    expect(peach).toContain("--desk-rule:var(--rule-peach)");
+    expect(peach).toContain("--desk-accent:var(--blue)");
+    expect(peach).toContain("--desk-mark:var(--mark-human-light)");
+    expect(peach).toContain("color-scheme:light");
   });
 
   it("aliases T3 Code theme variables onto the active Desk roles", () => {
-    for (const palette of ["light", "black", "night"] as const) {
+    for (const palette of ["light", "peach", "black", "night"] as const) {
       const css = paletteCss(palette);
       expect(css).toContain("--background:var(--desk-ground)");
       expect(css).toContain("--card:var(--desk-surface)");

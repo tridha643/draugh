@@ -20,7 +20,14 @@
       "--ground-light": "#ffffff",
       "--surface-light": "#f6f6f7",
       "--ink-light": "#111113",
-      "--rule-light": "#e5e5ea"
+      "--rule-light": "#e5e5ea",
+      "--ground-peach": "#faf2e9",
+      "--surface-peach": "#fff9f2",
+      "--ink-peach": "#1f1915",
+      "--soft-peach": "#64574d",
+      "--faint-peach": "#9b8c80",
+      "--rule-peach": "#e8dacb",
+      "--blue-soft-peach": "#4f5bff"
     },
     "typography": {
       "display": {

@@ -16,7 +16,7 @@ import {
 import type { Caller } from "../domain/api.ts";
 import type { CardRecord, MarkRecord } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
-import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark } from "./marks.ts";
+import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
 
 interface Seed {
   readonly cards?: ReadonlyArray<CardRecord>;
@@ -184,6 +184,45 @@ describe("control/marks ackMark", () => {
     const { run, fail } = harness();
     expect(await run(ackMark(mid("m9"), { status: "seen" }, agentCaller))).toBeNull();
     expect((await fail(ackMark(mid("m9"), { status: "seen" }, noScopes)))._tag).toBe("ForbiddenError");
+  });
+});
+
+describe("control/marks createMark tone", () => {
+  it("stores a sticky-note tone only when one is given", async () => {
+    const { run, git } = harness();
+    const toned = await run(createMark({ ...newMark, tone: "butter" }, humanCaller));
+    expect(toned.tone).toBe("butter");
+    expect((await run(git.shape.getMark(toned.id)))?.tone).toBe("butter");
+    const plain = await run(createMark(newMark, humanCaller));
+    expect("tone" in plain).toBe(false);
+    expect(Object.hasOwn((await run(git.shape.getMark(plain.id))) ?? {}, "tone")).toBe(false);
+  });
+});
+
+describe("control/marks updateMark", () => {
+  const floating = { cardId: null, x: 40, y: 50, w: 0, h: 0 };
+
+  it("merges text, tone, anchor, and target, bumps seq, and publishes mark.updated", async () => {
+    const { run, bus, git } = harness({ marks: [makeMark("m1", { seq: 1, text: "old", target: onCard("a") })] });
+    const view = await run(updateMark(mid("m1"), { text: "new", tone: "rose" }, humanCaller));
+    expect(view).toMatchObject({ id: "m1", seq: 2, text: "new", tone: "rose", target: onCard("a") });
+    const moved = await run(updateMark(mid("m1"), { anchor: { x: 40, y: 50 }, target: floating }, humanCaller));
+    expect(moved).toMatchObject({ seq: 3, text: "new", tone: "rose", anchor: { x: 40, y: 50 }, target: floating });
+    expect((await run(git.shape.getMark(mid("m1"))))?.status).toBe("open");
+    expect(bus.log).toEqual([
+      expect.objectContaining({ type: "mark.updated", seq: 2, cardId: "a", markId: "m1", instance: "tri@mac" }),
+      expect.objectContaining({ type: "mark.updated", seq: 3, cardId: null, markId: "m1" }),
+    ]);
+  });
+
+  it("403s for agents, 400s on overlong text, and returns null for unknown marks", async () => {
+    const { run, fail, bus } = harness({ marks: [makeMark("m1")] });
+    const forbidden = await fail(updateMark(mid("m1"), { text: "x" }, agentCaller));
+    expect(forbidden).toMatchObject({ _tag: "ForbiddenError", message: "Only humans may edit marks." });
+    const tooLong = await fail(updateMark(mid("m1"), { text: "x".repeat(MAX_MARK_TEXT + 1) }, humanCaller));
+    expect(tooLong).toMatchObject({ _tag: "BadRequestError" });
+    expect(await run(updateMark(mid("m9"), { text: "x" }, humanCaller))).toBeNull();
+    expect(bus.log).toEqual([]);
   });
 });
 

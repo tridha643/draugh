@@ -20,6 +20,7 @@ import {
   RevertCardRequest,
   RevokeRequest,
   SetPaletteRequest,
+  UpdateMarkRequest,
   httpStatusForError,
   openApiDocument,
   type Caller,
@@ -674,6 +675,12 @@ const replyMark = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, orNotFound(await ctx.opts.handlers.ackMark(id, req, ctx.caller), `mark ${id} not found`));
 };
 
+const updateMark = async (ctx: AuthedCtx): Promise<void> => {
+  const id = markIdParam(ctx);
+  const req = await readDecoded(ctx, UpdateMarkRequest);
+  sendJson(ctx.res, 200, orNotFound(await ctx.opts.handlers.updateMark(id, req, ctx.caller), `mark ${id} not found`));
+};
+
 const resolveMark = async (ctx: AuthedCtx): Promise<void> => {
   const id = markIdParam(ctx);
   sendJson(ctx.res, 200, orNotFound(await ctx.opts.handlers.resolveMark(id, ctx.caller), `mark ${id} not found`));
@@ -921,6 +928,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("PUT", "/v1/palette", "human", setPalette),
   authed("PUT", "/v1/board/palette", "human", setPalette),
   authed("POST", "/v1/marks", "human", createMark),
+  authed("PATCH", "/v1/marks/:id", "human", updateMark),
   authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),
   authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF)),
   authed("POST", "/mcp", "read", mcp),

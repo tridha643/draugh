@@ -39,12 +39,14 @@ interface PaletteTokens {
 
 const PALETTE_TOKENS = {
   light: { ground: "#ffffff", surface: "#f6f6f7", ink: "#111113", rule: "#e5e5ea", mark: "#d62839" },
+  peach: { ground: "#faf2e9", surface: "#fff9f2", ink: "#1f1915", rule: "#e8dacb", mark: "#d62839" },
   black: { ground: "#09090b", surface: "#111114", ink: "#f2f2f2", rule: "#232329", mark: "#f43f5e" },
   night: { ground: "#101028", surface: "#0a0a1e", ink: "#f2f2f2", rule: "#2a2c57", mark: "#f43f5e" },
 } satisfies Record<Palette, PaletteTokens>;
 
 const PALETTE_STYLE = {
   light: `<style>:root{--desk-ground:${PALETTE_TOKENS.light.ground};--desk-surface:${PALETTE_TOKENS.light.surface};--desk-ink:${PALETTE_TOKENS.light.ink};--desk-rule:${PALETTE_TOKENS.light.rule};--desk-mark:${PALETTE_TOKENS.light.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
+  peach: `<style>:root{--desk-ground:${PALETTE_TOKENS.peach.ground};--desk-surface:${PALETTE_TOKENS.peach.surface};--desk-ink:${PALETTE_TOKENS.peach.ink};--desk-rule:${PALETTE_TOKENS.peach.rule};--desk-mark:${PALETTE_TOKENS.peach.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
   black: `<style>:root{--desk-ground:${PALETTE_TOKENS.black.ground};--desk-surface:${PALETTE_TOKENS.black.surface};--desk-ink:${PALETTE_TOKENS.black.ink};--desk-rule:${PALETTE_TOKENS.black.rule};--desk-mark:${PALETTE_TOKENS.black.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
   night: `<style>:root{--desk-ground:${PALETTE_TOKENS.night.ground};--desk-surface:${PALETTE_TOKENS.night.surface};--desk-ink:${PALETTE_TOKENS.night.ink};--desk-rule:${PALETTE_TOKENS.night.rule};--desk-mark:${PALETTE_TOKENS.night.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
 } satisfies Record<Palette, string>;

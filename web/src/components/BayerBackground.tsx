@@ -31,7 +31,7 @@ const CURSOR_REST_MS = 60;
 /** Palette transition: one ring radiating from the clicked dot. */
 const PALETTE_WAVE_MS = 220;
 /** Surfaces the floor wave never shows under. */
-const OFF_FLOOR = ".card, .rig-handle, .dock, .dock-anchor, .dive, .rig-toolbar, .rig-tb, .view-controls, .palette-switcher, .overflow-menu, .mark-note, .toast, [role='dialog']";
+const OFF_FLOOR = ".card, .rig-handle, .dock, .dock-anchor, .dive, .rig-toolbar, .rig-tb, .view-controls, .palette-switcher, .minimap, .overflow-menu, .mark-note, .toast, [role='dialog']";
 const BLUE_SOFT_RGB: readonly [number, number, number] = [152, 160, 255];
 
 /** Known tri-site --dither RGB values per palette (avoids forced getComputedStyle on palette switch). */
@@ -39,6 +39,7 @@ const PALETTE_DITHER_RGB: Record<Palette, readonly [number, number, number]> = {
   night: [152, 160, 255], // #98a0ff
   black: [161, 161, 170], // #a1a1aa
   light: [82, 82, 91], // #52525b
+  peach: [199, 153, 115], // #c79973 warm terracotta-peach halftone
 };
 
 const tileCache = new Map<Palette, string>();

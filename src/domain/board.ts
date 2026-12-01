@@ -5,7 +5,7 @@ export const CARD_KINDS = ["html", "md", "diff", "shader", "x-post", "image"] as
 export const CardKind = Schema.Literals(CARD_KINDS);
 export type CardKind = typeof CardKind.Type;
 
-export const PALETTES = ["light", "black", "night"] as const;
+export const PALETTES = ["light", "peach", "black", "night"] as const;
 export const Palette = Schema.Literals(PALETTES);
 export type Palette = typeof Palette.Type;
 
@@ -17,6 +17,11 @@ export type Scope = typeof Scope.Type;
 export const MARK_STATUSES = ["open", "resolved"] as const;
 const MarkStatus = Schema.Literals(MARK_STATUSES);
 export type MarkStatus = typeof MarkStatus.Type;
+
+/** Sticky-note paper tone; absent means `default`. */
+export const MARK_TONES = ["default", "butter", "rose", "mist", "sage"] as const;
+export const MarkTone = Schema.Literals(MARK_TONES);
+export type MarkTone = typeof MarkTone.Type;
 
 /** Agent `seen_by` acknowledgements; agents never resolve. */
 export const ACK_STATUSES = ["seen", "working", "addressed"] as const;
@@ -114,6 +119,7 @@ export const MarkRecord = Schema.Struct({
   author: InstanceId,
   status: MarkStatus,
   text: Schema.String,
+  tone: Schema.optionalKey(MarkTone),
   target: MarkTarget,
   anchor: Point,
   strokes: Schema.Array(InkStroke),

@@ -25,7 +25,7 @@ import {
 } from "./cards.ts";
 import { requireScope } from "./feedback.ts";
 import { ingestXPosts } from "./ingest.ts";
-import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark } from "./marks.ts";
+import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
 
 type DeskPorts = GitBoardStore | CaptureService | XHydrator | DesignLinter | AuthStore | EventBus;
 
@@ -101,6 +101,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       listMarks: (query, caller) => run(listMarks(query, caller)),
       getMarkCropPng: (id) => run(getMarkCropPng(id)),
       createMark: (req, caller) => run(createMark(req, caller)),
+      updateMark: (id, req, caller) => run(updateMark(id, req, caller)),
       ackMark: (id, req, caller) => run(ackMark(id, req, caller)),
       resolveMark: (id, caller) => run(resolveMark(id, caller)),
       setPalette: (req, caller) => run(setPalette(req, caller)),

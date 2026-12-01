@@ -10,6 +10,7 @@ import {
   InstanceId,
   MarkId,
   MarkTarget,
+  MarkTone,
   Palette,
   Point,
   RoughShape,
@@ -93,12 +94,22 @@ type AckMarkRequest = typeof AckMarkRequest.Type;
 /** Human-only: the web UI's red pen posts strokes, shapes, and an optional margin note. */
 export const CreateMarkRequest = Schema.Struct({
   text: MarkText,
+  tone: Schema.optionalKey(MarkTone),
   target: MarkTarget,
   anchor: Point,
   strokes: Schema.Array(InkStroke),
   shapes: Schema.Array(RoughShape),
 });
 type CreateMarkRequest = typeof CreateMarkRequest.Type;
+
+/** Human-only: sticky-note edits from the web UI (text, tone, drag position, re-anchoring); omitted keys stay. */
+export const UpdateMarkRequest = Schema.Struct({
+  text: Schema.optionalKey(MarkText),
+  tone: Schema.optionalKey(MarkTone),
+  anchor: Schema.optionalKey(Point),
+  target: Schema.optionalKey(MarkTarget),
+});
+type UpdateMarkRequest = typeof UpdateMarkRequest.Type;
 
 /** Human-only: the dock's 3-dot palette switcher. */
 export const SetPaletteRequest = Schema.Struct({ palette: Palette });
@@ -131,6 +142,7 @@ export const DESK_EVENT_TYPES = [
   "card.placed",
   "card.reverted",
   "mark.created",
+  "mark.updated",
   "mark.acked",
   "mark.resolved",
   "palette.changed",
@@ -227,6 +239,8 @@ export interface DeskApiHandlers {
   readonly getMarkCropPng: (id: MarkId) => Promise<Uint8Array | null>;
   /** Human-only. */
   readonly createMark: (req: CreateMarkRequest, caller: Caller) => Promise<MarkSummaryView>;
+  /** Human-only. */
+  readonly updateMark: (id: MarkId, req: UpdateMarkRequest, caller: Caller) => Promise<MarkSummaryView | null>;
   readonly ackMark: (id: MarkId, req: AckMarkRequest, caller: Caller) => Promise<AckMarkResponse | null>;
   /** Human-only. */
   readonly resolveMark: (id: MarkId, caller: Caller) => Promise<MarkSummaryView | null>;
@@ -338,7 +352,7 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/openapi.json": { get: op("read", "OpenAPI 3.1 contract document") },
     "/v1/test-card": { post: op("write", "Idempotently create or reuse the welcome verification card") },
     "/v1/board": { get: op("read", "Board snapshot without card bodies: cards, edges, open marks, head, seq") },
-    "/v1/palette": { put: op("human", "Switch the active surface palette (light, black, night)") },
+    "/v1/palette": { put: op("human", "Switch the active surface palette (light, peach, black, night)") },
     "/v1/cards/{id}": {
       get: op("read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
       put: op("write", "Write a card with If-Match + Idempotency-Key after silent ds:validate"),
@@ -350,6 +364,9 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/marks": {
       get: op("read", "Red-pen marks filtered by status, card, and since cursor"),
       post: op("human", "Create a red-pen mark from strokes, shapes, and a margin note"),
+    },
+    "/v1/marks/{id}": {
+      patch: op("human", "Edit a sticky note's text, tone, anchor, or target; agent tokens receive 403"),
     },
     "/v1/marks/{id}/crop.png": { get: op("read", "2x PNG of the crimson strokes over the target card") },
     "/v1/marks/{id}/reply": { post: op("write", "Record seen_by (seen, working, addressed) with an optional reply") },
@@ -401,6 +418,7 @@ The sandbox injects the active palette as CSS variables. Use var(--token); never
 - Night (tri-site): --night #101028, --screen #0a0a1e, --ink #f2f2f2, --soft #adb0d0, --faint #7275a0, --rule #2a2c57, --blue #2f3cff, --blue-soft #98a0ff
 - Black (void): --void #09090b, --void-surface #111114, --void-rule #232329, --mark-human #f43f5e
 - Light: --ground-light #ffffff, --surface-light #f6f6f7, --ink-light #111113, --rule-light #e5e5ea, --mark-human-light #d62839
+- Cream Peach: --ground-peach #faf2e9, --surface-peach #fff9f2, --ink-peach #1f1915, --soft-peach #64574d, --faint-peach #9b8c80, --rule-peach #e8dacb, --blue #2f3cff, --blue-soft-peach #4f5bff, --mark-human-light #d62839
 
 ## Type
 - Display: "Geist Serif", "Newsreader", serif at weight 400 only, text-wrap: balance.

@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { isTone, leaderPath, nextNotePosition, NOTE_GAP, NOTE_W, noteOffsetAt, noteOffsetFromWire, notePosition, noteWire } from "./notes";
+
+const card = { x: 100, y: 50, w: 300, h: 200 };
+const frames = new Map([["hero", card]]);
+
+describe("notes", () => {
+  it("positions card-anchored notes relative to their card and free notes in world space", () => {
+    expect(notePosition({ cardId: "hero", note: { text: "", dx: 32, dy: 10 } }, frames)).toEqual({ x: 432, y: 60 });
+    expect(notePosition({ cardId: null, note: { text: "", dx: -40, dy: 900 } }, frames)).toEqual({ x: -40, y: 900 });
+    expect(notePosition({ cardId: "gone", note: { text: "", dx: 0, dy: 0 } }, frames)).toBeNull();
+    expect(notePosition({ cardId: "hero" }, frames)).toBeNull();
+  });
+
+  it("computes offsets for a drop point", () => {
+    expect(noteOffsetAt(card, { x: 450, y: 80 })).toEqual({ dx: 50, dy: 30 });
+    expect(noteOffsetAt(null, { x: 450, y: 80 })).toEqual({ dx: 450, dy: 80 });
+  });
+
+  it("round-trips notes through the wire anchor + target", () => {
+    const anchored = { cardId: "hero", note: { text: "x", dx: 24, dy: -8 } };
+    const wire = noteWire(anchored, card);
+    expect(wire).toEqual({ anchor: { x: 424, y: 42 }, target: { cardId: "hero", x: 100, y: 50, w: 300, h: 200 } });
+    expect(noteOffsetFromWire("hero", wire.anchor, wire.target)).toEqual({ dx: 24, dy: -8 });
+
+    const free = { cardId: null, note: { text: "x", dx: 12, dy: 34 } };
+    const freeWire = noteWire(free, null);
+    expect(freeWire).toEqual({ anchor: { x: 12, y: 34 }, target: { cardId: null, x: 12, y: 34, w: 0, h: 0 } });
+    expect(noteOffsetFromWire(null, freeWire.anchor, freeWire.target)).toEqual({ dx: 12, dy: 34 });
+  });
+
+  it("keeps legacy MarkDraft notes (empty target box) just right of the card", () => {
+    expect(noteOffsetFromWire("hero", { x: 0, y: 0 }, { x: 0, y: 0, w: 0, h: 0 })).toEqual({ dx: 32, dy: 0 });
+  });
+
+  it("draws a soft cubic leader into the note header", () => {
+    expect(leaderPath(card, { dx: 40, dy: 20 })).toBe("M 400 70 C 420 70, 420 84, 440 84");
+  });
+
+  it("spawns the Tab note one width plus a 16px gap to the right", () => {
+    expect(NOTE_GAP).toBe(16);
+    expect(nextNotePosition({ x: 10, y: 20 })).toEqual({ x: 10 + NOTE_W + 16, y: 20 });
+  });
+
+  it("recognizes the five sticky tones", () => {
+    expect(["default", "butter", "rose", "mist", "sage"].every(isTone)).toBe(true);
+    expect(isTone("neon")).toBe(false);
+  });
+});

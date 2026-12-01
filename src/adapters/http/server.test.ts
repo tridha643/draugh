@@ -405,6 +405,9 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect(
       await body(await call(base, "/v1/board/palette", { method: "PUT", json: { palette: "light" } })),
     ).toMatchObject({ palette: "light" });
+    expect(await body(await call(base, "/v1/palette", { method: "PUT", json: { palette: "peach" } }))).toMatchObject({
+      palette: "peach",
+    });
     expect((await call(base, "/v1/palette", { method: "PUT", json: { palette: "neon" } })).status).toBe(400);
   });
 
@@ -472,6 +475,38 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect((await call(base, "/v1/marks/m999/reply", { method: "POST", json: { status: "seen" } })).status).toBe(404);
     expect((await call(base, "/v1/marks/m999/resolve", { method: "POST" })).status).toBe(404);
     expect((await call(base, "/v1/marks/zzz/resolve", { method: "POST" })).status).toBe(400);
+  });
+
+  it("patches sticky notes for humans: 200 merge, 404 unknown, 400 invalid, 403 agents", async () => {
+    const { base } = await harness();
+    const created = await call(base, "/v1/marks", {
+      method: "POST",
+      json: {
+        text: "",
+        tone: "mist",
+        target: { cardId: null, x: 40, y: 50, w: 0, h: 0 },
+        anchor: { x: 40, y: 50 },
+        strokes: [],
+        shapes: [],
+      },
+    });
+    const { id } = await bodyAs<{ readonly id: string }>(created);
+    const patched = await call(base, `/v1/marks/${id}`, {
+      method: "PATCH",
+      json: { text: "brainstorm", tone: "butter", anchor: { x: 90, y: 60 } },
+    });
+    expect(patched.status).toBe(200);
+    expect(await body(patched)).toMatchObject({
+      id,
+      text: "brainstorm",
+      tone: "butter",
+      anchor: { x: 90, y: 60 },
+      target: { cardId: null },
+    });
+    expect((await call(base, "/v1/marks/m999", { method: "PATCH", json: { text: "x" } })).status).toBe(404);
+    expect((await call(base, `/v1/marks/${id}`, { method: "PATCH", json: { tone: "neon" } })).status).toBe(400);
+    const token = await enrollAgent(base, ["read", "write"]);
+    expect((await call(base, `/v1/marks/${id}`, { method: "PATCH", token, json: { text: "x" } })).status).toBe(403);
   });
 
   it("ingests X posts with the idempotency header", async () => {

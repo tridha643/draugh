@@ -42,6 +42,9 @@ const PATHS = {
   diagram: "M3.5 4 h5 v4 h-5 Z M11.5 12 h5 v4 h-5 Z M6 8 v6 h5.5",
   mermaid: "M3.5 4.5 h4.5 v3 h-4.5 Z M12 4.5 h4.5 v3 h-4.5 Z M7.8 12.5 h4.4 v3 h-4.4 Z M5.8 7.5 L10 12.5 M14.2 7.5 L10 12.5",
   wireframe: "M3.5 4.5 h13 v11 h-13 Z M3.5 8 h13 M6 10.5 h4 M6 12.8 h6.5",
+  pin: "M8 3.5 h4 l-0.5 4.5 l2.5 2.5 v1 h-8 v-1 l2.5 -2.5 Z M10 11.5 v5",
+  unpin: "M8 3.5 h4 l-0.5 4.5 l2.5 2.5 v1 h-8 v-1 l2.5 -2.5 Z M10 11.5 v5 M4 4 L16 16",
+  map: "M3.5 5 L8 3.5 L12 5 L16.5 3.5 V15 L12 16.5 L8 15 L3.5 16.5 Z M8 3.5 V15 M12 5 v11.5",
 } as const;
 
 export type IconName = keyof typeof PATHS;

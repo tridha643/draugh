@@ -53,6 +53,8 @@ function useLiveFrame(card: Card, onHeight: (h: number) => void) {
     frame.setAttribute("loading", "lazy");
     frame.title = card.title;
     frame.className = "artifact-frame";
+    // A palette switch posted while the frame was still loading is lost; re-send the current one on every load.
+    frame.addEventListener("load", () => frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*"));
     host.appendChild(frame);
     frameRef.current = frame;
     liveFrames.set(card.id, frame);

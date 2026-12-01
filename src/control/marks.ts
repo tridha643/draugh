@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery } from "../domain/api.ts";
+import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery, UpdateMarkRequest } from "../domain/api.ts";
 import type { MarkId, MarkRecord } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { markSummaryView } from "../domain/views.ts";
@@ -55,6 +55,7 @@ export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Typ
     author: caller.instance,
     status: "open",
     text: req.text,
+    ...(req.tone === undefined ? {} : { tone: req.tone }),
     target: req.target,
     anchor: req.anchor,
     strokes: req.strokes,
@@ -64,6 +65,18 @@ export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Typ
     resolvedAt: null,
   });
   yield* publishEvent("mark.created", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+  return markSummaryView(saved);
+});
+
+/** Merges a sticky-note edit onto the stored mark; omitted keys keep their current value. */
+export const updateMark = Effect.fn(function* (id: MarkId, req: typeof UpdateMarkRequest.Type, caller: Caller) {
+  yield* requireHuman(caller, "edit marks");
+  if (req.text !== undefined) yield* requireMarkText(req.text);
+  const store = yield* GitBoardStore;
+  const mark = yield* store.getMark(id);
+  if (mark === null) return null;
+  const saved = yield* store.saveMark({ ...mark, ...req });
+  yield* publishEvent("mark.updated", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
   return markSummaryView(saved);
 });
 

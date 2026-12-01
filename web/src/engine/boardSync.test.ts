@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, normalizeBoard, parseStreamMessage } from "./boardSync";
+import { applyEvent, normalizeBoard, parseStreamMessage, toMark } from "./boardSync";
 import { parseXUrl } from "../primitives/XPostCard";
 
 const wire = {
@@ -20,6 +20,15 @@ describe("boardSync", () => {
     expect(board.cards.every((c) => c.order.length > 0)).toBe(true);
     expect(board.edges).toEqual([{ id: "brief->hero", from: "brief", to: "hero" }]);
     expect(board.ink[0]?.markId).toBe("m1");
+  });
+
+  it("reads server sticky notes: card-anchored offsets, free-floating world positions, and tone", () => {
+    const anchored = toMark({ id: "m3", text: "hi", tone: "butter", target: { cardId: "hero", x: 10, y: 20, w: 300, h: 200 }, anchor: { x: 334, y: 28 } });
+    expect(anchored).toMatchObject({ id: "m3", label: "#m3", cardId: "hero", note: { text: "hi", dx: 24, dy: 8, tone: "butter" } });
+    const free = toMark({ id: "m4", text: "loose", tone: "neon", target: { cardId: null, x: 5, y: 6, w: 0, h: 0 }, anchor: { x: 5, y: 6 } });
+    expect(free).toEqual({ id: "m4", label: "#m4", cardId: null, status: "open", note: { text: "loose", dx: 5, dy: 6 } });
+    expect(toMark({ id: "m5", cardId: "", note: { text: "x", dx: 1, dy: 2 } })?.cardId).toBeNull();
+    expect(toMark({ markId: "m6" })).toBeNull();
   });
 
   it("skips x/y for a card being dragged but keeps w/h", () => {

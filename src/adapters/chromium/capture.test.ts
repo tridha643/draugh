@@ -147,6 +147,10 @@ describe("adapters/chromium/capture", () => {
 
   it("injects palette tokens into HTML cards and escapes non-HTML cards", () => {
     expect(cardMarkup(card(), "light")).toContain("<head><style>:root{--desk-ground:#ffffff");
+    expect(cardMarkup(card(), "peach")).toContain(
+      "<style>:root{--desk-ground:#faf2e9;--desk-surface:#fff9f2;--desk-ink:#1f1915;--desk-rule:#e8dacb;--desk-mark:#d62839}",
+    );
+    expect(markOverlaySvg(mark, "peach", cropBoxOf(mark.target))).toContain('stroke="#d62839"');
     expect(cardMarkup(card({ content: "<main>bare</main>" }), "night")).toMatch(
       /^<style>.*<\/style><main>bare<\/main>$/,
     );

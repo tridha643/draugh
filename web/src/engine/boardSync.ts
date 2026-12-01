@@ -3,6 +3,7 @@ import type { Board, Card, CardKind, ConnectionStatus, Edge, Frame, ImageContent
 import { PALETTES } from "../types";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
+import { isTone, noteOffsetFromWire, noteWire } from "./notes";
 
 export { FALLBACK_BOARD };
 
@@ -104,20 +105,29 @@ export function toCard(v: unknown, prev?: Card): Card | null {
   };
 }
 
-function toNote(v: Loose): MarkNoteData | undefined {
-  const note = isObj(v.note) ? v.note : null;
+/** Server marks carry a world `anchor` + `target` box; local/fallback marks carry `note: { dx, dy }` directly. */
+function wireOffset(v: Loose, cardId: string | null): { dx: number; dy: number } {
   const anchor = isObj(v.anchor) ? v.anchor : {};
-  const text = note ? str(note.text, "") : optStr(v.text);
-  if (text === undefined) return undefined;
-  return { text, dx: num(note?.dx ?? anchor.dx, 32), dy: num(note?.dy ?? anchor.dy, 0) };
+  const target = isObj(v.target) ? v.target : {};
+  const box = { x: num(target.x, 0), y: num(target.y, 0), w: num(target.w, 0), h: num(target.h, 0) };
+  return noteOffsetFromWire(cardId, { x: num(anchor.x, 0), y: num(anchor.y, 0) }, box);
 }
 
+function toNote(v: Loose, cardId: string | null): MarkNoteData | undefined {
+  const note = isObj(v.note) ? v.note : null;
+  const text = note ? str(note.text, "") : optStr(v.text);
+  if (text === undefined) return undefined;
+  const tone = isTone(note?.tone ?? v.tone) ? ((note?.tone ?? v.tone) as MarkNoteData["tone"]) : undefined;
+  const offset = note && typeof note.dx === "number" ? { dx: num(note.dx, 32), dy: num(note.dy, 0) } : wireOffset(v, cardId);
+  return { text, ...offset, ...(tone ? { tone } : {}) };
+}
+
+/** `cardId: null` (or `""`) is a free-floating sticky note. */
 export function toMark(v: unknown): Mark | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
   const target = isObj(v.target) ? v.target : {};
-  const cardId = str(v.cardId ?? target.cardId, "");
-  if (!cardId) return null;
-  return { id: v.id, label: str(v.label, `#${v.id}`), cardId, status: pick(v.status, MARK_STATUSES, "open"), note: toNote(v) };
+  const cardId = str(v.cardId ?? target.cardId, "") || null;
+  return { id: v.id, label: str(v.label, `#${v.id}`), cardId, status: pick(v.status, MARK_STATUSES, "open"), note: toNote(v, cardId) };
 }
 
 function markShapes(v: unknown): InkShape[] {
@@ -208,6 +218,16 @@ function upsertMark(board: Board, raw: unknown): Board | null {
   return { ...board, marks, ink };
 }
 
+/** Server marks win, but keep each note's stable React key and any not-yet-posted local sticky notes. */
+function mergeMarks(local: readonly Mark[], server: readonly Mark[]): Mark[] {
+  const keys = new Map(local.flatMap((m) => (m.clientKey ? [[m.id, m.clientKey] as const] : [])));
+  const merged = server.map((m) => {
+    const clientKey = keys.get(m.id);
+    return clientKey ? { ...m, clientKey } : m;
+  });
+  return [...merged, ...local.filter((m) => m.id.startsWith("local-"))];
+}
+
 /** Merge a freshly fetched server snapshot into local board state, preserving local ink and active drags. */
 export function mergeServerBoard(local: Board, server: Board, dragging: ReadonlySet<string>): Board {
   const prevById = new Map(local.cards.map((c) => [c.id, c]));
@@ -219,7 +239,7 @@ export function mergeServerBoard(local: Board, server: Board, dragging: Readonly
   );
   const serverInkIds = new Set(server.ink.map((s) => s.id));
   const ink = [...local.ink.filter((s) => !serverInkIds.has(s.id)), ...server.ink];
-  return { cards, frames: local.frames, edges: server.edges, marks: server.marks, ink, seq: Math.max(local.seq, server.seq) };
+  return { cards, frames: local.frames, edges: server.edges, marks: mergeMarks(local.marks, server.marks), ink, seq: Math.max(local.seq, server.seq) };
 }
 
 function applyKnown(board: Board, ev: DeskEvent, dragging: ReadonlySet<string>): Board | null {
@@ -345,6 +365,22 @@ export class DeskClient {
     } catch {
       return null;
     }
+  }
+
+  /** Sticky note → canonical `CreateMarkRequest` (works with or without a card). */
+  async postNote(mark: Mark, frame: Frame | null): Promise<Mark | null> {
+    const note = mark.note;
+    if (!note) return null;
+    const body = { text: note.text, ...(note.tone ? { tone: note.tone } : {}), ...noteWire(mark, frame), strokes: [], shapes: [] };
+    return toMark(await this.send("/v1/marks", "POST", body, { "Idempotency-Key": newKey() }));
+  }
+
+  /** `PATCH /v1/marks/:id` (human-only) with the note's full text, tone, and position; true on 200. */
+  async updateNote(mark: Mark, frame: Frame | null): Promise<boolean> {
+    const note = mark.note;
+    if (!note) return false;
+    const body = { text: note.text, tone: note.tone ?? "default", ...noteWire(mark, frame) };
+    return (await this.send(`/v1/marks/${encodeURIComponent(mark.id)}`, "PATCH", body)) !== null;
   }
 
   async resolveMark(id: string): Promise<boolean> {

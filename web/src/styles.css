@@ -1,4 +1,4 @@
-/* Desk — tri-site tokens. Three first-class surface palettes, switched by html[data-palette]. */
+/* Desk — tri-site tokens. Four first-class surface palettes, switched by html[data-palette]. */
 
 :root,
 :root[data-palette="night"] {
@@ -12,6 +12,7 @@
   --blue-soft: #98a0ff;
   --mark-human: #f43f5e;
   --lineage: var(--blue-soft);
+  --accent: var(--blue-soft);
   --dither: #98a0ff;
   --dither-opacity: 0.11;
   --chrome: color-mix(in srgb, var(--surface) 88%, transparent);
@@ -30,6 +31,7 @@
   --blue-soft: #98a0ff;
   --mark-human: #f43f5e;
   --lineage: var(--blue-soft);
+  --accent: var(--blue-soft);
   --dither: #a1a1aa;
   --dither-opacity: 0.08;
   --chrome: color-mix(in srgb, var(--surface) 90%, transparent);
@@ -48,6 +50,7 @@
   --blue-soft: #6366f1;
   --mark-human: #d62839;
   --lineage: var(--blue);
+  --accent: var(--blue);
   --dither: #52525b;
   --dither-opacity: 0.07;
   --chrome: color-mix(in srgb, var(--ground) 92%, transparent);
@@ -55,8 +58,33 @@
   color-scheme: light;
 }
 
+:root[data-palette="peach"] {
+  --ground: #faf2e9;
+  --surface: #fff9f2;
+  --ink: #1f1915;
+  --soft: #64574d;
+  --faint: #9b8c80;
+  --rule: #e8dacb;
+  --blue: #2f3cff;
+  --blue-soft: #4f5bff;
+  --mark-human: #d62839;
+  --lineage: var(--blue);
+  --accent: var(--blue);
+  --dither: #c79973;
+  --dither-opacity: 0.24;
+  --chrome: color-mix(in srgb, var(--surface) 90%, transparent);
+  --scrim: color-mix(in srgb, var(--ink) 26%, transparent);
+  color-scheme: light;
+}
+
 :root {
+  --mark: var(--mark-human);
+  --tone-butter: #f2c94c;
+  --tone-rose: #ef8fa3;
+  --tone-mist: #8fb4ec;
+  --tone-sage: #8fc79b;
   --swatch-light: #ffffff;
+  --swatch-peach: #faf2e9;
   --swatch-black: #09090b;
   --swatch-night: #101028;
   --sans: "Instrument Sans", "Geist", system-ui, sans-serif;
@@ -483,6 +511,7 @@ button {
   font-weight: 400;
 }
 .note-leader {
+  fill: none;
   stroke: var(--mark-human);
   stroke-width: 1.5;
   stroke-dasharray: 2 4;
@@ -491,45 +520,135 @@ button {
 }
 
 .mark-note {
+  --note-tone: var(--surface);
+  --note-paper: var(--surface);
+  --note-edge: var(--rule);
   position: absolute;
   left: 0;
   top: 0;
-  width: 240px;
-  color: var(--mark-human);
-  font: 400 22px/1.1 var(--hand);
+  width: 208px;
+  color: var(--ink);
+  font: 400 20px/1.15 var(--hand);
   contain: layout style;
+  outline: none;
+}
+.mark-note[data-tone="butter"] {
+  --note-tone: var(--tone-butter);
+}
+.mark-note[data-tone="rose"] {
+  --note-tone: var(--tone-rose);
+}
+.mark-note[data-tone="mist"] {
+  --note-tone: var(--tone-mist);
+}
+.mark-note[data-tone="sage"] {
+  --note-tone: var(--tone-sage);
+}
+.mark-note:not([data-tone="default"]) {
+  --note-paper: color-mix(in srgb, var(--note-tone) 22%, var(--surface));
+  --note-edge: color-mix(in srgb, var(--note-tone) 42%, var(--rule));
 }
 .mark-note__inner {
+  padding: 4px 10px 8px;
+  border: 1px solid var(--note-edge);
+  border-radius: var(--frame-radius);
+  background: var(--note-paper);
   opacity: 1;
   transform: scale(1);
   transform-origin: 0 0;
-  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out), border-color 120ms ease, background-color 160ms ease;
 
   @starting-style {
     opacity: 0;
     transform: scale(0.95);
   }
 }
+.mark-note[data-selected] .mark-note__inner {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
 .mark-note__head {
   display: flex;
   align-items: center;
   gap: 6px;
+  height: 26px;
+  cursor: grab;
+  touch-action: none;
+}
+.canvas[data-gesture="note-move"],
+.canvas[data-gesture="note-move"] .mark-note__head {
+  cursor: grabbing;
 }
 .mark-note__label {
-  font: 500 22px/1 var(--hand);
+  color: var(--mark-human);
+  font: 500 18px/1 var(--hand);
+}
+.mark-note__tones {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms var(--ease-out);
+}
+.mark-note:focus-within .mark-note__tones {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tone-swatch {
+  --swatch: var(--surface);
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 99px;
+  background: var(--swatch);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), border-color 120ms ease;
+}
+.tone-swatch[data-tone="butter"] {
+  --swatch: color-mix(in srgb, var(--tone-butter) 75%, var(--surface));
+}
+.tone-swatch[data-tone="rose"] {
+  --swatch: color-mix(in srgb, var(--tone-rose) 75%, var(--surface));
+}
+.tone-swatch[data-tone="mist"] {
+  --swatch: color-mix(in srgb, var(--tone-mist) 75%, var(--surface));
+}
+.tone-swatch[data-tone="sage"] {
+  --swatch: color-mix(in srgb, var(--tone-sage) 75%, var(--surface));
+}
+.tone-swatch[aria-checked="true"] {
+  border-color: var(--ink);
+}
+.tone-swatch:active {
+  transform: scale(0.9);
+}
+.tone-swatch:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 .mark-note__text {
-  margin-top: 2px;
+  display: block;
+  width: 100%;
   min-height: 24px;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: none;
+  overflow: hidden;
   outline: none;
   cursor: text;
   user-select: text;
   -webkit-user-select: text;
   text-wrap: pretty;
 }
-.mark-note__text:empty::before {
-  content: "write a note…";
-  opacity: 0.5;
+.mark-note__text::placeholder {
+  color: var(--faint);
 }
 .mark-note__resolve {
   display: grid;
@@ -796,8 +915,60 @@ button {
   translate: -50% 0;
   z-index: 20;
   display: grid;
-  min-width: 248px;
+  min-width: 264px;
+  max-height: min(68vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
+}
+.overflow-row {
+  display: grid;
+  grid-template-columns: 1fr 28px;
+  align-items: center;
+  gap: 2px;
+}
+.overflow-pin {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--frame-radius);
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+.overflow-row:hover .overflow-pin,
+.overflow-row:focus-within .overflow-pin,
+.overflow-pin[aria-pressed="true"] {
+  opacity: 1;
+}
+.overflow-pin[aria-pressed="true"] {
+  color: var(--accent);
+}
+.overflow-pin:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.overflow-pin:focus-visible,
+.overflow-reset:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.overflow-reset {
+  margin: 4px 0 0;
+  padding: 8px;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  background: transparent;
+  color: var(--soft);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.04em;
+  text-align: left;
+  cursor: pointer;
 }
 .overflow-item {
   display: grid;
@@ -831,6 +1002,10 @@ button {
 .overflow-item__kbd {
   font: 400 11px/1 var(--mono);
   color: var(--faint);
+}
+.overflow-section:first-child {
+  margin-top: 0;
+  border-top: 0;
 }
 .overflow-section {
   margin: 4px 0 0;
@@ -1045,6 +1220,9 @@ button {
 .palette-dot--light {
   background: var(--swatch-light);
 }
+.palette-dot--peach {
+  background: var(--swatch-peach);
+}
 .palette-dot--black {
   background: var(--swatch-black);
 }
@@ -1189,6 +1367,78 @@ button {
   touch-action: none;
 }
 
+/* ── minimap ─────────────────────────────────────────────────────────────── */
+
+.minimap {
+  position: fixed;
+  right: 16px;
+  bottom: 56px;
+  z-index: 10;
+  display: grid;
+  justify-items: end;
+}
+.minimap__map {
+  display: block;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  cursor: pointer;
+  touch-action: none;
+}
+.minimap__frame {
+  fill: none;
+  stroke: var(--faint);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.7;
+}
+.minimap__card {
+  fill: color-mix(in srgb, var(--soft) 38%, transparent);
+}
+.minimap__card[data-selected] {
+  fill: var(--accent);
+}
+.minimap__mark {
+  fill: var(--mark);
+}
+.minimap__view {
+  fill: color-mix(in srgb, var(--accent) 6%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1;
+  pointer-events: none;
+}
+.minimap__toggle {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: var(--chrome);
+  color: var(--soft);
+  cursor: pointer;
+  transition: color 120ms ease, transform 140ms var(--ease-out);
+}
+.minimap__toggle:active {
+  transform: scale(0.97);
+}
+.minimap__toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.minimap[data-open] .minimap__toggle {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  border-color: transparent;
+  background: transparent;
+}
+
 /* ── pointer-gated hover states (no sticky hover on touch devices) ───────── */
 
 @media (hover: hover) and (pointer: fine) {
@@ -1197,6 +1447,21 @@ button {
   }
   .mark-note:hover .mark-note__resolve {
     opacity: 1;
+  }
+  .mark-note__head:hover .mark-note__tones {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .tone-swatch:hover {
+    border-color: var(--soft);
+  }
+  .overflow-pin:hover:not(:disabled) {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+  }
+  .overflow-reset:hover,
+  .minimap__toggle:hover {
+    color: var(--ink);
   }
   .mark-note__resolve:hover {
     background: color-mix(in srgb, var(--mark-human) 14%, transparent);
@@ -1233,6 +1498,9 @@ button {
   }
   .palette-switcher {
     bottom: 64px;
+  }
+  .minimap {
+    bottom: 104px;
   }
   .dive {
     padding: 0;
@@ -1363,6 +1631,8 @@ button {
   .palette-dot,
   .rev-pill,
   .mark-note__resolve,
+  .tone-swatch,
+  .minimap__toggle,
   .overflow-menu,
   .overflow-item,
   .gen-dialog,
@@ -1393,7 +1663,9 @@ button {
   .zoom-readout:active,
   .palette-dot:active,
   .rev-pill:active,
-  .mark-note__resolve:active {
+  .mark-note__resolve:active,
+  .tone-swatch:active,
+  .minimap__toggle:active {
     transform: none;
   }
 }

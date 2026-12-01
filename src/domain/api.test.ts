@@ -7,6 +7,7 @@ import {
   BoardSnapshotQuery,
   CardHistoryQuery,
   CreateMarkRequest,
+  UpdateMarkRequest,
   DESIGN_GUIDE_MARKDOWN,
   DESIGN_RULE_IDS,
   DESK_EVENT_TYPES,
@@ -52,6 +53,7 @@ const HANDLER_NAMES = [
   "listMarks",
   "getMarkCropPng",
   "createMark",
+  "updateMark",
   "ackMark",
   "resolveMark",
   "setPalette",
@@ -65,7 +67,7 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(20);
+    expect(new Set(HANDLER_NAMES).size).toBe(21);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -166,7 +168,18 @@ describe("domain/api", () => {
     };
     expect(Schema.decodeUnknownSync(CreateMarkRequest)(mark)).toEqual(mark);
     expect(() => Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, text: "t".repeat(8_001) })).toThrow();
+    expect(Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, tone: "butter" })).toEqual({
+      ...mark,
+      tone: "butter",
+    });
+    expect(() => Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, tone: "neon" })).toThrow();
+    expect(Schema.decodeUnknownSync(UpdateMarkRequest)({})).toEqual({});
+    const edit = { text: "moved", tone: "sage", anchor: { x: 4, y: 8 }, target: mark.target };
+    expect(Schema.decodeUnknownSync(UpdateMarkRequest)(edit)).toEqual(edit);
+    expect(() => Schema.decodeUnknownSync(UpdateMarkRequest)({ text: "t".repeat(8_001) })).toThrow();
+    expect(() => Schema.decodeUnknownSync(UpdateMarkRequest)({ anchor: { x: "a", y: 0 } })).toThrow();
     expect(Schema.decodeUnknownSync(SetPaletteRequest)({ palette: "light" })).toEqual({ palette: "light" });
+    expect(Schema.decodeUnknownSync(SetPaletteRequest)({ palette: "peach" })).toEqual({ palette: "peach" });
     expect(() => Schema.decodeUnknownSync(SetPaletteRequest)({ palette: "sepia" })).toThrow();
 
     expect(
@@ -199,6 +212,7 @@ describe("domain/api", () => {
       "card.placed",
       "card.reverted",
       "mark.created",
+      "mark.updated",
       "mark.acked",
       "mark.resolved",
       "palette.changed",
@@ -236,6 +250,7 @@ describe("domain/api", () => {
       "POST /v1/ingest/x ingest",
       "GET /v1/marks read",
       "POST /v1/marks human",
+      "PATCH /v1/marks/{id} human",
       "GET /v1/marks/{id}/crop.png read",
       "POST /v1/marks/{id}/reply write",
       "POST /v1/marks/{id}/resolve human",

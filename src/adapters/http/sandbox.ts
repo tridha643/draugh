@@ -48,6 +48,13 @@ export const PALETTE_TOKENS = {
   "--surface-light": "#f6f6f7",
   "--ink-light": "#111113",
   "--rule-light": "#e5e5ea",
+  "--ground-peach": "#faf2e9",
+  "--surface-peach": "#fff9f2",
+  "--ink-peach": "#1f1915",
+  "--soft-peach": "#64574d",
+  "--faint-peach": "#9b8c80",
+  "--rule-peach": "#e8dacb",
+  "--blue-soft-peach": "#4f5bff",
 } as const;
 
 interface PaletteRoles {
@@ -70,6 +77,16 @@ const PALETTE_ROLES = {
     ink: "--ink-light",
     soft: "--faint",
     rule: "--rule-light",
+    accent: "--blue",
+    mark: "--mark-human-light",
+  },
+  peach: {
+    scheme: "light",
+    ground: "--ground-peach",
+    surface: "--surface-peach",
+    ink: "--ink-peach",
+    soft: "--soft-peach",
+    rule: "--rule-peach",
     accent: "--blue",
     mark: "--mark-human-light",
   },
@@ -97,7 +114,7 @@ const PALETTE_ROLES = {
 
 /**
  * T3 Code's `html_render` theme variables, pointed at the active Desk roles so a snippet
- * pasted from T3 Code renders natively in Light, Black, and Night.
+ * pasted from T3 Code renders natively in Light, Cream Peach, Black, and Night.
  */
 const T3_THEME_ALIASES = {
   "--background": "var(--desk-ground)",

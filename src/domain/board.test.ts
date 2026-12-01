@@ -11,6 +11,7 @@ import {
   CARD_KINDS,
   CardRecord,
   MARK_STATUSES,
+  MARK_TONES,
   MarkRecord,
   PALETTES,
   SCOPES,
@@ -25,10 +26,11 @@ import {
 describe("domain/board", () => {
   it("locks the v1 vocabularies", () => {
     expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "x-post", "image"]);
-    expect(PALETTES).toEqual(["light", "black", "night"]);
+    expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
     expect(SCOPES).toEqual(["read", "write", "ingest", "webhooks"]);
     expect(MARK_STATUSES).toEqual(["open", "resolved"]);
     expect(ACK_STATUSES).toEqual(["seen", "working", "addressed"]);
+    expect(MARK_TONES).toEqual(["default", "butter", "rose", "mist", "sage"]);
   });
 
   it("parses card ids as safe lowercase file stems", () => {

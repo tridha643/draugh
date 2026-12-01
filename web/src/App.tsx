@@ -17,9 +17,11 @@ import { DeepDiveModal } from "./components/DeepDiveModal";
 import { FrameLayer } from "./components/FrameLayer";
 import { GenerateDialog, type DialogMode } from "./components/GenerateDialog";
 import { LaserOverlay, type LaserOverlayHandle } from "./components/LaserOverlay";
+import { Minimap, type MinimapHandle } from "./components/Minimap";
 import type { OverflowAction } from "./components/OverflowMenu";
 import { ConnectorPorts, LineageLayer, SelectionOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
-import { arrowHead, edgeAt, lineagePath, noteAnchor, noteLeader, noteOffset } from "./engine/bindings";
+import { arrowHead, edgeAt, lineagePath, noteAnchor } from "./engine/bindings";
+import { leaderPath, nextNotePosition, NOTE_W, noteOffsetAt, notePosition } from "./engine/notes";
 import { edgeId } from "./engine/boardSync";
 import { applyWheel, cameraTransform, fitBounds, IDENTITY, panBy, resetZoom, screenToWorld, unionBounds, zoomLabel, zoomStep, type Camera, type Viewport } from "./engine/camera";
 import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, regionMark, snippetId, snippetTitle, textToDiagramPrompt, wireframePrompt } from "./engine/generate";
@@ -77,9 +79,9 @@ import { recognizeShape } from "./engine/shapeRecognizer";
 import { ArtifactCard, LOD_ZOOM } from "./primitives/ArtifactCard";
 import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
-import { MarkNote } from "./primitives/MarkNote";
+import { MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, XPostCard } from "./primitives/XPostCard";
-import type { Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, Palette, Point, RoughKind, Tool } from "./types";
+import type { Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
 import { useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -91,7 +93,7 @@ interface DragCardBinding {
 interface DragNoteBinding {
   readonly mark: Mark;
   readonly el: HTMLElement | null;
-  readonly leaderEl: SVGLineElement | null;
+  readonly leaderEl: SVGPathElement | null;
   readonly cardBase: Frame;
 }
 
@@ -174,7 +176,19 @@ type Gesture =
       inkEls: SVGElement[];
     }
   | { kind: "lasso"; points: Point[] }
-  | { kind: "laser" };
+  | { kind: "laser" }
+  | {
+      kind: "note-move";
+      id: string;
+      origin: Point;
+      /** Note top-left at press time, in world units. */
+      start: Point;
+      frame: Frame | null;
+      el: HTMLElement | null;
+      leaderEl: SVGPathElement | null;
+      moved: boolean;
+      at: Point;
+    };
 
 type TextDraft = { readonly x: number; readonly y: number };
 
@@ -230,13 +244,16 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-const NOTE_BOX = { w: 240, h: 72 };
+const NOTE_BOX = { w: NOTE_W, h: 72 };
+/** Note tool: clicks within this many screen px of a card anchor the note to it; farther out it floats free. */
+const NOTE_SNAP_PX = 24;
+const MARGIN_NOTE_GAP = 32;
 
 function boardBounds(board: Board): Bounds | null {
   const frames = new Map(board.cards.map((c) => [c.id, c.frame]));
   const notes = board.marks.flatMap((m) => {
-    const frame = frames.get(m.cardId);
-    return frame && m.note && m.status !== "resolved" ? [{ ...noteAnchor(frame, m.note), ...NOTE_BOX }] : [];
+    const at = m.status === "resolved" ? null : notePosition(m, frames);
+    return at ? [{ ...at, ...NOTE_BOX }] : [];
   });
   return unionBounds([...board.cards.map((c) => c.frame), ...board.ink.map(shapeBounds), ...notes]);
 }
@@ -244,16 +261,6 @@ function boardBounds(board: Board): Bounds | null {
 function nextMarkLabel(marks: readonly Mark[]): string {
   const n = marks.reduce((max, m) => Math.max(max, Number(/\d+/.exec(m.label)?.[0] ?? 0)), 0);
   return `#m${n + 1}`;
-}
-
-function nearestCard(cards: readonly Card[], p: Point): Card | null {
-  let best: Card | null = null;
-  let bestD = Infinity;
-  for (const c of cards) {
-    const d = Math.hypot(c.frame.x + c.frame.w / 2 - p.x, c.frame.y + c.frame.h / 2 - p.y);
-    if (d < bestD) [best, bestD] = [c, d];
-  }
-  return best;
 }
 
 /** Topmost card under `p`, else the topmost one whose frame padded by `pad` contains it. */
@@ -347,6 +354,7 @@ export function App(): ReactElement {
   });
   const worldRef = useRef<HTMLDivElement>(null);
   const bayerRef = useRef<BayerBackgroundHandle>(null);
+  const minimapRef = useRef<MinimapHandle>(null);
   const activeInkRef = useRef<ActiveInkOverlayHandle>(null);
   const selectionRef = useRef<SelectionOverlayHandle>(null);
   const laserRef = useRef<LaserOverlayHandle>(null);
@@ -367,6 +375,7 @@ export function App(): ReactElement {
   const [diveId, setDiveId] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [focusMark, setFocusMark] = useState<string | null>(null);
+  const [selectedNote, setSelectedNote] = useState<string | null>(null);
   const [toolLocked, setToolLocked] = useState(false);
   const [inkSelection, setInkSelection] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedFrame, setSelectedFrame] = useState<string | null>(null);
@@ -402,6 +411,7 @@ export function App(): ReactElement {
     const world = worldRef.current;
     if (world) world.style.transform = cameraTransform(cam);
     bayerRef.current?.syncCamera(cam);
+    minimapRef.current?.syncCamera(cam);
     const zBtn = zoomTextRef.current;
     if (zBtn) zBtn.textContent = zoomLabel(cam);
   }, []);
@@ -413,9 +423,16 @@ export function App(): ReactElement {
    * - Discrete actions (fit, keyboard/button zoom) update DOM and commit immediately.
    */
   const applyCamera = useCallback(
-    (next: Camera, immediateCommit: boolean) => {
+    (next: Camera, immediateCommit: boolean | "hold") => {
       cameraRef.current = next;
       flushCameraDom(next);
+      if (immediateCommit === "hold") {
+        // Minimap drag: DOM-only until its pointerup commits.
+        if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
+        cameraSettleRef.current = null;
+        setCameraMoving(true);
+        return;
+      }
       if (immediateCommit) {
         if (cameraSettleRef.current !== null) {
           clearTimeout(cameraSettleRef.current);
@@ -455,8 +472,8 @@ export function App(): ReactElement {
 
   const state = useBoardState(fitTo);
   const { board, client } = state;
-  const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge });
-  live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge };
+  const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote });
+  live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote };
 
   const showToast = useCallback((text: string) => {
     if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
@@ -488,8 +505,15 @@ export function App(): ReactElement {
   }, [viewportWorld]);
 
   const deleteSelection = useCallback((): boolean => {
-    const { selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, state: s } = live.current;
+    const { selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, selectedNote: noteId, state: s } = live.current;
     const present = s.present();
+    if (noteId) {
+      setSelectedNote(null);
+      // There is no mark delete on the server; a deleted sticky note is resolved (hidden) there.
+      s.commitBoard({ ...present, marks: present.marks.map((m) => (m.id === noteId ? { ...m, status: "resolved" } : m)) });
+      if (!noteId.startsWith("local-")) void s.client.resolveMark(noteId);
+      return true;
+    }
     let next = frameId ? deleteFrame(present, frameId) : present;
     if (inkIds.size > 0) next = deleteInk(next, inkIds);
     const cut = edge ? present.edges.find((e) => e.id === edge) : undefined;
@@ -633,6 +657,7 @@ export function App(): ReactElement {
       if (e.shiftKey && e.code === "Digit1") return fit();
       if (e.key === "Escape") {
         setEngaged(null);
+        setSelectedNote(null);
         setSelection(new Set());
         setInkSelection(new Set());
         setSelectedFrame(null);
@@ -937,11 +962,11 @@ export function App(): ReactElement {
 
     const noteBindings: DragNoteBinding[] = [];
     for (const m of base.marks) {
-      if (!m.note || m.status === "resolved" || !ids.has(m.cardId)) continue;
+      if (!m.note || m.status === "resolved" || m.cardId === null || !ids.has(m.cardId)) continue;
       const cardBase = frameMap.get(m.cardId);
       if (!cardBase) continue;
       const el = world.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(m.id)}"]`);
-      const leaderEl = world.querySelector<SVGLineElement>(`line[data-leader-mark="${CSS.escape(m.id)}"]`);
+      const leaderEl = world.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(m.id)}"]`);
       noteBindings.push({ mark: m, el, leaderEl, cardBase });
     }
 
@@ -991,13 +1016,7 @@ export function App(): ReactElement {
       const movedFrame: Frame = { x: n.cardBase.x + dx, y: n.cardBase.y + dy, w: n.cardBase.w, h: n.cardBase.h };
       const at = noteAnchor(movedFrame, n.mark.note);
       if (n.el) n.el.style.transform = `translate3d(${at.x}px, ${at.y}px, 0)`;
-      if (n.leaderEl) {
-        const { from, to } = noteLeader(movedFrame, n.mark.note);
-        n.leaderEl.setAttribute("x1", String(from.x));
-        n.leaderEl.setAttribute("y1", String(from.y));
-        n.leaderEl.setAttribute("x2", String(to.x));
-        n.leaderEl.setAttribute("y2", String(to.y + 14));
-      }
+      n.leaderEl?.setAttribute("d", leaderPath(movedFrame, n.mark.note));
     }
     if (session.edges.length > 0) {
       const headSize = 7 / z;
@@ -1187,12 +1206,21 @@ export function App(): ReactElement {
     setRigReadout(readout);
   };
 
+  /** On or near a card: an anchored margin note with a leader. On empty floor: a free-floating sticky note. */
   const startNote = (world: Point): void => {
     const present = state.present();
-    const card = cardAt(present.cards, world) ?? nearestCard(present.cards, world);
-    if (!card) return;
-    const mark: Mark = { id: newId("local"), label: nextMarkLabel(present.marks), cardId: card.id, status: "open", note: { text: "", ...noteOffset(card.frame, world) } };
+    const card = cardNear(present.cards, world, NOTE_SNAP_PX / cameraRef.current.z);
+    // A click on the card itself drops the note in the right margin at that height, so the leader stays readable.
+    const at = card && containsPoint(card.frame, world) ? { x: card.frame.x + card.frame.w + MARGIN_NOTE_GAP, y: world.y } : world;
+    const mark: Mark = {
+      id: newId("local"),
+      label: nextMarkLabel(present.marks),
+      cardId: card?.id ?? null,
+      status: "open",
+      note: { text: "", ...noteOffsetAt(card?.frame ?? null, at) },
+    };
     state.commitBoard({ ...present, marks: [...present.marks, mark] });
+    setSelectedNote(null);
     setFocusMark(mark.id);
     afterCreate();
   };
@@ -1220,6 +1248,7 @@ export function App(): ReactElement {
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (e.button === 2 || diveId) return;
+    if (selectedNote) setSelectedNote(null);
     const screen = localPoint(e);
     const world = screenToWorld(cameraRef.current, screen);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1229,7 +1258,11 @@ export function App(): ReactElement {
       return;
     }
     if (tool === "select") return startSelect(e, world);
-    if (tool === "note") return startNote(world);
+    if (tool === "note") {
+      // Keep the browser's mousedown focus change from blurring (and discarding) the fresh, auto-focused note.
+      e.preventDefault();
+      return startNote(world);
+    }
     if (tool === "text") {
       e.preventDefault();
       setTextDraft(world);
@@ -1309,6 +1342,8 @@ export function App(): ReactElement {
     }
     const world = screenToWorld(cameraRef.current, screen);
     switch (g.kind) {
+      case "note-move":
+        return dragNote(g, world);
       case "move":
         return dragMove(g, world);
       case "frame-move":
@@ -1403,6 +1438,7 @@ export function App(): ReactElement {
     if (g.kind === "frame-draw") return finishFrameDraw(g, screenToWorld(cameraRef.current, localPoint(e)));
     if (g.kind === "lasso") return finishLasso(g);
     if (g.kind === "laser") return;
+    if (g.kind === "note-move") return finishNoteMove(g);
     if (g.kind === "pan") {
       applyCamera(cameraRef.current, true);
       return;
@@ -1440,19 +1476,95 @@ export function App(): ReactElement {
   };
 
   // ── marks & text ──────────────────────────────────────────────────────────
-  const onNoteText = useCallback((id: string, text: string) => {
+  /** Sticky-note header press: drag moves the note (DOM-only until pointerup); a press without movement selects it. */
+  const noteHeadDown = (id: string, e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0 || spaceHeld) return;
+    const present = state.present();
+    const mark = present.marks.find((m) => m.id === id);
+    const at = mark ? notePosition(mark, frames) : null;
+    if (!mark || !at) return;
+    e.preventDefault();
+    rootRef.current?.setPointerCapture(e.pointerId);
+    const world = worldRef.current;
+    begin({
+      kind: "note-move",
+      id,
+      origin: screenToWorld(cameraRef.current, localPoint(e)),
+      start: at,
+      frame: mark.cardId === null ? null : (frames.get(mark.cardId) ?? null),
+      el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(id)}"]`) ?? null,
+      leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(id)}"]`) ?? null,
+      moved: false,
+      at,
+    });
+  };
+  const noteHeadRef = useRef(noteHeadDown);
+  noteHeadRef.current = noteHeadDown;
+  const onNoteHead = useCallback((id: string, e: ReactPointerEvent<HTMLDivElement>) => noteHeadRef.current(id, e), []);
+
+  const dragNote = (g: Extract<Gesture, { kind: "note-move" }>, world: Point): void => {
+    const dx = world.x - g.origin.x;
+    const dy = world.y - g.origin.y;
+    if (!g.moved && Math.hypot(dx, dy) * cameraRef.current.z < DRAG_SLOP_PX) return;
+    g.moved = true;
+    g.at = { x: g.start.x + dx, y: g.start.y + dy };
+    if (g.el) g.el.style.transform = `translate3d(${g.at.x}px, ${g.at.y}px, 0)`;
+    if (g.frame && g.leaderEl) g.leaderEl.setAttribute("d", leaderPath(g.frame, noteOffsetAt(g.frame, g.at)));
+  };
+
+  const finishNoteMove = (g: Extract<Gesture, { kind: "note-move" }>): void => {
+    if (!g.moved) {
+      setSelectedNote(g.id);
+      setSelection(new Set());
+      setInkSelection(new Set());
+      g.el?.focus({ preventScroll: true });
+      return;
+    }
+    const present = state.present();
+    const offset = noteOffsetAt(g.frame, g.at);
+    state.commitBoard({ ...present, marks: present.marks.map((m) => (m.id === g.id && m.note ? { ...m, note: { ...m.note, ...offset } } : m)) });
+  };
+
+  const onNoteInput = useCallback((id: string, text: string) => {
+    live.current.state.syncNote(id, text);
+  }, []);
+
+  /** Blur / ⌘Enter / Escape commit; Tab also spawns the next sticky note 16px to the right, same tone, focused. */
+  const onNoteCommit = useCallback((id: string, raw: string, via: NoteCommitVia) => {
     const s = live.current.state;
     const present = s.present();
     const mark = present.marks.find((m) => m.id === id);
     if (!mark?.note) return;
-    if (!text && id.startsWith("local-")) {
-      s.commitBoard({ ...present, marks: present.marks.filter((m) => m.id !== id) });
-      return;
+    const text = raw.trim();
+    let marks = present.marks;
+    if (!text && id.startsWith("local-")) marks = marks.filter((m) => m.id !== id);
+    else if (text !== mark.note.text) marks = marks.map((m) => (m.id === id && m.note ? { ...m, note: { ...m.note, text } } : m));
+    if (via === "tab") {
+      const cardFrames = new Map(present.cards.map((c) => [c.id, c.frame]));
+      const at = notePosition(mark, cardFrames);
+      const frame = mark.cardId === null ? null : (cardFrames.get(mark.cardId) ?? null);
+      if (at) {
+        const tone = mark.note.tone;
+        const spawned: Mark = {
+          id: newId("local"),
+          label: nextMarkLabel(marks),
+          cardId: frame ? mark.cardId : null,
+          status: "open",
+          note: { text: "", ...noteOffsetAt(frame, nextNotePosition(at)), ...(tone ? { tone } : {}) },
+        };
+        marks = [...marks, spawned];
+        setFocusMark(spawned.id);
+      }
+    } else {
+      setFocusMark((f) => (f === id ? null : f));
     }
-    const updated: Mark = { ...mark, note: { ...mark.note, text } };
-    s.commitBoard({ ...present, marks: present.marks.map((m) => (m.id === id ? updated : m)) });
-    if (id.startsWith("local-")) s.publishNote(updated);
-    setFocusMark(null);
+    if (marks !== present.marks) s.commitBoard({ ...present, marks });
+  }, []);
+
+  const onNoteTone = useCallback((id: string, tone: MarkTone) => {
+    const s = live.current.state;
+    const present = s.present();
+    s.commitBoard({ ...present, marks: present.marks.map((m) => (m.id === id && m.note ? { ...m, note: { ...m.note, tone } } : m)) });
   }, []);
 
   const onResolve = useCallback((id: string) => {
@@ -1500,6 +1612,7 @@ export function App(): ReactElement {
   }, []);
 
   const onCloseDive = useCallback(() => setDiveId(null), []);
+  const onMinimapCamera = useCallback((cam: Camera, commit: boolean) => applyCamera(cam, commit || "hold"), [applyCamera]);
 
   const choosePalette = state.choosePalette;
   const onPalette = useCallback(
@@ -1587,8 +1700,21 @@ export function App(): ReactElement {
           <ActiveInkOverlay ref={activeInkRef} />
           <div className="notes-layer">
             {board.marks.map((m) => {
-              const frame = frames.get(m.cardId);
-              return frame ? <MarkNote key={m.id} mark={m} frame={frame} autoFocus={focusMark === m.id} onText={onNoteText} onResolve={onResolve} /> : null;
+              const at = notePosition(m, frames);
+              return at ? (
+                <MarkNote
+                  key={m.clientKey ?? m.id}
+                  mark={m}
+                  at={at}
+                  autoFocus={focusMark === m.id}
+                  selected={selectedNote === m.id}
+                  onInput={onNoteInput}
+                  onCommit={onNoteCommit}
+                  onResolve={onResolve}
+                  onTone={onNoteTone}
+                  onHeadPointerDown={onNoteHead}
+                />
+              ) : null;
             })}
             {textDraft && <TextDraftInput at={textDraft} z={camera.z} onDone={onTextDone} />}
           </div>
@@ -1655,6 +1781,16 @@ export function App(): ReactElement {
         onRedo={onRedoBtn}
         canUndo={state.canUndo}
         canRedo={state.canRedo}
+      />
+      <Minimap
+        ref={minimapRef}
+        cards={board.cards}
+        frames={board.frames}
+        marks={board.marks}
+        selection={selection}
+        camera={camera}
+        viewport={viewport}
+        onCamera={onMinimapCamera}
       />
       <PaletteSwitcher palette={state.palette} onPalette={onPalette} status={state.status} />
       {diveCard && <DeepDiveModal card={diveCard} palette={state.palette} client={client} onClose={onCloseDive} onMark={onDiveMark} />}
