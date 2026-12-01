@@ -1,6 +1,17 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Effect, Fiber, Schema } from "effect";
-import { describe, expect, it } from "vitest";
-import { CardId, InstanceId, MarkId, baseVersionOf, type CardRecord, type MarkRecord } from "../../domain/board.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  CardId,
+  InstanceId,
+  MarkId,
+  TweetId,
+  baseVersionOf,
+  type CardRecord,
+  type MarkRecord,
+} from "../../domain/board.ts";
 import type { CaptureServiceShape } from "../../ports/capture.ts";
 import {
   cardMarkup,
@@ -11,6 +22,7 @@ import {
   type PageRenderer,
   type RenderJob,
 } from "./capture.ts";
+import { X_PROFILE_FILES, copyXProfile, type XShot } from "./x-snapshot.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
 const bytes = (label: string): Uint8Array => new TextEncoder().encode(label);
@@ -178,5 +190,88 @@ describe("adapters/chromium/capture", () => {
     expect(crop).toContain('sandbox="allow-scripts" srcdoc="&lt;!doctype html&gt;');
     expect(crop).toContain('stroke="#f43f5e"');
     expect(markCropMarkup(mark, null, "night")).not.toContain("<iframe");
+  });
+});
+
+describe("adapters/chromium captureXPost", () => {
+  const tweet = Schema.decodeSync(TweetId)("2087881946475216931");
+  const url = "https://x.com/infinterenders/status/2087881946475216931";
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const temp = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-xcap-"));
+    dirs.push(dir);
+    return dir;
+  };
+  const shot: XShot = { png: bytes("png-2x"), width: 598, height: 860 };
+
+  it("saves the shot as /a/x-<id>.png in the assets dir and passes the profile, url, and palette", async () => {
+    const profile = temp();
+    const assets = join(temp(), "assets");
+    const calls: Array<ReadonlyArray<string>> = [];
+    const service = await run(
+      makeCaptureService({
+        xProfileDir: profile,
+        assetsDir: assets,
+        shootX: async (dir, target, palette) => {
+          calls.push([dir, target, palette]);
+          return shot;
+        },
+      }),
+    );
+    expect(await run(service.captureXPost(tweet, url, "peach"))).toEqual({
+      url: `/a/x-${tweet}.png`,
+      width: 598,
+      height: 860,
+    });
+    expect(calls).toEqual([[profile, url, "peach"]]);
+    expect(decode(readFileSync(join(assets, `x-${tweet}.png`)))).toBe("png-2x");
+  });
+
+  it("returns null without a profile, assets dir, or existing profile, and when the shot fails", async () => {
+    const shootX = async (): Promise<XShot> => shot;
+    const assets = temp();
+    const none = await run(makeCaptureService({ xProfileDir: null, assetsDir: assets, shootX }));
+    expect(await run(none.captureXPost(tweet, url, "night"))).toBeNull();
+    const noAssets = await run(makeCaptureService({ xProfileDir: temp(), shootX }));
+    expect(await run(noAssets.captureXPost(tweet, url, "night"))).toBeNull();
+    const missing = await run(makeCaptureService({ xProfileDir: join(assets, "nope"), assetsDir: assets, shootX }));
+    expect(await run(missing.captureXPost(tweet, url, "night"))).toBeNull();
+    const failing = await run(
+      makeCaptureService({
+        xProfileDir: temp(),
+        assetsDir: assets,
+        shootX: async () => {
+          throw new Error("signed out");
+        },
+      }),
+    );
+    expect(await run(failing.captureXPost(tweet, url, "night"))).toBeNull();
+    expect(await run(makeCaptureService().pipe(Effect.flatMap((s) => s.captureXPost(tweet, url, "night"))))).toBeNull();
+  });
+
+  it("copies only the sign-in files of the profile into a fresh temp dir", () => {
+    const profile = temp();
+    mkdirSync(join(profile, "Default", "Local Storage"), { recursive: true });
+    writeFileSync(join(profile, "Local State"), "state");
+    writeFileSync(join(profile, "Default", "Cookies"), "cookies");
+    writeFileSync(join(profile, "Default", "Local Storage", "leveldb"), "ls");
+    writeFileSync(join(profile, "Default", "History"), "private");
+    writeFileSync(join(profile, "SingletonLock"), "lock");
+    const copy = copyXProfile(profile);
+    try {
+      expect(copy).not.toBe(profile);
+      expect(readFileSync(join(copy, "Local State"), "utf8")).toBe("state");
+      expect(readFileSync(join(copy, "Default", "Cookies"), "utf8")).toBe("cookies");
+      expect(readFileSync(join(copy, "Default", "Local Storage", "leveldb"), "utf8")).toBe("ls");
+      expect(existsSync(join(copy, "Default", "History"))).toBe(false);
+      expect(existsSync(join(copy, "SingletonLock"))).toBe(false);
+      expect(existsSync(join(copy, "Default", "IndexedDB"))).toBe(false);
+      expect(X_PROFILE_FILES).toContain("Default/Cookies-journal");
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   });
 });

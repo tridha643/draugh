@@ -28,12 +28,26 @@ export const SECONDARY_TOOLS: readonly ToolSpec[] = [
   { tool: "erase", icon: "erase", label: "Erase", key: "E" },
 ];
 
+/** Excalidraw number row; `9` opens Insert Image and is handled by the canvas. */
+export const NUMBER_TOOL_KEYS: ReadonlyMap<string, Tool> = new Map([
+  ["1", "select"],
+  ["2", "rect"],
+  ["3", "diamond"],
+  ["4", "oval"],
+  ["5", "arrow"],
+  ["6", "line"],
+  ["7", "pen"],
+  ["8", "text"],
+  ["0", "erase"],
+]);
+
 /** Single-key shortcuts, including overflow tools that have no dock button. */
 export const TOOL_KEYS: ReadonlyMap<string, Tool> = new Map([
   ...[...CORE_TOOLS, ...SECONDARY_TOOLS].map((t) => [t.key.toLowerCase(), t.tool] as const),
   ["f", "frame"],
   ["k", "laser"],
   ["b", "bucket"],
+  ...NUMBER_TOOL_KEYS,
 ]);
 
 const OVERFLOW_SPECS: readonly ToolSpec[] = [
@@ -513,7 +527,7 @@ export const PaletteSwitcher = memo(function PaletteSwitcher({
 }): ReactElement {
   const tip = useTooltipGroup();
   return (
-    <div className="palette-switcher" role="radiogroup" aria-label="Surface palette">
+    <div className="palette-switcher" data-toolbar-avoid="" role="radiogroup" aria-label="Surface palette">
       {PALETTES.map((p) => (
         <span key={p} className="dock-slot">
           <button

@@ -47,6 +47,11 @@ export interface GitBoardStoreShape {
     patch: PatchFrameRequest,
     author: InstanceId,
   ) => Effect.Effect<CardRecord | null, InternalError>;
+  /** Removes the card file, the card, and every edge touching it in one commit; `deleted: false` when unknown. */
+  readonly deleteCard: (
+    id: CardId,
+    author: InstanceId,
+  ) => Effect.Effect<{ readonly deleted: boolean; readonly seq: number }, InternalError>;
   readonly history: (id: CardId, limit: number) => Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError>;
   readonly revertCard: (input: RevertCardInput) => Effect.Effect<CardRecord | null, ConflictError | InternalError>;
   /** Inserts or replaces a mark and assigns it the next `seq`. */

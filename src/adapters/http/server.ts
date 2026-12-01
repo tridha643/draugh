@@ -521,6 +521,9 @@ const patchFrame = async (ctx: AuthedCtx): Promise<void> => {
   );
 };
 
+const deleteCard = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.handlers.deleteCard(cardIdParam(ctx), ctx.caller));
+
 const cardHistory = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const query = decodeOrThrow(CardHistoryQuery, queryRecord(ctx.url, ["limit"]), "history query");
@@ -930,6 +933,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("POST", "/v1/marks", "human", createMark),
   authed("PATCH", "/v1/marks/:id", "human", updateMark),
   authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),
+  authed("DELETE", "/v1/cards/:id", "human", deleteCard),
   authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF)),
   authed("POST", "/mcp", "read", mcp),
   authed("GET", "/v1/board", "read", board),

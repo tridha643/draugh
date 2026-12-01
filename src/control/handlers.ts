@@ -13,6 +13,7 @@ import { XHydrator } from "../ports/hydrator.ts";
 import { DesignLinter } from "../ports/linter.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import {
+  deleteCard,
   getBoardSnapshot,
   getCardHistory,
   getCardPng,
@@ -97,6 +98,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       patchCardFrame: (id, req, caller) => run(placeCard(id, req, caller)),
       cardHistory: (id, query) => run(getCardHistory(id, query)),
       revertCard: (req, caller) => run(revertCard(req, caller)),
+      deleteCard: (id, caller) => run(deleteCard(id, caller)),
       ingestX: (req, caller) => run(ingestXPosts(req, caller)),
       listMarks: (query, caller) => run(listMarks(query, caller)),
       getMarkCropPng: (id) => run(getMarkCropPng(id)),

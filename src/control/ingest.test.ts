@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   agentCaller,
   humanCaller,
+  makeCard,
+  makeFakeCapture,
   makeFakeEventBus,
   makeFakeGitStore,
   makeFakeHydrator,
@@ -11,15 +13,20 @@ import {
   tid,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
-import { baseVersionOf } from "../domain/board.ts";
+import { baseVersionOf, type CardRecord } from "../domain/board.ts";
 import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
 import type { XPostSnapshot } from "../ports/hydrator.ts";
-import { ingestXPosts } from "./ingest.ts";
+import { ingestXPosts, placeNewCard } from "./ingest.ts";
 
 const ingester: Caller = { ...agentCaller, scopes: new Set(["read", "write", "ingest"]) };
 
-const harness = (posts: ReadonlyArray<XPostSnapshot>) => {
-  const git = makeFakeGitStore({ marks: [makeMark("m1", { seq: 1 })] });
+interface HarnessOptions {
+  readonly cards?: ReadonlyArray<CardRecord>;
+  readonly xShot?: { readonly width: number; readonly height: number } | null;
+}
+
+const harness = (posts: ReadonlyArray<XPostSnapshot>, opts: HarnessOptions = {}) => {
+  const git = makeFakeGitStore({ cards: opts.cards ?? [], marks: [makeMark("m1", { seq: 1 })] });
   const commits: CommitCardInput[] = [];
   const recordingGit = Layer.succeed(GitBoardStore, {
     ...git.shape,
@@ -30,12 +37,13 @@ const harness = (posts: ReadonlyArray<XPostSnapshot>) => {
   });
   const bus = makeFakeEventBus();
   const hydrator = makeFakeHydrator(posts);
-  const layer = Layer.mergeAll(recordingGit, bus.layer, hydrator.layer);
+  const capture = makeFakeCapture("ready", opts.xShot ?? null);
+  const layer = Layer.mergeAll(recordingGit, bus.layer, hydrator.layer, capture.layer);
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
     Effect.runPromise(Effect.provide(effect, layer));
   const fail = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
     Effect.runPromise(Effect.provide(Effect.flip(effect), layer));
-  return { git, bus, hydrator, commits, run, fail };
+  return { git, bus, hydrator, capture, commits, run, fail };
 };
 
 describe("control/ingest ingestXPosts", () => {
@@ -72,6 +80,26 @@ describe("control/ingest ingestXPosts", () => {
     ]);
   });
 
+  it("stores the 2x X shot on the snapshot and places new cards right of the rightmost card", async () => {
+    const welcome = makeCard("welcome", { frame: { x: 0, y: 0, w: 640, h: 480, zIndex: 0 } });
+    const { run, commits, capture } = harness([makeXPostSnapshot("111"), makeXPostSnapshot("222")], {
+      cards: [welcome],
+      xShot: { width: 598, height: 860 },
+    });
+    await run(ingestXPosts({ refs: ["111", "222"], idempotencyKey: "s" }, ingester));
+    expect(capture.xShots).toEqual(["111", "222"]);
+    expect(JSON.parse(commits[0]?.content ?? "")).toEqual({
+      ...makeXPostSnapshot("111"),
+      snapshotUrl: "/a/x-111.png",
+      snapshotWidth: 598,
+      snapshotHeight: 860,
+    });
+    expect(commits.map((c) => c.frame)).toEqual([
+      { x: 672, y: 40, w: 440, h: 560, zIndex: 0 },
+      { x: 1144, y: 40, w: 440, h: 560, zIndex: 0 },
+    ]);
+  });
+
   it("hydrates threads on request and titles articles by their headline", async () => {
     const thread = [{ id: tid("12"), authorHandle: "bob", text: "next" }];
     const post = makeXPostSnapshot("11", { authorHandle: null, articleTitle: "Essay", thread });
@@ -101,6 +129,15 @@ describe("control/ingest ingestXPosts", () => {
     expect(second.commits.at(-1)?.baseVersion).toBe(baseVersionOf(commits[0]?.content ?? ""));
   });
 
+  it("keeps the stored frame when re-ingesting an existing card", async () => {
+    const { run, commits, git } = harness([makeXPostSnapshot("111", { text: "new" })], {
+      cards: [makeCard("x-111", { kind: "x-post", content: "{}", frame: { x: 5, y: 6, w: 7, h: 8, zIndex: 0 } })],
+    });
+    await run(ingestXPosts({ refs: ["111"], idempotencyKey: "r" }, ingester));
+    expect(commits.map((c) => c.frame)).toEqual([undefined]);
+    expect((await Effect.runPromise(git.shape.getCard(commits[0]!.id)))?.frame).toMatchObject({ x: 5, y: 6 });
+  });
+
   it("400s with per-ref issues when no ref parses", async () => {
     const { fail, hydrator } = harness([]);
     const error = await fail(ingestXPosts({ refs: ["nope", "x.com/a"], idempotencyKey: "k" }, ingester));
@@ -127,5 +164,23 @@ describe("control/ingest ingestXPosts", () => {
     expect((await fail(ingestXPosts({ refs: ["1"], idempotencyKey: "k" }, agentCaller)))._tag).toBe("ForbiddenError");
     const human = harness([makeXPostSnapshot("1")]);
     expect((await human.run(ingestXPosts({ refs: ["1"], idempotencyKey: "k" }, humanCaller))).cards).toHaveLength(1);
+  });
+});
+
+describe("control/ingest placeNewCard", () => {
+  const at = (x: number, w: number) => makeCard(`c${x}`, { frame: { x, y: 300, w, h: 100, zIndex: 0 } });
+
+  it("starts at (60, 60) on an empty board with the no-shot fallback size", () => {
+    expect(placeNewCard([], null)).toEqual({ x: 60, y: 60, w: 420, h: 300, zIndex: 0 });
+  });
+
+  it("lands 32px right of the rightmost card edge at y 40", () => {
+    expect(placeNewCard([at(900, 100), at(-50, 2000)], null)).toEqual({ x: 1982, y: 40, w: 420, h: 300, zIndex: 0 });
+  });
+
+  it("matches the shot aspect ratio at 440px wide, clamped to 240-560", () => {
+    expect(placeNewCard([], { url: "/a/x.png", width: 600, height: 450 })).toMatchObject({ w: 440, h: 330 });
+    expect(placeNewCard([], { url: "/a/x.png", width: 600, height: 100 })).toMatchObject({ h: 240 });
+    expect(placeNewCard([], { url: "/a/x.png", width: 600, height: 2000 })).toMatchObject({ h: 560 });
   });
 });

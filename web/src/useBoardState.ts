@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyEvent, createInkQueue, DeskClient, mergeServerBoard, type DeskEvent } from "./engine/boardSync";
+import { applyEvent, createInkQueue, DeskClient, mergeServerBoard, removeCards, type DeskEvent } from "./engine/boardSync";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { postPalette } from "./primitives/ArtifactCard";
-import { PALETTES, type Board, type ConnectionStatus, type Frame, type InkShape, type Mark, type Palette } from "./types";
+import { PALETTES, type Board, type Card, type ConnectionStatus, type Frame, type InkShape, type Mark, type Palette } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
@@ -143,6 +143,21 @@ export function useBoardState(onLoaded: (board: Board) => void) {
     if (draftRef.current) setDraft(fn(draftRef.current));
   }, [setDraft, setHistory]);
 
+  /**
+   * Cards leave every history snapshot (⌘Z must not resurrect what the server deleted), then
+   * `DELETE /v1/cards/:id` runs for each server card; local-only placeholders never hit the network.
+   */
+  const deleteCards = useCallback((ids: ReadonlySet<string>) => {
+    if (ids.size === 0) return;
+    applyRemote((b) => removeCards(b, ids));
+    for (const id of ids) if (!id.startsWith("x-pending-")) void client.deleteCard(id);
+  }, [applyRemote, client]);
+
+  /** Outside undo history: optimistic placeholders that the server's card replaces. */
+  const addTransientCard = useCallback((card: Card) => {
+    applyRemote((b) => (b.cards.some((c) => c.id === card.id) ? b : { ...b, cards: [...b.cards, card] }));
+  }, [applyRemote]);
+
   const reload = useCallback(async () => {
     const result = await client.loadBoard();
     setHistory(createHistory(result.board));
@@ -238,6 +253,8 @@ export function useBoardState(onLoaded: (board: Board) => void) {
     status,
     queueInk,
     syncNote,
+    deleteCards,
+    addTransientCard,
     reload,
     /** Merge the server board in place; SSE never echoes this browser's own writes back to it. */
     refresh: refreshRemote,

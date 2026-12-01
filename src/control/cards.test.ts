@@ -20,6 +20,7 @@ import { toApiErrorEnvelope } from "../ports/errors.ts";
 import { loadTriSiteRules, validateDesign } from "../adapters/linter/ds-validate.ts";
 import {
   WELCOME_CARD_HTML,
+  deleteCard,
   getBoardSnapshot,
   getCardHistory,
   getCardPng,
@@ -291,6 +292,35 @@ describe("control/cards placeCard", () => {
     expect(await run(placeCard(cid("nope"), { x: 1 }, agentCaller))).toBeNull();
     expect(bus.log).toEqual([]);
     expect((await fail(placeCard(cid("nope"), {}, readOnly)))._tag).toBe("ForbiddenError");
+  });
+});
+
+describe("control/cards deleteCard", () => {
+  it("lets humans delete a card with its edges and publishes card.deleted", async () => {
+    const { run, bus, git } = harness({ cards: [makeCard("a"), makeCard("b")] });
+    await run(placeCard(cid("b"), { edges: [{ from: cid("a"), to: cid("b") }] }, agentCaller));
+    bus.log.length = 0;
+    expect(await run(deleteCard(cid("a"), humanCaller))).toEqual({ deleted: true, seq: 3 });
+    const snap = await run(git.shape.snapshot());
+    expect(snap.cards.map((c) => c.id)).toEqual(["b"]);
+    expect(snap.edges).toEqual([]);
+    expect(bus.log).toEqual([
+      expect.objectContaining({ type: "card.deleted", seq: 3, cardId: "a", markId: null, instance: "tri@mac" }),
+    ]);
+  });
+
+  it("404s for an unknown card without publishing, and 403s for agents", async () => {
+    const { fail, bus, git } = harness({ cards: [makeCard("a")] });
+    expect(await fail(deleteCard(cid("nope"), humanCaller))).toMatchObject({
+      _tag: "NotFoundError",
+      message: "card nope not found",
+    });
+    expect(await fail(deleteCard(cid("a"), agentCaller))).toMatchObject({
+      _tag: "ForbiddenError",
+      message: "Only humans may delete cards.",
+    });
+    expect(bus.log).toEqual([]);
+    expect((await Effect.runPromise(git.shape.snapshot())).cards).toHaveLength(1);
   });
 });
 

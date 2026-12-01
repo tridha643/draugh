@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, normalizeBoard, parseStreamMessage, toMark } from "./boardSync";
+import { applyEvent, normalizeBoard, oldestFirst, parseStreamMessage, removeCards, toMark, toXPost } from "./boardSync";
 import { parseXUrl } from "../primitives/XPostCard";
 
 const wire = {
@@ -58,5 +58,46 @@ describe("boardSync", () => {
     expect(parseXUrl(" https://twitter.com/someone/status/1874402211?s=20 ")).toBe("https://x.com/someone/status/1874402211");
     expect(parseXUrl("https://x.com/i/article/1874402211")).toBe("https://x.com/i/article/1874402211");
     expect(parseXUrl("https://example.com/status/123456")).toBeNull();
+  });
+
+  it("orders newest-first history oldest → newest so the last revision is the latest", () => {
+    const revs = [
+      { label: "v3", sha: "c" },
+      { label: "v2", sha: "b" },
+      { label: "v1", sha: "a" },
+    ];
+    expect(oldestFirst(revs).map((r) => r.label)).toEqual(["v1", "v2", "v3"]);
+    expect(oldestFirst([{ label: "b", sha: "2" }, { label: "a", sha: "1" }]).map((r) => r.sha)).toEqual(["1", "2"]);
+  });
+
+  it("removes cards with every edge touching them", () => {
+    const { board } = normalizeBoard(wire);
+    const next = removeCards(board, new Set(["hero"]));
+    expect(next.cards.map((c) => c.id)).toEqual(["brief"]);
+    expect(next.edges).toEqual([]);
+    expect(removeCards(next, new Set(["ghost"]))).toBe(next);
+  });
+
+  it("reads X media, the full article body, and only same-origin /a/ snapshots", () => {
+    const post = toXPost({
+      url: "https://x.com/a/status/1",
+      authorHandle: "a",
+      text: "hi",
+      articleTitle: "Essay",
+      articleMarkdown: "# Essay\n\nBody",
+      mediaUrls: ["https://pbs.twimg.com/1.jpg", "javascript:alert(1)", 4],
+      snapshotUrl: "/a/x-1.png",
+      snapshotWidth: 598,
+      snapshotHeight: 860,
+    });
+    expect(post).toMatchObject({
+      article: { title: "Essay", markdown: "# Essay\n\nBody" },
+      mediaUrls: ["https://pbs.twimg.com/1.jpg"],
+      snapshot: { url: "/a/x-1.png", width: 598, height: 860 },
+    });
+    expect(toXPost({ snapshotUrl: "https://evil.example/x.png", snapshotWidth: 1, snapshotHeight: 1 })?.snapshot).toBeUndefined();
+    const article = toXPost({ text: "https://x.com/i/article/123", articleTitle: "T", articleMarkdown: "Intro **bold**\n\n# Head\n\n- [link](https://a.b) item" });
+    expect(article?.text).toBe("");
+    expect(article?.article?.excerpt).toBe("Intro bold Head link item");
   });
 });

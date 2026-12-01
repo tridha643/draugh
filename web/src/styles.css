@@ -214,11 +214,15 @@ button {
   overflow: visible;
   pointer-events: none;
 }
+/*
+ * Stacking: floor 0 → frames/lineage 1 → cards 2 → ink 3 → sticky notes 4 → selection/rig/ports/laser 5
+ * → dock/view controls/minimap/palette 12 → selection toolbar 18 → popovers & tooltips 25 → modals 40.
+ */
 .frames-layer {
   position: absolute;
   left: 0;
   top: 0;
-  z-index: 0;
+  z-index: 1;
 }
 .canvas-frame {
   position: absolute;
@@ -267,7 +271,7 @@ button {
 }
 
 .layer--lineage {
-  z-index: 0;
+  z-index: 1;
   fill: none;
   stroke: var(--lineage);
   stroke-linecap: round;
@@ -277,14 +281,14 @@ button {
   position: absolute;
   left: 0;
   top: 0;
-  z-index: 1;
+  z-index: 2;
 }
 .layer--ink {
-  z-index: 2;
+  z-index: 3;
   color: var(--mark-human);
 }
 .layer--ink-draft {
-  z-index: 2;
+  z-index: 3;
   pointer-events: none;
   will-change: transform;
 }
@@ -292,14 +296,11 @@ button {
   position: absolute;
   left: 0;
   top: 0;
-  z-index: 3;
+  z-index: 4;
 }
 .layer--selection {
-  z-index: 4;
+  z-index: 5;
   fill: none;
-}
-.layer--selection[data-dragging="true"] .sel-outlines {
-  will-change: transform;
 }
 
 /* ── cards: bare on the floor, 3px corners, floating 11px mono label ─────── */
@@ -321,16 +322,21 @@ button {
   contain: layout style paint;
 }
 
+/*
+ * Sits 12 screen px above the card (28px row incl. buttons) at every zoom, so the rigging box's
+ * n / ne / nw handles (18px hit, 9px above the edge) never steal Deep dive or snapshot clicks.
+ */
 .card-chrome {
   position: absolute;
   left: 0;
   bottom: 100%;
+  z-index: 6;
   width: calc(100% * var(--z, 1));
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 6px;
+  padding-bottom: 12px;
   transform: scale(calc(1 / var(--z, 1)));
   transform-origin: 0 100%;
   pointer-events: none;
@@ -363,6 +369,11 @@ button {
 .card[data-selected] .card-tools,
 .card-tools:focus-within {
   opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .card:hover .card-tools {
+    opacity: 1;
+  }
 }
 .card-tools .icon-btn {
   width: 24px;
@@ -502,6 +513,159 @@ button {
   margin: auto 0 0;
   font: 400 11px/1 var(--mono);
   color: var(--faint);
+}
+.x-reader {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
+.x-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.card--x .card-body {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.card--x[data-x-mode="shot"] .x-post {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.x-shot {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+.x-media {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+}
+.x-media[data-count="1"] {
+  grid-template-columns: 1fr;
+}
+.x-media img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  background: var(--rule);
+}
+.x-media[data-count="1"] img {
+  aspect-ratio: auto;
+}
+.x-media[data-count="3"] img:first-child {
+  grid-row: span 2;
+  height: 100%;
+}
+.card--x[data-pending] .x-post {
+  display: grid;
+  place-items: center;
+}
+.card--x[data-pending] .x-pending {
+  margin: 0;
+  animation: x-pulse 1.4s ease-in-out infinite;
+}
+@keyframes x-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card--x[data-pending] .x-pending {
+    animation: none;
+  }
+}
+
+/* Full X Article markdown: the Deep Dive reader and expanded cards. */
+.x-md {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.x-md__heading {
+  margin: 12px 0 0;
+  font: 400 22px/1.25 var(--serif);
+  text-wrap: balance;
+}
+h4.x-md__heading {
+  font-size: 18px;
+}
+.x-md__p,
+.x-md__quote,
+.x-md__list {
+  margin: 0;
+  text-wrap: pretty;
+}
+.x-md__quote {
+  padding-left: 12px;
+  border-left: 2px solid var(--rule);
+  color: var(--soft);
+}
+.x-md__list {
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+.x-md__code {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: var(--ground);
+  font: 400 12px/1.5 var(--mono);
+}
+.x-md code {
+  font: 400 0.9em var(--mono);
+}
+.x-md a {
+  color: var(--blue-soft);
+  text-underline-offset: 2px;
+}
+.x-md__image {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--frame-radius);
+}
+.x-md__rule {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+
+/* Deep Dive X reader: full-stage column. */
+.dive-x {
+  width: min(680px, 100%);
+  margin: 0 auto;
+  padding: 32px 24px 48px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.dive-x .x-article {
+  padding: 16px 0 0;
+  border: 0;
+}
+.dive-x .x-article__title {
+  font-size: 30px;
+}
+.dive-x .x-media img {
+  max-height: 420px;
 }
 
 /* ── human marks: Caveat is reserved for these ───────────────────────────── */
@@ -702,9 +866,6 @@ button {
 
 /* ── selection chrome ────────────────────────────────────────────────────── */
 
-.sel-outline {
-  stroke: var(--blue);
-}
 .marquee {
   fill: color-mix(in srgb, var(--blue) 8%, transparent);
   stroke: var(--blue);
@@ -712,9 +873,6 @@ button {
 .snap-guide {
   stroke: var(--blue-soft);
   stroke-dasharray: 4 4;
-}
-.sel-ink {
-  stroke: var(--blue-soft);
 }
 .frame-preview {
   fill: color-mix(in srgb, var(--surface) 38%, transparent);
@@ -731,7 +889,7 @@ button {
 .laser {
   position: absolute;
   inset: 0;
-  z-index: 6;
+  z-index: 5;
   width: 100%;
   height: 100%;
   overflow: visible;
@@ -749,7 +907,7 @@ button {
   position: fixed;
   left: 50%;
   bottom: 16px;
-  z-index: 10;
+  z-index: 12;
   transform: translateX(-50%);
   display: grid;
   place-items: end center;
@@ -774,7 +932,7 @@ button {
 .palette-switcher {
   position: fixed;
   bottom: 16px;
-  z-index: 10;
+  z-index: 12;
 }
 
 .dock {
@@ -828,11 +986,16 @@ button {
   justify-content: center;
 }
 
+/* An open dock popover or tooltip lifts the whole dock above the selection toolbar (18). */
+.dock-anchor:has(.overflow-menu, .dock-tooltip) {
+  z-index: 25;
+}
+
 .dock-tooltip {
   position: absolute;
   left: 50%;
   bottom: calc(100% + 8px);
-  z-index: 30;
+  z-index: 25;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -913,7 +1076,7 @@ button {
   bottom: calc(100% + 8px);
   left: 50%;
   translate: -50% 0;
-  z-index: 20;
+  z-index: 25;
   display: grid;
   min-width: 264px;
   max-height: min(68vh, 560px);
@@ -1020,7 +1183,7 @@ button {
   position: fixed;
   left: 50%;
   bottom: 72px;
-  z-index: 20;
+  z-index: 25;
   display: grid;
   gap: 8px;
   width: min(440px, calc(100vw - 32px));
@@ -1107,7 +1270,7 @@ button {
   position: fixed;
   left: 50%;
   top: 16px;
-  z-index: 15;
+  z-index: 25;
   padding: 8px 12px;
   border: 1px solid var(--rule);
   border-radius: var(--frame-radius);
@@ -1257,7 +1420,7 @@ button {
 .dive {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: 40;
   display: grid;
   place-items: center;
   padding: 24px;
@@ -1373,7 +1536,7 @@ button {
   position: fixed;
   right: 16px;
   bottom: 56px;
-  z-index: 10;
+  z-index: 12;
   display: grid;
   justify-items: end;
 }
@@ -1520,26 +1683,15 @@ button {
 .rig-tb-host {
   position: absolute;
   inset: 0;
-  z-index: 9;
+  z-index: 18;
   pointer-events: none;
-  opacity: 1;
-  transition: opacity 120ms var(--ease-out);
-}
-/* The toolbar steps aside while anything moves under it: drags, marquee, wheel pan/zoom. */
-.canvas[data-gesture] ~ .rig-tb-host,
-.canvas[data-camera-moving] ~ .rig-tb-host {
-  opacity: 0;
-  transition-duration: 0ms;
-}
-.canvas[data-gesture] ~ .rig-tb-host * {
-  pointer-events: none !important;
 }
 
 .layer--lineage g[data-selected] {
   stroke: var(--blue);
 }
 .layer--ports {
-  z-index: 4;
+  z-index: 5;
   fill: var(--ground);
   stroke: var(--lineage);
 }

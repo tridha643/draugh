@@ -20,7 +20,7 @@ const tempDir = (): string => mkdtempSync(join(tmpdir(), "desk-main-"));
 /** A fresh board dir per CLI; every `run` reuses it, as separate `desk` invocations would. */
 const makeCli = (extraEnv: Record<string, string> = {}) => {
   const root = tempDir();
-  const env = { DESK_BOARD_DIR: join(root, "board"), ...extraEnv };
+  const env = { DESK_BOARD_DIR: join(root, "board"), DESK_X_PROFILE_DIR: "", ...extraEnv };
   const run = async (argv: ReadonlyArray<string>, overrides: Parameters<typeof start>[1] = {}): Promise<Run> => {
     const out: Array<string> = [];
     const err: Array<string> = [];

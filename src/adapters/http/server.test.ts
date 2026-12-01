@@ -509,6 +509,31 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect((await call(base, `/v1/marks/${id}`, { method: "PATCH", token, json: { text: "x" } })).status).toBe(403);
   });
 
+  it("deletes cards for humans with their edges: 200, 404 unknown, 403 agents", async () => {
+    const { base, bus } = await harness({ cards: [makeCard("a"), makeCard("b")] });
+    const placed = await call(base, "/v1/cards/b/frame", {
+      method: "PATCH",
+      json: { edges: [{ from: "a", to: "b" }] },
+    });
+    expect(placed.status).toBe(200);
+    const token = await enrollAgent(base, ["read", "write"]);
+    const forbidden = await call(base, "/v1/cards/a", { method: "DELETE", token });
+    expect(forbidden.status).toBe(403);
+    expect(await bodyAs<ErrorBody>(forbidden)).toMatchObject({ error: { code: "forbidden" } });
+
+    const deleted = await call(base, "/v1/cards/a", { method: "DELETE" });
+    expect(deleted.status).toBe(200);
+    expect(await body(deleted)).toEqual({ deleted: true, seq: 3 });
+    expect(bus.log.at(-1)).toMatchObject({ type: "card.deleted", cardId: "a" });
+    const board = await bodyAs<{ readonly cards: ReadonlyArray<{ readonly id: string }>; readonly edges: unknown }>(
+      await call(base, "/v1/board"),
+    );
+    expect(board.cards.map((c) => c.id)).toEqual(["b"]);
+    expect(board.edges).toEqual([]);
+    expect((await call(base, "/v1/cards/a", { method: "DELETE" })).status).toBe(404);
+    expect((await call(base, "/v1/cards/a")).status).toBe(404);
+  });
+
   it("ingests X posts with the idempotency header", async () => {
     const { base } = await harness();
     const res = await call(base, "/v1/ingest/x", {

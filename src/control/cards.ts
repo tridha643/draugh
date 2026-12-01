@@ -137,6 +137,16 @@ export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Typ
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
+/** Human-only: drops the card and its lineage edges; unknown ids fail with `NotFoundError` (404). */
+export const deleteCard = Effect.fn(function* (id: CardId, caller: Caller) {
+  yield* requireHuman(caller, "delete cards");
+  const store = yield* GitBoardStore;
+  const { deleted, seq } = yield* store.deleteCard(id, caller.instance);
+  if (!deleted) return yield* new NotFoundError({ message: `card ${id} not found` });
+  yield* publishEvent("card.deleted", caller, { seq, cardId: id, markId: null });
+  return { deleted, seq };
+});
+
 /** Connection check: creates the `welcome` card once, then reuses it on every later call. */
 export const sendTestCard = Effect.fn(function* (caller: Caller) {
   yield* requireScope(caller, "write");

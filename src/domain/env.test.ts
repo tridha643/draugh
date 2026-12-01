@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeDeskEnv, isTailnetOrLoopbackIp } from "./env.ts";
+import { DEFAULT_X_PROFILE_DIR, decodeDeskEnv, isTailnetOrLoopbackIp } from "./env.ts";
 
 describe("domain/env", () => {
   it("defaults to loopback on 4242 with the sandbox on 4243 and tailnet-only access", () => {
@@ -10,7 +10,16 @@ describe("domain/env", () => {
       boardDir: "/srv/desk/.board",
       tailnetOnly: true,
       webDistDir: "/srv/desk/web/dist",
+      xProfileDir: null,
     });
+  });
+
+  it("uses the x-bookmarks profile only when it exists, an explicit dir, or none when DESK_X_PROFILE_DIR is empty", () => {
+    const has = (path: string) => path === DEFAULT_X_PROFILE_DIR;
+    expect(decodeDeskEnv({}, "/srv/desk", has).xProfileDir).toBe(DEFAULT_X_PROFILE_DIR);
+    expect(decodeDeskEnv({}, "/srv/desk", () => false).xProfileDir).toBeNull();
+    expect(decodeDeskEnv({ DESK_X_PROFILE_DIR: "data/x" }, "/srv/desk", has).xProfileDir).toBe("/srv/desk/data/x");
+    expect(decodeDeskEnv({ DESK_X_PROFILE_DIR: " " }, "/srv/desk", has).xProfileDir).toBeNull();
   });
 
   it("parses explicit overrides relative to the project root", () => {
@@ -22,6 +31,7 @@ describe("domain/env", () => {
         DESK_BOARD_DIR: "data/board",
         DESK_TAILNET_ONLY: "0",
         DESK_WEB_DIST_DIR: "/opt/web",
+        DESK_X_PROFILE_DIR: "/opt/x",
       },
       "/srv/desk",
     );
@@ -32,6 +42,7 @@ describe("domain/env", () => {
       boardDir: "/srv/desk/data/board",
       tailnetOnly: false,
       webDistDir: "/opt/web",
+      xProfileDir: "/opt/x",
     });
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "1" }, "/").tailnetOnly).toBe(true);
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "true" }, "/").tailnetOnly).toBe(true);

@@ -11,6 +11,7 @@ import {
   type RigStyle,
   type ReorderDirection,
 } from "../engine/rigging";
+import { placeToolbar } from "../engine/toolbarPlacement";
 import type { Bounds } from "../types";
 
 export interface InkColorOption {
@@ -35,10 +36,10 @@ export const OPACITIES: readonly number[] = [1, 0.6, 0.3];
 
 const DEFAULT_COLOR = "currentColor";
 const DEFAULT_WIDTH = 4;
-const GAP_PX = 10;
 /** Clearance for the rig's rotation stem + grabber above the box. */
 const STEM_CLEARANCE_PX = 32;
-const EDGE_PX = 8;
+/** Fixed chrome the toolbar slides around (minimap, palette switcher). */
+const AVOID_SELECTOR = "[data-toolbar-avoid]";
 
 export interface SelectionToolbarProps {
   /** The selection box in toolbar-container (screen) pixels. */
@@ -46,6 +47,8 @@ export interface SelectionToolbarProps {
   /** Container size for flip/clamp; defaults to the window. */
   readonly viewport?: { readonly w: number; readonly h: number };
   readonly cardCount: number;
+  /** True mid-gesture (drag, pan, zoom, resize, rotate, draw): the toolbar fades out and ignores the pointer. */
+  readonly interacting?: boolean;
   /** Selected ink shapes; their shared style drives the pressed states. */
   readonly shapes: readonly RigShape[];
   readonly onStyle?: (patch: Partial<RigStyle>) => void;
@@ -119,7 +122,9 @@ function Btn({ label, pressed, onClick, children, kbd }: { readonly label: strin
 const Rule = (): ReactElement => <span className="rig-tb__rule" aria-hidden="true" />;
 
 const CSS = `
-.rig-tb-anchor { position: absolute; left: 0; top: 0; z-index: 20; pointer-events: none; will-change: transform; }
+.rig-tb-anchor { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; transition: opacity 140ms var(--ease-out); }
+.rig-tb-anchor[data-interacting] { opacity: 0; transition-duration: 90ms; }
+.rig-tb-anchor[data-interacting] .rig-tb { pointer-events: none; }
 .rig-tb {
   display: flex; align-items: center; gap: 2px; padding: 4px;
   border: 1px solid var(--rule); border-radius: var(--frame-radius, 3px);
@@ -155,6 +160,7 @@ const CSS = `
 }
 @media (prefers-reduced-motion: reduce) {
   .rig-tb, .rig-tb__btn { transition-property: opacity, background-color, color; transition-duration: 120ms; transition-timing-function: ease; }
+  .rig-tb-anchor { transition-duration: 0ms; }
   .rig-tb, .rig-tb__btn:active { transform: none; }
   @starting-style { .rig-tb { transform: none; } }
 }
@@ -165,6 +171,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   anchor,
   viewport,
   cardCount,
+  interacting = false,
   shapes,
   onStyle,
   onAlign,
@@ -176,6 +183,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
 }: SelectionToolbarProps): ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 40 });
+  const [avoid, setAvoid] = useState<readonly Bounds[]>([]);
   const inkCount = shapes.length;
   const itemCount = inkCount + cardCount;
 
@@ -185,6 +193,12 @@ export const SelectionToolbar = memo(function SelectionToolbar({
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+    const host = el.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const rects = [...document.querySelectorAll(AVOID_SELECTOR)].map((n) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - host.left, y: r.top - host.top, w: r.width, h: r.height };
+    });
+    setAvoid((prev) => (JSON.stringify(prev) === JSON.stringify(rects) ? prev : rects));
   });
 
   const color = shared(shapes, (s) => s.color ?? DEFAULT_COLOR);
@@ -206,11 +220,8 @@ export const SelectionToolbar = memo(function SelectionToolbar({
 
   const vw = viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth);
   const vh = viewport?.h ?? (typeof window === "undefined" ? 1e5 : window.innerHeight);
-  const clearance = GAP_PX + (inkCount > 0 ? STEM_CLEARANCE_PX : 0);
-  const aboveY = anchor.y - clearance - size.h;
-  const below = aboveY < EDGE_PX;
-  const y = below ? Math.min(anchor.y + anchor.h + GAP_PX, vh - size.h - EDGE_PX) : aboveY;
-  const x = Math.max(EDGE_PX, Math.min(anchor.x + anchor.w / 2 - size.w / 2, vw - size.w - EDGE_PX));
+  const clearance = inkCount > 0 ? STEM_CLEARANCE_PX : 0;
+  const { x, y, below } = placeToolbar({ anchor, size, viewport: { w: vw, h: vh }, clearance, avoid });
 
   const groups: ReactNode[] = [];
   if (showRouting) {
@@ -331,7 +342,12 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       <style href="desk-selection-toolbar" precedence="default">
         {CSS}
       </style>
-      <div className="rig-tb-anchor" style={{ transform: `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)` }}>
+      <div
+        className="rig-tb-anchor"
+        data-interacting={interacting || undefined}
+        aria-hidden={interacting || undefined}
+        style={{ transform: `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)` }}
+      >
         <div
           ref={ref}
           className="rig-tb"

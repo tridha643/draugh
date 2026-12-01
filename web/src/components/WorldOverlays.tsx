@@ -61,7 +61,6 @@ export const ConnectorPorts = memo(function ConnectorPorts({ frame, z, active }:
 });
 
 export interface SelectionOverlayHandle {
-  setDragOffset(dx: number, dy: number, active: boolean): void;
   setGuides(guides: readonly Guide[]): void;
   setMarquee(rect: Bounds | null): void;
   setLasso(points: readonly Point[] | null): void;
@@ -82,17 +81,12 @@ function setRect(el: SVGRectElement | null, rect: Bounds | null): void {
 }
 
 interface SelectionOverlayProps {
-  readonly selected: readonly Card[];
   readonly z: number;
-  /** Bounds of lasso-selected ink, drawn as dashed boxes. */
-  readonly inkBounds: readonly Bounds[];
 }
 
-/** Selection outlines, marquee, lasso and snap guides with zero-React-re-render drag fast path; resizing lives in the RiggingBox. */
+/** Marquee, lasso, frame preview and snap guides, driven imperatively; the RiggingBox is the only selection box. */
 export const SelectionOverlay = memo(
-  forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ selected, z, inkBounds }, ref): ReactElement {
-    const svgRef = useRef<SVGSVGElement>(null);
-    const outlinesRef = useRef<SVGGElement>(null);
+  forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ z }, ref): ReactElement {
     const guideXRef = useRef<SVGLineElement>(null);
     const guideYRef = useRef<SVGLineElement>(null);
     const marqueeRef = useRef<SVGRectElement>(null);
@@ -102,17 +96,6 @@ export const SelectionOverlay = memo(
     useImperativeHandle(
       ref,
       () => ({
-        setDragOffset(dx: number, dy: number, active: boolean) {
-          const svg = svgRef.current;
-          const outlines = outlinesRef.current;
-          if (svg) {
-            if (active) svg.dataset.dragging = "true";
-            else delete svg.dataset.dragging;
-          }
-          if (outlines) {
-            outlines.style.transform = active && (dx !== 0 || dy !== 0) ? `translate3d(${dx}px, ${dy}px, 0)` : "";
-          }
-        },
         setGuides(guides: readonly Guide[]) {
           const gx = guideXRef.current;
           const gy = guideYRef.current;
@@ -162,15 +145,7 @@ export const SelectionOverlay = memo(
     );
 
     return (
-      <svg ref={svgRef} className="layer layer--selection" aria-hidden="true" strokeWidth={1 / z}>
-        <g ref={outlinesRef} className="sel-outlines">
-          {selected.map((c) => (
-            <rect key={c.id} className="sel-outline" x={c.frame.x} y={c.frame.y} width={c.frame.w} height={c.frame.h} rx={3} />
-          ))}
-        </g>
-        {inkBounds.map((b, i) => (
-          <rect key={i} className="sel-ink" x={b.x - 4 / z} y={b.y - 4 / z} width={b.w + 8 / z} height={b.h + 8 / z} rx={3 / z} strokeDasharray={`${4 / z} ${3 / z}`} />
-        ))}
+      <svg className="layer layer--selection" aria-hidden="true" strokeWidth={1 / z}>
         <rect ref={marqueeRef} className="marquee" style={{ display: "none" }} />
         <rect ref={framePreviewRef} className="frame-preview" rx={3} style={{ display: "none" }} />
         <path ref={lassoRef} className="lasso" strokeDasharray={`${5 / z} ${4 / z}`} />

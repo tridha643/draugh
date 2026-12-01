@@ -1,4 +1,4 @@
-import { memo, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react";
+import { forwardRef, memo, useImperativeHandle, useRef, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react";
 import {
   CORNER_HANDLES,
   cursorForRigHandle,
@@ -40,6 +40,11 @@ export interface RiggingBoxProps {
   readonly onHandlePointerDown?: (handle: RigHandle, e: ReactPointerEvent<SVGGElement>) => void;
 }
 
+export interface RiggingBoxHandle {
+  /** Carries the box with a card/group drag on rAF (DOM-only); `active: false` snaps it back for the commit render. */
+  setDragOffset(dx: number, dy: number, active: boolean): void;
+}
+
 export const formatReadout = (r: RigReadout): string => (r.kind === "size" ? `${Math.round(r.w)} × ${Math.round(r.h)}` : `${normalizeDegrees(r.rad)}°`);
 
 const CSS = `
@@ -51,6 +56,8 @@ const CSS = `
 .rig-handle:hover .rig-handle__mark, .rig-handle:active .rig-handle__mark { fill: var(--accent, var(--blue)); }
 .rig-handle[data-rig-handle="mid"] .rig-handle__mark { fill: color-mix(in srgb, var(--accent, var(--blue)) 22%, var(--ground)); }
 .rig-handle[data-rig-handle="mid"]:hover .rig-handle__mark { fill: var(--accent, var(--blue)); }
+.rig-layer[data-dragging] { will-change: transform; }
+.rig-layer[data-dragging] .rig-readout { display: none; }
 .rig-readout { pointer-events: none; opacity: 1; transition: opacity 120ms var(--ease-out); }
 @starting-style { .rig-readout { opacity: 0; } }
 .rig-readout__bg { fill: var(--surface); stroke: var(--rule); }
@@ -99,8 +106,26 @@ function Readout({ text, x, y, z }: { readonly text: string; readonly x: number;
   );
 }
 
-/** World-space rigging overlay: hairline box, 8 resize handles, rotation grabber, line endpoints + curve midpoint, and a live readout pill. */
-export const RiggingBox = memo(function RiggingBox({ cards, shapes, z, activeReadout = null, onHandlePointerDown }: RiggingBoxProps): ReactElement | null {
+/**
+ * World-space rigging overlay — the one selection box: hairline box, 8 resize handles, rotation grabber, line
+ * endpoints + curve midpoint, and a live readout pill. Moves imperatively with drags via `setDragOffset`.
+ */
+export const RiggingBox = memo(
+  forwardRef<RiggingBoxHandle, RiggingBoxProps>(function RiggingBox({ cards, shapes, z, activeReadout = null, onHandlePointerDown }, ref): ReactElement | null {
+  const svgRef = useRef<SVGSVGElement>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      setDragOffset(dx: number, dy: number, active: boolean) {
+        const svg = svgRef.current;
+        if (!svg) return;
+        svg.style.transform = active && (dx !== 0 || dy !== 0) ? `translate(${dx}px, ${dy}px)` : "";
+        if (active) svg.dataset.dragging = "";
+        else delete svg.dataset.dragging;
+      },
+    }),
+    [],
+  );
   const frame = rigFrame(cards, shapes);
   const outer = selectionBounds(cards, shapes);
   if (!frame || !outer) return null;
@@ -115,7 +140,7 @@ export const RiggingBox = memo(function RiggingBox({ cards, shapes, z, activeRea
   const wrap = (kind: "line" | "box", children: ReactNode): ReactElement => (
     <>
       {style}
-      <svg className="rig-layer" data-rig-box={kind} aria-hidden="true" strokeWidth={1 / z}>
+      <svg ref={svgRef} className="rig-layer" data-rig-box={kind} aria-hidden="true" strokeWidth={1 / z}>
         {children}
       </svg>
     </>
@@ -170,4 +195,5 @@ export const RiggingBox = memo(function RiggingBox({ cards, shapes, z, activeRea
         ))}
     </>,
   );
-});
+}),
+);

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
@@ -131,6 +131,46 @@ describe("adapters/git/store", () => {
     await run(store.placeCard(cid("welcome"), { edges: [] }, human));
     expect((await run(store.snapshot())).edges).toEqual([]);
     expect(await run(store.placeCard(cid("ghost"), { x: 1 }, human))).toBeNull();
+  });
+
+  it("deletes a card: removes its file, card, and every touching edge in one commit, then survives reload", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    await run(store.commitCard(input()));
+    await run(store.commitCard(input({ id: cid("notes"), kind: "md", idempotencyKey: "k2" })));
+    await run(store.commitCard(input({ id: cid("other"), idempotencyKey: "k3" })));
+    await run(
+      store.placeCard(
+        cid("other"),
+        {
+          edges: [
+            { from: cid("notes"), to: cid("other") },
+            { from: cid("welcome"), to: cid("other") },
+          ],
+        },
+        human,
+      ),
+    );
+    await run(store.placeCard(cid("notes"), { edges: [{ from: cid("welcome"), to: cid("notes") }] }, human));
+    expect(await run(store.history(cid("notes"), 5))).toHaveLength(1);
+
+    expect(await run(store.deleteCard(cid("notes"), human))).toEqual({ deleted: true, seq: 6 });
+    expect(existsSync(join(dir, "cards/notes.md"))).toBe(false);
+    expect(execFileSync("git", ["-C", dir, "log", "-1", "--format=%s%n%an"], { encoding: "utf8" })).toBe(
+      "delete notes\ntri@mac\n",
+    );
+    expect(execFileSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" })).toBe("");
+    const snap = await run(store.snapshot());
+    expect(snap.seq).toBe(6);
+    expect(snap.cards.map((c) => c.id).toSorted()).toEqual(["other", "welcome"]);
+    expect(snap.edges).toEqual([{ from: "welcome", to: "other" }]);
+    expect(await run(store.getCard(cid("notes")))).toBeNull();
+    expect(await run(store.history(cid("notes"), 5))).toBeNull();
+
+    expect(await run(store.deleteCard(cid("notes"), human))).toEqual({ deleted: false, seq: 6 });
+    const reopened = await open(dir);
+    expect((await run(reopened.snapshot())).cards.map((c) => c.id).toSorted()).toEqual(["other", "welcome"]);
+    expect(await run(reopened.commitCard(input({ id: cid("notes"), idempotencyKey: "k9" })))).toMatchObject({ rev: 1 });
   });
 
   it("lists history newest first with v-labels, SHAs, authors, and baseVersions", async () => {

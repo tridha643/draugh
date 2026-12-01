@@ -1,7 +1,8 @@
 import { Effect, Schema } from "effect";
 import type { Caller, IngestXRequest } from "../domain/api.ts";
-import { CardId, parseTweetRef, type TweetRef } from "../domain/board.ts";
+import { CardId, parseTweetRef, type CardRecord, type Frame, type TweetRef } from "../domain/board.ts";
 import { cardWriteView } from "../domain/views.ts";
+import { CaptureService, type XSnapshotImage } from "../ports/capture.ts";
 import { BadRequestError } from "../ports/errors.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
 import { XHydrator, type XPostSnapshot } from "../ports/hydrator.ts";
@@ -37,12 +38,40 @@ const noValidRefs = (refs: ReadonlyArray<string>): BadRequestError =>
     })),
   });
 
+const PLACE_GAP = 32;
+const CARD_WIDTH = 440;
+const FALLBACK_SIZE = { w: 420, h: 300 } as const;
+
+/** Card height follows the shot's aspect ratio, clamped so tall threads stay readable on the floor. */
+const sizeFor = (shot: XSnapshotImage | null): { readonly w: number; readonly h: number } =>
+  shot === null
+    ? FALLBACK_SIZE
+    : { w: CARD_WIDTH, h: Math.min(560, Math.max(240, Math.round((CARD_WIDTH * shot.height) / shot.width))) };
+
+/** New cards land right of the rightmost card instead of stacking on the origin. */
+export const placeNewCard = (cards: ReadonlyArray<CardRecord>, shot: XSnapshotImage | null): Frame => {
+  const size = sizeFor(shot);
+  if (cards.length === 0) return { x: 60, y: 60, ...size, zIndex: 0 };
+  const maxRight = Math.max(...cards.map((card) => card.frame.x + card.frame.w));
+  return { x: maxRight + PLACE_GAP, y: 40, ...size, zIndex: 0 };
+};
+
+const withShot = (post: XPostSnapshot, shot: XSnapshotImage | null): XPostSnapshot =>
+  shot === null ? post : { ...post, snapshotUrl: shot.url, snapshotWidth: shot.width, snapshotHeight: shot.height };
+
 const cardTitle = (post: XPostSnapshot): string =>
   post.articleTitle ?? `@${post.authorHandle ?? "unknown"} · ${post.id}`;
 
-/** Commits one hydrated post as `x-<tweetId>`; an unchanged re-ingest returns the stored card without a new commit. */
-const commitPost = Effect.fn(function* (post: XPostSnapshot, req: IngestRequest, caller: Caller) {
+/**
+ * Commits one hydrated post as `x-<tweetId>` with its 2x X.com shot when capture succeeds; an unchanged re-ingest
+ * returns the stored card without a new commit.
+ */
+const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequest, caller: Caller) {
   const store = yield* GitBoardStore;
+  const capture = yield* CaptureService;
+  const board = yield* store.snapshot();
+  const shot = yield* capture.captureXPost(hydrated.id, hydrated.url, board.palette);
+  const post = withShot(hydrated, shot);
   const id = Schema.decodeSync(CardId)(`x-${post.id}`);
   const content = JSON.stringify(post, null, 2);
   const current = yield* store.getCard(id);
@@ -53,7 +82,7 @@ const commitPost = Effect.fn(function* (post: XPostSnapshot, req: IngestRequest,
     title: cardTitle(post),
     content,
     baseVersion: current?.baseVersion ?? null,
-    frame: undefined,
+    frame: current === null ? placeNewCard(board.cards, shot) : undefined,
     edges: undefined,
     message: `ingest ${post.url}`,
     author: caller.instance,

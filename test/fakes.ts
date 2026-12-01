@@ -193,6 +193,14 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       const card = { ...current, frame: { ...current.frame, ...framePatch }, seq: state.seq, author };
       return commitRevision(state, card, `place ${id}`);
     }),
+  deleteCard: (id) =>
+    Effect.sync(() => {
+      if (!state.cards.delete(id)) return { deleted: false, seq: state.seq };
+      state.revisions.delete(id);
+      state.edges = state.edges.filter((e) => e.from !== id && e.to !== id);
+      state.seq += 1;
+      return { deleted: true, seq: state.seq };
+    }),
   history: (id, limit) =>
     Effect.sync(() => {
       const revisions = state.revisions.get(id);
@@ -269,11 +277,18 @@ export interface FakeCapture {
   readonly layer: Layer.Layer<CaptureService>;
   readonly shape: CaptureServiceShape;
   readonly renders: string[];
+  /** Tweet ids passed to `captureXPost`. */
+  readonly xShots: string[];
   status: CaptureStatus;
 }
 
-export const makeFakeCapture = (initial: CaptureStatus = "ready"): FakeCapture => {
+/** `xShot` sizes every X capture; `null` makes capture miss like a signed-out or offline profile. */
+export const makeFakeCapture = (
+  initial: CaptureStatus = "ready",
+  xShot: { readonly width: number; readonly height: number } | null = null,
+): FakeCapture => {
   const renders: string[] = [];
+  const xShots: string[] = [];
   const state = { status: initial };
   const render = (label: string): Effect.Effect<Uint8Array, UnavailableError> =>
     Effect.suspend(() => {
@@ -287,11 +302,17 @@ export const makeFakeCapture = (initial: CaptureStatus = "ready"): FakeCapture =
     status: () => Effect.sync(() => state.status),
     renderCard: (card, palette) => render(`card:${card.id}:${palette}`),
     renderMarkCrop: (mark, card, palette) => render(`mark:${mark.id}:${card?.id ?? "floor"}:${palette}`),
+    captureXPost: (id) =>
+      Effect.sync(() => {
+        xShots.push(id);
+        return xShot === null ? null : { url: `/a/x-${id}.png`, ...xShot };
+      }),
   };
   return {
     layer: Layer.succeed(CaptureService, shape),
     shape,
     renders,
+    xShots,
     get status() {
       return state.status;
     },

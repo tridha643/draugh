@@ -98,7 +98,7 @@ export const Minimap = memo(
 
     const view = boundsToMinimap(t, viewportWorldRect(camera, viewport));
     return (
-      <div className="minimap" data-open={open || undefined} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="minimap" data-toolbar-avoid="" data-open={open || undefined} onPointerDown={(e) => e.stopPropagation()}>
         {open && (
           <svg
             className="minimap__map"

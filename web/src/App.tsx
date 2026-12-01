@@ -6,12 +6,13 @@ import {
   useState,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
 import { BayerBackground, type BayerBackgroundHandle } from "./components/BayerBackground";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
-import { RiggingBox, type RigReadout } from "./components/RiggingBox";
+import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
 import { SelectionToolbar } from "./components/SelectionToolbar";
 import { DeepDiveModal } from "./components/DeepDiveModal";
 import { FrameLayer } from "./components/FrameLayer";
@@ -80,7 +81,7 @@ import { ArtifactCard, LOD_ZOOM } from "./primitives/ArtifactCard";
 import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
-import { parseXUrl, XPostCard } from "./primitives/XPostCard";
+import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
 import type { Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
 import { useBoardState } from "./useBoardState";
 
@@ -116,8 +117,8 @@ interface MoveSession {
   readonly edges: DragEdgeBinding[];
   /** Selected ink groups, moved by CSS transform until the single pointerup commit. */
   readonly ink: SVGElement[];
-  /** The rigging box wrapper, carried along with the selection. */
-  readonly rig: HTMLElement | null;
+  /** Carry the rigging box with the selection (its imperative `setDragOffset`). */
+  readonly carryRig: boolean;
 }
 
 type Gesture =
@@ -210,6 +211,10 @@ const PORT_HIT_PX = 14;
 const SNIPPET_W_PX = 520;
 const SNIPPET_H_PX = 360;
 const SNIPPET_GAP_PX = 40;
+/** Mirrors the server's ingest placement (`placeNewCard`) so the optimistic X card lands where the real one will. */
+const X_SLOT = { w: 440, h: 300, gap: 32 } as const;
+/** Gestures that hide the selection toolbar from pointerdown; drags hide it once they actually move. */
+const INSTANT_GESTURES: ReadonlySet<Gesture["kind"]> = new Set(["pan", "marquee", "lasso", "draw", "erase", "frame-draw", "rig", "laser"]);
 
 const ARROW_KEYS: Readonly<Record<string, Point>> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } };
 const RESIZE_HINT = "Shift ratio · Alt center";
@@ -360,7 +365,7 @@ export function App(): ReactElement {
   const laserRef = useRef<LaserOverlayHandle>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const zoomTextRef = useRef<HTMLButtonElement>(null);
-  const rigWrapRef = useRef<HTMLDivElement>(null);
+  const rigRef = useRef<RiggingBoxHandle>(null);
 
   const [viewport, setViewport] = useState<Viewport>(() => ({ w: window.innerWidth, h: window.innerHeight }));
   const [camera, setCameraState] = useState<Camera>(IDENTITY);
@@ -389,6 +394,13 @@ export function App(): ReactElement {
   const [rigReadout, setRigReadout] = useState<RigReadout | null>(null);
   /** Arrow tool: the card showing connector ports, and whether it is the live drop target. */
   const [portCard, setPortCard] = useState<{ readonly id: string; readonly target: boolean } | null>(null);
+  /** Mid-gesture or camera in motion: the selection toolbar fades out until release. */
+  const [interacting, setInteracting] = useState(false);
+  const interactRef = useRef({ gesture: false, camera: false });
+  const syncInteracting = useCallback(() => {
+    const on = interactRef.current.gesture || interactRef.current.camera;
+    setInteracting((prev) => (prev === on ? prev : on));
+  }, []);
 
   const setToolFromPointer = useCallback((next: Tool) => {
     setInstantUi(false);
@@ -400,12 +412,15 @@ export function App(): ReactElement {
     setToolState(next);
   }, []);
 
-  const setCameraMoving = useCallback((moving: boolean) => {
-    const root = rootRef.current;
-    if (!root) return;
-    if (moving) root.dataset.cameraMoving = "";
-    else delete root.dataset.cameraMoving;
-  }, []);
+  const setCameraMoving = useCallback(
+    (moving: boolean) => {
+      if (interactRef.current.camera !== moving) {
+        interactRef.current.camera = moving;
+        syncInteracting();
+      }
+    },
+    [syncInteracting],
+  );
 
   const flushCameraDom = useCallback((cam: Camera) => {
     const world = worldRef.current;
@@ -442,7 +457,7 @@ export function App(): ReactElement {
         setCameraState(next);
         return;
       }
-      // The screen-space selection toolbar hides until the camera settles instead of trailing a frame behind.
+      // The screen-space selection toolbar fades until the camera settles instead of trailing a frame behind.
       setCameraMoving(true);
       if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
       cameraSettleRef.current = setTimeout(() => {
@@ -504,23 +519,27 @@ export function App(): ReactElement {
     return { x: v.x + v.w / 2, y: v.y + v.h / 2 };
   }, [viewportWorld]);
 
+  /**
+   * Deletes everything selected at once: ink, frames and edges are undoable (⌘Z); a sticky note resolves on the
+   * server (there is no mark delete); cards leave every snapshot and go through `DELETE /v1/cards/:id`.
+   */
   const deleteSelection = useCallback((): boolean => {
-    const { selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, selectedNote: noteId, state: s } = live.current;
+    const { selection: cardIds, selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, selectedNote: noteId, state: s } = live.current;
     const present = s.present();
-    if (noteId) {
-      setSelectedNote(null);
-      // There is no mark delete on the server; a deleted sticky note is resolved (hidden) there.
-      s.commitBoard({ ...present, marks: present.marks.map((m) => (m.id === noteId ? { ...m, status: "resolved" } : m)) });
-      if (!noteId.startsWith("local-")) void s.client.resolveMark(noteId);
-      return true;
-    }
     let next = frameId ? deleteFrame(present, frameId) : present;
     if (inkIds.size > 0) next = deleteInk(next, inkIds);
     const cut = edge ? present.edges.find((e) => e.id === edge) : undefined;
     if (cut) next = { ...next, edges: next.edges.filter((e) => e.id !== cut.id) };
-    if (next === present) return false;
-    s.commitBoard(next);
+    if (noteId) next = { ...next, marks: next.marks.map((m) => (m.id === noteId ? { ...m, status: "resolved" } : m)) };
+    const cards = new Set([...cardIds].filter((id) => present.cards.some((c) => c.id === id)));
+    if (next === present && cards.size === 0) return false;
+    if (next !== present) s.commitBoard(next);
     if (cut) void s.client.patchIncomingEdges(cut.to, next.edges);
+    if (noteId && !noteId.startsWith("local-")) void s.client.resolveMark(noteId);
+    s.deleteCards(cards);
+    if (cards.size > 0) setEngaged((id) => (id !== null && cards.has(id) ? null : id));
+    setSelection(new Set());
+    setSelectedNote(null);
     setSelectedFrame(null);
     setInkSelection(new Set());
     setSelectedEdge(null);
@@ -714,20 +733,49 @@ export function App(): ReactElement {
     s.commitBoard(bringToFront({ ...present, cards: [...present.cards, card] }, new Set([card.id])));
   }, []);
 
+  /**
+   * ⌘V / Embed of an x.com link: an optimistic "Fetching…" card appears at once in the slot the server will
+   * use (right of the rightmost card), centered in view, then the hydrated card with its 2× X shot replaces it.
+   */
   const ingestXUrl = useCallback(
     (url: string) => {
       const s = live.current.state;
-      if (client.online) {
-        // SSE never echoes this browser's own writes, so merge the hydrated card in directly.
-        void client.ingestX(url).then((ok) => {
-          if (ok) void s.refresh();
-        });
+      const parts = xUrlParts(url);
+      const cards = s.present().cards.filter((c) => !c.id.startsWith("x-pending-"));
+      const right = cards.length === 0 ? null : Math.max(...cards.map((c) => c.frame.x + c.frame.w));
+      const frame = right === null ? { x: 60, y: 60, w: X_SLOT.w, h: X_SLOT.h } : { x: right + X_SLOT.gap, y: 40, w: X_SLOT.w, h: X_SLOT.h };
+      const id = newId("x-pending");
+      const handle = parts?.handle ?? "x";
+      const placeholder: Card = {
+        id,
+        kind: "x-post",
+        title: `x.com/${handle}`,
+        rev: 0,
+        order: "",
+        frame,
+        x: { url, author: { name: handle, handle }, text: "", mediaUrls: [], pending: true },
+      };
+      const view = viewportWorld();
+      const inView = frame.x >= view.x && frame.y >= view.y && frame.x + frame.w <= view.x + view.w && frame.y + frame.h <= view.y + view.h;
+      if (!inView) {
+        const r = rootRectRef.current;
+        const z = cameraRef.current.z;
+        applyCamera({ z, x: r.width / 2 - (frame.x + frame.w / 2) * z, y: r.height / 2 - (frame.y + frame.h / 2) * z }, true);
+      }
+      if (!client.online) {
+        addLocalCard({ ...placeholder, x: { ...placeholder.x!, pending: false } });
         return;
       }
-      const center = viewCenter();
-      addLocalCard({ id: newId("x-pending"), kind: "x-post", title: url, rev: 1, order: "", frame: { x: center.x - 200, y: center.y - 100, w: 400, h: 200 } });
+      s.addTransientCard(placeholder);
+      // SSE never echoes this browser's own writes, so merge the hydrated card in directly.
+      void client.ingestX(url).then(async (ids) => {
+        if (ids) await s.refresh();
+        s.deleteCards(new Set([id]));
+        if (!ids) showToast("Couldn't fetch that x.com post");
+        else if (ids[0]) setSelection(new Set([ids[0]]));
+      });
     },
-    [addLocalCard, client, viewCenter],
+    [addLocalCard, applyCamera, client, showToast, viewportWorld],
   );
 
   // ── insert image (9 / paste / drop) → POST /v1/assets → image card ───────
@@ -907,6 +955,11 @@ export function App(): ReactElement {
 
   const begin = (g: Gesture | null): void => {
     gestureRef.current = g;
+    const active = g !== null && INSTANT_GESTURES.has(g.kind);
+    if (interactRef.current.gesture !== active) {
+      interactRef.current.gesture = active;
+      syncInteracting();
+    }
     const root = rootRef.current;
     if (root) {
       if (g) root.dataset.gesture = g.kind;
@@ -999,7 +1052,7 @@ export function App(): ReactElement {
       notes: noteBindings,
       edges: edgeBindings,
       ink: inkEls,
-      rig: carryRig ? rigWrapRef.current : null,
+      carryRig,
     };
   };
 
@@ -1032,15 +1085,21 @@ export function App(): ReactElement {
     }
     const shift = `translate(${dx}px, ${dy}px)`;
     for (let i = 0; i < session.ink.length; i++) session.ink[i]!.style.transform = shift;
-    if (session.rig) session.rig.style.transform = shift;
-    selectionRef.current?.setDragOffset(dx, dy, true);
+    if (session.carryRig) rigRef.current?.setDragOffset(dx, dy, true);
     selectionRef.current?.setGuides(guides);
   };
 
   const endMoveDom = (session: MoveSession): void => {
     for (const c of session.cards) c.el.style.willChange = "";
     for (const el of session.ink) el.style.transform = "";
-    if (session.rig) session.rig.style.transform = "";
+    if (session.carryRig) rigRef.current?.setDragOffset(0, 0, false);
+  };
+
+  /** Drags that only count once they move past the slop mark the gesture as interacting on that first move. */
+  const markDragging = (): void => {
+    if (interactRef.current.gesture) return;
+    interactRef.current.gesture = true;
+    syncInteracting();
   };
 
   /** Frame drag: frame, grouped cards and grouped ink move by DOM transform only; one commit on pointerup. */
@@ -1050,6 +1109,7 @@ export function App(): ReactElement {
     if (!g.moved && Math.hypot(dx, dy) * cameraRef.current.z < DRAG_SLOP_PX) return;
     if (!g.moved) {
       g.moved = true;
+      markDragging();
       const inside = frameContents(g.base, g.frameBase);
       const ids = new Set(inside.cards);
       const worldEl = worldRef.current;
@@ -1247,12 +1307,13 @@ export function App(): ReactElement {
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    if (e.button === 2 || diveId) return;
+    if (diveId) return;
     if (selectedNote) setSelectedNote(null);
     const screen = localPoint(e);
     const world = screenToWorld(cameraRef.current, screen);
     e.currentTarget.setPointerCapture(e.pointerId);
-    if (e.button === 1 || spaceHeld || tool === "hand") {
+    // Middle-drag, right-drag, Space+drag and the Hand tool all share the imperative camera fast path.
+    if (e.button === 1 || e.button === 2 || spaceHeld || tool === "hand") {
       e.preventDefault();
       begin({ kind: "pan", last: screen });
       return;
@@ -1305,6 +1366,7 @@ export function App(): ReactElement {
     if (!g.moved && Math.hypot(dx, dy) * z < DRAG_SLOP_PX) return;
     if (!g.moved) {
       g.moved = true;
+      markDragging();
       g.session = createMoveSession(g.ids, g.inkIds, true);
     }
     const session = g.session;
@@ -1401,7 +1463,6 @@ export function App(): ReactElement {
     if (!g.moved) return;
     for (const el of g.inkEls) el.style.transform = "";
     if (g.session) for (const c of g.session.cards) c.el.style.willChange = "";
-    selectionRef.current?.setDragOffset(0, 0, false);
     state.commitBoard(moveFrame(g.session?.base ?? g.base, g.id, g.dx, g.dy));
   };
 
@@ -1445,7 +1506,6 @@ export function App(): ReactElement {
     }
     if (g.kind === "move") {
       if (g.session) endMoveDom(g.session);
-      selectionRef.current?.setDragOffset(0, 0, false);
       selectionRef.current?.setGuides([]);
       const base = g.session?.base;
       const nextBoard = g.moved && base ? withRig(base, nudgeSelection(base.cards, base.ink, g.ids, g.inkIds, g.lastDx, g.lastDy)) : bringToFront(state.present(), g.ids);
@@ -1506,6 +1566,7 @@ export function App(): ReactElement {
     const dx = world.x - g.origin.x;
     const dy = world.y - g.origin.y;
     if (!g.moved && Math.hypot(dx, dy) * cameraRef.current.z < DRAG_SLOP_PX) return;
+    if (!g.moved) markDragging();
     g.moved = true;
     g.at = { x: g.start.x + dx, y: g.start.y + dy };
     if (g.el) g.el.style.transform = `translate3d(${g.at.x}px, ${g.at.y}px, 0)`;
@@ -1629,12 +1690,12 @@ export function App(): ReactElement {
   const selectedCards = useMemo(() => board.cards.filter((c) => selection.has(c.id)), [board.cards, selection]);
   const diveCard = useMemo(() => (diveId ? board.cards.find((c) => c.id === diveId) : undefined), [board.cards, diveId]);
   const selectedShapes = useMemo(() => board.ink.filter((s) => inkSelection.has(s.id)), [board.ink, inkSelection]);
-  // A lone shape is outlined by the rigging box itself; groups also get a dashed box per shape.
-  const inkBounds = useMemo(
-    () => (selectedShapes.length + selectedCards.length > 1 ? selectedShapes.map(rotatedShapeBounds) : []),
-    [selectedCards.length, selectedShapes],
-  );
   const closeDialog = useCallback(() => setDialog(null), []);
+
+  /** Right-drag pans, so the native menu only opens inside text fields. */
+  const onContextMenu = (e: ReactMouseEvent<HTMLDivElement>): void => {
+    if (!isEditableTarget(e.target)) e.preventDefault();
+  };
 
   const onDragOver = (e: ReactDragEvent<HTMLDivElement>): void => {
     if (e.dataTransfer.types.includes("Files")) e.preventDefault();
@@ -1670,6 +1731,7 @@ export function App(): ReactElement {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onContextMenu={onContextMenu}
         onDragOver={onDragOver}
         onDrop={onDrop}
       >
@@ -1680,7 +1742,7 @@ export function App(): ReactElement {
           <div className="cards-layer" style={{ "--z": camera.z } as CSSProperties}>
             {board.cards.map((card) =>
               card.kind === "x-post" ? (
-                <XPostCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} />
+                <XPostCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} onExpand={setDiveId} />
               ) : card.kind === "image" ? (
                 <ImageCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} />
               ) : (
@@ -1718,21 +1780,22 @@ export function App(): ReactElement {
             })}
             {textDraft && <TextDraftInput at={textDraft} z={camera.z} onDone={onTextDone} />}
           </div>
-          <SelectionOverlay ref={selectionRef} selected={selectedCards} z={camera.z} inkBounds={inkBounds} />
+          <SelectionOverlay ref={selectionRef} z={camera.z} />
           <ConnectorPorts frame={portFrame} z={camera.z} active={portCard?.target ?? false} />
-          <div ref={rigWrapRef} className="rig-wrap">
+          <div className="rig-wrap">
             {rigging && (
-              <RiggingBox cards={selectedCards} shapes={selectedShapes} z={camera.z} activeReadout={rigReadout} onHandlePointerDown={onRigHandle} />
+              <RiggingBox ref={rigRef} cards={selectedCards} shapes={selectedShapes} z={camera.z} activeReadout={rigReadout} onHandlePointerDown={onRigHandle} />
             )}
           </div>
         </div>
         <LaserOverlay ref={laserRef} />
       </div>
       <div className="rig-tb-host">
-        {toolbarAnchor && !rigActive && (
+        {toolbarAnchor && (
           <SelectionToolbar
             anchor={toolbarAnchor}
             viewport={viewport}
+            interacting={interacting || rigActive !== null}
             cardCount={selectedCards.length}
             shapes={selectedShapes}
             onStyle={onStyle}

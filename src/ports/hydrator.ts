@@ -22,6 +22,10 @@ export interface XPostSnapshot {
   readonly mediaUrls: ReadonlyArray<string>;
   readonly thread: ReadonlyArray<XThreadPost>;
   readonly source: "fxtwitter" | "vxtwitter" | "syndication";
+  /** `/a/x-<id>.png`: the signed-in 2x X.com screenshot, set at ingest when capture succeeds. */
+  readonly snapshotUrl?: string;
+  readonly snapshotWidth?: number;
+  readonly snapshotHeight?: number;
 }
 
 /** FxTwitter v2 with vxtwitter and syndication fallbacks. */

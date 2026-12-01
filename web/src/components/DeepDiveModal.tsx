@@ -4,6 +4,7 @@ import { sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync"
 import { withPalette } from "../engine/fallbackBoard";
 import type { Card, InkPoint, InkShape, Palette } from "../types";
 import { borrowLiveFrame, contentHeights } from "../primitives/ArtifactCard";
+import { useXPost, XReader } from "../primitives/XPostCard";
 import { strokePath } from "../primitives/InkLayer";
 import { IconButton } from "./icons";
 
@@ -18,6 +19,7 @@ interface DeepDiveModalProps {
   readonly onMark: (cardId: string, shapes: InkShape[], viewport: ViewportMode) => void;
 }
 
+/** Revisions oldest → newest (`v1 … vN`), so the last index is always the latest. */
 function useRevisions(client: DeskClient, card: Card): Revision[] {
   const [revs, setRevs] = useState<Revision[]>([]);
   useEffect(() => {
@@ -26,8 +28,14 @@ function useRevisions(client: DeskClient, card: Card): Revision[] {
     return () => {
       alive = false;
     };
-  }, [client, card]);
+  }, [client, card.id, card.rev]);
   return revs;
+}
+
+/** Full-stage X reader: byline, full text, media, quote, and the whole X Article as formatted Markdown. */
+function XStage({ card }: { readonly card: Card }): ReactElement {
+  const post = useXPost(card);
+  return <div className="dive-x">{post ? <XReader post={post} full /> : <p className="x-pending">Loading {card.title}…</p>}</div>;
 }
 
 /** Latest revision borrows the board's live iframe (state intact); older revisions or no moveBefore get their own. */
@@ -157,10 +165,12 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
   const strokesRef = useRef(pen.strokes);
   strokesRef.current = pen.strokes;
 
+  const isX = card.kind === "x-post";
   const latestIndex = revisions.length - 1;
   const current = revIndex ?? latestIndex;
   const rev = revisions[current];
-  const shareUrl = sandboxUrl(card, palette, rev?.sha);
+  const xUrl = isX ? (card.x?.url ?? `https://x.com/i/status/${card.id.replace(/^x-/, "")}`) : undefined;
+  const shareUrl = xUrl ?? sandboxUrl(card, palette, rev?.sha);
 
   const close = (): void => {
     if (strokesRef.current.length) onMark(card.id, strokesRef.current, viewport);
@@ -183,7 +193,8 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
       <div className="dive-panel" data-viewport={viewport}>
         <header className="dive-head">
           <nav className="dive-revs" aria-label="Revisions">
-            {revisions.map((r, i) => (
+            {isX && <span className="card-label">{card.title}</span>}
+            {!isX && revisions.map((r, i) => (
               <button
                 key={r.sha}
                 type="button"
@@ -198,9 +209,13 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
             ))}
           </nav>
           <span className="dive-spacer" />
-          <IconButton icon="desktop" label="Desktop viewport" active={viewport === "desktop"} onClick={() => setViewport("desktop")} />
-          <IconButton icon="mobile" label="Mobile viewport" active={viewport === "mobile"} onClick={() => setViewport("mobile")} />
-          <span className="dock-rule" aria-hidden="true" />
+          {!isX && (
+            <>
+              <IconButton icon="desktop" label="Desktop viewport" active={viewport === "desktop"} onClick={() => setViewport("desktop")} />
+              <IconButton icon="mobile" label="Mobile viewport" active={viewport === "mobile"} onClick={() => setViewport("mobile")} />
+              <span className="dock-rule" aria-hidden="true" />
+            </>
+          )}
           <IconButton icon="redpen" label={penOn ? "Stop drawing" : "Red pen"} active={penOn} className="icon-btn--pen" onClick={() => setPenOn((v) => !v)} />
           <IconButton icon="copy" label="Copy artifact URL" onClick={() => void navigator.clipboard?.writeText(shareUrl).catch(() => undefined)} />
           <IconButton icon="external" label="Open in new tab" onClick={() => window.open(shareUrl, "_blank", "noopener,noreferrer")} />
@@ -208,7 +223,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
         </header>
         <div className="dive-stage">
           <div className="dive-artifact">
-            {revisions.length > 0 && <Stage card={card} palette={palette} revSha={rev?.sha ?? null} latest={current === latestIndex} />}
+            {isX ? <XStage card={card} /> : revisions.length > 0 && <Stage card={card} palette={palette} revSha={rev?.sha ?? null} latest={current === latestIndex} />}
             <svg className="dive-ink" data-pen={penOn || undefined} aria-hidden={!penOn} {...pen.handlers}>
               <CommittedDiveStrokes strokes={pen.strokes} />
               <path ref={pen.draftPathRef} />

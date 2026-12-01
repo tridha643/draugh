@@ -21,7 +21,11 @@ const RawEnvSchema = Schema.Struct({
   DESK_BOARD_DIR: Schema.optional(Schema.String),
   DESK_TAILNET_ONLY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
   DESK_WEB_DIST_DIR: Schema.optional(Schema.String),
+  DESK_X_PROFILE_DIR: Schema.optional(Schema.String),
 });
+
+/** The x-bookmarks signed-in Chromium profile, used when `DESK_X_PROFILE_DIR` is unset and it exists. */
+export const DEFAULT_X_PROFILE_DIR = "/Users/composio/x-bookmarks/data/browser-profile";
 
 export interface DeskEnv {
   readonly host: string;
@@ -30,9 +34,21 @@ export interface DeskEnv {
   readonly boardDir: string;
   readonly tailnetOnly: boolean;
   readonly webDistDir: string;
+  /** Signed-in Chromium profile for 2x X.com shots; `null` disables them. */
+  readonly xProfileDir: string | null;
 }
 
-export const decodeDeskEnv = (raw: Record<string, string | undefined>, projectRoot: string): DeskEnv => {
+/** An empty `DESK_X_PROFILE_DIR` opts out; unset falls back to the x-bookmarks profile when it exists. */
+const xProfileDirOf = (raw: string | undefined, projectRoot: string, exists: (path: string) => boolean) => {
+  if (raw === undefined) return exists(DEFAULT_X_PROFILE_DIR) ? DEFAULT_X_PROFILE_DIR : null;
+  return raw.trim() === "" ? null : resolve(projectRoot, raw);
+};
+
+export const decodeDeskEnv = (
+  raw: Record<string, string | undefined>,
+  projectRoot: string,
+  exists: (path: string) => boolean = () => false,
+): DeskEnv => {
   const parsed = Schema.decodeUnknownSync(RawEnvSchema)(raw);
   const tailnetOnly = parsed.DESK_TAILNET_ONLY ?? "true";
   return {
@@ -42,6 +58,7 @@ export const decodeDeskEnv = (raw: Record<string, string | undefined>, projectRo
     boardDir: resolve(projectRoot, parsed.DESK_BOARD_DIR ?? ".board"),
     tailnetOnly: tailnetOnly === "true" || tailnetOnly === "1",
     webDistDir: resolve(projectRoot, parsed.DESK_WEB_DIST_DIR ?? "web/dist"),
+    xProfileDir: xProfileDirOf(parsed.DESK_X_PROFILE_DIR, projectRoot, exists),
   };
 };
 

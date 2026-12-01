@@ -98,6 +98,7 @@ const cards: Card[] = [
       text: "Best review tool we ever used was a printout and a red pen. The trick is keeping the artifact live and the pen dumb.",
       createdAt: "2026-11-28T16:20:00Z",
       quote: { author: { name: "Margin Notes", handle: "marginnotes" }, text: "Annotation is a conversation with the thing itself, not a ticket about it." },
+      mediaUrls: [],
     },
   },
 ];

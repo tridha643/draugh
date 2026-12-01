@@ -45,6 +45,7 @@ const PATHS = {
   pin: "M8 3.5 h4 l-0.5 4.5 l2.5 2.5 v1 h-8 v-1 l2.5 -2.5 Z M10 11.5 v5",
   unpin: "M8 3.5 h4 l-0.5 4.5 l2.5 2.5 v1 h-8 v-1 l2.5 -2.5 Z M10 11.5 v5 M4 4 L16 16",
   map: "M3.5 5 L8 3.5 L12 5 L16.5 3.5 V15 L12 16.5 L8 15 L3.5 16.5 Z M8 3.5 V15 M12 5 v11.5",
+  reader: "M4.5 5 h11 M4.5 8.5 h11 M4.5 12 h7.5 M4.5 15.5 h9.5",
 } as const;
 
 export type IconName = keyof typeof PATHS;

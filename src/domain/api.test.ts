@@ -49,6 +49,7 @@ const HANDLER_NAMES = [
   "patchCardFrame",
   "cardHistory",
   "revertCard",
+  "deleteCard",
   "ingestX",
   "listMarks",
   "getMarkCropPng",
@@ -67,7 +68,7 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(21);
+    expect(new Set(HANDLER_NAMES).size).toBe(22);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -206,11 +207,12 @@ describe("domain/api", () => {
   it("decodes seq-log events", () => {
     const event = { seq: 1, type: "mark.created", instance: "tri@mac", at: "t", cardId: null, markId: "m1" };
     expect(Schema.decodeUnknownSync(DeskEvent)(event)).toEqual(event);
-    expect(() => Schema.decodeUnknownSync(DeskEvent)({ ...event, type: "card.deleted" })).toThrow();
+    expect(() => Schema.decodeUnknownSync(DeskEvent)({ ...event, type: "card.archived" })).toThrow();
     expect(DESK_EVENT_TYPES).toEqual([
       "card.written",
       "card.placed",
       "card.reverted",
+      "card.deleted",
       "mark.created",
       "mark.updated",
       "mark.acked",
@@ -244,6 +246,7 @@ describe("domain/api", () => {
       "PUT /v1/palette human",
       "GET /v1/cards/{id} read",
       "PUT /v1/cards/{id} write",
+      "DELETE /v1/cards/{id} human",
       "PATCH /v1/cards/{id}/frame write",
       "GET /v1/cards/{id}/history read",
       "POST /v1/cards/revert write",

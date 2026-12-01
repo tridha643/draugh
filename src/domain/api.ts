@@ -141,6 +141,7 @@ export const DESK_EVENT_TYPES = [
   "card.written",
   "card.placed",
   "card.reverted",
+  "card.deleted",
   "mark.created",
   "mark.updated",
   "mark.acked",
@@ -217,6 +218,11 @@ export interface WebhookRecord {
   readonly secret: string;
 }
 
+interface DeleteCardResponse {
+  readonly deleted: true;
+  readonly seq: number;
+}
+
 interface PaletteView {
   readonly palette: Palette;
   readonly seq: number;
@@ -234,6 +240,8 @@ export interface DeskApiHandlers {
   readonly patchCardFrame: (id: CardId, req: PatchFrameRequest, caller: Caller) => Promise<CardWriteView | null>;
   readonly cardHistory: (id: CardId, query: CardHistoryQuery) => Promise<ReadonlyArray<CardRevision> | null>;
   readonly revertCard: (req: RevertCardRequest, caller: Caller) => Promise<CardWriteView>;
+  /** Human-only. */
+  readonly deleteCard: (id: CardId, caller: Caller) => Promise<DeleteCardResponse>;
   readonly ingestX: (req: IngestXRequest, caller: Caller) => Promise<IngestXResponse>;
   readonly listMarks: (query: ListMarksQuery, caller: Caller) => Promise<MarkPage>;
   readonly getMarkCropPng: (id: MarkId) => Promise<Uint8Array | null>;
@@ -356,6 +364,7 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/cards/{id}": {
       get: op("read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
       put: op("write", "Write a card with If-Match + Idempotency-Key after silent ds:validate"),
+      delete: op("human", "Delete a card and every lineage edge touching it; agent tokens receive 403"),
     },
     "/v1/cards/{id}/frame": { patch: op("write", "Partial frame and lineage edge update") },
     "/v1/cards/{id}/history": { get: op("read", "Git revisions with commit SHAs and timestamps") },

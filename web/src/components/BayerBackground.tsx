@@ -30,6 +30,10 @@ const CURSOR_FADE_OUT_MS = 350;
 const CURSOR_REST_MS = 60;
 /** Palette transition: one ring radiating from the clicked dot. */
 const PALETTE_WAVE_MS = 220;
+/** Idle ambient drift runs at ~24fps; cursor wake, camera motion and the palette ring run at display rate. */
+const AMBIENT_FRAME_MS = 42;
+/** Display-rate window after each camera sync (pan / zoom). */
+const CAMERA_HOT_MS = 220;
 /** Surfaces the floor wave never shows under. */
 const OFF_FLOOR = ".card, .rig-handle, .dock, .dock-anchor, .dive, .rig-toolbar, .rig-tb, .view-controls, .palette-switcher, .minimap, .overflow-menu, .mark-note, .toast, [role='dialog']";
 const BLUE_SOFT_RGB: readonly [number, number, number] = [152, 160, 255];
@@ -100,9 +104,9 @@ function tileTransform(cam: Camera): string {
   return `translate3d(${tx}px, ${ty}px, 0)`;
 }
 
-// ── Bayer-8 WebGL floor: static 162° wave, cursor-following wash, palette ring ──
-// Nothing moves on its own: the shader has no clock. Frames run only while the cursor wash
-// fades or the palette ring travels, then the loop stops completely.
+// ── Bayer-8 WebGL floor: glacial 162° drift, cursor-following wake, palette ring ──
+// The 162° wave drifts at u_time * 0.14 with soft low-contrast breathing, like drafting light. Idle
+// frames are throttled to ~24fps; the loop pauses entirely when the tab is hidden or motion is reduced.
 
 const VERT_SRC = `
 attribute vec2 a_pos;
@@ -125,6 +129,7 @@ uniform float u_cursorAlpha;
 uniform vec2 u_waveOrigin;
 uniform float u_waveProgress;
 uniform float u_waveReach;
+uniform float u_time;
 
 void main() {
   vec2 cssPos = vec2(gl_FragCoord.x / u_dpr, u_resolution.y - (gl_FragCoord.y / u_dpr));
@@ -132,12 +137,15 @@ void main() {
   vec2 blockCss = blockIdx * 2.0;
   vec2 worldPos = (blockCss - u_camera.xy) / max(u_camera.z, 0.15);
 
-  // Static 162° drafting-floor wave (camera-synced, no time term).
+  // Glacial 162° drafting-floor drift (camera-synced): the crest travels slowly along dir1 while a
+  // much slower cross-swell breathes the contrast by about ±8%.
   const vec2 dir1 = vec2(-0.9510565, 0.3090170);
   const vec2 dir2 = vec2(0.3090170, 0.9510565);
-  float w1 = 0.5 + 0.5 * sin(dot(worldPos, dir1) * 0.0172);
-  float w2 = 0.5 + 0.5 * sin(dot(worldPos, dir2) * 0.0108);
-  float density = (w1 * 0.80 + w2 * 0.20) * ${MAX_DENSITY.toFixed(2)};
+  float t = u_time * 0.14;
+  float w1 = 0.5 + 0.5 * sin(dot(worldPos, dir1) * 0.0172 - t);
+  float w2 = 0.5 + 0.5 * sin(dot(worldPos, dir2) * 0.0108 + t * 0.37);
+  float breathe = 0.92 + 0.08 * sin(dot(worldPos, dir1) * 0.0031 + t * 0.5);
+  float density = (w1 * 0.80 + w2 * 0.20) * breathe * ${MAX_DENSITY.toFixed(2)};
   float crest = 0.0;
 
   // Directional cursor wash: an ellipse trailing behind the direction of travel.
@@ -179,6 +187,8 @@ interface FloorFrame {
   readonly cursorAlpha: number;
   readonly waveOrigin: readonly [number, number];
   readonly waveProgress: number;
+  /** Seconds since the floor mounted. */
+  readonly time: number;
 }
 
 interface GlDitherRuntime {
@@ -250,6 +260,7 @@ function initGlDither(canvas: HTMLCanvasElement): GlDitherRuntime | null {
   const uWaveOrigin = u("u_waveOrigin");
   const uWaveProgress = u("u_waveProgress");
   const uWaveReach = u("u_waveReach");
+  const uTime = u("u_time");
   gl.uniform1i(u("u_bayer"), 0);
   gl.uniform3f(uCrest, BLUE_SOFT_RGB[0] / 255, BLUE_SOFT_RGB[1] / 255, BLUE_SOFT_RGB[2] / 255);
 
@@ -276,6 +287,7 @@ function initGlDither(canvas: HTMLCanvasElement): GlDitherRuntime | null {
     gl.uniform1f(uCursorAlpha, f.cursorAlpha);
     gl.uniform2f(uWaveOrigin, f.waveOrigin[0], f.waveOrigin[1]);
     gl.uniform1f(uWaveProgress, f.waveProgress);
+    gl.uniform1f(uTime, f.time);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 
@@ -317,9 +329,9 @@ function overEmptyFloor(e: PointerEvent): boolean {
 /**
  * Calm Bayer-8 dither floor:
  * - Instant static GPU-tiled 162° Bayer-8 fallback on first paint (and under prefers-reduced-motion).
- * - Upgrades on idle to a WebGL 8×8 Bayer shader that renders on demand only: camera moves, a
- *   whisper-subtle directional cursor wash over empty floor (fades ~350ms after the cursor rests),
- *   and one 220ms ring from a palette dot. At rest no rAF runs.
+ * - Upgrades on idle to a WebGL 8×8 Bayer shader with a glacial ambient 162° drift at ~24fps, ramping to
+ *   display rate for the directional cursor wake over empty floor, pan / zoom, and the 220ms palette ring.
+ *   No rAF runs while the tab is hidden or motion is reduced.
  */
 export const BayerBackground = memo(
   forwardRef<BayerBackgroundHandle, BayerBackgroundProps>(function BayerBackground({ initialCamera, viewport, palette }, ref): ReactElement {
@@ -334,6 +346,7 @@ export const BayerBackground = memo(
     /** Schedules one frame (and keeps going only while something is animating). Set once GL mounts. */
     const requestFrameRef = useRef<() => void>(() => undefined);
     const waveRef = useRef<{ x: number; y: number; start: number } | null>(null);
+    const cameraHotUntilRef = useRef(0);
     const [glReady, setGlReady] = useState(false);
 
     useImperativeHandle(
@@ -343,6 +356,7 @@ export const BayerBackground = memo(
           camRef.current = cam;
           const el = divRef.current;
           if (el) el.style.transform = tileTransform(cam);
+          cameraHotUntilRef.current = performance.now() + CAMERA_HOT_MS;
           requestFrameRef.current();
         },
         paletteWave(clientX: number, clientY: number) {
@@ -386,6 +400,8 @@ export const BayerBackground = memo(
       let idleId = 0;
       let frames = 0;
       let lastFrameMs = 0;
+      let lastDrawMs = 0;
+      const startMs = performance.now();
       let lastMoveMs = -Infinity;
       let onFloor = false;
       let alpha = 0;
@@ -400,6 +416,12 @@ export const BayerBackground = memo(
         const rt = glRef.current;
         const canvas = canvasRef.current;
         if (!alive || !rt || !canvas || document.hidden || mq?.matches) return;
+        const hot = alpha > 0 || waveRef.current !== null || (onFloor && now - lastMoveMs < CURSOR_REST_MS) || now < cameraHotUntilRef.current;
+        if (!hot && now - lastDrawMs < AMBIENT_FRAME_MS) {
+          rafId = requestAnimationFrame(frame);
+          return;
+        }
+        lastDrawMs = now;
         const dt = lastFrameMs ? Math.min(64, now - lastFrameMs) : 16;
         lastFrameMs = now;
 
@@ -430,13 +452,13 @@ export const BayerBackground = memo(
           cursorAlpha: alpha,
           waveOrigin: wave ? [wave.x, wave.y] : [0, 0],
           waveProgress,
+          time: (now - startMs) / 1000,
         });
         frames++;
-        const animating = alpha > 0 || waveRef.current !== null;
         canvas.dataset.frames = String(frames);
-        canvas.dataset.active = animating ? "1" : "0";
-        if (animating) rafId = requestAnimationFrame(frame);
-        else lastFrameMs = 0;
+        canvas.dataset.active = hot ? "1" : "0";
+        canvas.dataset.ambient = "1";
+        rafId = requestAnimationFrame(frame);
       };
 
       const requestFrame = (): void => {

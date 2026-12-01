@@ -482,6 +482,36 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       ).pipe(Effect.as(record));
     };
 
+    const deleteLocked = (
+      id: CardId,
+      author: InstanceId,
+    ): Effect.Effect<{ readonly deleted: boolean; readonly seq: number }, InternalError> => {
+      const current = state.cardsById.get(id);
+      if (current === undefined) return Effect.succeed({ deleted: false, seq: state.board.seq });
+      const seq = state.board.seq + 1;
+      const contents = new Map(state.contents);
+      contents.delete(id);
+      const cardsById = new Map(state.cardsById);
+      cardsById.delete(id);
+      const board: BoardFile = {
+        ...state.board,
+        seq,
+        cards: state.board.cards.filter((c) => c.id !== id),
+        edges: state.board.edges.filter((e) => e.from !== id && e.to !== id),
+      };
+      const delta: CommitDelta = {
+        board,
+        contents,
+        cardsById,
+        marksById: state.marksById,
+        removedPaths: [cardPath(current)],
+      };
+      return commit(delta, `delete ${id}\n\nDesk-Card: ${id}`, author).pipe(
+        Effect.tap(() => Effect.sync(() => historyCache.delete(id))),
+        Effect.as({ deleted: true, seq }),
+      );
+    };
+
     const saveMarkLocked = (mark: Omit<MarkRecord, "seq">): Effect.Effect<MarkRecord, InternalError> => {
       const seq = state.board.seq + 1;
       const saved: MarkRecord = { ...mark, seq };
@@ -556,6 +586,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       getCard: (id) => Effect.sync(() => state.cardsById.get(id) ?? null),
       commitCard: (input) => serialized(Effect.suspend(() => commitCardLocked(input))),
       placeCard: (id, patch, author) => serialized(Effect.suspend(() => placeLocked(id, patch, author))),
+      deleteCard: (id, author) => serialized(Effect.suspend(() => deleteLocked(id, author))),
       history: (id, limit) => Effect.suspend(() => history(id, limit)),
       revertCard: (input) => serialized(Effect.suspend(() => revertLocked(input))),
       saveMark: (mark) => serialized(Effect.suspend(() => saveMarkLocked(mark))),

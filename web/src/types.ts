@@ -23,13 +23,25 @@ export interface XAuthor {
   readonly avatarUrl?: string;
 }
 
+/** The signed-in 2× X.com screenshot saved at ingest (`/a/x-<id>.png`); `width`/`height` are CSS px. */
+export interface XSnapshot {
+  readonly url: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface XPost {
   readonly url: string;
   readonly author: XAuthor;
   readonly text: string;
   readonly createdAt?: string;
   readonly quote?: { readonly author: XAuthor; readonly text: string };
-  readonly article?: { readonly title: string; readonly excerpt: string };
+  /** `markdown` is the full X Article body when hydrated; `excerpt` is its first lines. */
+  readonly article?: { readonly title: string; readonly excerpt: string; readonly markdown?: string };
+  readonly mediaUrls: readonly string[];
+  readonly snapshot?: XSnapshot;
+  /** Optimistic paste placeholder shown while `POST /v1/ingest/x` runs. */
+  readonly pending?: boolean;
 }
 
 export interface ImageContent {

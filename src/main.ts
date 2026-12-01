@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { hostname } from "node:os";
 import { extname, join, resolve } from "node:path";
@@ -128,7 +128,7 @@ const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch) =>
     AuthStoreLayer({ persistPath: join(env.boardDir, "auth.json"), approveBaseUrl: originOf(env.host, env.port) }),
     XHydratorLayer({ fetchImpl }),
     EventBusLayer({ boardDir: env.boardDir, fetchImpl }),
-    CaptureServiceLayer(),
+    CaptureServiceLayer({ xProfileDir: env.xProfileDir, assetsDir: join(env.boardDir, "assets") }),
     Layer.succeed(DesignLinter, makeDsValidateLinter(loadTriSiteRules())),
   );
 
@@ -521,7 +521,7 @@ const dispatch = async (cmd: string, cli: ParsedCli, io: CliIo): Promise<number>
     io.log(USAGE);
     return cmd === "help" ? 0 : 1;
   }
-  return command({ cli, io, env: decodeDeskEnv(envWithFlags(cli, io.env), PROJECT_ROOT) });
+  return command({ cli, io, env: decodeDeskEnv(envWithFlags(cli, io.env), PROJECT_ROOT, existsSync) });
 };
 
 const describeError = (err: unknown): string => {

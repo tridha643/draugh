@@ -1,9 +1,13 @@
-import { Effect, Layer, Semaphore } from "effect";
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Duration, Effect, Layer, Semaphore } from "effect";
 import type { CaptureStatus } from "../../domain/api.ts";
-import type { CardRecord, MarkRecord, MarkTarget, Palette } from "../../domain/board.ts";
+import type { CardRecord, MarkRecord, MarkTarget, Palette, TweetId } from "../../domain/board.ts";
 import { escapeHtml } from "../../domain/views.ts";
-import { CaptureService, type CaptureServiceShape } from "../../ports/capture.ts";
+import { CaptureService, type CaptureServiceShape, type XSnapshotImage } from "../../ports/capture.ts";
 import { UnavailableError } from "../../ports/errors.ts";
+import { shootXPost, type XShot } from "./x-snapshot.ts";
 
 /** Concurrent Chromium pages. */
 const POOL_SIZE = 2;
@@ -12,6 +16,8 @@ const DEVICE_SCALE_FACTOR = 2;
 const CROP_PADDING = 24;
 const MAX_VIEWPORT = 4_096;
 const RETRY_AFTER_SECONDS = 10;
+/** Whole X capture budget; ingestion continues without a snapshot past it. */
+const X_CAPTURE_BUDGET = Duration.seconds(30);
 
 /** One page render at `width` x `height` CSS px; the renderer captures it at 2x DPR. */
 export interface RenderJob {
@@ -27,7 +33,34 @@ export interface PageRenderer {
 export interface CaptureServiceOptions {
   /** Starts the renderer on first use; tests inject one so vitest never spawns Chromium. */
   readonly launch?: () => Promise<PageRenderer>;
+  /** Signed-in Chromium profile used (read-only) for X.com shots; `null` disables them. */
+  readonly xProfileDir?: string | null;
+  /** Where X shots land as `x-<id>.png`, served at `/a/x-<id>.png`. */
+  readonly assetsDir?: string;
+  /** Takes the X shot; tests inject one so vitest never opens x.com. */
+  readonly shootX?: (profileDir: string, url: string, palette: Palette) => Promise<XShot>;
 }
+
+/** Saves the shot as a board asset and returns its served URL and CSS-px size. */
+const saveXShot = async (assetsDir: string, id: TweetId, shot: XShot): Promise<XSnapshotImage> => {
+  const name = `x-${id}.png`;
+  await mkdir(assetsDir, { recursive: true });
+  await writeFile(join(assetsDir, name), shot.png);
+  return { url: `/a/${name}`, width: shot.width, height: shot.height };
+};
+
+/** Never fails: no profile, no assets dir, a capture error, or a timeout all yield `null`. */
+const makeXCapture = (options: CaptureServiceOptions): CaptureServiceShape["captureXPost"] => {
+  const { xProfileDir = null, assetsDir, shootX = shootXPost } = options;
+  return (id, url, palette) => {
+    if (xProfileDir === null || assetsDir === undefined || !existsSync(xProfileDir)) return Effect.succeed(null);
+    return Effect.tryPromise(async () => saveXShot(assetsDir, id, await shootX(xProfileDir, url, palette))).pipe(
+      Effect.timeoutOption(X_CAPTURE_BUDGET),
+      Effect.map((shot) => (shot._tag === "Some" ? shot.value : null)),
+      Effect.orElseSucceed(() => null),
+    );
+  };
+};
 
 interface PaletteTokens {
   readonly ground: string;
@@ -253,6 +286,7 @@ export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.
           height: viewportSize(box.h),
         });
       },
+      captureXPost: makeXCapture(options),
     } satisfies CaptureServiceShape;
   });
 

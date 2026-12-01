@@ -1,5 +1,5 @@
 import { generateNKeysBetween } from "fractional-indexing";
-import type { Board, Card, CardKind, ConnectionStatus, Edge, Frame, ImageContent, InkShape, Mark, MarkNoteData, MarkStatus, Palette, XPost } from "../types";
+import type { Board, Card, CardKind, ConnectionStatus, Edge, Frame, ImageContent, InkShape, Mark, MarkNoteData, MarkStatus, Palette, XPost, XSnapshot } from "../types";
 import { PALETTES } from "../types";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
@@ -48,6 +48,29 @@ function toFrame(v: unknown, fallback?: Frame): Frame {
   return { x: num(f.x, fallback?.x ?? 0), y: num(f.y, fallback?.y ?? 0), w: num(f.w, fallback?.w ?? 480), h: num(f.h, fallback?.h ?? 320) };
 }
 
+const isHttpUrl = (v: unknown): v is string => typeof v === "string" && /^(?:https?:\/\/|\/a\/)/.test(v);
+
+/** `snapshotUrl` must be a same-origin `/a/` asset so a hostile card cannot point the board at another origin. */
+function toXSnapshot(v: Loose): XSnapshot | undefined {
+  const url = optStr(v.snapshotUrl);
+  const width = num(v.snapshotWidth, 0);
+  const height = num(v.snapshotHeight, 0);
+  return url && /^\/a\/[\w.-]+$/.test(url) && width > 0 && height > 0 ? { url, width, height } : undefined;
+}
+
+/** First lines of an X Article as plain text: Markdown markers and link targets dropped. */
+export const articleExcerpt = (markdown: string): string =>
+  markdown
+    .replace(/^#{1,6}\s+|^[-*>]\s+|^\d+[.)]\s+/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
+
+/** A post that only carries its X Article reads better without the bare `x.com/i/article/<id>` link. */
+const withoutArticleLink = (text: string): string => text.replace(/\s*https?:\/\/(?:x|twitter)\.com\/i\/article\/\d+\s*/g, " ").trim();
+
 export function toXPost(v: unknown): XPost | undefined {
   if (!isObj(v)) return undefined;
   const author = isObj(v.author) ? v.author : {};
@@ -57,14 +80,14 @@ export function toXPost(v: unknown): XPost | undefined {
   const handle = str(author.handle ?? author.screen_name ?? v.authorHandle, "");
   const name = str(author.name ?? v.authorName, handle);
   const articleTitle = article ? str(article.title, "") : optStr(v.articleTitle);
-  const articleExcerpt = article
-    ? str(article.excerpt ?? article.preview_text, "")
-    : optStr(v.articleMarkdown)?.slice(0, 240) ?? "";
+  const articleMarkdown = article ? optStr(article.markdown) : optStr(v.articleMarkdown);
+  const excerpt = article ? str(article.excerpt ?? article.preview_text, "") : articleExcerpt(articleMarkdown ?? "");
+  const snapshot = toXSnapshot(v);
   const quoteText = quote ? str(quote.text, "") : optStr(v.quoteText);
   return {
     url: str(v.url, ""),
     author: { name, handle, avatarUrl: optStr(author.avatarUrl ?? author.avatar_url) },
-    text: str(v.text, ""),
+    text: articleTitle ? withoutArticleLink(str(v.text, "")) : str(v.text, ""),
     createdAt: optStr(v.createdAt ?? v.created_at),
     quote: quoteText
       ? {
@@ -75,7 +98,9 @@ export function toXPost(v: unknown): XPost | undefined {
           text: quoteText,
         }
       : undefined,
-    article: articleTitle ? { title: articleTitle, excerpt: articleExcerpt } : undefined,
+    article: articleTitle ? { title: articleTitle, excerpt, ...(articleMarkdown ? { markdown: articleMarkdown } : {}) } : undefined,
+    mediaUrls: arr(v.mediaUrls).filter(isHttpUrl),
+    ...(snapshot ? { snapshot } : {}),
   };
 }
 
@@ -242,15 +267,18 @@ export function mergeServerBoard(local: Board, server: Board, dragging: Readonly
   return { cards, frames: local.frames, edges: server.edges, marks: mergeMarks(local.marks, server.marks), ink, seq: Math.max(local.seq, server.seq) };
 }
 
+/** Drops cards and every lineage edge touching them. */
+export function removeCards(board: Board, ids: ReadonlySet<string>): Board {
+  if (!board.cards.some((c) => ids.has(c.id))) return board;
+  return { ...board, cards: board.cards.filter((c) => !ids.has(c.id)), edges: board.edges.filter((e) => !ids.has(e.from) && !ids.has(e.to)) };
+}
+
 function applyKnown(board: Board, ev: DeskEvent, dragging: ReadonlySet<string>): Board | null {
   const payload = ev.data.card ?? ev.data.mark ?? ev.data;
   if (CARD_EVENTS.has(ev.type)) return upsertCard(board, payload, dragging);
   if (FRAME_EVENTS.has(ev.type)) return patchFrame(board, ev.data, dragging);
   if (MARK_EVENTS.has(ev.type)) return upsertMark(board, payload);
-  if (ev.type === "card.deleted") {
-    const id = str(ev.data.cardId ?? ev.data.id, "");
-    return { ...board, cards: board.cards.filter((c) => c.id !== id), edges: board.edges.filter((e) => e.from !== id && e.to !== id) };
-  }
+  if (ev.type === "card.deleted") return removeCards(board, new Set([str(ev.data.cardId ?? ev.data.id, "")]));
   return null;
 }
 
@@ -278,6 +306,14 @@ export interface Revision {
   readonly label: string;
   readonly sha: string;
   readonly at?: string;
+}
+
+const revNumber = (r: Revision): number => Number(/\d+/.exec(r.label)?.[0] ?? Number.NaN);
+
+/** History arrives newest-first; the Deep Dive lists `v1 … vN` so the last pill is the latest revision. */
+export function oldestFirst(revs: readonly Revision[]): Revision[] {
+  const reversed = revs.toReversed();
+  return reversed.every((r) => Number.isFinite(revNumber(r))) ? reversed.toSorted((a, b) => revNumber(a) - revNumber(b)) : reversed;
 }
 
 export interface MarkDraft {
@@ -387,8 +423,15 @@ export class DeskClient {
     return (await this.send(`/v1/marks/${encodeURIComponent(id)}/resolve`, "POST")) !== null;
   }
 
-  async ingestX(url: string): Promise<boolean> {
-    return (await this.send("/v1/ingest/x", "POST", { refs: [url], idempotencyKey: newKey() })) !== null;
+  /** Resolves to the ingested card ids (`x-<tweetId>`), or null when offline or rejected. */
+  async ingestX(url: string): Promise<string[] | null> {
+    const out = await this.send("/v1/ingest/x", "POST", { refs: [url], idempotencyKey: newKey() });
+    return isObj(out) ? arr(out.cards).flatMap((c) => (isObj(c) && typeof c.id === "string" ? [c.id] : [])) : null;
+  }
+
+  /** `DELETE /v1/cards/:id` (human-only); true on 200. */
+  async deleteCard(id: string): Promise<boolean> {
+    return (await this.send(`/v1/cards/${encodeURIComponent(id)}`, "DELETE")) !== null;
   }
 
   setPalette(palette: Palette): Promise<unknown> {
@@ -398,8 +441,8 @@ export class DeskClient {
   async cardHistory(card: Card): Promise<Revision[]> {
     const raw = this.online ? await this.send(`/v1/cards/${encodeURIComponent(card.id)}/history`, "GET") : null;
     const list = isObj(raw) ? arr(raw.revisions ?? raw.history) : arr(raw);
-    const revs = list.filter(isObj).map((r, i) => ({ label: str(r.label, `v${i + 1}`), sha: str(r.sha ?? r.commit, String(i + 1)), at: optStr(r.at ?? r.timestamp) }));
-    if (revs.length) return revs;
+    const revs = list.filter(isObj).map((r, i) => ({ label: str(r.label, `v${list.length - i}`), sha: str(r.sha ?? r.commit, String(i + 1)), at: optStr(r.at ?? r.timestamp) }));
+    if (revs.length) return oldestFirst(revs);
     return Array.from({ length: Math.max(1, card.rev) }, (_, i) => ({ label: `v${i + 1}`, sha: String(i + 1) }));
   }
 
