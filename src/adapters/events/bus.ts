@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { open, rename, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Layer, Option, PubSub, Schema, Stream } from "effect";
 import { DeskEvent, type WebhookRecord } from "../../domain/api.ts";
@@ -34,10 +35,58 @@ export const isAllowedWebhookUrl = (raw: string): boolean => {
 export const signWebhookBody = (secret: string, body: string): string =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
-const writeAtomic = (path: string, text: string): void => {
+/** Coalesces concurrent NDJSON appends onto one persistent async `FileHandle` while preserving durability. */
+const createLineAppender = (path: string) => {
+  let pending: string[] = [];
+  let handle: FileHandle | null = null;
+  let activeWrite: Promise<void> = Promise.resolve();
+  let queuedFlush: Promise<void> | null = null;
+
+  const flushBatch = async (): Promise<void> => {
+    queuedFlush = null;
+    if (pending.length === 0) return;
+    const batch = pending.length === 1 ? (pending[0] ?? "") : pending.join("");
+    pending = [];
+    handle ??= await open(path, "a");
+    await handle.write(batch, null, "utf8");
+  };
+
+  return (line: string): Promise<void> => {
+    pending.push(line);
+    if (queuedFlush === null) {
+      const next = activeWrite.then(flushBatch);
+      activeWrite = next.catch(() => undefined);
+      queuedFlush = next;
+    }
+    return queuedFlush;
+  };
+};
+
+/** Coalesces concurrent atomic file replacements so only the latest snapshot writes to disk. */
+const createAtomicWriter = (path: string) => {
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, path);
+  let latest: string | null = null;
+  let activeWrite: Promise<void> = Promise.resolve();
+  let queuedFlush: Promise<void> | null = null;
+
+  const flushLatest = async (): Promise<void> => {
+    queuedFlush = null;
+    if (latest === null) return;
+    const text = latest;
+    latest = null;
+    await writeFile(tmp, text, "utf8");
+    await rename(tmp, path);
+  };
+
+  return (text: string): Promise<void> => {
+    latest = text;
+    if (queuedFlush === null) {
+      const next = activeWrite.then(flushLatest);
+      activeWrite = next.catch(() => undefined);
+      queuedFlush = next;
+    }
+    return queuedFlush;
+  };
 };
 
 const loadBacklog = (path: string | null, size: number): DeskEvent[] =>
@@ -53,6 +102,34 @@ const loadCursors = (path: string | null): Map<string, number> =>
     ? new Map(Object.entries(Schema.decodeUnknownSync(Schema.fromJsonString(Cursors))(readFileSync(path, "utf8"))))
     : new Map();
 
+/** O(1)-amortized ring buffer storing the newest `capacity` events in seq order. */
+const createRingBuffer = (initial: DeskEvent[], capacity: number) => {
+  let items = initial;
+  let head = 0;
+
+  const push = (event: DeskEvent): void => {
+    items.push(event);
+    if (items.length - head > capacity) head += 1;
+    if (head >= capacity && head * 2 >= items.length) {
+      items = items.slice(head);
+      head = 0;
+    }
+  };
+
+  const after = (since: number): DeskEvent[] => {
+    const last = items[items.length - 1];
+    if (items.length <= head || last === undefined || last.seq <= since) return [];
+    const out: DeskEvent[] = [];
+    for (let i = head; i < items.length; i += 1) {
+      const event = items[i];
+      if (event !== undefined && event.seq > since) out.push(event);
+    }
+    return out;
+  };
+
+  return { push, after };
+};
+
 /** Seq-ordered ring buffer + `PubSub` fan-out, per-instance feedback cursors, and signed tailnet webhooks. */
 export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<EventBusShape> =>
   Effect.gen(function* () {
@@ -63,15 +140,16 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
     const logPath = boardDir === null ? null : join(boardDir, "events.ndjson");
     const cursorsPath = boardDir === null ? null : join(boardDir, "cursors.json");
 
-    const buffer = loadBacklog(logPath, bufferSize);
+    const ring = createRingBuffer(loadBacklog(logPath, bufferSize), bufferSize);
+    const appendLine = logPath === null ? null : createLineAppender(logPath);
+    const writeCursors = cursorsPath === null ? null : createAtomicWriter(cursorsPath);
     const cursors = loadCursors(cursorsPath);
     const webhooks = new Map<string, WebhookRecord>();
     const pubsub = yield* PubSub.unbounded<DeskEvent>();
     const cursorOf = (instance: string): number => cursors.get(instance) ?? 0;
 
-    const deliver = (hook: WebhookRecord, event: DeskEvent): Effect.Effect<void> => {
-      const body = JSON.stringify(event);
-      return Effect.tryPromise(() =>
+    const deliver = (hook: WebhookRecord, event: DeskEvent, body: string): Effect.Effect<void> =>
+      Effect.tryPromise(() =>
         doFetch(hook.url, {
           method: "POST",
           body,
@@ -84,27 +162,24 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
           signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
         }),
       ).pipe(Effect.ignore);
+
+    const dispatch = (event: DeskEvent): Effect.Effect<void> => {
+      if (webhooks.size === 0 || event.type !== "mark.created") return Effect.void;
+      const targets = [...webhooks.values()].filter((hook) => hook.events.includes("mark.created"));
+      if (targets.length === 0) return Effect.void;
+      const body = JSON.stringify(event);
+      return Effect.forEach(targets, (hook) => Effect.forkDetach(deliver(hook, event, body)), { discard: true });
     };
 
-    const dispatch = (event: DeskEvent): Effect.Effect<void> =>
-      Effect.forEach(
-        [...webhooks.values()].filter((hook) => event.type === "mark.created" && hook.events.includes(event.type)),
-        (hook) => Effect.forkDetach(deliver(hook, event)),
-        { discard: true },
-      );
-
-    const record = (event: DeskEvent): void => {
-      buffer.push(event);
-      if (buffer.length > bufferSize) buffer.splice(0, buffer.length - bufferSize);
-      if (logPath !== null) appendFileSync(logPath, `${JSON.stringify(event)}\n`);
-    };
+    const persistEvent = (event: DeskEvent): Effect.Effect<void> =>
+      appendLine === null ? Effect.void : Effect.promise(() => appendLine(`${JSON.stringify(event)}\n`));
 
     const subscribe = (since: number): Stream.Stream<DeskEvent> =>
       Stream.unwrap(
         Effect.gen(function* () {
           // Subscribe before reading the backlog so nothing published in between is lost.
           const live = yield* PubSub.subscribe(pubsub);
-          const backlog = buffer.filter((event) => event.seq > since);
+          const backlog = ring.after(since);
           const lastSeq = backlog.at(-1)?.seq ?? since;
           return Stream.concat(
             Stream.fromIterable(backlog),
@@ -115,18 +190,20 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
 
     return {
       publish: (event) =>
-        Effect.sync(() => record(event)).pipe(
+        Effect.sync(() => ring.push(event)).pipe(
           Effect.andThen(PubSub.publish(pubsub, event)),
           Effect.andThen(dispatch(event)),
+          Effect.andThen(persistEvent(event)),
         ),
       subscribe: (since, exclude) =>
         exclude === null ? subscribe(since) : subscribe(since).pipe(Stream.filter((e) => e.instance !== exclude)),
       feedbackCursor: (instance) => Effect.sync(() => cursorOf(instance)),
       advanceFeedbackCursor: (instance, seq) =>
-        Effect.sync(() => {
-          if (seq <= cursorOf(instance)) return;
+        Effect.suspend(() => {
+          if (seq <= cursorOf(instance)) return Effect.void;
           cursors.set(instance, seq);
-          if (cursorsPath !== null) writeAtomic(cursorsPath, `${JSON.stringify(Object.fromEntries(cursors))}\n`);
+          if (writeCursors === null) return Effect.void;
+          return Effect.promise(() => writeCursors(`${JSON.stringify(Object.fromEntries(cursors))}\n`));
         }),
       registerWebhook: (req, instance) =>
         Effect.suspend(() => {

@@ -13,7 +13,10 @@ import { IconButton } from "../components/icons";
 const liveFrames = new Map<string, HTMLIFrameElement>();
 export const contentHeights = new Map<string, number>();
 
+let currentPalette: Palette = "night";
+
 export function postPalette(palette: Palette): void {
+  currentPalette = palette;
   for (const frame of liveFrames.values()) frame.contentWindow?.postMessage({ type: "desk:palette", palette }, "*");
 }
 
@@ -35,11 +38,9 @@ function frameSource(card: Card, palette: Palette): { src?: string; srcdoc?: str
   return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette) };
 }
 
-function useLiveFrame(card: Card, palette: Palette, onHeight: (h: number) => void) {
+function useLiveFrame(card: Card, onHeight: (h: number) => void) {
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const paletteRef = useRef(palette);
-  paletteRef.current = palette;
   const heightRef = useRef(onHeight);
   heightRef.current = onHeight;
 
@@ -73,7 +74,8 @@ function useLiveFrame(card: Card, palette: Palette, onHeight: (h: number) => voi
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    const source = frameSource(card, paletteRef.current);
+    const domPalette = (typeof document !== "undefined" ? (document.documentElement.dataset.palette as Palette | undefined) : undefined) ?? currentPalette;
+    const source = frameSource(card, domPalette);
     if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
     else if (source.src) frame.src = source.src;
   }, [card.id, card.rev, card.url, card.srcdoc]);
@@ -83,7 +85,6 @@ function useLiveFrame(card: Card, palette: Palette, onHeight: (h: number) => voi
 
 interface ArtifactCardProps {
   readonly card: Card;
-  readonly palette: Palette;
   readonly rank: number;
   readonly selected: boolean;
   readonly engaged: boolean;
@@ -95,10 +96,10 @@ interface ArtifactCardProps {
 export const LOD_ZOOM = 0.3;
 
 /** Bare floating mono label + sandboxed live artifact; hover reveals Live↔PNG and Deep Dive toggles. */
-export const ArtifactCard = memo(function ArtifactCard({ card, palette, rank, selected, engaged, farAway, onExpand }: ArtifactCardProps): ReactElement {
+export const ArtifactCard = memo(function ArtifactCard({ card, rank, selected, engaged, farAway, onExpand }: ArtifactCardProps): ReactElement {
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
-  const hostRef = useLiveFrame(card, palette, (h) => contentHeights.set(card.id, h));
+  const hostRef = useLiveFrame(card, (h) => contentHeights.set(card.id, h));
   const hasPng = !card.srcdoc && !pngFailed;
   const showPng = hasPng && (forcePng || farAway);
   const { x, y, w, h } = card.frame;
@@ -109,7 +110,7 @@ export const ArtifactCard = memo(function ArtifactCard({ card, palette, rank, se
       data-card-id={card.id}
       data-selected={selected || undefined}
       data-engaged={engaged || undefined}
-      style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
+      style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
         <span className="card-label">

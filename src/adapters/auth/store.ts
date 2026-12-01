@@ -13,13 +13,17 @@ const execFileAsync = promisify(execFile);
 
 /** Device codes stay valid for ten minutes. */
 const ENROLLMENT_TTL_MS = 10 * 60 * 1000;
+/** Tailscale WhoIs identity cache TTL for positive lookups. */
+const WHOIS_CACHE_TTL_MS = 30 * 1000;
 /** No 0/O or 1/I so codes survive being read aloud. */
 const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+const HUMAN_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
 
 const LOCAL_HUMAN: Caller = {
   kind: "human",
   instance: Schema.decodeSync(InstanceId)("local@loopback"),
-  scopes: new Set(SCOPES),
+  scopes: HUMAN_SCOPES,
 };
 
 const Enrollment = Schema.Struct({
@@ -82,10 +86,18 @@ const toAgentGrant = (grant: StoredGrant): AgentGrant => ({
   approvedAt: grant.approvedAt,
 });
 
-const hashMatches = (storedHex: string, presented: Buffer): boolean => {
-  const stored = Buffer.from(storedHex, "hex");
-  return stored.length === presented.length && timingSafeEqual(stored, presented);
-};
+interface IndexedGrant {
+  readonly hashBuf: Buffer;
+  readonly caller: Caller;
+}
+
+const toIndexedGrant = (grant: StoredGrant): IndexedGrant => ({
+  hashBuf: Buffer.from(grant.tokenHash, "hex"),
+  caller: { kind: "agent", instance: grant.instance, scopes: new Set(grant.scopes) },
+});
+
+const hashMatches = (stored: Buffer, presented: Buffer): boolean =>
+  stored.length === presented.length && timingSafeEqual(stored, presented);
 
 const slug = (raw: string, max: number): string =>
   raw
@@ -126,6 +138,8 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   const loaded = loadFile(options.persistPath);
   const enrollments = new Map(loaded.enrollments.map((e) => [e.enrollmentId, e]));
   const grants = new Map(loaded.grants.map((g) => [g.instance, g]));
+  const bearerIndex = new Map(loaded.grants.map((g) => [g.tokenHash, toIndexedGrant(g)]));
+  const whoisCache = new Map<string, { readonly caller: Caller; readonly expiresAt: number }>();
 
   const persist = (): void => {
     if (options.persistPath === undefined) return;
@@ -133,6 +147,21 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     const file: AuthFile = { enrollments: [...enrollments.values()], grants: [...grants.values()] };
     writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
     renameSync(tmp, options.persistPath);
+  };
+
+  const setGrant = (grant: StoredGrant): void => {
+    const previous = grants.get(grant.instance);
+    if (previous !== undefined) bearerIndex.delete(previous.tokenHash);
+    grants.set(grant.instance, grant);
+    bearerIndex.set(grant.tokenHash, toIndexedGrant(grant));
+  };
+
+  const deleteGrant = (instance: InstanceId): boolean => {
+    const existing = grants.get(instance);
+    if (existing === undefined) return false;
+    grants.delete(instance);
+    bearerIndex.delete(existing.tokenHash);
+    return true;
   };
 
   const isExpired = (enrollment: Enrollment): boolean => Date.parse(enrollment.expiresAt) <= now();
@@ -158,13 +187,19 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     return { status: enrollment.status };
   };
 
-  const whoisTailnet = (ip: string): Effect.Effect<Caller | null> =>
-    Effect.promise(() => runCommand("tailscale", ["whois", "--json", ip]).catch(() => "")).pipe(
+  const whoisTailnet = (ip: string): Effect.Effect<Caller | null> => {
+    const cached = whoisCache.get(ip);
+    if (cached !== undefined && cached.expiresAt > now()) return Effect.succeed(cached.caller);
+    return Effect.promise(() => runCommand("tailscale", ["whois", "--json", ip]).catch(() => "")).pipe(
       Effect.map((stdout) => {
         const instance = Option.match(decodeWhois(stdout), { onNone: () => null, onSome: instanceFromWhois });
-        return instance === null ? null : { kind: "human", instance, scopes: new Set(SCOPES) };
+        if (instance === null) return null;
+        const caller: Caller = { kind: "human", instance, scopes: HUMAN_SCOPES };
+        whoisCache.set(ip, { caller, expiresAt: now() + WHOIS_CACHE_TTL_MS });
+        return caller;
       }),
     );
+  };
 
   return {
     enroll: (req) =>
@@ -213,25 +248,28 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
           approvedAt: new Date(now()).toISOString(),
           tokenHash: sha256(token).toString("hex"),
         };
-        grants.set(grant.instance, grant);
+        setGrant(grant);
         update({ ...enrollment, status: "approved", token });
         return Effect.succeed(toAgentGrant(grant));
       }),
     revoke: (instance) =>
       Effect.sync(() => {
-        const removed = grants.delete(instance);
+        const removed = deleteGrant(instance);
         if (removed) persist();
         return removed;
       }),
     listGrants: () => Effect.sync(() => [...grants.values()].map(toAgentGrant)),
     verifyBearer: (token) =>
       Effect.sync(() => {
+        if (token === "" || bearerIndex.size === 0) return null;
         const presented = sha256(token);
-        const grant = [...grants.values()].find((g) => hashMatches(g.tokenHash, presented));
-        return grant === undefined ? null : { kind: "agent", instance: grant.instance, scopes: new Set(grant.scopes) };
+        const entry = bearerIndex.get(presented.toString("hex"));
+        return entry !== undefined && hashMatches(entry.hashBuf, presented) ? entry.caller : null;
       }),
     whois: (rawIp) =>
       Effect.suspend(() => {
+        if (rawIp === "127.0.0.1" || rawIp === "::1" || rawIp === "::ffff:127.0.0.1")
+          return Effect.succeed(LOCAL_HUMAN);
         const ip = normalizeIp(rawIp);
         if (ip === "127.0.0.1" || ip === "::1") return Effect.succeed(LOCAL_HUMAN);
         return isTailnetOrLoopbackIp(ip) ? whoisTailnet(ip) : Effect.succeed(null);

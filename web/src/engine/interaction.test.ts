@@ -8,6 +8,7 @@ import {
   changedFrames,
   commit,
   createHistory,
+  createSnapIndex,
   eraseAt,
   hitTestShape,
   historyShortcut,
@@ -19,6 +20,7 @@ import {
   redo,
   resizeFrame,
   snapMove,
+  snapMoveIndexed,
   stackRanks,
   undo,
 } from "./interaction";
@@ -112,6 +114,20 @@ describe("alignment snap guides", () => {
   it("prefers the closest candidate", () => {
     const r = snapMove({ x: 297, y: 500, w: 10, h: 10 }, [target, { x: 296, y: 900, w: 10, h: 10 }], 6);
     expect(r.dx).toBe(-1);
+  });
+
+  it("pre-indexed snapMoveIndexed matches snapMove across repeated drag frames", () => {
+    const targets = [target, { x: 500, y: 200, w: 120, h: 80 }];
+    const idx = createSnapIndex(targets);
+    const probes = [
+      { x: 204, y: 300, w: 50, h: 50 },
+      { x: 500, y: 23, w: 50, h: 50 },
+      { x: 410, y: 410, w: 10, h: 10 },
+      { x: 558, y: 238, w: 10, h: 10 },
+    ];
+    for (const p of probes) {
+      expect(snapMoveIndexed(p, idx, 6)).toEqual(snapMove(p, targets, 6));
+    }
   });
 });
 

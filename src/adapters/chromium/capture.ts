@@ -43,10 +43,13 @@ const PALETTE_TOKENS = {
   night: { ground: "#101028", surface: "#0a0a1e", ink: "#f2f2f2", rule: "#2a2c57", mark: "#f43f5e" },
 } satisfies Record<Palette, PaletteTokens>;
 
-const paletteStyle = (palette: Palette): string => {
-  const t = PALETTE_TOKENS[palette];
-  return `<style>:root{--desk-ground:${t.ground};--desk-surface:${t.surface};--desk-ink:${t.ink};--desk-rule:${t.rule};--desk-mark:${t.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`;
-};
+const PALETTE_STYLE = {
+  light: `<style>:root{--desk-ground:${PALETTE_TOKENS.light.ground};--desk-surface:${PALETTE_TOKENS.light.surface};--desk-ink:${PALETTE_TOKENS.light.ink};--desk-rule:${PALETTE_TOKENS.light.rule};--desk-mark:${PALETTE_TOKENS.light.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
+  black: `<style>:root{--desk-ground:${PALETTE_TOKENS.black.ground};--desk-surface:${PALETTE_TOKENS.black.surface};--desk-ink:${PALETTE_TOKENS.black.ink};--desk-rule:${PALETTE_TOKENS.black.rule};--desk-mark:${PALETTE_TOKENS.black.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
+  night: `<style>:root{--desk-ground:${PALETTE_TOKENS.night.ground};--desk-surface:${PALETTE_TOKENS.night.surface};--desk-ink:${PALETTE_TOKENS.night.ink};--desk-rule:${PALETTE_TOKENS.night.rule};--desk-mark:${PALETTE_TOKENS.night.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
+} satisfies Record<Palette, string>;
+
+const paletteStyle = (palette: Palette): string => PALETTE_STYLE[palette];
 
 const HEAD_RE = /<head\b[^>]*>/i;
 
@@ -121,22 +124,63 @@ export const markCropMarkup = (mark: MarkRecord, card: CardRecord | null, palett
 
 const viewportSize = (px: number): number => Math.min(MAX_VIEWPORT, Math.max(1, Math.ceil(px)));
 
-/** Lazily launches headless Chromium through Playwright; each job gets a fresh 2x DPR context. */
+/** Lazily launches headless Chromium through Playwright, reusing up to `POOL_SIZE` reset pages across jobs. */
 const launchPlaywright = async (): Promise<PageRenderer> => {
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ headless: true });
+  type BrowserContext = Awaited<ReturnType<typeof browser.newContext>>;
+  type Page = Awaited<ReturnType<BrowserContext["newPage"]>>;
+  interface PooledPage {
+    readonly context: BrowserContext;
+    readonly page: Page;
+    width: number;
+    height: number;
+  }
+  const idle: PooledPage[] = [];
+
+  const acquirePage = async (job: RenderJob): Promise<PooledPage> => {
+    const reused = idle.pop();
+    if (reused !== undefined) {
+      if (reused.width !== job.width || reused.height !== job.height) {
+        await reused.page.setViewportSize({ width: job.width, height: job.height });
+        reused.width = job.width;
+        reused.height = job.height;
+      }
+      return reused;
+    }
+    const context = await browser.newContext({
+      viewport: { width: job.width, height: job.height },
+      deviceScaleFactor: DEVICE_SCALE_FACTOR,
+    });
+    const page = await context.newPage();
+    return { context, page, width: job.width, height: job.height };
+  };
+
+  const recycleOrClose = async (slot: PooledPage): Promise<void> => {
+    if (idle.length >= POOL_SIZE) {
+      await slot.context.close().catch(() => undefined);
+      return;
+    }
+    try {
+      await slot.page.goto("about:blank");
+      await slot.context.clearCookies();
+      idle.push(slot);
+    } catch {
+      await slot.context.close().catch(() => undefined);
+    }
+  };
+
   return {
     render: async (job) => {
-      const context = await browser.newContext({
-        viewport: { width: job.width, height: job.height },
-        deviceScaleFactor: DEVICE_SCALE_FACTOR,
-      });
+      const slot = await acquirePage(job);
       try {
-        const page = await context.newPage();
-        await page.setContent(job.html, { waitUntil: "load" });
-        return new Uint8Array(await page.screenshot({ type: "png" }));
-      } finally {
-        await context.close();
+        await slot.page.setContent(job.html, { waitUntil: "load" });
+        const png = new Uint8Array(await slot.page.screenshot({ type: "png" }));
+        await recycleOrClose(slot);
+        return png;
+      } catch (err) {
+        await slot.context.close().catch(() => undefined);
+        throw err;
       }
     },
   };

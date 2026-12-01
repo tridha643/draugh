@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { Predicate, Result, Schema, SchemaIssue } from "effect";
@@ -8,6 +8,7 @@ import {
   BoardSnapshotQuery,
   CardHistoryQuery,
   CreateMarkRequest,
+  DESIGN_GUIDE_MARKDOWN,
   EnrollRequest,
   IngestXRequest,
   LLMS_TXT_CONTENT,
@@ -28,7 +29,7 @@ import {
 import { CardId, parseCardId, parseMarkId, type MarkId, type Scope } from "../../domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, isSafeInlineMime } from "../../domain/limits.ts";
-import type { BoardListView } from "../../domain/views.ts";
+import type { BoardListView, CardDetailView } from "../../domain/views.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
 import {
   BadRequestError,
@@ -41,7 +42,7 @@ import {
   toApiErrorEnvelope,
   type DeskError,
 } from "../../ports/errors.ts";
-import { handleMcpLine } from "../mcp/server.ts";
+import { handleMcpLineJson } from "../mcp/server.ts";
 import { isDeskError } from "../mcp/tools.ts";
 
 export interface DeskHttpServerOptions {
@@ -95,13 +96,40 @@ const createHoldGate = (max: number): HoldGate => {
   };
 };
 
+interface ParsedUrl {
+  readonly pathname: string;
+  readonly rawQuery: string;
+  readonly searchParams: () => URLSearchParams;
+}
+
+interface StaticCacheEntry {
+  readonly bytes: Buffer;
+  readonly mtimeMs: number;
+  readonly size: number;
+  readonly etag: string;
+  readonly mime: string;
+}
+
+interface BoardCache {
+  view: BoardListView | null;
+  buf: Buffer | null;
+}
+
+interface ServerCaches {
+  readonly board: BoardCache;
+  readonly staticFiles: Map<string, StaticCacheEntry>;
+  readonly webDistRoot: string | null;
+  readonly assetsRoot: string | null;
+}
+
 interface RequestCtx {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
-  readonly url: URL;
+  readonly url: ParsedUrl;
   readonly params: Readonly<Record<string, string>>;
   readonly opts: DeskHttpServerOptions;
   readonly gate: HoldGate;
+  readonly caches: ServerCaches;
 }
 
 interface AuthedCtx extends RequestCtx {
@@ -113,12 +141,14 @@ type RouteAuth = "human" | Scope;
 type Route =
   | {
       readonly method: string;
+      readonly template: string;
       readonly path: RegExp;
       readonly auth: "tailnet";
       readonly run: (ctx: RequestCtx) => Promise<void>;
     }
   | {
       readonly method: string;
+      readonly template: string;
       readonly path: RegExp;
       readonly auth: RouteAuth;
       readonly run: (ctx: AuthedCtx) => Promise<void>;
@@ -128,35 +158,51 @@ type Route =
 
 type Headers = Readonly<Record<string, string>>;
 
+const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
+const LLMS_TXT_BUF = Buffer.from(LLMS_TXT_CONTENT, "utf8");
+const DESIGN_GUIDE_BUF = Buffer.from(DESIGN_GUIDE_MARKDOWN, "utf8");
+const OPENAPI_JSON_BUF = Buffer.from(JSON.stringify(openApiDocument()), "utf8");
+const MCP_NO_STREAM_BUF = Buffer.from(
+  JSON.stringify({ error: { code: "bad_request", message: "Desk MCP is stateless; use POST /mcp" } }),
+  "utf8",
+);
+
+const byteLengthOf = (body: string | Uint8Array): number =>
+  body instanceof Uint8Array ? body.byteLength : Buffer.byteLength(body);
+
 const sendBody = (
   res: ServerResponse,
   status: number,
   contentType: string,
   body: string | Uint8Array,
-  headers: Headers = {},
+  headers?: Headers,
 ): void => {
-  res.writeHead(status, {
-    ...headers,
-    "Content-Type": contentType,
-    "Content-Length": Buffer.byteLength(body),
-    "X-Content-Type-Options": "nosniff",
-  });
+  const length = byteLengthOf(body);
+  res.writeHead(
+    status,
+    headers === undefined
+      ? { "Content-Type": contentType, "Content-Length": length, "X-Content-Type-Options": "nosniff" }
+      : { ...headers, "Content-Type": contentType, "Content-Length": length, "X-Content-Type-Options": "nosniff" },
+  );
   res.end(body);
 };
 
-const sendJson = (res: ServerResponse, status: number, payload: unknown, headers: Headers = {}): void =>
-  sendBody(res, status, "application/json; charset=utf-8", JSON.stringify(payload), headers);
+const sendJson = (res: ServerResponse, status: number, payload: unknown, headers?: Headers): void =>
+  sendBody(res, status, JSON_CONTENT_TYPE, JSON.stringify(payload), headers);
+
+const sendJsonRaw = (res: ServerResponse, status: number, body: string | Uint8Array, headers?: Headers): void =>
+  sendBody(res, status, JSON_CONTENT_TYPE, body, headers);
 
 const sendPng = (res: ServerResponse, png: Uint8Array): void => sendBody(res, 200, "image/png", png);
 
-const errorHeaders = (err: DeskError) => {
+const errorHeaders = (err: DeskError): Headers | undefined => {
   switch (err._tag) {
     case "UnavailableError":
       return { "Retry-After": String(err.retryAfterSeconds) };
     case "UnauthorizedError":
       return { "WWW-Authenticate": "Bearer" };
     default:
-      return {};
+      return undefined;
   }
 };
 
@@ -177,17 +223,37 @@ const tooLarge = (req: IncomingMessage): PayloadTooLargeError => {
   return new PayloadTooLargeError({ message: `request body exceeds ${MAX_BODY_BYTES} bytes` });
 };
 
-const readBody = async (req: IncomingMessage): Promise<string> => {
-  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) throw tooLarge(req);
-  const chunks: Array<Buffer> = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    size += buf.byteLength;
-    if (size > MAX_BODY_BYTES) throw tooLarge(req);
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks).toString("utf8");
+const toBuffer = (chunk: unknown): Buffer => (Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+
+const readBody = (req: IncomingMessage): Promise<string> => {
+  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) return Promise.reject(tooLarge(req));
+  return new Promise((resolveBody, rejectBody) => {
+    let first: Buffer | null = null;
+    let rest: Array<Buffer> | null = null;
+    let size = 0;
+    let overflowed = false;
+    const onData = (chunk: unknown): void => {
+      if (overflowed) return;
+      const buf = toBuffer(chunk);
+      size += buf.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        overflowed = true;
+        req.off("data", onData);
+        rejectBody(tooLarge(req));
+        return;
+      }
+      if (first === null) first = buf;
+      else if (rest === null) rest = [first, buf];
+      else rest.push(buf);
+    };
+    req.on("data", onData);
+    req.once("error", rejectBody);
+    req.once("end", () => {
+      if (overflowed) return;
+      if (rest !== null) resolveBody(Buffer.concat(rest, size).toString("utf8"));
+      else resolveBody(first === null ? "" : first.toString("utf8"));
+    });
+  });
 };
 
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -228,8 +294,10 @@ const headerValue = (req: IncomingMessage, name: string): string | null => {
 };
 
 const decodeParam = (raw: string | undefined): string => {
+  if (raw === undefined || raw === "") return "";
+  if (!raw.includes("%")) return raw;
   try {
-    return decodeURIComponent(raw ?? "");
+    return decodeURIComponent(raw);
   } catch {
     throw new BadRequestError({ message: "malformed path parameter", issues: [] });
   }
@@ -257,17 +325,21 @@ const orNotFound = <A>(value: A | null, message: string): A => {
 const NUMERIC_QUERY_KEYS: ReadonlySet<string> = new Set(["since", "limit"]);
 
 /** Query string as a decodable record: `since` / `limit` become numbers, other keys stay strings. */
-const queryRecord = (url: URL, keys: ReadonlyArray<string>) =>
-  Object.fromEntries(
+const queryRecord = (url: ParsedUrl, keys: ReadonlyArray<string>) => {
+  if (url.rawQuery === "") return {};
+  const params = url.searchParams();
+  return Object.fromEntries(
     keys.flatMap((key) => {
-      const value = url.searchParams.get(key);
+      const value = params.get(key);
       if (value === null) return [];
       return [[key, NUMERIC_QUERY_KEYS.has(key) ? Number(value) : value] as const];
     }),
   );
+};
 
-const flag = (url: URL, key: string): boolean => {
-  const value = url.searchParams.get(key);
+const flag = (url: ParsedUrl, key: string): boolean => {
+  if (url.rawQuery === "") return false;
+  const value = url.searchParams().get(key);
   return value === "1" || value === "true";
 };
 
@@ -278,8 +350,14 @@ const nonNegativeInt = (raw: string | null): number => {
 
 // ── auth ────────────────────────────────────────────────────────────────────
 
+const BEARER_RE = /^Bearer\s+(\S+)\s*$/i;
+const WHITESPACE_RE = /\s/;
+
 const bearerToken = (req: IncomingMessage): string | null => {
-  const match = /^Bearer\s+(\S+)\s*$/i.exec(headerValue(req, "authorization") ?? "");
+  const raw = req.headers["authorization"];
+  if (!Predicate.isString(raw)) return null;
+  if (raw.startsWith("Bearer ") && raw.length > 7 && !WHITESPACE_RE.test(raw.slice(7))) return raw.slice(7);
+  const match = BEARER_RE.exec(raw.trim());
   return match?.[1] ?? null;
 };
 
@@ -321,8 +399,10 @@ const authorize = (auth: RouteAuth, caller: Caller): void => {
 const health = async ({ res, opts, gate }: RequestCtx): Promise<void> =>
   sendJson(res, 200, { ...(await opts.handlers.health()), heldConnections: gate.count() });
 
-const guide = async ({ res, opts }: RequestCtx): Promise<void> =>
-  sendBody(res, 200, "text/markdown; charset=utf-8", (await opts.handlers.designGuide()).markdown);
+const guide = async ({ res, opts }: RequestCtx): Promise<void> => {
+  const { markdown } = await opts.handlers.designGuide();
+  sendBody(res, 200, "text/markdown; charset=utf-8", markdown === DESIGN_GUIDE_MARKDOWN ? DESIGN_GUIDE_BUF : markdown);
+};
 
 const enroll = async (ctx: RequestCtx): Promise<void> =>
   sendJson(ctx.res, 201, await ctx.opts.auth.enroll(await readDecoded(ctx, EnrollRequest)));
@@ -330,7 +410,8 @@ const enroll = async (ctx: RequestCtx): Promise<void> =>
 /** Long-poll holds a slot until the poll settles or the client disconnects, whichever comes first. */
 const pollEnrollment = async (ctx: RequestCtx): Promise<void> => {
   const enrollmentId = decodeParam(ctx.params["id"]);
-  const waitSeconds = Math.min(nonNegativeInt(ctx.url.searchParams.get("wait")), MAX_ENROLL_WAIT_SECONDS);
+  const waitParam = ctx.url.rawQuery === "" ? null : ctx.url.searchParams().get("wait");
+  const waitSeconds = Math.min(nonNegativeInt(waitParam), MAX_ENROLL_WAIT_SECONDS);
   const release = waitSeconds > 0 ? ctx.gate.acquire() : () => undefined;
   ctx.res.on("close", release);
   try {
@@ -348,18 +429,44 @@ const boardForWeb = (view: BoardListView, sandboxOrigin: string) => ({
   marks: view.openMarks,
 });
 
-const board = async ({ url, res, opts, caller }: AuthedCtx): Promise<void> => {
-  const query = decodeOrThrow(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
-  sendJson(res, 200, boardForWeb(await opts.handlers.snapshot(query, caller), opts.sandboxOrigin));
+const EMPTY_BOARD_QUERY: typeof BoardSnapshotQuery.Type = {};
+const EMPTY_CARD_OPTS = {};
+const RAW_CARD_OPTS = { raw: true };
+
+const board = async ({ url, res, opts, caller, caches }: AuthedCtx): Promise<void> => {
+  const query =
+    url.rawQuery === ""
+      ? EMPTY_BOARD_QUERY
+      : decodeOrThrow(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
+  const view = await opts.handlers.snapshot(query, caller);
+  if (query.since === undefined) {
+    if (caches.board.view !== view || caches.board.buf === null) {
+      caches.board.view = view;
+      caches.board.buf = Buffer.from(JSON.stringify(boardForWeb(view, opts.sandboxOrigin)), "utf8");
+    }
+    sendJsonRaw(res, 200, caches.board.buf);
+    return;
+  }
+  sendJson(res, 200, boardForWeb(view, opts.sandboxOrigin));
+};
+
+const cardDetailJsonCache = new WeakMap<CardDetailView, Buffer>();
+
+const cardDetailBuf = (detail: CardDetailView): Buffer => {
+  const cached = cardDetailJsonCache.get(detail);
+  if (cached !== undefined) return cached;
+  const buf = Buffer.from(JSON.stringify(detail), "utf8");
+  cardDetailJsonCache.set(detail, buf);
+  return buf;
 };
 
 const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
-  if (flag(ctx.url, "png"))
+  if (ctx.url.rawQuery !== "" && flag(ctx.url, "png"))
     return sendPng(ctx.res, orNotFound(await ctx.opts.handlers.getCardPng(id), `card ${id} has no PNG`));
-  const opts = flag(ctx.url, "raw") ? { raw: true } : {};
+  const opts = ctx.url.rawQuery !== "" && flag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const detail = orNotFound(await ctx.opts.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
-  sendJson(ctx.res, 200, detail, { "X-Desk-Base-Version": detail.baseVersion });
+  sendJsonRaw(ctx.res, 200, cardDetailBuf(detail), { "X-Desk-Base-Version": detail.baseVersion });
 };
 
 const ETAG_QUOTES_RE = /^(?:W\/)?"?([^"]*)"?$/;
@@ -600,8 +707,10 @@ const formatSse = (event: DeskEvent): string =>
   `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
 /** `Last-Event-ID` (set by EventSource on reconnect) wins over a stale `?since=` when it is newer. */
-const streamSince = (ctx: RequestCtx): number =>
-  Math.max(nonNegativeInt(ctx.url.searchParams.get("since")), nonNegativeInt(headerValue(ctx.req, "last-event-id")));
+const streamSince = (ctx: RequestCtx): number => {
+  const querySince = ctx.url.rawQuery === "" ? null : ctx.url.searchParams().get("since");
+  return Math.max(nonNegativeInt(querySince), nonNegativeInt(headerValue(ctx.req, "last-event-id")));
+};
 
 const STREAM_DONE: IteratorReturnResult<undefined> = { done: true, value: undefined };
 
@@ -641,19 +750,14 @@ const stream = async (ctx: AuthedCtx): Promise<void> => {
 // ── MCP, assets, static UI ──────────────────────────────────────────────────
 
 const mcp = async (ctx: AuthedCtx): Promise<void> => {
-  const response = await handleMcpLine(await readBody(ctx.req), ctx.opts.handlers, ctx.caller);
-  if (response !== null) return sendJson(ctx.res, 200, response);
+  const response = await handleMcpLineJson(await readBody(ctx.req), ctx.opts.handlers, ctx.caller);
+  if (response !== null) return sendJsonRaw(ctx.res, 200, response);
   ctx.res.writeHead(202);
   ctx.res.end();
 };
 
 const mcpNoStream = async ({ res }: RequestCtx): Promise<void> =>
-  sendJson(
-    res,
-    405,
-    { error: { code: "bad_request", message: "Desk MCP is stateless; use POST /mcp" } },
-    { Allow: "POST" },
-  );
+  sendJsonRaw(res, 405, MCP_NO_STREAM_BUF, { Allow: "POST" });
 
 const MIME_BY_EXT = new Map([
   [".png", "image/png"],
@@ -678,12 +782,52 @@ const MIME_BY_EXT = new Map([
 
 const mimeOf = (name: string): string => MIME_BY_EXT.get(extname(name).toLowerCase()) ?? "application/octet-stream";
 
-/** Reads `name` under `dir`; null when missing or when the resolved path escapes `dir`. */
-const fileWithin = async (dir: string, name: string): Promise<Buffer | null> => {
-  const root = resolve(dir);
+const MAX_STATIC_CACHE_ENTRIES = 64;
+
+const resolveWithin = (root: string, name: string): string | null => {
   const path = resolve(root, name);
-  if (!path.startsWith(`${root}${sep}`)) return null;
-  return readFile(path).catch(() => null);
+  return path.startsWith(`${root}${sep}`) ? path : null;
+};
+
+/** Reads `name` under `root`; null when missing or when the resolved path escapes `root`. */
+const fileWithin = async (root: string, name: string): Promise<Buffer | null> => {
+  const path = resolveWithin(root, name);
+  return path === null ? null : readFile(path).catch(() => null);
+};
+
+const putStaticCache = (
+  cache: Map<string, StaticCacheEntry>,
+  path: string,
+  entry: StaticCacheEntry,
+): StaticCacheEntry => {
+  if (cache.size >= MAX_STATIC_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(path, entry);
+  return entry;
+};
+
+const loadStaticCached = async (
+  root: string,
+  name: string,
+  cache: Map<string, StaticCacheEntry>,
+): Promise<StaticCacheEntry | null> => {
+  const path = resolveWithin(root, name);
+  if (path === null) return null;
+  const info = await stat(path).catch(() => null);
+  if (info === null || !info.isFile()) return null;
+  const existing = cache.get(path);
+  if (existing !== undefined && existing.mtimeMs === info.mtimeMs && existing.size === info.size) return existing;
+  const bytes = await readFile(path).catch(() => null);
+  if (bytes === null) return null;
+  return putStaticCache(cache, path, {
+    bytes,
+    mtimeMs: info.mtimeMs,
+    size: info.size,
+    etag: `W/"${info.size}-${Math.trunc(info.mtimeMs)}"`,
+    mime: mimeOf(name),
+  });
 };
 
 const ASSET_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,127}(?:\.[a-z0-9]{1,8})?$/i;
@@ -691,8 +835,8 @@ const ASSET_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,127}(?:\.[a-z0-9]{1,8})?$/i;
 /** Raster images render inline; everything else downloads so uploaded HTML/SVG never runs same-origin. */
 const asset = async (ctx: AuthedCtx): Promise<void> => {
   const name = decodeParam(ctx.params["id"]);
-  const dir = ctx.opts.assetsDir;
-  const bytes = dir === undefined || !ASSET_NAME_RE.test(name) ? null : await fileWithin(dir, name);
+  const root = ctx.caches.assetsRoot;
+  const bytes = root === null || !ASSET_NAME_RE.test(name) ? null : await fileWithin(root, name);
   const body = orNotFound(bytes, `asset ${name} not found`);
   const mime = mimeOf(name);
   sendBody(ctx.res, 200, mime, body, {
@@ -702,10 +846,16 @@ const asset = async (ctx: AuthedCtx): Promise<void> => {
 };
 
 const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
-  const dir = ctx.opts.webDistDir;
+  const root = ctx.caches.webDistRoot;
   const name = ctx.url.pathname === "/" ? "index.html" : ctx.url.pathname.slice(1);
-  const bytes = dir === undefined || method !== "GET" ? null : await fileWithin(dir, name);
-  sendBody(ctx.res, 200, mimeOf(name), orNotFound(bytes, `route not found: ${method} ${ctx.url.pathname}`));
+  const entry = root === null || method !== "GET" ? null : await loadStaticCached(root, name, ctx.caches.staticFiles);
+  const found = orNotFound(entry, `route not found: ${method} ${ctx.url.pathname}`);
+  if (headerValue(ctx.req, "if-none-match") === found.etag) {
+    ctx.res.writeHead(304, { ETag: found.etag });
+    ctx.res.end();
+    return;
+  }
+  sendBody(ctx.res, 200, found.mime, found.bytes, { ETag: found.etag });
 };
 
 // ── routing ─────────────────────────────────────────────────────────────────
@@ -715,6 +865,7 @@ const pathPattern = (template: string): RegExp =>
 
 const open = (method: string, template: string, run: (ctx: RequestCtx) => Promise<void>): Route => ({
   method,
+  template,
   path: pathPattern(template),
   auth: "tailnet",
   run,
@@ -722,6 +873,7 @@ const open = (method: string, template: string, run: (ctx: RequestCtx) => Promis
 
 const authed = (method: string, template: string, auth: RouteAuth, run: (ctx: AuthedCtx) => Promise<void>): Route => ({
   method,
+  template,
   path: pathPattern(template),
   auth,
   run,
@@ -729,7 +881,7 @@ const authed = (method: string, template: string, auth: RouteAuth, run: (ctx: Au
 
 const ROUTES: ReadonlyArray<Route> = [
   open("GET", "/health", health),
-  open("GET", "/llms.txt", async ({ res }) => sendBody(res, 200, "text/plain; charset=utf-8", LLMS_TXT_CONTENT)),
+  open("GET", "/llms.txt", async ({ res }) => sendBody(res, 200, "text/plain; charset=utf-8", LLMS_TXT_BUF)),
   open("GET", "/guide", guide),
   open("POST", "/auth/enroll", enroll),
   open("GET", "/auth/enroll/:id", pollEnrollment),
@@ -741,7 +893,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("PUT", "/v1/board/palette", "human", setPalette),
   authed("POST", "/v1/marks", "human", createMark),
   authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),
-  authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJson(res, 200, openApiDocument())),
+  authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF)),
   authed("POST", "/mcp", "read", mcp),
   authed("GET", "/v1/board", "read", board),
   authed("GET", "/v1/cards/:id", "read", getCard),
@@ -762,10 +914,36 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("DELETE", "/v1/webhooks/:id", "webhooks", deleteWebhook),
 ];
 
+const EMPTY_PARAMS: Readonly<Record<string, string>> = {};
+const STATIC_ROUTES = new Map<string, Map<string, Route>>();
+const DYNAMIC_ROUTES = new Map<string, Array<Route>>();
+
+for (const route of ROUTES) {
+  if (!route.template.includes(":")) {
+    let byPath = STATIC_ROUTES.get(route.method);
+    if (byPath === undefined) {
+      byPath = new Map();
+      STATIC_ROUTES.set(route.method, byPath);
+    }
+    byPath.set(route.template, route);
+  } else {
+    let list = DYNAMIC_ROUTES.get(route.method);
+    if (list === undefined) {
+      list = [];
+      DYNAMIC_ROUTES.set(route.method, list);
+    }
+    list.push(route);
+  }
+}
+
 const matchRoute = (method: string, pathname: string) => {
-  for (const route of ROUTES) {
-    const match = route.method === method ? route.path.exec(pathname) : null;
-    if (match !== null) return { route, params: match.groups ?? {} };
+  const exact = STATIC_ROUTES.get(method)?.get(pathname);
+  if (exact !== undefined) return { route: exact, params: EMPTY_PARAMS };
+  const dynamic = DYNAMIC_ROUTES.get(method);
+  if (dynamic === undefined) return null;
+  for (const route of dynamic) {
+    const match = route.path.exec(pathname);
+    if (match !== null) return { route, params: match.groups ?? EMPTY_PARAMS };
   }
   return null;
 };
@@ -776,7 +954,7 @@ const dispatch = async (base: Omit<RequestCtx, "params">): Promise<void> => {
   }
   const method = (base.req.method ?? "GET").toUpperCase();
   const found = matchRoute(method, base.url.pathname);
-  if (found === null) return serveStatic({ ...base, params: {} }, method);
+  if (found === null) return serveStatic({ ...base, params: EMPTY_PARAMS }, method);
   const ctx: RequestCtx = { ...base, params: found.params };
   const { route } = found;
   if (route.auth === "tailnet") return route.run(ctx);
@@ -787,17 +965,45 @@ const dispatch = async (base: Omit<RequestCtx, "params">): Promise<void> => {
 
 const URL_BASE = "http://desk.invalid";
 
-const requestUrl = (req: IncomingMessage): URL => {
-  const url = URL.parse(req.url ?? "/", URL_BASE) ?? new URL(URL_BASE);
-  url.pathname = url.pathname.replace(/\/+$/, "") || "/";
-  return url;
+const trimTrailingSlashes = (pathname: string): string => {
+  let end = pathname.length;
+  while (end > 1 && pathname.charCodeAt(end - 1) === 47) end -= 1;
+  return end === pathname.length ? pathname : pathname.slice(0, end);
+};
+
+const makeParsedUrl = (pathname: string, rawQuery: string): ParsedUrl => {
+  let cached: URLSearchParams | null = null;
+  return {
+    pathname: trimTrailingSlashes(pathname || "/"),
+    rawQuery,
+    searchParams: () => {
+      cached ??= new URLSearchParams(rawQuery);
+      return cached;
+    },
+  };
+};
+
+const requestUrl = (req: IncomingMessage): ParsedUrl => {
+  const raw = req.url ?? "/";
+  if (raw.startsWith("/")) {
+    const q = raw.indexOf("?");
+    return q === -1 ? makeParsedUrl(raw, "") : makeParsedUrl(raw.slice(0, q), raw.slice(q + 1));
+  }
+  const url = URL.parse(raw, URL_BASE) ?? new URL(URL_BASE);
+  return makeParsedUrl(url.pathname, url.search.startsWith("?") ? url.search.slice(1) : "");
 };
 
 /** Pure `node:http` Desk API: `/health`, `/llms.txt`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`, and the web UI. */
 export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServer => {
   const gate = createHoldGate(MAX_HOLD_CONNECTIONS);
+  const caches: ServerCaches = {
+    board: { view: null, buf: null },
+    staticFiles: new Map(),
+    webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
+    assetsRoot: opts.assetsDir === undefined ? null : resolve(opts.assetsDir),
+  };
   const server = createServer((req, res) => {
-    dispatch({ req, res, url: requestUrl(req), opts, gate }).catch((err: unknown) => sendFailure(res, err));
+    dispatch({ req, res, url: requestUrl(req), opts, gate, caches }).catch((err: unknown) => sendFailure(res, err));
   });
   return { server, getHeldConnections: gate.count };
 };

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Effect, Layer, Option, Schema, Semaphore } from "effect";
@@ -66,11 +67,21 @@ const EMPTY_BOARD: BoardFile = { seq: 0, palette: "night", markCounter: 0, cards
 const DEFAULT_FRAME: Frame = { x: 0, y: 0, w: 640, h: 480, zIndex: 0 };
 /** Side files that never belong in board history. */
 const GITIGNORE = ["idempotency.json", "auth.json", "cursors.json", "events.ndjson", "*.tmp", ""].join("\n");
+const SHA_HEX_RE = /^[0-9a-f]{40}$/;
+
+interface HistoryCacheEntry {
+  readonly key: string;
+  readonly limit: number;
+  readonly complete: boolean;
+  readonly revisions: ReadonlyArray<CardRevision>;
+}
 
 interface StoreState {
   readonly head: string | null;
   readonly board: BoardFile;
   readonly contents: ReadonlyMap<string, string>;
+  readonly cardsById: ReadonlyMap<CardId, CardRecord>;
+  readonly marksById: ReadonlyMap<MarkId, MarkRecord>;
   readonly idempotency: IdempotencyFile;
 }
 
@@ -79,26 +90,53 @@ const internal = (message: string) => (cause: unknown) => new InternalError({ me
 const cardPath = (card: Pick<StoredCard, "id" | "kind">): string =>
   `cards/${card.id}.${cardExtensionForKind(card.kind)}`;
 
-const writeAtomic = (path: string, text: string): void => {
+const writeAtomicAsync = async (path: string, text: string): Promise<void> => {
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, path);
+  await writeFile(tmp, text, "utf8");
+  await rename(tmp, path);
 };
 
-const writeJson = (path: string, value: unknown): void => writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+const writeJsonPretty = (path: string, value: unknown): Promise<void> =>
+  writeAtomicAsync(path, `${JSON.stringify(value, null, 2)}\n`);
 
-const readJsonFile = <S extends Schema.Top & { readonly DecodingServices: never }>(
+const writeJsonCompact = (path: string, value: unknown): Promise<void> =>
+  writeAtomicAsync(path, `${JSON.stringify(value)}\n`);
+
+const readJsonFileAsync = async <S extends Schema.Top & { readonly DecodingServices: never }>(
   path: string,
   schema: S,
   fallback: S["Type"],
-): S["Type"] =>
-  existsSync(path) ? Schema.decodeUnknownSync(Schema.fromJsonString(schema))(readFileSync(path, "utf8")) : fallback;
+): Promise<S["Type"]> => {
+  if (!existsSync(path)) return fallback;
+  return Schema.decodeUnknownSync(Schema.fromJsonString(schema))(await readFile(path, "utf8"));
+};
+
+/** Reads the loose HEAD SHA directly from `.git/HEAD` (+ ref file) to avoid spawning `git rev-parse HEAD`. */
+const readHeadShaFast = async (boardDir: string): Promise<string | null> => {
+  try {
+    const headRaw = (await readFile(join(boardDir, ".git", "HEAD"), "utf8")).trim();
+    const sha = headRaw.startsWith("ref: ")
+      ? (await readFile(join(boardDir, ".git", headRaw.slice(5)), "utf8")).trim()
+      : headRaw;
+    return SHA_HEX_RE.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+};
 
 const fingerprintOf = (payload: unknown): string => createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 
 const slotOf = (author: string, key: string): string => `${author}\u0000${key}`;
 
 const toRecord = (card: StoredCard, content: string): CardRecord => ({ ...card, content });
+
+const buildCardsIndex = (
+  cards: ReadonlyArray<StoredCard>,
+  contents: ReadonlyMap<string, string>,
+): Map<CardId, CardRecord> => new Map(cards.map((card) => [card.id, toRecord(card, contents.get(card.id) ?? "")]));
+
+const buildMarksIndex = (marks: ReadonlyArray<MarkRecord>): Map<MarkId, MarkRecord> =>
+  new Map(marks.map((mark) => [mark.id, mark]));
 
 const nowIso = (): string => new Date().toISOString();
 
@@ -115,9 +153,30 @@ const upsertCard = (cards: ReadonlyArray<StoredCard>, card: StoredCard): Readonl
   card,
 ];
 
+const upsertMap = <K, V>(map: ReadonlyMap<K, V>, key: K, value: V): Map<K, V> => {
+  const next = new Map(map);
+  next.delete(key);
+  next.set(key, value);
+  return next;
+};
+
+const cardFileChanges = (
+  current: CardRecord | undefined,
+  card: StoredCard,
+  content: string,
+): Pick<CommitDelta, "writtenCard" | "removedPaths"> => {
+  const kindChanged = current !== undefined && current.kind !== card.kind;
+  const contentChanged = current === undefined || current.content !== content || kindChanged;
+  return {
+    ...(contentChanged ? { writtenCard: { path: cardPath(card), content } } : {}),
+    ...(kindChanged ? { removedPaths: [cardPath(current)] } : {}),
+  };
+};
+
 const REVISION_RE = /^Desk-Rev: (\d+)$/m;
 const BASE_VERSION_RE = /^Desk-Base-Version: (\S+)$/m;
 const decodeBaseVersion = Schema.decodeUnknownOption(BaseVersion);
+const decodeMarkId = Schema.decodeSync(MarkRecord.fields.id);
 
 const parseRevision = (record: string): ReadonlyArray<CardRevision> => {
   const [sha = "", authorRaw = "", at = "", message = "", body = ""] = record.trim().split("\u001f");
@@ -127,6 +186,34 @@ const parseRevision = (record: string): ReadonlyArray<CardRevision> => {
   if (author === null || baseVersion === null || !Number.isInteger(rev)) return [];
   return [{ sha, rev, label: `v${rev}`, baseVersion, author, message, at }];
 };
+
+const loadInitialState = async (boardDir: string, boardPath: string, idempotencyPath: string, head: string | null) => {
+  const [board, idempotency] = await Promise.all([
+    readJsonFileAsync(boardPath, BoardFile, EMPTY_BOARD),
+    readJsonFileAsync(idempotencyPath, IdempotencyFile, {}),
+  ]);
+  const entries = await Promise.all(
+    board.cards.map(async (card) => [card.id, await readFile(join(boardDir, cardPath(card)), "utf8")] as const),
+  );
+  const contents = new Map(entries);
+  return {
+    head,
+    board,
+    contents,
+    cardsById: buildCardsIndex(board.cards, contents),
+    marksById: buildMarksIndex(board.marks),
+    idempotency,
+  } satisfies StoreState;
+};
+
+interface CommitDelta {
+  readonly board: BoardFile;
+  readonly contents: ReadonlyMap<string, string>;
+  readonly cardsById: ReadonlyMap<CardId, CardRecord>;
+  readonly marksById: ReadonlyMap<MarkId, MarkRecord>;
+  readonly writtenCard?: { readonly path: string; readonly content: string };
+  readonly removedPaths?: ReadonlyArray<string>;
+}
 
 /** Local git working tree at `boardDir`: card bodies in `cards/`, layout in `board.json`, one commit per mutation. */
 export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStoreShape, InternalError> =>
@@ -148,65 +235,108 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       });
 
     const initRepo = Effect.gen(function* () {
-      yield* Effect.try({
-        try: () => mkdirSync(join(boardDir, "cards"), { recursive: true }),
+      yield* Effect.tryPromise({
+        try: () => mkdir(join(boardDir, "cards"), { recursive: true }),
         catch: internal("cannot create board directory"),
       });
       if (existsSync(join(boardDir, ".git"))) return;
       yield* git("init", "-q");
       yield* git("config", "user.name", "desk");
       yield* git("config", "user.email", "desk@localhost");
-      yield* Effect.try({
-        try: () => writeAtomic(join(boardDir, ".gitignore"), GITIGNORE),
+      yield* Effect.tryPromise({
+        try: () => writeAtomicAsync(join(boardDir, ".gitignore"), GITIGNORE),
         catch: internal("cannot write .gitignore"),
       });
     });
     yield* initRepo;
 
-    const head = yield* git("rev-parse", "--verify", "-q", "HEAD").pipe(
-      Effect.map((out) => out.trim() || null),
-      Effect.orElseSucceed(() => null),
+    const head = yield* Effect.tryPromise({
+      try: () => readHeadShaFast(boardDir),
+      catch: internal("cannot read HEAD"),
+    }).pipe(
+      Effect.flatMap((fast) =>
+        fast !== null
+          ? Effect.succeed(fast)
+          : git("rev-parse", "--verify", "-q", "HEAD").pipe(
+              Effect.map((out) => out.trim() || null),
+              Effect.orElseSucceed(() => null),
+            ),
+      ),
     );
-    let state: StoreState = yield* Effect.try({
-      try: () => {
-        const board = readJsonFile(boardPath, BoardFile, EMPTY_BOARD);
-        const contents = new Map(
-          board.cards.map((card) => [card.id, readFileSync(join(boardDir, cardPath(card)), "utf8")]),
-        );
-        return { head, board, contents, idempotency: readJsonFile(idempotencyPath, IdempotencyFile, {}) };
-      },
+    let state: StoreState = yield* Effect.tryPromise({
+      try: () => loadInitialState(boardDir, boardPath, idempotencyPath, head),
       catch: internal("cannot load board state"),
     });
+    let cachedSnapshot: BoardState | null = null;
+    const historyCache = new Map<CardId, HistoryCacheEntry>();
+    const trackedPaths = new Set<string>(
+      head === null ? [] : ["board.json", ...state.board.cards.map((card) => cardPath(card))],
+    );
     const lock = yield* Semaphore.make(1);
     const serialized = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> => lock.withPermits(1)(effect);
 
-    const findCard = (id: CardId): StoredCard | undefined => state.board.cards.find((c) => c.id === id);
+    const resolveHeadSha = (): Effect.Effect<string, InternalError> =>
+      Effect.promise(() => readHeadShaFast(boardDir)).pipe(
+        Effect.flatMap((fast) =>
+          fast !== null ? Effect.succeed(fast) : git("rev-parse", "HEAD").pipe(Effect.map((out) => out.trim())),
+        ),
+      );
 
-    /** Writes the next board + card files, commits everything, and swaps in-memory state on success. */
-    const commit = (
-      next: Pick<StoreState, "board" | "contents">,
+    const writeDeltaFiles = (delta: CommitDelta): Promise<void> => {
+      const ops: Array<Promise<void>> = [writeJsonPretty(boardPath, delta.board)];
+      if (delta.writtenCard !== undefined) {
+        ops.push(writeAtomicAsync(join(boardDir, delta.writtenCard.path), delta.writtenCard.content));
+      }
+      for (const path of delta.removedPaths ?? []) {
+        ops.push(rm(join(boardDir, path), { force: true }));
+      }
+      return Promise.all(ops).then(() => undefined);
+    };
+
+    const runGitCommit = (
+      changedPaths: ReadonlyArray<string>,
+      removedPaths: ReadonlyArray<string>,
       message: string,
       author: InstanceId,
-      removedPaths: ReadonlyArray<string> = [],
-    ): Effect.Effect<string, InternalError> =>
-      Effect.gen(function* () {
-        yield* Effect.try({
-          try: () => {
-            for (const path of removedPaths) rmSync(join(boardDir, path), { force: true });
-            for (const card of next.board.cards) {
-              const content = next.contents.get(card.id) ?? "";
-              if (content !== state.contents.get(card.id)) writeAtomic(join(boardDir, cardPath(card)), content);
-            }
-            writeJson(boardPath, next.board);
-          },
-          catch: internal("cannot write board files"),
-        });
-        yield* git("add", "-A");
-        yield* git("commit", "-q", "--no-verify", "--allow-empty", `--author=${author} <${author}>`, "-m", message);
-        const sha = (yield* git("rev-parse", "HEAD")).trim();
-        state = { ...state, ...next, head: sha };
+    ): Effect.Effect<void, InternalError> => {
+      const commitArgs = [
+        "commit",
+        "-q",
+        "--no-verify",
+        "--allow-empty",
+        `--author=${author} <${author}>`,
+        "-m",
+        message,
+      ];
+      if (state.head !== null && removedPaths.length === 0 && changedPaths.every((p) => trackedPaths.has(p))) {
+        return git(...commitArgs, "--", ...changedPaths).pipe(Effect.asVoid);
+      }
+      const addArgs = state.head === null ? ["add", "-A"] : ["add", "-A", "--", ...changedPaths, ...removedPaths];
+      return git(...addArgs).pipe(Effect.andThen(git(...commitArgs)), Effect.asVoid);
+    };
+
+    /** Writes changed files in parallel, commits them, and swaps in-memory state on success. */
+    const commit = (delta: CommitDelta, message: string, author: InstanceId): Effect.Effect<string, InternalError> => {
+      const removedPaths = delta.removedPaths ?? [];
+      const changedPaths = delta.writtenCard === undefined ? ["board.json"] : ["board.json", delta.writtenCard.path];
+      return Effect.gen(function* () {
+        yield* Effect.tryPromise({ try: () => writeDeltaFiles(delta), catch: internal("cannot write board files") });
+        yield* runGitCommit(changedPaths, removedPaths, message, author);
+        const sha = yield* resolveHeadSha();
+        for (const p of changedPaths) trackedPaths.add(p);
+        for (const p of removedPaths) trackedPaths.delete(p);
+        state = {
+          ...state,
+          board: delta.board,
+          contents: delta.contents,
+          cardsById: delta.cardsById,
+          marksById: delta.marksById,
+          head: sha,
+        };
+        cachedSnapshot = null;
         return sha;
       });
+    };
 
     const showFile = (sha: string, path: string): Effect.Effect<string | null> =>
       git("show", `${sha}:${path}`).pipe(Effect.orElseSucceed(() => null));
@@ -223,7 +353,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
         return Effect.fail(
           new ConflictError({
             message: "Idempotency-Key reused with a different payload",
-            currentBaseVersion: findCard(prior.card.id)?.baseVersion ?? null,
+            currentBaseVersion: state.cardsById.get(prior.card.id)?.baseVersion ?? null,
           }),
         );
       }
@@ -246,7 +376,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
     }
 
     const writeCard = (input: WriteCard): Effect.Effect<CardRecord, InternalError> => {
-      const current = findCard(input.id);
+      const current = state.cardsById.get(input.id);
       const seq = state.board.seq + 1;
       const card: StoredCard = {
         id: input.id,
@@ -259,29 +389,33 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
         author: input.author,
         updatedAt: nowIso(),
       };
+      const record = toRecord(card, input.content);
       const contents = new Map(state.contents).set(card.id, input.content);
+      const cardsById = upsertMap(state.cardsById, card.id, record);
       const board: BoardFile = {
         ...state.board,
         seq,
         cards: upsertCard(state.board.cards, card),
         edges: replaceEdges(state.board.edges, card.id, input.edges),
       };
-      const staleKindPath = current !== undefined && current.kind !== card.kind ? [cardPath(current)] : [];
+      const delta: CommitDelta = {
+        board,
+        contents,
+        cardsById,
+        marksById: state.marksById,
+        ...cardFileChanges(current, card, input.content),
+      };
       const trailers = `Desk-Card: ${card.id}\nDesk-Rev: ${card.rev}\nDesk-Base-Version: ${card.baseVersion}`;
       return Effect.gen(function* () {
-        const sha = yield* commit(
-          { board, contents },
-          `${singleLine(input.message)}\n\n${trailers}`,
-          input.author,
-          staleKindPath,
-        );
+        const sha = yield* commit(delta, `${singleLine(input.message)}\n\n${trailers}`, input.author);
+        historyCache.delete(card.id);
         const idempotency = { ...state.idempotency, [input.slot]: { fingerprint: input.fingerprint, sha, card } };
-        yield* Effect.try({
-          try: () => writeJson(idempotencyPath, idempotency),
+        yield* Effect.tryPromise({
+          try: () => writeJsonCompact(idempotencyPath, idempotency),
           catch: internal("cannot write idempotency.json"),
         });
         state = { ...state, idempotency };
-        return toRecord(card, input.content);
+        return record;
       });
     };
 
@@ -291,7 +425,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       return Effect.gen(function* () {
         const prior = yield* replay(author, idempotencyKey, fingerprint);
         if (prior !== null) return prior;
-        const currentBaseVersion = findCard(input.id)?.baseVersion ?? null;
+        const currentBaseVersion = state.cardsById.get(input.id)?.baseVersion ?? null;
         if (currentBaseVersion !== input.baseVersion) {
           const message = input.baseVersion === null ? "card already exists" : "stale baseVersion";
           return yield* new ConflictError({ message, currentBaseVersion });
@@ -301,7 +435,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
     };
 
     const revertLocked = (input: RevertCardInput): Effect.Effect<CardRecord | null, ConflictError | InternalError> => {
-      const current = findCard(input.cardId);
+      const current = state.cardsById.get(input.cardId);
       if (current === undefined) return Effect.succeed(null);
       const fingerprint = fingerprintOf(["revert", input.cardId, input.targetSha]);
       return Effect.gen(function* () {
@@ -327,41 +461,51 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       patch: PatchFrameRequest,
       author: InstanceId,
     ): Effect.Effect<CardRecord | null, InternalError> => {
-      const current = findCard(id);
+      const current = state.cardsById.get(id);
       if (current === undefined) return Effect.succeed(null);
       const { edges, ...framePatch } = patch;
       const seq = state.board.seq + 1;
-      const card: StoredCard = { ...current, frame: { ...current.frame, ...framePatch }, seq, author };
+      const { content, ...storedCurrent } = current;
+      const card: StoredCard = { ...storedCurrent, frame: { ...current.frame, ...framePatch }, seq, author };
+      const record = toRecord(card, content);
+      const cardsById = upsertMap(state.cardsById, id, record);
       const board: BoardFile = {
         ...state.board,
         seq,
         cards: upsertCard(state.board.cards, card),
         edges: replaceEdges(state.board.edges, id, edges),
       };
-      return commit({ board, contents: state.contents }, `place ${id}`, author).pipe(
-        Effect.as(toRecord(card, state.contents.get(id) ?? "")),
-      );
+      return commit(
+        { board, contents: state.contents, cardsById, marksById: state.marksById },
+        `place ${id}`,
+        author,
+      ).pipe(Effect.as(record));
     };
 
     const saveMarkLocked = (mark: Omit<MarkRecord, "seq">): Effect.Effect<MarkRecord, InternalError> => {
       const seq = state.board.seq + 1;
       const saved: MarkRecord = { ...mark, seq };
+      const marksById = new Map(state.marksById).set(saved.id, saved);
       const board: BoardFile = {
         ...state.board,
         seq,
         marks: [...state.board.marks.filter((m) => m.id !== mark.id), saved],
       };
-      return commit({ board, contents: state.contents }, `mark ${mark.id}`, mark.author).pipe(Effect.as(saved));
+      return commit(
+        { board, contents: state.contents, cardsById: state.cardsById, marksById },
+        `mark ${mark.id}`,
+        mark.author,
+      ).pipe(Effect.as(saved));
     };
 
     const nextMarkIdLocked = Effect.suspend(() => {
       const markCounter = state.board.markCounter + 1;
       const board: BoardFile = { ...state.board, markCounter };
-      return Effect.try({
-        try: () => {
-          writeJson(boardPath, board);
+      return Effect.tryPromise({
+        try: async () => {
+          await writeJsonPretty(boardPath, board);
           state = { ...state, board };
-          return Schema.decodeSync(MarkRecord.fields.id)(`m${markCounter}`);
+          return decodeMarkId(`m${markCounter}`);
         },
         catch: internal("cannot persist mark counter"),
       });
@@ -370,39 +514,52 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
     const setPaletteLocked = (palette: Palette, author: InstanceId): Effect.Effect<number, InternalError> => {
       const seq = state.board.seq + 1;
       const board: BoardFile = { ...state.board, seq, palette };
-      return commit({ board, contents: state.contents }, `palette ${palette}`, author).pipe(Effect.as(seq));
+      return commit(
+        { board, contents: state.contents, cardsById: state.cardsById, marksById: state.marksById },
+        `palette ${palette}`,
+        author,
+      ).pipe(Effect.as(seq));
     };
 
     const history = (id: CardId, limit: number): Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError> => {
-      const card = findCard(id);
+      const card = state.cardsById.get(id);
       if (card === undefined) return Effect.succeed(null);
+      const key = `${card.rev}:${card.kind}`;
+      const cached = historyCache.get(id);
+      if (cached !== undefined && cached.key === key && (cached.complete || cached.limit >= limit)) {
+        return Effect.succeed(cached.revisions.length <= limit ? cached.revisions : cached.revisions.slice(0, limit));
+      }
       return git("log", `-n${limit}`, "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e", "--", cardPath(card)).pipe(
-        Effect.map((out) => out.split("\u001e").flatMap(parseRevision)),
+        Effect.map((out) => {
+          const revisions = out.split("\u001e").flatMap(parseRevision);
+          historyCache.set(id, { key, limit, complete: revisions.length < limit, revisions });
+          return revisions;
+        }),
       );
     };
 
-    const snapshot = (): BoardState => ({
-      head: state.head,
-      seq: state.board.seq,
-      palette: state.board.palette,
-      cards: state.board.cards.map((card) => toRecord(card, state.contents.get(card.id) ?? "")),
-      marks: state.board.marks,
-      edges: state.board.edges,
-    });
+    const snapshot = (): BoardState => {
+      if (cachedSnapshot !== null) return cachedSnapshot;
+      cachedSnapshot = {
+        head: state.head,
+        seq: state.board.seq,
+        palette: state.board.palette,
+        cards: [...state.cardsById.values()],
+        marks: state.board.marks,
+        edges: state.board.edges,
+      };
+      return cachedSnapshot;
+    };
 
     return {
       snapshot: () => Effect.sync(snapshot),
-      getCard: (id) =>
-        Effect.sync(() => {
-          const card = findCard(id);
-          return card === undefined ? null : toRecord(card, state.contents.get(id) ?? "");
-        }),
+      getCard: (id) => Effect.sync(() => state.cardsById.get(id) ?? null),
       commitCard: (input) => serialized(Effect.suspend(() => commitCardLocked(input))),
       placeCard: (id, patch, author) => serialized(Effect.suspend(() => placeLocked(id, patch, author))),
       history: (id, limit) => Effect.suspend(() => history(id, limit)),
       revertCard: (input) => serialized(Effect.suspend(() => revertLocked(input))),
       saveMark: (mark) => serialized(Effect.suspend(() => saveMarkLocked(mark))),
-      getMark: (id: MarkId) => Effect.sync(() => state.board.marks.find((m) => m.id === id) ?? null),
+      getMark: (id: MarkId) => Effect.sync(() => state.marksById.get(id) ?? null),
       nextMarkId: () => serialized(nextMarkIdLocked),
       setPalette: (palette, author) => serialized(Effect.suspend(() => setPaletteLocked(palette, author))),
     } satisfies GitBoardStoreShape;

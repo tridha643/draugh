@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { parseBridgeMessage, runBridgeMessage } from "../engine/bridge";
 import { sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
@@ -78,34 +78,77 @@ function Stage({ card, palette, revSha, latest }: { card: Card; palette: Palette
   );
 }
 
+const CommittedDiveStrokes = memo(function CommittedDiveStrokes({ strokes }: { readonly strokes: readonly InkShape[] }): ReactElement {
+  return (
+    <>
+      {strokes.map((s) => (s.kind === "stroke" ? <path key={s.id} d={strokePath(s.points, s.size)} /> : null))}
+    </>
+  );
+});
+
 function useRedPen(active: boolean) {
   const [strokes, setStrokes] = useState<InkShape[]>([]);
-  const [draft, setDraft] = useState<InkPoint[] | null>(null);
+  const draftPathRef = useRef<SVGPathElement>(null);
+  const draftPointsRef = useRef<InkPoint[] | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const flushDraft = () => {
+    rafRef.current = null;
+    const el = draftPathRef.current;
+    const pts = draftPointsRef.current;
+    if (!el) return;
+    if (!pts || pts.length === 0) {
+      el.removeAttribute("d");
+      return;
+    }
+    const d = strokePath(pts, PEN_SIZE);
+    if (d) el.setAttribute("d", d);
+  };
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    },
+    [],
+  );
+
   const local = (e: ReactPointerEvent<SVGSVGElement>): InkPoint => {
     const r = e.currentTarget.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top, e.pressure || 0.5];
   };
+
   const handlers = active
     ? {
         onPointerDown: (e: ReactPointerEvent<SVGSVGElement>) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          setDraft([local(e)]);
+          draftPointsRef.current = [local(e)];
+          flushDraft();
         },
         onPointerMove: (e: ReactPointerEvent<SVGSVGElement>) => {
-          const p = local(e);
-          setDraft((d) => (d ? [...d, p] : d));
+          const pts = draftPointsRef.current;
+          if (!pts) return;
+          pts.push(local(e));
+          if (rafRef.current === null) rafRef.current = requestAnimationFrame(flushDraft);
         },
         onPointerUp: () => {
-          if (draft && draft.length > 1) setStrokes((s) => [...s, { id: `dive-${Date.now()}-${s.length}`, kind: "stroke", seed: s.length + 1, size: PEN_SIZE, points: draft }]);
-          setDraft(null);
+          const pts = draftPointsRef.current;
+          draftPointsRef.current = null;
+          if (rafRef.current !== null) {
+            cancelAnimationFrame(rafRef.current);
+            rafRef.current = null;
+          }
+          draftPathRef.current?.removeAttribute("d");
+          if (pts && pts.length > 1) {
+            setStrokes((s) => [...s, { id: `dive-${Date.now()}-${s.length}`, kind: "stroke", seed: s.length + 1, size: PEN_SIZE, points: pts }]);
+          }
         },
       }
     : {};
-  return { strokes, draft, handlers };
+  return { strokes, draftPathRef, handlers };
 }
 
 /** Pure human Artifact Deep Dive: one 44px icon header over the live artifact and a red pen. No code, no linter. */
-export function DeepDiveModal({ card, palette, client, onClose, onMark }: DeepDiveModalProps): ReactElement {
+export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client, onClose, onMark }: DeepDiveModalProps): ReactElement {
   const revisions = useRevisions(client, card);
   const [revIndex, setRevIndex] = useState<number | null>(null);
   const [viewport, setViewport] = useState<ViewportMode>("desktop");
@@ -141,7 +184,15 @@ export function DeepDiveModal({ card, palette, client, onClose, onMark }: DeepDi
         <header className="dive-head">
           <nav className="dive-revs" aria-label="Revisions">
             {revisions.map((r, i) => (
-              <button key={r.sha} type="button" className="rev-pill" data-active={i === current || undefined} title={r.at ? `${r.label} · ${r.at}` : r.label} aria-pressed={i === current} onClick={() => setRevIndex(i)}>
+              <button
+                key={r.sha}
+                type="button"
+                className="rev-pill"
+                data-active={i === current || undefined}
+                title={r.at ? `${r.label} · ${r.at}` : r.label}
+                aria-pressed={i === current}
+                onClick={() => setRevIndex(i)}
+              >
                 {r.label}
               </button>
             ))}
@@ -159,12 +210,12 @@ export function DeepDiveModal({ card, palette, client, onClose, onMark }: DeepDi
           <div className="dive-artifact">
             {revisions.length > 0 && <Stage card={card} palette={palette} revSha={rev?.sha ?? null} latest={current === latestIndex} />}
             <svg className="dive-ink" data-pen={penOn || undefined} aria-hidden={!penOn} {...pen.handlers}>
-              {pen.strokes.map((s) => (s.kind === "stroke" ? <path key={s.id} d={strokePath(s.points, s.size)} /> : null))}
-              {pen.draft && <path d={strokePath(pen.draft, PEN_SIZE)} />}
+              <CommittedDiveStrokes strokes={pen.strokes} />
+              <path ref={pen.draftPathRef} />
             </svg>
           </div>
         </div>
       </div>
     </div>
   );
-}
+});

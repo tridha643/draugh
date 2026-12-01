@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import { PALETTES, type ConnectionStatus, type Palette, type Tool } from "../types";
 import { Icon, IconButton, type IconName } from "./icons";
 
@@ -27,47 +27,231 @@ export const SECONDARY_TOOLS: readonly ToolSpec[] = [
 
 export const TOOL_KEYS: ReadonlyMap<string, Tool> = new Map([...CORE_TOOLS, ...SECONDARY_TOOLS].map((t) => [t.key.toLowerCase(), t.tool]));
 
-type DockState = "collapsed" | "expanded" | "tucked";
+const TOOLTIP_DELAY_MS = 350;
+const TOOLTIP_GRACE_MS = 300;
 
-function ToolButton({ spec, tool, onTool }: { spec: ToolSpec; tool: Tool; onTool: (t: Tool) => void }): ReactElement {
-  return <IconButton icon={spec.icon} label={`${spec.label} (${spec.key})`} active={tool === spec.tool} onClick={() => onTool(spec.tool)} />;
+interface TooltipItem {
+  readonly id: string;
+  readonly text: string;
+  readonly shortcut?: string;
+  readonly instant: boolean;
 }
 
-export function CollapsibleDock({ tool, onTool }: { readonly tool: Tool; readonly onTool: (t: Tool) => void }): ReactElement {
-  const [state, setState] = useState<DockState>(() => (SECONDARY_TOOLS.some((s) => s.tool === tool) ? "expanded" : "collapsed"));
-  const current = [...CORE_TOOLS, ...SECONDARY_TOOLS].find((s) => s.tool === tool) ?? CORE_TOOLS[0];
+/**
+ * Shared hover-group tooltip state: initial hover waits ~350ms and animates in cleanly;
+ * gliding to adjacent buttons while active (or within grace window) snaps instantaneously with data-instant.
+ */
+function useTooltipGroup() {
+  const [active, setActive] = useState<TooltipItem | null>(null);
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warmRef = useRef(false);
 
-  if (state === "tucked") {
-    return (
-      <div className="dock dock--tucked" role="toolbar" aria-label="Tools (tucked)">
-        <button type="button" className="dock-pill" title="Show tools" aria-label="Show tools" onClick={() => setState("collapsed")}>
-          {current && <Icon name={current.icon} size={16} />}
-          <Icon name="untuck" size={16} />
-        </button>
-      </div>
-    );
-  }
+  const clearTimers = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (graceTimerRef.current !== null) {
+      clearTimeout(graceTimerRef.current);
+      graceTimerRef.current = null;
+    }
+  }, []);
 
-  const expanded = state === "expanded";
+  useEffect(() => clearTimers, [clearTimers]);
+
+  const enter = useCallback(
+    (id: string, text: string, shortcut?: string) => {
+      if (openTimerRef.current !== null) {
+        clearTimeout(openTimerRef.current);
+        openTimerRef.current = null;
+      }
+      if (graceTimerRef.current !== null) {
+        clearTimeout(graceTimerRef.current);
+        graceTimerRef.current = null;
+      }
+      if (warmRef.current) {
+        setActive({ id, text, shortcut, instant: true });
+        return;
+      }
+      openTimerRef.current = setTimeout(() => {
+        openTimerRef.current = null;
+        warmRef.current = true;
+        setActive({ id, text, shortcut, instant: false });
+      }, TOOLTIP_DELAY_MS);
+    },
+    [],
+  );
+
+  const leave = useCallback((id?: string) => {
+    if (openTimerRef.current !== null) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    setActive((prev) => (id && prev && prev.id !== id ? prev : null));
+    if (warmRef.current) {
+      if (graceTimerRef.current !== null) clearTimeout(graceTimerRef.current);
+      graceTimerRef.current = setTimeout(() => {
+        graceTimerRef.current = null;
+        warmRef.current = false;
+      }, TOOLTIP_GRACE_MS);
+    }
+  }, []);
+
+  const dismiss = useCallback(() => {
+    clearTimers();
+    warmRef.current = false;
+    setActive(null);
+  }, [clearTimers]);
+
+  return { active, enter, leave, dismiss };
+}
+
+function TooltipBubble({ item }: { readonly item: TooltipItem | null }): ReactElement | null {
+  if (!item) return null;
   return (
-    <div className="dock" role="toolbar" aria-label="Tools">
-      {CORE_TOOLS.map((spec) => (
-        <ToolButton key={spec.tool} spec={spec} tool={tool} onTool={onTool} />
-      ))}
-      <span className="dock-rule" aria-hidden="true" />
-      {expanded && SECONDARY_TOOLS.map((spec) => <ToolButton key={spec.tool} spec={spec} tool={tool} onTool={onTool} />)}
-      {expanded ? (
-        <IconButton icon="collapse" label="Fewer tools" onClick={() => setState("collapsed")} />
-      ) : (
-        <IconButton icon="plus" label="More tools" onClick={() => setState("expanded")} />
-      )}
-      <IconButton icon="tuck" label="Tuck dock away" onClick={() => setState("tucked")} />
-    </div>
+    <span className="dock-tooltip" role="tooltip" data-instant={item.instant || undefined}>
+      <span>{item.text}</span>
+      {item.shortcut && <kbd className="dock-tooltip__kbd">{item.shortcut}</kbd>}
+    </span>
   );
 }
 
+type DockState = "collapsed" | "expanded" | "tucked";
+
+interface ToolButtonProps {
+  readonly spec: ToolSpec;
+  readonly active: boolean;
+  readonly instant: boolean;
+  readonly onTool: (t: Tool) => void;
+  readonly tip: ReturnType<typeof useTooltipGroup>;
+}
+
+const ToolButton = memo(function ToolButton({ spec, active, instant, onTool, tip }: ToolButtonProps): ReactElement {
+  const showTip = tip.active?.id === spec.tool ? tip.active : null;
+  return (
+    <span className="dock-slot">
+      <IconButton
+        icon={spec.icon}
+        label={`${spec.label} (${spec.key})`}
+        active={active}
+        instant={instant}
+        suppressTitle
+        onClick={() => {
+          tip.dismiss();
+          onTool(spec.tool);
+        }}
+        onTooltipEnter={() => tip.enter(spec.tool, spec.label, spec.key)}
+        onTooltipLeave={() => tip.leave(spec.tool)}
+      />
+      <TooltipBubble item={showTip} />
+    </span>
+  );
+});
+
+export const CollapsibleDock = memo(function CollapsibleDock({
+  tool,
+  onTool,
+  instant = false,
+}: {
+  readonly tool: Tool;
+  readonly onTool: (t: Tool) => void;
+  readonly instant?: boolean;
+}): ReactElement {
+  const [state, setState] = useState<DockState>(() => (SECONDARY_TOOLS.some((s) => s.tool === tool) ? "expanded" : "collapsed"));
+  const tip = useTooltipGroup();
+  const current = [...CORE_TOOLS, ...SECONDARY_TOOLS].find((s) => s.tool === tool) ?? CORE_TOOLS[0];
+  const expanded = state === "expanded";
+  const tucked = state === "tucked";
+
+  return (
+    <div className="dock-anchor" data-instant={instant || undefined}>
+      <div
+        className={`dock${tucked ? " dock--hidden" : ""}`}
+        role="toolbar"
+        aria-label="Tools"
+        aria-hidden={tucked || undefined}
+        inert={tucked}
+        data-expanded={expanded || undefined}
+      >
+        {CORE_TOOLS.map((spec) => (
+          <ToolButton key={spec.tool} spec={spec} active={tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
+        ))}
+        <span className="dock-rule" aria-hidden="true" />
+        <div className="dock-secondary" data-open={expanded || undefined} aria-hidden={!expanded || undefined} inert={!expanded}>
+          <div className="dock-secondary__inner">
+            {SECONDARY_TOOLS.map((spec) => (
+              <ToolButton key={spec.tool} spec={spec} active={tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
+            ))}
+          </div>
+        </div>
+        <span className="dock-slot">
+          <IconButton
+            icon={expanded ? "collapse" : "plus"}
+            label={expanded ? "Fewer tools" : "More tools"}
+            suppressTitle
+            onClick={() => {
+              tip.dismiss();
+              setState(expanded ? "collapsed" : "expanded");
+            }}
+            onTooltipEnter={() => tip.enter("toggle-more", expanded ? "Fewer tools" : "More tools")}
+            onTooltipLeave={() => tip.leave("toggle-more")}
+          />
+          <TooltipBubble item={tip.active?.id === "toggle-more" ? tip.active : null} />
+        </span>
+        <span className="dock-slot">
+          <IconButton
+            icon="tuck"
+            label="Tuck dock away"
+            suppressTitle
+            onClick={() => {
+              tip.dismiss();
+              setState("tucked");
+            }}
+            onTooltipEnter={() => tip.enter("tuck", "Tuck dock")}
+            onTooltipLeave={() => tip.leave("tuck")}
+          />
+          <TooltipBubble item={tip.active?.id === "tuck" ? tip.active : null} />
+        </span>
+      </div>
+
+      <div
+        className={`dock dock--tucked${tucked ? "" : " dock--hidden"}`}
+        role="toolbar"
+        aria-label="Tools (tucked)"
+        aria-hidden={!tucked || undefined}
+        inert={!tucked}
+      >
+        <span className="dock-slot">
+          <button
+            type="button"
+            className="dock-pill"
+            aria-label="Show tools"
+            tabIndex={tucked ? 0 : -1}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              tip.dismiss();
+              setState("collapsed");
+            }}
+            onPointerEnter={() => tip.enter("untuck", "Show tools")}
+            onPointerLeave={() => tip.leave("untuck")}
+            onFocus={() => tip.enter("untuck", "Show tools")}
+            onBlur={() => tip.leave("untuck")}
+          >
+            {current && <Icon name={current.icon} size={16} />}
+            <Icon name="untuck" size={16} />
+          </button>
+          <TooltipBubble item={tip.active?.id === "untuck" ? tip.active : null} />
+        </span>
+      </div>
+    </div>
+  );
+});
+
 interface ViewControlsProps {
   readonly zoom: string;
+  readonly zoomRef?: RefObject<HTMLButtonElement | null>;
+  readonly instant?: boolean;
   readonly onZoomIn: () => void;
   readonly onZoomOut: () => void;
   readonly onZoomReset: () => void;
@@ -78,41 +262,131 @@ interface ViewControlsProps {
   readonly canRedo: boolean;
 }
 
-export function ViewControls(p: ViewControlsProps): ReactElement {
+export const ViewControls = memo(function ViewControls(p: ViewControlsProps): ReactElement {
+  const tip = useTooltipGroup();
   return (
     <div className="view-controls" role="toolbar" aria-label="View">
-      <IconButton icon="minus" label="Zoom out (⌘−)" onClick={p.onZoomOut} />
-      <button type="button" className="zoom-readout" title="Reset to 100%" aria-label={`Zoom ${p.zoom}, reset to 100%`} onClick={p.onZoomReset}>
-        {p.zoom}
-      </button>
-      <IconButton icon="plus" label="Zoom in (⌘=)" onClick={p.onZoomIn} />
-      <IconButton icon="fit" label="Fit board (⇧1)" onClick={p.onFit} />
+      <span className="dock-slot">
+        <IconButton
+          icon="minus"
+          label="Zoom out (⌘−)"
+          suppressTitle
+          onClick={p.onZoomOut}
+          onTooltipEnter={() => tip.enter("zoom-out", "Zoom out", "⌘−")}
+          onTooltipLeave={() => tip.leave("zoom-out")}
+        />
+        <TooltipBubble item={tip.active?.id === "zoom-out" ? tip.active : null} />
+      </span>
+      <span className="dock-slot">
+        <button
+          ref={p.zoomRef}
+          type="button"
+          className="zoom-readout"
+          aria-label={`Zoom ${p.zoom}, reset to 100%`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            tip.dismiss();
+            p.onZoomReset();
+          }}
+          onPointerEnter={() => tip.enter("zoom-reset", "Reset zoom", "⌘0")}
+          onPointerLeave={() => tip.leave("zoom-reset")}
+          onFocus={() => tip.enter("zoom-reset", "Reset zoom", "⌘0")}
+          onBlur={() => tip.leave("zoom-reset")}
+        >
+          {p.zoom}
+        </button>
+        <TooltipBubble item={tip.active?.id === "zoom-reset" ? tip.active : null} />
+      </span>
+      <span className="dock-slot">
+        <IconButton
+          icon="plus"
+          label="Zoom in (⌘=)"
+          suppressTitle
+          onClick={p.onZoomIn}
+          onTooltipEnter={() => tip.enter("zoom-in", "Zoom in", "⌘+")}
+          onTooltipLeave={() => tip.leave("zoom-in")}
+        />
+        <TooltipBubble item={tip.active?.id === "zoom-in" ? tip.active : null} />
+      </span>
+      <span className="dock-slot">
+        <IconButton
+          icon="fit"
+          label="Fit board (⇧1)"
+          suppressTitle
+          onClick={p.onFit}
+          onTooltipEnter={() => tip.enter("fit", "Fit board", "⇧1")}
+          onTooltipLeave={() => tip.leave("fit")}
+        />
+        <TooltipBubble item={tip.active?.id === "fit" ? tip.active : null} />
+      </span>
       <span className="dock-rule" aria-hidden="true" />
-      <IconButton icon="undo" label="Undo (⌘Z)" onClick={p.onUndo} disabled={!p.canUndo} />
-      <IconButton icon="redo" label="Redo (⌘⇧Z)" onClick={p.onRedo} disabled={!p.canRedo} />
+      <span className="dock-slot">
+        <IconButton
+          icon="undo"
+          label="Undo (⌘Z)"
+          instant={p.instant}
+          suppressTitle
+          onClick={p.onUndo}
+          disabled={!p.canUndo}
+          onTooltipEnter={() => tip.enter("undo", "Undo", "⌘Z")}
+          onTooltipLeave={() => tip.leave("undo")}
+        />
+        <TooltipBubble item={tip.active?.id === "undo" ? tip.active : null} />
+      </span>
+      <span className="dock-slot">
+        <IconButton
+          icon="redo"
+          label="Redo (⌘⇧Z)"
+          instant={p.instant}
+          suppressTitle
+          onClick={p.onRedo}
+          disabled={!p.canRedo}
+          onTooltipEnter={() => tip.enter("redo", "Redo", "⌘⇧Z")}
+          onTooltipLeave={() => tip.leave("redo")}
+        />
+        <TooltipBubble item={tip.active?.id === "redo" ? tip.active : null} />
+      </span>
     </div>
   );
-}
+});
 
 const PALETTE_LABELS: Record<Palette, string> = { light: "Light", black: "Black", night: "Night" };
 const STATUS_LABELS: Record<ConnectionStatus, string> = { live: "Live — synced with Desk", connecting: "Connecting to Desk…", offline: "Offline — local sample board" };
 
-export function PaletteSwitcher({ palette, onPalette, status }: { palette: Palette; onPalette: (p: Palette) => void; status: ConnectionStatus }): ReactElement {
+export const PaletteSwitcher = memo(function PaletteSwitcher({
+  palette,
+  onPalette,
+  status,
+}: {
+  palette: Palette;
+  onPalette: (p: Palette) => void;
+  status: ConnectionStatus;
+}): ReactElement {
+  const tip = useTooltipGroup();
   return (
     <div className="palette-switcher" role="radiogroup" aria-label="Surface palette">
       {PALETTES.map((p) => (
-        <button
-          key={p}
-          type="button"
-          role="radio"
-          aria-checked={palette === p}
-          className={`palette-dot palette-dot--${p}`}
-          title={PALETTE_LABELS[p]}
-          aria-label={PALETTE_LABELS[p]}
-          onClick={() => onPalette(p)}
-        />
+        <span key={p} className="dock-slot">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={palette === p}
+            className={`palette-dot palette-dot--${p}`}
+            aria-label={PALETTE_LABELS[p]}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              tip.dismiss();
+              onPalette(p);
+            }}
+            onPointerEnter={() => tip.enter(`pal-${p}`, PALETTE_LABELS[p])}
+            onPointerLeave={() => tip.leave(`pal-${p}`)}
+            onFocus={() => tip.enter(`pal-${p}`, PALETTE_LABELS[p])}
+            onBlur={() => tip.leave(`pal-${p}`)}
+          />
+          <TooltipBubble item={tip.active?.id === `pal-${p}` ? tip.active : null} />
+        </span>
       ))}
       <span className={`status-dot status-dot--${status}`} title={STATUS_LABELS[status]} role="status" aria-label={STATUS_LABELS[status]} />
     </div>
   );
-}
+});

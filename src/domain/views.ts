@@ -89,18 +89,21 @@ export interface CardDetailOpts {
 
 const cardUrl = (id: CardId): string => `/v1/cards/${id}`;
 
-const utf8 = new TextEncoder();
-
 const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
 
 /** Cuts at `cap` UTF-16 units without splitting a surrogate pair. */
 const truncateText = (text: string, cap: number): string => {
+  if (text.length <= cap) return text;
   const end = isHighSurrogate(text.charCodeAt(cap - 1)) ? cap - 1 : cap;
   return text.slice(0, end);
 };
 
-const latestAckByInstance = (mark: MarkRecord): Record<string, AckStatus> =>
-  Object.fromEntries(mark.replies.map((reply) => [reply.instance, reply.status]));
+const EMPTY_SEEN_BY: Readonly<Record<string, AckStatus>> = {};
+
+const latestAckByInstance = (mark: MarkRecord): Readonly<Record<string, AckStatus>> =>
+  mark.replies.length === 0
+    ? EMPTY_SEEN_BY
+    : Object.fromEntries(mark.replies.map((reply) => [reply.instance, reply.status]));
 
 export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
   const textTruncated = mark.text.length > MAX_MARK_TEXT;
@@ -146,10 +149,14 @@ const countOpenMarksByCard = (marks: ReadonlyArray<MarkRecord>): Map<string, num
   return counts;
 };
 
+const boardListCache = new WeakMap<BoardState, BoardListView>();
+
 /** Board metadata for `board_snapshot`; card bodies stay out because `/s/:id` serves its own bytes. */
 export const boardListView = (board: BoardState): BoardListView => {
+  const cached = boardListCache.get(board);
+  if (cached !== undefined) return cached;
   const openCounts = countOpenMarksByCard(board.marks);
-  return {
+  const view: BoardListView = {
     head: board.head,
     seq: board.seq,
     palette: board.palette,
@@ -167,12 +174,21 @@ export const boardListView = (board: BoardState): BoardListView => {
     edges: board.edges,
     openMarks: board.marks.filter((mark) => mark.status === "open").map(markSummaryView),
   };
+  boardListCache.set(board, view);
+  return view;
 };
+
+const cardDetailCappedCache = new WeakMap<CardRecord, CardDetailView>();
+const cardDetailRawCache = new WeakMap<CardRecord, CardDetailView>();
 
 /** `read_card` projection: caps content at `PART_TEXT_CAP` chars unless `raw: true`. */
 export const mcpCardDetailView = (card: CardRecord, opts: CardDetailOpts): CardDetailView => {
-  const truncated = opts.raw !== true && card.content.length > PART_TEXT_CAP;
-  return {
+  const isRaw = opts.raw === true;
+  const cache = isRaw ? cardDetailRawCache : cardDetailCappedCache;
+  const cached = cache.get(card);
+  if (cached !== undefined) return cached;
+  const truncated = !isRaw && card.content.length > PART_TEXT_CAP;
+  const view: CardDetailView = {
     id: card.id,
     kind: card.kind,
     title: card.title,
@@ -182,9 +198,11 @@ export const mcpCardDetailView = (card: CardRecord, opts: CardDetailOpts): CardD
     seq: card.seq,
     content: truncated ? truncateText(card.content, PART_TEXT_CAP) : card.content,
     truncated,
-    totalBytes: utf8.encode(card.content).byteLength,
+    totalBytes: Buffer.byteLength(card.content, "utf8"),
     rawUrl: `${cardUrl(card.id)}?raw=1`,
   };
+  cache.set(card, view);
+  return view;
 };
 
 const HTML_ESCAPES: ReadonlyMap<string, string> = new Map([

@@ -182,6 +182,16 @@ const defineTool = <A>(spec: ToolSpec<A>): McpTool => {
 
 const jsonResult = (value: StructuredResult): ToolOutput => ({ text: JSON.stringify(value), structured: value });
 
+const boardSnapshotCache = new WeakMap<BoardListView, ToolOutput>();
+
+const cachedBoardResult = (view: BoardListView): ToolOutput => {
+  const cached = boardSnapshotCache.get(view);
+  if (cached !== undefined) return cached;
+  const out = jsonResult(view);
+  boardSnapshotCache.set(view, out);
+  return out;
+};
+
 const requireFound = <A>(value: A | null, message: string): A => {
   if (value === null) throw new ToolError(message);
   return value;
@@ -244,7 +254,7 @@ const boardSnapshotTool = defineTool({
   hints: READ_ONLY,
   scope: "read",
   input: Schema.Struct({ since: SinceArg }),
-  run: async (a, h, caller) => jsonResult(await h.snapshot(a, caller)),
+  run: async (a, h, caller) => cachedBoardResult(await h.snapshot(a, caller)),
 });
 
 const readCardTool = defineTool({

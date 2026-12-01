@@ -1,7 +1,7 @@
 import { getStroke } from "perfect-freehand";
 import rough from "roughjs";
 import type { RoughGenerator } from "roughjs/bin/generator";
-import { memo, type ReactElement } from "react";
+import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { noteLeader } from "../engine/bindings";
 import type { Card, InkPoint, InkShape, Mark } from "../types";
 
@@ -17,8 +17,16 @@ function roughGen(): RoughGenerator {
 
 /** perfect-freehand outline → closed SVG path using quadratic midpoints. */
 export function strokePath(points: readonly InkPoint[], size: number): string {
-  const simulate = points.every((p) => p[2] === 0.5);
-  const outline = getStroke(points.map((p) => [p[0], p[1], p[2]]), {
+  const len = points.length;
+  if (len === 0) return "";
+  let simulate = true;
+  for (let i = 0; i < len; i++) {
+    if (points[i]?.[2] !== 0.5) {
+      simulate = false;
+      break;
+    }
+  }
+  const outline = getStroke(points as unknown as number[][], {
     size,
     thinning: 0.62,
     smoothing: 0.5,
@@ -28,18 +36,18 @@ export function strokePath(points: readonly InkPoint[], size: number): string {
     end: { taper: size * 3, cap: true },
   });
   if (outline.length < 2) return "";
-  const [first] = outline;
+  const first = outline[0];
   if (!first) return "";
-  const parts = [`M ${first[0]?.toFixed(2)} ${first[1]?.toFixed(2)} Q`];
+  const parts: string[] = new Array(outline.length + 2);
+  parts[0] = `M ${(first[0] ?? 0).toFixed(2)} ${(first[1] ?? 0).toFixed(2)} Q`;
   for (let i = 0; i < outline.length; i++) {
     const a = outline[i];
     const b = outline[(i + 1) % outline.length];
-    if (!a || !b) continue;
-    const ax = a[0] ?? 0;
-    const ay = a[1] ?? 0;
-    parts.push(`${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + (b[0] ?? 0)) / 2).toFixed(2)} ${((ay + (b[1] ?? 0)) / 2).toFixed(2)}`);
+    const ax = a?.[0] ?? 0;
+    const ay = a?.[1] ?? 0;
+    parts[i + 1] = `${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + (b?.[0] ?? 0)) * 0.5).toFixed(2)} ${((ay + (b?.[1] ?? 0)) * 0.5).toFixed(2)}`;
   }
-  parts.push("Z");
+  parts[outline.length + 1] = "Z";
   return parts.join(" ");
 }
 
@@ -50,9 +58,7 @@ interface RoughPath {
 
 const roughCache = new WeakMap<object, RoughPath[]>();
 
-function roughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth: number): RoughPath[] {
-  const cached = roughCache.get(shape);
-  if (cached) return cached;
+function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth: number): RoughPath[] {
   const g = roughGen();
   const opts = {
     seed: shape.seed,
@@ -77,7 +83,13 @@ function roughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth: numbe
       : shape.kind === "ellipse"
         ? [g.ellipse(x + w / 2, y + h / 2, w, h, opts)]
         : [g.line(x1, y1, x2, y2, opts), ...(shape.kind === "arrow" ? arrowHeadLines(g, shape, opts) : [])];
-  const paths = drawables.flatMap((d) => d.sets.map((set) => ({ d: g.opsToPath(set, 2), fill: set.type === "fillSketch" })));
+  return drawables.flatMap((d) => d.sets.map((set) => ({ d: g.opsToPath(set, 2), fill: set.type === "fillSketch" })));
+}
+
+function roughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth: number): RoughPath[] {
+  const cached = roughCache.get(shape);
+  if (cached) return cached;
+  const paths = computeRoughPaths(shape, strokeWidth);
   roughCache.set(shape, paths);
   return paths;
 }
@@ -121,25 +133,116 @@ export const InkShapeView = memo(function InkShapeView({ shape }: { readonly sha
 
 interface InkLayerProps {
   readonly ink: readonly InkShape[];
-  readonly draft: InkShape | null;
   readonly marks: readonly Mark[];
   readonly cards: readonly Card[];
 }
 
-/** Human red-pen layer. Lives inside the world transform and stacks natively above every live card. */
-export function InkLayer({ ink, draft, marks, cards }: InkLayerProps): ReactElement {
-  const hidden = new Set(marks.filter((m) => m.status === "resolved").map((m) => m.id));
-  const frames = new Map(cards.map((c) => [c.id, c.frame]));
+/**
+ * Memoized committed human red-pen layer. Lives inside the world transform and stacks above every live card.
+ * Completely isolated from the live active stroke overlay so drawing never re-renders or re-diffs existing shapes.
+ */
+export const InkLayer = memo(function InkLayer({ ink, marks, cards }: InkLayerProps): ReactElement {
+  const hidden = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of marks) {
+      if (m.status === "resolved") set.add(m.id);
+    }
+    return set;
+  }, [marks]);
+
+  const frames = useMemo(() => new Map(cards.map((c) => [c.id, c.frame])), [cards]);
+
   return (
     <svg className="layer layer--ink" aria-hidden="true">
       {marks.map((m) => {
         const frame = frames.get(m.cardId);
         if (!frame || !m.note || m.status === "resolved") return null;
         const { from, to } = noteLeader(frame, m.note);
-        return <line key={`lead-${m.id}`} className="note-leader" x1={from.x} y1={from.y} x2={to.x} y2={to.y + 14} />;
+        return <line key={`lead-${m.id}`} data-leader-mark={m.id} className="note-leader" x1={from.x} y1={from.y} x2={to.x} y2={to.y + 14} />;
       })}
       {ink.map((s) => (s.markId && hidden.has(s.markId) ? null : <InkShapeView key={s.id} shape={s} />))}
-      {draft && <InkShapeView key={`draft-${draft.id}-${draft.kind === "stroke" ? draft.points.length : 0}`} shape={draft} />}
     </svg>
   );
+});
+
+export interface ActiveInkOverlayHandle {
+  setDraft(shape: InkShape | null): void;
 }
+
+/**
+ * Zero-React-re-render overlay for the active pen stroke or rough shape being drawn.
+ * Mutates a single persistent SVG path/group directly via DOM refs on rAF.
+ */
+export const ActiveInkOverlay = memo(
+  forwardRef<ActiveInkOverlayHandle>(function ActiveInkOverlay(_props, ref): ReactElement {
+    const strokeRef = useRef<SVGPathElement>(null);
+    const roughRef = useRef<SVGGElement>(null);
+    const pathPoolRef = useRef<SVGPathElement[]>([]);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        setDraft(shape: InkShape | null) {
+          const strokeEl = strokeRef.current;
+          const roughEl = roughRef.current;
+          if (!strokeEl || !roughEl) return;
+
+          if (!shape || shape.kind === "text") {
+            if (strokeEl.getAttribute("d")) strokeEl.removeAttribute("d");
+            const pool = pathPoolRef.current;
+            for (let i = 0; i < pool.length; i++) {
+              const p = pool[i];
+              if (p && p.style.display !== "none") p.style.display = "none";
+            }
+            return;
+          }
+
+          if (shape.kind === "stroke") {
+            const d = strokePath(shape.points, shape.size);
+            if (d) strokeEl.setAttribute("d", d);
+            else strokeEl.removeAttribute("d");
+            const pool = pathPoolRef.current;
+            for (let i = 0; i < pool.length; i++) {
+              const p = pool[i];
+              if (p && p.style.display !== "none") p.style.display = "none";
+            }
+            return;
+          }
+
+          if (strokeEl.getAttribute("d")) strokeEl.removeAttribute("d");
+          const paths = computeRoughPaths(shape, 1.6);
+          const pool = pathPoolRef.current;
+          for (let i = 0; i < paths.length; i++) {
+            const spec = paths[i];
+            if (!spec) continue;
+            let el = pool[i];
+            if (!el) {
+              el = document.createElementNS(SVG_NS, "path");
+              el.setAttribute("fill", "none");
+              el.setAttribute("stroke", INK);
+              el.setAttribute("stroke-linecap", "round");
+              roughEl.appendChild(el);
+              pool.push(el);
+            }
+            el.style.display = "";
+            el.setAttribute("d", spec.d);
+            el.setAttribute("stroke-width", spec.fill ? "0.7" : "1.6");
+            el.setAttribute("opacity", spec.fill ? "0.38" : "1");
+          }
+          for (let i = paths.length; i < pool.length; i++) {
+            const p = pool[i];
+            if (p && p.style.display !== "none") p.style.display = "none";
+          }
+        },
+      }),
+      [],
+    );
+
+    return (
+      <svg className="layer layer--ink layer--ink-draft" aria-hidden="true">
+        <path ref={strokeRef} fill={INK} stroke="none" />
+        <g ref={roughRef} />
+      </svg>
+    );
+  }),
+);

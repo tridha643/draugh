@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactElement } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import type { Camera, Viewport } from "../engine/camera";
 import type { Palette } from "../types";
 
@@ -9,67 +9,140 @@ export const BAYER8: readonly number[] = [
 ];
 
 const BLOCK_PX = 2;
-const ANGLE_RAD = (162 * Math.PI) / 180;
-const DIR_X = Math.cos(ANGLE_RAD);
-const DIR_Y = Math.sin(ANGLE_RAD);
-const WAVELENGTH = 360;
+/**
+ * Seamlessly periodic tile dimensions in 2px Bayer blocks:
+ * - Both 384 (48×8) and 592 (74×8) are exact multiples of 8, so the 8×8 Bayer threshold tiles seamlessly.
+ * - Wave vector (nx=-2 / 384, ny=1 / 592) has angle atan2(1/592, -2/384) = 162.03° and wavelength 365.3px (~360px).
+ */
+const TILE_COLS = 384;
+const TILE_ROWS = 592;
+const TILE_CSS_W = TILE_COLS * BLOCK_PX;
+const TILE_CSS_H = TILE_ROWS * BLOCK_PX;
+const FREQ_X = (-2 * Math.PI * 2) / TILE_COLS;
+const FREQ_Y = (2 * Math.PI * 1) / TILE_ROWS;
 const MAX_DENSITY = 0.42;
 
-function parseRgb(color: string): [number, number, number] {
-  const hex = color.trim().replace("#", "");
-  const full = hex.length === 3 ? hex.replace(/./g, (c) => c + c) : hex;
-  const n = Number.parseInt(full, 16);
-  return Number.isNaN(n) ? [128, 128, 128] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
+/** Known tri-site --dither RGB values per palette (avoids forced getComputedStyle on palette switch). */
+const PALETTE_DITHER_RGB: Record<Palette, readonly [number, number, number]> = {
+  night: [152, 160, 255], // #98a0ff
+  black: [161, 161, 170], // #a1a1aa
+  light: [82, 82, 91], // #52525b
+};
 
-function paint(canvas: HTMLCanvasElement, cam: Camera, viewport: Viewport): void {
-  const cols = Math.ceil(viewport.w / BLOCK_PX);
-  const rows = Math.ceil(viewport.h / BLOCK_PX);
-  if (cols <= 0 || rows <= 0) return;
-  if (canvas.width !== cols || canvas.height !== rows) {
-    canvas.width = cols;
-    canvas.height = rows;
-  }
+const tileCache = new Map<Palette, string>();
+
+function renderTileCanvas(palette: Palette): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = TILE_COLS;
+  canvas.height = TILE_ROWS;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const [r, g, b] = parseRgb(getComputedStyle(canvas).getPropertyValue("--dither"));
-  const image = ctx.createImageData(cols, rows);
+  if (!ctx) return null;
+  const [r, g, b] = PALETTE_DITHER_RGB[palette];
+  const image = ctx.createImageData(TILE_COLS, TILE_ROWS);
   const px = new Uint32Array(image.data.buffer);
   const on = (255 << 24) | (b << 16) | (g << 8) | r;
-  // Bayer cells and the sine phase are anchored to the world so the halftone pans and zooms with the camera.
-  const offX = Math.floor(-cam.x / BLOCK_PX);
-  const offY = Math.floor(-cam.y / BLOCK_PX);
-  const k = (2 * Math.PI) / WAVELENGTH;
-  const stepPhase = (BLOCK_PX / cam.z) * k;
-  for (let j = 0; j < rows; j++) {
-    const wy = (j * BLOCK_PX - cam.y) / cam.z;
-    const rowBase = (((j + offY) & 7) << 3) as number;
-    let phase = ((-cam.x / cam.z) * DIR_X + wy * DIR_Y) * k;
-    for (let i = 0; i < cols; i++) {
-      const density = (0.5 + 0.5 * Math.sin(phase)) * MAX_DENSITY;
-      const threshold = ((BAYER8[rowBase + ((i + offX) & 7)] ?? 0) + 0.5) / 64;
-      if (density > threshold) px[j * cols + i] = on;
-      phase += stepPhase * DIR_X;
+
+  for (let j = 0; j < TILE_ROWS; j++) {
+    const rowBase = (j & 7) << 3;
+    const rowOffset = j * TILE_COLS;
+    const phaseY = j * FREQ_Y;
+    for (let i = 0; i < TILE_COLS; i++) {
+      const density = (0.5 + 0.5 * Math.sin(i * FREQ_X + phaseY)) * MAX_DENSITY;
+      const threshold = ((BAYER8[rowBase + (i & 7)] ?? 0) + 0.5) / 64;
+      if (density > threshold) px[rowOffset + i] = on;
     }
   }
   ctx.putImageData(image, 0, 0);
+  return canvas;
 }
 
-/** Camera-synced 162° diagonal sine-wave halftone rendered through an 8×8 Bayer matrix in 2px blocks. */
-export function BayerBackground({ camera, viewport, palette }: { readonly camera: Camera; readonly viewport: Viewport; readonly palette: Palette }): ReactElement {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const id = requestAnimationFrame(() => paint(canvas, camera, viewport));
-    return () => cancelAnimationFrame(id);
-  }, [camera, viewport, palette]);
-  return (
-    <canvas
-      ref={ref}
-      className="bayer"
-      aria-hidden="true"
-      style={{ width: Math.ceil(viewport.w / BLOCK_PX) * BLOCK_PX, height: Math.ceil(viewport.h / BLOCK_PX) * BLOCK_PX }}
-    />
-  );
+function buildTileUrlSync(palette: Palette): string {
+  const hit = tileCache.get(palette);
+  if (hit) return hit;
+  const canvas = renderTileCanvas(palette);
+  if (!canvas) return "";
+  const url = canvas.toDataURL("image/png");
+  tileCache.set(palette, url);
+  return url;
 }
+
+/** Pre-encode off-main-thread via canvas.toBlob so switching Light/Black/Night never blocks INP. */
+function warmTileAsync(palette: Palette): void {
+  if (tileCache.has(palette)) return;
+  const canvas = renderTileCanvas(palette);
+  if (!canvas) return;
+  if (typeof canvas.toBlob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    canvas.toBlob((blob) => {
+      if (blob && !tileCache.has(palette)) tileCache.set(palette, URL.createObjectURL(blob));
+    }, "image/png");
+  } else {
+    tileCache.set(palette, canvas.toDataURL("image/png"));
+  }
+}
+
+function tileTransform(cam: Camera): string {
+  const tx = ((((Math.round(cam.x / BLOCK_PX) * BLOCK_PX) % TILE_CSS_W) + TILE_CSS_W) % TILE_CSS_W) - TILE_CSS_W;
+  const ty = ((((Math.round(cam.y / BLOCK_PX) * BLOCK_PX) % TILE_CSS_H) + TILE_CSS_H) % TILE_CSS_H) - TILE_CSS_H;
+  return `translate3d(${tx}px, ${ty}px, 0)`;
+}
+
+export interface BayerBackgroundHandle {
+  syncCamera(cam: Camera): void;
+}
+
+interface BayerBackgroundProps {
+  readonly initialCamera: Camera;
+  readonly viewport: Viewport;
+  readonly palette: Palette;
+}
+
+/**
+ * GPU-composited 162° diagonal sine-wave halftone rendered once per palette into a seamlessly
+ * tileable 8×8 Bayer offscreen texture and translated on the compositor thread during pan/zoom.
+ */
+export const BayerBackground = memo(
+  forwardRef<BayerBackgroundHandle, BayerBackgroundProps>(function BayerBackground({ initialCamera, viewport, palette }, ref): ReactElement {
+    const divRef = useRef<HTMLDivElement>(null);
+    const camRef = useRef(initialCamera);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        syncCamera(cam: Camera) {
+          camRef.current = cam;
+          const el = divRef.current;
+          if (el) el.style.transform = tileTransform(cam);
+        },
+      }),
+      [],
+    );
+
+    const tileUrl = useMemo(() => buildTileUrlSync(palette), [palette]);
+
+    // Pre-warm the remaining palettes off the main thread right after first paint so palette switches hit cache at 0ms.
+    useEffect(() => {
+      const id = setTimeout(() => {
+        warmTileAsync("light");
+        warmTileAsync("black");
+        warmTileAsync("night");
+      }, 60);
+      return () => clearTimeout(id);
+    }, []);
+
+    return (
+      <div
+        ref={divRef}
+        className="bayer"
+        aria-hidden="true"
+        style={{
+          width: viewport.w + TILE_CSS_W * 2,
+          height: viewport.h + TILE_CSS_H * 2,
+          backgroundImage: tileUrl ? `url("${tileUrl}")` : undefined,
+          backgroundSize: `${TILE_CSS_W}px ${TILE_CSS_H}px`,
+          transform: tileTransform(camRef.current),
+        }}
+      />
+    );
+  }),
+);

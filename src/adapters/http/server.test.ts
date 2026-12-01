@@ -658,6 +658,9 @@ describe("adapters/http/server assets and static UI", () => {
     const index = await call(base, "/");
     expect(index.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(await index.text()).toContain("<title>Desk</title>");
+    const etag = index.headers.get("etag");
+    expect(etag).toMatch(/^W\/"/);
+    expect((await call(base, "/", { headers: { "if-none-match": etag ?? "" } })).status).toBe(304);
     expect(await (await call(base, "/assets/app.js")).text()).toBe("console.log(1)");
     expect((await call(base, "/assets/missing.js")).status).toBe(404);
     expect((await call(base, "/", { method: "POST" })).status).toBe(404);

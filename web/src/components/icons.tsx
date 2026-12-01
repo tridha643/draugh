@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { memo, type ReactElement } from "react";
 
 const PATHS = {
   select: "M5 3.5 L5 15 L8.2 12 L10.4 16.5 L12.2 15.6 L10 11.2 L14.5 11 Z",
@@ -33,37 +33,63 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-export function Icon({ name, size = 20 }: { readonly name: IconName; readonly size?: number }): ReactElement {
+export const Icon = memo(function Icon({ name, size = 20 }: { readonly name: IconName; readonly size?: number }): ReactElement {
   return (
     <svg className="icon" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <path d={PATHS[name]} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
-}
+});
 
-interface IconButtonProps {
+export interface IconButtonProps {
   readonly icon: IconName;
   readonly label: string;
   readonly onClick: () => void;
   readonly active?: boolean;
   readonly disabled?: boolean;
   readonly className?: string;
+  readonly suppressTitle?: boolean;
+  readonly instant?: boolean;
+  readonly onTooltipEnter?: () => void;
+  readonly onTooltipLeave?: () => void;
 }
 
-export function IconButton({ icon, label, onClick, active = false, disabled = false, className = "" }: IconButtonProps): ReactElement {
+export const IconButton = memo(function IconButton({
+  icon,
+  label,
+  onClick,
+  active = false,
+  disabled = false,
+  className = "",
+  suppressTitle = false,
+  instant = false,
+  onTooltipEnter,
+  onTooltipLeave,
+}: IconButtonProps): ReactElement {
   return (
     <button
       type="button"
-      className={`icon-btn ${className}`}
-      title={label}
+      className={className ? `icon-btn ${className}` : "icon-btn"}
+      title={suppressTitle ? undefined : label}
       aria-label={label}
       aria-pressed={active || undefined}
       data-active={active || undefined}
+      data-instant={instant || undefined}
       disabled={disabled}
-      onClick={onClick}
-      onPointerDown={(e) => e.stopPropagation()}
+      onClick={() => {
+        onTooltipLeave?.();
+        onClick();
+      }}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        onTooltipLeave?.();
+      }}
+      onPointerEnter={onTooltipEnter}
+      onPointerLeave={onTooltipLeave}
+      onFocus={onTooltipEnter}
+      onBlur={onTooltipLeave}
     >
       <Icon name={icon} />
     </button>
   );
-}
+});

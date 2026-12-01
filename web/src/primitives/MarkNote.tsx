@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactElement } from "react";
+import { memo, useEffect, useRef, type ReactElement } from "react";
 import { noteAnchor } from "../engine/bindings";
 import type { Frame, Mark, MarkStatus } from "../types";
 import { Icon } from "../components/icons";
@@ -20,7 +20,7 @@ interface MarkNoteProps {
 }
 
 /** Caveat crimson margin note pinned to its card's top-right corner; text edits inline, ✓ resolves (human-only). */
-export function MarkNote({ mark, frame, autoFocus = false, onText, onResolve }: MarkNoteProps): ReactElement | null {
+export const MarkNote = memo(function MarkNote({ mark, frame, autoFocus = false, onText, onResolve }: MarkNoteProps): ReactElement | null {
   const textRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!autoFocus || !textRef.current) return;
@@ -33,33 +33,40 @@ export function MarkNote({ mark, frame, autoFocus = false, onText, onResolve }: 
     if (text !== mark.note?.text) onText(mark.id, text);
   };
   return (
-    <div className="mark-note" style={{ left: at.x, top: at.y }} data-mark-id={mark.id} onPointerDown={(e) => e.stopPropagation()}>
-      <div className="mark-note__head">
-        <span className={`mark-dot mark-dot--${mark.status}`} title={STATUS_TEXT[mark.status]} aria-label={STATUS_TEXT[mark.status]} role="img" />
-        <span className="mark-note__label">{mark.label}</span>
-        <button type="button" className="mark-note__resolve" title="Resolve mark" aria-label={`Resolve ${mark.label}`} onClick={() => onResolve(mark.id)}>
-          <Icon name="check" size={16} />
-        </button>
-      </div>
-      <div
-        ref={textRef}
-        className="mark-note__text"
-        contentEditable="plaintext-only"
-        suppressContentEditableWarning
-        role="textbox"
-        aria-label={`${mark.label} note`}
-        spellCheck={false}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) {
-            e.preventDefault();
-            e.currentTarget.blur();
-          }
-        }}
-      >
-        {mark.note.text}
+    <div
+      className="mark-note"
+      style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)` }}
+      data-mark-id={mark.id}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="mark-note__inner">
+        <div className="mark-note__head">
+          <span className={`mark-dot mark-dot--${mark.status}`} title={STATUS_TEXT[mark.status]} aria-label={STATUS_TEXT[mark.status]} role="img" />
+          <span className="mark-note__label">{mark.label}</span>
+          <button type="button" className="mark-note__resolve" title="Resolve mark" aria-label={`Resolve ${mark.label}`} onClick={() => onResolve(mark.id)}>
+            <Icon name="check" size={16} />
+          </button>
+        </div>
+        <div
+          ref={textRef}
+          className="mark-note__text"
+          contentEditable="plaintext-only"
+          suppressContentEditableWarning
+          role="textbox"
+          aria-label={`${mark.label} note`}
+          spellCheck={false}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
+          }}
+        >
+          {mark.note.text}
+        </div>
       </div>
     </div>
   );
-}
+});

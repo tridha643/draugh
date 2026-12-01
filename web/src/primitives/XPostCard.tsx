@@ -68,7 +68,7 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected }: XPost
   const date = formatDate(post?.createdAt);
   const href = post && isSafeHref(post.url) ? post.url : null;
   return (
-    <div className="card card--x" data-card-id={card.id} data-selected={selected || undefined} style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}>
+    <div className="card card--x" data-card-id={card.id} data-selected={selected || undefined} style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}>
       <div className="card-chrome">
         <span className="card-label">{post ? `x.com/${post.author.handle}` : card.title}</span>
         <span className="card-tools">{href && <IconButton icon="external" label="Open on x.com" onClick={() => window.open(href, "_blank", "noopener,noreferrer")} />}</span>

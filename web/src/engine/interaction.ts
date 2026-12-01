@@ -113,26 +113,139 @@ export interface SnapResult {
   readonly guides: readonly Guide[];
 }
 
-const xLines = (b: Bounds): number[] => [b.x, b.x + b.w / 2, b.x + b.w];
-const yLines = (b: Bounds): number[] => [b.y, b.y + b.h / 2, b.y + b.h];
-
-interface AxisSnap {
-  readonly delta: number;
-  readonly at: number;
-  readonly target: Bounds;
+export interface SnapIndex {
+  readonly count: number;
+  readonly xs: Float64Array;
+  readonly xMinY: Float64Array;
+  readonly xMaxY: Float64Array;
+  readonly ys: Float64Array;
+  readonly yMinX: Float64Array;
+  readonly yMaxX: Float64Array;
 }
 
-function bestAxisSnap(moving: number[], targets: readonly Bounds[], lines: (b: Bounds) => number[], threshold: number): AxisSnap | null {
-  let best: AxisSnap | null = null;
-  for (const target of targets) {
-    for (const t of lines(target)) {
-      for (const m of moving) {
-        const delta = t - m;
-        if (Math.abs(delta) <= threshold && (best === null || Math.abs(delta) < Math.abs(best.delta))) best = { delta, at: t, target };
-      }
+/** Pre-index stationary card bounds once at drag start so each pointermove does a zero-allocation flat scan. */
+export function createSnapIndex(targets: readonly Bounds[]): SnapIndex {
+  const count = targets.length * 3;
+  const xs = new Float64Array(count);
+  const xMinY = new Float64Array(count);
+  const xMaxY = new Float64Array(count);
+  const ys = new Float64Array(count);
+  const yMinX = new Float64Array(count);
+  const yMaxX = new Float64Array(count);
+  for (let i = 0; i < targets.length; i++) {
+    const b = targets[i];
+    if (!b) continue;
+    const base = i * 3;
+    const x2 = b.x + b.w;
+    const y2 = b.y + b.h;
+    xs[base] = b.x;
+    xs[base + 1] = b.x + b.w * 0.5;
+    xs[base + 2] = x2;
+    xMinY[base] = xMinY[base + 1] = xMinY[base + 2] = b.y;
+    xMaxY[base] = xMaxY[base + 1] = xMaxY[base + 2] = y2;
+    ys[base] = b.y;
+    ys[base + 1] = b.y + b.h * 0.5;
+    ys[base + 2] = y2;
+    yMinX[base] = yMinX[base + 1] = yMinX[base + 2] = b.x;
+    yMaxX[base] = yMaxX[base + 1] = yMaxX[base + 2] = x2;
+  }
+  return { count, xs, xMinY, xMaxY, ys, yMinX, yMaxX };
+}
+
+export function snapMoveIndexed(moving: Bounds, index: SnapIndex, threshold: number): SnapResult {
+  const mx0 = moving.x;
+  const mx1 = moving.x + moving.w * 0.5;
+  const mx2 = moving.x + moving.w;
+  const my0 = moving.y;
+  const my1 = moving.y + moving.h * 0.5;
+  const my2 = moving.y + moving.h;
+
+  let bestDx = 0;
+  let bestAbsDx = Infinity;
+  let bestXAt = 0;
+  let bestXIdx = -1;
+
+  for (let i = 0; i < index.count; i++) {
+    const t = index.xs[i] ?? 0;
+    let d = t - mx0;
+    let ad = Math.abs(d);
+    if (ad <= threshold && ad < bestAbsDx) {
+      bestDx = d;
+      bestAbsDx = ad;
+      bestXAt = t;
+      bestXIdx = i;
+    }
+    d = t - mx1;
+    ad = Math.abs(d);
+    if (ad <= threshold && ad < bestAbsDx) {
+      bestDx = d;
+      bestAbsDx = ad;
+      bestXAt = t;
+      bestXIdx = i;
+    }
+    d = t - mx2;
+    ad = Math.abs(d);
+    if (ad <= threshold && ad < bestAbsDx) {
+      bestDx = d;
+      bestAbsDx = ad;
+      bestXAt = t;
+      bestXIdx = i;
     }
   }
-  return best;
+
+  let bestDy = 0;
+  let bestAbsDy = Infinity;
+  let bestYAt = 0;
+  let bestYIdx = -1;
+
+  for (let i = 0; i < index.count; i++) {
+    const t = index.ys[i] ?? 0;
+    let d = t - my0;
+    let ad = Math.abs(d);
+    if (ad <= threshold && ad < bestAbsDy) {
+      bestDy = d;
+      bestAbsDy = ad;
+      bestYAt = t;
+      bestYIdx = i;
+    }
+    d = t - my1;
+    ad = Math.abs(d);
+    if (ad <= threshold && ad < bestAbsDy) {
+      bestDy = d;
+      bestAbsDy = ad;
+      bestYAt = t;
+      bestYIdx = i;
+    }
+    d = t - my2;
+    ad = Math.abs(d);
+    if (ad <= threshold && ad < bestAbsDy) {
+      bestDy = d;
+      bestAbsDy = ad;
+      bestYAt = t;
+      bestYIdx = i;
+    }
+  }
+
+  const sx = moving.x + bestDx;
+  const sy = moving.y + bestDy;
+  const guides: Guide[] = [];
+  if (bestXIdx !== -1) {
+    guides.push({
+      axis: "x",
+      at: bestXAt,
+      from: Math.min(sy, index.xMinY[bestXIdx] ?? sy),
+      to: Math.max(sy + moving.h, index.xMaxY[bestXIdx] ?? sy + moving.h),
+    });
+  }
+  if (bestYIdx !== -1) {
+    guides.push({
+      axis: "y",
+      at: bestYAt,
+      from: Math.min(sx, index.yMinX[bestYIdx] ?? sx),
+      to: Math.max(sx + moving.w, index.yMaxX[bestYIdx] ?? sx + moving.w),
+    });
+  }
+  return { dx: bestDx, dy: bestDy, guides };
 }
 
 /**
@@ -140,17 +253,8 @@ function bestAxisSnap(moving: number[], targets: readonly Bounds[], lines: (b: B
  * Pass SNAP_THRESHOLD_PX / camera.z so the snap distance stays 6 screen pixels at any zoom.
  */
 export function snapMove(moving: Bounds, targets: readonly Bounds[], threshold: number): SnapResult {
-  const sx = bestAxisSnap(xLines(moving), targets, xLines, threshold);
-  const sy = bestAxisSnap(yLines(moving), targets, yLines, threshold);
-  const snapped = { ...moving, x: moving.x + (sx?.delta ?? 0), y: moving.y + (sy?.delta ?? 0) };
-  const guides: Guide[] = [];
-  if (sx) {
-    guides.push({ axis: "x", at: sx.at, from: Math.min(snapped.y, sx.target.y), to: Math.max(snapped.y + snapped.h, sx.target.y + sx.target.h) });
-  }
-  if (sy) {
-    guides.push({ axis: "y", at: sy.at, from: Math.min(snapped.x, sy.target.x), to: Math.max(snapped.x + snapped.w, sy.target.x + sy.target.w) });
-  }
-  return { dx: sx?.delta ?? 0, dy: sy?.delta ?? 0, guides };
+  if (targets.length === 0) return { dx: 0, dy: 0, guides: [] };
+  return snapMoveIndexed(moving, createSnapIndex(targets), threshold);
 }
 
 // ── ink hit-testing & scrub eraser ──────────────────────────────────────────
@@ -158,11 +262,20 @@ export function snapMove(moving: Bounds, targets: readonly Bounds[], threshold: 
 export function shapeBounds(shape: InkShape): Bounds {
   switch (shape.kind) {
     case "stroke": {
-      const xs = shape.points.map((p) => p[0]);
-      const ys = shape.points.map((p) => p[1]);
-      const x = Math.min(...xs);
-      const y = Math.min(...ys);
-      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+      if (shape.points.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < shape.points.length; i++) {
+        const pt = shape.points[i];
+        if (!pt) continue;
+        if (pt[0] < minX) minX = pt[0];
+        if (pt[0] > maxX) maxX = pt[0];
+        if (pt[1] < minY) minY = pt[1];
+        if (pt[1] > maxY) maxY = pt[1];
+      }
+      return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
     }
     case "text":
       return { x: shape.x, y: shape.y - shape.size, w: shape.text.length * shape.size * 0.5, h: shape.size * 1.25 };

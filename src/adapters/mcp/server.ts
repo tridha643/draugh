@@ -15,8 +15,11 @@ const JsonRpcRequestSchema = Schema.Struct({
 });
 
 const InitializeParamsSchema = Schema.Struct({ protocolVersion: Schema.optional(Schema.String) });
-
 const ToolCallParamsSchema = Schema.Struct({ name: Schema.String, arguments: Schema.optional(Schema.Unknown) });
+
+const decodeJsonRpcRequest = Schema.decodeUnknownOption(JsonRpcRequestSchema);
+const decodeInitParams = Schema.decodeUnknownOption(InitializeParamsSchema);
+const decodeToolCallParams = Schema.decodeUnknownOption(ToolCallParamsSchema);
 
 interface JsonRpcError {
   readonly code: number;
@@ -63,14 +66,38 @@ type McpResult =
   | Readonly<Record<string, never>>;
 
 const TOOLS_BY_NAME = new Map<string, McpTool>(TOOLS.map((tool) => [tool.name, tool]));
+const TOOL_NAMES_LIST = TOOLS.map((t) => t.name).join(", ");
 
 export const TOOL_LIST: ReadonlyArray<ToolListEntry> = TOOLS.map(
   ({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }),
 );
 
+const TOOL_LIST_RESULT = { tools: TOOL_LIST };
+const TOOL_LIST_RESULT_JSON = JSON.stringify(TOOL_LIST_RESULT);
+const PING_RESULT: Readonly<Record<string, never>> = {};
+const PING_RESULT_JSON = "{}";
+
+const makeInitResult = (protocolVersion: string): InitializeResult => ({
+  protocolVersion,
+  capabilities: { tools: { listChanged: false } },
+  serverInfo: { name: "desk", title: "Desk", version: "1.0.0" },
+  instructions: SERVER_INSTRUCTIONS,
+});
+
+const DEFAULT_INIT_RESULT: InitializeResult = makeInitResult(MCP_PROTOCOL_VERSION);
+const DEFAULT_INIT_RESULT_JSON: string = JSON.stringify(DEFAULT_INIT_RESULT);
+
+const INIT_RESULTS = new Map<string, InitializeResult>(
+  SUPPORTED_PROTOCOL_VERSIONS.map((version) => [version, makeInitResult(version)]),
+);
+
+const INIT_RESULTS_JSON = new Map<string, string>(
+  [...INIT_RESULTS.entries()].map(([version, result]) => [version, JSON.stringify(result)]),
+);
+
 const negotiateVersion = (params: unknown): string => {
-  const requested = Option.getOrUndefined(Schema.decodeUnknownOption(InitializeParamsSchema)(params))?.protocolVersion;
-  return SUPPORTED_PROTOCOL_VERSIONS.find((version) => version === requested) ?? MCP_PROTOCOL_VERSION;
+  const requested = Option.getOrUndefined(decodeInitParams(params))?.protocolVersion;
+  return requested !== undefined && INIT_RESULTS.has(requested) ? requested : MCP_PROTOCOL_VERSION;
 };
 
 const ok = (id: JsonRpcId, result: McpResult): JsonRpcResponse => ({ jsonrpc: "2.0", id, result });
@@ -80,6 +107,14 @@ const rpcError = (id: JsonRpcId, code: number, message: string): JsonRpcResponse
   id,
   error: { code, message },
 });
+
+const wrapOkJson = (id: JsonRpcId, resultJson: string): string =>
+  id === undefined
+    ? `{"jsonrpc":"2.0","result":${resultJson}}`
+    : `{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":${resultJson}}`;
+
+const PARSE_ERROR_JSON = JSON.stringify(rpcError(null, -32700, "Parse error"));
+const INVALID_REQUEST_JSON = JSON.stringify(rpcError(null, -32600, "Invalid Request"));
 
 const toolFailure = (toolName: string, err: unknown): string => {
   if (err instanceof ToolError) return err.message;
@@ -91,6 +126,16 @@ const toContent = (out: ToolOutput): ReadonlyArray<ContentBlock> => {
   return out.image === undefined ? [text] : [{ type: "image", ...out.image }, text];
 };
 
+const toolResultJsonCache = new WeakMap<ToolOutput, string>();
+
+const serializeToolOutput = (out: ToolOutput): string => {
+  const cached = toolResultJsonCache.get(out);
+  if (cached !== undefined) return cached;
+  const json = JSON.stringify({ content: toContent(out), structuredContent: out.structured } satisfies ToolCallResult);
+  toolResultJsonCache.set(out, json);
+  return json;
+};
+
 const runTool = async (tool: McpTool, args: unknown, handlers: DeskApiHandlers, caller: Caller) => {
   try {
     const out = await tool.call(args, handlers, caller);
@@ -100,33 +145,70 @@ const runTool = async (tool: McpTool, args: unknown, handlers: DeskApiHandlers, 
   }
 };
 
+const runToolJson = async (
+  tool: McpTool,
+  args: unknown,
+  handlers: DeskApiHandlers,
+  caller: Caller,
+): Promise<string> => {
+  try {
+    return serializeToolOutput(await tool.call(args, handlers, caller));
+  } catch (err) {
+    return JSON.stringify({
+      isError: true,
+      content: [{ type: "text", text: toolFailure(tool.name, err) }],
+    } satisfies ToolCallResult);
+  }
+};
+
+const resolveToolCall = (params: unknown) => {
+  const call = decodeToolCallParams(params);
+  if (Option.isNone(call)) return { error: "tools/call params must include a string tool name." } as const;
+  const tool = TOOLS_BY_NAME.get(call.value.name);
+  if (tool === undefined) {
+    return { error: `Unknown tool "${call.value.name}". Available tools: ${TOOL_NAMES_LIST}.` } as const;
+  }
+  return { tool, args: call.value.arguments ?? {} } as const;
+};
+
 const handleToolCall = async (
   id: JsonRpcId,
   params: unknown,
   handlers: DeskApiHandlers,
   caller: Caller,
 ): Promise<JsonRpcResponse> => {
-  const call = Schema.decodeUnknownOption(ToolCallParamsSchema)(params);
-  if (Option.isNone(call)) return rpcError(id, -32602, "tools/call params must include a string tool name.");
-  const tool = TOOLS_BY_NAME.get(call.value.name);
-  if (tool === undefined) {
-    const names = TOOLS.map((t) => t.name).join(", ");
-    return rpcError(id, -32602, `Unknown tool "${call.value.name}". Available tools: ${names}.`);
-  }
-  return ok(id, await runTool(tool, call.value.arguments ?? {}, handlers, caller));
+  const resolved = resolveToolCall(params);
+  if ("error" in resolved) return rpcError(id, -32602, resolved.error);
+  return ok(id, await runTool(resolved.tool, resolved.args, handlers, caller));
 };
 
-const initializeResult = (params: unknown): InitializeResult => ({
-  protocolVersion: negotiateVersion(params),
-  capabilities: { tools: { listChanged: false } },
-  serverInfo: { name: "desk", title: "Desk", version: "1.0.0" },
-  instructions: SERVER_INSTRUCTIONS,
-});
+const handleToolCallJson = async (
+  id: JsonRpcId,
+  params: unknown,
+  handlers: DeskApiHandlers,
+  caller: Caller,
+): Promise<string> => {
+  const resolved = resolveToolCall(params);
+  if ("error" in resolved) return JSON.stringify(rpcError(id, -32602, resolved.error));
+  return wrapOkJson(id, await runToolJson(resolved.tool, resolved.args, handlers, caller));
+};
+
+const initializeResult = (params: unknown): InitializeResult =>
+  INIT_RESULTS.get(negotiateVersion(params)) ?? DEFAULT_INIT_RESULT;
+
+const initializeResultJson = (params: unknown): string =>
+  INIT_RESULTS_JSON.get(negotiateVersion(params)) ?? DEFAULT_INIT_RESULT_JSON;
 
 const SIMPLE_METHODS = new Map<string, (params: unknown) => McpResult>([
   ["initialize", initializeResult],
-  ["ping", () => ({})],
-  ["tools/list", () => ({ tools: TOOL_LIST })],
+  ["ping", () => PING_RESULT],
+  ["tools/list", () => TOOL_LIST_RESULT],
+]);
+
+const SIMPLE_METHODS_JSON = new Map<string, (params: unknown) => string>([
+  ["initialize", initializeResultJson],
+  ["ping", () => PING_RESULT_JSON],
+  ["tools/list", () => TOOL_LIST_RESULT_JSON],
 ]);
 
 /** One JSON-RPC message for Streamable HTTP `POST /mcp` and stdio alike; `null` means no response (notification). */
@@ -135,7 +217,7 @@ export const handleMcpPayload = async (
   handlers: DeskApiHandlers,
   caller: Caller,
 ): Promise<JsonRpcResponse | null> => {
-  const request = Schema.decodeUnknownOption(JsonRpcRequestSchema)(raw);
+  const request = decodeJsonRpcRequest(raw);
   if (Option.isNone(request)) return rpcError(null, -32600, "Invalid Request");
   const { id, method, params } = request.value;
   if (method.startsWith("notifications/")) return null;
@@ -163,6 +245,24 @@ export const handleMcpLine = async (
   return handleMcpPayload(parsed.value, handlers, caller);
 };
 
+/** Fast pre-serialized JSON path for Streamable HTTP `POST /mcp` and stdio transports. */
+export const handleMcpLineJson = async (
+  line: string,
+  handlers: DeskApiHandlers,
+  caller: Caller,
+): Promise<string | null> => {
+  const parsed = parseLine(line);
+  if (Option.isNone(parsed)) return PARSE_ERROR_JSON;
+  const request = decodeJsonRpcRequest(parsed.value);
+  if (Option.isNone(request)) return INVALID_REQUEST_JSON;
+  const { id, method, params } = request.value;
+  if (method.startsWith("notifications/")) return null;
+  const simple = SIMPLE_METHODS_JSON.get(method);
+  if (simple !== undefined) return wrapOkJson(id, simple(params));
+  if (method === "tools/call") return handleToolCallJson(id, params, handlers, caller);
+  return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
+};
+
 /** Newline-delimited JSON-RPC over stdio for a local `desk mcp` bridge. */
 export const runStdioMcp = (
   handlers: DeskApiHandlers,
@@ -172,8 +272,8 @@ export const runStdioMcp = (
 ): void => {
   let buffer = "";
   const respond = (line: string): void => {
-    void handleMcpLine(line, handlers, caller).then((resp) => {
-      if (resp !== null) output.write(`${JSON.stringify(resp)}\n`);
+    void handleMcpLineJson(line, handlers, caller).then((resp) => {
+      if (resp !== null) output.write(`${resp}\n`);
     });
   };
   input.setEncoding("utf8");

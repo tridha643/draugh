@@ -7,7 +7,7 @@ import { GitBoardStore } from "../ports/git-store.ts";
 import { XHydrator, type XPostSnapshot } from "../ports/hydrator.ts";
 import { drainUserFeedback, publishEvent, requireScope } from "./feedback.ts";
 
-const HYDRATE_CONCURRENCY = 4;
+const HYDRATE_CONCURRENCY = 6;
 
 type IngestRequest = typeof IngestXRequest.Type;
 

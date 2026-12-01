@@ -121,7 +121,8 @@ describe("adapters/auth/store", () => {
         UserProfile: { LoginName: "Tri.V@github" },
       });
     };
-    const store = makeAuthStore({ runCommand });
+    const { state, now } = clock();
+    const store = makeAuthStore({ runCommand, now });
     const local = await run(store.whois("::ffff:127.0.0.1"));
     expect(local).toEqual({
       kind: "human",
@@ -135,11 +136,16 @@ describe("adapters/auth/store", () => {
       instance: "tri.v@macbook-pro",
       scopes: new Set(["read", "write", "ingest", "webhooks"]),
     });
+    // Cached within TTL: repeat lookup avoids spawning tailscale whois again.
+    expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(calls).toEqual([["tailscale", "whois", "--json", "100.101.102.103"]]);
+    // After TTL expires, refreshes via tailscale whois.
+    state.ms += 31_000;
+    expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(await run(store.whois("100.64.0.9"))).toBeNull();
     expect(await run(store.whois("100.64.0.8"))).toBeNull();
     expect(await run(store.whois("8.8.8.8"))).toBeNull();
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
   });
 
   it("derives instance ids from whois payloads with hostname fallback", () => {
