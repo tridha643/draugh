@@ -273,10 +273,6 @@ button {
 .layer--selection[data-dragging="true"] .sel-outlines {
   will-change: transform;
 }
-.layer--selection[data-dragging="true"] .sel-handles {
-  opacity: 0;
-  pointer-events: none;
-}
 
 /* ── cards: bare on the floor, 3px corners, floating 11px mono label ─────── */
 
@@ -589,19 +585,6 @@ button {
 
 .sel-outline {
   stroke: var(--blue);
-}
-.sel-handle {
-  fill: var(--ground);
-  stroke: var(--blue);
-  pointer-events: all;
-}
-.sel-handle--nw,
-.sel-handle--se {
-  cursor: nwse-resize;
-}
-.sel-handle--ne,
-.sel-handle--sw {
-  cursor: nesw-resize;
 }
 .marquee {
   fill: color-mix(in srgb, var(--blue) 8%, transparent);
@@ -1256,6 +1239,108 @@ button {
   }
 }
 
+/* ── rigging box, selection toolbar, connector ports ─────────────────────── */
+
+.rig-wrap {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  width: 0;
+  height: 0;
+}
+.rig-tb-host {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 120ms var(--ease-out);
+}
+/* The toolbar steps aside while anything moves under it: drags, marquee, wheel pan/zoom. */
+.canvas[data-gesture] ~ .rig-tb-host,
+.canvas[data-camera-moving] ~ .rig-tb-host {
+  opacity: 0;
+  transition-duration: 0ms;
+}
+.canvas[data-gesture] ~ .rig-tb-host * {
+  pointer-events: none !important;
+}
+
+.layer--lineage g[data-selected] {
+  stroke: var(--blue);
+}
+.layer--ports {
+  z-index: 4;
+  fill: var(--ground);
+  stroke: var(--lineage);
+}
+.layer--ports .port-outline {
+  fill: none;
+  stroke-opacity: 0.4;
+}
+.layer--ports[data-connect-target] .port-outline {
+  stroke: var(--blue);
+  stroke-opacity: 1;
+}
+.layer--ports[data-connect-target] .port {
+  fill: var(--blue);
+  stroke: var(--blue);
+}
+
+/* ── elevated dock: armed slot, transient hint, direction-aware menu wash ─── */
+
+.dock-slot--armed {
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--rule);
+}
+.dock-hint {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+  font: 400 10px/1 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 140ms var(--ease-out);
+}
+@starting-style {
+  .dock-hint {
+    opacity: 0;
+  }
+}
+
+.overflow-item {
+  position: relative;
+  isolation: isolate;
+}
+.overflow-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  transform: scaleY(0);
+  transform-origin: top;
+  transition: transform 130ms var(--ease-out);
+}
+.overflow-item[data-enter="bottom"]::before {
+  transform-origin: bottom;
+}
+@media (hover: hover) and (pointer: fine) {
+  .overflow-item:hover {
+    color: var(--ink);
+  }
+  .overflow-item:hover::before {
+    transform: scaleY(1);
+  }
+}
+
 /* Reduced motion: preserve subtle opacity/color cues while removing transform motion. */
 @media (prefers-reduced-motion: reduce) {
   .bayer-gl {
@@ -1299,6 +1384,9 @@ button {
   }
   .dock-tooltip {
     transform: translateX(-50%);
+  }
+  .overflow-item::before {
+    transition: none;
   }
   .icon-btn:active:not(:disabled),
   .dock-pill:active,

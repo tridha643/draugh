@@ -308,13 +308,21 @@ describe("adapters/http/server cards", () => {
     expect(await body(update)).toMatchObject({ rev: 2 });
   });
 
-  it("returns 422 with lint issues and nextSteps for off-system HTML", async () => {
+  it("returns 422 with lint issues and nextSteps for off-system agent HTML, never for humans", async () => {
     const { base } = await harness();
+    const token = await enrollAgent(base, ["read", "write"]);
     const res = await call(base, "/v1/cards/loud", {
       method: "PUT",
+      token,
       json: { kind: "html", content: '<main style="color:#ff0000">x</main>', idempotencyKey: "k" },
       headers: { "if-none-match": "*" },
     });
+    const human = await call(base, "/v1/cards/pasted", {
+      method: "PUT",
+      json: { kind: "html", content: '<main style="color:#ff0000">x</main>', idempotencyKey: "k2" },
+      headers: { "if-none-match": "*" },
+    });
+    expect(human.status).toBe(200);
     expect(res.status).toBe(422);
     expect((await bodyAs<ErrorBody>(res)).error).toMatchObject({
       code: "design_lint_failed",

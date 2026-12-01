@@ -15,6 +15,7 @@ import {
   bridgeJs,
   createSandboxServer,
   paletteCss,
+  paletteSwitchJs,
   renderSandboxDocument,
   sandboxCsp,
   type SandboxCard,
@@ -61,6 +62,19 @@ describe("adapters/http/sandbox palettes", () => {
     expect(paletteCss("light")).toContain("--desk-ground:var(--ground-light)");
     expect(paletteCss("light")).toContain("--desk-mark:var(--mark-human-light)");
     expect(paletteCss("light")).toContain("color-scheme:light");
+  });
+
+  it("aliases T3 Code theme variables onto the active Desk roles", () => {
+    for (const palette of ["light", "black", "night"] as const) {
+      const css = paletteCss(palette);
+      expect(css).toContain("--background:var(--desk-ground)");
+      expect(css).toContain("--card:var(--desk-surface)");
+      expect(css).toContain("--card-foreground:var(--desk-ink)");
+      expect(css).toContain("--border:var(--desk-rule)");
+      expect(css).toContain("--muted-foreground:var(--desk-soft)");
+      expect(css).toContain("--radius:3px");
+      expect(css).toMatch(/--font-mono:[^;]*monospace/);
+    }
   });
 });
 
@@ -153,6 +167,28 @@ const runBridge = (cardId: CardId): BridgeHarness => {
     window,
   };
 };
+
+describe("adapters/http/sandbox paletteSwitchJs", () => {
+  it("swaps the #desk-palette sheet on desk:palette from the parent only", () => {
+    const parent = {};
+    const sheet = { textContent: paletteCss("night") };
+    let onMessage = (_event: { source: unknown; data: unknown }): void => undefined;
+    runInNewContext(paletteSwitchJs(), {
+      parent,
+      Object,
+      addEventListener: (_type: string, fn: typeof onMessage) => {
+        onMessage = fn;
+      },
+      document: { getElementById: (id: string) => (id === "desk-palette" ? sheet : null) },
+    });
+    onMessage({ source: {}, data: { type: "desk:palette", palette: "light" } });
+    expect(sheet.textContent).toBe(paletteCss("night"));
+    onMessage({ source: parent, data: { type: "desk:palette", palette: "toString" } });
+    expect(sheet.textContent).toBe(paletteCss("night"));
+    onMessage({ source: parent, data: { type: "desk:palette", palette: "light" } });
+    expect(sheet.textContent).toBe(paletteCss("light"));
+  });
+});
 
 describe("adapters/http/sandbox bridge", () => {
   afterEach(() => {

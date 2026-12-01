@@ -18,7 +18,7 @@ describe("boardSync", () => {
     const { board, palette } = normalizeBoard(wire);
     expect(palette).toBe("black");
     expect(board.cards.every((c) => c.order.length > 0)).toBe(true);
-    expect(board.edges).toEqual([{ id: "edge-0", from: "brief", to: "hero" }]);
+    expect(board.edges).toEqual([{ id: "brief->hero", from: "brief", to: "hero" }]);
     expect(board.ink[0]?.markId).toBe("m1");
   });
 

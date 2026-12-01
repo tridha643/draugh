@@ -99,3 +99,40 @@ export function noteLeader(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">):
   const from = to.x >= frame.x + frame.w ? { x: frame.x + frame.w, y } : anchorOnBoundary(frame, to);
   return { from, to };
 }
+
+const EDGE_SAMPLES = 24;
+
+/** Distance from `p` to a lineage connector's cubic, sampled as a polyline. */
+export function connectorDistance(c: Connector, p: Point): number {
+  let best = Infinity;
+  let prev = c.start;
+  for (let i = 1; i <= EDGE_SAMPLES; i++) {
+    const t = i / EDGE_SAMPLES;
+    const u = 1 - t;
+    const q = {
+      x: u * u * u * c.start.x + 3 * u * u * t * c.c1.x + 3 * u * t * t * c.c2.x + t * t * t * c.end.x,
+      y: u * u * u * c.start.y + 3 * u * u * t * c.c1.y + 3 * u * t * t * c.c2.y + t * t * t * c.end.y,
+    };
+    const vx = q.x - prev.x;
+    const vy = q.y - prev.y;
+    const len2 = vx * vx + vy * vy;
+    const k = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - prev.x) * vx + (p.y - prev.y) * vy) / len2));
+    best = Math.min(best, Math.hypot(p.x - (prev.x + k * vx), p.y - (prev.y + k * vy)));
+    prev = q;
+  }
+  return best;
+}
+
+/** Id of the lineage edge whose connector passes within `tolerance` of `p`, nearest first. */
+export function edgeAt(frames: ReadonlyMap<string, Frame>, edges: readonly { readonly id: string; readonly from: string; readonly to: string }[], p: Point, tolerance: number): string | null {
+  let hit: string | null = null;
+  let bestD = tolerance;
+  for (const e of edges) {
+    const a = frames.get(e.from);
+    const b = frames.get(e.to);
+    if (!a || !b) continue;
+    const d = connectorDistance(lineagePath(a, b), p);
+    if (d <= bestD) [hit, bestD] = [e.id, d];
+  }
+  return hit;
+}

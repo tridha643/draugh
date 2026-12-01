@@ -95,12 +95,33 @@ const PALETTE_ROLES = {
   },
 } satisfies Record<Palette, PaletteRoles>;
 
+/**
+ * T3 Code's `html_render` theme variables, pointed at the active Desk roles so a snippet
+ * pasted from T3 Code renders natively in Light, Black, and Night.
+ */
+const T3_THEME_ALIASES = {
+  "--background": "var(--desk-ground)",
+  "--foreground": "var(--desk-ink)",
+  "--card": "var(--desk-surface)",
+  "--card-foreground": "var(--desk-ink)",
+  "--secondary": "var(--desk-surface)",
+  "--secondary-foreground": "var(--desk-soft)",
+  "--border": "var(--desk-rule)",
+  "--muted": "var(--desk-surface)",
+  "--muted-foreground": "var(--desk-soft)",
+  "--primary": "var(--desk-accent)",
+  "--radius": "3px",
+  "--font-sans": '"Instrument Sans", "Geist", system-ui, sans-serif',
+  "--font-mono": '"IBM Plex Mono", "Geist Mono", ui-monospace, Menlo, monospace',
+} as const;
+
 export const paletteCss = (palette: Palette): string => {
   const { scheme, ...roles } = PALETTE_ROLES[palette];
   const raw = Object.entries(PALETTE_TOKENS).map(([name, value]) => `${name}:${value}`);
   const aliases = Object.entries(roles).map(([role, token]) => `--desk-${role}:var(${token})`);
+  const t3 = Object.entries(T3_THEME_ALIASES).map(([name, value]) => `${name}:${value}`);
   return [
-    `:root{${[...raw, ...aliases, `color-scheme:${scheme}`].join(";")}}`,
+    `:root{${[...raw, ...aliases, ...t3, `color-scheme:${scheme}`].join(";")}}`,
     "html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}",
   ].join("\n");
 };
@@ -162,6 +183,20 @@ const BRIDGE_TEMPLATE = `(() => {
 
 export const bridgeJs = (cardId: CardId): string => BRIDGE_TEMPLATE.replace("__CARD_ID__", JSON.stringify(cardId));
 
+/** Live palette switch: the board posts `desk:palette` and the card swaps its `#desk-palette` sheet without reloading. */
+export const paletteSwitchJs = (): string => {
+  const sheets = Object.fromEntries(PALETTES.map((palette) => [palette, paletteCss(palette)]));
+  return `(() => {
+  const sheets = ${JSON.stringify(sheets).replaceAll("<", "\\u003c")};
+  addEventListener("message", (event) => {
+    const data = event.data;
+    if (event.source !== parent || !data || data.type !== "desk:palette" || !Object.hasOwn(sheets, data.palette)) return;
+    const el = document.getElementById("desk-palette");
+    if (el) el.textContent = sheets[data.palette];
+  });
+})();`;
+};
+
 export interface SandboxCard {
   readonly id: CardId;
   readonly kind: CardKind;
@@ -196,6 +231,7 @@ export const renderSandboxDocument = (card: SandboxCard, palette: Palette): stri
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="desk-palette">${paletteCss(palette)}</style>`,
     `<script>${bridgeJs(card.id)}</script>`,
+    `<script>${paletteSwitchJs()}</script>`,
   ].join("");
   const body = cardBody(card);
   if (card.kind === "html" && HTML_OPEN_RE.test(body)) return injectIntoDocument(body, head, ARROW_DEFS);

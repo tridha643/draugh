@@ -47,6 +47,11 @@ function MenuRow({ item, tool, onPick }: { readonly item: OverflowItem; readonly
       data-action={item.id}
       data-active={checked || undefined}
       className="overflow-item"
+      onPointerEnter={(e) => {
+        // Direction-aware wash: sweep the hover fill in from whichever edge the pointer crossed.
+        const r = e.currentTarget.getBoundingClientRect();
+        e.currentTarget.dataset.enter = e.clientY - r.top < r.height / 2 ? "top" : "bottom";
+      }}
       onClick={() => onPick(item.id)}
     >
       <Icon name={item.icon} size={16} />

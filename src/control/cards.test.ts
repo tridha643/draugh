@@ -220,6 +220,12 @@ describe("control/cards writeCard", () => {
     expect(linter.calls).toHaveLength(1);
   });
 
+  it("skips the linter for human writes so pasted snippets are never blocked", async () => {
+    const { run, linter } = harness();
+    expect((await run(writeCard(cid("snippet"), put(DIRTY_HTML, { kind: "html" }), humanCaller))).rev).toBe(1);
+    expect(linter.calls).toEqual([]);
+  });
+
   it("commits clean html through the real linter", async () => {
     const { run } = harness();
     expect((await run(writeCard(cid("a"), put(CLEAN_HTML, { kind: "html" }), agentCaller))).kind).toBe("html");

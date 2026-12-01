@@ -117,13 +117,11 @@ describe("main start", () => {
     expect(JSON.parse(stale.err)).toMatchObject({ error: { code: "conflict" } });
   });
 
-  it("put returns the silent design lint failure only to the CLI caller", async () => {
+  it("put commits off-system HTML for the local human CLI caller without the agent lint gate", async () => {
     const cli = makeCli();
     const res = await cli.run(["put", "loud", cli.file("loud.html", LINT_FAILING_HTML)]);
-    expect(res.code).toBe(1);
-    const envelope = JSON.parse(res.err);
-    expect(envelope.error.code).toBe("design_lint_failed");
-    expect(envelope.error.issues.map((issue: { rule: string }) => issue.rule)).toContain("no-bold-headings");
+    expect(res.code).toBe(0);
+    expect(JSON.parse(res.out)).toMatchObject({ id: "loud", kind: "html", rev: 1 });
   });
 
   it("rejects bad ids, missing files, and unknown cards with an exit code of 1", async () => {

@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Board, InkShape } from "../types";
-import { embedCardHtml, inkInRegion, normalizeEmbedUrl, regionMark, textToDiagramPrompt, toWireShapes, wireframePrompt } from "./generate";
+import {
+  embedCardHtml,
+  inkInRegion,
+  looksLikeHtmlSnippet,
+  normalizeEmbedUrl,
+  regionMark,
+  snippetId,
+  snippetTitle,
+  textToDiagramPrompt,
+  toWireShapes,
+  wireframePrompt,
+} from "./generate";
 
 const diamond: InkShape = { id: "d", seed: 10, kind: "diamond", x1: 0, y1: 0, x2: 100, y2: 60, fillStyle: "cross-hatch" };
 const stroke: InkShape = { id: "s", seed: 1, kind: "stroke", size: 4, points: [[1, 2, 0.5], [3, 4, 1.4]] };
@@ -51,5 +62,35 @@ describe("web embed", () => {
     expect(html).not.toContain('"<x>"');
     expect(html).toContain("border-radius: 3px");
     expect(html).not.toMatch(/#[0-9a-f]{3,6}\b/i);
+  });
+});
+
+describe("HTML snippet paste", () => {
+  it("detects T3 Code html_render snippets and SVG markup", () => {
+    expect(looksLikeHtmlSnippet('<div style="background: var(--card)">hi</div>')).toBe(true);
+    expect(looksLikeHtmlSnippet("  <svg viewBox='0 0 10 10'><path d='M0 0'/></svg>")).toBe(true);
+    expect(looksLikeHtmlSnippet("<!doctype html><html><body>x</body></html>")).toBe(true);
+    expect(looksLikeHtmlSnippet("Look at this:\n<style>p{}</style><p>x</p>")).toBe(true);
+    expect(looksLikeHtmlSnippet("<section>ok</section>")).toBe(true);
+    expect(looksLikeHtmlSnippet("<table><tr><td>1</td></tr></table>")).toBe(true);
+  });
+
+  it("ignores plain text, URLs, and comparison operators", () => {
+    expect(looksLikeHtmlSnippet("hello world")).toBe(false);
+    expect(looksLikeHtmlSnippet("https://x.com/a/status/1")).toBe(false);
+    expect(looksLikeHtmlSnippet("a < b and c > d")).toBe(false);
+    expect(looksLikeHtmlSnippet("<")).toBe(false);
+    expect(looksLikeHtmlSnippet("< 3")).toBe(false);
+  });
+
+  it("titles a snippet from <title>, then its first heading", () => {
+    expect(snippetTitle("<title> Plan  </title><h1>x</h1>")).toBe("Plan");
+    expect(snippetTitle("<div><h2>Latency <em>p99</em></h2></div>")).toBe("Latency p99");
+    expect(snippetTitle("<div>no heading</div>")).toBe("Snippet");
+  });
+
+  it("mints valid card ids", () => {
+    expect(snippetId()).toMatch(/^snippet-[a-z0-9]{8}$/);
+    expect(snippetId(() => 0)).toBe("snippet-00000000");
   });
 });

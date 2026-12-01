@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchorOnBoundary, arrowHead, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset } from "./bindings";
+import { anchorOnBoundary, arrowHead, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset, edgeAt } from "./bindings";
 
 const a = { x: 0, y: 0, w: 200, h: 100 };
 const right = { x: 400, y: 20, w: 100, h: 100 };
@@ -66,5 +66,18 @@ describe("margin note anchors", () => {
   it("leader starts on the right edge, clamped to the card's height", () => {
     expect(noteLeader(a, { dx: 40, dy: 500 }).from).toEqual({ x: 200, y: 100 });
     expect(noteLeader(a, { dx: 40, dy: -30 }).from).toEqual({ x: 200, y: 0 });
+  });
+});
+
+describe("edgeAt", () => {
+  const frames = new Map([
+    ["a", { x: 0, y: 0, w: 100, h: 100 }],
+    ["b", { x: 400, y: 0, w: 100, h: 100 }],
+  ]);
+  const edges = [{ id: "a->b", from: "a", to: "b" }];
+  it("hits the connector between two cards and misses empty floor", () => {
+    expect(edgeAt(frames, edges, { x: 250, y: 50 }, 4)).toBe("a->b");
+    expect(edgeAt(frames, edges, { x: 250, y: 200 }, 4)).toBeNull();
+    expect(edgeAt(frames, [{ id: "x", from: "a", to: "gone" }], { x: 250, y: 50 }, 4)).toBeNull();
   });
 });

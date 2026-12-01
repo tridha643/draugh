@@ -1,10 +1,20 @@
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { arrowHead, lineagePath } from "../engine/bindings";
-import { CORNERS, type Corner, type Guide } from "../engine/interaction";
+import type { Guide } from "../engine/interaction";
 import type { Bounds, Card, Edge, Point } from "../types";
 
 /** System lineage connectors, drawn under the cards. Stroke widths are divided by zoom to stay hairline. */
-export const LineageLayer = memo(function LineageLayer({ cards, edges, z }: { cards: readonly Card[]; edges: readonly Edge[]; z: number }): ReactElement {
+export const LineageLayer = memo(function LineageLayer({
+  cards,
+  edges,
+  z,
+  selectedId = null,
+}: {
+  cards: readonly Card[];
+  edges: readonly Edge[];
+  z: number;
+  selectedId?: string | null;
+}): ReactElement {
   const frames = useMemo(() => new Map(cards.map((c) => [c.id, c.frame])), [cards]);
   const strokeW = 1.5 / z;
   const headSize = 7 / z;
@@ -16,7 +26,7 @@ export const LineageLayer = memo(function LineageLayer({ cards, edges, z }: { ca
         if (!a || !b) return null;
         const path = lineagePath(a, b);
         return (
-          <g key={e.id} data-edge-id={e.id} strokeWidth={strokeW}>
+          <g key={e.id} data-edge-id={e.id} data-selected={e.id === selectedId || undefined} strokeWidth={e.id === selectedId ? strokeW * 1.6 : strokeW}>
             <path data-edge-shaft="" d={path.d} />
             <path data-edge-arrow="" d={arrowHead(path.end, path.c2, headSize)} />
           </g>
@@ -26,11 +36,29 @@ export const LineageLayer = memo(function LineageLayer({ cards, edges, z }: { ca
   );
 });
 
-const HANDLE_PX = 8;
+const PORT_PX = 7;
 
-function cornerPoint(b: Bounds, corner: Corner): { x: number; y: number } {
-  return { x: corner.endsWith("w") ? b.x : b.x + b.w, y: corner.startsWith("n") ? b.y : b.y + b.h };
-}
+/** N / E / S / W connector ports on the card under the Arrow tool; the `active` card is the drop target. */
+export const ConnectorPorts = memo(function ConnectorPorts({ frame, z, active }: { frame: Bounds | null; z: number; active: boolean }): ReactElement | null {
+  if (!frame) return null;
+  const r = PORT_PX / z / 2;
+  const cx = frame.x + frame.w / 2;
+  const cy = frame.y + frame.h / 2;
+  const ports = [
+    [cx, frame.y],
+    [frame.x + frame.w, cy],
+    [cx, frame.y + frame.h],
+    [frame.x, cy],
+  ] as const;
+  return (
+    <svg className="layer layer--ports" data-connect-target={active || undefined} aria-hidden="true" strokeWidth={1 / z}>
+      <rect className="port-outline" x={frame.x} y={frame.y} width={frame.w} height={frame.h} rx={3} />
+      {ports.map(([x, y], i) => (
+        <circle key={i} className="port" cx={x} cy={y} r={r} />
+      ))}
+    </svg>
+  );
+});
 
 export interface SelectionOverlayHandle {
   setDragOffset(dx: number, dy: number, active: boolean): void;
@@ -56,14 +84,13 @@ function setRect(el: SVGRectElement | null, rect: Bounds | null): void {
 interface SelectionOverlayProps {
   readonly selected: readonly Card[];
   readonly z: number;
-  readonly showHandles: boolean;
   /** Bounds of lasso-selected ink, drawn as dashed boxes. */
   readonly inkBounds: readonly Bounds[];
 }
 
-/** Selection outlines, 4-corner resize handles, marquee and snap guides with zero-React-re-render drag fast path. */
+/** Selection outlines, marquee, lasso and snap guides with zero-React-re-render drag fast path; resizing lives in the RiggingBox. */
 export const SelectionOverlay = memo(
-  forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ selected, z, showHandles, inkBounds }, ref): ReactElement {
+  forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ selected, z, inkBounds }, ref): ReactElement {
     const svgRef = useRef<SVGSVGElement>(null);
     const outlinesRef = useRef<SVGGElement>(null);
     const guideXRef = useRef<SVGLineElement>(null);
@@ -134,8 +161,6 @@ export const SelectionOverlay = memo(
       [],
     );
 
-    const hw = HANDLE_PX / z;
-    const single = selected.length === 1 ? selected[0] : undefined;
     return (
       <svg ref={svgRef} className="layer layer--selection" aria-hidden="true" strokeWidth={1 / z}>
         <g ref={outlinesRef} className="sel-outlines">
@@ -143,26 +168,6 @@ export const SelectionOverlay = memo(
             <rect key={c.id} className="sel-outline" x={c.frame.x} y={c.frame.y} width={c.frame.w} height={c.frame.h} rx={3} />
           ))}
         </g>
-        {showHandles && single && (
-          <g className="sel-handles">
-            {CORNERS.map((corner) => {
-              const p = cornerPoint(single.frame, corner);
-              return (
-                <rect
-                  key={corner}
-                  className={`sel-handle sel-handle--${corner}`}
-                  data-handle={corner}
-                  data-card-id={single.id}
-                  x={p.x - hw / 2}
-                  y={p.y - hw / 2}
-                  width={hw}
-                  height={hw}
-                  rx={1.5 / z}
-                />
-              );
-            })}
-          </g>
-        )}
         {inkBounds.map((b, i) => (
           <rect key={i} className="sel-ink" x={b.x - 4 / z} y={b.y - 4 / z} width={b.w + 8 / z} height={b.h + 8 / z} rx={3 / z} strokeDasharray={`${4 / z} ${3 / z}`} />
         ))}

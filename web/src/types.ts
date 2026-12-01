@@ -86,10 +86,18 @@ interface InkBase {
   readonly seed: number;
   readonly markId?: string;
   readonly cardId?: string;
+  /** Radians, clockwise, around the shape's own bounds center. */
+  readonly rotation?: number;
+  /** CSS color; absent means the layer's red-pen ink. */
+  readonly color?: string;
+  /** Toolbar stroke weight (2 / 4 / 7); absent means 4. */
+  readonly strokeWidth?: number;
+  readonly opacity?: number;
 }
 
 export type RoughKind = "rect" | "diamond" | "ellipse" | "line" | "arrow";
 export type FillStyle = "none" | "hachure" | "cross-hatch" | "solid";
+export type LineRouting = "straight" | "curved" | "elbow";
 
 export type InkShape =
   | (InkBase & { readonly kind: "stroke"; readonly points: readonly InkPoint[]; readonly size: number })
@@ -102,6 +110,10 @@ export type InkShape =
       /** Legacy ⌥-drag hachure flag; `fillStyle` wins when present. */
       readonly fill?: boolean;
       readonly fillStyle?: FillStyle;
+      /** Line / arrow only: quadratic Bezier control point in world units. */
+      readonly curve?: Point;
+      /** Line / arrow only: absent means straight, or curved when `curve` is set. */
+      readonly routing?: LineRouting;
     })
   | (InkBase & { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly size: number });
 

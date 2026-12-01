@@ -6,7 +6,6 @@ export const MIN_CARD_SIZE = 48;
 export const HISTORY_LIMIT = 200;
 
 export type Corner = "nw" | "ne" | "sw" | "se";
-export const CORNERS: readonly Corner[] = ["nw", "ne", "sw", "se"];
 
 // ── geometry ────────────────────────────────────────────────────────────────
 
@@ -91,10 +90,6 @@ export function resizeFrame(frame: Frame, corner: Corner, dx: number, dy: number
     w,
     h,
   };
-}
-
-export function resizeCard(board: Board, id: string, corner: Corner, dx: number, dy: number): Board {
-  return { ...board, cards: board.cards.map((c) => (c.id === id ? { ...c, frame: resizeFrame(c.frame, corner, dx, dy) } : c)) };
 }
 
 // ── alignment snapping ──────────────────────────────────────────────────────

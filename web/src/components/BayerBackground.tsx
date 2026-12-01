@@ -22,9 +22,17 @@ const FREQ_X = (-2 * Math.PI * 2) / TILE_COLS;
 const FREQ_Y = (2 * Math.PI * 1) / TILE_ROWS;
 const MAX_DENSITY = 0.42;
 
-const MAX_RIPPLES = 8;
-const RIPPLE_MIN_DIST = 26;
-const RIPPLE_MIN_MS = 68;
+/** Cursor wave: radius, density lift, and how long it takes to fade out once the cursor rests. */
+const CURSOR_RADIUS_PX = 140;
+const CURSOR_DENSITY = 0.11;
+const CURSOR_FADE_IN_MS = 120;
+const CURSOR_FADE_OUT_MS = 350;
+const CURSOR_REST_MS = 60;
+/** Palette transition: one ring radiating from the clicked dot. */
+const PALETTE_WAVE_MS = 220;
+/** Surfaces the floor wave never shows under. */
+const OFF_FLOOR = ".card, .rig-handle, .dock, .dock-anchor, .dive, .rig-toolbar, .rig-tb, .view-controls, .palette-switcher, .overflow-menu, .mark-note, .toast, [role='dialog']";
+const BLUE_SOFT_RGB: readonly [number, number, number] = [152, 160, 255];
 
 /** Known tri-site --dither RGB values per palette (avoids forced getComputedStyle on palette switch). */
 const PALETTE_DITHER_RGB: Record<Palette, readonly [number, number, number]> = {
@@ -91,7 +99,9 @@ function tileTransform(cam: Camera): string {
   return `translate3d(${tx}px, ${ty}px, 0)`;
 }
 
-// ── Composio Bayer-8 WebGL Shader (162° SineWave Drift + Interactive CursorRipples) ──
+// ── Bayer-8 WebGL floor: static 162° wave, cursor-following wash, palette ring ──
+// Nothing moves on its own: the shader has no clock. Frames run only while the cursor wash
+// fades or the palette ring travels, then the loop stops completely.
 
 const VERT_SRC = `
 attribute vec2 a_pos;
@@ -104,54 +114,75 @@ const FRAG_SRC = `
 precision mediump float;
 uniform vec2 u_resolution;
 uniform float u_dpr;
-uniform float u_time;
 uniform vec3 u_camera;
 uniform vec3 u_color;
+uniform vec3 u_crest;
 uniform sampler2D u_bayer;
-uniform vec4 u_ripples[${MAX_RIPPLES}];
+uniform vec2 u_cursor;
+uniform vec2 u_cursorVel;
+uniform float u_cursorAlpha;
+uniform vec2 u_waveOrigin;
+uniform float u_waveProgress;
+uniform float u_waveReach;
 
 void main() {
   vec2 cssPos = vec2(gl_FragCoord.x / u_dpr, u_resolution.y - (gl_FragCoord.y / u_dpr));
   vec2 blockIdx = floor(cssPos / 2.0);
   vec2 blockCss = blockIdx * 2.0;
-
-  // Camera-synced world coordinates (pan + zoom aware)
   vec2 worldPos = (blockCss - u_camera.xy) / max(u_camera.z, 0.15);
 
-  // Primary 162° diagonal SineWave gently drifting (Composio cli-shader angle)
+  // Static 162° drafting-floor wave (camera-synced, no time term).
   const vec2 dir1 = vec2(-0.9510565, 0.3090170);
   const vec2 dir2 = vec2(0.3090170, 0.9510565);
-  float w1 = 0.5 + 0.5 * sin(dot(worldPos, dir1) * 0.0172 - u_time * 0.42);
-  float w2 = 0.5 + 0.5 * sin(dot(worldPos, dir2) * 0.0108 + u_time * 0.24);
-  float density = (w1 * 0.80 + w2 * 0.20) * 0.42;
+  float w1 = 0.5 + 0.5 * sin(dot(worldPos, dir1) * 0.0172);
+  float w2 = 0.5 + 0.5 * sin(dot(worldPos, dir2) * 0.0108);
+  float density = (w1 * 0.80 + w2 * 0.20) * ${MAX_DENSITY.toFixed(2)};
+  float crest = 0.0;
 
-  // Interactive CursorRipples radiating in world space with soft decay
-  float rippleSum = 0.0;
-  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
-    vec4 rp = u_ripples[i];
-    float age = u_time - rp.z;
-    if (rp.w > 0.0 && age > 0.0 && age < 1.65) {
-      float dist = length(worldPos - rp.xy);
-      float radius = age * 210.0;
-      float band = exp(-pow((dist - radius) / 38.0, 2.0));
-      float wave = 0.5 + 0.5 * cos((dist - radius) * 0.11);
-      float decay = exp(-age * 2.15) * rp.w;
-      rippleSum += band * (0.6 + 0.4 * wave) * decay;
-    }
+  // Directional cursor wash: an ellipse trailing behind the direction of travel.
+  if (u_cursorAlpha > 0.0) {
+    vec2 d = blockCss - u_cursor;
+    float speed = min(length(u_cursorVel), 40.0);
+    vec2 dir = speed > 0.01 ? u_cursorVel / max(length(u_cursorVel), 0.0001) : vec2(0.0);
+    float along = dot(d, dir) + speed * 1.2;
+    vec2 perp = d - dot(d, dir) * dir;
+    float stretch = 1.0 + speed * 0.025;
+    float r = ${CURSOR_RADIUS_PX.toFixed(1)};
+    float q = (along * along) / (stretch * stretch) + dot(perp, perp);
+    float fall = exp(-q / (r * r * 0.5));
+    density += ${CURSOR_DENSITY.toFixed(2)} * u_cursorAlpha * fall;
+    crest += u_cursorAlpha * exp(-pow((fall - 0.32) / 0.1, 2.0)) * 0.55;
   }
-  density = clamp(density + rippleSum * 0.34, 0.0, 0.92);
 
-  // Exact 8×8 Bayer ordered-dither lookup
+  // One crisp ring radiating from the clicked palette dot.
+  if (u_waveProgress >= 0.0 && u_waveProgress < 1.0) {
+    float dist = length(blockCss - u_waveOrigin);
+    float band = exp(-pow((dist - u_waveProgress * u_waveReach) / 48.0, 2.0));
+    float fade = 1.0 - u_waveProgress;
+    density += band * 0.24 * fade;
+    crest += band * fade;
+  }
+
+  density = clamp(density, 0.0, 0.92);
   float threshold = texture2D(u_bayer, (mod(blockIdx, 8.0) + 0.5) / 8.0).r;
   float lit = step(threshold, density);
-  gl_FragColor = vec4(u_color, lit);
+  gl_FragColor = vec4(mix(u_color, u_crest, clamp(crest, 0.0, 1.0)), lit);
 }
 `;
 
+interface FloorFrame {
+  readonly cam: Camera;
+  readonly palette: Palette;
+  readonly cursor: readonly [number, number];
+  readonly cursorVel: readonly [number, number];
+  readonly cursorAlpha: number;
+  readonly waveOrigin: readonly [number, number];
+  readonly waveProgress: number;
+}
+
 interface GlDitherRuntime {
-  readonly draw: (nowSec: number, cam: Camera, palette: Palette) => void;
+  readonly draw: (f: FloorFrame) => void;
   readonly resize: (w: number, h: number) => void;
-  readonly pushRipple: (worldX: number, worldY: number, nowSec: number, strength: number) => void;
   readonly dispose: () => void;
 }
 
@@ -186,7 +217,6 @@ function initGlDither(canvas: HTMLCanvasElement): GlDitherRuntime | null {
   }
   gl.useProgram(prog);
 
-  // Fullscreen triangle strip
   const buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -194,7 +224,7 @@ function initGlDither(canvas: HTMLCanvasElement): GlDitherRuntime | null {
   gl.enableVertexAttribArray(aPos);
   gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
-  // Upload 8×8 Bayer threshold matrix as a LUMINANCE NEAREST texture
+  // 8×8 Bayer threshold matrix as a LUMINANCE NEAREST texture.
   const bayerTex = gl.createTexture();
   const bayerBytes = new Uint8Array(64);
   for (let i = 0; i < 64; i++) bayerBytes[i] = Math.round((((BAYER8[i] ?? 0) + 0.5) / 64) * 255);
@@ -207,20 +237,20 @@ function initGlDither(canvas: HTMLCanvasElement): GlDitherRuntime | null {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 8, 8, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, bayerBytes);
 
-  const uRes = gl.getUniformLocation(prog, "u_resolution");
-  const uDpr = gl.getUniformLocation(prog, "u_dpr");
-  const uTime = gl.getUniformLocation(prog, "u_time");
-  const uCam = gl.getUniformLocation(prog, "u_camera");
-  const uColor = gl.getUniformLocation(prog, "u_color");
-  const uBayer = gl.getUniformLocation(prog, "u_bayer");
-  const uRipples = gl.getUniformLocation(prog, "u_ripples[0]");
-  gl.uniform1i(uBayer, 0);
-
-  const ripples = new Float32Array(MAX_RIPPLES * 4);
-  let rippleHead = 0;
-  let curW = 0;
-  let curH = 0;
-  let curDpr = 1;
+  const u = (name: string): WebGLUniformLocation | null => gl.getUniformLocation(prog, name);
+  const uRes = u("u_resolution");
+  const uDpr = u("u_dpr");
+  const uCam = u("u_camera");
+  const uColor = u("u_color");
+  const uCrest = u("u_crest");
+  const uCursor = u("u_cursor");
+  const uCursorVel = u("u_cursorVel");
+  const uCursorAlpha = u("u_cursorAlpha");
+  const uWaveOrigin = u("u_waveOrigin");
+  const uWaveProgress = u("u_waveProgress");
+  const uWaveReach = u("u_waveReach");
+  gl.uniform1i(u("u_bayer"), 0);
+  gl.uniform3f(uCrest, BLUE_SOFT_RGB[0] / 255, BLUE_SOFT_RGB[1] / 255, BLUE_SOFT_RGB[2] / 255);
 
   const resize = (w: number, h: number): void => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -230,29 +260,21 @@ function initGlDither(canvas: HTMLCanvasElement): GlDitherRuntime | null {
       canvas.width = pw;
       canvas.height = ph;
     }
-    curW = w;
-    curH = h;
-    curDpr = dpr;
     gl.viewport(0, 0, pw, ph);
-    gl.uniform2f(uRes, curW, curH);
-    gl.uniform1f(uDpr, curDpr);
+    gl.uniform2f(uRes, w, h);
+    gl.uniform1f(uDpr, dpr);
+    gl.uniform1f(uWaveReach, Math.hypot(w, h));
   };
 
-  const pushRipple = (worldX: number, worldY: number, nowSec: number, strength: number): void => {
-    const base = rippleHead * 4;
-    ripples[base] = worldX;
-    ripples[base + 1] = worldY;
-    ripples[base + 2] = nowSec;
-    ripples[base + 3] = strength;
-    rippleHead = (rippleHead + 1) % MAX_RIPPLES;
-  };
-
-  const draw = (nowSec: number, cam: Camera, palette: Palette): void => {
-    const [r, g, b] = PALETTE_DITHER_RGB[palette];
-    gl.uniform1f(uTime, nowSec);
-    gl.uniform3f(uCam, cam.x, cam.y, cam.z);
+  const draw = (f: FloorFrame): void => {
+    const [r, g, b] = PALETTE_DITHER_RGB[f.palette];
+    gl.uniform3f(uCam, f.cam.x, f.cam.y, f.cam.z);
     gl.uniform3f(uColor, r / 255, g / 255, b / 255);
-    gl.uniform4fv(uRipples, ripples);
+    gl.uniform2f(uCursor, f.cursor[0], f.cursor[1]);
+    gl.uniform2f(uCursorVel, f.cursorVel[0], f.cursorVel[1]);
+    gl.uniform1f(uCursorAlpha, f.cursorAlpha);
+    gl.uniform2f(uWaveOrigin, f.waveOrigin[0], f.waveOrigin[1]);
+    gl.uniform1f(uWaveProgress, f.waveProgress);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 
@@ -264,7 +286,7 @@ function initGlDither(canvas: HTMLCanvasElement): GlDitherRuntime | null {
     gl.deleteShader(fs);
   };
 
-  return { draw, resize, pushRipple, dispose };
+  return { draw, resize, dispose };
 }
 
 function prefersReducedMotion(): boolean {
@@ -273,6 +295,8 @@ function prefersReducedMotion(): boolean {
 
 export interface BayerBackgroundHandle {
   syncCamera(cam: Camera): void;
+  /** One palette transition ring from a client-pixel origin (no-op under reduced motion). */
+  paletteWave(clientX: number, clientY: number): void;
 }
 
 interface BayerBackgroundProps {
@@ -281,11 +305,20 @@ interface BayerBackgroundProps {
   readonly palette: Palette;
 }
 
+/** True when a pointer event sits over empty drafting floor: inside the canvas, no button held, no chrome or card under it. */
+function overEmptyFloor(e: PointerEvent): boolean {
+  if (e.buttons !== 0) return false;
+  const el = e.target instanceof Element ? e.target : null;
+  if (!el?.closest(".canvas") || el.closest(OFF_FLOOR)) return false;
+  return !document.querySelector(".canvas[data-gesture]");
+}
+
 /**
- * Composio-style idle-deferred Bayer-8 dither motion floor:
- * - Instant 0ms static GPU-tiled 162° Bayer-8 fallback on first paint (and under prefers-reduced-motion).
- * - Upgrades on idle to a single-pass WebGL 8×8 Bayer fragment shader with gentle 162° SineWave drift
- *   and interactive world-space CursorRipples synced imperatively to camera pan/zoom with zero React commits.
+ * Calm Bayer-8 dither floor:
+ * - Instant static GPU-tiled 162° Bayer-8 fallback on first paint (and under prefers-reduced-motion).
+ * - Upgrades on idle to a WebGL 8×8 Bayer shader that renders on demand only: camera moves, a
+ *   whisper-subtle directional cursor wash over empty floor (fades ~350ms after the cursor rests),
+ *   and one 220ms ring from a palette dot. At rest no rAF runs.
  */
 export const BayerBackground = memo(
   forwardRef<BayerBackgroundHandle, BayerBackgroundProps>(function BayerBackground({ initialCamera, viewport, palette }, ref): ReactElement {
@@ -297,6 +330,9 @@ export const BayerBackground = memo(
     const viewportRef = useRef(viewport);
     viewportRef.current = viewport;
     const glRef = useRef<GlDitherRuntime | null>(null);
+    /** Schedules one frame (and keeps going only while something is animating). Set once GL mounts. */
+    const requestFrameRef = useRef<() => void>(() => undefined);
+    const waveRef = useRef<{ x: number; y: number; start: number } | null>(null);
     const [glReady, setGlReady] = useState(false);
 
     useImperativeHandle(
@@ -306,6 +342,14 @@ export const BayerBackground = memo(
           camRef.current = cam;
           const el = divRef.current;
           if (el) el.style.transform = tileTransform(cam);
+          requestFrameRef.current();
+        },
+        paletteWave(clientX: number, clientY: number) {
+          const canvas = canvasRef.current;
+          if (!canvas || !glRef.current) return;
+          const r = canvas.getBoundingClientRect();
+          waveRef.current = { x: clientX - r.left, y: clientY - r.top, start: performance.now() };
+          requestFrameRef.current();
         },
       }),
       [],
@@ -323,73 +367,128 @@ export const BayerBackground = memo(
       return () => clearTimeout(id);
     }, []);
 
-    // Keep WebGL viewport sized without recreating context.
     useEffect(() => {
       glRef.current?.resize(viewport.w, viewport.h);
+      requestFrameRef.current();
     }, [viewport.w, viewport.h]);
 
-    // Idle-deferred WebGL Bayer-8 SineWave + CursorRipples upgrade (pauses on hidden tab or reduced motion).
+    useEffect(() => {
+      requestFrameRef.current();
+    }, [palette]);
+
+    // Idle-deferred WebGL upgrade; skipped entirely under reduced motion.
     useEffect(() => {
       if (typeof window === "undefined" || prefersReducedMotion()) return;
       const mq = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
       let alive = true;
       let rafId = 0;
       let idleId = 0;
-      let lastRippleX = -9999;
-      let lastRippleY = -9999;
-      let lastRippleMs = 0;
-      const startMs = performance.now();
+      let frames = 0;
+      let lastFrameMs = 0;
+      let lastMoveMs = -Infinity;
+      let onFloor = false;
+      let alpha = 0;
+      const target: [number, number] = [0, 0];
+      const cursor: [number, number] = [0, 0];
+      const vel: [number, number] = [0, 0];
+      let canvasLeft = 0;
+      let canvasTop = 0;
 
-      const emitRipple = (clientX: number, clientY: number, strength: number, force = false): void => {
+      const frame = (now: number): void => {
+        rafId = 0;
         const rt = glRef.current;
-        if (!rt) return;
-        const now = performance.now();
-        if (!force && now - lastRippleMs < RIPPLE_MIN_MS) return;
-        const dx = clientX - lastRippleX;
-        const dy = clientY - lastRippleY;
-        if (!force && dx * dx + dy * dy < RIPPLE_MIN_DIST * RIPPLE_MIN_DIST) return;
-        lastRippleX = clientX;
-        lastRippleY = clientY;
-        lastRippleMs = now;
-        const cam = camRef.current;
-        const wx = (clientX - cam.x) / Math.max(cam.z, 0.15);
-        const wy = (clientY - cam.y) / Math.max(cam.z, 0.15);
-        rt.pushRipple(wx, wy, (now - startMs) * 0.001, strength);
+        const canvas = canvasRef.current;
+        if (!alive || !rt || !canvas || document.hidden || mq?.matches) return;
+        const dt = lastFrameMs ? Math.min(64, now - lastFrameMs) : 16;
+        lastFrameMs = now;
+
+        const px = cursor[0];
+        const py = cursor[1];
+        cursor[0] += (target[0] - cursor[0]) * 0.35;
+        cursor[1] += (target[1] - cursor[1]) * 0.35;
+        vel[0] += (cursor[0] - px - vel[0]) * 0.3;
+        vel[1] += (cursor[1] - py - vel[1]) * 0.3;
+        const moving = onFloor && now - lastMoveMs < CURSOR_REST_MS;
+        alpha = moving ? Math.min(1, alpha + dt / CURSOR_FADE_IN_MS) : Math.max(0, alpha - dt / CURSOR_FADE_OUT_MS);
+
+        const wave = waveRef.current;
+        let waveProgress = -1;
+        if (wave) {
+          waveProgress = (now - wave.start) / PALETTE_WAVE_MS;
+          if (waveProgress >= 1) {
+            waveRef.current = null;
+            waveProgress = -1;
+          }
+        }
+
+        rt.draw({
+          cam: camRef.current,
+          palette: paletteRef.current,
+          cursor,
+          cursorVel: vel,
+          cursorAlpha: alpha,
+          waveOrigin: wave ? [wave.x, wave.y] : [0, 0],
+          waveProgress,
+        });
+        frames++;
+        const animating = alpha > 0 || waveRef.current !== null;
+        canvas.dataset.frames = String(frames);
+        canvas.dataset.active = animating ? "1" : "0";
+        if (animating) rafId = requestAnimationFrame(frame);
+        else lastFrameMs = 0;
       };
 
-      const onMove = (e: PointerEvent): void => emitRipple(e.clientX, e.clientY, 0.72, false);
-      const onDown = (e: PointerEvent): void => emitRipple(e.clientX, e.clientY, 1.0, true);
+      const requestFrame = (): void => {
+        if (alive && glRef.current && !rafId && !document.hidden && !mq?.matches) rafId = requestAnimationFrame(frame);
+      };
 
-      const tick = (): void => {
-        if (!alive) return;
-        const rt = glRef.current;
-        if (!rt || document.hidden || mq?.matches) {
-          rafId = 0;
-          if (mq?.matches) setGlReady(false);
+      const syncCanvasRect = (): void => {
+        const r = canvasRef.current?.getBoundingClientRect();
+        canvasLeft = r?.left ?? 0;
+        canvasTop = r?.top ?? 0;
+      };
+
+      const onMove = (e: PointerEvent): void => {
+        const floor = overEmptyFloor(e);
+        if (!floor) {
+          if (onFloor) {
+            onFloor = false;
+            requestFrame();
+          }
           return;
         }
-        rt.draw((performance.now() - startMs) * 0.001, camRef.current, paletteRef.current);
-        rafId = requestAnimationFrame(tick);
+        const x = e.clientX - canvasLeft;
+        const y = e.clientY - canvasTop;
+        if (!onFloor && alpha === 0) {
+          cursor[0] = x;
+          cursor[1] = y;
+          vel[0] = 0;
+          vel[1] = 0;
+        }
+        onFloor = true;
+        target[0] = x;
+        target[1] = y;
+        lastMoveMs = performance.now();
+        requestFrame();
       };
-
-      const startLoop = (): void => {
-        if (alive && glRef.current && !rafId && !document.hidden && !mq?.matches) {
-          rafId = requestAnimationFrame(tick);
+      const onLeave = (e: PointerEvent): void => {
+        if (e.relatedTarget === null && onFloor) {
+          onFloor = false;
+          requestFrame();
         }
       };
-
       const onVisibility = (): void => {
-        if (!document.hidden && !mq?.matches) startLoop();
+        if (!document.hidden) requestFrame();
       };
-
       const onMotionChange = (): void => {
         if (mq?.matches) {
           if (rafId) cancelAnimationFrame(rafId);
           rafId = 0;
+          waveRef.current = null;
           setGlReady(false);
         } else if (glRef.current) {
           setGlReady(true);
-          startLoop();
+          requestFrame();
         }
       };
 
@@ -401,11 +500,13 @@ export const BayerBackground = memo(
         if (!rt) return;
         glRef.current = rt;
         rt.resize(viewportRef.current.w, viewportRef.current.h);
-        rt.draw((performance.now() - startMs) * 0.001, camRef.current, paletteRef.current);
+        syncCanvasRect();
+        requestFrameRef.current = requestFrame;
+        requestFrame();
         setGlReady(true);
-        startLoop();
         window.addEventListener("pointermove", onMove, { passive: true });
-        window.addEventListener("pointerdown", onDown, { passive: true });
+        window.addEventListener("pointerout", onLeave, { passive: true });
+        window.addEventListener("resize", syncCanvasRect);
         document.addEventListener("visibilitychange", onVisibility);
         mq?.addEventListener("change", onMotionChange);
       };
@@ -419,6 +520,7 @@ export const BayerBackground = memo(
 
       return () => {
         alive = false;
+        requestFrameRef.current = () => undefined;
         if (rafId) cancelAnimationFrame(rafId);
         if (typeof ric === "function" && typeof window.cancelIdleCallback === "function") {
           window.cancelIdleCallback(idleId);
@@ -426,7 +528,8 @@ export const BayerBackground = memo(
           clearTimeout(idleId);
         }
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerdown", onDown);
+        window.removeEventListener("pointerout", onLeave);
+        window.removeEventListener("resize", syncCanvasRect);
         document.removeEventListener("visibilitychange", onVisibility);
         mq?.removeEventListener("change", onMotionChange);
         glRef.current?.dispose();
@@ -452,6 +555,7 @@ export const BayerBackground = memo(
           ref={canvasRef}
           className={`bayer-gl${glReady ? " bayer-gl--ready" : ""}`}
           aria-hidden="true"
+          data-bayer-floor=""
           style={{ width: viewport.w, height: viewport.h }}
         />
       </>

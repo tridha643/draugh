@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactElement } from "react";
+import { memo, useEffect, useState, type ReactElement } from "react";
 import { toXPost } from "../engine/boardSync";
 import { isSafeHref } from "../engine/bridge";
 import type { Card, XAuthor, XPost } from "../types";
@@ -10,28 +10,6 @@ const X_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_
 export function parseXUrl(text: string): string | null {
   const match = X_URL.exec(text.trim());
   return match ? match[0].replace(/^http:/, "https:").replace(/twitter\.com|mobile\.x\.com|www\.x\.com/, "x.com") : null;
-}
-
-function isEditable(target: EventTarget | null): boolean {
-  const el = target instanceof HTMLElement ? target : null;
-  return !!el && (el.isContentEditable || el.tagName === "INPUT" || el.tagName === "TEXTAREA");
-}
-
-/** Global ⌘V: pasting an x.com link anywhere on the floor ingests it via POST /v1/ingest/x. */
-export function useXPasteIngest(onUrl: (url: string) => void): void {
-  const ref = useRef(onUrl);
-  ref.current = onUrl;
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent): void => {
-      if (isEditable(e.target)) return;
-      const url = parseXUrl(e.clipboardData?.getData("text/plain") ?? "");
-      if (!url) return;
-      e.preventDefault();
-      ref.current(url);
-    };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, []);
 }
 
 function Byline({ author, small = false }: { author: XAuthor; small?: boolean }): ReactElement {

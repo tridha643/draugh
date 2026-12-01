@@ -70,9 +70,12 @@ const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeEr
       );
 };
 
-/** Silent `ds:validate`: errors go back to the agent as `422`, never to the human UI. */
-const requireCleanDesign = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type) {
-  if (req.kind !== "html") return;
+/**
+ * Silent `ds:validate` for agent writes: errors go back to the agent as `422`. Human writes
+ * (snippets pasted in the browser) skip the linter so they are never blocked.
+ */
+const requireCleanDesign = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
+  if (req.kind !== "html" || caller.kind !== "agent") return;
   const linter = yield* DesignLinter;
   const report = yield* linter.lint(req.content, `${id}.html`);
   if (report.errorCount === 0) return;
@@ -83,7 +86,7 @@ const requireCleanDesign = Effect.fn(function* (id: CardId, req: typeof PutCardR
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireCardSize(req.content);
-  yield* requireCleanDesign(id, req);
+  yield* requireCleanDesign(id, req, caller);
   const store = yield* GitBoardStore;
   const current = yield* store.getCard(id);
   const card = yield* store.commitCard({

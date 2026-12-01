@@ -5,7 +5,8 @@ import type { RoughGenerator } from "roughjs/bin/generator";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { noteLeader } from "../engine/bindings";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
-import type { Bounds, Card, InkPoint, InkShape, Mark } from "../types";
+import { curveControl, elbowPoints, lineRouting, shapeBounds as rigShapeBounds } from "../engine/rigging";
+import type { Bounds, Card, InkPoint, InkShape, Mark, Point } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
@@ -76,7 +77,12 @@ export const ROUGH_STYLE: Record<RoughPath["kind"], { fill: string; stroke: stri
 
 const roughCache = new WeakMap<object, RoughPath[]>();
 
-function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth: number): RoughPath[] {
+/** Toolbar stroke weight → rough.js width: the default 4 keeps the original 1.6px hand-drawn line. */
+const DEFAULT_STROKE_WIDTH = 4;
+const ROUGH_WIDTH_PER_UNIT = 0.4;
+export const roughStrokeWidth = (shape: InkShape): number => (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH) * ROUGH_WIDTH_PER_UNIT;
+
+function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth = roughStrokeWidth(shape)): RoughPath[] {
   const g = roughGen();
   const style = fillStyleOf(shape);
   const opts = {
@@ -108,27 +114,52 @@ function roughDrawables(g: RoughGenerator, shape: Extract<InkShape, { x1: number
       return [g.polygon(diamondPoints(b).map((p): [number, number] => [p.x, p.y]), opts)];
     case "ellipse":
       return [g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w, b.h, opts)];
-    case "arrow":
-      return [g.line(shape.x1, shape.y1, shape.x2, shape.y2, opts), ...arrowHeadLines(g, shape, opts)];
     default:
-      return [g.line(shape.x1, shape.y1, shape.x2, shape.y2, opts)];
+      return lineDrawables(g, shape, opts);
   }
 }
 
-function roughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth: number): RoughPath[] {
+/** Straight, curved (quadratic through `curve`) or elbow (orthogonal) shaft, plus an arrowhead aligned with the final tangent. */
+function lineDrawables(g: RoughGenerator, shape: Extract<InkShape, { x1: number }>, opts: Options) {
+  const end = { x: shape.x2, y: shape.y2 };
+  const routing = lineRouting(shape);
+  const c = curveControl(shape);
+  let shaft;
+  let from: Point;
+  if (routing === "elbow") {
+    const pts = elbowPoints(shape);
+    shaft = g.linearPath(
+      pts.map((p): [number, number] => [p.x, p.y]),
+      opts,
+    );
+    from = pts[2] ?? { x: shape.x1, y: shape.y1 };
+    if (from.x === end.x && from.y === end.y) from = pts[1] ?? from;
+  } else if (c) {
+    shaft = g.path(`M ${shape.x1} ${shape.y1} Q ${c.x} ${c.y} ${shape.x2} ${shape.y2}`, opts);
+    from = c.x === end.x && c.y === end.y ? { x: shape.x1, y: shape.y1 } : c;
+  } else {
+    shaft = g.line(shape.x1, shape.y1, shape.x2, shape.y2, opts);
+    from = { x: shape.x1, y: shape.y1 };
+  }
+  if (shape.kind !== "arrow") return [shaft];
+  const chord = Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1);
+  return [shaft, ...arrowHeadLines(g, from, end, chord, opts)];
+}
+
+function roughPaths(shape: Extract<InkShape, { x1: number }>): RoughPath[] {
   const cached = roughCache.get(shape);
   if (cached) return cached;
-  const paths = computeRoughPaths(shape, strokeWidth);
+  const paths = computeRoughPaths(shape);
   roughCache.set(shape, paths);
   return paths;
 }
 
-function arrowHeadLines(g: RoughGenerator, s: { x1: number; y1: number; x2: number; y2: number }, opts: object) {
-  const angle = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
-  const len = Math.min(18, Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.35);
+function arrowHeadLines(g: RoughGenerator, from: Point, tip: Point, chord: number, opts: Options) {
+  const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+  const len = Math.min(18, chord * 0.35);
   return [-1, 1].map((sign) => {
     const a = angle + Math.PI - (sign * Math.PI) / 7;
-    return g.line(s.x2, s.y2, s.x2 + Math.cos(a) * len, s.y2 + Math.sin(a) * len, opts);
+    return g.line(tip.x, tip.y, tip.x + Math.cos(a) * len, tip.y + Math.sin(a) * len, opts);
   });
 }
 
@@ -137,26 +168,57 @@ const strokeCache = new WeakMap<object, string>();
 function cachedStroke(shape: Extract<InkShape, { kind: "stroke" }>): string {
   const hit = strokeCache.get(shape);
   if (hit !== undefined) return hit;
-  const d = strokePath(shape.points, shape.size);
+  const d = strokePath(shape.points, (shape.size * (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH)) / DEFAULT_STROKE_WIDTH);
   strokeCache.set(shape, d);
   return d;
 }
 
-export const InkShapeView = memo(function InkShapeView({ shape }: { readonly shape: InkShape }): ReactElement | null {
-  if (shape.kind === "stroke") return <path data-ink-id={shape.id} data-ink-kind="stroke" d={cachedStroke(shape)} fill={INK} stroke="none" />;
+function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
+  if (shape.kind === "stroke") return <path d={cachedStroke(shape)} fill={INK} stroke="none" />;
   if (shape.kind === "text") {
     return (
-      <text data-ink-id={shape.id} data-ink-kind="text" x={shape.x} y={shape.y} className="ink-text" fontSize={shape.size} fill={INK}>
+      <text x={shape.x} y={shape.y} className="ink-text" fontSize={shape.size} fill={INK}>
         {shape.text}
       </text>
     );
   }
   return (
-    <g data-ink-id={shape.id} data-ink-kind={shape.kind} data-fill-style={fillStyleOf(shape)}>
-      {roughPaths(shape, 1.6).map((p, i) => {
+    <>
+      {roughPaths(shape).map((p, i) => {
         const s = ROUGH_STYLE[p.kind];
-        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={s.width} strokeLinecap="round" opacity={s.opacity} />;
+        const width = p.kind === "stroke" ? roughStrokeWidth(shape) : s.width;
+        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={width} strokeLinecap="round" opacity={s.opacity} />;
       })}
+    </>
+  );
+}
+
+/** SVG `rotate(deg cx cy)` around the shape's own bounds center, or undefined when unrotated. */
+export function inkRotateTransform(shape: InkShape): string | undefined {
+  const rad = shape.rotation ?? 0;
+  if (rad === 0) return undefined;
+  const b = rigShapeBounds(shape);
+  return `rotate(${(rad * 180) / Math.PI} ${b.x + b.w / 2} ${b.y + b.h / 2})`;
+}
+
+/**
+ * One committed ink shape. The outer group carries identity, color and opacity and stays free for
+ * drag-time `style.transform`; rotation lives on an inner group so the two never fight.
+ */
+export const InkShapeView = memo(function InkShapeView({ shape }: { readonly shape: InkShape }): ReactElement | null {
+  const color = shape.color && shape.color !== "currentColor" ? shape.color : undefined;
+  return (
+    <g
+      data-ink-id={shape.id}
+      data-ink-kind={shape.kind}
+      data-fill-style={shape.kind === "stroke" || shape.kind === "text" ? undefined : fillStyleOf(shape)}
+      data-routing={shape.kind === "line" || shape.kind === "arrow" ? lineRouting(shape) : undefined}
+      style={color ? { color } : undefined}
+      opacity={shape.opacity === undefined || shape.opacity === 1 ? undefined : shape.opacity}
+    >
+      <g transform={inkRotateTransform(shape)}>
+        <ShapeBody shape={shape} />
+      </g>
     </g>
   );
 });
@@ -240,7 +302,7 @@ export const ActiveInkOverlay = memo(
           }
 
           if (strokeEl.getAttribute("d")) strokeEl.removeAttribute("d");
-          const paths = computeRoughPaths(shape, 1.6);
+          const paths = computeRoughPaths(shape);
           const pool = pathPoolRef.current;
           for (let i = 0; i < paths.length; i++) {
             const spec = paths[i];

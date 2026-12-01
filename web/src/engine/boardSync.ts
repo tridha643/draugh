@@ -140,12 +140,19 @@ function ensureOrder(cards: Card[]): Card[] {
   return cards.map((c) => (c.order ? c : { ...c, order: keys[i++] ?? "" }));
 }
 
+/** Stable client id for a server edge, which is identified only by its endpoints. */
+export const edgeId = (from: string, to: string): string => `${from}->${to}`;
+
 export function normalizeBoard(json: unknown): { board: Board; palette: Palette | null } {
   const o = isObj(json) ? json : {};
   const cards = ensureOrder(arr(o.cards).map((c) => toCard(c)).filter((c): c is Card => c !== null));
   const edges: Edge[] = arr(o.links ?? o.edges)
     .filter(isObj)
-    .map((e, i) => ({ id: str(e.id, `edge-${i}`), from: str(e.from ?? e.source, ""), to: str(e.to ?? e.target, "") }))
+    .map((e) => {
+      const from = str(e.from ?? e.source, "");
+      const to = str(e.to ?? e.target, "");
+      return { id: str(e.id, edgeId(from, to)), from, to };
+    })
     .filter((e) => e.from && e.to);
   const rawMarks = arr(o.marks);
   const marks = rawMarks.map(toMark).filter((m): m is Mark => m !== null);
@@ -302,6 +309,15 @@ export class DeskClient {
     return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", { x, y, w, h, zIndex: card.order });
   }
 
+  /**
+   * Replaces every edge pointing at `toCardId` (the server keys edges by their target card) via
+   * `PATCH /v1/cards/:id/frame`.
+   */
+  async patchIncomingEdges(toCardId: string, edges: readonly Edge[]): Promise<boolean> {
+    const wire = edges.filter((e) => e.to === toCardId).map((e) => ({ from: e.from, to: e.to }));
+    return (await this.send(`/v1/cards/${encodeURIComponent(toCardId)}/frame`, "PATCH", { edges: wire })) !== null;
+  }
+
   async postMark(draft: MarkDraft): Promise<Mark | null> {
     return toMark(await this.send("/v1/marks", "POST", { ...draft, shapes: toWireShapes(draft.shapes) }, { "Idempotency-Key": newKey() }));
   }
@@ -314,8 +330,9 @@ export class DeskClient {
 
   /** Create-only card write (`If-None-Match: *`). */
   async createCard(id: string, body: { kind: CardKind; title: string; content: string; frame: Frame }): Promise<boolean> {
-    const payload = { ...body, frame: { ...body.frame, zIndex: 0 }, idempotencyKey: newKey() };
-    return (await this.send(`/v1/cards/${encodeURIComponent(id)}`, "PUT", payload, { "If-None-Match": "*" })) !== null;
+    const idempotencyKey = newKey();
+    const payload = { ...body, frame: { ...body.frame, zIndex: 0 }, idempotencyKey };
+    return (await this.send(`/v1/cards/${encodeURIComponent(id)}`, "PUT", payload, { "If-None-Match": "*", "Idempotency-Key": idempotencyKey })) !== null;
   }
 
   /** Raw raster upload → `/a/<id>.<ext>`, or null when offline or rejected. */

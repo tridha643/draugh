@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
-import { PALETTES, type ConnectionStatus, type Palette, type Tool } from "../types";
+import { PALETTES, type ConnectionStatus, type Palette, type Point, type Tool } from "../types";
 import { Icon, IconButton, type IconName } from "./icons";
 import { OVERFLOW_TOOLS, OverflowMenu, type OverflowAction } from "./OverflowMenu";
 
@@ -35,7 +35,13 @@ export const TOOL_KEYS: ReadonlyMap<string, Tool> = new Map([
   ["b", "bucket"],
 ]);
 
-const OVERFLOW_ICONS: Partial<Record<Tool, IconName>> = { frame: "frame", autoshape: "autoshape", laser: "laser", bucket: "bucket", lasso: "lasso" };
+const OVERFLOW_SPECS: readonly ToolSpec[] = [
+  { tool: "frame", icon: "frame", label: "Frame", key: "F" },
+  { tool: "autoshape", icon: "autoshape", label: "Draw to shape", key: "⇧X" },
+  { tool: "laser", icon: "laser", label: "Laser", key: "K" },
+  { tool: "bucket", icon: "bucket", label: "Bucket fill", key: "B" },
+  { tool: "lasso", icon: "lasso", label: "Lasso", key: "" },
+];
 
 const TOOLTIP_DELAY_MS = 350;
 const TOOLTIP_GRACE_MS = 300;
@@ -166,17 +172,21 @@ interface CollapsibleDockProps {
   readonly onToggleLock: () => void;
   readonly onAction: (a: OverflowAction) => void;
   readonly instant?: boolean;
+  /** Quiet mono hint under the dock while transforming or armed with a special tool; hidden at rest. */
+  readonly hint?: string | null;
 }
 
-export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, locked, onToggleLock, onAction, instant = false }: CollapsibleDockProps): ReactElement {
+export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, locked, onToggleLock, onAction, instant = false, hint = null }: CollapsibleDockProps): ReactElement {
   const [state, setState] = useState<DockState>(() => (SECONDARY_TOOLS.some((s) => s.tool === tool) ? "expanded" : "collapsed"));
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const tip = useTooltipGroup();
-  const current = [...CORE_TOOLS, ...SECONDARY_TOOLS].find((s) => s.tool === tool) ?? CORE_TOOLS[0];
-  const overflowIcon = OVERFLOW_ICONS[tool];
+  const current = [...CORE_TOOLS, ...SECONDARY_TOOLS, ...OVERFLOW_SPECS].find((s) => s.tool === tool) ?? CORE_TOOLS[0];
   const expanded = state === "expanded";
   const tucked = state === "tucked";
+  const overflowArmed = OVERFLOW_TOOLS.has(tool);
+  // Collapsed, a secondary or overflow tool would be invisible; surface it in its own slot.
+  const armed = !expanded && current && current.tool === tool && !CORE_TOOLS.some((c) => c.tool === tool) ? current : null;
 
   return (
     <div className="dock-anchor" data-instant={instant || undefined}>
@@ -191,6 +201,25 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
         {CORE_TOOLS.map((spec) => (
           <ToolButton key={spec.tool} spec={spec} active={tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
         ))}
+        {armed && (
+          <span className="dock-slot dock-slot--armed" data-armed-tool={armed.tool}>
+            <IconButton
+              icon={armed.icon}
+              label={`${armed.label} armed`}
+              active
+              instant={instant}
+              suppressTitle
+              onClick={() => {
+                tip.dismiss();
+                if (overflowArmed) setMenuOpen(true);
+                else setState("expanded");
+              }}
+              onTooltipEnter={() => tip.enter("armed", armed.label, armed.key || undefined)}
+              onTooltipLeave={() => tip.leave("armed")}
+            />
+            <TooltipBubble item={tip.active?.id === "armed" ? tip.active : null} />
+          </span>
+        )}
         <span className="dock-rule" aria-hidden="true" />
         <div className="dock-secondary" data-open={expanded || undefined} aria-hidden={!expanded || undefined} inert={!expanded}>
           <div className="dock-secondary__inner">
@@ -231,9 +260,9 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
         </span>
         <span className="dock-slot" data-overflow-toggle="">
           <IconButton
-            icon={overflowIcon && !menuOpen ? overflowIcon : "more"}
+            icon="more"
             label="More Excalidraw tools"
-            active={menuOpen || OVERFLOW_TOOLS.has(tool)}
+            active={menuOpen || overflowArmed}
             instant={instant}
             suppressTitle
             onClick={() => {
@@ -262,6 +291,11 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
       </div>
 
       {menuOpen && !tucked && <OverflowMenu tool={tool} onAction={onAction} onClose={closeMenu} />}
+      {hint && !tucked && (
+        <span key={hint} className="dock-hint" role="status">
+          {hint}
+        </span>
+      )}
 
       <div
         className={`dock dock--tucked${tucked ? "" : " dock--hidden"}`}
@@ -407,7 +441,8 @@ export const PaletteSwitcher = memo(function PaletteSwitcher({
   status,
 }: {
   palette: Palette;
-  onPalette: (p: Palette) => void;
+  /** `origin` is the clicked dot's center in client pixels, for the palette transition wave. */
+  onPalette: (p: Palette, origin?: Point) => void;
   status: ConnectionStatus;
 }): ReactElement {
   const tip = useTooltipGroup();
@@ -422,9 +457,10 @@ export const PaletteSwitcher = memo(function PaletteSwitcher({
             className={`palette-dot palette-dot--${p}`}
             aria-label={PALETTE_LABELS[p]}
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => {
+            onClick={(e) => {
               tip.dismiss();
-              onPalette(p);
+              const r = e.currentTarget.getBoundingClientRect();
+              onPalette(p, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
             }}
             onPointerEnter={() => tip.enter(`pal-${p}`, PALETTE_LABELS[p])}
             onPointerLeave={() => tip.leave(`pal-${p}`)}
