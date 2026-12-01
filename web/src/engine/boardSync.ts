@@ -16,7 +16,9 @@ export function sandboxOrigin(): string {
 }
 
 export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Palette, revSha?: string): string {
-  const base = card.url ?? `${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`;
+  const isRemoteBrowser = typeof location !== "undefined" && location.hostname !== "127.0.0.1" && location.hostname !== "localhost";
+  const useBrowserOrigin = isRemoteBrowser && (!card.url || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(card.url));
+  const base = !useBrowserOrigin && card.url ? card.url : `${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`;
   const params = new URLSearchParams({ palette, rev: revSha ?? String(card.rev) });
   return `${base}${base.includes("?") ? "&" : "?"}${params.toString()}`;
 }
