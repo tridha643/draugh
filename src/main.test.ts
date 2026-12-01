@@ -245,7 +245,7 @@ describe("main mcp", () => {
     stdin.end();
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(12);
+    expect(byId.get(1)?.tools).toHaveLength(16);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 });

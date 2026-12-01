@@ -30,6 +30,12 @@ export interface XSnapshot {
   readonly height: number;
 }
 
+export interface XMedia {
+  readonly type: "photo" | "video";
+  readonly url: string;
+  readonly poster?: string;
+}
+
 export interface XPost {
   readonly url: string;
   readonly author: XAuthor;
@@ -39,6 +45,8 @@ export interface XPost {
   /** `markdown` is the full X Article body when hydrated; `excerpt` is its first lines. */
   readonly article?: { readonly title: string; readonly excerpt: string; readonly markdown?: string };
   readonly mediaUrls: readonly string[];
+  /** Typed photos and playable mp4 videos (FxTwitter); absent on older cards. */
+  readonly media?: readonly XMedia[];
   readonly snapshot?: XSnapshot;
   /** Optimistic paste placeholder shown while `POST /v1/ingest/x` runs. */
   readonly pending?: boolean;
@@ -88,6 +96,14 @@ export interface MarkNoteData {
   readonly tone?: MarkTone;
 }
 
+/** DOM element picked inside a live HTML card with the inspect tool. */
+export interface MarkElement {
+  readonly selector: string;
+  readonly tag: string;
+  readonly textSnippet: string;
+  readonly outerHtmlSnippet: string;
+}
+
 export interface Mark {
   readonly id: string;
   readonly label: string;
@@ -97,6 +113,7 @@ export interface Mark {
   readonly note?: MarkNoteData;
   /** Stable React key that survives the local → server id swap, so a focused note never remounts. */
   readonly clientKey?: string;
+  readonly element?: MarkElement;
 }
 
 export type InkPoint = readonly [number, number, number];
@@ -147,12 +164,30 @@ export interface CanvasFrame {
   readonly h: number;
 }
 
+export type AgentPrimitiveKind = "frame" | "rect" | "diamond" | "ellipse" | "line" | "arrow" | "text";
+
+/** Agent-drawn canvas primitive from `canvas_draw`; lines run from (x, y) to (x + w, y + h). */
+export interface AgentPrimitive {
+  readonly id: string;
+  readonly kind: AgentPrimitiveKind;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly text?: string;
+  readonly routing?: LineRouting;
+  readonly fillStyle?: FillStyle;
+  readonly color: string;
+}
+
 export interface Board {
   readonly cards: readonly Card[];
   readonly frames: readonly CanvasFrame[];
   readonly edges: readonly Edge[];
   readonly marks: readonly Mark[];
   readonly ink: readonly InkShape[];
+  /** Server-owned agent primitives; never part of the human's undo history edits. */
+  readonly primitives?: readonly AgentPrimitive[];
   readonly seq: number;
 }
 

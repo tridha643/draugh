@@ -50,6 +50,7 @@ describe("domain/views", () => {
         makeMark("m4"),
       ],
       edges: [{ from: cid("notes"), to: cid("hero") }],
+      agentPrimitives: [],
     };
     const view = boardListView(board);
     expect(JSON.stringify(view)).not.toContain("secret");

@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { MARK_TONES, type Mark, type MarkStatus, type MarkTone, type Point } from "../types";
 import { Icon } from "../components/icons";
+import { elementBadge } from "../engine/notes";
 
 const STATUS_TEXT: Record<MarkStatus, string> = {
   open: "Open — waiting on an agent",
@@ -69,6 +70,11 @@ export const MarkNote = memo(function MarkNote({ mark, at, autoFocus = false, se
         <div className="mark-note__head" data-note-handle="" onPointerDown={(e) => onHeadPointerDown(mark.id, e)}>
           <span className={`mark-dot mark-dot--${mark.status}`} title={STATUS_TEXT[mark.status]} aria-label={STATUS_TEXT[mark.status]} role="img" />
           <span className="mark-note__label">{mark.label}</span>
+          {mark.element && (
+            <span className="mark-note__element" title={mark.element.selector}>
+              {elementBadge(mark.element.selector)}
+            </span>
+          )}
           <span className="mark-note__tones" role="radiogroup" aria-label="Note color">
             {MARK_TONES.map((t) => (
               <button

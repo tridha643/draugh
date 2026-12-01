@@ -61,7 +61,23 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
   const { mode, onClose } = props;
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => fieldRef.current?.focus(), []);
+  // Escape anywhere or a press outside the dialog dismisses it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") onClose();
+    };
+    const onDown = (e: PointerEvent): void => {
+      if (!(e.target instanceof Node) || !rootRef.current?.contains(e.target)) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown, true);
+    };
+  }, [onClose]);
   const plan = useMemo(() => planFor(mode, text, props), [mode, text, props]);
 
   const run = (action: Plan["primary"]): void => {
@@ -80,7 +96,7 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
   };
 
   return (
-    <div className="gen-dialog" role="dialog" aria-label={TITLES[mode]} data-mode={mode} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={rootRef} className="gen-dialog" role="dialog" aria-label={TITLES[mode]} data-mode={mode} onPointerDown={(e) => e.stopPropagation()}>
       <div className="gen-dialog__head">
         <span className="gen-dialog__title">{TITLES[mode]}</span>
         <button type="button" className="gen-dialog__close" aria-label="Close" onClick={onClose}>

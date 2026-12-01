@@ -154,8 +154,16 @@ export const OSCILLATION_WINDOW_MS = 250;
 /** Quiet period after the last resize before a settled re-measure. */
 export const TRAILING_MEASURE_MS = 350;
 
+/** Hairline inspect overlay: agent cobalt (`--blue`). */
+const INSPECT_COLOR = "#2f3cff";
+const MAX_SELECTOR_CHARS = 240;
+const MAX_TAG_CHARS = 40;
+const MAX_TEXT_SNIPPET_CHARS = 240;
+const MAX_OUTER_HTML_CHARS = 600;
+
 /**
- * Parent bridge: oscillation-guarded height reports plus `openLink` / `copyToClipboard`.
+ * Parent bridge: oscillation-guarded height reports, `openLink` / `copyToClipboard`, and the
+ * `desk:inspect` element picker that answers with `desk:element-picked`.
  * `__CARD_ID__` is replaced with the JSON-encoded card id.
  */
 const BRIDGE_TEMPLATE = `(() => {
@@ -188,6 +196,73 @@ const BRIDGE_TEMPLATE = `(() => {
   document.addEventListener("click", (event) => {
     const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
     if (link && /^https?:/i.test(link.href)) { event.preventDefault(); openLink(link.href); }
+  });
+  let inspecting = false, box = null, badge = null;
+  const clip = (value, max) => (value.length > max ? value.slice(0, max - 1) + "\u2026" : value);
+  const classes = (el) => [...el.classList].slice(0, 2);
+  const labelOf = (el) => el.tagName.toLowerCase() + classes(el).map((c) => "." + c).join("");
+  const stepOf = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const step = tag + classes(el).map((c) => "." + CSS.escape(c)).join("");
+    const siblings = el.parentElement ? [...el.parentElement.children].filter((c) => c.tagName === el.tagName) : [];
+    return siblings.length > 1 ? step + ":nth-of-type(" + (siblings.indexOf(el) + 1) + ")" : step;
+  };
+  const selectorOf = (el) => {
+    const steps = [];
+    for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+      if (node.id) { steps.unshift("#" + CSS.escape(node.id)); break; }
+      steps.unshift(stepOf(node));
+    }
+    return clip(steps.join(" > "), ${MAX_SELECTOR_CHARS});
+  };
+  const overlay = (css) => {
+    const el = document.createElement("div");
+    el.setAttribute("data-desk-inspect", "");
+    el.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;display:none;" + css;
+    document.documentElement.append(el);
+    return el;
+  };
+  const hide = () => { if (box) { box.style.display = "none"; badge.style.display = "none"; } };
+  const show = (el) => {
+    box = box || overlay("box-sizing:border-box;border:1px solid ${INSPECT_COLOR};background:rgba(47,60,255,0.06);border-radius:2px");
+    badge = badge || overlay("font:500 10px/1 'IBM Plex Mono',ui-monospace,monospace;color:#fff;background:${INSPECT_COLOR};padding:3px 5px;border-radius:2px;white-space:nowrap");
+    const r = el.getBoundingClientRect();
+    Object.assign(box.style, { display: "block", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    badge.textContent = clip(labelOf(el), 60);
+    Object.assign(badge.style, { display: "block", left: Math.max(0, r.left) + "px", top: Math.max(0, r.top - 18) + "px" });
+  };
+  const setInspect = (on) => {
+    inspecting = on;
+    document.documentElement.style.cursor = on ? "crosshair" : "";
+    if (!on) hide();
+  };
+  const isPickable = (el) => el instanceof Element && !el.hasAttribute("data-desk-inspect");
+  document.addEventListener("pointermove", (event) => {
+    if (inspecting && isPickable(event.target)) show(event.target);
+  }, true);
+  document.addEventListener("click", (event) => {
+    if (!inspecting) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const el = event.target;
+    if (!isPickable(el)) return;
+    const r = el.getBoundingClientRect();
+    setInspect(false);
+    post({
+      type: "desk:element-picked",
+      selector: selectorOf(el),
+      tag: clip(el.tagName.toLowerCase(), ${MAX_TAG_CHARS}),
+      textSnippet: clip((el.textContent || "").replace(/\\s+/g, " ").trim(), ${MAX_TEXT_SNIPPET_CHARS}),
+      outerHtmlSnippet: clip(el.outerHTML, ${MAX_OUTER_HTML_CHARS}),
+      rect: { x: r.left, y: r.top, w: r.width, h: r.height },
+    });
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (inspecting && event.key === "Escape") { setInspect(false); post({ type: "desk:inspect-cancel" }); }
+  }, true);
+  addEventListener("message", (event) => {
+    const data = event.data;
+    if (event.source === parent && data && data.type === "desk:inspect") setInspect(Boolean(data.enabled));
   });
   const start = () => {
     new ResizeObserver(observe).observe(document.documentElement);

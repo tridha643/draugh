@@ -3,10 +3,11 @@ import rough from "roughjs";
 import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
+import { primitiveToInk } from "../engine/agentCanvas";
 import { leaderPath } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
 import { curveControl, elbowPoints, lineRouting, shapeBounds as rigShapeBounds } from "../engine/rigging";
-import type { Bounds, Card, InkPoint, InkShape, Mark, Point } from "../types";
+import type { AgentPrimitive, Bounds, Card, InkPoint, InkShape, Mark, Point } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
@@ -178,7 +179,11 @@ function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
   if (shape.kind === "text") {
     return (
       <text x={shape.x} y={shape.y} className="ink-text" fontSize={shape.size} fill={INK}>
-        {shape.text}
+        {shape.text.split("\n").map((line, i) => (
+          <tspan key={i} x={shape.x} dy={i === 0 ? 0 : "1.25em"}>
+            {line}
+          </tspan>
+        ))}
       </text>
     );
   }
@@ -252,6 +257,18 @@ export const InkLayer = memo(function InkLayer({ ink, marks, cards }: InkLayerPr
         return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} className="note-leader" d={leaderPath(frame, m.note)} />;
       })}
       {ink.map((s) => (s.markId && hidden.has(s.markId) ? null : <InkShapeView key={s.id} shape={s} />))}
+    </svg>
+  );
+});
+
+/** Agent `canvas_draw` shapes, arrows, and labels: same hand-drawn rendering as the human's ink, in agent cobalt. */
+export const AgentInkLayer = memo(function AgentInkLayer({ primitives }: { readonly primitives: readonly AgentPrimitive[] }): ReactElement {
+  const shapes = useMemo(() => primitives.flatMap((p) => primitiveToInk(p) ?? []), [primitives]);
+  return (
+    <svg className="layer layer--ink layer--agent" aria-hidden="true">
+      {shapes.map((s) => (
+        <InkShapeView key={s.id} shape={s} />
+      ))}
     </svg>
   );
 });

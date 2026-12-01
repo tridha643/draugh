@@ -7,10 +7,14 @@ import {
   AckMarkRequest,
   ApproveRequest,
   BoardSnapshotQuery,
+  CanvasDrawRequest,
   CardHistoryQuery,
+  ConnectCardsRequest,
   CreateMarkRequest,
   DESIGN_GUIDE_MARKDOWN,
   EnrollRequest,
+  FocusViewportRequest,
+  ForkCardRequest,
   IngestXRequest,
   LLMS_TXT_CONTENT,
   ListMarksQuery,
@@ -541,6 +545,28 @@ const revertCard = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, await ctx.opts.handlers.revertCard(req, ctx.caller));
 };
 
+const forkCard = async (ctx: AuthedCtx): Promise<void> => {
+  const body = { ...(await withIdempotencyHeader(ctx)), sourceId: cardIdParam(ctx) };
+  sendJson(ctx.res, 200, await ctx.opts.handlers.forkCard(decodeOrThrow(ForkCardRequest, body, "fork"), ctx.caller));
+};
+
+const edgeRoute =
+  (action: "connect" | "disconnect") =>
+  async (ctx: AuthedCtx): Promise<void> => {
+    const req = decodeOrThrow(ConnectCardsRequest, { ...(await readJsonRecord(ctx.req)), action }, "edge");
+    sendJson(ctx.res, 200, await ctx.opts.handlers.connectCards(req, ctx.caller));
+  };
+
+const drawCanvas = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.handlers.drawCanvas(await readDecoded(ctx, CanvasDrawRequest), ctx.caller));
+
+const focusViewport = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(
+    ctx.res,
+    200,
+    await ctx.opts.handlers.focusViewport(await readDecoded(ctx, FocusViewportRequest), ctx.caller),
+  );
+
 const ingestX = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
   sendJson(ctx.res, 200, await ctx.opts.handlers.ingestX(req, ctx.caller));
@@ -943,6 +969,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("GET", "/v1/marks/:id/crop.png", "read", markCrop),
   authed("GET", "/v1/stream", "read", stream),
   authed("GET", "/a/:id", "read", asset),
+  authed("POST", "/v1/viewport/focus", "read", focusViewport),
   authed("POST", "/v1/test-card", "write", async (ctx) =>
     sendJson(ctx.res, 200, await ctx.opts.handlers.sendTestCard(ctx.caller)),
   ),
@@ -950,6 +977,10 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("PUT", "/v1/cards/:id", "write", putCard),
   authed("PATCH", "/v1/cards/:id/frame", "write", patchFrame),
   authed("POST", "/v1/cards/revert", "write", revertCard),
+  authed("POST", "/v1/cards/:id/fork", "write", forkCard),
+  authed("POST", "/v1/edges", "write", edgeRoute("connect")),
+  authed("DELETE", "/v1/edges", "write", edgeRoute("disconnect")),
+  authed("POST", "/v1/canvas/primitives", "write", drawCanvas),
   authed("POST", "/v1/marks/:id/reply", "write", replyMark),
   authed("POST", "/v1/ingest/x", "ingest", ingestX),
   authed("POST", "/v1/webhooks", "webhooks", registerWebhook),

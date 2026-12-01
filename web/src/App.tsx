@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,7 +24,9 @@ import type { OverflowAction } from "./components/OverflowMenu";
 import { ConnectorPorts, LineageLayer, SelectionOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
 import { arrowHead, edgeAt, lineagePath, noteAnchor } from "./engine/bindings";
 import { leaderPath, nextNotePosition, NOTE_W, noteOffsetAt, notePosition } from "./engine/notes";
-import { edgeId } from "./engine/boardSync";
+import { edgeId, type FocusTarget } from "./engine/boardSync";
+import { primitiveFrames } from "./engine/agentCanvas";
+import type { PickedElement } from "./engine/bridge";
 import { applyWheel, cameraTransform, fitBounds, IDENTITY, panBy, resetZoom, screenToWorld, unionBounds, zoomLabel, zoomStep, type Camera, type Viewport } from "./engine/camera";
 import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, regionMark, snippetId, snippetTitle, textToDiagramPrompt, wireframePrompt } from "./engine/generate";
 import {
@@ -79,10 +82,10 @@ import { diagramToInk, type DiagramGraph } from "./engine/mermaid";
 import { recognizeShape } from "./engine/shapeRecognizer";
 import { ArtifactCard, LOD_ZOOM } from "./primitives/ArtifactCard";
 import { ImageCard } from "./primitives/ImageCard";
-import { ActiveInkOverlay, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
+import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
-import type { Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
+import type { AgentPrimitive, Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
 import { useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -191,7 +194,15 @@ type Gesture =
       at: Point;
     };
 
-type TextDraft = { readonly x: number; readonly y: number };
+/** Open text input: a fresh draft at a world point, or an in-place edit of the `editId` text shape. */
+interface TextDraft {
+  readonly key: string;
+  readonly x: number;
+  readonly y: number;
+  readonly editId?: string;
+  readonly text?: string;
+  readonly size?: number;
+}
 
 const PEN_PX = 5;
 const TEXT_PX = 24;
@@ -199,6 +210,11 @@ const ERASE_PX = 8;
 const DRAG_SLOP_PX = 3;
 const DOUBLE_TAP_MS = 350;
 const CAMERA_SETTLE_MS = 120;
+/** `focus_viewport` glide; reduced motion jumps straight to the target. */
+const FOCUS_MS = 520;
+/** Picked-element notes sit this far right of their card, at the element's height. */
+const PICKED_NOTE_DX = 32;
+const NO_PRIMITIVES: readonly AgentPrimitive[] = [];
 const SHAPE_TOOLS: Partial<Record<Tool, RoughKind>> = { rect: "rect", diamond: "diamond", oval: "ellipse", line: "line", arrow: "arrow" };
 /** Without tool lock (Q) these hand back to Select after one shape; pen, erase, laser, bucket and lasso stay armed. */
 const AUTO_SELECT: ReadonlySet<Tool> = new Set(["rect", "diamond", "oval", "line", "arrow", "text", "note", "frame", "autoshape"]);
@@ -328,22 +344,74 @@ function materializeDraw(g: Extract<Gesture, { kind: "draw" }>): InkShape {
   return { id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill };
 }
 
-function TextDraftInput({ at, z, onDone }: { at: TextDraft; z: number; onDone: (text: string) => void }): ReactElement {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+/** Auto-grows the textarea to its content in both directions. */
+function growTextarea(el: HTMLTextAreaElement): void {
+  el.style.height = "auto";
+  el.style.width = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+  el.style.width = `${el.scrollWidth + 2}px`;
+}
+
+/**
+ * Canvas text input. Enter or ⌘Enter commits, Shift+Enter adds a line, Escape cancels. The press that
+ * opened it is still in flight when it mounts, so a two-frame guard re-focuses on any blur that lands
+ * before then: pointerup never closes a fresh draft.
+ */
+function TextDraftInput({ at, z, onDone }: { at: TextDraft; z: number; onDone: (text: string | null) => void }): ReactElement {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const readyRef = useRef(false);
+  const doneRef = useRef(false);
+  const finish = (text: string | null): void => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    onDone(text);
+  };
+  useLayoutEffect(() => {
+    if (ref.current) growTextarea(ref.current);
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        readyRef.current = true;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, []);
   return (
-    <div
+    <textarea
       ref={ref}
       className="ink-text-draft"
-      style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)`, fontSize: TEXT_PX / z }}
-      contentEditable="plaintext-only"
-      role="textbox"
-      aria-label="Handwritten text"
+      style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)`, fontSize: at.size ?? TEXT_PX / z, "--z": z } as CSSProperties}
+      defaultValue={at.text ?? ""}
+      placeholder="Type…"
+      rows={1}
+      spellCheck={false}
+      aria-label="Canvas text"
       onPointerDown={(e) => e.stopPropagation()}
-      onBlur={(e) => onDone(e.currentTarget.textContent?.trim() ?? "")}
+      onInput={(e) => growTextarea(e.currentTarget)}
+      onBlur={(e) => {
+        const el = e.currentTarget;
+        if (readyRef.current) return finish(el.value);
+        requestAnimationFrame(() => el.focus({ preventScroll: true }));
+      }}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) e.currentTarget.blur();
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          finish(null);
+        } else if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          finish(e.currentTarget.value);
+        }
       }}
     />
   );
@@ -379,6 +447,7 @@ export function App(): ReactElement {
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [diveId, setDiveId] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
+  const [inspectId, setInspectId] = useState<string | null>(null);
   const [focusMark, setFocusMark] = useState<string | null>(null);
   const [selectedNote, setSelectedNote] = useState<string | null>(null);
   const [toolLocked, setToolLocked] = useState(false);
@@ -485,7 +554,9 @@ export function App(): ReactElement {
     [applyCamera],
   );
 
-  const state = useBoardState(fitTo);
+  const focusHandlerRef = useRef<(target: FocusTarget) => void>(() => undefined);
+  const onFocusEvent = useCallback((target: FocusTarget) => focusHandlerRef.current(target), []);
+  const state = useBoardState(fitTo, onFocusEvent);
   const { board, client } = state;
   const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote });
   live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote };
@@ -676,6 +747,7 @@ export function App(): ReactElement {
       if (e.shiftKey && e.code === "Digit1") return fit();
       if (e.key === "Escape") {
         setEngaged(null);
+        setInspectId(null);
         setSelectedNote(null);
         setSelection(new Set());
         setInkSelection(new Set());
@@ -1155,6 +1227,13 @@ export function App(): ReactElement {
     if (selectedFrame !== null) setSelectedFrame(null);
     const z = cameraRef.current.z;
     const ink = findTopInkAt(visibleInk(board), world, INK_HIT_PX / z);
+    if (ink?.kind === "text" && !e.shiftKey && isDoubleTap(`text:${ink.id}`)) {
+      // Double-click a text shape: edit it in place (one undoable commit on close).
+      e.preventDefault();
+      setInkSelection(new Set([ink.id]));
+      setTextDraft({ key: newId("text"), x: ink.x, y: ink.y - ink.size, editId: ink.id, text: ink.text, size: ink.size });
+      return;
+    }
     if (ink) {
       if (selectedEdge !== null) setSelectedEdge(null);
       if (engaged !== null) setEngaged(null);
@@ -1311,9 +1390,11 @@ export function App(): ReactElement {
     if (selectedNote) setSelectedNote(null);
     const screen = localPoint(e);
     const world = screenToWorld(cameraRef.current, screen);
-    e.currentTarget.setPointerCapture(e.pointerId);
+    const panning = e.button === 1 || e.button === 2 || spaceHeld || tool === "hand";
+    // A text press never captures: the fresh textarea must keep focus through pointerup.
+    if (panning || tool !== "text") e.currentTarget.setPointerCapture(e.pointerId);
     // Middle-drag, right-drag, Space+drag and the Hand tool all share the imperative camera fast path.
-    if (e.button === 1 || e.button === 2 || spaceHeld || tool === "hand") {
+    if (panning) {
       e.preventDefault();
       begin({ kind: "pan", last: screen });
       return;
@@ -1326,7 +1407,9 @@ export function App(): ReactElement {
     }
     if (tool === "text") {
       e.preventDefault();
-      setTextDraft(world);
+      // A press while a draft is open commits it (blur) and starts the next one where the pointer is.
+      if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
+      setTextDraft({ key: newId("text"), x: world.x, y: world.y });
       return;
     }
     if (tool === "erase") {
@@ -1635,13 +1718,108 @@ export function App(): ReactElement {
     if (!id.startsWith("local-")) void s.client.resolveMark(id);
   }, []);
 
-  const onTextDone = (text: string): void => {
+  /** `null` cancels. Editing to empty removes the shape; a fresh draft with no text leaves nothing behind. */
+  const onTextDone = (raw: string | null): void => {
     const at = textDraft;
     setTextDraft(null);
-    if (!at || !text) return;
-    const z = cameraRef.current.z;
-    finishDraw({ id: newId("ink"), seed: newSeed(), kind: "text", x: at.x, y: at.y + TEXT_PX / z, text, size: TEXT_PX / z });
+    if (!at || raw === null) return;
+    const text = raw.trimEnd();
+    if (at.editId) return commitTextEdit(at.editId, text);
+    if (!text.trim()) return;
+    const size = TEXT_PX / cameraRef.current.z;
+    finishDraw({ id: newId("ink"), seed: newSeed(), kind: "text", x: at.x, y: at.y + size, text, size });
   };
+
+  const commitTextEdit = (id: string, text: string): void => {
+    const present = state.present();
+    const current = present.ink.find((sh) => sh.id === id);
+    if (!current || current.kind !== "text" || current.text === text) return;
+    const ink = text.trim() ? present.ink.map((sh) => (sh.id === id ? { ...current, text } : sh)) : present.ink.filter((sh) => sh.id !== id);
+    if (!text.trim()) setInkSelection(new Set());
+    state.commitBoard({ ...present, ink });
+  };
+
+  // ── agent canvas control: focus, inspect, fork ────────────────────────────
+  const focusAnimRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (focusAnimRef.current !== null) cancelAnimationFrame(focusAnimRef.current);
+    },
+    [],
+  );
+
+  /** Glides the camera along the world-space center with geometric zoom; any human gesture cancels it. */
+  const glideCamera = (target: Camera): void => {
+    if (focusAnimRef.current !== null) cancelAnimationFrame(focusAnimRef.current);
+    const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
+    const from = cameraRef.current;
+    const c0 = screenToWorld(from, { x: vp.w / 2, y: vp.h / 2 });
+    const c1 = screenToWorld(target, { x: vp.w / 2, y: vp.h / 2 });
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const start = performance.now();
+    const step = (now: number): void => {
+      if (gestureRef.current) {
+        focusAnimRef.current = null;
+        return;
+      }
+      const t = reduced ? 1 : Math.min(1, (now - start) / FOCUS_MS);
+      if (t >= 1) {
+        focusAnimRef.current = null;
+        applyCamera(target, true);
+        return;
+      }
+      const k = 1 - (1 - t) ** 3;
+      const z = from.z * (target.z / from.z) ** k;
+      const cx = c0.x + (c1.x - c0.x) * k;
+      const cy = c0.y + (c1.y - c0.y) * k;
+      applyCamera({ x: vp.w / 2 - cx * z, y: vp.h / 2 - cy * z, z }, "hold");
+      focusAnimRef.current = requestAnimationFrame(step);
+    };
+    focusAnimRef.current = requestAnimationFrame(step);
+  };
+
+  /** `focus_viewport` from an agent: ignored mid-gesture, while typing text, and in Deep Dive. */
+  focusHandlerRef.current = (target: FocusTarget): void => {
+    if (gestureRef.current || diveId || textDraft) return;
+    const frame = target.cardId ? state.present().cards.find((c) => c.id === target.cardId)?.frame : undefined;
+    const bounds = frame ?? target.bounds;
+    const r = rootRectRef.current;
+    if (!bounds || r.width <= 0 || r.height <= 0) return;
+    glideCamera(fitBounds(bounds, { w: r.width, h: r.height }));
+  };
+
+  /** A picked element becomes a card-anchored `#mN` note at the element's height, posted right away with `target.element`. */
+  const onPicked = useCallback((cardId: string, picked: PickedElement) => {
+    setInspectId(null);
+    const s = live.current.state;
+    const present = s.present();
+    const card = present.cards.find((c) => c.id === cardId);
+    if (!card) return;
+    const dy = Math.min(Math.max(0, picked.rect.y), Math.max(0, card.frame.h - 40));
+    const mark: Mark = {
+      id: newId("local"),
+      label: nextMarkLabel(present.marks),
+      cardId,
+      status: "open",
+      note: { text: "", dx: PICKED_NOTE_DX, dy },
+      element: picked.element,
+    };
+    s.commitBoard({ ...present, marks: [...present.marks, mark] });
+    setFocusMark(mark.id);
+    s.persistNoteNow(mark.id);
+  }, []);
+
+  /** Human 1-click fork: the server places the variant and its lineage edge; SSE skips our own write, so refresh. */
+  const onFork = useCallback(
+    (cardId: string) => {
+      const s = live.current.state;
+      void s.client.forkCard(cardId).then((id) => {
+        if (!id) return showToast("Couldn’t fork that card");
+        void s.refresh().then(() => setSelection(new Set([id])));
+      });
+    },
+    [showToast],
+  );
 
   const onDiveMark = useCallback((cardId: string, shapes: InkShape[], viewportMode: "desktop" | "mobile") => {
     void live.current.state.client.postMark({ cardId, shapes, surface: "deep-dive", viewport: viewportMode });
@@ -1710,6 +1888,8 @@ export function App(): ReactElement {
 
   const effectiveTool: Tool = spaceHeld ? "hand" : tool;
   const farAway = camera.z < LOD_ZOOM;
+  const primitives = board.primitives ?? NO_PRIMITIVES;
+  const agentFrames = useMemo(() => primitiveFrames(primitives), [primitives]);
   const rigging = tool === "select" && !textDraft && (selectedCards.length > 0 || selectedShapes.length > 0);
   const rigBounds = rigging ? selectionBounds(selectedCards, selectedShapes) : null;
   const toolbarAnchor = rigBounds && {
@@ -1738,6 +1918,7 @@ export function App(): ReactElement {
         <BayerBackground ref={bayerRef} initialCamera={camera} viewport={viewport} palette={state.palette} />
         <div ref={worldRef} className="world" style={{ transform: cameraTransform(camera) }}>
           <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} />
+          <FrameLayer frames={agentFrames} selected={null} editing={null} z={camera.z} onRename={onRenameFrame} agent />
           <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} />
           <div className="cards-layer" style={{ "--z": camera.z } as CSSProperties}>
             {board.cards.map((card) =>
@@ -1753,12 +1934,17 @@ export function App(): ReactElement {
                   selected={selection.has(card.id)}
                   engaged={engaged === card.id}
                   farAway={farAway}
+                  inspecting={inspectId === card.id}
                   onExpand={setDiveId}
+                  onInspect={setInspectId}
+                  onPicked={onPicked}
+                  onFork={onFork}
                 />
               ),
             )}
           </div>
           <InkLayer ink={board.ink} marks={board.marks} cards={board.cards} />
+          <AgentInkLayer primitives={primitives} />
           <ActiveInkOverlay ref={activeInkRef} />
           <div className="notes-layer">
             {board.marks.map((m) => {
@@ -1778,7 +1964,7 @@ export function App(): ReactElement {
                 />
               ) : null;
             })}
-            {textDraft && <TextDraftInput at={textDraft} z={camera.z} onDone={onTextDone} />}
+            {textDraft && <TextDraftInput key={textDraft.key} at={textDraft} z={camera.z} onDone={onTextDone} />}
           </div>
           <SelectionOverlay ref={selectionRef} z={camera.z} />
           <ConnectorPorts frame={portFrame} z={camera.z} active={portCard?.target ?? false} />

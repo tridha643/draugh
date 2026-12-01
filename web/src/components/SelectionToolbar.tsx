@@ -126,9 +126,11 @@ const CSS = `
 .rig-tb-anchor[data-interacting] { opacity: 0; transition-duration: 90ms; }
 .rig-tb-anchor[data-interacting] .rig-tb { pointer-events: none; }
 .rig-tb {
-  display: flex; align-items: center; gap: 2px; padding: 4px;
-  border: 1px solid var(--rule); border-radius: var(--frame-radius, 3px);
-  background: var(--surface); color: var(--soft);
+  display: flex; align-items: center; gap: 2px; padding: var(--overlay-pad, 4px);
+  border: 0; border-radius: var(--overlay-radius, 6px);
+  background: var(--glass, var(--surface)); color: var(--soft);
+  backdrop-filter: var(--glass-filter); -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
   pointer-events: auto; user-select: none; -webkit-user-select: none;
   transform-origin: bottom center; opacity: 1; transform: scale(1);
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
@@ -139,10 +141,10 @@ const CSS = `
 .rig-tb__rule { width: 1px; height: 16px; margin: 0 4px; background: var(--rule); flex: none; }
 .rig-tb__btn {
   display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 4px;
-  border: 0; border-radius: 2px; background: transparent; color: inherit; cursor: pointer;
+  border: 0; border-radius: var(--overlay-inner-radius, 2px); background: transparent; color: inherit; cursor: pointer;
   transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
 }
-.rig-tb__btn:active { transform: scale(0.97); }
+.rig-tb__btn:active { transform: scale(0.96); transition-duration: 100ms; transition-timing-function: ease-out; }
 .rig-tb__btn[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 18%, transparent); color: var(--ink); }
 .rig-tb__btn:focus-visible { outline: 1px solid var(--blue-soft); outline-offset: 1px; }
 .rig-tb__btn--danger { color: var(--mark-human); }

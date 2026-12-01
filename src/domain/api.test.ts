@@ -61,6 +61,10 @@ const HANDLER_NAMES = [
   "subscribeEvents",
   "registerWebhook",
   "deleteWebhook",
+  "forkCard",
+  "connectCards",
+  "drawCanvas",
+  "focusViewport",
 ] as const satisfies ReadonlyArray<keyof DeskApiHandlers>;
 const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)[number]> extends never ? true : false =
   true;
@@ -68,7 +72,7 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(22);
+    expect(new Set(HANDLER_NAMES).size).toBe(26);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -218,6 +222,8 @@ describe("domain/api", () => {
       "mark.acked",
       "mark.resolved",
       "palette.changed",
+      "canvas.updated",
+      "viewport.focus",
     ]);
     expect(LIST_MARK_STATUSES).toEqual(["open", "resolved", "all"]);
   });
@@ -250,6 +256,11 @@ describe("domain/api", () => {
       "PATCH /v1/cards/{id}/frame write",
       "GET /v1/cards/{id}/history read",
       "POST /v1/cards/revert write",
+      "POST /v1/cards/{id}/fork write",
+      "POST /v1/edges write",
+      "DELETE /v1/edges write",
+      "POST /v1/canvas/primitives write",
+      "POST /v1/viewport/focus read",
       "POST /v1/ingest/x ingest",
       "GET /v1/marks read",
       "POST /v1/marks human",

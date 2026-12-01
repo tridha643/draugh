@@ -18,7 +18,7 @@ import { makeDeskApiHandlers } from "../../control/handlers.ts";
 import type { Caller } from "../../domain/api.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
 import { ConflictError, NotFoundError } from "../../ports/errors.ts";
-import { TOOLS, ToolError, isDeskError } from "./tools.ts";
+import { SERVER_INSTRUCTIONS, TOOLS, ToolError, isDeskError } from "./tools.ts";
 
 const harness = (seed: Parameters<typeof makeFakeGitStore>[0] = {}) => {
   const layer = Layer.mergeAll(
@@ -40,7 +40,7 @@ const harness = (seed: Parameters<typeof makeFakeGitStore>[0] = {}) => {
 const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
 
 describe("adapters/mcp/tools TOOLS", () => {
-  it("defines the 12 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 16 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -54,6 +54,10 @@ describe("adapters/mcp/tools TOOLS", () => {
       "list_marks",
       "get_mark_crop",
       "ack_mark",
+      "fork_card",
+      "connect_cards",
+      "canvas_draw",
+      "focus_viewport",
     ]);
     for (const tool of TOOLS) {
       expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
@@ -189,6 +193,72 @@ describe("adapters/mcp/tools TOOLS", () => {
       "Only humans resolve marks; use status='addressed'.",
     );
     await expect(call("ack_mark", { id: "m1", status: "resolve" }, humanCaller)).rejects.toBeInstanceOf(ToolError);
+  });
+});
+
+describe("adapters/mcp/tools canvas control", () => {
+  it("points agents at the canvas tools in the server instructions", () => {
+    for (const name of ["fork_card", "connect_cards", "canvas_draw", "focus_viewport", "board_snapshot"]) {
+      expect(SERVER_INSTRUCTIONS).toContain(name);
+    }
+  });
+
+  it("fork_card places a variant beside its source and explains id conflicts", async () => {
+    const call = harness({ cards: [makeCard("hero")] });
+    const out = await call("fork_card", { sourceId: "hero", id: "hero-b", idempotencyKey: "f1" });
+    expect(out.structured).toMatchObject({ id: "hero-b", title: "hero variant", frame: { x: 672 } });
+    await expect(call("fork_card", { sourceId: "hero", id: "hero-b", idempotencyKey: "f2" })).rejects.toThrow(
+      /^conflict: .*Pick another id or omit id\./,
+    );
+    await expect(call("fork_card", { sourceId: "ghost", idempotencyKey: "f3" })).rejects.toThrow(/^not_found:/);
+  });
+
+  it("connect_cards adds and removes an edge", async () => {
+    const call = harness({ cards: [makeCard("a"), makeCard("b")] });
+    expect((await call("connect_cards", { from: "a", to: "b" })).structured).toMatchObject({
+      edges: [{ from: "a", to: "b" }],
+    });
+    expect((await call("connect_cards", { from: "a", to: "b", action: "disconnect" })).structured).toMatchObject({
+      edges: [],
+    });
+    await expect(call("connect_cards", { from: "a", to: "b", action: "toggle" })).rejects.toThrow(
+      "Invalid arguments for connect_cards",
+    );
+  });
+
+  it("canvas_draw adds cobalt primitives and clears them", async () => {
+    const call = harness();
+    const out = await call("canvas_draw", {
+      primitives: [
+        { kind: "frame", x: 0, y: 0, w: 400, h: 300, text: "Flow" },
+        { kind: "arrow", x: 10, y: 10, w: 100, h: 0, routing: "elbow" },
+      ],
+    });
+    expect(out.structured).toMatchObject({ primitives: [{ id: "p1", color: "#2f3cff" }, { id: "p2" }] });
+    expect((await call("canvas_draw", { action: "clear" })).structured).toMatchObject({ primitives: [] });
+    await expect(call("canvas_draw", { primitives: [{ kind: "star", x: 0, y: 0, w: 1, h: 1 }] })).rejects.toThrow(
+      "Invalid arguments for canvas_draw",
+    );
+    const rect = { kind: "rect", x: 0, y: 0, w: 1, h: 1 };
+    expect(
+      (await call("canvas_draw", { primitives: Array.from({ length: 200 }, () => rect) })).structured,
+    ).toMatchObject({
+      seq: expect.any(Number),
+    });
+    await expect(call("canvas_draw", { primitives: Array.from({ length: 201 }, () => rect) })).rejects.toThrow(
+      "Invalid arguments for canvas_draw",
+    );
+  });
+
+  it("focus_viewport needs only read and a target", async () => {
+    const reader: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
+    const call = harness({ cards: [makeCard("a")] });
+    expect((await call("focus_viewport", { cardId: "a" }, reader)).structured).toEqual({
+      focused: true,
+      cardId: "a",
+      bounds: null,
+    });
+    await expect(call("focus_viewport", {}, reader)).rejects.toThrow(/^bad_request: pass cardId or bounds/);
   });
 });
 

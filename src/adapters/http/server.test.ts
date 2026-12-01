@@ -534,6 +534,59 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect((await call(base, "/v1/cards/a")).status).toBe(404);
   });
 
+  it("forks, connects, draws, and focuses over the canvas routes", async () => {
+    const { base, bus } = await harness({ cards: [makeCard("a"), makeCard("b")] });
+    const forked = await call(base, "/v1/cards/a/fork", {
+      method: "POST",
+      json: { id: "a-2", title: "A2" },
+      headers: { "idempotency-key": "f1" },
+    });
+    expect(forked.status).toBe(200);
+    expect(await body(forked)).toMatchObject({ id: "a-2", title: "A2", frame: { x: 672, y: 0 } });
+    expect((await call(base, "/v1/cards/zz/fork", { method: "POST", json: { idempotencyKey: "f2" } })).status).toBe(
+      404,
+    );
+    const badFork = await call(base, "/v1/cards/a/fork", { method: "POST", json: {} });
+    expect(badFork.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(badFork)).toMatchObject({ error: { message: "fork failed validation" } });
+    const badEdge = await call(base, "/v1/edges", { method: "POST", json: { from: "a" } });
+    expect(await bodyAs<ErrorBody>(badEdge)).toMatchObject({ error: { message: "edge failed validation" } });
+
+    const connected = await call(base, "/v1/edges", { method: "POST", json: { from: "b", to: "a" } });
+    expect(await bodyAs<{ readonly edges: unknown }>(connected)).toMatchObject({
+      edges: [
+        { from: "a", to: "a-2" },
+        { from: "b", to: "a" },
+      ],
+    });
+    const removed = await call(base, "/v1/edges", {
+      method: "DELETE",
+      json: { from: "b", to: "a", action: "connect" },
+    });
+    expect(await bodyAs<{ readonly edges: unknown }>(removed)).toMatchObject({ edges: [{ from: "a", to: "a-2" }] });
+
+    const drawn = await call(base, "/v1/canvas/primitives", {
+      method: "POST",
+      json: { primitives: [{ kind: "rect", x: 0, y: 0, w: 10, h: 10 }] },
+    });
+    expect(await body(drawn)).toMatchObject({ primitives: [{ id: "p1", kind: "rect", color: "#2f3cff" }] });
+    const board = await bodyAs<{ readonly primitives: ReadonlyArray<unknown> }>(await call(base, "/v1/board"));
+    expect(board.primitives).toHaveLength(1);
+    expect((await call(base, "/v1/canvas/primitives", { method: "POST", json: { action: "nope" } })).status).toBe(400);
+
+    const token = await enrollAgent(base, ["read"]);
+    const focused = await call(base, "/v1/viewport/focus", { method: "POST", token, json: { cardId: "b" } });
+    expect(await body(focused)).toEqual({ focused: true, cardId: "b", bounds: null });
+    expect((await call(base, "/v1/edges", { method: "POST", token, json: { from: "a", to: "b" } })).status).toBe(403);
+    expect(bus.log.map((e) => e.type)).toEqual([
+      "card.written",
+      "card.placed",
+      "card.placed",
+      "canvas.updated",
+      "viewport.focus",
+    ]);
+  });
+
   it("ingests X posts with the idempotency header", async () => {
     const { base } = await harness();
     const res = await call(base, "/v1/ingest/x", {
@@ -674,7 +727,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(12);
+    expect(listed.result.tools).toHaveLength(16);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",

@@ -12,6 +12,7 @@ import {
   type CardRecord,
   type Edge,
   type Frame,
+  type AgentPrimitive,
   type MarkRecord,
   type Palette,
   type Scope,
@@ -89,6 +90,7 @@ interface GitState {
   palette: Palette;
   markCounter: number;
   edges: ReadonlyArray<Edge>;
+  agentPrimitives: ReadonlyArray<AgentPrimitive>;
   readonly cards: Map<string, CardRecord>;
   readonly revisions: Map<string, StoredRevision[]>;
   readonly marks: Map<string, MarkRecord>;
@@ -176,6 +178,7 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       cards: [...state.cards.values()],
       marks: [...state.marks.values()],
       edges: state.edges,
+      agentPrimitives: state.agentPrimitives,
     })),
   getCard: (id) => Effect.sync(() => state.cards.get(id) ?? null),
   commitCard: (input) =>
@@ -243,6 +246,23 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       state.palette = palette;
       return state.seq;
     }),
+  setEdge: (edge, connect) =>
+    Effect.sync(() => {
+      const present = state.edges.some((e) => e.from === edge.from && e.to === edge.to);
+      if (present !== connect) {
+        state.seq += 1;
+        state.edges = connect
+          ? [...state.edges, edge]
+          : state.edges.filter((e) => e.from !== edge.from || e.to !== edge.to);
+      }
+      return { edges: state.edges, seq: state.seq };
+    }),
+  setAgentPrimitives: (primitives) =>
+    Effect.sync(() => {
+      state.seq += 1;
+      state.agentPrimitives = primitives;
+      return state.seq;
+    }),
 });
 
 /** In-memory git board: sha256 baseVersion preconditions, per-author idempotency, revisions, and seq. */
@@ -257,6 +277,7 @@ export const makeFakeGitStore = (
     palette: "night",
     markCounter: marks.length,
     edges: [],
+    agentPrimitives: [],
     cards: new Map(),
     revisions: new Map(),
     marks: new Map(marks.map((m) => [m.id, m])),

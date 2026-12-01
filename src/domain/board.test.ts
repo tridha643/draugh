@@ -2,6 +2,8 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   ACK_STATUSES,
+  AGENT_COLOR,
+  AgentPrimitive,
   BaseVersion,
   BoardState,
   CardId,
@@ -13,10 +15,13 @@ import {
   MARK_STATUSES,
   MARK_TONES,
   MarkRecord,
+  MarkTarget,
   PALETTES,
   SCOPES,
+  agentColorOf,
   baseVersionOf,
   cardExtensionForKind,
+  forkCardId,
   parseCardId,
   parseInstanceId,
   parseMarkId,
@@ -101,6 +106,49 @@ describe("domain/board", () => {
     expect(baseVersionOf("a")).not.toBe(baseVersionOf("b"));
   });
 
+  it("keeps agents in cobalt and away from the human's crimson", () => {
+    expect(agentColorOf(undefined)).toBe(AGENT_COLOR);
+    expect(agentColorOf("#F43F5E")).toBe(AGENT_COLOR);
+    expect(agentColorOf("#d62839")).toBe(AGENT_COLOR);
+    expect(agentColorOf("#00AA88")).toBe("#00aa88");
+    const rect = { id: "p1", kind: "rect", x: 0, y: 0, w: 1, h: 1, color: "#2f3cff", author: "codex@vps-1" };
+    expect(Schema.decodeUnknownSync(AgentPrimitive)(rect)).toEqual(rect);
+    expect(() => Schema.decodeUnknownSync(AgentPrimitive)({ ...rect, color: "red" })).toThrow();
+    expect(() => Schema.decodeUnknownSync(AgentPrimitive)({ ...rect, id: "-bad" })).toThrow();
+    expect(() => Schema.decodeUnknownSync(AgentPrimitive)({ ...rect, text: "x".repeat(501) })).toThrow();
+  });
+
+  it("derives a stable, bounded fork id per author and idempotency key", () => {
+    const source = Schema.decodeSync(CardId)("hero");
+    const author = Schema.decodeSync(InstanceId)("codex@vps-1");
+    const id = forkCardId(source, author, "k1");
+    expect(id).toMatch(/^hero-[0-9a-f]{6}$/);
+    expect(forkCardId(source, author, "k1")).toBe(id);
+    expect(forkCardId(source, author, "k2")).not.toBe(id);
+    expect(forkCardId(source, Schema.decodeSync(InstanceId)("tri@mac"), "k1")).not.toBe(id);
+    const long = forkCardId(Schema.decodeSync(CardId)("a".repeat(64)), author, "k1");
+    expect(long).toHaveLength(64);
+    expect(long.startsWith(`${"a".repeat(57)}-`)).toBe(true);
+  });
+
+  it("caps picked-element metadata on mark targets", () => {
+    const element = { selector: "main > button", tag: "button", textSnippet: "Ship", outerHtmlSnippet: "<button>" };
+    const target = { cardId: "hero", x: 0, y: 0, w: 1, h: 1, element };
+    expect(Schema.decodeUnknownSync(MarkTarget)(target)).toEqual(target);
+    for (const [key, max] of [
+      ["selector", 240],
+      ["tag", 40],
+      ["textSnippet", 240],
+      ["outerHtmlSnippet", 600],
+    ] as const) {
+      const ok = { ...target, element: { ...element, [key]: "x".repeat(max) } };
+      expect(Schema.decodeUnknownSync(MarkTarget)(ok)).toEqual(ok);
+      expect(() =>
+        Schema.decodeUnknownSync(MarkTarget)({ ...target, element: { ...element, [key]: "x".repeat(max + 1) } }),
+      ).toThrow();
+    }
+  });
+
   it("maps every card kind to its file extension", () => {
     expect(CARD_KINDS.map(cardExtensionForKind)).toEqual(["html", "md", "diff", "glsl", "x.json", "image.json"]);
   });
@@ -132,7 +180,15 @@ describe("domain/board", () => {
       createdAt: "t",
       resolvedAt: null,
     };
-    const board = { head: null, seq: 4, palette: "night", cards: [card], marks: [mark], edges: [] };
+    const board = {
+      head: null,
+      seq: 4,
+      palette: "night",
+      cards: [card],
+      marks: [mark],
+      edges: [],
+      agentPrimitives: [],
+    };
     expect(Schema.decodeUnknownSync(BoardState)(board)).toEqual(board);
     expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, rev: 0 })).toThrow();
     for (const bad of ["sha256:abc", `x${card.baseVersion}`, `${card.baseVersion}0`]) {

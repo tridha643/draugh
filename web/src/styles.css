@@ -17,6 +17,9 @@
   --dither-opacity: 0.11;
   --chrome: color-mix(in srgb, var(--surface) 88%, transparent);
   --scrim: color-mix(in srgb, var(--surface) 72%, transparent);
+  --glass: color-mix(in srgb, var(--surface) 72%, transparent);
+  --overlay-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.38);
+  --image-outline: rgba(255, 255, 255, 0.1);
   color-scheme: dark;
 }
 
@@ -36,6 +39,9 @@
   --dither-opacity: 0.08;
   --chrome: color-mix(in srgb, var(--surface) 90%, transparent);
   --scrim: color-mix(in srgb, var(--ground) 76%, transparent);
+  --glass: color-mix(in srgb, var(--surface) 72%, transparent);
+  --overlay-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.38);
+  --image-outline: rgba(255, 255, 255, 0.1);
   color-scheme: dark;
 }
 
@@ -55,6 +61,9 @@
   --dither-opacity: 0.07;
   --chrome: color-mix(in srgb, var(--ground) 92%, transparent);
   --scrim: color-mix(in srgb, var(--ink) 28%, transparent);
+  --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+  --overlay-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 4px 14px rgba(0, 0, 0, 0.08);
+  --image-outline: rgba(0, 0, 0, 0.1);
   color-scheme: light;
 }
 
@@ -74,6 +83,9 @@
   --dither-opacity: 0.24;
   --chrome: color-mix(in srgb, var(--surface) 90%, transparent);
   --scrim: color-mix(in srgb, var(--ink) 26%, transparent);
+  --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+  --overlay-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 4px 14px rgba(0, 0, 0, 0.08);
+  --image-outline: rgba(0, 0, 0, 0.1);
   color-scheme: light;
 }
 
@@ -92,6 +104,12 @@
   --mono: "IBM Plex Mono", "Geist Mono", ui-monospace, Menlo, monospace;
   --hand: "Caveat", "Bradley Hand", cursive;
   --frame-radius: 3px;
+  /* Floating overlays: concentric radii (outer = inner + padding). */
+  --overlay-radius: 6px;
+  --overlay-pad: 4px;
+  --overlay-inner-radius: 2px;
+  --glass-filter: blur(16px) saturate(140%);
+  --video-letterbox: #000;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -99,6 +117,11 @@
 
 * {
   box-sizing: border-box;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 html,
@@ -393,8 +416,19 @@ button {
   background: var(--surface);
   pointer-events: none;
 }
-.card[data-engaged] .artifact-frame {
+.card[data-engaged] .artifact-frame,
+.card[data-inspecting] .artifact-frame {
   pointer-events: auto;
+  cursor: crosshair;
+}
+.card[data-engaged] .artifact-frame {
+  cursor: auto;
+}
+.card[data-inspecting] .card-body {
+  outline-color: var(--blue);
+}
+.card[data-inspecting] .card-tools {
+  opacity: 1;
 }
 .card[data-engaged] .card-body {
   outline-color: var(--blue-soft);
@@ -853,15 +887,28 @@ h4.x-md__heading {
   position: absolute;
   left: 0;
   top: 0;
-  min-width: 80px;
+  display: block;
+  min-width: calc(80px / var(--z, 1));
+  margin: calc(-3px / var(--z, 1)) 0 0 calc(-5px / var(--z, 1));
+  padding: calc(2px / var(--z, 1)) calc(4px / var(--z, 1));
+  border: calc(1px / var(--z, 1)) dashed var(--blue-soft);
+  border-radius: calc(2px / var(--z, 1));
+  background: color-mix(in srgb, var(--ground) 60%, transparent);
   color: var(--mark-human);
+  caret-color: var(--mark-human);
   font-family: var(--hand);
   font-weight: 400;
-  line-height: 1;
-  outline: none;
+  line-height: 1.25;
   white-space: pre;
+  overflow: hidden;
+  resize: none;
+  outline: none;
+  pointer-events: auto;
   user-select: text;
   -webkit-user-select: text;
+}
+.ink-text-draft::placeholder {
+  color: color-mix(in srgb, var(--mark-human) 45%, transparent);
 }
 
 /* ── selection chrome ────────────────────────────────────────────────────── */
@@ -1818,6 +1865,146 @@ h4.x-md__heading {
   .mark-note__resolve:active,
   .tone-swatch:active,
   .minimap__toggle:active {
+    transform: none;
+  }
+}
+
+/* ── agent canvas: cobalt primitives, read-only frames ────────────────────── */
+
+.layer--agent {
+  z-index: 3;
+  color: var(--blue);
+}
+.frames-layer[data-agent] .canvas-frame {
+  outline-style: dashed;
+  outline-color: color-mix(in srgb, var(--blue) 72%, transparent);
+  background: color-mix(in srgb, var(--blue) 4%, transparent);
+}
+.frames-layer[data-agent] .canvas-frame__label {
+  color: var(--blue-soft);
+  cursor: default;
+  pointer-events: none;
+}
+
+/* ── picked element badge, native X video ─────────────────────────────────── */
+
+/* Tones take no room until the note is focused or hovered, so a picked-element badge reads in full at rest. */
+.mark-note__tones {
+  max-width: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+.mark-note:focus-within .mark-note__tones,
+.mark-note__head:hover .mark-note__tones {
+  max-width: 120px;
+}
+.mark-note__element {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  max-width: 128px;
+  padding: 2px 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+  color: var(--blue-soft);
+  font: 400 10px/1 var(--mono);
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card--x[data-x-mode="video"] .x-post {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: var(--video-letterbox);
+}
+.x-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--video-letterbox);
+}
+
+/* ── overlay craft: translucent glass, shadow rings, concentric radii ─────── */
+
+.dock,
+.view-controls,
+.palette-switcher,
+.minimap__map,
+.overflow-menu,
+.gen-dialog,
+.dock-tooltip,
+.toast {
+  border: 0;
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
+}
+.dock,
+.view-controls,
+.overflow-menu {
+  padding: var(--overlay-pad);
+  border-radius: var(--overlay-radius);
+}
+.dock--tucked {
+  padding: 0;
+  border-radius: 99px;
+}
+.palette-switcher,
+.minimap__map,
+.gen-dialog,
+.dock-tooltip,
+.toast {
+  border-radius: var(--overlay-radius);
+}
+.dock .icon-btn,
+.view-controls .icon-btn,
+.view-controls .zoom-readout,
+.overflow-item,
+.overflow-pin,
+.overflow-reset {
+  border-radius: var(--overlay-inner-radius);
+}
+.dive-panel {
+  border: 0;
+  border-radius: var(--overlay-radius);
+  box-shadow: var(--overlay-shadow);
+}
+
+/* Press feedback: a quick 0.96 squeeze, released on the same 100ms ease-out. */
+.icon-btn:active:not(:disabled),
+.dock-pill:active,
+.overflow-item:active,
+.gen-btn:active:not(:disabled),
+.rev-pill:active {
+  transform: scale(0.96);
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
+}
+
+/* Neutral inset outlines keep images crisp against any palette. */
+.image-card__img,
+.x-shot,
+.x-media img,
+.x-video,
+.x-md__image {
+  outline: calc(1px / var(--z, 1)) solid var(--image-outline);
+  outline-offset: calc(-1px / var(--z, 1));
+}
+.dive-x .x-media img,
+.dive-x .x-md__image {
+  outline-width: 1px;
+  outline-offset: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn:active:not(:disabled),
+  .dock-pill:active,
+  .overflow-item:active,
+  .gen-btn:active:not(:disabled),
+  .rev-pill:active {
     transform: none;
   }
 }

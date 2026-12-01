@@ -7,6 +7,8 @@ interface FrameLayerProps {
   readonly editing: string | null;
   readonly z: number;
   readonly onRename: (id: string, name: string) => void;
+  /** Agent `canvas_draw` frames: cobalt, read-only, never a drag or rename handle. */
+  readonly agent?: boolean;
 }
 
 function FrameTitleInput({ frame, onDone }: { readonly frame: CanvasFrame; readonly onDone: (name: string) => void }): ReactElement {
@@ -32,9 +34,9 @@ function FrameTitleInput({ frame, onDone }: { readonly frame: CanvasFrame; reado
 }
 
 /** Grouping frames under cards and ink: hairline 3px outline + floating mono title (the drag/rename handle). */
-export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, z, onRename }: FrameLayerProps): ReactElement {
+export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, z, onRename, agent = false }: FrameLayerProps): ReactElement {
   return (
-    <div className="frames-layer" style={{ "--z": z } as CSSProperties}>
+    <div className="frames-layer" data-agent={agent || undefined} style={{ "--z": z } as CSSProperties}>
       {frames.map((f) => (
         <div
           key={f.id}
@@ -47,7 +49,7 @@ export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, 
             {editing === f.id ? (
               <FrameTitleInput frame={f} onDone={(name) => onRename(f.id, name)} />
             ) : (
-              <span className="canvas-frame__label" data-frame-label={f.id}>
+              <span className="canvas-frame__label" data-frame-label={agent ? undefined : f.id}>
                 {f.name}
               </span>
             )}

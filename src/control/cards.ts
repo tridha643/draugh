@@ -3,18 +3,19 @@ import type {
   BoardSnapshotQuery,
   Caller,
   CardHistoryQuery,
+  ForkCardRequest,
   PatchFrameRequest,
   PutCardRequest,
   ReadCardOpts,
   RevertCardRequest,
   SetPaletteRequest,
 } from "../domain/api.ts";
-import { CardId } from "../domain/board.ts";
+import { CardId, forkCardId, type CardKind, type CardRecord, type Frame } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { DesignLintFailedError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
-import { GitBoardStore } from "../ports/git-store.ts";
+import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
 import { DesignLinter } from "../ports/linter.ts";
 import { drainUserFeedback, publishEvent, requireHuman, requireScope } from "./feedback.ts";
 
@@ -74,12 +75,24 @@ const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeEr
  * Silent `ds:validate` for agent writes: errors go back to the agent as `422`. Human writes
  * (snippets pasted in the browser) skip the linter so they are never blocked.
  */
-const requireCleanDesign = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
+const requireCleanDesign = Effect.fn(function* (
+  id: CardId,
+  req: { readonly kind: CardKind; readonly content: string },
+  caller: Caller,
+) {
   if (req.kind !== "html" || caller.kind !== "agent") return;
   const linter = yield* DesignLinter;
   const report = yield* linter.lint(req.content, `${id}.html`);
   if (report.errorCount === 0) return;
   return yield* new DesignLintFailedError({ report });
+});
+
+/** Git commit → `card.written` → piggybacked feedback. */
+const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
+  const store = yield* GitBoardStore;
+  const card = yield* store.commitCard(input);
+  yield* publishEvent("card.written", caller, { seq: card.seq, cardId: card.id, markId: null });
+  return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
 /** Size check → silent lint → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
@@ -89,20 +102,21 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
   yield* requireCleanDesign(id, req, caller);
   const store = yield* GitBoardStore;
   const current = yield* store.getCard(id);
-  const card = yield* store.commitCard({
-    id,
-    kind: req.kind,
-    title: req.title ?? current?.title ?? id,
-    content: req.content,
-    baseVersion: req.baseVersion,
-    frame: req.frame,
-    edges: req.edges,
-    message: req.commitMessage ?? `write ${id}`,
-    author: caller.instance,
-    idempotencyKey: req.idempotencyKey,
-  });
-  yield* publishEvent("card.written", caller, { seq: card.seq, cardId: id, markId: null });
-  return cardWriteView(card, yield* drainUserFeedback(caller));
+  return yield* commitWritten(
+    {
+      id,
+      kind: req.kind,
+      title: req.title ?? current?.title ?? id,
+      content: req.content,
+      baseVersion: req.baseVersion,
+      frame: req.frame,
+      edges: req.edges,
+      message: req.commitMessage ?? `write ${id}`,
+      author: caller.instance,
+      idempotencyKey: req.idempotencyKey,
+    },
+    caller,
+  );
 });
 
 export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest, caller: Caller) {
@@ -112,6 +126,52 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
   if (card === null) return null;
   yield* publishEvent("card.placed", caller, { seq: card.seq, cardId: id, markId: null });
   return cardWriteView(card, yield* drainUserFeedback(caller));
+});
+
+/** Fork gap: variants land this far right of their source. */
+const FORK_GAP = 32;
+
+const forkFrame = (source: CardRecord): Frame => ({
+  ...source.frame,
+  x: source.frame.x + source.frame.w + FORK_GAP,
+});
+
+/** Overridden agent HTML goes through the same silent lint as `write_card`; a verbatim copy is already on the board. */
+const requireForkContent = Effect.fn(function* (
+  id: CardId,
+  source: CardRecord,
+  content: string | undefined,
+  caller: Caller,
+) {
+  if (content === undefined) return source.content;
+  yield* requireCardSize(content);
+  yield* requireCleanDesign(id, { kind: source.kind, content }, caller);
+  return content;
+});
+
+/** Copies a card (or uses `content`) beside its source, links `source -> fork`, and commits once. */
+export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, caller: Caller) {
+  yield* requireScope(caller, "write");
+  const store = yield* GitBoardStore;
+  const source = yield* store.getCard(req.sourceId);
+  if (source === null) return yield* new NotFoundError({ message: `card ${req.sourceId} not found` });
+  const id = req.id ?? forkCardId(source.id, caller.instance, req.idempotencyKey);
+  const content = yield* requireForkContent(id, source, req.content, caller);
+  return yield* commitWritten(
+    {
+      id,
+      kind: source.kind,
+      title: req.title ?? `${source.title} variant`,
+      content,
+      baseVersion: null,
+      frame: req.frame ?? forkFrame(source),
+      edges: [{ from: source.id, to: id }],
+      message: req.commitMessage ?? `fork ${source.id} -> ${id}`,
+      author: caller.instance,
+      idempotencyKey: req.idempotencyKey,
+    },
+    caller,
+  );
 });
 
 export const getCardHistory = Effect.fn(function* (id: CardId, query: typeof CardHistoryQuery.Type) {
@@ -153,20 +213,21 @@ export const sendTestCard = Effect.fn(function* (caller: Caller) {
   const store = yield* GitBoardStore;
   const existing = yield* store.getCard(WELCOME_CARD_ID);
   if (existing !== null) return cardWriteView(existing, yield* drainUserFeedback(caller));
-  const card = yield* store.commitCard({
-    id: WELCOME_CARD_ID,
-    kind: "html",
-    title: "Welcome",
-    content: WELCOME_CARD_HTML,
-    baseVersion: null,
-    frame: undefined,
-    edges: undefined,
-    message: "send test card",
-    author: caller.instance,
-    idempotencyKey: WELCOME_CARD_ID,
-  });
-  yield* publishEvent("card.written", caller, { seq: card.seq, cardId: card.id, markId: null });
-  return cardWriteView(card, yield* drainUserFeedback(caller));
+  return yield* commitWritten(
+    {
+      id: WELCOME_CARD_ID,
+      kind: "html",
+      title: "Welcome",
+      content: WELCOME_CARD_HTML,
+      baseVersion: null,
+      frame: undefined,
+      edges: undefined,
+      message: "send test card",
+      author: caller.instance,
+      idempotencyKey: WELCOME_CARD_ID,
+    },
+    caller,
+  );
 });
 
 export const setPalette = Effect.fn(function* (req: typeof SetPaletteRequest.Type, caller: Caller) {

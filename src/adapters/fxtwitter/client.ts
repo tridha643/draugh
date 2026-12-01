@@ -2,7 +2,13 @@ import { Effect, Layer, Option, Schema } from "effect";
 import { renderArticleMarkdown } from "../../domain/article.ts";
 import { TweetId, type TweetRef } from "../../domain/board.ts";
 import { NotFoundError, UnavailableError } from "../../ports/errors.ts";
-import { XHydrator, type XHydratorShape, type XPostSnapshot, type XThreadPost } from "../../ports/hydrator.ts";
+import {
+  XHydrator,
+  type XHydratorShape,
+  type XMediaItem,
+  type XPostSnapshot,
+  type XThreadPost,
+} from "../../ports/hydrator.ts";
 
 const USER_AGENT = "desk-x-hydrator/1.0 (+local-personal-workspace)";
 const FX_STATUS_BASE = "https://api.fxtwitter.com/2/status";
@@ -13,7 +19,12 @@ const RETRY_AFTER_SECONDS = 30;
 
 const OptionalText = Schema.optional(Schema.NullOr(Schema.String));
 const Author = Schema.Struct({ screen_name: OptionalText, name: OptionalText });
-const MediaItem = Schema.Struct({ url: Schema.optional(Schema.String) });
+const MediaItem = Schema.Struct({
+  url: Schema.optional(Schema.String),
+  type: Schema.optional(Schema.String),
+  thumbnail_url: Schema.optional(Schema.NullOr(Schema.String)),
+});
+type MediaItem = typeof MediaItem.Type;
 
 const FxTweet = Schema.Struct({
   id: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
@@ -104,6 +115,19 @@ const mediaUrlsOf = (tweet: FxTweet): ReadonlyArray<string> => {
   return items.flatMap((m) => (m.url === undefined ? [] : [m.url]));
 };
 
+const toMediaItem = (m: MediaItem): ReadonlyArray<XMediaItem> => {
+  if (m.url === undefined) return [];
+  if (m.type !== "video" && m.type !== "gif") return [{ type: "photo", url: m.url }];
+  const poster = text(m.thumbnail_url);
+  return [poster === null ? { type: "video", url: m.url } : { type: "video", url: m.url, poster }];
+};
+
+/** Typed media from `media.all`; omitted when FxTwitter returned none, so other providers' snapshots stay unchanged. */
+const mediaOf = (tweet: FxTweet): { readonly media?: ReadonlyArray<XMediaItem> } => {
+  const media = (tweet.media?.all ?? []).flatMap(toMediaItem);
+  return media.length === 0 ? {} : { media };
+};
+
 const tweetOf = (envelope: FxEnvelope): FxTweet | null => {
   const tweet = envelope.status ?? envelope.tweet ?? null;
   return tweet?.type === "tombstone" ? null : tweet;
@@ -121,6 +145,7 @@ const parseFxTweet = (tweet: FxTweet, ref: TweetRef): Parsed => {
     articleMarkdown: article.markdown,
     quoteText: text(tweet.quote?.text),
     mediaUrls: mediaUrlsOf(tweet),
+    ...mediaOf(tweet),
     source: "fxtwitter",
   };
 };

@@ -130,6 +130,47 @@ interface BridgeHarness {
   /** Changes the height without a ResizeObserver callback (e.g. a late font swap). */
   readonly drift: (height: number) => void;
   readonly window: Record<string, unknown>;
+  readonly parent: object;
+  /** Dispatches to the bridge's capture-phase document listeners. */
+  readonly fire: (type: string, event: Record<string, unknown>) => void;
+  /** Delivers a `message` event to the bridge's window listener. */
+  readonly message: (source: unknown, data: unknown) => void;
+  readonly root: FakeElement;
+}
+
+/** Just enough DOM for the inspect picker: tags, classes, ids, parents, attributes, and a fixed rect. */
+class FakeElement {
+  readonly style: Record<string, string> = {};
+  readonly children: FakeElement[] = [];
+  readonly attributes = new Set<string>();
+  parentElement: FakeElement | null = null;
+  textContent = "";
+  constructor(
+    readonly tagName: string,
+    readonly classList: ReadonlyArray<string> = [],
+    readonly id = "",
+  ) {}
+  get outerHTML(): string {
+    return `<${this.tagName.toLowerCase()}>${this.textContent}</${this.tagName.toLowerCase()}>`;
+  }
+  append(...els: FakeElement[]): void {
+    for (const el of els) {
+      el.parentElement = this;
+      this.children.push(el);
+    }
+  }
+  setAttribute(name: string): void {
+    this.attributes.add(name);
+  }
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name);
+  }
+  getBoundingClientRect() {
+    return { left: 4, top: 30, width: 80, height: 20 };
+  }
+  closest(): null {
+    return null;
+  }
 }
 
 const runBridge = (cardId: CardId): BridgeHarness => {
@@ -137,18 +178,26 @@ const runBridge = (cardId: CardId): BridgeHarness => {
   let height = 100;
   let onResize = (): void => undefined;
   const window: Record<string, unknown> = {};
+  const parent = { postMessage: (msg: Record<string, unknown>) => messages.push(msg) };
+  const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
+  let onMessage = (_event: { source: unknown; data: unknown }): void => undefined;
+  const root = new FakeElement("HTML");
+  Object.defineProperty(root, "scrollHeight", { get: () => height });
   runInNewContext(bridgeJs(cardId), {
-    parent: { postMessage: (msg: Record<string, unknown>) => messages.push(msg) },
+    parent,
     document: {
-      documentElement: {
-        get scrollHeight() {
-          return height;
-        },
-      },
+      documentElement: root,
       body: null,
       readyState: "complete",
-      addEventListener: () => undefined,
+      addEventListener: (type: string, fn: (event: Record<string, unknown>) => void) => {
+        listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+      },
+      createElement: (tag: string) => new FakeElement(tag.toUpperCase()),
     },
+    addEventListener: (_type: string, fn: typeof onMessage) => {
+      onMessage = fn;
+    },
+    CSS: { escape: (value: string) => value.replace(/[^\w-]/g, (ch) => `\\${ch}`) },
     window,
     ResizeObserver: class {
       constructor(callback: () => void) {
@@ -156,16 +205,26 @@ const runBridge = (cardId: CardId): BridgeHarness => {
       }
       observe(): void {}
     },
-    Element: class {},
+    Element: FakeElement,
     setTimeout,
     clearTimeout,
     Date,
     Math,
     Object,
     String,
+    Boolean,
   });
   return {
     messages,
+    parent,
+    root,
+    fire: (type, event) => {
+      for (const fn of listeners.get(type) ?? []) {
+        fn(event);
+        if (event["stopped"] === true) return;
+      }
+    },
+    message: (source, data) => onMessage({ source, data }),
     heights: () => messages.filter((m) => m["type"] === "desk:height").map((m) => Number(m["height"])),
     resize: (next) => {
       height = next;
@@ -203,6 +262,84 @@ describe("adapters/http/sandbox paletteSwitchJs", () => {
 describe("adapters/http/sandbox bridge", () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  const pickEvent = (target: unknown) => {
+    const calls: string[] = [];
+    const event: Record<string, unknown> = {
+      target,
+      preventDefault: () => calls.push("preventDefault"),
+      stopImmediatePropagation: () => {
+        calls.push("stop");
+        event["stopped"] = true;
+      },
+    };
+    return { calls, event };
+  };
+
+  it("picks a hovered element only while inspect is on, from the parent only", () => {
+    const bridge = runBridge(cid("hero"));
+    const main = new FakeElement("MAIN");
+    const first = new FakeElement("BUTTON", ["btn", "btn-primary", "wide"]);
+    const second = new FakeElement("BUTTON", ["btn"]);
+    second.textContent = "  Ship\n it  ";
+    bridge.root.append(main);
+    main.append(first, second);
+    const idle = pickEvent(second);
+    bridge.fire("click", idle.event);
+    expect(idle.calls).toEqual([]);
+    bridge.message({}, { type: "desk:inspect", enabled: true });
+    bridge.fire("click", pickEvent(second).event);
+    expect(bridge.messages.some((m) => m["type"] === "desk:element-picked")).toBe(false);
+    bridge.message(bridge.parent, { type: "desk:inspect", enabled: true });
+    expect(bridge.root.style["cursor"]).toBe("crosshair");
+    bridge.fire("pointermove", { target: first });
+    const [box, badge] = bridge.root.children.filter((el) => el.hasAttribute("data-desk-inspect"));
+    expect(box?.style["cssText"]).toContain("border:1px solid #2f3cff");
+    expect(badge?.style["cssText"]).toContain("background:#2f3cff");
+    expect(box?.style).toMatchObject({ display: "block", left: "4px", top: "30px", width: "80px", height: "20px" });
+    expect(badge?.textContent).toBe("button.btn.btn-primary");
+    bridge.fire("pointermove", { target: badge });
+    expect(badge?.textContent).toBe("button.btn.btn-primary");
+    const pick = pickEvent(second);
+    bridge.fire("click", pick.event);
+    expect(pick.calls).toEqual(["preventDefault", "stop"]);
+    expect(bridge.messages.at(-1)).toEqual({
+      cardId: "hero",
+      type: "desk:element-picked",
+      selector: "main > button.btn:nth-of-type(2)",
+      tag: "button",
+      textSnippet: "Ship it",
+      outerHtmlSnippet: "<button>  Ship\n it  </button>",
+      rect: { x: 4, y: 30, w: 80, h: 20 },
+    });
+    expect(bridge.root.style["cursor"]).toBe("");
+    expect(box?.style["display"]).toBe("none");
+  });
+
+  it("anchors selectors at the nearest id, caps long snippets, and cancels on Escape", () => {
+    const bridge = runBridge(cid("hero"));
+    const section = new FakeElement("SECTION", [], "hero:top");
+    const p = new FakeElement("P");
+    p.textContent = "x".repeat(300);
+    bridge.root.append(section);
+    section.append(p);
+    bridge.message(bridge.parent, { type: "desk:inspect", enabled: true });
+    bridge.fire("click", pickEvent(p).event);
+    const picked = bridge.messages.at(-1) ?? {};
+    expect(picked["selector"]).toBe("#hero\\:top > p");
+    expect(String(picked["textSnippet"])).toHaveLength(240);
+    expect(String(picked["outerHtmlSnippet"])).toHaveLength(307);
+    bridge.message(bridge.parent, { type: "desk:inspect", enabled: true });
+    bridge.fire("click", pickEvent({}).event);
+    expect(bridge.messages.at(-1)).toBe(picked);
+    bridge.fire("keydown", { key: "Enter" });
+    bridge.fire("keydown", { key: "Escape" });
+    expect(bridge.messages.at(-1)).toEqual({ cardId: "hero", type: "desk:inspect-cancel" });
+    bridge.fire("keydown", { key: "Escape" });
+    expect(bridge.messages.filter((m) => m["type"] === "desk:inspect-cancel")).toHaveLength(1);
+    bridge.message(bridge.parent, { type: "desk:other" });
+    bridge.message(bridge.parent, null);
   });
 
   it("posts desk:height with the card id on start and on real growth", () => {

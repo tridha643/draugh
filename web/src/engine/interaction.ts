@@ -272,8 +272,11 @@ export function shapeBounds(shape: InkShape): Bounds {
       }
       return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
     }
-    case "text":
-      return { x: shape.x, y: shape.y - shape.size, w: shape.text.length * shape.size * 0.5, h: shape.size * 1.25 };
+    case "text": {
+      const lines = shape.text.split("\n");
+      const longest = Math.max(...lines.map((l) => l.length));
+      return { x: shape.x, y: shape.y - shape.size, w: longest * shape.size * 0.5, h: shape.size * 1.25 * lines.length };
+    }
     default:
       return normalizeRect({ x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 });
   }

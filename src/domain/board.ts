@@ -95,13 +95,24 @@ export const RoughShape = Schema.Struct({
   hachure: Schema.Boolean,
 });
 
-/** World-space bounding box of a mark, optionally attached to one card. */
+const cappedText = (max: number) => Schema.String.pipe(Schema.check(Schema.isMaxLength(max)));
+
+/** DOM element picked inside a live `/s/:id` card with the inspect tool. */
+const MarkElement = Schema.Struct({
+  selector: cappedText(240),
+  tag: cappedText(40),
+  textSnippet: cappedText(240),
+  outerHtmlSnippet: cappedText(600),
+});
+
+/** World-space bounding box of a mark, optionally attached to one card and one picked element. */
 export const MarkTarget = Schema.Struct({
   cardId: Schema.NullOr(CardId),
   x: Schema.Finite,
   y: Schema.Finite,
   w: Schema.Finite,
   h: Schema.Finite,
+  element: Schema.optionalKey(MarkElement),
 });
 export type MarkTarget = typeof MarkTarget.Type;
 
@@ -144,6 +155,40 @@ export const CardRecord = Schema.Struct({
 });
 export type CardRecord = typeof CardRecord.Type;
 
+export const AGENT_PRIMITIVE_KINDS = ["frame", "rect", "diamond", "ellipse", "line", "arrow", "text"] as const;
+export const LINE_ROUTINGS = ["straight", "curved", "elbow"] as const;
+export const FILL_STYLES = ["none", "hachure", "cross-hatch", "solid"] as const;
+
+/** Agent cobalt; human crimson (`--mark-human`, `--mark-human-light`) is reserved for the human's pen. */
+export const AGENT_COLOR = "#2f3cff";
+const HUMAN_COLORS: ReadonlySet<string> = new Set(["#f43f5e", "#d62839"]);
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+export const HexColor = Schema.String.pipe(Schema.check(Schema.isPattern(HEX_COLOR_RE)));
+
+/** Requested color, or agent cobalt when absent or when it would impersonate the human's crimson pen. */
+export const agentColorOf = (color: string | undefined): string =>
+  color === undefined || HUMAN_COLORS.has(color.toLowerCase()) ? AGENT_COLOR : color.toLowerCase();
+
+/**
+ * Structured agent canvas primitive in world units. Boxes span `x, y, w, h`; lines and arrows run
+ * from `(x, y)` to `(x + w, y + h)`; `text` is the label of a frame or text primitive.
+ */
+export const AgentPrimitive = Schema.Struct({
+  id: Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/i))),
+  kind: Schema.Literals(AGENT_PRIMITIVE_KINDS),
+  x: Schema.Finite,
+  y: Schema.Finite,
+  w: Schema.Finite,
+  h: Schema.Finite,
+  text: Schema.optionalKey(cappedText(500)),
+  routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
+  fillStyle: Schema.optionalKey(Schema.Literals(FILL_STYLES)),
+  color: HexColor,
+  author: InstanceId,
+});
+export type AgentPrimitive = typeof AgentPrimitive.Type;
+
 export const BoardState = Schema.Struct({
   head: Schema.NullOr(Schema.String),
   seq: Seq,
@@ -151,6 +196,7 @@ export const BoardState = Schema.Struct({
   cards: Schema.Array(CardRecord),
   marks: Schema.Array(MarkRecord),
   edges: Schema.Array(Edge),
+  agentPrimitives: Schema.Array(AgentPrimitive),
 });
 export type BoardState = typeof BoardState.Type;
 
@@ -196,6 +242,18 @@ const CARD_EXTENSIONS = {
   "x-post": "x.json",
   image: "image.json",
 } satisfies Record<CardKind, string>;
+
+const FORK_SUFFIX_CHARS = 6;
+
+/** Deterministic fork id (`<source>-<hash>`) so a retried `fork_card` with the same key replays instead of duplicating. */
+export const forkCardId = (source: CardId, author: InstanceId, idempotencyKey: string): CardId => {
+  const hash = createHash("sha256")
+    .update(`${author}\u0000${idempotencyKey}`)
+    .digest("hex")
+    .slice(0, FORK_SUFFIX_CHARS);
+  const stem = source.slice(0, 64 - FORK_SUFFIX_CHARS - 1);
+  return Schema.decodeSync(CardId)(`${stem}-${hash}`);
+};
 
 /** File extension for `.board/cards/<id>.<ext>`; image cards store asset metadata, not bytes. */
 export const cardExtensionForKind = (kind: CardKind): string => CARD_EXTENSIONS[kind];

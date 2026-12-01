@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyEvent, createInkQueue, DeskClient, mergeServerBoard, removeCards, type DeskEvent } from "./engine/boardSync";
+import { applyEvent, createInkQueue, DeskClient, focusTargetOf, mergeServerBoard, removeCards, type DeskEvent, type FocusTarget } from "./engine/boardSync";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type Frame, type InkShape, type Mark, type Palette } from "./types";
@@ -40,7 +40,7 @@ function adoptServerMark(board: Board, localId: string | null, shapeIds: Readonl
  * Remote SSE patches are rebased into every snapshot so ⌘Z never reverts an agent's work,
  * and they skip x/y for whatever card is being dragged right now.
  */
-export function useBoardState(onLoaded: (board: Board) => void) {
+export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (target: FocusTarget) => void) {
   const client = useMemo(() => new DeskClient(), []);
   const [history, setHistoryState] = useState<History<Board>>(() => createHistory(EMPTY));
   const historyRef = useRef(history);
@@ -51,6 +51,8 @@ export function useBoardState(onLoaded: (board: Board) => void) {
   const draggingRef = useRef<ReadonlySet<string>>(new Set());
   const loadedRef = useRef(onLoaded);
   loadedRef.current = onLoaded;
+  const focusRef = useRef(onFocus);
+  focusRef.current = onFocus;
 
   const setHistory = useCallback((next: History<Board>) => {
     historyRef.current = next;
@@ -65,8 +67,8 @@ export function useBoardState(onLoaded: (board: Board) => void) {
   const noteTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const creatingRef = useRef(new Set<string>());
 
-  /** POST a local note once it has text (adopting the server id), else PATCH the server mark. */
-  const persistNote = useCallback((id: string) => {
+  /** POST a local note once it has text (or right away when `force`, e.g. a picked element), else PATCH the server mark. */
+  const persistNote = useCallback((id: string, force = false) => {
     const present = historyRef.current.present;
     const found = present.marks.find((m) => m.id === id);
     if (!client.online || !found?.note || found.status === "resolved") return;
@@ -77,7 +79,7 @@ export function useBoardState(onLoaded: (board: Board) => void) {
       void client.updateNote(mark, frame);
       return;
     }
-    if (!mark.note?.text.trim() || creatingRef.current.has(id)) return;
+    if ((!force && !mark.note?.text.trim()) || creatingRef.current.has(id)) return;
     creatingRef.current.add(id);
     void client.postNote(mark, frame).then((saved) => {
       creatingRef.current.delete(id);
@@ -173,6 +175,11 @@ export function useBoardState(onLoaded: (board: Board) => void) {
   }, [applyRemote, client]);
 
   const onEvent = useCallback((ev: DeskEvent) => {
+    if (ev.type === "viewport.focus") {
+      const target = focusTargetOf(ev);
+      if (target) focusRef.current?.(target);
+      return;
+    }
     if ((ev.type === "board.palette" || ev.type === "palette.changed") && PALETTES.includes(ev.data.palette as Palette)) {
       setPaletteState(ev.data.palette as Palette);
       return;
@@ -253,6 +260,8 @@ export function useBoardState(onLoaded: (board: Board) => void) {
     status,
     queueInk,
     syncNote,
+    /** POST a local note immediately, even before it has text. */
+    persistNoteNow: (id: string) => persistNoteRef.current(id, true),
     deleteCards,
     addTransientCard,
     reload,

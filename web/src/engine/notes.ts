@@ -1,4 +1,4 @@
-import type { Frame, Mark, MarkNoteData, MarkTone, Point } from "../types";
+import type { Frame, Mark, MarkElement, MarkNoteData, MarkTone, Point } from "../types";
 import { MARK_TONES } from "../types";
 import { noteAnchor, noteLeader } from "./bindings";
 
@@ -44,16 +44,18 @@ export interface NoteWireTarget {
   readonly y: number;
   readonly w: number;
   readonly h: number;
+  readonly element?: MarkElement;
 }
 
 /**
  * `anchor` + `target` for `POST /v1/marks` / `PATCH /v1/marks/:id`. Card notes send the card frame as the target box,
  * so `noteOffsetFromWire` recovers the card-relative offset after a reload.
  */
-export function noteWire(mark: Pick<Mark, "cardId" | "note">, frame: Frame | null): { anchor: Point; target: NoteWireTarget } {
+export function noteWire(mark: Pick<Mark, "cardId" | "note" | "element">, frame: Frame | null): { anchor: Point; target: NoteWireTarget } {
   const note = mark.note ?? { dx: 0, dy: 0 };
   if (mark.cardId !== null && frame) {
-    return { anchor: noteAnchor(frame, note), target: { cardId: mark.cardId, x: frame.x, y: frame.y, w: frame.w, h: frame.h } };
+    const element = mark.element ? { element: mark.element } : {};
+    return { anchor: noteAnchor(frame, note), target: { cardId: mark.cardId, x: frame.x, y: frame.y, w: frame.w, h: frame.h, ...element } };
   }
   const anchor = { x: note.dx, y: note.dy };
   return { anchor, target: { cardId: null, ...anchor, w: 0, h: 0 } };
@@ -64,4 +66,10 @@ export function noteOffsetFromWire(cardId: string | null, anchor: Point, target:
   if (cardId === null) return { dx: anchor.x, dy: anchor.y };
   if (target.w === 0 && target.h === 0) return { dx: LEGACY_DX, dy: 0 };
   return { dx: anchor.x - (target.x + target.w), dy: anchor.y - target.y };
+}
+
+/** `<button.btn-primary>` from a picked selector's last step, without `:nth-of-type` or CSS escapes. */
+export function elementBadge(selector: string): string {
+  const last = selector.split(">").at(-1)?.trim() ?? selector;
+  return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;
 }

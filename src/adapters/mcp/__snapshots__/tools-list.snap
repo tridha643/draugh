@@ -590,5 +590,307 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "fork_card",
+    "title": "Fork card",
+    "description": "Fork a card into a sibling variant placed to its right, linked by a lineage edge. Copies the source content unless you pass content (HTML is checked by ds:validate). Returns the new card's write view plus userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card to fork, from board_snapshot.",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Id for the new card. Omit to derive one from the source id and idempotencyKey."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Title for the variant; defaults to '<source> variant'."
+        },
+        "content": {
+          "type": "string",
+          "description": "Replacement body for the variant. Omit to copy the source content."
+        },
+        "frame": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "zIndex": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h",
+            "zIndex"
+          ],
+          "additionalProperties": false,
+          "description": "Position and size; defaults to the source frame shifted right by its width plus 32."
+        },
+        "commitMessage": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Git commit message."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 128
+                }
+              ],
+              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+              "examples": [
+                "write-hero-2026-01-15T10:00"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "sourceId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Fork card",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "connect_cards",
+    "title": "Connect cards",
+    "description": "Draw (connect) or remove (disconnect) a lineage edge from one card to another. Returns every edge after the change plus userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card the edge starts at.",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card the edge points to.",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "connect",
+            "disconnect"
+          ],
+          "description": "Add or remove the edge.",
+          "default": "connect"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Connect cards",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "canvas_draw",
+    "title": "Draw on canvas",
+    "description": "Place agent frames, shapes, arrows, and labels on the board in world units, drawn in cobalt so the human can tell them from their own red pen. action 'add' upserts primitives by id; 'clear' removes the given ids, or every agent primitive when ids is omitted. Returns all primitives plus userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "add",
+            "clear"
+          ],
+          "description": "Add or clear primitives.",
+          "default": "add"
+        },
+        "primitives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "frame",
+                  "rect",
+                  "diamond",
+                  "ellipse",
+                  "line",
+                  "arrow",
+                  "text"
+                ]
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "routing": {
+                "type": "string",
+                "enum": [
+                  "straight",
+                  "curved",
+                  "elbow"
+                ]
+              },
+              "fillStyle": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "hachure",
+                  "cross-hatch",
+                  "solid"
+                ]
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "required": [
+              "kind",
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 200,
+          "description": "Up to 200 primitives to add; reusing an id replaces that primitive. Boxes (frame, rect, diamond, ellipse, text) span x, y, w, h; line and arrow run from (x, y) to (x + w, y + h). text labels frames and text primitives. color defaults to agent cobalt #2f3cff; the human's crimson is reserved."
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          },
+          "description": "With action 'clear', only remove these ids."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Draw on canvas",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "focus_viewport",
+    "title": "Focus viewport",
+    "description": "Pan the human's browser camera to a card or a world-space region so they see what you changed. Ignored while the human is dragging, drawing, or in Deep Dive. Nothing is stored.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card to frame."
+        },
+        "bounds": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ],
+          "additionalProperties": false,
+          "description": "World-space region to frame instead."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Focus viewport",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
   }
 ]

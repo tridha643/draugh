@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { open, rename, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Layer, Option, PubSub, Schema, Stream } from "effect";
-import { DeskEvent, type WebhookRecord } from "../../domain/api.ts";
+import { DeskEvent, isEphemeralEvent, type WebhookRecord } from "../../domain/api.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import { BadRequestError } from "../../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../../ports/events.ts";
@@ -183,18 +183,22 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
           const lastSeq = backlog.at(-1)?.seq ?? since;
           return Stream.concat(
             Stream.fromIterable(backlog),
-            Stream.fromSubscription(live).pipe(Stream.filter((event) => event.seq > lastSeq)),
+            Stream.fromSubscription(live).pipe(
+              Stream.filter((event) => event.seq > lastSeq || isEphemeralEvent(event)),
+            ),
           );
         }),
       );
 
     return {
       publish: (event) =>
-        Effect.sync(() => ring.push(event)).pipe(
-          Effect.andThen(PubSub.publish(pubsub, event)),
-          Effect.andThen(dispatch(event)),
-          Effect.andThen(persistEvent(event)),
-        ),
+        isEphemeralEvent(event)
+          ? PubSub.publish(pubsub, event).pipe(Effect.asVoid)
+          : Effect.sync(() => ring.push(event)).pipe(
+              Effect.andThen(PubSub.publish(pubsub, event)),
+              Effect.andThen(dispatch(event)),
+              Effect.andThen(persistEvent(event)),
+            ),
       subscribe: (since, exclude) =>
         exclude === null ? subscribe(since) : subscribe(since).pipe(Stream.filter((e) => e.instance !== exclude)),
       feedbackCursor: (instance) => Effect.sync(() => cursorOf(instance)),

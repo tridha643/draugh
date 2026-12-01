@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { Effect, Layer, Option, Schema, Semaphore } from "effect";
 import type { CardRevision, PatchFrameRequest } from "../../domain/api.ts";
 import {
+  AgentPrimitive,
   BaseVersion,
   CardId,
   CardKind,
@@ -53,6 +54,8 @@ const BoardFile = Schema.Struct({
   cards: Schema.Array(StoredCard),
   edges: Schema.Array(Edge),
   marks: Schema.Array(MarkRecord),
+  /** Absent in boards written before `canvas_draw` existed. */
+  agentPrimitives: Schema.optionalKey(Schema.Array(AgentPrimitive)),
 });
 type BoardFile = typeof BoardFile.Type;
 
@@ -141,6 +144,15 @@ const buildMarksIndex = (marks: ReadonlyArray<MarkRecord>): Map<MarkId, MarkReco
 const nowIso = (): string => new Date().toISOString();
 
 const singleLine = (text: string): string => text.replace(/\s+/g, " ").trim() || "update";
+
+const sameEdge = (a: Edge, b: Edge): boolean => a.from === b.from && a.to === b.to;
+
+/** Edge list after connecting or disconnecting `edge`, or `null` when nothing changes. */
+const toggledEdges = (edges: ReadonlyArray<Edge>, edge: Edge, connect: boolean): ReadonlyArray<Edge> | null => {
+  const present = edges.some((e) => sameEdge(e, edge));
+  if (present === connect) return null;
+  return connect ? [...edges, edge] : edges.filter((e) => !sameEdge(e, edge));
+};
 
 const replaceEdges = (
   edges: ReadonlyArray<Edge>,
@@ -541,14 +553,37 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       });
     });
 
+    const unchangedBoardDelta = (board: BoardFile): CommitDelta => ({
+      board,
+      contents: state.contents,
+      cardsById: state.cardsById,
+      marksById: state.marksById,
+    });
+
     const setPaletteLocked = (palette: Palette, author: InstanceId): Effect.Effect<number, InternalError> => {
       const seq = state.board.seq + 1;
-      const board: BoardFile = { ...state.board, seq, palette };
+      return commit(unchangedBoardDelta({ ...state.board, seq, palette }), `palette ${palette}`, author).pipe(
+        Effect.as(seq),
+      );
+    };
+
+    const setEdgeLocked = (edge: Edge, connect: boolean, author: InstanceId) => {
+      const edges = toggledEdges(state.board.edges, edge, connect);
+      if (edges === null) return Effect.succeed({ edges: state.board.edges, seq: state.board.seq });
+      const seq = state.board.seq + 1;
+      const verb = connect ? "connect" : "disconnect";
       return commit(
-        { board, contents: state.contents, cardsById: state.cardsById, marksById: state.marksById },
-        `palette ${palette}`,
+        unchangedBoardDelta({ ...state.board, seq, edges }),
+        `${verb} ${edge.from} -> ${edge.to}`,
         author,
-      ).pipe(Effect.as(seq));
+      ).pipe(Effect.as({ edges, seq }));
+    };
+
+    const setAgentPrimitivesLocked = (agentPrimitives: ReadonlyArray<AgentPrimitive>, author: InstanceId) => {
+      const seq = state.board.seq + 1;
+      return commit(unchangedBoardDelta({ ...state.board, seq, agentPrimitives }), "canvas draw", author).pipe(
+        Effect.as(seq),
+      );
     };
 
     const history = (id: CardId, limit: number): Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError> => {
@@ -577,6 +612,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
         cards: [...state.cardsById.values()],
         marks: state.board.marks,
         edges: state.board.edges,
+        agentPrimitives: state.board.agentPrimitives ?? [],
       };
       return cachedSnapshot;
     };
@@ -593,6 +629,9 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       getMark: (id: MarkId) => Effect.sync(() => state.marksById.get(id) ?? null),
       nextMarkId: () => serialized(nextMarkIdLocked),
       setPalette: (palette, author) => serialized(Effect.suspend(() => setPaletteLocked(palette, author))),
+      setEdge: (edge, connect, author) => serialized(Effect.suspend(() => setEdgeLocked(edge, connect, author))),
+      setAgentPrimitives: (primitives, author) =>
+        serialized(Effect.suspend(() => setAgentPrimitivesLocked(primitives, author))),
     } satisfies GitBoardStoreShape;
   });
 

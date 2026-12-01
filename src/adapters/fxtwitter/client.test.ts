@@ -49,6 +49,31 @@ const hydrate = (routes: Record<string, Route>, input: string, includeThread = f
 };
 
 describe("adapters/fxtwitter/client", () => {
+  it("extracts typed photo and video media from media.all", async () => {
+    const all = [
+      { type: "photo", url: "https://pbs.twimg.com/p.jpg" },
+      { type: "video", url: "https://video.twimg.com/v.mp4", thumbnail_url: "https://pbs.twimg.com/v.jpg" },
+      { type: "gif", url: "https://video.twimg.com/g.mp4", thumbnail_url: "  " },
+      { type: "video" },
+      { url: "https://pbs.twimg.com/untyped.jpg" },
+    ];
+    const body = { code: 200, status: { ...fxPost.status, media: { all } } };
+    const { effect } = hydrate({ [FX_STATUS]: { status: 200, body } }, "https://x.com/alice/status/111");
+    const post = await Effect.runPromise(effect);
+    expect(post.media).toEqual([
+      { type: "photo", url: "https://pbs.twimg.com/p.jpg" },
+      { type: "video", url: "https://video.twimg.com/v.mp4", poster: "https://pbs.twimg.com/v.jpg" },
+      { type: "video", url: "https://video.twimg.com/g.mp4" },
+      { type: "photo", url: "https://pbs.twimg.com/untyped.jpg" },
+    ]);
+    expect(post.mediaUrls).toEqual([
+      "https://pbs.twimg.com/p.jpg",
+      "https://video.twimg.com/v.mp4",
+      "https://video.twimg.com/g.mp4",
+      "https://pbs.twimg.com/untyped.jpg",
+    ]);
+  });
+
   it("normalizes an FxTwitter v2 post", async () => {
     const { fake, effect } = hydrate({ [FX_STATUS]: { status: 200, body: fxPost } }, "https://x.com/alice/status/111");
     expect(await Effect.runPromise(effect)).toEqual({

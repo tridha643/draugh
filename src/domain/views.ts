@@ -1,5 +1,6 @@
 import type {
   AckStatus,
+  AgentPrimitive,
   BaseVersion,
   BoardState,
   CardId,
@@ -69,6 +70,29 @@ export interface BoardListView {
   readonly cards: ReadonlyArray<CardListItem>;
   readonly edges: ReadonlyArray<Edge>;
   readonly openMarks: ReadonlyArray<MarkSummaryView>;
+  /** Agent canvas primitives from `canvas_draw`, drawn in cobalt over the board. */
+  readonly primitives: ReadonlyArray<AgentPrimitive>;
+}
+
+/** `connect_cards` result: every lineage edge after the change. */
+export interface EdgesView {
+  readonly edges: ReadonlyArray<Edge>;
+  readonly seq: number;
+  readonly userFeedback: ReadonlyArray<MarkSummaryView>;
+}
+
+/** `canvas_draw` result: every agent primitive after the change. */
+export interface CanvasView {
+  readonly primitives: ReadonlyArray<AgentPrimitive>;
+  readonly seq: number;
+  readonly userFeedback: ReadonlyArray<MarkSummaryView>;
+}
+
+/** `focus_viewport` result: what connected browsers were asked to frame. */
+export interface FocusView {
+  readonly focused: true;
+  readonly cardId: CardId | null;
+  readonly bounds: { readonly x: number; readonly y: number; readonly w: number; readonly h: number } | null;
 }
 
 export interface CardDetailView {
@@ -176,6 +200,7 @@ export const boardListView = (board: BoardState): BoardListView => {
     })),
     edges: board.edges,
     openMarks: board.marks.filter((mark) => mark.status === "open").map(markSummaryView),
+    primitives: board.agentPrimitives,
   };
   boardListCache.set(board, view);
   return view;

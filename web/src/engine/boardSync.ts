@@ -1,5 +1,27 @@
 import { generateNKeysBetween } from "fractional-indexing";
-import type { Board, Card, CardKind, ConnectionStatus, Edge, Frame, ImageContent, InkShape, Mark, MarkNoteData, MarkStatus, Palette, XPost, XSnapshot } from "../types";
+import type {
+  AgentPrimitive,
+  AgentPrimitiveKind,
+  Board,
+  Bounds,
+  Card,
+  CardKind,
+  ConnectionStatus,
+  Edge,
+  FillStyle,
+  Frame,
+  ImageContent,
+  InkShape,
+  LineRouting,
+  Mark,
+  MarkElement,
+  MarkNoteData,
+  MarkStatus,
+  Palette,
+  XMedia,
+  XPost,
+  XSnapshot,
+} from "../types";
 import { PALETTES } from "../types";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
@@ -58,6 +80,15 @@ function toXSnapshot(v: Loose): XSnapshot | undefined {
   return url && /^\/a\/[\w.-]+$/.test(url) && width > 0 && height > 0 ? { url, width, height } : undefined;
 }
 
+const isHttpsUrl = (v: unknown): v is string => typeof v === "string" && /^https:\/\//.test(v);
+
+/** Typed media: only https URLs, so a hostile card can never point a `<video>` at a script or data URL. */
+function toXMedia(v: unknown): XMedia[] {
+  if (!isObj(v) || !isHttpsUrl(v.url)) return [];
+  if (v.type === "video") return [{ type: "video", url: v.url, ...(isHttpsUrl(v.poster) ? { poster: v.poster } : {}) }];
+  return v.type === "photo" ? [{ type: "photo", url: v.url }] : [];
+}
+
 /** First lines of an X Article as plain text: Markdown markers and link targets dropped. */
 export const articleExcerpt = (markdown: string): string =>
   markdown
@@ -83,6 +114,7 @@ export function toXPost(v: unknown): XPost | undefined {
   const articleMarkdown = article ? optStr(article.markdown) : optStr(v.articleMarkdown);
   const excerpt = article ? str(article.excerpt ?? article.preview_text, "") : articleExcerpt(articleMarkdown ?? "");
   const snapshot = toXSnapshot(v);
+  const media = arr(v.media).flatMap(toXMedia);
   const quoteText = quote ? str(quote.text, "") : optStr(v.quoteText);
   return {
     url: str(v.url, ""),
@@ -100,6 +132,7 @@ export function toXPost(v: unknown): XPost | undefined {
       : undefined,
     article: articleTitle ? { title: articleTitle, excerpt, ...(articleMarkdown ? { markdown: articleMarkdown } : {}) } : undefined,
     mediaUrls: arr(v.mediaUrls).filter(isHttpUrl),
+    ...(media.length > 0 ? { media } : {}),
     ...(snapshot ? { snapshot } : {}),
   };
 }
@@ -147,12 +180,48 @@ function toNote(v: Loose, cardId: string | null): MarkNoteData | undefined {
   return { text, ...offset, ...(tone ? { tone } : {}) };
 }
 
+function toElement(v: unknown): MarkElement | undefined {
+  if (!isObj(v) || typeof v.selector !== "string" || !v.selector) return undefined;
+  return { selector: v.selector, tag: str(v.tag, ""), textSnippet: str(v.textSnippet, ""), outerHtmlSnippet: str(v.outerHtmlSnippet, "") };
+}
+
 /** `cardId: null` (or `""`) is a free-floating sticky note. */
 export function toMark(v: unknown): Mark | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
   const target = isObj(v.target) ? v.target : {};
   const cardId = str(v.cardId ?? target.cardId, "") || null;
-  return { id: v.id, label: str(v.label, `#${v.id}`), cardId, status: pick(v.status, MARK_STATUSES, "open"), note: toNote(v, cardId) };
+  const element = toElement(target.element ?? v.element);
+  return {
+    id: v.id,
+    label: str(v.label, `#${v.id}`),
+    cardId,
+    status: pick(v.status, MARK_STATUSES, "open"),
+    note: toNote(v, cardId),
+    ...(element ? { element } : {}),
+  };
+}
+
+const PRIMITIVE_KINDS: readonly AgentPrimitiveKind[] = ["frame", "rect", "diamond", "ellipse", "line", "arrow", "text"];
+const ROUTINGS: readonly LineRouting[] = ["straight", "curved", "elbow"];
+const FILL_STYLES: readonly FillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+export const AGENT_COBALT = "#2f3cff";
+
+export function toPrimitive(v: unknown): AgentPrimitive | null {
+  if (!isObj(v) || typeof v.id !== "string" || !PRIMITIVE_KINDS.includes(v.kind as AgentPrimitiveKind)) return null;
+  const color = typeof v.color === "string" && HEX_COLOR.test(v.color) ? v.color : AGENT_COBALT;
+  return {
+    id: v.id,
+    kind: v.kind as AgentPrimitiveKind,
+    x: num(v.x, 0),
+    y: num(v.y, 0),
+    w: num(v.w, 0),
+    h: num(v.h, 0),
+    color,
+    ...(typeof v.text === "string" ? { text: v.text } : {}),
+    ...(ROUTINGS.includes(v.routing as LineRouting) ? { routing: v.routing as LineRouting } : {}),
+    ...(FILL_STYLES.includes(v.fillStyle as FillStyle) ? { fillStyle: v.fillStyle as FillStyle } : {}),
+  };
 }
 
 function markShapes(v: unknown): InkShape[] {
@@ -192,7 +261,8 @@ export function normalizeBoard(json: unknown): { board: Board; palette: Palette 
   const rawMarks = arr(o.marks);
   const marks = rawMarks.map(toMark).filter((m): m is Mark => m !== null);
   const ink = [...arr(o.ink).filter(isInkShape), ...rawMarks.flatMap(markShapes)];
-  return { board: { cards, frames: [], edges, marks, ink, seq: num(o.seq, 0) }, palette: isPalette(o.palette) ? o.palette : null };
+  const primitives = arr(o.primitives).map(toPrimitive).filter((p): p is AgentPrimitive => p !== null);
+  return { board: { cards, frames: [], edges, marks, ink, primitives, seq: num(o.seq, 0) }, palette: isPalette(o.palette) ? o.palette : null };
 }
 
 // ── SSE live patches ────────────────────────────────────────────────────────
@@ -206,7 +276,33 @@ export interface DeskEvent {
 const CARD_EVENTS = new Set(["card.created", "card.updated", "card.written", "card.reverted"]);
 const FRAME_EVENTS = new Set(["card.frame", "card.placed"]);
 const MARK_EVENTS = new Set(["mark.created", "mark.updated", "mark.acked", "mark.replied", "mark.resolved"]);
-export const STREAM_EVENT_TYPES = [...CARD_EVENTS, ...FRAME_EVENTS, ...MARK_EVENTS, "card.deleted", "board.palette", "palette.changed"];
+export const STREAM_EVENT_TYPES = [
+  ...CARD_EVENTS,
+  ...FRAME_EVENTS,
+  ...MARK_EVENTS,
+  "card.deleted",
+  "board.palette",
+  "palette.changed",
+  "canvas.updated",
+  "viewport.focus",
+];
+
+export interface FocusTarget {
+  readonly cardId: string | null;
+  readonly bounds: Bounds | null;
+}
+
+const toBounds = (v: unknown): Bounds | null =>
+  isObj(v) && num(v.w, 0) > 0 && num(v.h, 0) > 0 ? { x: num(v.x, 0), y: num(v.y, 0), w: num(v.w, 0), h: num(v.h, 0) } : null;
+
+/** `viewport.focus` payload, or null when the event names neither a card nor a region. */
+export function focusTargetOf(ev: DeskEvent): FocusTarget | null {
+  if (ev.type !== "viewport.focus") return null;
+  const focus = isObj(ev.data.focus) ? ev.data.focus : ev.data;
+  const cardId = str(focus.cardId, "") || null;
+  const bounds = toBounds(focus.bounds);
+  return cardId || bounds ? { cardId, bounds } : null;
+}
 
 /** Keep the local x/y of a card the human is dragging right now; everything else follows the server. */
 function guardDrag(next: Card, prev: Card | undefined, dragging: ReadonlySet<string>): Card {
@@ -264,7 +360,15 @@ export function mergeServerBoard(local: Board, server: Board, dragging: Readonly
   );
   const serverInkIds = new Set(server.ink.map((s) => s.id));
   const ink = [...local.ink.filter((s) => !serverInkIds.has(s.id)), ...server.ink];
-  return { cards, frames: local.frames, edges: server.edges, marks: mergeMarks(local.marks, server.marks), ink, seq: Math.max(local.seq, server.seq) };
+  return {
+    cards,
+    frames: local.frames,
+    edges: server.edges,
+    marks: mergeMarks(local.marks, server.marks),
+    ink,
+    primitives: server.primitives ?? [],
+    seq: Math.max(local.seq, server.seq),
+  };
 }
 
 /** Drops cards and every lineage edge touching them. */
@@ -389,6 +493,12 @@ export class DeskClient {
     const idempotencyKey = newKey();
     const payload = { ...body, frame: { ...body.frame, zIndex: 0 }, idempotencyKey };
     return (await this.send(`/v1/cards/${encodeURIComponent(id)}`, "PUT", payload, { "If-None-Match": "*", "Idempotency-Key": idempotencyKey })) !== null;
+  }
+
+  /** `POST /v1/cards/:id/fork`: a sibling variant to the right with a lineage edge; resolves to its id. */
+  async forkCard(id: string): Promise<string | null> {
+    const out = await this.send(`/v1/cards/${encodeURIComponent(id)}/fork`, "POST", { idempotencyKey: newKey() });
+    return isObj(out) && typeof out.id === "string" ? out.id : null;
   }
 
   /** Raw raster upload → `/a/<id>.<ext>`, or null when offline or rejected. */

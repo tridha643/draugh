@@ -14,13 +14,14 @@ import {
   makeMark,
 } from "../../test/fakes.ts";
 import type { Caller, LintReport } from "../domain/api.ts";
-import { baseVersionOf, type CardRecord, type MarkRecord } from "../domain/board.ts";
+import { baseVersionOf, forkCardId, type CardRecord, type MarkRecord } from "../domain/board.ts";
 import { MAX_CARD_BYTES, PART_TEXT_CAP } from "../domain/limits.ts";
 import { toApiErrorEnvelope } from "../ports/errors.ts";
 import { loadTriSiteRules, validateDesign } from "../adapters/linter/ds-validate.ts";
 import {
   WELCOME_CARD_HTML,
   deleteCard,
+  forkCard,
   getBoardSnapshot,
   getCardHistory,
   getCardPng,
@@ -429,5 +430,86 @@ describe("control/cards getCardPng", () => {
     expect(await run(getCardPng(cid("nope")))).toBeNull();
     capture.status = "offline";
     expect((await fail(getCardPng(cid("a"))))._tag).toBe("UnavailableError");
+  });
+});
+
+describe("control/cards forkCard", () => {
+  const source = makeCard("hero", {
+    kind: "html",
+    title: "Hero",
+    content: DIRTY_HTML,
+    frame: { x: 10, y: 20, w: 300, h: 200, zIndex: 2 },
+  });
+
+  it("copies the source beside it with a lineage edge, publishes card.written, and replays the key", async () => {
+    const { run, git, bus, linter } = harness({ cards: [source] });
+    const view = await run(forkCard({ sourceId: cid("hero"), idempotencyKey: "f1" }, agentCaller));
+    const id = forkCardId(cid("hero"), agentCaller.instance, "f1");
+    expect(view).toMatchObject({
+      id,
+      kind: "html",
+      title: "Hero variant",
+      frame: { x: 342, y: 20, w: 300, h: 200, zIndex: 2 },
+      userFeedback: [],
+    });
+    expect((await run(git.shape.getCard(id)))?.content).toBe(DIRTY_HTML);
+    expect((await run(git.shape.snapshot())).edges).toEqual([{ from: "hero", to: id }]);
+    expect(bus.log.map((e) => [e.type, e.cardId])).toEqual([["card.written", id]]);
+    expect(linter.calls).toEqual([]);
+    const [latest] = (await run(getCardHistory(id, {}))) ?? [];
+    expect(latest?.message).toBe(`fork hero -> ${id}`);
+    const replay = await run(forkCard({ sourceId: cid("hero"), idempotencyKey: "f1" }, agentCaller));
+    expect(replay).toMatchObject({ id, rev: 1, seq: view.seq });
+  });
+
+  it("honors id, title, frame, content, and commit message overrides", async () => {
+    const { run, git } = harness({ cards: [source] });
+    const frame = { x: 0, y: 900, w: 10, h: 10, zIndex: 0 };
+    const view = await run(
+      forkCard(
+        {
+          sourceId: cid("hero"),
+          id: cid("hero-b"),
+          title: "B",
+          content: CLEAN_HTML,
+          frame,
+          commitMessage: "try b",
+          idempotencyKey: "f2",
+        },
+        agentCaller,
+      ),
+    );
+    expect(view).toMatchObject({ id: "hero-b", title: "B", frame });
+    expect((await run(git.shape.getCard(cid("hero-b"))))?.content).toBe(CLEAN_HTML);
+    const [latest] = (await run(getCardHistory(cid("hero-b"), {}))) ?? [];
+    expect(latest?.message).toBe("try b");
+  });
+
+  it("lints overridden agent html, skips lint for humans, and 413s oversize content", async () => {
+    const { run, fail, linter } = harness({ cards: [source] });
+    const lint = await fail(
+      forkCard({ sourceId: cid("hero"), content: DIRTY_HTML, idempotencyKey: "f3" }, agentCaller),
+    );
+    expect(lint._tag).toBe("DesignLintFailedError");
+    expect(linter.calls).toHaveLength(1);
+    const human = await run(
+      forkCard({ sourceId: cid("hero"), content: DIRTY_HTML, idempotencyKey: "f4" }, humanCaller),
+    );
+    expect(human.rev).toBe(1);
+    expect(linter.calls).toHaveLength(1);
+    const big = await fail(
+      forkCard({ sourceId: cid("hero"), content: "a".repeat(MAX_CARD_BYTES + 1), idempotencyKey: "f5" }, agentCaller),
+    );
+    expect(big._tag).toBe("PayloadTooLargeError");
+  });
+
+  it("404s for an unknown source and 403s without write scope", async () => {
+    const { fail, bus } = harness();
+    const missing = await fail(forkCard({ sourceId: cid("nope"), idempotencyKey: "f6" }, agentCaller));
+    expect(missing).toMatchObject({ _tag: "NotFoundError", message: "card nope not found" });
+    expect((await fail(forkCard({ sourceId: cid("nope"), idempotencyKey: "f7" }, readOnly))).message).toContain(
+      `"write" scope`,
+    );
+    expect(bus.log).toEqual([]);
   });
 });

@@ -254,6 +254,38 @@ describe("adapters/git/store", () => {
     expect(await run(store.snapshot())).toMatchObject({ palette: "light", seq: 1 });
   });
 
+  it("connects and disconnects one edge per commit, skipping no-ops, and survives reload", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const edge = { from: cid("a"), to: cid("b") };
+    expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 1 });
+    expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 1 });
+    expect(await run(store.setEdge({ from: cid("a"), to: cid("c") }, false, agent))).toEqual({ edges: [edge], seq: 1 });
+    expect((await run((await open(dir)).snapshot())).edges).toEqual([edge]);
+    expect(await run(store.setEdge(edge, false, agent))).toEqual({ edges: [], seq: 2 });
+    expect(gitLog(dir, "board.json")).toEqual(["disconnect a -> b", "connect a -> b"]);
+  });
+
+  it("stores agent primitives in board.json and defaults to none for older boards", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    expect((await run(store.snapshot())).agentPrimitives).toEqual([]);
+    const rect = {
+      id: "p1",
+      kind: "rect",
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      color: "#2f3cff",
+      author: agent,
+    } as const;
+    expect(await run(store.setAgentPrimitives([rect], agent))).toBe(1);
+    expect((await run(store.snapshot())).agentPrimitives).toEqual([rect]);
+    expect((await run((await open(dir)).snapshot())).agentPrimitives).toEqual([rect]);
+    expect(gitLog(dir, "board.json")).toEqual(["canvas draw"]);
+  });
+
   it("serializes concurrent writes into distinct seqs and commits", async () => {
     const dir = tempBoard();
     const store = await open(dir);

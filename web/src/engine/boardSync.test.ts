@@ -14,6 +14,29 @@ const wire = {
 };
 
 describe("boardSync", () => {
+  it("reads typed X media (https only) and picked elements from marks", () => {
+    const post = toXPost({
+      url: "https://x.com/a/status/1",
+      text: "t",
+      media: [
+        { type: "video", url: "https://video.twimg.com/v.mp4", poster: "https://pbs.twimg.com/v.jpg" },
+        { type: "video", url: "https://video.twimg.com/w.mp4", poster: "data:image/png;base64,x" },
+        { type: "photo", url: "https://pbs.twimg.com/p.jpg" },
+        { type: "photo", url: "javascript:alert(1)" },
+        { type: "gif", url: "https://video.twimg.com/g.mp4" },
+      ],
+    });
+    expect(post?.media).toEqual([
+      { type: "video", url: "https://video.twimg.com/v.mp4", poster: "https://pbs.twimg.com/v.jpg" },
+      { type: "video", url: "https://video.twimg.com/w.mp4" },
+      { type: "photo", url: "https://pbs.twimg.com/p.jpg" },
+    ]);
+    expect(toXPost({ url: "u", text: "t" })).not.toHaveProperty("media");
+    const element = { selector: "main > p", tag: "p", textSnippet: "x", outerHtmlSnippet: "<p>x</p>" };
+    expect(toMark({ id: "m1", text: "", target: { cardId: "hero", x: 0, y: 0, w: 1, h: 1, element } })?.element).toEqual(element);
+    expect(toMark({ id: "m1", text: "", target: { cardId: "hero", element: { selector: "" } } })).not.toHaveProperty("element");
+  });
+
   it("normalizes boardListView into a local board", () => {
     const { board, palette } = normalizeBoard(wire);
     expect(palette).toBe("black");

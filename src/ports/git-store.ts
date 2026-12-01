@@ -1,6 +1,7 @@
 import { Context, type Effect } from "effect";
 import type { CardRevision, PatchFrameRequest } from "../domain/api.ts";
 import type {
+  AgentPrimitive,
   BaseVersion,
   BoardState,
   CardId,
@@ -59,6 +60,17 @@ export interface GitBoardStoreShape {
   readonly getMark: (id: MarkId) => Effect.Effect<MarkRecord | null, InternalError>;
   readonly nextMarkId: () => Effect.Effect<MarkId, InternalError>;
   readonly setPalette: (palette: Palette, author: InstanceId) => Effect.Effect<number, InternalError>;
+  /** Adds (`connect: true`) or removes one lineage edge in one commit; a no-op skips the commit and keeps `seq`. */
+  readonly setEdge: (
+    edge: Edge,
+    connect: boolean,
+    author: InstanceId,
+  ) => Effect.Effect<{ readonly edges: ReadonlyArray<Edge>; readonly seq: number }, InternalError>;
+  /** Replaces every agent canvas primitive in one commit and returns the new `seq`. */
+  readonly setAgentPrimitives: (
+    primitives: ReadonlyArray<AgentPrimitive>,
+    author: InstanceId,
+  ) => Effect.Effect<number, InternalError>;
 }
 
 export class GitBoardStore extends Context.Service<GitBoardStore, GitBoardStoreShape>()(

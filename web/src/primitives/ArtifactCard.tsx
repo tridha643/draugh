@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
-import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore } from "../engine/bridge";
+import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type PickedElement } from "../engine/bridge";
 import { cardPngUrl, sandboxUrl } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
 import type { Card, Palette } from "../types";
@@ -38,11 +38,17 @@ function frameSource(card: Card, palette: Palette): { src?: string; srcdoc?: str
   return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette) };
 }
 
-function useLiveFrame(card: Card, onHeight: (h: number) => void) {
+interface FrameHandlers {
+  readonly onHeight: (h: number) => void;
+  readonly onPicked: (picked: PickedElement) => void;
+  readonly onInspectCancel: () => void;
+}
+
+function useLiveFrame(card: Card, handlers: FrameHandlers) {
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const heightRef = useRef(onHeight);
-  heightRef.current = onHeight;
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -61,7 +67,9 @@ function useLiveFrame(card: Card, onHeight: (h: number) => void) {
     const onMessage = (e: MessageEvent): void => {
       if (e.source !== frame.contentWindow) return;
       const msg = parseBridgeMessage(e.data);
-      if (msg) runBridgeMessage(msg, (h) => heightRef.current(h));
+      if (msg?.kind === "picked") handlersRef.current.onPicked(msg);
+      else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
+      else if (msg) runBridgeMessage(msg, (h) => handlersRef.current.onHeight(h));
     };
     window.addEventListener("message", onMessage);
     return () => {
@@ -82,7 +90,7 @@ function useLiveFrame(card: Card, onHeight: (h: number) => void) {
     else if (source.src) frame.src = source.src;
   }, [card.id, card.rev, card.url, card.srcdoc]);
 
-  return hostRef;
+  return { hostRef, frameRef };
 }
 
 interface ArtifactCardProps {
@@ -92,19 +100,44 @@ interface ArtifactCardProps {
   readonly engaged: boolean;
   /** Camera is zoomed out far enough that a 2× PNG reads the same as the live artifact. */
   readonly farAway: boolean;
+  /** The live iframe takes pointer input and answers clicks with `desk:element-picked`. */
+  readonly inspecting: boolean;
   readonly onExpand: (id: string) => void;
+  readonly onInspect: (id: string | null) => void;
+  readonly onPicked: (id: string, picked: PickedElement) => void;
+  readonly onFork: (id: string) => void;
 }
 
 export const LOD_ZOOM = 0.3;
 
 /** Bare floating mono label + sandboxed live artifact; hover reveals Live↔PNG and Deep Dive toggles. */
-export const ArtifactCard = memo(function ArtifactCard({ card, rank, selected, engaged, farAway, onExpand }: ArtifactCardProps): ReactElement {
+export const ArtifactCard = memo(function ArtifactCard({
+  card,
+  rank,
+  selected,
+  engaged,
+  farAway,
+  inspecting,
+  onExpand,
+  onInspect,
+  onPicked,
+  onFork,
+}: ArtifactCardProps): ReactElement {
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
-  const hostRef = useLiveFrame(card, (h) => contentHeights.set(card.id, h));
+  const { hostRef, frameRef } = useLiveFrame(card, {
+    onHeight: (h) => contentHeights.set(card.id, h),
+    onPicked: (picked) => onPicked(card.id, picked),
+    onInspectCancel: () => onInspect(null),
+  });
   const hasPng = !card.srcdoc && !pngFailed;
-  const showPng = hasPng && (forcePng || farAway);
+  const showPng = hasPng && !inspecting && (forcePng || farAway);
+  const canInspect = card.kind === "html";
   const { x, y, w, h } = card.frame;
+
+  useEffect(() => {
+    frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
+  }, [frameRef, inspecting]);
 
   return (
     <div
@@ -112,6 +145,7 @@ export const ArtifactCard = memo(function ArtifactCard({ card, rank, selected, e
       data-card-id={card.id}
       data-selected={selected || undefined}
       data-engaged={engaged || undefined}
+      data-inspecting={inspecting || undefined}
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
@@ -127,6 +161,15 @@ export const ArtifactCard = memo(function ArtifactCard({ card, rank, selected, e
               onClick={() => setForcePng((v) => !v)}
             />
           )}
+          {canInspect && (
+            <IconButton
+              icon="inspect"
+              label={inspecting ? "Stop inspecting" : "Inspect element"}
+              active={inspecting}
+              onClick={() => onInspect(inspecting ? null : card.id)}
+            />
+          )}
+          <IconButton icon="fork" label="Fork variant" onClick={() => onFork(card.id)} />
           <IconButton icon="expand" label="Deep dive" onClick={() => onExpand(card.id)} />
         </span>
       </div>

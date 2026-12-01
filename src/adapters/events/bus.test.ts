@@ -83,6 +83,30 @@ describe("adapters/events/bus", () => {
     expect(seqs(await take(bus.subscribe(0, null), 4))).toEqual([1, 2, 3, 4]);
   });
 
+  it("fans out ephemeral viewport.focus live without logging or replaying it", async () => {
+    const boardDir = tempDir();
+    const bus = await open({ boardDir });
+    await publishAll(bus, [event(1)]);
+    const fiber = Effect.runFork(Stream.runCollect(Stream.take(bus.subscribe(0, null), 3)));
+    const focus = event(1, { type: "viewport.focus", focus: { cardId: null, bounds: { x: 0, y: 0, w: 1, h: 1 } } });
+    await publishAll(bus, [focus, event(2)]);
+    expect((await run(Fiber.join(fiber))).map((e) => e.type)).toEqual([
+      "card.written",
+      "viewport.focus",
+      "card.written",
+    ]);
+    expect(seqs(await take(bus.subscribe(0, null), 2))).toEqual([1, 2]);
+    expect(readFileSync(join(boardDir, "events.ndjson"), "utf8")).not.toContain("viewport.focus");
+  });
+
+  it("drops live repeats at or below the backlog's last seq", async () => {
+    const bus = await open();
+    await publishAll(bus, [event(1), event(2)]);
+    const fiber = Effect.runFork(Stream.runCollect(Stream.take(bus.subscribe(0, null), 3)));
+    await publishAll(bus, [event(2), event(1), event(3)]);
+    expect(seqs(await run(Fiber.join(fiber)))).toEqual([1, 2, 3]);
+  });
+
   it("keeps only the newest events in the ring buffer", async () => {
     const bus = await open({ bufferSize: 2 });
     await publishAll(bus, [event(1), event(2), event(3)]);

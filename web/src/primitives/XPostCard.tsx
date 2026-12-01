@@ -2,7 +2,7 @@ import { memo, useEffect, useState, type ReactElement } from "react";
 import { toXPost } from "../engine/boardSync";
 import { isSafeHref } from "../engine/bridge";
 import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
-import type { Card, XAuthor, XPost } from "../types";
+import type { Card, XAuthor, XMedia, XPost } from "../types";
 import { IconButton } from "../components/icons";
 
 const X_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}\/(?:status|article)|i\/(?:web\/status|article))\/(\d{5,25})/;
@@ -140,10 +140,16 @@ export const XArticleMarkdown = memo(function XArticleMarkdown({ markdown }: { r
   );
 });
 
+/** Still images for the reader grid: photos and video posters, never a raw mp4 URL in an `<img>`. */
+export function readerImages(post: XPost): string[] {
+  if (post.media) return post.media.flatMap((m) => (m.type === "photo" ? [m.url] : m.poster ? [m.poster] : []));
+  return post.mediaUrls.filter((u) => !/\.(?:mp4|m3u8)(?:\?|$)/i.test(u));
+}
+
 /** Native reader: byline, text with line breaks, media grid, quote, and the article (excerpt, or full body when `full`). */
 export function XReader({ post, full = false }: { readonly post: XPost; readonly full?: boolean }): ReactElement {
   const date = formatDate(post.createdAt);
-  const media = post.mediaUrls.filter(isSafeHref).slice(0, 4);
+  const media = readerImages(post).filter(isSafeHref).slice(0, 4);
   const article = post.article;
   return (
     <div className="x-reader" data-full={full || undefined}>
@@ -187,14 +193,51 @@ interface XPostCardProps {
 }
 
 /** Native X post card: the signed-in 2× X.com shot by default, or the hydrated reader text. No embed, no third-party script. */
+type XMode = "video" | "shot" | "reader";
+
+const MODE_BUTTONS: ReadonlyArray<{ readonly mode: XMode; readonly icon: "play" | "image" | "reader"; readonly label: string }> = [
+  { mode: "video", icon: "play", label: "Video player" },
+  { mode: "shot", icon: "image", label: "2× X snapshot" },
+  { mode: "reader", icon: "reader", label: "Reader text" },
+];
+
+/** Modes this post can show, best first: native video, then the 2× shot, then reader text. */
+export function availableXModes(post: XPost | undefined, shotOk: boolean): XMode[] {
+  if (!post || post.pending) return ["reader"];
+  const modes: XMode[] = [];
+  if (post.media?.some((m) => m.type === "video")) modes.push("video");
+  if (post.snapshot && shotOk) modes.push("shot");
+  modes.push("reader");
+  return modes;
+}
+
+/** Native `<video>`: only interactive once the card is selected, so a first press still drags the card. */
+function XVideo({ media, interactive }: { readonly media: XMedia; readonly interactive: boolean }): ReactElement {
+  return (
+    <video
+      className="x-video"
+      controls
+      playsInline
+      preload="metadata"
+      poster={media.poster}
+      src={media.url}
+      onPointerDown={interactive ? (e) => e.stopPropagation() : undefined}
+    />
+  );
+}
+
 export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpand }: XPostCardProps): ReactElement {
   const post = useXPost(card);
-  const [mode, setMode] = useState<"shot" | "reader">("shot");
+  const [picked, setPicked] = useState<XMode | null>(null);
   const [shotFailed, setShotFailed] = useState(false);
   const { x, y, w, h } = card.frame;
   const href = post && !post.pending && isSafeHref(post.url) ? post.url : null;
-  const shot = !shotFailed ? post?.snapshot : undefined;
-  const showShot = shot !== undefined && mode === "shot";
+  const modes = availableXModes(post, !shotFailed);
+  const mode = picked !== null && modes.includes(picked) ? picked : (modes[0] ?? "reader");
+  const video = post?.media?.find((m) => m.type === "video");
+  const shot = post?.snapshot;
+  const showShot = mode === "shot" && shot !== undefined;
+  const showVideo = mode === "video" && video !== undefined;
   const pending = post?.pending === true;
   return (
     <div
@@ -202,29 +245,27 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
       data-card-id={card.id}
       data-selected={selected || undefined}
       data-pending={pending || undefined}
-      data-x-mode={showShot ? "shot" : "reader"}
+      data-x-mode={mode}
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
         <span className="card-label">{post && !pending ? `x.com/${post.author.handle}` : card.title}</span>
         {!pending && (
           <span className="card-tools">
-            {shot && (
-              <IconButton
-                icon={showShot ? "reader" : "image"}
-                label={showShot ? "Show reader text" : "Show X snapshot"}
-                onClick={() => setMode((m) => (m === "shot" ? "reader" : "shot"))}
-              />
-            )}
+            {modes.length > 1 &&
+              MODE_BUTTONS.filter((b) => modes.includes(b.mode)).map((b) => (
+                <IconButton key={b.mode} icon={b.icon} label={b.label} active={mode === b.mode} onClick={() => setPicked(b.mode)} />
+              ))}
             {onExpand && post && <IconButton icon="expand" label="Deep dive" onClick={() => onExpand(card.id)} />}
             {href && <IconButton icon="external" label="Open on x.com" onClick={() => window.open(href, "_blank", "noopener,noreferrer")} />}
           </span>
         )}
       </div>
       <article className="card-body x-post">
+        {showVideo && <XVideo media={video} interactive={selected} />}
         {showShot && <img className="x-shot" src={shot.url} alt={`X post by @${post?.author.handle ?? "x"}`} draggable={false} onError={() => setShotFailed(true)} />}
-        {!showShot && post && !pending && <XReader post={post} />}
-        {!showShot && (pending || !post) && <p className="x-pending">{pendingLabel(card, post)}</p>}
+        {mode === "reader" && post && !pending && <XReader post={post} />}
+        {mode === "reader" && (pending || !post) && <p className="x-pending">{pendingLabel(card, post)}</p>}
       </article>
     </div>
   );

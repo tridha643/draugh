@@ -1,24 +1,37 @@
 import { Schema } from "effect";
 import {
+  AGENT_PRIMITIVE_KINDS,
   AckStatus,
+  AgentPrimitive,
   BaseVersion,
   CardId,
   CardKind,
   Edge,
+  FILL_STYLES,
   Frame,
+  HexColor,
   InkStroke,
   InstanceId,
   MarkId,
   MarkTarget,
   MarkTone,
   Palette,
+  LINE_ROUTINGS,
   Point,
   RoughShape,
   Scope,
   Seq,
 } from "./board.ts";
 import { MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
-import type { BoardListView, CardDetailView, CardWriteView, MarkSummaryView } from "./views.ts";
+import type {
+  BoardListView,
+  CanvasView,
+  CardDetailView,
+  CardWriteView,
+  EdgesView,
+  FocusView,
+  MarkSummaryView,
+} from "./views.ts";
 
 const Title = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_TITLE_CHARS)));
 const MarkText = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEXT)));
@@ -66,6 +79,68 @@ export const RevertCardRequest = Schema.Struct({
   idempotencyKey: IdempotencyKey,
 });
 type RevertCardRequest = typeof RevertCardRequest.Type;
+
+/** `POST /v1/cards/:id/fork` / `fork_card`: copies the source card (or uses `content`) beside it with a lineage edge. */
+export const ForkCardRequest = Schema.Struct({
+  sourceId: CardId,
+  id: Schema.optionalKey(CardId),
+  title: Schema.optionalKey(Title),
+  content: Schema.optionalKey(Schema.String),
+  frame: Schema.optionalKey(Frame),
+  commitMessage: Schema.optionalKey(Title),
+  idempotencyKey: IdempotencyKey,
+});
+type ForkCardRequest = typeof ForkCardRequest.Type;
+
+const EDGE_ACTIONS = ["connect", "disconnect"] as const;
+
+/** `POST|DELETE /v1/edges` / `connect_cards`: adds or removes one lineage edge. */
+export const ConnectCardsRequest = Schema.Struct({
+  from: CardId,
+  to: CardId,
+  action: Schema.optionalKey(Schema.Literals(EDGE_ACTIONS)),
+});
+type ConnectCardsRequest = typeof ConnectCardsRequest.Type;
+
+const MAX_PRIMITIVES_PER_DRAW = 200;
+
+/** One primitive as an agent sends it: `id`, `color`, and `author` are filled in by the server when absent. */
+const AgentPrimitiveInput = Schema.Struct({
+  id: Schema.optionalKey(AgentPrimitive.fields.id),
+  kind: Schema.Literals(AGENT_PRIMITIVE_KINDS),
+  x: Schema.Finite,
+  y: Schema.Finite,
+  w: Schema.Finite,
+  h: Schema.Finite,
+  text: AgentPrimitive.fields.text,
+  routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
+  fillStyle: Schema.optionalKey(Schema.Literals(FILL_STYLES)),
+  color: Schema.optionalKey(HexColor),
+});
+export type AgentPrimitiveInput = typeof AgentPrimitiveInput.Type;
+
+const CANVAS_ACTIONS = ["add", "clear"] as const;
+
+/** `POST /v1/canvas/primitives` / `canvas_draw`: `add` upserts by id; `clear` removes `ids` (or every primitive). */
+export const CanvasDrawRequest = Schema.Struct({
+  action: Schema.optionalKey(Schema.Literals(CANVAS_ACTIONS)),
+  primitives: Schema.optionalKey(
+    Schema.Array(AgentPrimitiveInput).pipe(Schema.check(Schema.isMaxLength(MAX_PRIMITIVES_PER_DRAW))),
+  ),
+  ids: Schema.optionalKey(Schema.Array(AgentPrimitive.fields.id)),
+});
+type CanvasDrawRequest = typeof CanvasDrawRequest.Type;
+
+const Extent = Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)));
+
+const FocusBounds = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, w: Extent, h: Extent });
+
+/** `POST /v1/viewport/focus` / `focus_viewport`: an ephemeral camera hint for connected browsers. */
+export const FocusViewportRequest = Schema.Struct({
+  cardId: Schema.optionalKey(CardId),
+  bounds: Schema.optionalKey(FocusBounds),
+});
+type FocusViewportRequest = typeof FocusViewportRequest.Type;
 
 export const IngestXRequest = Schema.Struct({
   refs: Schema.Array(Schema.String).pipe(Schema.check(Schema.isLengthBetween(1, 20))),
@@ -147,7 +222,15 @@ export const DESK_EVENT_TYPES = [
   "mark.acked",
   "mark.resolved",
   "palette.changed",
+  "canvas.updated",
+  "viewport.focus",
 ] as const;
+
+/** Fanned out live but never logged, replayed, or counted in `seq`. */
+export const isEphemeralEvent = (event: { readonly type: string }): boolean => event.type === "viewport.focus";
+
+/** `viewport.focus` payload: a card to frame, or a world-space region. */
+const FocusTarget = Schema.Struct({ cardId: Schema.NullOr(CardId), bounds: Schema.NullOr(FocusBounds) });
 
 /** One entry of the monotonic `seq` log, streamed over SSE and replayed with `since`. */
 export const DeskEvent = Schema.Struct({
@@ -157,6 +240,7 @@ export const DeskEvent = Schema.Struct({
   at: Schema.String,
   cardId: Schema.NullOr(CardId),
   markId: Schema.NullOr(MarkId),
+  focus: Schema.optionalKey(FocusTarget),
 });
 export type DeskEvent = typeof DeskEvent.Type;
 
@@ -242,6 +326,10 @@ export interface DeskApiHandlers {
   readonly revertCard: (req: RevertCardRequest, caller: Caller) => Promise<CardWriteView>;
   /** Human-only. */
   readonly deleteCard: (id: CardId, caller: Caller) => Promise<DeleteCardResponse>;
+  readonly forkCard: (req: ForkCardRequest, caller: Caller) => Promise<CardWriteView>;
+  readonly connectCards: (req: ConnectCardsRequest, caller: Caller) => Promise<EdgesView>;
+  readonly drawCanvas: (req: CanvasDrawRequest, caller: Caller) => Promise<CanvasView>;
+  readonly focusViewport: (req: FocusViewportRequest, caller: Caller) => Promise<FocusView>;
   readonly ingestX: (req: IngestXRequest, caller: Caller) => Promise<IngestXResponse>;
   readonly listMarks: (query: ListMarksQuery, caller: Caller) => Promise<MarkPage>;
   readonly getMarkCropPng: (id: MarkId) => Promise<Uint8Array | null>;
@@ -369,6 +457,13 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/cards/{id}/frame": { patch: op("write", "Partial frame and lineage edge update") },
     "/v1/cards/{id}/history": { get: op("read", "Git revisions with commit SHAs and timestamps") },
     "/v1/cards/revert": { post: op("write", "Idempotent revert of a card to a prior commit") },
+    "/v1/cards/{id}/fork": { post: op("write", "Fork a card into a sibling variant with a lineage edge") },
+    "/v1/edges": {
+      post: op("write", "Connect two cards with a lineage edge"),
+      delete: op("write", "Remove the lineage edge between two cards"),
+    },
+    "/v1/canvas/primitives": { post: op("write", "Add or clear agent canvas primitives (frames, shapes, labels)") },
+    "/v1/viewport/focus": { post: op("read", "Ask connected browsers to focus the camera on a card or region") },
     "/v1/ingest/x": { post: op("ingest", "Hydrate x.com posts, articles, or threads into x-post cards") },
     "/v1/marks": {
       get: op("read", "Red-pen marks filtered by status, card, and since cursor"),
@@ -416,6 +511,12 @@ ${UNTRUSTED_CONTENT_FENCE}
   - 422 design_lint_failed: fix every issues[] entry by following nextSteps[], then retry.
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once.
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
+
+## Canvas
+- POST /v1/cards/{id}/fork {idempotencyKey} places a variant to the right with a lineage edge.
+- POST /v1/edges {from,to} connects two cards; DELETE /v1/edges {from,to} disconnects them.
+- POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
+- POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
 `;
 
 export const DESIGN_GUIDE_MARKDOWN = `# Desk HTML card guide (tri-site + void)
