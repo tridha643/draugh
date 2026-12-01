@@ -1,4 +1,7 @@
-import type { Frame, MarkNoteData, Point } from "../types";
+import rough from "roughjs";
+import type { Options } from "roughjs/bin/core";
+import type { RoughGenerator } from "roughjs/bin/generator";
+import type { Edge, Frame, MarkNoteData, Point } from "../types";
 
 export type Side = "left" | "right" | "top" | "bottom";
 
@@ -100,39 +103,181 @@ export function noteLeader(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">):
   return { from, to };
 }
 
+// ── card-bound edge geometry ────────────────────────────────────────────────
+
+/** The routing, style and bend fields that shape a card-bound edge; absent routing is `curved`, absent style `smooth`. */
+export type EdgeLook = Pick<Edge, "routing" | "style" | "bend">;
+
+export interface EdgeGeometry {
+  readonly d: string;
+  readonly start: Point;
+  readonly end: Point;
+  /** Point the arrowhead's final tangent comes from. */
+  readonly tangentFrom: Point;
+  /** On-path midpoint: where the bend handle sits. */
+  readonly mid: Point;
+  /** Polyline tracing the path, for hit-testing. */
+  readonly samples: readonly Point[];
+}
+
 const EDGE_SAMPLES = 24;
 
-/** Distance from `p` to a lineage connector's cubic, sampled as a polyline. */
-export function connectorDistance(c: Connector, p: Point): number {
+const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
+const sampleCurve = (at: (t: number) => Point): Point[] => Array.from({ length: EDGE_SAMPLES + 1 }, (_, i) => at(i / EDGE_SAMPLES));
+const pathThrough = (pts: readonly Point[]): string => pts.map((p, i) => `${i === 0 ? "M" : "L"} ${fmt(p.x)} ${fmt(p.y)}`).join(" ");
+
+const cubicAt = (c: Connector, t: number): Point => {
+  const u = 1 - t;
+  return {
+    x: u * u * u * c.start.x + 3 * u * u * t * c.c1.x + 3 * u * t * t * c.c2.x + t * t * t * c.end.x,
+    y: u * u * u * c.start.y + 3 * u * u * t * c.c1.y + 3 * u * t * t * c.c2.y + t * t * t * c.end.y,
+  };
+};
+
+const quadAt = (a: Point, c: Point, b: Point, t: number): Point => {
+  const u = 1 - t;
+  return { x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y };
+};
+
+/** Facing-side anchors both the bent curve and the elbow hang from. */
+function facingAnchors(from: Frame, to: Frame): { start: Point; end: Point; horizontal: boolean } {
+  const [sa, sb] = facingSides(from, to);
+  return { start: sideAnchor(from, sa), end: sideAnchor(to, sb), horizontal: sa === "left" || sa === "right" };
+}
+
+function straightEdge(from: Frame, to: Frame): EdgeGeometry {
+  const start = anchorOnBoundary(from, center(to));
+  const end = anchorOnBoundary(to, center(from));
+  return { d: pathThrough([start, end]), start, end, tangentFrom: start, mid: midpoint(start, end), samples: [start, end] };
+}
+
+/** Orthogonal route between facing sides; `bend` slides the middle segment along the travel axis. */
+function elbowEdge(from: Frame, to: Frame, bend: Point): EdgeGeometry {
+  const { start, end, horizontal } = facingAnchors(from, to);
+  const m = midpoint(start, end);
+  const pts = horizontal
+    ? [start, { x: m.x + bend.x, y: start.y }, { x: m.x + bend.x, y: end.y }, end]
+    : [start, { x: start.x, y: m.y + bend.y }, { x: end.x, y: m.y + bend.y }, end];
+  const corner = pts[2]!;
+  const tangentFrom = samePoint(corner, end) ? pts[1]! : corner;
+  const mid = horizontal ? { x: m.x + bend.x, y: m.y } : { x: m.x, y: m.y + bend.y };
+  return { d: pathThrough(pts), start, end, tangentFrom, mid, samples: pts };
+}
+
+/** Quadratic through `straight midpoint + bend` at t = 0.5, so its control point is `midpoint + 2·bend`. */
+function bentEdge(from: Frame, to: Frame, bend: Point): EdgeGeometry {
+  const { start, end } = facingAnchors(from, to);
+  const m = midpoint(start, end);
+  const c = { x: m.x + 2 * bend.x, y: m.y + 2 * bend.y };
+  const d = `M ${fmt(start.x)} ${fmt(start.y)} Q ${fmt(c.x)} ${fmt(c.y)} ${fmt(end.x)} ${fmt(end.y)}`;
+  const tangentFrom = samePoint(c, end) ? start : c;
+  return { d, start, end, tangentFrom, mid: { x: m.x + bend.x, y: m.y + bend.y }, samples: sampleCurve((t) => quadAt(start, c, end, t)) };
+}
+
+function autoCurveEdge(from: Frame, to: Frame): EdgeGeometry {
+  const c = lineagePath(from, to);
+  return { d: c.d, start: c.start, end: c.end, tangentFrom: c.c2, mid: cubicAt(c, 0.5), samples: sampleCurve((t) => cubicAt(c, t)) };
+}
+
+/** Shaft geometry of a card-bound edge for its routing: straight, elbow, manually bent curve, or the auto curve. */
+export function edgeGeometry(from: Frame, to: Frame, look: EdgeLook = {}): EdgeGeometry {
+  const routing = look.routing ?? "curved";
+  if (routing === "straight") return straightEdge(from, to);
+  if (routing === "elbow") return elbowEdge(from, to, look.bend ?? { x: 0, y: 0 });
+  return look.bend ? bentEdge(from, to, look.bend) : autoCurveEdge(from, to);
+}
+
+/** `bend` that puts the edge's midpoint at world point `p`: its offset from the straight midpoint of the anchors. */
+export function edgeBendAt(from: Frame, to: Frame, p: Point): Point {
+  const { start, end } = facingAnchors(from, to);
+  const m = midpoint(start, end);
+  return { x: p.x - m.x, y: p.y - m.y };
+}
+
+/** Distance from `p` to a polyline. */
+export function polylineDistance(points: readonly Point[], p: Point): number {
   let best = Infinity;
-  let prev = c.start;
-  for (let i = 1; i <= EDGE_SAMPLES; i++) {
-    const t = i / EDGE_SAMPLES;
-    const u = 1 - t;
-    const q = {
-      x: u * u * u * c.start.x + 3 * u * u * t * c.c1.x + 3 * u * t * t * c.c2.x + t * t * t * c.end.x,
-      y: u * u * u * c.start.y + 3 * u * u * t * c.c1.y + 3 * u * t * t * c.c2.y + t * t * t * c.end.y,
-    };
-    const vx = q.x - prev.x;
-    const vy = q.y - prev.y;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const vx = b.x - a.x;
+    const vy = b.y - a.y;
     const len2 = vx * vx + vy * vy;
-    const k = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - prev.x) * vx + (p.y - prev.y) * vy) / len2));
-    best = Math.min(best, Math.hypot(p.x - (prev.x + k * vx), p.y - (prev.y + k * vy)));
-    prev = q;
+    const k = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / len2));
+    best = Math.min(best, Math.hypot(p.x - (a.x + k * vx), p.y - (a.y + k * vy)));
   }
   return best;
 }
 
-/** Id of the lineage edge whose connector passes within `tolerance` of `p`, nearest first. */
-export function edgeAt(frames: ReadonlyMap<string, Frame>, edges: readonly { readonly id: string; readonly from: string; readonly to: string }[], p: Point, tolerance: number): string | null {
+type EdgeRef = Pick<Edge, "id" | "from" | "to"> & EdgeLook;
+
+/** Id of the lineage edge whose drawn path passes within `tolerance` of `p`, nearest first. */
+export function edgeAt(frames: ReadonlyMap<string, Frame>, edges: readonly EdgeRef[], p: Point, tolerance: number): string | null {
   let hit: string | null = null;
   let bestD = tolerance;
   for (const e of edges) {
     const a = frames.get(e.from);
     const b = frames.get(e.to);
     if (!a || !b) continue;
-    const d = connectorDistance(lineagePath(a, b), p);
+    const d = polylineDistance(edgeGeometry(a, b, e).samples, p);
     if (d <= bestD) [hit, bestD] = [e.id, d];
   }
   return hit;
+}
+
+// ── edge rendering: smooth vector or sketchy roughjs ────────────────────────
+
+export interface EdgePaths {
+  readonly shaft: string;
+  readonly head: string;
+  readonly mid: Point;
+}
+
+let roughGenerator: RoughGenerator | null = null;
+const roughGen = (): RoughGenerator => (roughGenerator ??= rough.generator());
+
+/** Deterministic non-zero 31-bit roughjs seed from an edge id (FNV-1a), so a sketchy edge never re-jitters. */
+export function edgeSeed(id: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
+  return (h >>> 1) || 1;
+}
+
+/** Every stroke set of the given drawables joined into one path `d`, so a sketchy edge stays two `<path>`s. */
+function roughD(g: RoughGenerator, drawables: readonly ReturnType<RoughGenerator["line"]>[]): string {
+  return drawables.flatMap((dr) => dr.sets.map((set) => g.opsToPath(set, 2))).join(" ");
+}
+
+/** Knots a sketchy curve is drawn through: every quarter of the sampled curve, as Excalidraw does for curved arrows. */
+const CURVE_KNOT_STRIDE = EDGE_SAMPLES / 4;
+
+/** Hand-drawn shaft: `curve` through a few knots for curved routes, `linearPath` for straight and elbow polylines. */
+function roughShaft(g: RoughGenerator, samples: readonly Point[], opts: Options) {
+  const sampled = samples.length > EDGE_SAMPLES;
+  const knots = sampled ? samples.filter((_, i) => i % CURVE_KNOT_STRIDE === 0) : samples;
+  const pts = knots.map((p): [number, number] => [p.x, p.y]);
+  return sampled ? g.curve(pts, opts) : g.linearPath(pts, opts);
+}
+
+/** Rough barbs read smaller than a crisp chevron of the same length, so sketchy heads draw larger. */
+const SKETCHY_HEAD_SCALE = 1.6;
+
+function sketchyPaths(geo: EdgeGeometry, seed: number, chevron: number): EdgePaths {
+  const g = roughGen();
+  const headSize = chevron * SKETCHY_HEAD_SCALE;
+  const opts: Options = { seed, roughness: 1.1, bowing: 1.2, stroke: "currentColor" };
+  const angle = Math.atan2(geo.end.y - geo.tangentFrom.y, geo.end.x - geo.tangentFrom.x);
+  const barbs = [-1, 1].map((sign) => {
+    const a = angle + Math.PI - (sign * Math.PI) / 7;
+    return g.line(geo.end.x, geo.end.y, geo.end.x + Math.cos(a) * headSize, geo.end.y + Math.sin(a) * headSize, opts);
+  });
+  return { shaft: roughD(g, [roughShaft(g, geo.samples, opts)]), head: roughD(g, barbs), mid: geo.mid };
+}
+
+/** Shaft + arrowhead path data of a card-bound edge in its routing and style. */
+export function edgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook, headSize: number): EdgePaths {
+  const geo = edgeGeometry(from, to, edge);
+  if (edge.style === "sketchy") return sketchyPaths(geo, edgeSeed(edge.id), headSize);
+  return { shaft: geo.d, head: arrowHead(geo.end, geo.tangentFrom, headSize), mid: geo.mid };
 }

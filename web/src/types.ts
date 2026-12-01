@@ -76,10 +76,21 @@ export interface Card {
   readonly srcdoc?: string;
 }
 
+/** `smooth` crisp vector stroke or `sketchy` hand-drawn `roughjs` stroke. */
+export type ArrowStyle = "smooth" | "sketchy";
+
 export interface Edge {
   readonly id: string;
   readonly from: string;
   readonly to: string;
+  /** Absent means `smooth`. */
+  readonly style?: ArrowStyle;
+  /** Absent means `curved`. */
+  readonly routing?: LineRouting;
+  /** Hex color override; absent means the palette's lineage color. */
+  readonly color?: string;
+  /** Curve midpoint offset from the straight midpoint of the two card anchors; survives either card moving. */
+  readonly bend?: Point;
 }
 
 export type MarkStatus = "open" | "seen" | "working" | "addressed" | "resolved";
@@ -151,6 +162,8 @@ export type InkShape =
       readonly curve?: Point;
       /** Line / arrow only: absent means straight, or curved when `curve` is set. */
       readonly routing?: LineRouting;
+      /** Line / arrow only: absent means `sketchy`. */
+      readonly strokeStyle?: ArrowStyle;
     })
   | (InkBase & { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly size: number });
 

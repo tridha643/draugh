@@ -9,6 +9,7 @@ import {
   SCOPES,
   TweetId,
   baseVersionOf,
+  toggledEdges,
   type CardRecord,
   type Edge,
   type Frame,
@@ -248,12 +249,10 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
     }),
   setEdge: (edge, connect) =>
     Effect.sync(() => {
-      const present = state.edges.some((e) => e.from === edge.from && e.to === edge.to);
-      if (present !== connect) {
+      const edges = toggledEdges(state.edges, edge, connect);
+      if (edges !== null) {
         state.seq += 1;
-        state.edges = connect
-          ? [...state.edges, edge]
-          : state.edges.filter((e) => e.from !== edge.from || e.to !== edge.to);
+        state.edges = edges;
       }
       return { edges: state.edges, seq: state.seq };
     }),

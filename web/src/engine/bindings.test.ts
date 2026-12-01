@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchorOnBoundary, arrowHead, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset, edgeAt } from "./bindings";
+import { anchorOnBoundary, arrowHead, edgeAt, edgeBendAt, edgeGeometry, edgePaths, edgeSeed, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset, polylineDistance } from "./bindings";
 
 const a = { x: 0, y: 0, w: 200, h: 100 };
 const right = { x: 400, y: 20, w: 100, h: 100 };
@@ -79,5 +79,166 @@ describe("edgeAt", () => {
     expect(edgeAt(frames, edges, { x: 250, y: 50 }, 4)).toBe("a->b");
     expect(edgeAt(frames, edges, { x: 250, y: 200 }, 4)).toBeNull();
     expect(edgeAt(frames, [{ id: "x", from: "a", to: "gone" }], { x: 250, y: 50 }, 4)).toBeNull();
+  });
+});
+
+const moveCard = (f: typeof a, dx: number, dy: number) => ({ ...f, x: f.x + dx, y: f.y + dy });
+const segments = (d: string): number => (d.match(/M/g) ?? []).length;
+
+describe("edgeGeometry routings", () => {
+  it("defaults to the auto cubic, identical to lineagePath", () => {
+    const geo = edgeGeometry(a, right);
+    const legacy = lineagePath(a, right);
+    expect(geo.d).toBe(legacy.d);
+    expect(geo.tangentFrom).toEqual(legacy.c2);
+    expect(geo.start).toEqual({ x: 200, y: 50 });
+    expect(geo.end).toEqual({ x: 400, y: 70 });
+    expect(geo.mid).toEqual({ x: 300, y: 60 });
+  });
+
+  it("straight runs center-to-center between the card boundaries", () => {
+    const geo = edgeGeometry(a, right, { routing: "straight" });
+    expect(geo.d).toMatch(/^M [\d.]+ [\d.]+ L [\d.]+ [\d.]+$/);
+    expect(geo.start.x).toBe(200);
+    expect(geo.end.x).toBe(400);
+    expect(geo.tangentFrom).toEqual(geo.start);
+    expect(geo.samples).toHaveLength(2);
+  });
+
+  it("elbow goes horizontal-vertical-horizontal between side-by-side cards", () => {
+    const geo = edgeGeometry(a, right, { routing: "elbow" });
+    expect(geo.samples).toEqual([
+      { x: 200, y: 50 },
+      { x: 300, y: 50 },
+      { x: 300, y: 70 },
+      { x: 400, y: 70 },
+    ]);
+    expect(geo.d).toBe("M 200 50 L 300 50 L 300 70 L 400 70");
+    expect(geo.tangentFrom).toEqual({ x: 300, y: 70 });
+    expect(geo.mid).toEqual({ x: 300, y: 60 });
+  });
+
+  it("elbow goes vertical-horizontal-vertical between stacked cards, and a bend slides its middle segment", () => {
+    const geo = edgeGeometry(a, below, { routing: "elbow", bend: { x: 99, y: 20 } });
+    expect(geo.samples).toEqual([
+      { x: 100, y: 100 },
+      { x: 100, y: 270 },
+      { x: 100, y: 270 },
+      { x: 100, y: 400 },
+    ]);
+    const slid = edgeGeometry(a, right, { routing: "elbow", bend: { x: -40, y: 99 } });
+    expect(slid.samples[1]).toEqual({ x: 260, y: 50 });
+    expect(slid.mid).toEqual({ x: 260, y: 60 });
+  });
+
+  it("elbow falls back to the earlier corner when the last corner sits on the end", () => {
+    const geo = edgeGeometry(a, right, { routing: "elbow", bend: { x: 100, y: 0 } });
+    expect(geo.samples[2]).toEqual(geo.end);
+    expect(geo.tangentFrom).toEqual({ x: 400, y: 50 });
+  });
+});
+
+describe("edge bend midpoint math", () => {
+  it("passes the curve through straight midpoint + bend, with control point at midpoint + 2·bend", () => {
+    const geo = edgeGeometry(a, right, { bend: { x: 10, y: -40 } });
+    expect(geo.mid).toEqual({ x: 310, y: 20 });
+    expect(geo.tangentFrom).toEqual({ x: 320, y: -20 });
+    expect(geo.d).toBe("M 200 50 Q 320 -20 400 70");
+    const onCurve = geo.samples[12]!;
+    expect(onCurve.x).toBeCloseTo(310);
+    expect(onCurve.y).toBeCloseTo(20);
+  });
+
+  it("edgeBendAt inverts the midpoint, so dropping the handle at p puts the curve through p", () => {
+    const p = { x: 333, y: -12 };
+    const bend = edgeBendAt(a, right, p);
+    expect(bend).toEqual({ x: 33, y: -72 });
+    expect(edgeGeometry(a, right, { bend }).mid).toEqual(p);
+    expect(edgeGeometry(a, right, { routing: "curved", bend }).mid).toEqual(p);
+  });
+
+  it("stays attached to both card boundaries and keeps its offset when either card moves", () => {
+    const bend = { x: 0, y: -60 };
+    const moved = moveCard(a, -100, 40);
+    const geo = edgeGeometry(moved, right, { bend });
+    expect(geo.start).toEqual({ x: 100, y: 90 });
+    expect(geo.end).toEqual({ x: 400, y: 70 });
+    expect(geo.mid).toEqual({ x: 250, y: 80 - 60 });
+  });
+
+  it("ignores the bend on straight edges and falls back to the start when the control sits on the end", () => {
+    expect(edgeGeometry(a, right, { routing: "straight", bend: { x: 50, y: 50 } }).d).toBe(edgeGeometry(a, right, { routing: "straight" }).d);
+    const degenerate = edgeGeometry(a, right, { bend: { x: 50, y: 5 } });
+    expect(degenerate.tangentFrom).toEqual(degenerate.start);
+  });
+});
+
+describe("edgePaths styles", () => {
+  const edge = { id: "a->b" };
+
+  it("smooth is one crisp vector shaft plus a chevron head", () => {
+    const paths = edgePaths(a, right, edge, 7);
+    expect(paths.shaft).toBe(lineagePath(a, right).d);
+    expect(paths.head).toBe(arrowHead({ x: 400, y: 70 }, lineagePath(a, right).c2, 7));
+    expect(paths.mid).toEqual({ x: 300, y: 60 });
+    expect(edgePaths(a, right, { ...edge, routing: "elbow" }, 7).shaft).toBe("M 200 50 L 300 50 L 300 70 L 400 70");
+  });
+
+  it("sketchy is a deterministic roughjs double stroke seeded by the edge id", () => {
+    const sketchy = edgePaths(a, right, { ...edge, style: "sketchy" }, 7);
+    const again = edgePaths(a, right, { ...edge, style: "sketchy" }, 7);
+    const other = edgePaths(a, right, { id: "c->d", style: "sketchy" }, 7);
+    expect(sketchy).toEqual(again);
+    expect(sketchy.shaft).not.toBe(other.shaft);
+    expect(sketchy.shaft).not.toBe(edgePaths(a, right, edge, 7).shaft);
+    expect(segments(sketchy.shaft)).toBeGreaterThanOrEqual(2);
+    expect(segments(sketchy.head)).toBeGreaterThanOrEqual(4);
+    expect(sketchy.mid).toEqual({ x: 300, y: 60 });
+  });
+
+  it("sketchy follows every routing and the bend", () => {
+    for (const routing of ["straight", "curved", "elbow"] as const) {
+      expect(edgePaths(a, right, { ...edge, style: "sketchy", routing }, 7).shaft.length).toBeGreaterThan(0);
+    }
+    expect(edgePaths(a, right, { ...edge, style: "sketchy", bend: { x: 0, y: -50 } }, 7).mid).toEqual({ x: 300, y: 10 });
+  });
+
+  it("edgeSeed is a stable positive int", () => {
+    expect(edgeSeed("a->b")).toBe(edgeSeed("a->b"));
+    expect(edgeSeed("a->b")).not.toBe(edgeSeed("b->a"));
+    for (const id of ["", "x", "hero->brief"]) {
+      const seed = edgeSeed(id);
+      expect(Number.isInteger(seed) && seed > 0 && seed < 2 ** 31).toBe(true);
+    }
+  });
+});
+
+describe("edge hit-testing follows the routing", () => {
+  const frames = new Map([
+    ["a", a],
+    ["b", right],
+  ]);
+
+  it("hits the elbow's vertical segment only when routed elbow", () => {
+    const p = { x: 300, y: 55 };
+    expect(edgeAt(frames, [{ id: "e", from: "a", to: "b", routing: "elbow" }], { x: 302, y: 62 }, 3)).toBe("e");
+    expect(edgeAt(frames, [{ id: "e", from: "a", to: "b", routing: "elbow", bend: { x: 60, y: 0 } }], p, 3)).toBeNull();
+  });
+
+  it("hits a bent curve at its new midpoint", () => {
+    const bent = [{ id: "e", from: "a", to: "b", bend: { x: 0, y: -80 } }];
+    expect(edgeAt(frames, bent, { x: 300, y: -20 }, 2)).toBe("e");
+    expect(edgeAt(frames, bent, { x: 300, y: 60 }, 2)).toBeNull();
+  });
+
+  it("polylineDistance measures to the nearest segment", () => {
+    const pts = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+    ];
+    expect(polylineDistance(pts, { x: 5, y: 3 })).toBe(3);
+    expect(polylineDistance(pts, { x: 14, y: 5 })).toBe(4);
+    expect(polylineDistance([{ x: 1, y: 1 }], { x: 0, y: 0 })).toBe(Infinity);
   });
 });

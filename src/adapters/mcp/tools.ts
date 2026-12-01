@@ -536,13 +536,24 @@ const connectCardsTool = defineTool({
   name: "connect_cards",
   title: "Connect cards",
   description:
-    "Draw (connect) or remove (disconnect) a lineage edge from one card to another. Returns every edge after the change plus userFeedback[].",
+    "Draw (connect) or remove (disconnect) a lineage edge from one card to another. Connecting an existing edge restyles it with any style, routing, or color you pass. Returns every edge after the change plus userFeedback[].",
   hints: LOCAL_UPDATE,
   scope: "write",
   input: Schema.Struct({
     from: CardIdArg.annotate({ description: "Card the edge starts at." }),
     to: CardIdArg.annotate({ description: "Card the edge points to." }),
     action: ConnectCardsRequest.fields.action.annotate({ description: "Add or remove the edge.", default: "connect" }),
+    style: ConnectCardsRequest.fields.style.annotate({
+      description: "smooth crisp vector line or sketchy hand-drawn line.",
+      default: "smooth",
+    }),
+    routing: ConnectCardsRequest.fields.routing.annotate({
+      description: "Curved, straight, or elbow (orthogonal) path.",
+      default: "curved",
+    }),
+    color: ConnectCardsRequest.fields.color.annotate({
+      description: "Hex color like #2f3cff; omit for the board default.",
+    }),
   }),
   run: async (a, h, caller) => jsonResult(await h.connectCards(a, caller)),
 });

@@ -12,6 +12,9 @@ import {
   TweetId,
   CARD_KINDS,
   CardRecord,
+  EDGE_STYLES,
+  Edge,
+  LINE_ROUTINGS,
   MARK_STATUSES,
   MARK_TONES,
   MarkRecord,
@@ -26,6 +29,7 @@ import {
   parseInstanceId,
   parseMarkId,
   parseTweetRef,
+  toggledEdges,
 } from "./board.ts";
 
 describe("domain/board", () => {
@@ -202,5 +206,54 @@ describe("domain/board", () => {
     expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, seq: -1 })).toThrow();
     const badPressure = [{ id: "s", points: [{ x: 0, y: 0, pressure: 1.5 }], size: 3 }];
     expect(() => Schema.decodeUnknownSync(MarkRecord)({ ...mark, strokes: badPressure })).toThrow();
+  });
+
+  it("decodes styled edges and keeps bare edges backwards-compatible", () => {
+    expect(EDGE_STYLES).toEqual(["smooth", "sketchy"]);
+    expect(LINE_ROUTINGS).toEqual(["straight", "curved", "elbow"]);
+    const decode = Schema.decodeUnknownSync(Edge);
+    expect(decode({ from: "a", to: "b" })).toEqual({ from: "a", to: "b" });
+    const styled = {
+      from: "a",
+      to: "b",
+      style: "sketchy",
+      routing: "elbow",
+      color: "#2F3CFF",
+      bend: { dx: 4, dy: -8 },
+    };
+    expect(decode(styled)).toEqual(styled);
+    expect(() => decode({ from: "a", to: "b", style: "wobbly" })).toThrow();
+    expect(() => decode({ from: "a", to: "b", routing: "zigzag" })).toThrow();
+    expect(() => decode({ from: "a", to: "b", color: "red" })).toThrow();
+    expect(() => decode({ from: "a", to: "b", bend: { dx: Number.NaN, dy: 0 } })).toThrow();
+  });
+
+  describe("toggledEdges", () => {
+    const ab = { from: CardId.make("a"), to: CardId.make("b") } as Edge;
+    const ac = { from: CardId.make("a"), to: CardId.make("c") } as Edge;
+    const cb = { from: CardId.make("c"), to: CardId.make("b") } as Edge;
+
+    it("adds a new edge and removes an existing one", () => {
+      expect(toggledEdges([ac], ab, true)).toEqual([ac, ab]);
+      expect(toggledEdges([ac, ab, cb], ab, false)).toEqual([ac, cb]);
+    });
+
+    it("returns null for a repeat connect or a missing disconnect", () => {
+      expect(toggledEdges([ab], ab, true)).toBeNull();
+      expect(toggledEdges([ab], ac, false)).toBeNull();
+      expect(toggledEdges([ab], cb, false)).toBeNull();
+    });
+
+    it("restyles an existing edge in place, merging only the look fields it sets", () => {
+      const bent: Edge = { ...ab, routing: "curved", bend: { dx: 10, dy: 20 } };
+      const restyled = toggledEdges([ac, bent, cb], { ...ab, style: "sketchy", color: "#ff0000" }, true);
+      expect(restyled).toEqual([ac, { ...bent, style: "sketchy", color: "#ff0000" }, cb]);
+      expect(toggledEdges([bent], { ...ab, routing: "curved" }, true)).toBeNull();
+      expect(toggledEdges([bent], ab, true)).toBeNull();
+      expect(toggledEdges([bent], { ...ab, routing: "elbow" }, true)).toEqual([{ ...bent, routing: "elbow" }]);
+      expect(toggledEdges([bent], { ...ab, bend: { dx: 10, dy: 21 } }, true)).toEqual([
+        { ...bent, bend: { dx: 10, dy: 21 } },
+      ]);
+    });
   });
 });

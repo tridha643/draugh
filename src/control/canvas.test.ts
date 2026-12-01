@@ -47,6 +47,19 @@ describe("control/canvas connectCards", () => {
     ]);
   });
 
+  it("connects with a style, restyles in place, and keeps the style on a bare re-connect", async () => {
+    const { run, bus } = harness();
+    const styled = { from: cid("a"), to: cid("b"), style: "sketchy", routing: "elbow", color: "#2f3cff" } as const;
+    expect(await run(connectCards(styled, agentCaller))).toMatchObject({ edges: [styled], seq: 4 });
+    expect(await run(connectCards({ from: cid("a"), to: cid("b") }, agentCaller))).toMatchObject({
+      edges: [styled],
+      seq: 4,
+    });
+    const restyled = await run(connectCards({ from: cid("a"), to: cid("b"), routing: "straight" }, agentCaller));
+    expect(restyled).toMatchObject({ edges: [{ ...styled, routing: "straight" }], seq: 5 });
+    expect(bus.log.map((e) => e.seq)).toEqual([4, 5]);
+  });
+
   it("400s on a self edge, 404s on an unknown card, and 403s without write", async () => {
     const { fail, bus } = harness();
     expect(await fail(connectCards({ from: cid("a"), to: cid("a") }, agentCaller))).toMatchObject({

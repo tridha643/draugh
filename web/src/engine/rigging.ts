@@ -1,4 +1,5 @@
 import type { Bounds, Point } from "../types";
+import { arrowHead } from "./bindings";
 
 // ── structural types ────────────────────────────────────────────────────────
 // Structural mirrors of `Card` and `InkShape` so the rig engine works on either the
@@ -44,6 +45,8 @@ export type RigRoughShape = RigShapeBase & {
   /** Line / arrow only: quadratic Bezier control point. */
   readonly curve?: Point;
   readonly routing?: RigLineRouting;
+  /** Line / arrow only: absent means `sketchy`. */
+  readonly strokeStyle?: "smooth" | "sketchy";
 };
 export type RigTextShape = RigShapeBase & { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly size: number };
 export type RigShape = RigStrokeShape | RigRoughShape | RigTextShape;
@@ -159,6 +162,38 @@ export function elbowPoints(s: Pick<RigRoughShape, "x1" | "y1" | "x2" | "y2">): 
 const quadAt = (a: number, c: number, b: number, t: number): number => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b;
 
 const CURVE_SAMPLES = 24;
+
+/** Unrotated point the arrowhead's final tangent comes from: the last elbow corner, the curve control, or the start. */
+export function arrowTangentFrom(s: RigRoughShape): Point {
+  const end = { x: s.x2, y: s.y2 };
+  if (lineRouting(s) === "elbow") {
+    const pts = elbowPoints(s);
+    const corner = pts[2]!;
+    return corner.x === end.x && corner.y === end.y ? pts[1]! : corner;
+  }
+  const c = curveControl(s);
+  return c && (c.x !== end.x || c.y !== end.y) ? c : { x: s.x1, y: s.y1 };
+}
+
+/** Arrowhead barb length: 35% of the chord, capped at 18 world units. */
+export const arrowHeadLength = (s: RigRoughShape): number => Math.min(18, Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.35);
+
+const r2 = (n: number): number => Math.round(n * 100) / 100;
+
+/**
+ * Crisp single-stroke `smooth` path data for a line or arrow: `M L` straight, `M Q` curved, `M H V H` elbow,
+ * plus a vector chevron head for arrows (empty for plain lines).
+ */
+export function smoothLinePaths(s: RigLineShape): { readonly shaft: string; readonly head: string } {
+  const routing = lineRouting(s);
+  const c = curveControl(s);
+  const m = `M ${r2(s.x1)} ${r2(s.y1)}`;
+  let shaft = `${m} L ${r2(s.x2)} ${r2(s.y2)}`;
+  if (routing === "elbow") shaft = `${m} H ${r2((s.x1 + s.x2) / 2)} V ${r2(s.y2)} H ${r2(s.x2)}`;
+  else if (c) shaft = `${m} Q ${r2(c.x)} ${r2(c.y)} ${r2(s.x2)} ${r2(s.y2)}`;
+  const head = s.kind === "arrow" ? arrowHead({ x: s.x2, y: s.y2 }, arrowTangentFrom(s), arrowHeadLength(s)) : "";
+  return { shaft, head };
+}
 
 /** Unrotated polyline that traces the line as drawn: 2 points straight, 4 elbow, sampled Bezier curved. */
 export function linePolyline(s: RigRoughShape): readonly Point[] {

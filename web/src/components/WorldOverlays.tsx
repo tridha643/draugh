@@ -1,7 +1,31 @@
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
-import { arrowHead, lineagePath } from "../engine/bindings";
+import { edgePaths } from "../engine/bindings";
 import type { Guide } from "../engine/interaction";
-import type { Bounds, Card, Edge, Point } from "../types";
+import type { Bounds, Card, Edge, Frame, Point } from "../types";
+
+/** Bend handle radius in screen px. */
+const MID_HANDLE_PX = 5;
+
+/** One card-bound edge: smooth vector or sketchy roughjs shaft + head, recomputed only when its frames or look change. */
+const EdgeView = memo(function EdgeView({ edge, from, to, z, selected }: { edge: Edge; from: Frame; to: Frame; z: number; selected: boolean }): ReactElement {
+  const headSize = 7 / z;
+  const paths = useMemo(() => edgePaths(from, to, edge, headSize), [from, to, edge, headSize]);
+  const strokeW = 1.5 / z;
+  return (
+    <g
+      data-edge-id={edge.id}
+      data-selected={selected || undefined}
+      data-edge-style={edge.style ?? "smooth"}
+      data-routing={edge.routing ?? "curved"}
+      strokeWidth={selected ? strokeW * 1.6 : strokeW}
+      style={edge.color ? { stroke: edge.color } : undefined}
+    >
+      <path data-edge-shaft="" d={paths.shaft} />
+      <path data-edge-arrow="" d={paths.head} />
+      {selected && <circle data-edge-mid={edge.id} className="edge-mid" cx={paths.mid.x} cy={paths.mid.y} r={MID_HANDLE_PX / z} strokeWidth={1.25 / z} />}
+    </g>
+  );
+});
 
 /** System lineage connectors, drawn under the cards. Stroke widths are divided by zoom to stay hairline. */
 export const LineageLayer = memo(function LineageLayer({
@@ -16,21 +40,13 @@ export const LineageLayer = memo(function LineageLayer({
   selectedId?: string | null;
 }): ReactElement {
   const frames = useMemo(() => new Map(cards.map((c) => [c.id, c.frame])), [cards]);
-  const strokeW = 1.5 / z;
-  const headSize = 7 / z;
   return (
     <svg className="layer layer--lineage" aria-hidden="true">
       {edges.map((e) => {
         const a = frames.get(e.from);
         const b = frames.get(e.to);
         if (!a || !b) return null;
-        const path = lineagePath(a, b);
-        return (
-          <g key={e.id} data-edge-id={e.id} data-selected={e.id === selectedId || undefined} strokeWidth={e.id === selectedId ? strokeW * 1.6 : strokeW}>
-            <path data-edge-shaft="" d={path.d} />
-            <path data-edge-arrow="" d={arrowHead(path.end, path.c2, headSize)} />
-          </g>
-        );
+        return <EdgeView key={e.id} edge={e} from={a} to={b} z={z} selected={e.id === selectedId} />;
       })}
     </svg>
   );

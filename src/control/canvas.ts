@@ -18,7 +18,7 @@ const requireCard = (board: BoardState, id: CardId): Effect.Effect<void, NotFoun
     ? Effect.void
     : Effect.fail(new NotFoundError({ message: `card ${id} not found` }));
 
-/** Adds or removes the `from -> to` lineage edge; both cards must exist and differ. */
+/** Adds, restyles, or removes the `from -> to` lineage edge; both cards must exist and differ. */
 export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   if (req.from === req.to) {
@@ -31,11 +31,8 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
   const board = yield* store.snapshot();
   yield* requireCard(board, req.from);
   yield* requireCard(board, req.to);
-  const { edges, seq } = yield* store.setEdge(
-    { from: req.from, to: req.to },
-    req.action !== "disconnect",
-    caller.instance,
-  );
+  const { action, ...edge } = req;
+  const { edges, seq } = yield* store.setEdge(edge, action !== "disconnect", caller.instance);
   if (seq !== board.seq) yield* publishEvent("card.placed", caller, { seq, cardId: req.to, markId: null });
   const view: EdgesView = { edges, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;

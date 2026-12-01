@@ -20,6 +20,7 @@ import {
   baseVersionOf,
   cardExtensionForKind,
   parseInstanceId,
+  toggledEdges,
   type BoardState,
   type CardRecord,
   type MarkId,
@@ -144,15 +145,6 @@ const buildMarksIndex = (marks: ReadonlyArray<MarkRecord>): Map<MarkId, MarkReco
 const nowIso = (): string => new Date().toISOString();
 
 const singleLine = (text: string): string => text.replace(/\s+/g, " ").trim() || "update";
-
-const sameEdge = (a: Edge, b: Edge): boolean => a.from === b.from && a.to === b.to;
-
-/** Edge list after connecting or disconnecting `edge`, or `null` when nothing changes. */
-const toggledEdges = (edges: ReadonlyArray<Edge>, edge: Edge, connect: boolean): ReadonlyArray<Edge> | null => {
-  const present = edges.some((e) => sameEdge(e, edge));
-  if (present === connect) return null;
-  return connect ? [...edges, edge] : edges.filter((e) => !sameEdge(e, edge));
-};
 
 const replaceEdges = (
   edges: ReadonlyArray<Edge>,

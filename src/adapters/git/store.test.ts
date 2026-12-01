@@ -128,6 +128,10 @@ describe("adapters/git/store", () => {
     expect(placed?.frame).toEqual({ x: 40, y: 0, w: 640, h: 480, zIndex: 3 });
     expect((await run(store.snapshot())).edges).toEqual([{ from: "notes", to: "welcome" }]);
 
+    const styled = { from: cid("notes"), to: cid("welcome"), style: "sketchy", bend: { dx: 5, dy: 6 } } as const;
+    await run(store.placeCard(cid("welcome"), { edges: [styled] }, human));
+    expect((await run(store.snapshot())).edges).toEqual([styled]);
+
     await run(store.placeCard(cid("welcome"), { edges: [] }, human));
     expect((await run(store.snapshot())).edges).toEqual([]);
     expect(await run(store.placeCard(cid("ghost"), { x: 1 }, human))).toBeNull();
@@ -264,6 +268,19 @@ describe("adapters/git/store", () => {
     expect((await run((await open(dir)).snapshot())).edges).toEqual([edge]);
     expect(await run(store.setEdge(edge, false, agent))).toEqual({ edges: [], seq: 2 });
     expect(gitLog(dir, "board.json")).toEqual(["disconnect a -> b", "connect a -> b"]);
+  });
+
+  it("restyles an edge in one commit and persists style, routing, color, and bend", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const edge = { from: cid("a"), to: cid("b") };
+    await run(store.setEdge(edge, true, agent));
+    const styled = { ...edge, style: "sketchy", routing: "elbow", color: "#2f3cff" } as const;
+    expect(await run(store.setEdge(styled, true, agent))).toEqual({ edges: [styled], seq: 2 });
+    const bent = { ...styled, routing: "curved", bend: { dx: 12, dy: -30 } } as const;
+    expect(await run(store.setEdge(bent, true, human))).toEqual({ edges: [bent], seq: 3 });
+    expect((await run((await open(dir)).snapshot())).edges).toEqual([bent]);
+    expect(gitLog(dir, "board.json")).toEqual(["connect a -> b", "connect a -> b", "connect a -> b"]);
   });
 
   it("stores agent primitives in board.json and defaults to none for older boards", async () => {

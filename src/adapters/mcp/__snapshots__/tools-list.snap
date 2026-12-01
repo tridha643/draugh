@@ -203,6 +203,41 @@
               "to": {
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "style": {
+                "type": "string",
+                "enum": [
+                  "smooth",
+                  "sketchy"
+                ]
+              },
+              "routing": {
+                "type": "string",
+                "enum": [
+                  "straight",
+                  "curved",
+                  "elbow"
+                ]
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "bend": {
+                "type": "object",
+                "properties": {
+                  "dx": {
+                    "type": "number"
+                  },
+                  "dy": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "dx",
+                  "dy"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -280,6 +315,41 @@
               "to": {
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "style": {
+                "type": "string",
+                "enum": [
+                  "smooth",
+                  "sketchy"
+                ]
+              },
+              "routing": {
+                "type": "string",
+                "enum": [
+                  "straight",
+                  "curved",
+                  "elbow"
+                ]
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "bend": {
+                "type": "object",
+                "properties": {
+                  "dx": {
+                    "type": "number"
+                  },
+                  "dy": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "dx",
+                  "dy"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -693,7 +763,7 @@
   {
     "name": "connect_cards",
     "title": "Connect cards",
-    "description": "Draw (connect) or remove (disconnect) a lineage edge from one card to another. Returns every edge after the change plus userFeedback[].",
+    "description": "Draw (connect) or remove (disconnect) a lineage edge from one card to another. Connecting an existing edge restyles it with any style, routing, or color you pass. Returns every edge after the change plus userFeedback[].",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -721,6 +791,30 @@
           ],
           "description": "Add or remove the edge.",
           "default": "connect"
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "smooth",
+            "sketchy"
+          ],
+          "description": "smooth crisp vector line or sketchy hand-drawn line.",
+          "default": "smooth"
+        },
+        "routing": {
+          "type": "string",
+          "enum": [
+            "straight",
+            "curved",
+            "elbow"
+          ],
+          "description": "Curved, straight, or elbow (orthogonal) path.",
+          "default": "curved"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$",
+          "description": "Hex color like #2f3cff; omit for the board default."
         }
       },
       "required": [

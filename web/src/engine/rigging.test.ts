@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Card, InkShape } from "../types";
 import {
   alignSelection,
+  arrowHeadLength,
+  arrowTangentFrom,
   cursorForRigHandle,
   distributeSelection,
   duplicateInkShapes,
@@ -28,6 +30,7 @@ import {
   selectionBounds,
   setLineRouting,
   shapeBounds,
+  smoothLinePaths,
   translateShape,
   type RigItem,
   type RigLineShape,
@@ -461,5 +464,38 @@ describe("curved / elbow lines and the mid handle", () => {
 
   it("uses a move cursor for the mid handle", () => {
     expect(cursorForRigHandle("mid")).toBe("move");
+  });
+});
+
+describe("smooth arrow rendering", () => {
+  const arrow = { id: "a", seed: 1, kind: "arrow" as const, x1: 0, y1: 0, x2: 100, y2: 50 };
+
+  it("straight is a single M L shaft with a vector chevron head", () => {
+    const { shaft, head } = smoothLinePaths(arrow);
+    expect(shaft).toBe("M 0 0 L 100 50");
+    expect(head).toMatch(/^M [-\d.]+ [-\d.]+ L 100 50 L [-\d.]+ [-\d.]+$/);
+  });
+
+  it("curved is a quadratic through the control point; elbow is M H V H", () => {
+    expect(smoothLinePaths({ ...arrow, routing: "curved", curve: { x: 20, y: 60 } }).shaft).toBe("M 0 0 Q 20 60 100 50");
+    expect(smoothLinePaths({ ...arrow, routing: "elbow" }).shaft).toBe("M 0 0 H 50 V 50 H 100");
+    expect(smoothLinePaths({ ...arrow, x2: 33.333, routing: "elbow" }).shaft).toBe("M 0 0 H 16.67 V 50 H 33.33");
+  });
+
+  it("plain lines get no head", () => {
+    expect(smoothLinePaths({ ...arrow, kind: "line" }).head).toBe("");
+  });
+
+  it("aims the head along the final tangent of each routing", () => {
+    expect(arrowTangentFrom(arrow)).toEqual({ x: 0, y: 0 });
+    expect(arrowTangentFrom({ ...arrow, routing: "curved", curve: { x: 20, y: 60 } })).toEqual({ x: 20, y: 60 });
+    expect(arrowTangentFrom({ ...arrow, routing: "curved", curve: { x: 100, y: 50 } })).toEqual({ x: 0, y: 0 });
+    expect(arrowTangentFrom({ ...arrow, routing: "elbow" })).toEqual({ x: 50, y: 50 });
+    expect(arrowTangentFrom({ ...arrow, x2: 0, routing: "elbow" })).toEqual({ x: 0, y: 0 });
+  });
+
+  it("caps the head at 18 units, else 35% of the chord", () => {
+    expect(arrowHeadLength(arrow)).toBe(18);
+    expect(arrowHeadLength({ ...arrow, x2: 20, y2: 0 })).toBeCloseTo(7);
   });
 });

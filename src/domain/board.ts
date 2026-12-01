@@ -67,9 +67,45 @@ const Extent = Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)));
 export const Frame = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, w: Extent, h: Extent, zIndex: Schema.Int });
 export type Frame = typeof Frame.Type;
 
-/** Lineage connector drawn under cards from `from` to `to`. */
-export const Edge = Schema.Struct({ from: CardId, to: CardId });
+export const LINE_ROUTINGS = ["straight", "curved", "elbow"] as const;
+/** `smooth` crisp vector stroke (lineage default) or `sketchy` hand-drawn `roughjs` stroke. */
+export const EDGE_STYLES = ["smooth", "sketchy"] as const;
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+export const HexColor = Schema.String.pipe(Schema.check(Schema.isPattern(HEX_COLOR_RE)));
+
+/**
+ * Lineage connector drawn under cards from `from` to `to`. Absent `style` is `smooth`, absent `routing` is
+ * `curved`. `bend` offsets the curve's midpoint from the straight midpoint of its two card anchors, so a
+ * bent edge keeps its shape while either card moves.
+ */
+export const Edge = Schema.Struct({
+  from: CardId,
+  to: CardId,
+  style: Schema.optionalKey(Schema.Literals(EDGE_STYLES)),
+  routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
+  color: Schema.optionalKey(HexColor),
+  bend: Schema.optionalKey(Schema.Struct({ dx: Schema.Finite, dy: Schema.Finite })),
+});
 export type Edge = typeof Edge.Type;
+
+const EDGE_LOOK_KEYS = ["style", "routing", "color", "bend"] as const;
+
+const sameEndpoints = (a: Edge, b: Edge): boolean => a.from === b.from && a.to === b.to;
+const sameLook = (a: Edge, b: Edge): boolean =>
+  EDGE_LOOK_KEYS.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+
+/**
+ * Edge list after connecting or disconnecting `edge`, or `null` when nothing changes. Connecting an edge that
+ * already exists merges only the look fields `edge` sets, so a bare re-connect never wipes a human's styling.
+ */
+export const toggledEdges = (edges: ReadonlyArray<Edge>, edge: Edge, connect: boolean): ReadonlyArray<Edge> | null => {
+  const current = edges.find((e) => sameEndpoints(e, edge));
+  if (!connect) return current === undefined ? null : edges.filter((e) => e !== current);
+  if (current === undefined) return [...edges, edge];
+  const merged: Edge = { ...current, ...edge };
+  return sameLook(current, merged) ? null : edges.map((e) => (e === current ? merged : e));
+};
 
 export const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 export type Point = typeof Point.Type;
@@ -156,16 +192,11 @@ export const CardRecord = Schema.Struct({
 export type CardRecord = typeof CardRecord.Type;
 
 export const AGENT_PRIMITIVE_KINDS = ["frame", "rect", "diamond", "ellipse", "line", "arrow", "text"] as const;
-export const LINE_ROUTINGS = ["straight", "curved", "elbow"] as const;
 export const FILL_STYLES = ["none", "hachure", "cross-hatch", "solid"] as const;
 
 /** Agent cobalt; human crimson (`--mark-human`, `--mark-human-light`) is reserved for the human's pen. */
 export const AGENT_COLOR = "#2f3cff";
 const HUMAN_COLORS: ReadonlySet<string> = new Set(["#f43f5e", "#d62839"]);
-const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
-
-export const HexColor = Schema.String.pipe(Schema.check(Schema.isPattern(HEX_COLOR_RE)));
-
 /** Requested color, or agent cobalt when absent or when it would impersonate the human's crimson pen. */
 export const agentColorOf = (color: string | undefined): string =>
   color === undefined || HUMAN_COLORS.has(color.toLowerCase()) ? AGENT_COLOR : color.toLowerCase();

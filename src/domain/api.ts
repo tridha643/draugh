@@ -94,11 +94,14 @@ type ForkCardRequest = typeof ForkCardRequest.Type;
 
 const EDGE_ACTIONS = ["connect", "disconnect"] as const;
 
-/** `POST|DELETE /v1/edges` / `connect_cards`: adds or removes one lineage edge. */
+/** `POST|DELETE /v1/edges` / `connect_cards`: adds or removes one lineage edge; connecting restyles an existing one. */
 export const ConnectCardsRequest = Schema.Struct({
   from: CardId,
   to: CardId,
   action: Schema.optionalKey(Schema.Literals(EDGE_ACTIONS)),
+  style: Edge.fields.style,
+  routing: Edge.fields.routing,
+  color: Edge.fields.color,
 });
 type ConnectCardsRequest = typeof ConnectCardsRequest.Type;
 
@@ -514,7 +517,7 @@ ${UNTRUSTED_CONTENT_FENCE}
 
 ## Canvas
 - POST /v1/cards/{id}/fork {idempotencyKey} places a variant to the right with a lineage edge.
-- POST /v1/edges {from,to} connects two cards; DELETE /v1/edges {from,to} disconnects them.
+- POST /v1/edges {from,to,style?,routing?,color?} connects (or restyles) two cards; DELETE /v1/edges {from,to} disconnects them.
 - POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
 - POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
 `;

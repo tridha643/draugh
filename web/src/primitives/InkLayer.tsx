@@ -6,7 +6,7 @@ import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactEleme
 import { primitiveToInk } from "../engine/agentCanvas";
 import { leaderPath } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
-import { curveControl, elbowPoints, lineRouting, shapeBounds as rigShapeBounds } from "../engine/rigging";
+import { arrowHeadLength, arrowTangentFrom, curveControl, elbowPoints, isLineShape, lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths } from "../engine/rigging";
 import type { AgentPrimitive, Bounds, Card, InkPoint, InkShape, Mark, Point } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -83,7 +83,14 @@ const DEFAULT_STROKE_WIDTH = 4;
 const ROUGH_WIDTH_PER_UNIT = 0.4;
 export const roughStrokeWidth = (shape: InkShape): number => (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH) * ROUGH_WIDTH_PER_UNIT;
 
+/** `smooth` lines and arrows: one crisp vector shaft plus a vector chevron head, no roughjs jitter. */
+function smoothPaths(shape: Extract<InkShape, { x1: number }> & { kind: "line" | "arrow" }): RoughPath[] {
+  const { shaft, head } = smoothLinePaths(shape);
+  return head ? [{ d: shaft, kind: "stroke" }, { d: head, kind: "stroke" }] : [{ d: shaft, kind: "stroke" }];
+}
+
 function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth = roughStrokeWidth(shape)): RoughPath[] {
+  if (isLineShape(shape) && shape.strokeStyle === "smooth") return smoothPaths(shape);
   const g = roughGen();
   const style = fillStyleOf(shape);
   const opts = {
@@ -122,29 +129,21 @@ function roughDrawables(g: RoughGenerator, shape: Extract<InkShape, { x1: number
 
 /** Straight, curved (quadratic through `curve`) or elbow (orthogonal) shaft, plus an arrowhead aligned with the final tangent. */
 function lineDrawables(g: RoughGenerator, shape: Extract<InkShape, { x1: number }>, opts: Options) {
-  const end = { x: shape.x2, y: shape.y2 };
   const routing = lineRouting(shape);
   const c = curveControl(shape);
   let shaft;
-  let from: Point;
   if (routing === "elbow") {
-    const pts = elbowPoints(shape);
     shaft = g.linearPath(
-      pts.map((p): [number, number] => [p.x, p.y]),
+      elbowPoints(shape).map((p): [number, number] => [p.x, p.y]),
       opts,
     );
-    from = pts[2] ?? { x: shape.x1, y: shape.y1 };
-    if (from.x === end.x && from.y === end.y) from = pts[1] ?? from;
   } else if (c) {
     shaft = g.path(`M ${shape.x1} ${shape.y1} Q ${c.x} ${c.y} ${shape.x2} ${shape.y2}`, opts);
-    from = c.x === end.x && c.y === end.y ? { x: shape.x1, y: shape.y1 } : c;
   } else {
     shaft = g.line(shape.x1, shape.y1, shape.x2, shape.y2, opts);
-    from = { x: shape.x1, y: shape.y1 };
   }
   if (shape.kind !== "arrow") return [shaft];
-  const chord = Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1);
-  return [shaft, ...arrowHeadLines(g, from, end, chord, opts)];
+  return [shaft, ...arrowHeadLines(g, arrowTangentFrom(shape), { x: shape.x2, y: shape.y2 }, arrowHeadLength(shape), opts)];
 }
 
 function roughPaths(shape: Extract<InkShape, { x1: number }>): RoughPath[] {
@@ -155,9 +154,8 @@ function roughPaths(shape: Extract<InkShape, { x1: number }>): RoughPath[] {
   return paths;
 }
 
-function arrowHeadLines(g: RoughGenerator, from: Point, tip: Point, chord: number, opts: Options) {
+function arrowHeadLines(g: RoughGenerator, from: Point, tip: Point, len: number, opts: Options) {
   const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
-  const len = Math.min(18, chord * 0.35);
   return [-1, 1].map((sign) => {
     const a = angle + Math.PI - (sign * Math.PI) / 7;
     return g.line(tip.x, tip.y, tip.x + Math.cos(a) * len, tip.y + Math.sin(a) * len, opts);
@@ -192,7 +190,7 @@ function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
       {roughPaths(shape).map((p, i) => {
         const s = ROUGH_STYLE[p.kind];
         const width = p.kind === "stroke" ? roughStrokeWidth(shape) : s.width;
-        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={width} strokeLinecap="round" opacity={s.opacity} />;
+        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" opacity={s.opacity} />;
       })}
     </>
   );
@@ -218,6 +216,7 @@ export const InkShapeView = memo(function InkShapeView({ shape }: { readonly sha
       data-ink-kind={shape.kind}
       data-fill-style={shape.kind === "stroke" || shape.kind === "text" ? undefined : fillStyleOf(shape)}
       data-routing={shape.kind === "line" || shape.kind === "arrow" ? lineRouting(shape) : undefined}
+      data-stroke-style={shape.kind === "line" || shape.kind === "arrow" ? (shape.strokeStyle ?? "sketchy") : undefined}
       style={color ? { color } : undefined}
       opacity={shape.opacity === undefined || shape.opacity === 1 ? undefined : shape.opacity}
     >

@@ -1737,6 +1737,12 @@ h4.x-md__heading {
 .layer--lineage g[data-selected] {
   stroke: var(--blue);
 }
+.layer--lineage .edge-mid {
+  fill: var(--ground);
+  stroke: var(--blue);
+  pointer-events: all;
+  cursor: grab;
+}
 .layer--ports {
   z-index: 5;
   fill: var(--ground);

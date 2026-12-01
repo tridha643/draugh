@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, normalizeBoard, oldestFirst, parseStreamMessage, removeCards, toMark, toXPost } from "./boardSync";
+import { applyEvent, edgeWire, normalizeBoard, oldestFirst, parseStreamMessage, removeCards, toMark, toXPost } from "./boardSync";
 import { parseXUrl } from "../primitives/XPostCard";
 
 const wire = {
@@ -122,5 +122,27 @@ describe("boardSync", () => {
     const article = toXPost({ text: "https://x.com/i/article/123", articleTitle: "T", articleMarkdown: "Intro **bold**\n\n# Head\n\n- [link](https://a.b) item" });
     expect(article?.text).toBe("");
     expect(article?.article?.excerpt).toBe("Intro bold Head link item");
+  });
+});
+
+describe("edge look over the wire", () => {
+  it("parses style, routing, color, and bend, dropping invalid fields", () => {
+    const { board } = normalizeBoard({
+      edges: [
+        { from: "a", to: "b", style: "sketchy", routing: "elbow", color: "#2f3cff", bend: { dx: 4, dy: -6 } },
+        { from: "c", to: "d", style: "wobbly", routing: "zigzag", color: "red", bend: { dx: "x", dy: 1 } },
+      ],
+    });
+    expect(board.edges).toEqual([
+      { id: "a->b", from: "a", to: "b", style: "sketchy", routing: "elbow", color: "#2f3cff", bend: { x: 4, y: -6 } },
+      { id: "c->d", from: "c", to: "d" },
+    ]);
+  });
+
+  it("round-trips through edgeWire as {dx, dy} and omits unset fields", () => {
+    expect(edgeWire({ id: "a->b", from: "a", to: "b" })).toEqual({ from: "a", to: "b" });
+    const styled = { id: "a->b", from: "a", to: "b", style: "smooth", routing: "curved", color: "#f43f5e", bend: { x: 1.234, y: -5 } } as const;
+    expect(edgeWire(styled)).toEqual({ from: "a", to: "b", style: "smooth", routing: "curved", color: "#f43f5e", bend: { dx: 1.23, dy: -5 } });
+    expect(normalizeBoard({ edges: [edgeWire(styled)] }).board.edges[0]?.bend).toEqual({ x: 1.23, y: -5 });
   });
 });

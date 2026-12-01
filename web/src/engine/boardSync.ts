@@ -2,6 +2,7 @@ import { generateNKeysBetween } from "fractional-indexing";
 import type {
   AgentPrimitive,
   AgentPrimitiveKind,
+  ArrowStyle,
   Board,
   Bounds,
   Card,
@@ -247,6 +248,32 @@ function ensureOrder(cards: Card[]): Card[] {
 /** Stable client id for a server edge, which is identified only by its endpoints. */
 export const edgeId = (from: string, to: string): string => `${from}->${to}`;
 
+const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
+const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Optional edge look from the wire (`bend: {dx, dy}` there, a `Point` here); invalid fields are dropped. */
+function edgeLook(e: Record<string, unknown>): Pick<Edge, "style" | "routing" | "color" | "bend"> {
+  const b = isObj(e.bend) ? e.bend : null;
+  return {
+    ...(ARROW_STYLES.includes(e.style as ArrowStyle) ? { style: e.style as ArrowStyle } : {}),
+    ...(ROUTINGS.includes(e.routing as LineRouting) ? { routing: e.routing as LineRouting } : {}),
+    ...(typeof e.color === "string" && HEX_COLOR.test(e.color) ? { color: e.color } : {}),
+    ...(b && isFiniteNum(b.dx) && isFiniteNum(b.dy) ? { bend: { x: b.dx, y: b.dy } } : {}),
+  };
+}
+
+/** Server edge body: endpoints plus whichever look fields are set. */
+export function edgeWire(e: Edge): Record<string, unknown> {
+  return {
+    from: e.from,
+    to: e.to,
+    ...(e.style ? { style: e.style } : {}),
+    ...(e.routing ? { routing: e.routing } : {}),
+    ...(e.color ? { color: e.color } : {}),
+    ...(e.bend ? { bend: { dx: Math.round(e.bend.x * 100) / 100, dy: Math.round(e.bend.y * 100) / 100 } } : {}),
+  };
+}
+
 export function normalizeBoard(json: unknown): { board: Board; palette: Palette | null } {
   const o = isObj(json) ? json : {};
   const cards = ensureOrder(arr(o.cards).map((c) => toCard(c)).filter((c): c is Card => c !== null));
@@ -255,7 +282,7 @@ export function normalizeBoard(json: unknown): { board: Board; palette: Palette 
     .map((e) => {
       const from = str(e.from ?? e.source, "");
       const to = str(e.to ?? e.target, "");
-      return { id: str(e.id, edgeId(from, to)), from, to };
+      return { id: str(e.id, edgeId(from, to)), from, to, ...edgeLook(e) };
     })
     .filter((e) => e.from && e.to);
   const rawMarks = arr(o.marks);
@@ -474,7 +501,7 @@ export class DeskClient {
    * `PATCH /v1/cards/:id/frame`.
    */
   async patchIncomingEdges(toCardId: string, edges: readonly Edge[]): Promise<boolean> {
-    const wire = edges.filter((e) => e.to === toCardId).map((e) => ({ from: e.from, to: e.to }));
+    const wire = edges.filter((e) => e.to === toCardId).map(edgeWire);
     return (await this.send(`/v1/cards/${encodeURIComponent(toCardId)}/frame`, "PATCH", { edges: wire })) !== null;
   }
 

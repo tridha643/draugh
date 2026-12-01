@@ -12,7 +12,7 @@ import {
   type ReorderDirection,
 } from "../engine/rigging";
 import { placeToolbar } from "../engine/toolbarPlacement";
-import type { Bounds } from "../types";
+import type { ArrowStyle, Bounds, Edge } from "../types";
 
 export interface InkColorOption {
   readonly label: string;
@@ -59,6 +59,11 @@ export interface SelectionToolbarProps {
   readonly onDelete?: () => void;
   /** Shown for a lone line or arrow: straight / curved / elbow routing. */
   readonly onRouting?: (routing: RigLineRouting) => void;
+  /** Shown when the selection holds a line or arrow: clean (smooth vector) or sketchy (roughjs) stroke. */
+  readonly onArrowStyle?: (style: ArrowStyle) => void;
+  /** A selected card-to-card edge: the toolbar shows only its style, routing, color and delete. */
+  readonly edge?: Pick<Edge, "style" | "routing" | "color">;
+  readonly onEdgeLook?: (patch: Partial<Pick<Edge, "style" | "routing" | "color">>) => void;
 }
 
 /** The shared value of a style field across shapes, or undefined when mixed. */
@@ -92,7 +97,14 @@ const GLYPH = {
   routeStraight: "M4.5 15.5 L15.5 4.5",
   routeCurved: "M4.5 15.5 Q5 5 15.5 4.5",
   routeElbow: "M4.5 15.5 H10 V4.5 H15.5",
+  styleClean: "M4 14.5 C7 4.5, 12 15.5, 16 5.5",
+  styleSketchy: "M4 13.8 C7.2 5, 11.6 15, 16 5.8 M4.6 15 C7.6 6.2, 12.4 16, 15.4 5",
 } as const;
+
+const ARROW_STYLES: readonly [ArrowStyle, string, string][] = [
+  ["smooth", "Clean", GLYPH.styleClean],
+  ["sketchy", "Sketchy", GLYPH.styleSketchy],
+];
 
 const ROUTINGS: readonly [RigLineRouting, string, string][] = [
   ["straight", "Straight", GLYPH.routeStraight],
@@ -120,6 +132,67 @@ function Btn({ label, pressed, onClick, children, kbd }: { readonly label: strin
 }
 
 const Rule = (): ReactElement => <span className="rig-tb__rule" aria-hidden="true" />;
+
+function StyleGroup({ value, onPick }: { readonly value: ArrowStyle | undefined; readonly onPick: (s: ArrowStyle) => void }): ReactElement {
+  return (
+    <div className="rig-tb__group" role="group" aria-label="Arrow style">
+      {ARROW_STYLES.map(([st, label, d]) => (
+        <Btn key={st} label={label} pressed={value === st} onClick={() => onPick(st)}>
+          <Glyph d={d} />
+        </Btn>
+      ))}
+    </div>
+  );
+}
+
+function RoutingGroup({ value, onPick }: { readonly value: RigLineRouting | undefined; readonly onPick: (r: RigLineRouting) => void }): ReactElement {
+  return (
+    <div className="rig-tb__group" role="group" aria-label="Line routing">
+      {ROUTINGS.map(([r, label, d]) => (
+        <Btn key={r} label={label} pressed={value === r} onClick={() => onPick(r)}>
+          <Glyph d={d} />
+        </Btn>
+      ))}
+    </div>
+  );
+}
+
+function ColorGroup({ value, onPick }: { readonly value: string | undefined; readonly onPick: (color: string) => void }): ReactElement {
+  return (
+    <div className="rig-tb__group" role="group" aria-label="Stroke color">
+      {INK_COLORS.map((c) => (
+        <button key={c.label} type="button" className="rig-tb__btn rig-tb__btn--dot" title={c.label} aria-label={`${c.label} stroke`} aria-pressed={value === c.value} onClick={() => onPick(c.value)}>
+          <span className="rig-tb__dot" style={{ "--dot": c.value === "currentColor" ? "var(--ink)" : c.value } as CSSProperties} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function DeleteBtn({ onClick }: { readonly onClick: () => void }): ReactElement {
+  return (
+    <button type="button" className="rig-tb__btn rig-tb__btn--danger" title="Delete  ⌫" aria-label="Delete" onClick={onClick}>
+      <Glyph d={GLYPH.delete} />
+    </button>
+  );
+}
+
+/** Card-to-card edge controls: style, routing, color (Ink clears the override), delete. */
+function edgeGroups(edge: NonNullable<SelectionToolbarProps["edge"]>, onLook: NonNullable<SelectionToolbarProps["onEdgeLook"]>, onDelete: (() => void) | undefined): ReactNode[] {
+  const groups: ReactNode[] = [
+    <StyleGroup key="style" value={edge.style ?? "smooth"} onPick={(style) => onLook({ style })} />,
+    <RoutingGroup key="routing" value={edge.routing ?? "curved"} onPick={(routing) => onLook({ routing })} />,
+    <ColorGroup key="color" value={edge.color ?? DEFAULT_COLOR} onPick={(c) => onLook({ color: c === DEFAULT_COLOR ? undefined : c })} />,
+  ];
+  if (onDelete) {
+    groups.push(
+      <div key="actions" className="rig-tb__group" role="group" aria-label="Arrange">
+        <DeleteBtn onClick={onDelete} />
+      </div>,
+    );
+  }
+  return groups;
+}
 
 const CSS = `
 .rig-tb-anchor { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; transition: opacity 140ms var(--ease-out); }
@@ -182,6 +255,9 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   onDuplicate,
   onDelete,
   onRouting,
+  onArrowStyle,
+  edge,
+  onEdgeLook,
 }: SelectionToolbarProps): ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 40 });
@@ -195,7 +271,9 @@ export const SelectionToolbar = memo(function SelectionToolbar({
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
-    const host = el.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    // Measure against the anchor's container, not the translated anchor itself: rects relative to a box that
+    // moves with the toolbar would shift on every placement and make the avoid pass oscillate.
+    const host = el.parentElement?.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const rects = [...document.querySelectorAll(AVOID_SELECTOR)].map((n) => {
       const r = n.getBoundingClientRect();
       return { x: r.left - host.left, y: r.top - host.top, w: r.width, h: r.height };
@@ -209,6 +287,10 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const closed = shapes.filter(isClosedShape);
   const fill = shared(closed, (s) => s.fillStyle ?? (s.fill === true ? "hachure" : "none"));
 
+  const lines = shapes.filter(isLineShape);
+  const arrowStyle = shared(lines, (s) => s.strokeStyle ?? "sketchy");
+  const showArrowStyle = lines.length > 0 && onArrowStyle !== undefined;
+  const edgeMode = edge !== undefined && onEdgeLook !== undefined;
   const loneLine = cardCount === 0 && inkCount === 1 && shapes[0] && isLineShape(shapes[0]) ? shapes[0] : undefined;
   const routing = loneLine ? lineRouting(loneLine) : undefined;
   const showRouting = loneLine !== undefined && onRouting !== undefined;
@@ -218,42 +300,19 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const showOrder = inkCount > 0 && onReorder !== undefined;
   const showDuplicate = onDuplicate !== undefined && itemCount > 0;
   const showDelete = onDelete !== undefined && itemCount > 0;
-  if (!showStyle && !showAlign && !showOrder && !showDuplicate && !showDelete) return null;
+  if (!edgeMode && !showStyle && !showAlign && !showOrder && !showDuplicate && !showDelete) return null;
 
   const vw = viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth);
   const vh = viewport?.h ?? (typeof window === "undefined" ? 1e5 : window.innerHeight);
   const clearance = inkCount > 0 ? STEM_CLEARANCE_PX : 0;
   const { x, y, below } = placeToolbar({ anchor, size, viewport: { w: vw, h: vh }, clearance, avoid });
 
-  const groups: ReactNode[] = [];
-  if (showRouting) {
+  const groups: ReactNode[] = edgeMode ? edgeGroups(edge, onEdgeLook, onDelete) : [];
+  if (!edgeMode && showArrowStyle) groups.push(<StyleGroup key="arrow-style" value={arrowStyle} onPick={onArrowStyle} />);
+  if (!edgeMode && showRouting) groups.push(<RoutingGroup key="routing" value={routing} onPick={onRouting} />);
+  if (!edgeMode && showStyle) {
     groups.push(
-      <div key="routing" className="rig-tb__group" role="group" aria-label="Line routing">
-        {ROUTINGS.map(([r, label, d]) => (
-          <Btn key={r} label={label} pressed={routing === r} onClick={() => onRouting(r)}>
-            <Glyph d={d} />
-          </Btn>
-        ))}
-      </div>,
-    );
-  }
-  if (showStyle) {
-    groups.push(
-      <div key="color" className="rig-tb__group" role="group" aria-label="Stroke color">
-        {INK_COLORS.map((c) => (
-          <button
-            key={c.label}
-            type="button"
-            className="rig-tb__btn rig-tb__btn--dot"
-            title={c.label}
-            aria-label={`${c.label} stroke`}
-            aria-pressed={color === c.value}
-            onClick={() => onStyle({ color: c.value })}
-          >
-            <span className="rig-tb__dot" style={{ "--dot": c.value === "currentColor" ? "var(--ink)" : c.value } as CSSProperties} />
-          </button>
-        ))}
-      </div>,
+      <ColorGroup key="color" value={color} onPick={(c) => onStyle({ color: c })} />,
       <div key="width" className="rig-tb__group" role="group" aria-label="Stroke width">
         {STROKE_WIDTHS.map((sw, i) => (
           <Btn key={sw.label} label={`${sw.label} stroke`} pressed={width === sw.value} onClick={() => onStyle({ strokeWidth: sw.value })}>
@@ -283,7 +342,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       </div>,
     );
   }
-  if (showAlign) {
+  if (!edgeMode && showAlign) {
     const align: readonly [AlignMode, string, string][] = [
       ["left", "Align left", GLYPH.alignLeft],
       ["centerX", "Align center horizontally", GLYPH.alignCenterX],
@@ -312,7 +371,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       </div>,
     );
   }
-  if (showOrder || showDuplicate || showDelete) {
+  if (!edgeMode && (showOrder || showDuplicate || showDelete)) {
     groups.push(
       <div key="actions" className="rig-tb__group" role="group" aria-label="Arrange">
         {showOrder && (
@@ -330,11 +389,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
             <Glyph d={GLYPH.duplicate} />
           </Btn>
         )}
-        {showDelete && (
-          <button type="button" className="rig-tb__btn rig-tb__btn--danger" title="Delete  ⌫" aria-label="Delete" onClick={onDelete}>
-            <Glyph d={GLYPH.delete} />
-          </button>
-        )}
+        {showDelete && <DeleteBtn onClick={onDelete} />}
       </div>,
     );
   }

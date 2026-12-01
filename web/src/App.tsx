@@ -22,7 +22,8 @@ import { LaserOverlay, type LaserOverlayHandle } from "./components/LaserOverlay
 import { Minimap, type MinimapHandle } from "./components/Minimap";
 import type { OverflowAction } from "./components/OverflowMenu";
 import { ConnectorPorts, LineageLayer, SelectionOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
-import { arrowHead, edgeAt, lineagePath, noteAnchor } from "./engine/bindings";
+import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
+import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import { leaderPath, nextNotePosition, NOTE_W, noteOffsetAt, notePosition } from "./engine/notes";
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
@@ -85,7 +86,7 @@ import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
-import type { AgentPrimitive, Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
+import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
 import { useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -109,6 +110,7 @@ interface DragEdgeBinding {
   readonly toBase: Frame;
   readonly shaftEl: SVGPathElement | null;
   readonly arrowEl: SVGPathElement | null;
+  readonly midEl: SVGCircleElement | null;
 }
 
 interface MoveSession {
@@ -181,6 +183,8 @@ type Gesture =
     }
   | { kind: "lasso"; points: Point[] }
   | { kind: "laser" }
+  /** Dragging a selected edge's midpoint handle: bends the card-bound curve (or slides the elbow). */
+  | { kind: "edge-bend"; id: string; base: Board; result: Board | null }
   | {
       kind: "note-move";
       id: string;
@@ -205,6 +209,9 @@ interface TextDraft {
 }
 
 const PEN_PX = 5;
+/** Half-size of the box around a selected edge's midpoint that the edge toolbar clears. */
+const EDGE_TOOLBAR_GAP_PX = 12;
+const NO_SHAPES: readonly InkShape[] = [];
 const TEXT_PX = 24;
 const ERASE_PX = 8;
 const DRAG_SLOP_PX = 3;
@@ -337,11 +344,20 @@ async function imageSize(file: Blob): Promise<{ w: number; h: number }> {
 
 const imageFiles = (list: FileList | null | undefined): File[] => [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
 
-function materializeDraw(g: Extract<Gesture, { kind: "draw" }>): InkShape {
+function materializeDraw(g: Extract<Gesture, { kind: "draw" }>, prefs: ArrowPrefs): InkShape {
   if (g.drawKind === "stroke") {
     return { id: g.id, seed: g.seed, kind: "stroke", size: g.size, points: g.points };
   }
-  return { id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill };
+  return applyArrowPrefs({ id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill }, prefs);
+}
+
+/** Board with one edge's look patched; `null` when the edge is gone or nothing changes. */
+function patchEdge(board: Board, id: string, patch: Partial<Pick<Edge, "style" | "routing" | "color" | "bend">>): Board | null {
+  const edge = board.edges.find((e) => e.id === id);
+  if (!edge) return null;
+  const next = Object.fromEntries(Object.entries({ ...edge, ...patch }).filter(([, v]) => v !== undefined)) as unknown as Edge;
+  if (JSON.stringify(next) === JSON.stringify(edge)) return null;
+  return { ...board, edges: board.edges.map((e) => (e.id === id ? next : e)) };
 }
 
 /** Auto-grows the textarea to its content in both directions. */
@@ -459,6 +475,13 @@ export function App(): ReactElement {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  /** Last-picked arrow style and routing; new free arrows and card connections inherit them. */
+  const [initialArrowPrefs] = useState(loadArrowPrefs);
+  const arrowPrefsRef = useRef<ArrowPrefs>(initialArrowPrefs);
+  const rememberArrow = useCallback((patch: ArrowPrefs) => {
+    arrowPrefsRef.current = { ...arrowPrefsRef.current, ...patch };
+    saveArrowPrefs(arrowPrefsRef.current);
+  }, []);
   const [rigActive, setRigActive] = useState<RigHandle | null>(null);
   const [rigReadout, setRigReadout] = useState<RigReadout | null>(null);
   /** Arrow tool: the card showing connector ports, and whether it is the live drop target. */
@@ -649,9 +672,36 @@ export function App(): ReactElement {
     [commitRig],
   );
   const onRouting = useCallback(
-    (routing: RigLineRouting) =>
-      commitRig((b, _c, i) => ({ ...b, ink: b.ink.map((sh) => (i.has(sh.id) && isLineShape(sh) ? setLineRouting(sh, routing) : sh)) })),
-    [commitRig],
+    (routing: RigLineRouting) => {
+      rememberArrow({ routing });
+      commitRig((b, _c, i) => ({ ...b, ink: b.ink.map((sh) => (i.has(sh.id) && isLineShape(sh) ? setLineRouting(sh, routing) : sh)) }));
+    },
+    [commitRig, rememberArrow],
+  );
+  const onArrowStyle = useCallback(
+    (strokeStyle: ArrowStyle) => {
+      rememberArrow({ style: strokeStyle });
+      commitRig((b, _c, i) => ({ ...b, ink: b.ink.map((sh) => (i.has(sh.id) && isLineShape(sh) ? { ...sh, strokeStyle } : sh)) }));
+    },
+    [commitRig, rememberArrow],
+  );
+  /** Commits a board where edge `id` changed and persists the inbound edges of its target card (the server's edge key). */
+  const commitEdge = useCallback((next: Board, id: string) => {
+    const s = live.current.state;
+    s.commitBoard(next);
+    const edge = next.edges.find((e) => e.id === id);
+    if (edge) void s.client.patchIncomingEdges(edge.to, next.edges);
+  }, []);
+  /** Restyles the selected card-bound edge; a routing switch drops any manual bend back to the auto shape. */
+  const onEdgeLook = useCallback(
+    (patch: Partial<Pick<Edge, "style" | "routing" | "color">>) => {
+      const { selectedEdge: id, state: s } = live.current;
+      if (!id) return;
+      rememberArrow(edgeLookFromPrefs(patch));
+      const next = patchEdge(s.present(), id, patch.routing ? { ...patch, bend: undefined } : patch);
+      if (next) commitEdge(next, id);
+    },
+    [commitEdge, rememberArrow],
   );
   const nudge = useCallback((dx: number, dy: number) => commitRig((b, c, i) => withRig(b, nudgeSelection(b.cards, b.ink, c, i, dx, dy))), [commitRig]);
 
@@ -928,7 +978,7 @@ export function App(): ReactElement {
         showToast("Already connected");
         return;
       }
-      const next = { ...present, edges: [...present.edges, { id: edgeId(from, to), from, to }] };
+      const next = { ...present, edges: [...present.edges, { id: edgeId(from, to), from, to, ...edgeLookFromPrefs(arrowPrefsRef.current) }] };
       s.commitBoard(next);
       void s.client.patchIncomingEdges(to, next.edges);
     },
@@ -1113,6 +1163,7 @@ export function App(): ReactElement {
         toBase,
         shaftEl: gEl.querySelector<SVGPathElement>("path[data-edge-shaft]"),
         arrowEl: gEl.querySelector<SVGPathElement>("path[data-edge-arrow]"),
+        midEl: gEl.querySelector<SVGCircleElement>("circle[data-edge-mid]"),
       });
     }
 
@@ -1150,9 +1201,11 @@ export function App(): ReactElement {
         if (!e) continue;
         const a: Frame = e.fromMoved ? { x: e.fromBase.x + dx, y: e.fromBase.y + dy, w: e.fromBase.w, h: e.fromBase.h } : e.fromBase;
         const b: Frame = e.toMoved ? { x: e.toBase.x + dx, y: e.toBase.y + dy, w: e.toBase.w, h: e.toBase.h } : e.toBase;
-        const path = lineagePath(a, b);
-        if (e.shaftEl) e.shaftEl.setAttribute("d", path.d);
-        if (e.arrowEl) e.arrowEl.setAttribute("d", arrowHead(path.end, path.c2, headSize));
+        const paths = edgePaths(a, b, e.edge, headSize);
+        e.shaftEl?.setAttribute("d", paths.shaft);
+        e.arrowEl?.setAttribute("d", paths.head);
+        e.midEl?.setAttribute("cx", String(paths.mid.x));
+        e.midEl?.setAttribute("cy", String(paths.mid.y));
       }
     }
     const shift = `translate(${dx}px, ${dy}px)`;
@@ -1220,8 +1273,44 @@ export function App(): ReactElement {
   const beginMove = (ids: ReadonlySet<string>, inkIds: ReadonlySet<string>, origin: Point): void =>
     begin({ kind: "move", ids, inkIds, origin, moved: false, session: null, lastDx: 0, lastDy: 0, lastGuides: [] });
 
+  /** Selected edge's midpoint handle: drag bends it, double-click clears the bend back to the auto shape. */
+  const startEdgeBend = (id: string): void => {
+    if (isDoubleTap(`edge-mid:${id}`)) {
+      setEdgeBend(id, undefined);
+      return;
+    }
+    begin({ kind: "edge-bend", id, base: state.present(), result: null });
+  };
+
+  const setEdgeBend = (id: string, bend: Point | undefined): void => {
+    const next = patchEdge(state.present(), id, { bend });
+    if (next) commitEdge(next, id);
+  };
+
+  const dragEdgeBend = (g: Extract<Gesture, { kind: "edge-bend" }>, world: Point): void => {
+    const edge = g.base.edges.find((x) => x.id === g.id);
+    const a = edge && frames.get(edge.from);
+    const b = edge && frames.get(edge.to);
+    if (!edge || !a || !b) return;
+    const bend = edgeBendAt(a, b, world);
+    // A straight edge has no curve to bend, so grabbing its midpoint turns it into a bent curve.
+    const next = patchEdge(g.base, g.id, edge.routing === "straight" ? { bend, routing: "curved" } : { bend });
+    if (!next) return;
+    markDragging();
+    g.result = next;
+    state.setDraft(next);
+  };
+
+  const finishEdgeBend = (g: Extract<Gesture, { kind: "edge-bend" }>): void => {
+    if (!g.result) return;
+    commitEdge(g.result, g.id);
+    state.setDraft(null);
+  };
+
   const startSelect = (e: ReactPointerEvent, world: Point): void => {
     const target = e.target instanceof Element ? e.target : null;
+    const midId = target?.closest("[data-edge-mid]")?.getAttribute("data-edge-mid");
+    if (midId) return startEdgeBend(midId);
     const frameId = target?.closest<HTMLElement>("[data-frame-label]")?.dataset.frameLabel;
     if (frameId) return startFrameDrag(e, frameId, world);
     if (selectedFrame !== null) setSelectedFrame(null);
@@ -1381,7 +1470,7 @@ export function App(): ReactElement {
       fill: Boolean(rough && e.altKey && (rough === "rect" || rough === "ellipse" || rough === "diamond")),
       fromCard: rough === "arrow" ? (cardNear(state.present().cards, world, PORT_HIT_PX / cameraRef.current.z)?.id ?? null) : null,
     };
-    activeInkRef.current?.setDraft(materializeDraw(g));
+    activeInkRef.current?.setDraft(materializeDraw(g, arrowPrefsRef.current));
     begin(g);
   };
 
@@ -1489,6 +1578,8 @@ export function App(): ReactElement {
     switch (g.kind) {
       case "note-move":
         return dragNote(g, world);
+      case "edge-bend":
+        return dragEdgeBend(g, world);
       case "move":
         return dragMove(g, world);
       case "frame-move":
@@ -1520,7 +1611,7 @@ export function App(): ReactElement {
           g.y2 = world.y;
         }
         if (g.fromCard) trackPorts(world, g.fromCard, true);
-        activeInkRef.current?.setDraft(materializeDraw(g));
+        activeInkRef.current?.setDraft(materializeDraw(g, arrowPrefsRef.current));
         return;
       }
       case "erase":
@@ -1571,7 +1662,7 @@ export function App(): ReactElement {
     const recognized = g.recognize ? recognizeShape(g.points) : null;
     if (recognized) return { id: g.id, seed: g.seed, ...recognized };
     if (g.drawKind === "stroke") return { id: g.id, seed: g.seed, kind: "stroke", size: g.size, points: g.points.slice() };
-    return { id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill };
+    return materializeDraw(g, arrowPrefsRef.current);
   };
 
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
@@ -1583,6 +1674,7 @@ export function App(): ReactElement {
     if (g.kind === "lasso") return finishLasso(g);
     if (g.kind === "laser") return;
     if (g.kind === "note-move") return finishNoteMove(g);
+    if (g.kind === "edge-bend") return finishEdgeBend(g);
     if (g.kind === "pan") {
       applyCamera(cameraRef.current, true);
       return;
@@ -1892,6 +1984,16 @@ export function App(): ReactElement {
   const agentFrames = useMemo(() => primitiveFrames(primitives), [primitives]);
   const rigging = tool === "select" && !textDraft && (selectedCards.length > 0 || selectedShapes.length > 0);
   const rigBounds = rigging ? selectionBounds(selectedCards, selectedShapes) : null;
+  const edgeSel = useMemo(() => (selectedEdge === null ? undefined : board.edges.find((e) => e.id === selectedEdge)), [board.edges, selectedEdge]);
+  const edgeFrom = edgeSel && frames.get(edgeSel.from);
+  const edgeTo = edgeSel && frames.get(edgeSel.to);
+  const edgeMid = tool === "select" && edgeSel && edgeFrom && edgeTo ? edgeGeometry(edgeFrom, edgeTo, edgeSel).mid : null;
+  const edgeToolbarAnchor = edgeMid && {
+    x: edgeMid.x * camera.z + camera.x - EDGE_TOOLBAR_GAP_PX,
+    y: edgeMid.y * camera.z + camera.y - EDGE_TOOLBAR_GAP_PX,
+    w: EDGE_TOOLBAR_GAP_PX * 2,
+    h: EDGE_TOOLBAR_GAP_PX * 2,
+  };
   const toolbarAnchor = rigBounds && {
     x: rigBounds.x * camera.z + camera.x,
     y: rigBounds.y * camera.z + camera.y,
@@ -1991,6 +2093,19 @@ export function App(): ReactElement {
             onDuplicate={duplicateSelection}
             onDelete={deleteSelection}
             onRouting={onRouting}
+            onArrowStyle={onArrowStyle}
+          />
+        )}
+        {!toolbarAnchor && edgeToolbarAnchor && edgeSel && (
+          <SelectionToolbar
+            anchor={edgeToolbarAnchor}
+            viewport={viewport}
+            interacting={interacting}
+            cardCount={0}
+            shapes={NO_SHAPES}
+            edge={edgeSel}
+            onEdgeLook={onEdgeLook}
+            onDelete={deleteSelection}
           />
         )}
       </div>
