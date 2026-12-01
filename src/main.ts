@@ -182,14 +182,25 @@ const close = (server: Server): Promise<void> =>
     server.close(() => done());
   });
 
-/** Serves the latest bytes; an older `rev` 404s rather than showing the wrong revision. */
+/** Serves the latest bytes when `rev` is omitted or matches the current revision number or head commit SHA. */
+const matchesCurrentRev = async (
+  handlers: DeskApiHandlers,
+  id: CardId,
+  cardRev: number,
+  rev: string | null,
+): Promise<boolean> => {
+  if (rev === null || rev === String(cardRev)) return true;
+  const history = await handlers.cardHistory(id, { limit: 1 });
+  return history !== null && history[0]?.sha === rev;
+};
+
 const loadSandboxCard = async (
   handlers: DeskApiHandlers,
   id: CardId,
   rev: string | null,
 ): Promise<SandboxCard | null> => {
   const card = await handlers.getCard(id, { raw: true }, SANDBOX_CALLER);
-  if (card === null || (rev !== null && rev !== String(card.rev))) return null;
+  if (card === null || !(await matchesCurrentRev(handlers, id, card.rev, rev))) return null;
   return { id: card.id, kind: card.kind, content: card.content };
 };
 
