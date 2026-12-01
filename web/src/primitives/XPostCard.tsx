@@ -1,6 +1,7 @@
-import { memo, useEffect, useRef, type ReactElement } from "react";
+import { memo, useEffect, useRef, useState, type ReactElement } from "react";
+import { toXPost } from "../engine/boardSync";
 import { isSafeHref } from "../engine/bridge";
-import type { Card, XAuthor } from "../types";
+import type { Card, XAuthor, XPost } from "../types";
 import { IconButton } from "../components/icons";
 
 const X_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}\/(?:status|article)|i\/(?:web\/status|article))\/(\d{5,25})/;
@@ -63,7 +64,23 @@ interface XPostCardProps {
 
 /** Native X post / X Article card: no embed, no third-party script, just the hydrated words. */
 export const XPostCard = memo(function XPostCard({ card, rank, selected }: XPostCardProps): ReactElement {
-  const post = card.x;
+  const [loaded, setLoaded] = useState<XPost | undefined>(undefined);
+  useEffect(() => {
+    if (card.x) return;
+    let alive = true;
+    fetch(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((detail: { readonly content?: string } | null) => {
+        if (!alive || !detail?.content) return;
+        const parsed = toXPost(JSON.parse(detail.content) as unknown);
+        if (parsed) setLoaded(parsed);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [card.id, card.rev, card.x]);
+  const post = card.x ?? loaded;
   const { x, y, w, h } = card.frame;
   const date = formatDate(post?.createdAt);
   const href = post && isSafeHref(post.url) ? post.url : null;

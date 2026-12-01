@@ -44,19 +44,34 @@ function toFrame(v: unknown, fallback?: Frame): Frame {
   return { x: num(f.x, fallback?.x ?? 0), y: num(f.y, fallback?.y ?? 0), w: num(f.w, fallback?.w ?? 480), h: num(f.h, fallback?.h ?? 320) };
 }
 
-function toXPost(v: unknown): XPost | undefined {
+export function toXPost(v: unknown): XPost | undefined {
   if (!isObj(v)) return undefined;
   const author = isObj(v.author) ? v.author : {};
   const quote = isObj(v.quote) ? v.quote : null;
   const qa = quote && isObj(quote.author) ? quote.author : {};
   const article = isObj(v.article) ? v.article : null;
+  const handle = str(author.handle ?? author.screen_name ?? v.authorHandle, "");
+  const name = str(author.name ?? v.authorName, handle);
+  const articleTitle = article ? str(article.title, "") : optStr(v.articleTitle);
+  const articleExcerpt = article
+    ? str(article.excerpt ?? article.preview_text, "")
+    : optStr(v.articleMarkdown)?.slice(0, 240) ?? "";
+  const quoteText = quote ? str(quote.text, "") : optStr(v.quoteText);
   return {
     url: str(v.url, ""),
-    author: { name: str(author.name, ""), handle: str(author.handle ?? author.screen_name, ""), avatarUrl: optStr(author.avatarUrl ?? author.avatar_url) },
+    author: { name, handle, avatarUrl: optStr(author.avatarUrl ?? author.avatar_url) },
     text: str(v.text, ""),
     createdAt: optStr(v.createdAt ?? v.created_at),
-    quote: quote ? { author: { name: str(qa.name, ""), handle: str(qa.handle ?? qa.screen_name, "") }, text: str(quote.text, "") } : undefined,
-    article: article ? { title: str(article.title, ""), excerpt: str(article.excerpt ?? article.preview_text, "") } : undefined,
+    quote: quoteText
+      ? {
+          author: {
+            name: str(qa.name, "Quoted post"),
+            handle: str(qa.handle ?? qa.screen_name, "x"),
+          },
+          text: quoteText,
+        }
+      : undefined,
+    article: articleTitle ? { title: articleTitle, excerpt: articleExcerpt } : undefined,
   };
 }
 
