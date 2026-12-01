@@ -28,7 +28,22 @@ import { leaderPath, nextNotePosition, NOTE_W, noteOffsetAt, notePosition } from
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
 import type { PickedElement } from "./engine/bridge";
-import { applyWheel, cameraTransform, fitBounds, IDENTITY, panBy, resetZoom, screenToWorld, unionBounds, zoomLabel, zoomStep, type Camera, type Viewport } from "./engine/camera";
+import {
+  applyWheel,
+  cameraTransform,
+  fitBounds,
+  IDENTITY,
+  loadSavedCamera,
+  panBy,
+  resetZoom,
+  saveCamera,
+  screenToWorld,
+  unionBounds,
+  zoomLabel,
+  zoomStep,
+  type Camera,
+  type Viewport,
+} from "./engine/camera";
 import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, regionMark, snippetId, snippetTitle, textToDiagramPrompt, wireframePrompt } from "./engine/generate";
 import {
   addFrame,
@@ -217,6 +232,8 @@ const ERASE_PX = 8;
 const DRAG_SLOP_PX = 3;
 const DOUBLE_TAP_MS = 350;
 const CAMERA_SETTLE_MS = 120;
+/** Quiet period before the settled camera is written to `localStorage` (`desk.camera`). */
+const CAMERA_SAVE_MS = 150;
 /** `focus_viewport` glide; reduced motion jumps straight to the target. */
 const FOCUS_MS = 520;
 /** Picked-element notes sit this far right of their card, at the element's height. */
@@ -455,6 +472,9 @@ export function App(): ReactElement {
   const [camera, setCameraState] = useState<Camera>(IDENTITY);
   const cameraRef = useRef<Camera>(IDENTITY);
   const cameraSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cameraSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The saved camera is only overwritten once the board has loaded and restored (or fit) it. */
+  const cameraRestoredRef = useRef(false);
 
   const [tool, setToolState] = useState<Tool>("select");
   const [instantUi, setInstantUi] = useState(false);
@@ -533,6 +553,13 @@ export function App(): ReactElement {
     (next: Camera, immediateCommit: boolean | "hold") => {
       cameraRef.current = next;
       flushCameraDom(next);
+      if (cameraRestoredRef.current) {
+        if (cameraSaveRef.current !== null) clearTimeout(cameraSaveRef.current);
+        cameraSaveRef.current = setTimeout(() => {
+          cameraSaveRef.current = null;
+          saveCamera(cameraRef.current);
+        }, CAMERA_SAVE_MS);
+      }
       if (immediateCommit === "hold") {
         // Minimap drag: DOM-only until its pointerup commits.
         if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
@@ -561,12 +588,20 @@ export function App(): ReactElement {
     [flushCameraDom, setCameraMoving],
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const flushCameraSave = (): void => {
+      if (cameraSaveRef.current === null) return;
+      clearTimeout(cameraSaveRef.current);
+      cameraSaveRef.current = null;
+      saveCamera(cameraRef.current);
+    };
+    window.addEventListener("pagehide", flushCameraSave);
+    return () => {
+      window.removeEventListener("pagehide", flushCameraSave);
+      flushCameraSave();
       if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const fitTo = useCallback(
     (b: Board) => {
@@ -579,7 +614,18 @@ export function App(): ReactElement {
 
   const focusHandlerRef = useRef<(target: FocusTarget) => void>(() => undefined);
   const onFocusEvent = useCallback((target: FocusTarget) => focusHandlerRef.current(target), []);
-  const state = useBoardState(fitTo, onFocusEvent);
+  /** First load: the browser's last camera when one is saved, else fit the whole board. */
+  const restoreCamera = useCallback(
+    (b: Board) => {
+      const saved = loadSavedCamera();
+      if (saved) applyCamera(saved, true);
+      else fitTo(b);
+      cameraRestoredRef.current = true;
+    },
+    [applyCamera, fitTo],
+  );
+
+  const state = useBoardState(restoreCamera, onFocusEvent);
   const { board, client } = state;
   const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote });
   live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote };
@@ -915,7 +961,8 @@ export function App(): ReactElement {
       const id = newId("img");
       const title = file.name || "image";
       addLocalCard({ id, kind: "image", title, rev: 1, order: "", frame, image });
-      if (uploaded && (await client.createCard(id, { kind: "image", title, content: JSON.stringify(image), frame }))) await live.current.state.refresh();
+      const zIndex = live.current.state.present().cards.filter((card) => card.id !== id).length;
+      if (uploaded && (await client.createCard(id, { kind: "image", title, content: JSON.stringify(image), frame }, zIndex))) await live.current.state.refresh();
     },
     [addLocalCard, client, viewCenter],
   );
@@ -936,7 +983,7 @@ export function App(): ReactElement {
         addLocalCard({ id, kind: "html", title, rev: 1, order: "", frame, srcdoc: html });
         return;
       }
-      const ok = await client.createCard(id, { kind: "html", title, content: html, frame });
+      const ok = await client.createCard(id, { kind: "html", title, content: html, frame }, cards.length);
       showToast(ok ? `Pasted ${title}` : "Snippet was rejected");
       if (ok) await live.current.state.refresh();
     },
@@ -1002,7 +1049,7 @@ export function App(): ReactElement {
         addLocalCard({ id, kind: "html", title, rev: 1, order: "", frame, srcdoc: html });
         return;
       }
-      const ok = await client.createCard(id, { kind: "html", title, content: html, frame });
+      const ok = await client.createCard(id, { kind: "html", title, content: html, frame }, live.current.state.present().cards.length);
       showToast(ok ? `Embedded ${title}` : "Embed was rejected");
       if (ok) await live.current.state.refresh();
     },

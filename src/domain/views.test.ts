@@ -51,6 +51,8 @@ describe("domain/views", () => {
       ],
       edges: [{ from: cid("notes"), to: cid("hero") }],
       agentPrimitives: [],
+      canvasShapes: [{ id: "t1", kind: "text", seed: 1, x: 0, y: 0, text: "hi", size: 16 }],
+      canvasFrames: [{ id: "f1", name: "Frame 1", x: 0, y: 0, w: 10, h: 10 }],
     };
     const view = boardListView(board);
     expect(JSON.stringify(view)).not.toContain("secret");
@@ -84,6 +86,8 @@ describe("domain/views", () => {
       },
     ]);
     expect(view.openMarks.map((m) => m.id)).toEqual(["m1", "m2", "m4"]);
+    expect(view.ink).toBe(board.canvasShapes);
+    expect(view.frames).toBe(board.canvasFrames);
   });
 
   it("mcpCardDetailView caps content at PART_TEXT_CAP unless raw is requested", () => {

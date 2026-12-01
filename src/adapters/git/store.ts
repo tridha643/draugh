@@ -9,6 +9,8 @@ import type { CardRevision, PatchFrameRequest } from "../../domain/api.ts";
 import {
   AgentPrimitive,
   BaseVersion,
+  CanvasFrame,
+  CanvasShape,
   CardId,
   CardKind,
   Edge,
@@ -57,6 +59,9 @@ const BoardFile = Schema.Struct({
   marks: Schema.Array(MarkRecord),
   /** Absent in boards written before `canvas_draw` existed. */
   agentPrimitives: Schema.optionalKey(Schema.Array(AgentPrimitive)),
+  /** Absent in boards written before human canvas shapes persisted. */
+  canvasShapes: Schema.optionalKey(Schema.Array(CanvasShape)),
+  canvasFrames: Schema.optionalKey(Schema.Array(CanvasFrame)),
 });
 type BoardFile = typeof BoardFile.Type;
 
@@ -578,6 +583,17 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       );
     };
 
+    const setHumanCanvasLocked = (
+      canvasShapes: ReadonlyArray<CanvasShape>,
+      canvasFrames: ReadonlyArray<CanvasFrame>,
+      author: InstanceId,
+    ) => {
+      const seq = state.board.seq + 1;
+      return commit(unchangedBoardDelta({ ...state.board, seq, canvasShapes, canvasFrames }), "canvas", author).pipe(
+        Effect.as(seq),
+      );
+    };
+
     const history = (id: CardId, limit: number): Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError> => {
       const card = state.cardsById.get(id);
       if (card === undefined) return Effect.succeed(null);
@@ -605,12 +621,15 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
         marks: state.board.marks,
         edges: state.board.edges,
         agentPrimitives: state.board.agentPrimitives ?? [],
+        canvasShapes: state.board.canvasShapes ?? [],
+        canvasFrames: state.board.canvasFrames ?? [],
       };
       return cachedSnapshot;
     };
 
     return {
-      snapshot: () => Effect.sync(snapshot),
+      /** Queued behind in-flight writes, so a reload right after a save (a `keepalive` flush) reads that save. */
+      snapshot: () => serialized(Effect.sync(snapshot)),
       getCard: (id) => Effect.sync(() => state.cardsById.get(id) ?? null),
       commitCard: (input) => serialized(Effect.suspend(() => commitCardLocked(input))),
       placeCard: (id, patch, author) => serialized(Effect.suspend(() => placeLocked(id, patch, author))),
@@ -624,6 +643,8 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       setEdge: (edge, connect, author) => serialized(Effect.suspend(() => setEdgeLocked(edge, connect, author))),
       setAgentPrimitives: (primitives, author) =>
         serialized(Effect.suspend(() => setAgentPrimitivesLocked(primitives, author))),
+      setHumanCanvas: (ink, frames, author) =>
+        serialized(Effect.suspend(() => setHumanCanvasLocked(ink, frames, author))),
     } satisfies GitBoardStoreShape;
   });
 

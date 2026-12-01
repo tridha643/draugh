@@ -3,6 +3,8 @@ import type {
   AgentPrimitive,
   BaseVersion,
   BoardState,
+  CanvasFrame,
+  CanvasShape,
   CardId,
   CardKind,
   CardRecord,
@@ -72,6 +74,10 @@ export interface BoardListView {
   readonly openMarks: ReadonlyArray<MarkSummaryView>;
   /** Agent canvas primitives from `canvas_draw`, drawn in cobalt over the board. */
   readonly primitives: ReadonlyArray<AgentPrimitive>;
+  /** Human canvas shapes (pen, boxes, arrows, text) from the web UI. */
+  readonly ink: ReadonlyArray<CanvasShape>;
+  /** Human-named grouping frames from the web UI. */
+  readonly frames: ReadonlyArray<CanvasFrame>;
 }
 
 /** `connect_cards` result: every lineage edge after the change. */
@@ -201,6 +207,8 @@ export const boardListView = (board: BoardState): BoardListView => {
     edges: board.edges,
     openMarks: board.marks.filter((mark) => mark.status === "open").map(markSummaryView),
     primitives: board.agentPrimitives,
+    ink: board.canvasShapes,
+    frames: board.canvasFrames,
   };
   boardListCache.set(board, view);
   return view;

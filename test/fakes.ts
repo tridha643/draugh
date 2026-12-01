@@ -14,6 +14,8 @@ import {
   type Edge,
   type Frame,
   type AgentPrimitive,
+  type CanvasFrame,
+  type CanvasShape,
   type MarkRecord,
   type Palette,
   type Scope,
@@ -92,6 +94,8 @@ interface GitState {
   markCounter: number;
   edges: ReadonlyArray<Edge>;
   agentPrimitives: ReadonlyArray<AgentPrimitive>;
+  canvasShapes: ReadonlyArray<CanvasShape>;
+  canvasFrames: ReadonlyArray<CanvasFrame>;
   readonly cards: Map<string, CardRecord>;
   readonly revisions: Map<string, StoredRevision[]>;
   readonly marks: Map<string, MarkRecord>;
@@ -180,6 +184,8 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       marks: [...state.marks.values()],
       edges: state.edges,
       agentPrimitives: state.agentPrimitives,
+      canvasShapes: state.canvasShapes,
+      canvasFrames: state.canvasFrames,
     })),
   getCard: (id) => Effect.sync(() => state.cards.get(id) ?? null),
   commitCard: (input) =>
@@ -262,6 +268,13 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       state.agentPrimitives = primitives;
       return state.seq;
     }),
+  setHumanCanvas: (ink, frames) =>
+    Effect.sync(() => {
+      state.seq += 1;
+      state.canvasShapes = ink;
+      state.canvasFrames = frames;
+      return state.seq;
+    }),
 });
 
 /** In-memory git board: sha256 baseVersion preconditions, per-author idempotency, revisions, and seq. */
@@ -277,6 +290,8 @@ export const makeFakeGitStore = (
     markCounter: marks.length,
     edges: [],
     agentPrimitives: [],
+    canvasShapes: [],
+    canvasFrames: [],
     cards: new Map(),
     revisions: new Map(),
     marks: new Map(marks.map((m) => [m.id, m])),

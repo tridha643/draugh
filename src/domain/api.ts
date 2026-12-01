@@ -4,6 +4,8 @@ import {
   AckStatus,
   AgentPrimitive,
   BaseVersion,
+  CanvasFrame,
+  CanvasShape,
   CardId,
   CardKind,
   Edge,
@@ -193,6 +195,16 @@ type UpdateMarkRequest = typeof UpdateMarkRequest.Type;
 export const SetPaletteRequest = Schema.Struct({ palette: Palette });
 type SetPaletteRequest = typeof SetPaletteRequest.Type;
 
+const MAX_CANVAS_SHAPES = 2000;
+const MAX_CANVAS_FRAMES = 200;
+
+/** Human-only: replaces every human canvas shape and grouping frame (`PUT /v1/board/canvas`). */
+export const SetCanvasRequest = Schema.Struct({
+  ink: Schema.Array(CanvasShape).pipe(Schema.check(Schema.isMaxLength(MAX_CANVAS_SHAPES))),
+  frames: Schema.Array(CanvasFrame).pipe(Schema.check(Schema.isMaxLength(MAX_CANVAS_FRAMES))),
+});
+type SetCanvasRequest = typeof SetCanvasRequest.Type;
+
 export const WEBHOOK_EVENTS = ["mark.created"] as const;
 
 export const RegisterWebhookRequest = Schema.Struct({
@@ -315,6 +327,10 @@ interface PaletteView {
   readonly seq: number;
 }
 
+interface HumanCanvasView {
+  readonly seq: number;
+}
+
 /** One handler set behind HTTP `/v1/*`, Streamable HTTP + stdio MCP, and the `desk` CLI. */
 export interface DeskApiHandlers {
   readonly health: () => Promise<HealthStatus>;
@@ -345,6 +361,8 @@ export interface DeskApiHandlers {
   readonly resolveMark: (id: MarkId, caller: Caller) => Promise<MarkSummaryView | null>;
   /** Human-only. */
   readonly setPalette: (req: SetPaletteRequest, caller: Caller) => Promise<PaletteView>;
+  /** Human-only. */
+  readonly setCanvas: (req: SetCanvasRequest, caller: Caller) => Promise<HumanCanvasView>;
   readonly subscribeEvents: (since: number, caller: Caller) => AsyncIterable<DeskEvent>;
   readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookRecord>;
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
@@ -452,6 +470,7 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/test-card": { post: op("write", "Idempotently create or reuse the welcome verification card") },
     "/v1/board": { get: op("read", "Board snapshot without card bodies: cards, edges, open marks, head, seq") },
     "/v1/palette": { put: op("human", "Switch the active surface palette (light, peach, black, night)") },
+    "/v1/board/canvas": { put: op("human", "Replace the human canvas shapes and grouping frames") },
     "/v1/cards/{id}": {
       get: op("read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
       put: op("write", "Write a card with If-Match + Idempotency-Key after silent ds:validate"),

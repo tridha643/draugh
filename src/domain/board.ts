@@ -220,6 +220,67 @@ export const AgentPrimitive = Schema.Struct({
 });
 export type AgentPrimitive = typeof AgentPrimitive.Type;
 
+const ShapeId = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
+
+/** Fields every human canvas shape shares (`web/src/types.ts` `InkBase`). */
+const CanvasShapeBase = {
+  id: ShapeId,
+  seed: Schema.Finite,
+  markId: Schema.optionalKey(ShapeId),
+  cardId: Schema.optionalKey(ShapeId),
+  rotation: Schema.optionalKey(Schema.Finite),
+  color: Schema.optionalKey(cappedText(64)),
+  strokeWidth: Schema.optionalKey(Schema.Finite),
+  opacity: Schema.optionalKey(Schema.Finite),
+};
+
+/** Freehand pen stroke: `[x, y, pressure]` world points. */
+const CanvasStroke = Schema.Struct({
+  ...CanvasShapeBase,
+  kind: Schema.Literal("stroke"),
+  points: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])),
+  size: Schema.Finite,
+});
+
+/** Box or line shape spanning `(x1, y1)` to `(x2, y2)`; `curve`, `routing`, and `strokeStyle` apply to lines and arrows. */
+const CanvasRough = Schema.Struct({
+  ...CanvasShapeBase,
+  kind: Schema.Literals(["rect", "diamond", "ellipse", "line", "arrow"]),
+  x1: Schema.Finite,
+  y1: Schema.Finite,
+  x2: Schema.Finite,
+  y2: Schema.Finite,
+  fill: Schema.optionalKey(Schema.Boolean),
+  fillStyle: Schema.optionalKey(Schema.Literals(FILL_STYLES)),
+  curve: Schema.optionalKey(Point),
+  routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
+  strokeStyle: Schema.optionalKey(Schema.Literals(EDGE_STYLES)),
+});
+
+const CanvasText = Schema.Struct({
+  ...CanvasShapeBase,
+  kind: Schema.Literal("text"),
+  x: Schema.Finite,
+  y: Schema.Finite,
+  text: cappedText(8000),
+  size: Schema.Finite,
+});
+
+/** Human canvas shape drawn in the web UI; stored verbatim in `board.json` so it survives reloads. */
+export const CanvasShape = Schema.Union([CanvasStroke, CanvasRough, CanvasText]);
+export type CanvasShape = typeof CanvasShape.Type;
+
+/** Human-named architectural grouping frame drawn under cards and ink. */
+export const CanvasFrame = Schema.Struct({
+  id: ShapeId,
+  name: cappedText(200),
+  x: Schema.Finite,
+  y: Schema.Finite,
+  w: Schema.Finite,
+  h: Schema.Finite,
+});
+export type CanvasFrame = typeof CanvasFrame.Type;
+
 export const BoardState = Schema.Struct({
   head: Schema.NullOr(Schema.String),
   seq: Seq,
@@ -228,6 +289,8 @@ export const BoardState = Schema.Struct({
   marks: Schema.Array(MarkRecord),
   edges: Schema.Array(Edge),
   agentPrimitives: Schema.Array(AgentPrimitive),
+  canvasShapes: Schema.Array(CanvasShape),
+  canvasFrames: Schema.Array(CanvasFrame),
 });
 export type BoardState = typeof BoardState.Type;
 

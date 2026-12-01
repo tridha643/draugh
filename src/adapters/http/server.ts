@@ -23,6 +23,7 @@ import {
   RegisterWebhookRequest,
   RevertCardRequest,
   RevokeRequest,
+  SetCanvasRequest,
   SetPaletteRequest,
   UpdateMarkRequest,
   httpStatusForError,
@@ -509,7 +510,7 @@ const putCard = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, await ctx.opts.handlers.putCard(id, req, ctx.caller));
 };
 
-/** The web canvas sends a fractional-index string `zIndex`; the API's integer `zIndex` ignores it. */
+/** Older web builds sent a fractional-index string `zIndex`; the API's integer `zIndex` ignores it. */
 const frameFields = (body: Readonly<Record<string, unknown>>) => {
   const { zIndex, ...rest } = body;
   return Predicate.isNumber(zIndex) ? { ...rest, zIndex } : rest;
@@ -717,6 +718,9 @@ const resolveMark = async (ctx: AuthedCtx): Promise<void> => {
 
 const setPalette = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.opts.handlers.setPalette(await readDecoded(ctx, SetPaletteRequest), ctx.caller));
+
+const setCanvas = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.handlers.setCanvas(await readDecoded(ctx, SetCanvasRequest), ctx.caller));
 
 const registerWebhook = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(
@@ -956,6 +960,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("GET", "/auth/grants", "human", grants),
   authed("PUT", "/v1/palette", "human", setPalette),
   authed("PUT", "/v1/board/palette", "human", setPalette),
+  authed("PUT", "/v1/board/canvas", "human", setCanvas),
   authed("POST", "/v1/marks", "human", createMark),
   authed("PATCH", "/v1/marks/:id", "human", updateMark),
   authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),

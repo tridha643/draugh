@@ -303,6 +303,28 @@ describe("adapters/git/store", () => {
     expect(gitLog(dir, "board.json")).toEqual(["canvas draw"]);
   });
 
+  it("stores human canvas shapes and frames in board.json and defaults to none for older boards", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    expect(await run(store.snapshot())).toMatchObject({ canvasShapes: [], canvasFrames: [] });
+    const ink = [{ id: "t1", kind: "text", seed: 1, x: 0, y: 0, text: "Persist me", size: 20 } as const];
+    const frames = [{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 100, h: 80 }];
+    expect(await run(store.setHumanCanvas(ink, frames, human))).toBe(1);
+    expect(await run(store.snapshot())).toMatchObject({ seq: 1, canvasShapes: ink, canvasFrames: frames });
+    expect(await run((await open(dir)).snapshot())).toMatchObject({ canvasShapes: ink, canvasFrames: frames });
+    expect(gitLog(dir, "board.json")).toEqual(["canvas"]);
+  });
+
+  it("reads a snapshot only after writes already queued, so a reload sees the last save", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const ink = [{ id: "t1", kind: "text", seed: 1, x: 0, y: 0, text: "late", size: 20 } as const];
+    const [seq, snap] = await run(
+      Effect.all([store.setHumanCanvas(ink, [], human), store.snapshot()], { concurrency: "unbounded" }),
+    );
+    expect(snap).toMatchObject({ seq, canvasShapes: ink });
+  });
+
   it("serializes concurrent writes into distinct seqs and commits", async () => {
     const dir = tempBoard();
     const store = await open(dir);

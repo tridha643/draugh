@@ -12,7 +12,7 @@ import {
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
 import { AGENT_COLOR } from "../domain/board.ts";
-import { connectCards, drawCanvas, focusViewport } from "./canvas.ts";
+import { connectCards, drawCanvas, focusViewport, setHumanCanvas } from "./canvas.ts";
 
 const harness = () => {
   const git = makeFakeGitStore({
@@ -30,6 +30,22 @@ const harness = () => {
 
 const readOnly: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
 const noScopes: Caller = { kind: "agent", instance: iid("nobody@vps-1"), scopes: new Set() };
+
+describe("control/canvas setHumanCanvas", () => {
+  it("replaces the human canvas, publishes canvas.updated, and rejects agents", async () => {
+    const { run, fail, git, bus } = harness();
+    const ink = [{ id: "r1", kind: "rect", seed: 1, x1: 0, y1: 0, x2: 5, y2: 5 } as const];
+    const frames = [{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 10, h: 10 }];
+    expect(await run(setHumanCanvas({ ink, frames }, humanCaller))).toEqual({ seq: 4 });
+    expect(await run(git.shape.snapshot())).toMatchObject({ canvasShapes: ink, canvasFrames: frames });
+    expect(bus.log).toEqual([expect.objectContaining({ type: "canvas.updated", seq: 4, cardId: null, markId: null })]);
+    expect(await fail(setHumanCanvas({ ink: [], frames: [] }, agentCaller))).toMatchObject({
+      _tag: "ForbiddenError",
+      message: "Only humans may edit the human canvas.",
+    });
+    expect((await run(git.shape.snapshot())).canvasShapes).toEqual(ink);
+  });
+});
 
 describe("control/canvas connectCards", () => {
   it("connects, skips a repeat without publishing, and disconnects", async () => {

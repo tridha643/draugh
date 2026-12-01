@@ -192,8 +192,49 @@ describe("domain/board", () => {
       marks: [mark],
       edges: [],
       agentPrimitives: [],
+      canvasShapes: [
+        { id: "s1", kind: "stroke", seed: 1, points: [[0, 0, 0.5]], size: 4, cardId: "a", color: "#d62839" },
+        {
+          id: "r1",
+          kind: "arrow",
+          seed: 2,
+          x1: 0,
+          y1: 0,
+          x2: 10,
+          y2: 10,
+          curve: { x: 5, y: 1 },
+          routing: "elbow",
+          strokeStyle: "smooth",
+          fillStyle: "solid",
+          fill: true,
+          rotation: 0.5,
+          strokeWidth: 2,
+          opacity: 0.8,
+          markId: "m1",
+        },
+        { id: "t1", kind: "text", seed: 3, x: 1, y: 2, text: "Persist me", size: 20 },
+        ...(["rect", "diamond", "ellipse", "line"] as const).map((kind) => ({
+          id: kind,
+          kind,
+          seed: 4,
+          x1: 0,
+          y1: 0,
+          x2: 1,
+          y2: 1,
+        })),
+      ],
+      canvasFrames: [{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 100, h: 50 }],
     };
     expect(Schema.decodeUnknownSync(BoardState)(board)).toEqual(board);
+    expect(() =>
+      Schema.decodeUnknownSync(BoardState)({ ...board, canvasShapes: [{ id: "x", kind: "blob", seed: 1 }] }),
+    ).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(BoardState)({
+        ...board,
+        canvasShapes: [{ id: "x", kind: "stroke", seed: 1, points: [[0, 0]], size: 1 }],
+      }),
+    ).toThrow();
     expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, rev: 0 })).toThrow();
     for (const bad of ["sha256:abc", `x${card.baseVersion}`, `${card.baseVersion}0`]) {
       expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, baseVersion: bad })).toThrow();

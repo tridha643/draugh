@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyEvent, createInkQueue, DeskClient, focusTargetOf, mergeServerBoard, removeCards, type DeskEvent, type FocusTarget } from "./engine/boardSync";
+import {
+  applyEvent,
+  canvasKey,
+  changedEdgeTargets,
+  createInkQueue,
+  DeskClient,
+  focusTargetOf,
+  mergeServerBoard,
+  removeCards,
+  type DeskEvent,
+  type FocusTarget,
+} from "./engine/boardSync";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type Frame, type InkShape, type Mark, type Palette } from "./types";
@@ -8,6 +19,14 @@ const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq
 const PALETTE_KEY = "desk.palette";
 /** Quiet period before a sticky-note edit (typing, drag, tone) is sent as `PATCH /v1/marks/:id`. */
 const NOTE_SYNC_MS = 350;
+/** Quiet period before human ink / frame edits are sent as one `PUT /v1/board/canvas`. */
+const CANVAS_SYNC_MS = 200;
+/** Browsers cap the summed body of in-flight `keepalive` requests at 64 KiB; bigger saves use a plain fetch. */
+const KEEPALIVE_MAX_BYTES = 60 * 1024;
+const PENDING_CARD_PREFIX = "x-pending-";
+
+const canvasBody = (b: Pick<Board, "ink" | "frames">): string => JSON.stringify({ ink: b.ink, frames: b.frames });
+const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
 const frameOf = (board: Board, cardId: string | null): Frame | null =>
   cardId === null ? null : (board.cards.find((c) => c.id === cardId)?.frame ?? null);
@@ -67,8 +86,42 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
   const noteTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const creatingRef = useRef(new Set<string>());
 
+  /** Human canvas save state: the newest ink/frames, whether they still need a PUT, and how many PUTs are in flight. */
+  const canvasLatestRef = useRef<Pick<Board, "ink" | "frames">>(EMPTY);
+  const canvasDirtyRef = useRef(false);
+  const canvasInflightRef = useRef(0);
+  const canvasTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const canvasChainRef = useRef<Promise<void>>(Promise.resolve());
+  /** `canvasKey` of the canvas the server holds as far as this browser knows (loaded or last saved). */
+  const syncedCanvasRef = useRef("");
+
+  /** Sends the newest canvas now; normal saves queue behind the previous PUT, a `keepalive` save (page hide) goes at once. */
+  const flushCanvas = useCallback((keepalive: boolean) => {
+    if (canvasTimerRef.current !== null) clearTimeout(canvasTimerRef.current);
+    canvasTimerRef.current = null;
+    if (!canvasDirtyRef.current) return;
+    canvasDirtyRef.current = false;
+    canvasInflightRef.current += 1;
+    const send = async (): Promise<void> => {
+      const latest = canvasLatestRef.current;
+      const body = canvasBody(latest);
+      const ok = await client.saveCanvas(body, keepalive && byteLength(body) < KEEPALIVE_MAX_BYTES);
+      canvasInflightRef.current -= 1;
+      if (ok) syncedCanvasRef.current = canvasKey(latest);
+    };
+    canvasChainRef.current = keepalive ? send() : canvasChainRef.current.then(send);
+  }, [client]);
+
+  const scheduleCanvas = useCallback((next: Board) => {
+    if (!client.online) return;
+    canvasLatestRef.current = { ink: next.ink, frames: next.frames };
+    canvasDirtyRef.current = true;
+    if (canvasTimerRef.current !== null) clearTimeout(canvasTimerRef.current);
+    canvasTimerRef.current = setTimeout(() => flushCanvas(false), CANVAS_SYNC_MS);
+  }, [client, flushCanvas]);
+
   /** POST a local note once it has text (or right away when `force`, e.g. a picked element), else PATCH the server mark. */
-  const persistNote = useCallback((id: string, force = false) => {
+  const persistNote = useCallback((id: string, force = false, keepalive = false) => {
     const present = historyRef.current.present;
     const found = present.marks.find((m) => m.id === id);
     if (!client.online || !found?.note || found.status === "resolved") return;
@@ -76,12 +129,12 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     const mark: Mark = draft === undefined ? found : { ...found, note: { ...found.note, text: draft } };
     const frame = frameOf(present, mark.cardId);
     if (!isLocalId(id)) {
-      void client.updateNote(mark, frame);
+      void client.updateNote(mark, frame, keepalive);
       return;
     }
     if ((!force && !mark.note?.text.trim()) || creatingRef.current.has(id)) return;
     creatingRef.current.add(id);
-    void client.postNote(mark, frame).then((saved) => {
+    void client.postNote(mark, frame, keepalive).then((saved) => {
       creatingRef.current.delete(id);
       if (!saved) return;
       const before = historyRef.current.present.marks.find((m) => m.id === id);
@@ -112,9 +165,15 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     );
   }, []);
 
-  /** Card frames PATCH immediately; changed sticky notes (text, tone, position) PATCH after a short debounce. */
+  /**
+   * Card frames and stack ranks PATCH immediately; human ink and frames save as one debounced canvas PUT;
+   * changed sticky notes (text, tone, position) PATCH after a short debounce.
+   */
   const syncFrames = useCallback((prev: Board, next: Board) => {
-    for (const card of changedFrames(prev, next)) void client.patchFrame(card);
+    for (const { card, zIndex } of changedFrames(prev, next)) {
+      if (!card.id.startsWith(PENDING_CARD_PREFIX)) void client.patchFrame(card, zIndex);
+    }
+    if (prev.ink !== next.ink || prev.frames !== next.frames) scheduleCanvas(next);
     if (prev.marks === next.marks) return;
     const before = new Map(prev.marks.map((m) => [m.id, m.note]));
     for (const m of next.marks) {
@@ -122,7 +181,7 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
       noteDraftsRef.current.delete(m.id);
       syncNote(m.id);
     }
-  }, [client, syncNote]);
+  }, [client, scheduleCanvas, syncNote]);
 
   const commitBoard = useCallback((next: Board) => {
     const h = historyRef.current;
@@ -138,7 +197,9 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     if (n === h) return;
     setHistory(n);
     syncFrames(h.present, n.present);
-  }, [setHistory, syncFrames]);
+    // Edge edits commit their own PATCH; undo / redo re-sends the inbound edges of every target card it touched.
+    for (const to of changedEdgeTargets(h.present, n.present)) void client.patchIncomingEdges(to, n.present.edges);
+  }, [client, setHistory, syncFrames]);
 
   const applyRemote = useCallback((fn: (b: Board) => Board) => {
     setHistory(rebase(historyRef.current, fn));
@@ -152,7 +213,7 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
   const deleteCards = useCallback((ids: ReadonlySet<string>) => {
     if (ids.size === 0) return;
     applyRemote((b) => removeCards(b, ids));
-    for (const id of ids) if (!id.startsWith("x-pending-")) void client.deleteCard(id);
+    for (const id of ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
   }, [applyRemote, client]);
 
   /** Outside undo history: optimistic placeholders that the server's card replaces. */
@@ -163,14 +224,23 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
   const reload = useCallback(async () => {
     const result = await client.loadBoard();
     setHistory(createHistory(result.board));
+    syncedCanvasRef.current = canvasKey(result.board);
     if (result.palette) setPaletteState(result.palette);
     return result;
   }, [client, setHistory]);
 
+  /**
+   * Server canvas wins only when it changed elsewhere: never over an unsaved or in-flight local canvas save,
+   * and never for the echo of our own save, so ⌘Z history keeps its ink.
+   */
   const refreshRemote = useCallback(async () => {
     const result = await client.loadBoard();
     if (!result.live) return;
-    applyRemote((b) => mergeServerBoard(b, result.board, draggingRef.current));
+    const key = canvasKey(result.board);
+    const busy = canvasDirtyRef.current || canvasInflightRef.current > 0;
+    const canvas = busy || key === syncedCanvasRef.current ? "local" : "server";
+    if (canvas === "server") syncedCanvasRef.current = key;
+    applyRemote((b) => mergeServerBoard(b, result.board, draggingRef.current, canvas));
     if (result.palette) setPaletteState(result.palette);
   }, [applyRemote, client]);
 
@@ -234,12 +304,31 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     if (shape.cardId && client.online) inkQueue.push(shape.cardId, shape);
   }, [client, inkQueue]);
 
-  useEffect(() => () => inkQueue.flushNow(), [inkQueue]);
-  useEffect(() => {
+  /** Sends every debounced edit now (canvas PUT, sticky-note POST / PATCH, queued ink marks) so a reload drops nothing. */
+  const flushPending = useCallback((keepalive: boolean) => {
+    flushCanvas(keepalive);
     const timers = noteTimersRef.current;
+    for (const [id, timer] of timers) {
+      clearTimeout(timer);
+      timers.delete(id);
+      persistNoteRef.current(id, false, keepalive);
+    }
+    inkQueue.flushNow();
+  }, [flushCanvas, inkQueue]);
+  const flushRef = useRef(flushPending);
+  flushRef.current = flushPending;
+
+  useEffect(() => {
+    const onHide = (): void => flushRef.current(true);
+    const onVisibility = (): void => {
+      if (document.visibilityState === "hidden") flushRef.current(true);
+    };
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      for (const t of timers.values()) clearTimeout(t);
-      timers.clear();
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flushRef.current(true);
     };
   }, []);
 

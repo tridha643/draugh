@@ -58,6 +58,7 @@ const HANDLER_NAMES = [
   "ackMark",
   "resolveMark",
   "setPalette",
+  "setCanvas",
   "subscribeEvents",
   "registerWebhook",
   "deleteWebhook",
@@ -72,7 +73,7 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(26);
+    expect(new Set(HANDLER_NAMES).size).toBe(27);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -250,6 +251,7 @@ describe("domain/api", () => {
       "POST /v1/test-card write",
       "GET /v1/board read",
       "PUT /v1/palette human",
+      "PUT /v1/board/canvas human",
       "GET /v1/cards/{id} read",
       "PUT /v1/cards/{id} write",
       "DELETE /v1/cards/{id} human",

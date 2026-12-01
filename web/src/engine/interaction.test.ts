@@ -219,7 +219,19 @@ describe("⌘Z / ⌘⇧Z command stack", () => {
   it("changedFrames reports only moved or restacked cards", () => {
     const before = board([A, B]);
     const after = moveCards(before, new Set(["b"]), 5, 0);
-    expect(changedFrames(before, after).map((c) => c.id)).toEqual(["b"]);
+    expect(changedFrames(before, after)).toEqual([{ card: after.cards[1], zIndex: 1 }]);
+  });
+
+  it("changedFrames sends dense integer zIndex for a raised card and every card it passed", () => {
+    const C = card("c", 400, 0, 100, 100, "a2");
+    const before = board([A, B, C]);
+    const after = bringToFront(before, new Set(["a"]));
+    expect(changedFrames(before, after).map(({ card: c, zIndex }) => [c.id, zIndex])).toEqual([
+      ["a", 2],
+      ["b", 0],
+      ["c", 1],
+    ]);
+    expect(changedFrames(after, after)).toEqual([]);
   });
 });
 

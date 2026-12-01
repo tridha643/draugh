@@ -4,6 +4,8 @@ import type {
   AgentPrimitive,
   BaseVersion,
   BoardState,
+  CanvasFrame,
+  CanvasShape,
   CardId,
   CardKind,
   CardRecord,
@@ -39,6 +41,7 @@ export interface RevertCardInput {
 
 /** Board persistence: one git commit per mutation, serialized behind `Semaphore(1)`; the store owns `seq`. */
 export interface GitBoardStoreShape {
+  /** Waits for writes already queued, so every snapshot reflects them (read-your-writes). */
   readonly snapshot: () => Effect.Effect<BoardState, InternalError>;
   readonly getCard: (id: CardId) => Effect.Effect<CardRecord | null, InternalError>;
   /** Replays the stored result for a repeated `(author, idempotencyKey)` with the same payload. */
@@ -69,6 +72,12 @@ export interface GitBoardStoreShape {
   /** Replaces every agent canvas primitive in one commit and returns the new `seq`. */
   readonly setAgentPrimitives: (
     primitives: ReadonlyArray<AgentPrimitive>,
+    author: InstanceId,
+  ) => Effect.Effect<number, InternalError>;
+  /** Replaces every human canvas shape and grouping frame in one commit and returns the new `seq`. */
+  readonly setHumanCanvas: (
+    ink: ReadonlyArray<CanvasShape>,
+    frames: ReadonlyArray<CanvasFrame>,
     author: InstanceId,
   ) => Effect.Effect<number, InternalError>;
 }

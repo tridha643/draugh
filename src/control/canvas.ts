@@ -5,13 +5,14 @@ import type {
   Caller,
   ConnectCardsRequest,
   FocusViewportRequest,
+  SetCanvasRequest,
 } from "../domain/api.ts";
 import { agentColorOf, type AgentPrimitive, type BoardState, type CardId } from "../domain/board.ts";
 import type { CanvasView, EdgesView, FocusView } from "../domain/views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
-import { drainUserFeedback, nowIso, publishEvent, requireScope } from "./feedback.ts";
+import { drainUserFeedback, nowIso, publishEvent, requireHuman, requireScope } from "./feedback.ts";
 
 const requireCard = (board: BoardState, id: CardId): Effect.Effect<void, NotFoundError> =>
   board.cards.some((card) => card.id === id)
@@ -76,6 +77,15 @@ export const drawCanvas = Effect.fn(function* (req: typeof CanvasDrawRequest.Typ
   yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
   const view: CanvasView = { primitives, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;
+});
+
+/** Human-only: the web UI's pen, shapes, arrows, text, and grouping frames, committed and broadcast as `canvas.updated`. */
+export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.Type, caller: Caller) {
+  yield* requireHuman(caller, "edit the human canvas");
+  const store = yield* GitBoardStore;
+  const seq = yield* store.setHumanCanvas(req.ink, req.frames, caller.instance);
+  yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
+  return { seq };
 });
 
 /** Ephemeral camera hint: fanned out to live browsers, never logged or counted in `seq`. */

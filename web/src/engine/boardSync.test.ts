@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, edgeWire, normalizeBoard, oldestFirst, parseStreamMessage, removeCards, toMark, toXPost } from "./boardSync";
+import {
+  applyEvent,
+  canvasKey,
+  changedEdgeTargets,
+  edgeWire,
+  mergeServerBoard,
+  normalizeBoard,
+  oldestFirst,
+  parseStreamMessage,
+  removeCards,
+  toInkShape,
+  toMark,
+  toXPost,
+} from "./boardSync";
+import { stackRanks } from "./interaction";
 import { parseXUrl } from "../primitives/XPostCard";
 
 const wire = {
@@ -43,6 +57,83 @@ describe("boardSync", () => {
     expect(board.cards.every((c) => c.order.length > 0)).toBe(true);
     expect(board.edges).toEqual([{ id: "brief->hero", from: "brief", to: "hero" }]);
     expect(board.ink[0]?.markId).toBe("m1");
+  });
+
+  it("stacks cards by the wire's integer zIndex, stable for ties", () => {
+    const at = (id: string, zIndex?: number) => ({ id, frame: { x: 0, y: 0, w: 10, h: 10, ...(zIndex === undefined ? {} : { zIndex }) } });
+    const { board } = normalizeBoard({ cards: [at("top", 5), at("low", 0), at("mid", 2), at("tie", 2), at("bare")] });
+    const ranks = stackRanks(board.cards);
+    expect(["low", "bare", "mid", "tie", "top"].map((id) => ranks.get(id))).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("parses persisted ink and frames with every field, dropping malformed entries and legacy duplicates", () => {
+    const arrow = {
+      id: "a1",
+      kind: "arrow",
+      seed: 2,
+      x1: 0,
+      y1: 0,
+      x2: 9,
+      y2: 9,
+      curve: { x: 4, y: 1 },
+      routing: "elbow",
+      strokeStyle: "smooth",
+      fillStyle: "solid",
+      fill: true,
+      rotation: 0.5,
+      color: "#2f3cff",
+      strokeWidth: 7,
+      opacity: 0.5,
+      markId: "m1",
+      cardId: "hero",
+    };
+    const stroke = { id: "s1", kind: "stroke", seed: 1, points: [[1, 2, 0.5]], size: 4 };
+    const text = { id: "t1", kind: "text", seed: 3, x: 1, y: 2, text: "Persist me", size: 20 };
+    const { board } = normalizeBoard({
+      ink: [arrow, stroke, text, { id: "bad", kind: "rect", seed: 1, x1: 0 }, { id: "s2", kind: "stroke", seed: 1, points: [[1, 2]], size: 1 }],
+      frames: [{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 100, h: 50 }, { id: "f2", name: "x" }],
+      marks: [{ id: "m1", status: "open", shapes: [{ ...text, text: "stale" }] }],
+    });
+    expect(board.ink).toEqual([arrow, stroke, text]);
+    expect(board.frames).toEqual([{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 100, h: 50 }]);
+    expect(toInkShape({ ...arrow, routing: "zigzag", strokeStyle: 3, curve: { x: 1 } })).not.toHaveProperty("routing");
+  });
+
+  it("keeps local canvas over a stale or echoed refresh and takes a remote one, preserving drags and stack order", () => {
+    const local = normalizeBoard({
+      cards: [{ id: "a", frame: { x: 0, y: 0, w: 10, h: 10, zIndex: 0 } }, { id: "b", frame: { x: 50, y: 0, w: 10, h: 10, zIndex: 1 } }],
+      ink: [{ id: "t1", kind: "text", seed: 1, x: 0, y: 0, text: "mine", size: 16 }],
+    }).board;
+    const server = normalizeBoard({
+      cards: [{ id: "b", frame: { x: 99, y: 99, w: 10, h: 10, zIndex: 0 } }, { id: "a", frame: { x: 0, y: 0, w: 10, h: 10, zIndex: 1 } }],
+      ink: [],
+      frames: [{ id: "f1", name: "Frame 1", x: 0, y: 0, w: 1, h: 1 }],
+    }).board;
+    const kept = mergeServerBoard(local, server, new Set(["b"]), "local");
+    expect(kept.ink).toBe(local.ink);
+    expect(kept.frames).toBe(local.frames);
+    expect(kept.cards.map((c) => c.id)).toEqual(["a", "b"]);
+    expect(kept.cards[1]?.frame).toMatchObject({ x: 50, y: 0 });
+    expect(stackRanks(kept.cards).get("a")).toBe(2);
+    const taken = mergeServerBoard(local, server, new Set(), "server");
+    expect(taken.ink).toEqual([]);
+    expect(taken.frames).toEqual(server.frames);
+  });
+
+  it("fingerprints canvases identically for a local board and its server round-trip", () => {
+    const rect = { id: "r1", seed: 1, kind: "rect" as const, y2: 4, x1: 0, y1: 0, x2: 4, color: "#000000" };
+    const local = { ink: [rect], frames: [] };
+    expect(canvasKey(normalizeBoard(JSON.parse(JSON.stringify(local))).board)).toBe(canvasKey(local));
+    expect(canvasKey({ ink: [{ ...rect, x2: 5 }], frames: [] })).not.toBe(canvasKey(local));
+  });
+
+  it("lists the target cards whose inbound edges an undo or redo changed", () => {
+    const { board } = normalizeBoard({ cards: [{ id: "a" }, { id: "b" }, { id: "c" }], edges: [{ from: "a", to: "b" }, { from: "a", to: "c" }] });
+    expect(changedEdgeTargets(board, board)).toEqual([]);
+    const restyled = { ...board, edges: board.edges.map((e) => (e.to === "b" ? { ...e, routing: "elbow" as const } : e)) };
+    expect(changedEdgeTargets(board, restyled)).toEqual(["b"]);
+    const gone = { ...restyled, cards: restyled.cards.filter((c) => c.id !== "c"), edges: restyled.edges.filter((e) => e.to !== "c") };
+    expect(changedEdgeTargets(restyled, gone)).toEqual([]);
   });
 
   it("reads server sticky notes: card-anchored offsets, free-floating world positions, and tone", () => {

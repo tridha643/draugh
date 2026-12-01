@@ -532,14 +532,22 @@ export function historyShortcut(e: KeyLike): "undo" | "redo" | null {
   return null;
 }
 
-/** Cards whose frame or stack order changed between two snapshots (for PATCH /v1/cards/:id/frame). */
-export function changedFrames(prev: Board, next: Board): Card[] {
+/**
+ * Cards whose frame geometry or stack rank changed between two snapshots, each with its dense integer `zIndex`
+ * (0 = bottom) for `PATCH /v1/cards/:id/frame`. Raising one card shifts the ranks of the cards it passes, so
+ * those are reported too and the server's integer order always matches the canvas.
+ */
+export function changedFrames(prev: Board, next: Board): Array<{ readonly card: Card; readonly zIndex: number }> {
   const before = new Map(prev.cards.map((c) => [c.id, c]));
-  return next.cards.filter((c) => {
+  const prevRanks = stackRanks(prev.cards);
+  const nextRanks = stackRanks(next.cards);
+  return next.cards.flatMap((c) => {
     const old = before.get(c.id);
-    if (!old) return false;
+    const rank = nextRanks.get(c.id) ?? 1;
+    if (!old) return [];
     const a = old.frame;
     const b = c.frame;
-    return a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || old.order !== c.order;
+    const moved = a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h;
+    return moved || old.order !== c.order || prevRanks.get(c.id) !== rank ? [{ card: c, zIndex: rank - 1 }] : [];
   });
 }

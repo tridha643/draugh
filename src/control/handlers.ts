@@ -12,7 +12,7 @@ import { GitBoardStore } from "../ports/git-store.ts";
 import { XHydrator } from "../ports/hydrator.ts";
 import { DesignLinter } from "../ports/linter.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
-import { connectCards, drawCanvas, focusViewport } from "./canvas.ts";
+import { connectCards, drawCanvas, focusViewport, setHumanCanvas } from "./canvas.ts";
 import {
   deleteCard,
   forkCard,
@@ -113,6 +113,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       ackMark: (id, req, caller) => run(ackMark(id, req, caller)),
       resolveMark: (id, caller) => run(resolveMark(id, caller)),
       setPalette: (req, caller) => run(setPalette(req, caller)),
+      setCanvas: (req, caller) => run(setHumanCanvas(req, caller)),
       subscribeEvents: (since, caller) =>
         Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller), context)),
       registerWebhook: (req, caller) => run(registerWebhook(req, caller)),

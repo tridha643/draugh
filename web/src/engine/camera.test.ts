@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, clampZoom, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, screenToWorld, unionBounds, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, clampZoom, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, screenToWorld, unionBounds, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
 const close = (a: { x: number; y: number }, b: { x: number; y: number }) => {
@@ -84,5 +84,14 @@ describe("fit to board", () => {
 
   it("never zooms in past 100% for a small board", () => {
     expect(fitBounds({ x: 0, y: 0, w: 10, h: 10 }, { w: 1000, h: 800 }).z).toBe(1);
+  });
+});
+
+describe("parseSavedCamera", () => {
+  it("restores a finite in-bounds camera and rejects anything else", () => {
+    expect(parseSavedCamera(JSON.stringify({ x: -120.5, y: 40, zoom: 1.75 }))).toEqual({ x: -120.5, y: 40, z: 1.75 });
+    for (const bad of [null, "", "{", "null", "[]", '{"x":0,"y":0}', '{"x":"1","y":0,"zoom":1}']) expect(parseSavedCamera(bad)).toBeNull();
+    expect(parseSavedCamera(JSON.stringify({ x: 0, y: 0, zoom: MAX_ZOOM * 2 }))).toBeNull();
+    expect(parseSavedCamera(JSON.stringify({ x: 0, y: 0, zoom: MIN_ZOOM / 2 }))).toBeNull();
   });
 });

@@ -107,3 +107,36 @@ export function visibleWorld(cam: Camera, viewport: Viewport): Bounds {
 export const cameraTransform = (cam: Camera): string => `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.z})`;
 
 export const zoomLabel = (cam: Camera): string => `${Math.round(cam.z * 100)}%`;
+
+const CAMERA_KEY = "desk.camera";
+
+/** A saved `{ x, y, zoom }` camera, or null unless every value is finite and the zoom is within bounds. */
+export function parseSavedCamera(raw: string | null): Camera | null {
+  if (raw === null) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (typeof v !== "object" || v === null) return null;
+    const { x, y, zoom } = v as Record<string, unknown>;
+    const ok = [x, y, zoom].every((n) => typeof n === "number" && Number.isFinite(n));
+    return ok && (zoom as number) >= MIN_ZOOM && (zoom as number) <= MAX_ZOOM ? { x: x as number, y: y as number, z: zoom as number } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Browser-local camera from the last visit; storage may be blocked (private mode), which reads as none. */
+export function loadSavedCamera(): Camera | null {
+  try {
+    return parseSavedCamera(localStorage.getItem(CAMERA_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function saveCamera(cam: Camera): void {
+  try {
+    localStorage.setItem(CAMERA_KEY, JSON.stringify({ x: cam.x, y: cam.y, zoom: cam.z }));
+  } catch {
+    /* private mode: the camera just won't persist */
+  }
+}

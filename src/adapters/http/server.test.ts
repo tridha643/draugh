@@ -411,6 +411,33 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect((await call(base, "/v1/palette", { method: "PUT", json: { palette: "neon" } })).status).toBe(400);
   });
 
+  it("replaces the human canvas for humans: 200 round-trip, 400 invalid or over the cap, 403 agents", async () => {
+    const { base, bus } = await harness();
+    const ink = [
+      { id: "s1", kind: "stroke", seed: 1, points: [[1, 2, 0.5]], size: 4 },
+      { id: "a1", kind: "arrow", seed: 2, x1: 0, y1: 0, x2: 9, y2: 9, routing: "elbow", strokeStyle: "smooth" },
+      { id: "t1", kind: "text", seed: 3, x: 0, y: 0, text: "Persist me", size: 20 },
+    ];
+    const frames = [{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 100, h: 80 }];
+    const saved = await call(base, "/v1/board/canvas", { method: "PUT", json: { ink, frames } });
+    expect(saved.status).toBe(200);
+    expect(await body(saved)).toEqual({ seq: 1 });
+    expect(bus.log.at(-1)).toMatchObject({ type: "canvas.updated", seq: 1 });
+    expect(await body(await call(base, "/v1/board"))).toMatchObject({ ink, frames });
+    const bad = { ink: [{ id: "x", kind: "blob", seed: 1 }], frames: [] };
+    expect((await call(base, "/v1/board/canvas", { method: "PUT", json: bad })).status).toBe(400);
+    const tooMany = { ink: [], frames: Array.from({ length: 201 }, (_, i) => ({ ...frames[0], id: `f${i}` })) };
+    expect((await call(base, "/v1/board/canvas", { method: "PUT", json: tooMany })).status).toBe(400);
+    const tooManyShapes = { ink: Array.from({ length: 2001 }, (_, i) => ({ ...ink[2], id: `t${i}` })), frames: [] };
+    expect((await call(base, "/v1/board/canvas", { method: "PUT", json: tooManyShapes })).status).toBe(400);
+    const atCap = { ink: tooManyShapes.ink.slice(0, 2000), frames: tooMany.frames.slice(0, 200) };
+    expect((await call(base, "/v1/board/canvas", { method: "PUT", json: atCap })).status).toBe(200);
+    const token = await enrollAgent(base, ["read", "write"]);
+    const forbidden = await call(base, "/v1/board/canvas", { method: "PUT", token, json: { ink: [], frames: [] } });
+    expect(forbidden.status).toBe(403);
+    expect(await bodyAs<ErrorBody>(forbidden)).toMatchObject({ error: { code: "forbidden" } });
+  });
+
   it("adapts the web canvas MarkDraft onto CreateMarkRequest", async () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const res = await call(base, "/v1/marks", {

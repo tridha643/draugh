@@ -5,6 +5,7 @@ import type {
   ArrowStyle,
   Board,
   Bounds,
+  CanvasFrame,
   Card,
   CardKind,
   ConnectionStatus,
@@ -12,6 +13,7 @@ import type {
   FillStyle,
   Frame,
   ImageContent,
+  InkPoint,
   InkShape,
   LineRouting,
   Mark,
@@ -19,6 +21,8 @@ import type {
   MarkNoteData,
   MarkStatus,
   Palette,
+  Point,
+  RoughKind,
   XMedia,
   XPost,
   XSnapshot,
@@ -54,6 +58,8 @@ export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl">): string =>
 // ── wire normalization (boardListView → local Board) ────────────────────────
 
 type Loose = Record<string, unknown>;
+const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
+const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image"];
 const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 
@@ -146,17 +152,17 @@ export function toImage(v: unknown): ImageContent | undefined {
   return { url: v.url, alt: str(v.alt, ""), ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}) };
 }
 
+/** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local key. */
 export function toCard(v: unknown, prev?: Card): Card | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
   const frameSrc = isObj(v.frame) ? v.frame : v;
-  const zIndex = isObj(v.frame) ? v.frame.zIndex : v.zIndex;
   return {
     id: v.id,
     kind: pick(v.kind, CARD_KINDS, prev?.kind ?? "html"),
     title: str(v.title ?? v.name, prev?.title ?? v.id),
     rev: num(v.rev, prev?.rev ?? 1),
     frame: toFrame(frameSrc, prev?.frame),
-    order: typeof zIndex === "string" ? zIndex : (prev?.order ?? ""),
+    order: prev?.order ?? "",
     url: optStr(v.url) ?? prev?.url,
     pngUrl: optStr(v.pngUrl) ?? prev?.pngUrl,
     x: toXPost(v.x ?? v.post) ?? prev?.x,
@@ -228,11 +234,79 @@ export function toPrimitive(v: unknown): AgentPrimitive | null {
 function markShapes(v: unknown): InkShape[] {
   if (!isObj(v) || typeof v.id !== "string") return [];
   const markId = v.id;
-  return arr(v.shapes).filter(isInkShape).map((s) => ({ ...s, markId }));
+  return arr(v.shapes).flatMap((s) => {
+    const shape = toInkShape(s);
+    return shape ? [{ ...shape, markId }] : [];
+  });
 }
 
-function isInkShape(v: unknown): v is InkShape {
-  return isObj(v) && typeof v.id === "string" && typeof v.kind === "string";
+const ROUGH_KINDS: readonly RoughKind[] = ["rect", "diamond", "ellipse", "line", "arrow"];
+const isInkPoint = (p: unknown): p is InkPoint => Array.isArray(p) && p.length === 3 && p.every(isFiniteNum);
+const isPoint = (v: unknown): v is Point => isObj(v) && isFiniteNum(v.x) && isFiniteNum(v.y);
+const ifStr = <K extends string>(k: K, v: unknown) => (typeof v === "string" ? ({ [k]: v } as Record<K, string>) : {});
+const ifNum = <K extends string>(k: K, v: unknown) => (isFiniteNum(v) ? ({ [k]: v } as Record<K, number>) : {});
+
+/** Optional fields every ink shape shares; invalid values are dropped. */
+const inkExtras = (v: Loose) => ({
+  ...ifStr("markId", v.markId),
+  ...ifStr("cardId", v.cardId),
+  ...ifNum("rotation", v.rotation),
+  ...ifStr("color", v.color),
+  ...ifNum("strokeWidth", v.strokeWidth),
+  ...ifNum("opacity", v.opacity),
+});
+
+const roughExtras = (v: Loose) => ({
+  ...(typeof v.fill === "boolean" ? { fill: v.fill } : {}),
+  ...(FILL_STYLES.includes(v.fillStyle as FillStyle) ? { fillStyle: v.fillStyle as FillStyle } : {}),
+  ...(isPoint(v.curve) ? { curve: { x: v.curve.x, y: v.curve.y } } : {}),
+  ...(ROUTINGS.includes(v.routing as LineRouting) ? { routing: v.routing as LineRouting } : {}),
+  ...(ARROW_STYLES.includes(v.strokeStyle as ArrowStyle) ? { strokeStyle: v.strokeStyle as ArrowStyle } : {}),
+});
+
+/** One validated ink shape from the wire (`board.ink` or a mark's shapes), or null when malformed. */
+export function toInkShape(v: unknown): InkShape | null {
+  if (!isObj(v) || typeof v.id !== "string" || !v.id || !isFiniteNum(v.seed)) return null;
+  const base = { id: v.id, seed: v.seed, ...inkExtras(v) };
+  if (v.kind === "stroke" && Array.isArray(v.points) && v.points.every(isInkPoint) && isFiniteNum(v.size)) {
+    return { ...base, kind: "stroke", points: v.points.map(([x, y, p]) => [x, y, p] as const), size: v.size };
+  }
+  if (v.kind === "text" && isFiniteNum(v.x) && isFiniteNum(v.y) && typeof v.text === "string" && isFiniteNum(v.size)) {
+    return { ...base, kind: "text", x: v.x, y: v.y, text: v.text, size: v.size };
+  }
+  const { x1, y1, x2, y2 } = v;
+  if (!ROUGH_KINDS.includes(v.kind as RoughKind) || ![x1, y1, x2, y2].every(isFiniteNum)) return null;
+  return { ...base, kind: v.kind as RoughKind, x1: x1 as number, y1: y1 as number, x2: x2 as number, y2: y2 as number, ...roughExtras(v) };
+}
+
+export function toCanvasFrame(v: unknown): CanvasFrame | null {
+  if (!isObj(v) || typeof v.id !== "string" || typeof v.name !== "string") return null;
+  const { x, y, w, h } = v;
+  if (![x, y, w, h].every(isFiniteNum)) return null;
+  return { id: v.id, name: v.name, x: x as number, y: y as number, w: w as number, h: h as number };
+}
+
+/** First shape per id wins, so a legacy mark-shape echo of a persisted ink shape never duplicates it. */
+function uniqueById<T extends { readonly id: string }>(items: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((s) => {
+    if (seen.has(s.id)) return false;
+    seen.add(s.id);
+    return true;
+  });
+}
+
+/** Sorts cards by the wire's integer `zIndex` (stable for ties) and assigns fractional keys in that order. */
+function rankByZIndex(raw: readonly unknown[]): Card[] {
+  const parsed = raw.flatMap((v) => {
+    const card = toCard(v);
+    if (!card || !isObj(v)) return [];
+    const frame = isObj(v.frame) ? v.frame : v;
+    return [{ card, z: num(frame.zIndex, 0) }];
+  });
+  const sorted = parsed.toSorted((a, b) => a.z - b.z);
+  const keys = generateNKeysBetween(null, null, sorted.length);
+  return sorted.map(({ card }, i) => ({ ...card, order: keys[i] ?? "" }));
 }
 
 /** Assign fractional-index keys to any card that arrived without one, preserving wire order. */
@@ -247,9 +321,6 @@ function ensureOrder(cards: Card[]): Card[] {
 
 /** Stable client id for a server edge, which is identified only by its endpoints. */
 export const edgeId = (from: string, to: string): string => `${from}->${to}`;
-
-const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
-const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /** Optional edge look from the wire (`bend: {dx, dy}` there, a `Point` here); invalid fields are dropped. */
 function edgeLook(e: Record<string, unknown>): Pick<Edge, "style" | "routing" | "color" | "bend"> {
@@ -276,7 +347,7 @@ export function edgeWire(e: Edge): Record<string, unknown> {
 
 export function normalizeBoard(json: unknown): { board: Board; palette: Palette | null } {
   const o = isObj(json) ? json : {};
-  const cards = ensureOrder(arr(o.cards).map((c) => toCard(c)).filter((c): c is Card => c !== null));
+  const cards = rankByZIndex(arr(o.cards));
   const edges: Edge[] = arr(o.links ?? o.edges)
     .filter(isObj)
     .map((e) => {
@@ -287,9 +358,10 @@ export function normalizeBoard(json: unknown): { board: Board; palette: Palette 
     .filter((e) => e.from && e.to);
   const rawMarks = arr(o.marks);
   const marks = rawMarks.map(toMark).filter((m): m is Mark => m !== null);
-  const ink = [...arr(o.ink).filter(isInkShape), ...rawMarks.flatMap(markShapes)];
+  const ink = uniqueById([...arr(o.ink).flatMap((s) => toInkShape(s) ?? []), ...rawMarks.flatMap(markShapes)]);
+  const frames = uniqueById(arr(o.frames).flatMap((f) => toCanvasFrame(f) ?? []));
   const primitives = arr(o.primitives).map(toPrimitive).filter((p): p is AgentPrimitive => p !== null);
-  return { board: { cards, frames: [], edges, marks, ink, primitives, seq: num(o.seq, 0) }, palette: isPalette(o.palette) ? o.palette : null };
+  return { board: { cards, frames, edges, marks, ink, primitives, seq: num(o.seq, 0) }, palette: isPalette(o.palette) ? o.palette : null };
 }
 
 // ── SSE live patches ────────────────────────────────────────────────────────
@@ -353,7 +425,7 @@ function patchFrame(board: Board, data: Loose, dragging: ReadonlySet<string>): B
   const src = isObj(data.frame) ? data.frame : data;
   const hasGeom = typeof src.x === "number" || typeof src.y === "number" || typeof src.w === "number" || typeof src.h === "number";
   if (!prev || !hasGeom) return null;
-  return upsertCard(board, { id, frame: { ...prev.frame, zIndex: prev.order, ...src } }, dragging);
+  return upsertCard(board, { id, frame: { ...prev.frame, ...src } }, dragging);
 }
 
 function upsertMark(board: Board, raw: unknown): Board | null {
@@ -376,26 +448,47 @@ function mergeMarks(local: readonly Mark[], server: readonly Mark[]): Mark[] {
   return [...merged, ...local.filter((m) => m.id.startsWith("local-"))];
 }
 
-/** Merge a freshly fetched server snapshot into local board state, preserving local ink and active drags. */
-export function mergeServerBoard(local: Board, server: Board, dragging: ReadonlySet<string>): Board {
+/** Server cards in local array order (so live iframes never remount), then cards new to this browser. */
+function serverCardsInLocalOrder(local: readonly Card[], server: readonly Card[]): Card[] {
+  const rank = new Map(local.map((c, i) => [c.id, i]));
+  return server.toSorted((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+}
+
+/**
+ * Merge a freshly fetched server snapshot into local board state. Card stack order follows the server's integer
+ * `zIndex`, active drags keep their local x/y, and `canvas: "local"` keeps this browser's ink and frames (an
+ * unsaved or in-flight `PUT /v1/board/canvas`, or the echo of our own save) instead of the server's copy.
+ */
+export function mergeServerBoard(local: Board, server: Board, dragging: ReadonlySet<string>, canvas: "local" | "server" = "local"): Board {
   const prevById = new Map(local.cards.map((c) => [c.id, c]));
-  const cards = ensureOrder(
-    server.cards.map((c) => {
-      const prev = prevById.get(c.id);
-      return guardDrag(c.image || !prev?.image ? c : { ...c, image: prev.image }, prev, dragging);
-    }),
-  );
-  const serverInkIds = new Set(server.ink.map((s) => s.id));
-  const ink = [...local.ink.filter((s) => !serverInkIds.has(s.id)), ...server.ink];
+  const cards = serverCardsInLocalOrder(local.cards, server.cards).map((c) => {
+    const prev = prevById.get(c.id);
+    return guardDrag(c.image || !prev?.image ? c : { ...c, image: prev.image }, prev, dragging);
+  });
+  const canvasSource = canvas === "server" ? server : local;
   return {
     cards,
-    frames: local.frames,
+    frames: canvasSource.frames,
     edges: server.edges,
     marks: mergeMarks(local.marks, server.marks),
-    ink,
+    ink: canvasSource.ink,
     primitives: server.primitives ?? [],
     seq: Math.max(local.seq, server.seq),
   };
+}
+
+/** Stable fingerprint of human ink and frames, comparable between a local board and a fetched server board. */
+export const canvasKey = (b: Pick<Board, "ink" | "frames">): string =>
+  JSON.stringify([b.ink.map(toInkShape), b.frames.map(toCanvasFrame)]);
+
+const inboundWire = (edges: readonly Edge[], to: string): string => JSON.stringify(edges.filter((e) => e.to === to).map(edgeWire));
+
+/** Cards (still on the board) whose inbound edges differ between two snapshots; the server keys edges by target card. */
+export function changedEdgeTargets(prev: Board, next: Board): string[] {
+  if (prev.edges === next.edges) return [];
+  const live = new Set(next.cards.map((c) => c.id));
+  const targets = new Set([...prev.edges, ...next.edges].map((e) => e.to));
+  return [...targets].filter((to) => live.has(to) && inboundWire(prev.edges, to) !== inboundWire(next.edges, to));
 }
 
 /** Drops cards and every lineage edge touching them. */
@@ -470,10 +563,15 @@ export class DeskClient {
     return text ? (JSON.parse(text) as unknown) : null;
   }
 
-  private async send(path: string, method: string, body?: unknown, headers?: Record<string, string>): Promise<unknown> {
+  private send(path: string, method: string, body?: unknown, headers?: Record<string, string>, keepalive = false): Promise<unknown> {
+    return this.sendRaw(path, method, body === undefined ? undefined : JSON.stringify(body), keepalive, headers);
+  }
+
+  /** `keepalive` lets the request outlive a page reload or close (the browser caps such bodies at 64 KiB). */
+  private async sendRaw(path: string, method: string, body: string | undefined, keepalive: boolean, headers?: Record<string, string>): Promise<unknown> {
     if (!this.online) return null;
     try {
-      return await this.json(path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers });
+      return await this.json(path, { method, body, headers, ...(keepalive ? { keepalive } : {}) });
     } catch {
       return null;
     }
@@ -491,9 +589,18 @@ export class DeskClient {
     }
   }
 
-  patchFrame(card: Card): Promise<unknown> {
+  /**
+   * `zIndex` is the card's dense integer stack rank (0 = bottom); the server stores integers only. Small
+   * immediate writes like this one go out with `keepalive` so a reload right after the gesture never drops them.
+   */
+  patchFrame(card: Card, zIndex: number): Promise<unknown> {
     const { x, y, w, h } = card.frame;
-    return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", { x, y, w, h, zIndex: card.order });
+    return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", { x, y, w, h, zIndex }, undefined, true);
+  }
+
+  /** `PUT /v1/board/canvas` (human-only): every human ink shape and grouping frame; true on 200. */
+  async saveCanvas(body: string, keepalive = false): Promise<boolean> {
+    return (await this.sendRaw("/v1/board/canvas", "PUT", body, keepalive)) !== null;
   }
 
   /**
@@ -502,7 +609,7 @@ export class DeskClient {
    */
   async patchIncomingEdges(toCardId: string, edges: readonly Edge[]): Promise<boolean> {
     const wire = edges.filter((e) => e.to === toCardId).map(edgeWire);
-    return (await this.send(`/v1/cards/${encodeURIComponent(toCardId)}/frame`, "PATCH", { edges: wire })) !== null;
+    return (await this.send(`/v1/cards/${encodeURIComponent(toCardId)}/frame`, "PATCH", { edges: wire }, undefined, true)) !== null;
   }
 
   async postMark(draft: MarkDraft): Promise<Mark | null> {
@@ -515,10 +622,10 @@ export class DeskClient {
     return isObj(saved) && typeof saved.id === "string" ? saved.id : null;
   }
 
-  /** Create-only card write (`If-None-Match: *`). */
-  async createCard(id: string, body: { kind: CardKind; title: string; content: string; frame: Frame }): Promise<boolean> {
+  /** Create-only card write (`If-None-Match: *`); `zIndex` is the new card's integer stack rank (top = card count). */
+  async createCard(id: string, body: { kind: CardKind; title: string; content: string; frame: Frame }, zIndex: number): Promise<boolean> {
     const idempotencyKey = newKey();
-    const payload = { ...body, frame: { ...body.frame, zIndex: 0 }, idempotencyKey };
+    const payload = { ...body, frame: { ...body.frame, zIndex }, idempotencyKey };
     return (await this.send(`/v1/cards/${encodeURIComponent(id)}`, "PUT", payload, { "If-None-Match": "*", "Idempotency-Key": idempotencyKey })) !== null;
   }
 
@@ -541,23 +648,23 @@ export class DeskClient {
   }
 
   /** Sticky note → canonical `CreateMarkRequest` (works with or without a card). */
-  async postNote(mark: Mark, frame: Frame | null): Promise<Mark | null> {
+  async postNote(mark: Mark, frame: Frame | null, keepalive = false): Promise<Mark | null> {
     const note = mark.note;
     if (!note) return null;
     const body = { text: note.text, ...(note.tone ? { tone: note.tone } : {}), ...noteWire(mark, frame), strokes: [], shapes: [] };
-    return toMark(await this.send("/v1/marks", "POST", body, { "Idempotency-Key": newKey() }));
+    return toMark(await this.send("/v1/marks", "POST", body, { "Idempotency-Key": newKey() }, keepalive));
   }
 
   /** `PATCH /v1/marks/:id` (human-only) with the note's full text, tone, and position; true on 200. */
-  async updateNote(mark: Mark, frame: Frame | null): Promise<boolean> {
+  async updateNote(mark: Mark, frame: Frame | null, keepalive = false): Promise<boolean> {
     const note = mark.note;
     if (!note) return false;
     const body = { text: note.text, tone: note.tone ?? "default", ...noteWire(mark, frame) };
-    return (await this.send(`/v1/marks/${encodeURIComponent(mark.id)}`, "PATCH", body)) !== null;
+    return (await this.send(`/v1/marks/${encodeURIComponent(mark.id)}`, "PATCH", body, undefined, keepalive)) !== null;
   }
 
   async resolveMark(id: string): Promise<boolean> {
-    return (await this.send(`/v1/marks/${encodeURIComponent(id)}/resolve`, "POST")) !== null;
+    return (await this.send(`/v1/marks/${encodeURIComponent(id)}/resolve`, "POST", undefined, undefined, true)) !== null;
   }
 
   /** Resolves to the ingested card ids (`x-<tweetId>`), or null when offline or rejected. */
@@ -568,7 +675,7 @@ export class DeskClient {
 
   /** `DELETE /v1/cards/:id` (human-only); true on 200. */
   async deleteCard(id: string): Promise<boolean> {
-    return (await this.send(`/v1/cards/${encodeURIComponent(id)}`, "DELETE")) !== null;
+    return (await this.send(`/v1/cards/${encodeURIComponent(id)}`, "DELETE", undefined, undefined, true)) !== null;
   }
 
   setPalette(palette: Palette): Promise<unknown> {
