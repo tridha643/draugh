@@ -152,7 +152,7 @@ export interface DeskEvent {
 const CARD_EVENTS = new Set(["card.created", "card.updated", "card.written", "card.reverted"]);
 const FRAME_EVENTS = new Set(["card.frame", "card.placed"]);
 const MARK_EVENTS = new Set(["mark.created", "mark.updated", "mark.acked", "mark.replied", "mark.resolved"]);
-export const STREAM_EVENT_TYPES = [...CARD_EVENTS, ...FRAME_EVENTS, ...MARK_EVENTS, "card.deleted", "board.palette"];
+export const STREAM_EVENT_TYPES = [...CARD_EVENTS, ...FRAME_EVENTS, ...MARK_EVENTS, "card.deleted", "board.palette", "palette.changed"];
 
 /** Keep the local x/y of a card the human is dragging right now; everything else follows the server. */
 function guardDrag(next: Card, prev: Card | undefined, dragging: ReadonlySet<string>): Card {
@@ -160,31 +160,42 @@ function guardDrag(next: Card, prev: Card | undefined, dragging: ReadonlySet<str
   return { ...next, frame: { ...next.frame, x: prev.frame.x, y: prev.frame.y } };
 }
 
-function upsertCard(board: Board, raw: unknown, dragging: ReadonlySet<string>): Board {
+function upsertCard(board: Board, raw: unknown, dragging: ReadonlySet<string>): Board | null {
   const id = isObj(raw) ? raw.id : undefined;
   const prev = board.cards.find((c) => c.id === id);
   const parsed = toCard(raw, prev);
-  if (!parsed) return board;
+  if (!parsed) return null;
   const card = guardDrag(parsed, prev, dragging);
   if (prev) return { ...board, cards: board.cards.map((c) => (c.id === card.id ? card : c)) };
   return { ...board, cards: ensureOrder([...board.cards, card]) };
 }
 
-function patchFrame(board: Board, data: Loose, dragging: ReadonlySet<string>): Board {
+function patchFrame(board: Board, data: Loose, dragging: ReadonlySet<string>): Board | null {
   const id = str(data.cardId ?? data.id, "");
   const prev = board.cards.find((c) => c.id === id);
-  if (!prev) return board;
-  return upsertCard(board, { id, frame: { ...prev.frame, zIndex: prev.order, ...(isObj(data.frame) ? data.frame : data) } }, dragging);
+  const src = isObj(data.frame) ? data.frame : data;
+  const hasGeom = typeof src.x === "number" || typeof src.y === "number" || typeof src.w === "number" || typeof src.h === "number";
+  if (!prev || !hasGeom) return null;
+  return upsertCard(board, { id, frame: { ...prev.frame, zIndex: prev.order, ...src } }, dragging);
 }
 
-function upsertMark(board: Board, raw: unknown): Board {
+function upsertMark(board: Board, raw: unknown): Board | null {
   const mark = toMark(raw);
-  if (!mark) return board;
+  if (!mark) return null;
   const exists = board.marks.some((m) => m.id === mark.id);
   const marks = exists ? board.marks.map((m) => (m.id === mark.id ? { ...m, ...mark, note: mark.note ?? m.note } : m)) : [...board.marks, mark];
   const shapes = markShapes(raw);
   const ink = shapes.length ? [...board.ink.filter((s) => s.markId !== mark.id), ...shapes] : board.ink;
   return { ...board, marks, ink };
+}
+
+/** Merge a freshly fetched server snapshot into local board state, preserving local ink and active drags. */
+export function mergeServerBoard(local: Board, server: Board, dragging: ReadonlySet<string>): Board {
+  const prevById = new Map(local.cards.map((c) => [c.id, c]));
+  const cards = ensureOrder(server.cards.map((c) => guardDrag(c, prevById.get(c.id), dragging)));
+  const serverInkIds = new Set(server.ink.map((s) => s.id));
+  const ink = [...local.ink.filter((s) => !serverInkIds.has(s.id)), ...server.ink];
+  return { cards, edges: server.edges, marks: server.marks, ink, seq: Math.max(local.seq, server.seq) };
 }
 
 function applyKnown(board: Board, ev: DeskEvent, dragging: ReadonlySet<string>): Board | null {

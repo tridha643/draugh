@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyEvent, createInkQueue, DeskClient, type DeskEvent } from "./engine/boardSync";
+import { applyEvent, createInkQueue, DeskClient, mergeServerBoard, type DeskEvent } from "./engine/boardSync";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type ConnectionStatus, type InkShape, type Mark, type Palette } from "./types";
@@ -86,17 +86,24 @@ export function useBoardState(onLoaded: (board: Board) => void) {
     return result;
   }, [client, setHistory]);
 
+  const refreshRemote = useCallback(async () => {
+    const result = await client.loadBoard();
+    if (!result.live) return;
+    applyRemote((b) => mergeServerBoard(b, result.board, draggingRef.current));
+    if (result.palette) setPaletteState(result.palette);
+  }, [applyRemote, client]);
+
   const onEvent = useCallback((ev: DeskEvent) => {
-    if (ev.type === "board.palette" && PALETTES.includes(ev.data.palette as Palette)) {
+    if ((ev.type === "board.palette" || ev.type === "palette.changed") && PALETTES.includes(ev.data.palette as Palette)) {
       setPaletteState(ev.data.palette as Palette);
       return;
     }
     if (applyEvent(historyRef.current.present, ev, draggingRef.current) === null) {
-      void reload();
+      void refreshRemote();
       return;
     }
     applyRemote((b) => applyEvent(b, ev, draggingRef.current) ?? b);
-  }, [applyRemote, reload]);
+  }, [applyRemote, refreshRemote]);
 
   useEffect(() => {
     let alive = true;
