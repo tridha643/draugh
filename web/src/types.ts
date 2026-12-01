@@ -1,0 +1,106 @@
+export type Palette = "light" | "black" | "night";
+export const PALETTES: readonly Palette[] = ["light", "black", "night"];
+
+export type CardKind = "html" | "md" | "diff" | "shader" | "x-post" | "image";
+
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface Bounds {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+export type Frame = Bounds;
+
+export interface XAuthor {
+  readonly name: string;
+  readonly handle: string;
+  readonly avatarUrl?: string;
+}
+
+export interface XPost {
+  readonly url: string;
+  readonly author: XAuthor;
+  readonly text: string;
+  readonly createdAt?: string;
+  readonly quote?: { readonly author: XAuthor; readonly text: string };
+  readonly article?: { readonly title: string; readonly excerpt: string };
+}
+
+export interface Card {
+  readonly id: string;
+  readonly kind: CardKind;
+  readonly title: string;
+  readonly rev: number;
+  readonly frame: Frame;
+  /** fractional-indexing key; higher sorts in front. */
+  readonly order: string;
+  readonly url?: string;
+  readonly pngUrl?: string;
+  readonly x?: XPost;
+  /** Standalone-dev fallback only: inline document used when the sandbox origin is unreachable. */
+  readonly srcdoc?: string;
+}
+
+export interface Edge {
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+export type MarkStatus = "open" | "seen" | "working" | "addressed" | "resolved";
+
+export interface MarkNoteData {
+  readonly text: string;
+  /** Offset from the target card's top-right corner, in world units. */
+  readonly dx: number;
+  readonly dy: number;
+}
+
+export interface Mark {
+  readonly id: string;
+  readonly label: string;
+  readonly cardId: string;
+  readonly status: MarkStatus;
+  readonly note?: MarkNoteData;
+}
+
+export type InkPoint = readonly [number, number, number];
+
+interface InkBase {
+  readonly id: string;
+  readonly seed: number;
+  readonly markId?: string;
+  readonly cardId?: string;
+}
+
+export type RoughKind = "rect" | "ellipse" | "line" | "arrow";
+
+export type InkShape =
+  | (InkBase & { readonly kind: "stroke"; readonly points: readonly InkPoint[]; readonly size: number })
+  | (InkBase & {
+      readonly kind: RoughKind;
+      readonly x1: number;
+      readonly y1: number;
+      readonly x2: number;
+      readonly y2: number;
+      readonly fill?: boolean;
+    })
+  | (InkBase & { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly size: number });
+
+export interface Board {
+  readonly cards: readonly Card[];
+  readonly edges: readonly Edge[];
+  readonly marks: readonly Mark[];
+  readonly ink: readonly InkShape[];
+  readonly seq: number;
+}
+
+export type Tool = "select" | "pen" | "arrow" | "note" | "hand" | "rect" | "oval" | "line" | "text" | "erase";
+
+export type ConnectionStatus = "connecting" | "live" | "offline";

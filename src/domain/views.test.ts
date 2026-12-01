@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_FRAME, FIXED_NOW, cid, iid, makeCard, makeMark } from "../../test/fakes.ts";
+import type { BoardState } from "./board.ts";
+import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
+import { boardListView, cardWriteView, markSummaryView, mcpCardDetailView } from "./views.ts";
+
+const SECRET_BODY = "<main><script>window.secret = 1</script></main>";
+
+describe("domain/views", () => {
+  it("cardWriteView never echoes the uploaded body and attaches userFeedback only when given", () => {
+    const card = makeCard("hero", { content: SECRET_BODY, rev: 3, seq: 9 });
+    const view = cardWriteView(card);
+    expect(view).toEqual({
+      id: "hero",
+      kind: "html",
+      title: "hero",
+      url: "/v1/cards/hero",
+      baseVersion: card.baseVersion,
+      rev: 3,
+      seq: 9,
+      frame: DEFAULT_FRAME,
+    });
+    expect(JSON.stringify(view)).not.toContain("secret");
+    expect("userFeedback" in view).toBe(false);
+
+    const feedback = [markSummaryView(makeMark("m1"))];
+    expect(cardWriteView(card, feedback).userFeedback).toEqual(feedback);
+    expect(cardWriteView(card, []).userFeedback).toEqual([]);
+  });
+
+  it("boardListView drops every card body and summarizes open marks per card", () => {
+    const hero = makeCard("hero", { content: SECRET_BODY });
+    const notes = makeCard("notes", { kind: "md", content: "# private notes" });
+    const board: BoardState = {
+      head: "abc1234",
+      seq: 12,
+      palette: "black",
+      cards: [hero, notes],
+      marks: [
+        makeMark("m1", { target: { cardId: cid("hero"), x: 0, y: 0, w: 1, h: 1 } }),
+        makeMark("m2", { target: { cardId: cid("hero"), x: 0, y: 0, w: 1, h: 1 } }),
+        makeMark("m3", { status: "resolved", target: { cardId: cid("notes"), x: 0, y: 0, w: 1, h: 1 } }),
+        makeMark("m4"),
+      ],
+      edges: [{ from: cid("notes"), to: cid("hero") }],
+    };
+    const view = boardListView(board);
+    expect(JSON.stringify(view)).not.toContain("secret");
+    expect(JSON.stringify(view)).not.toContain("private notes");
+    expect(view.head).toBe("abc1234");
+    expect(view.seq).toBe(12);
+    expect(view.palette).toBe("black");
+    expect(view.edges).toEqual([{ from: "notes", to: "hero" }]);
+    expect(view.cards).toEqual([
+      {
+        id: "hero",
+        kind: "html",
+        title: "hero",
+        url: "/v1/cards/hero",
+        frame: DEFAULT_FRAME,
+        baseVersion: hero.baseVersion,
+        rev: 1,
+        seq: 1,
+        openMarks: 2,
+      },
+      {
+        id: "notes",
+        kind: "md",
+        title: "notes",
+        url: "/v1/cards/notes",
+        frame: DEFAULT_FRAME,
+        baseVersion: notes.baseVersion,
+        rev: 1,
+        seq: 1,
+        openMarks: 0,
+      },
+    ]);
+    expect(view.openMarks.map((m) => m.id)).toEqual(["m1", "m2", "m4"]);
+  });
+
+  it("mcpCardDetailView caps content at PART_TEXT_CAP unless raw is requested", () => {
+    const short = makeCard("short", { content: "hello" });
+    expect(mcpCardDetailView(short, {})).toEqual({
+      id: "short",
+      kind: "html",
+      title: "short",
+      frame: DEFAULT_FRAME,
+      baseVersion: short.baseVersion,
+      rev: 1,
+      seq: 1,
+      content: "hello",
+      truncated: false,
+      totalBytes: 5,
+      rawUrl: "/v1/cards/short?raw=1",
+    });
+
+    const exact = makeCard("exact", { content: "a".repeat(PART_TEXT_CAP) });
+    expect(mcpCardDetailView(exact, {}).truncated).toBe(false);
+
+    const big = makeCard("big", { content: `${"é".repeat(PART_TEXT_CAP)}tail` });
+    const capped = mcpCardDetailView(big, { raw: false });
+    expect(capped.truncated).toBe(true);
+    expect(capped.content).toHaveLength(PART_TEXT_CAP);
+    expect(capped.totalBytes).toBe(PART_TEXT_CAP * 2 + 4);
+    expect(capped.rawUrl).toBe("/v1/cards/big?raw=1");
+
+    const raw = mcpCardDetailView(big, { raw: true });
+    expect(raw.truncated).toBe(false);
+    expect(raw.content).toBe(big.content);
+  });
+
+  it("never splits a surrogate pair at the cap", () => {
+    const content = `${"a".repeat(PART_TEXT_CAP - 1)}😀rest`;
+    const view = mcpCardDetailView(makeCard("emoji", { content }), {});
+    expect(view.content).toBe("a".repeat(PART_TEXT_CAP - 1));
+    expect(view.truncated).toBe(true);
+  });
+
+  it("cuts only before a high surrogate at the cap boundary", () => {
+    const at = (tail: string) =>
+      mcpCardDetailView(makeCard("s", { content: `${"a".repeat(PART_TEXT_CAP - 1)}${tail}` }), {});
+    expect(at("\ud800\udc00z").content).toHaveLength(PART_TEXT_CAP - 1);
+    expect(at("\udbff\udfffz").content).toHaveLength(PART_TEXT_CAP - 1);
+    expect(at("\udc00zz").content).toHaveLength(PART_TEXT_CAP);
+    expect(at("\ue000zz").content).toHaveLength(PART_TEXT_CAP);
+    expect(at("\ud7ffzz").content).toHaveLength(PART_TEXT_CAP);
+  });
+
+  it("markSummaryView bounds text, counts ink, and folds replies into seenBy", () => {
+    const mark = makeMark("m7", {
+      seq: 5,
+      text: "x".repeat(MAX_MARK_TEXT + 10),
+      target: { cardId: cid("hero"), x: 1, y: 2, w: 3, h: 4 },
+      replies: [
+        { instance: iid("codex@vps-1"), status: "seen", body: null, commitSha: null, at: FIXED_NOW },
+        { instance: iid("claude@mac"), status: "working", body: "on it", commitSha: null, at: FIXED_NOW },
+        { instance: iid("codex@vps-1"), status: "addressed", body: "done", commitSha: "abc1234", at: FIXED_NOW },
+      ],
+    });
+    const view = markSummaryView(mark);
+    expect(view.text).toHaveLength(MAX_MARK_TEXT);
+    expect(view.textTruncated).toBe(true);
+    expect(view).toMatchObject({
+      id: "m7",
+      seq: 5,
+      status: "open",
+      author: "tri@mac",
+      target: { cardId: "hero", x: 1, y: 2, w: 3, h: 4 },
+      anchor: { x: 120, y: 20 },
+      strokeCount: 1,
+      shapeCount: 1,
+      seenBy: { "codex@vps-1": "addressed", "claude@mac": "working" },
+      replyCount: 3,
+      cropUrl: "/v1/marks/m7/crop.png",
+      createdAt: FIXED_NOW,
+      resolvedAt: null,
+    });
+
+    expect(markSummaryView(makeMark("m9")).textTruncated).toBe(false);
+    const exact = markSummaryView(makeMark("m8", { text: "y".repeat(MAX_MARK_TEXT) }));
+    expect(exact.textTruncated).toBe(false);
+    expect(exact.text).toHaveLength(MAX_MARK_TEXT);
+  });
+});

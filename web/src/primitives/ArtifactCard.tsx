@@ -1,0 +1,136 @@
+import { memo, useEffect, useRef, useState, type ReactElement } from "react";
+import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore } from "../engine/bridge";
+import { cardPngUrl, sandboxUrl } from "../engine/boardSync";
+import { withPalette } from "../engine/fallbackBoard";
+import type { Card, Palette } from "../types";
+import { IconButton } from "../components/icons";
+
+/**
+ * Live iframes are created imperatively (React never re-parents them), so zooming, restacking and
+ * LOD toggles never reload an artifact. Pointer events stay off (CSS) unless the card is engaged,
+ * so drags and pen strokes are never swallowed by an iframe. The Deep Dive borrows the same element via Node.moveBefore.
+ */
+const liveFrames = new Map<string, HTMLIFrameElement>();
+export const contentHeights = new Map<string, number>();
+
+export function postPalette(palette: Palette): void {
+  for (const frame of liveFrames.values()) frame.contentWindow?.postMessage({ type: "desk:palette", palette }, "*");
+}
+
+/** Move a card's live iframe into `host` without reloading it. Returns a restore fn, or null when unsupported. */
+export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void) | null {
+  const frame = liveFrames.get(cardId);
+  const home = frame?.parentElement;
+  if (!frame || !home || !supportsMoveBefore()) return null;
+  const pointer = frame.style.pointerEvents;
+  moveNodePreserving(host, frame, null);
+  frame.style.pointerEvents = "auto";
+  return () => {
+    frame.style.pointerEvents = pointer;
+    if (home.isConnected && frame.isConnected) moveNodePreserving(home, frame, home.firstChild);
+  };
+}
+
+function frameSource(card: Card, palette: Palette): { src?: string; srcdoc?: string } {
+  return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette) };
+}
+
+function useLiveFrame(card: Card, palette: Palette, onHeight: (h: number) => void) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const paletteRef = useRef(palette);
+  paletteRef.current = palette;
+  const heightRef = useRef(onHeight);
+  heightRef.current = onHeight;
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("loading", "lazy");
+    frame.title = card.title;
+    frame.className = "artifact-frame";
+    host.appendChild(frame);
+    frameRef.current = frame;
+    liveFrames.set(card.id, frame);
+    const onMessage = (e: MessageEvent): void => {
+      if (e.source !== frame.contentWindow) return;
+      const msg = parseBridgeMessage(e.data);
+      if (msg) runBridgeMessage(msg, (h) => heightRef.current(h));
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      liveFrames.delete(card.id);
+      frame.remove();
+      frameRef.current = null;
+    };
+  }, [card.id, card.title]);
+
+  // Only content revisions reload; palette changes are pushed over postMessage instead.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const source = frameSource(card, paletteRef.current);
+    if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
+    else if (source.src) frame.src = source.src;
+  }, [card.id, card.rev, card.url, card.srcdoc]);
+
+  return hostRef;
+}
+
+interface ArtifactCardProps {
+  readonly card: Card;
+  readonly palette: Palette;
+  readonly rank: number;
+  readonly selected: boolean;
+  readonly engaged: boolean;
+  /** Camera is zoomed out far enough that a 2× PNG reads the same as the live artifact. */
+  readonly farAway: boolean;
+  readonly onExpand: (id: string) => void;
+}
+
+export const LOD_ZOOM = 0.3;
+
+/** Bare floating mono label + sandboxed live artifact; hover reveals Live↔PNG and Deep Dive toggles. */
+export const ArtifactCard = memo(function ArtifactCard({ card, palette, rank, selected, engaged, farAway, onExpand }: ArtifactCardProps): ReactElement {
+  const [forcePng, setForcePng] = useState(false);
+  const [pngFailed, setPngFailed] = useState(false);
+  const hostRef = useLiveFrame(card, palette, (h) => contentHeights.set(card.id, h));
+  const hasPng = !card.srcdoc && !pngFailed;
+  const showPng = hasPng && (forcePng || farAway);
+  const { x, y, w, h } = card.frame;
+
+  return (
+    <div
+      className="card"
+      data-card-id={card.id}
+      data-selected={selected || undefined}
+      data-engaged={engaged || undefined}
+      style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
+    >
+      <div className="card-chrome">
+        <span className="card-label">
+          {card.title}
+          <span className="card-rev">v{card.rev}</span>
+        </span>
+        <span className="card-tools">
+          {hasPng && (
+            <IconButton
+              icon={showPng ? "live" : "image"}
+              label={showPng ? "Show live artifact" : "Show 2× snapshot"}
+              onClick={() => setForcePng((v) => !v)}
+            />
+          )}
+          <IconButton icon="expand" label="Deep dive" onClick={() => onExpand(card.id)} />
+        </span>
+      </div>
+      <div className="card-body">
+        <div ref={hostRef} className="card-live" style={{ visibility: showPng ? "hidden" : "visible" }} />
+        {showPng && <img className="card-png" src={cardPngUrl(card)} alt={`${card.title} snapshot`} draggable={false} onError={() => setPngFailed(true)} />}
+      </div>
+    </div>
+  );
+});

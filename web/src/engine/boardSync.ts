@@ -1,0 +1,324 @@
+import { generateNKeysBetween } from "fractional-indexing";
+import type { Board, Card, CardKind, ConnectionStatus, Edge, Frame, InkShape, Mark, MarkNoteData, MarkStatus, Palette, XPost } from "../types";
+import { PALETTES } from "../types";
+import { FALLBACK_BOARD } from "./fallbackBoard";
+
+export { FALLBACK_BOARD };
+
+const env = import.meta.env as Record<string, string | undefined>;
+const API_BASE = env.VITE_DESK_API ?? "";
+
+/** Sandboxed artifact origin (`:4243`). Overridable with VITE_DESK_SANDBOX for tailscale-serve setups. */
+export function sandboxOrigin(): string {
+  if (env.VITE_DESK_SANDBOX) return env.VITE_DESK_SANDBOX;
+  if (typeof location === "undefined") return "";
+  return `${location.protocol}//${location.hostname}:4243`;
+}
+
+export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Palette, revSha?: string): string {
+  const base = card.url ?? `${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`;
+  const params = new URLSearchParams({ palette, rev: revSha ?? String(card.rev) });
+  return `${base}${base.includes("?") ? "&" : "?"}${params.toString()}`;
+}
+
+export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl">): string =>
+  card.pngUrl ?? `${API_BASE}/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`;
+
+// ── wire normalization (boardListView → local Board) ────────────────────────
+
+type Loose = Record<string, unknown>;
+const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image"];
+const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
+
+const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null;
+const num = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
+const str = (v: unknown, d: string): string => (typeof v === "string" ? v : d);
+const optStr = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const pick = <T extends string>(v: unknown, allowed: readonly T[], d: T): T => (allowed.includes(v as T) ? (v as T) : d);
+
+export const isPalette = (v: unknown): v is Palette => PALETTES.includes(v as Palette);
+
+function toFrame(v: unknown, fallback?: Frame): Frame {
+  const f = isObj(v) ? v : {};
+  return { x: num(f.x, fallback?.x ?? 0), y: num(f.y, fallback?.y ?? 0), w: num(f.w, fallback?.w ?? 480), h: num(f.h, fallback?.h ?? 320) };
+}
+
+function toXPost(v: unknown): XPost | undefined {
+  if (!isObj(v)) return undefined;
+  const author = isObj(v.author) ? v.author : {};
+  const quote = isObj(v.quote) ? v.quote : null;
+  const qa = quote && isObj(quote.author) ? quote.author : {};
+  const article = isObj(v.article) ? v.article : null;
+  return {
+    url: str(v.url, ""),
+    author: { name: str(author.name, ""), handle: str(author.handle ?? author.screen_name, ""), avatarUrl: optStr(author.avatarUrl ?? author.avatar_url) },
+    text: str(v.text, ""),
+    createdAt: optStr(v.createdAt ?? v.created_at),
+    quote: quote ? { author: { name: str(qa.name, ""), handle: str(qa.handle ?? qa.screen_name, "") }, text: str(quote.text, "") } : undefined,
+    article: article ? { title: str(article.title, ""), excerpt: str(article.excerpt ?? article.preview_text, "") } : undefined,
+  };
+}
+
+export function toCard(v: unknown, prev?: Card): Card | null {
+  if (!isObj(v) || typeof v.id !== "string") return null;
+  const frameSrc = isObj(v.frame) ? v.frame : v;
+  const zIndex = isObj(v.frame) ? v.frame.zIndex : v.zIndex;
+  return {
+    id: v.id,
+    kind: pick(v.kind, CARD_KINDS, prev?.kind ?? "html"),
+    title: str(v.title ?? v.name, prev?.title ?? v.id),
+    rev: num(v.rev, prev?.rev ?? 1),
+    frame: toFrame(frameSrc, prev?.frame),
+    order: typeof zIndex === "string" ? zIndex : (prev?.order ?? ""),
+    url: optStr(v.url) ?? prev?.url,
+    pngUrl: optStr(v.pngUrl) ?? prev?.pngUrl,
+    x: toXPost(v.x ?? v.post) ?? prev?.x,
+  };
+}
+
+function toNote(v: Loose): MarkNoteData | undefined {
+  const note = isObj(v.note) ? v.note : null;
+  const anchor = isObj(v.anchor) ? v.anchor : {};
+  const text = note ? str(note.text, "") : optStr(v.text);
+  if (text === undefined) return undefined;
+  return { text, dx: num(note?.dx ?? anchor.dx, 32), dy: num(note?.dy ?? anchor.dy, 0) };
+}
+
+export function toMark(v: unknown): Mark | null {
+  if (!isObj(v) || typeof v.id !== "string") return null;
+  const target = isObj(v.target) ? v.target : {};
+  const cardId = str(v.cardId ?? target.cardId, "");
+  if (!cardId) return null;
+  return { id: v.id, label: str(v.label, `#${v.id}`), cardId, status: pick(v.status, MARK_STATUSES, "open"), note: toNote(v) };
+}
+
+function markShapes(v: unknown): InkShape[] {
+  if (!isObj(v) || typeof v.id !== "string") return [];
+  const markId = v.id;
+  return arr(v.shapes).filter(isInkShape).map((s) => ({ ...s, markId }));
+}
+
+function isInkShape(v: unknown): v is InkShape {
+  return isObj(v) && typeof v.id === "string" && typeof v.kind === "string";
+}
+
+/** Assign fractional-index keys to any card that arrived without one, preserving wire order. */
+function ensureOrder(cards: Card[]): Card[] {
+  const missing = cards.filter((c) => !c.order).length;
+  if (missing === 0) return cards;
+  const top = cards.reduce<string | null>((m, c) => (c.order && (m === null || c.order > m) ? c.order : m), null);
+  const keys = generateNKeysBetween(top, null, missing);
+  let i = 0;
+  return cards.map((c) => (c.order ? c : { ...c, order: keys[i++] ?? "" }));
+}
+
+export function normalizeBoard(json: unknown): { board: Board; palette: Palette | null } {
+  const o = isObj(json) ? json : {};
+  const cards = ensureOrder(arr(o.cards).map((c) => toCard(c)).filter((c): c is Card => c !== null));
+  const edges: Edge[] = arr(o.links ?? o.edges)
+    .filter(isObj)
+    .map((e, i) => ({ id: str(e.id, `edge-${i}`), from: str(e.from ?? e.source, ""), to: str(e.to ?? e.target, "") }))
+    .filter((e) => e.from && e.to);
+  const rawMarks = arr(o.marks);
+  const marks = rawMarks.map(toMark).filter((m): m is Mark => m !== null);
+  const ink = [...arr(o.ink).filter(isInkShape), ...rawMarks.flatMap(markShapes)];
+  return { board: { cards, edges, marks, ink, seq: num(o.seq, 0) }, palette: isPalette(o.palette) ? o.palette : null };
+}
+
+// ── SSE live patches ────────────────────────────────────────────────────────
+
+export interface DeskEvent {
+  readonly seq: number;
+  readonly type: string;
+  readonly data: Loose;
+}
+
+const CARD_EVENTS = new Set(["card.created", "card.updated", "card.written", "card.reverted"]);
+const FRAME_EVENTS = new Set(["card.frame", "card.placed"]);
+const MARK_EVENTS = new Set(["mark.created", "mark.updated", "mark.acked", "mark.replied", "mark.resolved"]);
+export const STREAM_EVENT_TYPES = [...CARD_EVENTS, ...FRAME_EVENTS, ...MARK_EVENTS, "card.deleted", "board.palette"];
+
+/** Keep the local x/y of a card the human is dragging right now; everything else follows the server. */
+function guardDrag(next: Card, prev: Card | undefined, dragging: ReadonlySet<string>): Card {
+  if (!prev || !dragging.has(next.id)) return next;
+  return { ...next, frame: { ...next.frame, x: prev.frame.x, y: prev.frame.y } };
+}
+
+function upsertCard(board: Board, raw: unknown, dragging: ReadonlySet<string>): Board {
+  const id = isObj(raw) ? raw.id : undefined;
+  const prev = board.cards.find((c) => c.id === id);
+  const parsed = toCard(raw, prev);
+  if (!parsed) return board;
+  const card = guardDrag(parsed, prev, dragging);
+  if (prev) return { ...board, cards: board.cards.map((c) => (c.id === card.id ? card : c)) };
+  return { ...board, cards: ensureOrder([...board.cards, card]) };
+}
+
+function patchFrame(board: Board, data: Loose, dragging: ReadonlySet<string>): Board {
+  const id = str(data.cardId ?? data.id, "");
+  const prev = board.cards.find((c) => c.id === id);
+  if (!prev) return board;
+  return upsertCard(board, { id, frame: { ...prev.frame, zIndex: prev.order, ...(isObj(data.frame) ? data.frame : data) } }, dragging);
+}
+
+function upsertMark(board: Board, raw: unknown): Board {
+  const mark = toMark(raw);
+  if (!mark) return board;
+  const exists = board.marks.some((m) => m.id === mark.id);
+  const marks = exists ? board.marks.map((m) => (m.id === mark.id ? { ...m, ...mark, note: mark.note ?? m.note } : m)) : [...board.marks, mark];
+  const shapes = markShapes(raw);
+  const ink = shapes.length ? [...board.ink.filter((s) => s.markId !== mark.id), ...shapes] : board.ink;
+  return { ...board, marks, ink };
+}
+
+function applyKnown(board: Board, ev: DeskEvent, dragging: ReadonlySet<string>): Board | null {
+  const payload = ev.data.card ?? ev.data.mark ?? ev.data;
+  if (CARD_EVENTS.has(ev.type)) return upsertCard(board, payload, dragging);
+  if (FRAME_EVENTS.has(ev.type)) return patchFrame(board, ev.data, dragging);
+  if (MARK_EVENTS.has(ev.type)) return upsertMark(board, payload);
+  if (ev.type === "card.deleted") {
+    const id = str(ev.data.cardId ?? ev.data.id, "");
+    return { ...board, cards: board.cards.filter((c) => c.id !== id), edges: board.edges.filter((e) => e.from !== id && e.to !== id) };
+  }
+  return null;
+}
+
+/** Apply one SSE event. Returns null when the event is unknown and the caller should refetch the board. */
+export function applyEvent(board: Board, ev: DeskEvent, dragging: ReadonlySet<string>): Board | null {
+  if (ev.seq > 0 && ev.seq <= board.seq) return board;
+  const next = applyKnown(board, ev, dragging);
+  return next === null ? null : { ...next, seq: Math.max(board.seq, ev.seq) };
+}
+
+export function parseStreamMessage(type: string, data: string, lastEventId: string): DeskEvent | null {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (!isObj(parsed)) return null;
+    const seq = num(parsed.seq, Number(lastEventId) || 0);
+    return { seq, type: str(parsed.type, type), data: isObj(parsed.data) ? parsed.data : parsed };
+  } catch {
+    return null;
+  }
+}
+
+// ── HTTP client ─────────────────────────────────────────────────────────────
+
+export interface Revision {
+  readonly label: string;
+  readonly sha: string;
+  readonly at?: string;
+}
+
+export interface MarkDraft {
+  readonly cardId: string;
+  readonly shapes: readonly InkShape[];
+  readonly note?: MarkNoteData;
+  readonly surface?: "board" | "deep-dive";
+  readonly viewport?: "desktop" | "mobile";
+}
+
+const JSON_HEADERS = { "content-type": "application/json" };
+const newKey = (): string => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random()}`);
+
+export class DeskClient {
+  online = false;
+
+  constructor(private readonly base = API_BASE) {}
+
+  private async json(path: string, init?: RequestInit): Promise<unknown> {
+    const res = await fetch(`${this.base}${path}`, { ...init, headers: { ...JSON_HEADERS, ...init?.headers } });
+    if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path} → ${res.status}`);
+    const text = await res.text();
+    return text ? (JSON.parse(text) as unknown) : null;
+  }
+
+  private async send(path: string, method: string, body?: unknown, headers?: Record<string, string>): Promise<unknown> {
+    if (!this.online) return null;
+    try {
+      return await this.json(path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers });
+    } catch {
+      return null;
+    }
+  }
+
+  /** Live board, or the realistic fallback when the Desk daemon is unreachable (standalone dev). */
+  async loadBoard(): Promise<{ board: Board; palette: Palette | null; live: boolean }> {
+    try {
+      const { board, palette } = normalizeBoard(await this.json("/v1/board"));
+      this.online = true;
+      return { board, palette, live: true };
+    } catch {
+      this.online = false;
+      return { board: FALLBACK_BOARD, palette: null, live: false };
+    }
+  }
+
+  patchFrame(card: Card): Promise<unknown> {
+    const { x, y, w, h } = card.frame;
+    return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", { x, y, w, h, zIndex: card.order });
+  }
+
+  async postMark(draft: MarkDraft): Promise<Mark | null> {
+    return toMark(await this.send("/v1/marks", "POST", draft, { "Idempotency-Key": newKey() }));
+  }
+
+  async resolveMark(id: string): Promise<boolean> {
+    return (await this.send(`/v1/marks/${encodeURIComponent(id)}/resolve`, "POST")) !== null;
+  }
+
+  async ingestX(url: string): Promise<boolean> {
+    return (await this.send("/v1/ingest/x", "POST", { refs: [url], idempotencyKey: newKey() })) !== null;
+  }
+
+  setPalette(palette: Palette): Promise<unknown> {
+    return this.send("/v1/board/palette", "PUT", { palette });
+  }
+
+  async cardHistory(card: Card): Promise<Revision[]> {
+    const raw = this.online ? await this.send(`/v1/cards/${encodeURIComponent(card.id)}/history`, "GET") : null;
+    const list = isObj(raw) ? arr(raw.revisions ?? raw.history) : arr(raw);
+    const revs = list.filter(isObj).map((r, i) => ({ label: str(r.label, `v${i + 1}`), sha: str(r.sha ?? r.commit, String(i + 1)), at: optStr(r.at ?? r.timestamp) }));
+    if (revs.length) return revs;
+    return Array.from({ length: Math.max(1, card.rev) }, (_, i) => ({ label: `v${i + 1}`, sha: String(i + 1) }));
+  }
+
+  /** SSE live updates with Last-Event-ID resume (EventSource reconnects on its own). */
+  subscribe(since: number, onEvent: (ev: DeskEvent) => void, onStatus: (s: ConnectionStatus) => void): () => void {
+    if (!this.online || typeof EventSource === "undefined") {
+      onStatus(this.online ? "live" : "offline");
+      return () => undefined;
+    }
+    const es = new EventSource(`${this.base}/v1/stream?since=${since}`);
+    const handle = (e: MessageEvent<string>): void => {
+      const ev = parseStreamMessage(e.type, e.data, e.lastEventId);
+      if (ev) onEvent(ev);
+    };
+    onStatus("connecting");
+    es.onopen = () => onStatus("live");
+    es.onerror = () => onStatus(es.readyState === EventSource.CLOSED ? "offline" : "connecting");
+    es.onmessage = handle;
+    for (const t of STREAM_EVENT_TYPES) es.addEventListener(t, handle);
+    return () => es.close();
+  }
+}
+
+/** Groups freshly drawn ink per target card and posts one mark after the pen rests. */
+export function createInkQueue(flush: (cardId: string, shapes: InkShape[]) => void, delayMs = 1200) {
+  const pending = new Map<string, InkShape[]>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flushNow = (): void => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    for (const [cardId, shapes] of pending) flush(cardId, shapes);
+    pending.clear();
+  };
+  return {
+    push(cardId: string, shape: InkShape): void {
+      pending.set(cardId, [...(pending.get(cardId) ?? []), shape]);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(flushNow, delayMs);
+    },
+    flushNow,
+  };
+}

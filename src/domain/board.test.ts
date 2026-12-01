@@ -1,0 +1,148 @@
+import { Schema } from "effect";
+import { describe, expect, it } from "vitest";
+import {
+  ACK_STATUSES,
+  BaseVersion,
+  BoardState,
+  CardId,
+  InstanceId,
+  MarkId,
+  TweetId,
+  CARD_KINDS,
+  CardRecord,
+  MARK_STATUSES,
+  MarkRecord,
+  PALETTES,
+  SCOPES,
+  baseVersionOf,
+  cardExtensionForKind,
+  parseCardId,
+  parseInstanceId,
+  parseMarkId,
+  parseTweetRef,
+} from "./board.ts";
+
+describe("domain/board", () => {
+  it("locks the v1 vocabularies", () => {
+    expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "x-post", "image"]);
+    expect(PALETTES).toEqual(["light", "black", "night"]);
+    expect(SCOPES).toEqual(["read", "write", "ingest", "webhooks"]);
+    expect(MARK_STATUSES).toEqual(["open", "resolved"]);
+    expect(ACK_STATUSES).toEqual(["seen", "working", "addressed"]);
+  });
+
+  it("parses card ids as safe lowercase file stems", () => {
+    expect(parseCardId(" welcome ")).toBe("welcome");
+    expect(parseCardId("a1_b-2")).toBe("a1_b-2");
+    expect(parseCardId("x".repeat(64))).toBe("x".repeat(64));
+    expect(parseCardId("x".repeat(65))).toBeNull();
+    expect(parseCardId("Welcome")).toBeNull();
+    expect(parseCardId("-lead")).toBeNull();
+    expect(parseCardId("../etc")).toBeNull();
+    expect(parseCardId("")).toBeNull();
+  });
+
+  it("parses mark ids with or without the # handle", () => {
+    expect(parseMarkId("m1")).toBe("m1");
+    expect(parseMarkId(" #m42 ")).toBe("m42");
+    expect(parseMarkId("m0")).toBeNull();
+    expect(parseMarkId("m")).toBeNull();
+    expect(parseMarkId("x1")).toBeNull();
+    expect(parseMarkId("m1a")).toBeNull();
+    expect(parseMarkId("am1")).toBeNull();
+    expect(parseMarkId("m#1")).toBeNull();
+  });
+
+  it("parses name@label instances case-insensitively", () => {
+    expect(parseInstanceId("Codex@VPS-1")).toBe("codex@vps-1");
+    expect(parseInstanceId(" tri@mac ")).toBe("tri@mac");
+    expect(parseInstanceId("claude@mac.local")).toBe("claude@mac.local");
+    expect(parseInstanceId("tri")).toBeNull();
+    expect(parseInstanceId("@mac")).toBeNull();
+    expect(parseInstanceId("tri@")).toBeNull();
+    expect(parseInstanceId("tri@mac@x")).toBeNull();
+    expect(parseInstanceId("tri bot@mac")).toBeNull();
+  });
+
+  it("parses x.com / twitter.com status URLs and bare snowflakes", () => {
+    expect(parseTweetRef("https://x.com/alice/status/123?s=20")).toEqual({
+      id: "123",
+      url: "https://x.com/alice/status/123",
+      authorHandle: "alice",
+    });
+    expect(parseTweetRef("https://twitter.com/Bob/status/456")).toEqual({
+      id: "456",
+      url: "https://x.com/Bob/status/456",
+      authorHandle: "Bob",
+    });
+    expect(parseTweetRef(" 789 ")).toEqual({ id: "789", url: "https://x.com/i/status/789", authorHandle: null });
+    expect(parseTweetRef(`https://x.com/a/status/${"1".repeat(26)}`)).toBeNull();
+    expect(parseTweetRef("https://example.com/post/1")).toBeNull();
+    expect(parseTweetRef("12a")).toBeNull();
+    expect(parseTweetRef("")).toBeNull();
+  });
+
+  it("brands every identifier schema", () => {
+    const brandsOf = (schema: Schema.Top) =>
+      (schema.ast.checks?.at(-1)?.annotations as { readonly brands?: ReadonlyArray<string> } | undefined)?.brands;
+    expect([CardId, MarkId, InstanceId, TweetId, BaseVersion].map(brandsOf)).toEqual([
+      ["CardId"],
+      ["MarkId"],
+      ["InstanceId"],
+      ["TweetId"],
+      ["BaseVersion"],
+    ]);
+  });
+
+  it("hashes content into a sha256 baseVersion", () => {
+    expect(baseVersionOf("")).toBe("sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(baseVersionOf("a")).not.toBe(baseVersionOf("b"));
+  });
+
+  it("maps every card kind to its file extension", () => {
+    expect(CARD_KINDS.map(cardExtensionForKind)).toEqual(["html", "md", "diff", "glsl", "x.json", "image.json"]);
+  });
+
+  it("decodes persisted board records and rejects malformed ones", () => {
+    const card = {
+      id: "welcome",
+      kind: "md",
+      title: "Welcome",
+      content: "# hi",
+      frame: { x: 0, y: 0, w: 320, h: 200, zIndex: 1 },
+      baseVersion: baseVersionOf("# hi"),
+      rev: 1,
+      seq: 3,
+      author: "codex@vps-1",
+      updatedAt: "2026-01-15T10:00:00.000Z",
+    };
+    const mark = {
+      id: "m1",
+      seq: 4,
+      author: "tri@mac",
+      status: "open",
+      text: "fix",
+      target: { cardId: "welcome", x: 0, y: 0, w: 10, h: 10 },
+      anchor: { x: 1, y: 2 },
+      strokes: [{ id: "s", points: [{ x: 0, y: 0, pressure: 1 }], size: 3 }],
+      shapes: [{ id: "r", shape: "rect", x: 0, y: 0, w: -4, h: 4, seed: 9, hachure: true }],
+      replies: [{ instance: "codex@vps-1", status: "seen", body: null, commitSha: null, at: "t" }],
+      createdAt: "t",
+      resolvedAt: null,
+    };
+    const board = { head: null, seq: 4, palette: "night", cards: [card], marks: [mark], edges: [] };
+    expect(Schema.decodeUnknownSync(BoardState)(board)).toEqual(board);
+    expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, rev: 0 })).toThrow();
+    for (const bad of ["sha256:abc", `x${card.baseVersion}`, `${card.baseVersion}0`]) {
+      expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, baseVersion: bad })).toThrow();
+    }
+    for (const shape of ["rect", "ellipse", "line", "arrow"]) {
+      const shapes = [{ id: "r", shape, x: 0, y: 0, w: 1, h: 1, seed: 1, hachure: false }];
+      expect(Schema.decodeUnknownSync(MarkRecord)({ ...mark, shapes }).shapes[0]?.shape).toBe(shape);
+    }
+    expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, frame: { ...card.frame, w: 0 } })).toThrow();
+    expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, seq: -1 })).toThrow();
+    const badPressure = [{ id: "s", points: [{ x: 0, y: 0, pressure: 1.5 }], size: 3 }];
+    expect(() => Schema.decodeUnknownSync(MarkRecord)({ ...mark, strokes: badPressure })).toThrow();
+  });
+});

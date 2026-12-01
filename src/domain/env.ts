@@ -1,0 +1,66 @@
+import { isIPv4, isIPv6 } from "node:net";
+import { resolve } from "node:path";
+import { Schema } from "effect";
+
+const Port = Schema.NumberFromString.pipe(
+  Schema.check(Schema.isInt()),
+  Schema.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+);
+
+const WILDCARD_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::", "[::]"]);
+
+/** Desk binds loopback + tailnet only; wildcard binds would expose the board to every interface. */
+const BindHost = Schema.String.pipe(
+  Schema.check(Schema.makeFilter((host: string) => !WILDCARD_HOSTS.has(host.trim()) || "refusing wildcard bind host")),
+);
+
+const RawEnvSchema = Schema.Struct({
+  DESK_HOST: Schema.optional(BindHost),
+  DESK_PORT: Schema.optional(Port),
+  DESK_SANDBOX_PORT: Schema.optional(Port),
+  DESK_BOARD_DIR: Schema.optional(Schema.String),
+  DESK_TAILNET_ONLY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
+  DESK_WEB_DIST_DIR: Schema.optional(Schema.String),
+});
+
+export interface DeskEnv {
+  readonly host: string;
+  readonly port: number;
+  readonly sandboxPort: number;
+  readonly boardDir: string;
+  readonly tailnetOnly: boolean;
+  readonly webDistDir: string;
+}
+
+export const decodeDeskEnv = (raw: Record<string, string | undefined>, projectRoot: string): DeskEnv => {
+  const parsed = Schema.decodeUnknownSync(RawEnvSchema)(raw);
+  const tailnetOnly = parsed.DESK_TAILNET_ONLY ?? "true";
+  return {
+    host: parsed.DESK_HOST?.trim() ?? "127.0.0.1",
+    port: parsed.DESK_PORT ?? 4242,
+    sandboxPort: parsed.DESK_SANDBOX_PORT ?? 4243,
+    boardDir: resolve(projectRoot, parsed.DESK_BOARD_DIR ?? ".board"),
+    tailnetOnly: tailnetOnly === "true" || tailnetOnly === "1",
+    webDistDir: resolve(projectRoot, parsed.DESK_WEB_DIST_DIR ?? "web/dist"),
+  };
+};
+
+const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "::1"]);
+const TAILNET_V6_PREFIX = /^fd7a:115c:a1e0:/i;
+
+/** Tailscale CGNAT range `100.64.0.0/10`: first octet 100, second octet 64-127. */
+const isTailnetV4 = (ip: string): boolean => {
+  const [first, second] = ip.split(".").map(Number);
+  return first === 100 && second !== undefined && second >= 64 && second <= 127;
+};
+
+/** Source-IP gate: loopback, `100.64.0.0/10`, or the Tailscale ULA `fd7a:115c:a1e0::/48`. */
+export const isTailnetOrLoopbackIp = (rawIp: string): boolean => {
+  const ip = rawIp
+    .trim()
+    .toLowerCase()
+    .replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
+  if (LOOPBACK.has(ip)) return true;
+  if (isIPv4(ip)) return isTailnetV4(ip);
+  return isIPv6(ip) && TAILNET_V6_PREFIX.test(ip);
+};

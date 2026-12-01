@@ -1,0 +1,109 @@
+import type { Bounds, Point } from "../types";
+
+/** screen = world * z + (x, y) */
+export interface Camera {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+export interface Viewport {
+  readonly w: number;
+  readonly h: number;
+}
+
+export interface WheelInput {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly deltaMode: number;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  /** Pointer position in viewport-local screen pixels. */
+  readonly x: number;
+  readonly y: number;
+}
+
+export const MIN_ZOOM = 0.1;
+export const MAX_ZOOM = 8;
+export const ZOOM_STEP = 1.25;
+export const FIT_PADDING = 80;
+const PINCH_SENSITIVITY = 0.0075;
+const PINCH_DELTA_CAP = 40;
+const LINE_HEIGHT_PX = 16;
+const PAGE_HEIGHT_PX = 400;
+
+export const IDENTITY: Camera = { x: 0, y: 0, z: 1 };
+
+export const clampZoom = (z: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+
+export const worldToScreen = (cam: Camera, p: Point): Point => ({ x: p.x * cam.z + cam.x, y: p.y * cam.z + cam.y });
+
+export const screenToWorld = (cam: Camera, p: Point): Point => ({ x: (p.x - cam.x) / cam.z, y: (p.y - cam.y) / cam.z });
+
+export const panBy = (cam: Camera, dx: number, dy: number): Camera => ({ x: cam.x + dx, y: cam.y + dy, z: cam.z });
+
+/** Zoom so the world point under `anchor` (screen px) stays under it. */
+export function zoomAt(cam: Camera, anchor: Point, nextZ: number): Camera {
+  const z = clampZoom(nextZ);
+  const w = screenToWorld(cam, anchor);
+  return { x: anchor.x - w.x * z, y: anchor.y - w.y * z, z };
+}
+
+export function zoomStep(cam: Camera, viewport: Viewport, direction: 1 | -1): Camera {
+  const factor = direction === 1 ? ZOOM_STEP : 1 / ZOOM_STEP;
+  return zoomAt(cam, { x: viewport.w / 2, y: viewport.h / 2 }, cam.z * factor);
+}
+
+export const resetZoom = (cam: Camera, viewport: Viewport): Camera => zoomAt(cam, { x: viewport.w / 2, y: viewport.h / 2 }, 1);
+
+function deltaScale(deltaMode: number): number {
+  if (deltaMode === 1) return LINE_HEIGHT_PX;
+  if (deltaMode === 2) return PAGE_HEIGHT_PX;
+  return 1;
+}
+
+/** Trackpad two-finger scroll pans; pinch (ctrlKey) or cmd/ctrl+wheel zooms to cursor. */
+export function applyWheel(cam: Camera, input: WheelInput): Camera {
+  const scale = deltaScale(input.deltaMode);
+  const dx = input.deltaX * scale;
+  const dy = input.deltaY * scale;
+  if (input.ctrlKey || input.metaKey) {
+    const capped = Math.max(-PINCH_DELTA_CAP, Math.min(PINCH_DELTA_CAP, dy));
+    return zoomAt(cam, { x: input.x, y: input.y }, cam.z * Math.exp(-capped * PINCH_SENSITIVITY));
+  }
+  return panBy(cam, -dx, -dy);
+}
+
+export function unionBounds(list: readonly Bounds[]): Bounds | null {
+  if (list.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const b of list) {
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.w);
+    maxY = Math.max(maxY, b.y + b.h);
+  }
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+/** Camera that centers `bounds` in the viewport, never zooming past `maxZ`. */
+export function fitBounds(bounds: Bounds, viewport: Viewport, padding = FIT_PADDING, maxZ = 1): Camera {
+  const availW = Math.max(1, viewport.w - padding * 2);
+  const availH = Math.max(1, viewport.h - padding * 2);
+  const z = clampZoom(Math.min(availW / Math.max(1, bounds.w), availH / Math.max(1, bounds.h), maxZ));
+  const cx = bounds.x + bounds.w / 2;
+  const cy = bounds.y + bounds.h / 2;
+  return { x: viewport.w / 2 - cx * z, y: viewport.h / 2 - cy * z, z };
+}
+
+export function visibleWorld(cam: Camera, viewport: Viewport): Bounds {
+  const tl = screenToWorld(cam, { x: 0, y: 0 });
+  return { x: tl.x, y: tl.y, w: viewport.w / cam.z, h: viewport.h / cam.z };
+}
+
+export const cameraTransform = (cam: Camera): string => `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.z})`;
+
+export const zoomLabel = (cam: Camera): string => `${Math.round(cam.z * 100)}%`;

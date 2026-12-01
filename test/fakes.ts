@@ -1,0 +1,525 @@
+import { createHash } from "node:crypto";
+import { Effect, Layer, PubSub, Schema, Stream } from "effect";
+import { validateDesign, loadTriSiteRules } from "../src/adapters/linter/ds-validate.ts";
+import type { Caller, CaptureStatus, CardRevision, DeskEvent, LintReport, WebhookRecord } from "../src/domain/api.ts";
+import {
+  CardId,
+  InstanceId,
+  MarkId,
+  SCOPES,
+  TweetId,
+  baseVersionOf,
+  type CardRecord,
+  type Edge,
+  type Frame,
+  type MarkRecord,
+  type Palette,
+  type Scope,
+} from "../src/domain/board.ts";
+import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
+import { AuthStore, type AgentGrant, type AuthStoreShape, type EnrollmentStatus } from "../src/ports/auth.ts";
+import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
+import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../src/ports/errors.ts";
+import { EventBus, type EventBusShape } from "../src/ports/events.ts";
+import { GitBoardStore, type CommitCardInput, type GitBoardStoreShape } from "../src/ports/git-store.ts";
+import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
+import { DesignLinter, type DesignLinterShape } from "../src/ports/linter.ts";
+
+export const FIXED_NOW = "2026-01-15T10:00:00.000Z";
+
+export const cid = (raw: string): CardId => Schema.decodeSync(CardId)(raw);
+export const mid = (raw: string): MarkId => Schema.decodeSync(MarkId)(raw);
+export const iid = (raw: string): InstanceId => Schema.decodeSync(InstanceId)(raw);
+export const tid = (raw: string): TweetId => Schema.decodeSync(TweetId)(raw);
+
+export const humanCaller: Caller = { kind: "human", instance: iid("tri@mac"), scopes: new Set(SCOPES) };
+export const agentCaller: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write"]) };
+
+export const DEFAULT_FRAME: Frame = { x: 0, y: 0, w: 640, h: 480, zIndex: 0 };
+
+export const makeCard = (id: string, overrides: Partial<Omit<CardRecord, "id">> = {}): CardRecord => {
+  const content = overrides.content ?? `<main>${id}</main>`;
+  return {
+    id: cid(id),
+    kind: "html",
+    title: id,
+    content,
+    frame: DEFAULT_FRAME,
+    baseVersion: baseVersionOf(content),
+    rev: 1,
+    seq: 1,
+    author: agentCaller.instance,
+    updatedAt: FIXED_NOW,
+    ...overrides,
+  };
+};
+
+export const makeMark = (id: string, overrides: Partial<Omit<MarkRecord, "id">> = {}): MarkRecord => ({
+  id: mid(id),
+  seq: 1,
+  author: humanCaller.instance,
+  status: "open",
+  text: "tighten this headline",
+  target: { cardId: null, x: 10, y: 20, w: 100, h: 40 },
+  anchor: { x: 120, y: 20 },
+  strokes: [{ id: "s1", points: [{ x: 10, y: 20, pressure: 0.5 }], size: 4 }],
+  shapes: [{ id: "r1", shape: "ellipse", x: 10, y: 20, w: 100, h: 40, seed: 7, hachure: false }],
+  replies: [],
+  createdAt: FIXED_NOW,
+  resolvedAt: null,
+  ...overrides,
+});
+
+const shaOf = (text: string): string => createHash("sha1").update(text).digest("hex");
+
+interface StoredRevision {
+  readonly sha: string;
+  readonly card: CardRecord;
+  readonly message: string;
+}
+
+interface IdempotentResult {
+  readonly fingerprint: string;
+  readonly card: CardRecord;
+}
+
+interface GitState {
+  seq: number;
+  head: string | null;
+  palette: Palette;
+  markCounter: number;
+  edges: ReadonlyArray<Edge>;
+  readonly cards: Map<string, CardRecord>;
+  readonly revisions: Map<string, StoredRevision[]>;
+  readonly marks: Map<string, MarkRecord>;
+  readonly idempotency: Map<string, IdempotentResult>;
+}
+
+export interface FakeGitStore {
+  readonly layer: Layer.Layer<GitBoardStore>;
+  readonly shape: GitBoardStoreShape;
+}
+
+const commitRevision = (state: GitState, card: CardRecord, message: string): CardRecord => {
+  state.cards.set(card.id, card);
+  const sha = shaOf(`${card.id}:${card.seq}:${card.baseVersion}`);
+  state.revisions.set(card.id, [...(state.revisions.get(card.id) ?? []), { sha, card, message }]);
+  state.head = sha;
+  return card;
+};
+
+const replaceEdgesInto = (state: GitState, id: CardId, edges: ReadonlyArray<Edge> | undefined): void => {
+  if (edges !== undefined) state.edges = [...state.edges.filter((e) => e.to !== id), ...edges];
+};
+
+const idempotent = (
+  state: GitState,
+  author: InstanceId,
+  key: string,
+  fingerprint: string,
+  run: () => Effect.Effect<CardRecord, ConflictError>,
+): Effect.Effect<CardRecord, ConflictError> => {
+  const slot = `${author}\u0000${key}`;
+  const prior = state.idempotency.get(slot);
+  if (prior === undefined) {
+    return run().pipe(Effect.tap((card) => Effect.sync(() => state.idempotency.set(slot, { fingerprint, card }))));
+  }
+  return prior.fingerprint === fingerprint
+    ? Effect.succeed(prior.card)
+    : Effect.fail(
+        new ConflictError({
+          message: "Idempotency-Key reused with a different payload",
+          currentBaseVersion: prior.card.baseVersion,
+        }),
+      );
+};
+
+const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<CardRecord, ConflictError> => {
+  const current = state.cards.get(input.id);
+  const currentVersion = current?.baseVersion ?? null;
+  if (currentVersion !== input.baseVersion) {
+    return Effect.fail(new ConflictError({ message: "stale baseVersion", currentBaseVersion: currentVersion }));
+  }
+  state.seq += 1;
+  replaceEdgesInto(state, input.id, input.edges);
+  const card: CardRecord = {
+    id: input.id,
+    kind: input.kind,
+    title: input.title,
+    content: input.content,
+    frame: input.frame ?? current?.frame ?? DEFAULT_FRAME,
+    baseVersion: baseVersionOf(input.content),
+    rev: (current?.rev ?? 0) + 1,
+    seq: state.seq,
+    author: input.author,
+    updatedAt: FIXED_NOW,
+  };
+  return Effect.succeed(commitRevision(state, card, input.message));
+};
+
+const toCardRevision = (rev: StoredRevision): CardRevision => ({
+  sha: rev.sha,
+  rev: rev.card.rev,
+  label: `v${rev.card.rev}`,
+  baseVersion: rev.card.baseVersion,
+  author: rev.card.author,
+  message: rev.message,
+  at: rev.card.updatedAt,
+});
+
+const makeGitShape = (state: GitState): GitBoardStoreShape => ({
+  snapshot: () =>
+    Effect.sync(() => ({
+      head: state.head,
+      seq: state.seq,
+      palette: state.palette,
+      cards: [...state.cards.values()],
+      marks: [...state.marks.values()],
+      edges: state.edges,
+    })),
+  getCard: (id) => Effect.sync(() => state.cards.get(id) ?? null),
+  commitCard: (input) =>
+    Effect.suspend(() => {
+      const { author, idempotencyKey, ...payload } = input;
+      return idempotent(state, author, idempotencyKey, JSON.stringify(payload), () => commitCardIn(state, input));
+    }),
+  placeCard: (id, patch, author) =>
+    Effect.sync(() => {
+      const current = state.cards.get(id);
+      if (current === undefined) return null;
+      const { edges, ...framePatch } = patch;
+      replaceEdgesInto(state, id, edges);
+      state.seq += 1;
+      const card = { ...current, frame: { ...current.frame, ...framePatch }, seq: state.seq, author };
+      return commitRevision(state, card, `place ${id}`);
+    }),
+  history: (id, limit) =>
+    Effect.sync(() => {
+      const revisions = state.revisions.get(id);
+      return revisions === undefined ? null : revisions.toReversed().slice(0, limit).map(toCardRevision);
+    }),
+  revertCard: (input) =>
+    Effect.suspend(() => {
+      const target = state.revisions.get(input.cardId)?.find((r) => r.sha === input.targetSha);
+      const current = state.cards.get(input.cardId);
+      if (target === undefined || current === undefined) return Effect.succeed(null);
+      const fingerprint = JSON.stringify([input.cardId, input.targetSha]);
+      return idempotent(state, input.author, input.idempotencyKey, fingerprint, () =>
+        commitCardIn(state, {
+          ...target.card,
+          baseVersion: current.baseVersion,
+          frame: current.frame,
+          edges: undefined,
+          message: `revert ${input.cardId} to ${input.targetSha}`,
+          author: input.author,
+          idempotencyKey: input.idempotencyKey,
+        }),
+      );
+    }),
+  saveMark: (mark) =>
+    Effect.sync(() => {
+      state.seq += 1;
+      const saved: MarkRecord = { ...mark, seq: state.seq };
+      state.marks.set(saved.id, saved);
+      return saved;
+    }),
+  getMark: (id) => Effect.sync(() => state.marks.get(id) ?? null),
+  nextMarkId: () =>
+    Effect.sync(() => {
+      state.markCounter += 1;
+      return mid(`m${state.markCounter}`);
+    }),
+  setPalette: (palette) =>
+    Effect.sync(() => {
+      state.seq += 1;
+      state.palette = palette;
+      return state.seq;
+    }),
+});
+
+/** In-memory git board: sha256 baseVersion preconditions, per-author idempotency, revisions, and seq. */
+export const makeFakeGitStore = (
+  seed: { readonly cards?: ReadonlyArray<CardRecord>; readonly marks?: ReadonlyArray<MarkRecord> } = {},
+): FakeGitStore => {
+  const cards = seed.cards ?? [];
+  const marks = seed.marks ?? [];
+  const state: GitState = {
+    seq: Math.max(0, ...cards.map((c) => c.seq), ...marks.map((m) => m.seq)),
+    head: null,
+    palette: "night",
+    markCounter: marks.length,
+    edges: [],
+    cards: new Map(),
+    revisions: new Map(),
+    marks: new Map(marks.map((m) => [m.id, m])),
+    idempotency: new Map(),
+  };
+  for (const card of cards) commitRevision(state, card, `seed ${card.id}`);
+  const shape = makeGitShape(state);
+  return { layer: Layer.succeed(GitBoardStore, shape), shape };
+};
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** PNG signature followed by the UTF-8 label, so assertions can tell renders apart. */
+export const fakePng = (label: string): Uint8Array =>
+  Uint8Array.from([...PNG_SIGNATURE, ...new TextEncoder().encode(label)]);
+
+export interface FakeCapture {
+  readonly layer: Layer.Layer<CaptureService>;
+  readonly shape: CaptureServiceShape;
+  readonly renders: string[];
+  status: CaptureStatus;
+}
+
+export const makeFakeCapture = (initial: CaptureStatus = "ready"): FakeCapture => {
+  const renders: string[] = [];
+  const state = { status: initial };
+  const render = (label: string): Effect.Effect<Uint8Array, UnavailableError> =>
+    Effect.suspend(() => {
+      if (state.status === "offline") {
+        return Effect.fail(new UnavailableError({ message: "capture pool offline", retryAfterSeconds: 5 }));
+      }
+      renders.push(label);
+      return Effect.succeed(fakePng(label));
+    });
+  const shape: CaptureServiceShape = {
+    status: () => Effect.sync(() => state.status),
+    renderCard: (card, palette) => render(`card:${card.id}:${palette}`),
+    renderMarkCrop: (mark, card, palette) => render(`mark:${mark.id}:${card?.id ?? "floor"}:${palette}`),
+  };
+  return {
+    layer: Layer.succeed(CaptureService, shape),
+    shape,
+    renders,
+    get status() {
+      return state.status;
+    },
+    set status(next: CaptureStatus) {
+      state.status = next;
+    },
+  };
+};
+
+export const makeXPostSnapshot = (id: string, overrides: Partial<Omit<XPostSnapshot, "id">> = {}): XPostSnapshot => ({
+  id: tid(id),
+  url: `https://x.com/alice/status/${id}`,
+  authorHandle: "alice",
+  authorName: "Alice",
+  createdAt: FIXED_NOW,
+  text: `Post ${id}`,
+  articleTitle: null,
+  articleMarkdown: null,
+  quoteText: null,
+  mediaUrls: [],
+  thread: [],
+  source: "fxtwitter",
+  ...overrides,
+});
+
+export interface FakeHydrator {
+  readonly layer: Layer.Layer<XHydrator>;
+  readonly shape: XHydratorShape;
+  readonly calls: Array<{ readonly id: TweetId; readonly includeThread: boolean }>;
+}
+
+/** Serves the given snapshots by tweet id; unknown ids fail with `NotFoundError`. */
+export const makeFakeHydrator = (snapshots: ReadonlyArray<XPostSnapshot>): FakeHydrator => {
+  const byId = new Map(snapshots.map((s) => [s.id, s]));
+  const calls: Array<{ readonly id: TweetId; readonly includeThread: boolean }> = [];
+  const shape: XHydratorShape = {
+    hydrate: (ref, opts) =>
+      Effect.suspend(() => {
+        calls.push({ id: ref.id, includeThread: opts.includeThread });
+        const snapshot = byId.get(ref.id);
+        return snapshot === undefined
+          ? Effect.fail(new NotFoundError({ message: `X post ${ref.id} not found` }))
+          : Effect.succeed(snapshot);
+      }),
+  };
+  return { layer: Layer.succeed(XHydrator, shape), shape, calls };
+};
+
+export interface FakeLinter {
+  readonly layer: Layer.Layer<DesignLinter>;
+  readonly shape: DesignLinterShape;
+  readonly calls: Array<{ readonly fileName: string; readonly bytes: number }>;
+}
+
+/** Real `ds:validate` with call recording; pass `forced` to pin the report (e.g. to drive a 422). */
+export const makeFakeLinter = (forced?: LintReport): FakeLinter => {
+  const rules = loadTriSiteRules();
+  const calls: Array<{ readonly fileName: string; readonly bytes: number }> = [];
+  const shape: DesignLinterShape = {
+    lint: (source, fileName) =>
+      Effect.sync(() => {
+        calls.push({ fileName, bytes: source.length });
+        return forced ?? validateDesign(rules, source, fileName);
+      }),
+  };
+  return { layer: Layer.succeed(DesignLinter, shape), shape, calls };
+};
+
+interface Enrollment {
+  readonly id: string;
+  readonly userCode: string;
+  readonly instance: InstanceId;
+  status: EnrollmentStatus["status"];
+  token: string | null;
+}
+
+interface AuthState {
+  counter: number;
+  readonly enrollments: Map<string, Enrollment>;
+  readonly grants: Map<string, AgentGrant>;
+  readonly tokens: Map<string, InstanceId>;
+  readonly humansByIp: ReadonlyMap<string, InstanceId>;
+}
+
+export interface FakeAuthStore {
+  readonly layer: Layer.Layer<AuthStore>;
+  readonly shape: AuthStoreShape;
+}
+
+const pollIn = (state: AuthState, enrollmentId: string): Effect.Effect<EnrollmentStatus, NotFoundError> => {
+  const enrollment = state.enrollments.get(enrollmentId);
+  if (enrollment === undefined) return Effect.fail(new NotFoundError({ message: "unknown enrollment" }));
+  if (enrollment.status !== "approved") return Effect.succeed({ status: enrollment.status });
+  const grant = state.grants.get(enrollment.instance);
+  const token = enrollment.token;
+  enrollment.token = null;
+  enrollment.status = "claimed";
+  if (grant === undefined || token === null) return Effect.succeed({ status: "expired" });
+  return Effect.succeed({ status: "approved", token, instance: grant.instance, scopes: grant.scopes });
+};
+
+const approveIn = (
+  state: AuthState,
+  userCode: string,
+  scopes: ReadonlyArray<Scope>,
+  approver: InstanceId,
+): Effect.Effect<AgentGrant, NotFoundError> => {
+  const enrollment = [...state.enrollments.values()].find((e) => e.userCode === userCode && e.status === "pending");
+  if (enrollment === undefined) return Effect.fail(new NotFoundError({ message: `no pending code ${userCode}` }));
+  const grant: AgentGrant = { instance: enrollment.instance, scopes, approvedBy: approver, approvedAt: FIXED_NOW };
+  const token = `tok-${enrollment.id}`;
+  state.grants.set(grant.instance, grant);
+  state.tokens.set(token, grant.instance);
+  enrollment.status = "approved";
+  enrollment.token = token;
+  return Effect.succeed(grant);
+};
+
+/** Device-code flow in memory; `humans` maps tailnet IPs to WhoIs identities. */
+export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new Map()): FakeAuthStore => {
+  const state: AuthState = {
+    counter: 0,
+    enrollments: new Map(),
+    grants: new Map(),
+    tokens: new Map(),
+    humansByIp: humans,
+  };
+  const shape: AuthStoreShape = {
+    enroll: (req) =>
+      Effect.suspend(() => {
+        const instance = iid(`${req.name}@${req.label}`);
+        if (state.grants.has(instance)) {
+          return Effect.fail(
+            new ConflictError({ message: `${instance} is already enrolled`, currentBaseVersion: null }),
+          );
+        }
+        state.counter += 1;
+        const id = `enr-${state.counter}`;
+        const userCode = `DESK-${String(state.counter).padStart(4, "0")}`;
+        state.enrollments.set(id, { id, userCode, instance, status: "pending", token: null });
+        return Effect.succeed({
+          enrollmentId: id,
+          userCode,
+          approveUrl: `/approve?code=${userCode}`,
+          expiresAt: FIXED_NOW,
+        });
+      }),
+    pollEnrollment: (enrollmentId) => Effect.suspend(() => pollIn(state, enrollmentId)),
+    approve: (userCode, scopes, approver) => Effect.suspend(() => approveIn(state, userCode, scopes, approver)),
+    revoke: (instance) =>
+      Effect.sync(() => {
+        for (const [token, owner] of state.tokens) if (owner === instance) state.tokens.delete(token);
+        return state.grants.delete(instance);
+      }),
+    listGrants: () => Effect.sync(() => [...state.grants.values()]),
+    verifyBearer: (token) =>
+      Effect.sync(() => {
+        const grant = state.grants.get(state.tokens.get(token) ?? "");
+        return grant === undefined ? null : { kind: "agent", instance: grant.instance, scopes: new Set(grant.scopes) };
+      }),
+    whois: (ip) =>
+      Effect.sync(() => {
+        const instance = state.humansByIp.get(ip);
+        return instance === undefined ? null : { kind: "human", instance, scopes: new Set(SCOPES) };
+      }),
+  };
+  return { layer: Layer.succeed(AuthStore, shape), shape };
+};
+
+export interface FakeEventBus {
+  readonly layer: Layer.Layer<EventBus>;
+  readonly shape: EventBusShape;
+  readonly log: DeskEvent[];
+  readonly webhooks: Map<string, WebhookRecord>;
+}
+
+const webhookHostAllowed = (url: string): boolean => {
+  const host = URL.parse(url)?.hostname.replace(/^\[|\]$/g, "") ?? "";
+  return host !== "" && (isTailnetOrLoopbackIp(host) || host === "localhost" || host.endsWith(".ts.net"));
+};
+
+/** Seq log + PubSub fan-out; `subscribe` replays the backlog after `since`, then follows live events. */
+export const makeFakeEventBus = (): FakeEventBus => {
+  const log: DeskEvent[] = [];
+  const cursors = new Map<string, number>();
+  const webhooks = new Map<string, WebhookRecord>();
+  const pubsub = Effect.runSync(PubSub.unbounded<DeskEvent>());
+  const shape: EventBusShape = {
+    publish: (event) =>
+      Effect.suspend(() => {
+        log.push(event);
+        return PubSub.publish(pubsub, event);
+      }).pipe(Effect.asVoid),
+    subscribe: (since, exclude) =>
+      Stream.suspend(() => Stream.concat(Stream.fromIterable([...log]), Stream.fromPubSub(pubsub))).pipe(
+        Stream.filter((event) => event.seq > since && event.instance !== exclude),
+      ),
+    feedbackCursor: (instance) => Effect.sync(() => cursors.get(instance) ?? 0),
+    advanceFeedbackCursor: (instance, seq) =>
+      Effect.sync(() => {
+        cursors.set(instance, Math.max(cursors.get(instance) ?? 0, seq));
+      }),
+    registerWebhook: (req, instance) =>
+      Effect.suspend(() => {
+        if (!webhookHostAllowed(req.url)) {
+          return Effect.fail(
+            new BadRequestError({
+              message: "webhook destinations must be loopback or tailnet",
+              issues: [{ path: "url", message: "not a tailnet or loopback host" }],
+            }),
+          );
+        }
+        const id = `wh-${webhooks.size + 1}`;
+        const record = { id, url: req.url, events: req.events, instance, createdAt: FIXED_NOW, secret: `whsec-${id}` };
+        webhooks.set(id, record);
+        return Effect.succeed(record);
+      }),
+    deleteWebhook: (id, instance) => Effect.sync(() => webhooks.get(id)?.instance === instance && webhooks.delete(id)),
+  };
+  return { layer: Layer.succeed(EventBus, shape), shape, log, webhooks };
+};
+
+export const makeEvent = (seq: number, overrides: Partial<Omit<DeskEvent, "seq">> = {}): DeskEvent => ({
+  seq,
+  type: "card.written",
+  instance: agentCaller.instance,
+  at: FIXED_NOW,
+  cardId: cid("welcome"),
+  markId: null,
+  ...overrides,
+});

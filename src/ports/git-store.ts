@@ -1,0 +1,61 @@
+import { Context, type Effect } from "effect";
+import type { CardRevision, PatchFrameRequest } from "../domain/api.ts";
+import type {
+  BaseVersion,
+  BoardState,
+  CardId,
+  CardKind,
+  CardRecord,
+  Edge,
+  Frame,
+  InstanceId,
+  MarkId,
+  MarkRecord,
+  Palette,
+} from "../domain/board.ts";
+import type { ConflictError, InternalError } from "./errors.ts";
+
+export interface CommitCardInput {
+  readonly id: CardId;
+  readonly kind: CardKind;
+  readonly title: string;
+  readonly content: string;
+  /** `null` creates; a mismatch with the stored version fails with `ConflictError`. */
+  readonly baseVersion: BaseVersion | null;
+  readonly frame: Frame | undefined;
+  readonly edges: ReadonlyArray<Edge> | undefined;
+  readonly message: string;
+  readonly author: InstanceId;
+  readonly idempotencyKey: string;
+}
+
+export interface RevertCardInput {
+  readonly cardId: CardId;
+  readonly targetSha: string;
+  readonly author: InstanceId;
+  readonly idempotencyKey: string;
+}
+
+/** Board persistence: one git commit per mutation, serialized behind `Semaphore(1)`; the store owns `seq`. */
+export interface GitBoardStoreShape {
+  readonly snapshot: () => Effect.Effect<BoardState, InternalError>;
+  readonly getCard: (id: CardId) => Effect.Effect<CardRecord | null, InternalError>;
+  /** Replays the stored result for a repeated `(author, idempotencyKey)` with the same payload. */
+  readonly commitCard: (input: CommitCardInput) => Effect.Effect<CardRecord, ConflictError | InternalError>;
+  readonly placeCard: (
+    id: CardId,
+    patch: PatchFrameRequest,
+    author: InstanceId,
+  ) => Effect.Effect<CardRecord | null, InternalError>;
+  readonly history: (id: CardId, limit: number) => Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError>;
+  readonly revertCard: (input: RevertCardInput) => Effect.Effect<CardRecord | null, ConflictError | InternalError>;
+  /** Inserts or replaces a mark and assigns it the next `seq`. */
+  readonly saveMark: (mark: Omit<MarkRecord, "seq">) => Effect.Effect<MarkRecord, InternalError>;
+  readonly getMark: (id: MarkId) => Effect.Effect<MarkRecord | null, InternalError>;
+  readonly nextMarkId: () => Effect.Effect<MarkId, InternalError>;
+  readonly setPalette: (palette: Palette, author: InstanceId) => Effect.Effect<number, InternalError>;
+}
+
+export class GitBoardStore extends Context.Service<GitBoardStore, GitBoardStoreShape>()(
+  "desk/ports/git-store/GitBoardStore",
+) {}

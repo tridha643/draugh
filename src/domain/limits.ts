@@ -1,0 +1,27 @@
+/** Global request body ceiling (`413 payload_too_large`). */
+export const MAX_BODY_BYTES = 16 * 1024 * 1024;
+/** Card content payload ceiling (`413 payload_too_large`). */
+export const MAX_CARD_BYTES = 2 * 1024 * 1024;
+/** Longest human mark note or agent reply body, in chars (`400 bad_request`). */
+export const MAX_MARK_TEXT = 8_000;
+/** Longest card title, in chars (`400 bad_request`). */
+export const MAX_TITLE_CHARS = 500;
+/** Default `read_card` text budget, in chars; longer content is truncated with `rawUrl`. */
+export const PART_TEXT_CAP = 8_000;
+/** Concurrent held SSE streams + enroll long-polls (`503 unavailable` beyond). */
+export const MAX_HOLD_CONNECTIONS = 32;
+
+/** Raster media types `/a/:id` may serve `Content-Disposition: inline`; everything else is `attachment`. */
+export const SAFE_INLINE_ASSET_MIMES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+]);
+
+/** True when `mime` (parameters such as `; charset=` ignored) is a safe inline raster type. */
+export const isSafeInlineMime = (mime: string): boolean => {
+  const essence = mime.replace(/;[\s\S]*/, "");
+  return SAFE_INLINE_ASSET_MIMES.has(essence.trim().toLowerCase());
+};

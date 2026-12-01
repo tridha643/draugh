@@ -1,0 +1,69 @@
+import type { ReactElement } from "react";
+
+const PATHS = {
+  select: "M5 3.5 L5 15 L8.2 12 L10.4 16.5 L12.2 15.6 L10 11.2 L14.5 11 Z",
+  pen: "M4 16 L4.6 12.8 L13 4.4 a1.6 1.6 0 0 1 2.3 0 l0.3 0.3 a1.6 1.6 0 0 1 0 2.3 L7.2 15.4 Z M11.6 5.8 L14.2 8.4",
+  arrow: "M4.5 15.5 L15.5 4.5 M9 4.5 L15.5 4.5 L15.5 11",
+  note: "M4 4.5 h12 v8 h-5.5 L7 16 v-3.5 H4 Z",
+  plus: "M10 4.5 v11 M4.5 10 h11",
+  minus: "M4.5 10 h11",
+  tuck: "M5.5 8 L10 12.5 L14.5 8",
+  untuck: "M5.5 12 L10 7.5 L14.5 12",
+  collapse: "M12 5 L7 10 L12 15",
+  hand: "M7 10.5 V5.5 a1.2 1.2 0 0 1 2.4 0 V9.5 V4.5 a1.2 1.2 0 0 1 2.4 0 V9.5 V5.5 a1.2 1.2 0 0 1 2.4 0 V11.5 c0 3 -1.8 5 -4.6 5 c-2 0 -3.1 -0.9 -4.2 -2.6 L4.2 11.4 a1.2 1.2 0 0 1 2 -1.3 Z",
+  rect: "M4 5 h12 v10 h-12 Z",
+  oval: "M10 4.8 c3.6 0 6 2.3 6 5.2 s-2.4 5.2 -6 5.2 s-6 -2.3 -6 -5.2 s2.4 -5.2 6 -5.2 Z",
+  line: "M4.5 15.5 L15.5 4.5",
+  text: "M5 5 h10 M10 5 v11 M8 16 h4",
+  erase: "M8.2 16 L4.4 12.2 a1.4 1.4 0 0 1 0 -2 L10.6 4 a1.4 1.4 0 0 1 2 0 L16 7.4 a1.4 1.4 0 0 1 0 2 L9.4 16 Z M7 7.6 L12.4 13 M8.2 16 H16",
+  fit: "M4 8 V4 h4 M12 4 h4 v4 M16 12 v4 h-4 M8 16 H4 v-4",
+  undo: "M7.5 6 L4.5 9 L7.5 12 M4.5 9 h7 a4 4 0 0 1 0 8 h-2",
+  redo: "M12.5 6 L15.5 9 L12.5 12 M15.5 9 h-7 a4 4 0 0 0 0 8 h2",
+  expand: "M11.5 4.5 h4 v4 M15.5 4.5 L10.5 9.5 M8.5 15.5 h-4 v-4 M4.5 15.5 L9.5 10.5",
+  live: "M3.5 5 h13 v9 h-13 Z M7.5 16.5 h5",
+  image: "M4 4.5 h12 v11 h-12 Z M4 13 L8 9.5 L11 12 L13 10.5 L16 13 M12.5 7.5 h0.01",
+  desktop: "M3.5 4.5 h13 v8.5 h-13 Z M8 16 h4 M10 13 v3",
+  mobile: "M6.5 3.5 h7 v13 h-7 Z M9.2 14.5 h1.6",
+  copy: "M7.5 7.5 h8 v8 h-8 Z M12.5 7.5 V4.5 h-8 v8 h3",
+  external: "M11 4.5 h4.5 V9 M15.5 4.5 L9 11 M13.5 12 v3.5 h-9 v-9 H8",
+  close: "M5.5 5.5 L14.5 14.5 M14.5 5.5 L5.5 14.5",
+  check: "M4.5 10.5 L8.2 14 L15.5 6",
+  redpen: "M4 16 L4.6 12.8 L13 4.4 a1.6 1.6 0 0 1 2.3 0 l0.3 0.3 a1.6 1.6 0 0 1 0 2.3 L7.2 15.4 Z M3.5 17.5 h6",
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name, size = 20 }: { readonly name: IconName; readonly size?: number }): ReactElement {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <path d={PATHS[name]} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+interface IconButtonProps {
+  readonly icon: IconName;
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly active?: boolean;
+  readonly disabled?: boolean;
+  readonly className?: string;
+}
+
+export function IconButton({ icon, label, onClick, active = false, disabled = false, className = "" }: IconButtonProps): ReactElement {
+  return (
+    <button
+      type="button"
+      className={`icon-btn ${className}`}
+      title={label}
+      aria-label={label}
+      aria-pressed={active || undefined}
+      data-active={active || undefined}
+      disabled={disabled}
+      onClick={onClick}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <Icon name={icon} />
+    </button>
+  );
+}
