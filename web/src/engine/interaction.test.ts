@@ -25,6 +25,7 @@ import {
   eraseAt,
   hitTestShape,
   historyShortcut,
+  zoomShortcut,
   marqueeSelect,
   MIN_CARD_SIZE,
   moveCards,
@@ -214,6 +215,25 @@ describe("⌘Z / ⌘⇧Z command stack", () => {
     expect(historyShortcut({ ...k, key: "Z", shiftKey: true })).toBe("redo");
     expect(historyShortcut({ key: "y", metaKey: false, ctrlKey: true, shiftKey: false })).toBe("redo");
     expect(historyShortcut({ ...k, metaKey: false, key: "z" })).toBeNull();
+  });
+
+  it("maps ⌘/Ctrl + / - / 0 to canvas zoom and leaves plain 0 to the Erase tool", () => {
+    const meta = { metaKey: true, ctrlKey: false };
+    const ctrl = { metaKey: false, ctrlKey: true };
+    expect(zoomShortcut({ ...meta, key: "=", code: "Equal" })).toBe(1);
+    expect(zoomShortcut({ ...meta, key: "+", code: "Equal" })).toBe(1);
+    expect(zoomShortcut({ ...ctrl, key: "Unidentified", code: "NumpadAdd" })).toBe(1);
+    expect(zoomShortcut({ ...ctrl, key: "x", code: "Equal" })).toBe(1);
+    expect(zoomShortcut({ ...meta, key: "-", code: "Minus" })).toBe(-1);
+    expect(zoomShortcut({ ...meta, key: "_", code: "Minus" })).toBe(-1);
+    expect(zoomShortcut({ ...ctrl, key: "x", code: "NumpadSubtract" })).toBe(-1);
+    expect(zoomShortcut({ ...ctrl, key: "x", code: "Minus" })).toBe(-1);
+    expect(zoomShortcut({ ...meta, key: "0", code: "Digit0" })).toBe(0);
+    expect(zoomShortcut({ ...ctrl, key: "x", code: "Numpad0" })).toBe(0);
+    expect(zoomShortcut({ ...ctrl, key: "x", code: "Digit0" })).toBe(0);
+    expect(zoomShortcut({ metaKey: false, ctrlKey: false, key: "0", code: "Digit0" })).toBeNull();
+    expect(zoomShortcut({ metaKey: false, ctrlKey: false, key: "=", code: "Equal" })).toBeNull();
+    expect(zoomShortcut({ ...meta, key: "a", code: "KeyA" })).toBeNull();
   });
 
   it("changedFrames reports only moved or restacked cards", () => {

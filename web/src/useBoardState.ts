@@ -12,6 +12,7 @@ import {
   type FocusTarget,
 } from "./engine/boardSync";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
+import { resolveBindings } from "./engine/snap";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type Frame, type InkShape, type Mark, type Palette } from "./types";
 
@@ -183,9 +184,10 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     }
   }, [client, scheduleCanvas, syncNote]);
 
+  /** Every commit re-glues bound arrow endpoints to their targets, so moves, resizes, deletes and undo all keep arrows attached. */
   const commitBoard = useCallback((next: Board) => {
     const h = historyRef.current;
-    const n = commit(h, next);
+    const n = commit(h, resolveBindings(next));
     if (n === h) return;
     setHistory(n);
     syncFrames(h.present, n.present);
@@ -202,8 +204,8 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
   }, [client, setHistory, syncFrames]);
 
   const applyRemote = useCallback((fn: (b: Board) => Board) => {
-    setHistory(rebase(historyRef.current, fn));
-    if (draftRef.current) setDraft(fn(draftRef.current));
+    setHistory(rebase(historyRef.current, (b) => resolveBindings(fn(b))));
+    if (draftRef.current) setDraft(resolveBindings(fn(draftRef.current)));
   }, [setDraft, setHistory]);
 
   /**
@@ -223,7 +225,7 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
 
   const reload = useCallback(async () => {
     const result = await client.loadBoard();
-    setHistory(createHistory(result.board));
+    setHistory(createHistory(resolveBindings(result.board)));
     syncedCanvasRef.current = canvasKey(result.board);
     if (result.palette) setPaletteState(result.palette);
     return result;

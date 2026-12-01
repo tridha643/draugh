@@ -1,6 +1,7 @@
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { edgePaths } from "../engine/bindings";
 import type { Guide } from "../engine/interaction";
+import { snapPorts, type SnapHit, type SnapTarget } from "../engine/snap";
 import type { Bounds, Card, Edge, Frame, Point } from "../types";
 
 /** Bend handle radius in screen px. */
@@ -53,25 +54,48 @@ export const LineageLayer = memo(function LineageLayer({
 });
 
 const PORT_PX = 7;
+const ACTIVE_PORT_PX = 11;
 
-/** N / E / S / W connector ports on the card under the Arrow tool; the `active` card is the drop target. */
-export const ConnectorPorts = memo(function ConnectorPorts({ frame, z, active }: { frame: Bounds | null; z: number; active: boolean }): ReactElement | null {
-  if (!frame) return null;
-  const r = PORT_PX / z / 2;
-  const cx = frame.x + frame.w / 2;
-  const cy = frame.y + frame.h / 2;
-  const ports = [
-    [cx, frame.y],
-    [frame.x + frame.w, cy],
-    [cx, frame.y + frame.h],
-    [frame.x, cy],
-  ] as const;
+/** Outline path of a snap target in its own unrotated frame. */
+function outlinePath(t: SnapTarget): string {
+  const { x, y, w, h } = t.bounds;
+  if (t.outline === "diamond") return `M ${x + w / 2} ${y} L ${x + w} ${y + h / 2} L ${x + w / 2} ${y + h} L ${x} ${y + h / 2} Z`;
+  if (t.outline === "ellipse") return `M ${x} ${y + h / 2} a ${w / 2} ${h / 2} 0 1 0 ${w} 0 a ${w / 2} ${h / 2} 0 1 0 ${-w} 0 Z`;
+  return `M ${x} ${y} h ${w} v ${h} h ${-w} Z`;
+}
+
+/**
+ * Magnetic snap feedback while drawing or re-attaching a line or arrow: a calm outline around each candidate target
+ * and its eight perimeter ports (screen-crisp at `1 / z`), with the port the endpoint is glued to drawn as a filled ring.
+ */
+export const SnapOverlay = memo(function SnapOverlay({ hits, z }: { hits: readonly SnapHit[]; z: number }): ReactElement | null {
+  if (hits.length === 0) return null;
   return (
-    <svg className="layer layer--ports" data-connect-target={active || undefined} aria-hidden="true" strokeWidth={1 / z}>
-      <rect className="port-outline" x={frame.x} y={frame.y} width={frame.w} height={frame.h} rx={3} />
-      {ports.map(([x, y], i) => (
-        <circle key={i} className="port" cx={x} cy={y} r={r} />
-      ))}
+    <svg className="layer layer--snap" data-snap-overlay="" aria-hidden="true" strokeWidth={1.25 / z}>
+      {hits.map((hit) => {
+        const t = hit.target;
+        const c = { x: t.bounds.x + t.bounds.w / 2, y: t.bounds.y + t.bounds.h / 2 };
+        const rotate = t.rotation ? `rotate(${(t.rotation * 180) / Math.PI} ${c.x} ${c.y})` : undefined;
+        return (
+          <g key={`${t.kind}:${t.id}`} data-snap-target={`${t.kind}:${t.id}`}>
+            <path className="snap-outline" d={outlinePath(t)} transform={rotate} strokeDasharray={`${4 / z} ${3 / z}`} />
+            {snapPorts(t).map((port) => {
+              const active = port.anchor === hit.anchor;
+              return (
+                <circle
+                  key={port.anchor}
+                  className="snap-port"
+                  data-snap-port={port.anchor}
+                  data-active={active || undefined}
+                  cx={port.point.x}
+                  cy={port.point.y}
+                  r={(active ? ACTIVE_PORT_PX : PORT_PX) / z / 2}
+                />
+              );
+            })}
+          </g>
+        );
+      })}
     </svg>
   );
 });

@@ -99,6 +99,27 @@ describe("boardSync", () => {
     expect(toInkShape({ ...arrow, routing: "zigzag", strokeStyle: 3, curve: { x: 1 } })).not.toHaveProperty("routing");
   });
 
+  it("round-trips arrow endpoint bindings and drops malformed ones", () => {
+    const bound = {
+      id: "a1",
+      kind: "arrow",
+      seed: 1,
+      x1: 0,
+      y1: 0,
+      x2: 10,
+      y2: 0,
+      startBinding: { targetKind: "card", targetId: "hero", anchor: "e" },
+      endBinding: { targetKind: "shape", targetId: "r1", anchor: "nw" },
+    };
+    expect(toInkShape(bound)).toEqual(bound);
+    expect(toInkShape(JSON.parse(JSON.stringify(toInkShape(bound))))).toEqual(bound);
+    for (const bad of [{ targetKind: "edge", targetId: "x", anchor: "n" }, { targetKind: "frame", targetId: "", anchor: "n" }, { targetKind: "frame", targetId: "f", anchor: "up" }, "card:hero"]) {
+      const shape = toInkShape({ ...bound, startBinding: bad, endBinding: bad });
+      expect(shape).not.toHaveProperty("startBinding");
+      expect(shape).not.toHaveProperty("endBinding");
+    }
+  });
+
   it("keeps local canvas over a stale or echoed refresh and takes a remote one, preserving drags and stack order", () => {
     const local = normalizeBoard({
       cards: [{ id: "a", frame: { x: 0, y: 0, w: 10, h: 10, zIndex: 0 } }, { id: "b", frame: { x: 50, y: 0, w: 10, h: 10, zIndex: 1 } }],

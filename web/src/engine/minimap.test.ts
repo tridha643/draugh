@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { boundsToMinimap, MINIMAP_SIZE, minimapPointToCamera, minimapToWorld, minimapTransform, viewportWorldRect, worldToMinimap } from "./minimap";
+import {
+  boundsToMinimap,
+  MINIMAP_SIZE,
+  minimapGrabOffset,
+  minimapPointToCamera,
+  minimapToWorld,
+  minimapTransform,
+  minimapWorld,
+  viewportWorldRect,
+  worldToMinimap,
+  clampViewRect,
+} from "./minimap";
 
 describe("minimap", () => {
   it("derives the world rect the camera shows", () => {
@@ -39,5 +50,40 @@ describe("minimap", () => {
     const view = viewportWorldRect(cam, vp);
     expect(view.x + view.w / 2).toBeCloseTo(700);
     expect(view.y + view.h / 2).toBeCloseTo(200);
+  });
+
+  it("anchors to padded board content, so camera moves never rescale it", () => {
+    const content = { x: 0, y: 0, w: 2000, h: 1000 };
+    expect(minimapWorld(content, { x: 9e4, y: 9e4, w: 10, h: 10 })).toEqual({ x: -440, y: -440, w: 2880, h: 1880 });
+    expect(minimapWorld({ x: 0, y: 0, w: 100, h: 50 }, { x: 0, y: 0, w: 1, h: 1 })).toEqual({ x: -240, y: -240, w: 580, h: 530 });
+    const view = { x: 5, y: 6, w: 800, h: 600 };
+    expect(minimapWorld(null, view)).toBe(view);
+    const a = minimapTransform(minimapWorld(content, viewportWorldRect({ x: 0, y: 0, z: 1 }, { w: 800, h: 600 })));
+    const b = minimapTransform(minimapWorld(content, viewportWorldRect({ x: -5000, y: 300, z: 0.4 }, { w: 800, h: 600 })));
+    expect(b).toEqual(a);
+  });
+
+  it("grabs the viewport rect where it was pressed: zero jump on press, 1:1 drag after", () => {
+    const t = minimapTransform({ x: 0, y: 0, w: 1480, h: 440 });
+    const vp = { w: 1000, h: 600 };
+    const cam = { x: -200, y: -50, z: 1 };
+    const r = boundsToMinimap(t, viewportWorldRect(cam, vp));
+    const press = { x: r.x + r.w * 0.8, y: r.y + r.h * 0.25 };
+    const grab = minimapGrabOffset(t, press, cam, vp);
+    expect(grab.x).toBeCloseTo(r.w * 0.3);
+    expect(grab.y).toBeCloseTo(-r.h * 0.25);
+    const same = minimapPointToCamera(t, press, cam, vp, grab);
+    expect(same.x).toBeCloseTo(cam.x);
+    expect(same.y).toBeCloseTo(cam.y);
+    const dragged = minimapPointToCamera(t, { x: press.x + 10, y: press.y }, cam, vp, grab);
+    expect(dragged.x).toBeCloseTo(cam.x - 10 / t.scale);
+    expect(minimapGrabOffset(t, { x: r.x - 5, y: r.y - 5 }, cam, vp)).toEqual({ x: 0, y: 0 });
+  });
+
+  it("clips the viewport rect inside the minimap and pins off-map views to the edge", () => {
+    expect(clampViewRect({ x: 20, y: 10, w: 40, h: 30 })).toEqual({ x: 20, y: 10, w: 40, h: 30 });
+    expect(clampViewRect({ x: -50, y: -20, w: 400, h: 400 })).toEqual({ x: 0.5, y: 0.5, w: 163, h: 103 });
+    expect(clampViewRect({ x: 500, y: 40, w: 30, h: 10 })).toEqual({ x: 161.5, y: 40, w: 2, h: 10 });
+    expect(clampViewRect({ x: -90, y: 40, w: 30, h: 1 })).toEqual({ x: 0.5, y: 40, w: 2, h: 2 });
   });
 });

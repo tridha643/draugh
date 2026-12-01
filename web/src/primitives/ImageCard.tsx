@@ -36,7 +36,9 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected }: Image
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
-        <span className="card-label">{card.title}</span>
+        <span className="card-label">
+          <span className="card-title">{card.title}</span>
+        </span>
       </div>
       <div className="card-body card-body--image">
         {image ? <img className="image-card__img" src={image.url} alt={image.alt} draggable={false} /> : <span className="x-pending">Loading image…</span>}

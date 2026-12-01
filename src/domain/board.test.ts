@@ -211,7 +211,19 @@ describe("domain/board", () => {
           strokeWidth: 2,
           opacity: 0.8,
           markId: "m1",
+          startBinding: { targetKind: "card", targetId: "a", anchor: "e" },
+          endBinding: { targetKind: "shape", targetId: "rect", anchor: "nw" },
         },
+        ...(["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const).map((anchor, i) => ({
+          id: `bound-${anchor}`,
+          kind: "line" as const,
+          seed: 5,
+          x1: 0,
+          y1: 0,
+          x2: 1,
+          y2: 1,
+          startBinding: { targetKind: (["card", "shape", "frame"] as const)[i % 3]!, targetId: "f1", anchor },
+        })),
         { id: "t1", kind: "text", seed: 3, x: 1, y: 2, text: "Persist me", size: 20 },
         ...(["rect", "diamond", "ellipse", "line"] as const).map((kind) => ({
           id: kind,
@@ -235,6 +247,19 @@ describe("domain/board", () => {
         canvasShapes: [{ id: "x", kind: "stroke", seed: 1, points: [[0, 0]], size: 1 }],
       }),
     ).toThrow();
+    const line = { id: "l", kind: "line", seed: 1, x1: 0, y1: 0, x2: 1, y2: 1 };
+    for (const binding of [
+      { targetKind: "card", targetId: "a", anchor: "north" },
+      { targetKind: "edge", targetId: "a", anchor: "n" },
+      { targetKind: "card", targetId: "", anchor: "n" },
+      { targetKind: "card", anchor: "n" },
+    ]) {
+      for (const key of ["startBinding", "endBinding"]) {
+        expect(() =>
+          Schema.decodeUnknownSync(BoardState)({ ...board, canvasShapes: [{ ...line, [key]: binding }] }),
+        ).toThrow();
+      }
+    }
     expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, rev: 0 })).toThrow();
     for (const bad of ["sha256:abc", `x${card.baseVersion}`, `${card.baseVersion}0`]) {
       expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, baseVersion: bad })).toThrow();

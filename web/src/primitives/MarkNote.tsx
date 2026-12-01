@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import { MARK_TONES, type Mark, type MarkStatus, type MarkTone, type Point } from "../types";
+import type { Mark, MarkStatus, Point } from "../types";
 import { Icon } from "../components/icons";
-import { elementBadge } from "../engine/notes";
+import { elementBadge, noteKeyAction } from "../engine/notes";
 
 const STATUS_TEXT: Record<MarkStatus, string> = {
   open: "Open — waiting on an agent",
@@ -11,9 +11,7 @@ const STATUS_TEXT: Record<MarkStatus, string> = {
   resolved: "Resolved",
 };
 
-const TONE_LABELS: Record<MarkTone, string> = { default: "Paper", butter: "Butter", rose: "Rose", mist: "Mist", sage: "Sage" };
-
-/** `tab` commits and asks for a fresh note 16px to the right; `blur` covers ⌘Enter, Escape, and clicking away. */
+/** `tab` commits and asks for a fresh note 16px to the right; `blur` covers Enter, Escape, and clicking away. */
 export type NoteCommitVia = "blur" | "tab";
 
 interface MarkNoteProps {
@@ -26,7 +24,6 @@ interface MarkNoteProps {
   readonly onInput: (id: string, text: string) => void;
   readonly onCommit: (id: string, text: string, via: NoteCommitVia) => void;
   readonly onResolve: (id: string) => void;
-  readonly onTone: (id: string, tone: MarkTone) => void;
   /** Header press: drag to move, release in place to select. */
   readonly onHeadPointerDown: (id: string, e: ReactPointerEvent<HTMLDivElement>) => void;
 }
@@ -36,8 +33,11 @@ function autoGrow(el: HTMLTextAreaElement): void {
   el.style.height = `${el.scrollHeight}px`;
 }
 
-/** Sticky note: card-anchored margin note or free-floating on the floor. Grows with its text; Tab spawns the next one. */
-export const MarkNote = memo(function MarkNote({ mark, at, autoFocus = false, selected = false, onInput, onCommit, onResolve, onTone, onHeadPointerDown }: MarkNoteProps): ReactElement | null {
+/**
+ * Sticky note: card-anchored margin note or free-floating on the floor. Grows with its text. Enter commits,
+ * Shift+Enter adds a line, Tab commits and spawns the next one, Escape leaves. Its tone is picked in the toolbar.
+ */
+export const MarkNote = memo(function MarkNote({ mark, at, autoFocus = false, selected = false, onInput, onCommit, onResolve, onHeadPointerDown }: MarkNoteProps): ReactElement | null {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const text = mark.note?.text ?? "";
   const tone = mark.note?.tone ?? "default";
@@ -75,22 +75,6 @@ export const MarkNote = memo(function MarkNote({ mark, at, autoFocus = false, se
               {elementBadge(mark.element.selector)}
             </span>
           )}
-          <span className="mark-note__tones" role="radiogroup" aria-label="Note color">
-            {MARK_TONES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                aria-checked={tone === t}
-                aria-label={`${TONE_LABELS[t]} note`}
-                title={TONE_LABELS[t]}
-                className="tone-swatch"
-                data-tone={t}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => onTone(mark.id, t)}
-              />
-            ))}
-          </span>
           <button
             type="button"
             className="mark-note__resolve"
@@ -117,15 +101,11 @@ export const MarkNote = memo(function MarkNote({ mark, at, autoFocus = false, se
           onBlur={(e) => onCommit(mark.id, e.currentTarget.value, "blur")}
           onKeyDown={(e) => {
             e.stopPropagation();
-            if (e.key === "Tab" && !e.shiftKey) {
-              e.preventDefault();
-              onCommit(mark.id, e.currentTarget.value, "tab");
-              return;
-            }
-            if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
-              e.preventDefault();
-              e.currentTarget.blur();
-            }
+            const action = noteKeyAction({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing });
+            if (!action) return;
+            e.preventDefault();
+            if (action === "tab") onCommit(mark.id, e.currentTarget.value, "tab");
+            else e.currentTarget.blur();
           }}
         />
       </div>

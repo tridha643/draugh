@@ -144,6 +144,21 @@ interface InkBase {
 }
 
 export type RoughKind = "rect" | "diamond" | "ellipse" | "line" | "arrow";
+
+/** The eight perimeter snap ports of a bindable item, clockwise from the top. */
+export const SNAP_ANCHORS = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
+export type SnapAnchor = (typeof SNAP_ANCHORS)[number];
+
+/** What a line or arrow endpoint is glued to: a card, a grouping frame, or a closed ink shape (`rect | diamond | ellipse`). */
+export type BindTargetKind = "card" | "shape" | "frame";
+export const BIND_TARGET_KINDS: readonly BindTargetKind[] = ["card", "shape", "frame"];
+
+/** A line / arrow endpoint glued to one perimeter port; the endpoint follows the target when it moves or resizes. */
+export interface ArrowBinding {
+  readonly targetKind: BindTargetKind;
+  readonly targetId: string;
+  readonly anchor: SnapAnchor;
+}
 export type FillStyle = "none" | "hachure" | "cross-hatch" | "solid";
 export type LineRouting = "straight" | "curved" | "elbow";
 
@@ -164,6 +179,10 @@ export type InkShape =
       readonly routing?: LineRouting;
       /** Line / arrow only: absent means `sketchy`. */
       readonly strokeStyle?: ArrowStyle;
+      /** Line / arrow only: the item `(x1, y1)` is glued to. */
+      readonly startBinding?: ArrowBinding;
+      /** Line / arrow only: the item `(x2, y2)` is glued to. */
+      readonly endBinding?: ArrowBinding;
     })
   | (InkBase & { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly size: number });
 

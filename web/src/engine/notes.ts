@@ -14,6 +14,53 @@ const fmt = (n: number): string => (Math.round(n * 100) / 100).toString();
 
 export const isTone = (v: unknown): v is MarkTone => MARK_TONES.includes(v as MarkTone);
 
+/** `localStorage` key of the paper tone new sticky notes start with. */
+export const NOTE_TONE_KEY = "desk.note.tone";
+
+/** The remembered default sticky-note tone; `default` when unset, unknown, or storage is blocked. */
+export function loadNoteTone(storage: Pick<Storage, "getItem"> | null = safeStorage()): MarkTone {
+  try {
+    const v = storage?.getItem(NOTE_TONE_KEY);
+    return isTone(v) ? v : "default";
+  } catch {
+    return "default";
+  }
+}
+
+export function saveNoteTone(tone: MarkTone, storage: Pick<Storage, "setItem"> | null = safeStorage()): void {
+  try {
+    storage?.setItem(NOTE_TONE_KEY, tone);
+  } catch {
+    /* private mode: the tone just won't persist */
+  }
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** What a key does inside a sticky note: Enter commits (Shift+Enter is a newline), Tab commits and spawns the next note, Escape leaves. */
+export function noteKeyAction(e: { readonly key: string; readonly shiftKey: boolean; readonly isComposing?: boolean }): "commit" | "tab" | null {
+  if (e.isComposing) return null;
+  if (e.key === "Tab" && !e.shiftKey) return "tab";
+  if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) return "commit";
+  return null;
+}
+
+/** `tone` field for a fresh note: absent for the default paper, so old boards and new ones read the same. */
+export const toneField = (tone: MarkTone | undefined): { tone?: MarkTone } => (tone && tone !== "default" ? { tone } : {});
+
+/** Stable identity of a note: its pre-POST local id survives the server id swap as `clientKey`. */
+export const noteKey = (m: Pick<Mark, "id" | "clientKey">): string => m.clientKey ?? m.id;
+
+/** The current mark behind a stable note key (or a plain id). */
+export const findNote = <M extends Pick<Mark, "id" | "clientKey">>(marks: readonly M[], key: string): M | undefined =>
+  marks.find((m) => noteKey(m) === key || m.id === key);
+
 /** World top-left of a note: free-floating notes store their world position, card notes ride their card. */
 export function notePosition(mark: Pick<Mark, "cardId" | "note">, frames: ReadonlyMap<string, Frame>): Point | null {
   if (!mark.note) return null;

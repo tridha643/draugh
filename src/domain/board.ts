@@ -242,6 +242,13 @@ const CanvasStroke = Schema.Struct({
   size: Schema.Finite,
 });
 
+/** Line / arrow endpoint glued to one of the eight perimeter ports of a card, frame, or closed shape. */
+const ArrowBinding = Schema.Struct({
+  targetKind: Schema.Literals(["card", "shape", "frame"]),
+  targetId: ShapeId,
+  anchor: Schema.Literals(["n", "ne", "e", "se", "s", "sw", "w", "nw"]),
+});
+
 /** Box or line shape spanning `(x1, y1)` to `(x2, y2)`; `curve`, `routing`, and `strokeStyle` apply to lines and arrows. */
 const CanvasRough = Schema.Struct({
   ...CanvasShapeBase,
@@ -255,6 +262,8 @@ const CanvasRough = Schema.Struct({
   curve: Schema.optionalKey(Point),
   routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
   strokeStyle: Schema.optionalKey(Schema.Literals(EDGE_STYLES)),
+  startBinding: Schema.optionalKey(ArrowBinding),
+  endBinding: Schema.optionalKey(ArrowBinding),
 });
 
 const CanvasText = Schema.Struct({

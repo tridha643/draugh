@@ -1,8 +1,80 @@
 import { describe, expect, it } from "vitest";
-import { isTone, leaderPath, nextNotePosition, NOTE_GAP, NOTE_W, noteOffsetAt, noteOffsetFromWire, notePosition, noteWire } from "./notes";
+import {
+  findNote,
+  isTone,
+  noteKey,
+  leaderPath,
+  loadNoteTone,
+  nextNotePosition,
+  NOTE_GAP,
+  NOTE_TONE_KEY,
+  NOTE_W,
+  noteKeyAction,
+  noteOffsetAt,
+  noteOffsetFromWire,
+  notePosition,
+  noteWire,
+  saveNoteTone,
+  toneField,
+} from "./notes";
+
+function memoryStorage(): Pick<Storage, "getItem" | "setItem"> & { readonly data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+}
+
+const throwing: Pick<Storage, "getItem" | "setItem"> = {
+  getItem: () => {
+    throw new Error("blocked");
+  },
+  setItem: () => {
+    throw new Error("blocked");
+  },
+};
 
 const card = { x: 100, y: 50, w: 300, h: 200 };
 const frames = new Map([["hero", card]]);
+
+describe("sticky note tone + keys", () => {
+  it("keeps a note's identity across the local → server id swap", () => {
+    const local = { id: "local-1" };
+    const saved = { id: "m7", clientKey: "local-1" };
+    expect(noteKey(local)).toBe("local-1");
+    expect(noteKey(saved)).toBe("local-1");
+    expect(findNote([{ id: "m1" }, saved], noteKey(local))).toBe(saved);
+    expect(findNote([saved], "m7")).toBe(saved);
+    expect(findNote([saved], "nope")).toBeUndefined();
+  });
+
+  it("remembers the default tone under desk.note.tone and falls back to paper", () => {
+    const store = memoryStorage();
+    expect(loadNoteTone(store)).toBe("default");
+    saveNoteTone("rose", store);
+    expect(store.data.get(NOTE_TONE_KEY)).toBe("rose");
+    expect(loadNoteTone(store)).toBe("rose");
+    store.data.set(NOTE_TONE_KEY, "neon");
+    expect(loadNoteTone(store)).toBe("default");
+    expect(loadNoteTone(null)).toBe("default");
+    expect(loadNoteTone(throwing)).toBe("default");
+    expect(() => saveNoteTone("sage", throwing)).not.toThrow();
+  });
+
+  it("stores no tone field for the default paper", () => {
+    expect(toneField("default")).toEqual({});
+    expect(toneField(undefined)).toEqual({});
+    expect(toneField("mist")).toEqual({ tone: "mist" });
+  });
+
+  it("commits on Enter and Escape, spawns on Tab, and leaves Shift+Enter as a newline", () => {
+    expect(noteKeyAction({ key: "Enter", shiftKey: false })).toBe("commit");
+    expect(noteKeyAction({ key: "Escape", shiftKey: false })).toBe("commit");
+    expect(noteKeyAction({ key: "Enter", shiftKey: true })).toBeNull();
+    expect(noteKeyAction({ key: "Enter", shiftKey: false, isComposing: true })).toBeNull();
+    expect(noteKeyAction({ key: "Tab", shiftKey: false })).toBe("tab");
+    expect(noteKeyAction({ key: "Tab", shiftKey: true })).toBeNull();
+    expect(noteKeyAction({ key: "a", shiftKey: false })).toBeNull();
+  });
+});
 
 describe("notes", () => {
   it("positions card-anchored notes relative to their card and free notes in world space", () => {

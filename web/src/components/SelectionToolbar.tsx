@@ -12,7 +12,8 @@ import {
   type ReorderDirection,
 } from "../engine/rigging";
 import { placeToolbar } from "../engine/toolbarPlacement";
-import type { ArrowStyle, Bounds, Edge } from "../types";
+import type { ArrowStyle, Bounds, Edge, MarkTone } from "../types";
+import { NoteToneGroup } from "./NoteTones";
 
 export interface InkColorOption {
   readonly label: string;
@@ -64,6 +65,10 @@ export interface SelectionToolbarProps {
   /** A selected card-to-card edge: the toolbar shows only its style, routing, color and delete. */
   readonly edge?: Pick<Edge, "style" | "routing" | "color">;
   readonly onEdgeLook?: (patch: Partial<Pick<Edge, "style" | "routing" | "color">>) => void;
+  /** A selected sticky note: the toolbar shows only its paper tone, Resolve and Delete. */
+  readonly note?: { readonly tone: MarkTone };
+  readonly onNoteTone?: (tone: MarkTone) => void;
+  readonly onResolve?: () => void;
 }
 
 /** The shared value of a style field across shapes, or undefined when mixed. */
@@ -91,6 +96,7 @@ const GLYPH = {
   forward: "M9 4 h8 v8 h-8 Z M6 8 v8 h8",
   duplicate: "M7.5 7.5 h8 v8 h-8 Z M12.5 7.5 V4.5 h-8 v8 h3",
   delete: "M4.5 6 h11 M8 6 V4.5 h4 V6 M6 6 l0.8 9.5 h6.4 L14 6",
+  resolve: "M4.5 10.5 L8.5 14.5 L15.5 6",
   fillNone: "M4.5 4.5 h11 v11 h-11 Z",
   fillHachure: "M4.5 4.5 h11 v11 h-11 Z M4.5 11 L11 4.5 M4.5 15.5 L15.5 4.5 M9 15.5 L15.5 9",
   fillCross: "M4.5 4.5 h11 v11 h-11 Z M4.5 11 L11 4.5 M4.5 15.5 L15.5 4.5 M9 15.5 L15.5 9 M9 4.5 L15.5 11 M4.5 4.5 L15.5 15.5 M4.5 9 L11 15.5",
@@ -194,6 +200,23 @@ function edgeGroups(edge: NonNullable<SelectionToolbarProps["edge"]>, onLook: No
   return groups;
 }
 
+/** Sticky-note controls: paper tone, Resolve, Delete. */
+function noteGroups(tone: MarkTone, onTone: (tone: MarkTone) => void, onResolve: (() => void) | undefined, onDelete: (() => void) | undefined): ReactNode[] {
+  const groups: ReactNode[] = [<NoteToneGroup key="tone" value={tone} onPick={onTone} />];
+  if (!onResolve && !onDelete) return groups;
+  groups.push(
+    <div key="actions" className="rig-tb__group" role="group" aria-label="Note">
+      {onResolve && (
+        <Btn label="Resolve" onClick={onResolve}>
+          <Glyph d={GLYPH.resolve} />
+        </Btn>
+      )}
+      {onDelete && <DeleteBtn onClick={onDelete} />}
+    </div>,
+  );
+  return groups;
+}
+
 const CSS = `
 .rig-tb-anchor { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; transition: opacity 140ms var(--ease-out); }
 .rig-tb-anchor[data-interacting] { opacity: 0; transition-duration: 90ms; }
@@ -229,6 +252,7 @@ const CSS = `
 .rig-tb__btn--dot[aria-pressed="true"] { background: transparent; }
 .rig-tb__mono { font: 400 11px/1 var(--mono); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; min-width: 28px; text-align: center; }
 .rig-tb__icon { display: block; }
+.rig-tb .note-tones { padding: 0 4px; }
 @media (hover: hover) and (pointer: fine) {
   .rig-tb__btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
   .rig-tb__btn--danger:hover { background: color-mix(in srgb, var(--mark-human) 14%, transparent); color: var(--mark-human); }
@@ -258,6 +282,9 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   onArrowStyle,
   edge,
   onEdgeLook,
+  note,
+  onNoteTone,
+  onResolve,
 }: SelectionToolbarProps): ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 40 });
@@ -291,6 +318,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const arrowStyle = shared(lines, (s) => s.strokeStyle ?? "sketchy");
   const showArrowStyle = lines.length > 0 && onArrowStyle !== undefined;
   const edgeMode = edge !== undefined && onEdgeLook !== undefined;
+  const noteMode = note !== undefined && onNoteTone !== undefined;
   const loneLine = cardCount === 0 && inkCount === 1 && shapes[0] && isLineShape(shapes[0]) ? shapes[0] : undefined;
   const routing = loneLine ? lineRouting(loneLine) : undefined;
   const showRouting = loneLine !== undefined && onRouting !== undefined;
@@ -300,17 +328,21 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const showOrder = inkCount > 0 && onReorder !== undefined;
   const showDuplicate = onDuplicate !== undefined && itemCount > 0;
   const showDelete = onDelete !== undefined && itemCount > 0;
-  if (!edgeMode && !showStyle && !showAlign && !showOrder && !showDuplicate && !showDelete) return null;
+  if (!edgeMode && !noteMode && !showStyle && !showAlign && !showOrder && !showDuplicate && !showDelete) return null;
 
   const vw = viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth);
   const vh = viewport?.h ?? (typeof window === "undefined" ? 1e5 : window.innerHeight);
   const clearance = inkCount > 0 ? STEM_CLEARANCE_PX : 0;
   const { x, y, below } = placeToolbar({ anchor, size, viewport: { w: vw, h: vh }, clearance, avoid });
 
-  const groups: ReactNode[] = edgeMode ? edgeGroups(edge, onEdgeLook, onDelete) : [];
-  if (!edgeMode && showArrowStyle) groups.push(<StyleGroup key="arrow-style" value={arrowStyle} onPick={onArrowStyle} />);
-  if (!edgeMode && showRouting) groups.push(<RoutingGroup key="routing" value={routing} onPick={onRouting} />);
-  if (!edgeMode && showStyle) {
+  let special: ReactNode[] | null = null;
+  if (edgeMode) special = edgeGroups(edge, onEdgeLook, onDelete);
+  else if (noteMode) special = noteGroups(note.tone, onNoteTone, onResolve, onDelete);
+  const plain = special === null;
+  const groups: ReactNode[] = special ?? [];
+  if (plain && showArrowStyle) groups.push(<StyleGroup key="arrow-style" value={arrowStyle} onPick={onArrowStyle} />);
+  if (plain && showRouting) groups.push(<RoutingGroup key="routing" value={routing} onPick={onRouting} />);
+  if (plain && showStyle) {
     groups.push(
       <ColorGroup key="color" value={color} onPick={(c) => onStyle({ color: c })} />,
       <div key="width" className="rig-tb__group" role="group" aria-label="Stroke width">
@@ -342,7 +374,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       </div>,
     );
   }
-  if (!edgeMode && showAlign) {
+  if (plain && showAlign) {
     const align: readonly [AlignMode, string, string][] = [
       ["left", "Align left", GLYPH.alignLeft],
       ["centerX", "Align center horizontally", GLYPH.alignCenterX],
@@ -371,7 +403,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       </div>,
     );
   }
-  if (!edgeMode && (showOrder || showDuplicate || showDelete)) {
+  if (plain && (showOrder || showDuplicate || showDelete)) {
     groups.push(
       <div key="actions" className="rig-tb__group" role="group" aria-label="Arrange">
         {showOrder && (

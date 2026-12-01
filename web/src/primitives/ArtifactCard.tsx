@@ -150,7 +150,7 @@ export const ArtifactCard = memo(function ArtifactCard({
     >
       <div className="card-chrome">
         <span className="card-label">
-          {card.title}
+          <span className="card-title">{card.title}</span>
           <span className="card-rev">v{card.rev}</span>
         </span>
         <span className="card-tools">

@@ -2,6 +2,7 @@ import { generateNKeysBetween } from "fractional-indexing";
 import type {
   AgentPrimitive,
   AgentPrimitiveKind,
+  ArrowBinding,
   ArrowStyle,
   Board,
   Bounds,
@@ -23,11 +24,12 @@ import type {
   Palette,
   Point,
   RoughKind,
+  SnapAnchor,
   XMedia,
   XPost,
   XSnapshot,
 } from "../types";
-import { PALETTES } from "../types";
+import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS } from "../types";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
 import { isTone, noteOffsetFromWire, noteWire } from "./notes";
@@ -256,12 +258,27 @@ const inkExtras = (v: Loose) => ({
   ...ifNum("opacity", v.opacity),
 });
 
+/** A well-formed endpoint binding, or null; unknown target kinds or anchors are dropped. */
+function toBinding(v: unknown): ArrowBinding | null {
+  if (!isObj(v) || typeof v.targetId !== "string" || !v.targetId) return null;
+  const kind = BIND_TARGET_KINDS.find((k) => k === v.targetKind);
+  const anchor = SNAP_ANCHORS.find((a): a is SnapAnchor => a === v.anchor);
+  return kind && anchor ? { targetKind: kind, targetId: v.targetId, anchor } : null;
+}
+
+const ifBinding = <K extends string>(k: K, v: unknown) => {
+  const b = toBinding(v);
+  return b ? ({ [k]: b } as Record<K, ArrowBinding>) : {};
+};
+
 const roughExtras = (v: Loose) => ({
   ...(typeof v.fill === "boolean" ? { fill: v.fill } : {}),
   ...(FILL_STYLES.includes(v.fillStyle as FillStyle) ? { fillStyle: v.fillStyle as FillStyle } : {}),
   ...(isPoint(v.curve) ? { curve: { x: v.curve.x, y: v.curve.y } } : {}),
   ...(ROUTINGS.includes(v.routing as LineRouting) ? { routing: v.routing as LineRouting } : {}),
   ...(ARROW_STYLES.includes(v.strokeStyle as ArrowStyle) ? { strokeStyle: v.strokeStyle as ArrowStyle } : {}),
+  ...ifBinding("startBinding", v.startBinding),
+  ...ifBinding("endBinding", v.endBinding),
 });
 
 /** One validated ink shape from the wire (`board.ink` or a mark's shapes), or null when malformed. */

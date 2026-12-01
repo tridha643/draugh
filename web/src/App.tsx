@@ -20,11 +20,12 @@ import { FrameLayer } from "./components/FrameLayer";
 import { GenerateDialog, type DialogMode } from "./components/GenerateDialog";
 import { LaserOverlay, type LaserOverlayHandle } from "./components/LaserOverlay";
 import { Minimap, type MinimapHandle } from "./components/Minimap";
+import { NoteToneBar } from "./components/NoteTones";
 import type { OverflowAction } from "./components/OverflowMenu";
-import { ConnectorPorts, LineageLayer, SelectionOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
+import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
-import { leaderPath, nextNotePosition, NOTE_W, noteOffsetAt, notePosition } from "./engine/notes";
+import { findNote, leaderPath, loadNoteTone, nextNotePosition, noteKey, NOTE_W, noteOffsetAt, notePosition, saveNoteTone, toneField } from "./engine/notes";
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
 import type { PickedElement } from "./engine/bridge";
@@ -66,6 +67,7 @@ import {
   snapMoveIndexed,
   SNAP_THRESHOLD_PX,
   stackRanks,
+  zoomShortcut,
   type Guide,
   type SnapIndex,
 } from "./engine/interaction";
@@ -87,6 +89,7 @@ import {
   selectInMarquee,
   selectionBounds,
   setLineRouting,
+  translateShape,
   type AlignMode,
   type DistributeAxis,
   type ReorderDirection,
@@ -96,6 +99,28 @@ import {
 } from "./engine/rigging";
 import { diagramToInk, type DiagramGraph } from "./engine/mermaid";
 import { recognizeShape } from "./engine/shapeRecognizer";
+import {
+  bindingFor,
+  boundFollowers,
+  findSnap,
+  followBindings,
+  isLineInk,
+  lineEnd,
+  otherEndKey,
+  placeEndpoint,
+  rebindMovedLines,
+  resolveBindings,
+  shiftTargets,
+  snapLineEnds,
+  snapTargets,
+  SNAP_RADIUS_PX,
+  targetKey,
+  targetMap,
+  type LineEnd,
+  type LineInk,
+  type SnapHit,
+  type SnapTarget,
+} from "./engine/snap";
 import { ArtifactCard, LOD_ZOOM } from "./primitives/ArtifactCard";
 import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
@@ -128,6 +153,17 @@ interface DragEdgeBinding {
   readonly midEl: SVGCircleElement | null;
 }
 
+/** Bound arrows that ride along with a drag, previewed as a draft board (cards and moved ink stay on the DOM fast path). */
+interface FollowPlan {
+  readonly targets: readonly SnapTarget[];
+  /** Target keys (`card:id`, `shape:id`, `frame:id`) that move with the drag. */
+  readonly carried: ReadonlySet<string>;
+  /** Ink moved by CSS transform: never re-laid out mid-drag. */
+  readonly skip: ReadonlySet<string>;
+  /** A lone selected line being moved: previewed through the draft so its ends can magnet-snap. */
+  readonly lone: string | null;
+}
+
 interface MoveSession {
   readonly base: Board;
   readonly movingBounds: Bounds;
@@ -139,6 +175,7 @@ interface MoveSession {
   readonly ink: SVGElement[];
   /** Carry the rigging box with the selection (its imperative `setDragOffset`). */
   readonly carryRig: boolean;
+  readonly follow: FollowPlan | null;
 }
 
 type Gesture =
@@ -162,6 +199,8 @@ type Gesture =
       cardIds: ReadonlySet<string>;
       inkIds: ReadonlySet<string>;
       result: Board | null;
+      /** Endpoint drags: where the dragged end can magnet-snap. */
+      targets: readonly SnapTarget[];
     }
   | { kind: "marquee"; origin: Point; base: ReadonlySet<string>; baseInk: ReadonlySet<string> }
   | {
@@ -180,6 +219,10 @@ type Gesture =
       recognize: boolean;
       /** Arrow tool: card the drag started on; releasing on another card connects them. */
       fromCard: string | null;
+      /** Line / arrow: magnetic targets and the ports each end is snapped to. */
+      targets: readonly SnapTarget[];
+      startHit: SnapHit | null;
+      endHit: SnapHit | null;
     }
   | { kind: "erase"; result: Board }
   | { kind: "frame-draw"; origin: Point }
@@ -195,6 +238,7 @@ type Gesture =
       session: MoveSession | null;
       frameEl: HTMLElement | null;
       inkEls: SVGElement[];
+      follow: FollowPlan | null;
     }
   | { kind: "lasso"; points: Point[] }
   | { kind: "laser" }
@@ -247,7 +291,11 @@ const IMAGE_MAX_PX = 480;
 const TOAST_MS = 2600;
 const INK_HIT_PX = 6;
 const EDGE_HIT_PX = 6;
-const PORT_HIT_PX = 14;
+const NO_HITS: readonly SnapHit[] = [];
+/** Below this zoom the board goes quiet: secondary card chrome hides unless the card is selected or hovered. */
+const ZOOM_FAR = 0.45;
+/** Identity of a snap preview, so pointer moves only re-render the overlay when the target or port changes. */
+const hitsKey = (hits: readonly SnapHit[]): string => hits.map((h) => `${targetKey(h.target.kind, h.target.id)}:${h.anchor}`).join("|");
 const SNIPPET_W_PX = 520;
 const SNIPPET_H_PX = 360;
 const SNIPPET_GAP_PX = 40;
@@ -265,7 +313,8 @@ const RIG_HINTS: Partial<Record<RigHandle, string>> = {
   mid: "Double-click curve handle to straighten",
 };
 const TOOL_HINTS: Partial<Record<Tool, string>> = {
-  arrow: "Drag card → card to connect",
+  arrow: "Drag card → card to connect · ends snap to ports",
+  line: "Ends snap to card, frame and shape ports",
   autoshape: "Sketch any shape — snaps on release",
   frame: "Drag to frame a region",
   laser: "Hold and sweep to point",
@@ -365,7 +414,11 @@ function materializeDraw(g: Extract<Gesture, { kind: "draw" }>, prefs: ArrowPref
   if (g.drawKind === "stroke") {
     return { id: g.id, seed: g.seed, kind: "stroke", size: g.size, points: g.points };
   }
-  return applyArrowPrefs({ id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill }, prefs);
+  const bindings = {
+    ...(g.startHit ? { startBinding: bindingFor(g.startHit) } : {}),
+    ...(g.endHit ? { endBinding: bindingFor(g.endHit) } : {}),
+  };
+  return applyArrowPrefs({ id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill, ...bindings }, prefs);
 }
 
 /** Board with one edge's look patched; `null` when the edge is gone or nothing changes. */
@@ -450,6 +503,21 @@ function TextDraftInput({ at, z, onDone }: { at: TextDraft; z: number; onDone: (
   );
 }
 
+/** Snap-target keys of everything a drag carries: cards, ink shapes, and an optional grouping frame. */
+function carriedKeys(cardIds: Iterable<string>, inkIds: Iterable<string>, frameId?: string): Set<string> {
+  const keys = new Set([...[...cardIds].map((id) => targetKey("card", id)), ...[...inkIds].map((id) => targetKey("shape", id))]);
+  if (frameId) keys.add(targetKey("frame", frameId));
+  return keys;
+}
+
+/** A follow plan when the drag carries a bound arrow's target (or moves a lone line), else null: no draft re-renders. */
+function planFollow(base: Board, carried: ReadonlySet<string>, skip: ReadonlySet<string>, lone: string | null): FollowPlan | null {
+  if (lone === null && boundFollowers(base.ink, carried, skip).length === 0) return null;
+  return { targets: snapTargets(base), carried, skip, lone };
+}
+
+const lineIdsIn = (ink: readonly InkShape[], ids: ReadonlySet<string>): Set<string> => new Set(ink.filter((s) => ids.has(s.id) && isLineInk(s)).map((s) => s.id));
+
 export function App(): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
   const rootRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
@@ -485,6 +553,7 @@ export function App(): ReactElement {
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [focusMark, setFocusMark] = useState<string | null>(null);
+  /** Stable `noteKey` of the selected sticky note, so the selection survives its local → server id swap. */
   const [selectedNote, setSelectedNote] = useState<string | null>(null);
   const [toolLocked, setToolLocked] = useState(false);
   const [inkSelection, setInkSelection] = useState<ReadonlySet<string>>(() => new Set());
@@ -502,10 +571,25 @@ export function App(): ReactElement {
     arrowPrefsRef.current = { ...arrowPrefsRef.current, ...patch };
     saveArrowPrefs(arrowPrefsRef.current);
   }, []);
+  /** Paper tone new sticky notes start with (`desk.note.tone`); picked in the Note tool's sub-bar or a selected note's toolbar. */
+  const [noteTone, setNoteTone] = useState<MarkTone>(loadNoteTone);
+  const noteToneRef = useRef(noteTone);
+  const rememberNoteTone = useCallback((tone: MarkTone) => {
+    noteToneRef.current = tone;
+    setNoteTone(tone);
+    saveNoteTone(tone);
+  }, []);
   const [rigActive, setRigActive] = useState<RigHandle | null>(null);
   const [rigReadout, setRigReadout] = useState<RigReadout | null>(null);
-  /** Arrow tool: the card showing connector ports, and whether it is the live drop target. */
-  const [portCard, setPortCard] = useState<{ readonly id: string; readonly target: boolean } | null>(null);
+  /** Magnetic snap preview: targets and ports a line / arrow end is about to glue to. */
+  const [snapHits, setSnapHits] = useState<readonly SnapHit[]>(NO_HITS);
+  const snapKeyRef = useRef("");
+  const showSnap = useCallback((hits: readonly SnapHit[]) => {
+    const key = hitsKey(hits);
+    if (key === snapKeyRef.current) return;
+    snapKeyRef.current = key;
+    setSnapHits(hits.length === 0 ? NO_HITS : hits);
+  }, []);
   /** Mid-gesture or camera in motion: the selection toolbar fades out until release. */
   const [interacting, setInteracting] = useState(false);
   const interactRef = useRef({ gesture: false, camera: false });
@@ -664,14 +748,18 @@ export function App(): ReactElement {
    * server (there is no mark delete); cards leave every snapshot and go through `DELETE /v1/cards/:id`.
    */
   const deleteSelection = useCallback((): boolean => {
-    const { selection: cardIds, selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, selectedNote: noteId, state: s } = live.current;
+    const { selection: cardIds, selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, selectedNote: noteKeySel, state: s } = live.current;
     const present = s.present();
+    const noteId = noteKeySel === null ? undefined : findNote(present.marks, noteKeySel)?.id;
     let next = frameId ? deleteFrame(present, frameId) : present;
     if (inkIds.size > 0) next = deleteInk(next, inkIds);
     const cut = edge ? present.edges.find((e) => e.id === edge) : undefined;
     if (cut) next = { ...next, edges: next.edges.filter((e) => e.id !== cut.id) };
     if (noteId) next = { ...next, marks: next.marks.map((m) => (m.id === noteId ? { ...m, status: "resolved" } : m)) };
     const cards = new Set([...cardIds].filter((id) => present.cards.some((c) => c.id === id)));
+    // Arrows glued to a deleted card stay; only their binding goes (frames and shapes unbind on commit).
+    const unbound = cards.size > 0 ? resolveBindings({ ...next, cards: next.cards.filter((c) => !cards.has(c.id)) }) : next;
+    if (unbound.ink !== next.ink) next = { ...next, ink: unbound.ink };
     if (next === present && cards.size === 0) return false;
     if (next !== present) s.commitBoard(next);
     if (cut) void s.client.patchIncomingEdges(cut.to, next.edges);
@@ -808,6 +896,14 @@ export function App(): ReactElement {
   useEffect(() => {
     if (diveId) return;
     const onKeyDown = (e: KeyboardEvent): void => {
+      // ⌘+ / ⌘- / ⌘0 zoom the canvas from anywhere on the board (even mid-typing) instead of the browser page.
+      const zoom = zoomShortcut(e);
+      if (zoom !== null) {
+        e.preventDefault();
+        const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
+        applyCamera(zoom === 0 ? resetZoom(cameraRef.current, vp) : zoomStep(cameraRef.current, vp, zoom), true);
+        return;
+      }
       if (isEditableTarget(e.target)) return;
       const h = historyShortcut(e);
       if (h) {
@@ -826,13 +922,7 @@ export function App(): ReactElement {
         if (lower === "d" && !e.shiftKey && !e.altKey) {
           e.preventDefault();
           duplicateSelection();
-          return;
         }
-        const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
-        const zoom = e.key === "=" || e.key === "+" ? 1 : e.key === "-" ? -1 : e.key === "0" ? 0 : null;
-        if (zoom === null) return;
-        e.preventDefault();
-        applyCamera(zoom === 0 ? resetZoom(cameraRef.current, vp) : zoomStep(cameraRef.current, vp, zoom), true);
         return;
       }
       if (e.code === "Space") {
@@ -1148,10 +1238,12 @@ export function App(): ReactElement {
     return hit;
   };
 
-  const createMoveSession = (ids: ReadonlySet<string>, inkIds: ReadonlySet<string> = new Set(), carryRig = false): MoveSession | null => {
+  const createMoveSession = (ids: ReadonlySet<string>, inkIds: ReadonlySet<string> = new Set(), carryRig = false, follow = true): MoveSession | null => {
     const world = worldRef.current;
     if (!world) return null;
     const base = bringToFront(state.present(), ids);
+    // A lone line renders through the draft instead of a CSS transform, so its ends can magnet-snap mid-drag.
+    const lone = ids.size === 0 && inkIds.size === 1 ? (base.ink.find((sh) => inkIds.has(sh.id) && isLineInk(sh))?.id ?? null) : null;
     const movingFrames: Bounds[] = [];
     const targetFrames: Frame[] = [];
     const frameMap = new Map<string, Frame>();
@@ -1164,6 +1256,7 @@ export function App(): ReactElement {
     for (const sh of base.ink) {
       if (!inkIds.has(sh.id)) continue;
       movingFrames.push(rotatedShapeBounds(sh));
+      if (sh.id === lone) continue;
       const el = world.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(sh.id)}"]`);
       if (el) inkEls.push(el);
     }
@@ -1222,8 +1315,21 @@ export function App(): ReactElement {
       notes: noteBindings,
       edges: edgeBindings,
       ink: inkEls,
-      carryRig,
+      carryRig: carryRig && lone === null,
+      follow: follow ? planFollow(base, carriedKeys(ids, inkIds), lone === null ? inkIds : new Set(), lone) : null,
     };
+  };
+
+  /** Draft preview of bound arrows following a drag (and of a lone line's magnet-snapped ends). */
+  const previewFollow = (base: Board, plan: FollowPlan, dx: number, dy: number): void => {
+    let ink = followBindings(base.ink, targetMap(shiftTargets(plan.targets, plan.carried, dx, dy)), plan.skip);
+    const loneLine = plan.lone === null ? undefined : base.ink.find((sh) => sh.id === plan.lone);
+    if (loneLine && isLineInk(loneLine)) {
+      const snapped = snapLineEnds(translateShape(loneLine, dx, dy), plan.targets, SNAP_RADIUS_PX / cameraRef.current.z, plan.carried);
+      ink = ink.map((sh) => (sh.id === loneLine.id ? snapped.line : sh));
+      showSnap(snapped.hits);
+    }
+    state.setDraft({ ...base, ink });
   };
 
   const flushDragDom = (session: MoveSession, dx: number, dy: number, guides: readonly Guide[]): void => {
@@ -1259,6 +1365,7 @@ export function App(): ReactElement {
     for (let i = 0; i < session.ink.length; i++) session.ink[i]!.style.transform = shift;
     if (session.carryRig) rigRef.current?.setDragOffset(dx, dy, true);
     selectionRef.current?.setGuides(guides);
+    if (session.follow) previewFollow(session.base, session.follow, dx, dy);
   };
 
   const endMoveDom = (session: MoveSession): void => {
@@ -1285,7 +1392,8 @@ export function App(): ReactElement {
       const inside = frameContents(g.base, g.frameBase);
       const ids = new Set(inside.cards);
       const worldEl = worldRef.current;
-      g.session = ids.size > 0 ? createMoveSession(ids) : null;
+      g.session = ids.size > 0 ? createMoveSession(ids, new Set(), false, false) : null;
+      g.follow = planFollow(g.session?.base ?? g.base, carriedKeys(ids, inside.ink, g.id), new Set(inside.ink), null);
       g.frameEl = worldEl?.querySelector<HTMLElement>(`.canvas-frame[data-frame-id="${CSS.escape(g.id)}"]`) ?? null;
       g.inkEls = inside.ink.flatMap((id) => {
         const el = worldEl?.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
@@ -1298,6 +1406,7 @@ export function App(): ReactElement {
     if (g.frameEl) g.frameEl.style.transform = `translate3d(${g.frameBase.x + dx}px, ${g.frameBase.y + dy}px, 0)`;
     for (const el of g.inkEls) el.style.transform = `translate(${dx}px, ${dy}px)`;
     if (g.session) flushDragDom(g.session, dx, dy, []);
+    if (g.follow) previewFollow(g.session?.base ?? g.base, g.follow, dx, dy);
   };
 
   const startFrameDrag = (e: ReactPointerEvent, id: string, world: Point): void => {
@@ -1314,7 +1423,7 @@ export function App(): ReactElement {
     setSelectedEdge(null);
     if (selection.size > 0) setSelection(new Set());
     if (inkSelection.size > 0) setInkSelection(new Set());
-    begin({ kind: "frame-move", id, origin: world, base: present, frameBase: frame, moved: false, dx: 0, dy: 0, session: null, frameEl: null, inkEls: [] });
+    begin({ kind: "frame-move", id, origin: world, base: present, frameBase: frame, moved: false, dx: 0, dy: 0, session: null, frameEl: null, inkEls: [], follow: null });
   };
 
   const beginMove = (ids: ReadonlySet<string>, inkIds: ReadonlySet<string>, origin: Point): void =>
@@ -1448,7 +1557,8 @@ export function App(): ReactElement {
       }
     }
     const world = screenToWorld(cameraRef.current, localPoint(e));
-    begin({ kind: "rig", handle, origin: world, base: present, cardIds: selection, inkIds: inkSelection, result: null });
+    const targets = handle === "start" || handle === "end" ? snapTargets(present) : [];
+    begin({ kind: "rig", handle, origin: world, base: present, cardIds: selection, inkIds: inkSelection, result: null, targets });
     setRigActive(handle);
   };
   const rigHandleRef = useRef(rigHandleDown);
@@ -1466,8 +1576,8 @@ export function App(): ReactElement {
       readout = { kind: "angle", rad: r.angle };
     } else if (g.handle === "start" || g.handle === "end" || g.handle === "mid") {
       const line = b.ink.find((sh) => g.inkIds.has(sh.id));
-      if (!line || !isLineShape(line)) return;
-      const moved = moveEndpoint(line, g.handle, world, e.shiftKey);
+      if (!line || !isLineInk(line)) return;
+      const moved = g.handle === "mid" ? moveEndpoint(line, "mid", world, e.shiftKey) : dragLineEnd(line, g.handle, world, e.shiftKey, g.targets);
       next = { ...b, ink: b.ink.map((sh) => (sh.id === line.id ? moved : sh)) };
       // Endpoints show the segment angle; bending the curve shows nothing.
       readout = g.handle === "mid" ? null : { kind: "angle", rad: Math.atan2(moved.y2 - moved.y1, moved.x2 - moved.x1) };
@@ -1476,9 +1586,17 @@ export function App(): ReactElement {
       next = withRig(b, r);
       readout = { kind: "size", w: r.bounds.w, h: r.bounds.h };
     }
-    g.result = next;
-    state.setDraft(next);
+    g.result = resolveBindings(next);
+    state.setDraft(g.result);
     setRigReadout(readout);
+  };
+
+  /** Endpoint handle drag: Shift snaps the angle; otherwise the end magnet-snaps to a port in range, or comes loose. */
+  const dragLineEnd = (line: LineInk, end: LineEnd, world: Point, shift: boolean, targets: readonly SnapTarget[]): LineInk => {
+    const p = shift ? lineEnd(moveEndpoint(line, end, world, true), end) : world;
+    const hit = shift ? null : findSnap(p, targets, SNAP_RADIUS_PX / cameraRef.current.z, otherEndKey(line, end));
+    showSnap(hit ? [hit] : NO_HITS);
+    return placeEndpoint(line, end, p, hit);
   };
 
   /** On or near a card: an anchored margin note with a leader. On empty floor: a free-floating sticky note. */
@@ -1492,7 +1610,7 @@ export function App(): ReactElement {
       label: nextMarkLabel(present.marks),
       cardId: card?.id ?? null,
       status: "open",
-      note: { text: "", ...noteOffsetAt(card?.frame ?? null, at) },
+      note: { text: "", ...noteOffsetAt(card?.frame ?? null, at), ...toneField(noteToneRef.current) },
     };
     state.commitBoard({ ...present, marks: [...present.marks, mark] });
     setSelectedNote(null);
@@ -1502,6 +1620,10 @@ export function App(): ReactElement {
 
   const startDraw = (e: ReactPointerEvent, world: Point): void => {
     const rough = SHAPE_TOOLS[tool];
+    const linear = rough === "line" || rough === "arrow";
+    const targets = linear ? snapTargets(state.present()) : [];
+    const startHit = linear ? findSnap(world, targets, SNAP_RADIUS_PX / cameraRef.current.z) : null;
+    const start = startHit?.point ?? world;
     const g: Extract<Gesture, { kind: "draw" }> = {
       kind: "draw",
       id: newId("ink"),
@@ -1510,13 +1632,17 @@ export function App(): ReactElement {
       recognize: tool === "autoshape",
       size: PEN_PX / cameraRef.current.z,
       points: rough ? [] : [[world.x, world.y, e.pointerType === "pen" ? e.pressure : 0.5]],
-      x1: world.x,
-      y1: world.y,
-      x2: world.x,
-      y2: world.y,
+      x1: start.x,
+      y1: start.y,
+      x2: start.x,
+      y2: start.y,
       fill: Boolean(rough && e.altKey && (rough === "rect" || rough === "ellipse" || rough === "diamond")),
-      fromCard: rough === "arrow" ? (cardNear(state.present().cards, world, PORT_HIT_PX / cameraRef.current.z)?.id ?? null) : null,
+      fromCard: rough === "arrow" && startHit?.target.kind === "card" ? startHit.target.id : null,
+      targets,
+      startHit,
+      endHit: null,
     };
+    showSnap(startHit ? [startHit] : NO_HITS);
     activeInkRef.current?.setDraft(materializeDraw(g, arrowPrefsRef.current));
     begin(g);
   };
@@ -1598,17 +1724,16 @@ export function App(): ReactElement {
     flushDragDom(session, g.lastDx, g.lastDy, g.lastGuides);
   };
 
-  /** Arrow tool: show ports on the card under the pointer; `target` marks it as the drop target of a connect drag. */
-  const trackPorts = (world: Point, exclude: string | null, target: boolean): void => {
-    const card = cardNear(board.cards, world, PORT_HIT_PX / cameraRef.current.z);
-    const next = card && card.id !== exclude ? { id: card.id, target } : null;
-    if (next?.id !== portCard?.id || next?.target !== portCard?.target) setPortCard(next);
+  /** Line / arrow tool at rest: preview the port a new stroke would start from. */
+  const trackSnap = (world: Point): void => {
+    const hit = findSnap(world, hoverTargets, SNAP_RADIUS_PX / cameraRef.current.z);
+    showSnap(hit ? [hit] : NO_HITS);
   };
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
     const g = gestureRef.current;
     if (!g) {
-      if (tool === "arrow" && !spaceHeld) trackPorts(screenToWorld(cameraRef.current, localPoint(e)), null, false);
+      if ((tool === "arrow" || tool === "line") && !spaceHeld) trackSnap(screenToWorld(cameraRef.current, localPoint(e)));
       return;
     }
     const screen = localPoint(e);
@@ -1654,10 +1779,13 @@ export function App(): ReactElement {
         if (g.drawKind === "stroke") {
           g.points.push([world.x, world.y, e.pointerType === "pen" ? e.pressure : 0.5]);
         } else {
-          g.x2 = world.x;
-          g.y2 = world.y;
+          const from = g.startHit && targetKey(g.startHit.target.kind, g.startHit.target.id);
+          g.endHit = g.targets.length > 0 ? findSnap(world, g.targets, SNAP_RADIUS_PX / cameraRef.current.z, from) : null;
+          const end = g.endHit?.point ?? world;
+          g.x2 = end.x;
+          g.y2 = end.y;
+          if (g.targets.length > 0) showSnap([g.startHit, g.endHit].filter((h): h is SnapHit => h !== null));
         }
-        if (g.fromCard) trackPorts(world, g.fromCard, true);
         activeInkRef.current?.setDraft(materializeDraw(g, arrowPrefsRef.current));
         return;
       }
@@ -1685,6 +1813,7 @@ export function App(): ReactElement {
     for (const el of g.inkEls) el.style.transform = "";
     if (g.session) for (const c of g.session.cards) c.el.style.willChange = "";
     state.commitBoard(moveFrame(g.session?.base ?? g.base, g.id, g.dx, g.dy));
+    if (g.follow) state.setDraft(null);
   };
 
   const finishFrameDraw = (g: Extract<Gesture, { kind: "frame-draw" }>, world: Point): void => {
@@ -1729,11 +1858,22 @@ export function App(): ReactElement {
     if (g.kind === "move") {
       if (g.session) endMoveDom(g.session);
       selectionRef.current?.setGuides([]);
+      showSnap(NO_HITS);
       const base = g.session?.base;
-      const nextBoard = g.moved && base ? withRig(base, nudgeSelection(base.cards, base.ink, g.ids, g.inkIds, g.lastDx, g.lastDy)) : bringToFront(state.present(), g.ids);
+      const nextBoard =
+        g.moved && base
+          ? rebindMovedLines(
+              withRig(base, nudgeSelection(base.cards, base.ink, g.ids, g.inkIds, g.lastDx, g.lastDy)),
+              lineIdsIn(base.ink, g.inkIds),
+              carriedKeys(g.ids, g.inkIds),
+              SNAP_RADIUS_PX / cameraRef.current.z,
+            )
+          : bringToFront(state.present(), g.ids);
       state.commitBoard(nextBoard);
+      if (g.session?.follow) state.setDraft(null);
     }
     if (g.kind === "rig") {
+      showSnap(NO_HITS);
       setRigActive(null);
       setRigReadout(null);
       if (g.result) state.commitBoard(g.result);
@@ -1745,9 +1885,10 @@ export function App(): ReactElement {
     }
     if (g.kind === "marquee") selectionRef.current?.setMarquee(null);
     if (g.kind === "draw") {
-      if (portCard) setPortCard(null);
-      const to = g.fromCard ? cardNear(state.present().cards, { x: g.x2, y: g.y2 }, PORT_HIT_PX / cameraRef.current.z) : null;
-      if (g.fromCard && to && to.id !== g.fromCard) {
+      showSnap(NO_HITS);
+      const to = g.endHit?.target;
+      // Card → card with the arrow tool promotes to a lineage edge; anything else keeps its endpoint bindings on the ink.
+      if (g.fromCard && to?.kind === "card" && to.id !== g.fromCard) {
         activeInkRef.current?.setDraft(null);
         connectCards(g.fromCard, to.id);
         afterCreate();
@@ -1797,7 +1938,8 @@ export function App(): ReactElement {
 
   const finishNoteMove = (g: Extract<Gesture, { kind: "note-move" }>): void => {
     if (!g.moved) {
-      setSelectedNote(g.id);
+      const mark = state.present().marks.find((m) => m.id === g.id);
+      setSelectedNote(mark ? noteKey(mark) : g.id);
       setSelection(new Set());
       setInkSelection(new Set());
       g.el?.focus({ preventScroll: true });
@@ -1812,7 +1954,7 @@ export function App(): ReactElement {
     live.current.state.syncNote(id, text);
   }, []);
 
-  /** Blur / ⌘Enter / Escape commit; Tab also spawns the next sticky note 16px to the right, same tone, focused. */
+  /** Blur / Enter / Escape commit; Tab also spawns the next sticky note 16px to the right, same tone, focused. */
   const onNoteCommit = useCallback((id: string, raw: string, via: NoteCommitVia) => {
     const s = live.current.state;
     const present = s.present();
@@ -1844,11 +1986,18 @@ export function App(): ReactElement {
     if (marks !== present.marks) s.commitBoard({ ...present, marks });
   }, []);
 
-  const onNoteTone = useCallback((id: string, tone: MarkTone) => {
-    const s = live.current.state;
-    const present = s.present();
-    s.commitBoard({ ...present, marks: present.marks.map((m) => (m.id === id && m.note ? { ...m, note: { ...m.note, tone } } : m)) });
-  }, []);
+  /** Toolbar tone pick on the selected note; it also becomes the default for the next note. */
+  const onSelectedNoteTone = useCallback(
+    (tone: MarkTone) => {
+      rememberNoteTone(tone);
+      const { selectedNote: key, state: s } = live.current;
+      const present = s.present();
+      const id = key === null ? undefined : findNote(present.marks, key)?.id;
+      const marks = present.marks.map((m) => (m.id === id && m.note && (m.note.tone ?? "default") !== tone ? { ...m, note: { ...m.note, tone } } : m));
+      if (marks.some((m, i) => m !== present.marks[i])) s.commitBoard({ ...present, marks });
+    },
+    [rememberNoteTone],
+  );
 
   const onResolve = useCallback((id: string) => {
     const s = live.current.state;
@@ -1990,6 +2139,12 @@ export function App(): ReactElement {
   }, []);
 
   const onCloseDive = useCallback(() => setDiveId(null), []);
+  const onResolveSelectedNote = useCallback(() => {
+    const { selectedNote: key, state: s } = live.current;
+    const mark = key === null ? undefined : findNote(s.present().marks, key);
+    setSelectedNote(null);
+    if (mark) onResolve(mark.id);
+  }, [onResolve]);
   const onMinimapCamera = useCallback((cam: Camera, commit: boolean) => applyCamera(cam, commit || "hold"), [applyCamera]);
 
   const choosePalette = state.choosePalette;
@@ -2007,6 +2162,7 @@ export function App(): ReactElement {
   const selectedCards = useMemo(() => board.cards.filter((c) => selection.has(c.id)), [board.cards, selection]);
   const diveCard = useMemo(() => (diveId ? board.cards.find((c) => c.id === diveId) : undefined), [board.cards, diveId]);
   const selectedShapes = useMemo(() => board.ink.filter((s) => inkSelection.has(s.id)), [board.ink, inkSelection]);
+  const hoverTargets = useMemo(() => (tool === "arrow" || tool === "line" ? snapTargets(board) : []), [board, tool]);
   const closeDialog = useCallback(() => setDialog(null), []);
 
   /** Right-drag pans, so the native menu only opens inside text fields. */
@@ -2041,6 +2197,15 @@ export function App(): ReactElement {
     w: EDGE_TOOLBAR_GAP_PX * 2,
     h: EDGE_TOOLBAR_GAP_PX * 2,
   };
+  const noteFound = tool === "select" && selectedNote !== null ? findNote(board.marks, selectedNote) : undefined;
+  const noteSel = noteFound?.note && noteFound.status !== "resolved" ? noteFound : undefined;
+  const noteAt = noteSel ? notePosition(noteSel, frames) : null;
+  const noteToolbarAnchor = noteAt && {
+    x: noteAt.x * camera.z + camera.x,
+    y: noteAt.y * camera.z + camera.y,
+    w: NOTE_BOX.w * camera.z,
+    h: NOTE_BOX.h * camera.z,
+  };
   const toolbarAnchor = rigBounds && {
     x: rigBounds.x * camera.z + camera.x,
     y: rigBounds.y * camera.z + camera.y,
@@ -2048,7 +2213,7 @@ export function App(): ReactElement {
     h: rigBounds.h * camera.z,
   };
   const dockHint = rigActive ? (RIG_HINTS[rigActive] ?? RESIZE_HINT) : (TOOL_HINTS[tool] ?? null);
-  const portFrame = tool === "arrow" && portCard ? (frames.get(portCard.id) ?? null) : null;
+  const liveSnap = tool === "arrow" || tool === "line" || rigActive === "start" || rigActive === "end" || interacting ? snapHits : NO_HITS;
 
   return (
     <div className="app">
@@ -2069,7 +2234,7 @@ export function App(): ReactElement {
           <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} />
           <FrameLayer frames={agentFrames} selected={null} editing={null} z={camera.z} onRename={onRenameFrame} agent />
           <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} />
-          <div className="cards-layer" style={{ "--z": camera.z } as CSSProperties}>
+          <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined} style={{ "--z": camera.z } as CSSProperties}>
             {board.cards.map((card) =>
               card.kind === "x-post" ? (
                 <XPostCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} onExpand={setDiveId} />
@@ -2104,11 +2269,10 @@ export function App(): ReactElement {
                   mark={m}
                   at={at}
                   autoFocus={focusMark === m.id}
-                  selected={selectedNote === m.id}
+                  selected={selectedNote === noteKey(m)}
                   onInput={onNoteInput}
                   onCommit={onNoteCommit}
                   onResolve={onResolve}
-                  onTone={onNoteTone}
                   onHeadPointerDown={onNoteHead}
                 />
               ) : null;
@@ -2116,7 +2280,7 @@ export function App(): ReactElement {
             {textDraft && <TextDraftInput key={textDraft.key} at={textDraft} z={camera.z} onDone={onTextDone} />}
           </div>
           <SelectionOverlay ref={selectionRef} z={camera.z} />
-          <ConnectorPorts frame={portFrame} z={camera.z} active={portCard?.target ?? false} />
+          <SnapOverlay hits={liveSnap} z={camera.z} />
           <div className="rig-wrap">
             {rigging && (
               <RiggingBox ref={rigRef} cards={selectedCards} shapes={selectedShapes} z={camera.z} activeReadout={rigReadout} onHandlePointerDown={onRigHandle} />
@@ -2143,7 +2307,20 @@ export function App(): ReactElement {
             onArrowStyle={onArrowStyle}
           />
         )}
-        {!toolbarAnchor && edgeToolbarAnchor && edgeSel && (
+        {!toolbarAnchor && noteToolbarAnchor && noteSel && (
+          <SelectionToolbar
+            anchor={noteToolbarAnchor}
+            viewport={viewport}
+            interacting={interacting}
+            cardCount={0}
+            shapes={NO_SHAPES}
+            note={{ tone: noteSel.note?.tone ?? "default" }}
+            onNoteTone={onSelectedNoteTone}
+            onResolve={onResolveSelectedNote}
+            onDelete={deleteSelection}
+          />
+        )}
+        {!toolbarAnchor && !noteToolbarAnchor && edgeToolbarAnchor && edgeSel && (
           <SelectionToolbar
             anchor={edgeToolbarAnchor}
             viewport={viewport}
@@ -2171,6 +2348,7 @@ export function App(): ReactElement {
           for (const f of files) void insertImage(f);
         }}
       />
+      {tool === "note" && <NoteToneBar tone={noteTone} onTone={rememberNoteTone} />}
       <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />
       {dialog && (
         <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onSend={(p) => void sendTextToDiagram(p)} onEmbed={(u) => void embedUrl(u)} />
@@ -2197,6 +2375,7 @@ export function App(): ReactElement {
         ref={minimapRef}
         cards={board.cards}
         frames={board.frames}
+        ink={board.ink}
         marks={board.marks}
         selection={selection}
         camera={camera}

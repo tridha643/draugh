@@ -249,7 +249,9 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
-        <span className="card-label">{post && !pending ? `x.com/${post.author.handle}` : card.title}</span>
+        <span className="card-label">
+          <span className="card-title">{post && !pending ? `x.com/${post.author.handle}` : card.title}</span>
+        </span>
         {!pending && (
           <span className="card-tools">
             {modes.length > 1 &&

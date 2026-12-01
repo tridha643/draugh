@@ -532,6 +532,15 @@ export function historyShortcut(e: KeyLike): "undo" | "redo" | null {
   return null;
 }
 
+/** ⌘/Ctrl `+` `=` (or numpad Add) zooms in, `-` `_` (numpad Subtract) out, `0` resets to 100%; plain keys never match. */
+export function zoomShortcut(e: Omit<KeyLike, "shiftKey"> & { readonly code: string }): 1 | -1 | 0 | null {
+  if (!(e.metaKey || e.ctrlKey)) return null;
+  if (e.key === "+" || e.key === "=" || e.code === "Equal" || e.code === "NumpadAdd") return 1;
+  if (e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract") return -1;
+  if (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") return 0;
+  return null;
+}
+
 /**
  * Cards whose frame geometry or stack rank changed between two snapshots, each with its dense integer `zIndex`
  * (0 = bottom) for `PATCH /v1/cards/:id/frame`. Raising one card shifts the ranks of the cards it passes, so

@@ -152,7 +152,8 @@ button {
 .canvas {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  /* `clip`, not `hidden`: focusing a note or text field must never scroll the canvas out from under the camera. */
+  overflow: clip;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -259,13 +260,15 @@ button {
 .canvas-frame[data-selected] {
   outline-color: var(--blue);
 }
+/* Frame names live in world space like Excalidraw's: they shrink and grow with the zoom and clip to the frame width. */
 .canvas-frame__title {
   position: absolute;
   left: 0;
   bottom: 100%;
+  display: flex;
+  width: 100%;
+  min-width: 0;
   padding-bottom: 6px;
-  transform: scale(calc(1 / var(--z, 1)));
-  transform-origin: 0 100%;
   white-space: nowrap;
 }
 .canvas-frame__label,
@@ -275,6 +278,10 @@ button {
   color: var(--faint);
 }
 .canvas-frame__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   pointer-events: auto;
   cursor: move;
 }
@@ -346,28 +353,29 @@ button {
 }
 
 /*
- * Sits 12 screen px above the card (28px row incl. buttons) at every zoom, so the rigging box's
- * n / ne / nw handles (18px hit, 9px above the edge) never steal Deep dive or snapshot clicks.
+ * World-space title row: it scales with the canvas like the card itself (smaller zoomed out, larger zoomed in)
+ * and never spills past the card's width. 10px of clearance keeps the rigging box's n / ne / nw handles off it.
  */
 .card-chrome {
   position: absolute;
   left: 0;
   bottom: 100%;
   z-index: 6;
-  width: calc(100% * var(--z, 1));
+  width: 100%;
+  min-width: 0;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 12px;
-  transform: scale(calc(1 / var(--z, 1)));
-  transform-origin: 0 100%;
+  padding-bottom: 10px;
   pointer-events: none;
 }
 
 .card-label {
   display: inline-flex;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
   font: 400 11px/1 var(--mono);
   letter-spacing: 0.02em;
   color: var(--faint);
@@ -375,7 +383,14 @@ button {
   pointer-events: auto;
   cursor: default;
 }
+.card-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .card-rev {
+  flex: none;
   color: var(--soft);
 }
 .card[data-selected] .card-label {
@@ -384,17 +399,27 @@ button {
 
 .card-tools {
   display: inline-flex;
+  flex: none;
   gap: 2px;
   opacity: 0;
-  pointer-events: auto;
+  pointer-events: none;
   transition: opacity 140ms var(--ease-out);
 }
 .card[data-selected] .card-tools,
 .card-tools:focus-within {
   opacity: 1;
+  pointer-events: auto;
+}
+/* Zoomed far out the board stays calm: the revision tag fades unless the card is selected or hovered. */
+.cards-layer[data-zoom-far] .card:not([data-selected]) .card-rev {
+  opacity: 0;
 }
 @media (hover: hover) and (pointer: fine) {
   .card:hover .card-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .cards-layer[data-zoom-far] .card:hover .card-rev {
     opacity: 1;
   }
 }
@@ -429,6 +454,7 @@ button {
 }
 .card[data-inspecting] .card-tools {
   opacity: 1;
+  pointer-events: auto;
 }
 .card[data-engaged] .card-body {
   outline-color: var(--blue-soft);
@@ -781,23 +807,38 @@ h4.x-md__heading {
   color: var(--mark-human);
   font: 500 18px/1 var(--hand);
 }
-.mark-note__tones {
+/* Sticky-note paper tones: picked in the Note tool's sub-bar and in a selected note's toolbar, never on the note. */
+.note-tones {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 140ms var(--ease-out);
+  gap: 6px;
 }
-.mark-note:focus-within .mark-note__tones {
-  opacity: 1;
-  pointer-events: auto;
+.note-tone-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 68px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: var(--overlay-radius);
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
+  transform: translateX(-50%);
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateX(-50%) translateY(4px);
+  }
 }
 .tone-swatch {
   --swatch: var(--surface);
-  width: 12px;
-  height: 12px;
+  flex: none;
+  width: 18px;
+  height: 18px;
   padding: 0;
   border: 1px solid var(--rule);
   border-radius: 99px;
@@ -819,6 +860,7 @@ h4.x-md__heading {
 }
 .tone-swatch[aria-checked="true"] {
   border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px color-mix(in srgb, var(--ink) 55%, transparent);
 }
 .tone-swatch:active {
   transform: scale(0.9);
@@ -849,6 +891,7 @@ h4.x-md__heading {
   color: var(--faint);
 }
 .mark-note__resolve {
+  margin-left: auto;
   display: grid;
   place-items: center;
   width: 24px;
@@ -1589,8 +1632,9 @@ h4.x-md__heading {
 }
 .minimap__map {
   display: block;
+  overflow: hidden;
   border: 1px solid var(--rule);
-  border-radius: var(--frame-radius);
+  border-radius: var(--overlay-radius);
   background: color-mix(in srgb, var(--surface) 82%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -1613,11 +1657,23 @@ h4.x-md__heading {
 .minimap__mark {
   fill: var(--mark);
 }
+/* A soft lens rather than a hard box: faint ink wash, hairline rule-tinted edge, a touch of accent. */
 .minimap__view {
-  fill: color-mix(in srgb, var(--accent) 6%, transparent);
-  stroke: var(--accent);
+  fill: color-mix(in srgb, var(--ink) 6%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 45%, var(--rule));
   stroke-width: 1;
-  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+  pointer-events: all;
+  cursor: grab;
+  transition: fill 120ms ease, stroke 120ms ease;
+}
+.minimap[data-dragging] .minimap__map,
+.minimap[data-dragging] .minimap__view {
+  cursor: grabbing;
+}
+.minimap[data-dragging] .minimap__view {
+  fill: color-mix(in srgb, var(--accent) 10%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 70%, var(--rule));
 }
 .minimap__toggle {
   display: grid;
@@ -1639,14 +1695,17 @@ h4.x-md__heading {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
 }
+/* Open: a small glass chip in the corner, kept clear of content by the minimap's padded world. */
 .minimap[data-open] .minimap__toggle {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: 4px;
+  right: 4px;
   width: 20px;
   height: 20px;
   border-color: transparent;
-  background: transparent;
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--faint);
 }
 
 /* ── pointer-gated hover states (no sticky hover on touch devices) ───────── */
@@ -1654,13 +1713,10 @@ h4.x-md__heading {
 @media (hover: hover) and (pointer: fine) {
   .card:hover .card-tools {
     opacity: 1;
+    pointer-events: auto;
   }
   .mark-note:hover .mark-note__resolve {
     opacity: 1;
-  }
-  .mark-note__head:hover .mark-note__tones {
-    opacity: 1;
-    pointer-events: auto;
   }
   .tone-swatch:hover {
     border-color: var(--soft);
@@ -1712,6 +1768,9 @@ h4.x-md__heading {
   .minimap {
     bottom: 104px;
   }
+  .note-tone-bar {
+    bottom: 112px;
+  }
   .dive {
     padding: 0;
   }
@@ -1743,22 +1802,22 @@ h4.x-md__heading {
   pointer-events: all;
   cursor: grab;
 }
-.layer--ports {
+.layer--snap {
   z-index: 5;
   fill: var(--ground);
-  stroke: var(--lineage);
+  stroke: var(--accent);
 }
-.layer--ports .port-outline {
-  fill: none;
-  stroke-opacity: 0.4;
+.layer--snap .snap-outline {
+  fill: color-mix(in srgb, var(--accent) 5%, transparent);
+  stroke-opacity: 0.55;
 }
-.layer--ports[data-connect-target] .port-outline {
-  stroke: var(--blue);
+.layer--snap .snap-port {
+  stroke-opacity: 0.7;
+}
+.layer--snap .snap-port[data-active] {
+  fill: var(--accent);
+  stroke: var(--ground);
   stroke-opacity: 1;
-}
-.layer--ports[data-connect-target] .port {
-  fill: var(--blue);
-  stroke: var(--blue);
 }
 
 /* ── elevated dock: armed slot, transient hint, direction-aware menu wash ─── */
