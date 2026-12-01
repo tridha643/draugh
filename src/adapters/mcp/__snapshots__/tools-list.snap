@@ -1,0 +1,594 @@
+[
+  {
+    "name": "get_design_guide",
+    "title": "Get design guide",
+    "description": "Fetch the HTML authoring guide: tri-site + void palette tokens, typography and spacing rules, and the ds:validate rules that write_card enforces. Call this once before authoring or restyling any HTML card.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Get design guide",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "send_test_card",
+    "title": "Send test card",
+    "description": "Verify the connection by creating or reusing the stable 'welcome' card. Idempotent: calling it again returns the same card. Returns the card write view.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Send test card",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "board_snapshot",
+    "title": "Board snapshot",
+    "description": "List every card's metadata (id, kind, title, frame, baseVersion, rev, open mark count), lineage edges, and open marks. Card bodies are omitted; call read_card for content. Start here to find card ids.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only include changes after this board seq (from a previous seq or nextSeq)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Board snapshot",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_card",
+    "title": "Read card",
+    "description": "Read one card's content and its baseVersion (needed by write_card). Content is capped at 8,000 characters with truncated: true unless raw is set.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "raw": {
+          "type": "boolean",
+          "description": "Return the full content even past 8,000 characters. Use only when you must edit the whole body.",
+          "default": false
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read card",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "write_card",
+    "title": "Write card",
+    "description": "Create or replace a card's content. HTML is checked by ds:validate before it is committed to git. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "html",
+            "md",
+            "diff",
+            "shader",
+            "x-post",
+            "image"
+          ],
+          "description": "Card kind; one primary artifact per card."
+        },
+        "content": {
+          "type": "string",
+          "description": "Full card body: HTML, Markdown, unified diff, GLSL, or JSON for x-post and image cards."
+        },
+        "baseVersion": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "baseVersion from read_card for an update, or null to create a card that must not exist yet."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 128
+                }
+              ],
+              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+              "examples": [
+                "write-hero-2026-01-15T10:00"
+              ]
+            }
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Frame label shown above the card."
+        },
+        "commitMessage": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Git commit message for this revision."
+        },
+        "frame": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "zIndex": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h",
+            "zIndex"
+          ],
+          "additionalProperties": false,
+          "description": "Position and size on the board, in world units."
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Lineage connectors to draw between cards."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "content",
+        "baseVersion",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Write card",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "place_card",
+    "title": "Place card",
+    "description": "Move or resize a card, change its stacking order, or replace its lineage edges, without touching content. Omitted fields keep their current values. Returns the card write view plus userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "x": {
+          "type": "number",
+          "description": "Left edge in world units."
+        },
+        "y": {
+          "type": "number",
+          "description": "Top edge in world units."
+        },
+        "w": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Width in world units."
+        },
+        "h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Height in world units."
+        },
+        "zIndex": {
+          "type": "integer",
+          "description": "Stacking order; higher draws on top."
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Replacement lineage edges for this card."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Place card",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "card_history",
+    "title": "Card history",
+    "description": "List a card's git revisions newest first (label v1, v2, ..., commit sha, author, message, time). Use a sha with revert_card.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Maximum revisions to return.",
+          "default": 20
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Card history",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "revert_card",
+    "title": "Revert card",
+    "description": "Restore a card to the content of an earlier revision as a new commit. Returns the card write view plus userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "targetSha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,64}$",
+          "description": "Commit sha of the revision to restore, from card_history.",
+          "examples": [
+            "3f2a9c1"
+          ]
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 128
+                }
+              ],
+              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+              "examples": [
+                "write-hero-2026-01-15T10:00"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "cardId",
+        "targetSha",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Revert card",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "ingest_x_posts",
+    "title": "Ingest X posts",
+    "description": "Fetch X posts, X Articles, or threads by URL or id and place each on the board as an x-post card. Returns the created card write views, any skipped refs, and userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minItems": 1
+                },
+                {
+                  "maxItems": 20
+                }
+              ],
+              "description": "1-20 x.com / twitter.com status URLs or numeric tweet ids.",
+              "examples": [
+                [
+                  "https://x.com/alice/status/1880000000000000000"
+                ]
+              ]
+            }
+          ]
+        },
+        "includeThreads": {
+          "type": "boolean",
+          "description": "Also fetch the author's self-reply thread for each post.",
+          "default": false
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 128
+                }
+              ],
+              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+              "examples": [
+                "write-hero-2026-01-15T10:00"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "refs",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Ingest X posts",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_marks",
+    "title": "List marks",
+    "description": "List the human's red-pen marks: note text, target card and box, stroke counts, seenBy acks, and cropUrl. Pass nextSeq back as since to fetch only newer marks between turns. Never blocks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "resolved",
+            "all"
+          ],
+          "description": "Which marks to return.",
+          "default": "open"
+        },
+        "cardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Only marks targeting this card."
+        },
+        "since": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only marks with seq after this cursor."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Page size.",
+          "default": 20
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "List marks",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_mark_crop",
+    "title": "Get mark crop",
+    "description": "See a mark: returns a 2x PNG of the human's crimson strokes over the target card, plus the mark's metadata. Use it to understand what the human circled before editing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^m[1-9]\\d{0,11}$",
+          "description": "Mark id from list_marks or userFeedback[], without the leading '#'.",
+          "examples": [
+            "m12"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Get mark crop",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "ack_mark",
+    "title": "Acknowledge mark",
+    "description": "Tell the human where you are on a mark: seen, working, or addressed, with an optional reply and the commit sha of the fix. Only humans resolve marks. Returns the updated mark plus userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^m[1-9]\\d{0,11}$",
+          "description": "Mark id from list_marks or userFeedback[], without the leading '#'.",
+          "examples": [
+            "m12"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "seen",
+            "working",
+            "addressed"
+          ],
+          "description": "'seen' when read, 'working' while editing, 'addressed' once the fix is written."
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Short reply shown next to the mark."
+        },
+        "commitSha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,64}$",
+          "description": "Commit sha of the card revision that addresses the mark."
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Acknowledge mark",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]

@@ -1,0 +1,175 @@
+import { Effect, Schema } from "effect";
+import type {
+  BoardSnapshotQuery,
+  Caller,
+  CardHistoryQuery,
+  PatchFrameRequest,
+  PutCardRequest,
+  ReadCardOpts,
+  RevertCardRequest,
+  SetPaletteRequest,
+} from "../domain/api.ts";
+import { CardId } from "../domain/board.ts";
+import { MAX_CARD_BYTES } from "../domain/limits.ts";
+import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
+import { CaptureService } from "../ports/capture.ts";
+import { DesignLintFailedError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
+import { GitBoardStore } from "../ports/git-store.ts";
+import { DesignLinter } from "../ports/linter.ts";
+import { drainUserFeedback, publishEvent, requireHuman, requireScope } from "./feedback.ts";
+
+const DEFAULT_HISTORY_LIMIT = 20;
+
+const WELCOME_CARD_ID = Schema.decodeSync(CardId)("welcome");
+
+/** Passes `ds:validate` with zero issues: tokens only, 4px rhythm, 3px corners, serif 400. */
+export const WELCOME_CARD_HTML = `<!doctype html>
+<style>
+  main { display: grid; gap: 12px; padding: 24px; margin: 0; max-width: 1120px; color: var(--ink); background: var(--screen); border: 1px solid var(--rule); border-radius: 3px; }
+  h1 { margin: 0; font-family: "Geist Serif", "Newsreader", serif; font-weight: 400; text-wrap: balance; }
+  p { margin: 0; font-family: "Instrument Sans", system-ui, sans-serif; font-weight: 400; color: var(--soft); text-wrap: pretty; }
+</style>
+<main>
+  <h1>Desk is connected</h1>
+  <p>Your agent can write to this board. New red-pen marks arrive as userFeedback on your next write.</p>
+</main>
+`;
+
+const sinceFilter = (view: BoardListView, since: number | undefined): BoardListView =>
+  since === undefined
+    ? view
+    : {
+        ...view,
+        cards: view.cards.filter((card) => card.seq > since),
+        openMarks: view.openMarks.filter((mark) => mark.seq > since),
+      };
+
+/** Card metadata, edges, and open marks; bodies stay out because `/s/:id` serves its own bytes. */
+export const getBoardSnapshot = Effect.fn(function* (query: typeof BoardSnapshotQuery.Type, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const store = yield* GitBoardStore;
+  const board = yield* store.snapshot();
+  return sinceFilter(boardListView(board), query.since);
+});
+
+export const readCard = Effect.fn(function* (id: CardId, opts: typeof ReadCardOpts.Type, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const store = yield* GitBoardStore;
+  const card = yield* store.getCard(id);
+  return card === null ? null : mcpCardDetailView(card, opts);
+});
+
+const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeError> => {
+  const bytes = Buffer.byteLength(content);
+  return bytes <= MAX_CARD_BYTES
+    ? Effect.void
+    : Effect.fail(
+        new PayloadTooLargeError({
+          message: `Card content is ${bytes} bytes; the limit is ${MAX_CARD_BYTES}. Split it across cards.`,
+        }),
+      );
+};
+
+/** Silent `ds:validate`: errors go back to the agent as `422`, never to the human UI. */
+const requireCleanDesign = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type) {
+  if (req.kind !== "html") return;
+  const linter = yield* DesignLinter;
+  const report = yield* linter.lint(req.content, `${id}.html`);
+  if (report.errorCount === 0) return;
+  return yield* new DesignLintFailedError({ report });
+});
+
+/** Size check → silent lint → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
+export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
+  yield* requireScope(caller, "write");
+  yield* requireCardSize(req.content);
+  yield* requireCleanDesign(id, req);
+  const store = yield* GitBoardStore;
+  const current = yield* store.getCard(id);
+  const card = yield* store.commitCard({
+    id,
+    kind: req.kind,
+    title: req.title ?? current?.title ?? id,
+    content: req.content,
+    baseVersion: req.baseVersion,
+    frame: req.frame,
+    edges: req.edges,
+    message: req.commitMessage ?? `write ${id}`,
+    author: caller.instance,
+    idempotencyKey: req.idempotencyKey,
+  });
+  yield* publishEvent("card.written", caller, { seq: card.seq, cardId: id, markId: null });
+  return cardWriteView(card, yield* drainUserFeedback(caller));
+});
+
+export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest, caller: Caller) {
+  yield* requireScope(caller, "write");
+  const store = yield* GitBoardStore;
+  const card = yield* store.placeCard(id, req, caller.instance);
+  if (card === null) return null;
+  yield* publishEvent("card.placed", caller, { seq: card.seq, cardId: id, markId: null });
+  return cardWriteView(card, yield* drainUserFeedback(caller));
+});
+
+export const getCardHistory = Effect.fn(function* (id: CardId, query: typeof CardHistoryQuery.Type) {
+  const store = yield* GitBoardStore;
+  return yield* store.history(id, query.limit ?? DEFAULT_HISTORY_LIMIT);
+});
+
+export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Type, caller: Caller) {
+  yield* requireScope(caller, "write");
+  const store = yield* GitBoardStore;
+  const card = yield* store.revertCard({
+    cardId: req.cardId,
+    targetSha: req.targetSha,
+    author: caller.instance,
+    idempotencyKey: req.idempotencyKey,
+  });
+  if (card === null) {
+    return yield* new NotFoundError({
+      message: `Card ${req.cardId} has no revision ${req.targetSha}. Call card_history first.`,
+    });
+  }
+  yield* publishEvent("card.reverted", caller, { seq: card.seq, cardId: card.id, markId: null });
+  return cardWriteView(card, yield* drainUserFeedback(caller));
+});
+
+/** Connection check: creates the `welcome` card once, then reuses it on every later call. */
+export const sendTestCard = Effect.fn(function* (caller: Caller) {
+  yield* requireScope(caller, "write");
+  const store = yield* GitBoardStore;
+  const existing = yield* store.getCard(WELCOME_CARD_ID);
+  if (existing !== null) return cardWriteView(existing, yield* drainUserFeedback(caller));
+  const card = yield* store.commitCard({
+    id: WELCOME_CARD_ID,
+    kind: "html",
+    title: "Welcome",
+    content: WELCOME_CARD_HTML,
+    baseVersion: null,
+    frame: undefined,
+    edges: undefined,
+    message: "send test card",
+    author: caller.instance,
+    idempotencyKey: WELCOME_CARD_ID,
+  });
+  yield* publishEvent("card.written", caller, { seq: card.seq, cardId: card.id, markId: null });
+  return cardWriteView(card, yield* drainUserFeedback(caller));
+});
+
+export const setPalette = Effect.fn(function* (req: typeof SetPaletteRequest.Type, caller: Caller) {
+  yield* requireHuman(caller, "change the palette");
+  const store = yield* GitBoardStore;
+  const seq = yield* store.setPalette(req.palette, caller.instance);
+  yield* publishEvent("palette.changed", caller, { seq, cardId: null, markId: null });
+  return { palette: req.palette, seq };
+});
+
+/** Lazy 2x PNG in the active palette; `UnavailableError` (503) when the Chromium pool is offline. */
+export const getCardPng = Effect.fn(function* (id: CardId) {
+  const store = yield* GitBoardStore;
+  const card = yield* store.getCard(id);
+  if (card === null) return null;
+  const { palette } = yield* store.snapshot();
+  const capture = yield* CaptureService;
+  return yield* capture.renderCard(card, palette);
+});

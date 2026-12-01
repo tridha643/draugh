@@ -1,0 +1,260 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { PALETTES, parseCardId, type CardId, type CardKind, type Palette } from "../../domain/board.ts";
+import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
+import { escapeHtml } from "../../domain/views.ts";
+
+/** Script and style CDNs an `/s/:id` card may load from; everything else is blocked by CSP. */
+export const CDN_ALLOWLIST = [
+  "https://cdn.jsdelivr.net",
+  "https://unpkg.com",
+  "https://esm.sh",
+  "https://fonts.googleapis.com",
+  "https://fonts.gstatic.com",
+] as const;
+
+/**
+ * Opaque-origin iframe policy: inline + allowlisted scripts, no network reads (`connect-src 'none'`),
+ * and Desk's main origin for `/a/:id` images and media.
+ */
+export const sandboxCsp = (mainOrigin: string): string =>
+  [
+    "default-src 'none'",
+    `script-src 'unsafe-inline' ${CDN_ALLOWLIST.join(" ")}`,
+    "style-src 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src https://fonts.gstatic.com",
+    `img-src ${mainOrigin} data: blob:`,
+    `media-src ${mainOrigin} data: blob:`,
+    "connect-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+
+/** Raw color tokens, identical to `tokens.colors` in `rules/tri-site.rules.json`. */
+export const PALETTE_TOKENS = {
+  "--void": "#09090b",
+  "--void-surface": "#111114",
+  "--void-rule": "#232329",
+  "--night": "#101028",
+  "--screen": "#0a0a1e",
+  "--ink": "#f2f2f2",
+  "--soft": "#adb0d0",
+  "--faint": "#7275a0",
+  "--rule": "#2a2c57",
+  "--blue": "#2f3cff",
+  "--blue-soft": "#98a0ff",
+  "--mark-human": "#f43f5e",
+  "--mark-human-light": "#d62839",
+  "--ground-light": "#ffffff",
+  "--surface-light": "#f6f6f7",
+  "--ink-light": "#111113",
+  "--rule-light": "#e5e5ea",
+} as const;
+
+interface PaletteRoles {
+  readonly scheme: "light" | "dark";
+  readonly ground: string;
+  readonly surface: string;
+  readonly ink: string;
+  readonly soft: string;
+  readonly rule: string;
+  readonly accent: string;
+  readonly mark: string;
+}
+
+/** Semantic `--desk-*` aliases per surface palette, each pointing at a raw token. */
+const PALETTE_ROLES = {
+  light: {
+    scheme: "light",
+    ground: "--ground-light",
+    surface: "--surface-light",
+    ink: "--ink-light",
+    soft: "--faint",
+    rule: "--rule-light",
+    accent: "--blue",
+    mark: "--mark-human-light",
+  },
+  black: {
+    scheme: "dark",
+    ground: "--void",
+    surface: "--void-surface",
+    ink: "--ink",
+    soft: "--soft",
+    rule: "--void-rule",
+    accent: "--blue-soft",
+    mark: "--mark-human",
+  },
+  night: {
+    scheme: "dark",
+    ground: "--night",
+    surface: "--screen",
+    ink: "--ink",
+    soft: "--soft",
+    rule: "--rule",
+    accent: "--blue-soft",
+    mark: "--mark-human",
+  },
+} satisfies Record<Palette, PaletteRoles>;
+
+export const paletteCss = (palette: Palette): string => {
+  const { scheme, ...roles } = PALETTE_ROLES[palette];
+  const raw = Object.entries(PALETTE_TOKENS).map(([name, value]) => `${name}:${value}`);
+  const aliases = Object.entries(roles).map(([role, token]) => `--desk-${role}:var(${token})`);
+  return [
+    `:root{${[...raw, ...aliases, `color-scheme:${scheme}`].join(";")}}`,
+    "html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}",
+  ].join("\n");
+};
+
+/** Shared `<defs>` so card SVGs can use `marker-end="url(#arrow)"`. */
+export const ARROW_DEFS =
+  '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
+  '<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">' +
+  '<path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs></svg>';
+
+/** Flip window for detecting an `A -> B -> A` height 2-cycle (scrollbar reflow thrash). */
+export const OSCILLATION_WINDOW_MS = 250;
+/** Quiet period after the last resize before a settled re-measure. */
+export const TRAILING_MEASURE_MS = 350;
+
+/**
+ * Parent bridge: oscillation-guarded height reports plus `openLink` / `copyToClipboard`.
+ * `__CARD_ID__` is replaced with the JSON-encoded card id.
+ */
+const BRIDGE_TEMPLATE = `(() => {
+  const cardId = __CARD_ID__;
+  const post = (msg) => parent.postMessage(Object.assign({ cardId }, msg), "*");
+  let last = 0, prev = 0, lastAt = 0, frozen = false, trailing = 0;
+  const measure = () => Math.ceil(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+  const send = (height) => {
+    if (height <= 0 || height === last) return;
+    prev = last; last = height; lastAt = Date.now();
+    post({ type: "desk:height", height });
+  };
+  const report = () => {
+    const height = measure();
+    const flipped = height === prev && height !== last && Date.now() - lastAt < ${OSCILLATION_WINDOW_MS};
+    if (flipped) { frozen = true; send(Math.max(height, last)); return; }
+    send(height);
+  };
+  const settle = () => { frozen = false; report(); };
+  const observe = () => {
+    clearTimeout(trailing);
+    trailing = setTimeout(settle, ${TRAILING_MEASURE_MS});
+    if (!frozen) report();
+  };
+  const openLink = (href) => post({ type: "desk:open", href: String(href) });
+  const copyToClipboard = (text) => post({ type: "desk:copy", text: String(text) });
+  window.desk = { openLink, copyToClipboard };
+  window.openLink = openLink;
+  window.copyToClipboard = copyToClipboard;
+  document.addEventListener("click", (event) => {
+    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (link && /^https?:/i.test(link.href)) { event.preventDefault(); openLink(link.href); }
+  });
+  const start = () => {
+    new ResizeObserver(observe).observe(document.documentElement);
+    observe();
+    if (document.fonts) document.fonts.ready.then(observe);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();`;
+
+export const bridgeJs = (cardId: CardId): string => BRIDGE_TEMPLATE.replace("__CARD_ID__", JSON.stringify(cardId));
+
+export interface SandboxCard {
+  readonly id: CardId;
+  readonly kind: CardKind;
+  readonly content: string;
+}
+
+const insertAfter = (html: string, pattern: RegExp, insert: string): string | null => {
+  const match = pattern.exec(html);
+  if (match === null) return null;
+  const at = match.index + match[0].length;
+  return `${html.slice(0, at)}${insert}${html.slice(at)}`;
+};
+
+const HEAD_OPEN_RE = /<head\b[^>]*>/i;
+const HTML_OPEN_RE = /<html\b[^>]*>/i;
+const BODY_OPEN_RE = /<body\b[^>]*>/i;
+
+/** Splices Desk's head and body preludes into a full HTML document the card authored itself. */
+const injectIntoDocument = (html: string, head: string, body: string): string => {
+  const withHead = insertAfter(html, HEAD_OPEN_RE, head) ?? insertAfter(html, HTML_OPEN_RE, `<head>${head}</head>`);
+  const doc = withHead ?? `${head}${html}`;
+  return insertAfter(doc, BODY_OPEN_RE, body) ?? `${doc}${body}`;
+};
+
+const cardBody = (card: SandboxCard): string =>
+  card.kind === "html" ? card.content : `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
+
+/** Full `/s/:id` document: palette variables, `#arrow` defs, and the parent bridge around the card. */
+export const renderSandboxDocument = (card: SandboxCard, palette: Palette): string => {
+  const head = [
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<style id="desk-palette">${paletteCss(palette)}</style>`,
+    `<script>${bridgeJs(card.id)}</script>`,
+  ].join("");
+  const body = cardBody(card);
+  if (card.kind === "html" && HTML_OPEN_RE.test(body)) return injectIntoDocument(body, head, ARROW_DEFS);
+  return `<!doctype html><html><head>${head}</head><body>${ARROW_DEFS}${body}</body></html>`;
+};
+
+export interface SandboxServerDeps {
+  /** Loads the card bytes at `rev` (a revision number or commit SHA), or the latest when `rev` is null. */
+  readonly loadCard: (id: CardId, rev: string | null) => Promise<SandboxCard | null>;
+  /** Desk's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets. */
+  readonly mainOrigin: string;
+  readonly tailnetOnly: boolean;
+}
+
+const DEFAULT_PALETTE: Palette = "night";
+
+const parsePalette = (raw: string | null): Palette => PALETTES.find((palette) => palette === raw) ?? DEFAULT_PALETTE;
+
+const sendPlain = (res: ServerResponse, status: number, text: string): void => {
+  res.writeHead(status, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Content-Length": Buffer.byteLength(text),
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(text);
+};
+
+const SANDBOX_PATH_RE = /^\/s\/(?<id>[^/]+)$/;
+
+const serveCard = async (deps: SandboxServerDeps, url: URL, res: ServerResponse): Promise<void> => {
+  const rawId = SANDBOX_PATH_RE.exec(url.pathname)?.groups?.["id"];
+  const id = rawId === undefined ? null : parseCardId(rawId);
+  if (id === null) return sendPlain(res, 404, "not found");
+  const card = await deps.loadCard(id, url.searchParams.get("rev"));
+  if (card === null) return sendPlain(res, 404, "card not found");
+  const html = renderSandboxDocument(card, parsePalette(url.searchParams.get("palette")));
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": Buffer.byteLength(html),
+    "Content-Security-Policy": sandboxCsp(deps.mainOrigin),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+  });
+  res.end(html);
+};
+
+const routeSandbox = async (deps: SandboxServerDeps, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  if (deps.tailnetOnly && !isTailnetOrLoopbackIp(req.socket.remoteAddress ?? "")) {
+    return sendPlain(res, 401, "tailnet or loopback only");
+  }
+  if (req.method !== "GET") return sendPlain(res, 405, "method not allowed");
+  const url = new URL(req.url ?? "/", "http://sandbox.invalid");
+  if (url.pathname === "/health") return sendPlain(res, 200, "ok");
+  return serveCard(deps, url, res);
+};
+
+/** Isolated `/s/:id` server for the sandbox port (`:4243`). */
+export const createSandboxServer = (deps: SandboxServerDeps): Server =>
+  createServer((req, res) => {
+    routeSandbox(deps, req, res).catch(() => sendPlain(res, 500, "internal error"));
+  });

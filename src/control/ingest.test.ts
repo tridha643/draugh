@@ -1,0 +1,131 @@
+import { Effect, Layer } from "effect";
+import { describe, expect, it } from "vitest";
+import {
+  agentCaller,
+  humanCaller,
+  makeFakeEventBus,
+  makeFakeGitStore,
+  makeFakeHydrator,
+  makeMark,
+  makeXPostSnapshot,
+  tid,
+} from "../../test/fakes.ts";
+import type { Caller } from "../domain/api.ts";
+import { baseVersionOf } from "../domain/board.ts";
+import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
+import type { XPostSnapshot } from "../ports/hydrator.ts";
+import { ingestXPosts } from "./ingest.ts";
+
+const ingester: Caller = { ...agentCaller, scopes: new Set(["read", "write", "ingest"]) };
+
+const harness = (posts: ReadonlyArray<XPostSnapshot>) => {
+  const git = makeFakeGitStore({ marks: [makeMark("m1", { seq: 1 })] });
+  const commits: CommitCardInput[] = [];
+  const recordingGit = Layer.succeed(GitBoardStore, {
+    ...git.shape,
+    commitCard: (input) => {
+      commits.push(input);
+      return git.shape.commitCard(input);
+    },
+  });
+  const bus = makeFakeEventBus();
+  const hydrator = makeFakeHydrator(posts);
+  const layer = Layer.mergeAll(recordingGit, bus.layer, hydrator.layer);
+  const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
+    Effect.runPromise(Effect.provide(effect, layer));
+  const fail = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
+    Effect.runPromise(Effect.provide(Effect.flip(effect), layer));
+  return { git, bus, hydrator, commits, run, fail };
+};
+
+describe("control/ingest ingestXPosts", () => {
+  it("commits valid refs as x-post cards and reports invalid refs", async () => {
+    const { run, bus, hydrator, commits } = harness([makeXPostSnapshot("111"), makeXPostSnapshot("222")]);
+    const result = await run(
+      ingestXPosts(
+        {
+          refs: ["https://x.com/alice/status/111", "nope", "222", "twitter.com/alice/status/111"],
+          idempotencyKey: "in1",
+        },
+        ingester,
+      ),
+    );
+    expect(result.cards.map((c) => [c.id, c.kind, c.title, c.rev])).toEqual([
+      ["x-111", "x-post", "@alice · 111", 1],
+      ["x-222", "x-post", "@alice · 222", 1],
+    ]);
+    expect(result.cards[0]).not.toHaveProperty("userFeedback");
+    expect(result.skippedInvalid).toEqual(["nope"]);
+    expect(result.userFeedback.map((m) => m.id)).toEqual(["m1"]);
+    expect(hydrator.calls).toEqual([
+      { id: "111", includeThread: false },
+      { id: "222", includeThread: false },
+    ]);
+    expect(commits.map((c) => [c.idempotencyKey, c.message, c.baseVersion])).toEqual([
+      ["in1:111", "ingest https://x.com/alice/status/111", null],
+      ["in1:222", "ingest https://x.com/alice/status/222", null],
+    ]);
+    expect(JSON.parse(commits[0]?.content ?? "")).toEqual(makeXPostSnapshot("111"));
+    expect(bus.log.map((e) => [e.type, e.cardId, e.instance])).toEqual([
+      ["card.written", "x-111", "codex@vps-1"],
+      ["card.written", "x-222", "codex@vps-1"],
+    ]);
+  });
+
+  it("hydrates threads on request and titles articles by their headline", async () => {
+    const thread = [{ id: tid("12"), authorHandle: "bob", text: "next" }];
+    const post = makeXPostSnapshot("11", { authorHandle: null, articleTitle: "Essay", thread });
+    const plain = makeXPostSnapshot("13", { authorHandle: null });
+    const { run, hydrator } = harness([post, plain]);
+    const result = await run(ingestXPosts({ refs: ["11", "13"], includeThreads: true, idempotencyKey: "k" }, ingester));
+    expect(result.cards.map((c) => c.title)).toEqual(["Essay", "@unknown · 13"]);
+    expect(hydrator.calls.map((c) => c.includeThread)).toEqual([true, true]);
+  });
+
+  it("returns the stored card for an unchanged re-ingest and updates a changed post", async () => {
+    const posts = new Map([["111", makeXPostSnapshot("111")]]);
+    const { run, commits, bus } = harness([...posts.values()]);
+    await run(ingestXPosts({ refs: ["111"], idempotencyKey: "a" }, ingester));
+    const again = await run(ingestXPosts({ refs: ["111"], idempotencyKey: "b" }, ingester));
+    expect(again.cards.map((c) => c.rev)).toEqual([1]);
+    expect(commits).toHaveLength(1);
+    expect(bus.log).toHaveLength(1);
+
+    const edited = makeXPostSnapshot("111", { text: "edited" });
+    const second = harness([edited]);
+    await second.run(second.git.shape.commitCard({ ...commits[0]!, author: agentCaller.instance }));
+    const updated = await second.run(ingestXPosts({ refs: ["111"], idempotencyKey: "c" }, ingester));
+    expect(updated.cards.map((c) => [c.rev, c.baseVersion])).toEqual([
+      [2, baseVersionOf(JSON.stringify(edited, null, 2))],
+    ]);
+    expect(second.commits.at(-1)?.baseVersion).toBe(baseVersionOf(commits[0]?.content ?? ""));
+  });
+
+  it("400s with per-ref issues when no ref parses", async () => {
+    const { fail, hydrator } = harness([]);
+    const error = await fail(ingestXPosts({ refs: ["nope", "x.com/a"], idempotencyKey: "k" }, ingester));
+    expect(error).toMatchObject({
+      _tag: "BadRequestError",
+      message: expect.stringContaining("Not a valid x.com URL or numeric tweet id."),
+      issues: [
+        { path: "refs[0]", message: "not an x.com status URL or tweet id: nope" },
+        { path: "refs[1]", message: "not an x.com status URL or tweet id: x.com/a" },
+      ],
+    });
+    expect(hydrator.calls).toEqual([]);
+  });
+
+  it("commits nothing when any hydration fails", async () => {
+    const { fail, commits } = harness([makeXPostSnapshot("111")]);
+    const error = await fail(ingestXPosts({ refs: ["111", "999"], idempotencyKey: "k" }, ingester));
+    expect(error._tag).toBe("NotFoundError");
+    expect(commits).toEqual([]);
+  });
+
+  it("403s without ingest scope", async () => {
+    const { fail } = harness([]);
+    expect((await fail(ingestXPosts({ refs: ["1"], idempotencyKey: "k" }, agentCaller)))._tag).toBe("ForbiddenError");
+    const human = harness([makeXPostSnapshot("1")]);
+    expect((await human.run(ingestXPosts({ refs: ["1"], idempotencyKey: "k" }, humanCaller))).cards).toHaveLength(1);
+  });
+});

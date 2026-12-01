@@ -1,0 +1,203 @@
+import { Effect, Layer } from "effect";
+import { describe, expect, it } from "vitest";
+import {
+  agentCaller,
+  humanCaller,
+  iid,
+  makeCard,
+  makeFakeAuthStore,
+  makeFakeCapture,
+  makeFakeEventBus,
+  makeFakeGitStore,
+  makeFakeHydrator,
+  makeFakeLinter,
+  makeMark,
+  makeXPostSnapshot,
+} from "../../../test/fakes.ts";
+import { makeDeskApiHandlers } from "../../control/handlers.ts";
+import type { Caller } from "../../domain/api.ts";
+import { PART_TEXT_CAP } from "../../domain/limits.ts";
+import { ConflictError, NotFoundError } from "../../ports/errors.ts";
+import { TOOLS, ToolError, isDeskError } from "./tools.ts";
+
+const harness = (seed: Parameters<typeof makeFakeGitStore>[0] = {}) => {
+  const layer = Layer.mergeAll(
+    makeFakeGitStore(seed).layer,
+    makeFakeCapture().layer,
+    makeFakeEventBus().layer,
+    makeFakeHydrator([makeXPostSnapshot("111")]).layer,
+    makeFakeLinter().layer,
+    makeFakeAuthStore().layer,
+  );
+  const handlers = Effect.runSync(Effect.provide(makeDeskApiHandlers({ getHeldConnections: () => 0 }), layer));
+  return (name: string, args: unknown, caller: Caller = agentCaller) => {
+    const tool = TOOLS.find((t) => t.name === name);
+    if (tool === undefined) throw new Error(`no tool ${name}`);
+    return tool.call(args, handlers, caller);
+  };
+};
+
+const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
+
+describe("adapters/mcp/tools TOOLS", () => {
+  it("defines the 12 canonical tools in order with object input schemas and hints", () => {
+    expect(TOOLS.map((t) => t.name)).toEqual([
+      "get_design_guide",
+      "send_test_card",
+      "board_snapshot",
+      "read_card",
+      "write_card",
+      "place_card",
+      "card_history",
+      "revert_card",
+      "ingest_x_posts",
+      "list_marks",
+      "get_mark_crop",
+      "ack_mark",
+    ]);
+    for (const tool of TOOLS) {
+      expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
+      expect(tool.annotations.title).toBe(tool.title);
+    }
+    const hints = Object.fromEntries(TOOLS.map((t) => [t.name, t.annotations]));
+    expect(hints["board_snapshot"]).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+    expect(hints["write_card"]).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+    expect(hints["ingest_x_posts"]).toMatchObject({ readOnlyHint: false, openWorldHint: true });
+  });
+
+  it("get_design_guide returns the markdown as text and the doc as structured content", async () => {
+    const out = await harness()("get_design_guide", {});
+    expect(out.text).toContain("ds:validate");
+    expect(out.structured).toMatchObject({ ruleset: expect.any(String), markdown: out.text });
+  });
+
+  it("rejects excess arguments with an actionable message", async () => {
+    await expect(harness()("get_design_guide", { verbose: true })).rejects.toThrow(
+      /Invalid arguments for get_design_guide/,
+    );
+  });
+
+  it("send_test_card is idempotent", async () => {
+    const call = harness();
+    const first = await call("send_test_card", {});
+    const second = await call("send_test_card", {});
+    expect(first.structured).toMatchObject({ id: "welcome" });
+    expect(second.structured).toEqual(first.structured);
+  });
+
+  it("board_snapshot lists card metadata without bodies", async () => {
+    const out = await harness({ cards: [makeCard("hero", { content: "<main>secret body</main>" })] })(
+      "board_snapshot",
+      {},
+    );
+    expect(out.structured).toMatchObject({ cards: [{ id: "hero", openMarks: 0 }] });
+    expect(out.text).not.toContain("secret body");
+  });
+
+  it("read_card caps long content unless raw is set, and points missing ids at board_snapshot", async () => {
+    const call = harness({ cards: [makeCard("long", { content: "x".repeat(PART_TEXT_CAP + 10) })] });
+    expect((await call("read_card", { id: "long" })).structured).toMatchObject({ truncated: true });
+    expect((await call("read_card", { id: "long", raw: true })).structured).toMatchObject({ truncated: false });
+    await expect(call("read_card", { id: "nope" })).rejects.toThrow(
+      "Card nope not found. Call board_snapshot to list valid card ids.",
+    );
+  });
+
+  it("write_card creates a card and turns a stale baseVersion into conflict recovery advice", async () => {
+    const call = harness();
+    const created = await call("write_card", {
+      id: "notes",
+      kind: "md",
+      content: "# v1",
+      baseVersion: null,
+      idempotencyKey: "k1",
+    });
+    expect(created.structured).toMatchObject({ id: "notes", rev: 1 });
+    expect(created.text).not.toContain("# v1");
+    const stale = call("write_card", {
+      id: "notes",
+      kind: "md",
+      content: "# v2",
+      baseVersion: `sha256:${"0".repeat(64)}`,
+      idempotencyKey: "k2",
+    });
+    await expect(stale).rejects.toThrow(/^conflict: .*Call read_card for the current baseVersion.*currentBaseVersion/);
+  });
+
+  it("write_card returns ds:validate issues and nextSteps on a design lint failure", async () => {
+    const out = harness()("write_card", {
+      id: "loud",
+      kind: "html",
+      content: '<main style="color:#ff0000">hi</main>',
+      baseVersion: null,
+      idempotencyKey: "k1",
+    });
+    await expect(out).rejects.toThrow(/^design_lint_failed: .*"issues":\[.*no-raw-color.*"nextSteps"/);
+  });
+
+  it("place_card moves a card and reports unknown ids", async () => {
+    const call = harness({ cards: [makeCard("hero")] });
+    expect((await call("place_card", { id: "hero", x: 40 })).structured).toMatchObject({ frame: { x: 40 } });
+    await expect(call("place_card", { id: "ghost", x: 1 })).rejects.toThrow("Call board_snapshot");
+  });
+
+  it("card_history lists revisions and revert_card sends unknown shas back to card_history", async () => {
+    const call = harness({ cards: [makeCard("hero")] });
+    const history = await call("card_history", { id: "hero" });
+    expect(history.structured).toMatchObject({ id: "hero", revisions: [{ rev: 1 }] });
+    const revert = call("revert_card", { cardId: "hero", targetSha: "abcdef1", idempotencyKey: "r1" });
+    await expect(revert).rejects.toThrow(/^not_found: .*Call card_history first/);
+    await expect(call("card_history", { id: "ghost" })).rejects.toThrow("Card ghost not found");
+  });
+
+  it("ingest_x_posts validates refs before fetching and needs the ingest scope", async () => {
+    const call = harness();
+    await expect(call("ingest_x_posts", { refs: ["not a tweet"], idempotencyKey: "i1" }, writer)).rejects.toThrow(
+      'Not a valid x.com URL or numeric tweet id: "not a tweet".',
+    );
+    await expect(call("ingest_x_posts", { refs: ["111"], idempotencyKey: "i1" })).rejects.toThrow(
+      "ingest_x_posts needs the 'ingest' scope",
+    );
+    const out = await call("ingest_x_posts", { refs: ["https://x.com/a/status/111"], idempotencyKey: "i1" }, writer);
+    expect(out.structured).toMatchObject({ cards: [{ kind: "x-post" }] });
+  });
+
+  it("list_marks, get_mark_crop, and ack_mark cover the red-pen loop", async () => {
+    const card = makeCard("hero");
+    const mark = makeMark("m1", { seq: 2, target: { cardId: card.id, x: 0, y: 0, w: 10, h: 10 } });
+    const call = harness({ cards: [card], marks: [mark] });
+    expect((await call("list_marks", { status: "open" })).structured).toMatchObject({ items: [{ id: "m1" }] });
+
+    const crop = await call("get_mark_crop", { id: "m1" });
+    expect(crop.image?.mimeType).toBe("image/png");
+    expect(
+      Buffer.from(crop.image?.data ?? "", "base64")
+        .subarray(1, 4)
+        .toString(),
+    ).toBe("PNG");
+    expect(crop.structured).toMatchObject({ id: "m1", cropUrl: "/v1/marks/m1/crop.png", mark: { id: "m1" } });
+    await expect(call("get_mark_crop", { id: "m9" })).rejects.toThrow("Call list_marks to list valid mark ids.");
+
+    const acked = await call("ack_mark", { id: "m1", status: "addressed", body: "fixed" });
+    expect(acked.structured).toMatchObject({ mark: { seenBy: { "codex@vps-1": "addressed" } } });
+    await expect(call("ack_mark", { id: "m9", status: "seen" })).rejects.toThrow("Mark m9 not found");
+  });
+
+  it("ack_mark tells agents that only humans resolve", async () => {
+    const call = harness({ marks: [makeMark("m1")] });
+    await expect(call("ack_mark", { id: "m1", status: "resolved" })).rejects.toThrow(
+      "Only humans resolve marks; use status='addressed'.",
+    );
+    await expect(call("ack_mark", { id: "m1", status: "resolve" }, humanCaller)).rejects.toBeInstanceOf(ToolError);
+  });
+});
+
+describe("adapters/mcp/tools isDeskError", () => {
+  it("recognizes tagged port errors only", () => {
+    expect(isDeskError(new NotFoundError({ message: "x" }))).toBe(true);
+    expect(isDeskError(new ConflictError({ message: "x", currentBaseVersion: null }))).toBe(true);
+    expect(isDeskError(new Error("x"))).toBe(false);
+    expect(isDeskError({ _tag: "SomethingElse" })).toBe(false);
+    expect(isDeskError(null)).toBe(false);
+  });
+});

@@ -1,0 +1,124 @@
+import { Effect } from "effect";
+import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery } from "../domain/api.ts";
+import type { MarkId, MarkRecord } from "../domain/board.ts";
+import { MAX_MARK_TEXT } from "../domain/limits.ts";
+import { markSummaryView } from "../domain/views.ts";
+import { BadRequestError } from "../ports/errors.ts";
+import { CaptureService } from "../ports/capture.ts";
+import { GitBoardStore } from "../ports/git-store.ts";
+import { drainUserFeedback, nowIso, publishEvent, requireHuman, requireScope } from "./feedback.ts";
+
+const DEFAULT_MARK_LIMIT = 50;
+
+type MarkQuery = typeof ListMarksQuery.Type;
+
+const matchesQuery = (mark: MarkRecord, query: MarkQuery): boolean => {
+  const status = query.status ?? "open";
+  return (
+    (status === "all" || mark.status === status) &&
+    (query.cardId === undefined || mark.target.cardId === query.cardId) &&
+    mark.seq > (query.since ?? 0)
+  );
+};
+
+/** `nextSeq` sits just below the first mark left off a truncated page (else the board seq), so `since=nextSeq` never skips one. */
+export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const store = yield* GitBoardStore;
+  const board = yield* store.snapshot();
+  const limit = query.limit ?? DEFAULT_MARK_LIMIT;
+  const matched = board.marks.filter((mark) => matchesQuery(mark, query)).toSorted((a, b) => a.seq - b.seq);
+  const page = matched.slice(0, limit);
+  const overflow = matched[limit];
+  const nextSeq = overflow === undefined ? board.seq : overflow.seq - 1;
+  return { items: page.map(markSummaryView), nextSeq };
+});
+
+const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
+  text.length <= MAX_MARK_TEXT
+    ? Effect.void
+    : Effect.fail(
+        new BadRequestError({
+          message: `Mark text is ${text.length} chars; the limit is ${MAX_MARK_TEXT}.`,
+          issues: [{ path: "text", message: `at most ${MAX_MARK_TEXT} chars` }],
+        }),
+      );
+
+export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Type, caller: Caller) {
+  yield* requireHuman(caller, "create marks");
+  yield* requireMarkText(req.text);
+  const store = yield* GitBoardStore;
+  const id = yield* store.nextMarkId();
+  const createdAt = yield* nowIso;
+  const saved = yield* store.saveMark({
+    id,
+    author: caller.instance,
+    status: "open",
+    text: req.text,
+    target: req.target,
+    anchor: req.anchor,
+    strokes: req.strokes,
+    shapes: req.shapes,
+    replies: [],
+    createdAt,
+    resolvedAt: null,
+  });
+  yield* publishEvent("mark.created", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+  return markSummaryView(saved);
+});
+
+type AckRequest = typeof AckMarkRequest.Type;
+
+/** A bare status ack that repeats the caller's latest status changes nothing; replies with a body or SHA always land. */
+const isRepeatAck = (mark: MarkRecord, req: AckRequest, caller: Caller): boolean =>
+  req.body === undefined &&
+  req.commitSha === undefined &&
+  mark.replies.findLast((reply) => reply.instance === caller.instance)?.status === req.status;
+
+const appendReply = Effect.fn(function* (mark: MarkRecord, req: AckRequest, caller: Caller) {
+  const store = yield* GitBoardStore;
+  const at = yield* nowIso;
+  const reply = {
+    instance: caller.instance,
+    status: req.status,
+    body: req.body ?? null,
+    commitSha: req.commitSha ?? null,
+    at,
+  };
+  const saved = yield* store.saveMark({ ...mark, replies: [...mark.replies, reply] });
+  yield* publishEvent("mark.acked", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+  return saved;
+});
+
+/** Records `seen_by` for the caller; agents never resolve, so the mark's own status is untouched. */
+export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller: Caller) {
+  yield* requireScope(caller, "write");
+  const store = yield* GitBoardStore;
+  const mark = yield* store.getMark(id);
+  if (mark === null) return null;
+  const saved = isRepeatAck(mark, req, caller) ? mark : yield* appendReply(mark, req, caller);
+  return { mark: markSummaryView(saved), userFeedback: yield* drainUserFeedback(caller) };
+});
+
+export const resolveMark = Effect.fn(function* (id: MarkId, caller: Caller) {
+  yield* requireHuman(caller, "resolve marks; agents ack with status='addressed'");
+  const store = yield* GitBoardStore;
+  const mark = yield* store.getMark(id);
+  if (mark === null) return null;
+  if (mark.status === "resolved") return markSummaryView(mark);
+  const resolvedAt = yield* nowIso;
+  const saved = yield* store.saveMark({ ...mark, status: "resolved", resolvedAt });
+  yield* publishEvent("mark.resolved", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+  return markSummaryView(saved);
+});
+
+export const getMarkCropPng = Effect.fn(function* (id: MarkId) {
+  const store = yield* GitBoardStore;
+  const mark = yield* store.getMark(id);
+  if (mark === null) return null;
+  const cardId = mark.target.cardId;
+  const card = cardId === null ? null : yield* store.getCard(cardId);
+  const { palette } = yield* store.snapshot();
+  const capture = yield* CaptureService;
+  return yield* capture.renderMarkCrop(mark, card, palette);
+});

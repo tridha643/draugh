@@ -1,0 +1,231 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Effect, Schema } from "effect";
+import { afterEach, describe, expect, it } from "vitest";
+import { CardId, InstanceId, MarkId, baseVersionOf, type MarkRecord } from "../../domain/board.ts";
+import type { CommitCardInput, GitBoardStoreShape } from "../../ports/git-store.ts";
+import { makeGitBoardStore } from "./store.ts";
+
+const cid = Schema.decodeSync(CardId);
+const iid = Schema.decodeSync(InstanceId);
+const mid = Schema.decodeSync(MarkId);
+const agent = iid("codex@vps-1");
+const human = iid("tri@mac");
+
+const dirs: string[] = [];
+const tempBoard = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-git-"));
+  dirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
+const open = (dir = tempBoard()): Promise<GitBoardStoreShape> => run(makeGitBoardStore(dir));
+const gitLog = (dir: string, path: string): ReadonlyArray<string> =>
+  execFileSync("git", ["-C", dir, "log", "--format=%s", "--", path], { encoding: "utf8" }).trim().split("\n");
+
+const input = (overrides: Partial<CommitCardInput> = {}): CommitCardInput => ({
+  id: cid("welcome"),
+  kind: "html",
+  title: "Welcome",
+  content: "<main>v1</main>",
+  baseVersion: null,
+  frame: undefined,
+  edges: undefined,
+  message: "create welcome",
+  author: agent,
+  idempotencyKey: "k1",
+  ...overrides,
+});
+
+const markDraft = (id: string): Omit<MarkRecord, "seq"> => ({
+  id: mid(id),
+  author: human,
+  status: "open",
+  text: "tighten",
+  target: { cardId: cid("welcome"), x: 0, y: 0, w: 10, h: 10 },
+  anchor: { x: 1, y: 1 },
+  strokes: [],
+  shapes: [],
+  replies: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  resolvedAt: null,
+});
+
+const errorOf = <A, E>(effect: Effect.Effect<A, E>): Promise<E> => run(Effect.flip(effect));
+
+describe("adapters/git/store", () => {
+  it("creates a card as a 1:1 file, commits it, and reloads state from disk", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const card = await run(store.commitCard(input()));
+    expect(card).toMatchObject({ rev: 1, seq: 1, baseVersion: baseVersionOf("<main>v1</main>"), author: agent });
+    expect(card.frame).toEqual({ x: 0, y: 0, w: 640, h: 480, zIndex: 0 });
+    expect(readFileSync(join(dir, "cards/welcome.html"), "utf8")).toBe("<main>v1</main>");
+    expect(gitLog(dir, "cards/welcome.html")).toEqual(["create welcome"]);
+
+    const snap = await run(store.snapshot());
+    expect(snap.head).toMatch(/^[0-9a-f]{40}$/);
+    expect(snap.seq).toBe(1);
+
+    const reopened = await open(dir);
+    expect(await run(reopened.getCard(cid("welcome")))).toEqual(card);
+    expect((await run(reopened.snapshot())).head).toBe(snap.head);
+  });
+
+  it("updates on a matching baseVersion and rejects stale or create-only writes with the current version", async () => {
+    const store = await open();
+    const v1 = await run(store.commitCard(input()));
+    const v2 = await run(
+      store.commitCard(input({ content: "<main>v2</main>", baseVersion: v1.baseVersion, idempotencyKey: "k2" })),
+    );
+    expect(v2).toMatchObject({ rev: 2, seq: 2, content: "<main>v2</main>" });
+
+    const stale = await errorOf(
+      store.commitCard(input({ content: "<main>v3</main>", baseVersion: v1.baseVersion, idempotencyKey: "k3" })),
+    );
+    expect(stale).toMatchObject({ _tag: "ConflictError", currentBaseVersion: v2.baseVersion });
+
+    const createAgain = await errorOf(store.commitCard(input({ idempotencyKey: "k4" })));
+    expect(createAgain).toMatchObject({ _tag: "ConflictError", currentBaseVersion: v2.baseVersion });
+
+    const missing = await errorOf(
+      store.commitCard(input({ id: cid("ghost"), baseVersion: v1.baseVersion, idempotencyKey: "k5" })),
+    );
+    expect(missing).toMatchObject({ _tag: "ConflictError", currentBaseVersion: null });
+  });
+
+  it("replays a repeated idempotency key and rejects the same key with a different payload", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const first = await run(store.commitCard(input()));
+    expect(await run(store.commitCard(input()))).toEqual(first);
+    expect((await run(store.snapshot())).seq).toBe(1);
+
+    const mismatch = await errorOf(store.commitCard(input({ content: "<main>other</main>" })));
+    expect(mismatch).toMatchObject({ _tag: "ConflictError", currentBaseVersion: first.baseVersion });
+
+    const otherAuthor = await errorOf(store.commitCard(input({ author: human })));
+    expect(otherAuthor).toMatchObject({ _tag: "ConflictError", message: "card already exists" });
+
+    const reopened = await open(dir);
+    expect(await run(reopened.commitCard(input()))).toEqual(first);
+  });
+
+  it("places a card: merges the frame, replaces inbound edges, bumps seq, and keeps rev", async () => {
+    const store = await open();
+    await run(store.commitCard(input()));
+    await run(store.commitCard(input({ id: cid("notes"), idempotencyKey: "k2" })));
+    const placed = await run(
+      store.placeCard(cid("welcome"), { x: 40, zIndex: 3, edges: [{ from: cid("notes"), to: cid("welcome") }] }, human),
+    );
+    expect(placed).toMatchObject({ rev: 1, seq: 3, author: human, content: "<main>v1</main>" });
+    expect(placed?.frame).toEqual({ x: 40, y: 0, w: 640, h: 480, zIndex: 3 });
+    expect((await run(store.snapshot())).edges).toEqual([{ from: "notes", to: "welcome" }]);
+
+    await run(store.placeCard(cid("welcome"), { edges: [] }, human));
+    expect((await run(store.snapshot())).edges).toEqual([]);
+    expect(await run(store.placeCard(cid("ghost"), { x: 1 }, human))).toBeNull();
+  });
+
+  it("lists history newest first with v-labels, SHAs, authors, and baseVersions", async () => {
+    const store = await open();
+    const v1 = await run(store.commitCard(input()));
+    const v2 = await run(
+      store.commitCard(
+        input({
+          content: "<main>v2</main>",
+          baseVersion: v1.baseVersion,
+          idempotencyKey: "k2",
+          author: human,
+          message: "line\none",
+        }),
+      ),
+    );
+    const revisions = await run(store.history(cid("welcome"), 10));
+    expect(revisions?.map((r) => [r.label, r.rev, r.author, r.message, r.baseVersion])).toEqual([
+      ["v2", 2, human, "line one", v2.baseVersion],
+      ["v1", 1, agent, "create welcome", v1.baseVersion],
+    ]);
+    expect(revisions?.[0]?.sha).toBe((await run(store.snapshot())).head);
+    expect(revisions?.[0]?.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(await run(store.history(cid("welcome"), 1))).toHaveLength(1);
+    expect(await run(store.history(cid("ghost"), 10))).toBeNull();
+  });
+
+  it("reverts to a prior commit as a new revision, idempotently", async () => {
+    const store = await open();
+    const v1 = await run(store.commitCard(input()));
+    await run(
+      store.commitCard(input({ content: "<main>v2</main>", baseVersion: v1.baseVersion, idempotencyKey: "k2" })),
+    );
+    const v1Sha = (await run(store.history(cid("welcome"), 10)))?.at(-1)?.sha ?? "";
+
+    const revertInput = { cardId: cid("welcome"), targetSha: v1Sha, author: human, idempotencyKey: "r1" };
+    const reverted = await run(store.revertCard(revertInput));
+    expect(reverted).toMatchObject({ rev: 3, seq: 3, content: "<main>v1</main>", baseVersion: v1.baseVersion });
+    expect(await run(store.revertCard(revertInput))).toEqual(reverted);
+    expect((await run(store.history(cid("welcome"), 10)))?.[0]?.message).toBe(`revert welcome to ${v1Sha}`);
+
+    const reused = await errorOf(store.revertCard({ ...revertInput, targetSha: "abcdef1" }));
+    expect(reused._tag).toBe("ConflictError");
+    expect(await run(store.revertCard({ ...revertInput, targetSha: "deadbeef", idempotencyKey: "r2" }))).toBeNull();
+    expect(await run(store.revertCard({ ...revertInput, cardId: cid("ghost"), idempotencyKey: "r3" }))).toBeNull();
+  });
+
+  it("moves the file when a card changes kind", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const v1 = await run(store.commitCard(input()));
+    await run(
+      store.commitCard(input({ kind: "md", content: "# hi", baseVersion: v1.baseVersion, idempotencyKey: "k2" })),
+    );
+    expect(readFileSync(join(dir, "cards/welcome.md"), "utf8")).toBe("# hi");
+    expect(() => readFileSync(join(dir, "cards/welcome.html"))).toThrow();
+  });
+
+  it("assigns monotonic mark ids and saves marks with the next seq", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    expect(await run(store.nextMarkId())).toBe("m1");
+    expect(await run(store.nextMarkId())).toBe("m2");
+    const saved = await run(store.saveMark(markDraft("m1")));
+    expect(saved.seq).toBe(1);
+    const resolved = await run(store.saveMark({ ...markDraft("m1"), status: "resolved" }));
+    expect(resolved.seq).toBe(2);
+    expect(await run(store.getMark(mid("m1")))).toEqual(resolved);
+    expect(await run(store.getMark(mid("m9")))).toBeNull();
+    expect((await run(store.snapshot())).marks).toEqual([resolved]);
+
+    const reopened = await open(dir);
+    expect(await run(reopened.nextMarkId())).toBe("m3");
+    expect(await run(reopened.getMark(mid("m1")))).toEqual(resolved);
+  });
+
+  it("sets the palette and returns the new seq", async () => {
+    const store = await open();
+    expect((await run(store.snapshot())).palette).toBe("night");
+    expect(await run(store.setPalette("light", human))).toBe(1);
+    expect(await run(store.snapshot())).toMatchObject({ palette: "light", seq: 1 });
+  });
+
+  it("serializes concurrent writes into distinct seqs and commits", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const ids = ["a", "b", "c", "d", "e", "f"];
+    const cards = await run(
+      Effect.all(
+        ids.map((id) => store.commitCard(input({ id: cid(id), idempotencyKey: id }))),
+        { concurrency: "unbounded" },
+      ),
+    );
+    expect(cards.map((c) => c.seq).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(gitLog(dir, "cards")).toHaveLength(6);
+    expect((await run(store.snapshot())).seq).toBe(6);
+  });
+});

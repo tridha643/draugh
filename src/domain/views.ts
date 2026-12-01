@@ -186,3 +186,14 @@ export const mcpCardDetailView = (card: CardRecord, opts: CardDetailOpts): CardD
     rawUrl: `${cardUrl(card.id)}?raw=1`,
   };
 };
+
+const HTML_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ["&", "&amp;"],
+  ["<", "&lt;"],
+  [">", "&gt;"],
+  ['"', "&quot;"],
+  ["'", "&#39;"],
+]);
+
+/** Escapes text for HTML element content and quoted attribute values. */
+export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (ch) => HTML_ESCAPES.get(ch) ?? ch);

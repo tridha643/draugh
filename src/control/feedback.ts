@@ -1,0 +1,52 @@
+import { Clock, Effect } from "effect";
+import type { Caller, DeskEvent } from "../domain/api.ts";
+import type { CardId, MarkId, MarkRecord, Scope } from "../domain/board.ts";
+import { markSummaryView } from "../domain/views.ts";
+import { ForbiddenError } from "../ports/errors.ts";
+import { EventBus } from "../ports/events.ts";
+import { GitBoardStore } from "../ports/git-store.ts";
+
+export const requireScope = (caller: Caller, scope: Scope): Effect.Effect<void, ForbiddenError> =>
+  caller.scopes.has(scope)
+    ? Effect.void
+    : Effect.fail(
+        new ForbiddenError({
+          message: `Missing "${scope}" scope for ${caller.instance}; ask the human to approve it with that scope.`,
+        }),
+      );
+
+export const requireHuman = (caller: Caller, action: string): Effect.Effect<void, ForbiddenError> =>
+  caller.kind === "human" ? Effect.void : Effect.fail(new ForbiddenError({ message: `Only humans may ${action}.` }));
+
+export const nowIso: Effect.Effect<string> = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
+
+interface EventSubject {
+  readonly seq: number;
+  readonly cardId: CardId | null;
+  readonly markId: MarkId | null;
+}
+
+export const publishEvent = Effect.fn(function* (type: DeskEvent["type"], caller: Caller, subject: EventSubject) {
+  const bus = yield* EventBus;
+  const at = yield* nowIso;
+  yield* bus.publish({ type, instance: caller.instance, at, ...subject });
+});
+
+/** A mark this caller has not seen: open, newer than its cursor, and neither authored nor already acked by it. */
+const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolean =>
+  mark.status === "open" &&
+  mark.seq > cursor &&
+  mark.author !== caller.instance &&
+  !mark.replies.some((reply) => reply.instance === caller.instance);
+
+/** Piggybacks undelivered human marks onto a mutation response, then advances the caller's cursor so each lands once. */
+export const drainUserFeedback = Effect.fn(function* (caller: Caller) {
+  const store = yield* GitBoardStore;
+  const bus = yield* EventBus;
+  const board = yield* store.snapshot();
+  const cursor = yield* bus.feedbackCursor(caller.instance);
+  const fresh = board.marks.filter((mark) => isUndelivered(mark, caller, cursor)).toSorted((a, b) => a.seq - b.seq);
+  const last = fresh.at(-1);
+  if (last !== undefined) yield* bus.advanceFeedbackCursor(caller.instance, last.seq);
+  return fresh.map(markSummaryView);
+});

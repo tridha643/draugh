@@ -1,0 +1,129 @@
+import { Context, Effect, Stream } from "effect";
+import {
+  DESIGN_GUIDE_MARKDOWN,
+  type Caller,
+  type DeskApiHandlers,
+  type RegisterWebhookRequest,
+} from "../domain/api.ts";
+import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
+import { CaptureService } from "../ports/capture.ts";
+import { EventBus } from "../ports/events.ts";
+import { GitBoardStore } from "../ports/git-store.ts";
+import { XHydrator } from "../ports/hydrator.ts";
+import { DesignLinter } from "../ports/linter.ts";
+import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
+import {
+  getBoardSnapshot,
+  getCardHistory,
+  getCardPng,
+  placeCard,
+  readCard,
+  revertCard,
+  sendTestCard,
+  setPalette,
+  writeCard,
+} from "./cards.ts";
+import { requireScope } from "./feedback.ts";
+import { ingestXPosts } from "./ingest.ts";
+import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark } from "./marks.ts";
+
+type DeskPorts = GitBoardStore | CaptureService | XHydrator | DesignLinter | AuthStore | EventBus;
+
+type HealthStatus = Awaited<ReturnType<DeskApiHandlers["health"]>>;
+
+interface DeskApiHandlerOptions {
+  /** Held SSE streams + enrollment long-polls, owned by the HTTP adapter. */
+  readonly getHeldConnections: () => number;
+}
+
+const health = Effect.fn(function* (heldConnections: number) {
+  const store = yield* GitBoardStore;
+  const capture = yield* CaptureService;
+  const board = yield* store.snapshot();
+  const status: HealthStatus = {
+    status: "ok",
+    head: board.head,
+    seq: board.seq,
+    palette: board.palette,
+    capture: yield* capture.status(),
+    heldConnections,
+  };
+  return status;
+});
+
+/** The guide names the ruleset the linter actually enforces. */
+const designGuide = Effect.fn(function* () {
+  const linter = yield* DesignLinter;
+  const { ruleset } = yield* linter.lint("", "guide.html");
+  return { ruleset, markdown: DESIGN_GUIDE_MARKDOWN };
+});
+
+/** Backlog after `since`, then live events, skipping the caller's own. */
+const subscribeEvents = (since: number, caller: Caller) =>
+  Stream.unwrap(
+    Effect.andThen(
+      requireScope(caller, "read"),
+      Effect.map(Effect.service(EventBus), (bus) => bus.subscribe(since, caller.instance)),
+    ),
+  );
+
+const registerWebhook = Effect.fn(function* (req: RegisterWebhookRequest, caller: Caller) {
+  yield* requireScope(caller, "webhooks");
+  const bus = yield* EventBus;
+  return yield* bus.registerWebhook(req, caller.instance);
+});
+
+const deleteWebhook = Effect.fn(function* (id: string, caller: Caller) {
+  yield* requireScope(caller, "webhooks");
+  const bus = yield* EventBus;
+  return { deleted: yield* bus.deleteWebhook(id, caller.instance) };
+});
+
+/**
+ * Binds the control layer to its ports once. Every handler rejects with the tagged `DeskError` itself,
+ * so HTTP, MCP, and CLI adapters map failures through `toApiErrorEnvelope`.
+ */
+export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<DeskApiHandlers, never, DeskPorts> =>
+  Effect.map(Effect.context<DeskPorts>(), (context) => {
+    const run = Effect.runPromiseWith(context);
+    return {
+      health: () => run(health(opts.getHeldConnections())),
+      designGuide: () => run(designGuide()),
+      sendTestCard: (caller) => run(sendTestCard(caller)),
+      snapshot: (query, caller) => run(getBoardSnapshot(query, caller)),
+      getCard: (id, readOpts, caller) => run(readCard(id, readOpts, caller)),
+      getCardPng: (id) => run(getCardPng(id)),
+      putCard: (id, req, caller) => run(writeCard(id, req, caller)),
+      patchCardFrame: (id, req, caller) => run(placeCard(id, req, caller)),
+      cardHistory: (id, query) => run(getCardHistory(id, query)),
+      revertCard: (req, caller) => run(revertCard(req, caller)),
+      ingestX: (req, caller) => run(ingestXPosts(req, caller)),
+      listMarks: (query, caller) => run(listMarks(query, caller)),
+      getMarkCropPng: (id) => run(getMarkCropPng(id)),
+      createMark: (req, caller) => run(createMark(req, caller)),
+      ackMark: (id, req, caller) => run(ackMark(id, req, caller)),
+      resolveMark: (id, caller) => run(resolveMark(id, caller)),
+      setPalette: (req, caller) => run(setPalette(req, caller)),
+      subscribeEvents: (since, caller) =>
+        Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller), context)),
+      registerWebhook: (req, caller) => run(registerWebhook(req, caller)),
+      deleteWebhook: (id, caller) => run(deleteWebhook(id, caller)),
+    };
+  });
+
+export const makeAuthHandlers: Effect.Effect<AuthHandlers, never, AuthStore> = Effect.map(
+  Effect.context<AuthStore>(),
+  (context) => {
+    const run = Effect.runPromiseWith(context);
+    const auth = Context.get(context, AuthStore);
+    return {
+      enroll: (req) => run(enrollAgent(req)),
+      pollEnrollment: (enrollmentId, waitSeconds) => run(pollAgentEnrollment(enrollmentId, waitSeconds)),
+      approve: (req, caller) => run(approveAgent(req, caller)),
+      revoke: (req, caller) => run(revokeAgent(req, caller)),
+      listGrants: (caller) => run(listAgentGrants(caller)),
+      verifyBearer: (token) => run(auth.verifyBearer(token)),
+      whois: (ip) => run(auth.whois(ip)),
+    };
+  },
+);

@@ -1,5 +1,5 @@
 import { Context, type Effect } from "effect";
-import type { Caller, EnrollRequest } from "../domain/api.ts";
+import type { ApproveRequest, Caller, EnrollRequest, RevokeRequest } from "../domain/api.ts";
 import type { InstanceId, Scope } from "../domain/board.ts";
 import type { ConflictError, NotFoundError } from "./errors.ts";
 
@@ -44,3 +44,16 @@ export interface AuthStoreShape {
 }
 
 export class AuthStore extends Context.Service<AuthStore, AuthStoreShape>()("desk/ports/auth/AuthStore") {}
+
+/** Promise-facing `/auth/*` handlers: device-code enrollment, human approve/revoke, and caller resolution. */
+export interface AuthHandlers {
+  readonly enroll: (req: EnrollRequest) => Promise<EnrollmentTicket>;
+  /** Resolves once approved, expired, or claimed, or after `waitSeconds`; returns the token exactly once. */
+  readonly pollEnrollment: (enrollmentId: string, waitSeconds?: number) => Promise<EnrollmentStatus>;
+  readonly approve: (req: typeof ApproveRequest.Type, caller: Caller) => Promise<AgentGrant>;
+  readonly revoke: (req: typeof RevokeRequest.Type, caller: Caller) => Promise<{ readonly revoked: boolean }>;
+  readonly listGrants: (caller: Caller) => Promise<ReadonlyArray<AgentGrant>>;
+  readonly verifyBearer: (token: string) => Promise<Caller | null>;
+  /** Tailscale WhoIs for a source IP; null when the IP is not a known human. */
+  readonly whois: (ip: string) => Promise<Caller | null>;
+}

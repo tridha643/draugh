@@ -2,11 +2,18 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_FRAME, FIXED_NOW, cid, iid, makeCard, makeMark } from "../../test/fakes.ts";
 import type { BoardState } from "./board.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
-import { boardListView, cardWriteView, markSummaryView, mcpCardDetailView } from "./views.ts";
+import { boardListView, cardWriteView, escapeHtml, markSummaryView, mcpCardDetailView } from "./views.ts";
 
 const SECRET_BODY = "<main><script>window.secret = 1</script></main>";
 
 describe("domain/views", () => {
+  it("escapeHtml escapes every markup-significant character and leaves other text intact", () => {
+    expect(escapeHtml(`<a href="x" title='y'>Tom & Jerry</a>`)).toBe(
+      "&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;Tom &amp; Jerry&lt;/a&gt;",
+    );
+    expect(escapeHtml("plain text")).toBe("plain text");
+  });
+
   it("cardWriteView never echoes the uploaded body and attaches userFeedback only when given", () => {
     const card = makeCard("hero", { content: SECRET_BODY, rev: 3, seq: 9 });
     const view = cardWriteView(card);

@@ -1,0 +1,803 @@
+import { readFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { extname, resolve, sep } from "node:path";
+import { Predicate, Result, Schema, SchemaIssue } from "effect";
+import {
+  AckMarkRequest,
+  ApproveRequest,
+  BoardSnapshotQuery,
+  CardHistoryQuery,
+  CreateMarkRequest,
+  EnrollRequest,
+  IngestXRequest,
+  LLMS_TXT_CONTENT,
+  ListMarksQuery,
+  PatchFrameRequest,
+  PutCardRequest,
+  RegisterWebhookRequest,
+  RevertCardRequest,
+  RevokeRequest,
+  SetPaletteRequest,
+  httpStatusForError,
+  openApiDocument,
+  type Caller,
+  type DeskApiHandlers,
+  type DeskEvent,
+  type ValidationIssue,
+} from "../../domain/api.ts";
+import { CardId, parseCardId, parseMarkId, type MarkId, type Scope } from "../../domain/board.ts";
+import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
+import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, isSafeInlineMime } from "../../domain/limits.ts";
+import type { BoardListView } from "../../domain/views.ts";
+import type { AuthHandlers } from "../../ports/auth.ts";
+import {
+  BadRequestError,
+  ForbiddenError,
+  InternalError,
+  NotFoundError,
+  PayloadTooLargeError,
+  UnauthorizedError,
+  UnavailableError,
+  toApiErrorEnvelope,
+  type DeskError,
+} from "../../ports/errors.ts";
+import { handleMcpLine } from "../mcp/server.ts";
+import { isDeskError } from "../mcp/tools.ts";
+
+export interface DeskHttpServerOptions {
+  readonly handlers: DeskApiHandlers;
+  readonly auth: AuthHandlers;
+  /** Directory of uploaded assets served at `/a/:id` (`<id>.<ext>` files). */
+  readonly assetsDir?: string;
+  /** Built web UI served at `/` and `/assets/*`. */
+  readonly webDistDir?: string;
+  readonly tailnetOnly: boolean;
+  /** Origin of the `/s/:id` sandbox server, used for card render URLs in `GET /v1/board`. */
+  readonly sandboxOrigin: string;
+  readonly heartbeatMs?: number;
+}
+
+export interface DeskHttpServer {
+  readonly server: Server;
+  /** Open SSE streams plus enrollment long-polls, capped at `MAX_HOLD_CONNECTIONS`. */
+  readonly getHeldConnections: () => number;
+}
+
+const HOLD_RETRY_AFTER_SECONDS = 5;
+const DEFAULT_HEARTBEAT_MS = 15_000;
+const MAX_ENROLL_WAIT_SECONDS = 60;
+
+interface HoldGate {
+  readonly count: () => number;
+  /** Takes a slot or throws `UnavailableError`; the returned release is idempotent. */
+  readonly acquire: () => () => void;
+}
+
+const createHoldGate = (max: number): HoldGate => {
+  let held = 0;
+  return {
+    count: () => held,
+    acquire: () => {
+      if (held >= max) {
+        throw new UnavailableError({
+          message: `held-connection cap (${max}) reached`,
+          retryAfterSeconds: HOLD_RETRY_AFTER_SECONDS,
+        });
+      }
+      held += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        held -= 1;
+      };
+    },
+  };
+};
+
+interface RequestCtx {
+  readonly req: IncomingMessage;
+  readonly res: ServerResponse;
+  readonly url: URL;
+  readonly params: Readonly<Record<string, string>>;
+  readonly opts: DeskHttpServerOptions;
+  readonly gate: HoldGate;
+}
+
+interface AuthedCtx extends RequestCtx {
+  readonly caller: Caller;
+}
+
+type RouteAuth = "human" | Scope;
+
+type Route =
+  | {
+      readonly method: string;
+      readonly path: RegExp;
+      readonly auth: "tailnet";
+      readonly run: (ctx: RequestCtx) => Promise<void>;
+    }
+  | {
+      readonly method: string;
+      readonly path: RegExp;
+      readonly auth: RouteAuth;
+      readonly run: (ctx: AuthedCtx) => Promise<void>;
+    };
+
+// ── responses ───────────────────────────────────────────────────────────────
+
+type Headers = Readonly<Record<string, string>>;
+
+const sendBody = (
+  res: ServerResponse,
+  status: number,
+  contentType: string,
+  body: string | Uint8Array,
+  headers: Headers = {},
+): void => {
+  res.writeHead(status, {
+    ...headers,
+    "Content-Type": contentType,
+    "Content-Length": Buffer.byteLength(body),
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(body);
+};
+
+const sendJson = (res: ServerResponse, status: number, payload: unknown, headers: Headers = {}): void =>
+  sendBody(res, status, "application/json; charset=utf-8", JSON.stringify(payload), headers);
+
+const sendPng = (res: ServerResponse, png: Uint8Array): void => sendBody(res, 200, "image/png", png);
+
+const errorHeaders = (err: DeskError) => {
+  switch (err._tag) {
+    case "UnavailableError":
+      return { "Retry-After": String(err.retryAfterSeconds) };
+    case "UnauthorizedError":
+      return { "WWW-Authenticate": "Bearer" };
+    default:
+      return {};
+  }
+};
+
+const sendFailure = (res: ServerResponse, err: unknown): void => {
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  const deskError = isDeskError(err) ? err : new InternalError({ message: "unhandled route error", cause: err });
+  const envelope = toApiErrorEnvelope(deskError);
+  sendJson(res, httpStatusForError(envelope.error.code), envelope, errorHeaders(deskError));
+};
+
+// ── request parsing ─────────────────────────────────────────────────────────
+
+const tooLarge = (req: IncomingMessage): PayloadTooLargeError => {
+  req.resume();
+  return new PayloadTooLargeError({ message: `request body exceeds ${MAX_BODY_BYTES} bytes` });
+};
+
+const readBody = async (req: IncomingMessage): Promise<string> => {
+  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) throw tooLarge(req);
+  const chunks: Array<Buffer> = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    size += buf.byteLength;
+    if (size > MAX_BODY_BYTES) throw tooLarge(req);
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+const asRecord = (value: unknown): Readonly<Record<string, unknown>> =>
+  Predicate.isObject(value) && !Array.isArray(value) ? value : {};
+
+const readJsonRecord = async (req: IncomingMessage): Promise<Readonly<Record<string, unknown>>> => {
+  const text = await readBody(req);
+  if (text.trim() === "") return {};
+  try {
+    return asRecord(JSON.parse(text));
+  } catch {
+    throw new BadRequestError({ message: "request body is not valid JSON", issues: [] });
+  }
+};
+
+const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
+
+const pathOf = (path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined): string =>
+  (path ?? []).map((seg) => String(Predicate.isObject(seg) ? seg.key : seg)).join(".");
+
+const decodeOrThrow = <A>(schema: Schema.Decoder<A>, input: unknown, what: string): A => {
+  const decoded = Schema.decodeUnknownResult(schema)(input, { errors: "all" });
+  if (Result.isSuccess(decoded)) return decoded.success;
+  const issues: Array<ValidationIssue> = formatIssues(decoded.failure.issue).issues.map((issue) => ({
+    path: pathOf(issue.path),
+    message: issue.message,
+  }));
+  throw new BadRequestError({ message: `${what} failed validation`, issues });
+};
+
+const readDecoded = async <A>(ctx: RequestCtx, schema: Schema.Decoder<A>): Promise<A> =>
+  decodeOrThrow(schema, await readJsonRecord(ctx.req), `${ctx.req.method ?? "GET"} ${ctx.url.pathname} body`);
+
+const headerValue = (req: IncomingMessage, name: string): string | null => {
+  const raw = req.headers[name];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value === undefined || value.trim() === "" ? null : value.trim();
+};
+
+const decodeParam = (raw: string | undefined): string => {
+  try {
+    return decodeURIComponent(raw ?? "");
+  } catch {
+    throw new BadRequestError({ message: "malformed path parameter", issues: [] });
+  }
+};
+
+const cardIdParam = (ctx: RequestCtx): CardId => {
+  const id = parseCardId(decodeParam(ctx.params["id"]));
+  if (id === null)
+    throw new BadRequestError({ message: "invalid card id", issues: [{ path: "id", message: "expected a card id" }] });
+  return id;
+};
+
+const markIdParam = (ctx: RequestCtx): MarkId => {
+  const id = parseMarkId(decodeParam(ctx.params["id"]));
+  if (id === null)
+    throw new BadRequestError({ message: "invalid mark id", issues: [{ path: "id", message: "expected m<number>" }] });
+  return id;
+};
+
+const orNotFound = <A>(value: A | null, message: string): A => {
+  if (value === null) throw new NotFoundError({ message });
+  return value;
+};
+
+const NUMERIC_QUERY_KEYS: ReadonlySet<string> = new Set(["since", "limit"]);
+
+/** Query string as a decodable record: `since` / `limit` become numbers, other keys stay strings. */
+const queryRecord = (url: URL, keys: ReadonlyArray<string>) =>
+  Object.fromEntries(
+    keys.flatMap((key) => {
+      const value = url.searchParams.get(key);
+      if (value === null) return [];
+      return [[key, NUMERIC_QUERY_KEYS.has(key) ? Number(value) : value] as const];
+    }),
+  );
+
+const flag = (url: URL, key: string): boolean => {
+  const value = url.searchParams.get(key);
+  return value === "1" || value === "true";
+};
+
+const nonNegativeInt = (raw: string | null): number => {
+  const n = Number(raw ?? 0);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+};
+
+// ── auth ────────────────────────────────────────────────────────────────────
+
+const bearerToken = (req: IncomingMessage): string | null => {
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(headerValue(req, "authorization") ?? "");
+  return match?.[1] ?? null;
+};
+
+const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** WhoIs auth rides on the source IP, so a cross-site page in the human's browser must not reuse it to write. */
+const rejectCrossSite = (req: IncomingMessage): void => {
+  const origin = headerValue(req, "origin");
+  if (SAFE_METHODS.has(req.method ?? "GET") || origin === null) return;
+  const host = headerValue(req, "host");
+  if (URL.canParse(origin) && new URL(origin).host === host) return;
+  throw new ForbiddenError({ message: "cross-origin writes are not accepted without a bearer token" });
+};
+
+const authenticate = async (ctx: RequestCtx): Promise<Caller> => {
+  const token = bearerToken(ctx.req);
+  if (token !== null) {
+    const agent = await ctx.opts.auth.verifyBearer(token);
+    if (agent === null) throw new UnauthorizedError({ message: "invalid or revoked bearer token; enroll again" });
+    return agent;
+  }
+  const human = await ctx.opts.auth.whois(ctx.req.socket.remoteAddress ?? "");
+  if (human === null) throw new UnauthorizedError({ message: "missing bearer token; enroll with POST /auth/enroll" });
+  rejectCrossSite(ctx.req);
+  return human;
+};
+
+const authorize = (auth: RouteAuth, caller: Caller): void => {
+  if (auth === "human") {
+    if (caller.kind !== "human")
+      throw new ForbiddenError({ message: "human-only action; agent tokens cannot do this" });
+    return;
+  }
+  if (!caller.scopes.has(auth)) throw new ForbiddenError({ message: `this token lacks the '${auth}' scope` });
+};
+
+// ── route handlers ──────────────────────────────────────────────────────────
+
+const health = async ({ res, opts, gate }: RequestCtx): Promise<void> =>
+  sendJson(res, 200, { ...(await opts.handlers.health()), heldConnections: gate.count() });
+
+const guide = async ({ res, opts }: RequestCtx): Promise<void> =>
+  sendBody(res, 200, "text/markdown; charset=utf-8", (await opts.handlers.designGuide()).markdown);
+
+const enroll = async (ctx: RequestCtx): Promise<void> =>
+  sendJson(ctx.res, 201, await ctx.opts.auth.enroll(await readDecoded(ctx, EnrollRequest)));
+
+/** Long-poll holds a slot until the poll settles or the client disconnects, whichever comes first. */
+const pollEnrollment = async (ctx: RequestCtx): Promise<void> => {
+  const enrollmentId = decodeParam(ctx.params["id"]);
+  const waitSeconds = Math.min(nonNegativeInt(ctx.url.searchParams.get("wait")), MAX_ENROLL_WAIT_SECONDS);
+  const release = waitSeconds > 0 ? ctx.gate.acquire() : () => undefined;
+  ctx.res.on("close", release);
+  try {
+    const status = await ctx.opts.auth.pollEnrollment(enrollmentId, waitSeconds);
+    if (!ctx.res.destroyed) sendJson(ctx.res, 200, status);
+  } finally {
+    release();
+  }
+};
+
+/** Web UI shape: cards point at their `/s/:id` render URL (`apiUrl` keeps the API path) and `marks` mirrors `openMarks`. */
+const boardForWeb = (view: BoardListView, sandboxOrigin: string) => ({
+  ...view,
+  cards: view.cards.map((card) => ({ ...card, url: `${sandboxOrigin}/s/${card.id}`, apiUrl: card.url })),
+  marks: view.openMarks,
+});
+
+const board = async ({ url, res, opts, caller }: AuthedCtx): Promise<void> => {
+  const query = decodeOrThrow(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
+  sendJson(res, 200, boardForWeb(await opts.handlers.snapshot(query, caller), opts.sandboxOrigin));
+};
+
+const getCard = async (ctx: AuthedCtx): Promise<void> => {
+  const id = cardIdParam(ctx);
+  if (flag(ctx.url, "png"))
+    return sendPng(ctx.res, orNotFound(await ctx.opts.handlers.getCardPng(id), `card ${id} has no PNG`));
+  const opts = flag(ctx.url, "raw") ? { raw: true } : {};
+  const detail = orNotFound(await ctx.opts.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
+  sendJson(ctx.res, 200, detail, { "X-Desk-Base-Version": detail.baseVersion });
+};
+
+const ETAG_QUOTES_RE = /^(?:W\/)?"?([^"]*)"?$/;
+
+/** `If-None-Match: *` means create-only; `If-Match` carries the baseVersion (optionally ETag-quoted). */
+const preconditionFields = (req: IncomingMessage) => {
+  if (headerValue(req, "if-none-match") === "*") return { baseVersion: null };
+  const ifMatch = headerValue(req, "if-match");
+  return ifMatch === null ? {} : { baseVersion: ETAG_QUOTES_RE.exec(ifMatch)?.[1] ?? ifMatch };
+};
+
+const idempotencyFields = (req: IncomingMessage) => {
+  const key = headerValue(req, "idempotency-key");
+  return key === null ? {} : { idempotencyKey: key };
+};
+
+const putCard = async (ctx: AuthedCtx): Promise<void> => {
+  const id = cardIdParam(ctx);
+  const merged = {
+    ...asRecord(await readJsonRecord(ctx.req)),
+    ...preconditionFields(ctx.req),
+    ...idempotencyFields(ctx.req),
+  };
+  if (!("baseVersion" in merged)) {
+    throw new BadRequestError({
+      message: "send If-Match: <baseVersion> to update, or If-None-Match: * to create",
+      issues: [{ path: "baseVersion", message: "missing precondition" }],
+    });
+  }
+  const req = decodeOrThrow(PutCardRequest, merged, "card write");
+  sendJson(ctx.res, 200, await ctx.opts.handlers.putCard(id, req, ctx.caller));
+};
+
+/** The web canvas sends a fractional-index string `zIndex`; the API's integer `zIndex` ignores it. */
+const frameFields = (body: Readonly<Record<string, unknown>>) => {
+  const { zIndex, ...rest } = body;
+  return Predicate.isNumber(zIndex) ? { ...rest, zIndex } : rest;
+};
+
+const patchFrame = async (ctx: AuthedCtx): Promise<void> => {
+  const id = cardIdParam(ctx);
+  const req = decodeOrThrow(PatchFrameRequest, frameFields(await readJsonRecord(ctx.req)), "frame patch");
+  sendJson(
+    ctx.res,
+    200,
+    orNotFound(await ctx.opts.handlers.patchCardFrame(id, req, ctx.caller), `card ${id} not found`),
+  );
+};
+
+const cardHistory = async (ctx: AuthedCtx): Promise<void> => {
+  const id = cardIdParam(ctx);
+  const query = decodeOrThrow(CardHistoryQuery, queryRecord(ctx.url, ["limit"]), "history query");
+  const revisions = orNotFound(await ctx.opts.handlers.cardHistory(id, query), `card ${id} not found`);
+  sendJson(ctx.res, 200, { id, revisions });
+};
+
+const withIdempotencyHeader = async (ctx: AuthedCtx): Promise<Readonly<Record<string, unknown>>> => ({
+  ...asRecord(await readJsonRecord(ctx.req)),
+  ...idempotencyFields(ctx.req),
+});
+
+const revertCard = async (ctx: AuthedCtx): Promise<void> => {
+  const req = decodeOrThrow(RevertCardRequest, await withIdempotencyHeader(ctx), "revert");
+  sendJson(ctx.res, 200, await ctx.opts.handlers.revertCard(req, ctx.caller));
+};
+
+const ingestX = async (ctx: AuthedCtx): Promise<void> => {
+  const req = decodeOrThrow(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
+  sendJson(ctx.res, 200, await ctx.opts.handlers.ingestX(req, ctx.caller));
+};
+
+const listMarks = async ({ url, res, opts, caller }: AuthedCtx): Promise<void> => {
+  const query = decodeOrThrow(ListMarksQuery, queryRecord(url, ["status", "cardId", "since", "limit"]), "marks query");
+  sendJson(res, 200, await opts.handlers.listMarks(query, caller));
+};
+
+const ROUGH_KINDS = ["rect", "ellipse", "line", "arrow"] as const;
+
+/** `web/src/engine/boardSync.ts` `MarkDraft`: canvas ink shapes for one card plus an optional margin note. */
+const DraftStroke = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("stroke"),
+  points: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])),
+  size: Schema.Finite,
+});
+const DraftRough = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(ROUGH_KINDS),
+  x1: Schema.Finite,
+  y1: Schema.Finite,
+  x2: Schema.Finite,
+  y2: Schema.Finite,
+  seed: Schema.Finite,
+  fill: Schema.optionalKey(Schema.Boolean),
+});
+const DraftText = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("text"),
+  x: Schema.Finite,
+  y: Schema.Finite,
+  text: Schema.String,
+});
+const MarkDraft = Schema.Struct({
+  cardId: CardId,
+  shapes: Schema.Array(Schema.Union([DraftStroke, DraftRough, DraftText])),
+  note: Schema.optionalKey(Schema.Struct({ text: Schema.String })),
+});
+type MarkDraft = typeof MarkDraft.Type;
+type DraftShape = MarkDraft["shapes"][number];
+
+const shapePoints = (shape: DraftShape): ReadonlyArray<readonly [number, number]> => {
+  switch (shape.kind) {
+    case "stroke":
+      return shape.points.map(([x, y]) => [x, y]);
+    case "text":
+      return [[shape.x, shape.y]];
+    default:
+      return [
+        [shape.x1, shape.y1],
+        [shape.x2, shape.y2],
+      ];
+  }
+};
+
+const boundsOf = (shapes: ReadonlyArray<DraftShape>) => {
+  const points = shapes.flatMap(shapePoints);
+  if (points.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+};
+
+const clampPressure = (pressure: number): number => Math.min(1, Math.max(0, pressure));
+
+const draftStrokes = (shapes: ReadonlyArray<DraftShape>) =>
+  shapes.flatMap((shape) =>
+    shape.kind === "stroke"
+      ? [
+          {
+            id: shape.id,
+            size: shape.size,
+            points: shape.points.map(([x, y, p]) => ({ x, y, pressure: clampPressure(p) })),
+          },
+        ]
+      : [],
+  );
+
+const draftRoughShapes = (shapes: ReadonlyArray<DraftShape>) =>
+  shapes.flatMap((shape) =>
+    shape.kind === "stroke" || shape.kind === "text"
+      ? []
+      : [
+          {
+            id: shape.id,
+            shape: shape.kind,
+            x: shape.x1,
+            y: shape.y1,
+            w: shape.x2 - shape.x1,
+            h: shape.y2 - shape.y1,
+            seed: Math.round(shape.seed),
+            hachure: shape.fill === true,
+          },
+        ],
+  );
+
+const draftNoteText = (draft: MarkDraft): string =>
+  [draft.note?.text ?? "", ...draft.shapes.flatMap((shape) => (shape.kind === "text" ? [shape.text] : []))]
+    .filter((text) => text.trim() !== "")
+    .join("\n");
+
+/** Maps a canvas `MarkDraft` onto `CreateMarkRequest`: target box = ink bounds, anchor = its top-right corner. */
+const markDraftToRequest = (draft: MarkDraft) => {
+  const target = { cardId: draft.cardId, ...boundsOf(draft.shapes) };
+  return {
+    text: draftNoteText(draft),
+    target,
+    anchor: { x: target.x + target.w, y: target.y },
+    strokes: draftStrokes(draft.shapes),
+    shapes: draftRoughShapes(draft.shapes),
+  };
+};
+
+const createMarkInput = (record: Readonly<Record<string, unknown>>) =>
+  "target" in record ? record : markDraftToRequest(decodeOrThrow(MarkDraft, record, "mark draft"));
+
+const createMark = async (ctx: AuthedCtx): Promise<void> => {
+  const req = decodeOrThrow(CreateMarkRequest, createMarkInput(await readJsonRecord(ctx.req)), "mark");
+  sendJson(ctx.res, 201, await ctx.opts.handlers.createMark(req, ctx.caller));
+};
+
+const markCrop = async (ctx: AuthedCtx): Promise<void> => {
+  const id = markIdParam(ctx);
+  sendPng(ctx.res, orNotFound(await ctx.opts.handlers.getMarkCropPng(id), `mark ${id} not found`));
+};
+
+const replyMark = async (ctx: AuthedCtx): Promise<void> => {
+  const id = markIdParam(ctx);
+  const req = await readDecoded(ctx, AckMarkRequest);
+  sendJson(ctx.res, 200, orNotFound(await ctx.opts.handlers.ackMark(id, req, ctx.caller), `mark ${id} not found`));
+};
+
+const resolveMark = async (ctx: AuthedCtx): Promise<void> => {
+  const id = markIdParam(ctx);
+  sendJson(ctx.res, 200, orNotFound(await ctx.opts.handlers.resolveMark(id, ctx.caller), `mark ${id} not found`));
+};
+
+const setPalette = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.handlers.setPalette(await readDecoded(ctx, SetPaletteRequest), ctx.caller));
+
+const registerWebhook = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(
+    ctx.res,
+    201,
+    await ctx.opts.handlers.registerWebhook(await readDecoded(ctx, RegisterWebhookRequest), ctx.caller),
+  );
+
+const deleteWebhook = async (ctx: AuthedCtx): Promise<void> => {
+  const id = decodeParam(ctx.params["id"]);
+  const out = await ctx.opts.handlers.deleteWebhook(id, ctx.caller);
+  if (!out.deleted) throw new NotFoundError({ message: `webhook ${id} not found` });
+  sendJson(ctx.res, 200, out);
+};
+
+const approve = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.auth.approve(await readDecoded(ctx, ApproveRequest), ctx.caller));
+
+const revoke = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.auth.revoke(await readDecoded(ctx, RevokeRequest), ctx.caller));
+
+const grants = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, { grants: await ctx.opts.auth.listGrants(ctx.caller) });
+
+// ── SSE ─────────────────────────────────────────────────────────────────────
+
+const formatSse = (event: DeskEvent): string =>
+  `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+
+/** `Last-Event-ID` (set by EventSource on reconnect) wins over a stale `?since=` when it is newer. */
+const streamSince = (ctx: RequestCtx): number =>
+  Math.max(nonNegativeInt(ctx.url.searchParams.get("since")), nonNegativeInt(headerValue(ctx.req, "last-event-id")));
+
+const STREAM_DONE: IteratorReturnResult<undefined> = { done: true, value: undefined };
+
+const pumpEvents = async (ctx: AuthedCtx, closed: Promise<IteratorReturnResult<undefined>>): Promise<void> => {
+  const events = ctx.opts.handlers.subscribeEvents(streamSince(ctx), ctx.caller)[Symbol.asyncIterator]();
+  try {
+    for (;;) {
+      const next = await Promise.race([events.next().catch(() => STREAM_DONE), closed]);
+      if (next.done === true) return;
+      ctx.res.write(formatSse(next.value));
+    }
+  } finally {
+    Promise.resolve(events.return?.()).catch(() => undefined);
+  }
+};
+
+const stream = async (ctx: AuthedCtx): Promise<void> => {
+  const release = ctx.gate.acquire();
+  const closed = new Promise<IteratorReturnResult<undefined>>((done) => ctx.res.on("close", () => done(STREAM_DONE)));
+  ctx.res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  ctx.res.write("retry: 3000\n: connected\n\n");
+  const heartbeat = setInterval(() => ctx.res.write(": heartbeat\n\n"), ctx.opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
+  try {
+    await pumpEvents(ctx, closed);
+  } finally {
+    clearInterval(heartbeat);
+    release();
+    ctx.res.end();
+  }
+};
+
+// ── MCP, assets, static UI ──────────────────────────────────────────────────
+
+const mcp = async (ctx: AuthedCtx): Promise<void> => {
+  const response = await handleMcpLine(await readBody(ctx.req), ctx.opts.handlers, ctx.caller);
+  if (response !== null) return sendJson(ctx.res, 200, response);
+  ctx.res.writeHead(202);
+  ctx.res.end();
+};
+
+const mcpNoStream = async ({ res }: RequestCtx): Promise<void> =>
+  sendJson(
+    res,
+    405,
+    { error: { code: "bad_request", message: "Desk MCP is stateless; use POST /mcp" } },
+    { Allow: "POST" },
+  );
+
+const MIME_BY_EXT = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+  [".avif", "image/avif"],
+  [".svg", "image/svg+xml"],
+  [".ico", "image/x-icon"],
+  [".html", "text/html; charset=utf-8"],
+  [".css", "text/css; charset=utf-8"],
+  [".js", "text/javascript; charset=utf-8"],
+  [".json", "application/json; charset=utf-8"],
+  [".map", "application/json; charset=utf-8"],
+  [".txt", "text/plain; charset=utf-8"],
+  [".woff2", "font/woff2"],
+  [".mp4", "video/mp4"],
+  [".webm", "video/webm"],
+  [".pdf", "application/pdf"],
+]);
+
+const mimeOf = (name: string): string => MIME_BY_EXT.get(extname(name).toLowerCase()) ?? "application/octet-stream";
+
+/** Reads `name` under `dir`; null when missing or when the resolved path escapes `dir`. */
+const fileWithin = async (dir: string, name: string): Promise<Buffer | null> => {
+  const root = resolve(dir);
+  const path = resolve(root, name);
+  if (!path.startsWith(`${root}${sep}`)) return null;
+  return readFile(path).catch(() => null);
+};
+
+const ASSET_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,127}(?:\.[a-z0-9]{1,8})?$/i;
+
+/** Raster images render inline; everything else downloads so uploaded HTML/SVG never runs same-origin. */
+const asset = async (ctx: AuthedCtx): Promise<void> => {
+  const name = decodeParam(ctx.params["id"]);
+  const dir = ctx.opts.assetsDir;
+  const bytes = dir === undefined || !ASSET_NAME_RE.test(name) ? null : await fileWithin(dir, name);
+  const body = orNotFound(bytes, `asset ${name} not found`);
+  const mime = mimeOf(name);
+  sendBody(ctx.res, 200, mime, body, {
+    "Content-Disposition": isSafeInlineMime(mime) ? "inline" : `attachment; filename="${name}"`,
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+  });
+};
+
+const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
+  const dir = ctx.opts.webDistDir;
+  const name = ctx.url.pathname === "/" ? "index.html" : ctx.url.pathname.slice(1);
+  const bytes = dir === undefined || method !== "GET" ? null : await fileWithin(dir, name);
+  sendBody(ctx.res, 200, mimeOf(name), orNotFound(bytes, `route not found: ${method} ${ctx.url.pathname}`));
+};
+
+// ── routing ─────────────────────────────────────────────────────────────────
+
+const pathPattern = (template: string): RegExp =>
+  new RegExp(`^${template.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`);
+
+const open = (method: string, template: string, run: (ctx: RequestCtx) => Promise<void>): Route => ({
+  method,
+  path: pathPattern(template),
+  auth: "tailnet",
+  run,
+});
+
+const authed = (method: string, template: string, auth: RouteAuth, run: (ctx: AuthedCtx) => Promise<void>): Route => ({
+  method,
+  path: pathPattern(template),
+  auth,
+  run,
+});
+
+const ROUTES: ReadonlyArray<Route> = [
+  open("GET", "/health", health),
+  open("GET", "/llms.txt", async ({ res }) => sendBody(res, 200, "text/plain; charset=utf-8", LLMS_TXT_CONTENT)),
+  open("GET", "/guide", guide),
+  open("POST", "/auth/enroll", enroll),
+  open("GET", "/auth/enroll/:id", pollEnrollment),
+  open("GET", "/mcp", mcpNoStream),
+  authed("POST", "/auth/approve", "human", approve),
+  authed("POST", "/auth/revoke", "human", revoke),
+  authed("GET", "/auth/grants", "human", grants),
+  authed("PUT", "/v1/palette", "human", setPalette),
+  authed("PUT", "/v1/board/palette", "human", setPalette),
+  authed("POST", "/v1/marks", "human", createMark),
+  authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),
+  authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJson(res, 200, openApiDocument())),
+  authed("POST", "/mcp", "read", mcp),
+  authed("GET", "/v1/board", "read", board),
+  authed("GET", "/v1/cards/:id", "read", getCard),
+  authed("GET", "/v1/cards/:id/history", "read", cardHistory),
+  authed("GET", "/v1/marks", "read", listMarks),
+  authed("GET", "/v1/marks/:id/crop.png", "read", markCrop),
+  authed("GET", "/v1/stream", "read", stream),
+  authed("GET", "/a/:id", "read", asset),
+  authed("POST", "/v1/test-card", "write", async (ctx) =>
+    sendJson(ctx.res, 200, await ctx.opts.handlers.sendTestCard(ctx.caller)),
+  ),
+  authed("PUT", "/v1/cards/:id", "write", putCard),
+  authed("PATCH", "/v1/cards/:id/frame", "write", patchFrame),
+  authed("POST", "/v1/cards/revert", "write", revertCard),
+  authed("POST", "/v1/marks/:id/reply", "write", replyMark),
+  authed("POST", "/v1/ingest/x", "ingest", ingestX),
+  authed("POST", "/v1/webhooks", "webhooks", registerWebhook),
+  authed("DELETE", "/v1/webhooks/:id", "webhooks", deleteWebhook),
+];
+
+const matchRoute = (method: string, pathname: string) => {
+  for (const route of ROUTES) {
+    const match = route.method === method ? route.path.exec(pathname) : null;
+    if (match !== null) return { route, params: match.groups ?? {} };
+  }
+  return null;
+};
+
+const dispatch = async (base: Omit<RequestCtx, "params">): Promise<void> => {
+  if (base.opts.tailnetOnly && !isTailnetOrLoopbackIp(base.req.socket.remoteAddress ?? "")) {
+    throw new UnauthorizedError({ message: "Desk accepts only tailnet and loopback clients" });
+  }
+  const method = (base.req.method ?? "GET").toUpperCase();
+  const found = matchRoute(method, base.url.pathname);
+  if (found === null) return serveStatic({ ...base, params: {} }, method);
+  const ctx: RequestCtx = { ...base, params: found.params };
+  const { route } = found;
+  if (route.auth === "tailnet") return route.run(ctx);
+  const caller = await authenticate(ctx);
+  authorize(route.auth, caller);
+  return route.run({ ...ctx, caller });
+};
+
+const URL_BASE = "http://desk.invalid";
+
+const requestUrl = (req: IncomingMessage): URL => {
+  const url = URL.parse(req.url ?? "/", URL_BASE) ?? new URL(URL_BASE);
+  url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+  return url;
+};
+
+/** Pure `node:http` Desk API: `/health`, `/llms.txt`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`, and the web UI. */
+export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServer => {
+  const gate = createHoldGate(MAX_HOLD_CONNECTIONS);
+  const server = createServer((req, res) => {
+    dispatch({ req, res, url: requestUrl(req), opts, gate }).catch((err: unknown) => sendFailure(res, err));
+  });
+  return { server, getHeldConnections: gate.count };
+};

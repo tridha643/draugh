@@ -1,0 +1,203 @@
+import { Effect, Layer } from "effect";
+import { describe, expect, it } from "vitest";
+import {
+  agentCaller,
+  cid,
+  fakePng,
+  humanCaller,
+  makeCard,
+  makeFakeAuthStore,
+  makeFakeCapture,
+  makeFakeEventBus,
+  makeFakeGitStore,
+  makeFakeHydrator,
+  makeFakeLinter,
+  makeXPostSnapshot,
+  mid,
+  iid,
+} from "../../test/fakes.ts";
+import { DESIGN_GUIDE_MARKDOWN, httpStatusForError, type Caller, type DeskApiHandlers } from "../domain/api.ts";
+import { baseVersionOf, type CardRecord } from "../domain/board.ts";
+import { MAX_CARD_BYTES } from "../domain/limits.ts";
+import { toApiErrorEnvelope, type DeskError } from "../ports/errors.ts";
+import { makeAuthHandlers, makeDeskApiHandlers } from "./handlers.ts";
+
+const humans = new Map([["100.64.0.1", iid("tri@mac")]]);
+
+const harness = (cards: ReadonlyArray<CardRecord> = []) => {
+  const git = makeFakeGitStore({ cards });
+  const capture = makeFakeCapture();
+  const bus = makeFakeEventBus();
+  const linter = makeFakeLinter();
+  const layer = Layer.mergeAll(
+    git.layer,
+    capture.layer,
+    bus.layer,
+    makeFakeHydrator([makeXPostSnapshot("111")]).layer,
+    linter.layer,
+    makeFakeAuthStore(humans).layer,
+  );
+  const handlers = Effect.runSync(Effect.provide(makeDeskApiHandlers({ getHeldConnections: () => 3 }), layer));
+  return { handlers, capture, bus, linter };
+};
+
+/** Maps a rejected handler call to its wire status and envelope, as the HTTP adapter does. */
+const wireError = async (promise: Promise<unknown>) => {
+  const error: DeskError = await promise.then(
+    () => {
+      throw new Error("expected the handler to reject");
+    },
+    (cause: DeskError) => cause,
+  );
+  const envelope = toApiErrorEnvelope(error);
+  return { status: httpStatusForError(envelope.error.code), ...envelope.error };
+};
+
+const put = (h: DeskApiHandlers, content: string, key: string, caller: Caller = agentCaller) =>
+  h.putCard(cid("doc"), { kind: "md", content, baseVersion: null, idempotencyKey: key }, caller);
+
+describe("control/handlers makeDeskApiHandlers", () => {
+  it("reports health with board, capture, and held-connection state", async () => {
+    const { handlers, capture } = harness([makeCard("a")]);
+    capture.status = "busy";
+    expect(await handlers.health()).toEqual({
+      status: "ok",
+      head: expect.any(String),
+      seq: 1,
+      palette: "night",
+      capture: "busy",
+      heldConnections: 3,
+    });
+  });
+
+  it("serves the design guide with the linter's ruleset", async () => {
+    const { handlers, linter } = harness();
+    expect(await handlers.designGuide()).toEqual({
+      ruleset: "tri-site-design-system (https://tri-site.vercel.app)",
+      markdown: DESIGN_GUIDE_MARKDOWN,
+    });
+    expect(linter.calls).toEqual([{ fileName: "guide.html", bytes: 0 }]);
+  });
+
+  it("rejects with DeskErrors that map to 403, 404, 409, 413, and 422 envelopes", async () => {
+    const { handlers } = harness([makeCard("doc")]);
+    expect(await wireError(handlers.setPalette({ palette: "light" }, agentCaller))).toMatchObject({
+      status: 403,
+      code: "forbidden",
+    });
+    expect(
+      await wireError(
+        handlers.revertCard({ cardId: cid("doc"), targetSha: "abcdef1", idempotencyKey: "k" }, agentCaller),
+      ),
+    ).toMatchObject({ status: 404, code: "not_found" });
+    expect(await wireError(put(handlers, "v2", "k1"))).toMatchObject({
+      status: 409,
+      code: "conflict",
+      currentBaseVersion: baseVersionOf("<main>doc</main>"),
+    });
+    expect(await wireError(put(handlers, "x".repeat(MAX_CARD_BYTES + 1), "k2"))).toMatchObject({
+      status: 413,
+      code: "payload_too_large",
+    });
+    const lint = await wireError(
+      handlers.putCard(
+        cid("new"),
+        { kind: "html", content: "<p style='color:#fff'>x</p>", baseVersion: null, idempotencyKey: "k3" },
+        agentCaller,
+      ),
+    );
+    expect(lint).toMatchObject({
+      status: 422,
+      code: "design_lint_failed",
+      issues: [expect.objectContaining({ rule: "no-raw-color" })],
+    });
+    expect(lint.nextSteps?.length).toBeGreaterThan(0);
+  });
+
+  it("writes cards while capture is offline and only the PNG route 503s", async () => {
+    const { handlers, capture } = harness();
+    capture.status = "offline";
+    expect((await put(handlers, "hello", "k1")).rev).toBe(1);
+    expect(await wireError(handlers.getCardPng(cid("doc")))).toMatchObject({ status: 503, code: "unavailable" });
+    capture.status = "ready";
+    expect(await handlers.getCardPng(cid("doc"))).toEqual(fakePng("card:doc:night"));
+  });
+
+  it("piggybacks a human mark once across writes, then delivers the next one", async () => {
+    const { handlers } = harness();
+    const target = { cardId: null, x: 0, y: 0, w: 1, h: 1 };
+    const mark = { text: "fix", target, anchor: { x: 0, y: 0 }, strokes: [], shapes: [] };
+    const m1 = await handlers.createMark(mark, humanCaller);
+    const first = await put(handlers, "1", "k1");
+    expect(first.userFeedback?.map((m) => m.id)).toEqual([m1.id]);
+    const second = await handlers.putCard(
+      cid("doc"),
+      { kind: "md", content: "2", baseVersion: first.baseVersion, idempotencyKey: "k2" },
+      agentCaller,
+    );
+    expect(second.userFeedback).toEqual([]);
+    const m2 = await handlers.createMark(mark, humanCaller);
+    const third = await handlers.patchCardFrame(cid("doc"), { x: 10 }, agentCaller);
+    expect(third?.userFeedback?.map((m) => m.id)).toEqual([m2.id]);
+    const ack = await handlers.ackMark(m1.id, { status: "addressed" }, agentCaller);
+    expect(ack?.userFeedback).toEqual([]);
+    expect(await handlers.resolveMark(m1.id, humanCaller)).toMatchObject({ status: "resolved" });
+    expect((await handlers.listMarks({ status: "all" }, agentCaller)).items).toHaveLength(2);
+  });
+
+  it("routes reads, history, test card, ingest, crops, and palette through the control layer", async () => {
+    const { handlers } = harness([makeCard("a")]);
+    expect((await handlers.snapshot({}, agentCaller)).cards.map((c) => c.id)).toEqual(["a"]);
+    expect(await handlers.getCard(cid("missing"), {}, agentCaller)).toBeNull();
+    expect((await handlers.getCard(cid("a"), { raw: true }, agentCaller))?.content).toBe("<main>a</main>");
+    expect(await handlers.cardHistory(cid("a"), { limit: 1 })).toHaveLength(1);
+    expect((await handlers.sendTestCard(agentCaller)).id).toBe("welcome");
+    const ingester = { ...agentCaller, scopes: new Set(["ingest"] as const) };
+    expect((await handlers.ingestX({ refs: ["111"], idempotencyKey: "k" }, ingester)).cards[0]?.id).toBe("x-111");
+    expect(await handlers.getMarkCropPng(mid("m9"))).toBeNull();
+    expect(await handlers.setPalette({ palette: "black" }, humanCaller)).toEqual({ palette: "black", seq: 4 });
+  });
+
+  it("streams backlog events from other instances and enforces read scope", async () => {
+    const { handlers } = harness();
+    await handlers.setPalette({ palette: "light" }, humanCaller);
+    await put(handlers, "mine", "k1");
+    const iterator = handlers.subscribeEvents(0, agentCaller)[Symbol.asyncIterator]();
+    expect((await iterator.next()).value).toMatchObject({ type: "palette.changed", instance: "tri@mac", seq: 1 });
+    await iterator.return?.();
+    const blocked = handlers.subscribeEvents(0, { ...agentCaller, scopes: new Set() })[Symbol.asyncIterator]();
+    await expect(blocked.next()).rejects.toMatchObject({ _tag: "ForbiddenError" });
+  });
+
+  it("registers and deletes webhooks behind the webhooks scope", async () => {
+    const { handlers } = harness();
+    const req = { url: "http://100.64.0.9:9000/hook", events: ["mark.created" as const] };
+    expect(await wireError(handlers.registerWebhook(req, agentCaller))).toMatchObject({ status: 403 });
+    const hook = await handlers.registerWebhook(req, humanCaller);
+    expect(hook).toMatchObject({ url: req.url, instance: "tri@mac" });
+    expect(await wireError(handlers.deleteWebhook(hook.id, agentCaller))).toMatchObject({ status: 403 });
+    expect(await handlers.deleteWebhook(hook.id, humanCaller)).toEqual({ deleted: true });
+    expect(await handlers.deleteWebhook(hook.id, humanCaller)).toEqual({ deleted: false });
+  });
+});
+
+describe("control/handlers makeAuthHandlers", () => {
+  it("runs device-code enrollment end to end and resolves callers", async () => {
+    const auth = Effect.runSync(Effect.provide(makeAuthHandlers, makeFakeAuthStore(humans).layer));
+    const ticket = await auth.enroll({ name: "codex", label: "vps-1", host: "vps", requestedScopes: ["read"] });
+    expect(await auth.pollEnrollment(ticket.enrollmentId)).toEqual({ status: "pending" });
+    expect(await wireError(auth.approve({ userCode: ticket.userCode, scopes: ["read"] }, agentCaller))).toMatchObject({
+      status: 403,
+    });
+    await auth.approve({ userCode: ticket.userCode, scopes: ["read"] }, humanCaller);
+    const approved = await auth.pollEnrollment(ticket.enrollmentId, 0);
+    if (approved.status !== "approved") throw new Error(`expected approved, got ${approved.status}`);
+    expect(await auth.verifyBearer(approved.token)).toMatchObject({ kind: "agent", instance: "codex@vps-1" });
+    expect(await auth.verifyBearer("bogus")).toBeNull();
+    expect(await auth.whois("100.64.0.1")).toMatchObject({ kind: "human", instance: "tri@mac" });
+    expect(await auth.whois("100.64.0.2")).toBeNull();
+    expect((await auth.listGrants(humanCaller)).map((g) => g.instance)).toEqual(["codex@vps-1"]);
+    expect(await auth.revoke({ instance: iid("codex@vps-1") }, humanCaller)).toEqual({ revoked: true });
+    expect(await auth.verifyBearer(approved.token)).toBeNull();
+  });
+});
