@@ -70,6 +70,7 @@ import {
   loadSavedCamera,
   panBy,
   resetZoom,
+  resolveWheelTarget,
   saveCamera,
   screenToWorld,
   unionBounds,
@@ -77,6 +78,7 @@ import {
   zoomStep,
   type Camera,
   type Viewport,
+  type WheelLockState,
 } from "./engine/camera";
 import { mermaidCardMarkdown } from "./engine/peleMermaid";
 import { docCardId, docFileKind, docTitle, pastedDocKind, type DocKind } from "./engine/docCards";
@@ -1010,26 +1012,32 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
       setViewport({ w: entry.contentRect.width, h: entry.contentRect.height });
     });
     ro.observe(root);
+    let wheelLock: WheelLockState = { target: null, at: 0 };
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
       const r = rootRectRef.current;
       const zooming = e.ctrlKey || e.metaKey;
       const z = cameraRef.current.z;
-      if (!zooming && z >= LOD_ZOOM && Math.abs(e.deltaY) >= Math.abs(e.deltaX) && e.deltaY !== 0) {
-        const dyPx = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * r.height : e.deltaY;
-        const dy = dyPx / z;
-        const target = e.target instanceof Element ? e.target : null;
-        const reader = target?.closest<HTMLElement>(".card--x .x-reader");
-        if (reader && reader.scrollHeight > reader.clientHeight + 1) {
-          const max = reader.scrollHeight - reader.clientHeight;
-          if ((dy > 0 && reader.scrollTop < max - 1) || (dy < 0 && reader.scrollTop > 1)) {
-            reader.scrollTop = Math.max(0, Math.min(max, reader.scrollTop + dy));
-            return;
+      if (!zooming && z >= LOD_ZOOM) {
+        const el = e.target instanceof Element ? e.target : null;
+        const cardEl = el?.closest<HTMLElement>(".card[data-card-id]");
+        const cardId = cardEl?.dataset.cardId ?? null;
+        const reader = cardEl?.querySelector<HTMLElement>(".x-reader") ?? null;
+        const readerScrollable = reader !== null && reader.scrollHeight > reader.clientHeight + 1;
+        const scrollable = Boolean(cardEl?.hasAttribute("data-overflow")) || readerScrollable;
+        const focused = Boolean(cardEl?.hasAttribute("data-selected") || cardEl?.hasAttribute("data-engaged"));
+        const vertical = Math.abs(e.deltaY) >= Math.abs(e.deltaX);
+        const decision = resolveWheelTarget(wheelLock, e.timeStamp, { cardId, focused, scrollable, vertical });
+        wheelLock = decision.next;
+        if (decision.target !== "canvas") {
+          if (e.deltaY !== 0) {
+            const dyPx = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * r.height : e.deltaY;
+            const dy = dyPx / z;
+            if (reader && readerScrollable) reader.scrollTop = Math.max(0, Math.min(reader.scrollHeight - reader.clientHeight, reader.scrollTop + dy));
+            else scrollCard(decision.target, dy);
           }
+          return;
         }
-        const cardEl = target?.closest<HTMLElement>(".card[data-overflow][data-card-id]");
-        const cardId = cardEl?.dataset.cardId;
-        if (cardId && scrollCard(cardId, dy)) return;
       }
       const input = { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, x: e.clientX - r.left, y: e.clientY - r.top };
       applyCamera(applyWheel(cameraRef.current, input), false);

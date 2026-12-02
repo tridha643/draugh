@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, cameraKey, clampZoom, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, screenToWorld, unionBounds, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, clampZoom, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, unionBounds, WHEEL_LOCK_MS, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
 const close = (a: { x: number; y: number }, b: { x: number; y: number }) => {
@@ -100,5 +100,38 @@ describe("cameraKey", () => {
   it("keeps main on the original key and gives every other board its own", () => {
     expect(cameraKey("main")).toBe("desk.camera");
     expect(cameraKey("retry-flow")).toBe("desk.camera.retry-flow");
+  });
+});
+
+describe("resolveWheelTarget", () => {
+  const idle = { target: null, at: 0 } as const;
+
+  it("always locks scroll to a focused (selected or engaged) card under the pointer, ignoring diagonal drift", () => {
+    const first = resolveWheelTarget(idle, 1000, { cardId: "c1", focused: true, scrollable: true, vertical: false });
+    expect(first.target).toBe("c1");
+    // Even if a focused card does not overflow, scrolling on it does not move the screen.
+    const fit = resolveWheelTarget(idle, 1000, { cardId: "c2", focused: true, scrollable: false, vertical: true });
+    expect(fit.target).toBe("c2");
+    // Moving the pointer off the focused card onto empty canvas pans again immediately.
+    const off = resolveWheelTarget(first.next, 1050, { cardId: null, focused: false, scrollable: false, vertical: true });
+    expect(off.target).toBe("canvas");
+  });
+
+  it("locks a vertical scroll started on an overflowing card through inertia and diagonal wobble", () => {
+    const start = resolveWheelTarget(idle, 1000, { cardId: "c1", focused: false, scrollable: true, vertical: true });
+    expect(start.target).toBe("c1");
+    // Subsequent horizontal jitter or overscroll ticks within WHEEL_LOCK_MS stay locked to c1.
+    const wobble = resolveWheelTarget(start.next, 1000 + WHEEL_LOCK_MS - 10, { cardId: "c1", focused: false, scrollable: true, vertical: false });
+    expect(wobble.target).toBe("c1");
+    // After the gesture settles past WHEEL_LOCK_MS, a horizontal swipe pans the canvas again.
+    const after = resolveWheelTarget(wobble.next, wobble.next.at + WHEEL_LOCK_MS + 1, { cardId: "c1", focused: false, scrollable: true, vertical: false });
+    expect(after.target).toBe("canvas");
+  });
+
+  it("keeps a canvas pan locked to the canvas when the cursor sweeps over an unselected overflowing card", () => {
+    const pan = resolveWheelTarget(idle, 1000, { cardId: null, focused: false, scrollable: false, vertical: true });
+    expect(pan.target).toBe("canvas");
+    const sweep = resolveWheelTarget(pan.next, 1100, { cardId: "c1", focused: false, scrollable: true, vertical: true });
+    expect(sweep.target).toBe("canvas");
   });
 });

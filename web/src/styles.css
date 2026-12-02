@@ -648,6 +648,7 @@ button {
 .card--x .card-body {
   overflow: hidden auto;
   overscroll-behavior: contain;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .card--x[data-x-mode="shot"] .x-post {

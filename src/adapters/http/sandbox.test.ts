@@ -60,7 +60,7 @@ describe("adapters/http/sandbox palettes", () => {
     expect(paletteCss("night")).toContain("--desk-ground:var(--night)");
     expect(paletteCss("night")).toContain("color-scheme:dark");
     expect(paletteCss("night")).toContain(
-      "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink)}body{display:flow-root}",
+      "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink);overscroll-behavior:contain}body{display:flow-root}",
     );
     expect(paletteCss("black")).toContain("--desk-ground:var(--void)");
     expect(paletteCss("black")).toContain("--desk-rule:var(--void-rule)");

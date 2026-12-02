@@ -143,7 +143,7 @@ export const paletteCss = (palette: Palette): string => {
   return [
     `:root{${[...raw, ...aliases, ...t3, `color-scheme:${scheme}`].join(";")}}`,
     // `height:auto` + `flow-root` lets the body report its true content height, so auto cards shrink as well as grow.
-    "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink)}body{display:flow-root}",
+    "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink);overscroll-behavior:contain}body{display:flow-root}",
   ].join("\n");
 };
 

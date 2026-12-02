@@ -17,19 +17,15 @@ const scrollStates = new Map<string, { top: number; max: number }>();
 
 let currentPalette: Palette = "night";
 
-/**
- * Scrolls an overflowing artifact card's iframe by `dy` CSS px. Returns `true` when the card consumed the
- * scroll and `false` once it hits its top/bottom edge (so the canvas wheel handler can chain into panning).
- */
-export function scrollCard(cardId: string, dy: number): boolean {
+/** Scrolls an overflowing artifact card's iframe vertically by `dy` CSS px, clamping cleanly inside `[0, max]`. */
+export function scrollCard(cardId: string, dy: number): void {
   const frame = liveFrames.get(cardId);
   const state = scrollStates.get(cardId);
-  if (!frame || !state || state.max <= 0 || dy === 0) return false;
-  if (dy > 0 && state.top >= state.max - 1) return false;
-  if (dy < 0 && state.top <= 1) return false;
-  state.top = Math.max(0, Math.min(state.max, state.top + dy));
+  if (!frame || !state || state.max <= 0 || dy === 0) return;
+  const nextTop = Math.max(0, Math.min(state.max, state.top + dy));
+  if (nextTop === state.top) return;
+  state.top = nextTop;
   frame.contentWindow?.postMessage({ type: "desk:scroll", dy }, "*");
-  return true;
 }
 
 export function postPalette(palette: Palette): void {

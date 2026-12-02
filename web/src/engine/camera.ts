@@ -141,3 +141,46 @@ export function saveCamera(cam: Camera, board: string): void {
     /* private mode: the camera just won't persist */
   }
 }
+
+/** How long a wheel gesture stays locked to its starting surface (canvas vs one card) to absorb trackpad inertia. */
+export const WHEEL_LOCK_MS = 350;
+
+export type WheelTarget = "canvas" | string;
+
+export interface WheelLockState {
+  readonly target: WheelTarget | null;
+  readonly at: number;
+}
+
+export interface WheelHitInfo {
+  /** Card id under the pointer, or `null` when over empty canvas. */
+  readonly cardId: string | null;
+  /** True when the card under the pointer is selected or engaged (focused). */
+  readonly focused: boolean;
+  /** True when the card under the pointer has vertical scroll overflow. */
+  readonly scrollable: boolean;
+  /** True when the wheel tick is predominantly vertical. */
+  readonly vertical: boolean;
+}
+
+/**
+ * Decides whether a non-zoom wheel tick belongs to a card or to canvas panning:
+ * - A focused (`selected` or `engaged`) card under the pointer ALWAYS owns the wheel, so scrolling on that card
+ *   never moves or wobbles the canvas screen (even at top/bottom or with slight diagonal trackpad drift).
+ * - An active wheel gesture stays locked to whichever surface it started on (`canvas` or one overflowing card) for
+ *   `WHEEL_LOCK_MS` after each tick, so trackpad inertia never leaks into canvas pan and floor pans never snag on cards.
+ */
+export function resolveWheelTarget(
+  lock: WheelLockState,
+  now: number,
+  info: WheelHitInfo,
+): { readonly target: WheelTarget; readonly next: WheelLockState } {
+  if (info.cardId !== null && info.focused) {
+    return { target: info.cardId, next: { target: info.cardId, at: now } };
+  }
+  const active = lock.target !== null && now - lock.at <= WHEEL_LOCK_MS ? lock.target : null;
+  if (active === "canvas") return { target: "canvas", next: { target: "canvas", at: now } };
+  if (active !== null && active === info.cardId) return { target: active, next: { target: active, at: now } };
+  const target: WheelTarget = info.cardId !== null && info.scrollable && info.vertical ? info.cardId : "canvas";
+  return { target, next: { target, at: now } };
+}
