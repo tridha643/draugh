@@ -249,6 +249,8 @@ button {
   left: 0;
   bottom: 100%;
   display: flex;
+  align-items: center;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   padding-bottom: 6px;
@@ -267,6 +269,32 @@ button {
   white-space: nowrap;
   pointer-events: auto;
   cursor: move;
+}
+.canvas-frame__delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--faint);
+  font: 400 13px/1 var(--sans);
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+.canvas-frame__title:hover .canvas-frame__delete,
+.canvas-frame[data-selected] .canvas-frame__delete,
+.canvas-frame__delete:focus-visible {
+  opacity: 1;
+}
+.canvas-frame__delete:hover {
+  color: var(--mark-human);
+  background: color-mix(in srgb, var(--mark-human) 10%, transparent);
 }
 .canvas-frame[data-selected] .canvas-frame__label {
   color: var(--blue-soft);
@@ -2274,40 +2302,48 @@ h4.x-md__heading {
   }
 }
 
-/* Projects and boards rail: a glass panel on the left, collapsed to one toggle button. */
-.ws-toggle,
-.ws-rail {
-  position: fixed;
-  top: 12px;
-  left: 12px;
-  z-index: 14;
-  border: 0;
-  background: var(--glass);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
-  box-shadow: var(--overlay-shadow);
-  border-radius: var(--overlay-radius);
-  color: var(--ink);
-}
+/* Projects and boards rail: a clean left panel, collapsed to a minimal borderless icon button. */
 .ws-toggle {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 14;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   padding: 0;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
   color: var(--soft);
   cursor: pointer;
-  transition: color 120ms ease, transform 140ms var(--ease-out);
+  transition: color 120ms ease, background 120ms ease, transform 140ms var(--ease-out);
+}
+.ws-toggle:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
 .ws-toggle:active {
   transform: scale(0.96);
 }
 .ws-rail {
+  position: fixed;
+  top: 12px;
+  left: 12px;
   bottom: 64px;
+  z-index: 14;
   width: 236px;
   display: flex;
   flex-direction: column;
   padding: var(--overlay-pad);
+  border: 0;
+  border-radius: var(--overlay-radius);
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
+  color: var(--ink);
   font: 400 13px/1.3 var(--sans);
   transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
 

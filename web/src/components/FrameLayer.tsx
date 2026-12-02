@@ -7,6 +7,7 @@ interface FrameLayerProps {
   readonly editing: string | null;
   readonly z: number;
   readonly onRename: (id: string, name: string) => void;
+  readonly onDelete?: (id: string) => void;
   /** Agent `canvas_draw` frames: cobalt, read-only, never a drag or rename handle. */
   readonly agent?: boolean;
 }
@@ -34,7 +35,7 @@ function FrameTitleInput({ frame, onDone }: { readonly frame: CanvasFrame; reado
 }
 
 /** Grouping frames under cards and ink: hairline 3px outline + floating mono title (the drag/rename handle). */
-export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, z, onRename, agent = false }: FrameLayerProps): ReactElement {
+export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, z, onRename, onDelete, agent = false }: FrameLayerProps): ReactElement {
   return (
     <div className="frames-layer" data-agent={agent || undefined} style={{ "--z": z } as CSSProperties}>
       {frames.map((f) => (
@@ -49,9 +50,24 @@ export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, 
             {editing === f.id ? (
               <FrameTitleInput frame={f} onDone={(name) => onRename(f.id, name)} />
             ) : (
-              <span className="canvas-frame__label" data-frame-label={agent ? undefined : f.id}>
-                {f.name}
-              </span>
+              <>
+                <span className="canvas-frame__label" data-frame-label={agent ? undefined : f.id}>
+                  {f.name}
+                </span>
+                {!agent && onDelete && (
+                  <button
+                    type="button"
+                    className="canvas-frame__delete"
+                    data-frame-delete={f.id}
+                    aria-label={`Delete ${f.name}`}
+                    title="Delete frame"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onDelete(f.id)}
+                  >
+                    ×
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

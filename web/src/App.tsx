@@ -223,7 +223,7 @@ type Gesture =
       /** Endpoint drags: where the dragged end can magnet-snap. */
       targets: readonly SnapTarget[];
     }
-  | { kind: "marquee"; origin: Point; base: ReadonlySet<string>; baseInk: ReadonlySet<string> }
+  | { kind: "marquee"; origin: Point; last: Point; moved: boolean; base: ReadonlySet<string>; baseInk: ReadonlySet<string> }
   | {
       kind: "draw";
       id: string;
@@ -327,7 +327,7 @@ const INSPECT_HINT = "Click an element to pin a note · Esc to cancel";
 const INK_HIT_PX = 6;
 const EDGE_HIT_PX = 6;
 /** Screen px either side of a frame's outline that still selects the frame. */
-const FRAME_EDGE_HIT_PX = 6;
+const FRAME_EDGE_HIT_PX = 16;
 const NO_HITS: readonly SnapHit[] = [];
 /** Below this zoom the board goes quiet: secondary card chrome hides unless the card is selected or hovered. */
 const ZOOM_FAR = 0.45;
@@ -1330,6 +1330,13 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     s.commitBoard(renameFrame(s.present(), id, name));
   }, []);
 
+  const onDeleteFrame = useCallback((id: string) => {
+    setEditingFrame((cur) => (cur === id ? null : cur));
+    setSelectedFrame((cur) => (cur === id ? null : cur));
+    const s = live.current.state;
+    s.commitBoard(deleteFrame(s.present(), id));
+  }, []);
+
   // ── pointer gestures ──────────────────────────────────────────────────────
   const localPoint = (e: { clientX: number; clientY: number }): Point => {
     const r = rootRectRef.current;
@@ -1547,6 +1554,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     }
     setSelectedFrame(id);
     setSelectedEdge(null);
+    setSelectedNote(null);
     if (selection.size > 0) setSelection(new Set());
     if (inkSelection.size > 0) setInkSelection(new Set());
     begin({ kind: "frame-move", id, origin: world, base: present, frameBase: frame, moved: false, dx: 0, dy: 0, session: null, frameEl: null, inkEls: [], follow: null });
@@ -1667,7 +1675,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     const baseInk = e.shiftKey ? inkSelection : new Set<string>();
     if (!sameSet(selection, base)) setSelection(base);
     if (!sameSet(inkSelection, baseInk)) setInkSelection(baseInk);
-    begin({ kind: "marquee", origin: world, base, baseInk });
+    begin({ kind: "marquee", origin: world, last: world, moved: false, base, baseInk });
   };
 
   /** Rigging box handle press: resize, rotate, endpoint drag, or curve bend from a pointerdown snapshot. */
@@ -1896,6 +1904,9 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       case "rig":
         return dragRig(g, world, e);
       case "marquee": {
+        g.last = world;
+        if (!g.moved && Math.hypot(world.x - g.origin.x, world.y - g.origin.y) * cameraRef.current.z >= DRAG_SLOP_PX) g.moved = true;
+        if (!g.moved) return;
         const rect = normalizeRect(g.origin, world);
         selectionRef.current?.setMarquee(rect);
         const hit = selectInMarquee(board.cards, visibleInk(board), rect);
@@ -2019,7 +2030,26 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       state.commitBoard(g.result);
       state.setDraft(null);
     }
-    if (g.kind === "marquee") selectionRef.current?.setMarquee(null);
+    if (g.kind === "marquee") {
+      selectionRef.current?.setMarquee(null);
+      const present = state.present();
+      if (!g.moved) {
+        const inside = present.frames.findLast((f) => containsPoint(f, g.origin));
+        if (inside) {
+          setSelectedFrame(inside.id);
+          setSelectedNote(null);
+          setSelectedEdge(null);
+        }
+      } else if (live.current.selection.size === 0 && live.current.inkSelection.size === 0) {
+        const rect = normalizeRect(g.origin, g.last);
+        const touched = present.frames.findLast((f) => intersects(f, rect));
+        if (touched) {
+          setSelectedFrame(touched.id);
+          setSelectedNote(null);
+          setSelectedEdge(null);
+        }
+      }
+    }
     if (g.kind === "draw") {
       showSnap(NO_HITS);
       const to = g.endHit?.target;
@@ -2080,6 +2110,8 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     if (!g.moved) {
       const mark = state.present().marks.find((m) => m.id === g.id);
       setSelectedNote(mark ? noteKey(mark) : g.id);
+      setSelectedFrame(null);
+      setSelectedEdge(null);
       setSelection(new Set());
       setInkSelection(new Set());
       g.el?.focus({ preventScroll: true });
@@ -2426,7 +2458,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
         onDrop={onDrop}
       >
         <div ref={worldRef} className="world" style={{ transform: cameraTransform(camera) }}>
-          <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} />
+          <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} onDelete={onDeleteFrame} />
           <FrameLayer frames={agentFrames} selected={null} editing={null} z={camera.z} onRename={onRenameFrame} agent />
           <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} />
           <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined} style={{ "--z": camera.z } as CSSProperties}>
