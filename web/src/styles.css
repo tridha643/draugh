@@ -2329,17 +2329,19 @@ h4.x-md__heading {
 }
 .ws-rail {
   position: fixed;
-  top: 12px;
-  left: 12px;
+  top: 16px;
+  left: 16px;
   bottom: 64px;
   z-index: 14;
-  width: 236px;
+  /* Same 16px inset and width as the view controls below it, so the left column shares both edges. */
+  width: 237px;
   display: flex;
   flex-direction: column;
   padding: var(--overlay-pad);
   border: 0;
   border-radius: var(--overlay-radius);
-  background: var(--glass);
+  /* The largest overlay gets the thickest glass: cards passing under it must not smear through the board list. */
+  background: var(--glass-strong);
   backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
@@ -2438,7 +2440,7 @@ h4.x-md__heading {
   border-radius: var(--overlay-inner-radius);
   background: transparent;
   color: var(--soft);
-  font: 500 11px/1 var(--sans);
+  font: 400 11px/1 var(--mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   text-align: left;

@@ -25,7 +25,10 @@ void main() {
 }
 `;
 
-/** The Bayer-8 sine wave: a 162° crest drifting across the card with a slow cross-swell, dithered in 2px blocks. */
+/**
+ * The Bayer-8 sine wave: a 162° crest drifting across the card with a slow cross-swell, dithered in 2px blocks.
+ * Fill peaks at 34%, so the crest stays a stipple and never reaches the checkerboard that shimmers over card text.
+ */
 const FRAG_SRC = `
 precision mediump float;
 uniform float u_dpr;
@@ -41,7 +44,7 @@ void main() {
   float t = u_time * 1.6;
   float w1 = 0.5 + 0.5 * sin(dot(pos, dir1) * 0.0172 - t);
   float w2 = 0.5 + 0.5 * sin(dot(pos, dir2) * 0.0108 + t * 0.37);
-  float density = (w1 * 0.8 + w2 * 0.2) * 0.42;
+  float density = (w1 * 0.8 + w2 * 0.2) * 0.34;
   float threshold = texture2D(u_bayer, (mod(blockIdx, 8.0) + 0.5) / 8.0).r;
   gl_FragColor = vec4(u_color, step(threshold, density));
 }
