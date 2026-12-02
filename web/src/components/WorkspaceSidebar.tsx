@@ -1,6 +1,6 @@
-import { memo, useRef, useState, type ReactElement } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { DEFAULT_BOARD_ID } from "../engine/boardSync";
-import { DEFAULT_PROJECT_ID, type BoardSummary, type ProjectGroup } from "../engine/workspace";
+import { DEFAULT_PROJECT_ID, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
 import { Icon, type IconName } from "./icons";
 
 type Editing =
@@ -68,6 +68,7 @@ function RowButton({ icon, label, onClick, disabled = false }: { readonly icon: 
 
 interface BoardRowProps {
   readonly board: BoardSummary;
+  readonly projectLabel?: string;
   readonly active: boolean;
   readonly renaming: boolean;
   readonly onSelect: (id: string) => void;
@@ -77,7 +78,7 @@ interface BoardRowProps {
   readonly onDelete: (id: string) => void;
 }
 
-function BoardRow({ board, active, renaming, onSelect, onRename, onCommitRename, onSettle, onDelete }: BoardRowProps): ReactElement {
+function BoardRow({ board, projectLabel, active, renaming, onSelect, onRename, onCommitRename, onSettle, onDelete }: BoardRowProps): ReactElement {
   if (renaming) {
     return (
       <li className="ws-board" data-editing="">
@@ -88,7 +89,10 @@ function BoardRow({ board, active, renaming, onSelect, onRename, onCommitRename,
   return (
     <li className="ws-board" data-board-id={board.id} data-active={active || undefined} data-settled={board.settled || undefined}>
       <button type="button" className="ws-board__open" aria-current={active ? "page" : undefined} onClick={() => onSelect(board.id)} onDoubleClick={() => onRename(board.id)}>
-        <span className="ws-board__name">{board.name}</span>
+        <span className="ws-board__label">
+          <span className="ws-board__name">{board.name}</span>
+          {projectLabel && <span className="ws-board__project">{projectLabel}</span>}
+        </span>
         <span className="ws-board__count" aria-label={`${board.cardCount} cards, ${board.openMarks} open marks`}>
           {board.cardCount}
           {board.openMarks > 0 && <span className="ws-board__marks">{board.openMarks}</span>}
@@ -118,9 +122,8 @@ interface ProjectSectionProps extends Omit<WorkspaceSidebarProps, "groups" | "op
 }
 
 function ProjectSection({ group, editing, setEditing, activeBoardId, onSelect, onRenameProject, onDeleteProject, onCreateBoard, onRenameBoard, onSettle, onDeleteBoard }: ProjectSectionProps): ReactElement {
-  const { project, active, settled } = group;
+  const { project, active } = group;
   const [collapsed, setCollapsed] = useState(false);
-  const [settledOpen, setSettledOpen] = useState(false);
   const renamingProject = editing?.kind === "rename-project" && editing.id === project.id;
   const addingBoard = editing?.kind === "new-board" && editing.projectId === project.id;
   const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
@@ -193,27 +196,24 @@ function ProjectSection({ group, editing, setEditing, activeBoardId, onSelect, o
             </div>
           )}
           {active.length === 0 && !addingBoard && <p className="ws-empty">No active boards</p>}
-          {settled.length > 0 && (
-            <div className="ws-settled">
-              <button type="button" className="ws-settled__toggle" aria-expanded={settledOpen} onClick={() => setSettledOpen((o) => !o)}>
-                <span className="ws-chevron" data-collapsed={!settledOpen || undefined}>
-                  <Icon name="tuck" size={12} />
-                </span>
-                Settled ({settled.length})
-              </button>
-              {settledOpen && <ul className="ws-boards">{settled.map(row)}</ul>}
-            </div>
-          )}
         </>
       )}
     </section>
   );
 }
 
-/** Left rail of projects and boards: active boards up top, settled ones tucked under each project's `Settled (N)`. */
+/** Left rail of projects and boards: active boards by project up top, every settled board across all projects in one `Settled (N)` section below. */
 export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceSidebarProps): ReactElement {
-  const { groups, open, onToggle, onCreateProject } = props;
+  const { groups, activeBoardId, open, onToggle, onCreateProject, onSelect, onRenameBoard, onSettle, onDeleteBoard } = props;
   const [editing, setEditing] = useState<Editing | null>(null);
+  const allSettled = useMemo(() => settledBoards(groups), [groups]);
+  const [settledOpen, setSettledOpen] = useState(false);
+  const activeIsSettled = allSettled.some(({ board }) => board.id === activeBoardId);
+  useEffect(() => {
+    if (activeIsSettled) setSettledOpen(true);
+  }, [activeBoardId, activeIsSettled]);
+  const showProjectTag = groups.length > 1;
+  const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
   if (!open) {
     return (
       <button type="button" className="ws-toggle" data-sidebar-toggle="" title={TOGGLE_LABEL} aria-label={TOGGLE_LABEL} aria-expanded={false} onClick={onToggle}>
@@ -246,6 +246,37 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
         {groups.map((group) => (
           <ProjectSection key={group.project.id} {...props} group={group} editing={editing} setEditing={setEditing} />
         ))}
+        {allSettled.length > 0 && (
+          <section className="ws-settled" data-settled-section="">
+            <button type="button" className="ws-settled__toggle" aria-expanded={settledOpen} onClick={() => setSettledOpen((o) => !o)}>
+              <span className="ws-chevron" data-collapsed={!settledOpen || undefined}>
+                <Icon name="tuck" size={12} />
+              </span>
+              Settled ({allSettled.length})
+            </button>
+            {settledOpen && (
+              <ul className="ws-boards">
+                {allSettled.map(({ board, projectName }) => (
+                  <BoardRow
+                    key={board.id}
+                    board={board}
+                    projectLabel={showProjectTag ? projectName : undefined}
+                    active={board.id === activeBoardId}
+                    renaming={renamingBoard === board.id}
+                    onSelect={onSelect}
+                    onRename={(id) => setEditing(id === null ? null : { kind: "rename-board", id })}
+                    onCommitRename={(id, name) => {
+                      setEditing(null);
+                      onRenameBoard(id, name);
+                    }}
+                    onSettle={onSettle}
+                    onDelete={onDeleteBoard}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
     </nav>
   );

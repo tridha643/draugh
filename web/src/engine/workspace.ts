@@ -65,6 +65,11 @@ export function toWorkspace(v: unknown): Workspace | null {
   };
 }
 
+export interface SettledBoardItem {
+  readonly board: BoardSummary;
+  readonly projectName: string;
+}
+
 /** Projects in registry order, each with its active and settled boards; `hidden` boards (pending delete) drop out. */
 export function projectGroups(ws: Workspace, hidden: ReadonlySet<string> = new Set()): ProjectGroup[] {
   const visible = ws.boards.filter((b) => !hidden.has(b.id));
@@ -74,6 +79,11 @@ export function projectGroups(ws: Workspace, hidden: ReadonlySet<string> = new S
       const own = visible.filter((b) => b.projectId === project.id);
       return { project, active: own.filter((b) => !b.settled), settled: own.filter((b) => b.settled) };
     });
+}
+
+/** Every settled board across all visible projects, flattened into one list in project order. */
+export function settledBoards(groups: readonly ProjectGroup[]): SettledBoardItem[] {
+  return groups.flatMap(({ project, settled }) => settled.map((board) => ({ board, projectName: project.name })));
 }
 
 export const patchBoard = (ws: Workspace, id: string, patch: Partial<BoardSummary>): Workspace => ({

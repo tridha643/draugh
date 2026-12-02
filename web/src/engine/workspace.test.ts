@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialBoardId, patchBoard, projectGroups, searchWithBoard, sidebarOpenDefault, toWorkspace, type Workspace } from "./workspace";
+import { initialBoardId, patchBoard, projectGroups, searchWithBoard, settledBoards, sidebarOpenDefault, toWorkspace, type Workspace } from "./workspace";
 
 const board = (id: string, projectId: string, settled = false) => ({ id, projectId, name: id, settled, cardCount: 1, openMarks: 0 });
 
@@ -36,6 +36,29 @@ describe("workspace", () => {
     ]);
     expect(projectGroups(ws, new Set(["retry-flow"]))[1]?.active).toEqual([]);
     expect(projectGroups(ws, new Set(["project:auth"])).map((g) => g.project.id)).toEqual(["default"]);
+  });
+
+  it("collects settled boards across all visible projects into one unified list", () => {
+    const multi: Workspace = {
+      projects: [
+        { id: "default", name: "Default" },
+        { id: "auth", name: "Auth" },
+        { id: "billing", name: "Billing" },
+      ],
+      boards: [
+        board("main", "default"),
+        board("archive-1", "default", true),
+        board("retry-flow", "auth"),
+        board("old", "auth", true),
+        board("legacy-pay", "billing", true),
+      ],
+    };
+    expect(settledBoards(projectGroups(multi)).map((s) => [s.board.id, s.projectName])).toEqual([
+      ["archive-1", "Default"],
+      ["old", "Auth"],
+      ["legacy-pay", "Billing"],
+    ]);
+    expect(settledBoards(projectGroups(multi, new Set(["old", "project:billing"]))).map((s) => s.board.id)).toEqual(["archive-1"]);
   });
 
   it("patches one board", () => {
