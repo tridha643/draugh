@@ -63,6 +63,7 @@ describe("control/workspace", () => {
     expect(await workspace.view(reader)).toEqual({
       projects: [{ id: "default", name: "Default", createdAt: "2026-01-15T10:00:00.000Z" }],
       boards: [expect.objectContaining({ id: "main", cardCount: 1, openMarks: 0, settled: false })],
+      palette: "night",
     });
     await expect(workspace.view({ ...reader, scopes: new Set() })).rejects.toMatchObject({ _tag: "ForbiddenError" });
   });
@@ -277,5 +278,45 @@ describe("control/workspace", () => {
       _tag: "InternalError",
     });
     expect((await workspace.view(reader)).projects.map((p) => p.id)).toEqual(["default"]);
+  });
+
+  it("persists palette changes across the workspace, new boards, restarts, and project deletes", async () => {
+    const mainGit = makeFakeGitStore({ palette: "peach" });
+    const store = makeFakeWorkspaceStore();
+    const makeLayer = () =>
+      Layer.mergeAll(
+        mainGit.layer,
+        makeFakeCapture().layer,
+        makeFakeEventBus().layer,
+        makeFakeHydrator([]).layer,
+        makeFakeLinter().layer,
+        makeFakeAuthStore().layer,
+        Layer.succeed(WorkspaceStore, store.shape),
+      );
+    const { workspace } = runWorkspace(makeLayer());
+    // Before any setPalette, workspace and newly created boards inherit main's palette.
+    expect((await workspace.view(reader)).palette).toBe("peach");
+    const first = await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "First" }, humanCaller);
+    expect((await (await workspace.board(first.id)).snapshot({}, reader)).palette).toBe("peach");
+    // Agent setPalette is rejected without touching workspace.json.
+    await expect(workspace.main.setPalette({ palette: "light" }, agentCaller)).rejects.toMatchObject({
+      _tag: "ForbiddenError",
+    });
+    expect(store.registry().palette).toBeUndefined();
+    // Human setPalette persists to workspace.json and applies across existing + newly created boards.
+    const firstBoard = await workspace.board(first.id);
+    await firstBoard.setPalette({ palette: "black" }, humanCaller);
+    expect(store.registry().palette).toBe("black");
+    expect((await workspace.view(reader)).palette).toBe("black");
+    expect((await workspace.main.snapshot({}, reader)).palette).toBe("black");
+    // Project delete preserves persisted palette.
+    const proj = await workspace.createProject({ name: "Temp" }, humanCaller);
+    await workspace.deleteProject(proj.id, humanCaller);
+    expect(store.registry().palette).toBe("black");
+    // New board created after restart inherits the persisted workspace palette.
+    const restarted = runWorkspace(makeLayer()).workspace;
+    const second = await restarted.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Second" }, agentCaller);
+    expect((await (await restarted.board(second.id)).snapshot({}, reader)).palette).toBe("black");
+    expect((await restarted.view(reader)).palette).toBe("black");
   });
 });

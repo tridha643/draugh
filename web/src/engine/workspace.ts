@@ -1,4 +1,5 @@
-import { API_BASE, DEFAULT_BOARD_ID } from "./boardSync";
+import type { Palette } from "../types";
+import { API_BASE, DEFAULT_BOARD_ID, isPalette } from "./boardSync";
 
 export interface ProjectRecord {
   readonly id: string;
@@ -17,6 +18,7 @@ export interface BoardSummary {
 export interface Workspace {
   readonly projects: readonly ProjectRecord[];
   readonly boards: readonly BoardSummary[];
+  readonly palette?: Palette | null;
 }
 
 export interface ProjectGroup {
@@ -55,7 +57,12 @@ function toBoard(v: unknown): BoardSummary[] {
 /** `GET /v1/workspace` body, or null when it is not a workspace at all. */
 export function toWorkspace(v: unknown): Workspace | null {
   if (!isObj(v) || !Array.isArray(v.projects) || !Array.isArray(v.boards)) return null;
-  return { projects: v.projects.flatMap(toProject), boards: v.boards.flatMap(toBoard) };
+  const palette = isPalette(v.palette) ? v.palette : null;
+  return {
+    projects: v.projects.flatMap(toProject),
+    boards: v.boards.flatMap(toBoard),
+    ...(palette ? { palette } : {}),
+  };
 }
 
 /** Projects in registry order, each with its active and settled boards; `hidden` boards (pending delete) drop out. */

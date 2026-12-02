@@ -242,9 +242,15 @@ interface WrittenFile {
   readonly content: string;
 }
 
-const loadInitialState = async (boardDir: string, boardPath: string, idempotencyPath: string, head: string | null) => {
+const loadInitialState = async (
+  boardDir: string,
+  boardPath: string,
+  idempotencyPath: string,
+  head: string | null,
+  defaultPalette: Palette,
+) => {
   const [board, idempotency] = await Promise.all([
-    readJsonFileAsync(boardPath, BoardFile, EMPTY_BOARD),
+    readJsonFileAsync(boardPath, BoardFile, { ...EMPTY_BOARD, palette: defaultPalette }),
     readJsonFileAsync(idempotencyPath, IdempotencyFile, {}),
   ]);
   const entries = await Promise.all(
@@ -281,7 +287,10 @@ const detachOrphanedMarks = (before: BoardFile, delta: CommitDelta): CommitDelta
 };
 
 /** Local git working tree at `boardDir`: card bodies in `cards/`, layout in `board.json`, one commit per mutation. */
-export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStoreShape, InternalError> =>
+export const makeGitBoardStore = (
+  boardDir: string,
+  defaultPalette: Palette = "night",
+): Effect.Effect<GitBoardStoreShape, InternalError> =>
   Effect.gen(function* () {
     const boardPath = join(boardDir, "board.json");
     const idempotencyPath = join(boardDir, "idempotency.json");
@@ -330,7 +339,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       ),
     );
     let state: StoreState = yield* Effect.tryPromise({
-      try: () => loadInitialState(boardDir, boardPath, idempotencyPath, head),
+      try: () => loadInitialState(boardDir, boardPath, idempotencyPath, head, defaultPalette),
       catch: internal("cannot load board state"),
     });
     let cachedSnapshot: BoardState | null = null;

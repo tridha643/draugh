@@ -8,6 +8,7 @@ import {
   DEFAULT_BOARD_ID,
   DEFAULT_PROJECT_ID,
   UpdateBoardRequest,
+  WorkspaceRegistry,
   applyBoardPatch,
   boardSummaryView,
   newBoardId,
@@ -79,6 +80,14 @@ describe("domain/workspace", () => {
     expect(decode({ name: "x".repeat(80) })._tag).toBe("Some");
     for (const name of ["", " Auth", "Auth ", "x".repeat(81)]) expect(decode({ name })._tag).toBe("None");
     expect(Schema.decodeUnknownOption(UpdateBoardRequest)({ settled: "yes" })._tag).toBe("None");
+  });
+
+  it("decodes workspace registries with or without a persisted palette and rejects unknown palettes", () => {
+    const decode = Schema.decodeUnknownOption(WorkspaceRegistry);
+    const seeded = seedRegistry(FIXED_NOW);
+    expect(decode(seeded)._tag).toBe("Some");
+    expect(decode({ ...seeded, palette: "peach" })._tag).toBe("Some");
+    expect(decode({ ...seeded, palette: "neon" })._tag).toBe("None");
   });
 
   it("settles, reopens, renames, and moves boards", () => {

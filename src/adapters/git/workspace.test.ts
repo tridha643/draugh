@@ -49,9 +49,10 @@ describe("adapters/git/workspace", () => {
     const dir = tempBoard();
     const store = makeWorkspaceStore({ boardDir: dir, fetchImpl: failing });
     const scope = await run(Scope.make());
-    const ports = await run(Scope.provide(scope)(store.openBoard(bid("retry-flow"))));
+    const ports = await run(Scope.provide(scope)(store.openBoard(bid("retry-flow"), "peach")));
     const boardDir = join(dir, "boards", "retry-flow");
     expect(existsSync(join(boardDir, ".git"))).toBe(true);
+    expect((await run(ports.store.snapshot())).palette).toBe("peach");
     await run(
       ports.store.commitCard({
         id: cid("plan"),

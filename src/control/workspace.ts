@@ -1,6 +1,6 @@
 import { Context, Effect, Exit, PubSub, Scope, Semaphore, Stream } from "effect";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
-import type { InstanceId } from "../domain/board.ts";
+import type { InstanceId, Palette } from "../domain/board.ts";
 import {
   DEFAULT_BOARD_ID,
   DEFAULT_PROJECT_ID,
@@ -98,14 +98,41 @@ export const makeWorkspaceHandlers = (
     const boards = new Map<BoardId, OpenBoard>();
     let registry: WorkspaceRegistry = yield* storage.read();
 
+    const persist = (next: WorkspaceRegistry, caller: Caller) =>
+      Effect.andThen(
+        Effect.tap(storage.write(next), () =>
+          Effect.sync(() => {
+            registry = next;
+          }),
+        ),
+        PubSub.publish(signals, caller.instance),
+      );
+
+    const runPromise = Effect.runPromiseWith(context);
+    const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(lock.withPermits(1)(effect));
+
     const bind = (ports: BoardPorts, scope: Scope.Closeable | null): Effect.Effect<OpenBoard> => {
+      const store: GitBoardStoreShape = {
+        ...ports.store,
+        snapshot: () =>
+          Effect.map(ports.store.snapshot(), (state) =>
+            registry.palette === undefined ? state : { ...state, palette: registry.palette },
+          ),
+      };
       const boardContext = Context.add(
-        Context.add(context, GitBoardStore, ports.store),
+        Context.add(context, GitBoardStore, store),
         EventBus,
         linkBus(ports.bus, signals),
       );
       return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts), boardContext), (handlers) => ({
-        handlers,
+        handlers: {
+          ...handlers,
+          setPalette: async (req, caller) => {
+            const out = await handlers.setPalette(req, caller);
+            await run(Effect.suspend(() => persist({ ...registry, palette: req.palette }, caller)));
+            return out;
+          },
+        },
         store: ports.store,
         scope,
       }));
@@ -114,9 +141,15 @@ export const makeWorkspaceHandlers = (
     const main = yield* bind({ store: Context.get(context, GitBoardStore), bus: Context.get(context, EventBus) }, null);
     boards.set(DEFAULT_BOARD_ID, main);
 
+    const currentPalette = (): Effect.Effect<Palette, InternalError> =>
+      registry.palette !== undefined
+        ? Effect.succeed(registry.palette)
+        : Effect.map(main.store.snapshot(), (state) => state.palette);
+
     const openBoard = Effect.fn(function* (id: BoardId) {
       const scope = yield* Scope.fork(root);
-      const ports = yield* storage.openBoard(id).pipe(
+      const palette = yield* currentPalette();
+      const ports = yield* storage.openBoard(id, palette).pipe(
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
@@ -142,16 +175,6 @@ export const makeWorkspaceHandlers = (
     const summary = (record: BoardRecord) =>
       Effect.flatMap(ensureOpen(record.id), (open) =>
         Effect.map(open.store.snapshot(), (state) => boardSummaryView(record, state)),
-      );
-
-    const persist = (next: WorkspaceRegistry, caller: Caller) =>
-      Effect.andThen(
-        Effect.tap(storage.write(next), () =>
-          Effect.sync(() => {
-            registry = next;
-          }),
-        ),
-        PubSub.publish(signals, caller.instance),
       );
 
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
@@ -185,7 +208,10 @@ export const makeWorkspaceHandlers = (
         return yield* badRequest(`Project ${id} holds board main; move it to another project first.`);
       }
       const projects = registry.projects.filter((project) => project.id !== id);
-      yield* persist({ projects, boards: registry.boards.filter((board) => board.projectId !== id) }, caller);
+      yield* persist(
+        { ...registry, projects, boards: registry.boards.filter((board) => board.projectId !== id) },
+        caller,
+      );
       yield* dropBoards(owned);
       return { deleted: true as const };
     });
@@ -236,11 +262,12 @@ export const makeWorkspaceHandlers = (
 
     const view = Effect.fn(function* (caller: Caller) {
       yield* requireScope(caller, "read");
-      return { projects: registry.projects, boards: yield* Effect.forEach(registry.boards, summary) };
+      return {
+        projects: registry.projects,
+        boards: yield* Effect.forEach(registry.boards, summary),
+        palette: yield* currentPalette(),
+      };
     });
-
-    const runPromise = Effect.runPromiseWith(context);
-    const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(lock.withPermits(1)(effect));
 
     return {
       main: main.handlers,

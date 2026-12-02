@@ -76,13 +76,15 @@ export function useBoardState(
   onLoaded: (board: Board) => void,
   onFocus?: (target: FocusTarget) => void,
   onWorkspaceChange?: () => void,
+  workspacePalette?: Palette | null,
+  onPaletteChange?: (palette: Palette) => void,
 ) {
   const client = useMemo(() => new DeskClient(undefined, boardId), [boardId]);
   const [history, setHistoryState] = useState<History<Board>>(() => createHistory(EMPTY));
   const historyRef = useRef(history);
   const [draft, setDraftState] = useState<Board | null>(null);
   const draftRef = useRef<Board | null>(null);
-  const [palette, setPaletteState] = useState<Palette>(storedPalette);
+  const [palette, setPaletteState] = useState<Palette>(() => workspacePalette ?? storedPalette());
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const draggingRef = useRef<ReadonlySet<string>>(new Set());
   const loadedRef = useRef(onLoaded);
@@ -91,6 +93,8 @@ export function useBoardState(
   focusRef.current = onFocus;
   const workspaceRef = useRef(onWorkspaceChange);
   workspaceRef.current = onWorkspaceChange;
+  const paletteChangeRef = useRef(onPaletteChange);
+  paletteChangeRef.current = onPaletteChange;
   /** Cards an agent wrote in the last `AGENT_WRITE_GLOW_MS`; SSE never echoes this browser's own writes. */
   const [agentWrites, setAgentWrites] = useState<ReadonlySet<string>>(() => new Set());
   const glowTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -416,6 +420,10 @@ export function useBoardState(
   }, [client, onEvent, reload]);
 
   useEffect(() => {
+    if (workspacePalette) setPaletteState(workspacePalette);
+  }, [workspacePalette]);
+
+  useEffect(() => {
     document.documentElement.dataset.palette = palette;
     postPalette(palette);
     try {
@@ -427,6 +435,12 @@ export function useBoardState(
 
   const choosePalette = useCallback((p: Palette) => {
     setPaletteState(p);
+    paletteChangeRef.current?.(p);
+    try {
+      localStorage.setItem(PALETTE_KEY, p);
+    } catch {
+      /* private mode: palette just won't persist */
+    }
     void client.setPalette(p);
   }, [client]);
 

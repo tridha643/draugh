@@ -1,4 +1,5 @@
 import { Context, type Effect, type Scope } from "effect";
+import type { Palette } from "../domain/board.ts";
 import type { BoardId, WorkspaceRegistry } from "../domain/workspace.ts";
 import type { InternalError } from "./errors.ts";
 import type { EventBusShape } from "./events.ts";
@@ -16,8 +17,8 @@ export interface WorkspaceStoreShape {
   readonly read: () => Effect.Effect<WorkspaceRegistry, InternalError>;
   /** Atomic replace. */
   readonly write: (registry: WorkspaceRegistry) => Effect.Effect<void, InternalError>;
-  /** Opens (creating when absent) a board's store and bus; both close with the scope. */
-  readonly openBoard: (id: BoardId) => Effect.Effect<BoardPorts, InternalError, Scope.Scope>;
+  /** Opens (creating when absent, seeded with `defaultPalette`) a board's store and bus; both close with the scope. */
+  readonly openBoard: (id: BoardId, defaultPalette?: Palette) => Effect.Effect<BoardPorts, InternalError, Scope.Scope>;
   /** Removes a closed board's storage; a no-op when nothing is stored. */
   readonly dropBoard: (id: BoardId) => Effect.Effect<void, InternalError>;
 }

@@ -369,6 +369,7 @@ export const makeFakeGitStore = (
     readonly canvasShapes?: ReadonlyArray<CanvasShape>;
     readonly canvasFrames?: ReadonlyArray<CanvasFrame>;
     readonly agentPrimitives?: ReadonlyArray<AgentPrimitive>;
+    readonly palette?: Palette;
   } = {},
 ): FakeGitStore => {
   const cards = seed.cards ?? [];
@@ -376,7 +377,7 @@ export const makeFakeGitStore = (
   const state: GitState = {
     seq: Math.max(0, ...cards.map((c) => c.seq), ...marks.map((m) => m.seq)),
     head: null,
-    palette: "night",
+    palette: seed.palette ?? "night",
     markCounter: marks.length,
     edges: seed.edges ?? [],
     agentPrimitives: seed.agentPrimitives ?? [],
@@ -694,9 +695,12 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
       Effect.sync(() => {
         registry = next;
       }),
-    openBoard: (id) =>
+    openBoard: (id, defaultPalette) =>
       Effect.gen(function* () {
-        const ports = boards.get(id) ?? { store: makeFakeGitStore().shape, bus: makeFakeEventBus().shape };
+        const ports = boards.get(id) ?? {
+          store: makeFakeGitStore(defaultPalette === undefined ? {} : { palette: defaultPalette }).shape,
+          bus: makeFakeEventBus().shape,
+        };
         boards.set(id, ports);
         opened.push(id);
         yield* Effect.addFinalizer(() => Effect.sync(() => closed.push(id)));

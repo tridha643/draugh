@@ -43,9 +43,9 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
         try: () => writeRegistry(path, registry),
         catch: (cause) => new InternalError({ message: "cannot write workspace.json", cause }),
       }),
-    openBoard: (id) =>
+    openBoard: (id, defaultPalette) =>
       Effect.all({
-        store: makeGitBoardStore(dirOf(id)),
+        store: makeGitBoardStore(dirOf(id), defaultPalette),
         bus: makeEventBus({ boardDir: dirOf(id), fetchImpl: opts.fetchImpl }),
       }),
     dropBoard: (id) =>

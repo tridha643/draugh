@@ -785,7 +785,7 @@ export class DeskClient {
   }
 
   setPalette(palette: Palette): Promise<unknown> {
-    return this.send("/v1/board/palette", "PUT", { palette });
+    return this.send("/v1/board/palette", "PUT", { palette }, undefined, true);
   }
 
   async cardHistory(card: Card): Promise<Revision[]> {

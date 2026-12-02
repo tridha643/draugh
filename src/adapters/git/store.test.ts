@@ -478,6 +478,15 @@ describe("adapters/git/store", () => {
     expect(await run(store.snapshot())).toMatchObject({ palette: "light", seq: 1 });
   });
 
+  it("seeds a fresh board with defaultPalette without overriding an existing board.json palette", async () => {
+    const dir = tempBoard();
+    const fresh = await run(makeGitBoardStore(dir, "peach"));
+    expect((await run(fresh.snapshot())).palette).toBe("peach");
+    await run(fresh.commitCard(input()));
+    const reopened = await run(makeGitBoardStore(dir, "light"));
+    expect((await run(reopened.snapshot())).palette).toBe("peach");
+  });
+
   it("connects and disconnects one edge per commit, skipping no-ops, and survives reload", async () => {
     const dir = tempBoard();
     const store = await open(dir);

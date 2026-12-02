@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { App } from "./App";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { DEFAULT_BOARD_ID } from "./engine/boardSync";
+import type { Palette } from "./types";
 import {
   ACTIVE_BOARD_KEY,
   SEED_WORKSPACE,
@@ -60,6 +61,7 @@ export function Desk(): ReactElement {
   const [open, setOpen] = useState(() => sidebarOpenDefault(readStored(SIDEBAR_KEY), innerWidth));
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const [toast, setToast] = useState<Toast | null>(null);
+  const [workspacePalette, setWorkspacePalette] = useState<Palette | null>(null);
   const pendingRef = useRef(new Map<string, PendingDelete>());
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -72,6 +74,7 @@ export function Desk(): ReactElement {
     const next = await client.load();
     if (next === null) return;
     setWorkspace(next);
+    if (next.palette) setWorkspacePalette(next.palette);
     setLoaded(true);
   }, [client]);
 
@@ -226,7 +229,13 @@ export function Desk(): ReactElement {
 
   return (
     <>
-      <App key={boardId} boardId={boardId} onWorkspaceChange={onWorkspaceChange} />
+      <App
+        key={boardId}
+        boardId={boardId}
+        workspacePalette={workspacePalette}
+        onPaletteChange={setWorkspacePalette}
+        onWorkspaceChange={onWorkspaceChange}
+      />
       <WorkspaceSidebar
         groups={groups}
         activeBoardId={boardId}

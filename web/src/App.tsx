@@ -163,7 +163,7 @@ import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
-import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Point, RoughKind, Tool } from "./types";
+import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
 import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -603,11 +603,15 @@ const lineIdsIn = (ink: readonly InkShape[], ids: ReadonlySet<string>): Set<stri
 interface AppProps {
   /** Fixed for the life of this instance; switching boards remounts the whole canvas. */
   readonly boardId: string;
+  /** Workspace-wide palette synced from `GET /v1/workspace` (cross-board live updates). */
+  readonly workspacePalette?: Palette | null;
+  /** Keeps the workspace shell in sync immediately when the local human picks a palette. */
+  readonly onPaletteChange?: (palette: Palette) => void;
   /** A `workspace.updated` event arrived on this board's stream. */
   readonly onWorkspaceChange?: () => void;
 }
 
-export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
+export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceChange }: AppProps): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
   const rootRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
     left: 0,
@@ -798,7 +802,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     [applyCamera, boardId, fitTo],
   );
 
-  const state = useBoardState(boardId, restoreCamera, onFocusEvent, onWorkspaceChange);
+  const state = useBoardState(boardId, restoreCamera, onFocusEvent, onWorkspaceChange, workspacePalette, onPaletteChange);
   const { board, client } = state;
   const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes });
   live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes };

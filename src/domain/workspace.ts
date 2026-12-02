@@ -1,6 +1,6 @@
 import { Option, Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "./api.ts";
-import type { BoardState } from "./board.ts";
+import { Palette, type BoardState } from "./board.ts";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MAX_NAME_CHARS = 80;
@@ -36,10 +36,12 @@ const BoardRecord = Schema.Struct({
 });
 export type BoardRecord = typeof BoardRecord.Type;
 
-/** `.board/workspace.json`: every project and board, persisted outside the main board's git history. */
+/** `.board/workspace.json`: every project, board, and the persisted workspace palette. */
 export const WorkspaceRegistry = Schema.Struct({
   projects: Schema.Array(ProjectRecord),
   boards: Schema.Array(BoardRecord),
+  /** Last palette chosen by a human; absent in registries written before workspace-wide palette sync. */
+  palette: Schema.optionalKey(Palette),
 });
 export type WorkspaceRegistry = typeof WorkspaceRegistry.Type;
 
@@ -57,6 +59,7 @@ export interface BoardSummaryView {
 export interface WorkspaceView {
   readonly projects: ReadonlyArray<ProjectRecord>;
   readonly boards: ReadonlyArray<BoardSummaryView>;
+  readonly palette: Palette;
 }
 
 /** `POST /v1/projects` / `create_project`. */

@@ -12,11 +12,19 @@ const ws: Workspace = {
 };
 
 describe("workspace", () => {
-  it("parses GET /v1/workspace, dropping malformed rows", () => {
-    expect(toWorkspace({ projects: [{ id: "auth" }, 3], boards: [{ id: "x", projectId: "auth", settled: true, cardCount: "2" }, { id: "y" }] })).toEqual({
+  it("parses GET /v1/workspace, dropping malformed rows and invalid palettes", () => {
+    expect(
+      toWorkspace({
+        projects: [{ id: "auth" }, 3],
+        boards: [{ id: "x", projectId: "auth", settled: true, cardCount: "2" }, { id: "y" }],
+        palette: "peach",
+      }),
+    ).toEqual({
       projects: [{ id: "auth", name: "auth" }],
       boards: [{ id: "x", projectId: "auth", name: "x", settled: true, cardCount: 0, openMarks: 0 }],
+      palette: "peach",
     });
+    expect(toWorkspace({ projects: [], boards: [], palette: "neon" })).toEqual({ projects: [], boards: [] });
     expect(toWorkspace({ projects: [] })).toBeNull();
     expect(toWorkspace(null)).toBeNull();
   });
