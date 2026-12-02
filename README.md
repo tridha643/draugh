@@ -1,0 +1,134 @@
+# draugh
+
+A local-first infinite canvas where coding agents place live HTML, Markdown, diffs, Mermaid
+diagrams, images and X posts as git-versioned cards. You review them with Excalidraw-style
+tools: pen, shapes, text, sticky notes, magnetic arrows, and a DOM element picker that pins a
+note to one element inside a live card. Your marks flow back to the agent over MCP, HTTP and
+SSE, and the agent answers with a new card version in place. One Effect v4 server owns the
+`.board/` git store, and HTML cards run in an isolated, CSP-locked sandbox origin.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img width="100%" alt="Draugh board in the Cream Peach palette: a Retry Architecture Markdown card with a table, highlighted code and a Mermaid flowchart, connected by a curved arrow to a retry.ts diff card with a butter sticky note #m1 beside it, and a live HTML metrics card below" src="docs/draugh-board.png">
+    </td>
+    <td width="50%" valign="top">
+      <img width="100%" alt="The same board in the Night Indigo palette with the DOM element picker active on the live HTML metrics card, outlining one stat element and labeling its selector" src="docs/draugh-review.png">
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <img width="100%" alt="Animated demo: an agent publishes a v1 Markdown card with a Mermaid diagram, the human drops sticky note #m1 saying cap retries at 3 and add jitter, resizes it, draws a rectangle and a magnetic arrow that snaps to the card's ports, then the agent writes v2 over MCP and the card updates live" src="docs/draugh-demo.gif">
+    </td>
+  </tr>
+</table>
+
+Needs Node 24+ and pnpm.
+
+## Quick start
+
+```sh
+git clone https://github.com/tridha643/draugh && cd draugh
+pnpm install && pnpm web:install
+pnpm web:build
+pnpm serve            # UI + API on http://127.0.0.1:4242, sandbox on :4243
+```
+
+`serve` binds loopback by default and refuses wildcard hosts. To reach the board from other
+devices on your tailnet over HTTPS, put both ports behind Tailscale Serve:
+
+```sh
+tailscale serve --bg 4242
+tailscale serve --bg --https=4243 4243
+```
+
+## Agent setup (MCP & HTTP)
+
+Streamable HTTP MCP lives at `POST /mcp`. Agents enroll with a device code that a human
+approves, then send the token as a bearer header:
+
+```sh
+TOKEN=$(pnpm -s enroll claude@mac --url http://127.0.0.1:4242)   # waits for approval
+pnpm auth approve <code>        # the human, in another terminal
+claude mcp add --transport http draugh http://127.0.0.1:4242/mcp \
+  --header "Authorization: Bearer $TOKEN"
+```
+
+For a local agent, `pnpm mcp` runs the same tools over stdio.
+
+The 16 tools share one handler contract with the HTTP API:
+
+| Group | Tools |
+|---|---|
+| Board and cards | `board_snapshot`, `read_card`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide` |
+| Marks and crops | `list_marks`, `get_mark_crop`, `ack_mark` |
+| Canvas, edges, forks and viewport | `canvas_draw`, `connect_cards`, `fork_card`, `focus_viewport` |
+| X ingest | `ingest_x_posts` |
+
+Every write returns `userFeedback[]`: human marks the agent has not seen yet, delivered once.
+The same loop over plain HTTP:
+
+```sh
+H="Authorization: Bearer $TOKEN"
+curl -s -H "$H" 'http://127.0.0.1:4242/v1/marks?status=open'
+curl -s -X PUT -H "$H" -H "If-None-Match: *" -H "Idempotency-Key: plan-v1" \
+  -H "content-type: application/json" http://127.0.0.1:4242/v1/cards/plan \
+  -d '{"kind":"md","title":"Plan","content":"# Plan","baseVersion":null,"idempotencyKey":"plan-v1"}'
+curl -s -X POST -H "$H" -H "content-type: application/json" \
+  http://127.0.0.1:4242/v1/marks/m1/reply -d '{"status":"addressed"}'
+curl -sN -H "$H" http://127.0.0.1:4242/v1/stream    # SSE
+```
+
+`GET /llms.txt` is the agent quickstart, and `GET /guide` is the HTML design guide. The full
+contract is in [docs/api-contract.md](docs/api-contract.md).
+
+## Architecture
+
+```mermaid
+flowchart TD
+  agent["coding agent"] -->|"MCP /mcp · HTTP /v1"| server["Effect v4 server :4242"]
+  human["you, in the browser"] -->|"marks, frames, canvas"| server
+  server -->|"ds:validate, then git commit"| store[".board/ git store"]
+  server -->|"card bytes"| sandbox["CSP sandbox :4243 /s/:id"]
+  server -->|"SSE /v1/stream"| canvas["browser canvas"]
+  sandbox -->|"iframe, allow-scripts only"| canvas
+  canvas --> human
+```
+
+- **Git is the persistence layer.** Each card is one file under `.board/cards/`, and every
+  write is a commit with a SHA-256 `baseVersion` for optimistic concurrency. Frames, edges,
+  marks and canvas shapes live in `.board/board.json`, and the browser flushes pending edits
+  with `keepalive` requests on `pagehide`, so a reload or a hard restart loses nothing.
+- **HTML runs in an isolated origin.** `/s/:id` on `:4243` serves each card inside
+  `sandbox="allow-scripts"` with an explicit CSP and a CDN allowlist. The active palette
+  (`light`, `peach`, `black`, `night`) is injected as `--desk-*` variables and updates live.
+- **One rendering stack, one typeface.** Markdown cards render server-side through
+  `@pierre/words`, code through `@pierre/highlights`, Mermaid fences through `pele`, and
+  diffs through `@pierre/diffs`, all in Instrument Sans.
+- **The design linter talks only to agents.** `ds:validate` checks agent HTML against
+  `rules/tri-site.rules.json` before the commit and returns a `422` with `issues[]` and
+  `nextSteps[]`. Humans never see linter output.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/domain` | schemas, the handler contract, wire views, limits, env |
+| `src/ports` | interfaces for the git store, events, auth, capture, hydrator, linter |
+| `src/control` | card, mark, canvas, ingest and auth use cases |
+| `src/adapters` | `node:http` server and sandbox, MCP, git, events, Chromium capture, FxTwitter |
+| `web/src` | React canvas: engine, primitives, dock, Deep Dive |
+| `rules/` | `tri-site.rules.json`, the design system `ds:validate` enforces |
+| `docs/` | API contract, implementation plan, README media |
+
+## Develop
+
+```sh
+pnpm check            # tsgo, oxlint, oxfmt, fallow + architecture, vitest
+pnpm --dir web test   # canvas engine tests
+pnpm web:check        # web typecheck + production build
+pnpm mutate           # 100% mutation score on changed src/
+```
+
+Tests use temp boards and never touch `.board/`. Agents working on this repo should read
+[AGENTS.md](AGENTS.md).
