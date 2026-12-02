@@ -721,7 +721,7 @@ ${UNTRUSTED_CONTENT_FENCE}
 ## Canvas
 - POST /v1/cards/{id}/fork {idempotencyKey} places a variant to the right with a lineage edge.
 - GET /v1/annotations?cardId=&includeResolved= reads every mark, edge, canvas shape (with bounds), frame (with the cards and shapes inside), and agent primitive.
-- POST /v1/edges {from,to,style?,routing?,color?,bend?} connects (or restyles) two cards; bend {dx,dy} bends the curve, bend null clears it; DELETE /v1/edges {from,to} disconnects them.
+- POST /v1/edges {from,to,style?,routing?,color?,bend?} connects (or restyles) two cards as a tree edge (at most one parent per card, no cycles/backlinks; violations return 400); bend {dx,dy} bends the curve, bend null clears it; DELETE /v1/edges {from,to} disconnects them.
 - PATCH /v1/board/canvas {upsertShapes?,patchShapes?,deleteShapeIds?,upsertFrames?,patchFrames?,deleteFrameIds?} edits canvas shapes, arrows (startBinding/endBinding snap to card, shape, or frame ports), text, and frames in one commit.
 - POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
 - POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
@@ -769,4 +769,14 @@ Omit frame.h (or pass heightMode "auto") and the card height follows its content
 - html: 640px wide, 160-1400px tall; no line cap. An explicit frame.h is fixed. Keep content in normal flow.
 - x-post: 440px wide, up to 680px. image: aspect-matched, longest side <= 560px.
 - Read frames from board_snapshot before placing siblings so auto-grown cards never overlap.
+
+## Board layout, ordering, and tree rules
+Boards are ordered trees (forests), never tangled graphs with backlinks or crossing arrows:
+- Tree-only lineage (enforced by the API): every card has at most one parent (from -> to), with no cycles, backlinks, or multi-parent merge diamonds. Violations return 400 bad_request; disconnect the old parent before reparenting.
+- Numbered titles in tree pre-order: prefix titles (01 · ..., 02 · ..., or 03a · ... for branches) so reading order matches the tree hierarchy.
+- Single primary flow axis with uniform gutters (96-140px):
+  - Horizontal spine (preferred): place the main sequence left-to-right in one row (y = 60, x step = card.w + 120, e.g. 40, 720, 1400, 2080 for 560px md cards; 40, 800, 1560 for 640px html cards). Hang child branches below their parent (y = parent.y + maxRowH + 140, starting at parent.x, spaced by w + 120).
+  - Vertical spine (alternative): place the main sequence top-to-bottom in one column (x = 60, y step = card.h + 120) and hang child branches to the right of their parent.
+- Never wrap a sequential chain into a zig-zag grid where edges reverse direction or cut across intermediate cards.
+- Prefer routing: "straight" or "elbow" between adjacent tree neighbors so connectors stay clean and legible.
 `;

@@ -9,7 +9,13 @@ import type {
   ReadAnnotationsQuery,
   SetCanvasRequest,
 } from "../domain/api.ts";
-import { agentColorOf, type AgentPrimitive, type BoardState, type CardId } from "../domain/board.ts";
+import {
+  agentColorOf,
+  validateTreeEdgeAdditions,
+  type AgentPrimitive,
+  type BoardState,
+  type CardId,
+} from "../domain/board.ts";
 import { followBindings } from "../domain/canvas.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
 import {
@@ -30,7 +36,7 @@ const requireCard = (board: BoardState, id: CardId): Effect.Effect<void, NotFoun
     ? Effect.void
     : Effect.fail(new NotFoundError({ message: `card ${id} not found` }));
 
-/** Adds, restyles, or removes the `from -> to` lineage edge; both cards must exist and differ. */
+/** Adds, restyles, or removes the `from -> to` tree lineage edge; both cards must exist and keep the board a forest. */
 export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   if (req.from === req.to) {
@@ -44,6 +50,12 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
   yield* requireCard(board, req.from);
   yield* requireCard(board, req.to);
   const { action, ...edge } = req;
+  if (action !== "disconnect") {
+    const violation = validateTreeEdgeAdditions(board.edges, [edge]);
+    if (violation !== null) {
+      return yield* new BadRequestError({ message: violation.message, issues: [violation.issue] });
+    }
+  }
   const { edges, seq } = yield* store.setEdge(edge, action !== "disconnect", caller.instance);
   if (seq !== board.seq) yield* publishEvent("card.placed", caller, { seq, cardId: req.to, markId: null });
   const view: EdgesView = { edges, seq, userFeedback: yield* drainUserFeedback(caller) };

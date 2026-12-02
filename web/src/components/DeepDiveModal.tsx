@@ -1,12 +1,15 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
+import { createPortal } from "react-dom";
 import { parseBridgeMessage, runBridgeMessage } from "../engine/bridge";
 import { sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
+import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
 import { withPalette } from "../engine/fallbackBoard";
 import type { Card, InkPoint, InkShape, Palette } from "../types";
-import { borrowLiveFrame, contentHeights } from "../primitives/ArtifactCard";
+import { borrowLiveFrame } from "../primitives/ArtifactCard";
 import { useXPost, XReader } from "../primitives/XPostCard";
 import { strokePath } from "../primitives/InkLayer";
-import { IconButton } from "./icons";
+import { CardPickerMenu } from "./CardNavigator";
+import { Icon, IconButton } from "./icons";
 
 type ViewportMode = "desktop" | "mobile";
 const PEN_SIZE = 5;
@@ -71,23 +74,29 @@ function useFocusTrap(ref: RefObject<HTMLElement | null>): void {
 
 interface DeepDiveModalProps {
   readonly card: Card;
+  readonly ordered: readonly OrderedCard[];
+  readonly openMarks?: ReadonlyMap<string, number>;
   readonly palette: Palette;
   readonly client: DeskClient;
+  readonly onNavigate: (cardId: string) => void;
   readonly onClose: () => void;
   readonly onMark: (cardId: string, shapes: InkShape[], viewport: ViewportMode) => void;
 }
 
-/** Revisions oldest → newest (`v1 … vN`), so the last index is always the latest. */
+/** Revisions oldest → newest (`v1 … vN`), keyed by `card.id:card.rev` so switching cards never flashes stale pills. */
 function useRevisions(client: DeskClient, card: Card): Revision[] {
-  const [revs, setRevs] = useState<Revision[]>([]);
+  const key = `${card.id}:${card.rev}`;
+  const [state, setState] = useState<{ key: string; revs: Revision[] }>({ key: "", revs: [] });
   useEffect(() => {
     let alive = true;
-    void client.cardHistory(card).then((r) => alive && setRevs(r));
+    void client.cardHistory(card).then((revs) => {
+      if (alive) setState({ key, revs });
+    });
     return () => {
       alive = false;
     };
-  }, [client, card.id, card.rev]);
-  return revs;
+  }, [client, card.id, card.rev, key]);
+  return state.key === key ? state.revs : [];
 }
 
 /** Full-stage X reader: byline, full text, media, quote, and the whole X Article as formatted Markdown. */
@@ -100,7 +109,6 @@ function XStage({ card }: { readonly card: Card }): ReactElement {
 function Stage({ card, palette, revSha, latest }: { card: Card; palette: Palette; revSha: string | null; latest: boolean }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const [borrowed, setBorrowed] = useState(false);
-  const [height, setHeight] = useState(() => contentHeights.get(card.id) ?? 0);
   const ownRef = useRef<HTMLIFrameElement>(null);
 
   useLayoutEffect(() => {
@@ -119,7 +127,7 @@ function Stage({ card, palette, revSha, latest }: { card: Card; palette: Palette
       const own = ownRef.current?.contentWindow;
       const fromOwn = own !== undefined && own !== null && e.source === own;
       const msg = fromOwn ? parseBridgeMessage(e.data) : null;
-      if (msg) runBridgeMessage(msg, setHeight);
+      if (msg) runBridgeMessage(msg, () => undefined);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -128,9 +136,10 @@ function Stage({ card, palette, revSha, latest }: { card: Card; palette: Palette
   const showOwn = !borrowed;
   const srcdoc = card.srcdoc ? withPalette(card.srcdoc, palette) : undefined;
   return (
-    <div ref={hostRef} className="dive-frame-host" style={height > 0 && showOwn ? { minHeight: height } : undefined}>
+    <div ref={hostRef} className="dive-frame-host">
       {showOwn && (
         <iframe
+          key={`${card.id}:${revSha ?? "live"}`}
           ref={ownRef}
           className="artifact-frame artifact-frame--live"
           title={card.title}
@@ -210,44 +219,125 @@ function useRedPen(active: boolean) {
         },
       }
     : {};
-  return { strokes, draftPathRef, handlers };
+  const clear = (): void => {
+    draftPointsRef.current = null;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    draftPathRef.current?.removeAttribute("d");
+    setStrokes([]);
+  };
+  return { strokes, draftPathRef, handlers, clear };
 }
 
-/** Pure human Artifact Deep Dive: one 44px header (title, revisions, tools) over the live artifact and a red pen. No code, no linter. */
-export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client, onClose, onMark }: DeepDiveModalProps): ReactElement {
+/** Pure human Artifact Deep Dive: one 44px header (switcher, revisions, tools) over the live artifact and a red pen. */
+export const DeepDiveModal = memo(function DeepDiveModal({ card, ordered, openMarks, palette, client, onNavigate, onClose, onMark }: DeepDiveModalProps): ReactElement {
   const revisions = useRevisions(client, card);
   const [revIndex, setRevIndex] = useState<number | null>(null);
   const [viewport, setViewport] = useState<ViewportMode>("desktop");
   const [penOn, setPenOn] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [history, setHistory] = useState<string[]>([]);
   const pen = useRedPen(penOn);
   const strokesRef = useRef(pen.strokes);
   strokesRef.current = pen.strokes;
 
   const isX = card.kind === "x-post";
+  const nav = cardNeighborhood(ordered, card.id);
+  const multiCard = nav.total > 1;
   const latestIndex = revisions.length - 1;
   const current = revIndex ?? latestIndex;
   const rev = revisions[current];
   const xUrl = isX ? (card.x?.url ?? `https://x.com/i/status/${card.id.replace(/^x-/, "")}`) : undefined;
   const shareUrl = xUrl ?? sandboxUrl(card, palette, rev?.sha);
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const switcherRef = useRef<HTMLDivElement>(null);
+
+  const flushMarks = (): void => {
+    if (strokesRef.current.length) {
+      onMark(card.id, strokesRef.current, viewport);
+      pen.clear();
+    }
+  };
+
+  const navigateTo = (nextId: string, pushHistory = true): void => {
+    if (nextId === card.id) return;
+    flushMarks();
+    if (pushHistory) setHistory((h) => (h.at(-1) === card.id ? h : [...h.slice(-24), card.id]));
+    setRevIndex(null);
+    setPickerOpen(false);
+    if (stageRef.current) stageRef.current.scrollTop = 0;
+    onNavigate(nextId);
+  };
+
+  const goBack = (): void => {
+    const prevId = history.at(-1);
+    if (!prevId) return;
+    setHistory((h) => h.slice(0, -1));
+    navigateTo(prevId, false);
+  };
+
   const close = (): void => {
-    if (strokesRef.current.length) onMark(card.id, strokesRef.current, viewport);
+    flushMarks();
     onClose();
   };
-  const closeRef = useRef(close);
-  closeRef.current = close;
-  const rootRef = useRef<HTMLDivElement>(null);
+
+  const actionsRef = useRef({ close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next });
+  actionsRef.current = { close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next };
+
   useFocusTrap(rootRef);
   const copy = useCopy(shareUrl);
 
+  /** Forward wheel events that hit the stage margins (mobile viewport) or red-pen overlay into the iframe. */
+  const onStageWheel = (e: ReactWheelEvent<HTMLDivElement>): void => {
+    if (isX || e.deltaY === 0) return;
+    const frame = stageRef.current?.querySelector("iframe");
+    if (!frame?.contentWindow) return;
+    const pageH = stageRef.current?.clientHeight || window.innerHeight;
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * pageH : e.deltaY;
+    frame.contentWindow.postMessage({ type: "desk:scroll", dy }, "*");
+  };
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onPointer = (e: PointerEvent): void => {
+      if (switcherRef.current && e.target instanceof Node && !switcherRef.current.contains(e.target)) setPickerOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => window.removeEventListener("pointerdown", onPointer, true);
+  }, [pickerOpen]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") closeRef.current();
+      if (e.key === "Escape") {
+        if (actionsRef.current.pickerOpen) {
+          setPickerOpen(false);
+          return;
+        }
+        actionsRef.current.close();
+        return;
+      }
+      if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        actionsRef.current.goBack();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "[" && actionsRef.current.prev) {
+        e.preventDefault();
+        actionsRef.current.navigateTo(actionsRef.current.prev.card.id);
+      } else if (e.key === "]" && actionsRef.current.next) {
+        e.preventDefault();
+        actionsRef.current.navigateTo(actionsRef.current.next.card.id);
+      }
     };
     // Escape pressed inside the artifact never reaches this window; its bridge forwards it as `desk:escape`.
     const onMessage = (e: MessageEvent): void => {
       const frames = [...(rootRef.current?.querySelectorAll("iframe") ?? [])];
-      if (frames.some((f) => f.contentWindow === e.source) && parseBridgeMessage(e.data)?.kind === "escape") closeRef.current();
+      if (frames.some((f) => f.contentWindow === e.source) && parseBridgeMessage(e.data)?.kind === "escape") actionsRef.current.close();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("message", onMessage);
@@ -257,14 +347,38 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
     };
   }, []);
 
-  return (
+  const modal = (
     <div ref={rootRef} className="dive" role="dialog" aria-modal="true" aria-label={`${card.title} deep dive`}>
       <div className="dive-backdrop" onClick={close} />
       <div className="dive-panel" data-viewport={viewport}>
         <header className="dive-head">
-          <h2 className="dive-title" title={card.title}>
-            {card.title}
-          </h2>
+          {history.length > 0 && <IconButton icon="back" label="Back to previous card (Alt+←)" onClick={goBack} />}
+          {multiCard && (
+            <div ref={switcherRef} className="dive-switcher">
+              <IconButton icon="prev" label="Previous card ([)" disabled={!nav.prev} onClick={() => nav.prev && navigateTo(nav.prev.card.id)} />
+              <button
+                type="button"
+                className="dive-title-btn"
+                title={card.title}
+                aria-haspopup="menu"
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen((v) => !v)}
+              >
+                <span className="dive-title-btn__text">{card.title}</span>
+                <span className="dive-title-btn__count">
+                  {nav.index + 1}/{nav.total}
+                </span>
+                <Icon name="tuck" size={14} />
+              </button>
+              <IconButton icon="next" label="Next card (])" disabled={!nav.next} onClick={() => nav.next && navigateTo(nav.next.card.id)} />
+              {pickerOpen && <CardPickerMenu ordered={ordered} activeId={card.id} openMarks={openMarks} onSelect={(id) => navigateTo(id)} onClose={() => setPickerOpen(false)} />}
+            </div>
+          )}
+          {!multiCard && (
+            <h2 className="dive-title" title={card.title}>
+              {card.title}
+            </h2>
+          )}
           <nav className="dive-revs" aria-label="Revisions">
             {!isX && revisions.map((r, i) => (
               <button
@@ -300,8 +414,8 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
             <IconButton icon="close" label="Close (Esc)" onClick={close} />
           </span>
         </header>
-        <div className="dive-stage">
-          <div className="dive-artifact">
+        <div ref={stageRef} className="dive-stage" onWheel={onStageWheel}>
+          <div className="dive-artifact" data-kind={isX ? "x-post" : "frame"}>
             {isX ? <XStage card={card} /> : revisions.length > 0 && <Stage card={card} palette={palette} revSha={rev?.sha ?? null} latest={current === latestIndex} />}
             <svg className="dive-ink" data-pen={penOn || undefined} aria-hidden={!penOn} {...pen.handlers}>
               <CommittedDiveStrokes strokes={pen.strokes} />
@@ -312,4 +426,5 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
       </div>
     </div>
   );
+  return typeof document === "undefined" ? modal : createPortal(modal, document.body);
 });

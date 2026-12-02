@@ -130,6 +130,74 @@ export const toggledEdges = (
   return sameLook(current, merged) ? null : edges.map((e) => (e === current ? merged : e));
 };
 
+export interface TreeEdgeViolation {
+  readonly message: string;
+  readonly issue: { readonly path: string; readonly message: string };
+}
+
+const addParent = (parents: Map<CardId, CardId[]>, from: CardId, to: CardId): void => {
+  const list = parents.get(to);
+  if (list === undefined) parents.set(to, [from]);
+  else list.push(from);
+};
+
+const hasAncestor = (parents: ReadonlyMap<CardId, ReadonlyArray<CardId>>, start: CardId, target: CardId): boolean => {
+  const stack: CardId[] = [start];
+  const seen = new Set<CardId>();
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === target) return true;
+    if (cur === undefined || seen.has(cur)) continue;
+    seen.add(cur);
+    for (const parent of parents.get(cur) ?? []) stack.push(parent);
+  }
+  return false;
+};
+
+const checkTreeEdge = (parents: Map<CardId, CardId[]>, edge: Pick<Edge, "from" | "to">): TreeEdgeViolation | null => {
+  if (edge.from === edge.to) {
+    return { message: "a card cannot connect to itself", issue: { path: "to", message: "must differ from from" } };
+  }
+  const existing = parents.get(edge.to);
+  if (existing !== undefined) {
+    if (existing.includes(edge.from)) return null;
+    const parent = existing[0] ?? edge.from;
+    return {
+      message: `lineage edges must form a tree: card ${edge.to} already has parent ${parent}`,
+      issue: {
+        path: "to",
+        message: `card ${edge.to} already has parent ${parent}; disconnect ${parent} -> ${edge.to} first`,
+      },
+    };
+  }
+  if (hasAncestor(parents, edge.from, edge.to)) {
+    return {
+      message: `lineage edges must form a tree: adding ${edge.from} -> ${edge.to} creates a cycle`,
+      issue: { path: "to", message: `backlink or cycle detected: ${edge.to} is already an ancestor of ${edge.from}` },
+    };
+  }
+  addParent(parents, edge.from, edge.to);
+  return null;
+};
+
+/**
+ * Checks that adding `added` onto `base` keeps lineage edges a forest (tree per component):
+ * no self-loops, at most one parent per card, and no cycles or backlinks.
+ * Restyling an already-present `from -> to` edge is always permitted.
+ */
+export const validateTreeEdgeAdditions = (
+  base: ReadonlyArray<Pick<Edge, "from" | "to">>,
+  added: ReadonlyArray<Pick<Edge, "from" | "to">>,
+): TreeEdgeViolation | null => {
+  const parents = new Map<CardId, CardId[]>();
+  for (const e of base) addParent(parents, e.from, e.to);
+  for (const e of added) {
+    const violation = checkTreeEdge(parents, e);
+    if (violation !== null) return violation;
+  }
+  return null;
+};
+
 export const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 export type Point = typeof Point.Type;
 

@@ -172,6 +172,39 @@ describe("control/cards writeCard", () => {
     expect(newest?.message).toBe("write doc");
   });
 
+  it("rejects non-tree edges on writeCard and placeCard while allowing reparenting", async () => {
+    const { run, fail, git } = harness({ cards: [makeCard("a"), makeCard("b"), makeCard("c")] });
+    await run(placeCard(cid("b"), { edges: [{ from: cid("a"), to: cid("b") }] }, agentCaller));
+    // Cycle via placeCard: a -> b exists, trying to give a parent b fails.
+    expect(await fail(placeCard(cid("a"), { edges: [{ from: cid("b"), to: cid("a") }] }, agentCaller))).toMatchObject({
+      _tag: "BadRequestError",
+      message: "lineage edges must form a tree: adding b -> a creates a cycle",
+    });
+    // Reparenting b from a -> b to c -> b replaces b's incoming edge cleanly.
+    await run(placeCard(cid("b"), { edges: [{ from: cid("c"), to: cid("b") }] }, agentCaller));
+    expect((await run(git.shape.snapshot())).edges).toEqual([{ from: "c", to: "b" }]);
+    // Two parents in writeCard fails before commit.
+    const current = await run(git.shape.getCard(cid("a")));
+    expect(
+      await fail(
+        writeCard(
+          cid("a"),
+          put("v2", {
+            baseVersion: current?.baseVersion ?? null,
+            edges: [
+              { from: cid("b"), to: cid("a") },
+              { from: cid("c"), to: cid("a") },
+            ],
+          }),
+          agentCaller,
+        ),
+      ),
+    ).toMatchObject({
+      _tag: "BadRequestError",
+      message: "lineage edges must form a tree: card a already has parent b",
+    });
+  });
+
   it("409s on a stale baseVersion with the current version", async () => {
     const { fail } = harness({ cards: [makeCard("doc")] });
     const error = await fail(writeCard(cid("doc"), put("v2", { baseVersion: baseVersionOf("old") }), agentCaller));

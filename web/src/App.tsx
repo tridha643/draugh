@@ -13,6 +13,7 @@ import {
 } from "react";
 import { ActivityDrawer } from "./components/ActivityDrawer";
 import { AgentWorkingLayer } from "./components/AgentWorking";
+import { CardNavigator } from "./components/CardNavigator";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
 import { SelectionToolbar } from "./components/SelectionToolbar";
@@ -27,6 +28,7 @@ import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandl
 import { Icon } from "./components/icons";
 import type { BoardSnapshot } from "./engine/activity";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
+import { cardNeighborhood, orderCards } from "./engine/cardOrder";
 import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import {
@@ -799,6 +801,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
   );
 
   const focusHandlerRef = useRef<(target: FocusTarget) => void>(() => undefined);
+  const focusCardRef = useRef<(cardId: string) => void>(() => undefined);
   const onFocusEvent = useCallback((target: FocusTarget) => focusHandlerRef.current(target), []);
   /** First load: the browser's last camera when one is saved, else fit the whole board. */
   const restoreCamera = useCallback(
@@ -1133,10 +1136,32 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
         nudge(arrow.x * step, arrow.y * step);
         return;
       }
-      if ((e.key === "[" || e.key === "]") && inkIds.size > 0) {
-        e.preventDefault();
-        onReorder(e.key === "]" ? "forward" : "backward");
-        return;
+      if (e.key === "[" || e.key === "]") {
+        if (inkIds.size > 0) {
+          e.preventDefault();
+          onReorder(e.key === "]" ? "forward" : "backward");
+          return;
+        }
+        const present = live.current.state.present();
+        const ordered = orderCards(present.cards, present.edges);
+        if (ordered.length > 0) {
+          const activeId = live.current.engaged ?? (cardIds.size === 1 ? ([...cardIds][0] ?? null) : null);
+          const nav = cardNeighborhood(ordered, activeId);
+          const target = e.key === "]" ? nav.next : nav.prev;
+          if (target) {
+            e.preventDefault();
+            focusCardRef.current(target.card.id);
+          }
+          return;
+        }
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.altKey && cardIds.size === 1 && inkIds.size === 0) {
+        const only = [...cardIds][0];
+        if (only) {
+          e.preventDefault();
+          setDiveId(only);
+          return;
+        }
       }
       if (e.altKey) return;
       if (e.shiftKey) {
@@ -2536,6 +2561,31 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
   }, []);
 
   const onCloseDive = useCallback(() => setDiveId(null), []);
+  /** Select a card and smoothly glide the viewport to frame it at readable zoom. */
+  const focusCard = useCallback(
+    (cardId: string) => {
+      const card = live.current.state.present().cards.find((c) => c.id === cardId);
+      if (!card) return;
+      setEngaged(null);
+      setInspectId(null);
+      setSelectedNotes(NO_NOTES);
+      setInkSelection(new Set());
+      setSelectedFrame(null);
+      setSelectedEdge(null);
+      setSelection(new Set([cardId]));
+      const r = rootRectRef.current;
+      if (r.width > 0 && r.height > 0) glideCamera(fitBounds(card.frame, { w: r.width, h: r.height }, 72, 1));
+    },
+    [glideCamera],
+  );
+  focusCardRef.current = focusCard;
+  const onNavigateDive = useCallback(
+    (cardId: string) => {
+      setDiveId(cardId);
+      focusCard(cardId);
+    },
+    [focusCard],
+  );
   const closeActivity = useCallback(() => setActivityOpen(false), []);
   /** Restore from the Activity drawer: the board swaps in place, and the restore itself lands on top as a new snapshot. */
   const onRestoreSnapshot = useCallback(
@@ -2562,6 +2612,16 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
 
   // ── memoized derived render data ──────────────────────────────────────────
   const ranks = useMemo(() => stackRanks(board.cards), [board.cards]);
+  const orderedCards = useMemo(() => orderCards(board.cards, board.edges), [board.cards, board.edges]);
+  const openMarksByCard = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of board.marks) {
+      if (m.status !== "open" || !m.cardId) continue;
+      counts.set(m.cardId, (counts.get(m.cardId) ?? 0) + 1);
+    }
+    return counts;
+  }, [board.marks]);
+  const activeCardId = diveId ?? engaged ?? (selection.size === 1 ? ([...selection][0] ?? null) : null);
   const agentStates = useMemo(
     () => agentCardStates(board.cards, board.marks, state.agentWrites, board.ink, board.edges),
     [board.cards, board.marks, state.agentWrites, board.ink, board.edges],
@@ -2848,7 +2908,19 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
         onCamera={onMinimapCamera}
       />
       <PaletteSwitcher palette={state.palette} onPalette={state.choosePalette} status={state.status} />
-      {diveCard && <DeepDiveModal card={diveCard} palette={state.palette} client={client} onClose={onCloseDive} onMark={onDiveMark} />}
+      <CardNavigator ordered={orderedCards} activeId={activeCardId} openMarks={openMarksByCard} onFocusCard={focusCard} onOpenDive={setDiveId} />
+      {diveCard && (
+        <DeepDiveModal
+          card={diveCard}
+          ordered={orderedCards}
+          openMarks={openMarksByCard}
+          palette={state.palette}
+          client={client}
+          onNavigate={onNavigateDive}
+          onClose={onCloseDive}
+          onMark={onDiveMark}
+        />
+      )}
     </div>
   );
 }

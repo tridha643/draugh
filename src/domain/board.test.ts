@@ -33,6 +33,7 @@ import {
   parseMarkId,
   parseTweetRef,
   toggledEdges,
+  validateTreeEdgeAdditions,
 } from "./board.ts";
 
 describe("domain/board", () => {
@@ -374,6 +375,88 @@ describe("domain/board", () => {
       expect(toggledEdges([], { ...ab, bend: { dx: 0, dy: -90 } }, true)).toEqual([
         { ...ab, bend: { dx: 0, dy: -90 } },
       ]);
+    });
+  });
+
+  describe("validateTreeEdgeAdditions", () => {
+    const a = CardId.make("a");
+    const b = CardId.make("b");
+    const c = CardId.make("c");
+    const d = CardId.make("d");
+
+    it("allows valid forest branches, multi-root trees, and restyling an existing edge", () => {
+      expect(
+        validateTreeEdgeAdditions(
+          [],
+          [
+            { from: a, to: b },
+            { from: a, to: c },
+          ],
+        ),
+      ).toBeNull();
+      expect(validateTreeEdgeAdditions([{ from: a, to: b }], [{ from: a, to: b }])).toBeNull();
+      expect(validateTreeEdgeAdditions([{ from: a, to: b }], [{ from: c, to: d }])).toBeNull();
+    });
+
+    it("rejects self-loops, second parents, and direct or indirect cycles (even across legacy cycles)", () => {
+      expect(validateTreeEdgeAdditions([], [{ from: a, to: a }])).toEqual({
+        message: "a card cannot connect to itself",
+        issue: { path: "to", message: "must differ from from" },
+      });
+      expect(validateTreeEdgeAdditions([{ from: a, to: b }], [{ from: c, to: b }])).toEqual({
+        message: "lineage edges must form a tree: card b already has parent a",
+        issue: { path: "to", message: "card b already has parent a; disconnect a -> b first" },
+      });
+      expect(
+        validateTreeEdgeAdditions(
+          [],
+          [
+            { from: a, to: c },
+            { from: b, to: c },
+          ],
+        ),
+      ).toEqual({
+        message: "lineage edges must form a tree: card c already has parent a",
+        issue: { path: "to", message: "card c already has parent a; disconnect a -> c first" },
+      });
+      expect(validateTreeEdgeAdditions([{ from: a, to: b }], [{ from: b, to: a }])).toEqual({
+        message: "lineage edges must form a tree: adding b -> a creates a cycle",
+        issue: { path: "to", message: "backlink or cycle detected: a is already an ancestor of b" },
+      });
+      expect(
+        validateTreeEdgeAdditions(
+          [
+            { from: a, to: b },
+            { from: b, to: c },
+          ],
+          [{ from: c, to: a }],
+        ),
+      ).toEqual({
+        message: "lineage edges must form a tree: adding c -> a creates a cycle",
+        issue: { path: "to", message: "backlink or cycle detected: a is already an ancestor of c" },
+      });
+      // Legacy board with an existing cycle + multi-parent terminates cleanly and detects cycles through secondary parents.
+      expect(
+        validateTreeEdgeAdditions(
+          [
+            { from: a, to: b },
+            { from: b, to: a },
+          ],
+          [{ from: a, to: c }],
+        ),
+      ).toBeNull();
+      expect(
+        validateTreeEdgeAdditions(
+          [
+            { from: a, to: b },
+            { from: c, to: b },
+          ],
+          [{ from: b, to: c }],
+        ),
+      ).toEqual({
+        message: "lineage edges must form a tree: adding b -> c creates a cycle",
+        issue: { path: "to", message: "backlink or cycle detected: c is already an ancestor of b" },
+      });
     });
   });
 });

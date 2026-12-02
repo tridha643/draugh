@@ -15,15 +15,17 @@ import {
   CardId,
   cardExtensionForKind,
   forkCardId,
+  validateTreeEdgeAdditions,
   type CardKind,
   type CardRecord,
+  type Edge,
   type Frame,
 } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
-import { DesignLintFailedError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
+import { BadRequestError, DesignLintFailedError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
 import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
 import { DesignLinter } from "../ports/linter.ts";
 import { drainUserFeedback, publishEvent, requireHuman, requireScope } from "./feedback.ts";
@@ -124,10 +126,22 @@ const commitWritten = Effect.fn(function* (
   return cardWriteView(card, yield* drainUserFeedback(caller), warnings);
 });
 
+const requireTreeEdges = Effect.fn(function* (id: CardId, edges: ReadonlyArray<Edge> | undefined) {
+  if (edges === undefined) return;
+  const store = yield* GitBoardStore;
+  const board = yield* store.snapshot();
+  const base = board.edges.filter((e) => e.to !== id);
+  const violation = validateTreeEdgeAdditions(base, edges);
+  if (violation !== null) {
+    return yield* new BadRequestError({ message: violation.message, issues: [violation.issue] });
+  }
+});
+
 /** Size check → silent contract → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireCardSize(req.content);
+  yield* requireTreeEdges(id, req.edges);
   const store = yield* GitBoardStore;
   const current = yield* store.getCard(id);
   // An explicit frame resolves to a full kind-aware one; without one the store keeps the current frame or
@@ -171,6 +185,7 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
   yield* requireScope(caller, "write");
   const { reason, ...patch } = req;
   if (reason === "autofit") return yield* syncAutoFit(id, patch.h, caller);
+  yield* requireTreeEdges(id, patch.edges);
   const store = yield* GitBoardStore;
   const card = yield* store.placeCard(id, patch, caller.instance);
   if (card === null) return null;

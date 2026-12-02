@@ -2,7 +2,7 @@
   {
     "name": "get_design_guide",
     "title": "Get design guide",
-    "description": "Fetch the HTML authoring guide: tri-site + void palette tokens, typography and spacing rules, and the ds:validate rules that write_card enforces. Call this once before authoring or restyling any HTML card.",
+    "description": "Fetch the authoring and board layout guide: tri-site + void palette tokens, typography and spacing rules, ds:validate rules, and deterministic tree-layout / reading-order guidelines. Call this once before authoring HTML cards or laying out a multi-card board.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false
@@ -880,7 +880,7 @@
   {
     "name": "connect_cards",
     "title": "Connect cards",
-    "description": "Draw (connect) or remove (disconnect) a lineage edge from one card to another. Connecting an existing edge restyles it with any style, routing, color, or bend you pass. Returns every edge after the change plus userFeedback[].",
+    "description": "Draw (connect) or remove (disconnect) a tree lineage edge from parent card to child card. Lineage edges must form a forest (at most one parent per card, no cycles or backlinks; violations return 400). Connecting an existing edge restyles it with any style, routing, color, or bend you pass. Returns every edge after the change plus userFeedback[].",
     "inputSchema": {
       "type": "object",
       "properties": {

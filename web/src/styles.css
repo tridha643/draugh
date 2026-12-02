@@ -1559,7 +1559,7 @@ h4.x-md__heading {
 .toast {
   position: fixed;
   left: 50%;
-  top: 16px;
+  top: 58px;
   z-index: 25;
   padding: 8px 12px;
   border: 1px solid var(--rule);
@@ -1789,6 +1789,8 @@ h4.x-md__heading {
   flex-direction: column;
   width: min(1120px, 100%);
   height: 100%;
+  min-height: 0;
+  max-height: 100%;
   border: 1px solid var(--rule);
   border-radius: var(--frame-radius);
   background: var(--ground);
@@ -1804,6 +1806,8 @@ h4.x-md__heading {
   }
 }
 .dive-head {
+  position: relative;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1811,6 +1815,47 @@ h4.x-md__heading {
   flex: none;
   padding: 0 6px;
   border-bottom: 1px solid var(--rule);
+}
+.dive-switcher {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: min(520px, 56vw);
+}
+.dive-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--ink);
+  font: 500 12px/1 var(--mono);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.dive-title-btn:hover,
+.dive-title-btn[aria-expanded="true"] {
+  border-color: var(--rule);
+  background: var(--surface);
+}
+.dive-title-btn__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dive-title-btn__count {
+  flex: none;
+  color: var(--soft);
+  font-size: 11px;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 .dive-title {
   flex: 0 1 auto;
@@ -1823,6 +1868,183 @@ h4.x-md__heading {
   letter-spacing: 0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ── card navigator & tree switcher ──────────────────────────────────────── */
+
+.card-nav {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 16;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  max-width: min(520px, calc(100vw - 120px));
+  padding: 2px 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-radius);
+  background: var(--chrome);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--overlay-shadow);
+}
+.card-nav .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--overlay-inner-radius);
+}
+.card-nav__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--ink);
+  font: 500 11.5px/1 var(--mono);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.card-nav__trigger:hover,
+.card-nav__trigger[aria-expanded="true"] {
+  background: var(--surface);
+}
+.card-nav__title {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-nav__count {
+  flex: none;
+  color: var(--soft);
+  font-size: 11px;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.card-picker {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 300px;
+  max-width: min(440px, 86vw);
+  max-height: min(420px, 64vh);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-radius);
+  background: var(--ground);
+  box-shadow: var(--overlay-shadow);
+  overflow: hidden;
+}
+.card-nav .card-picker {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.card-picker__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+.card-picker__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 11px/1 var(--mono);
+  cursor: pointer;
+}
+.card-picker__chip:hover {
+  border-color: var(--soft);
+}
+.card-picker__dir {
+  color: var(--soft);
+}
+.card-picker__label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-picker__list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.card-picker__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  font: 400 12px/1.25 var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+.card-picker__item:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.card-picker__item[data-active] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 500;
+}
+.card-picker__idx {
+  flex: none;
+  color: var(--faint);
+  font: 400 10.5px/1 var(--mono);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.card-picker__item[data-active] .card-picker__idx {
+  color: var(--ink);
+}
+.card-picker__branch {
+  flex: none;
+  color: var(--faint);
+  font: 400 11px/1 var(--mono);
+}
+.card-picker__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-picker__marks {
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--mark-human);
+  color: #fff;
+  font: 500 10px/16px var(--mono);
+  font-variant-numeric: lining-nums tabular-nums;
+  text-align: center;
 }
 .dive-revs {
   display: flex;
@@ -1862,6 +2084,7 @@ h4.x-md__heading {
 }
 .dive-stage {
   flex: 1;
+  min-height: 0;
   display: flex;
   justify-content: center;
   overflow: auto;
@@ -1871,6 +2094,10 @@ h4.x-md__heading {
   position: relative;
   width: 100%;
   min-height: 100%;
+}
+.dive-artifact[data-kind="frame"] {
+  height: 100%;
+  overflow: hidden;
 }
 .dive-panel[data-viewport="mobile"] .dive-artifact {
   width: 390px;
