@@ -251,6 +251,17 @@ describe("control/cards writeCard", () => {
     expect(linter.calls.at(-1)).toMatchObject({ fileName: "wide.md", frameW: 1200, heightMode: "fixed" });
   });
 
+  it("skips the linter for human writes and agent uploads with skipDesignLint: true", async () => {
+    const { run, linter } = harness();
+    const human = await run(writeCard(cid("human-doc"), put(DIRTY_HTML, { kind: "html" }), humanCaller));
+    expect(human.rev).toBe(1);
+    const agent = await run(
+      writeCard(cid("t3-html"), put(DIRTY_HTML, { kind: "html", skipDesignLint: true }), agentCaller),
+    );
+    expect(agent.rev).toBe(1);
+    expect(linter.calls).toEqual([]);
+  });
+
   it("skips the linter for human writes so pasted snippets are never blocked", async () => {
     const { run, linter } = harness();
     expect((await run(writeCard(cid("snippet"), put(DIRTY_HTML, { kind: "html" }), humanCaller))).rev).toBe(1);
@@ -559,6 +570,13 @@ describe("control/cards forkCard", () => {
       forkCard({ sourceId: cid("hero"), content: DIRTY_HTML, idempotencyKey: "f4" }, humanCaller),
     );
     expect(human.rev).toBe(1);
+    const skipped = await run(
+      forkCard(
+        { sourceId: cid("hero"), content: DIRTY_HTML, idempotencyKey: "f4b", skipDesignLint: true },
+        agentCaller,
+      ),
+    );
+    expect(skipped.rev).toBe(1);
     expect(linter.calls).toHaveLength(1);
     const big = await fail(
       forkCard({ sourceId: cid("hero"), content: "a".repeat(MAX_CARD_BYTES + 1), idempotencyKey: "f5" }, agentCaller),

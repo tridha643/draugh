@@ -107,7 +107,7 @@
   {
     "name": "write_card",
     "title": "Write card",
-    "description": "Create or replace a card's content. Every write is checked before it is committed to git: ds:validate plus no 100vh / position: fixed for HTML; at most 160 lines / 12,000 chars, tables of at most 5 columns, and Mermaid fences that parse and fit frame.w for Markdown; at most 250 lines / 20,000 chars for diffs. Violations return design_lint_failed with issues[] of { rule, message, fix }. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px). Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus warnings[] (soft length findings to tighten) and userFeedback[]: new human marks delivered once.",
+    "description": "Create or replace a card's content. By default writes are checked before commit: ds:validate plus no 100vh / position: fixed for HTML; at most 160 lines / 12,000 chars, tables of at most 5 columns, and Mermaid fences that parse and fit frame.w for Markdown; at most 250 lines / 20,000 chars for diffs. Violations return design_lint_failed with issues[] of { rule, message, fix }. Pass skipDesignLint: true to upload T3 Code html_render snippets or external HTML visuals as-is (the sandbox maps T3 Code CSS tokens onto all 4 palettes automatically). Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px). Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus warnings[] and userFeedback[]: new human marks delivered once.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -275,6 +275,11 @@
             "additionalProperties": false
           },
           "description": "Lineage connectors to draw between cards."
+        },
+        "skipDesignLint": {
+          "type": "boolean",
+          "description": "Skip blocking ds:validate / contract lint when uploading a T3 Code html_render diagram, prototype, or external HTML artifact as-is.",
+          "default": false
         }
       },
       "required": [
@@ -851,6 +856,11 @@
               ]
             }
           ]
+        },
+        "skipDesignLint": {
+          "type": "boolean",
+          "description": "Skip blocking ds:validate / contract lint when forking with custom or T3 Code HTML content.",
+          "default": false
         }
       },
       "required": [

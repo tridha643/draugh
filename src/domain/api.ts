@@ -83,6 +83,8 @@ export const PutCardRequest = Schema.Struct({
   commitMessage: Schema.optionalKey(Title),
   frame: Schema.optionalKey(PutFrameInput),
   edges: Schema.optionalKey(Schema.Array(Edge)),
+  /** Skip blocking `ds:validate` / contract lint (for T3 Code `html_render` or external HTML artifacts). */
+  skipDesignLint: Schema.optionalKey(Schema.Boolean),
 });
 type PutCardRequest = typeof PutCardRequest.Type;
 
@@ -134,6 +136,8 @@ export const ForkCardRequest = Schema.Struct({
   frame: Schema.optionalKey(Frame),
   commitMessage: Schema.optionalKey(Title),
   idempotencyKey: IdempotencyKey,
+  /** Skip blocking `ds:validate` / contract lint when forking with custom or external HTML content. */
+  skipDesignLint: Schema.optionalKey(Schema.Boolean),
 });
 type ForkCardRequest = typeof ForkCardRequest.Type;
 
@@ -705,7 +709,7 @@ ${UNTRUSTED_CONTENT_FENCE}
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key.
   - 409 conflict: re-read the card and retry with the current baseVersion.
-  - 422 design_lint_failed: fix every issues[] entry ({rule, message, fix}), then retry. warnings[] on a 200 are soft findings to tighten.
+  - 422 design_lint_failed: fix every issues[] entry ({rule, message, fix}), or pass skipDesignLint: true when uploading T3 Code html_render or external HTML artifacts as-is. warnings[] on a 200 are soft findings to tighten.
 - Card size budgets (GET /guide has the full list): omit frame.h to auto-fit height. md 560px wide, 140-880px, <= 160 lines / 12,000 chars, tables <= 5 columns, Mermaid must parse and stay within 1.35x frame.w; diff 680px wide, 140-760px, <= 250 lines; html 640px wide, 160-1400px, no vh heights, no position: fixed.
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once.
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.

@@ -90,10 +90,16 @@ interface ContractTarget {
 /**
  * Silent card contract for agent writes (`ds:validate` for HTML, length and Mermaid checks for Markdown and
  * diffs): errors go back to the agent as `422`, warnings ride on the write view. Human writes (snippets pasted
- * in the browser) skip the linter so they are never blocked.
+ * in the browser) and agent uploads with `skipDesignLint: true` (e.g. T3 Code `html_render` artifacts) skip
+ * the linter so they are never blocked.
  */
-const requireCardContract = Effect.fn(function* (id: CardId, target: ContractTarget, caller: Caller) {
-  if (caller.kind !== "agent") return [];
+const requireCardContract = Effect.fn(function* (
+  id: CardId,
+  target: ContractTarget,
+  caller: Caller,
+  skipDesignLint = false,
+) {
+  if (caller.kind !== "agent" || skipDesignLint) return [];
   const linter = yield* DesignLinter;
   const report = yield* linter.lint({
     kind: target.kind,
@@ -128,7 +134,12 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
   // places a new card at the same kind default the contract checks against.
   const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
   const landing = frame ?? current?.frame ?? resolveFrame(req.kind, req.content, undefined);
-  const warnings = yield* requireCardContract(id, { kind: req.kind, content: req.content, frame: landing }, caller);
+  const warnings = yield* requireCardContract(
+    id,
+    { kind: req.kind, content: req.content, frame: landing },
+    caller,
+    req.skipDesignLint,
+  );
   return yield* commitWritten(
     {
       id,
@@ -175,16 +186,17 @@ const forkFrame = (source: CardRecord): Frame => ({
   x: source.frame.x + source.frame.w + FORK_GAP,
 });
 
-/** Overridden agent HTML goes through the same silent lint as `write_card`; a verbatim copy is already on the board. */
+/** Overridden agent HTML goes through the same silent lint as `write_card` unless `skipDesignLint` is set. */
 const requireForkContent = Effect.fn(function* (
   id: CardId,
   source: CardRecord,
   content: string | undefined,
   caller: Caller,
+  skipDesignLint = false,
 ) {
   if (content === undefined) return source.content;
   yield* requireCardSize(content);
-  yield* requireCardContract(id, { kind: source.kind, content, frame: source.frame }, caller);
+  yield* requireCardContract(id, { kind: source.kind, content, frame: source.frame }, caller, skipDesignLint);
   return content;
 });
 
@@ -195,7 +207,7 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
   const source = yield* store.getCard(req.sourceId);
   if (source === null) return yield* new NotFoundError({ message: `card ${req.sourceId} not found` });
   const id = req.id ?? forkCardId(source.id, caller.instance, req.idempotencyKey);
-  const content = yield* requireForkContent(id, source, req.content, caller);
+  const content = yield* requireForkContent(id, source, req.content, caller, req.skipDesignLint);
   return yield* commitWritten(
     {
       id,

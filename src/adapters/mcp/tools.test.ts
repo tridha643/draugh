@@ -141,15 +141,29 @@ describe("adapters/mcp/tools TOOLS", () => {
     await expect(stale).rejects.toThrow(/^conflict: .*Call read_card for the current baseVersion.*currentBaseVersion/);
   });
 
-  it("write_card returns ds:validate issues and nextSteps on a design lint failure", async () => {
-    const out = harness()("write_card", {
+  it("write_card returns ds:validate issues and nextSteps on a design lint failure, and allows skipDesignLint uploads", async () => {
+    const call = harness();
+    const out = call("write_card", {
       id: "loud",
       kind: "html",
       content: '<main style="color:#ff0000">hi</main>',
       baseVersion: null,
       idempotencyKey: "k1",
     });
-    await expect(out).rejects.toThrow(/^design_lint_failed: .*"issues":\[.*no-raw-color.*"nextSteps"/);
+    await expect(out).rejects.toThrow(
+      /^design_lint_failed: .*skipDesignLint: true.*"issues":\[.*no-raw-color.*"nextSteps"/,
+    );
+    const uploaded = await call("write_card", {
+      id: "t3-diagram",
+      kind: "html",
+      title: "T3 Code Diagram",
+      content:
+        '<div style="background:var(--card);border:1px solid var(--border);color:#ff0000;font-weight:700">hi</div>',
+      baseVersion: null,
+      idempotencyKey: "k2",
+      skipDesignLint: true,
+    });
+    expect(uploaded.structured).toMatchObject({ id: "t3-diagram", rev: 1 });
   });
 
   it("place_card moves a card and reports unknown ids", async () => {

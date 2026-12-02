@@ -85,7 +85,16 @@ describe("adapters/http/sandbox palettes", () => {
       expect(css).toContain("--background:var(--desk-ground)");
       expect(css).toContain("--card:var(--desk-surface)");
       expect(css).toContain("--card-foreground:var(--desk-ink)");
+      expect(css).toContain("--popover:var(--desk-surface)");
+      expect(css).toContain("--popover-foreground:var(--desk-ink)");
       expect(css).toContain("--border:var(--desk-rule)");
+      expect(css).toContain("--input:var(--desk-rule)");
+      expect(css).toContain("--ring:var(--desk-accent)");
+      expect(css).toContain("--accent:var(--desk-surface)");
+      expect(css).toContain("--accent-foreground:var(--desk-ink)");
+      expect(css).toContain("--primary-foreground:var(--desk-ground)");
+      expect(css).toContain("--destructive:var(--desk-mark)");
+      expect(css).toContain("--destructive-foreground:var(--desk-ground)");
       expect(css).toContain("--muted-foreground:var(--desk-soft)");
       expect(css).toContain("--radius:3px");
       expect(css).toMatch(/--font-mono:[^;]*monospace/);
