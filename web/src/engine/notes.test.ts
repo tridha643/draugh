@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clearNoteSpot,
   findNote,
   isTone,
   noteKey,
@@ -7,6 +8,7 @@ import {
   loadNoteTone,
   nextNotePosition,
   NOTE_GAP,
+  NOTE_H,
   NOTE_TONE_KEY,
   NOTE_W,
   noteKeyAction,
@@ -15,6 +17,7 @@ import {
   notePosition,
   noteWire,
   saveNoteTone,
+  tabNoteSpot,
   toneField,
 } from "./notes";
 
@@ -117,5 +120,24 @@ describe("notes", () => {
   it("recognizes the five sticky tones", () => {
     expect(["default", "butter", "rose", "mist", "sage"].every(isTone)).toBe(true);
     expect(isTone("neon")).toBe(false);
+  });
+
+  it("nudges a new note straight down until it covers no card or note", () => {
+    const at = { x: 500, y: 100 };
+    expect(clearNoteSpot(at, [])).toEqual(at);
+    expect(clearNoteSpot(at, [{ x: 0, y: 0, w: 100, h: 100 }])).toEqual(at);
+    const neighbour = { x: 480, y: 0, w: 300, h: 250 };
+    const step = NOTE_H + NOTE_GAP;
+    expect(clearNoteSpot(at, [neighbour])).toEqual({ x: 500, y: 100 + 2 * step });
+    expect(clearNoteSpot(at, [neighbour, { x: 500, y: 100 + 2 * step, w: NOTE_W, h: NOTE_H }])).toEqual({ x: 500, y: 100 + 3 * step });
+    expect(clearNoteSpot(at, [{ x: 0, y: -1e6, w: 1e4, h: 2e6 }])).toEqual(at);
+  });
+
+  it("drops a Tab-spawned note to the right when free, else below the current note", () => {
+    const at = { x: 10, y: 20 };
+    expect(tabNoteSpot(at, NOTE_H, [])).toEqual(nextNotePosition(at));
+    const card = { x: 10 + NOTE_W + 8, y: 0, w: 400, h: 300 };
+    expect(tabNoteSpot(at, NOTE_H, [card])).toEqual({ x: 10, y: 20 + NOTE_H + NOTE_GAP });
+    expect(tabNoteSpot(at, 140, [card])).toEqual({ x: 10, y: 20 + 140 + NOTE_GAP });
   });
 });

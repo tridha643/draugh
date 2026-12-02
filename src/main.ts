@@ -36,12 +36,12 @@ import { DesignLinter } from "./ports/linter.ts";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "..");
 
-const USAGE = `Usage: desk <command>
+const USAGE = `Usage: draugh <command>
   serve [--host <ip>] [--port 4242]       HTTP API + /mcp + web UI, and the /s/:id sandbox
   mcp                                     Local stdio MCP bridge
   daemon install|status|restart|uninstall macOS launchd daemon
-  enroll <name@label> --url <desk-url>    Device-code enrollment against a running Desk
-  auth list|approve <code>|revoke <inst>  Manage agent grants on the running Desk [--url] [--scopes a,b]
+  enroll <name@label> --url <draugh-url>  Device-code enrollment against a running Draugh
+  auth list|approve <code>|revoke <inst>  Manage agent grants on the running Draugh [--url] [--scopes a,b]
   test                                    Idempotent welcome card connection check
   guide                                   Print the HTML card design guide
   board [--json]                          Board snapshot without card bodies
@@ -273,7 +273,7 @@ const requireCardId = (raw: string | undefined): CardId => {
 const read = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
   const id = requireCardId(cli.pos[0]);
   const card = await handlers.getCard(id, { raw: cli.booleans.has("raw") }, CLI_CALLER);
-  if (card === null) throw new NotFoundError({ message: `Card ${id} not found. Run desk board to list card ids.` });
+  if (card === null) throw new NotFoundError({ message: `Card ${id} not found. Run draugh board to list card ids.` });
   io.log(`X-Desk-Base-Version: ${card.baseVersion}`);
   io.log(card.content);
   if (card.truncated) io.log(`(truncated at ${card.content.length} of ${card.totalBytes} bytes; pass --raw)`);
@@ -297,7 +297,7 @@ const currentBase = async (handlers: DeskApiHandlers, id: CardId): Promise<strin
 const put = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
   const id = requireCardId(cli.pos[0]);
   const file = cli.pos[1];
-  if (file === undefined) throw usageError("Usage: desk put <card-id> <file> [-m msg]");
+  if (file === undefined) throw usageError("Usage: draugh put <card-id> <file> [-m msg]");
   const req = Schema.decodeUnknownSync(PutCardRequest)({
     kind: cli.values.get("kind") ?? KIND_BY_EXT.get(extname(file).toLowerCase()) ?? "md",
     content: readFileSync(file, "utf8"),
@@ -329,7 +329,7 @@ const ack = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
     ...optional("body", body === "" ? undefined : body),
   });
   const res = await handlers.ackMark(id, req, CLI_CALLER);
-  if (res === null) throw new NotFoundError({ message: `Mark ${id} not found. Run desk marks to list mark ids.` });
+  if (res === null) throw new NotFoundError({ message: `Mark ${id} not found. Run draugh marks to list mark ids.` });
   return printJson(io, res);
 };
 
@@ -349,7 +349,7 @@ const guide = async ({ io, handlers }: RuntimeCtx): Promise<number> => {
 const sendTestCard = async ({ io, handlers }: RuntimeCtx): Promise<number> =>
   printJson(io, await handlers.sendTestCard(CLI_CALLER));
 
-// ── remote: enroll + auth talk to a running Desk over HTTP ──────────────────
+// ── remote: enroll + auth talk to a running Draugh over HTTP ──────────────────
 
 const ErrorEnvelope = Schema.Struct({ error: Schema.Struct({ code: Schema.String, message: Schema.String }) });
 
@@ -394,7 +394,7 @@ const enroll = async ({ cli, io }: LocalCtx): Promise<number> => {
   const [name, label] = (cli.pos[0] ?? "").split("@");
   const base = cli.values.get("url")?.replace(/\/+$/, "");
   if (name === undefined || label === undefined || base === undefined) {
-    throw usageError("Usage: desk enroll <name@label> --url <desk-url>");
+    throw usageError("Usage: draugh enroll <name@label> --url <draugh-url>");
   }
   const requestedScopes = decodeScopes(cli.values.get("scopes"), DEFAULT_AGENT_SCOPES);
   const ticket = await requestJson(io, Ticket, `${base}/auth/enroll`, {
@@ -405,7 +405,7 @@ const enroll = async ({ cli, io }: LocalCtx): Promise<number> => {
   });
   io.error(`Ask the human to approve code ${ticket.userCode}: ${ticket.approveUrl}`);
   const status = await pollUntilSettled(io, `${base}/auth/enroll/${ticket.enrollmentId}?wait=60`);
-  if (status.token === undefined) throw new Error(`Enrollment ${status.status}; run desk enroll again.`);
+  if (status.token === undefined) throw new Error(`Enrollment ${status.status}; run draugh enroll again.`);
   io.log(status.token);
   return 0;
 };
@@ -445,7 +445,7 @@ const AUTH_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx, base: string) => Pro
 /** Grants live in the daemon's memory, so `auth` goes through its `/auth/*` routes as the loopback human. */
 const auth = async (ctx: LocalCtx): Promise<number> => {
   const run = AUTH_SUBCOMMANDS.get(ctx.cli.pos[0] ?? "");
-  if (run === undefined) throw usageError("Usage: desk auth list|approve <code>|revoke <instance>");
+  if (run === undefined) throw usageError("Usage: draugh auth list|approve <code>|revoke <instance>");
   return run(ctx, ctx.cli.values.get("url") ?? originOf(ctx.env.host, ctx.env.port));
 };
 
@@ -470,7 +470,7 @@ const DAEMON_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => string> = new M
 
 const daemon = async (ctx: LocalCtx): Promise<number> => {
   const run = DAEMON_SUBCOMMANDS.get(ctx.cli.pos[0] ?? "");
-  if (run === undefined) throw usageError("Usage: desk daemon install|status|restart|uninstall");
+  if (run === undefined) throw usageError("Usage: draugh daemon install|status|restart|uninstall");
   ctx.io.log(run(ctx));
   return 0;
 };
@@ -530,7 +530,7 @@ const describeError = (err: unknown): string => {
 };
 
 const waitForSignal = (urls: ServeUrls): Promise<void> => {
-  console.error(`Desk listening on ${urls.api} (sandbox ${urls.sandbox})`);
+  console.error(`Draugh listening on ${urls.api} (sandbox ${urls.sandbox})`);
   return new Promise((done) => {
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => done());
   });

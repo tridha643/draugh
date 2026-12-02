@@ -19,7 +19,7 @@ const CLEAN_CARD = `<!doctype html>
   .avatar { border-radius: 9999px; }
   .mask { mask-image: linear-gradient(#000, #fff); }
 </style>
-<main><h1>Desk</h1><span class="kpi">42</span><button class="btn-primary">Ship</button><a href="#">Later</a></main>`;
+<main><h1>Draugh</h1><span class="kpi">42</span><button class="btn-primary">Ship</button><a href="#">Later</a></main>`;
 
 describe("adapters/linter/ds-validate", () => {
   it("passes a tri-site card with zero issues and no next steps", () => {

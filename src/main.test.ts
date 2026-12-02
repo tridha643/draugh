@@ -67,7 +67,7 @@ describe("main start", () => {
     const cli = makeCli();
     const help = await cli.run([]);
     expect(help.code).toBe(0);
-    expect(help.out).toContain("Usage: desk <command>");
+    expect(help.out).toContain("Usage: draugh <command>");
     const unknown = await cli.run(["frobnicate"]);
     expect(unknown.code).toBe(1);
     expect(unknown.out).toContain("watch [--since seq]");
@@ -91,7 +91,7 @@ describe("main start", () => {
   it("guide prints the design guide markdown", async () => {
     const res = await makeCli().run(["guide"]);
     expect(res.code).toBe(0);
-    expect(res.out).toContain("# Desk HTML card guide (tri-site + void)");
+    expect(res.out).toContain("# Draugh HTML card guide (tri-site + void)");
   });
 
   it("put creates then overwrites a card, inferring kind from the extension, and read prints the base version", async () => {
@@ -132,7 +132,7 @@ describe("main start", () => {
     }
     expect(results.map((r) => r.code)).toEqual([1, 1, 1, 1, 1]);
     expect(results[0]?.err).toContain("Not a valid card id: (missing)");
-    expect(results[2]?.err).toContain("Usage: desk put <card-id> <file>");
+    expect(results[2]?.err).toContain("Usage: draugh put <card-id> <file>");
     expect(results[4]?.err).toContain("Not a valid mark id: (missing)");
     const missing = await cli.run(["read", "ghost"]);
     expect(JSON.parse(missing.err)).toMatchObject({ error: { code: "not_found" } });
@@ -215,7 +215,7 @@ describe("main daemon", () => {
   it("rejects an unknown daemon subcommand", async () => {
     const res = await makeCli().run(["daemon", "reboot"], { launchd: launchd().runtime });
     expect(res.code).toBe(1);
-    expect(res.err).toContain("Usage: desk daemon install|status|restart|uninstall");
+    expect(res.err).toContain("Usage: draugh daemon install|status|restart|uninstall");
   });
 });
 
@@ -253,7 +253,7 @@ describe("main mcp", () => {
 describe("main serve, enroll, auth, ack, watch", () => {
   it("serves API, web UI, and sandbox together, enrolls an agent, then acks and watches the mark it made", async () => {
     const webDist = tempDir();
-    writeFileSync(join(webDist, "index.html"), "<!doctype html><title>Desk UI</title>");
+    writeFileSync(join(webDist, "index.html"), "<!doctype html><title>Draugh UI</title>");
     const [port, sandboxPort] = [await freePort(), await freePort()];
     const cli = makeCli({
       DESK_PORT: String(port),
@@ -307,8 +307,8 @@ describe("main serve, enroll, auth, ack, watch", () => {
     });
     expect(seen["health"]).toMatchObject({ status: "ok", seq: 1, heldConnections: 0 });
     expect(seen["llms"]).toBe(200);
-    expect(seen["ui"]).toContain("<title>Desk UI</title>");
-    expect(seen["sandbox"]).toContain("Desk is connected");
+    expect(seen["ui"]).toContain("<title>Draugh UI</title>");
+    expect(seen["sandbox"]).toContain("Draugh is connected");
     expect(seen["staleRev"]).toBe(404);
 
     expect(seen["approve"]).toMatchObject({ code: 0 });
@@ -341,21 +341,21 @@ describe("main serve, enroll, auth, ack, watch", () => {
 
   it("fails enroll without a name@label or url, and on an expired enrollment", async () => {
     const cli = makeCli();
-    expect((await cli.run(["enroll", "bot"])).err).toContain("Usage: desk enroll <name@label> --url <desk-url>");
+    expect((await cli.run(["enroll", "bot"])).err).toContain("Usage: draugh enroll <name@label> --url <draugh-url>");
     const fetchImpl = async (input: RequestInfo | URL): Promise<Response> =>
       String(input).endsWith("/auth/enroll")
         ? Response.json({ enrollmentId: "e1", userCode: "ABCD-EFGH", approveUrl: "http://desk/approve" })
         : Response.json({ status: "expired" });
     const expired = await cli.run(["enroll", "bot@vps", "--url", "http://desk.invalid"], { fetchImpl });
     expect(expired).toMatchObject({ code: 1 });
-    expect(expired.err).toContain("Enrollment expired; run desk enroll again.");
+    expect(expired.err).toContain("Enrollment expired; run draugh enroll again.");
   });
 
   it("reports non-JSON HTTP failures by status and rejects unknown auth subcommands", async () => {
     const cli = makeCli();
     const fetchImpl = async (): Promise<Response> => new Response("boom", { status: 502 });
     expect((await cli.run(["auth", "list", "--url", "http://desk.invalid"], { fetchImpl })).err).toBe("HTTP 502");
-    expect((await cli.run(["auth", "nuke"])).err).toContain("Usage: desk auth list|approve <code>|revoke <instance>");
+    expect((await cli.run(["auth", "nuke"])).err).toContain("Usage: draugh auth list|approve <code>|revoke <instance>");
   });
 });
 

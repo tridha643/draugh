@@ -9,7 +9,6 @@ const PATHS = {
   minus: "M4.5 10 h11",
   tuck: "M5.5 8 L10 12.5 L14.5 8",
   untuck: "M5.5 12 L10 7.5 L14.5 12",
-  collapse: "M12 5 L7 10 L12 15",
   hand: "M7 10.5 V5.5 a1.2 1.2 0 0 1 2.4 0 V9.5 V4.5 a1.2 1.2 0 0 1 2.4 0 V9.5 V5.5 a1.2 1.2 0 0 1 2.4 0 V11.5 c0 3 -1.8 5 -4.6 5 c-2 0 -3.1 -0.9 -4.2 -2.6 L4.2 11.4 a1.2 1.2 0 0 1 2 -1.3 Z",
   rect: "M4 5 h12 v10 h-12 Z",
   oval: "M10 4.8 c3.6 0 6 2.3 6 5.2 s-2.4 5.2 -6 5.2 s-6 -2.3 -6 -5.2 s2.4 -5.2 6 -5.2 Z",
@@ -30,7 +29,6 @@ const PATHS = {
   check: "M4.5 10.5 L8.2 14 L15.5 6",
   redpen: "M4 16 L4.6 12.8 L13 4.4 a1.6 1.6 0 0 1 2.3 0 l0.3 0.3 a1.6 1.6 0 0 1 0 2.3 L7.2 15.4 Z M3.5 17.5 h6",
   lock: "M6.5 9 V7 a3.5 3.5 0 0 1 7 0 V9 M5 9 h10 v7.5 h-10 Z M10 12 v2",
-  unlock: "M6.5 9 V7 a3.5 3.5 0 0 1 6.8 -1.2 M5 9 h10 v7.5 h-10 Z M10 12 v2",
   diamond: "M10 3.5 L16.5 10 L10 16.5 L3.5 10 Z",
   more: "M9 4.8 a1 1 0 1 0 2 0 a1 1 0 1 0 -2 0 M9 10 a1 1 0 1 0 2 0 a1 1 0 1 0 -2 0 M9 15.2 a1 1 0 1 0 2 0 a1 1 0 1 0 -2 0",
   frame: "M6.5 3.5 v13 M13.5 3.5 v13 M3.5 6.5 h13 M3.5 13.5 h13",
@@ -43,7 +41,6 @@ const PATHS = {
   mermaid: "M3.5 4.5 h4.5 v3 h-4.5 Z M12 4.5 h4.5 v3 h-4.5 Z M7.8 12.5 h4.4 v3 h-4.4 Z M5.8 7.5 L10 12.5 M14.2 7.5 L10 12.5",
   wireframe: "M3.5 4.5 h13 v11 h-13 Z M3.5 8 h13 M6 10.5 h4 M6 12.8 h6.5",
   pin: "M8 3.5 h4 l-0.5 4.5 l2.5 2.5 v1 h-8 v-1 l2.5 -2.5 Z M10 11.5 v5",
-  unpin: "M8 3.5 h4 l-0.5 4.5 l2.5 2.5 v1 h-8 v-1 l2.5 -2.5 Z M10 11.5 v5 M4 4 L16 16",
   map: "M3.5 5 L8 3.5 L12 5 L16.5 3.5 V15 L12 16.5 L8 15 L3.5 16.5 Z M8 3.5 V15 M12 5 v11.5",
   reader: "M4.5 5 h11 M4.5 8.5 h11 M4.5 12 h7.5 M4.5 15.5 h9.5",
   inspect: "M10 3 v3.5 M10 13.5 V17 M3 10 h3.5 M13.5 10 H17 M6.5 10 a3.5 3.5 0 1 0 7 0 a3.5 3.5 0 1 0 -7 0",
@@ -53,10 +50,10 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-export const Icon = memo(function Icon({ name, size = 20 }: { readonly name: IconName; readonly size?: number }): ReactElement {
+export const Icon = memo(function Icon({ name, size = 20, filled = false }: { readonly name: IconName; readonly size?: number; readonly filled?: boolean }): ReactElement {
   return (
     <svg className="icon" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <path d={PATHS[name]} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+      <path d={PATHS[name]} fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 });

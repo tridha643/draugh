@@ -9,7 +9,7 @@ const Port = Schema.NumberFromString.pipe(
 
 const WILDCARD_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::", "[::]"]);
 
-/** Desk binds loopback + tailnet only; wildcard binds would expose the board to every interface. */
+/** Draugh binds loopback + tailnet only; wildcard binds would expose the board to every interface. */
 const BindHost = Schema.String.pipe(
   Schema.check(Schema.makeFilter((host: string) => !WILDCARD_HOSTS.has(host.trim()) || "refusing wildcard bind host")),
 );

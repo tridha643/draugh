@@ -11,6 +11,7 @@ import {
   type DeskEvent,
   type FocusTarget,
 } from "./engine/boardSync";
+import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { resolveBindings } from "./engine/snap";
 import { postPalette } from "./primitives/ArtifactCard";
@@ -25,6 +26,8 @@ const CANVAS_SYNC_MS = 200;
 /** Browsers cap the summed body of in-flight `keepalive` requests at 64 KiB; bigger saves use a plain fetch. */
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
 const PENDING_CARD_PREFIX = "x-pending-";
+/** How long a deleted card can be brought back before its `DELETE /v1/cards/:id` goes out. */
+export const CARD_UNDO_MS = 5000;
 
 const canvasBody = (b: Pick<Board, "ink" | "frames">): string => JSON.stringify({ ink: b.ink, frames: b.frames });
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
@@ -203,9 +206,13 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     for (const to of changedEdgeTargets(h.present, n.present)) void client.patchIncomingEdges(to, n.present.edges);
   }, [client, setHistory, syncFrames]);
 
+  /** Cards deleted moments ago: off every snapshot and hidden from server merges until the undo window closes. */
+  const stashRef = useRef<{ readonly stash: CardStash; readonly timer: ReturnType<typeof setTimeout> } | null>(null);
+
   const applyRemote = useCallback((fn: (b: Board) => Board) => {
-    setHistory(rebase(historyRef.current, (b) => resolveBindings(fn(b))));
-    if (draftRef.current) setDraft(resolveBindings(fn(draftRef.current)));
+    const settle = (b: Board): Board => resolveBindings(hideStash(fn(b), stashRef.current?.stash ?? null));
+    setHistory(rebase(historyRef.current, settle));
+    if (draftRef.current) setDraft(settle(draftRef.current));
   }, [setDraft, setHistory]);
 
   /**
@@ -217,6 +224,38 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     applyRemote((b) => removeCards(b, ids));
     for (const id of ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
   }, [applyRemote, client]);
+
+  /** Sends the held `DELETE /v1/cards/:id` calls now; after this the delete can no longer be undone. */
+  const flushCardDeletes = useCallback(() => {
+    const held = stashRef.current;
+    if (!held) return;
+    clearTimeout(held.timer);
+    stashRef.current = null;
+    for (const id of held.stash.ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
+  }, [client]);
+
+  /**
+   * Undoable card delete: the cards (as they stood on `from`) leave every snapshot at once, and the server
+   * only hears about it after `CARD_UNDO_MS`. A second delete settles the first.
+   */
+  const deleteCardsLater = useCallback((from: Board, ids: ReadonlySet<string>) => {
+    flushCardDeletes();
+    const stash = stashCards(from, ids);
+    if (!stash) return;
+    stashRef.current = { stash, timer: setTimeout(flushCardDeletes, CARD_UNDO_MS) };
+    applyRemote((b) => b);
+  }, [applyRemote, flushCardDeletes]);
+
+  /** Puts the just-deleted cards, their edges and arrow bindings back with no server delete; false when nothing is pending. */
+  const restoreCards = useCallback((): boolean => {
+    const held = stashRef.current;
+    if (!held) return false;
+    clearTimeout(held.timer);
+    stashRef.current = null;
+    applyRemote((b) => restoreStash(b, held.stash));
+    if (held.stash.bindings.size > 0) scheduleCanvas(historyRef.current.present);
+    return true;
+  }, [applyRemote, scheduleCanvas]);
 
   /** Outside undo history: optimistic placeholders that the server's card replaces. */
   const addTransientCard = useCallback((card: Card) => {
@@ -320,8 +359,14 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
   const flushRef = useRef(flushPending);
   flushRef.current = flushPending;
 
+  const flushDeletesRef = useRef(flushCardDeletes);
+  flushDeletesRef.current = flushCardDeletes;
+
   useEffect(() => {
-    const onHide = (): void => flushRef.current(true);
+    const onHide = (): void => {
+      flushRef.current(true);
+      flushDeletesRef.current();
+    };
     const onVisibility = (): void => {
       if (document.visibilityState === "hidden") flushRef.current(true);
     };
@@ -330,7 +375,7 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     return () => {
       window.removeEventListener("pagehide", onHide);
       document.removeEventListener("visibilitychange", onVisibility);
-      flushRef.current(true);
+      onHide();
     };
   }, []);
 
@@ -354,6 +399,8 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     /** POST a local note immediately, even before it has text. */
     persistNoteNow: (id: string) => persistNoteRef.current(id, true),
     deleteCards,
+    deleteCardsLater,
+    restoreCards,
     addTransientCard,
     reload,
     /** Merge the server board in place; SSE never echoes this browser's own writes back to it. */

@@ -48,6 +48,8 @@ export interface SelectionToolbarProps {
   /** Container size for flip/clamp; defaults to the window. */
   readonly viewport?: { readonly w: number; readonly h: number };
   readonly cardCount: number;
+  /** Screen height of the selected cards' title row, which the toolbar stays above. */
+  readonly chromePx?: number;
   /** True mid-gesture (drag, pan, zoom, resize, rotate, draw): the toolbar fades out and ignores the pointer. */
   readonly interacting?: boolean;
   /** Selected ink shapes; their shared style drives the pressed states. */
@@ -224,7 +226,7 @@ const CSS = `
 .rig-tb {
   display: flex; align-items: center; gap: 2px; padding: var(--overlay-pad, 4px);
   border: 0; border-radius: var(--overlay-radius, 6px);
-  background: var(--glass, var(--surface)); color: var(--soft);
+  background: var(--glass-strong, var(--surface)); color: var(--soft);
   backdrop-filter: var(--glass-filter); -webkit-backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
   pointer-events: auto; user-select: none; -webkit-user-select: none;
@@ -242,7 +244,7 @@ const CSS = `
 }
 .rig-tb__btn:active { transform: scale(0.96); transition-duration: 100ms; transition-timing-function: ease-out; }
 .rig-tb__btn[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 18%, transparent); color: var(--ink); }
-.rig-tb__btn:focus-visible { outline: 1px solid var(--blue-soft); outline-offset: 1px; }
+.rig-tb__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .rig-tb__btn--danger { color: var(--mark-human); }
 .rig-tb__dot {
   width: 14px; height: 14px; border-radius: 50%; background: var(--dot);
@@ -250,7 +252,7 @@ const CSS = `
 }
 .rig-tb__btn[aria-pressed="true"] .rig-tb__dot { box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 2.5px var(--ink); }
 .rig-tb__btn--dot[aria-pressed="true"] { background: transparent; }
-.rig-tb__mono { font: 400 11px/1 var(--mono); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; min-width: 28px; text-align: center; }
+.rig-tb__mono { font: 400 11px/1 var(--mono); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; min-width: 34px; text-align: center; }
 .rig-tb__icon { display: block; }
 .rig-tb .note-tones { padding: 0 4px; }
 @media (hover: hover) and (pointer: fine) {
@@ -265,11 +267,12 @@ const CSS = `
 }
 `;
 
-/** Floating contextual toolbar above the rigging box: ink style, align/distribute, layer order, duplicate, delete. */
+/** Floating contextual toolbar above the rigging box: ink style, align/distribute, layer order, duplicate (ink only), delete. */
 export const SelectionToolbar = memo(function SelectionToolbar({
   anchor,
   viewport,
   cardCount,
+  chromePx = 0,
   interacting = false,
   shapes,
   onStyle,
@@ -326,13 +329,13 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const showAlign = itemCount >= 2 && onAlign !== undefined;
   const showDistribute = itemCount >= 3 && onDistribute !== undefined;
   const showOrder = inkCount > 0 && onReorder !== undefined;
-  const showDuplicate = onDuplicate !== undefined && itemCount > 0;
+  const showDuplicate = onDuplicate !== undefined && inkCount > 0;
   const showDelete = onDelete !== undefined && itemCount > 0;
   if (!edgeMode && !noteMode && !showStyle && !showAlign && !showOrder && !showDuplicate && !showDelete) return null;
 
   const vw = viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth);
   const vh = viewport?.h ?? (typeof window === "undefined" ? 1e5 : window.innerHeight);
-  const clearance = inkCount > 0 ? STEM_CLEARANCE_PX : 0;
+  const clearance = Math.max(inkCount > 0 ? STEM_CLEARANCE_PX : 0, chromePx);
   const { x, y, below } = placeToolbar({ anchor, size, viewport: { w: vw, h: vh }, clearance, avoid });
 
   let special: ReactNode[] | null = null;
@@ -365,7 +368,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
     }
     extras.push(
       <Btn key="opacity" label={`Opacity ${opacity === undefined ? "mixed" : `${Math.round(opacity * 100)}%`}`} onClick={() => onStyle({ opacity: next(OPACITIES, opacity) })}>
-        <span className="rig-tb__mono">{opacity === undefined ? "–" : Math.round(opacity * 100)}</span>
+        <span className="rig-tb__mono">{opacity === undefined ? "–" : `${Math.round(opacity * 100)}%`}</span>
       </Btn>,
     );
     groups.push(

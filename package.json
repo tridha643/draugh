@@ -1,5 +1,5 @@
 {
-  "name": "desk",
+  "name": "draugh",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,6 +8,7 @@
     "node": ">=24"
   },
   "bin": {
+    "draugh": "./src/main.ts",
     "desk": "./src/main.ts"
   },
   "scripts": {

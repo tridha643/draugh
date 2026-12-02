@@ -1,11 +1,11 @@
-import { memo, useEffect, useRef, type ReactElement } from "react";
+import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
 import type { PinId } from "../engine/dockPins";
 import type { Tool } from "../types";
 import { Icon, type IconName } from "./icons";
 
 export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe";
 
-/** One pinnable ⋮ entry: a canvas tool (armed on pick) or a one-shot action. */
+/** One dock entry: a canvas tool (armed on pick) or a one-shot action. */
 export interface PinSpec {
   readonly id: PinId;
   readonly icon: IconName;
@@ -15,12 +15,16 @@ export interface PinSpec {
   readonly tool?: Exclude<Tool, "select">;
 }
 
-export const TOOL_PINS: readonly PinSpec[] = [
+/** Always on the dock beside Select, so the ⋮ menu never repeats them. */
+export const CORE_PINS: readonly PinSpec[] = [
   { id: "pen", icon: "pen", label: "Pen", key: "P", tool: "pen" },
   { id: "arrow", icon: "arrow", label: "Arrow", key: "A", tool: "arrow" },
   { id: "note", icon: "note", label: "Note", key: "N", tool: "note" },
+];
+
+const TOOL_PINS: readonly PinSpec[] = [
   { id: "hand", icon: "hand", label: "Hand", key: "H", tool: "hand" },
-  { id: "rect", icon: "rect", label: "Rect", key: "R", tool: "rect" },
+  { id: "rect", icon: "rect", label: "Rectangle", key: "R", tool: "rect" },
   { id: "diamond", icon: "diamond", label: "Diamond", key: "D", tool: "diamond" },
   { id: "oval", icon: "oval", label: "Oval", key: "O", tool: "oval" },
   { id: "line", icon: "line", label: "Line", key: "L", tool: "line" },
@@ -33,30 +37,37 @@ export const TOOL_PINS: readonly PinSpec[] = [
   { id: "lasso", icon: "lasso", label: "Lasso", tool: "lasso" },
 ];
 
-export const INSERT_PINS: readonly PinSpec[] = [
+const INSERT_PINS: readonly PinSpec[] = [
   { id: "image", icon: "image", label: "Insert image", key: "9" },
-  { id: "embed", icon: "embed", label: "Web Embed" },
+  { id: "embed", icon: "embed", label: "Web embed" },
 ];
 
-export const GENERATE_PINS: readonly PinSpec[] = [
+const GENERATE_PINS: readonly PinSpec[] = [
   { id: "text-to-diagram", icon: "diagram", label: "Text to diagram" },
   { id: "mermaid", icon: "mermaid", label: "Mermaid" },
   { id: "wireframe", icon: "wireframe", label: "Wireframe to code" },
 ];
 
-export const ALL_PINS: readonly PinSpec[] = [...TOOL_PINS, ...INSERT_PINS, ...GENERATE_PINS];
+export const ALL_PINS: readonly PinSpec[] = [...CORE_PINS, ...TOOL_PINS, ...INSERT_PINS, ...GENERATE_PINS];
 export const PIN_IDS: ReadonlySet<string> = new Set(ALL_PINS.map((p) => p.id));
 
-/** Tools reachable only through ⋮ (no dock drawer slot); the collapsed dock shows them in the armed slot. */
-export const OVERFLOW_TOOLS: ReadonlySet<Tool> = new Set(["frame", "autoshape", "laser", "bucket", "lasso"]);
+const SECTIONS: readonly { readonly title: string; readonly pins: readonly PinSpec[] }[] = [
+  { title: "Tools", pins: TOOL_PINS },
+  { title: "Insert", pins: INSERT_PINS },
+  { title: "Generate", pins: GENERATE_PINS },
+];
 
 interface OverflowMenuProps {
   readonly tool: Tool;
   readonly pins: readonly PinId[];
   readonly canPin: boolean;
   readonly customized: boolean;
+  readonly locked: boolean;
+  /** Distance in px from the dock anchor's right edge to the ⋮ button's, so the menu grows from its trigger. */
+  readonly right: number;
   readonly onPick: (spec: PinSpec) => void;
   readonly onTogglePin: (id: PinId) => void;
+  readonly onToggleLock: () => void;
   readonly onReset: () => void;
   readonly onClose: () => void;
 }
@@ -103,14 +114,14 @@ function MenuRow({ spec, tool, pinned, canPin, onPick, onTogglePin }: MenuRowPro
         disabled={!pinned && !canPin}
         onClick={() => onTogglePin(spec.id)}
       >
-        <Icon name={pinned ? "unpin" : "pin"} size={14} />
+        <Icon name="pin" size={14} filled={pinned} />
       </button>
     </div>
   );
 }
 
-/** ⋮ popover above the dock: every tool and action with a pin toggle, then Reset toolbar when customized. */
-export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, customized, onPick, onTogglePin, onReset, onClose }: OverflowMenuProps): ReactElement {
+/** ⋮ popover above the dock: every tool and action the dock does not already show, two per line, each with a pin toggle. */
+export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, customized, locked, right, onPick, onTogglePin, onToggleLock, onReset, onClose }: OverflowMenuProps): ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -135,29 +146,33 @@ export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, cus
     onClose();
     onPick(spec);
   };
-  const row = (spec: PinSpec): ReactElement => (
-    <MenuRow key={spec.id} spec={spec} tool={tool} pinned={pins.includes(spec.id)} canPin={canPin} onPick={pick} onTogglePin={onTogglePin} />
-  );
 
   return (
-    <div ref={ref} className="overflow-menu" role="menu" aria-label="More tools" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="overflow-section" role="presentation">
-        Tools
-      </div>
-      {TOOL_PINS.map(row)}
-      <div className="overflow-section" role="presentation">
-        Insert
-      </div>
-      {INSERT_PINS.map(row)}
-      <div className="overflow-section" role="presentation">
-        Generate
-      </div>
-      {GENERATE_PINS.map(row)}
-      {customized && (
-        <button type="button" className="overflow-reset" data-reset-toolbar="" onClick={onReset}>
-          Reset toolbar
+    <div ref={ref} className="overflow-menu" role="menu" aria-label="All tools" style={{ "--menu-right": `${right}px` } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
+      {SECTIONS.map((section) => (
+        <div key={section.title} className="overflow-group" role="group" aria-label={section.title}>
+          <div className="overflow-section" role="presentation">
+            {section.title}
+          </div>
+          <div className="overflow-grid">
+            {section.pins.map((spec) => (
+              <MenuRow key={spec.id} spec={spec} tool={tool} pinned={pins.includes(spec.id)} canPin={canPin} onPick={pick} onTogglePin={onTogglePin} />
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="overflow-foot">
+        <button type="button" role="menuitemcheckbox" aria-checked={locked} className="overflow-foot__btn" data-lock-toggle="" data-active={locked || undefined} onClick={onToggleLock}>
+          <Icon name="lock" size={14} />
+          <span>Keep tool active</span>
+          <kbd className="overflow-item__kbd">Q</kbd>
         </button>
-      )}
+        {customized && (
+          <button type="button" className="overflow-foot__btn" data-reset-toolbar="" onClick={onReset}>
+            Reset toolbar
+          </button>
+        )}
+      </div>
     </div>
   );
 });

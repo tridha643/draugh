@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject } from "react";
 import { parseBridgeMessage, runBridgeMessage } from "../engine/bridge";
 import { sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
@@ -10,6 +10,64 @@ import { IconButton } from "./icons";
 
 type ViewportMode = "desktop" | "mobile";
 const PEN_SIZE = 5;
+/** How long the copy button reads "Copied" (or "Copy failed"). */
+const COPY_FEEDBACK_MS = 1400;
+const FOCUSABLE = "button:not([disabled]), a[href], video[controls]";
+
+type CopyState = "idle" | "copied" | "failed";
+const COPY_TEXT: Record<Exclude<CopyState, "idle">, string> = { copied: "Copied", failed: "Copy failed" };
+
+/** Copies `text` and reports the outcome for `COPY_FEEDBACK_MS`. */
+function useCopy(text: string) {
+  const [state, setState] = useState<CopyState>("idle");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  const copy = (): void => {
+    const done = (next: CopyState): void => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      setState(next);
+      timerRef.current = setTimeout(() => setState("idle"), COPY_FEEDBACK_MS);
+    };
+    const write = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"));
+    write.then(
+      () => done("copied"),
+      () => done("failed"),
+    );
+  };
+  return { state, copy };
+}
+
+/**
+ * Modal focus: moves to Close on open, Tab cycles through the dialog's own controls (never the page behind,
+ * never into the artifact, which takes focus by click), and focus returns to whatever opened it on close.
+ */
+function useFocusTrap(ref: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    ref.current?.querySelector<HTMLElement>("[data-dive-close] button")?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent): void => {
+      const stops = [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+      const first = stops[0];
+      const last = stops.at(-1);
+      if (e.key !== "Tab" || !first || !last) return;
+      const at = document.activeElement;
+      const inside = at instanceof HTMLElement && stops.includes(at);
+      if (inside && at !== (e.shiftKey ? first : last)) return;
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [ref]);
+}
 
 interface DeepDiveModalProps {
   readonly card: Card;
@@ -155,7 +213,7 @@ function useRedPen(active: boolean) {
   return { strokes, draftPathRef, handlers };
 }
 
-/** Pure human Artifact Deep Dive: one 44px icon header over the live artifact and a red pen. No code, no linter. */
+/** Pure human Artifact Deep Dive: one 44px header (title, revisions, tools) over the live artifact and a red pen. No code, no linter. */
 export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client, onClose, onMark }: DeepDiveModalProps): ReactElement {
   const revisions = useRevisions(client, card);
   const [revIndex, setRevIndex] = useState<number | null>(null);
@@ -178,22 +236,36 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
   };
   const closeRef = useRef(close);
   closeRef.current = close;
+  const rootRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(rootRef);
+  const copy = useCopy(shareUrl);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") closeRef.current();
     };
+    // Escape pressed inside the artifact never reaches this window; its bridge forwards it as `desk:escape`.
+    const onMessage = (e: MessageEvent): void => {
+      const frames = [...(rootRef.current?.querySelectorAll("iframe") ?? [])];
+      if (frames.some((f) => f.contentWindow === e.source) && parseBridgeMessage(e.data)?.kind === "escape") closeRef.current();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("message", onMessage);
+    };
   }, []);
 
   return (
-    <div className="dive" role="dialog" aria-modal="true" aria-label={`${card.title} deep dive`}>
+    <div ref={rootRef} className="dive" role="dialog" aria-modal="true" aria-label={`${card.title} deep dive`}>
       <div className="dive-backdrop" onClick={close} />
       <div className="dive-panel" data-viewport={viewport}>
         <header className="dive-head">
+          <h2 className="dive-title" title={card.title}>
+            {card.title}
+          </h2>
           <nav className="dive-revs" aria-label="Revisions">
-            {isX && <span className="card-label">{card.title}</span>}
             {!isX && revisions.map((r, i) => (
               <button
                 key={r.sha}
@@ -217,9 +289,16 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, palette, client
             </>
           )}
           <IconButton icon="redpen" label={penOn ? "Stop drawing" : "Red pen"} active={penOn} className="icon-btn--pen" onClick={() => setPenOn((v) => !v)} />
-          <IconButton icon="copy" label="Copy artifact URL" onClick={() => void navigator.clipboard?.writeText(shareUrl).catch(() => undefined)} />
+          {copy.state !== "idle" && (
+            <span className="dive-copied" role="status" data-state={copy.state}>
+              {COPY_TEXT[copy.state]}
+            </span>
+          )}
+          <IconButton icon={copy.state === "copied" ? "check" : "copy"} label={isX ? "Copy post URL" : "Copy artifact URL"} onClick={copy.copy} />
           <IconButton icon="external" label="Open in new tab" onClick={() => window.open(shareUrl, "_blank", "noopener,noreferrer")} />
-          <IconButton icon="close" label="Close (Esc)" onClick={close} />
+          <span data-dive-close="">
+            <IconButton icon="close" label="Close (Esc)" onClick={close} />
+          </span>
         </header>
         <div className="dive-stage">
           <div className="dive-artifact">

@@ -31,7 +31,7 @@ export const WELCOME_CARD_HTML = `<!doctype html>
   p { margin: 0; font-family: "Instrument Sans", system-ui, sans-serif; font-weight: 400; color: var(--soft); text-wrap: pretty; }
 </style>
 <main>
-  <h1>Desk is connected</h1>
+  <h1>Draugh is connected</h1>
   <p>Your agent can write to this board. New red-pen marks arrive as userFeedback on your next write.</p>
 </main>
 `;

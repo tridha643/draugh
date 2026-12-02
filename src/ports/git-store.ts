@@ -83,5 +83,5 @@ export interface GitBoardStoreShape {
 }
 
 export class GitBoardStore extends Context.Service<GitBoardStore, GitBoardStoreShape>()(
-  "desk/ports/git-store/GitBoardStore",
+  "draugh/ports/git-store/GitBoardStore",
 ) {}

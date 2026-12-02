@@ -1,9 +1,12 @@
-/* Desk — tri-site tokens. Four first-class surface palettes, switched by html[data-palette]. */
+/*
+ * Draugh — tri-site tokens. Four first-class surface palettes, switched by html[data-palette].
+ * One elevation model in all four: `--surface` (cards, overlays) is always lighter than `--ground` (the floor).
+ */
 
 :root,
 :root[data-palette="night"] {
-  --ground: #101028;
-  --surface: #0a0a1e;
+  --ground: #0a0a1e;
+  --surface: #101028;
   --ink: #f2f2f2;
   --soft: #adb0d0;
   --faint: #7275a0;
@@ -14,12 +17,14 @@
   --lineage: var(--blue-soft);
   --accent: var(--blue-soft);
   --dither: #98a0ff;
-  --dither-opacity: 0.11;
+  --dither-opacity: 0.1;
   --chrome: color-mix(in srgb, var(--surface) 88%, transparent);
-  --scrim: color-mix(in srgb, var(--surface) 72%, transparent);
+  --scrim: color-mix(in srgb, var(--ground) 72%, transparent);
   --glass: color-mix(in srgb, var(--surface) 72%, transparent);
+  --glass-strong: color-mix(in srgb, var(--surface) 92%, transparent);
   --overlay-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.38);
   --image-outline: rgba(255, 255, 255, 0.1);
+  --card-shadow: rgba(0, 0, 0, 0.32);
   color-scheme: dark;
 }
 
@@ -40,14 +45,16 @@
   --chrome: color-mix(in srgb, var(--surface) 90%, transparent);
   --scrim: color-mix(in srgb, var(--ground) 76%, transparent);
   --glass: color-mix(in srgb, var(--surface) 72%, transparent);
+  --glass-strong: color-mix(in srgb, var(--surface) 92%, transparent);
   --overlay-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.38);
   --image-outline: rgba(255, 255, 255, 0.1);
+  --card-shadow: rgba(0, 0, 0, 0.32);
   color-scheme: dark;
 }
 
 :root[data-palette="light"] {
-  --ground: #ffffff;
-  --surface: #f6f6f7;
+  --ground: #f6f6f7;
+  --surface: #ffffff;
   --ink: #111113;
   --soft: #52525b;
   --faint: #8e8e93;
@@ -59,11 +66,13 @@
   --accent: var(--blue);
   --dither: #52525b;
   --dither-opacity: 0.07;
-  --chrome: color-mix(in srgb, var(--ground) 92%, transparent);
+  --chrome: color-mix(in srgb, var(--surface) 92%, transparent);
   --scrim: color-mix(in srgb, var(--ink) 28%, transparent);
   --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+  --glass-strong: color-mix(in srgb, var(--surface) 94%, transparent);
   --overlay-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 4px 14px rgba(0, 0, 0, 0.08);
   --image-outline: rgba(0, 0, 0, 0.1);
+  --card-shadow: rgba(0, 0, 0, 0.07);
   color-scheme: light;
 }
 
@@ -84,8 +93,10 @@
   --chrome: color-mix(in srgb, var(--surface) 90%, transparent);
   --scrim: color-mix(in srgb, var(--ink) 26%, transparent);
   --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+  --glass-strong: color-mix(in srgb, var(--surface) 94%, transparent);
   --overlay-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 4px 14px rgba(0, 0, 0, 0.08);
   --image-outline: rgba(0, 0, 0, 0.1);
+  --card-shadow: rgba(0, 0, 0, 0.07);
   color-scheme: light;
 }
 
@@ -162,7 +173,8 @@ button {
 .canvas[data-tool="hand"] {
   cursor: grab;
 }
-.canvas[data-gesture="pan"] {
+.canvas[data-gesture="pan"],
+.canvas[data-dragging] {
   cursor: grabbing;
 }
 .canvas[data-tool="pen"],
@@ -349,7 +361,22 @@ button {
   border-radius: var(--frame-radius);
   background: var(--surface);
   outline: calc(1px / var(--z, 1)) solid var(--rule);
+  /* One ambient layer lifts the card off the floor in every palette; the hairline stays for crisp edges. */
+  box-shadow: 0 1px 3px var(--card-shadow);
   contain: layout style paint;
+}
+/* Keeps hover alive across the gap between the card and its title row, so the tools stay put on the way up to them. */
+.card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 10px;
+  pointer-events: none;
+}
+.card[data-selected]::before {
+  pointer-events: auto;
 }
 
 /*
@@ -415,7 +442,8 @@ button {
   opacity: 0;
 }
 @media (hover: hover) and (pointer: fine) {
-  .card:hover .card-tools {
+  .card:hover .card-tools,
+  .card:hover::before {
     opacity: 1;
     pointer-events: auto;
   }
@@ -456,8 +484,13 @@ button {
   opacity: 1;
   pointer-events: auto;
 }
+/* Engaged (double-click): the card is live under the pointer. A 2px accent frame with a soft halo, never a rig box. */
 .card[data-engaged] .card-body {
-  outline-color: var(--blue-soft);
+  outline: calc(2px / var(--z, 1)) solid var(--accent);
+  box-shadow: 0 0 0 calc(5px / var(--z, 1)) color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.card[data-engaged] .card-label {
+  color: var(--accent);
 }
 .card-body--image {
   display: grid;
@@ -865,10 +898,6 @@ h4.x-md__heading {
 .tone-swatch:active {
   transform: scale(0.9);
 }
-.tone-swatch:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
 .mark-note__text {
   display: block;
   width: 100%;
@@ -1042,33 +1071,6 @@ h4.x-md__heading {
   padding: 0;
   border-radius: 99px;
 }
-.dock-secondary {
-  display: grid;
-  grid-template-columns: 0fr;
-  opacity: 0;
-  transform: scale(0.96);
-  transform-origin: left center;
-  pointer-events: none;
-  transition:
-    grid-template-columns 180ms var(--ease-out),
-    opacity 160ms var(--ease-out),
-    transform 180ms var(--ease-out);
-}
-.dock-secondary[data-open] {
-  grid-template-columns: 1fr;
-  opacity: 1;
-  transform: scale(1);
-  pointer-events: auto;
-}
-.dock-secondary__inner {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  overflow-x: clip;
-  overflow-y: visible;
-}
-
 .dock-slot {
   position: relative;
   display: inline-flex;
@@ -1161,18 +1163,38 @@ h4.x-md__heading {
   }
 }
 
+/* Grows from ⋮: its right edge sits on the trigger's, tools run two per line, and nothing scrolls on a desktop. */
 .overflow-menu {
   position: absolute;
   bottom: calc(100% + 8px);
-  left: 50%;
-  translate: -50% 0;
+  right: var(--menu-right, 0px);
   z-index: 25;
   display: grid;
-  min-width: 264px;
-  max-height: min(68vh, 560px);
+  width: 428px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 88px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;
+  transform-origin: bottom right;
+}
+.overflow-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 4px;
+}
+@media (max-width: 720px) {
+  .overflow-menu {
+    right: auto;
+    left: 50%;
+    translate: -50% 0;
+    width: 264px;
+    max-height: min(68vh, 560px);
+    transform-origin: bottom center;
+  }
+  .overflow-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .overflow-row {
   display: grid;
@@ -1191,37 +1213,48 @@ h4.x-md__heading {
   background: transparent;
   color: var(--faint);
   cursor: pointer;
-  opacity: 0.55;
+  opacity: 0.5;
   transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
 }
-.overflow-row:hover .overflow-pin,
+/* Pinned reads as a filled pin in ink; the outline pin of an unpinned row only shows when the row is in use. */
 .overflow-row:focus-within .overflow-pin,
 .overflow-pin[aria-pressed="true"] {
   opacity: 1;
 }
 .overflow-pin[aria-pressed="true"] {
-  color: var(--accent);
+  color: var(--ink);
 }
 .overflow-pin:disabled {
   opacity: 0.25;
   cursor: default;
 }
-.overflow-pin:focus-visible,
-.overflow-reset:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-}
-.overflow-reset {
+.overflow-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   margin: 4px 0 0;
-  padding: 8px;
-  border: 0;
+  padding-top: 4px;
   border-top: 1px solid var(--rule);
+}
+.overflow-foot__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
   background: transparent;
   color: var(--soft);
   font: 400 11px/1 var(--mono);
   letter-spacing: 0.04em;
-  text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.overflow-foot__btn[data-active] {
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+  color: var(--ink);
 }
 .overflow-item {
   display: grid;
@@ -1245,18 +1278,24 @@ h4.x-md__heading {
   background: color-mix(in srgb, var(--blue) 18%, transparent);
   color: var(--ink);
 }
-.overflow-item:focus-visible {
-  outline: 1px solid var(--blue-soft);
-  outline-offset: -1px;
+.overflow-item:focus-visible,
+.overflow-pin:focus-visible,
+.overflow-foot__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .overflow-item__label {
-  font: 400 13px/1 var(--sans);
+  min-width: 0;
+  overflow: hidden;
+  font: 400 13px/1.2 var(--sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .overflow-item__kbd {
   font: 400 11px/1 var(--mono);
   color: var(--faint);
 }
-.overflow-section:first-child {
+.overflow-group:first-child .overflow-section {
   margin-top: 0;
   border-top: 0;
 }
@@ -1373,12 +1412,36 @@ h4.x-md__heading {
   white-space: nowrap;
   pointer-events: none;
   translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
 
   @starting-style {
     opacity: 0;
     transform: translateY(-4px);
   }
+}
+/* A toast that offers a way back (Undo) is the one toast you can click. */
+.toast__action {
+  margin: -4px -8px -4px 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+  font: 500 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 120ms ease, transform 140ms var(--ease-out);
+}
+.toast__action:active {
+  transform: scale(0.96);
+}
+.toast__action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .visually-hidden {
@@ -1436,9 +1499,13 @@ h4.x-md__heading {
 .zoom-readout:focus-visible,
 .palette-dot:focus-visible,
 .rev-pill:focus-visible,
-.dock-pill:focus-visible {
-  outline: 1px solid var(--blue-soft);
-  outline-offset: 1px;
+.dock-pill:focus-visible,
+.minimap__toggle:focus-visible,
+.tone-swatch:focus-visible,
+.gen-btn:focus-visible,
+.gen-dialog__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .zoom-readout {
@@ -1458,14 +1525,27 @@ h4.x-md__heading {
   transform: scale(0.97);
 }
 
+.palette-dots {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .palette-dot {
+  position: relative;
+  display: block;
   width: 12px;
   height: 12px;
   padding: 0;
   border-radius: 99px;
-  border: 1px solid var(--rule);
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, var(--rule));
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), border-color 120ms ease;
+  transition: transform 140ms var(--ease-out), border-color 120ms ease, box-shadow 120ms ease;
+}
+/* 12px to look at, 28px to hit. */
+.palette-dot::after {
+  content: "";
+  position: absolute;
+  inset: -8px -4px;
 }
 .palette-dot:active {
   transform: scale(0.97);
@@ -1484,12 +1564,26 @@ h4.x-md__heading {
 }
 .palette-dot[aria-checked="true"] {
   border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--ink);
+}
+/* Connection status is a labelled readout behind a rule, so its dot never passes for a fifth palette. */
+.palette-switcher .dock-rule {
+  height: 12px;
+  margin: 0;
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--faint);
+  font: 400 10px/1 var(--mono);
+  letter-spacing: 0.04em;
+  cursor: default;
 }
 .status-dot {
   width: 6px;
   height: 6px;
-  margin-left: 4px;
-  border-radius: 99px;
+  border-radius: 2px;
   background: var(--faint);
 }
 .status-dot--live {
@@ -1557,9 +1651,32 @@ h4.x-md__heading {
   padding: 0 6px;
   border-bottom: 1px solid var(--rule);
 }
+.dive-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--ink);
+  font: 500 12px/1 var(--mono);
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .dive-revs {
   display: flex;
+  flex: none;
   gap: 2px;
+}
+.dive-copied {
+  padding: 0 6px;
+  color: var(--soft);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.dive-copied[data-state="failed"] {
+  color: var(--mark-human);
 }
 .rev-pill {
   height: 24px;
@@ -1691,10 +1808,6 @@ h4.x-md__heading {
 .minimap__toggle:active {
   transform: scale(0.97);
 }
-.minimap__toggle:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
 /* Open: a small glass chip in the corner, kept clear of content by the minimap's padded world. */
 .minimap[data-open] .minimap__toggle {
   position: absolute;
@@ -1725,9 +1838,22 @@ h4.x-md__heading {
     color: var(--ink);
     background: color-mix(in srgb, var(--ink) 7%, transparent);
   }
-  .overflow-reset:hover,
+  .overflow-foot__btn:hover,
   .minimap__toggle:hover {
     color: var(--ink);
+  }
+  .overflow-foot__btn:hover {
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+  }
+  .overflow-pin:not([aria-pressed="true"]) {
+    opacity: 0;
+  }
+  .overflow-row:hover .overflow-pin:not(:disabled),
+  .overflow-row:focus-within .overflow-pin:not(:disabled) {
+    opacity: 1;
+  }
+  .toast__action:hover {
+    background: color-mix(in srgb, var(--ink) 16%, transparent);
   }
   .mark-note__resolve:hover {
     background: color-mix(in srgb, var(--mark-human) 14%, transparent);
@@ -1827,15 +1953,20 @@ h4.x-md__heading {
   padding-left: 4px;
   border-left: 1px solid var(--rule);
 }
+/* Mode and tool hints: a small pill above the dock that steps aside for the dock's own tooltips and menu. */
 .dock-hint {
   position: absolute;
-  top: calc(100% + 3px);
+  bottom: calc(100% + 8px);
   left: 50%;
   translate: -50% 0;
+  padding: 6px 10px;
+  border-radius: 99px;
+  background: var(--glass-strong);
+  box-shadow: var(--overlay-shadow);
   white-space: nowrap;
-  font: 400 10px/1 var(--mono);
-  letter-spacing: 0.04em;
-  color: var(--faint);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  color: var(--soft);
   pointer-events: none;
   opacity: 1;
   transition: opacity 140ms var(--ease-out);
@@ -1844,6 +1975,28 @@ h4.x-md__heading {
   .dock-hint {
     opacity: 0;
   }
+}
+.dock-anchor:has(.overflow-menu, .dock-tooltip) .dock-hint {
+  opacity: 0;
+}
+
+/* Tool lock (Q): a crisp badge on the corner of the tool it holds. */
+.dock-lock {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--surface);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  pointer-events: none;
+}
+.dock-lock .icon path {
+  stroke-width: 2.25;
 }
 
 .overflow-item {
@@ -1887,7 +2040,6 @@ h4.x-md__heading {
   .dive-panel,
   .mark-note__inner,
   .dock,
-  .dock-secondary,
   .dock-tooltip,
   .icon-btn,
   .dock-pill,
@@ -1907,7 +2059,6 @@ h4.x-md__heading {
     transition-timing-function: ease;
   }
   .dock--hidden,
-  .dock-secondary,
   .dock-tooltip,
   .dive-panel,
   .mark-note__inner,
@@ -2028,8 +2179,7 @@ h4.x-md__heading {
 .view-controls .icon-btn,
 .view-controls .zoom-readout,
 .overflow-item,
-.overflow-pin,
-.overflow-reset {
+.overflow-pin {
   border-radius: var(--overlay-inner-radius);
 }
 .dive-panel {

@@ -152,7 +152,7 @@ const DEFAULT_RECOVERY = {
   payload_too_large: "Card content is capped at 2 MiB; split it across several cards.",
   design_lint_failed:
     "Fix every issues[] entry by following nextSteps[], then retry. Call get_design_guide for the token rules.",
-  unavailable: "Desk is busy; retry in a few seconds.",
+  unavailable: "Draugh is busy; retry in a few seconds.",
   internal: "Retry once; if it fails again, tell the human.",
 } satisfies Record<ApiErrorCode, string>;
 

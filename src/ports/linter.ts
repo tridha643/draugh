@@ -7,5 +7,5 @@ export interface DesignLinterShape {
 }
 
 export class DesignLinter extends Context.Service<DesignLinter, DesignLinterShape>()(
-  "desk/ports/linter/DesignLinter",
+  "draugh/ports/linter/DesignLinter",
 ) {}

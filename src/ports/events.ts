@@ -19,4 +19,4 @@ export interface EventBusShape {
   readonly deleteWebhook: (id: string, instance: InstanceId) => Effect.Effect<boolean>;
 }
 
-export class EventBus extends Context.Service<EventBus, EventBusShape>()("desk/ports/events/EventBus") {}
+export class EventBus extends Context.Service<EventBus, EventBusShape>()("draugh/ports/events/EventBus") {}

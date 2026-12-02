@@ -1,10 +1,14 @@
-import type { Frame, Mark, MarkElement, MarkNoteData, MarkTone, Point } from "../types";
+import type { Bounds, Frame, Mark, MarkElement, MarkNoteData, MarkTone, Point } from "../types";
 import { MARK_TONES } from "../types";
 import { noteAnchor, noteLeader } from "./bindings";
 
 /** Sticky-note width in world units; Tab spawns the next note one width + `NOTE_GAP` to the right. */
 export const NOTE_W = 208;
 export const NOTE_GAP = 16;
+/** Height of a one-line sticky note; the footprint a fresh note claims when it looks for a free spot. */
+export const NOTE_H = 72;
+/** How far down a new note may be nudged before it gives up and lands where it was aimed. */
+const NUDGE_STEPS = 24;
 /** Leader lands on the note header's vertical center. */
 const LEADER_DROP = 14;
 /** Notes from the legacy `MarkDraft` path carry an empty target box; they sit just right of the card. */
@@ -84,6 +88,28 @@ export function leaderPath(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">):
 
 /** Where Tab drops the next sticky note: aligned to the top edge, `NOTE_GAP` right of this one. */
 export const nextNotePosition = (at: Point): Point => ({ x: at.x + NOTE_W + NOTE_GAP, y: at.y });
+
+const noteBox = (at: Point): Bounds => ({ x: at.x, y: at.y, w: NOTE_W, h: NOTE_H });
+const touches = (a: Bounds, b: Bounds): boolean => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const isClear = (at: Point, taken: readonly Bounds[]): boolean => !taken.some((t) => touches(noteBox(at), t));
+
+/** `at`, or the first spot straight below it (one note + `NOTE_GAP` per step) where a new note covers nothing in `taken`. */
+export function clearNoteSpot(at: Point, taken: readonly Bounds[]): Point {
+  for (let i = 0; i <= NUDGE_STEPS; i++) {
+    const spot = { x: at.x, y: at.y + i * (NOTE_H + NOTE_GAP) };
+    if (isClear(spot, taken)) return spot;
+  }
+  return at;
+}
+
+/**
+ * Where Tab drops the next note: right of the current one when that slot is free, else in the first free
+ * spot below it. `height` is the current note's real height, which grows with its text.
+ */
+export function tabNoteSpot(at: Point, height: number, taken: readonly Bounds[]): Point {
+  const right = nextNotePosition(at);
+  return isClear(right, taken) ? right : clearNoteSpot({ x: at.x, y: at.y + Math.max(NOTE_H, height) + NOTE_GAP }, taken);
+}
 
 export interface NoteWireTarget {
   readonly cardId: string | null;

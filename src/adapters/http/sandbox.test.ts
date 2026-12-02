@@ -74,7 +74,7 @@ describe("adapters/http/sandbox palettes", () => {
     expect(peach).toContain("color-scheme:light");
   });
 
-  it("aliases T3 Code theme variables onto the active Desk roles", () => {
+  it("aliases T3 Code theme variables onto the active Draugh roles", () => {
     for (const palette of ["light", "peach", "black", "night"] as const) {
       const css = paletteCss(palette);
       expect(css).toContain("--background:var(--desk-ground)");
@@ -336,10 +336,21 @@ describe("adapters/http/sandbox bridge", () => {
     bridge.fire("keydown", { key: "Enter" });
     bridge.fire("keydown", { key: "Escape" });
     expect(bridge.messages.at(-1)).toEqual({ cardId: "hero", type: "desk:inspect-cancel" });
+    expect(bridge.messages.some((m) => m["type"] === "desk:escape")).toBe(false);
     bridge.fire("keydown", { key: "Escape" });
     expect(bridge.messages.filter((m) => m["type"] === "desk:inspect-cancel")).toHaveLength(1);
+    expect(bridge.messages.at(-1)).toEqual({ cardId: "hero", type: "desk:escape" });
     bridge.message(bridge.parent, { type: "desk:other" });
     bridge.message(bridge.parent, null);
+  });
+
+  it("forwards Escape to the board outside inspect mode, and no other key", () => {
+    const bridge = runBridge(cid("hero"));
+    const before = bridge.messages.length;
+    bridge.fire("keydown", { key: "Enter" });
+    expect(bridge.messages).toHaveLength(before);
+    bridge.fire("keydown", { key: "Escape" });
+    expect(bridge.messages.slice(before)).toEqual([{ cardId: "hero", type: "desk:escape" }]);
   });
 
   it("posts desk:height with the card id on start and on real growth", () => {

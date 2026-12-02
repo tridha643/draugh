@@ -1,4 +1,4 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Camera, Viewport } from "../engine/camera";
 import { unionBounds } from "../engine/camera";
 import { shapeBounds } from "../engine/interaction";
@@ -85,6 +85,9 @@ export const Minimap = memo(
     const [dragging, setDragging] = useState(false);
     const viewRef = useRef<SVGRectElement>(null);
     const camRef = useRef(camera);
+    /** The camera on screen right now: the last imperative sync, until React commits a newer one. */
+    const liveRef = useRef(camera);
+    if (camRef.current !== camera) liveRef.current = camera;
     camRef.current = camera;
     const dragRef = useRef<MinimapDrag | null>(null);
 
@@ -109,9 +112,16 @@ export const Minimap = memo(
 
     useImperativeHandle(ref, () => ({
       syncCamera: (cam) => {
+        liveRef.current = cam;
         if (!dragRef.current) writeRect(viewRef.current, tRef.current, cam, viewport);
       },
     }), [viewport]);
+
+    // `syncCamera` can run with the previous commit's transform (first load, a board that just grew), and React
+    // skips attributes it believes are unchanged. Re-writing after every commit keeps the rect true.
+    useLayoutEffect(() => {
+      if (!dragRef.current) writeRect(viewRef.current, t, liveRef.current, viewport);
+    });
 
     const moveCamera = (d: MinimapDrag, next: Camera, commit: boolean): void => {
       d.last = next;

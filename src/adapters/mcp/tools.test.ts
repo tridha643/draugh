@@ -20,10 +20,13 @@ import { PART_TEXT_CAP } from "../../domain/limits.ts";
 import { ConflictError, NotFoundError } from "../../ports/errors.ts";
 import { SERVER_INSTRUCTIONS, TOOLS, ToolError, isDeskError } from "./tools.ts";
 
-const harness = (seed: Parameters<typeof makeFakeGitStore>[0] = {}) => {
+const harness = (
+  seed: Parameters<typeof makeFakeGitStore>[0] = {},
+  capture: Parameters<typeof makeFakeCapture>[0] = "ready",
+) => {
   const layer = Layer.mergeAll(
     makeFakeGitStore(seed).layer,
-    makeFakeCapture().layer,
+    makeFakeCapture(capture).layer,
     makeFakeEventBus().layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
     makeFakeLinter().layer,
@@ -185,6 +188,13 @@ describe("adapters/mcp/tools TOOLS", () => {
     const acked = await call("ack_mark", { id: "m1", status: "addressed", body: "fixed" });
     expect(acked.structured).toMatchObject({ mark: { seenBy: { "codex@vps-1": "addressed" } } });
     await expect(call("ack_mark", { id: "m9", status: "seen" })).rejects.toThrow("Mark m9 not found");
+  });
+
+  it("get_mark_crop tells the agent to retry while the capture pool is offline", async () => {
+    const card = makeCard("hero");
+    const mark = makeMark("m1", { target: { cardId: card.id, x: 0, y: 0, w: 10, h: 10 } });
+    const call = harness({ cards: [card], marks: [mark] }, "offline");
+    await expect(call("get_mark_crop", { id: "m1" })).rejects.toThrow("Draugh is busy; retry in a few seconds.");
   });
 
   it("ack_mark tells agents that only humans resolve", async () => {

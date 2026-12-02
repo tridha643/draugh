@@ -42,6 +42,8 @@ interface FrameHandlers {
   readonly onHeight: (h: number) => void;
   readonly onPicked: (picked: PickedElement) => void;
   readonly onInspectCancel: () => void;
+  /** Escape pressed inside the live document. */
+  readonly onEscape: () => void;
 }
 
 function useLiveFrame(card: Card, handlers: FrameHandlers) {
@@ -69,6 +71,7 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
       const msg = parseBridgeMessage(e.data);
       if (msg?.kind === "picked") handlersRef.current.onPicked(msg);
       else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
+      else if (msg?.kind === "escape") handlersRef.current.onEscape();
       else if (msg) runBridgeMessage(msg, (h) => handlersRef.current.onHeight(h));
     };
     window.addEventListener("message", onMessage);
@@ -106,6 +109,8 @@ interface ArtifactCardProps {
   readonly onInspect: (id: string | null) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
   readonly onFork: (id: string) => void;
+  /** Escape came from inside the card's iframe, where the board's own key handler never hears it. */
+  readonly onEscape: (id: string) => void;
 }
 
 export const LOD_ZOOM = 0.3;
@@ -122,6 +127,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   onInspect,
   onPicked,
   onFork,
+  onEscape,
 }: ArtifactCardProps): ReactElement {
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
@@ -129,6 +135,7 @@ export const ArtifactCard = memo(function ArtifactCard({
     onHeight: (h) => contentHeights.set(card.id, h),
     onPicked: (picked) => onPicked(card.id, picked),
     onInspectCancel: () => onInspect(null),
+    onEscape: () => onEscape(card.id),
   });
   const hasPng = !card.srcdoc && !pngFailed;
   const showPng = hasPng && !inspecting && (forcePng || farAway);

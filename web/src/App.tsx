@@ -25,7 +25,7 @@ import type { OverflowAction } from "./components/OverflowMenu";
 import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
-import { findNote, leaderPath, loadNoteTone, nextNotePosition, noteKey, NOTE_W, noteOffsetAt, notePosition, saveNoteTone, toneField } from "./engine/notes";
+import { clearNoteSpot, findNote, leaderPath, loadNoteTone, noteKey, NOTE_H, NOTE_W, noteOffsetAt, notePosition, saveNoteTone, tabNoteSpot, toneField } from "./engine/notes";
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
 import type { PickedElement } from "./engine/bridge";
@@ -127,7 +127,7 @@ import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle 
 import { MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
 import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
-import { useBoardState } from "./useBoardState";
+import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
   readonly id: string;
@@ -289,6 +289,10 @@ const AUTO_SELECT: ReadonlySet<Tool> = new Set(["rect", "diamond", "oval", "line
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/avif";
 const IMAGE_MAX_PX = 480;
 const TOAST_MS = 2600;
+/** World height of a card's title row and tools (24px tools over a 10px gap); the selection toolbar sits above it. */
+const CARD_CHROME_PX = 34;
+const ENGAGED_HINT = "Interacting with the card · Esc to exit";
+const INSPECT_HINT = "Click an element to pin a note · Esc to cancel";
 const INK_HIT_PX = 6;
 const EDGE_HIT_PX = 6;
 const NO_HITS: readonly SnapHit[] = [];
@@ -338,7 +342,22 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-const NOTE_BOX = { w: NOTE_W, h: 72 };
+const NOTE_BOX = { w: NOTE_W, h: NOTE_H };
+
+interface ToastAction {
+  readonly label: string;
+  readonly onClick: () => void;
+}
+
+/** Footprints a fresh sticky note should not land on: every card and every open note. */
+function noteObstacles(board: Pick<Board, "cards" | "marks">): Bounds[] {
+  const frames = new Map(board.cards.map((c) => [c.id, c.frame]));
+  const notes = board.marks.flatMap((m) => {
+    const at = m.status === "resolved" ? null : notePosition(m, frames);
+    return at ? [{ ...at, ...NOTE_BOX }] : [];
+  });
+  return [...board.cards.map((c) => c.frame), ...notes];
+}
 /** Note tool: clicks within this many screen px of a card anchor the note to it; farther out it floats free. */
 const NOTE_SNAP_PX = 24;
 const MARGIN_NOTE_GAP = 32;
@@ -560,7 +579,7 @@ export function App(): ReactElement {
   const [selectedFrame, setSelectedFrame] = useState<string | null>(null);
   const [editingFrame, setEditingFrame] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogMode | null>(null);
-  const [toast, setToast] = useState<{ readonly id: number; readonly text: string } | null>(null);
+  const [toast, setToast] = useState<{ readonly id: number; readonly text: string; readonly action?: ToastAction } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
@@ -714,10 +733,15 @@ export function App(): ReactElement {
   const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote });
   live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote };
 
-  const showToast = useCallback((text: string) => {
+  const showToast = useCallback((text: string, action?: ToastAction, ms = TOAST_MS) => {
     if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
-    setToast({ id: Date.now(), text });
-    toastTimerRef.current = setTimeout(() => setToast(null), TOAST_MS);
+    setToast({ id: Date.now(), text, action });
+    toastTimerRef.current = setTimeout(() => setToast(null), ms);
+  }, []);
+  const hideToast = useCallback(() => {
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = null;
+    setToast(null);
   }, []);
 
   useEffect(
@@ -727,10 +751,12 @@ export function App(): ReactElement {
     [],
   );
 
-  /** Hand the tool back to Select after a one-shot creation unless tool lock (Q) is on. */
-  const afterCreate = useCallback(() => {
+  /** Hand the tool back to Select after a one-shot creation unless tool lock (Q) is on; true when it did. */
+  const afterCreate = useCallback((): boolean => {
     const { tool: current, toolLocked: locked } = live.current;
-    if (!locked && AUTO_SELECT.has(current)) setToolFromPointer("select");
+    if (locked || !AUTO_SELECT.has(current)) return false;
+    setToolFromPointer("select");
+    return true;
   }, [setToolFromPointer]);
 
   const viewportWorld = useCallback((): Bounds => {
@@ -743,9 +769,26 @@ export function App(): ReactElement {
     return { x: v.x + v.w / 2, y: v.y + v.h / 2 };
   }, [viewportWorld]);
 
+  /** The board right after the last card delete, and whether that delete also committed (ink, edges, loosened arrows). */
+  const cardDeleteRef = useRef<{ readonly present: Board; readonly committed: boolean } | null>(null);
+
+  /** Undo for a card delete still inside its window (toast button or ⌘Z); false when there is none. */
+  const undoCardDelete = useCallback((): boolean => {
+    const s = live.current.state;
+    const made = cardDeleteRef.current;
+    cardDeleteRef.current = null;
+    // Nothing else has touched the board since: the same undo also takes back what was deleted alongside the cards.
+    const alone = made !== null && made.committed && s.present() === made.present;
+    if (!s.restoreCards()) return false;
+    if (alone) s.undo();
+    hideToast();
+    return true;
+  }, [hideToast]);
+
   /**
    * Deletes everything selected at once: ink, frames and edges are undoable (⌘Z); a sticky note resolves on the
-   * server (there is no mark delete); cards leave every snapshot and go through `DELETE /v1/cards/:id`.
+   * server (there is no mark delete); cards leave the board at once and can be brought back for `CARD_UNDO_MS`,
+   * after which `DELETE /v1/cards/:id` goes out.
    */
   const deleteSelection = useCallback((): boolean => {
     const { selection: cardIds, selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, selectedNote: noteKeySel, state: s } = live.current;
@@ -764,15 +807,19 @@ export function App(): ReactElement {
     if (next !== present) s.commitBoard(next);
     if (cut) void s.client.patchIncomingEdges(cut.to, next.edges);
     if (noteId && !noteId.startsWith("local-")) void s.client.resolveMark(noteId);
-    s.deleteCards(cards);
-    if (cards.size > 0) setEngaged((id) => (id !== null && cards.has(id) ? null : id));
+    if (cards.size > 0) {
+      s.deleteCardsLater(present, cards);
+      cardDeleteRef.current = { present: s.present(), committed: next !== present };
+      setEngaged((id) => (id !== null && cards.has(id) ? null : id));
+      showToast(cards.size === 1 ? "Deleted 1 card" : `Deleted ${cards.size} cards`, { label: "Undo", onClick: undoCardDelete }, CARD_UNDO_MS);
+    }
     setSelection(new Set());
     setSelectedNote(null);
     setSelectedFrame(null);
     setInkSelection(new Set());
     setSelectedEdge(null);
     return true;
-  }, []);
+  }, [showToast, undoCardDelete]);
 
   /** Applies a rig transform to the present board over the current selection and commits it. */
   const commitRig = useCallback((fn: (b: Board, cardIds: ReadonlySet<string>, inkIds: ReadonlySet<string>) => Board) => {
@@ -893,6 +940,15 @@ export function App(): ReactElement {
 
   const fit = useCallback(() => fitTo(live.current.state.present()), [fitTo]);
 
+  /** Tool lock (Q): the armed tool stays armed after each shape. The dock badges it and a toast confirms the change. */
+  const setLock = useCallback(
+    (on: boolean) => {
+      setToolLocked(on);
+      showToast(on ? "Tool lock on" : "Tool lock off");
+    },
+    [showToast],
+  );
+
   useEffect(() => {
     if (diveId) return;
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -909,7 +965,7 @@ export function App(): ReactElement {
       if (h) {
         e.preventDefault();
         setInstantUi(true);
-        live.current.state[h]();
+        if (h !== "undo" || !undoCardDelete()) live.current.state[h]();
         return;
       }
       if (e.metaKey || e.ctrlKey) {
@@ -967,7 +1023,7 @@ export function App(): ReactElement {
       const key = e.key.toLowerCase();
       if (key === "q") {
         setInstantUi(true);
-        setToolLocked((v) => !v);
+        setLock(!live.current.toolLocked);
         return;
       }
       if (key === "9") return openImagePicker();
@@ -983,7 +1039,7 @@ export function App(): ReactElement {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [applyCamera, deleteSelection, diveId, duplicateSelection, fit, nudge, onReorder, openImagePicker, selectAll, setToolFromKeyboard]);
+  }, [applyCamera, deleteSelection, diveId, duplicateSelection, fit, nudge, onReorder, openImagePicker, selectAll, setLock, setToolFromKeyboard, undoCardDelete]);
 
   const addLocalCard = useCallback((card: Card) => {
     const s = live.current.state;
@@ -1197,8 +1253,8 @@ export function App(): ReactElement {
 
   const toggleLock = useCallback(() => {
     setInstantUi(false);
-    setToolLocked((v) => !v);
-  }, []);
+    setLock(!live.current.toolLocked);
+  }, [setLock]);
 
   const onRenameFrame = useCallback((id: string, name: string) => {
     setEditingFrame(null);
@@ -1221,6 +1277,7 @@ export function App(): ReactElement {
     }
     const root = rootRef.current;
     if (root) {
+      delete root.dataset.dragging;
       if (g) root.dataset.gesture = g.kind;
       else delete root.dataset.gesture;
     }
@@ -1376,6 +1433,7 @@ export function App(): ReactElement {
 
   /** Drags that only count once they move past the slop mark the gesture as interacting on that first move. */
   const markDragging = (): void => {
+    if (rootRef.current) rootRef.current.dataset.dragging = "";
     if (interactRef.current.gesture) return;
     interactRef.current.gesture = true;
     syncInteracting();
@@ -1805,7 +1863,11 @@ export function App(): ReactElement {
     const placed: InkShape = target ? { ...shape, cardId: target.id } : shape;
     state.commitBoard({ ...present, ink: [...present.ink, placed] });
     state.queueInk(placed);
-    afterCreate();
+    // Back on Select, the shape just drawn is the selection, ready to restyle or drag. Text keeps its own flow.
+    if (afterCreate() && placed.kind !== "text") {
+      setSelection(new Set());
+      setInkSelection(new Set([placed.id]));
+    }
   };
 
   const finishFrameMove = (g: Extract<Gesture, { kind: "frame-move" }>): void => {
@@ -1860,16 +1922,17 @@ export function App(): ReactElement {
       selectionRef.current?.setGuides([]);
       showSnap(NO_HITS);
       const base = g.session?.base;
-      const nextBoard =
-        g.moved && base
-          ? rebindMovedLines(
-              withRig(base, nudgeSelection(base.cards, base.ink, g.ids, g.inkIds, g.lastDx, g.lastDy)),
-              lineIdsIn(base.ink, g.inkIds),
-              carriedKeys(g.ids, g.inkIds),
-              SNAP_RADIUS_PX / cameraRef.current.z,
-            )
-          : bringToFront(state.present(), g.ids);
-      state.commitBoard(nextBoard);
+      // Selecting is not an edit: a press without movement commits nothing, so it never reaches undo or the server.
+      if (g.moved && base) {
+        state.commitBoard(
+          rebindMovedLines(
+            withRig(base, nudgeSelection(base.cards, base.ink, g.ids, g.inkIds, g.lastDx, g.lastDy)),
+            lineIdsIn(base.ink, g.inkIds),
+            carriedKeys(g.ids, g.inkIds),
+            SNAP_RADIUS_PX / cameraRef.current.z,
+          ),
+        );
+      }
       if (g.session?.follow) state.setDraft(null);
     }
     if (g.kind === "rig") {
@@ -1891,7 +1954,11 @@ export function App(): ReactElement {
       if (g.fromCard && to?.kind === "card" && to.id !== g.fromCard) {
         activeInkRef.current?.setDraft(null);
         connectCards(g.fromCard, to.id);
-        afterCreate();
+        if (afterCreate()) {
+          setSelection(new Set());
+          setInkSelection(new Set());
+          setSelectedEdge(edgeId(g.fromCard, to.id));
+        }
         return;
       }
       finishDraw(finalizeDraw(g));
@@ -1954,7 +2021,7 @@ export function App(): ReactElement {
     live.current.state.syncNote(id, text);
   }, []);
 
-  /** Blur / Enter / Escape commit; Tab also spawns the next sticky note 16px to the right, same tone, focused. */
+  /** Blur / Enter / Escape commit; Tab also spawns the next sticky note beside this one (or below when that spot is taken), same tone, focused. */
   const onNoteCommit = useCallback((id: string, raw: string, via: NoteCommitVia) => {
     const s = live.current.state;
     const present = s.present();
@@ -1970,12 +2037,14 @@ export function App(): ReactElement {
       const frame = mark.cardId === null ? null : (cardFrames.get(mark.cardId) ?? null);
       if (at) {
         const tone = mark.note.tone;
+        const height = worldRef.current?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(id)}"]`)?.offsetHeight ?? NOTE_H;
+        const spot = tabNoteSpot(at, height, noteObstacles({ cards: present.cards, marks }));
         const spawned: Mark = {
           id: newId("local"),
           label: nextMarkLabel(marks),
           cardId: frame ? mark.cardId : null,
           status: "open",
-          note: { text: "", ...noteOffsetAt(frame, nextNotePosition(at)), ...(tone ? { tone } : {}) },
+          note: { text: "", ...noteOffsetAt(frame, spot), ...(tone ? { tone } : {}) },
         };
         marks = [...marks, spawned];
         setFocusMark(spawned.id);
@@ -2076,7 +2145,10 @@ export function App(): ReactElement {
     glideCamera(fitBounds(bounds, { w: r.width, h: r.height }));
   };
 
-  /** A picked element becomes a card-anchored `#mN` note at the element's height, posted right away with `target.element`. */
+  /**
+   * A picked element becomes a card-anchored `#mN` note at the element's height (nudged down past any neighbouring
+   * card or note), posted right away with `target.element`.
+   */
   const onPicked = useCallback((cardId: string, picked: PickedElement) => {
     setInspectId(null);
     const s = live.current.state;
@@ -2084,12 +2156,13 @@ export function App(): ReactElement {
     const card = present.cards.find((c) => c.id === cardId);
     if (!card) return;
     const dy = Math.min(Math.max(0, picked.rect.y), Math.max(0, card.frame.h - 40));
+    const spot = clearNoteSpot({ x: card.frame.x + card.frame.w + PICKED_NOTE_DX, y: card.frame.y + dy }, noteObstacles(present));
     const mark: Mark = {
       id: newId("local"),
       label: nextMarkLabel(present.marks),
       cardId,
       status: "open",
-      note: { text: "", dx: PICKED_NOTE_DX, dy },
+      note: { text: "", ...noteOffsetAt(card.frame, spot) },
       element: picked.element,
     };
     s.commitBoard({ ...present, marks: [...present.marks, mark] });
@@ -2108,6 +2181,14 @@ export function App(): ReactElement {
     },
     [showToast],
   );
+
+  /** Escape from inside an engaged card's iframe: disengage and hand the keyboard back to the board. */
+  const onCardEscape = useCallback((cardId: string) => {
+    if (live.current.engaged !== cardId) return;
+    setEngaged(null);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    window.focus();
+  }, []);
 
   const onDiveMark = useCallback((cardId: string, shapes: InkShape[], viewportMode: "desktop" | "mobile") => {
     void live.current.state.client.postMark({ cardId, shapes, surface: "deep-dive", viewport: viewportMode });
@@ -2185,7 +2266,8 @@ export function App(): ReactElement {
   const farAway = camera.z < LOD_ZOOM;
   const primitives = board.primitives ?? NO_PRIMITIVES;
   const agentFrames = useMemo(() => primitiveFrames(primitives), [primitives]);
-  const rigging = tool === "select" && !textDraft && (selectedCards.length > 0 || selectedShapes.length > 0);
+  // An engaged card is being used, not arranged: no rig box or toolbar sits between the pointer and its content.
+  const rigging = tool === "select" && !textDraft && engaged === null && (selectedCards.length > 0 || selectedShapes.length > 0);
   const rigBounds = rigging ? selectionBounds(selectedCards, selectedShapes) : null;
   const edgeSel = useMemo(() => (selectedEdge === null ? undefined : board.edges.find((e) => e.id === selectedEdge)), [board.edges, selectedEdge]);
   const edgeFrom = edgeSel && frames.get(edgeSel.from);
@@ -2212,7 +2294,8 @@ export function App(): ReactElement {
     w: rigBounds.w * camera.z,
     h: rigBounds.h * camera.z,
   };
-  const dockHint = rigActive ? (RIG_HINTS[rigActive] ?? RESIZE_HINT) : (TOOL_HINTS[tool] ?? null);
+  const modeHint = inspectId !== null ? INSPECT_HINT : engaged !== null ? ENGAGED_HINT : null;
+  const dockHint = modeHint ?? (rigActive ? (RIG_HINTS[rigActive] ?? RESIZE_HINT) : (TOOL_HINTS[tool] ?? null));
   const liveSnap = tool === "arrow" || tool === "line" || rigActive === "start" || rigActive === "end" || interacting ? snapHits : NO_HITS;
 
   return (
@@ -2253,6 +2336,7 @@ export function App(): ReactElement {
                   onInspect={setInspectId}
                   onPicked={onPicked}
                   onFork={onFork}
+                  onEscape={onCardEscape}
                 />
               ),
             )}
@@ -2296,6 +2380,7 @@ export function App(): ReactElement {
             viewport={viewport}
             interacting={interacting || rigActive !== null}
             cardCount={selectedCards.length}
+            chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
             shapes={selectedShapes}
             onStyle={onStyle}
             onAlign={onAlign}
@@ -2355,7 +2440,12 @@ export function App(): ReactElement {
       )}
       {toast && (
         <div key={toast.id} className="toast" role="status">
-          {toast.text}
+          <span>{toast.text}</span>
+          {toast.action && (
+            <button type="button" className="toast__action" onClick={toast.action.onClick}>
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
       <ViewControls

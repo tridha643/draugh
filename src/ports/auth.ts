@@ -43,7 +43,7 @@ export interface AuthStoreShape {
   readonly whois: (ip: string) => Effect.Effect<Caller | null>;
 }
 
-export class AuthStore extends Context.Service<AuthStore, AuthStoreShape>()("desk/ports/auth/AuthStore") {}
+export class AuthStore extends Context.Service<AuthStore, AuthStoreShape>()("draugh/ports/auth/AuthStore") {}
 
 /** Promise-facing `/auth/*` handlers: device-code enrollment, human approve/revoke, and caller resolution. */
 export interface AuthHandlers {

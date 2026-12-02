@@ -24,5 +24,5 @@ export interface CaptureServiceShape {
 }
 
 export class CaptureService extends Context.Service<CaptureService, CaptureServiceShape>()(
-  "desk/ports/capture/CaptureService",
+  "draugh/ports/capture/CaptureService",
 ) {}

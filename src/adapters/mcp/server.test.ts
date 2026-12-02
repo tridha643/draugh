@@ -46,7 +46,7 @@ describe("adapters/mcp/server handleMcpPayload", () => {
     expect(res?.result).toEqual({
       protocolVersion: "2025-03-26",
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "desk", title: "Desk", version: "1.0.0" },
+      serverInfo: { name: "desk", title: "Draugh", version: "1.0.0" },
       instructions: SERVER_INSTRUCTIONS,
     });
     expect((await rpc("initialize", { protocolVersion: "1999-01-01" }))?.result).toMatchObject({

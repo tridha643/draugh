@@ -45,4 +45,4 @@ export interface XHydratorShape {
   ) => Effect.Effect<XPostSnapshot, NotFoundError | UnavailableError>;
 }
 
-export class XHydrator extends Context.Service<XHydrator, XHydratorShape>()("desk/ports/hydrator/XHydrator") {}
+export class XHydrator extends Context.Service<XHydrator, XHydratorShape>()("draugh/ports/hydrator/XHydrator") {}

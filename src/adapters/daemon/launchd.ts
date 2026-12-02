@@ -31,7 +31,7 @@ export interface DaemonPlistOptions {
   readonly env: ReadonlyArray<readonly [string, string]>;
 }
 
-/** Keep-alive LaunchAgent that runs `desk serve` from the project root at login. */
+/** Keep-alive LaunchAgent that runs `draugh serve` from the project root at login. */
 export const buildDaemonPlist = (opts: DaemonPlistOptions): string => {
   const args = [opts.nodeBin, resolve(opts.projectRoot, "src/main.ts"), "serve"];
   const env: ReadonlyArray<readonly [string, string]> = [["PATH", pathEnv(opts.nodeBin)], ...opts.env];
@@ -167,7 +167,7 @@ export const daemonStatus = (runtime: LaunchdRuntime = {}): string => {
 /** Kills and relaunches the running daemon in place (`launchctl kickstart -k`). */
 export const restartDaemon = (runtime: LaunchdRuntime = {}): string => {
   const launchd = launchdFor(runtime);
-  if (!existsSync(launchd.plistPath)) throw new Error(`${DAEMON_LABEL} is not installed; run desk daemon install.`);
+  if (!existsSync(launchd.plistPath)) throw new Error(`${DAEMON_LABEL} is not installed; run draugh daemon install.`);
   const kick = launchd.launchctl(["kickstart", "-k", launchd.service]);
   if (!kick.ok) throw new Error(`launchctl kickstart failed: ${kick.output}`);
   return `Restarted ${DAEMON_LABEL}`;

@@ -194,6 +194,7 @@ describe("adapters/http/server tailnet gate", () => {
     const outside = await rawFrom(desk.server, "203.0.113.9", "/health");
     expect(outside).toMatch(/^HTTP\/1\.1 401 /);
     expect(outside).toContain('"code":"unauthorized"');
+    expect(outside).toContain("Draugh accepts only tailnet and loopback clients");
     expect(await rawFrom(desk.server, "100.101.102.103", "/health")).toMatch(/^HTTP\/1\.1 200 /);
     expect(await rawFrom(desk.server, "::ffff:100.64.0.7", "/health")).toMatch(/^HTTP\/1\.1 200 /);
   });
@@ -768,7 +769,11 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     });
     const parse = await call(base, "/mcp", { method: "POST", token, body: "{nope" });
     expect(await body(parse)).toMatchObject({ error: { code: -32700 } });
-    expect((await call(base, "/mcp")).status).toBe(405);
+    const noStream = await call(base, "/mcp");
+    expect(noStream.status).toBe(405);
+    expect(await body(noStream)).toEqual({
+      error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" },
+    });
   });
 });
 
@@ -779,7 +784,7 @@ describe("adapters/http/server assets and static UI", () => {
   writeFileSync(join(assetsDir, "page.html"), "<script>alert(1)</script>");
   const webDistDir = mkdtempSync(join(tmpdir(), "desk-web-"));
   mkdirSync(join(webDistDir, "assets"));
-  writeFileSync(join(webDistDir, "index.html"), "<!doctype html><title>Desk</title>");
+  writeFileSync(join(webDistDir, "index.html"), "<!doctype html><title>Draugh</title>");
   writeFileSync(join(webDistDir, "assets", "app.js"), "console.log(1)");
 
   it("serves raster assets inline and forces everything else to attachment + nosniff", async () => {
@@ -887,7 +892,7 @@ describe("adapters/http/server assets and static UI", () => {
     const { base, desk } = await harness({ webDistDir });
     const index = await call(base, "/");
     expect(index.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(await index.text()).toContain("<title>Desk</title>");
+    expect(await index.text()).toContain("<title>Draugh</title>");
     const etag = index.headers.get("etag");
     expect(etag).toMatch(/^W\/"/);
     expect((await call(base, "/", { headers: { "if-none-match": etag ?? "" } })).status).toBe(304);

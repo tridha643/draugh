@@ -170,7 +170,7 @@ const LLMS_TXT_BUF = Buffer.from(LLMS_TXT_CONTENT, "utf8");
 const DESIGN_GUIDE_BUF = Buffer.from(DESIGN_GUIDE_MARKDOWN, "utf8");
 const OPENAPI_JSON_BUF = Buffer.from(JSON.stringify(openApiDocument()), "utf8");
 const MCP_NO_STREAM_BUF = Buffer.from(
-  JSON.stringify({ error: { code: "bad_request", message: "Desk MCP is stateless; use POST /mcp" } }),
+  JSON.stringify({ error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" } }),
   "utf8",
 );
 
@@ -1028,7 +1028,7 @@ const matchRoute = (method: string, pathname: string) => {
 
 const dispatch = async (base: Omit<RequestCtx, "params">): Promise<void> => {
   if (base.opts.tailnetOnly && !isTailnetOrLoopbackIp(base.req.socket.remoteAddress ?? "")) {
-    throw new UnauthorizedError({ message: "Desk accepts only tailnet and loopback clients" });
+    throw new UnauthorizedError({ message: "Draugh accepts only tailnet and loopback clients" });
   }
   const method = (base.req.method ?? "GET").toUpperCase();
   const found = matchRoute(method, base.url.pathname);
@@ -1071,7 +1071,7 @@ const requestUrl = (req: IncomingMessage): ParsedUrl => {
   return makeParsedUrl(url.pathname, url.search.startsWith("?") ? url.search.slice(1) : "");
 };
 
-/** Pure `node:http` Desk API: `/health`, `/llms.txt`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`, and the web UI. */
+/** Pure `node:http` Draugh API: `/health`, `/llms.txt`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`, and the web UI. */
 export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServer => {
   const gate = createHoldGate(MAX_HOLD_CONNECTIONS);
   const caches: ServerCaches = {

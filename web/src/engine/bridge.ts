@@ -12,7 +12,9 @@ export type BridgeMessage =
   | { readonly kind: "open"; readonly href: string }
   | { readonly kind: "copy"; readonly text: string }
   | ({ readonly kind: "picked" } & PickedElement)
-  | { readonly kind: "inspect-cancel" };
+  | { readonly kind: "inspect-cancel" }
+  /** Escape pressed inside the card's document while it is not inspecting. */
+  | { readonly kind: "escape" };
 
 const HEIGHT_TYPES = new Set(["desk:height", "resize", "height"]);
 const OPEN_TYPES = new Set(["desk:open", "openLink"]);
@@ -51,6 +53,7 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   if (COPY_TYPES.has(type) && typeof d.text === "string") return { kind: "copy", text: d.text };
   if (type === "desk:element-picked") return parsePicked(d);
   if (type === "desk:inspect-cancel") return { kind: "inspect-cancel" };
+  if (type === "desk:escape") return { kind: "escape" };
   return null;
 }
 

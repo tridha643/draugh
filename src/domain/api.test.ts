@@ -232,7 +232,7 @@ describe("domain/api", () => {
   it("documents every route in the OpenAPI 3.1 contract", () => {
     const doc = openApiDocument();
     expect(doc.openapi).toBe("3.1.0");
-    expect(doc.info).toEqual({ title: "Desk API", version: "1.0.0" });
+    expect(doc.info).toEqual({ title: "Draugh API", version: "1.0.0" });
     const auth = Object.entries(doc.paths).flatMap(([path, methods]) =>
       Object.entries(methods).map(
         ([method, operation]) => `${method.toUpperCase()} ${path} ${operation["x-desk-auth"]}`,

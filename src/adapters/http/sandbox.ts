@@ -14,7 +14,7 @@ export const CDN_ALLOWLIST = [
 
 /**
  * Opaque-origin iframe policy: inline + allowlisted scripts, no network reads (`connect-src 'none'`),
- * and Desk's main origin for `/a/:id` images and media.
+ * and Draugh's main origin for `/a/:id` images and media.
  */
 export const sandboxCsp = (mainOrigin: string): string =>
   [
@@ -113,7 +113,7 @@ const PALETTE_ROLES = {
 } satisfies Record<Palette, PaletteRoles>;
 
 /**
- * T3 Code's `html_render` theme variables, pointed at the active Desk roles so a snippet
+ * T3 Code's `html_render` theme variables, pointed at the active Draugh roles so a snippet
  * pasted from T3 Code renders natively in Light, Cream Peach, Black, and Night.
  */
 const T3_THEME_ALIASES = {
@@ -162,8 +162,9 @@ const MAX_TEXT_SNIPPET_CHARS = 240;
 const MAX_OUTER_HTML_CHARS = 600;
 
 /**
- * Parent bridge: oscillation-guarded height reports, `openLink` / `copyToClipboard`, and the
- * `desk:inspect` element picker that answers with `desk:element-picked`.
+ * Parent bridge: oscillation-guarded height reports, `openLink` / `copyToClipboard`, the
+ * `desk:inspect` element picker that answers with `desk:element-picked`, and `desk:escape` so
+ * Escape pressed inside an engaged card hands the keyboard back to the board.
  * `__CARD_ID__` is replaced with the JSON-encoded card id.
  */
 const BRIDGE_TEMPLATE = `(() => {
@@ -258,7 +259,10 @@ const BRIDGE_TEMPLATE = `(() => {
     });
   }, true);
   document.addEventListener("keydown", (event) => {
-    if (inspecting && event.key === "Escape") { setInspect(false); post({ type: "desk:inspect-cancel" }); }
+    if (event.key !== "Escape") return;
+    if (!inspecting) { post({ type: "desk:escape" }); return; }
+    setInspect(false);
+    post({ type: "desk:inspect-cancel" });
   }, true);
   addEventListener("message", (event) => {
     const data = event.data;
@@ -306,7 +310,7 @@ const HEAD_OPEN_RE = /<head\b[^>]*>/i;
 const HTML_OPEN_RE = /<html\b[^>]*>/i;
 const BODY_OPEN_RE = /<body\b[^>]*>/i;
 
-/** Splices Desk's head and body preludes into a full HTML document the card authored itself. */
+/** Splices Draugh's head and body preludes into a full HTML document the card authored itself. */
 const injectIntoDocument = (html: string, head: string, body: string): string => {
   const withHead = insertAfter(html, HEAD_OPEN_RE, head) ?? insertAfter(html, HTML_OPEN_RE, `<head>${head}</head>`);
   const doc = withHead ?? `${head}${html}`;
@@ -333,7 +337,7 @@ export const renderSandboxDocument = (card: SandboxCard, palette: Palette): stri
 export interface SandboxServerDeps {
   /** Loads the card bytes at `rev` (a revision number or commit SHA), or the latest when `rev` is null. */
   readonly loadCard: (id: CardId, rev: string | null) => Promise<SandboxCard | null>;
-  /** Desk's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets. */
+  /** Draugh's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets. */
   readonly mainOrigin: string;
   readonly tailnetOnly: boolean;
 }

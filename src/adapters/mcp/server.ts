@@ -80,7 +80,7 @@ const PING_RESULT_JSON = "{}";
 const makeInitResult = (protocolVersion: string): InitializeResult => ({
   protocolVersion,
   capabilities: { tools: { listChanged: false } },
-  serverInfo: { name: "desk", title: "Desk", version: "1.0.0" },
+  serverInfo: { name: "desk", title: "Draugh", version: "1.0.0" },
   instructions: SERVER_INSTRUCTIONS,
 });
 
