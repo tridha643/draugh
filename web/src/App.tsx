@@ -30,6 +30,7 @@ import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engin
 import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import {
+  arrowNoteSpot,
   clearNoteSpot,
   findNote,
   leaderPath,
@@ -291,6 +292,7 @@ type Gesture =
       /** Note top-left at press time, in world units. */
       start: Point;
       frame: Frame | null;
+      size: NoteSize;
       el: HTMLElement | null;
       leaderEl: SVGPathElement | null;
       moved: boolean;
@@ -1829,7 +1831,9 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     const present = state.present();
     const ref = noteTargetAt({ ...present, ink: visibleInk(present) }, world, NOTE_SNAP_PX / cameraRef.current.z);
     const box = ref ? targetLookup(present)(ref) : null;
-    const at = box ? noteSpotBeside(box, world, noteObstacles(present)) : world;
+    const shape = ref?.kind === "shape" ? present.ink.find((sh) => sh.id === ref.id) : undefined;
+    const obstacles = noteObstacles(present);
+    const at = shape && isLineShape(shape) && shape.kind === "arrow" ? arrowNoteSpot(shape, obstacles) : box ? noteSpotBeside(box, world, obstacles) : world;
     const mark: Mark = {
       id: newId("local"),
       label: nextMarkLabel(present.marks),
@@ -2037,7 +2041,6 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     const target = cardAt(present.cards, { x: b.x + b.w / 2, y: b.y + b.h / 2 }) ?? cardAt(present.cards, { x: b.x, y: b.y });
     const placed: InkShape = target ? { ...shape, cardId: target.id } : shape;
     state.commitBoard({ ...present, ink: [...present.ink, placed] });
-    state.queueInk(placed);
     // Back on Select, the shape just drawn is the selection, ready to restyle or drag. Text keeps its own flow.
     if (afterCreate() && placed.kind !== "text") {
       setSelection(new Set());
@@ -2184,6 +2187,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
       origin: screenToWorld(cameraRef.current, localPoint(e)),
       start: at,
       frame: noteTargetBounds(mark, targets),
+      size: noteSizeOf(mark.note),
       el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(id)}"]`) ?? null,
       leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(id)}"]`) ?? null,
       moved: false,
@@ -2203,7 +2207,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     g.moved = true;
     g.at = { x: g.start.x + dx, y: g.start.y + dy };
     if (g.el) g.el.style.transform = `translate3d(${g.at.x}px, ${g.at.y}px, 0)`;
-    if (g.frame && g.leaderEl) g.leaderEl.setAttribute("d", leaderPath(g.frame, noteOffsetAt(g.frame, g.at)));
+    if (g.frame && g.leaderEl) g.leaderEl.setAttribute("d", leaderPath(g.frame, { ...noteOffsetAt(g.frame, g.at), ...g.size }));
   };
 
   const finishNoteMove = (g: Extract<Gesture, { kind: "note-move" }>): void => {

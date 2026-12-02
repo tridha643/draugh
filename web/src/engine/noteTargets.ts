@@ -52,6 +52,8 @@ function frameAt(frames: readonly CanvasFrame[], board: Pick<TargetBoard, "cards
  * an agent primitive, then a canvas frame. `board.ink` should hold only the ink that is drawn.
  */
 export function noteTargetAt(board: TargetBoard, p: Point, tolerance: number): MarkTargetRef | null {
+  const arrow = board.ink.findLast((sh) => sh.kind === "arrow" && hitTestShape(sh, p, tolerance));
+  if (arrow) return { kind: "shape", id: arrow.id };
   const stroke = shapeOnStroke(board.ink, p, tolerance / 2);
   if (stroke) return { kind: "shape", id: stroke.id };
   const card = cardAt(board.cards, p);

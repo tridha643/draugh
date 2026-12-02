@@ -75,6 +75,8 @@ describe("targetBoundsOf", () => {
     expect(targetBoundsOf(board, { kind: "card", id: "nope" })).toBeNull();
     expect(targetBoundsOf({ ...board, primitives: undefined }, { kind: "primitive", id: "p1" })).toBeNull();
     expect(targetBoundsOf({ ...board, cards: [board.cards[0]!] }, { kind: "edge", id: "hero->notes" })).toBeNull();
+    // Arrows pin to their arrowhead tip (zero-size box), so leaders start at the arrowhead and follow tip moves.
+    expect(targetBoundsOf(board, { kind: "shape", id: "a1" })).toEqual({ x: 400, y: 500, w: 0, h: 0 });
   });
 
   it("normalizes primitives drawn up or left", () => {
@@ -193,6 +195,8 @@ describe("noteTargetAt", () => {
     expect(at(0, 340)).toEqual({ kind: "shape", id: "r1" });
     expect(at(60, 340)).toEqual({ kind: "shape", id: "r1" });
     expect(at(350, 502)).toEqual({ kind: "shape", id: "a1" });
+    // Clicking right past an arrow's tip within full tolerance still pins to the arrow.
+    expect(at(418, 500)).toEqual({ kind: "shape", id: "a1" });
     expect(at(100, 50)).toEqual({ kind: "card", id: "hero" });
     expect(at(210, 50)).toEqual({ kind: "card", id: "hero" });
     expect(at(mid.x, mid.y)).toEqual({ kind: "edge", id: "hero->notes" });

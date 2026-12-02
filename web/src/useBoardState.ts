@@ -3,7 +3,6 @@ import {
   applyEvent,
   canvasKey,
   changedEdgeTargets,
-  createInkQueue,
   DeskClient,
   focusTargetOf,
   mergeServerBoard,
@@ -18,7 +17,7 @@ import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
 import { postPalette } from "./primitives/ArtifactCard";
-import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette } from "./types";
+import { PALETTES, type Board, type Card, type ConnectionStatus, type Mark, type Palette } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
@@ -444,21 +443,7 @@ export function useBoardState(
     void client.setPalette(p);
   }, [client]);
 
-  const inkQueue = useMemo(
-    () =>
-      createInkQueue((cardId, shapes) => {
-        void client.postMark({ cardId, shapes, surface: "board" }).then((mark) => {
-          if (mark) applyRemote((b) => adoptServerMark(b, null, new Set(shapes.map((s) => s.id)), mark));
-        });
-      }),
-    [applyRemote, client],
-  );
-
-  const queueInk = useCallback((shape: InkShape) => {
-    if (shape.cardId && client.online) inkQueue.push(shape.cardId, shape);
-  }, [client, inkQueue]);
-
-  /** Sends every debounced edit now (canvas PUT, sticky-note POST / PATCH, queued ink marks) so a reload drops nothing. */
+  /** Sends every debounced edit now (canvas PUT, sticky-note POST / PATCH, auto-fit) so a reload drops nothing. */
   const flushPending = useCallback((keepalive: boolean) => {
     flushCanvas(keepalive);
     const timers = noteTimersRef.current;
@@ -467,9 +452,8 @@ export function useBoardState(
       timers.delete(id);
       persistNoteRef.current(id, false, keepalive);
     }
-    inkQueue.flushNow();
     for (const id of [...autoFitOwedRef.current.keys()]) sendAutoFit(id, keepalive);
-  }, [flushCanvas, inkQueue, sendAutoFit]);
+  }, [flushCanvas, sendAutoFit]);
   const flushRef = useRef(flushPending);
   flushRef.current = flushPending;
 
@@ -519,7 +503,6 @@ export function useBoardState(
     choosePalette,
     status,
     agentWrites,
-    queueInk,
     syncNote,
     /** POST a local note immediately, even before it has text. */
     persistNoteNow: (id: string) => persistNoteRef.current(id, true),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  arrowNoteSpot,
   clampNoteSize,
   clearNoteSpot,
   findNote,
@@ -122,8 +123,29 @@ describe("notes", () => {
     expect(noteOffsetFromWire(heroRef, { x: 0, y: 0 }, { x: 0, y: 0, w: 0, h: 0 })).toEqual({ dx: 32, dy: 0 });
   });
 
-  it("draws a soft cubic leader into the note header", () => {
+  it("draws a soft cubic leader into the note's nearest edge (right, left, top, bottom)", () => {
     expect(leaderPath(card, { dx: 40, dy: 20 })).toBe("M 400 70 C 420 70, 420 84, 440 84");
+    // Left of target: connects target's left edge (x=100) to the note's right header edge (to.x + w = 40).
+    expect(leaderPath(card, { dx: -568, dy: 20 })).toBe("M 100 84 C 70 84, 70 84, 40 84");
+    // Left of a zero-size arrow tip (x=109, y=542) with custom note width 200: right edge at x=85.
+    const tip = { x: 109, y: 542, w: 0, h: 0 };
+    expect(leaderPath(tip, { dx: -224, dy: -14, w: 200, h: 80 })).toBe("M 109 542 C 97 542, 97 542, 85 542");
+    // Directly below arrow tip (note spans x=-65..135, tip x=109): connects vertically to note's top edge.
+    expect(leaderPath(tip, { dx: -174, dy: 62, w: 200, h: 80 })).toBe("M 109 542 C 109 573, 109 573, 109 604");
+    // Directly above arrow tip: connects vertically to note's bottom edge.
+    expect(leaderPath(tip, { dx: -100, dy: -120, w: 200, h: 80 })).toBe("M 109 542 C 109 522, 109 522, 109 502");
+  });
+
+  it("places notes dropped onto arrows past the arrowhead in the arrow's direction", () => {
+    const arrow = (x1: number, y1: number, x2: number, y2: number) => ({ id: "a", kind: "arrow" as const, seed: 1, x1, y1, x2, y2 });
+    // Left-pointing arrow: note sits left of tip (109 - 208 - 24 = -123, 542 - 14 = 528)
+    expect(arrowNoteSpot(arrow(384, 461, 109, 542), [])).toEqual({ x: 109 - NOTE_W - 24, y: 528 });
+    // Right-pointing arrow: note sits right of tip
+    expect(arrowNoteSpot(arrow(914, 459, 1196, 542), [])).toEqual({ x: 1220, y: 528 });
+    // Upward arrow: note sits centered above tip
+    expect(arrowNoteSpot(arrow(500, 300, 500, 100), [])).toEqual({ x: 500 - NOTE_W / 2, y: 100 - NOTE_H - 24 });
+    // Downward arrow: note sits centered below tip
+    expect(arrowNoteSpot(arrow(500, 100, 500, 300), [])).toEqual({ x: 500 - NOTE_W / 2, y: 324 });
   });
 
   it("spawns the Tab note one width plus a 16px gap to the right", () => {

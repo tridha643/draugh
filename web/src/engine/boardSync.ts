@@ -815,23 +815,3 @@ export class DeskClient {
     return () => es.close();
   }
 }
-
-/** Groups freshly drawn ink per target card and posts one mark after the pen rests. */
-export function createInkQueue(flush: (cardId: string, shapes: InkShape[]) => void, delayMs = 1200) {
-  const pending = new Map<string, InkShape[]>();
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const flushNow = (): void => {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    for (const [cardId, shapes] of pending) flush(cardId, shapes);
-    pending.clear();
-  };
-  return {
-    push(cardId: string, shape: InkShape): void {
-      pending.set(cardId, [...(pending.get(cardId) ?? []), shape]);
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(flushNow, delayMs);
-    },
-    flushNow,
-  };
-}

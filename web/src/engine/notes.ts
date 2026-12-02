@@ -2,6 +2,7 @@ import type { AgentPrimitive, Board, Bounds, Mark, MarkElement, MarkNoteData, Ma
 import { MARK_TONES } from "../types";
 import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
 import { intersects, pointInPolygon, shapeBounds } from "./interaction";
+import { isLineShape, lineEndpoints, type RigLineShape } from "./rigging";
 
 /** Sticky-note width in world units; Tab spawns the next note one width + `NOTE_GAP` to the right. */
 export const NOTE_W = 208;
@@ -88,7 +89,10 @@ export const primitiveBounds = (p: Pick<AgentPrimitive, "x" | "y" | "w" | "h">):
 
 function objectBounds(board: TargetBoard, cards: ReadonlyMap<string, Bounds>): Map<string, Bounds> {
   const out = new Map<string, Bounds>();
-  for (const sh of board.ink) out.set(`shape:${sh.id}`, shapeBounds(sh));
+  for (const sh of board.ink) {
+    // Arrows pin notes at their rotated arrowhead tip (a zero-size box), so the leader starts at the tip and moves with it.
+    out.set(`shape:${sh.id}`, isLineShape(sh) && sh.kind === "arrow" ? { ...EMPTY_BOUNDS, ...lineEndpoints(sh).end } : shapeBounds(sh));
+  }
   for (const f of board.frames) out.set(`frame:${f.id}`, { x: f.x, y: f.y, w: f.w, h: f.h });
   for (const p of board.primitives ?? []) out.set(`primitive:${p.id}`, primitiveBounds(p));
   for (const e of board.edges) {
@@ -243,12 +247,46 @@ export function noteOffsetAt(box: Bounds | null, p: Point): { dx: number; dy: nu
   return box ? { dx: p.x - (box.x + box.w), dy: p.y - box.y } : { dx: p.x, dy: p.y };
 }
 
-/** Soft S-curve leader from the anchored object's edge (or an edge's midpoint) to the note header. */
-export function leaderPath(box: Bounds, note: Pick<MarkNoteData, "dx" | "dy">): string {
+/**
+ * Soft cubic leader from the anchored object's edge (or an arrow tip / edge midpoint) to the note's nearest edge:
+ * left header edge when the note is to the right, right header edge when to the left, top/bottom when stacked vertically.
+ */
+export function leaderPath(box: Bounds, note: Pick<MarkNoteData, "dx" | "dy" | "w" | "h">): string {
   const { from, to } = noteLeader(box, note);
-  const end = { x: to.x, y: to.y + LEADER_DROP };
-  const mx = (from.x + end.x) / 2;
-  return `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(mx)} ${fmt(from.y)}, ${fmt(mx)} ${fmt(end.y)}, ${fmt(end.x)} ${fmt(end.y)}`;
+  const { w, h } = noteSizeOf(note);
+  if (to.x >= box.x + box.w) {
+    const end = { x: to.x, y: to.y + LEADER_DROP };
+    const mx = (from.x + end.x) / 2;
+    return `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(mx)} ${fmt(from.y)}, ${fmt(mx)} ${fmt(end.y)}, ${fmt(end.x)} ${fmt(end.y)}`;
+  }
+  if (to.x + w <= box.x) {
+    const startY = clamp(to.y + LEADER_DROP, box.y, box.y + box.h);
+    const start = { x: box.x, y: startY };
+    const end = { x: to.x + w, y: to.y + LEADER_DROP };
+    const mx = (start.x + end.x) / 2;
+    return `M ${fmt(start.x)} ${fmt(start.y)} C ${fmt(mx)} ${fmt(start.y)}, ${fmt(mx)} ${fmt(end.y)}, ${fmt(end.x)} ${fmt(end.y)}`;
+  }
+  const endY = to.y >= from.y ? to.y : to.y + h;
+  const end = { x: clamp(from.x, to.x + LEADER_DROP, to.x + w - LEADER_DROP), y: endY };
+  const my = (from.y + end.y) / 2;
+  return `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(from.x)} ${fmt(my)}, ${fmt(end.x)} ${fmt(my)}, ${fmt(end.x)} ${fmt(end.y)}`;
+}
+
+/**
+ * Ideal world top-left for a sticky note dropped onto an arrow: placed right past the arrowhead tip in the
+ * direction the arrow points (left, right, above, or below), nudged clear of cards and other notes.
+ */
+export function arrowNoteSpot(arrow: RigLineShape, taken: readonly Bounds[], gap = 24): Point {
+  const { start, end } = lineEndpoints(arrow);
+  const vx = end.x - start.x;
+  const vy = end.y - start.y;
+  let raw: Point;
+  if (Math.abs(vx) >= Math.abs(vy) * 0.5) {
+    raw = vx < 0 ? { x: end.x - NOTE_W - gap, y: end.y - LEADER_DROP } : { x: end.x + gap, y: end.y - LEADER_DROP };
+  } else {
+    raw = vy < 0 ? { x: end.x - NOTE_W / 2, y: end.y - NOTE_H - gap } : { x: end.x - NOTE_W / 2, y: end.y + gap };
+  }
+  return clearNoteSpot(raw, taken);
 }
 
 /** Drag-to-resize bounds in world units; the server's `NoteSize` schema enforces the same box. */
