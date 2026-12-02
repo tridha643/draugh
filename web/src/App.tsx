@@ -60,7 +60,7 @@ import {
 } from "./engine/notes";
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
-import { agentWorkingIds } from "./engine/agentWorking";
+import { agentCardStates } from "./engine/agentWorking";
 import type { PickedElement } from "./engine/bridge";
 import {
   applyWheel,
@@ -2537,7 +2537,10 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
 
   // ── memoized derived render data ──────────────────────────────────────────
   const ranks = useMemo(() => stackRanks(board.cards), [board.cards]);
-  const agentWorking = useMemo(() => agentWorkingIds(board.cards, board.marks, state.agentWrites), [board.cards, board.marks, state.agentWrites]);
+  const agentStates = useMemo(
+    () => agentCardStates(board.cards, board.marks, state.agentWrites, board.ink, board.edges),
+    [board.cards, board.marks, state.agentWrites, board.ink, board.edges],
+  );
   const frames = useMemo(() => new Map(board.cards.map((c) => [c.id, c.frame])), [board.cards]);
   const selectedCards = useMemo(() => board.cards.filter((c) => selection.has(c.id)), [board.cards, selection]);
   const diveCard = useMemo(() => (diveId ? board.cards.find((c) => c.id === diveId) : undefined), [board.cards, diveId]);
@@ -2666,7 +2669,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
                 />
               ),
             )}
-            <AgentWorkingLayer cards={board.cards} ids={agentWorking} ranks={ranks} palette={state.palette} />
+            <AgentWorkingLayer cards={board.cards} states={agentStates} ranks={ranks} palette={state.palette} />
           </div>
           <InkLayer ink={board.ink} marks={board.marks} targets={targets} />
           <AgentInkLayer primitives={primitives} />

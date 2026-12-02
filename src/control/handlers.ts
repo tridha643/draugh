@@ -69,12 +69,12 @@ const designGuide = Effect.fn(function* () {
   return { ruleset, markdown: DESIGN_GUIDE_MARKDOWN };
 });
 
-/** Backlog after `since`, then live events, skipping the caller's own. */
-const subscribeEvents = (since: number, caller: Caller) =>
+/** Backlog after `since`, then live events; skips the caller's own unless `includeSelf` is set. */
+const subscribeEvents = (since: number, caller: Caller, includeSelf = false) =>
   Stream.unwrap(
     Effect.andThen(
       requireScope(caller, "read"),
-      Effect.map(Effect.service(EventBus), (bus) => bus.subscribe(since, caller.instance)),
+      Effect.map(Effect.service(EventBus), (bus) => bus.subscribe(since, includeSelf ? null : caller.instance)),
     ),
   );
 
@@ -126,8 +126,8 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       readAnnotations: (query, caller) => run(readAnnotations(query, caller)),
       boardHistory: (query, caller) => run(getBoardHistory(query, caller)),
       restoreBoard: (req, caller) => run(restoreBoard(req, caller)),
-      subscribeEvents: (since, caller) =>
-        Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller), context)),
+      subscribeEvents: (since, caller, opts) =>
+        Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller, opts?.includeSelf), context)),
       registerWebhook: (req, caller) => run(registerWebhook(req, caller)),
       deleteWebhook: (id, caller) => run(deleteWebhook(id, caller)),
     };

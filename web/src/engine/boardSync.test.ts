@@ -9,6 +9,7 @@ import {
   canvasKey,
   changedEdgeTargets,
   edgeWire,
+  isAgentEvent,
   mergeServerBoard,
   normalizeBoard,
   oldestFirst,
@@ -379,5 +380,38 @@ describe("board-scoped urls", () => {
     expect(cardBoard({ url: undefined })).toBe("main");
     expect(cardRawUrl(side)).toMatch(/\/v1\/cards\/hero\?raw=1&board=retry-flow$/);
     expect(cardPngUrl({ ...side, pngUrl: undefined })).toMatch(/\/v1\/cards\/hero\?png=1&rev=2&board=retry-flow$/);
+  });
+});
+
+describe("isAgentEvent & pending note merges", () => {
+  it("distinguishes agent SSE events from human echoes using authorKind or instance", () => {
+    expect(isAgentEvent({ seq: 1, type: "card.written", data: { authorKind: "agent", instance: "t3code@devhost" } })).toBe(true);
+    expect(isAgentEvent({ seq: 2, type: "card.written", data: { authorKind: "human", instance: "tri@mac" } })).toBe(false);
+    expect(isAgentEvent({ seq: 3, type: "card.written", data: { instance: "local@loopback" } })).toBe(false);
+    expect(isAgentEvent({ seq: 4, type: "card.written", data: { instance: "codex@vps-1" } })).toBe(true);
+  });
+
+  it("keeps active local note drafts during server merges while still taking server status and replies", () => {
+    const local = normalizeBoard({
+      cards: [{ id: "a" }],
+      marks: [{ id: "m1", cardId: "a", text: "typing newer draft", status: "open" }],
+    }).board;
+    const server = normalizeBoard({
+      cards: [{ id: "a" }],
+      marks: [
+        {
+          id: "m1",
+          cardId: "a",
+          text: "older server text",
+          status: "open",
+          seenBy: { "t3code@devhost": "addressed" },
+          latestReply: { instance: "t3code@devhost", status: "addressed", body: "Done", at: "2026-01-01T00:00:00Z" },
+        },
+      ],
+    }).board;
+    const merged = mergeServerBoard(local, server, new Set(), "local", new Set(["m1"]));
+    expect(merged.marks[0]?.note?.text).toBe("typing newer draft");
+    expect(merged.marks[0]?.status).toBe("addressed");
+    expect(merged.marks[0]?.reply).toEqual({ instance: "t3code@devhost", body: "Done" });
   });
 });

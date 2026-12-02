@@ -5,6 +5,7 @@ import {
   changedEdgeTargets,
   DeskClient,
   focusTargetOf,
+  isAgentEvent,
   mergeServerBoard,
   removeCards,
   type DeskEvent,
@@ -29,7 +30,9 @@ const CANVAS_SYNC_MS = 200;
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
 const PENDING_CARD_PREFIX = "x-pending-";
 /** SSE card writes that light up the card's agent-working overlay for a moment. */
-const AGENT_WRITE_EVENTS: ReadonlySet<string> = new Set(["card.created", "card.updated", "card.written"]);
+const AGENT_WRITE_EVENTS: ReadonlySet<string> = new Set(["card.created", "card.updated", "card.written", "card.reverted"]);
+/** Minimum interval between focus/visibility catch-up refreshes. */
+const FOCUS_REFRESH_MS = 1000;
 /** How long a deleted card can be brought back before its `DELETE /v1/cards/:id` goes out. */
 export const CARD_UNDO_MS = 5000;
 
@@ -55,9 +58,16 @@ function storedPalette(): Palette {
 /** Replace a locally-created mark with the server's record (new id/label), re-pointing its ink. */
 function adoptServerMark(board: Board, localId: string | null, shapeIds: ReadonlySet<string>, mark: Mark): Board {
   const known = board.marks.some((m) => m.id === mark.id);
+  const localMark = localId ? board.marks.find((m) => m.id === localId) : undefined;
   // The local note is fresher than the server echo (the human may still be typing), and keeps its React key.
   const marks = known
-    ? board.marks.filter((m) => m.id !== localId)
+    ? board.marks
+        .filter((m) => m.id !== localId)
+        .map((m) =>
+          m.id === mark.id && localMark
+            ? { ...m, note: localMark.note ?? m.note, clientKey: localMark.clientKey ?? localMark.id }
+            : m,
+        )
     : localId
       ? board.marks.map((m) => (m.id === localId ? { ...mark, note: m.note ?? mark.note, clientKey: m.clientKey ?? m.id } : m))
       : [...board.marks, mark];
@@ -343,21 +353,6 @@ export function useBoardState(
     return result;
   }, [client, setHistory]);
 
-  /**
-   * Server canvas wins only when it changed elsewhere: never over an unsaved or in-flight local canvas save,
-   * and never for the echo of our own save, so ⌘Z history keeps its ink.
-   */
-  const refreshRemote = useCallback(async () => {
-    const result = await client.loadBoard();
-    if (!result.live) return;
-    const key = canvasKey(result.board);
-    const busy = canvasDirtyRef.current || canvasInflightRef.current > 0;
-    const canvas = busy || key === syncedCanvasRef.current ? "local" : "server";
-    if (canvas === "server") syncedCanvasRef.current = key;
-    applyRemote((b) => mergeServerBoard(b, result.board, draggingRef.current, canvas));
-    if (result.palette) setPaletteState(result.palette);
-  }, [applyRemote, client]);
-
   const glow = useCallback((id: string) => {
     const timers = glowTimersRef.current;
     clearTimeout(timers.get(id));
@@ -371,6 +366,49 @@ export function useBoardState(
     );
   }, []);
 
+  /** Cards whose recent agent write arrived before `refreshRemote` landed, so the glow starts fresh once visible. */
+  const pendingGlowRef = useRef(new Set<string>());
+  const refreshInflightRef = useRef(false);
+  const refreshQueuedRef = useRef(false);
+  const lastFocusRefreshRef = useRef(0);
+
+  /**
+   * Server canvas wins only when it changed elsewhere: never over an unsaved or in-flight local canvas save,
+   * and never for the echo of our own save, so ⌘Z history keeps its ink. Coalesced single-flight so bursts
+   * of SSE events never apply an older snapshot over a newer one.
+   */
+  const refreshRemote = useCallback(async () => {
+    if (refreshInflightRef.current) {
+      refreshQueuedRef.current = true;
+      return;
+    }
+    refreshInflightRef.current = true;
+    try {
+      do {
+        refreshQueuedRef.current = false;
+        const result = await client.loadBoard();
+        if (!result.live) continue;
+        const key = canvasKey(result.board);
+        const busy = canvasDirtyRef.current || canvasInflightRef.current > 0;
+        const canvas = busy || key === syncedCanvasRef.current ? "local" : "server";
+        if (canvas === "server") syncedCanvasRef.current = key;
+        const pendingNotes = new Set([...noteTimersRef.current.keys(), ...noteDraftsRef.current.keys()]);
+        applyRemote((b) => mergeServerBoard(b, result.board, draggingRef.current, canvas, pendingNotes));
+        if (result.palette) {
+          setPaletteState(result.palette);
+          paletteChangeRef.current?.(result.palette);
+        }
+        if (pendingGlowRef.current.size > 0) {
+          const ids = [...pendingGlowRef.current];
+          pendingGlowRef.current.clear();
+          for (const id of ids) glow(id);
+        }
+      } while (refreshQueuedRef.current);
+    } finally {
+      refreshInflightRef.current = false;
+    }
+  }, [applyRemote, client, glow]);
+
   useEffect(() => {
     const timers = glowTimersRef.current;
     return () => {
@@ -380,9 +418,12 @@ export function useBoardState(
   }, []);
 
   const onEvent = useCallback((ev: DeskEvent) => {
-    if (AGENT_WRITE_EVENTS.has(ev.type)) {
+    if (AGENT_WRITE_EVENTS.has(ev.type) && isAgentEvent(ev)) {
       const id = ev.data.cardId ?? ev.data.id;
-      if (typeof id === "string" && id !== "") glow(id);
+      if (typeof id === "string" && id !== "") {
+        glow(id);
+        pendingGlowRef.current.add(id);
+      }
     }
     if (ev.type === "workspace.updated") {
       workspaceRef.current?.();
@@ -394,7 +435,9 @@ export function useBoardState(
       return;
     }
     if ((ev.type === "board.palette" || ev.type === "palette.changed") && PALETTES.includes(ev.data.palette as Palette)) {
-      setPaletteState(ev.data.palette as Palette);
+      const next = ev.data.palette as Palette;
+      setPaletteState(next);
+      paletteChangeRef.current?.(next);
       return;
     }
     if (applyEvent(historyRef.current.present, ev, draggingRef.current) === null) {
@@ -404,19 +447,24 @@ export function useBoardState(
     applyRemote((b) => applyEvent(b, ev, draggingRef.current) ?? b);
   }, [applyRemote, glow, refreshRemote]);
 
+  const onReconnect = useCallback(() => {
+    void refreshRemote();
+    workspaceRef.current?.();
+  }, [refreshRemote]);
+
   useEffect(() => {
     let alive = true;
     let stop = (): void => undefined;
     void reload().then(({ board }) => {
       if (!alive) return;
       loadedRef.current(board);
-      stop = client.subscribe(board.seq, onEvent, setStatus);
+      stop = client.subscribe(board.seq, onEvent, setStatus, onReconnect);
     });
     return () => {
       alive = false;
       stop();
     };
-  }, [client, onEvent, reload]);
+  }, [client, onEvent, onReconnect, reload]);
 
   useEffect(() => {
     if (workspacePalette) setPaletteState(workspacePalette);
@@ -470,18 +518,31 @@ export function useBoardState(
     return restored;
   }, [client, reload]);
 
+  const refreshRemoteRef = useRef(refreshRemote);
+  refreshRemoteRef.current = refreshRemote;
+
   useEffect(() => {
+    const catchUp = (): void => {
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < FOCUS_REFRESH_MS) return;
+      lastFocusRefreshRef.current = now;
+      void refreshRemoteRef.current();
+      workspaceRef.current?.();
+    };
     const onHide = (): void => {
       flushRef.current(true);
       flushDeletesRef.current();
     };
     const onVisibility = (): void => {
       if (document.visibilityState === "hidden") flushRef.current(true);
+      else if (document.visibilityState === "visible") catchUp();
     };
     window.addEventListener("pagehide", onHide);
+    window.addEventListener("focus", catchUp);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("focus", catchUp);
       document.removeEventListener("visibilitychange", onVisibility);
       onHide();
     };

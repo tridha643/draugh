@@ -527,12 +527,24 @@ function upsertMark(board: Board, raw: unknown): Board | null {
   return { ...board, marks, ink };
 }
 
-/** Server marks win, but keep each note's stable React key and any not-yet-posted local sticky notes. */
-function mergeMarks(local: readonly Mark[], server: readonly Mark[]): Mark[] {
-  const keys = new Map(local.flatMap((m) => (m.clientKey ? [[m.id, m.clientKey] as const] : [])));
+/** True when an SSE event came from an agent (or a legacy non-loopback stream without `authorKind`). */
+export function isAgentEvent(ev: DeskEvent): boolean {
+  if (ev.data.authorKind === "agent") return true;
+  if (ev.data.authorKind === "human") return false;
+  return typeof ev.data.instance === "string" ? ev.data.instance !== "local@loopback" : true;
+}
+
+/** Server marks win, keeping each note's stable React key, unposted local notes, and active local drafts. */
+function mergeMarks(local: readonly Mark[], server: readonly Mark[], pendingNoteIds?: ReadonlySet<string>): Mark[] {
+  const byId = new Map(local.map((m) => [m.id, m]));
   const merged = server.map((m) => {
-    const clientKey = keys.get(m.id);
-    return clientKey ? { ...m, clientKey } : m;
+    const prev = byId.get(m.id);
+    if (!prev) return m;
+    const base = prev.clientKey ? { ...m, clientKey: prev.clientKey } : m;
+    if (pendingNoteIds?.has(m.id) && prev.note) {
+      return { ...base, note: prev.note, targetRef: prev.targetRef, cardId: prev.cardId };
+    }
+    return base;
   });
   return [...merged, ...local.filter((m) => m.id.startsWith("local-"))];
 }
@@ -548,7 +560,13 @@ function serverCardsInLocalOrder(local: readonly Card[], server: readonly Card[]
  * `zIndex`, active drags keep their local x/y, and `canvas: "local"` keeps this browser's ink and frames (an
  * unsaved or in-flight `PUT /v1/board/canvas`, or the echo of our own save) instead of the server's copy.
  */
-export function mergeServerBoard(local: Board, server: Board, dragging: ReadonlySet<string>, canvas: "local" | "server" = "local"): Board {
+export function mergeServerBoard(
+  local: Board,
+  server: Board,
+  dragging: ReadonlySet<string>,
+  canvas: "local" | "server" = "local",
+  pendingNoteIds?: ReadonlySet<string>,
+): Board {
   const prevById = new Map(local.cards.map((c) => [c.id, c]));
   const cards = serverCardsInLocalOrder(local.cards, server.cards).map((c) => {
     const prev = prevById.get(c.id);
@@ -559,7 +577,7 @@ export function mergeServerBoard(local: Board, server: Board, dragging: Readonly
     cards,
     frames: canvasSource.frames,
     edges: server.edges,
-    marks: mergeMarks(local.marks, server.marks),
+    marks: mergeMarks(local.marks, server.marks, pendingNoteIds),
     ink: canvasSource.ink,
     primitives: server.primitives ?? [],
     seq: Math.max(local.seq, server.seq),
@@ -804,22 +822,75 @@ export class DeskClient {
     return Array.from({ length: Math.max(1, card.rev) }, (_, i) => ({ label: `v${i + 1}`, sha: String(i + 1) }));
   }
 
-  /** SSE live updates with Last-Event-ID resume (EventSource reconnects on its own). */
-  subscribe(since: number, onEvent: (ev: DeskEvent) => void, onStatus: (s: ConnectionStatus) => void): () => void {
-    if (!this.online || typeof EventSource === "undefined") {
+  /**
+   * SSE live updates with Last-Event-ID resume, automatic recovery if a server restart closes the stream,
+   * and an `onReconnect` hook so the caller catches up on anything changed while disconnected.
+   */
+  subscribe(
+    since: number,
+    onEvent: (ev: DeskEvent) => void,
+    onStatus: (s: ConnectionStatus) => void,
+    onReconnect?: () => void,
+  ): () => void {
+    if (typeof EventSource === "undefined") {
       onStatus(this.online ? "live" : "offline");
       return () => undefined;
     }
-    const es = new EventSource(`${this.base}${boardPath(`/v1/stream?since=${since}`, this.board)}`);
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryMs = 1000;
+    let lastSeq = since;
+    let openedOnce = false;
+    let needsSync = !this.online;
+    let disposed = false;
+
     const handle = (e: MessageEvent<string>): void => {
       const ev = parseStreamMessage(e.type, e.data, e.lastEventId);
-      if (ev) onEvent(ev);
+      if (!ev) return;
+      if (ev.seq > lastSeq) lastSeq = ev.seq;
+      onEvent(ev);
     };
-    onStatus("connecting");
-    es.onopen = () => onStatus("live");
-    es.onerror = () => onStatus(es.readyState === EventSource.CLOSED ? "offline" : "connecting");
-    es.onmessage = handle;
-    for (const t of STREAM_EVENT_TYPES) es.addEventListener(t, handle);
-    return () => es.close();
+
+    const connect = (): void => {
+      if (disposed) return;
+      onStatus("connecting");
+      const current = new EventSource(`${this.base}${boardPath(`/v1/stream?since=${lastSeq}`, this.board)}`);
+      es = current;
+      current.onopen = () => {
+        if (disposed || es !== current) return;
+        this.online = true;
+        retryMs = 1000;
+        onStatus("live");
+        if (openedOnce || needsSync) onReconnect?.();
+        openedOnce = true;
+        needsSync = false;
+      };
+      current.onerror = () => {
+        if (disposed || es !== current) return;
+        needsSync = true;
+        onStatus("connecting");
+        if (current.readyState === EventSource.CLOSED) {
+          current.close();
+          es = null;
+          if (retryTimer !== null) clearTimeout(retryTimer);
+          const delay = retryMs;
+          retryMs = Math.min(retryMs * 2, 5000);
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            connect();
+          }, delay);
+        }
+      };
+      current.onmessage = handle;
+      for (const t of STREAM_EVENT_TYPES) current.addEventListener(t, handle);
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      es?.close();
+      es = null;
+    };
   }
 }

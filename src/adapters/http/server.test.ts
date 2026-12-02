@@ -872,6 +872,26 @@ describe("adapters/http/server SSE stream", () => {
     Effect.runSync(bus.shape.publish(makeEvent(9, { type: "card.placed" })));
     expect(await pending).toContain("id: 9\nevent: card.placed\n");
   });
+
+  it("includes human writes on human SSE streams for multi-tab sync while skipping agent self-echoes", async () => {
+    const { base } = await harness();
+    const token = await enrollAgent(base, ["read", "write"]);
+    await call(base, "/v1/palette", { method: "PUT", json: { palette: "light" } });
+    await call(base, "/v1/cards/agent-doc", {
+      method: "PUT",
+      token,
+      headers: { "If-None-Match": "*" },
+      json: { kind: "md", title: "Agent Doc", content: "# hi", idempotencyKey: "k-agent-sse" },
+    });
+
+    const humanBacklog = await readUntil(await call(base, "/v1/stream?since=0"), "id: 2");
+    expect(humanBacklog).toContain("event: palette.changed");
+    expect(humanBacklog).toContain("event: card.written");
+
+    const agentBacklog = await readUntil(await call(base, "/v1/stream?since=0", { token }), "event: palette.changed");
+    expect(agentBacklog).toContain("event: palette.changed");
+    expect(agentBacklog).not.toContain("event: card.written");
+  });
 });
 
 describe("adapters/http/server Streamable HTTP MCP", () => {

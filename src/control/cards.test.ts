@@ -135,6 +135,7 @@ describe("control/cards writeCard", () => {
       {
         type: "card.written",
         instance: agentCaller.instance,
+        authorKind: "agent",
         at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
         seq: 1,
         cardId: "doc",

@@ -29,7 +29,7 @@ interface EventSubject {
 export const publishEvent = Effect.fn(function* (type: DeskEvent["type"], caller: Caller, subject: EventSubject) {
   const bus = yield* EventBus;
   const at = yield* nowIso;
-  yield* bus.publish({ type, instance: caller.instance, at, ...subject });
+  yield* bus.publish({ type, instance: caller.instance, authorKind: caller.kind, at, ...subject });
 });
 
 /** A mark this caller has not seen: open, newer than its cursor, and neither authored nor already acked by it. */

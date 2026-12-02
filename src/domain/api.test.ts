@@ -243,6 +243,15 @@ describe("domain/api", () => {
   it("decodes seq-log events", () => {
     const event = { seq: 1, type: "mark.created", instance: "tri@mac", at: "t", cardId: null, markId: "m1" };
     expect(Schema.decodeUnknownSync(DeskEvent)(event)).toEqual(event);
+    expect(Schema.decodeUnknownSync(DeskEvent)({ ...event, authorKind: "human" })).toEqual({
+      ...event,
+      authorKind: "human",
+    });
+    expect(Schema.decodeUnknownSync(DeskEvent)({ ...event, authorKind: "agent" })).toEqual({
+      ...event,
+      authorKind: "agent",
+    });
+    expect(() => Schema.decodeUnknownSync(DeskEvent)({ ...event, authorKind: "bot" })).toThrow();
     expect(() => Schema.decodeUnknownSync(DeskEvent)({ ...event, type: "card.archived" })).toThrow();
     expect(DESK_EVENT_TYPES).toEqual([
       "card.written",

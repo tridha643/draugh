@@ -835,7 +835,9 @@ const streamSince = (ctx: RequestCtx): number => {
 const STREAM_DONE: IteratorReturnResult<undefined> = { done: true, value: undefined };
 
 const pumpEvents = async (ctx: AuthedCtx, closed: Promise<IteratorReturnResult<undefined>>): Promise<void> => {
-  const events = ctx.handlers.subscribeEvents(streamSince(ctx), ctx.caller)[Symbol.asyncIterator]();
+  const events = ctx.handlers
+    .subscribeEvents(streamSince(ctx), ctx.caller, { includeSelf: ctx.caller.kind === "human" })
+    [Symbol.asyncIterator]();
   try {
     for (;;) {
       const next = await Promise.race([events.next().catch(() => STREAM_DONE), closed]);

@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef, type ReactElement } from "react";
+import { memo, useEffect, useRef, useState, type ReactElement } from "react";
+import type { AgentCardState } from "../engine/agentWorking";
 import type { Card, Palette } from "../types";
 
 /** Classic 8×8 ordered-dither threshold matrix (values 0–63). */
@@ -7,12 +8,12 @@ const BAYER8: readonly number[] = [
   51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ];
 
-/** The palette's `--dither` tone, so the shader needs no `getComputedStyle` on palette switches. */
+/** Agent-cobalt Bayer tone per palette, so the wave always reads distinctly as agent work without `getComputedStyle`. */
 const DITHER_RGB: Record<Palette, readonly [number, number, number]> = {
   night: [152, 160, 255],
-  black: [161, 161, 170],
-  light: [82, 82, 91],
-  peach: [199, 153, 115],
+  black: [152, 160, 255],
+  light: [47, 60, 255],
+  peach: [47, 60, 255],
 };
 
 /** The wave drifts at ~24fps: calm enough to read as "busy", cheap enough for a few cards at once. */
@@ -27,7 +28,7 @@ void main() {
 
 /**
  * The Bayer-8 sine wave: a 162° crest drifting across the card with a slow cross-swell, dithered in 2px blocks.
- * Fill peaks at 34%, so the crest stays a stipple and never reaches the checkerboard that shimmers over card text.
+ * Fill peaks at 44% so the drifting crest is unmistakably legible while card text stays readable underneath.
  */
 const FRAG_SRC = `
 precision mediump float;
@@ -41,10 +42,10 @@ void main() {
   vec2 pos = blockIdx * 2.0;
   const vec2 dir1 = vec2(-0.9510565, 0.3090170);
   const vec2 dir2 = vec2(0.3090170, 0.9510565);
-  float t = u_time * 1.6;
+  float t = u_time * 1.9;
   float w1 = 0.5 + 0.5 * sin(dot(pos, dir1) * 0.0172 - t);
   float w2 = 0.5 + 0.5 * sin(dot(pos, dir2) * 0.0108 + t * 0.37);
-  float density = (w1 * 0.8 + w2 * 0.2) * 0.34;
+  float density = (w1 * 0.8 + w2 * 0.2) * 0.44;
   float threshold = texture2D(u_bayer, (mod(blockIdx, 8.0) + 0.5) / 8.0).r;
   gl_FragColor = vec4(u_color, step(threshold, density));
 }
@@ -115,11 +116,12 @@ function initDither(canvas: HTMLCanvasElement, dpr: number): DitherRuntime | nul
 
 const reducedMotion = (): boolean => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** The dither wave over one card; reduced motion (or no WebGL) leaves the static CSS tint underneath. */
+/** The dither wave over one card; falls back to a CSS shimmer sweep when WebGL is unavailable, or static tint on reduced motion. */
 function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: number; readonly palette: Palette }): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
+  const [fallback, setFallback] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -128,7 +130,11 @@ function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: numbe
     canvas.width = Math.max(1, Math.round(w * dpr));
     canvas.height = Math.max(1, Math.round(h * dpr));
     const rt = initDither(canvas, dpr);
-    if (!rt) return;
+    if (!rt) {
+      setFallback(true);
+      return;
+    }
+    setFallback(false);
     const start = performance.now();
     let last = -Infinity;
     let raf = 0;
@@ -145,33 +151,44 @@ function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: numbe
     };
   }, [w, h]);
 
-  return <canvas ref={canvasRef} className="agent-working__dither" aria-hidden="true" />;
+  return fallback ? (
+    <div className="agent-working__sweep" aria-hidden="true" />
+  ) : (
+    <canvas ref={canvasRef} className="agent-working__dither" aria-hidden="true" />
+  );
 }
 
 interface AgentWorkingLayerProps {
   readonly cards: readonly Card[];
-  readonly ids: ReadonlySet<string>;
+  readonly states: ReadonlyMap<string, AgentCardState>;
   readonly ranks: ReadonlyMap<string, number>;
   readonly palette: Palette;
 }
 
-/** One overlay per card an agent is busy with, stacked just above that card. */
-export const AgentWorkingLayer = memo(function AgentWorkingLayer({ cards, ids, ranks, palette }: AgentWorkingLayerProps): ReactElement {
+/** One overlay per card an agent is working on or just updated, stacked directly above that card. */
+export const AgentWorkingLayer = memo(function AgentWorkingLayer({ cards, states, ranks, palette }: AgentWorkingLayerProps): ReactElement {
   return (
     <>
       {cards
-        .filter((card) => ids.has(card.id))
-        .map(({ id, frame: { x, y, w, h } }) => (
-          <div
-            key={id}
-            className="agent-working"
-            data-agent-working={id}
-            style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: ranks.get(id) ?? 0 }}
-          >
-            <DitherCanvas w={w} h={h} palette={palette} />
-            <span className="agent-working__pill">Agent working</span>
-          </div>
-        ))}
+        .filter((card) => states.has(card.id))
+        .map(({ id, frame: { x, y, w, h } }) => {
+          const mode = states.get(id) ?? "working";
+          return (
+            <div
+              key={id}
+              className="agent-working"
+              data-agent-working={id}
+              data-agent-state={mode}
+              style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: ranks.get(id) ?? 0 }}
+            >
+              <DitherCanvas w={w} h={h} palette={palette} />
+              <span className="agent-working__pill">
+                <span className="agent-working__dot" aria-hidden="true" />
+                {mode === "working" ? "Agent working" : "Updated by agent"}
+              </span>
+            </div>
+          );
+        })}
     </>
   );
 });

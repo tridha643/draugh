@@ -99,7 +99,11 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
       frame.remove();
       frameRef.current = null;
     };
-  }, [card.id, card.title]);
+  }, [card.id]);
+
+  useEffect(() => {
+    if (frameRef.current) frameRef.current.title = card.title;
+  }, [card.title]);
 
   // Only content revisions reload; palette changes are pushed over postMessage instead.
   useEffect(() => {

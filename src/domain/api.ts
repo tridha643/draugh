@@ -383,6 +383,7 @@ export const DeskEvent = Schema.Struct({
   seq: Seq,
   type: Schema.Literals(DESK_EVENT_TYPES),
   instance: InstanceId,
+  authorKind: Schema.optionalKey(Schema.Literals(["human", "agent"])),
   at: Schema.String,
   cardId: Schema.NullOr(CardId),
   markId: Schema.NullOr(MarkId),
@@ -499,7 +500,11 @@ export interface DeskApiHandlers {
   readonly boardHistory: (query: BoardHistoryQuery, caller: Caller) => Promise<ReadonlyArray<BoardSnapshotSummary>>;
   /** Human-only. */
   readonly restoreBoard: (req: RestoreBoardRequest, caller: Caller) => Promise<BoardRestoreView>;
-  readonly subscribeEvents: (since: number, caller: Caller) => AsyncIterable<DeskEvent>;
+  readonly subscribeEvents: (
+    since: number,
+    caller: Caller,
+    opts?: { readonly includeSelf?: boolean },
+  ) => AsyncIterable<DeskEvent>;
   readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookRecord>;
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
 }

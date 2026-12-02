@@ -160,13 +160,40 @@ describe("control/handlers makeDeskApiHandlers", () => {
     expect(await handlers.setPalette({ palette: "black" }, humanCaller)).toEqual({ palette: "black", seq: 4 });
   });
 
-  it("streams backlog events from other instances and enforces read scope", async () => {
+  it("streams backlog events from other instances for agents, every event for human tabs, and enforces read scope", async () => {
     const { handlers } = harness();
     await handlers.setPalette({ palette: "light" }, humanCaller);
     await put(handlers, "mine", "k1");
-    const iterator = handlers.subscribeEvents(0, agentCaller)[Symbol.asyncIterator]();
-    expect((await iterator.next()).value).toMatchObject({ type: "palette.changed", instance: "tri@mac", seq: 1 });
-    await iterator.return?.();
+    const agentStream = handlers.subscribeEvents(0, agentCaller)[Symbol.asyncIterator]();
+    expect((await agentStream.next()).value).toMatchObject({
+      type: "palette.changed",
+      instance: "tri@mac",
+      authorKind: "human",
+      seq: 1,
+    });
+    await agentStream.return?.();
+    const humanStream = handlers.subscribeEvents(0, humanCaller, { includeSelf: true })[Symbol.asyncIterator]();
+    expect((await humanStream.next()).value).toMatchObject({
+      type: "palette.changed",
+      instance: "tri@mac",
+      authorKind: "human",
+      seq: 1,
+    });
+    expect((await humanStream.next()).value).toMatchObject({
+      type: "card.written",
+      instance: "codex@vps-1",
+      authorKind: "agent",
+      seq: 2,
+    });
+    await humanStream.return?.();
+    const humanSkipped = handlers.subscribeEvents(0, humanCaller)[Symbol.asyncIterator]();
+    expect((await humanSkipped.next()).value).toMatchObject({
+      type: "card.written",
+      instance: "codex@vps-1",
+      authorKind: "agent",
+      seq: 2,
+    });
+    await humanSkipped.return?.();
     const blocked = handlers.subscribeEvents(0, { ...agentCaller, scopes: new Set() })[Symbol.asyncIterator]();
     await expect(blocked.next()).rejects.toMatchObject({ _tag: "ForbiddenError" });
   });
