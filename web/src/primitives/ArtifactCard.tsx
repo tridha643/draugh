@@ -132,6 +132,8 @@ interface ArtifactCardProps {
   readonly onEscape: (id: string) => void;
   /** The live document's content height (`desk:height`), re-sent whenever the card's frame changes. */
   readonly onContentHeight: (id: string, h: number) => void;
+  /** Softly dim non-matching cards during `/` search or branch focus. */
+  readonly dimmed?: "branch" | "search";
 }
 
 export const LOD_ZOOM = 0.3;
@@ -149,6 +151,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   onFork,
   onEscape,
   onContentHeight,
+  dimmed,
 }: ArtifactCardProps): ReactElement {
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
@@ -210,6 +213,7 @@ export const ArtifactCard = memo(function ArtifactCard({
       data-engaged={engaged || undefined}
       data-inspecting={inspecting || undefined}
       data-overflow={overflow || undefined}
+      data-dim={dimmed}
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">

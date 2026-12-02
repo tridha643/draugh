@@ -1,7 +1,7 @@
 import type { Tool } from "../types";
 
 /** Everything the ⋮ menu can pin onto the hotpath: canvas tools plus one-shot insert / generate actions. */
-export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe";
+export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree";
 
 export const DOCK_PINS_KEY = "desk.dock.pins";
 export const DEFAULT_PINS: readonly PinId[] = ["pen", "arrow", "note"];

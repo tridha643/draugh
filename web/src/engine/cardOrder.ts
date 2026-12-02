@@ -99,6 +99,97 @@ export function orderCards(cards: readonly Card[], edges: readonly Edge[]): Orde
   return out;
 }
 
+export type NavDirection = "up" | "down" | "left" | "right";
+
+const DIR_VEC: Readonly<Record<NavDirection, { readonly x: number; readonly y: number }>> = {
+  right: { x: 1, y: 0 },
+  left: { x: -1, y: 0 },
+  down: { x: 0, y: 1 },
+  up: { x: 0, y: -1 },
+};
+
+const cardCenter = (c: Card) => ({ x: c.frame.x + c.frame.w / 2, y: c.frame.y + c.frame.h / 2 });
+
+/**
+ * Spatial + tree-aware directional card stepping for WASD and Arrow keys.
+ * Picks the best-aligned card in `dir`, giving direct tree neighbors (parent/child) a gentle priority boost.
+ * If no card lies spatially in `left`/`right`, falls back cleanly to tree pre-order `prev`/`next`.
+ */
+export function findDirectionalCard(
+  cards: readonly Card[],
+  edges: readonly Edge[],
+  activeId: string | null,
+  dir: NavDirection,
+): Card | null {
+  if (cards.length === 0) return null;
+  const ordered = orderCards(cards, edges);
+  const nav = cardNeighborhood(ordered, activeId);
+  if (!nav.current) {
+    return dir === "left" || dir === "up" ? (ordered.at(-1)?.card ?? null) : (ordered[0]?.card ?? null);
+  }
+
+  const from = nav.current.card;
+  const origin = cardCenter(from);
+  const vec = DIR_VEC[dir];
+  const directLinks = new Set<string>();
+  if (nav.parent) directLinks.add(nav.parent.card.id);
+  for (const child of nav.children) directLinks.add(child.card.id);
+
+  let best: Card | null = null;
+  let bestScore = Infinity;
+
+  for (const other of cards) {
+    if (other.id === from.id) continue;
+    const c = cardCenter(other);
+    const dx = c.x - origin.x;
+    const dy = c.y - origin.y;
+    const along = dx * vec.x + dy * vec.y;
+    if (along <= 16) continue;
+    const perp = Math.abs(dx * -vec.y + dy * vec.x);
+    let score = along + perp * 2.2;
+    if (directLinks.has(other.id)) score *= 0.65;
+    if (score < bestScore) {
+      bestScore = score;
+      best = other;
+    }
+  }
+
+  if (best) return best;
+  if (dir === "right") return nav.next?.card ?? null;
+  if (dir === "left") return nav.prev?.card ?? null;
+  if (dir === "up") return nav.parent?.card ?? null;
+  if (dir === "down") return nav.children[0]?.card ?? null;
+  return null;
+}
+
+/** Active card plus its direct tree parent and children, used for focus dimming. */
+export function branchCardIds(cards: readonly Card[], edges: readonly Edge[], activeId: string | null): ReadonlySet<string> | null {
+  if (!activeId) return null;
+  const ordered = orderCards(cards, edges);
+  const nav = cardNeighborhood(ordered, activeId);
+  if (!nav.current) return null;
+  const ids = new Set<string>([activeId]);
+  if (nav.parent) ids.add(nav.parent.card.id);
+  for (const child of nav.children) ids.add(child.card.id);
+  return ids;
+}
+
+/** Case-insensitive token match across card title and id for `/` search-to-dim. */
+export function filterCardIds(cards: readonly Card[], rawQuery: string): ReadonlySet<string> | null {
+  const terms = rawQuery
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length > 0);
+  if (terms.length === 0) return null;
+  const hits = new Set<string>();
+  for (const c of cards) {
+    const hay = `${c.title} ${c.id}`.toLowerCase();
+    if (terms.every((t) => hay.includes(t))) hits.add(c.id);
+  }
+  return hits;
+}
+
 /** Resolves prev/next (clamped) plus tree parent/children around `activeId`. */
 export function cardNeighborhood(ordered: readonly OrderedCard[], activeId: string | null): CardNeighborhood {
   const total = ordered.length;

@@ -232,6 +232,7 @@ export function Desk(): ReactElement {
       <App
         key={boardId}
         boardId={boardId}
+        sidebarOpen={open}
         workspacePalette={workspacePalette}
         onPaletteChange={setWorkspacePalette}
         onWorkspaceChange={onWorkspaceChange}

@@ -13,9 +13,9 @@ import {
 } from "react";
 import { ActivityDrawer } from "./components/ActivityDrawer";
 import { AgentWorkingLayer } from "./components/AgentWorking";
-import { CardNavigator } from "./components/CardNavigator";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
+import { SearchBar } from "./components/SearchBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
 import { DeepDiveModal } from "./components/DeepDiveModal";
 import { FrameLayer } from "./components/FrameLayer";
@@ -28,7 +28,8 @@ import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandl
 import { Icon } from "./components/icons";
 import type { BoardSnapshot } from "./engine/activity";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
-import { cardNeighborhood, orderCards } from "./engine/cardOrder";
+import { branchCardIds, filterCardIds, findDirectionalCard, orderCards, type NavDirection } from "./engine/cardOrder";
+import { computeTreeLayout } from "./engine/treeLayout";
 import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import {
@@ -67,6 +68,7 @@ import type { PickedElement } from "./engine/bridge";
 import {
   applyWheel,
   cameraTransform,
+  criticallyDampedGlide,
   fitBounds,
   IDENTITY,
   loadSavedCamera,
@@ -75,11 +77,13 @@ import {
   resolveWheelTarget,
   saveCamera,
   screenToWorld,
+  stepLogCamera,
   unionBounds,
   zoomLabel,
   zoomStep,
   type Camera,
   type Viewport,
+  type ViewportInsets,
   type WheelLockState,
 } from "./engine/camera";
 import { mermaidCardMarkdown } from "./engine/peleMermaid";
@@ -346,8 +350,6 @@ const DOUBLE_TAP_MS = 350;
 const CAMERA_SETTLE_MS = 120;
 /** Quiet period before the settled camera is written to `localStorage` (`desk.camera`). */
 const CAMERA_SAVE_MS = 150;
-/** `focus_viewport` glide; reduced motion jumps straight to the target. */
-const FOCUS_MS = 520;
 /** Picked-element notes sit this far right of their card, at the element's height. */
 const PICKED_NOTE_DX = 32;
 const NO_PRIMITIVES: readonly AgentPrimitive[] = [];
@@ -611,6 +613,8 @@ const lineIdsIn = (ink: readonly InkShape[], ids: ReadonlySet<string>): Set<stri
 interface AppProps {
   /** Fixed for the life of this instance; switching boards remounts the whole canvas. */
   readonly boardId: string;
+  /** Whether the left workspace rail is currently open, so camera framing stays clear of it. */
+  readonly sidebarOpen?: boolean;
   /** Workspace-wide palette synced from `GET /v1/workspace` (cross-board live updates). */
   readonly workspacePalette?: Palette | null;
   /** Keeps the workspace shell in sync immediately when the local human picks a palette. */
@@ -619,7 +623,22 @@ interface AppProps {
   readonly onWorkspaceChange?: () => void;
 }
 
-export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceChange }: AppProps): ReactElement {
+const SIDEBAR_INSET_PX = 260;
+const ACTIVITY_INSET_PX = 320;
+const HOVER_INTENT_MS = 140;
+const TIDY_SPRING_MS = 420;
+const NAV_KEYS: Readonly<Record<string, NavDirection>> = {
+  arrowup: "up",
+  arrowdown: "down",
+  arrowleft: "left",
+  arrowright: "right",
+  w: "up",
+  s: "down",
+  a: "left",
+  d: "right",
+};
+
+export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteChange, onWorkspaceChange }: AppProps): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
   const rootRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
     left: 0,
@@ -662,6 +681,11 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
   const [editingFrame, setEditingFrame] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogMode | null>(null);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [hoverCardId, setHoverCardId] = useState<string | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverPendingRef = useRef<string | null>(null);
   const [toast, setToast] = useState<{ readonly id: number; readonly text: string; readonly action?: ToastAction } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
@@ -791,17 +815,24 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     };
   }, [boardId]);
 
+  const chromeInsetsRef = useRef<ViewportInsets>({});
+  chromeInsetsRef.current = {
+    left: sidebarOpen && viewport.w > 760 ? SIDEBAR_INSET_PX : 0,
+    right: activityOpen && viewport.w > 760 ? ACTIVITY_INSET_PX : 0,
+  };
+
   const fitTo = useCallback(
     (b: Board) => {
       const bounds = boardBounds(b);
       const r = rootRectRef.current;
-      if (bounds && r.width > 0 && r.height > 0) applyCamera(fitBounds(bounds, { w: r.width, h: r.height }), true);
+      if (bounds && r.width > 0 && r.height > 0) applyCamera(fitBounds(bounds, { w: r.width, h: r.height }, undefined, 1, chromeInsetsRef.current), true);
     },
     [applyCamera],
   );
 
   const focusHandlerRef = useRef<(target: FocusTarget) => void>(() => undefined);
   const focusCardRef = useRef<(cardId: string) => void>(() => undefined);
+  const tidyTreeRef = useRef<() => void>(() => undefined);
   const onFocusEvent = useCallback((target: FocusTarget) => focusHandlerRef.current(target), []);
   /** First load: the browser's last camera when one is saved, else fit the whole board. */
   const restoreCamera = useCallback(
@@ -1048,6 +1079,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
         }
       }
       const input = { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, x: e.clientX - r.left, y: e.clientY - r.top };
+      focusTargetRef.current = null;
       applyCamera(applyWheel(cameraRef.current, input), false);
     };
     root.addEventListener("wheel", onWheel, { passive: false });
@@ -1114,6 +1146,9 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
       }
       if (e.shiftKey && e.code === "Digit1") return fit();
       if (e.key === "Escape") {
+        setSearchOpen(false);
+        setSearchQuery("");
+        setHoverCardId(null);
         setEngaged(null);
         setInspectId(null);
         setSelectedNotes(NO_NOTES);
@@ -1128,32 +1163,37 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
         e.preventDefault();
         return;
       }
+      if (e.key === "/" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
       const { selection: cardIds, inkSelection: inkIds } = live.current;
       const step = e.shiftKey ? NUDGE_STEP_SHIFT : NUDGE_STEP;
       const arrow = ARROW_KEYS[e.key];
-      if (arrow && !e.altKey && (cardIds.size > 0 || inkIds.size > 0)) {
+      // Arrow keys nudge selected ink shapes (or Shift+Arrow nudges selected cards/ink).
+      if (arrow && !e.altKey && (inkIds.size > 0 || (e.shiftKey && cardIds.size > 0))) {
         e.preventDefault();
         nudge(arrow.x * step, arrow.y * step);
         return;
       }
-      if (e.key === "[" || e.key === "]") {
-        if (inkIds.size > 0) {
-          e.preventDefault();
-          onReorder(e.key === "]" ? "forward" : "backward");
-          return;
-        }
-        const present = live.current.state.present();
-        const ordered = orderCards(present.cards, present.edges);
-        if (ordered.length > 0) {
+      if (!e.altKey && !e.shiftKey) {
+        const navDir = NAV_KEYS[e.key.toLowerCase()];
+        if (navDir && inkIds.size === 0) {
+          const present = live.current.state.present();
           const activeId = live.current.engaged ?? (cardIds.size === 1 ? ([...cardIds][0] ?? null) : null);
-          const nav = cardNeighborhood(ordered, activeId);
-          const target = e.key === "]" ? nav.next : nav.prev;
+          const target = findDirectionalCard(present.cards, present.edges, activeId, navDir);
           if (target) {
             e.preventDefault();
-            focusCardRef.current(target.card.id);
+            focusCardRef.current(target.id);
+            return;
           }
-          return;
         }
+      }
+      if ((e.key === "[" || e.key === "]") && inkIds.size > 0) {
+        e.preventDefault();
+        onReorder(e.key === "]" ? "forward" : "backward");
+        return;
       }
       if (e.key === "Enter" && !e.shiftKey && !e.altKey && cardIds.size === 1 && inkIds.size === 0) {
         const only = [...cardIds][0];
@@ -1166,6 +1206,10 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
       if (e.altKey) return;
       if (e.shiftKey) {
         if (e.code === "KeyX") setToolFromKeyboard("autoshape");
+        else if (e.code === "KeyL") {
+          e.preventDefault();
+          tidyTreeRef.current();
+        }
         return;
       }
       const key = e.key.toLowerCase();
@@ -1433,6 +1477,8 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
           return setDialog(action);
         case "wireframe":
           return void sendWireframe();
+        case "tidy-tree":
+          return tidyTreeRef.current();
         default:
           return setToolFromPointer(action);
       }
@@ -2026,6 +2072,22 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     const g = gestureRef.current;
     if (!g) {
       if ((tool === "arrow" || tool === "line") && !spaceHeld) trackSnap(screenToWorld(cameraRef.current, localPoint(e)));
+      if ((tool === "select" || tool === "hand") && !diveId && !searchOpen) {
+        const hit = e.target instanceof Element ? (e.target.closest<HTMLElement>(".card[data-card-id]")?.dataset.cardId ?? null) : null;
+        if (hit !== hoverPendingRef.current) {
+          hoverPendingRef.current = hit;
+          if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
+          if (hit === null) {
+            hoverTimerRef.current = null;
+            setHoverCardId(null);
+          } else {
+            hoverTimerRef.current = setTimeout(() => {
+              hoverTimerRef.current = null;
+              setHoverCardId(hit);
+            }, HOVER_INTENT_MS);
+          }
+        }
+      }
       return;
     }
     const screen = localPoint(e);
@@ -2427,42 +2489,60 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
 
   // ── agent canvas control: focus, inspect, fork ────────────────────────────
   const focusAnimRef = useRef<number | null>(null);
+  const focusTargetRef = useRef<Camera | null>(null);
+  const focusLastRef = useRef<number>(0);
+  const tidyAnimRef = useRef<number | null>(null);
   useEffect(
     () => () => {
       if (focusAnimRef.current !== null) cancelAnimationFrame(focusAnimRef.current);
+      if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
+      if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
     },
     [],
   );
 
-  /** Glides the camera along the world-space center with geometric zoom; any human gesture cancels it. */
-  const glideCamera = (target: Camera): void => {
-    if (focusAnimRef.current !== null) cancelAnimationFrame(focusAnimRef.current);
-    const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
-    const from = cameraRef.current;
-    const c0 = screenToWorld(from, { x: vp.w / 2, y: vp.h / 2 });
-    const c1 = screenToWorld(target, { x: vp.w / 2, y: vp.h / 2 });
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const start = performance.now();
-    const step = (now: number): void => {
-      if (gestureRef.current) {
-        focusAnimRef.current = null;
-        return;
-      }
-      const t = reduced ? 1 : Math.min(1, (now - start) / FOCUS_MS);
-      if (t >= 1) {
-        focusAnimRef.current = null;
+  /**
+   * Frame-rate-independent log-space camera glide: retargets seamlessly mid-flight when stepping rapidly
+   * across cards with WASD / Arrow keys; any human gesture or wheel event cancels it immediately.
+   */
+  const glideCamera = useCallback(
+    (target: Camera): void => {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduced) {
+        focusTargetRef.current = null;
+        if (focusAnimRef.current !== null) {
+          cancelAnimationFrame(focusAnimRef.current);
+          focusAnimRef.current = null;
+        }
         applyCamera(target, true);
         return;
       }
-      const k = 1 - (1 - t) ** 3;
-      const z = from.z * (target.z / from.z) ** k;
-      const cx = c0.x + (c1.x - c0.x) * k;
-      const cy = c0.y + (c1.y - c0.y) * k;
-      applyCamera({ x: vp.w / 2 - cx * z, y: vp.h / 2 - cy * z, z }, "hold");
+      focusTargetRef.current = target;
+      if (focusAnimRef.current !== null) return;
+      focusLastRef.current = performance.now();
+      const step = (now: number): void => {
+        const goal = focusTargetRef.current;
+        if (gestureRef.current || !goal) {
+          focusAnimRef.current = null;
+          focusTargetRef.current = null;
+          return;
+        }
+        const dt = (now - focusLastRef.current) / 1000;
+        focusLastRef.current = now;
+        const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
+        const { camera: next, settled } = stepLogCamera(cameraRef.current, goal, vp, dt);
+        applyCamera(next, settled ? true : "hold");
+        if (settled) {
+          focusAnimRef.current = null;
+          focusTargetRef.current = null;
+          return;
+        }
+        focusAnimRef.current = requestAnimationFrame(step);
+      };
       focusAnimRef.current = requestAnimationFrame(step);
-    };
-    focusAnimRef.current = requestAnimationFrame(step);
-  };
+    },
+    [applyCamera],
+  );
 
   /** `focus_viewport` from an agent: ignored mid-gesture, while typing text, and in Deep Dive. */
   focusHandlerRef.current = (target: FocusTarget): void => {
@@ -2471,7 +2551,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     const bounds = frame ?? target.bounds;
     const r = rootRectRef.current;
     if (!bounds || r.width <= 0 || r.height <= 0) return;
-    glideCamera(fitBounds(bounds, { w: r.width, h: r.height }));
+    glideCamera(fitBounds(bounds, { w: r.width, h: r.height }, undefined, 1, chromeInsetsRef.current));
   };
 
   /**
@@ -2561,7 +2641,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
   }, []);
 
   const onCloseDive = useCallback(() => setDiveId(null), []);
-  /** Select a card and smoothly glide the viewport to frame it at readable zoom. */
+  /** Select a card and smoothly glide the viewport to frame it clear of open sidebars. */
   const focusCard = useCallback(
     (cardId: string) => {
       const card = live.current.state.present().cards.find((c) => c.id === cardId);
@@ -2574,11 +2654,69 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
       setSelectedEdge(null);
       setSelection(new Set([cardId]));
       const r = rootRectRef.current;
-      if (r.width > 0 && r.height > 0) glideCamera(fitBounds(card.frame, { w: r.width, h: r.height }, 72, 1));
+      if (r.width > 0 && r.height > 0) glideCamera(fitBounds(card.frame, { w: r.width, h: r.height }, 72, 1, chromeInsetsRef.current));
     },
     [glideCamera],
   );
   focusCardRef.current = focusCard;
+
+  /** Smoothly animate all cards into a clean horizontal tree layout with a critically damped spring, then commit once. */
+  const tidyTree = useCallback(() => {
+    const s = live.current.state;
+    const present = s.present();
+    if (present.cards.length < 2) return;
+    const targets = computeTreeLayout(present.cards, present.edges);
+    const moved = present.cards.filter((c) => {
+      const next = targets.get(c.id);
+      return next !== undefined && (Math.abs(next.x - c.frame.x) > 1 || Math.abs(next.y - c.frame.y) > 1);
+    });
+    if (moved.length === 0) {
+      showToast("Tree already tidy");
+      return;
+    }
+    const nextCards = present.cards.map((c) => {
+      const frame = targets.get(c.id);
+      return frame ? { ...c, frame } : c;
+    });
+    const finish = (): void => {
+      tidyAnimRef.current = null;
+      s.commitBoard({ ...s.present(), cards: nextCards });
+      const b = unionBounds(nextCards.map((c) => c.frame));
+      const r = rootRectRef.current;
+      if (b && r.width > 0 && r.height > 0) glideCamera(fitBounds(b, { w: r.width, h: r.height }, 80, 1, chromeInsetsRef.current));
+      showToast("Tidied into tree");
+    };
+    if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      finish();
+      return;
+    }
+    const entries = moved
+      .map((c) => {
+        const el = worldRef.current?.querySelector<HTMLElement>(`.card[data-card-id="${CSS.escape(c.id)}"]`) ?? null;
+        const to = targets.get(c.id);
+        return el && to ? { el, fx: c.frame.x, fy: c.frame.y, tx: to.x, ty: to.y } : null;
+      })
+      .filter((e): e is NonNullable<typeof e> => e !== null);
+    const start = performance.now();
+    const tick = (now: number): void => {
+      const t = Math.min(1, (now - start) / TIDY_SPRING_MS);
+      const k = criticallyDampedGlide(t);
+      for (const e of entries) {
+        const x = e.fx + (e.tx - e.fx) * k;
+        const y = e.fy + (e.ty - e.fy) * k;
+        e.el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      }
+      if (t >= 1) {
+        finish();
+        return;
+      }
+      tidyAnimRef.current = requestAnimationFrame(tick);
+    };
+    tidyAnimRef.current = requestAnimationFrame(tick);
+  }, [glideCamera, showToast]);
+  tidyTreeRef.current = tidyTree;
   const onNavigateDive = useCallback(
     (cardId: string) => {
       setDiveId(cardId);
@@ -2622,6 +2760,44 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     return counts;
   }, [board.marks]);
   const activeCardId = diveId ?? engaged ?? (selection.size === 1 ? ([...selection][0] ?? null) : null);
+  const searchMatches = useMemo(() => (searchOpen ? filterCardIds(board.cards, searchQuery) : null), [board.cards, searchOpen, searchQuery]);
+  const branchFocusId =
+    searchMatches === null && !interacting && (tool === "select" || tool === "hand") && board.cards.length >= 2 && board.edges.length > 0
+      ? (activeCardId ?? hoverCardId)
+      : null;
+  const activeBranch = useMemo(
+    () => (branchFocusId ? branchCardIds(board.cards, board.edges, branchFocusId) : null),
+    [board.cards, board.edges, branchFocusId],
+  );
+  const dimOf = (cardId: string): "search" | "branch" | undefined => {
+    if (searchMatches !== null) return searchMatches.has(cardId) ? undefined : "search";
+    if (activeBranch !== null) return activeBranch.has(cardId) ? undefined : "branch";
+    return undefined;
+  };
+  const onSearchChange = useCallback(
+    (next: string) => {
+      setSearchQuery(next);
+      const hits = filterCardIds(live.current.state.present().cards, next);
+      if (!hits || hits.size === 0) return;
+      const frames = live.current.state.present().cards.filter((c) => hits.has(c.id)).map((c) => c.frame);
+      const b = unionBounds(frames);
+      const r = rootRectRef.current;
+      if (b && r.width > 0 && r.height > 0) glideCamera(fitBounds(b, { w: r.width, h: r.height }, 72, 1, chromeInsetsRef.current));
+    },
+    [glideCamera],
+  );
+  const onSearchSubmit = useCallback(() => {
+    const present = live.current.state.present();
+    const hits = filterCardIds(present.cards, searchQuery);
+    const first = hits ? orderedCards.find((o) => hits.has(o.card.id))?.card : orderedCards[0]?.card;
+    setSearchOpen(false);
+    setSearchQuery("");
+    if (first) focusCard(first.id);
+  }, [focusCard, orderedCards, searchQuery]);
+  const onSearchClose = useCallback(() => {
+    setSearchOpen(false);
+    setSearchQuery("");
+  }, []);
   const agentStates = useMemo(
     () => agentCardStates(board.cards, board.marks, state.agentWrites, board.ink, board.edges),
     [board.cards, board.marks, state.agentWrites, board.ink, board.edges],
@@ -2728,13 +2904,21 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
         <div ref={worldRef} className="world" style={{ transform: cameraTransform(camera), "--z": camera.z } as CSSProperties}>
           <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} onDelete={onDeleteFrame} />
           <FrameLayer frames={agentFrames} selected={null} editing={null} z={camera.z} onRename={onRenameFrame} agent />
-          <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} />
+          <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} focusCardId={branchFocusId} />
           <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined}>
             {board.cards.map((card) =>
               card.kind === "x-post" ? (
-                <XPostCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} onExpand={setDiveId} onContentHeight={onContentHeight} />
+                <XPostCard
+                  key={card.id}
+                  card={card}
+                  rank={ranks.get(card.id) ?? 0}
+                  selected={selection.has(card.id)}
+                  dimmed={dimOf(card.id)}
+                  onExpand={setDiveId}
+                  onContentHeight={onContentHeight}
+                />
               ) : card.kind === "image" ? (
-                <ImageCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} />
+                <ImageCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} dimmed={dimOf(card.id)} />
               ) : (
                 <ArtifactCard
                   key={card.id}
@@ -2743,6 +2927,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
                   selected={selection.has(card.id)}
                   engaged={engaged === card.id}
                   inspecting={inspectId === card.id}
+                  dimmed={dimOf(card.id)}
                   onExpand={setDiveId}
                   onInspect={setInspectId}
                   onPicked={onPicked}
@@ -2908,7 +3093,16 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
         onCamera={onMinimapCamera}
       />
       <PaletteSwitcher palette={state.palette} onPalette={state.choosePalette} status={state.status} />
-      <CardNavigator ordered={orderedCards} activeId={activeCardId} openMarks={openMarksByCard} onFocusCard={focusCard} onOpenDive={setDiveId} />
+      {searchOpen && (
+        <SearchBar
+          query={searchQuery}
+          matchCount={searchMatches ? searchMatches.size : board.cards.length}
+          totalCount={board.cards.length}
+          onChange={onSearchChange}
+          onSubmit={onSearchSubmit}
+          onClose={onSearchClose}
+        />
+      )}
       {diveCard && (
         <DeepDiveModal
           card={diveCard}

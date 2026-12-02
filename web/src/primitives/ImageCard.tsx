@@ -6,10 +6,11 @@ interface ImageCardProps {
   readonly card: Card;
   readonly rank: number;
   readonly selected: boolean;
+  readonly dimmed?: "branch" | "search";
 }
 
 /** Image card: `object-fit: contain` on the 3px card body; content `{ url, alt }` hydrates from /v1/cards/:id when not inline. */
-export const ImageCard = memo(function ImageCard({ card, rank, selected }: ImageCardProps): ReactElement {
+export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed }: ImageCardProps): ReactElement {
   const [loaded, setLoaded] = useState<ImageContent | undefined>(undefined);
   useEffect(() => {
     if (card.image) return;
@@ -33,6 +34,7 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected }: Image
       data-card-id={card.id}
       data-card-kind="image"
       data-selected={selected || undefined}
+      data-dim={dimmed}
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">

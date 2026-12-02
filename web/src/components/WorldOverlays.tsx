@@ -8,7 +8,21 @@ import type { Bounds, Card, Edge, Frame, Point } from "../types";
 const MID_HANDLE_PX = 5;
 
 /** One card-bound edge: smooth vector or sketchy roughjs shaft + head, recomputed only when its frames or look change. */
-const EdgeView = memo(function EdgeView({ edge, from, to, z, selected }: { edge: Edge; from: Frame; to: Frame; z: number; selected: boolean }): ReactElement {
+const EdgeView = memo(function EdgeView({
+  edge,
+  from,
+  to,
+  z,
+  selected,
+  dimmed,
+}: {
+  edge: Edge;
+  from: Frame;
+  to: Frame;
+  z: number;
+  selected: boolean;
+  dimmed: boolean;
+}): ReactElement {
   const headSize = 7 / z;
   const paths = useMemo(() => edgePaths(from, to, edge, headSize), [from, to, edge, headSize]);
   const strokeW = 1.5 / z;
@@ -16,6 +30,7 @@ const EdgeView = memo(function EdgeView({ edge, from, to, z, selected }: { edge:
     <g
       data-edge-id={edge.id}
       data-selected={selected || undefined}
+      data-dim={dimmed ? "branch" : undefined}
       data-edge-style={edge.style ?? "smooth"}
       data-routing={edge.routing ?? "curved"}
       strokeWidth={selected ? strokeW * 1.6 : strokeW}
@@ -34,11 +49,13 @@ export const LineageLayer = memo(function LineageLayer({
   edges,
   z,
   selectedId = null,
+  focusCardId = null,
 }: {
   cards: readonly Card[];
   edges: readonly Edge[];
   z: number;
   selectedId?: string | null;
+  focusCardId?: string | null;
 }): ReactElement {
   const frames = useMemo(() => new Map(cards.map((c) => [c.id, c.frame])), [cards]);
   return (
@@ -47,7 +64,8 @@ export const LineageLayer = memo(function LineageLayer({
         const a = frames.get(e.from);
         const b = frames.get(e.to);
         if (!a || !b) return null;
-        return <EdgeView key={e.id} edge={e} from={a} to={b} z={z} selected={e.id === selectedId} />;
+        const dimmed = focusCardId !== null && e.from !== focusCardId && e.to !== focusCardId && e.id !== selectedId;
+        return <EdgeView key={e.id} edge={e} from={a} to={b} z={z} selected={e.id === selectedId} dimmed={dimmed} />;
       })}
     </svg>
   );

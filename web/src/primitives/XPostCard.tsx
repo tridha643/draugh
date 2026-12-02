@@ -193,6 +193,7 @@ interface XPostCardProps {
   readonly onExpand?: (id: string) => void;
   /** Reader-mode content height for an `auto` card, so it grows and shrinks with the post. */
   readonly onContentHeight?: (id: string, h: number) => void;
+  readonly dimmed?: "branch" | "search";
 }
 
 /** Native X post card: the signed-in 2× X.com shot by default, or the hydrated reader text. No embed, no third-party script. */
@@ -251,7 +252,7 @@ function useReaderHeight(card: Card, active: boolean, onContentHeight: XPostCard
   return bodyRef;
 }
 
-export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpand, onContentHeight }: XPostCardProps): ReactElement {
+export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpand, onContentHeight, dimmed }: XPostCardProps): ReactElement {
   const post = useXPost(card);
   const [picked, setPicked] = useState<XMode | null>(null);
   const [shotFailed, setShotFailed] = useState(false);
@@ -274,6 +275,7 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
       data-pending={pending || undefined}
       data-x-mode={mode}
       data-auto-height={autoReader || undefined}
+      data-dim={dimmed}
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">

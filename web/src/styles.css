@@ -1559,7 +1559,7 @@ h4.x-md__heading {
 .toast {
   position: fixed;
   left: 50%;
-  top: 58px;
+  top: 16px;
   z-index: 25;
   padding: 8px 12px;
   border: 1px solid var(--rule);
@@ -1870,64 +1870,63 @@ h4.x-md__heading {
   white-space: nowrap;
 }
 
-/* ── card navigator & tree switcher ──────────────────────────────────────── */
+/* ── branch focus dimming, search-to-dim, and Deep Dive card picker ─────── */
 
-.card-nav {
+.card {
+  transition: opacity 180ms ease;
+}
+.card[data-dim="branch"] {
+  opacity: 0.34;
+}
+.card[data-dim="search"] {
+  opacity: 0.12;
+}
+.layer--lineage g {
+  transition: opacity 180ms ease;
+}
+.layer--lineage g[data-dim="branch"] {
+  opacity: 0.22;
+}
+
+.search-bar {
   position: fixed;
-  top: 12px;
   left: 50%;
-  z-index: 16;
+  bottom: 72px;
+  z-index: 24;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
+  width: min(340px, calc(100vw - 48px));
   height: 36px;
-  max-width: min(520px, calc(100vw - 120px));
-  padding: 2px 4px;
+  padding: 0 12px;
   border: 1px solid var(--rule);
   border-radius: var(--overlay-radius);
   background: var(--chrome);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: var(--overlay-shadow);
+  color: var(--soft);
 }
-.card-nav .icon-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--overlay-inner-radius);
-}
-.card-nav__trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.search-bar__input {
+  flex: 1;
   min-width: 0;
-  height: 28px;
-  padding: 0 8px;
   border: 0;
-  border-radius: var(--overlay-inner-radius);
   background: transparent;
   color: var(--ink);
-  font: 500 11.5px/1 var(--mono);
-  letter-spacing: 0.02em;
-  cursor: pointer;
-  transition: background-color 120ms ease;
+  font: 400 13px/1 var(--sans);
+  outline: none;
 }
-.card-nav__trigger:hover,
-.card-nav__trigger[aria-expanded="true"] {
-  background: var(--surface);
+.search-bar__input::placeholder {
+  color: var(--faint);
 }
-.card-nav__title {
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.card-nav__count {
+.search-bar__count {
   flex: none;
   color: var(--soft);
-  font-size: 11px;
+  font: 400 11px/1 var(--mono);
   font-variant-numeric: lining-nums tabular-nums;
 }
+
 .card-picker {
   position: absolute;
   top: calc(100% + 6px);
@@ -1943,10 +1942,6 @@ h4.x-md__heading {
   background: var(--ground);
   box-shadow: var(--overlay-shadow);
   overflow: hidden;
-}
-.card-nav .card-picker {
-  left: 50%;
-  transform: translateX(-50%);
 }
 .card-picker__links {
   display: flex;
