@@ -427,6 +427,41 @@ describe("adapters/git/store", () => {
     expect(await run(reopened.getMark(mid("m1")))).toEqual(resolved);
   });
 
+  it("frees marks pinned to a removed object at their anchor in the removing commit, and survives reload", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    await run(store.commitCard(input()));
+    const ink = [{ id: "s1", kind: "rect", seed: 1, x1: 0, y1: 0, x2: 10, y2: 10 } as const];
+    const frames = [{ id: "f1", name: "Group", x: 0, y: 0, w: 100, h: 80 }];
+    await run(store.setHumanCanvas(ink, frames, human));
+    const pinned = (id: string, kind: "shape" | "frame", refId: string) => ({
+      ...markDraft(id),
+      target: { cardId: null, x: 0, y: 0, w: 10, h: 10, ref: { kind, id: refId } },
+      anchor: { x: 40, y: 5 },
+    });
+    await run(store.saveMark(pinned("m1", "shape", "s1")));
+    const onFrame = await run(store.saveMark(pinned("m2", "frame", "f1")));
+    const ghost = await run(store.saveMark(pinned("m3", "shape", "ghost")));
+    await run(store.saveMark({ ...markDraft("m4"), anchor: { x: 70, y: 9 } }));
+
+    expect(await run(store.setHumanCanvas([], frames, human))).toBe(7);
+    const freed = { cardId: null, x: 40, y: 5, w: 0, h: 0 };
+    expect(await run(store.getMark(mid("m1")))).toMatchObject({ seq: 7, target: freed });
+    expect(await run(store.getMark(mid("m2")))).toEqual(onFrame);
+    expect(await run(store.getMark(mid("m3")))).toEqual(ghost);
+
+    expect(await run(store.deleteCard(cid("welcome"), human))).toEqual({ deleted: true, seq: 8 });
+    const cardFreed = { cardId: null, x: 70, y: 9, w: 0, h: 0 };
+    expect(await run(store.getMark(mid("m4")))).toMatchObject({ seq: 8, target: cardFreed });
+    const marks = (await run((await open(dir)).snapshot())).marks;
+    expect(marks.map((m) => [m.id, m.target])).toEqual([
+      ["m1", freed],
+      ["m2", onFrame.target],
+      ["m3", ghost.target],
+      ["m4", cardFreed],
+    ]);
+  });
+
   it("keeps a sticky note's manual size across a reopen", async () => {
     const dir = tempBoard();
     const store = await open(dir);

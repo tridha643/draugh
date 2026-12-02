@@ -14,7 +14,7 @@ import {
   worldToMinimap,
   type MinimapTransform,
 } from "../engine/minimap";
-import { notePosition } from "../engine/notes";
+import { notePosition, type TargetLookup } from "../engine/notes";
 import type { Card, CanvasFrame, InkShape, Mark, Point } from "../types";
 import { Icon } from "./icons";
 
@@ -44,6 +44,8 @@ interface MinimapProps {
   readonly frames: readonly CanvasFrame[];
   readonly ink: readonly InkShape[];
   readonly marks: readonly Mark[];
+  /** Bounds of every object a note can pin to, so anchored note dots ride their object. */
+  readonly targets: TargetLookup;
   readonly selection: ReadonlySet<string>;
   /** Last committed camera; drives the layout transform between gestures. */
   readonly camera: Camera;
@@ -80,7 +82,7 @@ const lerpCamera = (a: Camera, b: Camera, k: number): Camera => ({ x: a.x + (b.x
  * padded board content, so it never jumps while you pan. Drag the viewport rect where you grabbed it; press elsewhere to glide there.
  */
 export const Minimap = memo(
-  forwardRef<MinimapHandle, MinimapProps>(function Minimap({ cards, frames, ink, marks, selection, camera, viewport, onCamera }, ref): ReactElement {
+  forwardRef<MinimapHandle, MinimapProps>(function Minimap({ cards, frames, ink, marks, targets, selection, camera, viewport, onCamera }, ref): ReactElement {
     const [open, setOpen] = useState(storedOpen);
     const [dragging, setDragging] = useState(false);
     const viewRef = useRef<SVGRectElement>(null);
@@ -91,14 +93,13 @@ export const Minimap = memo(
     camRef.current = camera;
     const dragRef = useRef<MinimapDrag | null>(null);
 
-    const cardFrames = useMemo(() => new Map(cards.map((c) => [c.id, c.frame])), [cards]);
     const dots = useMemo(
       () =>
         marks.flatMap((m) => {
-          const at = m.status === "resolved" ? null : notePosition(m, cardFrames);
+          const at = m.status === "resolved" ? null : notePosition(m, targets);
           return at ? [{ id: m.id, ...at }] : [];
         }),
-      [cardFrames, marks],
+      [targets, marks],
     );
     const content = useMemo(
       () => unionBounds([...cards.map((c) => c.frame), ...frames, ...ink.map(shapeBounds), ...dots.map((d) => ({ x: d.x, y: d.y, w: 1, h: 1 }))]),

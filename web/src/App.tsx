@@ -27,13 +27,18 @@ import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandl
 import { Icon } from "./components/icons";
 import type { BoardSnapshot } from "./engine/activity";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
+import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import {
   clearNoteSpot,
   findNote,
   leaderPath,
   loadNoteTone,
+  markRef,
+  noteFollower,
   noteKey,
+  noteTargetBounds,
+  targetLookup,
   notesInLasso,
   notesInRect,
   NOTE_H,
@@ -46,8 +51,11 @@ import {
   saveNoteTone,
   tabNoteSpot,
   toneField,
+  type DragCarry,
   type NoteResizeEdge,
   type NoteSize,
+  type TargetBoard,
+  type TargetLookup,
 } from "./engine/notes";
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
@@ -168,7 +176,8 @@ interface DragNoteBinding {
   readonly mark: Mark;
   readonly el: HTMLElement | null;
   readonly leaderEl: SVGPathElement | null;
-  readonly cardBase: Frame;
+  /** Bounds of the note's object at a drag offset. */
+  readonly boundsAt: (dx: number, dy: number) => Bounds;
 }
 
 interface DragEdgeBinding {
@@ -267,6 +276,8 @@ type Gesture =
       session: MoveSession | null;
       frameEl: HTMLElement | null;
       inkEls: SVGElement[];
+      /** Notes pinned to the frame or to ink inside it; card notes ride `session`. */
+      notes: DragNoteBinding[];
       follow: FollowPlan | null;
     }
   | { kind: "lasso"; points: Point[] }
@@ -403,22 +414,33 @@ interface ToastAction {
 }
 
 /** Footprints a fresh sticky note should not land on: every card and every open note. */
-function noteObstacles(board: Pick<Board, "cards" | "marks">): Bounds[] {
-  const frames = new Map(board.cards.map((c) => [c.id, c.frame]));
+function noteObstacles(board: TargetBoard & Pick<Board, "marks">): Bounds[] {
+  const targets = targetLookup(board);
   const notes = board.marks.flatMap((m) => {
-    const at = m.status === "resolved" ? null : notePosition(m, frames);
+    const at = m.status === "resolved" ? null : notePosition(m, targets);
     return at ? [{ ...at, ...noteSizeOf(m.note) }] : [];
   });
   return [...board.cards.map((c) => c.frame), ...notes];
 }
-/** Note tool: clicks within this many screen px of a card anchor the note to it; farther out it floats free. */
+/** Note tool: clicks within this many screen px of an object pin the note to it; farther out it floats free. */
 const NOTE_SNAP_PX = 24;
 const MARGIN_NOTE_GAP = 32;
 
+/**
+ * Where a fresh pinned note lands: a press on the object drops it in the right margin at that height (nudged past
+ * other notes and cards) so the leader stays readable; a near miss keeps the press point.
+ */
+function noteSpotBeside(box: Bounds, world: Point, taken: readonly Bounds[]): Point {
+  const onObject = (box.w === 0 && box.h === 0) || containsPoint(box, world);
+  if (!onObject) return world;
+  const y = box.h === 0 ? box.y + MARGIN_NOTE_GAP / 2 : Math.min(Math.max(world.y, box.y), box.y + box.h);
+  return clearNoteSpot({ x: box.x + box.w + MARGIN_NOTE_GAP, y }, taken);
+}
+
 function boardBounds(board: Board): Bounds | null {
-  const frames = new Map(board.cards.map((c) => [c.id, c.frame]));
+  const targets = targetLookup(board);
   const notes = board.marks.flatMap((m) => {
-    const at = m.status === "resolved" ? null : notePosition(m, frames);
+    const at = m.status === "resolved" ? null : notePosition(m, targets);
     return at ? [{ ...at, ...noteSizeOf(m.note) }] : [];
   });
   return unionBounds([...board.cards.map((c) => c.frame), ...board.ink.map(shapeBounds), ...notes]);
@@ -430,18 +452,6 @@ function nextMarkLabel(marks: readonly Mark[]): string {
 }
 
 /** Topmost card under `p`, else the topmost one whose frame padded by `pad` contains it. */
-function cardNear(cards: readonly Card[], p: Point, pad: number): Card | null {
-  const hit = cardAt(cards, p);
-  if (hit) return hit;
-  let best: Card | null = null;
-  for (const c of cards) {
-    const f = c.frame;
-    const inside = p.x >= f.x - pad && p.x <= f.x + f.w + pad && p.y >= f.y - pad && p.y <= f.y + f.h + pad;
-    if (inside && (best === null || c.order > best.order)) best = c;
-  }
-  return best;
-}
-
 /** Ink that is drawn (and so selectable): everything except shapes of resolved marks. */
 function visibleInk(board: Board): InkShape[] {
   const resolved = new Set(board.marks.filter((m) => m.status === "resolved").map((m) => m.id));
@@ -964,11 +974,10 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
 
   const selectAll = useCallback(() => {
     const present = live.current.state.present();
-    const cardFrames = new Map(present.cards.map((c) => [c.id, c.frame]));
     const all: SelectAllSnapshot = {
       cards: new Set(present.cards.map((c) => c.id)),
       ink: new Set(visibleInk(present).map((sh) => sh.id)),
-      notes: new Set(openNoteBoxes(present.marks, cardFrames).map((n) => n.key)),
+      notes: new Set(openNoteBoxes(present.marks, targetLookup(present)).map((n) => n.key)),
     };
     selectAllRef.current = all;
     setSelection(all.cards);
@@ -1420,6 +1429,31 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     return hit;
   };
 
+  /** DOM bindings of every open note pinned to an object `carry` moves (or to an edge whose endpoint card it moves). */
+  const noteBindingsFor = (base: Board, carry: DragCarry): DragNoteBinding[] => {
+    const world = worldRef.current;
+    const targets = targetLookup(base);
+    return base.marks.flatMap((m) => {
+      const ref = markRef(m);
+      const boundsAt = ref && m.note && m.status !== "resolved" ? noteFollower(base, targets, ref, carry) : null;
+      if (!boundsAt) return [];
+      const el = world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(m.id)}"]`) ?? null;
+      const leaderEl = world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(m.id)}"]`) ?? null;
+      return [{ mark: m, el, leaderEl, boundsAt }];
+    });
+  };
+
+  /** Mid-drag fast path: pinned notes and their dashed leaders ride their object without a React render. */
+  const flushNoteDom = (notes: readonly DragNoteBinding[], dx: number, dy: number): void => {
+    for (const n of notes) {
+      if (!n.mark.note) continue;
+      const box = n.boundsAt(dx, dy);
+      const at = noteAnchor(box, n.mark.note);
+      if (n.el) n.el.style.transform = `translate3d(${at.x}px, ${at.y}px, 0)`;
+      n.leaderEl?.setAttribute("d", leaderPath(box, n.mark.note));
+    }
+  };
+
   const createMoveSession = (ids: ReadonlySet<string>, inkIds: ReadonlySet<string> = new Set(), carryRig = false, follow = true): MoveSession | null => {
     const world = worldRef.current;
     if (!world) return null;
@@ -1457,15 +1491,9 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       cardBindings.push({ id: c.id, el, base: c.frame });
     }
 
-    const noteBindings: DragNoteBinding[] = [];
-    for (const m of base.marks) {
-      if (!m.note || m.status === "resolved" || m.cardId === null || !ids.has(m.cardId)) continue;
-      const cardBase = frameMap.get(m.cardId);
-      if (!cardBase) continue;
-      const el = world.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(m.id)}"]`);
-      const leaderEl = world.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(m.id)}"]`);
-      noteBindings.push({ mark: m, el, leaderEl, cardBase });
-    }
+    // A lone line re-renders through the draft, so notes pinned to it follow through React instead.
+    const carriedInk = lone === null ? inkIds : new Set([...inkIds].filter((id) => id !== lone));
+    const noteBindings = noteBindingsFor(base, { cards: ids, ink: carriedInk, frames: new Set() });
 
     const edgeBindings: DragEdgeBinding[] = [];
     for (const edge of base.edges) {
@@ -1521,14 +1549,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       const c = session.cards[i];
       if (c) c.el.style.transform = `translate3d(${c.base.x + dx}px, ${c.base.y + dy}px, 0)`;
     }
-    for (let i = 0; i < session.notes.length; i++) {
-      const n = session.notes[i];
-      if (!n || !n.mark.note) continue;
-      const movedFrame: Frame = { x: n.cardBase.x + dx, y: n.cardBase.y + dy, w: n.cardBase.w, h: n.cardBase.h };
-      const at = noteAnchor(movedFrame, n.mark.note);
-      if (n.el) n.el.style.transform = `translate3d(${at.x}px, ${at.y}px, 0)`;
-      n.leaderEl?.setAttribute("d", leaderPath(movedFrame, n.mark.note));
-    }
+    flushNoteDom(session.notes, dx, dy);
     if (session.edges.length > 0) {
       const headSize = 7 / z;
       for (let i = 0; i < session.edges.length; i++) {
@@ -1582,10 +1603,12 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
         const el = worldEl?.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
         return el ? [el] : [];
       });
+      g.notes = noteBindingsFor(g.session?.base ?? g.base, { cards: new Set(), ink: new Set(inside.ink), frames: new Set([g.id]) });
       state.draggingRef.current = ids;
     }
     g.dx = dx;
     g.dy = dy;
+    flushNoteDom(g.notes, dx, dy);
     if (g.frameEl) g.frameEl.style.transform = `translate3d(${g.frameBase.x + dx}px, ${g.frameBase.y + dy}px, 0)`;
     for (const el of g.inkEls) el.style.transform = `translate(${dx}px, ${dy}px)`;
     if (g.session) flushDragDom(g.session, dx, dy, []);
@@ -1607,7 +1630,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     setSelectedNotes(NO_NOTES);
     if (selection.size > 0) setSelection(new Set());
     if (inkSelection.size > 0) setInkSelection(new Set());
-    begin({ kind: "frame-move", id, origin: world, base: present, frameBase: frame, moved: false, dx: 0, dy: 0, session: null, frameEl: null, inkEls: [], follow: null });
+    begin({ kind: "frame-move", id, origin: world, base: present, frameBase: frame, moved: false, dx: 0, dy: 0, session: null, frameEl: null, inkEls: [], notes: [], follow: null });
   };
 
   const beginMove = (ids: ReadonlySet<string>, inkIds: ReadonlySet<string>, origin: Point): void =>
@@ -1794,18 +1817,22 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     return placeEndpoint(line, end, p, hit);
   };
 
-  /** On or near a card: an anchored margin note with a leader. On empty floor: a free-floating sticky note. */
+  /**
+   * On or near any canvas object (ink shape, card, edge, agent primitive, frame): a note pinned to it with a dashed
+   * leader. On empty floor: a free-floating sticky note.
+   */
   const startNote = (world: Point): void => {
     const present = state.present();
-    const card = cardNear(present.cards, world, NOTE_SNAP_PX / cameraRef.current.z);
-    // A click on the card itself drops the note in the right margin at that height, so the leader stays readable.
-    const at = card && containsPoint(card.frame, world) ? { x: card.frame.x + card.frame.w + MARGIN_NOTE_GAP, y: world.y } : world;
+    const ref = noteTargetAt({ ...present, ink: visibleInk(present) }, world, NOTE_SNAP_PX / cameraRef.current.z);
+    const box = ref ? targetLookup(present)(ref) : null;
+    const at = box ? noteSpotBeside(box, world, noteObstacles(present)) : world;
     const mark: Mark = {
       id: newId("local"),
       label: nextMarkLabel(present.marks),
-      cardId: card?.id ?? null,
+      cardId: ref?.kind === "card" ? ref.id : null,
+      ...(box && ref ? { targetRef: ref } : {}),
       status: "open",
-      note: { text: "", ...noteOffsetAt(card?.frame ?? null, at), ...toneField(noteToneRef.current) },
+      note: { text: "", ...noteOffsetAt(box, at), ...toneField(noteToneRef.current) },
     };
     state.commitBoard({ ...present, marks: [...present.marks, mark] });
     setSelectedNotes(NO_NOTES);
@@ -1971,7 +1998,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
         const hit = selectInMarquee(board.cards, visibleInk(board), rect);
         const nextSel = new Set([...g.base, ...hit.cardIds]);
         const nextInk = new Set([...g.baseInk, ...hit.inkIds]);
-        const nextNotes = new Set([...g.baseNotes, ...notesInRect(board.marks, frames, rect)]);
+        const nextNotes = new Set([...g.baseNotes, ...notesInRect(board.marks, targets, rect)]);
         if (!sameSet(live.current.selection, nextSel)) setSelection(nextSel);
         if (!sameSet(live.current.inkSelection, nextInk)) setInkSelection(nextInk);
         if (!sameSet(live.current.selectedNotes, nextNotes)) setSelectedNotes(nextNotes);
@@ -2039,7 +2066,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     const hit = lassoSelect(present, g.points);
     setSelection(new Set(hit.cards));
     setInkSelection(new Set(hit.ink));
-    setSelectedNotes(new Set(notesInLasso(present.marks, frames, g.points)));
+    setSelectedNotes(new Set(notesInLasso(present.marks, targetLookup(present), g.points)));
   };
 
   const finalizeDraw = (g: Extract<Gesture, { kind: "draw" }>): InkShape => {
@@ -2142,7 +2169,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     if (e.button !== 0 || spaceHeld) return;
     const present = state.present();
     const mark = present.marks.find((m) => m.id === id);
-    const at = mark ? notePosition(mark, frames) : null;
+    const at = mark ? notePosition(mark, targets) : null;
     if (!mark || !at) return;
     e.preventDefault();
     rootRef.current?.setPointerCapture(e.pointerId);
@@ -2152,7 +2179,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       id,
       origin: screenToWorld(cameraRef.current, localPoint(e)),
       start: at,
-      frame: mark.cardId === null ? null : (frames.get(mark.cardId) ?? null),
+      frame: noteTargetBounds(mark, targets),
       el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(id)}"]`) ?? null,
       leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(id)}"]`) ?? null,
       moved: false,
@@ -2248,17 +2275,18 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     if (!text && id.startsWith("local-")) marks = marks.filter((m) => m.id !== id);
     else if (text !== mark.note.text) marks = marks.map((m) => (m.id === id && m.note ? { ...m, note: { ...m.note, text } } : m));
     if (via === "tab") {
-      const cardFrames = new Map(present.cards.map((c) => [c.id, c.frame]));
-      const at = notePosition(mark, cardFrames);
-      const frame = mark.cardId === null ? null : (cardFrames.get(mark.cardId) ?? null);
+      const presentTargets = targetLookup(present);
+      const at = notePosition(mark, presentTargets);
+      const frame = noteTargetBounds(mark, presentTargets);
       if (at) {
         const tone = mark.note.tone;
         const height = worldRef.current?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(id)}"]`)?.offsetHeight ?? NOTE_H;
-        const spot = tabNoteSpot(at, height, noteObstacles({ cards: present.cards, marks }), noteSizeOf(mark.note).w);
+        const spot = tabNoteSpot(at, height, noteObstacles({ ...present, marks }), noteSizeOf(mark.note).w);
         const spawned: Mark = {
           id: newId("local"),
           label: nextMarkLabel(marks),
           cardId: frame ? mark.cardId : null,
+          ...(frame && mark.targetRef ? { targetRef: mark.targetRef } : {}),
           status: "open",
           note: { text: "", ...noteOffsetAt(frame, spot), ...(tone ? { tone } : {}) },
         };
@@ -2508,6 +2536,10 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   const effectiveTool: Tool = spaceHeld ? "hand" : tool;
   const farAway = camera.z < LOD_ZOOM;
   const primitives = board.primitives ?? NO_PRIMITIVES;
+  const targets: TargetLookup = useMemo(
+    () => targetLookup({ cards: board.cards, ink: board.ink, frames: board.frames, edges: board.edges, primitives }),
+    [board.cards, board.ink, board.frames, board.edges, primitives],
+  );
   const agentFrames = useMemo(() => primitiveFrames(primitives), [primitives]);
   // An engaged card is being used, not arranged: no rig box or toolbar sits between the pointer and its content.
   const rigging = tool === "select" && !textDraft && engaged === null && (selectedCards.length > 0 || selectedShapes.length > 0);
@@ -2526,7 +2558,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   const loneNote = selection.size === 0 && inkSelection.size === 0 && selectedNotes.size === 1 ? [...selectedNotes][0] : undefined;
   const noteFound = tool === "select" && loneNote !== undefined ? findNote(board.marks, loneNote) : undefined;
   const notesOnly = tool === "select" && selection.size === 0 && inkSelection.size === 0 && selectedNotes.size > 1;
-  const notesBounds = notesOnly ? unionBounds(openNoteBoxes(board.marks, frames).flatMap((n) => (selectedNotes.has(n.key) ? [n.box] : []))) : null;
+  const notesBounds = notesOnly ? unionBounds(openNoteBoxes(board.marks, targets).flatMap((n) => (selectedNotes.has(n.key) ? [n.box] : []))) : null;
   const notesToolbarAnchor = notesBounds && {
     x: notesBounds.x * camera.z + camera.x,
     y: notesBounds.y * camera.z + camera.y,
@@ -2534,7 +2566,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     h: notesBounds.h * camera.z,
   };
   const noteSel = noteFound?.note && noteFound.status !== "resolved" ? noteFound : undefined;
-  const noteAt = noteSel ? notePosition(noteSel, frames) : null;
+  const noteAt = noteSel ? notePosition(noteSel, targets) : null;
   const noteToolbarAnchor = noteAt && {
     x: noteAt.x * camera.z + camera.x,
     y: noteAt.y * camera.z + camera.y,
@@ -2602,12 +2634,12 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
             )}
             <AgentWorkingLayer cards={board.cards} ids={agentWorking} ranks={ranks} palette={state.palette} />
           </div>
-          <InkLayer ink={board.ink} marks={board.marks} cards={board.cards} />
+          <InkLayer ink={board.ink} marks={board.marks} targets={targets} />
           <AgentInkLayer primitives={primitives} />
           <ActiveInkOverlay ref={activeInkRef} />
           <div className="notes-layer">
             {board.marks.map((m) => {
-              const at = notePosition(m, frames);
+              const at = notePosition(m, targets);
               return at ? (
                 <MarkNote
                   key={m.clientKey ?? m.id}
@@ -2749,6 +2781,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
         frames={board.frames}
         ink={board.ink}
         marks={board.marks}
+        targets={targets}
         selection={selection}
         camera={camera}
         viewport={viewport}

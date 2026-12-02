@@ -28,6 +28,7 @@ import {
   type CardRecord,
   type MarkId,
 } from "../../domain/board.ts";
+import { detachRemovedTargets } from "../../domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
 import { ConflictError, InternalError } from "../../ports/errors.ts";
@@ -269,6 +270,16 @@ interface CommitDelta {
   readonly removedPaths?: ReadonlyArray<string>;
 }
 
+/** `delta` with every mark pinned to an object it removed re-saved as a free-floating note at the delta's `seq`. */
+const detachOrphanedMarks = (before: BoardFile, delta: CommitDelta): CommitDelta => {
+  const seq = delta.board.seq;
+  const detached = new Map(
+    detachRemovedTargets(before, delta.board, delta.board.marks).map((mark) => [mark.id, { ...mark, seq }]),
+  );
+  const marks = delta.board.marks.map((mark) => detached.get(mark.id) ?? mark);
+  return { ...delta, board: { ...delta.board, marks }, marksById: new Map([...delta.marksById, ...detached]) };
+};
+
 /** Local git working tree at `boardDir`: card bodies in `cards/`, layout in `board.json`, one commit per mutation. */
 export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStoreShape, InternalError> =>
   Effect.gen(function* () {
@@ -371,7 +382,12 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
     };
 
     /** Writes changed files in parallel, commits them, and swaps in-memory state on success. */
-    const commit = (delta: CommitDelta, message: string, author: InstanceId): Effect.Effect<string, InternalError> => {
+    const commit = (
+      pending: CommitDelta,
+      message: string,
+      author: InstanceId,
+    ): Effect.Effect<string, InternalError> => {
+      const delta = detachOrphanedMarks(state.board, pending);
       const removedPaths = delta.removedPaths ?? [];
       const changedPaths = ["board.json", ...(delta.writtenCards ?? []).map((file) => file.path)];
       return Effect.gen(function* () {

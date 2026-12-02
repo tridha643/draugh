@@ -4,10 +4,10 @@ import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { primitiveToInk } from "../engine/agentCanvas";
-import { leaderPath } from "../engine/notes";
+import { leaderPath, noteTargetBounds, type TargetLookup } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
 import { arrowHeadLength, arrowTangentFrom, curveControl, elbowPoints, isLineShape, lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths } from "../engine/rigging";
-import type { AgentPrimitive, Bounds, Card, InkPoint, InkShape, Mark, Point } from "../types";
+import type { AgentPrimitive, Bounds, InkPoint, InkShape, Mark, Point } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
@@ -230,14 +230,15 @@ export const InkShapeView = memo(function InkShapeView({ shape }: { readonly sha
 interface InkLayerProps {
   readonly ink: readonly InkShape[];
   readonly marks: readonly Mark[];
-  readonly cards: readonly Card[];
+  /** Bounds of every object a note can pin to; each anchored note draws a dashed leader to its object. */
+  readonly targets: TargetLookup;
 }
 
 /**
  * Memoized committed human red-pen layer. Lives inside the world transform and stacks above every live card.
  * Completely isolated from the live active stroke overlay so drawing never re-renders or re-diffs existing shapes.
  */
-export const InkLayer = memo(function InkLayer({ ink, marks, cards }: InkLayerProps): ReactElement {
+export const InkLayer = memo(function InkLayer({ ink, marks, targets }: InkLayerProps): ReactElement {
   const hidden = useMemo(() => {
     const set = new Set<string>();
     for (const m of marks) {
@@ -246,14 +247,12 @@ export const InkLayer = memo(function InkLayer({ ink, marks, cards }: InkLayerPr
     return set;
   }, [marks]);
 
-  const frames = useMemo(() => new Map(cards.map((c) => [c.id, c.frame])), [cards]);
-
   return (
     <svg className="layer layer--ink" aria-hidden="true">
       {marks.map((m) => {
-        const frame = m.cardId === null ? undefined : frames.get(m.cardId);
-        if (!frame || !m.note || m.status === "resolved") return null;
-        return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} className="note-leader" d={leaderPath(frame, m.note)} />;
+        const box = m.note && m.status !== "resolved" ? noteTargetBounds(m, targets) : null;
+        if (!box || !m.note) return null;
+        return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} className="note-leader" d={leaderPath(box, m.note)} />;
       })}
       {ink.map((s) => (s.markId && hidden.has(s.markId) ? null : <InkShapeView key={s.id} shape={s} />))}
     </svg>

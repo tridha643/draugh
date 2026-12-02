@@ -1,9 +1,10 @@
 import { Effect } from "effect";
 import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery, UpdateMarkRequest } from "../domain/api.ts";
-import type { MarkId, MarkRecord } from "../domain/board.ts";
+import type { MarkId, MarkRecord, MarkTarget } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
+import { sceneHasTarget } from "../domain/mark-targets.ts";
 import { markSummaryView } from "../domain/views.ts";
-import { BadRequestError } from "../ports/errors.ts";
+import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
 import { drainUserFeedback, nowIso, publishEvent, requireHuman, requireScope } from "./feedback.ts";
@@ -44,9 +45,27 @@ const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
         }),
       );
 
+/** A `ref` must name an object on the board, and `cardId` must be its id for a `card` ref and `null` otherwise. */
+const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
+  if (ref === undefined) return;
+  const expected = ref.kind === "card" ? ref.id : null;
+  if (cardId !== expected) {
+    return yield* new BadRequestError({
+      message: `target.cardId must be ${JSON.stringify(expected)} for a ${ref.kind} ref.`,
+      issues: [{ path: "target.cardId", message: `expected ${JSON.stringify(expected)}` }],
+    });
+  }
+  const store = yield* GitBoardStore;
+  const board = yield* store.snapshot();
+  if (!sceneHasTarget(board, ref)) {
+    return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
+  }
+});
+
 export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "create marks");
   yield* requireMarkText(req.text);
+  yield* requireTargetRef(req.target);
   const store = yield* GitBoardStore;
   const id = yield* store.nextMarkId();
   const createdAt = yield* nowIso;
@@ -82,6 +101,7 @@ const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkUpdate): O
 export const updateMark = Effect.fn(function* (id: MarkId, req: MarkUpdate, caller: Caller) {
   yield* requireHuman(caller, "edit marks");
   if (req.text !== undefined) yield* requireMarkText(req.text);
+  if (req.target !== undefined) yield* requireTargetRef(req.target);
   const store = yield* GitBoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;

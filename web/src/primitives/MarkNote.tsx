@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Mark, MarkStatus, Point } from "../types";
 import { Icon } from "../components/icons";
-import { elementBadge, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
+import { elementBadge, markRef, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
 
 const STATUS_TEXT: Record<MarkStatus, string> = {
   open: "Open — waiting on an agent",
@@ -80,7 +80,8 @@ export const MarkNote = memo(function MarkNote({
       data-mark-id={mark.id}
       data-tone={tone}
       data-sized={w !== undefined || undefined}
-      data-free={mark.cardId === null || undefined}
+      data-free={markRef(mark) === null || undefined}
+      data-target-kind={markRef(mark)?.kind}
       data-selected={selected || undefined}
       tabIndex={-1}
       onPointerDown={(e) => e.stopPropagation()}

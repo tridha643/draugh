@@ -23,6 +23,8 @@ import type {
   MarkElement,
   MarkNoteData,
   MarkStatus,
+  MarkTargetKind,
+  MarkTargetRef,
   Palette,
   Point,
   RoughKind,
@@ -196,11 +198,11 @@ export function toCard(v: unknown, prev?: Card): Card | null {
 }
 
 /** Server marks carry a world `anchor` + `target` box; local/fallback marks carry `note: { dx, dy }` directly. */
-function wireOffset(v: Loose, cardId: string | null): { dx: number; dy: number } {
+function wireOffset(v: Loose, ref: MarkTargetRef | null): { dx: number; dy: number } {
   const anchor = isObj(v.anchor) ? v.anchor : {};
   const target = isObj(v.target) ? v.target : {};
   const box = { x: num(target.x, 0), y: num(target.y, 0), w: num(target.w, 0), h: num(target.h, 0) };
-  return noteOffsetFromWire(cardId, { x: num(anchor.x, 0), y: num(anchor.y, 0) }, box);
+  return noteOffsetFromWire(ref, { x: num(anchor.x, 0), y: num(anchor.y, 0) }, box);
 }
 
 /** Manual note size: server marks carry `noteSize: { w, h }`, local / fallback notes carry `note.w` / `note.h`. */
@@ -209,12 +211,12 @@ function toNoteSize(v: Loose, note: Loose | null): NoteSize | null {
   return size && typeof size.w === "number" && typeof size.h === "number" ? clampNoteSize({ w: size.w, h: size.h }) : null;
 }
 
-function toNote(v: Loose, cardId: string | null): MarkNoteData | undefined {
+function toNote(v: Loose, ref: MarkTargetRef | null): MarkNoteData | undefined {
   const note = isObj(v.note) ? v.note : null;
   const text = note ? str(note.text, "") : optStr(v.text);
   if (text === undefined) return undefined;
   const tone = isTone(note?.tone ?? v.tone) ? ((note?.tone ?? v.tone) as MarkNoteData["tone"]) : undefined;
-  const offset = note && typeof note.dx === "number" ? { dx: num(note.dx, 32), dy: num(note.dy, 0) } : wireOffset(v, cardId);
+  const offset = note && typeof note.dx === "number" ? { dx: num(note.dx, 32), dy: num(note.dy, 0) } : wireOffset(v, ref);
   return { text, ...offset, ...(tone ? { tone } : {}), ...noteSizeField(toNoteSize(v, note)) };
 }
 
@@ -241,18 +243,31 @@ function displayedStatus(v: Loose): MarkStatus {
   return ACK_PRECEDENCE.findLast((s) => acks.includes(s)) ?? "open";
 }
 
-/** `cardId: null` (or `""`) is a free-floating sticky note. */
+const TARGET_KINDS: readonly MarkTargetKind[] = ["card", "shape", "frame", "edge", "primitive"];
+
+/** Wire `target.ref`, else the card ref of a card note, else `null` for a free-floating note. */
+function toTargetRef(raw: unknown, cardId: string | null): MarkTargetRef | null {
+  if (isObj(raw) && TARGET_KINDS.includes(raw.kind as MarkTargetKind) && typeof raw.id === "string" && raw.id) {
+    return { kind: raw.kind as MarkTargetKind, id: raw.id };
+  }
+  return cardId === null ? null : { kind: "card", id: cardId };
+}
+
+/** `cardId: null` (or `""`) with no `target.ref` is a free-floating sticky note. */
 export function toMark(v: unknown): Mark | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
   const target = isObj(v.target) ? v.target : {};
   const cardId = str(v.cardId ?? target.cardId, "") || null;
+  const ref = toTargetRef(target.ref ?? v.targetRef, cardId);
   const element = toElement(target.element ?? v.element);
   return {
     id: v.id,
     label: str(v.label, `#${v.id}`),
     cardId,
     status: displayedStatus(v),
-    note: toNote(v, cardId),
+    note: toNote(v, ref),
+    // Always present, so merging a detached server mark over a pinned local one clears the stale ref.
+    targetRef: ref ?? undefined,
     ...(element ? { element } : {}),
   };
 }
@@ -725,7 +740,7 @@ export class DeskClient {
   }
 
   /** Sticky note → canonical `CreateMarkRequest` (works with or without a card). */
-  async postNote(mark: Mark, frame: Frame | null, keepalive = false): Promise<Mark | null> {
+  async postNote(mark: Mark, frame: Bounds | null, keepalive = false): Promise<Mark | null> {
     const note = mark.note;
     if (!note) return null;
     const size = noteSizeWire(note);
@@ -734,7 +749,7 @@ export class DeskClient {
   }
 
   /** `PATCH /v1/marks/:id` (human-only) with the note's full text, tone, size (`null` clears it), and position; true on 200. */
-  async updateNote(mark: Mark, frame: Frame | null, keepalive = false): Promise<boolean> {
+  async updateNote(mark: Mark, frame: Bounds | null, keepalive = false): Promise<boolean> {
     const note = mark.note;
     if (!note) return false;
     const body = { text: note.text, tone: note.tone ?? "default", noteSize: noteSizeWire(note), ...noteWire(mark, frame) };

@@ -1,7 +1,7 @@
-import type { Bounds, Frame, Mark, MarkElement, MarkNoteData, MarkTone, Point } from "../types";
+import type { AgentPrimitive, Board, Bounds, Mark, MarkElement, MarkNoteData, MarkTargetRef, MarkTone, Point } from "../types";
 import { MARK_TONES } from "../types";
-import { noteAnchor, noteLeader } from "./bindings";
-import { intersects, pointInPolygon } from "./interaction";
+import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
+import { intersects, pointInPolygon, shapeBounds } from "./interaction";
 
 /** Sticky-note width in world units; Tab spawns the next note one width + `NOTE_GAP` to the right. */
 export const NOTE_W = 208;
@@ -66,30 +66,164 @@ export const noteKey = (m: Pick<Mark, "id" | "clientKey">): string => m.clientKe
 export const findNote = <M extends Pick<Mark, "id" | "clientKey">>(marks: readonly M[], key: string): M | undefined =>
   marks.find((m) => noteKey(m) === key || m.id === key);
 
-/** World top-left of a note: free-floating notes store their world position, card notes ride their card. */
-export function notePosition(mark: Pick<Mark, "cardId" | "note">, frames: ReadonlyMap<string, Frame>): Point | null {
+/** The canvas object a note pins to: its `targetRef`, else its card, else `null` for a free-floating note. */
+export const markRef = (mark: Pick<Mark, "cardId" | "targetRef">): MarkTargetRef | null =>
+  mark.targetRef ?? (mark.cardId === null ? null : { kind: "card", id: mark.cardId });
+
+/** World bounds of the object a ref names, or `null` once it is gone. */
+export type TargetLookup = (ref: MarkTargetRef) => Bounds | null;
+
+/** The parts of a board sticky notes can pin to. */
+export type TargetBoard = Pick<Board, "cards" | "ink" | "frames" | "edges"> & { readonly primitives?: readonly AgentPrimitive[] };
+
+const EMPTY_BOUNDS: Bounds = { x: 0, y: 0, w: 0, h: 0 };
+
+/** An agent primitive's box; lines and arrows may run up or left, so `w` / `h` can be negative on the wire. */
+export const primitiveBounds = (p: Pick<AgentPrimitive, "x" | "y" | "w" | "h">): Bounds => ({
+  x: Math.min(p.x, p.x + p.w),
+  y: Math.min(p.y, p.y + p.h),
+  w: Math.abs(p.w),
+  h: Math.abs(p.h),
+});
+
+function objectBounds(board: TargetBoard, cards: ReadonlyMap<string, Bounds>): Map<string, Bounds> {
+  const out = new Map<string, Bounds>();
+  for (const sh of board.ink) out.set(`shape:${sh.id}`, shapeBounds(sh));
+  for (const f of board.frames) out.set(`frame:${f.id}`, { x: f.x, y: f.y, w: f.w, h: f.h });
+  for (const p of board.primitives ?? []) out.set(`primitive:${p.id}`, primitiveBounds(p));
+  for (const e of board.edges) {
+    const a = cards.get(e.from);
+    const b = cards.get(e.to);
+    // An edge pins its notes at its curve's midpoint: a zero-size box, so the leader starts on the curve itself.
+    if (a && b) out.set(`edge:${e.id}`, { ...EMPTY_BOUNDS, ...edgeGeometry(a, b, e).mid });
+  }
+  return out;
+}
+
+/** Bounds lookup over every pinnable object of `board`: cards, ink shapes, frames, card-to-card edges, agent primitives. */
+export function targetLookup(board: TargetBoard): TargetLookup {
+  const cards = new Map<string, Bounds>(board.cards.map((c) => [c.id, c.frame]));
+  let others: Map<string, Bounds> | null = null;
+  return (ref) => {
+    if (ref.kind === "card") return cards.get(ref.id) ?? null;
+    others ??= objectBounds(board, cards);
+    return others.get(`${ref.kind}:${ref.id}`) ?? null;
+  };
+}
+
+export const targetBoundsOf = (board: TargetBoard, ref: MarkTargetRef): Bounds | null => targetLookup(board)(ref);
+
+/** Bounds of the object a note pins to, or `null` for a free-floating note or a vanished target. */
+export function noteTargetBounds(mark: Pick<Mark, "cardId" | "targetRef">, targets: TargetLookup): Bounds | null {
+  const ref = markRef(mark);
+  return ref ? targets(ref) : null;
+}
+
+/**
+ * World top-left of a note: anchored notes ride their object's top-right corner; free-floating notes, and notes
+ * whose object is gone, read `dx` / `dy` as a world position so a note never disappears.
+ */
+export function notePosition(mark: Pick<Mark, "cardId" | "targetRef" | "note">, targets: TargetLookup): Point | null {
   if (!mark.note) return null;
-  if (mark.cardId === null) return { x: mark.note.dx, y: mark.note.dy };
-  const frame = frames.get(mark.cardId);
-  return frame ? noteAnchor(frame, mark.note) : null;
+  const box = noteTargetBounds(mark, targets);
+  return box ? noteAnchor(box, mark.note) : { x: mark.note.dx, y: mark.note.dy };
 }
 
 /** World box of every open sticky note, keyed by its stable `noteKey`. */
-export function openNoteBoxes(marks: readonly Mark[], frames: ReadonlyMap<string, Frame>): { readonly key: string; readonly box: Bounds }[] {
+export function openNoteBoxes(marks: readonly Mark[], targets: TargetLookup): { readonly key: string; readonly box: Bounds }[] {
   return marks.flatMap((m) => {
-    const at = m.status === "resolved" ? null : notePosition(m, frames);
+    const at = m.status === "resolved" ? null : notePosition(m, targets);
     return at ? [{ key: noteKey(m), box: { ...at, ...noteSizeOf(m.note) } }] : [];
   });
 }
 
 /** Keys of the open notes a marquee rect touches. */
-export const notesInRect = (marks: readonly Mark[], frames: ReadonlyMap<string, Frame>, rect: Bounds): string[] =>
-  openNoteBoxes(marks, frames).flatMap((n) => (intersects(n.box, rect) ? [n.key] : []));
+export const notesInRect = (marks: readonly Mark[], targets: TargetLookup, rect: Bounds): string[] =>
+  openNoteBoxes(marks, targets).flatMap((n) => (intersects(n.box, rect) ? [n.key] : []));
 
 /** Keys of the open notes whose center falls inside a lasso polygon. */
-export function notesInLasso(marks: readonly Mark[], frames: ReadonlyMap<string, Frame>, poly: readonly Point[]): string[] {
+export function notesInLasso(marks: readonly Mark[], targets: TargetLookup, poly: readonly Point[]): string[] {
   if (poly.length < 3) return [];
-  return openNoteBoxes(marks, frames).flatMap((n) => (pointInPolygon({ x: n.box.x + n.box.w / 2, y: n.box.y + n.box.h / 2 }, poly) ? [n.key] : []));
+  return openNoteBoxes(marks, targets).flatMap((n) => (pointInPolygon({ x: n.box.x + n.box.w / 2, y: n.box.y + n.box.h / 2 }, poly) ? [n.key] : []));
+}
+
+/**
+ * `next` with every note whose object `prev` held but `next` dropped turned free-floating at its current world
+ * position, so deleting a card, shape, frame, edge, or primitive never strands or loses a note; `next` itself when none.
+ */
+export function detachOrphanNotes<B extends TargetBoard & { readonly marks: readonly Mark[] }>(prev: TargetBoard, next: B): B {
+  const before = targetLookup(prev);
+  const after = targetLookup(next);
+  let changed = false;
+  const marks = next.marks.map((m) => {
+    const ref = markRef(m);
+    const was = ref ? before(ref) : null;
+    if (!ref || !was || after(ref) || !m.note) return m;
+    changed = true;
+    return { ...m, cardId: null, targetRef: undefined, note: { ...m.note, ...noteAnchorPoint(was, m.note) } };
+  });
+  return changed ? { ...next, marks } : next;
+}
+
+const noteAnchorPoint = (box: Bounds, note: Pick<MarkNoteData, "dx" | "dy">): { dx: number; dy: number } => {
+  const at = noteAnchor(box, note);
+  return { dx: at.x, dy: at.y };
+};
+
+/** What a drag is carrying: card ids, human ink shape ids, and canvas frame ids. */
+export interface DragCarry {
+  readonly cards: ReadonlySet<string>;
+  readonly ink: ReadonlySet<string>;
+  readonly frames: ReadonlySet<string>;
+}
+
+const shifted = (b: Bounds, dx: number, dy: number): Bounds => ({ x: b.x + dx, y: b.y + dy, w: b.w, h: b.h });
+
+/** The ids a drag carries for one object kind; agent primitives never move with a human drag. */
+function carriedIds(kind: MarkTargetRef["kind"], carry: DragCarry): ReadonlySet<string> | null {
+  switch (kind) {
+    case "card":
+      return carry.cards;
+    case "shape":
+      return carry.ink;
+    case "frame":
+      return carry.frames;
+    default:
+      return null;
+  }
+}
+
+/**
+ * How `ref`'s object moves while a drag carries `carry` by `(dx, dy)`: its bounds at that offset, or `null` when the
+ * drag leaves it in place. An edge follows either endpoint card along its re-routed curve's midpoint.
+ */
+export function noteFollower(board: TargetBoard, targets: TargetLookup, ref: MarkTargetRef, carry: DragCarry): ((dx: number, dy: number) => Bounds) | null {
+  if (ref.kind === "edge") return edgeFollower(board, targets, ref.id, carry.cards);
+  const base = targets(ref);
+  return base && carriedIds(ref.kind, carry)?.has(ref.id) ? (dx, dy) => shifted(base, dx, dy) : null;
+}
+
+function edgeFollower(board: TargetBoard, targets: TargetLookup, id: string, cards: ReadonlySet<string>): ((dx: number, dy: number) => Bounds) | null {
+  const edge = board.edges.find((e) => e.id === id);
+  const a = edge ? targets({ kind: "card", id: edge.from }) : null;
+  const b = edge ? targets({ kind: "card", id: edge.to }) : null;
+  if (!edge || !a || !b || (!cards.has(edge.from) && !cards.has(edge.to))) return null;
+  const at = (box: Bounds, card: string, dx: number, dy: number): Bounds => (cards.has(card) ? shifted(box, dx, dy) : box);
+  return (dx, dy) => ({ ...EMPTY_BOUNDS, ...edgeGeometry(at(a, edge.from, dx, dy), at(b, edge.to, dx, dy), edge).mid });
+}
+
+const boxKey = (b: Bounds | null): string => (b ? `${b.x},${b.y},${b.w},${b.h}` : "");
+
+/** Ids of server-backed open notes whose object moved or resized between `prev` and `next`, so their stored box is stale. */
+export function movedTargetNotes(prev: TargetBoard, next: TargetBoard & { readonly marks: readonly Mark[] }): string[] {
+  const before = targetLookup(prev);
+  const after = targetLookup(next);
+  return next.marks.flatMap((m) => {
+    const ref = markRef(m);
+    if (!ref || !m.note || m.status === "resolved") return [];
+    const now = after(ref);
+    return now && boxKey(now) !== boxKey(before(ref)) ? [m.id] : [];
+  });
 }
 
 /** Marks a set of notes resolved, so batch delete is one undoable commit; `board` itself when none match. */
@@ -104,14 +238,14 @@ export function resolveNotes<B extends { readonly marks: readonly Mark[] }>(boar
   return changed ? { ...board, marks } : board;
 }
 
-/** `dx`/`dy` that put a note at world point `p`: card-relative when anchored, absolute when free. */
-export function noteOffsetAt(frame: Frame | null, p: Point): { dx: number; dy: number } {
-  return frame ? { dx: p.x - (frame.x + frame.w), dy: p.y - frame.y } : { dx: p.x, dy: p.y };
+/** `dx`/`dy` that put a note at world point `p`: relative to its object's top-right corner when anchored, absolute when free. */
+export function noteOffsetAt(box: Bounds | null, p: Point): { dx: number; dy: number } {
+  return box ? { dx: p.x - (box.x + box.w), dy: p.y - box.y } : { dx: p.x, dy: p.y };
 }
 
-/** Soft S-curve leader from the card edge to the note header. */
-export function leaderPath(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">): string {
-  const { from, to } = noteLeader(frame, note);
+/** Soft S-curve leader from the anchored object's edge (or an edge's midpoint) to the note header. */
+export function leaderPath(box: Bounds, note: Pick<MarkNoteData, "dx" | "dy">): string {
+  const { from, to } = noteLeader(box, note);
   const end = { x: to.x, y: to.y + LEADER_DROP };
   const mx = (from.x + end.x) / 2;
   return `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(mx)} ${fmt(from.y)}, ${fmt(mx)} ${fmt(end.y)}, ${fmt(end.x)} ${fmt(end.y)}`;
@@ -187,26 +321,31 @@ export interface NoteWireTarget {
   readonly w: number;
   readonly h: number;
   readonly element?: MarkElement;
+  /** Set for every non-card object; card notes keep the older `cardId`-only shape. */
+  readonly ref?: MarkTargetRef;
 }
 
 /**
- * `anchor` + `target` for `POST /v1/marks` / `PATCH /v1/marks/:id`. Card notes send the card frame as the target box,
- * so `noteOffsetFromWire` recovers the card-relative offset after a reload.
+ * `anchor` + `target` for `POST /v1/marks` / `PATCH /v1/marks/:id`. Anchored notes send their object's bounds as the
+ * target box, so `noteOffsetFromWire` recovers the relative offset after a reload; a note whose object is gone goes
+ * out free-floating.
  */
-export function noteWire(mark: Pick<Mark, "cardId" | "note" | "element">, frame: Frame | null): { anchor: Point; target: NoteWireTarget } {
+export function noteWire(mark: Pick<Mark, "cardId" | "targetRef" | "note" | "element">, box: Bounds | null): { anchor: Point; target: NoteWireTarget } {
   const note = mark.note ?? { dx: 0, dy: 0 };
-  if (mark.cardId !== null && frame) {
+  const ref = markRef(mark);
+  if (ref && box) {
     const element = mark.element ? { element: mark.element } : {};
-    return { anchor: noteAnchor(frame, note), target: { cardId: mark.cardId, x: frame.x, y: frame.y, w: frame.w, h: frame.h, ...element } };
+    const pin = ref.kind === "card" ? { cardId: ref.id } : { cardId: null, ref };
+    return { anchor: noteAnchor(box, note), target: { x: box.x, y: box.y, w: box.w, h: box.h, ...element, ...pin } };
   }
   const anchor = { x: note.dx, y: note.dy };
   return { anchor, target: { cardId: null, ...anchor, w: 0, h: 0 } };
 }
 
-/** Inverse of `noteWire`: the client-side `dx`/`dy` for a server mark's `anchor` + `target`. */
-export function noteOffsetFromWire(cardId: string | null, anchor: Point, target: Omit<NoteWireTarget, "cardId">): { dx: number; dy: number } {
-  if (cardId === null) return { dx: anchor.x, dy: anchor.y };
-  if (target.w === 0 && target.h === 0) return { dx: LEGACY_DX, dy: 0 };
+/** Inverse of `noteWire`: the client-side `dx`/`dy` for a server mark's `anchor` + `target`, given the object it pins to. */
+export function noteOffsetFromWire(ref: MarkTargetRef | null, anchor: Point, target: Omit<NoteWireTarget, "cardId">): { dx: number; dy: number } {
+  if (ref === null) return { dx: anchor.x, dy: anchor.y };
+  if (ref.kind === "card" && target.w === 0 && target.h === 0) return { dx: LEGACY_DX, dy: 0 };
   return { dx: anchor.x - (target.x + target.w), dy: anchor.y - target.y };
 }
 

@@ -22,6 +22,7 @@ import type {
 } from "./board.ts";
 import type { DesignLintIssue } from "./api.ts";
 import { frameContents, shapeBounds, type Bounds } from "./canvas.ts";
+import { edgeTargetId, markTargetRef } from "./mark-targets.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
 
 export interface MarkSummaryView {
@@ -280,7 +281,25 @@ const touchesCard = (shape: CanvasShape, cardId: CardId): boolean =>
   ("x1" in shape &&
     [shape.startBinding, shape.endBinding].some((b) => b?.targetKind === "card" && b.targetId === cardId));
 
-/** With `cardId`: its marks, edges touching it, shapes on or bound to it, and frames around it. Agent primitives stay unfiltered. */
+const touchesEdge = (edge: Edge, cardId: CardId): boolean => edge.from === cardId || edge.to === cardId;
+
+/** A mark is around a card when it pins to the card, to an edge touching it, or to a shape on or bound to it. */
+const markTouchesCard =
+  (board: BoardState) =>
+  (mark: MarkRecord, cardId: CardId): boolean => {
+    const ref = markTargetRef(mark.target);
+    const around = [
+      `card:${cardId}`,
+      ...board.edges.filter((e) => touchesEdge(e, cardId)).map((e) => `edge:${edgeTargetId(e)}`),
+      ...board.canvasShapes.filter((s) => touchesCard(s, cardId)).map((s) => `shape:${s.id}`),
+    ];
+    return ref !== null && around.includes(`${ref.kind}:${ref.id}`);
+  };
+
+/**
+ * With `cardId`: marks pinned to it or to an edge or shape around it, edges touching it, shapes on or bound to
+ * it, and frames around it. Agent primitives stay unfiltered.
+ */
 export const annotationsView = (board: BoardState, { cardId, includeResolved }: AnnotationsFilter): AnnotationsView => {
   const around = <T>(items: ReadonlyArray<T>, touches: (item: T, id: CardId) => boolean): ReadonlyArray<T> =>
     cardId === undefined ? items : items.filter((item) => touches(item, cardId));
@@ -289,8 +308,8 @@ export const annotationsView = (board: BoardState, { cardId, includeResolved }: 
   const shapes = board.canvasShapes.map((s) => ({ ...s, bounds: shapeBounds(s) }));
   return {
     seq: board.seq,
-    marks: around(marks, (m, id) => m.target.cardId === id).map(markSummaryView),
-    edges: around(board.edges, (e, id) => e.from === id || e.to === id),
+    marks: around(marks, markTouchesCard(board)).map(markSummaryView),
+    edges: around(board.edges, touchesEdge),
     shapes: around(shapes, touchesCard),
     frames: around(frames, (f, id) => f.cardIds.includes(id)),
     primitives: board.agentPrimitives,

@@ -184,7 +184,22 @@ const MarkElement = Schema.Struct({
   rect: Schema.optionalKey(Schema.Struct({ x: Schema.Finite, y: Schema.Finite, w: Schema.Finite, h: Schema.Finite })),
 });
 
-/** World-space bounding box of a mark, optionally attached to one card and one picked element. */
+export const MARK_TARGET_KINDS = ["card", "shape", "frame", "edge", "primitive"] as const;
+export const MarkTargetKind = Schema.Literals(MARK_TARGET_KINDS);
+export type MarkTargetKind = typeof MarkTargetKind.Type;
+
+/** Canvas object a sticky note pins to; an `edge` id is `<from>-><to>`. */
+export const MarkTargetRef = Schema.Struct({
+  kind: MarkTargetKind,
+  id: Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 140))),
+});
+export type MarkTargetRef = typeof MarkTargetRef.Type;
+
+/**
+ * World-space bounding box of a mark, optionally attached to one canvas object and one picked element.
+ * `ref` names the object (absent on older marks, which pin to `cardId` alone); `cardId` is set only for
+ * `card` refs, and the box is the object's bounds at write time.
+ */
 export const MarkTarget = Schema.Struct({
   cardId: Schema.NullOr(CardId),
   x: Schema.Finite,
@@ -192,6 +207,7 @@ export const MarkTarget = Schema.Struct({
   w: Schema.Finite,
   h: Schema.Finite,
   element: Schema.optionalKey(MarkElement),
+  ref: Schema.optionalKey(MarkTargetRef),
 });
 export type MarkTarget = typeof MarkTarget.Type;
 

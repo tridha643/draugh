@@ -215,6 +215,12 @@ describe("domain/views", () => {
         makeMark("m2", { status: "resolved", target: on("hero") }),
         makeMark("m3", { target: on("notes") }),
         makeMark("m4", { target: on(null) }),
+        makeMark("m5", { target: { ...on(null), ref: { kind: "edge", id: "notes->hero" } } }),
+        makeMark("m6", { target: { ...on(null), ref: { kind: "edge", id: "c->notes" } } }),
+        makeMark("m7", { target: { ...on(null), ref: { kind: "shape", id: "a2" } } }),
+        makeMark("m8", { target: { ...on(null), ref: { kind: "shape", id: "t1" } } }),
+        makeMark("m9", { target: { ...on("hero"), ref: { kind: "card", id: "hero" } } }),
+        makeMark("m10", { target: { ...on(null), ref: { kind: "primitive", id: "p1" } } }),
       ],
       edges: [
         { from: cid("notes"), to: cid("hero") },
@@ -239,8 +245,9 @@ describe("domain/views", () => {
     it("returns every open mark, edge, shape with bounds, frame with contents, and primitive", () => {
       const view = annotationsView(board, {});
       expect(view.seq).toBe(9);
-      expect(view.marks.map((m) => m.id)).toEqual(["m1", "m3", "m4"]);
+      expect(view.marks.map((m) => m.id)).toEqual(["m1", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10"]);
       expect(view.marks[0]).toEqual(markSummaryView(board.marks[0]!));
+      expect(view.marks[3]?.target.ref).toEqual({ kind: "edge", id: "notes->hero" });
       expect(view.edges).toBe(board.edges);
       expect(view.shapes.map((s) => s.id)).toEqual(["r1", "a1", "a2", "a3", "a4", "t1"]);
       expect(view.shapes[0]).toEqual({ ...board.canvasShapes[0], bounds: { x: 10, y: 10, w: 20, h: 40 } });
@@ -249,25 +256,21 @@ describe("domain/views", () => {
         { ...board.canvasFrames[1], cardIds: ["notes"], shapeIds: ["t1"] },
       ]);
       expect(view.primitives).toEqual([primitive]);
-      expect(annotationsView(board, { includeResolved: true }).marks.map((m) => m.id)).toEqual([
-        "m1",
-        "m2",
-        "m3",
-        "m4",
-      ]);
-      expect(annotationsView(board, { includeResolved: false }).marks.map((m) => m.id)).toEqual(["m1", "m3", "m4"]);
+      expect(annotationsView(board, { includeResolved: true }).marks).toHaveLength(10);
+      expect(annotationsView(board, { includeResolved: false }).marks).toHaveLength(9);
     });
 
     it("narrows to one card's marks, edges, attached or bound shapes, and enclosing frames", () => {
       const view = annotationsView(board, { cardId: cid("hero") });
       expect(view.seq).toBe(9);
-      expect(view.marks.map((m) => m.id)).toEqual(["m1"]);
+      expect(view.marks.map((m) => m.id)).toEqual(["m1", "m5", "m7", "m9"]);
       expect(view.edges).toEqual(board.edges.slice(0, 2));
       expect(view.shapes.map((s) => s.id)).toEqual(["r1", "a1", "a2"]);
       expect(view.frames.map((f) => f.id)).toEqual(["f1"]);
       expect(view.primitives).toEqual([primitive]);
       const resolved = annotationsView(board, { cardId: cid("hero"), includeResolved: true });
-      expect(resolved.marks.map((m) => m.id)).toEqual(["m1", "m2"]);
+      expect(resolved.marks.map((m) => m.id)).toEqual(["m1", "m2", "m5", "m7", "m9"]);
+      expect(annotationsView(board, { cardId: cid("notes") }).marks.map((m) => m.id)).toEqual(["m3", "m5", "m6", "m8"]);
       expect(annotationsView(board, { cardId: cid("c") }).edges).toEqual(board.edges.slice(1));
     });
   });

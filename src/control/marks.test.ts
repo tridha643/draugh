@@ -14,13 +14,17 @@ import {
   mid,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
-import type { CardRecord, MarkRecord } from "../domain/board.ts";
+import type { AgentPrimitive, CanvasFrame, CanvasShape, CardRecord, Edge, MarkRecord } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
 
 interface Seed {
   readonly cards?: ReadonlyArray<CardRecord>;
   readonly marks?: ReadonlyArray<MarkRecord>;
+  readonly edges?: ReadonlyArray<Edge>;
+  readonly canvasShapes?: ReadonlyArray<CanvasShape>;
+  readonly canvasFrames?: ReadonlyArray<CanvasFrame>;
+  readonly agentPrimitives?: ReadonlyArray<AgentPrimitive>;
 }
 
 const harness = (seed: Seed = {}) => {
@@ -286,5 +290,88 @@ describe("control/marks getMarkCropPng", () => {
     expect(await run(getMarkCropPng(mid("m9")))).toBeNull();
     capture.status = "offline";
     expect((await fail(getMarkCropPng(mid("m1"))))._tag).toBe("UnavailableError");
+  });
+});
+
+describe("control/marks target refs", () => {
+  const primitive: AgentPrimitive = {
+    id: "p1",
+    kind: "arrow",
+    x: 0,
+    y: 0,
+    w: -40,
+    h: 20,
+    color: "#2f3cff",
+    author: agentCaller.instance,
+  };
+  const scene: Seed = {
+    cards: [makeCard("a"), makeCard("b")],
+    edges: [{ from: cid("a"), to: cid("b") }],
+    canvasShapes: [{ id: "s1", kind: "rect", seed: 1, x1: 0, y1: 0, x2: 10, y2: 10 }],
+    canvasFrames: [{ id: "f1", name: "Group", x: 0, y: 0, w: 100, h: 100 }],
+    agentPrimitives: [primitive],
+  };
+  const box = { x: 1, y: 2, w: 3, h: 4 };
+  const pinnedTo = (kind: "shape" | "frame" | "edge" | "primitive", id: string) => ({
+    ...newMark,
+    target: { cardId: null, ...box, ref: { kind, id } },
+  });
+
+  it("pins a note to every object kind and returns the exact ref from list_marks", async () => {
+    const { run } = harness(scene);
+    const refs = [
+      { kind: "shape", id: "s1" },
+      { kind: "frame", id: "f1" },
+      { kind: "edge", id: "a->b" },
+      { kind: "primitive", id: "p1" },
+    ] as const;
+    for (const ref of refs) await run(createMark(pinnedTo(ref.kind, ref.id), humanCaller));
+    const onCard = { ...newMark, target: { ...newMark.target, ref: { kind: "card", id: "a" } as const } };
+    const created = await run(createMark(onCard, humanCaller));
+    expect(created.target).toEqual(onCard.target);
+    const page = await run(listMarks({}, agentCaller));
+    expect(page.items.map((m) => m.target.ref)).toEqual([...refs, { kind: "card", id: "a" }]);
+    expect((await run(listMarks({ cardId: cid("a") }, agentCaller))).items.map((m) => m.id)).toEqual(["m5"]);
+  });
+
+  it("rejects a ref to a missing object with 404 before allocating a mark id", async () => {
+    const { run, fail, git } = harness(scene);
+    expect(await fail(createMark(pinnedTo("shape", "ghost"), humanCaller))).toMatchObject({
+      _tag: "NotFoundError",
+      message: "shape ghost not found on the board.",
+    });
+    expect(await fail(createMark(pinnedTo("edge", "b->a"), humanCaller))).toMatchObject({ _tag: "NotFoundError" });
+    expect(await run(git.shape.nextMarkId())).toBe("m1");
+  });
+
+  it("rejects a cardId that disagrees with the ref with 400", async () => {
+    const { fail } = harness(scene);
+    const mismatched = { ...newMark, target: { ...newMark.target, ref: { kind: "card", id: "b" } as const } };
+    expect(await fail(createMark(mismatched, humanCaller))).toEqual(
+      expect.objectContaining({
+        _tag: "BadRequestError",
+        message: 'target.cardId must be "b" for a card ref.',
+        issues: [{ path: "target.cardId", message: 'expected "b"' }],
+      }),
+    );
+    const shapeWithCard = { ...newMark, target: { ...newMark.target, ref: { kind: "shape", id: "s1" } as const } };
+    expect(await fail(createMark(shapeWithCard, humanCaller))).toMatchObject({
+      _tag: "BadRequestError",
+      message: "target.cardId must be null for a shape ref.",
+    });
+  });
+
+  it("validates a re-anchoring PATCH and leaves edits without a target alone", async () => {
+    const { run, fail } = harness({ ...scene, marks: [makeMark("m1")] });
+    const moved = await run(updateMark(mid("m1"), { target: pinnedTo("frame", "f1").target }, humanCaller));
+    expect(moved?.target.ref).toEqual({ kind: "frame", id: "f1" });
+    expect(await fail(updateMark(mid("m1"), { target: pinnedTo("frame", "f9").target }, humanCaller))).toMatchObject({
+      _tag: "NotFoundError",
+      message: "frame f9 not found on the board.",
+    });
+    expect((await run(updateMark(mid("m1"), { text: "still here" }, humanCaller)))?.target.ref).toEqual({
+      kind: "frame",
+      id: "f1",
+    });
   });
 });

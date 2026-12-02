@@ -22,6 +22,7 @@ import {
   type Scope,
 } from "../src/domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
+import { detachRemovedTargets, type TargetScene } from "../src/domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../src/domain/sizing.ts";
 import { AuthStore, type AgentGrant, type AuthStoreShape, type EnrollmentStatus } from "../src/ports/auth.ts";
 import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
@@ -178,6 +179,24 @@ const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<Ca
   return Effect.succeed(commitRevision(state, card, input.message));
 };
 
+const sceneOf = (state: GitState): TargetScene => ({
+  cards: [...state.cards.values()],
+  edges: state.edges,
+  canvasShapes: state.canvasShapes,
+  canvasFrames: state.canvasFrames,
+  agentPrimitives: state.agentPrimitives,
+});
+
+/** Runs `mutate`, then frees every mark pinned to an object it removed, as the git store's commit does. */
+const detaching = <A>(state: GitState, mutate: () => A): A => {
+  const before = sceneOf(state);
+  const out = mutate();
+  for (const mark of detachRemovedTargets(before, sceneOf(state), [...state.marks.values()])) {
+    state.marks.set(mark.id, { ...mark, seq: state.seq });
+  }
+  return out;
+};
+
 const toCardRevision = (rev: StoredRevision): CardRevision => ({
   sha: rev.sha,
   rev: rev.card.rev,
@@ -205,20 +224,24 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
   commitCard: (input) =>
     Effect.suspend(() => {
       const { author, idempotencyKey, ...payload } = input;
-      return idempotent(state, author, idempotencyKey, JSON.stringify(payload), () => commitCardIn(state, input));
+      return idempotent(state, author, idempotencyKey, JSON.stringify(payload), () =>
+        detaching(state, () => commitCardIn(state, input)),
+      );
     }),
   placeCard: (id, patch, author) =>
-    Effect.sync(() => {
-      const current = state.cards.get(id);
-      if (current === undefined) return null;
-      const { edges, ...framePatch } = patch;
-      replaceEdgesInto(state, id, edges);
-      state.seq += 1;
-      const lock =
-        framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
-      const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: state.seq, author };
-      return commitRevision(state, card, `place ${id}`);
-    }),
+    Effect.sync(() =>
+      detaching(state, () => {
+        const current = state.cards.get(id);
+        if (current === undefined) return null;
+        const { edges, ...framePatch } = patch;
+        replaceEdgesInto(state, id, edges);
+        state.seq += 1;
+        const lock =
+          framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
+        const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: state.seq, author };
+        return commitRevision(state, card, `place ${id}`);
+      }),
+    ),
   syncAutoFitHeight: (id, height) =>
     Effect.sync(() => {
       const current = state.cards.get(id);
@@ -233,13 +256,15 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       return { card, changed: true };
     }),
   deleteCard: (id) =>
-    Effect.sync(() => {
-      if (!state.cards.delete(id)) return { deleted: false, seq: state.seq };
-      state.revisions.delete(id);
-      state.edges = state.edges.filter((e) => e.from !== id && e.to !== id);
-      state.seq += 1;
-      return { deleted: true, seq: state.seq };
-    }),
+    Effect.sync(() =>
+      detaching(state, () => {
+        if (!state.cards.delete(id)) return { deleted: false, seq: state.seq };
+        state.revisions.delete(id);
+        state.edges = state.edges.filter((e) => e.from !== id && e.to !== id);
+        state.seq += 1;
+        return { deleted: true, seq: state.seq };
+      }),
+    ),
   history: (id, limit) =>
     Effect.sync(() => {
       const revisions = state.revisions.get(id);
@@ -306,27 +331,33 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       return state.seq;
     }),
   setEdge: (edge, connect) =>
-    Effect.sync(() => {
-      const edges = toggledEdges(state.edges, edge, connect);
-      if (edges !== null) {
-        state.seq += 1;
-        state.edges = edges;
-      }
-      return { edges: state.edges, seq: state.seq };
-    }),
+    Effect.sync(() =>
+      detaching(state, () => {
+        const edges = toggledEdges(state.edges, edge, connect);
+        if (edges !== null) {
+          state.seq += 1;
+          state.edges = edges;
+        }
+        return { edges: state.edges, seq: state.seq };
+      }),
+    ),
   setAgentPrimitives: (primitives) =>
-    Effect.sync(() => {
-      state.seq += 1;
-      state.agentPrimitives = primitives;
-      return state.seq;
-    }),
+    Effect.sync(() =>
+      detaching(state, () => {
+        state.seq += 1;
+        state.agentPrimitives = primitives;
+        return state.seq;
+      }),
+    ),
   setHumanCanvas: (ink, frames) =>
-    Effect.sync(() => {
-      state.seq += 1;
-      state.canvasShapes = ink;
-      state.canvasFrames = frames;
-      return state.seq;
-    }),
+    Effect.sync(() =>
+      detaching(state, () => {
+        state.seq += 1;
+        state.canvasShapes = ink;
+        state.canvasFrames = frames;
+        return state.seq;
+      }),
+    ),
 });
 
 /** In-memory git board: sha256 baseVersion preconditions, per-author idempotency, revisions, and seq. */
@@ -337,6 +368,7 @@ export const makeFakeGitStore = (
     readonly edges?: ReadonlyArray<Edge>;
     readonly canvasShapes?: ReadonlyArray<CanvasShape>;
     readonly canvasFrames?: ReadonlyArray<CanvasFrame>;
+    readonly agentPrimitives?: ReadonlyArray<AgentPrimitive>;
   } = {},
 ): FakeGitStore => {
   const cards = seed.cards ?? [];
@@ -347,7 +379,7 @@ export const makeFakeGitStore = (
     palette: "night",
     markCounter: marks.length,
     edges: seed.edges ?? [],
-    agentPrimitives: [],
+    agentPrimitives: seed.agentPrimitives ?? [],
     canvasShapes: seed.canvasShapes ?? [],
     canvasFrames: seed.canvasFrames ?? [],
     cards: new Map(),

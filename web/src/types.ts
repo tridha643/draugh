@@ -105,7 +105,7 @@ export const MARK_TONES: readonly MarkTone[] = ["default", "butter", "rose", "mi
 
 export interface MarkNoteData {
   readonly text: string;
-  /** Card-anchored: offset from the card's top-right corner. Free-floating (`cardId: null`): world position. */
+  /** Anchored: offset from the target object's top-right corner. Free-floating: world position. */
   readonly dx: number;
   readonly dy: number;
   /** Sticky-note paper tone; absent means `default`. */
@@ -127,11 +127,22 @@ export interface MarkElement {
   readonly rect?: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 }
 
+/** Canvas object kinds a sticky note can pin to. */
+export type MarkTargetKind = "card" | "shape" | "frame" | "edge" | "primitive";
+
+/** The object a sticky note pins to; an `edge` id is `<from>-><to>`. */
+export interface MarkTargetRef {
+  readonly kind: MarkTargetKind;
+  readonly id: string;
+}
+
 export interface Mark {
   readonly id: string;
   readonly label: string;
-  /** `null` for a free-floating sticky note dropped on empty canvas. */
+  /** `null` for a free-floating sticky note, or one pinned to a non-card object (`targetRef`). */
   readonly cardId: string | null;
+  /** Wire `target.ref`, or `{ kind: "card", id: cardId }` for card notes; absent on free-floating notes. */
+  readonly targetRef?: MarkTargetRef;
   readonly status: MarkStatus;
   readonly note?: MarkNoteData;
   /** Stable React key that survives the local → server id swap, so a focused note never remounts. */

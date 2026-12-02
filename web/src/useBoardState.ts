@@ -15,9 +15,10 @@ import { AGENT_WRITE_GLOW_MS } from "./engine/agentWorking";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
+import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
 import { postPalette } from "./primitives/ArtifactCard";
-import { PALETTES, type Board, type Card, type ConnectionStatus, type Frame, type InkShape, type Mark, type Palette } from "./types";
+import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
@@ -36,8 +37,11 @@ export const CARD_UNDO_MS = 5000;
 const canvasBody = (b: Pick<Board, "ink" | "frames">): string => JSON.stringify({ ink: b.ink, frames: b.frames });
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
-const frameOf = (board: Board, cardId: string | null): Frame | null =>
-  cardId === null ? null : (board.cards.find((c) => c.id === cardId)?.frame ?? null);
+/** Notes pinned to human ink or frames wait for the canvas save, so the server can find their object. */
+const pinsToCanvas = (mark: Mark): boolean => {
+  const kind = markRef(mark)?.kind;
+  return kind === "shape" || kind === "frame";
+};
 const isLocalId = (id: string): boolean => id.startsWith("local-");
 
 function storedPalette(): Palette {
@@ -143,9 +147,15 @@ export function useBoardState(
     const present = historyRef.current.present;
     const found = present.marks.find((m) => m.id === id);
     if (!client.online || !found?.note || found.status === "resolved") return;
+    if (!keepalive && pinsToCanvas(found) && (canvasDirtyRef.current || canvasInflightRef.current > 0)) {
+      flushCanvas(false);
+      void canvasChainRef.current.then(() => persistNoteRef.current(id, force));
+      return;
+    }
     const draft = noteDraftsRef.current.get(id);
     const mark: Mark = draft === undefined ? found : { ...found, note: { ...found.note, text: draft } };
-    const frame = frameOf(present, mark.cardId);
+    const ref = markRef(mark);
+    const frame = ref ? targetLookup(present)(ref) : null;
     if (!isLocalId(id)) {
       void client.updateNote(mark, frame, keepalive);
       return;
@@ -164,7 +174,7 @@ export function useBoardState(
       if (lateDraft !== undefined && lateDraft !== draft) noteDraftsRef.current.set(saved.id, lateDraft);
       if (before?.note !== found.note || (lateDraft !== undefined && lateDraft !== draft)) persistNoteRef.current(saved.id);
     });
-  }, [client, setDraft, setHistory]);
+  }, [client, flushCanvas, setDraft, setHistory]);
   const persistNoteRef = useRef(persistNote);
   persistNoteRef.current = persistNote;
 
@@ -183,15 +193,8 @@ export function useBoardState(
     );
   }, []);
 
-  /**
-   * Card frames and stack ranks PATCH immediately; human ink and frames save as one debounced canvas PUT;
-   * changed sticky notes (text, tone, position) PATCH after a short debounce.
-   */
-  const syncFrames = useCallback((prev: Board, next: Board) => {
-    for (const { card, zIndex } of changedFrames(prev, next)) {
-      if (!card.id.startsWith(PENDING_CARD_PREFIX)) void client.patchFrame(card, zIndex);
-    }
-    if (prev.ink !== next.ink || prev.frames !== next.frames) scheduleCanvas(next);
+  /** Changed sticky notes (text, tone, position, re-anchoring) PATCH after a short debounce. */
+  const syncChangedNotes = useCallback((prev: Board, next: Board) => {
     if (prev.marks === next.marks) return;
     const before = new Map(prev.marks.map((m) => [m.id, m.note]));
     for (const m of next.marks) {
@@ -199,12 +202,28 @@ export function useBoardState(
       noteDraftsRef.current.delete(m.id);
       syncNote(m.id);
     }
-  }, [client, scheduleCanvas, syncNote]);
+  }, [syncNote]);
 
-  /** Every commit re-glues bound arrow endpoints to their targets, so moves, resizes, deletes and undo all keep arrows attached. */
+  /**
+   * Card frames and stack ranks PATCH immediately; human ink and frames save as one debounced canvas PUT;
+   * changed sticky notes, and notes whose object moved or resized, PATCH after a short debounce.
+   */
+  const syncFrames = useCallback((prev: Board, next: Board) => {
+    for (const { card, zIndex } of changedFrames(prev, next)) {
+      if (!card.id.startsWith(PENDING_CARD_PREFIX)) void client.patchFrame(card, zIndex);
+    }
+    if (prev.ink !== next.ink || prev.frames !== next.frames) scheduleCanvas(next);
+    syncChangedNotes(prev, next);
+    for (const id of movedTargetNotes(prev, next)) if (!isLocalId(id)) syncNote(id);
+  }, [client, scheduleCanvas, syncChangedNotes, syncNote]);
+
+  /**
+   * Every commit re-glues bound arrow endpoints to their targets, so moves, resizes, deletes and undo all keep arrows
+   * attached, and frees notes whose object it deleted at their current spot.
+   */
   const commitBoard = useCallback((next: Board) => {
     const h = historyRef.current;
-    const n = commit(h, resolveBindings(next));
+    const n = commit(h, resolveBindings(detachOrphanNotes(h.present, next)));
     if (n === h) return;
     setHistory(n);
     syncFrames(h.present, n.present);
@@ -224,7 +243,7 @@ export function useBoardState(
   const stashRef = useRef<{ readonly stash: CardStash; readonly timer: ReturnType<typeof setTimeout> } | null>(null);
 
   const applyRemote = useCallback((fn: (b: Board) => Board) => {
-    const settle = (b: Board): Board => resolveBindings(hideStash(fn(b), stashRef.current?.stash ?? null));
+    const settle = (b: Board): Board => resolveBindings(detachOrphanNotes(b, hideStash(fn(b), stashRef.current?.stash ?? null)));
     setHistory(rebase(historyRef.current, settle));
     if (draftRef.current) setDraft(settle(draftRef.current));
   }, [setDraft, setHistory]);
@@ -267,9 +286,11 @@ export function useBoardState(
    */
   const deleteCards = useCallback((ids: ReadonlySet<string>) => {
     if (ids.size === 0) return;
+    const before = historyRef.current.present;
     applyRemote((b) => removeCards(b, ids));
+    syncChangedNotes(before, historyRef.current.present);
     for (const id of ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
-  }, [applyRemote, client]);
+  }, [applyRemote, client, syncChangedNotes]);
 
   /** Sends the held `DELETE /v1/cards/:id` calls now; after this the delete can no longer be undone. */
   const flushCardDeletes = useCallback(() => {
@@ -289,8 +310,11 @@ export function useBoardState(
     const stash = stashCards(from, ids);
     if (!stash) return;
     stashRef.current = { stash, timer: setTimeout(flushCardDeletes, CARD_UNDO_MS) };
+    const before = historyRef.current.present;
     applyRemote((b) => b);
-  }, [applyRemote, flushCardDeletes]);
+    // Notes on the deleted cards are now free-floating; tell the server so an undo or reload agrees.
+    syncChangedNotes(before, historyRef.current.present);
+  }, [applyRemote, flushCardDeletes, syncChangedNotes]);
 
   /** Puts the just-deleted cards, their edges and arrow bindings back with no server delete; false when nothing is pending. */
   const restoreCards = useCallback((): boolean => {

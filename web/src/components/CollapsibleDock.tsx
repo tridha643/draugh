@@ -165,6 +165,14 @@ const LockBadge = (): ReactElement => (
   </span>
 );
 
+/** Excalidraw-style key hint in the button's corner; only single-key shortcuts get one, and the lock badge replaces it. */
+const KeyHint = ({ shortcut }: { readonly shortcut: string }): ReactElement | null =>
+  shortcut.length === 1 ? (
+    <span className="dock-key" aria-hidden="true">
+      {shortcut}
+    </span>
+  ) : null;
+
 const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onTool, tip }: ToolButtonProps): ReactElement {
   const showTip = tip.active?.id === spec.tool ? tip.active : null;
   return (
@@ -182,7 +190,7 @@ const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onT
         onTooltipEnter={() => (locked ? tip.enter(spec.tool, `${spec.label} · locked`, "Q unlocks") : tip.enter(spec.tool, spec.label, spec.key))}
         onTooltipLeave={() => tip.leave(spec.tool)}
       />
-      {locked && <LockBadge />}
+      {locked ? <LockBadge /> : <KeyHint shortcut={spec.key} />}
       <TooltipBubble item={showTip} />
     </span>
   );
@@ -275,7 +283,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
               onTooltipEnter={() => (locked ? tip.enter("armed", `${armed.label} · locked`, "Q unlocks") : tip.enter("armed", armed.label, armed.key || undefined))}
               onTooltipLeave={() => tip.leave("armed")}
             />
-            {locked && <LockBadge />}
+            {locked ? <LockBadge /> : <KeyHint shortcut={armed.key} />}
             <TooltipBubble item={tip.active?.id === "armed" ? tip.active : null} />
           </span>
         )}

@@ -2121,6 +2121,32 @@ h4.x-md__heading {
   opacity: 0;
 }
 
+/* Excalidraw-style key hint: a tiny mono letter in each tool's bottom-right corner that lifts on hover or when armed. */
+.dock-key {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  font: 400 8.5px/1 var(--mono);
+  color: var(--faint);
+  opacity: 0.75;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+.dock-slot:has(.icon-btn[data-active]) .dock-key {
+  opacity: 1;
+  color: var(--soft);
+}
+@media (hover: hover) {
+  .dock-slot:hover .dock-key {
+    opacity: 1;
+    color: var(--soft);
+  }
+}
+.dock-anchor[data-instant] .dock-key {
+  transition-duration: 0ms;
+}
+
 /* Tool lock (Q): a crisp badge on the corner of the tool it holds. */
 .dock-lock {
   position: absolute;

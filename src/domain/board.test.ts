@@ -16,9 +16,12 @@ import {
   Edge,
   LINE_ROUTINGS,
   MARK_STATUSES,
+  MARK_TARGET_KINDS,
   MARK_TONES,
   MarkRecord,
   MarkTarget,
+  MarkTargetKind,
+  MarkTargetRef,
   PALETTES,
   SCOPES,
   agentColorOf,
@@ -40,6 +43,26 @@ describe("domain/board", () => {
     expect(MARK_STATUSES).toEqual(["open", "resolved"]);
     expect(ACK_STATUSES).toEqual(["seen", "working", "addressed"]);
     expect(MARK_TONES).toEqual(["default", "butter", "rose", "mist", "sage"]);
+  });
+
+  it("pins mark targets to one of five canvas object kinds by a 1-140 char id", () => {
+    expect(MARK_TARGET_KINDS).toEqual(["card", "shape", "frame", "edge", "primitive"]);
+    const decodeKind = Schema.decodeUnknownOption(MarkTargetKind);
+    expect(MARK_TARGET_KINDS.every((kind) => decodeKind(kind)._tag === "Some")).toBe(true);
+    expect(decodeKind("note")._tag).toBe("None");
+    const decodeRef = Schema.decodeUnknownOption(MarkTargetRef);
+    expect(decodeRef({ kind: "edge", id: "a->b" })._tag).toBe("Some");
+    expect(decodeRef({ kind: "shape", id: "x" })._tag).toBe("Some");
+    expect(decodeRef({ kind: "shape", id: "x".repeat(140) })._tag).toBe("Some");
+    expect(decodeRef({ kind: "shape", id: "x".repeat(141) })._tag).toBe("None");
+    expect(decodeRef({ kind: "shape", id: "" })._tag).toBe("None");
+    const box = { cardId: null, x: 0, y: 0, w: 10, h: 10 };
+    const decodeTarget = Schema.decodeUnknownSync(MarkTarget);
+    expect(decodeTarget({ ...box, ref: { kind: "frame", id: "f1" } })).toEqual({
+      ...box,
+      ref: { kind: "frame", id: "f1" },
+    });
+    expect(decodeTarget(box)).toEqual(box);
   });
 
   it("parses card ids as safe lowercase file stems", () => {

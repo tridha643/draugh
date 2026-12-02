@@ -30,6 +30,7 @@ import {
   saveNoteTone,
   tabNoteSpot,
   toneField,
+  type TargetLookup,
 } from "./notes";
 
 function memoryStorage(): Pick<Storage, "getItem" | "setItem"> & { readonly data: Map<string, string> } {
@@ -47,7 +48,8 @@ const throwing: Pick<Storage, "getItem" | "setItem"> = {
 };
 
 const card = { x: 100, y: 50, w: 300, h: 200 };
-const frames = new Map([["hero", card]]);
+const frames: TargetLookup = (ref) => (ref.kind === "card" && ref.id === "hero" ? card : null);
+const heroRef = { kind: "card", id: "hero" } as const;
 
 describe("sticky note tone + keys", () => {
   it("keeps a note's identity across the local → server id swap", () => {
@@ -94,7 +96,8 @@ describe("notes", () => {
   it("positions card-anchored notes relative to their card and free notes in world space", () => {
     expect(notePosition({ cardId: "hero", note: { text: "", dx: 32, dy: 10 } }, frames)).toEqual({ x: 432, y: 60 });
     expect(notePosition({ cardId: null, note: { text: "", dx: -40, dy: 900 } }, frames)).toEqual({ x: -40, y: 900 });
-    expect(notePosition({ cardId: "gone", note: { text: "", dx: 0, dy: 0 } }, frames)).toBeNull();
+    // A note whose card is gone reads its offset as a world position instead of vanishing.
+    expect(notePosition({ cardId: "gone", note: { text: "", dx: 5, dy: 6 } }, frames)).toEqual({ x: 5, y: 6 });
     expect(notePosition({ cardId: "hero" }, frames)).toBeNull();
   });
 
@@ -107,7 +110,7 @@ describe("notes", () => {
     const anchored = { cardId: "hero", note: { text: "x", dx: 24, dy: -8 } };
     const wire = noteWire(anchored, card);
     expect(wire).toEqual({ anchor: { x: 424, y: 42 }, target: { cardId: "hero", x: 100, y: 50, w: 300, h: 200 } });
-    expect(noteOffsetFromWire("hero", wire.anchor, wire.target)).toEqual({ dx: 24, dy: -8 });
+    expect(noteOffsetFromWire(heroRef, wire.anchor, wire.target)).toEqual({ dx: 24, dy: -8 });
 
     const free = { cardId: null, note: { text: "x", dx: 12, dy: 34 } };
     const freeWire = noteWire(free, null);
@@ -116,7 +119,7 @@ describe("notes", () => {
   });
 
   it("keeps legacy MarkDraft notes (empty target box) just right of the card", () => {
-    expect(noteOffsetFromWire("hero", { x: 0, y: 0 }, { x: 0, y: 0, w: 0, h: 0 })).toEqual({ dx: 32, dy: 0 });
+    expect(noteOffsetFromWire(heroRef, { x: 0, y: 0 }, { x: 0, y: 0, w: 0, h: 0 })).toEqual({ dx: 32, dy: 0 });
   });
 
   it("draws a soft cubic leader into the note header", () => {
@@ -206,14 +209,15 @@ describe("sticky notes in multi-selection", () => {
     expect(openNoteBoxes(marks, frames)).toEqual([
       { key: "m1", box: { x: 0, y: 0, w: NOTE_W, h: NOTE_H } },
       { key: "local-2", box: { ...notePosition(marks[1], frames)!, w: 300, h: 120 } },
+      { key: "m4", box: { x: 0, y: 0, w: NOTE_W, h: NOTE_H } },
     ]);
   });
 
   it("hits notes a marquee touches and notes whose center a lasso encloses", () => {
-    expect(notesInRect(marks, frames, { x: 100, y: 30, w: 10, h: 10 })).toEqual(["m1"]);
-    expect(notesInRect(marks, frames, { x: -50, y: -50, w: 2000, h: 2000 })).toEqual(["m1", "local-2"]);
+    expect(notesInRect(marks, frames, { x: 100, y: 30, w: 10, h: 10 })).toEqual(["m1", "m4"]);
+    expect(notesInRect(marks, frames, { x: -50, y: -50, w: 2000, h: 2000 })).toEqual(["m1", "local-2", "m4"]);
     const around = [{ x: -10, y: -10 }, { x: 250, y: -10 }, { x: 250, y: 100 }, { x: -10, y: 100 }];
-    expect(notesInLasso(marks, frames, around)).toEqual(["m1"]);
+    expect(notesInLasso(marks, frames, around)).toEqual(["m1", "m4"]);
     expect(notesInLasso(marks, frames, around.slice(0, 2))).toEqual([]);
   });
 
