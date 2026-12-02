@@ -286,7 +286,7 @@ const getDesignGuideTool = defineTool({
   name: "get_design_guide",
   title: "Get design guide",
   description:
-    "Fetch the authoring and board layout guide: tri-site + void palette tokens, typography and spacing rules, ds:validate rules, and deterministic tree-layout / reading-order guidelines. Call this once before authoring HTML cards or laying out a multi-card board.",
+    "Fetch the authoring, board layout, and Excalidraw canvas drawing guide: tri-site + void palette tokens, typography and spacing rules, ds:validate rules, deterministic tree-layout guidelines, and freeform canvas primitives (mutate_canvas shapes, bound arrows, text, frames). Call this once before authoring HTML cards, laying out a multi-card board, or drawing diagrams on the canvas.",
   hints: READ_ONLY,
   scope: "read",
   input: NoArgs,
