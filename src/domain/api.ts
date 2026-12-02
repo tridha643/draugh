@@ -779,4 +779,17 @@ Boards are ordered trees (forests), never tangled graphs with backlinks or cross
   - Vertical spine (alternative): place the main sequence top-to-bottom in one column (x = 60, y step = card.h + 120) and hang child branches to the right of their parent.
 - Never wrap a sequential chain into a zig-zag grid where edges reverse direction or cut across intermediate cards.
 - Prefer routing: "straight" or "elbow" between adjacent tree neighbors so connectors stay clean and legible.
+
+## Freeform Excalidraw canvas drawing (beyond HTML / Markdown)
+Not everything belongs inside an HTML or Markdown card. Whenever a spatial diagram, state machine, architecture sketch, decision flow, callout, or cross-card annotation reads clearer directly on the infinite canvas, draw with Draugh's built-in Excalidraw primitives:
+- Prefer mutate_canvas (PATCH /v1/board/canvas) for editable diagrams: humans can select, drag, resize, and refine your shapes, and bound arrows stay glued when cards or shapes move. Use canvas_draw (POST /v1/canvas/primitives) only for temporary cobalt overlays you plan to clear in one call (action: "clear").
+- Primitives in mutate_canvas.upsertShapes:
+  - Boxes & nodes: rect, diamond (decisions), ellipse (start/end/stores) spanning { id?, kind, x1, y1, x2, y2 }.
+  - Connectors: line and arrow spanning { id?, kind, x1, y1, x2, y2 } with routing ("straight" | "curved" | "elbow"), optional curve { x, y }, and strokeStyle ("sketchy" for Excalidraw roughjs hand-drawn look or "smooth" for crisp vectors).
+  - Text labels: { id?, kind: "text", x, y, text, size } (16px for node labels, 20px for headers; non-empty text boxes are also magnetic arrow snap targets).
+  - Freehand strokes: { id?, kind: "stroke", points: [[x, y, pressure], ...], size }.
+  - Grouping frames: upsertFrames [{ id?, name, x, y, w, h }] to wrap a canvas diagram or cluster of cards cleanly.
+- Magnetic bindings: attach startBinding / endBinding { targetKind: "card" | "shape" | "frame", targetId, anchor: "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" } on arrows/lines. The server snaps endpoints to the exact port and keeps them attached as targets move.
+- Styling & color discipline: fillStyle ("none" | "hachure" | "cross-hatch" | "solid"), strokeWidth, opacity, rotation. Agent drawings default to cobalt #2f3cff; human crimson (#f43f5e / #d62839) is reserved.
+- Spatial hygiene: call read_annotations first to inspect existing cards, frames, and shapes so drawings never collide with cards. Size node boxes generously (e.g. 220x72 rects, 180x100 diamonds) with 80-120px gaps, keep flow left-to-right or top-to-bottom without crossing arrows, and refine iteratively via patchShapes (dx/dy or field updates) and deleteShapeIds.
 `;
