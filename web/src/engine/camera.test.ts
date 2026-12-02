@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, cameraKey, clampZoom, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, unionBounds, WHEEL_LOCK_MS, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, clampZoom, criticallyDampedGlide, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, stepLogCamera, unionBounds, WHEEL_LOCK_MS, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
 const close = (a: { x: number; y: number }, b: { x: number; y: number }) => {
@@ -133,5 +133,40 @@ describe("resolveWheelTarget", () => {
     expect(pan.target).toBe("canvas");
     const sweep = resolveWheelTarget(pan.next, 1100, { cardId: "c1", focused: false, scrollable: true, vertical: true });
     expect(sweep.target).toBe("canvas");
+  });
+});
+
+describe("sidebar-aware framing, log camera, and spring curve", () => {
+  it("centers bounds inside the unobstructed viewport when sidebar/drawer insets are set", () => {
+    const vp = { w: 1200, h: 800 };
+    const box = { x: 0, y: 0, w: 400, h: 400 };
+    const bare = fitBounds(box, vp, 80, 1);
+    const withLeft = fitBounds(box, vp, 80, 1, { left: 260 });
+    // Unobstructed center shifts right by 130px (left / 2)
+    expect(withLeft.x - bare.x).toBeCloseTo(130, 5);
+  });
+
+  it("converges monotonically in log-space zoom and settles cleanly", () => {
+    const vp = { w: 1200, h: 800 };
+    let cur: Camera = { x: 0, y: 0, z: 0.4 };
+    const target: Camera = { x: -300, y: -100, z: 1 };
+    let settled = false;
+    for (let i = 0; i < 120; i++) {
+      const next = stepLogCamera(cur, target, vp, 1 / 60);
+      cur = next.camera;
+      if (next.settled) {
+        settled = true;
+        break;
+      }
+    }
+    expect(settled).toBe(true);
+    expect(cur).toEqual(target);
+  });
+
+  it("criticallyDampedGlide starts at 0, reaches 1 at t=1, and never overshoots", () => {
+    expect(criticallyDampedGlide(0)).toBe(0);
+    expect(criticallyDampedGlide(1)).toBeCloseTo(1, 6);
+    expect(criticallyDampedGlide(0.3)).toBeGreaterThan(0.5);
+    expect(criticallyDampedGlide(0.5)).toBeLessThan(1);
   });
 });

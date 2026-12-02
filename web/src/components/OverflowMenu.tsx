@@ -3,7 +3,7 @@ import type { PinId } from "../engine/dockPins";
 import type { Tool } from "../types";
 import { Icon, type IconName } from "./icons";
 
-export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe";
+export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree";
 
 /** One dock entry: a canvas tool (armed on pick) or a one-shot action. */
 export interface PinSpec {
@@ -18,14 +18,14 @@ export interface PinSpec {
 /** Always on the dock beside Select, so the ⋮ menu never repeats them. */
 export const CORE_PINS: readonly PinSpec[] = [
   { id: "pen", icon: "pen", label: "Pen", key: "P", tool: "pen" },
-  { id: "arrow", icon: "arrow", label: "Arrow", key: "A", tool: "arrow" },
+  { id: "arrow", icon: "arrow", label: "Arrow", key: "5", tool: "arrow" },
   { id: "note", icon: "note", label: "Note", key: "N", tool: "note" },
 ];
 
 const TOOL_PINS: readonly PinSpec[] = [
   { id: "hand", icon: "hand", label: "Hand", key: "H", tool: "hand" },
   { id: "rect", icon: "rect", label: "Rectangle", key: "R", tool: "rect" },
-  { id: "diamond", icon: "diamond", label: "Diamond", key: "D", tool: "diamond" },
+  { id: "diamond", icon: "diamond", label: "Diamond", key: "3", tool: "diamond" },
   { id: "oval", icon: "oval", label: "Oval", key: "O", tool: "oval" },
   { id: "line", icon: "line", label: "Line", key: "L", tool: "line" },
   { id: "text", icon: "text", label: "Text", key: "T", tool: "text" },
@@ -40,6 +40,7 @@ const TOOL_PINS: readonly PinSpec[] = [
 const INSERT_PINS: readonly PinSpec[] = [
   { id: "image", icon: "image", label: "Insert image", key: "9" },
   { id: "embed", icon: "embed", label: "Web embed" },
+  { id: "tidy-tree", icon: "tree", label: "Tidy tree", key: "⇧L" },
 ];
 
 const GENERATE_PINS: readonly PinSpec[] = [

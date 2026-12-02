@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Card, Edge } from "../types";
-import { cardNeighborhood, orderCards } from "./cardOrder";
+import { branchCardIds, cardNeighborhood, filterCardIds, findDirectionalCard, orderCards } from "./cardOrder";
 
 const card = (id: string, title: string, x: number, y = 60): Card => ({
   id,
@@ -75,5 +75,36 @@ describe("cardOrder", () => {
     const none = cardNeighborhood(ordered, null);
     expect(none.next?.card.id).toBe("a");
     expect(none.prev?.card.id).toBe("c");
+  });
+
+  it("navigates spatially and along tree branches with WASD / arrow directions", () => {
+    const cards = [
+      card("c1", "01 · Root", 40, 60),
+      card("c2", "02 · Mid", 720, 60),
+      card("c3", "03 · End", 1400, 60),
+      card("c4", "04 · Child of Mid", 720, 600),
+    ];
+    const edges = [edge("c1", "c2"), edge("c2", "c3"), edge("c2", "c4")];
+
+    expect(findDirectionalCard(cards, edges, null, "right")?.id).toBe("c1");
+    expect(findDirectionalCard(cards, edges, "c1", "right")?.id).toBe("c2");
+    expect(findDirectionalCard(cards, edges, "c2", "right")?.id).toBe("c3");
+    expect(findDirectionalCard(cards, edges, "c2", "down")?.id).toBe("c4");
+    expect(findDirectionalCard(cards, edges, "c4", "up")?.id).toBe("c2");
+    expect(findDirectionalCard(cards, edges, "c2", "left")?.id).toBe("c1");
+  });
+
+  it("computes branchCardIds and token-matches filterCardIds", () => {
+    const cards = [
+      card("c1", "01 · Overview", 40, 60),
+      card("c2", "02 · OAuth Flow", 720, 60),
+      card("c3", "03 · SDK Client", 1400, 60),
+    ];
+    const edges = [edge("c1", "c2"), edge("c2", "c3")];
+
+    expect([...(branchCardIds(cards, edges, "c1") ?? [])].sort()).toEqual(["c1", "c2"]);
+    expect([...(branchCardIds(cards, edges, "c2") ?? [])].sort()).toEqual(["c1", "c2", "c3"]);
+    expect(filterCardIds(cards, "")).toBeNull();
+    expect([...(filterCardIds(cards, "oauth flow") ?? [])]).toEqual(["c2"]);
   });
 });

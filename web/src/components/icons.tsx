@@ -51,6 +51,8 @@ const PATHS = {
   prev: "M12.5 5.5 L8 10 L12.5 14.5",
   next: "M7.5 5.5 L12 10 L7.5 14.5",
   back: "M9 6 L5 10 L9 14 M5 10 h10",
+  tree: "M3.5 5 h4 v3.5 h-4 Z M12.5 5 h4 v3.5 h-4 Z M12.5 12 h4 v3.5 h-4 Z M7.5 6.75 h5 M10 6.75 v7 h2.5",
+  search: "M9 4.5 a4.5 4.5 0 1 0 0 9 a4.5 4.5 0 1 0 0 -9 M12.4 12.4 L16 16",
 } as const;
 
 export type IconName = keyof typeof PATHS;

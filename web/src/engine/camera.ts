@@ -12,6 +12,14 @@ export interface Viewport {
   readonly h: number;
 }
 
+/** Screen-space chrome insets (e.g. open left sidebar or right activity drawer) kept clear by `fitBounds`. */
+export interface ViewportInsets {
+  readonly left?: number;
+  readonly right?: number;
+  readonly top?: number;
+  readonly bottom?: number;
+}
+
 export interface WheelInput {
   readonly deltaX: number;
   readonly deltaY: number;
@@ -89,14 +97,58 @@ export function unionBounds(list: readonly Bounds[]): Bounds | null {
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
-/** Camera that centers `bounds` in the viewport, never zooming past `maxZ`. */
-export function fitBounds(bounds: Bounds, viewport: Viewport, padding = FIT_PADDING, maxZ = 1): Camera {
-  const availW = Math.max(1, viewport.w - padding * 2);
-  const availH = Math.max(1, viewport.h - padding * 2);
+/** Camera that centers `bounds` inside the unobstructed viewport (respecting chrome insets), never zooming past `maxZ`. */
+export function fitBounds(bounds: Bounds, viewport: Viewport, padding = FIT_PADDING, maxZ = 1, insets?: ViewportInsets): Camera {
+  const left = insets?.left ?? 0;
+  const right = insets?.right ?? 0;
+  const top = insets?.top ?? 0;
+  const bottom = insets?.bottom ?? 0;
+  const innerW = Math.max(1, viewport.w - left - right);
+  const innerH = Math.max(1, viewport.h - top - bottom);
+  const availW = Math.max(1, innerW - padding * 2);
+  const availH = Math.max(1, innerH - padding * 2);
   const z = clampZoom(Math.min(availW / Math.max(1, bounds.w), availH / Math.max(1, bounds.h), maxZ));
   const cx = bounds.x + bounds.w / 2;
   const cy = bounds.y + bounds.h / 2;
-  return { x: viewport.w / 2 - cx * z, y: viewport.h / 2 - cy * z, z };
+  const centerX = left + innerW / 2;
+  const centerY = top + innerH / 2;
+  return { x: centerX - cx * z, y: centerY - cy * z, z };
+}
+
+/** Critically damped spring curve (k=7): starts from rest, reaches speed quickly, lands with zero overshoot. */
+const GLIDE_K = 7;
+const GLIDE_NORM = 1 - (1 + GLIDE_K) * Math.exp(-GLIDE_K);
+
+export function criticallyDampedGlide(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return (1 - (1 + GLIDE_K * clamped) * Math.exp(-GLIDE_K * clamped)) / GLIDE_NORM;
+}
+
+/**
+ * One frame-rate-independent log-space camera step toward `target`.
+ * Interpolating zoom in log space and world center exponentially allows seamless mid-flight retargeting
+ * when stepping rapidly across cards with WASD or arrow keys.
+ */
+export function stepLogCamera(
+  current: Camera,
+  target: Camera,
+  viewport: Viewport,
+  dtSec: number,
+  rate = 11,
+): { readonly camera: Camera; readonly settled: boolean } {
+  const dt = Math.max(0, Math.min(0.05, dtSec));
+  const k = 1 - Math.exp(-dt * rate);
+  const mid = { x: viewport.w / 2, y: viewport.h / 2 };
+  const c0 = screenToWorld(current, mid);
+  const c1 = screenToWorld(target, mid);
+  const z = clampZoom(Math.exp(Math.log(current.z) + (Math.log(target.z) - Math.log(current.z)) * k));
+  const cx = c0.x + (c1.x - c0.x) * k;
+  const cy = c0.y + (c1.y - c0.y) * k;
+  const settled =
+    Math.abs(target.z - z) / Math.max(MIN_ZOOM, target.z) < 0.0015 &&
+    Math.hypot(c1.x - cx, c1.y - cy) * z < 0.4;
+  if (settled) return { camera: target, settled: true };
+  return { camera: { x: mid.x - cx * z, y: mid.y - cy * z, z }, settled: false };
 }
 
 export function visibleWorld(cam: Camera, viewport: Viewport): Bounds {

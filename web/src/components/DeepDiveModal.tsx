@@ -285,8 +285,8 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, ordered, openMa
     onClose();
   };
 
-  const actionsRef = useRef({ close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next });
-  actionsRef.current = { close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next };
+  const actionsRef = useRef({ close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null });
+  actionsRef.current = { close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null };
 
   useFocusTrap(rootRef);
   const copy = useCopy(shareUrl);
@@ -326,12 +326,19 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, ordered, openMa
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "[" && actionsRef.current.prev) {
+      const k = e.key.toLowerCase();
+      if ((e.key === "[" || e.key === "ArrowLeft" || k === "a") && actionsRef.current.prev) {
         e.preventDefault();
         actionsRef.current.navigateTo(actionsRef.current.prev.card.id);
-      } else if (e.key === "]" && actionsRef.current.next) {
+      } else if ((e.key === "]" || e.key === "ArrowRight" || k === "d") && actionsRef.current.next) {
         e.preventDefault();
         actionsRef.current.navigateTo(actionsRef.current.next.card.id);
+      } else if (k === "w" && actionsRef.current.parent) {
+        e.preventDefault();
+        actionsRef.current.navigateTo(actionsRef.current.parent.card.id);
+      } else if (k === "s" && actionsRef.current.firstChild) {
+        e.preventDefault();
+        actionsRef.current.navigateTo(actionsRef.current.firstChild.card.id);
       }
     };
     // Escape pressed inside the artifact never reaches this window; its bridge forwards it as `desk:escape`.
