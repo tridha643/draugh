@@ -227,6 +227,9 @@ describe("control/workspace", () => {
     await sentinel();
     await board.resolveMark(mark.id, humanCaller);
     expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
+    const [snapshot] = await board.boardHistory({ limit: 1 }, humanCaller);
+    await board.restoreBoard({ targetSha: snapshot?.sha ?? "" }, humanCaller);
+    expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
     await board.deleteCard(cid("a"), humanCaller);
     expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
     await events.return?.();

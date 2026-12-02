@@ -117,6 +117,23 @@ export interface CardDetailView {
   readonly rawUrl: string;
 }
 
+/** One board-level git commit in the Activity drawer (`GET /v1/board/history`), newest first. */
+export interface BoardSnapshotSummary {
+  readonly sha: string;
+  readonly shortSha: string;
+  readonly message: string;
+  readonly author: InstanceId;
+  readonly at: string;
+  readonly isHead: boolean;
+}
+
+/** `POST /v1/board/restore` result: the forward commit that brought `restoredFrom` back. */
+export interface BoardRestoreView {
+  readonly sha: string;
+  readonly seq: number;
+  readonly restoredFrom: string;
+}
+
 export interface CardDetailOpts {
   readonly raw?: boolean;
 }

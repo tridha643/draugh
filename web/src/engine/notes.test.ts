@@ -22,7 +22,11 @@ import {
   noteSizeOf,
   noteSizeWire,
   noteWire,
+  notesInLasso,
+  notesInRect,
+  openNoteBoxes,
   resizeNote,
+  resolveNotes,
   saveNoteTone,
   tabNoteSpot,
   toneField,
@@ -187,5 +191,38 @@ describe("sticky-note resize", () => {
     expect(tabNoteSpot(at, 180, [], 340)).toEqual({ x: 10 + 340 + NOTE_GAP, y: 20 });
     const blocker = { x: 10 + 340 + NOTE_GAP, y: 20, w: 100, h: 100 };
     expect(tabNoteSpot(at, 180, [blocker], 340)).toEqual({ x: 10, y: 20 + 180 + NOTE_GAP });
+  });
+});
+
+describe("sticky notes in multi-selection", () => {
+  const marks = [
+    { id: "m1", label: "#1", cardId: null, status: "open", note: { text: "a", dx: 0, dy: 0 } },
+    { id: "m2", clientKey: "local-2", label: "#2", cardId: "hero", status: "open", note: { text: "b", dx: 32, dy: 0, w: 300, h: 120 } },
+    { id: "m3", label: "#3", cardId: null, status: "resolved", note: { text: "c", dx: 10, dy: 10 } },
+    { id: "m4", label: "#4", cardId: "ghost", status: "open", note: { text: "d", dx: 0, dy: 0 } },
+  ] as const;
+
+  it("boxes every open note by its stable key", () => {
+    expect(openNoteBoxes(marks, frames)).toEqual([
+      { key: "m1", box: { x: 0, y: 0, w: NOTE_W, h: NOTE_H } },
+      { key: "local-2", box: { ...notePosition(marks[1], frames)!, w: 300, h: 120 } },
+    ]);
+  });
+
+  it("hits notes a marquee touches and notes whose center a lasso encloses", () => {
+    expect(notesInRect(marks, frames, { x: 100, y: 30, w: 10, h: 10 })).toEqual(["m1"]);
+    expect(notesInRect(marks, frames, { x: -50, y: -50, w: 2000, h: 2000 })).toEqual(["m1", "local-2"]);
+    const around = [{ x: -10, y: -10 }, { x: 250, y: -10 }, { x: 250, y: 100 }, { x: -10, y: 100 }];
+    expect(notesInLasso(marks, frames, around)).toEqual(["m1"]);
+    expect(notesInLasso(marks, frames, around.slice(0, 2))).toEqual([]);
+  });
+
+  it("resolves every selected open note in one board update", () => {
+    const board = { marks };
+    const next = resolveNotes(board, new Set(["m1", "local-2", "m3"]));
+    expect(next.marks.map((m) => m.status)).toEqual(["resolved", "resolved", "resolved", "open"]);
+    expect(next.marks[2]).toBe(marks[2]);
+    expect(resolveNotes(board, new Set())).toBe(board);
+    expect(resolveNotes(board, new Set(["m3", "nope"]))).toBe(board);
   });
 });

@@ -27,6 +27,7 @@ import {
   writeCard,
 } from "./cards.ts";
 import { requireScope } from "./feedback.ts";
+import { getBoardHistory, restoreBoard } from "./history.ts";
 import { ingestXPosts } from "./ingest.ts";
 import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
 
@@ -114,6 +115,8 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       resolveMark: (id, caller) => run(resolveMark(id, caller)),
       setPalette: (req, caller) => run(setPalette(req, caller)),
       setCanvas: (req, caller) => run(setHumanCanvas(req, caller)),
+      boardHistory: (query, caller) => run(getBoardHistory(query, caller)),
+      restoreBoard: (req, caller) => run(restoreBoard(req, caller)),
       subscribeEvents: (since, caller) =>
         Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller), context)),
       registerWebhook: (req, caller) => run(registerWebhook(req, caller)),

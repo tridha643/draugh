@@ -21,6 +21,7 @@ import {
   nudgeSelection,
   reorderInkShapes,
   resizeBounds,
+  locksAspect,
   resizeSelection,
   rigFrame,
   rigHandlePoint,
@@ -225,6 +226,31 @@ describe("resizeSelection", () => {
     expect(s.bounds).toEqual({ x: 0, y: 0, w: 24, h: 24 });
     const c = resizeSelection({ cards: [card("c", 0, 0, 400, 300)], shapes: [], selectedCardIds: ids("c"), selectedInkIds: NONE, handle: "se", startPointer: { x: 400, y: 300 }, pointer: { x: 0, y: 0 } });
     expect(c.cards[0]!.frame).toEqual({ x: 0, y: 0, w: 160, h: 120 });
+  });
+  it("lets image cards shrink to 64×48 while other cards stop at 160×120", () => {
+    const img = { ...card("i", 0, 0, 400, 300), kind: "image" };
+    const r = resizeSelection({ cards: [img], shapes: [], selectedCardIds: ids("i"), selectedInkIds: NONE, handle: "e", startPointer: { x: 400, y: 150 }, pointer: { x: -900, y: 150 } });
+    expect(r.cards[0]!.frame).toEqual({ x: 0, y: 0, w: 64, h: 300 });
+    const s = resizeSelection({ cards: [img], shapes: [], selectedCardIds: ids("i"), selectedInkIds: NONE, handle: "s", startPointer: { x: 200, y: 300 }, pointer: { x: 200, y: -900 } });
+    expect(s.cards[0]!.frame.h).toBe(48);
+  });
+  it("keeps a lone image's aspect on corner drags (Shift frees it), shrinking and growing smoothly", () => {
+    const img = { ...card("i", 0, 0, 400, 300), kind: "image" };
+    const base = { cards: [img], shapes: [], selectedCardIds: ids("i"), selectedInkIds: NONE, startPointer: { x: 400, y: 300 } };
+    expect(resizeSelection({ ...base, handle: "se", pointer: { x: 120, y: 260 } }).cards[0]!.frame).toEqual({ x: 0, y: 0, w: 120, h: 90 });
+    expect(resizeSelection({ ...base, handle: "se", pointer: { x: 800, y: 320 } }).cards[0]!.frame).toEqual({ x: 0, y: 0, w: 800, h: 600 });
+    expect(resizeSelection({ ...base, handle: "se", pointer: { x: 0, y: 0 } }).cards[0]!.frame).toEqual({ x: 0, y: 0, w: 64, h: 48 });
+    expect(resizeSelection({ ...base, handle: "se", pointer: { x: 120, y: 260 }, shiftKey: true }).cards[0]!.frame).toEqual({ x: 0, y: 0, w: 120, h: 260 });
+    const nw = resizeSelection({ ...base, startPointer: { x: 0, y: 0 }, handle: "nw", pointer: { x: 200, y: 10 } });
+    expect(nw.cards[0]!.frame).toEqual({ x: 200, y: 150, w: 200, h: 150 });
+  });
+  it("locks aspect by default only for a lone image card", () => {
+    const img = { ...card("i", 0, 0, 40, 30), kind: "image" };
+    expect(locksAspect([img], [])).toBe(true);
+    expect(locksAspect([img], [], true)).toBe(false);
+    expect(locksAspect([img, card("c", 0, 0, 1, 1)], [])).toBe(false);
+    expect(locksAspect([img], [rect("r", 0, 0, 1, 1)])).toBe(false);
+    expect(locksAspect([card("c", 0, 0, 1, 1)], [], true)).toBe(true);
   });
   it("leaves unselected items untouched by reference", () => {
     const other = rect("o", 0, 0, 10, 10);

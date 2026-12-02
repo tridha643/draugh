@@ -1,6 +1,7 @@
 import type { Bounds, Frame, Mark, MarkElement, MarkNoteData, MarkTone, Point } from "../types";
 import { MARK_TONES } from "../types";
 import { noteAnchor, noteLeader } from "./bindings";
+import { intersects, pointInPolygon } from "./interaction";
 
 /** Sticky-note width in world units; Tab spawns the next note one width + `NOTE_GAP` to the right. */
 export const NOTE_W = 208;
@@ -71,6 +72,36 @@ export function notePosition(mark: Pick<Mark, "cardId" | "note">, frames: Readon
   if (mark.cardId === null) return { x: mark.note.dx, y: mark.note.dy };
   const frame = frames.get(mark.cardId);
   return frame ? noteAnchor(frame, mark.note) : null;
+}
+
+/** World box of every open sticky note, keyed by its stable `noteKey`. */
+export function openNoteBoxes(marks: readonly Mark[], frames: ReadonlyMap<string, Frame>): { readonly key: string; readonly box: Bounds }[] {
+  return marks.flatMap((m) => {
+    const at = m.status === "resolved" ? null : notePosition(m, frames);
+    return at ? [{ key: noteKey(m), box: { ...at, ...noteSizeOf(m.note) } }] : [];
+  });
+}
+
+/** Keys of the open notes a marquee rect touches. */
+export const notesInRect = (marks: readonly Mark[], frames: ReadonlyMap<string, Frame>, rect: Bounds): string[] =>
+  openNoteBoxes(marks, frames).flatMap((n) => (intersects(n.box, rect) ? [n.key] : []));
+
+/** Keys of the open notes whose center falls inside a lasso polygon. */
+export function notesInLasso(marks: readonly Mark[], frames: ReadonlyMap<string, Frame>, poly: readonly Point[]): string[] {
+  if (poly.length < 3) return [];
+  return openNoteBoxes(marks, frames).flatMap((n) => (pointInPolygon({ x: n.box.x + n.box.w / 2, y: n.box.y + n.box.h / 2 }, poly) ? [n.key] : []));
+}
+
+/** Marks a set of notes resolved, so batch delete is one undoable commit; `board` itself when none match. */
+export function resolveNotes<B extends { readonly marks: readonly Mark[] }>(board: B, keys: ReadonlySet<string>): B {
+  if (keys.size === 0) return board;
+  let changed = false;
+  const marks = board.marks.map((m) => {
+    if (m.status === "resolved" || !keys.has(noteKey(m))) return m;
+    changed = true;
+    return { ...m, status: "resolved" as const };
+  });
+  return changed ? { ...board, marks } : board;
 }
 
 /** `dx`/`dy` that put a note at world point `p`: card-relative when anchored, absolute when free. */

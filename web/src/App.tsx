@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
+import { ActivityDrawer } from "./components/ActivityDrawer";
 import { AgentWorkingLayer } from "./components/AgentWorking";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
@@ -23,6 +24,8 @@ import { Minimap, type MinimapHandle } from "./components/Minimap";
 import { NoteToneBar } from "./components/NoteTones";
 import type { OverflowAction } from "./components/OverflowMenu";
 import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
+import { Icon } from "./components/icons";
+import type { BoardSnapshot } from "./engine/activity";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import {
@@ -31,10 +34,14 @@ import {
   leaderPath,
   loadNoteTone,
   noteKey,
+  notesInLasso,
+  notesInRect,
   NOTE_H,
   noteOffsetAt,
   notePosition,
   noteSizeOf,
+  openNoteBoxes,
+  resolveNotes,
   resizeNote,
   saveNoteTone,
   tabNoteSpot,
@@ -223,7 +230,7 @@ type Gesture =
       /** Endpoint drags: where the dragged end can magnet-snap. */
       targets: readonly SnapTarget[];
     }
-  | { kind: "marquee"; origin: Point; last: Point; moved: boolean; base: ReadonlySet<string>; baseInk: ReadonlySet<string> }
+  | { kind: "marquee"; origin: Point; last: Point; moved: boolean; base: ReadonlySet<string>; baseInk: ReadonlySet<string>; baseNotes: ReadonlySet<string> }
   | {
       kind: "draw";
       id: string;
@@ -276,6 +283,8 @@ type Gesture =
       leaderEl: SVGPathElement | null;
       moved: boolean;
       at: Point;
+      /** Shift-press: a click toggles this note in the selection instead of selecting it alone. */
+      shift: boolean;
     }
   | {
       kind: "note-resize";
@@ -302,6 +311,14 @@ const PEN_PX = 5;
 /** Half-size of the box around a selected edge's midpoint that the edge toolbar clears. */
 const EDGE_TOOLBAR_GAP_PX = 12;
 const NO_SHAPES: readonly InkShape[] = [];
+const NO_NOTES: ReadonlySet<string> = new Set();
+
+/** The exact selection sets ⌘A produced; while they stay current, Delete also clears every frame. */
+interface SelectAllSnapshot {
+  readonly cards: ReadonlySet<string>;
+  readonly ink: ReadonlySet<string>;
+  readonly notes: ReadonlySet<string>;
+}
 const TEXT_PX = 24;
 const ERASE_PX = 8;
 const DRAG_SLOP_PX = 3;
@@ -338,6 +355,8 @@ const SNIPPET_H_PX = 360;
 const SNIPPET_GAP_PX = 40;
 /** Mirrors the server's ingest placement (`placeNewCard`) so the optimistic X card lands where the real one will. */
 const X_SLOT = { w: 440, h: 300, gap: 32 } as const;
+/** Web embed card size in screen px, shrunk to fit small viewports (80% wide, 70% tall). */
+const EMBED_PX = { w: 640, h: 400 } as const;
 /** Gestures that hide the selection toolbar from pointerdown; drags hide it once they actually move. */
 const INSTANT_GESTURES: ReadonlySet<Gesture["kind"]> = new Set(["pan", "marquee", "lasso", "draw", "erase", "frame-draw", "rig", "laser"]);
 
@@ -609,13 +628,15 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [focusMark, setFocusMark] = useState<string | null>(null);
-  /** Stable `noteKey` of the selected sticky note, so the selection survives its local → server id swap. */
-  const [selectedNote, setSelectedNote] = useState<string | null>(null);
+  /** Stable `noteKey`s of the selected sticky notes, so the selection survives each note's local → server id swap. */
+  const [selectedNotes, setSelectedNotes] = useState<ReadonlySet<string>>(NO_NOTES);
+  const selectAllRef = useRef<SelectAllSnapshot | null>(null);
   const [toolLocked, setToolLocked] = useState(false);
   const [inkSelection, setInkSelection] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedFrame, setSelectedFrame] = useState<string | null>(null);
   const [editingFrame, setEditingFrame] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogMode | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [toast, setToast] = useState<{ readonly id: number; readonly text: string; readonly action?: ToastAction } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
@@ -766,8 +787,8 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
 
   const state = useBoardState(boardId, restoreCamera, onFocusEvent, onWorkspaceChange);
   const { board, client } = state;
-  const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote });
-  live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote };
+  const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes });
+  live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes };
 
   const showToast = useCallback((text: string, action?: ToastAction, ms = TOAST_MS) => {
     if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
@@ -822,19 +843,22 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   }, [hideToast]);
 
   /**
-   * Deletes everything selected at once: ink, frames and edges are undoable (⌘Z); a sticky note resolves on the
+   * Deletes everything selected at once: ink, frames and edges are undoable (⌘Z); sticky notes resolve on the
    * server (there is no mark delete); cards leave the board at once and can be brought back for `CARD_UNDO_MS`,
-   * after which `DELETE /v1/cards/:id` goes out.
+   * after which `DELETE /v1/cards/:id` goes out. Right after ⌘A, every frame goes too.
    */
   const deleteSelection = useCallback((): boolean => {
-    const { selection: cardIds, selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, selectedNote: noteKeySel, state: s } = live.current;
+    const { selection: cardIds, selectedFrame: frameId, inkSelection: inkIds, selectedEdge: edge, selectedNotes: noteKeys, state: s } = live.current;
     const present = s.present();
-    const noteId = noteKeySel === null ? undefined : findNote(present.marks, noteKeySel)?.id;
-    let next = frameId ? deleteFrame(present, frameId) : present;
+    const all = selectAllRef.current;
+    const everything = all !== null && all.cards === cardIds && all.ink === inkIds && all.notes === noteKeys;
+    const loneFrame = frameId ? [frameId] : [];
+    const frameIds = everything ? present.frames.map((f) => f.id) : loneFrame;
+    const noteIds = present.marks.filter((m) => m.status !== "resolved" && noteKeys.has(noteKey(m))).map((m) => m.id);
+    let next = resolveNotes(frameIds.reduce((b, id) => deleteFrame(b, id), present), noteKeys);
     if (inkIds.size > 0) next = deleteInk(next, inkIds);
     const cut = edge ? present.edges.find((e) => e.id === edge) : undefined;
     if (cut) next = { ...next, edges: next.edges.filter((e) => e.id !== cut.id) };
-    if (noteId) next = { ...next, marks: next.marks.map((m) => (m.id === noteId ? { ...m, status: "resolved" } : m)) };
     const cards = new Set([...cardIds].filter((id) => present.cards.some((c) => c.id === id)));
     // Arrows glued to a deleted card stay; only their binding goes (frames and shapes unbind on commit).
     const unbound = cards.size > 0 ? resolveBindings({ ...next, cards: next.cards.filter((c) => !cards.has(c.id)) }) : next;
@@ -842,15 +866,16 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     if (next === present && cards.size === 0) return false;
     if (next !== present) s.commitBoard(next);
     if (cut) void s.client.patchIncomingEdges(cut.to, next.edges);
-    if (noteId && !noteId.startsWith("local-")) void s.client.resolveMark(noteId);
+    for (const id of noteIds) if (!id.startsWith("local-")) void s.client.resolveMark(id);
     if (cards.size > 0) {
       s.deleteCardsLater(present, cards);
       cardDeleteRef.current = { present: s.present(), committed: next !== present };
       setEngaged((id) => (id !== null && cards.has(id) ? null : id));
       showToast(cards.size === 1 ? "Deleted 1 card" : `Deleted ${cards.size} cards`, { label: "Undo", onClick: undoCardDelete }, CARD_UNDO_MS);
     }
+    selectAllRef.current = null;
     setSelection(new Set());
-    setSelectedNote(null);
+    setSelectedNotes(NO_NOTES);
     setSelectedFrame(null);
     setInkSelection(new Set());
     setSelectedEdge(null);
@@ -936,8 +961,16 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
 
   const selectAll = useCallback(() => {
     const present = live.current.state.present();
-    setSelection(new Set(present.cards.map((c) => c.id)));
-    setInkSelection(new Set(visibleInk(present).map((sh) => sh.id)));
+    const cardFrames = new Map(present.cards.map((c) => [c.id, c.frame]));
+    const all: SelectAllSnapshot = {
+      cards: new Set(present.cards.map((c) => c.id)),
+      ink: new Set(visibleInk(present).map((sh) => sh.id)),
+      notes: new Set(openNoteBoxes(present.marks, cardFrames).map((n) => n.key)),
+    };
+    selectAllRef.current = all;
+    setSelection(all.cards);
+    setInkSelection(all.ink);
+    setSelectedNotes(all.notes);
     setSelectedFrame(null);
     setSelectedEdge(null);
   }, []);
@@ -1011,6 +1044,11 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
           selectAll();
           return;
         }
+        if (lower === "h" && e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          setActivityOpen((open) => !open);
+          return;
+        }
         if (lower === "d" && !e.shiftKey && !e.altKey) {
           e.preventDefault();
           duplicateSelection();
@@ -1026,7 +1064,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       if (e.key === "Escape") {
         setEngaged(null);
         setInspectId(null);
-        setSelectedNote(null);
+        setSelectedNotes(NO_NOTES);
         setSelection(new Set());
         setInkSelection(new Set());
         setSelectedFrame(null);
@@ -1249,8 +1287,12 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       const url = normalizeEmbedUrl(raw);
       if (!url) return;
       const z = cameraRef.current.z;
+      const r = rootRectRef.current;
+      const w = Math.min(EMBED_PX.w, r.width * 0.8) / z;
+      const h = Math.min(EMBED_PX.h, r.height * 0.7) / z;
       const c = viewCenter();
-      const frame = { x: c.x - 210 / z, y: c.y - 80 / z, w: 420 / z, h: 160 / z };
+      const frame = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+      revealFrame(frame);
       const title = new URL(url).hostname;
       const html = embedCardHtml(url);
       const id = newId("embed");
@@ -1259,10 +1301,13 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
         return;
       }
       const ok = await client.createCard(id, { kind: "html", title, content: html, frame }, live.current.state.present().cards.length);
-      showToast(ok ? `Embedded ${title}` : "Embed was rejected");
-      if (ok) await live.current.state.refresh();
+      showToast(ok ? `Embedded ${title} · double-click to interact` : "Embed was rejected");
+      if (ok) {
+        await live.current.state.refresh();
+        setSelection(new Set([id]));
+      }
     },
-    [addLocalCard, client, ingestXUrl, showToast, viewCenter],
+    [addLocalCard, client, ingestXUrl, revealFrame, showToast, viewCenter],
   );
 
   const placeDiagram = useCallback(
@@ -1554,7 +1599,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     }
     setSelectedFrame(id);
     setSelectedEdge(null);
-    setSelectedNote(null);
+    setSelectedNotes(NO_NOTES);
     if (selection.size > 0) setSelection(new Set());
     if (inkSelection.size > 0) setInkSelection(new Set());
     begin({ kind: "frame-move", id, origin: world, base: present, frameBase: frame, moved: false, dx: 0, dy: 0, session: null, frameEl: null, inkEls: [], follow: null });
@@ -1673,9 +1718,10 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     }
     const base = e.shiftKey ? selection : new Set<string>();
     const baseInk = e.shiftKey ? inkSelection : new Set<string>();
+    const baseNotes = e.shiftKey ? selectedNotes : NO_NOTES;
     if (!sameSet(selection, base)) setSelection(base);
     if (!sameSet(inkSelection, baseInk)) setInkSelection(baseInk);
-    begin({ kind: "marquee", origin: world, last: world, moved: false, base, baseInk });
+    begin({ kind: "marquee", origin: world, last: world, moved: false, base, baseInk, baseNotes });
   };
 
   /** Rigging box handle press: resize, rotate, endpoint drag, or curve bend from a pointerdown snapshot. */
@@ -1749,7 +1795,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       note: { text: "", ...noteOffsetAt(card?.frame ?? null, at), ...toneField(noteToneRef.current) },
     };
     state.commitBoard({ ...present, marks: [...present.marks, mark] });
-    setSelectedNote(null);
+    setSelectedNotes(NO_NOTES);
     setFocusMark(mark.id);
     afterCreate();
   };
@@ -1785,7 +1831,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (diveId) return;
-    if (selectedNote) setSelectedNote(null);
+    if (selectedNotes.size > 0 && !e.shiftKey) setSelectedNotes(NO_NOTES);
     const screen = localPoint(e);
     const world = screenToWorld(cameraRef.current, screen);
     const panning = e.button === 1 || e.button === 2 || spaceHeld || tool === "hand";
@@ -1912,8 +1958,10 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
         const hit = selectInMarquee(board.cards, visibleInk(board), rect);
         const nextSel = new Set([...g.base, ...hit.cardIds]);
         const nextInk = new Set([...g.baseInk, ...hit.inkIds]);
+        const nextNotes = new Set([...g.baseNotes, ...notesInRect(board.marks, frames, rect)]);
         if (!sameSet(live.current.selection, nextSel)) setSelection(nextSel);
         if (!sameSet(live.current.inkSelection, nextInk)) setInkSelection(nextInk);
+        if (!sameSet(live.current.selectedNotes, nextNotes)) setSelectedNotes(nextNotes);
         return;
       }
       case "draw": {
@@ -1974,9 +2022,11 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
 
   const finishLasso = (g: Extract<Gesture, { kind: "lasso" }>): void => {
     selectionRef.current?.setLasso(null);
-    const hit = lassoSelect(state.present(), g.points);
+    const present = state.present();
+    const hit = lassoSelect(present, g.points);
     setSelection(new Set(hit.cards));
     setInkSelection(new Set(hit.ink));
+    setSelectedNotes(new Set(notesInLasso(present.marks, frames, g.points)));
   };
 
   const finalizeDraw = (g: Extract<Gesture, { kind: "draw" }>): InkShape => {
@@ -2037,15 +2087,15 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
         const inside = present.frames.findLast((f) => containsPoint(f, g.origin));
         if (inside) {
           setSelectedFrame(inside.id);
-          setSelectedNote(null);
+          setSelectedNotes(NO_NOTES);
           setSelectedEdge(null);
         }
-      } else if (live.current.selection.size === 0 && live.current.inkSelection.size === 0) {
+      } else if (live.current.selection.size === 0 && live.current.inkSelection.size === 0 && live.current.selectedNotes.size === 0) {
         const rect = normalizeRect(g.origin, g.last);
         const touched = present.frames.findLast((f) => intersects(f, rect));
         if (touched) {
           setSelectedFrame(touched.id);
-          setSelectedNote(null);
+          setSelectedNotes(NO_NOTES);
           setSelectedEdge(null);
         }
       }
@@ -2089,6 +2139,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(id)}"]`) ?? null,
       moved: false,
       at,
+      shift: e.shiftKey,
     });
   };
   const noteHeadRef = useRef(noteHeadDown);
@@ -2109,7 +2160,14 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   const finishNoteMove = (g: Extract<Gesture, { kind: "note-move" }>): void => {
     if (!g.moved) {
       const mark = state.present().marks.find((m) => m.id === g.id);
-      setSelectedNote(mark ? noteKey(mark) : g.id);
+      const key = mark ? noteKey(mark) : g.id;
+      if (g.shift) {
+        const next = new Set(live.current.selectedNotes);
+        if (!next.delete(key)) next.add(key);
+        setSelectedNotes(next);
+        return;
+      }
+      setSelectedNotes(new Set([key]));
       setSelectedFrame(null);
       setSelectedEdge(null);
       setSelection(new Set());
@@ -2199,9 +2257,10 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   const onSelectedNoteTone = useCallback(
     (tone: MarkTone) => {
       rememberNoteTone(tone);
-      const { selectedNote: key, state: s } = live.current;
+      const { selectedNotes: keys, state: s } = live.current;
       const present = s.present();
-      const id = key === null ? undefined : findNote(present.marks, key)?.id;
+      const [key] = keys;
+      const id = key === undefined ? undefined : findNote(present.marks, key)?.id;
       const marks = present.marks.map((m) => (m.id === id && m.note && (m.note.tone ?? "default") !== tone ? { ...m, note: { ...m.note, tone } } : m));
       if (marks.some((m, i) => m !== present.marks[i])) s.commitBoard({ ...present, marks });
     },
@@ -2360,10 +2419,26 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   }, []);
 
   const onCloseDive = useCallback(() => setDiveId(null), []);
+  const closeActivity = useCallback(() => setActivityOpen(false), []);
+  /** Restore from the Activity drawer: the board swaps in place, and the restore itself lands on top as a new snapshot. */
+  const onRestoreSnapshot = useCallback(
+    async (snapshot: BoardSnapshot) => {
+      const restored = await live.current.state.restoreSnapshot(snapshot.sha);
+      if (!restored) return showToast("Couldn’t restore that snapshot");
+      setSelection(new Set());
+      setInkSelection(new Set());
+      setSelectedNotes(NO_NOTES);
+      setSelectedFrame(null);
+      setSelectedEdge(null);
+      setEngaged(null);
+      showToast(`Restored snapshot ${snapshot.shortSha}`);
+    },
+    [showToast],
+  );
   const onResolveSelectedNote = useCallback(() => {
-    const { selectedNote: key, state: s } = live.current;
-    const mark = key === null ? undefined : findNote(s.present().marks, key);
-    setSelectedNote(null);
+    const [key] = live.current.selectedNotes;
+    const mark = key === undefined ? undefined : findNote(live.current.state.present().marks, key);
+    setSelectedNotes(NO_NOTES);
     if (mark) onResolve(mark.id);
   }, [onResolve]);
   const onMinimapCamera = useCallback((cam: Camera, commit: boolean) => applyCamera(cam, commit || "hold"), [applyCamera]);
@@ -2417,7 +2492,17 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     w: EDGE_TOOLBAR_GAP_PX * 2,
     h: EDGE_TOOLBAR_GAP_PX * 2,
   };
-  const noteFound = tool === "select" && selectedNote !== null ? findNote(board.marks, selectedNote) : undefined;
+  // One note alone gets its own tone / resolve toolbar; several (or notes in a mixed selection) get Delete.
+  const loneNote = selection.size === 0 && inkSelection.size === 0 && selectedNotes.size === 1 ? [...selectedNotes][0] : undefined;
+  const noteFound = tool === "select" && loneNote !== undefined ? findNote(board.marks, loneNote) : undefined;
+  const notesOnly = tool === "select" && selection.size === 0 && inkSelection.size === 0 && selectedNotes.size > 1;
+  const notesBounds = notesOnly ? unionBounds(openNoteBoxes(board.marks, frames).flatMap((n) => (selectedNotes.has(n.key) ? [n.box] : []))) : null;
+  const notesToolbarAnchor = notesBounds && {
+    x: notesBounds.x * camera.z + camera.x,
+    y: notesBounds.y * camera.z + camera.y,
+    w: notesBounds.w * camera.z,
+    h: notesBounds.h * camera.z,
+  };
   const noteSel = noteFound?.note && noteFound.status !== "resolved" ? noteFound : undefined;
   const noteAt = noteSel ? notePosition(noteSel, frames) : null;
   const noteToolbarAnchor = noteAt && {
@@ -2498,7 +2583,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
                   mark={m}
                   at={at}
                   autoFocus={focusMark === m.id}
-                  selected={selectedNote === noteKey(m)}
+                  selected={selectedNotes.has(noteKey(m))}
                   onInput={onNoteInput}
                   onCommit={onNoteCommit}
                   onResolve={onResolve}
@@ -2551,7 +2636,11 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
             onDelete={deleteSelection}
           />
         )}
-        {!toolbarAnchor && !noteToolbarAnchor && edgeToolbarAnchor && edgeSel && (
+        {!toolbarAnchor && !noteToolbarAnchor && notesToolbarAnchor && (
+          // Delete-only toolbar for several selected notes (the `frame` mode shows just Delete).
+          <SelectionToolbar anchor={notesToolbarAnchor} viewport={viewport} interacting={interacting} cardCount={0} shapes={NO_SHAPES} frame onDelete={deleteSelection} />
+        )}
+        {!toolbarAnchor && !noteToolbarAnchor && !notesToolbarAnchor && edgeToolbarAnchor && edgeSel && (
           <SelectionToolbar
             anchor={edgeToolbarAnchor}
             viewport={viewport}
@@ -2563,7 +2652,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
             onDelete={deleteSelection}
           />
         )}
-        {!toolbarAnchor && !noteToolbarAnchor && !edgeToolbarAnchor && frameToolbarAnchor && (
+        {!toolbarAnchor && !noteToolbarAnchor && !notesToolbarAnchor && !edgeToolbarAnchor && frameToolbarAnchor && (
           <SelectionToolbar anchor={frameToolbarAnchor} viewport={viewport} interacting={interacting} cardCount={0} shapes={NO_SHAPES} frame onDelete={deleteSelection} />
         )}
       </div>
@@ -2583,6 +2672,19 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
         }}
       />
       {tool === "note" && <NoteToneBar tone={noteTone} onTone={rememberNoteTone} />}
+      <button
+        type="button"
+        className="activity-toggle"
+        data-activity-toggle=""
+        title="Activity (⌘⇧H)"
+        aria-label="Activity"
+        aria-expanded={activityOpen}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => setActivityOpen((open) => !open)}
+      >
+        <Icon name="history" size={16} />
+      </button>
+      {activityOpen && <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} />}
       <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />
       {dialog && (
         <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onMermaidCard={placeMermaidCard} onSend={(p) => void sendTextToDiagram(p)} onEmbed={(u) => void embedUrl(u)} />

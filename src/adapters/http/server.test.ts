@@ -992,6 +992,36 @@ describe("adapters/http/server workspace and boards", () => {
     });
   });
 
+  it("lists board snapshots and restores one per board, human-only", async () => {
+    const { base } = await harness();
+    await createRetryFlow(base);
+    expect((await putMd(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
+    expect((await putMd(base, "/v1/cards/spec", { "x-desk-board": "retry-flow" })).status).toBe(200);
+    expect((await putMd(base, "/v1/cards/home")).status).toBe(200);
+    interface History {
+      readonly snapshots: ReadonlyArray<{ readonly sha: string; readonly isHead: boolean }>;
+    }
+    const history = await bodyAs<History>(await call(base, "/v1/board/history?board=retry-flow"));
+    expect(history.snapshots.map((s) => s.isHead)).toEqual([true, false]);
+    expect((await bodyAs<History>(await call(base, "/v1/board/history?limit=1"))).snapshots).toHaveLength(1);
+    const badLimit = await call(base, "/v1/board/history?limit=0");
+    expect(badLimit.status).toBe(400);
+    expect((await bodyAs<ErrorBody>(badLimit)).error.message).toBe("board history query failed validation");
+    const targetSha = history.snapshots[1]?.sha ?? "";
+    const token = await enrollAgent(base, ["read", "write"]);
+    const restore = (init: CallInit) => call(base, "/v1/board/restore?board=retry-flow", { method: "POST", ...init });
+    expect((await restore({ token, json: { targetSha } })).status).toBe(403);
+    expect((await call(base, "/v1/board/history?board=retry-flow", { token })).status).toBe(200);
+    expect(await body(await restore({ json: { targetSha } }))).toEqual({
+      sha: expect.any(String),
+      seq: 3,
+      restoredFrom: targetSha,
+    });
+    expect((await restore({ json: { targetSha: "abcdef1" } })).status).toBe(404);
+    expect((await restore({ json: { targetSha: "HEAD" } })).status).toBe(400);
+    expect((await call(base, "/v1/board/restore", { method: "POST", json: { targetSha } })).status).toBe(404);
+  });
+
   it("keeps project and board deletes human-only and enforces write scope", async () => {
     const { base } = await harness();
     await createRetryFlow(base);

@@ -6,6 +6,7 @@ import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
   AckMarkRequest,
   ApproveRequest,
+  BoardHistoryQuery,
   BoardSnapshotQuery,
   CanvasDrawRequest,
   CardHistoryQuery,
@@ -21,6 +22,7 @@ import {
   PatchFrameRequest,
   PutCardRequest,
   RegisterWebhookRequest,
+  RestoreBoardRequest,
   RevertCardRequest,
   RevokeRequest,
   SetCanvasRequest,
@@ -582,6 +584,14 @@ const drawCanvas = async (ctx: AuthedCtx): Promise<void> =>
 const focusViewport = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.handlers.focusViewport(await readDecoded(ctx, FocusViewportRequest), ctx.caller));
 
+const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
+  const query = decodeOrThrow(BoardHistoryQuery, queryRecord(ctx.url, ["limit"]), "board history query");
+  sendJson(ctx.res, 200, { snapshots: await ctx.handlers.boardHistory(query, ctx.caller) });
+};
+
+const restoreBoard = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.handlers.restoreBoard(await readDecoded(ctx, RestoreBoardRequest), ctx.caller));
+
 const ingestX = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
   sendJson(ctx.res, 200, await ctx.handlers.ingestX(req, ctx.caller));
@@ -1017,6 +1027,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("PUT", "/v1/palette", "human", setPalette),
   authed("PUT", "/v1/board/palette", "human", setPalette),
   authed("PUT", "/v1/board/canvas", "human", setCanvas),
+  authed("POST", "/v1/board/restore", "human", restoreBoard),
   authed("POST", "/v1/marks", "human", createMark),
   authed("PATCH", "/v1/marks/:id", "human", updateMark),
   authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),
@@ -1026,6 +1037,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF)),
   authed("POST", "/mcp", "read", mcp),
   authed("GET", "/v1/board", "read", board),
+  authed("GET", "/v1/board/history", "read", boardHistory),
   authed("GET", "/v1/workspace", "read", workspace),
   authed("GET", "/v1/cards/:id", "read", getCard),
   authed("GET", "/v1/cards/:id/history", "read", cardHistory),

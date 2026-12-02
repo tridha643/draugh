@@ -9,6 +9,7 @@ import {
   snippetId,
   snippetTitle,
   textToDiagramPrompt,
+  toEmbedSrc,
   toWireShapes,
   wireframePrompt,
 } from "./generate";
@@ -56,12 +57,37 @@ describe("web embed", () => {
     expect(normalizeEmbedUrl("")).toBeNull();
   });
 
-  it("escapes the url into a token-only card", () => {
+  it("rewrites YouTube, Vimeo, Loom, and Figma links to their embed players", () => {
+    const yt = "https://www.youtube.com/embed/dQw4w9WgXcQ";
+    expect(toEmbedSrc("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42")).toBe(yt);
+    expect(toEmbedSrc("https://m.youtube.com/watch?v=dQw4w9WgXcQ")).toBe(yt);
+    expect(toEmbedSrc("https://youtu.be/dQw4w9WgXcQ?si=abc")).toBe(yt);
+    expect(toEmbedSrc("https://youtube.com/shorts/dQw4w9WgXcQ")).toBe(yt);
+    expect(toEmbedSrc("https://www.youtube.com/embed/dQw4w9WgXcQ")).toBe(yt);
+    expect(toEmbedSrc("https://vimeo.com/76979871")).toBe("https://player.vimeo.com/video/76979871");
+    expect(toEmbedSrc("https://www.loom.com/share/abc123?sid=1")).toBe("https://www.loom.com/embed/abc123");
+    const figma = "https://www.figma.com/design/KEY/Name?node-id=1-2";
+    expect(toEmbedSrc(figma)).toBe(`https://www.figma.com/embed?embed_host=draugh&url=${encodeURIComponent(figma)}`);
+    expect(toEmbedSrc("https://www.figma.com/board/KEY/Jam")).toContain("figma.com/embed?embed_host=draugh&url=");
+  });
+
+  it("passes every other http(s) URL straight through", () => {
+    expect(toEmbedSrc("https://www.youtube.com/@channel")).toBe("https://www.youtube.com/@channel");
+    expect(toEmbedSrc("https://vimeo.com/channels/staff")).toBe("https://vimeo.com/channels/staff");
+    expect(toEmbedSrc("https://www.figma.com/community")).toBe("https://www.figma.com/community");
+    expect(toEmbedSrc("http://localhost:5173/docs")).toBe("http://localhost:5173/docs");
+  });
+
+  it("renders a full-bleed iframe with an escaped host bar and Open link", () => {
     const html = embedCardHtml('https://www.example.com/p?q="<x>"');
-    expect(html).toContain("<h1>example.com<span");
+    expect(html).toContain("<span>example.com</span>");
+    expect(html).toContain('<iframe src="https://www.example.com/p?q=%22%3Cx%3E%22" title="example.com"');
+    expect(html).toContain("allowfullscreen");
+    expect(html).toContain("data-desk-open>Open ↗</a>");
+    expect(html).toContain("height: 28px");
     expect(html).not.toContain('"<x>"');
-    expect(html).toContain("border-radius: 3px");
     expect(html).not.toMatch(/#[0-9a-f]{3,6}\b/i);
+    expect(embedCardHtml("https://youtu.be/dQw4w9WgXcQ")).toContain('src="https://www.youtube.com/embed/dQw4w9WgXcQ"');
   });
 });
 

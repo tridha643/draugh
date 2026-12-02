@@ -28,6 +28,7 @@ const COUNT_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
   "card.deleted",
   "mark.created",
   "mark.resolved",
+  "board.restored",
 ]);
 
 interface OpenBoard {

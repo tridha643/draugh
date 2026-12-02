@@ -275,7 +275,7 @@ export function shapeBounds(shape: InkShape): Bounds {
     case "text": {
       const lines = shape.text.split("\n");
       const longest = Math.max(...lines.map((l) => l.length));
-      return { x: shape.x, y: shape.y - shape.size, w: longest * shape.size * 0.5, h: shape.size * 1.25 * lines.length };
+      return { x: shape.x, y: shape.y - shape.size, w: longest * shape.size * 0.5, h: shape.size * 1.35 * lines.length };
     }
     default:
       return normalizeRect({ x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 });

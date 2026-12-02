@@ -55,6 +55,8 @@ export type RigLineShape = RigRoughShape & { readonly kind: "line" | "arrow" };
 export interface RigItem {
   readonly id: string;
   readonly frame: Bounds;
+  /** Card kind; `image` cards shrink further and keep their aspect on corner drags. */
+  readonly kind?: string;
 }
 
 export interface RigModifiers {
@@ -70,6 +72,8 @@ export interface RigResult<C extends RigItem, S extends RigShape> {
 export const MIN_SHAPE_SIZE = 24;
 export const MIN_CARD_W = 160;
 export const MIN_CARD_H = 120;
+export const MIN_IMAGE_W = 64;
+export const MIN_IMAGE_H = 48;
 export const SNAP_ANGLE = Math.PI / 12;
 export const NUDGE_STEP = 1;
 export const NUDGE_STEP_SHIFT = 10;
@@ -502,7 +506,8 @@ const isCorner = (h: BoxHandle): boolean => h.length === 2;
 
 /**
  * New box for a handle drag of (dx, dy) in box-local units. Never flips; clamps to `min`.
- * Shift locks the aspect ratio on corners; Alt resizes symmetrically around the start center.
+ * Shift locks the aspect ratio on corners, scaling by whichever axis moved more; Alt resizes symmetrically
+ * around the start center.
  */
 export function resizeBounds(start: Bounds, handle: BoxHandle, dx: number, dy: number, mods: RigModifiers = {}, min: { w: number; h: number } = { w: 0, h: 0 }): Bounds {
   const movesW = handle.includes("w");
@@ -513,7 +518,9 @@ export function resizeBounds(start: Bounds, handle: BoxHandle, dx: number, dy: n
   let w = start.w + (movesE ? dx * k : movesW ? -dx * k : 0);
   let h = start.h + (movesS ? dy * k : movesN ? -dy * k : 0);
   if (mods.shiftKey && isCorner(handle) && start.w > 0 && start.h > 0) {
-    const s = Math.max(w / start.w, h / start.h, min.w / start.w, min.h / start.h);
+    const sw = w / start.w;
+    const sh = h / start.h;
+    const s = Math.max(Math.abs(sw - 1) >= Math.abs(sh - 1) ? sw : sh, min.w / start.w, min.h / start.h);
     w = start.w * s;
     h = start.h * s;
   } else {
@@ -542,15 +549,25 @@ export interface ResizeSelectionResult<C extends RigItem, S extends RigShape> ex
   readonly bounds: Bounds;
 }
 
-/** Smallest allowed box: never below the start size, otherwise 24×24 for shapes or whatever keeps every card ≥ 160×120. */
+/**
+ * Smallest allowed box: never below the start size, otherwise 24×24 for shapes or whatever keeps every card
+ * ≥ 160×120 (image cards ≥ 64×48, so pasted screenshots can shrink).
+ */
 function minimumBox(start: Bounds, cards: readonly RigItem[]): { w: number; h: number } {
   let sx = MIN_SHAPE_SIZE / Math.max(start.w, 1);
   let sy = MIN_SHAPE_SIZE / Math.max(start.h, 1);
   for (const c of cards) {
-    sx = Math.max(sx, MIN_CARD_W / Math.max(c.frame.w, 1));
-    sy = Math.max(sy, MIN_CARD_H / Math.max(c.frame.h, 1));
+    const image = c.kind === "image";
+    sx = Math.max(sx, (image ? MIN_IMAGE_W : MIN_CARD_W) / Math.max(c.frame.w, 1));
+    sy = Math.max(sy, (image ? MIN_IMAGE_H : MIN_CARD_H) / Math.max(c.frame.h, 1));
   }
   return { w: start.w * Math.min(1, sx), h: start.h * Math.min(1, sy) };
+}
+
+/** A lone image card keeps its aspect on corner drags unless Shift frees it; everything else locks only with Shift. */
+export function locksAspect(cards: readonly RigItem[], shapes: readonly RigShape[], shiftKey = false): boolean {
+  const loneImage = shapes.length === 0 && cards.length === 1 && cards[0]?.kind === "image";
+  return loneImage ? !shiftKey : shiftKey;
 }
 
 /** Proportionally resizes every selected card and ink shape from the pointerdown snapshot. */
@@ -564,7 +581,8 @@ export function resizeSelection<C extends RigItem, S extends RigShape>(input: Re
   const { bounds: start, rotation } = frame;
   // Work in the box's local axes so a rotated lone shape resizes along its own edges.
   const local = rotatePoint({ x: pointer.x - startPointer.x, y: pointer.y - startPointer.y }, { x: 0, y: 0 }, -rotation);
-  const next = resizeBounds(start, handle, local.x, local.y, input, minimumBox(start, selCards));
+  const mods = { altKey: input.altKey, shiftKey: locksAspect(selCards, selShapes, input.shiftKey) };
+  const next = resizeBounds(start, handle, local.x, local.y, mods, minimumBox(start, selCards));
   const affine = makeAffine(start, next);
   const textScale = handle === "e" || handle === "w" ? affine.sx : handle === "n" || handle === "s" ? affine.sy : Math.sqrt(affine.sx * affine.sy);
 

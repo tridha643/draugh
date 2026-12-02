@@ -27,6 +27,7 @@ import {
   type CardRecord,
   type MarkId,
 } from "../../domain/board.ts";
+import type { BoardSnapshotSummary } from "../../domain/views.ts";
 import { ConflictError, InternalError } from "../../ports/errors.ts";
 import {
   GitBoardStore,
@@ -64,6 +65,7 @@ const BoardFile = Schema.Struct({
   canvasFrames: Schema.optionalKey(Schema.Array(CanvasFrame)),
 });
 type BoardFile = typeof BoardFile.Type;
+const decodeBoardFile = Schema.decodeUnknownSync(Schema.fromJsonString(BoardFile));
 
 /** Replay record: the card as committed by `sha`; content is re-read from git on replay. */
 const IdempotencyEntry = Schema.Struct({ fingerprint: Schema.String, sha: Schema.String, card: StoredCard });
@@ -192,11 +194,11 @@ const cardFileChanges = (
   current: CardRecord | undefined,
   card: StoredCard,
   content: string,
-): Pick<CommitDelta, "writtenCard" | "removedPaths"> => {
+): Pick<CommitDelta, "writtenCards" | "removedPaths"> => {
   const kindChanged = current !== undefined && current.kind !== card.kind;
   const contentChanged = current === undefined || current.content !== content || kindChanged;
   return {
-    ...(contentChanged ? { writtenCard: { path: cardPath(card), content } } : {}),
+    ...(contentChanged ? { writtenCards: [{ path: cardPath(card), content }] } : {}),
     ...(kindChanged ? { removedPaths: [cardPath(current)] } : {}),
   };
 };
@@ -214,6 +216,29 @@ const parseRevision = (record: string): ReadonlyArray<CardRevision> => {
   if (author === null || baseVersion === null || !Number.isInteger(rev)) return [];
   return [{ sha, rev, label: `v${rev}`, baseVersion, author, message, at }];
 };
+
+const BOARD_LOG_FORMAT = "--format=%H%x1f%an%x1f%aI%x1f%s";
+const decodeBoardCommit = Schema.decodeUnknownOption(
+  Schema.Tuple([Schema.String, InstanceId, Schema.String, Schema.String]),
+);
+
+/** One `git log` line as an Activity entry; commits whose author is not an instance id are skipped. */
+const parseBoardCommit =
+  (head: string) =>
+  (line: string): ReadonlyArray<BoardSnapshotSummary> =>
+    Option.toArray(decodeBoardCommit(line.split("\u001f"))).map(([sha, author, at, message]) => ({
+      sha,
+      shortSha: sha.slice(0, 7),
+      message,
+      author,
+      at,
+      isHead: sha === head,
+    }));
+
+interface WrittenFile {
+  readonly path: string;
+  readonly content: string;
+}
 
 const loadInitialState = async (boardDir: string, boardPath: string, idempotencyPath: string, head: string | null) => {
   const [board, idempotency] = await Promise.all([
@@ -239,7 +264,7 @@ interface CommitDelta {
   readonly contents: ReadonlyMap<string, string>;
   readonly cardsById: ReadonlyMap<CardId, CardRecord>;
   readonly marksById: ReadonlyMap<MarkId, MarkRecord>;
-  readonly writtenCard?: { readonly path: string; readonly content: string };
+  readonly writtenCards?: ReadonlyArray<WrittenFile>;
   readonly removedPaths?: ReadonlyArray<string>;
 }
 
@@ -313,8 +338,8 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
 
     const writeDeltaFiles = (delta: CommitDelta): Promise<void> => {
       const ops: Array<Promise<void>> = [writeJsonPretty(boardPath, delta.board)];
-      if (delta.writtenCard !== undefined) {
-        ops.push(writeAtomicAsync(join(boardDir, delta.writtenCard.path), delta.writtenCard.content));
+      for (const file of delta.writtenCards ?? []) {
+        ops.push(writeAtomicAsync(join(boardDir, file.path), file.content));
       }
       for (const path of delta.removedPaths ?? []) {
         ops.push(rm(join(boardDir, path), { force: true }));
@@ -347,7 +372,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
     /** Writes changed files in parallel, commits them, and swaps in-memory state on success. */
     const commit = (delta: CommitDelta, message: string, author: InstanceId): Effect.Effect<string, InternalError> => {
       const removedPaths = delta.removedPaths ?? [];
-      const changedPaths = delta.writtenCard === undefined ? ["board.json"] : ["board.json", delta.writtenCard.path];
+      const changedPaths = ["board.json", ...(delta.writtenCards ?? []).map((file) => file.path)];
       return Effect.gen(function* () {
         yield* Effect.tryPromise({ try: () => writeDeltaFiles(delta), catch: internal("cannot write board files") });
         yield* runGitCommit(changedPaths, removedPaths, message, author);
@@ -631,6 +656,69 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       );
     };
 
+    const boardHistory = (limit: number): Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError> => {
+      const head = state.head;
+      if (head === null) return Effect.succeed([]);
+      return git("log", `-n${limit}`, BOARD_LOG_FORMAT).pipe(
+        Effect.map((out) => out.split("\n").flatMap(parseBoardCommit(head))),
+      );
+    };
+
+    /** Full SHA of `targetSha` when it names a commit reachable from HEAD, else `null`. */
+    const resolveAncestor = (targetSha: string): Effect.Effect<string | null> =>
+      git("rev-parse", "--verify", "-q", `${targetSha}^{commit}`).pipe(
+        Effect.map((out) => out.trim()),
+        Effect.tap((sha) => git("merge-base", "--is-ancestor", sha, "HEAD")),
+        Effect.orElseSucceed(() => null),
+      );
+
+    /** `board.json` and every card file it lists, as committed at `sha`. */
+    const readSnapshotAt = (sha: string) =>
+      Effect.gen(function* () {
+        const text = yield* git("show", `${sha}:board.json`);
+        const board = yield* Effect.try({
+          try: () => decodeBoardFile(text),
+          catch: internal("cannot decode board.json"),
+        });
+        const files = yield* Effect.forEach(board.cards, (card) =>
+          Effect.map(git("show", `${sha}:${cardPath(card)}`), (content) => ({ card, content })),
+        );
+        return { board, files };
+      });
+
+    /** The snapshot as a forward delta: `seq` and the mark counter never move backwards. */
+    const restoreDelta = (
+      restored: BoardFile,
+      files: ReadonlyArray<{ readonly card: StoredCard; readonly content: string }>,
+    ): CommitDelta => {
+      const board: BoardFile = {
+        ...restored,
+        seq: state.board.seq + 1,
+        markCounter: Math.max(restored.markCounter, state.board.markCounter),
+      };
+      const contents = new Map(files.map(({ card, content }) => [card.id, content]));
+      const kept = new Set(board.cards.map(cardPath));
+      return {
+        board,
+        contents,
+        cardsById: buildCardsIndex(board.cards, contents),
+        marksById: buildMarksIndex(board.marks),
+        writtenCards: files.map(({ card, content }) => ({ path: cardPath(card), content })),
+        removedPaths: state.board.cards.map(cardPath).filter((path) => !kept.has(path)),
+      };
+    };
+
+    const restoreLocked = (targetSha: string, author: InstanceId) =>
+      Effect.gen(function* () {
+        const from = yield* resolveAncestor(targetSha);
+        if (from === null) return null;
+        const { board, files } = yield* readSnapshotAt(from);
+        const delta = restoreDelta(board, files);
+        // Card history needs no reset: the restore commit carries no `Desk-Rev` trailer, so no card log changes.
+        const sha = yield* commit(delta, `restore snapshot ${from.slice(0, 7)}`, author);
+        return { sha, seq: delta.board.seq, restoredFrom: from };
+      });
+
     const snapshot = (): BoardState => {
       if (cachedSnapshot !== null) return cachedSnapshot;
       cachedSnapshot = {
@@ -656,6 +744,8 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       deleteCard: (id, author) => serialized(Effect.suspend(() => deleteLocked(id, author))),
       history: (id, limit) => Effect.suspend(() => history(id, limit)),
       revertCard: (input) => serialized(Effect.suspend(() => revertLocked(input))),
+      boardHistory: (limit) => serialized(Effect.suspend(() => boardHistory(limit))),
+      restoreBoard: (targetSha, author) => serialized(Effect.suspend(() => restoreLocked(targetSha, author))),
       saveMark: (mark) => serialized(Effect.suspend(() => saveMarkLocked(mark))),
       getMark: (id: MarkId) => Effect.sync(() => state.marksById.get(id) ?? null),
       nextMarkId: () => serialized(nextMarkIdLocked),

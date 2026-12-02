@@ -30,6 +30,7 @@ import type {
   XSnapshot,
 } from "../types";
 import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS } from "../types";
+import { toSnapshots, type BoardSnapshot } from "./activity";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, noteSizeWire, noteWire, type NoteSize } from "./notes";
@@ -432,6 +433,7 @@ export const STREAM_EVENT_TYPES = [
   "board.palette",
   "palette.changed",
   "canvas.updated",
+  "board.restored",
   "viewport.focus",
   "workspace.updated",
 ];
@@ -716,6 +718,18 @@ export class DeskClient {
     if (!note) return false;
     const body = { text: note.text, tone: note.tone ?? "default", noteSize: noteSizeWire(note), ...noteWire(mark, frame) };
     return (await this.send(`/v1/marks/${encodeURIComponent(mark.id)}`, "PATCH", body, undefined, keepalive)) !== null;
+  }
+
+  /** `GET /v1/board/history`: board snapshots newest first, or null when offline or rejected. */
+  async boardHistory(limit = 40): Promise<BoardSnapshot[] | null> {
+    const out = await this.send(`/v1/board/history?limit=${limit}`, "GET");
+    return isObj(out) ? toSnapshots(out.snapshots) : null;
+  }
+
+  /** Human-only `POST /v1/board/restore`: brings `targetSha` back as a new snapshot; null when offline or rejected. */
+  async restoreBoard(targetSha: string): Promise<{ readonly sha: string; readonly seq: number } | null> {
+    const out = await this.send("/v1/board/restore", "POST", { targetSha });
+    return isObj(out) && typeof out.sha === "string" ? { sha: out.sha, seq: num(out.seq, 0) } : null;
   }
 
   async resolveMark(id: string): Promise<boolean> {

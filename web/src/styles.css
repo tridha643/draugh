@@ -113,7 +113,8 @@
   --sans: "Instrument Sans", "Geist", system-ui, sans-serif;
   --serif: "Geist Serif", "Newsreader", "Instrument Serif", "Iowan Old Style", Georgia, serif;
   --mono: "IBM Plex Mono", "Geist Mono", ui-monospace, Menlo, monospace;
-  --hand: "Caveat", "Bradley Hand", cursive;
+  /* Human notes and canvas text share the calm UI sans; the red-pen color, not a script face, marks them as human. */
+  --hand: var(--sans);
   --frame-radius: 3px;
   /* Floating overlays: concentric radii (outer = inner + padding). */
   --overlay-radius: 6px;
@@ -491,11 +492,15 @@ button {
 .card[data-engaged] .card-label {
   color: var(--accent);
 }
+/* The <img> fills the body absolutely: as a grid item its percentage size would resolve against an auto row
+   sized by the image itself, so it could never shrink below its natural pixels while the frame resized. */
 .card-body--image {
   display: grid;
   place-items: center;
 }
 .image-card__img {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -760,7 +765,7 @@ h4.x-md__heading {
   max-height: 420px;
 }
 
-/* ── human marks: Caveat is reserved for these ───────────────────────────── */
+/* ── human marks ─────────────────────────────────────────────────────────── */
 
 .ink-text {
   font-family: var(--hand);
@@ -784,7 +789,7 @@ h4.x-md__heading {
   top: 0;
   width: 208px;
   color: var(--ink);
-  font: 400 20px/1.15 var(--hand);
+  font: 400 13.5px/1.45 var(--hand);
   contain: layout style;
   outline: none;
 }
@@ -837,7 +842,7 @@ h4.x-md__heading {
 }
 .mark-note__label {
   color: var(--mark-human);
-  font: 500 18px/1 var(--hand);
+  font: 500 12px/1.2 var(--hand);
 }
 /* Sticky-note paper tones: picked in the Note tool's sub-bar and in a selected note's toolbar, never on the note. */
 .note-tones {
@@ -1024,7 +1029,7 @@ h4.x-md__heading {
   caret-color: var(--mark-human);
   font-family: var(--hand);
   font-weight: 400;
-  line-height: 1.25;
+  line-height: 1.35;
   white-space: pre;
   overflow: hidden;
   resize: none;
@@ -2638,5 +2643,160 @@ h4.x-md__heading {
 @media (prefers-reduced-motion: reduce) {
   .agent-working {
     animation: none;
+  }
+}
+
+/* Activity: a borderless top-right toggle (mirrors .ws-toggle) and a right-side glass drawer of board snapshots. */
+.activity-toggle {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 14;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease, transform 140ms var(--ease-out);
+}
+.activity-toggle:hover,
+.activity-toggle[aria-expanded="true"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.activity-toggle:active {
+  transform: scale(0.96);
+}
+.activity {
+  position: fixed;
+  top: 40px;
+  right: 10px;
+  bottom: 64px;
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  border-radius: var(--overlay-radius);
+  background: var(--glass-strong);
+  box-shadow: var(--overlay-shadow);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  color: var(--ink);
+  font: 400 13px/1.35 var(--sans);
+  overflow: hidden;
+}
+.activity__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 8px 14px;
+}
+.activity__title {
+  font-weight: 500;
+}
+.activity__close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+}
+.activity__close:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.activity__empty {
+  margin: 0;
+  padding: 8px 14px;
+  color: var(--faint);
+}
+.activity__list {
+  flex: 1;
+  margin: 0;
+  padding: 0 6px 8px;
+  list-style: none;
+  overflow-y: auto;
+}
+.activity__item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 8px;
+  border-radius: var(--overlay-inner-radius);
+}
+.activity__item:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.activity__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity__meta {
+  display: flex;
+  grid-column: 1;
+  gap: 6px;
+  min-width: 0;
+  color: var(--faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.activity__author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.activity__sha {
+  font: 400 11px/1.35 var(--mono);
+  color: var(--soft);
+}
+.activity__badge,
+.activity__restore {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  font: 500 11px/1 var(--sans);
+}
+.activity__badge {
+  padding: 4px 6px;
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.activity__restore {
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+.activity__item:hover .activity__restore,
+.activity__restore:focus-visible {
+  opacity: 1;
+}
+.activity__restore:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.activity__restore:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-toggle,
+  .activity__restore {
+    transition: none;
   }
 }

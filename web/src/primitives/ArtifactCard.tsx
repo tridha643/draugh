@@ -57,6 +57,8 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
     if (!host) return;
     const frame = document.createElement("iframe");
     frame.setAttribute("sandbox", "allow-scripts");
+    // Delegated to nested players (web embed cards); the sandbox keeps the card itself opaque-origin.
+    frame.setAttribute("allow", "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write");
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.setAttribute("loading", "lazy");
     frame.title = card.title;

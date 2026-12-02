@@ -28,6 +28,8 @@ import {
 import { MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import type {
   BoardListView,
+  BoardRestoreView,
+  BoardSnapshotSummary,
   CanvasView,
   CardDetailView,
   CardWriteView,
@@ -75,6 +77,16 @@ export type PatchFrameRequest = typeof PatchFrameRequest.Type;
 
 export const CardHistoryQuery = Schema.Struct({ limit: Schema.optionalKey(PageLimit) });
 type CardHistoryQuery = typeof CardHistoryQuery.Type;
+
+const BoardHistoryLimit = Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 100 })));
+
+/** `GET /v1/board/history`: board-level snapshots, newest first (default 40, max 100). */
+export const BoardHistoryQuery = Schema.Struct({ limit: Schema.optionalKey(BoardHistoryLimit) });
+export type BoardHistoryQuery = typeof BoardHistoryQuery.Type;
+
+/** Human-only `POST /v1/board/restore`: brings back the whole board as of `targetSha` in one forward commit. */
+export const RestoreBoardRequest = Schema.Struct({ targetSha: CommitSha });
+export type RestoreBoardRequest = typeof RestoreBoardRequest.Type;
 
 export const RevertCardRequest = Schema.Struct({
   cardId: CardId,
@@ -242,6 +254,7 @@ export const DESK_EVENT_TYPES = [
   "mark.resolved",
   "palette.changed",
   "canvas.updated",
+  "board.restored",
   "viewport.focus",
   "workspace.updated",
 ] as const;
@@ -368,6 +381,9 @@ export interface DeskApiHandlers {
   readonly setPalette: (req: SetPaletteRequest, caller: Caller) => Promise<PaletteView>;
   /** Human-only. */
   readonly setCanvas: (req: SetCanvasRequest, caller: Caller) => Promise<HumanCanvasView>;
+  readonly boardHistory: (query: BoardHistoryQuery, caller: Caller) => Promise<ReadonlyArray<BoardSnapshotSummary>>;
+  /** Human-only. */
+  readonly restoreBoard: (req: RestoreBoardRequest, caller: Caller) => Promise<BoardRestoreView>;
   readonly subscribeEvents: (since: number, caller: Caller) => AsyncIterable<DeskEvent>;
   readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookRecord>;
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
@@ -487,6 +503,8 @@ export const openApiDocument = (): OpenApiSpec => ({
     },
     "/v1/palette": { put: op("human", "Switch the active surface palette (light, peach, black, night)") },
     "/v1/board/canvas": { put: op("human", "Replace the human canvas shapes and grouping frames") },
+    "/v1/board/history": { get: op("read", "Board snapshots (git commits) newest first; ?limit= up to 100") },
+    "/v1/board/restore": { post: op("human", "Restore the whole board to a snapshot in a new commit; agents get 403") },
     "/v1/cards/{id}": {
       get: op("read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
       put: op("write", "Write a card with If-Match + Idempotency-Key after silent ds:validate"),

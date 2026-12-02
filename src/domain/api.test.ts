@@ -5,6 +5,7 @@ import {
   AckMarkRequest,
   ApproveRequest,
   BoardSnapshotQuery,
+  BoardHistoryQuery,
   CardHistoryQuery,
   CreateMarkRequest,
   UpdateMarkRequest,
@@ -21,6 +22,7 @@ import {
   PutCardRequest,
   ReadCardOpts,
   RegisterWebhookRequest,
+  RestoreBoardRequest,
   RevertCardRequest,
   RevokeRequest,
   SetPaletteRequest,
@@ -66,6 +68,8 @@ const HANDLER_NAMES = [
   "connectCards",
   "drawCanvas",
   "focusViewport",
+  "boardHistory",
+  "restoreBoard",
 ] as const satisfies ReadonlyArray<keyof DeskApiHandlers>;
 const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)[number]> extends never ? true : false =
   true;
@@ -73,7 +77,7 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(27);
+    expect(new Set(HANDLER_NAMES).size).toBe(29);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -126,6 +130,12 @@ describe("domain/api", () => {
     expect(Schema.decodeUnknownSync(CardHistoryQuery)({ limit: 50 })).toEqual({ limit: 50 });
     expect(() => Schema.decodeUnknownSync(CardHistoryQuery)({ limit: 51 })).toThrow();
     expect(() => Schema.decodeUnknownSync(CardHistoryQuery)({ limit: 0 })).toThrow();
+    expect(Schema.decodeUnknownSync(BoardHistoryQuery)({ limit: 100 })).toEqual({ limit: 100 });
+    expect(Schema.decodeUnknownSync(BoardHistoryQuery)({ limit: 1 })).toEqual({ limit: 1 });
+    expect(() => Schema.decodeUnknownSync(BoardHistoryQuery)({ limit: 101 })).toThrow();
+    expect(() => Schema.decodeUnknownSync(BoardHistoryQuery)({ limit: 0 })).toThrow();
+    expect(Schema.decodeUnknownSync(RestoreBoardRequest)({ targetSha: "abc1234" })).toEqual({ targetSha: "abc1234" });
+    expect(() => Schema.decodeUnknownSync(RestoreBoardRequest)({ targetSha: "HEAD~1" })).toThrow();
 
     const revert = { cardId: "hero", targetSha: "abc1234", idempotencyKey: "r1" };
     expect(Schema.decodeUnknownSync(RevertCardRequest)(revert)).toEqual(revert);
@@ -243,6 +253,7 @@ describe("domain/api", () => {
       "mark.resolved",
       "palette.changed",
       "canvas.updated",
+      "board.restored",
       "viewport.focus",
       "workspace.updated",
     ]);
@@ -279,6 +290,8 @@ describe("domain/api", () => {
       "DELETE /v1/boards/{id} human",
       "PUT /v1/palette human",
       "PUT /v1/board/canvas human",
+      "GET /v1/board/history read",
+      "POST /v1/board/restore human",
       "GET /v1/cards/{id} read",
       "PUT /v1/cards/{id} write",
       "DELETE /v1/cards/{id} human",

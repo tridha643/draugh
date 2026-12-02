@@ -1,5 +1,6 @@
 import { Context, type Effect } from "effect";
 import type { CardRevision, PatchFrameRequest } from "../domain/api.ts";
+import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
 import type {
   AgentPrimitive,
   BaseVersion,
@@ -58,6 +59,16 @@ export interface GitBoardStoreShape {
   ) => Effect.Effect<{ readonly deleted: boolean; readonly seq: number }, InternalError>;
   readonly history: (id: CardId, limit: number) => Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError>;
   readonly revertCard: (input: RevertCardInput) => Effect.Effect<CardRecord | null, ConflictError | InternalError>;
+  /** Board-level commits, newest first, at most `limit`; empty before the first commit. */
+  readonly boardHistory: (limit: number) => Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError>;
+  /**
+   * Rewrites the board to its state at `targetSha` in one forward commit (`seq` keeps climbing);
+   * `null` when `targetSha` is not in this board's history.
+   */
+  readonly restoreBoard: (
+    targetSha: string,
+    author: InstanceId,
+  ) => Effect.Effect<BoardRestoreView | null, InternalError>;
   /** Inserts or replaces a mark and assigns it the next `seq`. */
   readonly saveMark: (mark: Omit<MarkRecord, "seq">) => Effect.Effect<MarkRecord, InternalError>;
   readonly getMark: (id: MarkId) => Effect.Effect<MarkRecord | null, InternalError>;

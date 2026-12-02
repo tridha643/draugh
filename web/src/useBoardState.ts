@@ -404,6 +404,16 @@ export function useBoardState(
   const flushDeletesRef = useRef(flushCardDeletes);
   flushDeletesRef.current = flushCardDeletes;
 
+  /** Sends every pending edit first, restores `sha` on the server, then swaps in the restored board (fresh ⌘Z history). */
+  const restoreSnapshot = useCallback(async (sha: string) => {
+    flushRef.current(false);
+    flushDeletesRef.current();
+    await canvasChainRef.current;
+    const restored = await client.restoreBoard(sha);
+    if (restored) await reload();
+    return restored;
+  }, [client, reload]);
+
   useEffect(() => {
     const onHide = (): void => {
       flushRef.current(true);
@@ -446,6 +456,7 @@ export function useBoardState(
     restoreCards,
     addTransientCard,
     reload,
+    restoreSnapshot,
     /** Merge the server board in place; SSE never echoes this browser's own writes back to it. */
     refresh: refreshRemote,
   };

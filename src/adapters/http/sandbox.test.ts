@@ -25,7 +25,7 @@ import {
 const MAIN_ORIGIN = "http://desk.tail1234.ts.net:4242";
 
 describe("adapters/http/sandbox sandboxCsp", () => {
-  it("allows only inline + allowlisted scripts, no network reads, and main-origin media", () => {
+  it("allows only inline + allowlisted scripts, no network reads, main-origin media, and http(s) embeds", () => {
     const directives = new Map(
       sandboxCsp(MAIN_ORIGIN)
         .split("; ")
@@ -37,6 +37,7 @@ describe("adapters/http/sandbox sandboxCsp", () => {
     expect(directives.get("img-src")).toContain(MAIN_ORIGIN);
     expect(directives.get("media-src")).toContain(MAIN_ORIGIN);
     expect(directives.get("connect-src")).toBe("'none'");
+    expect(directives.get("frame-src")).toBe("https: http:");
     expect(CDN_ALLOWLIST).toEqual([
       "https://cdn.jsdelivr.net",
       "https://unpkg.com",

@@ -103,26 +103,59 @@ export function normalizeEmbedUrl(raw: string): string | null {
   }
 }
 
-/** ds:validate-clean link card: tokens only, 4px rhythm, 3px frame, serif 400; opens via the desk:open bridge. */
+const YOUTUBE_HOSTS = new Set(["youtube.com", "m.youtube.com", "youtube-nocookie.com"]);
+const FIGMA_KINDS = new Set(["file", "design", "proto", "board"]);
+const VIMEO_ID = /^\d+$/;
+
+const youtubeId = (url: URL, path: readonly string[]): string | null => {
+  if (url.hostname.replace(/^www\./, "") === "youtu.be") return path[0] ?? null;
+  if (path[0] === "watch") return url.searchParams.get("v");
+  return path[0] === "shorts" || path[0] === "embed" || path[0] === "live" ? (path[1] ?? null) : null;
+};
+
+/**
+ * The iframe URL for a pasted link: YouTube, Vimeo, Loom, and Figma share links become their player / embed
+ * URLs; every other http(s) URL loads as-is (sites that refuse framing still get the card's Open ↗ link).
+ */
+export function toEmbedSrc(href: string): string {
+  const url = new URL(href);
+  const host = url.hostname.replace(/^www\./, "");
+  const path = url.pathname.split("/").filter(Boolean);
+  const yt = YOUTUBE_HOSTS.has(host) || host === "youtu.be" ? youtubeId(url, path) : null;
+  if (yt) return `https://www.youtube.com/embed/${encodeURIComponent(yt)}`;
+  if (host === "vimeo.com" && VIMEO_ID.test(path[0] ?? "")) return `https://player.vimeo.com/video/${path[0]}`;
+  if (host === "loom.com" && path[0] === "share" && path[1]) return `https://www.loom.com/embed/${encodeURIComponent(path[1])}`;
+  if (host === "figma.com" && FIGMA_KINDS.has(path[0] ?? "")) return `https://www.figma.com/embed?embed_host=draugh&url=${encodeURIComponent(url.toString())}`;
+  return url.toString();
+}
+
+const EMBED_ALLOW = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen";
+
+/**
+ * Live web embed: a full-bleed iframe under a slim 28px bar with the host and an Open ↗ escape hatch for sites
+ * that refuse framing. The sandbox bridge turns the link click into `desk:open`; offline `srcdoc` cards post it
+ * themselves. `strict-origin` sends only the sandbox origin, which YouTube's player requires.
+ */
 export function embedCardHtml(href: string): string {
   const url = new URL(href);
   const host = escapeHtml(url.hostname.replace(/^www\./, ""));
   const safe = escapeHtml(url.toString());
-  const path = escapeHtml(url.pathname === "/" ? "" : url.pathname);
+  const src = escapeHtml(toEmbedSrc(href));
   return `<!doctype html>
 <style>
-  main { display: grid; gap: 8px; padding: 20px; margin: 0; color: var(--ink); background: var(--screen); border: 1px solid var(--rule); border-radius: 3px; }
-  p { margin: 0; font-family: "IBM Plex Mono", ui-monospace, monospace; font-weight: 400; font-size: 11px; color: var(--faint); }
-  h1 { margin: 0; font-family: "Geist Serif", "Newsreader", serif; font-weight: 400; font-size: 24px; text-wrap: balance; }
-  a { font-family: "Instrument Sans", system-ui, sans-serif; font-weight: 400; color: var(--soft); text-wrap: pretty; word-break: break-all; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: var(--desk-surface); }
+  header { display: flex; flex: none; align-items: center; gap: 8px; height: 28px; padding: 0 10px; box-sizing: border-box; border-bottom: 1px solid var(--desk-rule); font: 400 12px/1 "Instrument Sans", system-ui, sans-serif; color: var(--desk-soft); }
+  header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header a { color: var(--desk-soft); text-decoration: none; white-space: nowrap; }
+  header a:hover { color: var(--desk-ink); }
+  iframe { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: var(--desk-ground); }
 </style>
-<main>
-  <p>Web embed</p>
-  <h1>${host}${path ? `<span style="color: var(--faint)">${path}</span>` : ""}</h1>
-  <a href="${safe}" data-desk-open>${safe}</a>
-</main>
+<header><span>${host}</span><a href="${safe}" target="_blank" rel="noopener" data-desk-open>Open ↗</a></header>
+<iframe src="${src}" title="${host}" allow="${EMBED_ALLOW}" allowfullscreen referrerpolicy="strict-origin"></iframe>
 <script>
   document.querySelector("[data-desk-open]").addEventListener("click", (e) => {
+    if (window.desk) return;
     e.preventDefault();
     parent.postMessage({ type: "desk:open", href: e.currentTarget.href }, "*");
   });

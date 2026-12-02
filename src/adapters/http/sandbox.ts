@@ -16,7 +16,7 @@ export const CDN_ALLOWLIST = [
 
 /**
  * Opaque-origin iframe policy: inline + allowlisted scripts, no network reads (`connect-src 'none'`),
- * and Draugh's main origin for `/a/:id` images and media.
+ * Draugh's main origin for `/a/:id` images and media, and nested http(s) frames for web embed cards.
  */
 export const sandboxCsp = (mainOrigin: string): string =>
   [
@@ -27,6 +27,7 @@ export const sandboxCsp = (mainOrigin: string): string =>
     `img-src ${mainOrigin} data: blob:`,
     `media-src ${mainOrigin} data: blob:`,
     "connect-src 'none'",
+    "frame-src https: http:",
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");

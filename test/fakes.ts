@@ -246,6 +246,29 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
         }),
       );
     }),
+  boardHistory: (limit) =>
+    Effect.sync(() =>
+      [...state.revisions.values()]
+        .flat()
+        .toSorted((x, y) => y.card.seq - x.card.seq)
+        .slice(0, limit)
+        .map((rev) => ({
+          sha: rev.sha,
+          shortSha: rev.sha.slice(0, 7),
+          message: rev.message,
+          author: rev.card.author,
+          at: rev.card.updatedAt,
+          isHead: rev.sha === state.head,
+        })),
+    ),
+  restoreBoard: (targetSha) =>
+    Effect.sync(() => {
+      const known = [...state.revisions.values()].flat().some((rev) => rev.sha === targetSha);
+      if (!known) return null;
+      state.seq += 1;
+      state.head = shaOf(`restore:${targetSha}:${state.seq}`);
+      return { sha: state.head, seq: state.seq, restoredFrom: targetSha };
+    }),
   saveMark: (mark) =>
     Effect.sync(() => {
       state.seq += 1;
