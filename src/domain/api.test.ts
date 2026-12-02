@@ -179,6 +179,25 @@ describe("domain/api", () => {
       tone: "butter",
     });
     expect(() => Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, tone: "neon" })).toThrow();
+    const sized = { ...mark, noteSize: { w: 340, h: 180 } };
+    expect(Schema.decodeUnknownSync(CreateMarkRequest)(sized)).toEqual(sized);
+    for (const noteSize of [
+      { w: 139, h: 180 },
+      { w: 721, h: 180 },
+      { w: 340, h: 63 },
+      { w: 340, h: 901 },
+    ]) {
+      expect(() => Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, noteSize })).toThrow();
+    }
+    expect(Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, noteSize: { w: 140, h: 64 } }).noteSize).toEqual({
+      w: 140,
+      h: 64,
+    });
+    expect(Schema.decodeUnknownSync(UpdateMarkRequest)({ noteSize: { w: 720, h: 900 } })).toEqual({
+      noteSize: { w: 720, h: 900 },
+    });
+    expect(Schema.decodeUnknownSync(UpdateMarkRequest)({ noteSize: null })).toEqual({ noteSize: null });
+    expect(() => Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, noteSize: null })).toThrow();
     expect(Schema.decodeUnknownSync(UpdateMarkRequest)({})).toEqual({});
     const edit = { text: "moved", tone: "sage", anchor: { x: 4, y: 8 }, target: mark.target };
     expect(Schema.decodeUnknownSync(UpdateMarkRequest)(edit)).toEqual(edit);

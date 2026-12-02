@@ -17,6 +17,7 @@ import {
   MarkId,
   MarkTarget,
   MarkTone,
+  NoteSize,
   Palette,
   LINE_ROUTINGS,
   Point,
@@ -175,6 +176,7 @@ type AckMarkRequest = typeof AckMarkRequest.Type;
 export const CreateMarkRequest = Schema.Struct({
   text: MarkText,
   tone: Schema.optionalKey(MarkTone),
+  noteSize: Schema.optionalKey(NoteSize),
   target: MarkTarget,
   anchor: Point,
   strokes: Schema.Array(InkStroke),
@@ -182,10 +184,12 @@ export const CreateMarkRequest = Schema.Struct({
 });
 type CreateMarkRequest = typeof CreateMarkRequest.Type;
 
-/** Human-only: sticky-note edits from the web UI (text, tone, drag position, re-anchoring); omitted keys stay. */
+/** Human-only: sticky-note edits from the web UI (text, tone, size, drag position, re-anchoring); omitted keys stay. */
 export const UpdateMarkRequest = Schema.Struct({
   text: Schema.optionalKey(MarkText),
   tone: Schema.optionalKey(MarkTone),
+  /** `null` clears a manual resize back to the default auto-growing note. */
+  noteSize: Schema.optionalKey(Schema.NullOr(NoteSize)),
   anchor: Schema.optionalKey(Point),
   target: Schema.optionalKey(MarkTarget),
 });

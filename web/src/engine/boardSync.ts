@@ -32,7 +32,7 @@ import type {
 import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS } from "../types";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
-import { isTone, noteOffsetFromWire, noteWire } from "./notes";
+import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, noteSizeWire, noteWire, type NoteSize } from "./notes";
 
 export { FALLBACK_BOARD };
 
@@ -180,13 +180,19 @@ function wireOffset(v: Loose, cardId: string | null): { dx: number; dy: number }
   return noteOffsetFromWire(cardId, { x: num(anchor.x, 0), y: num(anchor.y, 0) }, box);
 }
 
+/** Manual note size: server marks carry `noteSize: { w, h }`, local / fallback notes carry `note.w` / `note.h`. */
+function toNoteSize(v: Loose, note: Loose | null): NoteSize | null {
+  const size = isObj(v.noteSize) ? v.noteSize : note;
+  return size && typeof size.w === "number" && typeof size.h === "number" ? clampNoteSize({ w: size.w, h: size.h }) : null;
+}
+
 function toNote(v: Loose, cardId: string | null): MarkNoteData | undefined {
   const note = isObj(v.note) ? v.note : null;
   const text = note ? str(note.text, "") : optStr(v.text);
   if (text === undefined) return undefined;
   const tone = isTone(note?.tone ?? v.tone) ? ((note?.tone ?? v.tone) as MarkNoteData["tone"]) : undefined;
   const offset = note && typeof note.dx === "number" ? { dx: num(note.dx, 32), dy: num(note.dy, 0) } : wireOffset(v, cardId);
-  return { text, ...offset, ...(tone ? { tone } : {}) };
+  return { text, ...offset, ...(tone ? { tone } : {}), ...noteSizeField(toNoteSize(v, note)) };
 }
 
 function toElement(v: unknown): MarkElement | undefined {
@@ -668,15 +674,16 @@ export class DeskClient {
   async postNote(mark: Mark, frame: Frame | null, keepalive = false): Promise<Mark | null> {
     const note = mark.note;
     if (!note) return null;
-    const body = { text: note.text, ...(note.tone ? { tone: note.tone } : {}), ...noteWire(mark, frame), strokes: [], shapes: [] };
+    const size = noteSizeWire(note);
+    const body = { text: note.text, ...(note.tone ? { tone: note.tone } : {}), ...(size ? { noteSize: size } : {}), ...noteWire(mark, frame), strokes: [], shapes: [] };
     return toMark(await this.send("/v1/marks", "POST", body, { "Idempotency-Key": newKey() }, keepalive));
   }
 
-  /** `PATCH /v1/marks/:id` (human-only) with the note's full text, tone, and position; true on 200. */
+  /** `PATCH /v1/marks/:id` (human-only) with the note's full text, tone, size (`null` clears it), and position; true on 200. */
   async updateNote(mark: Mark, frame: Frame | null, keepalive = false): Promise<boolean> {
     const note = mark.note;
     if (!note) return false;
-    const body = { text: note.text, tone: note.tone ?? "default", ...noteWire(mark, frame) };
+    const body = { text: note.text, tone: note.tone ?? "default", noteSize: noteSizeWire(note), ...noteWire(mark, frame) };
     return (await this.send(`/v1/marks/${encodeURIComponent(mark.id)}`, "PATCH", body, undefined, keepalive)) !== null;
   }
 

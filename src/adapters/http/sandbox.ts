@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { PALETTES, parseCardId, type CardId, type CardKind, type Palette } from "../../domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import { escapeHtml } from "../../domain/views.ts";
+import { CARD_FONT_LINK, RICH_CARD_CSS, renderDiffCard, renderMarkdownCard } from "./rich-card.ts";
 
 /** Script and style CDNs an `/s/:id` card may load from; everything else is blocked by CSP. */
 export const CDN_ALLOWLIST = [
@@ -317,19 +318,37 @@ const injectIntoDocument = (html: string, head: string, body: string): string =>
   return insertAfter(doc, BODY_OPEN_RE, body) ?? `${doc}${body}`;
 };
 
-const cardBody = (card: SandboxCard): string =>
-  card.kind === "html" ? card.content : `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
+const RICH_KINDS: ReadonlySet<CardKind> = new Set(["md", "diff"]);
 
-/** Full `/s/:id` document: palette variables, `#arrow` defs, and the parent bridge around the card. */
-export const renderSandboxDocument = (card: SandboxCard, palette: Palette): string => {
+const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<string> => {
+  if (card.kind === "html") return card.content;
+  if (card.kind === "md") return renderMarkdownCard(card.content, mainOrigin);
+  if (card.kind === "diff") return renderDiffCard(card.content);
+  return `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
+};
+
+/** Instrument Sans and the editorial Markdown / diff sheet, only for the kinds Draugh renders itself. */
+const richHead = (kind: CardKind): string =>
+  RICH_KINDS.has(kind) ? `${CARD_FONT_LINK}<style id="desk-rich">${RICH_CARD_CSS}</style>` : "";
+
+/**
+ * Full `/s/:id` document: palette variables, `#arrow` defs, and the parent bridge around the card. `mainOrigin`
+ * rewrites Markdown `/a/:id` images onto Draugh's main origin, the only image host the sandbox CSP allows.
+ */
+export const renderSandboxDocument = async (
+  card: SandboxCard,
+  palette: Palette,
+  mainOrigin: string,
+): Promise<string> => {
   const head = [
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="desk-palette">${paletteCss(palette)}</style>`,
+    richHead(card.kind),
     `<script>${bridgeJs(card.id)}</script>`,
     `<script>${paletteSwitchJs()}</script>`,
   ].join("");
-  const body = cardBody(card);
+  const body = await cardBody(card, mainOrigin);
   if (card.kind === "html" && HTML_OPEN_RE.test(body)) return injectIntoDocument(body, head, ARROW_DEFS);
   return `<!doctype html><html><head>${head}</head><body>${ARROW_DEFS}${body}</body></html>`;
 };
@@ -363,7 +382,7 @@ const serveCard = async (deps: SandboxServerDeps, url: URL, res: ServerResponse)
   if (id === null) return sendPlain(res, 404, "not found");
   const card = await deps.loadCard(id, url.searchParams.get("rev"));
   if (card === null) return sendPlain(res, 404, "card not found");
-  const html = renderSandboxDocument(card, parsePalette(url.searchParams.get("palette")));
+  const html = await renderSandboxDocument(card, parsePalette(url.searchParams.get("palette")), deps.mainOrigin);
   res.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": Buffer.byteLength(html),

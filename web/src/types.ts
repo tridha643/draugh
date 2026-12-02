@@ -105,6 +105,9 @@ export interface MarkNoteData {
   readonly dy: number;
   /** Sticky-note paper tone; absent means `default`. */
   readonly tone?: MarkTone;
+  /** Manual resize in world units (`noteSize` on the wire); absent means `NOTE_W` wide, growing with its text. */
+  readonly w?: number;
+  readonly h?: number;
 }
 
 /** DOM element picked inside a live HTML card with the inspect tool. */

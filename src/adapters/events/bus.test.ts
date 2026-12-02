@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Fiber, Schema, Stream } from "effect";
+import { Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DeskEvent } from "../../domain/api.ts";
 import { CardId, InstanceId, MarkId } from "../../domain/board.ts";
@@ -26,14 +26,24 @@ const markEvent = (seq: number): DeskEvent =>
   event(seq, { type: "mark.created", instance: human, cardId: null, markId: Schema.decodeSync(MarkId)(`m${seq}`) });
 
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
-const open = (options: EventBusOptions = {}): Promise<EventBusShape> => run(makeEventBus(options));
+const scopes: Scope.Closeable[] = [];
+const openIn = (scope: Scope.Closeable, options: EventBusOptions = {}): Promise<EventBusShape> =>
+  run(makeEventBus(options).pipe(Scope.provide(scope)));
+const open = (options: EventBusOptions = {}): Promise<EventBusShape> => {
+  const scope = Effect.runSync(Scope.make());
+  scopes.push(scope);
+  return openIn(scope, options);
+};
+/** This process's open file descriptors (macOS `/dev/fd`, Linux `/proc/self/fd`). */
+const openFds = (): number => readdirSync(process.platform === "linux" ? "/proc/self/fd" : "/dev/fd").length;
 const publishAll = (bus: EventBusShape, events: ReadonlyArray<DeskEvent>) =>
   run(Effect.forEach(events, bus.publish, { discard: true }));
 const take = (stream: Stream.Stream<DeskEvent>, n: number) => run(Stream.runCollect(Stream.take(stream, n)));
 const seqs = (events: ReadonlyArray<DeskEvent>) => events.map((e) => e.seq);
 
 const dirs: string[] = [];
-afterEach(() => {
+afterEach(async () => {
+  for (const scope of scopes.splice(0)) await run(Scope.close(scope, Exit.void));
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const tempDir = (): string => {
@@ -111,6 +121,24 @@ describe("adapters/events/bus", () => {
     const bus = await open({ bufferSize: 2 });
     await publishAll(bus, [event(1), event(2), event(3)]);
     expect(seqs(await take(bus.subscribe(0, null), 2))).toEqual([2, 3]);
+  });
+
+  it("releases the event log handle after in-flight writes when its scope closes", async () => {
+    const boardDir = tempDir();
+    const scope = Effect.runSync(Scope.make());
+    const before = openFds();
+    const bus = await openIn(scope, { boardDir });
+    await publishAll(bus, [event(1)]);
+    expect(openFds()).toBe(before + 1);
+    const pending = run(bus.publish(event(2)));
+    await run(Scope.close(scope, Exit.void));
+    await pending;
+    expect(openFds()).toBe(before);
+    expect(readFileSync(join(boardDir, "events.ndjson"), "utf8").trim().split("\n")).toHaveLength(2);
+    const idle = Effect.runSync(Scope.make());
+    await openIn(idle, { boardDir: tempDir() });
+    await run(Scope.close(idle, Exit.void));
+    expect(openFds()).toBe(before);
   });
 
   it("persists the event log and feedback cursors under boardDir", async () => {

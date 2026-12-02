@@ -512,13 +512,15 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
       json: {
         text: "",
         tone: "mist",
+        noteSize: { w: 260, h: 96 },
         target: { cardId: null, x: 40, y: 50, w: 0, h: 0 },
         anchor: { x: 40, y: 50 },
         strokes: [],
         shapes: [],
       },
     });
-    const { id } = await bodyAs<{ readonly id: string }>(created);
+    const { id, noteSize } = await bodyAs<{ readonly id: string; readonly noteSize: unknown }>(created);
+    expect(noteSize).toEqual({ w: 260, h: 96 });
     const patched = await call(base, `/v1/marks/${id}`, {
       method: "PATCH",
       json: { text: "brainstorm", tone: "butter", anchor: { x: 90, y: 60 } },
@@ -533,6 +535,18 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     });
     expect((await call(base, "/v1/marks/m999", { method: "PATCH", json: { text: "x" } })).status).toBe(404);
     expect((await call(base, `/v1/marks/${id}`, { method: "PATCH", json: { tone: "neon" } })).status).toBe(400);
+    const resized = await call(base, `/v1/marks/${id}`, { method: "PATCH", json: { noteSize: { w: 340, h: 180 } } });
+    expect(await body(resized)).toMatchObject({ id, text: "brainstorm", noteSize: { w: 340, h: 180 } });
+    const listed = await bodyAs<{
+      readonly items: ReadonlyArray<{ readonly id: string; readonly noteSize?: unknown }>;
+    }>(await call(base, "/v1/marks"));
+    expect(listed.items.find((m) => m.id === id)?.noteSize).toEqual({ w: 340, h: 180 });
+    const tooWide = { method: "PATCH", json: { noteSize: { w: 9000, h: 180 } } } as const;
+    expect((await call(base, `/v1/marks/${id}`, tooWide)).status).toBe(400);
+    const cleared = await bodyAs<Record<string, unknown>>(
+      await call(base, `/v1/marks/${id}`, { method: "PATCH", json: { noteSize: null } }),
+    );
+    expect("noteSize" in cleared).toBe(false);
     const token = await enrollAgent(base, ["read", "write"]);
     expect((await call(base, `/v1/marks/${id}`, { method: "PATCH", token, json: { text: "x" } })).status).toBe(403);
   });

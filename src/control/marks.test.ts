@@ -199,6 +199,33 @@ describe("control/marks createMark tone", () => {
   });
 });
 
+describe("control/marks noteSize", () => {
+  it("stores a manual note size on create only when one is given", async () => {
+    const { run, git } = harness();
+    const sized = await run(createMark({ ...newMark, noteSize: { w: 340, h: 180 } }, humanCaller));
+    expect(sized.noteSize).toEqual({ w: 340, h: 180 });
+    expect((await run(git.shape.getMark(sized.id)))?.noteSize).toEqual({ w: 340, h: 180 });
+    const plain = await run(createMark(newMark, humanCaller));
+    expect("noteSize" in plain).toBe(false);
+    expect(Object.hasOwn((await run(git.shape.getMark(plain.id))) ?? {}, "noteSize")).toBe(false);
+  });
+
+  it("sets, keeps when omitted, and clears with null on update", async () => {
+    const { run, git } = harness({ marks: [makeMark("m1", { seq: 1, text: "old" })] });
+    const sized = await run(updateMark(mid("m1"), { noteSize: { w: 300, h: 120 } }, humanCaller));
+    expect(sized?.noteSize).toEqual({ w: 300, h: 120 });
+    const kept = await run(updateMark(mid("m1"), { text: "new" }, humanCaller));
+    expect(kept).toMatchObject({ text: "new", noteSize: { w: 300, h: 120 } });
+    const cleared = await run(updateMark(mid("m1"), { noteSize: null }, humanCaller));
+    expect(cleared === null || "noteSize" in cleared).toBe(false);
+    const stored = await run(git.shape.getMark(mid("m1")));
+    expect(stored).toMatchObject({ text: "new", seq: 4 });
+    expect(Object.hasOwn(stored ?? {}, "noteSize")).toBe(false);
+    const unsized = await run(updateMark(mid("m1"), { text: "again" }, humanCaller));
+    expect(unsized === null || "noteSize" in unsized).toBe(false);
+  });
+});
+
 describe("control/marks updateMark", () => {
   const floating = { cardId: null, x: 40, y: 50, w: 0, h: 0 };
 

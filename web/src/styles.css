@@ -919,6 +919,61 @@ h4.x-md__heading {
 .mark-note__text::placeholder {
   color: var(--faint);
 }
+/* A manually resized note keeps its box (min-height) and lets the text fill and wrap inside it. */
+.mark-note[data-sized] {
+  display: flex;
+  flex-direction: column;
+}
+.mark-note[data-sized] .mark-note__inner {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.mark-note[data-sized] .mark-note__text {
+  flex: 1 0 auto;
+}
+/* Drag-to-resize: invisible hit strips on the right and bottom edges, a diagonal grip in the corner. */
+.mark-note__resize {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+}
+.mark-note__resize[data-note-resize="e"] {
+  top: 6px;
+  right: -4px;
+  bottom: 10px;
+  width: 8px;
+  cursor: ew-resize;
+}
+.mark-note__resize[data-note-resize="s"] {
+  right: 10px;
+  bottom: -4px;
+  left: 6px;
+  height: 8px;
+  cursor: ns-resize;
+}
+.mark-note__resize[data-note-resize="se"] {
+  right: -3px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  opacity: 0;
+  background:
+    linear-gradient(135deg, transparent 0 52%, var(--faint) 52% 58%, transparent 58% 70%, var(--faint) 70% 76%, transparent 76%);
+  transition: opacity 140ms var(--ease-out);
+}
+.mark-note:hover .mark-note__resize[data-note-resize="se"],
+.mark-note[data-selected] .mark-note__resize[data-note-resize="se"],
+.canvas[data-gesture="note-resize"] .mark-note__resize[data-note-resize="se"] {
+  opacity: 1;
+}
+.canvas[data-gesture="note-resize"] {
+  cursor: nwse-resize;
+}
+.canvas[data-gesture="note-resize"] .mark-note__inner {
+  transition: none;
+}
 .mark-note__resolve {
   margin-left: auto;
   display: grid;
@@ -1354,6 +1409,33 @@ h4.x-md__heading {
 }
 .gen-dialog__field:focus {
   border-color: var(--blue-soft);
+}
+/* Live Pele preview: diagram colors ride the board palette tokens, so a palette switch restyles it without a re-render. */
+.gen-dialog__preview {
+  --pele-bg: transparent;
+  --pele-fg: var(--ink);
+  --pele-muted: var(--soft);
+  --pele-line: var(--soft);
+  --pele-surface: var(--surface);
+  --pele-surface-alt: color-mix(in srgb, var(--rule) 55%, var(--surface));
+  --pele-border: var(--rule);
+  --pele-accent: var(--accent);
+  --pele-font: var(--sans);
+  --pele-font-mono: var(--sans);
+  --pele-radius: 6px;
+  display: flex;
+  justify-content: center;
+  max-height: 240px;
+  margin-top: 8px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  background: var(--ground);
+}
+.gen-dialog__preview svg {
+  max-width: 100%;
+  height: auto;
 }
 .gen-dialog__field::placeholder {
   color: var(--faint);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clampNoteSize,
   clearNoteSpot,
   findNote,
   isTone,
@@ -12,10 +13,16 @@ import {
   NOTE_TONE_KEY,
   NOTE_W,
   noteKeyAction,
+  NOTE_MAX,
+  NOTE_MIN,
   noteOffsetAt,
   noteOffsetFromWire,
   notePosition,
+  noteSizeField,
+  noteSizeOf,
+  noteSizeWire,
   noteWire,
+  resizeNote,
   saveNoteTone,
   tabNoteSpot,
   toneField,
@@ -139,5 +146,46 @@ describe("notes", () => {
     const card = { x: 10 + NOTE_W + 8, y: 0, w: 400, h: 300 };
     expect(tabNoteSpot(at, NOTE_H, [card])).toEqual({ x: 10, y: 20 + NOTE_H + NOTE_GAP });
     expect(tabNoteSpot(at, 140, [card])).toEqual({ x: 10, y: 20 + 140 + NOTE_GAP });
+  });
+});
+
+describe("sticky-note resize", () => {
+  const start = { w: NOTE_W, h: NOTE_H };
+
+  it("drags the right edge for width, the bottom edge for height, and the corner for both", () => {
+    expect(resizeNote(start, "e", { x: 132, y: 90 })).toEqual({ w: 340, h: NOTE_H });
+    expect(resizeNote(start, "s", { x: 132, y: 108 })).toEqual({ w: NOTE_W, h: 180 });
+    expect(resizeNote(start, "se", { x: 132, y: 108 })).toEqual({ w: 340, h: 180 });
+  });
+
+  it("clamps to 140..720 wide and 64..900 tall, rounded to whole world units", () => {
+    expect(NOTE_MIN).toEqual({ w: 140, h: 64 });
+    expect(NOTE_MAX).toEqual({ w: 720, h: 900 });
+    expect(resizeNote(start, "se", { x: -500, y: -500 })).toEqual(NOTE_MIN);
+    expect(resizeNote(start, "se", { x: 5000, y: 5000 })).toEqual(NOTE_MAX);
+    expect(clampNoteSize({ w: 300.6, h: 99.4 })).toEqual({ w: 301, h: 99 });
+  });
+
+  it("world deltas already account for zoom: the same screen drag at 2× moves half as far", () => {
+    const z = 2;
+    expect(resizeNote(start, "e", { x: 264 / z, y: 0 })).toEqual({ w: 340, h: NOTE_H });
+  });
+
+  it("reports a note's footprint and its wire / local size fields", () => {
+    expect(noteSizeOf(undefined)).toEqual(start);
+    expect(noteSizeOf({ w: 340, h: 180 })).toEqual({ w: 340, h: 180 });
+    expect(noteSizeField(null)).toEqual({});
+    expect(noteSizeField({ w: 340, h: 180 })).toEqual({ w: 340, h: 180 });
+    expect(noteSizeWire({})).toBeNull();
+    expect(noteSizeWire({ w: 340 })).toBeNull();
+    expect(noteSizeWire({ w: 340, h: 180 })).toEqual({ w: 340, h: 180 });
+  });
+
+  it("Tab spawns the next note past a widened note's real width", () => {
+    const at = { x: 10, y: 20 };
+    expect(nextNotePosition(at, 340)).toEqual({ x: 10 + 340 + NOTE_GAP, y: 20 });
+    expect(tabNoteSpot(at, 180, [], 340)).toEqual({ x: 10 + 340 + NOTE_GAP, y: 20 });
+    const blocker = { x: 10 + 340 + NOTE_GAP, y: 20, w: 100, h: 100 };
+    expect(tabNoteSpot(at, 180, [blocker], 340)).toEqual({ x: 10, y: 20 + 180 + NOTE_GAP });
   });
 });

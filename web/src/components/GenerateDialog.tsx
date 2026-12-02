@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { normalizeEmbedUrl } from "../engine/generate";
 import { parseDiagram, parseMermaid, type DiagramGraph } from "../engine/mermaid";
+import { renderMermaidSvg } from "../engine/peleMermaid";
 import { parseXUrl } from "../primitives/XPostCard";
 
 export type DialogMode = "mermaid" | "text-to-diagram" | "embed";
@@ -9,11 +10,13 @@ interface GenerateDialogProps {
   readonly mode: DialogMode;
   readonly onClose: () => void;
   readonly onPlace: (graph: DiagramGraph) => void;
+  /** Mermaid source → a live Markdown card whose ```` ```mermaid ```` fence the sandbox renders with Pele. */
+  readonly onMermaidCard: (source: string) => void;
   readonly onSend: (prompt: string) => void;
   readonly onEmbed: (url: string) => void;
 }
 
-const TITLES: Record<DialogMode, string> = { mermaid: "Mermaid to Excalidraw", "text-to-diagram": "Text to diagram", embed: "Web Embed" };
+const TITLES: Record<DialogMode, string> = { mermaid: "Mermaid", "text-to-diagram": "Text to diagram", embed: "Web Embed" };
 
 const PLACEHOLDERS: Record<DialogMode, string> = {
   mermaid: "flowchart TD\n  A[Sketch] --> B{Ready?}\n  B -->|yes| C((Ship))\n  B -- no --> A",
@@ -21,7 +24,7 @@ const PLACEHOLDERS: Record<DialogMode, string> = {
   embed: "https://…",
 };
 
-const IDLE_PRIMARY: Record<DialogMode, string> = { mermaid: "Insert", "text-to-diagram": "Send to agent", embed: "Embed" };
+const IDLE_PRIMARY: Record<DialogMode, string> = { mermaid: "Insert card", "text-to-diagram": "Send to agent", embed: "Embed" };
 
 const describe = (g: DiagramGraph | null): string =>
   g ? `${g.nodes.length} node${g.nodes.length === 1 ? "" : "s"} · ${g.edges.length} edge${g.edges.length === 1 ? "" : "s"}` : "";
@@ -45,15 +48,22 @@ function planFor(mode: DialogMode, text: string, p: GenerateDialogProps): Plan {
     const ok = parseXUrl(trimmed) !== null || normalizeEmbedUrl(trimmed) !== null;
     return { status: embedStatus(text), primary: ok ? { label: "Embed", run: () => p.onEmbed(trimmed) } : null, secondary: null };
   }
-  if (mode === "mermaid") {
-    const g = parseMermaid(text);
-    if (g) return { status: describe(g), primary: { label: "Insert", run: () => p.onPlace(g) }, secondary: null };
-    return { status: trimmed ? "Not a flowchart yet" : "graph / flowchart TD · LR", primary: null, secondary: null };
-  }
+  if (mode === "mermaid") return mermaidPlan(text, p);
   const g = parseDiagram(text);
   const send = trimmed ? { label: "Send to agent", run: () => p.onSend(trimmed) } : null;
   if (g) return { status: `Instant · ${describe(g)}`, primary: { label: "Place on canvas", run: () => p.onPlace(g) }, secondary: send };
   return { status: trimmed ? "Your agent builds it" : "Prompt or arrow shorthand", primary: send, secondary: null };
+}
+
+/** Any diagram Pele renders becomes a card; a flowchart can also be placed as an editable hand-drawn sketch. */
+function mermaidPlan(text: string, p: GenerateDialogProps): Plan {
+  const trimmed = text.trim();
+  const g = parseMermaid(text);
+  const sketch = g ? { label: "Sketch", run: () => p.onPlace(g) } : null;
+  if (renderMermaidSvg(text) === null) {
+    return { status: trimmed ? "Not a diagram yet" : "Any Mermaid diagram", primary: null, secondary: null };
+  }
+  return { status: g ? describe(g) : "Rendered with Pele", primary: { label: "Insert card", run: () => p.onMermaidCard(trimmed) }, secondary: sketch };
 }
 
 /** Compact origin-aware dialog above the dock for Mermaid, Text to diagram and Web Embed. ⌘↵ runs the primary action. */
@@ -79,6 +89,7 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
     };
   }, [onClose]);
   const plan = useMemo(() => planFor(mode, text, props), [mode, text, props]);
+  const preview = useMemo(() => (mode === "mermaid" ? renderMermaidSvg(text) : null), [mode, text]);
 
   const run = (action: Plan["primary"]): void => {
     if (!action) return;
@@ -108,6 +119,7 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
       ) : (
         <textarea ref={fieldRef} className="gen-dialog__field" rows={6} value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
       )}
+      {preview && <div className="gen-dialog__preview" data-pele-preview="" dangerouslySetInnerHTML={{ __html: preview }} />}
       <div className="gen-dialog__foot">
         <span className="gen-dialog__status" role="status">
           {plan.status}

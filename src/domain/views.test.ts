@@ -169,6 +169,8 @@ describe("domain/views", () => {
     });
 
     expect(markSummaryView(makeMark("m9")).textTruncated).toBe(false);
+    expect("noteSize" in view).toBe(false);
+    expect(markSummaryView(makeMark("m6", { noteSize: { w: 340, h: 180 } })).noteSize).toEqual({ w: 340, h: 180 });
     const exact = markSummaryView(makeMark("m8", { text: "y".repeat(MAX_MARK_TEXT) }));
     expect(exact.textTruncated).toBe(false);
     expect(exact.text).toHaveLength(MAX_MARK_TEXT);

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyEvent,
+  DeskClient,
   canvasKey,
   changedEdgeTargets,
   edgeWire,
@@ -256,5 +257,47 @@ describe("edge look over the wire", () => {
     const styled = { id: "a->b", from: "a", to: "b", style: "smooth", routing: "curved", color: "#f43f5e", bend: { x: 1.234, y: -5 } } as const;
     expect(edgeWire(styled)).toEqual({ from: "a", to: "b", style: "smooth", routing: "curved", color: "#f43f5e", bend: { dx: 1.23, dy: -5 } });
     expect(normalizeBoard({ edges: [edgeWire(styled)] }).board.edges[0]?.bend).toEqual({ x: 1.23, y: -5 });
+  });
+});
+
+describe("sticky-note size over the wire", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const captureFetch = (reply: unknown): RequestInit[] => {
+    const calls: RequestInit[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      calls.push(init);
+      return new Response(JSON.stringify(reply), { status: 200 });
+    });
+    return calls;
+  };
+
+  it("reads noteSize from server marks and w/h from local notes, clamped", () => {
+    const sized = toMark({ id: "m7", text: "big", noteSize: { w: 340, h: 180 }, target: { cardId: null, x: 5, y: 6, w: 0, h: 0 }, anchor: { x: 5, y: 6 } });
+    expect(sized?.note).toEqual({ text: "big", dx: 5, dy: 6, w: 340, h: 180 });
+    expect(toMark({ id: "m8", note: { text: "x", dx: 1, dy: 2, w: 9000, h: 10 } })?.note).toEqual({ text: "x", dx: 1, dy: 2, w: 720, h: 64 });
+    expect(toMark({ id: "m9", text: "plain", noteSize: { w: "wide" }, target: { cardId: null, x: 0, y: 0, w: 0, h: 0 }, anchor: { x: 0, y: 0 } })?.note).toEqual({
+      text: "plain",
+      dx: 0,
+      dy: 0,
+    });
+  });
+
+  it("POSTs noteSize only for resized notes and PATCHes it (null clears), round-tripping through toMark", async () => {
+    const reply = { id: "m1", text: "hi", noteSize: { w: 340, h: 180 }, target: { cardId: null, x: 40, y: 50, w: 0, h: 0 }, anchor: { x: 40, y: 50 } };
+    const calls = captureFetch(reply);
+    const client = new DeskClient("http://desk.test");
+    client.online = true;
+    const mark = { id: "local-1", label: "#1", cardId: null, status: "open", note: { text: "hi", dx: 40, dy: 50, w: 340, h: 180 } } as const;
+    const saved = await client.postNote(mark, null);
+    expect(JSON.parse(String(calls[0]?.body))).toMatchObject({ text: "hi", noteSize: { w: 340, h: 180 }, anchor: { x: 40, y: 50 } });
+    expect(saved?.note).toEqual(mark.note);
+    await client.postNote({ ...mark, note: { text: "hi", dx: 40, dy: 50 } }, null);
+    expect("noteSize" in JSON.parse(String(calls[1]?.body))).toBe(false);
+    await client.updateNote({ ...mark, id: "m1" }, null, true);
+    expect(calls[2]).toMatchObject({ method: "PATCH", keepalive: true });
+    expect(JSON.parse(String(calls[2]?.body)).noteSize).toEqual({ w: 340, h: 180 });
+    await client.updateNote({ ...mark, id: "m1", note: { text: "hi", dx: 40, dy: 50 } }, null);
+    expect(JSON.parse(String(calls[3]?.body)).noteSize).toBeNull();
   });
 });

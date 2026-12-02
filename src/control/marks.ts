@@ -56,6 +56,7 @@ export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Typ
     status: "open",
     text: req.text,
     ...(req.tone === undefined ? {} : { tone: req.tone }),
+    ...(req.noteSize === undefined ? {} : { noteSize: req.noteSize }),
     target: req.target,
     anchor: req.anchor,
     strokes: req.strokes,
@@ -68,14 +69,23 @@ export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Typ
   return markSummaryView(saved);
 });
 
+type MarkUpdate = typeof UpdateMarkRequest.Type;
+
+/** `req` merged onto `mark`: omitted keys keep their value and `noteSize: null` drops a manual resize. */
+const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkUpdate): Omit<MarkRecord, "seq"> => {
+  const { noteSize: current, ...base } = { ...mark, ...rest };
+  const size = noteSize === undefined ? current : noteSize;
+  return size == null ? base : { ...base, noteSize: size };
+};
+
 /** Merges a sticky-note edit onto the stored mark; omitted keys keep their current value. */
-export const updateMark = Effect.fn(function* (id: MarkId, req: typeof UpdateMarkRequest.Type, caller: Caller) {
+export const updateMark = Effect.fn(function* (id: MarkId, req: MarkUpdate, caller: Caller) {
   yield* requireHuman(caller, "edit marks");
   if (req.text !== undefined) yield* requireMarkText(req.text);
   const store = yield* GitBoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
-  const saved = yield* store.saveMark({ ...mark, ...req });
+  const saved = yield* store.saveMark(mergeMarkUpdate(mark, req));
   yield* publishEvent("mark.updated", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
   return markSummaryView(saved);
 });

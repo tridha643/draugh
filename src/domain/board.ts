@@ -110,6 +110,16 @@ export const toggledEdges = (edges: ReadonlyArray<Edge>, edge: Edge, connect: bo
 export const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 export type Point = typeof Point.Type;
 
+/** World-unit bounds a human may drag a sticky note to; the web UI clamps to the same box. */
+const NOTE_SIZE_BOUNDS = { w: { minimum: 140, maximum: 720 }, h: { minimum: 64, maximum: 900 } } as const;
+
+/** Manually resized sticky-note box; absent means the note keeps its default width and grows with its text. */
+export const NoteSize = Schema.Struct({
+  w: Schema.Finite.pipe(Schema.check(Schema.isBetween(NOTE_SIZE_BOUNDS.w))),
+  h: Schema.Finite.pipe(Schema.check(Schema.isBetween(NOTE_SIZE_BOUNDS.h))),
+});
+export type NoteSize = typeof NoteSize.Type;
+
 const StrokePoint = Schema.Struct({
   x: Schema.Finite,
   y: Schema.Finite,
@@ -167,6 +177,7 @@ export const MarkRecord = Schema.Struct({
   status: MarkStatus,
   text: Schema.String,
   tone: Schema.optionalKey(MarkTone),
+  noteSize: Schema.optionalKey(NoteSize),
   target: MarkTarget,
   anchor: Point,
   strokes: Schema.Array(InkStroke),

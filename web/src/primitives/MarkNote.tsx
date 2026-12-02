@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Mark, MarkStatus, Point } from "../types";
 import { Icon } from "../components/icons";
-import { elementBadge, noteKeyAction } from "../engine/notes";
+import { elementBadge, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
 
 const STATUS_TEXT: Record<MarkStatus, string> = {
   open: "Open — waiting on an agent",
@@ -26,21 +26,39 @@ interface MarkNoteProps {
   readonly onResolve: (id: string) => void;
   /** Header press: drag to move, release in place to select. */
   readonly onHeadPointerDown: (id: string, e: ReactPointerEvent<HTMLDivElement>) => void;
+  /** Edge or corner handle press: drag resizes the note in world units. */
+  readonly onResizePointerDown: (id: string, edge: NoteResizeEdge, e: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
-function autoGrow(el: HTMLTextAreaElement): void {
+const RESIZE_EDGES: readonly NoteResizeEdge[] = ["e", "s", "se"];
+const RESIZE_LABEL: Record<NoteResizeEdge, string> = { e: "Resize width", s: "Resize height", se: "Resize note" };
+
+export function autoGrow(el: HTMLTextAreaElement): void {
   el.style.height = "auto";
   el.style.height = `${el.scrollHeight}px`;
 }
 
 /**
- * Sticky note: card-anchored margin note or free-floating on the floor. Grows with its text. Enter commits,
- * Shift+Enter adds a line, Tab commits and spawns the next one, Escape leaves. Its tone is picked in the toolbar.
+ * Sticky note: card-anchored margin note or free-floating on the floor. Grows with its text, inside any manual
+ * size dragged from its right edge, bottom edge, or corner. Enter commits, Shift+Enter adds a line, Tab commits
+ * and spawns the next one, Escape leaves. Its tone is picked in the toolbar.
  */
-export const MarkNote = memo(function MarkNote({ mark, at, autoFocus = false, selected = false, onInput, onCommit, onResolve, onHeadPointerDown }: MarkNoteProps): ReactElement | null {
+export const MarkNote = memo(function MarkNote({
+  mark,
+  at,
+  autoFocus = false,
+  selected = false,
+  onInput,
+  onCommit,
+  onResolve,
+  onHeadPointerDown,
+  onResizePointerDown,
+}: MarkNoteProps): ReactElement | null {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const text = mark.note?.text ?? "";
   const tone = mark.note?.tone ?? "default";
+  const w = mark.note?.w;
+  const h = mark.note?.h;
 
   useEffect(() => {
     if (autoFocus) textRef.current?.focus({ preventScroll: true });
@@ -52,15 +70,16 @@ export const MarkNote = memo(function MarkNote({ mark, at, autoFocus = false, se
     if (!el) return;
     if (document.activeElement !== el && el.value !== text) el.value = text;
     autoGrow(el);
-  }, [text]);
+  }, [text, w]);
 
   if (!mark.note || mark.status === "resolved") return null;
   return (
     <div
       className="mark-note"
-      style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)` }}
+      style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)`, width: w, minHeight: h }}
       data-mark-id={mark.id}
       data-tone={tone}
+      data-sized={w !== undefined || undefined}
       data-free={mark.cardId === null || undefined}
       data-selected={selected || undefined}
       tabIndex={-1}
@@ -109,6 +128,16 @@ export const MarkNote = memo(function MarkNote({ mark, at, autoFocus = false, se
           }}
         />
       </div>
+      {RESIZE_EDGES.map((edge) => (
+        <div
+          key={edge}
+          className="mark-note__resize"
+          data-note-resize={edge}
+          role="separator"
+          aria-label={RESIZE_LABEL[edge]}
+          onPointerDown={(e) => onResizePointerDown(mark.id, edge, e)}
+        />
+      ))}
     </div>
   );
 });

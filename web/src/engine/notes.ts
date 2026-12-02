@@ -86,8 +86,45 @@ export function leaderPath(frame: Frame, note: Pick<MarkNoteData, "dx" | "dy">):
   return `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(mx)} ${fmt(from.y)}, ${fmt(mx)} ${fmt(end.y)}, ${fmt(end.x)} ${fmt(end.y)}`;
 }
 
-/** Where Tab drops the next sticky note: aligned to the top edge, `NOTE_GAP` right of this one. */
-export const nextNotePosition = (at: Point): Point => ({ x: at.x + NOTE_W + NOTE_GAP, y: at.y });
+/** Drag-to-resize bounds in world units; the server's `NoteSize` schema enforces the same box. */
+export const NOTE_MIN = { w: 140, h: 64 } as const;
+export const NOTE_MAX = { w: 720, h: 900 } as const;
+
+export interface NoteSize {
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Which edge a resize handle drags: right, bottom, or the bottom-right corner. */
+export type NoteResizeEdge = "e" | "s" | "se";
+
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+/** Rounded to whole world units and held inside `NOTE_MIN`..`NOTE_MAX`. */
+export const clampNoteSize = (size: NoteSize): NoteSize => ({
+  w: Math.round(clamp(size.w, NOTE_MIN.w, NOTE_MAX.w)),
+  h: Math.round(clamp(size.h, NOTE_MIN.h, NOTE_MAX.h)),
+});
+
+/** Size after dragging `edge` by a world-space delta from `start`; the `e` handle keeps height, `s` keeps width. */
+export function resizeNote(start: NoteSize, edge: NoteResizeEdge, delta: Point): NoteSize {
+  const w = edge === "s" ? start.w : start.w + delta.x;
+  const h = edge === "e" ? start.h : start.h + delta.y;
+  return clampNoteSize({ w, h });
+}
+
+/** Footprint of a note: its manual size, else the default width and one-line height. */
+export const noteSizeOf = (note: Pick<MarkNoteData, "w" | "h"> | undefined): NoteSize => ({ w: note?.w ?? NOTE_W, h: note?.h ?? NOTE_H });
+
+/** `w` / `h` fields for a note: present only after a manual resize. */
+export const noteSizeField = (size: NoteSize | null): { w?: number; h?: number } => (size ? { w: size.w, h: size.h } : {});
+
+/** Wire form of a note's manual size (`noteSize`), or `null` when it has none. */
+export const noteSizeWire = (note: Pick<MarkNoteData, "w" | "h">): NoteSize | null =>
+  note.w === undefined || note.h === undefined ? null : { w: note.w, h: note.h };
+
+/** Where Tab drops the next sticky note: aligned to the top edge, `NOTE_GAP` right of this one (`width` wide). */
+export const nextNotePosition = (at: Point, width: number = NOTE_W): Point => ({ x: at.x + width + NOTE_GAP, y: at.y });
 
 const noteBox = (at: Point): Bounds => ({ x: at.x, y: at.y, w: NOTE_W, h: NOTE_H });
 const touches = (a: Bounds, b: Bounds): boolean => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -104,10 +141,11 @@ export function clearNoteSpot(at: Point, taken: readonly Bounds[]): Point {
 
 /**
  * Where Tab drops the next note: right of the current one when that slot is free, else in the first free
- * spot below it. `height` is the current note's real height, which grows with its text.
+ * spot below it. `height` is the current note's real height, which grows with its text; `width` is its
+ * manual width, so a widened note never gets overlapped.
  */
-export function tabNoteSpot(at: Point, height: number, taken: readonly Bounds[]): Point {
-  const right = nextNotePosition(at);
+export function tabNoteSpot(at: Point, height: number, taken: readonly Bounds[], width: number = NOTE_W): Point {
+  const right = nextNotePosition(at, width);
   return isClear(right, taken) ? right : clearNoteSpot({ x: at.x, y: at.y + Math.max(NOTE_H, height) + NOTE_GAP }, taken);
 }
 

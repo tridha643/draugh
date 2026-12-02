@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { open, rename, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Layer, Option, PubSub, Schema, Stream } from "effect";
+import { Effect, Layer, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import { DeskEvent, isEphemeralEvent, type WebhookRecord } from "../../domain/api.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import { BadRequestError } from "../../ports/errors.ts";
@@ -35,7 +35,10 @@ export const isAllowedWebhookUrl = (raw: string): boolean => {
 export const signWebhookBody = (secret: string, body: string): string =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
-/** Coalesces concurrent NDJSON appends onto one persistent async `FileHandle` while preserving durability. */
+/**
+ * Coalesces concurrent NDJSON appends onto one persistent async `FileHandle` while preserving durability.
+ * `close` waits for in-flight writes, then releases the handle.
+ */
 const createLineAppender = (path: string) => {
   let pending: string[] = [];
   let handle: FileHandle | null = null;
@@ -51,7 +54,7 @@ const createLineAppender = (path: string) => {
     await handle.write(batch, null, "utf8");
   };
 
-  return (line: string): Promise<void> => {
+  const append = (line: string): Promise<void> => {
     pending.push(line);
     if (queuedFlush === null) {
       const next = activeWrite.then(flushBatch);
@@ -60,6 +63,13 @@ const createLineAppender = (path: string) => {
     }
     return queuedFlush;
   };
+
+  const close = async (): Promise<void> => {
+    await activeWrite;
+    await handle?.close();
+  };
+
+  return { append, close };
 };
 
 /** Coalesces concurrent atomic file replacements so only the latest snapshot writes to disk. */
@@ -131,7 +141,16 @@ const createRingBuffer = (initial: DeskEvent[], capacity: number) => {
 };
 
 /** Seq-ordered ring buffer + `PubSub` fan-out, per-instance feedback cursors, and signed tailnet webhooks. */
-export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<EventBusShape> =>
+/** The NDJSON log appender, released when the surrounding scope (the layer's runtime) closes; `null` in memory. */
+const openLog = (logPath: string | null) =>
+  logPath === null
+    ? Effect.succeed(null)
+    : Effect.acquireRelease(
+        Effect.sync(() => createLineAppender(logPath)),
+        (appender) => Effect.promise(appender.close),
+      );
+
+export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<EventBusShape, never, Scope.Scope> =>
   Effect.gen(function* () {
     const bufferSize = options.bufferSize ?? DEFAULT_BUFFER_SIZE;
     const doFetch = options.fetchImpl ?? fetch;
@@ -141,7 +160,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
     const cursorsPath = boardDir === null ? null : join(boardDir, "cursors.json");
 
     const ring = createRingBuffer(loadBacklog(logPath, bufferSize), bufferSize);
-    const appendLine = logPath === null ? null : createLineAppender(logPath);
+    const appender = yield* openLog(logPath);
     const writeCursors = cursorsPath === null ? null : createAtomicWriter(cursorsPath);
     const cursors = loadCursors(cursorsPath);
     const webhooks = new Map<string, WebhookRecord>();
@@ -172,7 +191,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
     };
 
     const persistEvent = (event: DeskEvent): Effect.Effect<void> =>
-      appendLine === null ? Effect.void : Effect.promise(() => appendLine(`${JSON.stringify(event)}\n`));
+      appender === null ? Effect.void : Effect.promise(() => appender.append(`${JSON.stringify(event)}\n`));
 
     const subscribe = (since: number): Stream.Stream<DeskEvent> =>
       Stream.unwrap(

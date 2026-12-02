@@ -25,7 +25,23 @@ import type { OverflowAction } from "./components/OverflowMenu";
 import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
-import { clearNoteSpot, findNote, leaderPath, loadNoteTone, noteKey, NOTE_H, NOTE_W, noteOffsetAt, notePosition, saveNoteTone, tabNoteSpot, toneField } from "./engine/notes";
+import {
+  clearNoteSpot,
+  findNote,
+  leaderPath,
+  loadNoteTone,
+  noteKey,
+  NOTE_H,
+  noteOffsetAt,
+  notePosition,
+  noteSizeOf,
+  resizeNote,
+  saveNoteTone,
+  tabNoteSpot,
+  toneField,
+  type NoteResizeEdge,
+  type NoteSize,
+} from "./engine/notes";
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
 import type { PickedElement } from "./engine/bridge";
@@ -45,6 +61,8 @@ import {
   type Camera,
   type Viewport,
 } from "./engine/camera";
+import { mermaidCardMarkdown } from "./engine/peleMermaid";
+import { docCardId, docFileKind, docTitle, pastedDocKind, type DocKind } from "./engine/docCards";
 import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, regionMark, snippetId, snippetTitle, textToDiagramPrompt, wireframePrompt } from "./engine/generate";
 import {
   addFrame,
@@ -124,9 +142,9 @@ import {
 import { ArtifactCard, LOD_ZOOM } from "./primitives/ArtifactCard";
 import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
-import { MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
+import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
-import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
+import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
 import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -255,6 +273,16 @@ type Gesture =
       leaderEl: SVGPathElement | null;
       moved: boolean;
       at: Point;
+    }
+  | {
+      kind: "note-resize";
+      id: string;
+      edge: NoteResizeEdge;
+      origin: Point;
+      /** Note box at press time, in world units. */
+      start: NoteSize;
+      el: HTMLElement | null;
+      size: NoteSize;
     };
 
 /** Open text input: a fresh draft at a world point, or an in-place edit of the `editId` text shape. */
@@ -342,8 +370,6 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-const NOTE_BOX = { w: NOTE_W, h: NOTE_H };
-
 interface ToastAction {
   readonly label: string;
   readonly onClick: () => void;
@@ -354,7 +380,7 @@ function noteObstacles(board: Pick<Board, "cards" | "marks">): Bounds[] {
   const frames = new Map(board.cards.map((c) => [c.id, c.frame]));
   const notes = board.marks.flatMap((m) => {
     const at = m.status === "resolved" ? null : notePosition(m, frames);
-    return at ? [{ ...at, ...NOTE_BOX }] : [];
+    return at ? [{ ...at, ...noteSizeOf(m.note) }] : [];
   });
   return [...board.cards.map((c) => c.frame), ...notes];
 }
@@ -366,7 +392,7 @@ function boardBounds(board: Board): Bounds | null {
   const frames = new Map(board.cards.map((c) => [c.id, c.frame]));
   const notes = board.marks.flatMap((m) => {
     const at = m.status === "resolved" ? null : notePosition(m, frames);
-    return at ? [{ ...at, ...NOTE_BOX }] : [];
+    return at ? [{ ...at, ...noteSizeOf(m.note) }] : [];
   });
   return unionBounds([...board.cards.map((c) => c.frame), ...board.ink.map(shapeBounds), ...notes]);
 }
@@ -1047,6 +1073,19 @@ export function App(): ReactElement {
     s.commitBoard(bringToFront({ ...present, cards: [...present.cards, card] }, new Set([card.id])));
   }, []);
 
+  /** Glides the camera to center `frame` unless it already sits fully in view. */
+  const revealFrame = useCallback(
+    (frame: Bounds) => {
+      const view = viewportWorld();
+      const inView = frame.x >= view.x && frame.y >= view.y && frame.x + frame.w <= view.x + view.w && frame.y + frame.h <= view.y + view.h;
+      if (inView) return;
+      const r = rootRectRef.current;
+      const z = cameraRef.current.z;
+      applyCamera({ z, x: r.width / 2 - (frame.x + frame.w / 2) * z, y: r.height / 2 - (frame.y + frame.h / 2) * z }, true);
+    },
+    [applyCamera, viewportWorld],
+  );
+
   /**
    * ⌘V / Embed of an x.com link: an optimistic "Fetching…" card appears at once in the slot the server will
    * use (right of the rightmost card), centered in view, then the hydrated card with its 2× X shot replaces it.
@@ -1069,13 +1108,7 @@ export function App(): ReactElement {
         frame,
         x: { url, author: { name: handle, handle }, text: "", mediaUrls: [], pending: true },
       };
-      const view = viewportWorld();
-      const inView = frame.x >= view.x && frame.y >= view.y && frame.x + frame.w <= view.x + view.w && frame.y + frame.h <= view.y + view.h;
-      if (!inView) {
-        const r = rootRectRef.current;
-        const z = cameraRef.current.z;
-        applyCamera({ z, x: r.width / 2 - (frame.x + frame.w / 2) * z, y: r.height / 2 - (frame.y + frame.h / 2) * z }, true);
-      }
+      revealFrame(frame);
       if (!client.online) {
         addLocalCard({ ...placeholder, x: { ...placeholder.x!, pending: false } });
         return;
@@ -1089,7 +1122,7 @@ export function App(): ReactElement {
         else if (ids[0]) setSelection(new Set([ids[0]]));
       });
     },
-    [addLocalCard, applyCamera, client, showToast, viewportWorld],
+    [addLocalCard, client, revealFrame, showToast],
   );
 
   // ── insert image (9 / paste / drop) → POST /v1/assets → image card ───────
@@ -1113,30 +1146,43 @@ export function App(): ReactElement {
     [addLocalCard, client, viewCenter],
   );
 
-  /** A pasted HTML / SVG snippet becomes a live `html` card, placed in the first free slot right of view center. */
-  const pasteSnippet = useCallback(
-    async (html: string) => {
+  /**
+   * A pasted or dropped text card (HTML / SVG snippet, Markdown, diff) lands in the first free slot right of
+   * `at` (view center by default). Offline, only HTML renders locally; Markdown and diffs need the server.
+   */
+  const placeTextCard = useCallback(
+    async (card: { readonly id: string; readonly kind: CardKind; readonly title: string; readonly content: string }, at?: Point) => {
       const z = cameraRef.current.z;
       const w = SNIPPET_W_PX / z;
       const h = SNIPPET_H_PX / z;
-      const c = viewCenter();
+      const c = at ?? viewCenter();
       const cards = live.current.state.present().cards;
       let frame = { x: c.x - w / 2, y: c.y - h / 2, w, h };
-      for (let i = 0; i < 8 && cards.some((card) => intersects(card.frame, frame)); i++) frame = { ...frame, x: frame.x + w + SNIPPET_GAP_PX / z };
-      const id = snippetId();
-      const title = snippetTitle(html);
+      for (let i = 0; i < 8 && cards.some((other) => intersects(other.frame, frame)); i++) frame = { ...frame, x: frame.x + w + SNIPPET_GAP_PX / z };
+      revealFrame(frame);
       if (!client.online) {
-        addLocalCard({ id, kind: "html", title, rev: 1, order: "", frame, srcdoc: html });
+        if (card.kind === "html") addLocalCard({ id: card.id, kind: "html", title: card.title, rev: 1, order: "", frame, srcdoc: card.content });
+        else showToast("Offline — card not created");
         return;
       }
-      const ok = await client.createCard(id, { kind: "html", title, content: html, frame }, cards.length);
-      showToast(ok ? `Pasted ${title}` : "Snippet was rejected");
-      if (ok) await live.current.state.refresh();
+      const ok = await client.createCard(card.id, { kind: card.kind, title: card.title, content: card.content, frame }, cards.length);
+      showToast(ok ? `Pasted ${card.title}` : "Card was rejected");
+      if (ok) {
+        await live.current.state.refresh();
+        setSelection(new Set([card.id]));
+      }
     },
-    [addLocalCard, client, showToast, viewCenter],
+    [addLocalCard, client, revealFrame, showToast, viewCenter],
   );
 
-  // Global ⌘V: image file → x.com link → HTML/SVG snippet.
+  /** Pasted text with Markdown or diff structure becomes a live `md` / `diff` card titled by its heading or path. */
+  const placeDocCard = useCallback(
+    (kind: DocKind, content: string, fallbackTitle: string, at?: Point) =>
+      placeTextCard({ id: docCardId(kind), kind, title: docTitle(kind, content, fallbackTitle), content }, at),
+    [placeTextCard],
+  );
+
+  // Global ⌘V: image file → x.com link → HTML/SVG snippet → diff → Markdown.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent): void => {
       if (isEditableTarget(e.target)) return;
@@ -1155,12 +1201,19 @@ export function App(): ReactElement {
       }
       if (looksLikeHtmlSnippet(text)) {
         e.preventDefault();
-        void pasteSnippet(text.trim());
+        const html = text.trim();
+        void placeTextCard({ id: snippetId(), kind: "html", title: snippetTitle(html), content: html });
+        return;
+      }
+      const doc = pastedDocKind(text);
+      if (doc) {
+        e.preventDefault();
+        void placeDocCard(doc, text.trim(), doc === "md" ? "Notes" : "Diff");
       }
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [ingestXUrl, insertImage, pasteSnippet]);
+  }, [ingestXUrl, insertImage, placeDocCard, placeTextCard]);
 
   /** Persists a card → card lineage edge; the server keys edges by their target card. */
   const connectCards = useCallback(
@@ -1211,6 +1264,11 @@ export function App(): ReactElement {
       showToast(`Placed ${graph.nodes.length} nodes · ${graph.edges.length} edges`);
     },
     [showToast, viewCenter],
+  );
+
+  const placeMermaidCard = useCallback(
+    (source: string) => void placeTextCard({ id: docCardId("md"), kind: "md", title: "Mermaid diagram", content: mermaidCardMarkdown(source) }),
+    [placeTextCard],
   );
 
   const sendTextToDiagram = useCallback(
@@ -1808,6 +1866,8 @@ export function App(): ReactElement {
     switch (g.kind) {
       case "note-move":
         return dragNote(g, world);
+      case "note-resize":
+        return dragNoteResize(g, world);
       case "edge-bend":
         return dragEdgeBend(g, world);
       case "move":
@@ -1912,6 +1972,7 @@ export function App(): ReactElement {
     if (g.kind === "lasso") return finishLasso(g);
     if (g.kind === "laser") return;
     if (g.kind === "note-move") return finishNoteMove(g);
+    if (g.kind === "note-resize") return finishNoteResize(g);
     if (g.kind === "edge-bend") return finishEdgeBend(g);
     if (g.kind === "pan") {
       applyCamera(cameraRef.current, true);
@@ -2017,6 +2078,41 @@ export function App(): ReactElement {
     state.commitBoard({ ...present, marks: present.marks.map((m) => (m.id === g.id && m.note ? { ...m, note: { ...m.note, ...offset } } : m)) });
   };
 
+  /** Edge / corner handle press: drag resizes the note (DOM-only until pointerup), clamped to `NOTE_MIN`..`NOTE_MAX`. */
+  const noteResizeDown = (id: string, edge: NoteResizeEdge, e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0 || spaceHeld) return;
+    const mark = state.present().marks.find((m) => m.id === id);
+    const el = worldRef.current?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(id)}"]`) ?? null;
+    if (!mark?.note || !el) return;
+    e.preventDefault();
+    e.stopPropagation();
+    rootRef.current?.setPointerCapture(e.pointerId);
+    const start = { w: mark.note.w ?? el.offsetWidth, h: mark.note.h ?? el.offsetHeight };
+    begin({ kind: "note-resize", id, edge, origin: screenToWorld(cameraRef.current, localPoint(e)), start, el, size: start });
+  };
+  const noteResizeRef = useRef(noteResizeDown);
+  noteResizeRef.current = noteResizeDown;
+  const onNoteResize = useCallback((id: string, edge: NoteResizeEdge, e: ReactPointerEvent<HTMLDivElement>) => noteResizeRef.current(id, edge, e), []);
+
+  const dragNoteResize = (g: Extract<Gesture, { kind: "note-resize" }>, world: Point): void => {
+    g.size = resizeNote(g.start, g.edge, { x: world.x - g.origin.x, y: world.y - g.origin.y });
+    if (!g.el) return;
+    g.el.style.width = `${g.size.w}px`;
+    g.el.style.minHeight = `${g.size.h}px`;
+    g.el.dataset.sized = "";
+    const text = g.el.querySelector("textarea");
+    if (text) autoGrow(text);
+  };
+
+  /** One undoable commit per drag; the changed note PATCHes `noteSize` through the usual note sync (flushed with `keepalive` on reload). */
+  const finishNoteResize = (g: Extract<Gesture, { kind: "note-resize" }>): void => {
+    const present = state.present();
+    const mark = present.marks.find((m) => m.id === g.id);
+    // `size` is only replaced by a pointermove, so a press without a drag leaves the note untouched.
+    if (!mark?.note || g.size === g.start || (mark.note.w === g.size.w && mark.note.h === g.size.h)) return;
+    state.commitBoard({ ...present, marks: present.marks.map((m) => (m === mark && m.note ? { ...m, note: { ...m.note, ...g.size } } : m)) });
+  };
+
   const onNoteInput = useCallback((id: string, text: string) => {
     live.current.state.syncNote(id, text);
   }, []);
@@ -2038,7 +2134,7 @@ export function App(): ReactElement {
       if (at) {
         const tone = mark.note.tone;
         const height = worldRef.current?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(id)}"]`)?.offsetHeight ?? NOTE_H;
-        const spot = tabNoteSpot(at, height, noteObstacles({ cards: present.cards, marks }));
+        const spot = tabNoteSpot(at, height, noteObstacles({ cards: present.cards, marks }), noteSizeOf(mark.note).w);
         const spawned: Mark = {
           id: newId("local"),
           label: nextMarkLabel(marks),
@@ -2254,12 +2350,18 @@ export function App(): ReactElement {
   const onDragOver = (e: ReactDragEvent<HTMLDivElement>): void => {
     if (e.dataTransfer.types.includes("Files")) e.preventDefault();
   };
+  /** Images become image cards; `.md` / `.markdown` files become Markdown cards and `.diff` / `.patch` files diff cards. */
   const onDrop = (e: ReactDragEvent<HTMLDivElement>): void => {
     const files = imageFiles(e.dataTransfer.files);
-    if (files.length === 0) return;
+    const docs = [...e.dataTransfer.files].flatMap((file) => {
+      const kind = docFileKind(file.name);
+      return kind ? [{ file, kind }] : [];
+    });
+    if (files.length === 0 && docs.length === 0) return;
     e.preventDefault();
     const at = screenToWorld(cameraRef.current, localPoint(e));
     files.forEach((f, i) => void insertImage(f, { x: at.x + i * 24, y: at.y + i * 24 }));
+    for (const { file, kind } of docs) void file.text().then((text) => placeDocCard(kind, text, file.name, at));
   };
 
   const effectiveTool: Tool = spaceHeld ? "hand" : tool;
@@ -2285,8 +2387,8 @@ export function App(): ReactElement {
   const noteToolbarAnchor = noteAt && {
     x: noteAt.x * camera.z + camera.x,
     y: noteAt.y * camera.z + camera.y,
-    w: NOTE_BOX.w * camera.z,
-    h: NOTE_BOX.h * camera.z,
+    w: noteSizeOf(noteSel?.note).w * camera.z,
+    h: noteSizeOf(noteSel?.note).h * camera.z,
   };
   const toolbarAnchor = rigBounds && {
     x: rigBounds.x * camera.z + camera.x,
@@ -2358,6 +2460,7 @@ export function App(): ReactElement {
                   onCommit={onNoteCommit}
                   onResolve={onResolve}
                   onHeadPointerDown={onNoteHead}
+                  onResizePointerDown={onNoteResize}
                 />
               ) : null;
             })}
@@ -2436,7 +2539,7 @@ export function App(): ReactElement {
       {tool === "note" && <NoteToneBar tone={noteTone} onTone={rememberNoteTone} />}
       <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />
       {dialog && (
-        <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onSend={(p) => void sendTextToDiagram(p)} onEmbed={(u) => void embedUrl(u)} />
+        <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onMermaidCard={placeMermaidCard} onSend={(p) => void sendTextToDiagram(p)} onEmbed={(u) => void embedUrl(u)} />
       )}
       {toast && (
         <div key={toast.id} className="toast" role="status">

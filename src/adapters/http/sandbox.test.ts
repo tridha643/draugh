@@ -94,31 +94,54 @@ const htmlCard = (content: string, kind: SandboxCard["kind"] = "html"): SandboxC
   content,
 });
 
+const MAIN = "http://127.0.0.1:4242";
+
 describe("adapters/http/sandbox renderSandboxDocument", () => {
-  it("wraps an HTML fragment with palette, bridge, and #arrow defs", () => {
-    const doc = renderSandboxDocument(htmlCard("<main>hi</main>"), "black");
+  it("wraps an HTML fragment with palette, bridge, and #arrow defs", async () => {
+    const doc = await renderSandboxDocument(htmlCard("<main>hi</main>"), "black", MAIN);
     expect(doc).toMatch(/^<!doctype html><html><head><meta charset="utf-8">/);
     expect(doc).toContain("--desk-ground:var(--void)");
     expect(doc).toContain('const cardId = "hero";');
     expect(doc).toContain(`<body>${ARROW_DEFS}<main>hi</main></body>`);
+    expect(doc).not.toContain("desk-rich");
+    expect(doc).not.toContain("Instrument+Sans");
+    expect(doc).toContain("</style><script>");
   });
 
-  it("splices the prelude into a full HTML document", () => {
-    const doc = renderSandboxDocument(
+  it("splices the prelude into a full HTML document", async () => {
+    const doc = await renderSandboxDocument(
       htmlCard('<!doctype html><html lang="en"><head><title>t</title></head><body class="x"><p>a</p></body></html>'),
       "night",
+      MAIN,
     );
     expect(doc).toMatch(/^<!doctype html><html lang="en"><head><meta charset="utf-8">.*<title>t<\/title>/s);
     expect(doc).toContain(`<body class="x">${ARROW_DEFS}<p>a</p>`);
-    const headless = renderSandboxDocument(htmlCard("<html><p>a</p></html>"), "night");
+    const headless = await renderSandboxDocument(htmlCard("<html><p>a</p></html>"), "night", MAIN);
     expect(headless).toMatch(/^<html><head><meta charset="utf-8">.*<\/head><p>a<\/p><\/html><svg/s);
   });
 
-  it("renders non-HTML kinds as escaped text", () => {
-    const doc = renderSandboxDocument(htmlCard("<script>alert('x')</script> & \"q\"", "md"), "light");
+  it("renders Markdown cards as a styled article with Instrument Sans, never raw script", async () => {
+    const doc = await renderSandboxDocument(htmlCard("# Hi\n\n<script>alert('x')</script>", "md"), "peach", MAIN);
+    expect(doc).toContain('<article class="desk-md"><h1 data-markdown="h1">Hi</h1>');
+    expect(doc).toContain('<style id="desk-rich">');
+    expect(doc).toContain("family=Instrument+Sans:wght@400;500;600");
+    expect(doc).not.toContain("<script>alert");
+    expect(doc).toContain(`<body>${ARROW_DEFS}<article`);
+  });
+
+  it("renders diff cards through @pierre/diffs", async () => {
+    const patch = "--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-old\n+new\n";
+    const doc = await renderSandboxDocument(htmlCard(patch, "diff"), "night", MAIN);
+    expect(doc).toContain('<section class="desk-diff"><diffs-container class="desk-diff__file">');
+    expect(doc).toContain('<style id="desk-rich">');
+  });
+
+  it("renders other non-HTML kinds as escaped text", async () => {
+    const doc = await renderSandboxDocument(htmlCard("<script>alert('x')</script> & \"q\"", "shader"), "light", MAIN);
     expect(doc).toContain(
       '<pre class="desk-text">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;q&quot;</pre>',
     );
+    expect(doc).not.toContain("desk-rich");
   });
 });
 
@@ -440,10 +463,12 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
     const html = await res.text();
-    expect(html).toContain("--desk-ground:var(--void)");
+    expect(html).toContain(`<style id="desk-palette">${paletteCss("black")}</style>`);
     expect(html).toContain("<main>hero</main>");
     expect(loads.at(-1)).toEqual(["hero", "3"]);
-    expect(await (await fetch(`${base}/s/hero?palette=bogus`)).text()).toContain("--desk-ground:var(--night)");
+    expect(await (await fetch(`${base}/s/hero?palette=bogus`)).text()).toContain(
+      `<style id="desk-palette">${paletteCss("night")}</style>`,
+    );
   });
 
   it("answers health, 404s, 405s, and hides internal failures", async () => {

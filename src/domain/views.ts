@@ -16,6 +16,7 @@ import type {
   MarkStatus,
   MarkTarget,
   MarkTone,
+  NoteSize,
   Palette,
   Point,
 } from "./board.ts";
@@ -29,6 +30,7 @@ export interface MarkSummaryView {
   readonly text: string;
   readonly textTruncated: boolean;
   readonly tone?: MarkTone;
+  readonly noteSize?: NoteSize;
   readonly target: MarkTarget;
   readonly anchor: Point;
   readonly strokeCount: number;
@@ -147,6 +149,7 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
     text: truncateText(mark.text, MAX_MARK_TEXT),
     textTruncated,
     ...(mark.tone === undefined ? {} : { tone: mark.tone }),
+    ...(mark.noteSize === undefined ? {} : { noteSize: mark.noteSize }),
     target: mark.target,
     anchor: mark.anchor,
     strokeCount: mark.strokes.length,

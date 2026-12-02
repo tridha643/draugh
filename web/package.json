@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "fractional-indexing": "4.0.0",
+    "pele": "1.13.0",
     "perfect-freehand": "1.2.3",
     "react": "19.1.10",
     "react-dom": "19.1.10",
