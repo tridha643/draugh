@@ -38,6 +38,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "since": {
           "type": "integer",
           "minimum": 0,
@@ -61,6 +69,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -95,6 +111,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -273,6 +297,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -381,6 +413,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -417,6 +457,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "cardId": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -475,6 +523,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "refs": {
           "type": "array",
           "items": {
@@ -545,6 +601,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "status": {
           "type": "string",
           "enum": [
@@ -590,6 +654,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "id": {
           "type": "string",
           "pattern": "^m[1-9]\\d{0,11}$",
@@ -619,6 +691,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "id": {
           "type": "string",
           "pattern": "^m[1-9]\\d{0,11}$",
@@ -668,6 +748,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "sourceId": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -767,6 +855,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "from": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -838,6 +934,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "action": {
           "type": "string",
           "enum": [
@@ -944,6 +1048,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
         "cardId": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -982,6 +1094,148 @@
     "annotations": {
       "title": "Focus viewport",
       "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_projects",
+    "title": "List projects",
+    "description": "List every project and board: board id, name, project, settled state, card count, and open mark count. Pass a board id as boardId to any board tool.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "List projects",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_project",
+    "title": "Create project",
+    "description": "Create a project to group boards. Returns the project record.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 80
+                }
+              ],
+              "description": "Project name, 1-80 characters."
+            }
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Project id slug. Omit to derive one from name."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Create project",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_board",
+    "title": "Create board",
+    "description": "Create an empty board in a project. Returns the board summary; pass its id as boardId to write cards on it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Project id from list_projects."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 80
+                }
+              ],
+              "description": "Board name, 1-80 characters."
+            }
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board id slug. Omit to derive one from name."
+        }
+      },
+      "required": [
+        "projectId",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Create board",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "settle_board",
+    "title": "Settle board",
+    "description": "Mark a board settled (done) so it moves under Settled in the human's sidebar, or reopen it with settled: false. Returns the board summary.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "settled": {
+          "type": "boolean",
+          "description": "true settles the board; false reopens it.",
+          "default": true
+        }
+      },
+      "required": [
+        "boardId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Settle board",
+      "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false

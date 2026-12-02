@@ -37,7 +37,7 @@ import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, noteSizeWire,
 export { FALLBACK_BOARD };
 
 const env = import.meta.env as Record<string, string | undefined>;
-const API_BASE = env.VITE_DESK_API ?? "";
+export const API_BASE = env.VITE_DESK_API ?? "";
 
 /** Sandboxed artifact origin (`:4243`). Overridable with VITE_DESK_SANDBOX for tailscale-serve setups. */
 export function sandboxOrigin(): string {
@@ -46,16 +46,32 @@ export function sandboxOrigin(): string {
   return `${location.protocol}//${location.hostname}:4243`;
 }
 
+export const DEFAULT_BOARD_ID = "main";
+
+/** `path` scoped to `board` with `?board=` (or `&board=`); board `main` keeps the bare path. */
+export function boardPath(path: string, board: string): string {
+  if (board === DEFAULT_BOARD_ID) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}board=${encodeURIComponent(board)}`;
+}
+
+/** The board a card belongs to, read off the `?board=` the server puts on non-main card render URLs. */
+export const cardBoard = (card: Pick<Card, "url">): string =>
+  (card.url ? URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") : null) || DEFAULT_BOARD_ID;
+
+/** `GET /v1/cards/:id?raw=1` on the card's own board. */
+export const cardRawUrl = (card: Pick<Card, "id" | "url">): string =>
+  `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, cardBoard(card))}`;
+
 export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Palette, revSha?: string): string {
   const isRemoteBrowser = typeof location !== "undefined" && location.hostname !== "127.0.0.1" && location.hostname !== "localhost";
   const useBrowserOrigin = isRemoteBrowser && (!card.url || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(card.url));
-  const base = !useBrowserOrigin && card.url ? card.url : `${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`;
+  const base = !useBrowserOrigin && card.url ? card.url : boardPath(`${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`, cardBoard(card));
   const params = new URLSearchParams({ palette, rev: revSha ?? String(card.rev) });
   return `${base}${base.includes("?") ? "&" : "?"}${params.toString()}`;
 }
 
-export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl">): string =>
-  card.pngUrl ?? `${API_BASE}/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`;
+export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string =>
+  card.pngUrl ?? `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`, cardBoard(card))}`;
 
 // ── wire normalization (boardListView → local Board) ────────────────────────
 
@@ -200,6 +216,16 @@ function toElement(v: unknown): MarkElement | undefined {
   return { selector: v.selector, tag: str(v.tag, ""), textSnippet: str(v.textSnippet, ""), outerHtmlSnippet: str(v.outerHtmlSnippet, "") };
 }
 
+const ACK_PRECEDENCE: readonly MarkStatus[] = ["seen", "working", "addressed"];
+
+/** An open mark shows its furthest agent ack (`seenBy`): addressed > working > seen > open. */
+function displayedStatus(v: Loose): MarkStatus {
+  const status = pick(v.status, MARK_STATUSES, "open");
+  if (status !== "open" || !isObj(v.seenBy)) return status;
+  const acks = Object.values(v.seenBy);
+  return ACK_PRECEDENCE.findLast((s) => acks.includes(s)) ?? "open";
+}
+
 /** `cardId: null` (or `""`) is a free-floating sticky note. */
 export function toMark(v: unknown): Mark | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
@@ -210,7 +236,7 @@ export function toMark(v: unknown): Mark | null {
     id: v.id,
     label: str(v.label, `#${v.id}`),
     cardId,
-    status: pick(v.status, MARK_STATUSES, "open"),
+    status: displayedStatus(v),
     note: toNote(v, cardId),
     ...(element ? { element } : {}),
   };
@@ -407,6 +433,7 @@ export const STREAM_EVENT_TYPES = [
   "palette.changed",
   "canvas.updated",
   "viewport.focus",
+  "workspace.updated",
 ];
 
 export interface FocusTarget {
@@ -577,10 +604,14 @@ const newKey = (): string => (typeof crypto !== "undefined" && "randomUUID" in c
 export class DeskClient {
   online = false;
 
-  constructor(private readonly base = API_BASE) {}
+  /** Every board route goes to `board`; assets stay shared across boards. */
+  constructor(
+    private readonly base = API_BASE,
+    readonly board = DEFAULT_BOARD_ID,
+  ) {}
 
   private async json(path: string, init?: RequestInit): Promise<unknown> {
-    const res = await fetch(`${this.base}${path}`, { ...init, headers: { ...JSON_HEADERS, ...init?.headers } });
+    const res = await fetch(`${this.base}${boardPath(path, this.board)}`, { ...init, headers: { ...JSON_HEADERS, ...init?.headers } });
     if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path} → ${res.status}`);
     const text = await res.text();
     return text ? (JSON.parse(text) as unknown) : null;
@@ -720,7 +751,7 @@ export class DeskClient {
       onStatus(this.online ? "live" : "offline");
       return () => undefined;
     }
-    const es = new EventSource(`${this.base}/v1/stream?since=${since}`);
+    const es = new EventSource(`${this.base}${boardPath(`/v1/stream?since=${since}`, this.board)}`);
     const handle = (e: MessageEvent<string>): void => {
       const ev = parseStreamMessage(e.type, e.data, e.lastEventId);
       if (ev) onEvent(ev);

@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
-import { toImage } from "../engine/boardSync";
+import { cardRawUrl, toImage } from "../engine/boardSync";
 import type { Card, ImageContent } from "../types";
 
 interface ImageCardProps {
@@ -14,7 +14,7 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected }: Image
   useEffect(() => {
     if (card.image) return;
     let alive = true;
-    fetch(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`)
+    fetch(cardRawUrl(card))
       .then((res) => (res.ok ? res.json() : null))
       .then((detail: { readonly content?: string } | null) => {
         if (alive && detail?.content) setLoaded(toImage(JSON.parse(detail.content) as unknown));
@@ -23,7 +23,7 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected }: Image
     return () => {
       alive = false;
     };
-  }, [card.id, card.rev, card.image]);
+  }, [card.id, card.url, card.rev, card.image]);
 
   const image = card.image ?? loaded;
   const { x, y, w, h } = card.frame;

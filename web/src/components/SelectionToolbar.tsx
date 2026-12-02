@@ -71,6 +71,8 @@ export interface SelectionToolbarProps {
   readonly note?: { readonly tone: MarkTone };
   readonly onNoteTone?: (tone: MarkTone) => void;
   readonly onResolve?: () => void;
+  /** A selected frame: the toolbar shows only Delete. */
+  readonly frame?: boolean;
 }
 
 /** The shared value of a style field across shapes, or undefined when mixed. */
@@ -288,6 +290,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   note,
   onNoteTone,
   onResolve,
+  frame = false,
 }: SelectionToolbarProps): ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 40 });
@@ -330,7 +333,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const showDistribute = itemCount >= 3 && onDistribute !== undefined;
   const showOrder = inkCount > 0 && onReorder !== undefined;
   const showDuplicate = onDuplicate !== undefined && inkCount > 0;
-  const showDelete = onDelete !== undefined && itemCount > 0;
+  const showDelete = onDelete !== undefined && (itemCount > 0 || frame);
   if (!edgeMode && !noteMode && !showStyle && !showAlign && !showOrder && !showDuplicate && !showDelete) return null;
 
   const vw = viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth);

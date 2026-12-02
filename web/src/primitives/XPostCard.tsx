@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
-import { toXPost } from "../engine/boardSync";
+import { cardRawUrl, toXPost } from "../engine/boardSync";
 import { isSafeHref } from "../engine/bridge";
 import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
 import type { Card, XAuthor, XMedia, XPost } from "../types";
@@ -26,7 +26,7 @@ export function useXPost(card: Card): XPost | undefined {
   useEffect(() => {
     if (card.x) return;
     let alive = true;
-    fetch(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`)
+    fetch(cardRawUrl(card))
       .then((res) => (res.ok ? res.json() : null))
       .then((detail: { readonly content?: string } | null) => {
         if (!alive || !detail?.content) return;
@@ -37,7 +37,7 @@ export function useXPost(card: Card): XPost | undefined {
     return () => {
       alive = false;
     };
-  }, [card.id, card.rev, card.x]);
+  }, [card.id, card.url, card.rev, card.x]);
   return card.x ?? loaded;
 }
 

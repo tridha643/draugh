@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { PALETTES, parseCardId, type CardId, type CardKind, type Palette } from "../../domain/board.ts";
+import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import { escapeHtml } from "../../domain/views.ts";
 import { CARD_FONT_LINK, RICH_CARD_CSS, renderDiffCard, renderMarkdownCard } from "./rich-card.ts";
@@ -355,7 +356,7 @@ export const renderSandboxDocument = async (
 
 export interface SandboxServerDeps {
   /** Loads the card bytes at `rev` (a revision number or commit SHA), or the latest when `rev` is null. */
-  readonly loadCard: (id: CardId, rev: string | null) => Promise<SandboxCard | null>;
+  readonly loadCard: (id: CardId, rev: string | null, board: BoardId) => Promise<SandboxCard | null>;
   /** Draugh's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets. */
   readonly mainOrigin: string;
   readonly tailnetOnly: boolean;
@@ -379,8 +380,9 @@ const SANDBOX_PATH_RE = /^\/s\/(?<id>[^/]+)$/;
 const serveCard = async (deps: SandboxServerDeps, url: URL, res: ServerResponse): Promise<void> => {
   const rawId = SANDBOX_PATH_RE.exec(url.pathname)?.groups?.["id"];
   const id = rawId === undefined ? null : parseCardId(rawId);
-  if (id === null) return sendPlain(res, 404, "not found");
-  const card = await deps.loadCard(id, url.searchParams.get("rev"));
+  const board = parseBoardId(url.searchParams.get("board") ?? DEFAULT_BOARD_ID);
+  if (id === null || board === null) return sendPlain(res, 404, "not found");
+  const card = await deps.loadCard(id, url.searchParams.get("rev"), board);
   if (card === null) return sendPlain(res, 404, "card not found");
   const html = await renderSandboxDocument(card, parsePalette(url.searchParams.get("palette")), deps.mainOrigin);
   res.writeHead(200, {

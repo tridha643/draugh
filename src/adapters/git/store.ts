@@ -74,8 +74,17 @@ type IdempotencyFile = typeof IdempotencyFile.Type;
 
 const EMPTY_BOARD: BoardFile = { seq: 0, palette: "night", markCounter: 0, cards: [], edges: [], marks: [] };
 const DEFAULT_FRAME: Frame = { x: 0, y: 0, w: 640, h: 480, zIndex: 0 };
-/** Side files that never belong in board history. */
-const GITIGNORE = ["idempotency.json", "auth.json", "cursors.json", "events.ndjson", "*.tmp", ""].join("\n");
+/** Side files and other boards' storage that never belong in board history. */
+const IGNORED = [
+  "idempotency.json",
+  "auth.json",
+  "cursors.json",
+  "events.ndjson",
+  "workspace.json",
+  "boards/",
+  "*.tmp",
+];
+
 const SHA_HEX_RE = /^[0-9a-f]{40}$/;
 
 interface HistoryCacheEntry {
@@ -110,6 +119,16 @@ const writeJsonPretty = (path: string, value: unknown): Promise<void> =>
 
 const writeJsonCompact = (path: string, value: unknown): Promise<void> =>
   writeAtomicAsync(path, `${JSON.stringify(value)}\n`);
+
+/** Appends whichever `IGNORED` entries an existing `.gitignore` lacks; boards created before workspaces gain them. */
+const ensureGitignore = async (path: string): Promise<void> => {
+  const current = existsSync(path) ? await readFile(path, "utf8") : "";
+  const present = new Set(current.split("\n"));
+  const missing = IGNORED.filter((line) => !present.has(line));
+  if (missing.length === 0) return;
+  const lead = current === "" || current.endsWith("\n") ? current : `${current}\n`;
+  await writeAtomicAsync(path, `${lead}${missing.join("\n")}\n`);
+};
 
 const readJsonFileAsync = async <S extends Schema.Top & { readonly DecodingServices: never }>(
   path: string,
@@ -248,12 +267,13 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
         try: () => mkdir(join(boardDir, "cards"), { recursive: true }),
         catch: internal("cannot create board directory"),
       });
-      if (existsSync(join(boardDir, ".git"))) return;
-      yield* git("init", "-q");
-      yield* git("config", "user.name", "desk");
-      yield* git("config", "user.email", "desk@localhost");
+      if (!existsSync(join(boardDir, ".git"))) {
+        yield* git("init", "-q");
+        yield* git("config", "user.name", "desk");
+        yield* git("config", "user.email", "desk@localhost");
+      }
       yield* Effect.tryPromise({
-        try: () => writeAtomicAsync(join(boardDir, ".gitignore"), GITIGNORE),
+        try: () => ensureGitignore(join(boardDir, ".gitignore")),
         catch: internal("cannot write .gitignore"),
       });
     });

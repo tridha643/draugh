@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Effect, Layer, PubSub, Schema, Stream } from "effect";
+import { Effect, Layer, PubSub, Schema, Scope as EffectScope, Stream } from "effect";
 import { validateDesign, loadTriSiteRules } from "../src/adapters/linter/ds-validate.ts";
 import type { Caller, CaptureStatus, CardRevision, DeskEvent, LintReport, WebhookRecord } from "../src/domain/api.ts";
 import {
@@ -28,6 +28,16 @@ import { EventBus, type EventBusShape } from "../src/ports/events.ts";
 import { GitBoardStore, type CommitCardInput, type GitBoardStoreShape } from "../src/ports/git-store.ts";
 import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
 import { DesignLinter, type DesignLinterShape } from "../src/ports/linter.ts";
+import { WorkspaceStore, type BoardPorts, type WorkspaceStoreShape } from "../src/ports/workspace.ts";
+import {
+  BoardId,
+  ProjectId,
+  seedRegistry,
+  type WorkspaceHandlers,
+  type WorkspaceRegistry,
+} from "../src/domain/workspace.ts";
+import type { DeskPorts } from "../src/control/handlers.ts";
+import { makeWorkspaceHandlers } from "../src/control/workspace.ts";
 
 export const FIXED_NOW = "2026-01-15T10:00:00.000Z";
 
@@ -35,6 +45,8 @@ export const cid = (raw: string): CardId => Schema.decodeSync(CardId)(raw);
 export const mid = (raw: string): MarkId => Schema.decodeSync(MarkId)(raw);
 export const iid = (raw: string): InstanceId => Schema.decodeSync(InstanceId)(raw);
 export const tid = (raw: string): TweetId => Schema.decodeSync(TweetId)(raw);
+export const bid = (raw: string): BoardId => Schema.decodeSync(BoardId)(raw);
+export const pid = (raw: string): ProjectId => Schema.decodeSync(ProjectId)(raw);
 
 export const humanCaller: Caller = { kind: "human", instance: iid("tri@mac"), scopes: new Set(SCOPES) };
 export const agentCaller: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write"]) };
@@ -579,3 +591,64 @@ export const makeEvent = (seq: number, overrides: Partial<Omit<DeskEvent, "seq">
   markId: null,
   ...overrides,
 });
+
+export interface FakeWorkspaceStore {
+  readonly layer: Layer.Layer<WorkspaceStore>;
+  readonly shape: WorkspaceStoreShape;
+  readonly registry: () => WorkspaceRegistry;
+  /** Ports of every board opened and not dropped; reopening a board returns the same ones. */
+  readonly boards: Map<string, BoardPorts>;
+  readonly opened: string[];
+  readonly closed: string[];
+  readonly dropped: string[];
+}
+
+/** In-memory registry plus in-memory per-board git stores and buses. */
+export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FIXED_NOW)): FakeWorkspaceStore => {
+  let registry = seed;
+  const boards = new Map<string, BoardPorts>();
+  const opened: string[] = [];
+  const closed: string[] = [];
+  const dropped: string[] = [];
+  const shape: WorkspaceStoreShape = {
+    read: () => Effect.sync(() => registry),
+    write: (next) =>
+      Effect.sync(() => {
+        registry = next;
+      }),
+    openBoard: (id) =>
+      Effect.gen(function* () {
+        const ports = boards.get(id) ?? { store: makeFakeGitStore().shape, bus: makeFakeEventBus().shape };
+        boards.set(id, ports);
+        opened.push(id);
+        yield* Effect.addFinalizer(() => Effect.sync(() => closed.push(id)));
+        return ports;
+      }),
+    dropBoard: (id) =>
+      Effect.sync(() => {
+        boards.delete(id);
+        dropped.push(id);
+      }),
+  };
+  return {
+    layer: Layer.succeed(WorkspaceStore, shape),
+    shape,
+    registry: () => registry,
+    boards,
+    opened,
+    closed,
+    dropped,
+  };
+};
+
+/** Workspace handlers over fake ports; closing `scope` closes every non-main board, as runtime disposal does. */
+export const runWorkspace = (
+  layer: Layer.Layer<DeskPorts | WorkspaceStore>,
+  getHeldConnections: () => number = () => 0,
+): { readonly workspace: WorkspaceHandlers; readonly scope: EffectScope.Closeable } => {
+  const scope = Effect.runSync(EffectScope.make());
+  const workspace = Effect.runSync(
+    makeWorkspaceHandlers({ getHeldConnections }).pipe(EffectScope.provide(scope), Effect.provide(layer)),
+  );
+  return { workspace, scope };
+};

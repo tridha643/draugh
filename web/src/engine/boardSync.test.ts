@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyEvent,
+  boardPath,
+  cardBoard,
+  cardPngUrl,
+  cardRawUrl,
   DeskClient,
   canvasKey,
   changedEdgeTargets,
@@ -299,5 +303,39 @@ describe("sticky-note size over the wire", () => {
     expect(JSON.parse(String(calls[2]?.body)).noteSize).toEqual({ w: 340, h: 180 });
     await client.updateNote({ ...mark, id: "m1", note: { text: "hi", dx: 40, dy: 50 } }, null);
     expect(JSON.parse(String(calls[3]?.body)).noteSize).toBeNull();
+  });
+});
+
+describe("mark status from agent acks", () => {
+  const mark = (status: string, seenBy?: Record<string, string>) => toMark({ id: "m1", text: "", status, ...(seenBy ? { seenBy } : {}) })?.status;
+
+  it("shows an open mark's furthest ack: addressed > working > seen > open", () => {
+    expect(mark("open")).toBe("open");
+    expect(mark("open", {})).toBe("open");
+    expect(mark("open", { "a@vps": "seen" })).toBe("seen");
+    expect(mark("open", { "a@vps": "working", "b@vps": "seen" })).toBe("working");
+    expect(mark("open", { "a@vps": "seen", "b@vps": "addressed", "c@vps": "working" })).toBe("addressed");
+    expect(mark("open", { "a@vps": "bogus" })).toBe("open");
+  });
+
+  it("keeps a resolved mark resolved whatever its acks say", () => {
+    expect(mark("resolved", { "a@vps": "working" })).toBe("resolved");
+  });
+});
+
+describe("board-scoped urls", () => {
+  it("adds ?board= (or &board=) for every board but main", () => {
+    expect(boardPath("/v1/board", "main")).toBe("/v1/board");
+    expect(boardPath("/v1/board", "retry-flow")).toBe("/v1/board?board=retry-flow");
+    expect(boardPath("/v1/stream?since=4", "retry-flow")).toBe("/v1/stream?since=4&board=retry-flow");
+  });
+
+  it("reads a card's board off its render url and fetches its bytes from that board", () => {
+    const side = { id: "hero", rev: 2, url: "http://127.0.0.1:4243/s/hero?board=retry-flow" };
+    expect(cardBoard(side)).toBe("retry-flow");
+    expect(cardBoard({ url: "http://127.0.0.1:4243/s/hero" })).toBe("main");
+    expect(cardBoard({ url: undefined })).toBe("main");
+    expect(cardRawUrl(side)).toMatch(/\/v1\/cards\/hero\?raw=1&board=retry-flow$/);
+    expect(cardPngUrl({ ...side, pngUrl: undefined })).toMatch(/\/v1\/cards\/hero\?png=1&rev=2&board=retry-flow$/);
   });
 });

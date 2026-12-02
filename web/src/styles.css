@@ -202,35 +202,6 @@ button {
   cursor: cell;
 }
 
-.bayer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  background-repeat: repeat;
-  image-rendering: pixelated;
-  opacity: var(--dither-opacity);
-  pointer-events: none;
-  will-change: transform;
-  contain: strict;
-  transition: opacity 240ms var(--ease-out);
-}
-.bayer--hidden {
-  opacity: 0;
-}
-
-.bayer-gl {
-  position: absolute;
-  inset: 0;
-  image-rendering: pixelated;
-  opacity: 0;
-  pointer-events: none;
-  contain: strict;
-  transition: opacity 240ms var(--ease-out);
-}
-.bayer-gl--ready {
-  opacity: var(--dither-opacity);
-}
-
 .world {
   position: absolute;
   left: 0;
@@ -2110,11 +2081,8 @@ h4.x-md__heading {
 
 /* Reduced motion: preserve subtle opacity/color cues while removing transform motion. */
 @media (prefers-reduced-motion: reduce) {
-  .bayer-gl {
+  .agent-working__dither {
     display: none;
-  }
-  .bayer--hidden {
-    opacity: var(--dither-opacity);
   }
   .status-dot--connecting {
     animation: none;
@@ -2303,5 +2271,334 @@ h4.x-md__heading {
   .gen-btn:active:not(:disabled),
   .rev-pill:active {
     transform: none;
+  }
+}
+
+/* Projects and boards rail: a glass panel on the left, collapsed to one toggle button. */
+.ws-toggle,
+.ws-rail {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 14;
+  border: 0;
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
+  border-radius: var(--overlay-radius);
+  color: var(--ink);
+}
+.ws-toggle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--soft);
+  cursor: pointer;
+  transition: color 120ms ease, transform 140ms var(--ease-out);
+}
+.ws-toggle:active {
+  transform: scale(0.96);
+}
+.ws-rail {
+  bottom: 64px;
+  width: 236px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--overlay-pad);
+  font: 400 13px/1.3 var(--sans);
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+.ws-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 8px 8px;
+  border-bottom: 1px solid var(--rule);
+}
+.ws-brand {
+  flex: 1;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.ws-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: 6px;
+  scrollbar-width: thin;
+}
+.ws-icon-btn,
+.ws-text-btn {
+  display: inline-grid;
+  place-items: center;
+  height: 24px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ws-icon-btn {
+  width: 24px;
+  padding: 0;
+}
+.ws-text-btn {
+  padding: 0 6px;
+  font: 400 11px/1 var(--sans);
+}
+.ws-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ws-icon-btn:focus-visible,
+.ws-text-btn:focus-visible,
+.ws-toggle:focus-visible,
+.ws-board__open:focus-visible,
+.ws-project__toggle:focus-visible,
+.ws-settled__toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ws-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--overlay-inner-radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 13px/1 var(--sans);
+  outline: none;
+}
+.ws-project + .ws-project {
+  margin-top: 6px;
+}
+.ws-project__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  padding-right: 2px;
+}
+.ws-project__toggle,
+.ws-settled__toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  font: 500 11px/1 var(--sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+.ws-project__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-chevron {
+  display: inline-grid;
+  place-items: center;
+  color: var(--faint);
+  transition: rotate 140ms var(--ease-out);
+}
+.ws-chevron[data-collapsed] {
+  rotate: -90deg;
+}
+.ws-project__actions {
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.ws-board__actions {
+  align-items: center;
+}
+.ws-project__row:hover .ws-project__actions,
+.ws-project__row:focus-within .ws-project__actions {
+  opacity: 1;
+}
+.ws-boards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ws-board {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  border-radius: var(--overlay-inner-radius);
+  transition: background-color 120ms ease;
+}
+.ws-board[data-editing] {
+  padding: 2px 0;
+}
+.ws-board[data-active] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.ws-board[data-active]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.ws-board__open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ws-board[data-settled] .ws-board__open {
+  color: var(--soft);
+}
+.ws-board__name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-board__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--faint);
+  font: 400 11px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.ws-board__marks {
+  min-width: 16px;
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--mark-human) 16%, transparent);
+  color: var(--mark-human);
+  text-align: center;
+}
+/* Hover swaps a board's counts for its actions, so the name keeps the row's full width otherwise. */
+.ws-board__actions {
+  display: none;
+  padding-right: 2px;
+}
+.ws-board:hover .ws-board__actions,
+.ws-board:focus-within .ws-board__actions {
+  display: flex;
+}
+.ws-board:hover .ws-board__count,
+.ws-board:focus-within .ws-board__count {
+  display: none;
+}
+.ws-empty {
+  margin: 2px 0 4px;
+  padding: 0 12px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.ws-settled {
+  margin-top: 2px;
+}
+.ws-toast {
+  top: 52px;
+}
+@media (hover: hover) {
+  .ws-icon-btn:hover:not(:disabled),
+  .ws-text-btn:hover {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+    color: var(--ink);
+  }
+  .ws-toggle:hover {
+    color: var(--ink);
+  }
+  .ws-board:not([data-active]):hover,
+  .ws-project__toggle:hover,
+  .ws-settled__toggle:hover {
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+}
+@media (max-width: 640px) {
+  .ws-rail {
+    bottom: 112px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-rail,
+  .ws-chevron,
+  .ws-toggle {
+    transition-property: opacity;
+    transform: none;
+  }
+}
+
+/* An agent is busy with this card: the Bayer-8 wave over it, a hairline accent outline, and a pill. */
+.agent-working {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  border-radius: var(--frame-radius);
+  background: color-mix(in srgb, var(--dither) 8%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  pointer-events: none;
+  contain: strict;
+  animation: agent-working-in 200ms var(--ease-out);
+}
+.agent-working__dither {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  opacity: min(calc(var(--dither-opacity) * 2.5), 0.26);
+}
+.agent-working__pill {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ground);
+  font: 500 10px/1 var(--mono);
+  letter-spacing: 0.04em;
+  scale: calc(1 / max(var(--z, 1), 0.5));
+  transform-origin: top right;
+}
+@keyframes agent-working-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-working {
+    animation: none;
   }
 }

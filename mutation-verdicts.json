@@ -1,4 +1,15 @@
 {
   "schema_version": "1",
-  "verdicts": []
+  "verdicts": [
+    {
+      "review_key": "2379dcdcf9db6295",
+      "verdict": "equivalent",
+      "note": "Schema.brand(\"ProjectId\") only tags the static type; the brand name never reaches decoding, error messages, or JSON schema."
+    },
+    {
+      "review_key": "174b5a7a7d5ae72d",
+      "verdict": "equivalent",
+      "note": "Schema.brand(\"BoardId\") only tags the static type; the brand name never reaches decoding, error messages, or JSON schema."
+    }
+  ]
 }

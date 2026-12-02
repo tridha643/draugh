@@ -30,11 +30,11 @@ import { requireScope } from "./feedback.ts";
 import { ingestXPosts } from "./ingest.ts";
 import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
 
-type DeskPorts = GitBoardStore | CaptureService | XHydrator | DesignLinter | AuthStore | EventBus;
+export type DeskPorts = GitBoardStore | CaptureService | XHydrator | DesignLinter | AuthStore | EventBus;
 
 type HealthStatus = Awaited<ReturnType<DeskApiHandlers["health"]>>;
 
-interface DeskApiHandlerOptions {
+export interface DeskApiHandlerOptions {
   /** Held SSE streams + enrollment long-polls, owned by the HTTP adapter. */
   readonly getHeldConnections: () => number;
 }

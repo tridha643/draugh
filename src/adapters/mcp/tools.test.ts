@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Layer } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   agentCaller,
@@ -11,10 +11,11 @@ import {
   makeFakeGitStore,
   makeFakeHydrator,
   makeFakeLinter,
+  makeFakeWorkspaceStore,
+  runWorkspace,
   makeMark,
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
-import { makeDeskApiHandlers } from "../../control/handlers.ts";
 import type { Caller } from "../../domain/api.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
 import { ConflictError, NotFoundError } from "../../ports/errors.ts";
@@ -31,19 +32,20 @@ const harness = (
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
     makeFakeLinter().layer,
     makeFakeAuthStore().layer,
+    makeFakeWorkspaceStore().layer,
   );
-  const handlers = Effect.runSync(Effect.provide(makeDeskApiHandlers({ getHeldConnections: () => 0 }), layer));
+  const { workspace } = runWorkspace(layer);
   return (name: string, args: unknown, caller: Caller = agentCaller) => {
     const tool = TOOLS.find((t) => t.name === name);
     if (tool === undefined) throw new Error(`no tool ${name}`);
-    return tool.call(args, handlers, caller);
+    return tool.call(args, workspace, caller);
   };
 };
 
 const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
 
 describe("adapters/mcp/tools TOOLS", () => {
-  it("defines the 16 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 20 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -61,6 +63,10 @@ describe("adapters/mcp/tools TOOLS", () => {
       "connect_cards",
       "canvas_draw",
       "focus_viewport",
+      "list_projects",
+      "create_project",
+      "create_board",
+      "settle_board",
     ]);
     for (const tool of TOOLS) {
       expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
@@ -70,6 +76,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(hints["board_snapshot"]).toMatchObject({ readOnlyHint: true, openWorldHint: false });
     expect(hints["write_card"]).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
     expect(hints["ingest_x_posts"]).toMatchObject({ readOnlyHint: false, openWorldHint: true });
+    expect(hints["create_board"]).toMatchObject({ readOnlyHint: false, idempotentHint: false });
   });
 
   it("get_design_guide returns the markdown as text and the doc as structured content", async () => {
@@ -269,6 +276,61 @@ describe("adapters/mcp/tools canvas control", () => {
       bounds: null,
     });
     await expect(call("focus_viewport", {}, reader)).rejects.toThrow(/^bad_request: pass cardId or bounds/);
+  });
+});
+
+describe("adapters/mcp/tools workspace", () => {
+  it("routes board tools by boardId, defaulting to main, and 404s unknown boards", async () => {
+    const call = harness({ cards: [makeCard("home")] });
+    await call("create_board", { projectId: "default", name: "Retry flow" }, writer);
+    const write = { id: "plan", kind: "md", content: "# plan", baseVersion: null, idempotencyKey: "k1" };
+    expect((await call("write_card", { ...write, boardId: "retry-flow" }, writer)).structured).toMatchObject({
+      id: "plan",
+      rev: 1,
+    });
+    const onBoard = await call("board_snapshot", { boardId: "retry-flow" });
+    expect((onBoard.structured as { cards: ReadonlyArray<{ id: string }> }).cards.map((c) => c.id)).toEqual(["plan"]);
+    const onMain = await call("board_snapshot", {});
+    expect((onMain.structured as { cards: ReadonlyArray<{ id: string }> }).cards.map((c) => c.id)).toEqual(["home"]);
+    await expect(call("read_card", { id: "plan", boardId: "nope" })).rejects.toThrow(
+      "not_found: Board nope not found. Call list_projects for valid ids.",
+    );
+    await expect(call("get_design_guide", { boardId: "main" })).rejects.toThrow(
+      "Invalid arguments for get_design_guide",
+    );
+  });
+
+  it("lists, creates, and settles projects and boards", async () => {
+    const call = harness();
+    const project = await call("create_project", { name: "Auth" }, writer);
+    expect(project.structured).toMatchObject({ id: "auth", name: "Auth" });
+    expect((await call("create_project", { name: "X", id: "custom" }, writer)).structured).toMatchObject({
+      id: "custom",
+    });
+    await expect(call("create_project", { name: "X", id: "custom" }, writer)).rejects.toThrow(
+      "conflict: Project custom already exists. A project with that id exists. Call list_projects, then pick another id or omit id.",
+    );
+    const board = await call("create_board", { projectId: "auth", name: "Retry flow", id: "rf" }, writer);
+    expect(board.structured).toMatchObject({ id: "rf", projectId: "auth", settled: false, cardCount: 0 });
+    await expect(call("create_board", { projectId: "auth", name: "Again", id: "rf" }, writer)).rejects.toThrow(
+      "conflict: Board rf already exists. A board with that id exists. Call list_projects, then pick another id or omit id.",
+    );
+    expect((await call("settle_board", { boardId: "rf" }, writer)).structured).toMatchObject({ settled: true });
+    expect((await call("settle_board", { boardId: "rf", settled: false }, writer)).structured).toMatchObject({
+      settled: false,
+      settledAt: null,
+    });
+    expect((await call("settle_board", { boardId: "rf", settled: true }, writer)).structured).toMatchObject({
+      settled: true,
+    });
+    const listed = await call("list_projects", {});
+    expect(listed.structured).toMatchObject({
+      projects: [{ id: "default" }, { id: "auth" }, { id: "custom" }],
+      boards: [{ id: "main" }, { id: "rf", settled: true }],
+    });
+    expect(JSON.parse(listed.text)).toEqual(listed.structured);
+    await expect(call("settle_board", { boardId: "nope" }, writer)).rejects.toThrow(/^not_found: Board nope/);
+    await expect(call("settle_board", {}, writer)).rejects.toThrow("Invalid arguments for settle_board");
   });
 });
 

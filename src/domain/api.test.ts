@@ -244,6 +244,7 @@ describe("domain/api", () => {
       "palette.changed",
       "canvas.updated",
       "viewport.focus",
+      "workspace.updated",
     ]);
     expect(LIST_MARK_STATUSES).toEqual(["open", "resolved", "all"]);
   });
@@ -269,6 +270,13 @@ describe("domain/api", () => {
       "GET /v1/openapi.json read",
       "POST /v1/test-card write",
       "GET /v1/board read",
+      "GET /v1/workspace read",
+      "POST /v1/projects write",
+      "PATCH /v1/projects/{id} write",
+      "DELETE /v1/projects/{id} human",
+      "POST /v1/boards write",
+      "PATCH /v1/boards/{id} write",
+      "DELETE /v1/boards/{id} human",
       "PUT /v1/palette human",
       "PUT /v1/board/canvas human",
       "GET /v1/cards/{id} read",

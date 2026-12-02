@@ -11,6 +11,7 @@ import {
   type DeskEvent,
   type FocusTarget,
 } from "./engine/boardSync";
+import { AGENT_WRITE_GLOW_MS } from "./engine/agentWorking";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { resolveBindings } from "./engine/snap";
@@ -26,6 +27,8 @@ const CANVAS_SYNC_MS = 200;
 /** Browsers cap the summed body of in-flight `keepalive` requests at 64 KiB; bigger saves use a plain fetch. */
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
 const PENDING_CARD_PREFIX = "x-pending-";
+/** SSE card writes that light up the card's agent-working overlay for a moment. */
+const AGENT_WRITE_EVENTS: ReadonlySet<string> = new Set(["card.created", "card.updated", "card.written"]);
 /** How long a deleted card can be brought back before its `DELETE /v1/cards/:id` goes out. */
 export const CARD_UNDO_MS = 5000;
 
@@ -63,8 +66,13 @@ function adoptServerMark(board: Board, localId: string | null, shapeIds: Readonl
  * Remote SSE patches are rebased into every snapshot so ⌘Z never reverts an agent's work,
  * and they skip x/y for whatever card is being dragged right now.
  */
-export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (target: FocusTarget) => void) {
-  const client = useMemo(() => new DeskClient(), []);
+export function useBoardState(
+  boardId: string,
+  onLoaded: (board: Board) => void,
+  onFocus?: (target: FocusTarget) => void,
+  onWorkspaceChange?: () => void,
+) {
+  const client = useMemo(() => new DeskClient(undefined, boardId), [boardId]);
   const [history, setHistoryState] = useState<History<Board>>(() => createHistory(EMPTY));
   const historyRef = useRef(history);
   const [draft, setDraftState] = useState<Board | null>(null);
@@ -76,6 +84,11 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
   loadedRef.current = onLoaded;
   const focusRef = useRef(onFocus);
   focusRef.current = onFocus;
+  const workspaceRef = useRef(onWorkspaceChange);
+  workspaceRef.current = onWorkspaceChange;
+  /** Cards an agent wrote in the last `AGENT_WRITE_GLOW_MS`; SSE never echoes this browser's own writes. */
+  const [agentWrites, setAgentWrites] = useState<ReadonlySet<string>>(() => new Set());
+  const glowTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const setHistory = useCallback((next: History<Board>) => {
     historyRef.current = next;
@@ -285,7 +298,36 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     if (result.palette) setPaletteState(result.palette);
   }, [applyRemote, client]);
 
+  const glow = useCallback((id: string) => {
+    const timers = glowTimersRef.current;
+    clearTimeout(timers.get(id));
+    setAgentWrites((was) => (was.has(id) ? was : new Set([...was, id])));
+    timers.set(
+      id,
+      setTimeout(() => {
+        timers.delete(id);
+        setAgentWrites((was) => new Set([...was].filter((k) => k !== id)));
+      }, AGENT_WRITE_GLOW_MS),
+    );
+  }, []);
+
+  useEffect(() => {
+    const timers = glowTimersRef.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
+
   const onEvent = useCallback((ev: DeskEvent) => {
+    if (AGENT_WRITE_EVENTS.has(ev.type)) {
+      const id = ev.data.cardId ?? ev.data.id;
+      if (typeof id === "string" && id !== "") glow(id);
+    }
+    if (ev.type === "workspace.updated") {
+      workspaceRef.current?.();
+      return;
+    }
     if (ev.type === "viewport.focus") {
       const target = focusTargetOf(ev);
       if (target) focusRef.current?.(target);
@@ -300,7 +342,7 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
       return;
     }
     applyRemote((b) => applyEvent(b, ev, draggingRef.current) ?? b);
-  }, [applyRemote, refreshRemote]);
+  }, [applyRemote, glow, refreshRemote]);
 
   useEffect(() => {
     let alive = true;
@@ -394,6 +436,7 @@ export function useBoardState(onLoaded: (board: Board) => void, onFocus?: (targe
     palette,
     choosePalette,
     status,
+    agentWrites,
     queueInk,
     syncNote,
     /** POST a local note immediately, even before it has text. */

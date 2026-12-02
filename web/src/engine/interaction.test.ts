@@ -23,6 +23,7 @@ import {
   createHistory,
   createSnapIndex,
   eraseAt,
+  frameEdgeAt,
   hitTestShape,
   historyShortcut,
   zoomShortcut,
@@ -173,6 +174,37 @@ describe("scrub eraser", () => {
     const b = board([], [stroke, rect, oval]);
     expect(eraseAt(b, { x: 50, y: 0 }, 4).ink.map((s) => s.id)).toEqual(["r", "o"]);
     expect(eraseAt(b, { x: 900, y: 900 }, 4)).toBe(b);
+  });
+
+  it("eraseAt removes a frame touched on its outline or title, never from deep inside", () => {
+    const framed: Board = { ...board([]), frames: [{ id: "f", name: "Auth", x: 100, y: 100, w: 200, h: 100 }] };
+    expect(eraseAt(framed, { x: 200, y: 150 }, 4)).toBe(framed);
+    expect(eraseAt(framed, { x: 302, y: 150 }, 4).frames).toEqual([]);
+    expect(eraseAt(framed, { x: 110, y: 90 }, 4).frames).toEqual([]);
+    expect(eraseAt(framed, { x: 290, y: 90 }, 4)).toBe(framed);
+  });
+});
+
+describe("frameEdgeAt", () => {
+  const frames = [
+    { id: "low", name: "Low", x: 0, y: 0, w: 400, h: 400 },
+    { id: "top", name: "Top", x: 100, y: 100, w: 100, h: 100 },
+  ];
+
+  it("hits the topmost frame on each side and its title, within the tolerance", () => {
+    expect(frameEdgeAt(frames, { x: 100, y: 150 }, 4)).toBe("top");
+    expect(frameEdgeAt(frames, { x: 203, y: 150 }, 4)).toBe("top");
+    expect(frameEdgeAt(frames, { x: 150, y: 97 }, 4)).toBe("top");
+    expect(frameEdgeAt(frames, { x: 150, y: 204 }, 4)).toBe("top");
+    expect(frameEdgeAt(frames, { x: 105, y: 88 }, 4)).toBe("top");
+    expect(frameEdgeAt(frames, { x: 0, y: 300 }, 4)).toBe("low");
+  });
+
+  it("misses inside a frame, past the tolerance, and beside the title text", () => {
+    expect(frameEdgeAt(frames, { x: 150, y: 150 }, 4)).toBeNull();
+    expect(frameEdgeAt(frames, { x: 206, y: 150 }, 4)).toBeNull();
+    expect(frameEdgeAt(frames, { x: 300, y: 300 }, 4)).toBeNull();
+    expect(frameEdgeAt(frames, { x: 150, y: 120 - 40 }, 4)).toBeNull();
   });
 });
 

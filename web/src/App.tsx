@@ -11,7 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
-import { BayerBackground, type BayerBackgroundHandle } from "./components/BayerBackground";
+import { AgentWorkingLayer } from "./components/AgentWorking";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
 import { SelectionToolbar } from "./components/SelectionToolbar";
@@ -44,6 +44,7 @@ import {
 } from "./engine/notes";
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
+import { agentWorkingIds } from "./engine/agentWorking";
 import type { PickedElement } from "./engine/bridge";
 import {
   applyWheel,
@@ -74,6 +75,8 @@ import {
   deleteInk,
   eraseAt,
   frameContents,
+  frameEdgeAt,
+  FRAME_LABEL_H,
   historyShortcut,
   intersects,
   lassoSelect,
@@ -144,7 +147,7 @@ import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
-import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
+import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Point, RoughKind, Tool } from "./types";
 import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -323,6 +326,8 @@ const ENGAGED_HINT = "Interacting with the card · Esc to exit";
 const INSPECT_HINT = "Click an element to pin a note · Esc to cancel";
 const INK_HIT_PX = 6;
 const EDGE_HIT_PX = 6;
+/** Screen px either side of a frame's outline that still selects the frame. */
+const FRAME_EDGE_HIT_PX = 6;
 const NO_HITS: readonly SnapHit[] = [];
 /** Below this zoom the board goes quiet: secondary card chrome hides unless the card is selected or hovered. */
 const ZOOM_FAR = 0.45;
@@ -563,7 +568,14 @@ function planFollow(base: Board, carried: ReadonlySet<string>, skip: ReadonlySet
 
 const lineIdsIn = (ink: readonly InkShape[], ids: ReadonlySet<string>): Set<string> => new Set(ink.filter((s) => ids.has(s.id) && isLineInk(s)).map((s) => s.id));
 
-export function App(): ReactElement {
+interface AppProps {
+  /** Fixed for the life of this instance; switching boards remounts the whole canvas. */
+  readonly boardId: string;
+  /** A `workspace.updated` event arrived on this board's stream. */
+  readonly onWorkspaceChange?: () => void;
+}
+
+export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
   const rootRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
     left: 0,
@@ -572,7 +584,6 @@ export function App(): ReactElement {
     height: window.innerHeight,
   });
   const worldRef = useRef<HTMLDivElement>(null);
-  const bayerRef = useRef<BayerBackgroundHandle>(null);
   const minimapRef = useRef<MinimapHandle>(null);
   const activeInkRef = useRef<ActiveInkOverlayHandle>(null);
   const selectionRef = useRef<SelectionOverlayHandle>(null);
@@ -666,7 +677,6 @@ export function App(): ReactElement {
   const flushCameraDom = useCallback((cam: Camera) => {
     const world = worldRef.current;
     if (world) world.style.transform = cameraTransform(cam);
-    bayerRef.current?.syncCamera(cam);
     minimapRef.current?.syncCamera(cam);
     const zBtn = zoomTextRef.current;
     if (zBtn) zBtn.textContent = zoomLabel(cam);
@@ -686,7 +696,7 @@ export function App(): ReactElement {
         if (cameraSaveRef.current !== null) clearTimeout(cameraSaveRef.current);
         cameraSaveRef.current = setTimeout(() => {
           cameraSaveRef.current = null;
-          saveCamera(cameraRef.current);
+          saveCamera(cameraRef.current, boardId);
         }, CAMERA_SAVE_MS);
       }
       if (immediateCommit === "hold") {
@@ -714,7 +724,7 @@ export function App(): ReactElement {
         setCameraState(cameraRef.current);
       }, CAMERA_SETTLE_MS);
     },
-    [flushCameraDom, setCameraMoving],
+    [boardId, flushCameraDom, setCameraMoving],
   );
 
   useEffect(() => {
@@ -722,7 +732,7 @@ export function App(): ReactElement {
       if (cameraSaveRef.current === null) return;
       clearTimeout(cameraSaveRef.current);
       cameraSaveRef.current = null;
-      saveCamera(cameraRef.current);
+      saveCamera(cameraRef.current, boardId);
     };
     window.addEventListener("pagehide", flushCameraSave);
     return () => {
@@ -730,7 +740,7 @@ export function App(): ReactElement {
       flushCameraSave();
       if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
     };
-  }, []);
+  }, [boardId]);
 
   const fitTo = useCallback(
     (b: Board) => {
@@ -746,15 +756,15 @@ export function App(): ReactElement {
   /** First load: the browser's last camera when one is saved, else fit the whole board. */
   const restoreCamera = useCallback(
     (b: Board) => {
-      const saved = loadSavedCamera();
+      const saved = loadSavedCamera(boardId);
       if (saved) applyCamera(saved, true);
       else fitTo(b);
       cameraRestoredRef.current = true;
     },
-    [applyCamera, fitTo],
+    [applyCamera, boardId, fitTo],
   );
 
-  const state = useBoardState(restoreCamera, onFocusEvent);
+  const state = useBoardState(boardId, restoreCamera, onFocusEvent, onWorkspaceChange);
   const { board, client } = state;
   const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote });
   live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNote };
@@ -1637,6 +1647,8 @@ export function App(): ReactElement {
       return;
     }
     if (engaged !== null) setEngaged(null);
+    const edgeFrame = frameEdgeAt(board.frames, world, FRAME_EDGE_HIT_PX / z);
+    if (edgeFrame) return startFrameDrag(e, edgeFrame, world);
     const edge = edgeAt(frames, board.edges, world, EDGE_HIT_PX / z);
     if (edge) {
       setSelectedEdge(edge);
@@ -2324,17 +2336,9 @@ export function App(): ReactElement {
   }, [onResolve]);
   const onMinimapCamera = useCallback((cam: Camera, commit: boolean) => applyCamera(cam, commit || "hold"), [applyCamera]);
 
-  const choosePalette = state.choosePalette;
-  const onPalette = useCallback(
-    (p: Palette, origin?: Point) => {
-      if (origin && p !== live.current.state.palette) bayerRef.current?.paletteWave(origin.x, origin.y);
-      choosePalette(p);
-    },
-    [choosePalette],
-  );
-
   // ── memoized derived render data ──────────────────────────────────────────
   const ranks = useMemo(() => stackRanks(board.cards), [board.cards]);
+  const agentWorking = useMemo(() => agentWorkingIds(board.cards, board.marks, state.agentWrites), [board.cards, board.marks, state.agentWrites]);
   const frames = useMemo(() => new Map(board.cards.map((c) => [c.id, c.frame])), [board.cards]);
   const selectedCards = useMemo(() => board.cards.filter((c) => selection.has(c.id)), [board.cards, selection]);
   const diveCard = useMemo(() => (diveId ? board.cards.find((c) => c.id === diveId) : undefined), [board.cards, diveId]);
@@ -2396,6 +2400,13 @@ export function App(): ReactElement {
     w: rigBounds.w * camera.z,
     h: rigBounds.h * camera.z,
   };
+  const frameSel = tool === "select" && selectedFrame !== null ? board.frames.find((f) => f.id === selectedFrame) : undefined;
+  const frameToolbarAnchor = frameSel && {
+    x: frameSel.x * camera.z + camera.x,
+    y: (frameSel.y - FRAME_LABEL_H) * camera.z + camera.y,
+    w: frameSel.w * camera.z,
+    h: (frameSel.h + FRAME_LABEL_H) * camera.z,
+  };
   const modeHint = inspectId !== null ? INSPECT_HINT : engaged !== null ? ENGAGED_HINT : null;
   const dockHint = modeHint ?? (rigActive ? (RIG_HINTS[rigActive] ?? RESIZE_HINT) : (TOOL_HINTS[tool] ?? null));
   const liveSnap = tool === "arrow" || tool === "line" || rigActive === "start" || rigActive === "end" || interacting ? snapHits : NO_HITS;
@@ -2414,7 +2425,6 @@ export function App(): ReactElement {
         onDragOver={onDragOver}
         onDrop={onDrop}
       >
-        <BayerBackground ref={bayerRef} initialCamera={camera} viewport={viewport} palette={state.palette} />
         <div ref={worldRef} className="world" style={{ transform: cameraTransform(camera) }}>
           <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} />
           <FrameLayer frames={agentFrames} selected={null} editing={null} z={camera.z} onRename={onRenameFrame} agent />
@@ -2442,6 +2452,7 @@ export function App(): ReactElement {
                 />
               ),
             )}
+            <AgentWorkingLayer cards={board.cards} ids={agentWorking} ranks={ranks} palette={state.palette} />
           </div>
           <InkLayer ink={board.ink} marks={board.marks} cards={board.cards} />
           <AgentInkLayer primitives={primitives} />
@@ -2520,6 +2531,9 @@ export function App(): ReactElement {
             onDelete={deleteSelection}
           />
         )}
+        {!toolbarAnchor && !noteToolbarAnchor && !edgeToolbarAnchor && frameToolbarAnchor && (
+          <SelectionToolbar anchor={frameToolbarAnchor} viewport={viewport} interacting={interacting} cardCount={0} shapes={NO_SHAPES} frame onDelete={deleteSelection} />
+        )}
       </div>
 
       <input
@@ -2575,7 +2589,7 @@ export function App(): ReactElement {
         viewport={viewport}
         onCamera={onMinimapCamera}
       />
-      <PaletteSwitcher palette={state.palette} onPalette={onPalette} status={state.status} />
+      <PaletteSwitcher palette={state.palette} onPalette={state.choosePalette} status={state.status} />
       {diveCard && <DeepDiveModal card={diveCard} palette={state.palette} client={client} onClose={onCloseDive} onMark={onDiveMark} />}
     </div>
   );

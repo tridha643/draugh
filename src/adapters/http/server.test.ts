@@ -16,10 +16,12 @@ import {
   makeFakeGitStore,
   makeFakeHydrator,
   makeFakeLinter,
+  makeFakeWorkspaceStore,
+  runWorkspace,
   makeMark,
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
-import { makeAuthHandlers, makeDeskApiHandlers } from "../../control/handlers.ts";
+import { makeAuthHandlers } from "../../control/handlers.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS } from "../../domain/limits.ts";
 import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions } from "./server.ts";
@@ -49,6 +51,7 @@ afterEach(async () => {
 
 const harness = async (opts: HarnessOptions = {}) => {
   const bus = makeFakeEventBus();
+  const workspaceStore = makeFakeWorkspaceStore();
   const layer = Layer.mergeAll(
     makeFakeGitStore({ cards: opts.cards ?? [], marks: opts.marks ?? [] }).layer,
     makeFakeCapture().layer,
@@ -56,13 +59,12 @@ const harness = async (opts: HarnessOptions = {}) => {
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
     makeFakeLinter().layer,
     makeFakeAuthStore(opts.humans ?? LOOPBACK_HUMAN).layer,
+    workspaceStore.layer,
   );
   const held = { count: () => 0 };
-  const handlers = Effect.runSync(
-    Effect.provide(makeDeskApiHandlers({ getHeldConnections: () => held.count() }), layer),
-  );
+  const { workspace } = runWorkspace(layer, () => held.count());
   const desk: DeskHttpServer = createDeskHttpServer({
-    handlers,
+    workspace,
     auth: Effect.runSync(Effect.provide(makeAuthHandlers, layer)),
     tailnetOnly: opts.tailnetOnly ?? true,
     sandboxOrigin: SANDBOX_ORIGIN,
@@ -74,7 +76,7 @@ const harness = async (opts: HarnessOptions = {}) => {
   listening.push(desk.server);
   await new Promise<void>((done) => desk.server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(desk.server.address() as AddressInfo).port}`;
-  return { base, desk, bus };
+  return { base, desk, bus, workspaceStore };
 };
 
 interface CallInit extends RequestInit {
@@ -769,7 +771,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(16);
+    expect(listed.result.tools).toHaveLength(20);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",
@@ -914,5 +916,114 @@ describe("adapters/http/server assets and static UI", () => {
     expect((await call(base, "/assets/missing.js")).status).toBe(404);
     expect((await call(base, "/", { method: "POST" })).status).toBe(404);
     expect(await rawFrom(desk.server, "127.0.0.1", "/assets/..%2F..%2Fetc%2Fpasswd")).toMatch(/^HTTP\/1\.1 404 /);
+  });
+});
+
+describe("adapters/http/server workspace and boards", () => {
+  const createRetryFlow = async (base: string): Promise<void> => {
+    expect((await call(base, "/v1/projects", { method: "POST", json: { name: "Auth" } })).status).toBe(201);
+    const created = await call(base, "/v1/boards", { method: "POST", json: { projectId: "auth", name: "Retry flow" } });
+    expect(created.status).toBe(201);
+    expect(await body(created)).toMatchObject({ id: "retry-flow", projectId: "auth", cardCount: 0, settled: false });
+  };
+
+  const putMd = (base: string, path: string, headers: Record<string, string> = {}) =>
+    call(base, path, {
+      method: "PUT",
+      headers: { "if-none-match": "*", "idempotency-key": `k-${path}`, ...headers },
+      json: { kind: "md", content: "# hi" },
+    });
+
+  it("lists, creates, renames, settles, and deletes projects and boards", async () => {
+    const { base } = await harness();
+    await createRetryFlow(base);
+    const renamed = await call(base, "/v1/projects/auth", { method: "PATCH", json: { name: "Auth v2" } });
+    expect(await body(renamed)).toMatchObject({ id: "auth", name: "Auth v2" });
+    const settled = await call(base, "/v1/boards/retry-flow", { method: "PATCH", json: { settled: true } });
+    expect(await body(settled)).toMatchObject({ id: "retry-flow", settled: true });
+    expect(await body(await call(base, "/v1/workspace"))).toMatchObject({
+      projects: [{ id: "default" }, { id: "auth", name: "Auth v2" }],
+      boards: [{ id: "main" }, { id: "retry-flow", settled: true, cardCount: 0, openMarks: 0 }],
+    });
+    expect(await body(await call(base, "/v1/boards/retry-flow", { method: "DELETE" }))).toEqual({ deleted: true });
+    expect(await body(await call(base, "/v1/projects/auth", { method: "DELETE" }))).toEqual({ deleted: true });
+    expect((await call(base, "/v1/boards/main", { method: "DELETE" })).status).toBe(400);
+    expect((await call(base, "/v1/projects/default", { method: "DELETE" })).status).toBe(400);
+  });
+
+  it("404s unknown or malformed project and board ids and 400s invalid bodies", async () => {
+    const { base } = await harness();
+    for (const [method, path] of [
+      ["PATCH", "/v1/projects/nope"],
+      ["PATCH", "/v1/projects/Bad%20Id"],
+      ["DELETE", "/v1/boards/Bad%20Id"],
+      ["PATCH", "/v1/boards/nope"],
+    ] as const) {
+      expect((await call(base, path, { method, json: { name: "X" } })).status).toBe(404);
+    }
+    expect((await call(base, "/v1/projects", { method: "POST", json: { name: " padded" } })).status).toBe(400);
+    expect((await call(base, "/v1/boards", { method: "POST", json: { name: "X" } })).status).toBe(400);
+  });
+
+  it("scopes board routes with ?board= or X-Desk-Board, defaulting to main", async () => {
+    const { base } = await harness();
+    await createRetryFlow(base);
+    expect((await putMd(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
+    expect((await putMd(base, "/v1/cards/spec", { "x-desk-board": "retry-flow" })).status).toBe(200);
+    expect((await putMd(base, "/v1/cards/home")).status).toBe(200);
+    const sub = await bodyAs<{ cards: ReadonlyArray<{ id: string; url: string; apiUrl: string }> }>(
+      await call(base, "/v1/board?board=retry-flow"),
+    );
+    expect(sub.cards.map((c) => c.id).toSorted()).toEqual(["plan", "spec"]);
+    expect(sub.cards.find((c) => c.id === "plan")?.url).toBe(`${SANDBOX_ORIGIN}/s/plan?board=retry-flow`);
+    const main = await bodyAs<{ cards: ReadonlyArray<{ id: string; url: string }> }>(await call(base, "/v1/board"));
+    expect(main.cards.map((c) => [c.id, c.url])).toEqual([["home", `${SANDBOX_ORIGIN}/s/home`]]);
+    const since = await bodyAs<BoardBody>(await call(base, "/v1/board?board=retry-flow&since=0"));
+    expect(since.cards).toHaveLength(2);
+    expect((await call(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
+    expect((await call(base, "/v1/cards/plan")).status).toBe(404);
+    expect((await call(base, "/v1/board?board=nope")).status).toBe(404);
+    expect((await call(base, "/v1/board", { headers: { "x-desk-board": "Bad Id" } })).status).toBe(404);
+    expect(await body(await call(base, "/v1/workspace"))).toMatchObject({
+      boards: [
+        { id: "main", cardCount: 1 },
+        { id: "retry-flow", cardCount: 2 },
+      ],
+    });
+  });
+
+  it("keeps project and board deletes human-only and enforces write scope", async () => {
+    const { base } = await harness();
+    await createRetryFlow(base);
+    const token = await enrollAgent(base, ["read", "write"]);
+    expect((await call(base, "/v1/boards/retry-flow", { method: "DELETE", token })).status).toBe(403);
+    expect((await call(base, "/v1/projects/auth", { method: "DELETE", token })).status).toBe(403);
+    const settled = await call(base, "/v1/boards/retry-flow", { method: "PATCH", token, json: { settled: true } });
+    expect(settled.status).toBe(200);
+    const reader = await enrollAgent(base, ["read"], "reader");
+    expect((await call(base, "/v1/workspace", { token: reader })).status).toBe(200);
+    expect((await call(base, "/v1/projects", { method: "POST", token: reader, json: { name: "X" } })).status).toBe(403);
+  });
+
+  it("streams workspace.updated without an SSE id so it never moves Last-Event-ID", async () => {
+    const { base, bus } = await harness();
+    Effect.runSync(bus.shape.publish(makeEvent(1)));
+    const res = await call(base, "/v1/stream?since=0");
+    const reader = res.body?.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const readTo = async (marker: string): Promise<void> => {
+      while (!text.includes(marker)) {
+        const chunk = await reader?.read();
+        if (chunk === undefined || chunk.done) return;
+        text += decoder.decode(chunk.value);
+      }
+    };
+    await readTo("id: 1\n");
+    await call(base, "/v1/projects", { method: "POST", json: { name: "Auth" } });
+    await readTo("workspace.updated");
+    await reader?.cancel();
+    expect(text).toContain("\n\nevent: workspace.updated\ndata: ");
+    expect(text).not.toContain("id: 0");
   });
 });

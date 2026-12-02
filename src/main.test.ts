@@ -245,7 +245,7 @@ describe("main mcp", () => {
     stdin.end();
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(16);
+    expect(byId.get(1)?.tools).toHaveLength(20);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 });
@@ -271,6 +271,19 @@ describe("main serve, enroll, auth, ack, watch", () => {
         seen["ui"] = await (await fetch(`${api}/`)).text();
         seen["sandbox"] = await (await fetch(`${sandbox}/s/welcome?rev=1&palette=black`)).text();
         seen["staleRev"] = (await fetch(`${sandbox}/s/welcome?rev=99`)).status;
+        await fetch(`${api}/v1/boards`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ projectId: "default", name: "Side" }),
+        });
+        await fetch(`${api}/v1/cards/note?board=side`, {
+          method: "PUT",
+          headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-1" },
+          body: JSON.stringify({ kind: "md", content: "# side note" }),
+        });
+        seen["sideCard"] = await (await fetch(`${sandbox}/s/note?board=side`)).text();
+        seen["sideOnMain"] = (await fetch(`${sandbox}/s/note`)).status;
+        seen["unknownBoard"] = (await fetch(`${sandbox}/s/welcome?board=nope`)).status;
 
         let approve: Promise<Run> | null = null;
         const enrolled = await cli.run(["enroll", "bot@vps", "--url", `${api}/`], {
@@ -310,6 +323,9 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect(seen["ui"]).toContain("<title>Draugh UI</title>");
     expect(seen["sandbox"]).toContain("Draugh is connected");
     expect(seen["staleRev"]).toBe(404);
+    expect(seen["sideCard"]).toContain("side note");
+    expect(seen["sideOnMain"]).toBe(404);
+    expect(seen["unknownBoard"]).toBe(404);
 
     expect(seen["approve"]).toMatchObject({ code: 0 });
     const enrolled = seen["enrolled"] as Run;

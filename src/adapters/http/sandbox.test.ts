@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cid } from "../../../test/fakes.ts";
 import type { CardId } from "../../domain/board.ts";
+import type { BoardId } from "../../domain/workspace.ts";
 import {
   ARROW_DEFS,
   CDN_ALLOWLIST,
@@ -444,12 +445,12 @@ afterEach(async () => {
 
 describe("adapters/http/sandbox createSandboxServer", () => {
   const cards = new Map([["hero", htmlCard("<main>hero</main>")]]);
-  const loads: Array<readonly [string, string | null]> = [];
+  const loads: Array<readonly [string, string | null, string]> = [];
   const deps = {
     mainOrigin: MAIN_ORIGIN,
     tailnetOnly: true,
-    loadCard: async (id: CardId, rev: string | null) => {
-      loads.push([id, rev]);
+    loadCard: async (id: CardId, rev: string | null, board: BoardId) => {
+      loads.push([id, rev, board]);
       if (id === "boom") throw new Error("disk on fire");
       return cards.get(id) ?? null;
     },
@@ -465,7 +466,12 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     const html = await res.text();
     expect(html).toContain(`<style id="desk-palette">${paletteCss("black")}</style>`);
     expect(html).toContain("<main>hero</main>");
-    expect(loads.at(-1)).toEqual(["hero", "3"]);
+    expect(loads.at(-1)).toEqual(["hero", "3", "main"]);
+    expect((await fetch(`${base}/s/hero?board=retry-flow`)).status).toBe(200);
+    expect(loads.at(-1)).toEqual(["hero", null, "retry-flow"]);
+    const badBoard = await fetch(`${base}/s/hero?board=Bad%20Id`);
+    expect([badBoard.status, await badBoard.text()]).toEqual([404, "not found"]);
+    expect(loads.at(-1)).toEqual(["hero", null, "retry-flow"]);
     expect(await (await fetch(`${base}/s/hero?palette=bogus`)).text()).toContain(
       `<style id="desk-palette">${paletteCss("night")}</style>`,
     );

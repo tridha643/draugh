@@ -1,0 +1,278 @@
+import { Effect, Exit, Layer, Scope, Stream } from "effect";
+import { describe, expect, it } from "vitest";
+import {
+  agentCaller,
+  bid,
+  cid,
+  humanCaller,
+  iid,
+  makeEvent,
+  makeFakeAuthStore,
+  makeFakeCapture,
+  makeFakeEventBus,
+  makeFakeGitStore,
+  makeFakeHydrator,
+  makeFakeLinter,
+  makeFakeWorkspaceStore,
+  runWorkspace,
+  pid,
+  type FakeWorkspaceStore,
+} from "../../test/fakes.ts";
+import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
+import { DEFAULT_BOARD_ID, DEFAULT_PROJECT_ID, type WorkspaceHandlers } from "../domain/workspace.ts";
+import { InternalError } from "../ports/errors.ts";
+import { WorkspaceStore, type WorkspaceStoreShape } from "../ports/workspace.ts";
+
+const reader: Caller = { kind: "agent", instance: iid("reader@vps"), scopes: new Set(["read"]) };
+const other: Caller = { ...humanCaller, instance: iid("other@mac") };
+
+const harness = (store: FakeWorkspaceStore = makeFakeWorkspaceStore(), override: Partial<WorkspaceStoreShape> = {}) => {
+  const layer = Layer.mergeAll(
+    makeFakeGitStore().layer,
+    makeFakeCapture().layer,
+    makeFakeEventBus().layer,
+    makeFakeHydrator([]).layer,
+    makeFakeLinter().layer,
+    makeFakeAuthStore().layer,
+    Layer.succeed(WorkspaceStore, { ...store.shape, ...override }),
+  );
+  return { ...runWorkspace(layer), store };
+};
+
+const write = (h: DeskApiHandlers, id: string, caller: Caller = agentCaller) =>
+  h.putCard(cid(id), { kind: "md", content: `# ${id}`, baseVersion: null, idempotencyKey: `k-${id}` }, caller);
+
+const note = (h: DeskApiHandlers) =>
+  h.createMark(
+    { text: "n", target: { cardId: null, x: 0, y: 0, w: 0, h: 0 }, anchor: { x: 0, y: 0 }, strokes: [], shapes: [] },
+    humanCaller,
+  );
+
+const retryFlow = async (workspace: WorkspaceHandlers) => {
+  await workspace.createProject({ name: "Auth" }, humanCaller);
+  return workspace.createBoard({ projectId: pid("auth"), name: "Retry flow" }, humanCaller);
+};
+
+const nextEvent = async (iterator: AsyncIterator<DeskEvent>): Promise<DeskEvent> => (await iterator.next()).value;
+
+describe("control/workspace", () => {
+  it("serves board main from the runtime store and lists the seeded workspace", async () => {
+    const { workspace } = harness();
+    await write(workspace.main, "a");
+    expect(await workspace.board(DEFAULT_BOARD_ID)).toBe(workspace.main);
+    expect(await workspace.view(reader)).toEqual({
+      projects: [{ id: "default", name: "Default", createdAt: "2026-01-15T10:00:00.000Z" }],
+      boards: [expect.objectContaining({ id: "main", cardCount: 1, openMarks: 0, settled: false })],
+    });
+    await expect(workspace.view({ ...reader, scopes: new Set() })).rejects.toMatchObject({ _tag: "ForbiddenError" });
+  });
+
+  it("creates projects and boards whose cards stay separate from main", async () => {
+    const { workspace, store } = harness();
+    const project = await workspace.createProject({ name: "Auth" }, agentCaller);
+    expect(project).toEqual({ id: "auth", name: "Auth", createdAt: expect.any(String) });
+    const created = await workspace.createBoard({ projectId: project.id, name: "Retry flow" }, agentCaller);
+    expect(created).toMatchObject({ id: "retry-flow", projectId: "auth", settled: false, cardCount: 0 });
+    expect(store.opened).toEqual(["retry-flow"]);
+    const board = await workspace.board(created.id);
+    await write(board, "plan");
+    await note(board);
+    expect((await workspace.main.snapshot({}, reader)).cards).toEqual([]);
+    expect((await workspace.view(reader)).boards).toEqual([
+      expect.objectContaining({ id: "main", cardCount: 0, openMarks: 0 }),
+      expect.objectContaining({ id: "retry-flow", cardCount: 1, openMarks: 1 }),
+    ]);
+    expect(store.registry().boards.map((b) => b.id)).toEqual(["main", "retry-flow"]);
+    expect(store.registry().projects.map((p) => p.id)).toEqual(["default", "auth"]);
+    await workspace.board(created.id);
+    expect(store.opened).toEqual(["retry-flow"]);
+  });
+
+  it("derives free ids, honours explicit ids, and rejects duplicates and unknown projects", async () => {
+    const { workspace } = harness();
+    expect((await workspace.createProject({ name: "Default" }, humanCaller)).id).toBe("default-2");
+    expect((await workspace.createProject({ name: "X", id: pid("custom") }, humanCaller)).id).toBe("custom");
+    await expect(workspace.createProject({ name: "X", id: pid("custom") }, humanCaller)).rejects.toMatchObject({
+      _tag: "ConflictError",
+      message: "Project custom already exists",
+    });
+    expect((await workspace.createBoard({ projectId: pid("custom"), name: "Main" }, humanCaller)).id).toBe("main-2");
+    const explicit = { projectId: pid("custom"), name: "B", id: bid("bee") };
+    expect((await workspace.createBoard(explicit, humanCaller)).id).toBe("bee");
+    await expect(workspace.createBoard(explicit, humanCaller)).rejects.toMatchObject({ _tag: "ConflictError" });
+    await expect(workspace.createBoard({ projectId: pid("nope"), name: "B" }, humanCaller)).rejects.toMatchObject({
+      _tag: "NotFoundError",
+      message: "Project nope not found. Call list_projects for valid ids.",
+    });
+    for (const attempt of [
+      workspace.createProject({ name: "X" }, reader),
+      workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "X" }, reader),
+      workspace.updateProject(DEFAULT_PROJECT_ID, { name: "X" }, reader),
+      workspace.updateBoard(DEFAULT_BOARD_ID, { settled: true }, reader),
+    ]) {
+      await expect(attempt).rejects.toMatchObject({ _tag: "ForbiddenError" });
+    }
+  });
+
+  it("renames projects and settles, reopens, renames, and moves boards", async () => {
+    const { workspace, store } = harness();
+    const board = await retryFlow(workspace);
+    expect(await workspace.updateProject(pid("auth"), { name: "Auth v2" }, agentCaller)).toMatchObject({
+      id: "auth",
+      name: "Auth v2",
+    });
+    expect(store.registry().projects[1]?.name).toBe("Auth v2");
+    await expect(workspace.updateProject(pid("nope"), { name: "X" }, agentCaller)).rejects.toMatchObject({
+      _tag: "NotFoundError",
+    });
+    const settled = await workspace.updateBoard(board.id, { settled: true }, agentCaller);
+    expect(settled).toMatchObject({ settled: true, settledAt: expect.any(String) });
+    expect(store.registry().boards[1]).toMatchObject({ settled: true });
+    expect(await workspace.updateBoard(board.id, { settled: false }, agentCaller)).toMatchObject({
+      settled: false,
+      settledAt: null,
+    });
+    expect(
+      await workspace.updateBoard(board.id, { name: "Renamed", projectId: DEFAULT_PROJECT_ID }, agentCaller),
+    ).toMatchObject({ name: "Renamed", projectId: "default" });
+    await expect(workspace.updateBoard(board.id, { projectId: pid("nope") }, agentCaller)).rejects.toMatchObject({
+      _tag: "NotFoundError",
+    });
+    await expect(workspace.updateBoard(bid("nope"), { settled: true }, agentCaller)).rejects.toMatchObject({
+      _tag: "NotFoundError",
+      message: "Board nope not found. Call list_projects for valid ids.",
+    });
+  });
+
+  it("deletes boards for humans only, never main, and closes and drops their storage", async () => {
+    const { workspace, store } = harness();
+    const board = await retryFlow(workspace);
+    await expect(workspace.deleteBoard(board.id, agentCaller)).rejects.toMatchObject({
+      _tag: "ForbiddenError",
+      message: "Only humans may delete boards.",
+    });
+    await expect(workspace.deleteBoard(DEFAULT_BOARD_ID, humanCaller)).rejects.toMatchObject({
+      _tag: "BadRequestError",
+      message: "Board main cannot be deleted.",
+    });
+    await expect(workspace.deleteBoard(bid("nope"), humanCaller)).rejects.toMatchObject({ _tag: "NotFoundError" });
+    expect(await workspace.deleteBoard(board.id, humanCaller)).toEqual({ deleted: true });
+    expect(store.closed).toEqual(["retry-flow"]);
+    expect(store.dropped).toEqual(["retry-flow"]);
+    expect(store.registry().boards.map((b) => b.id)).toEqual(["main"]);
+    await expect(workspace.board(board.id)).rejects.toMatchObject({ _tag: "NotFoundError" });
+  });
+
+  it("drops a board that was never opened without closing anything", async () => {
+    const { workspace, store } = harness();
+    await retryFlow(workspace);
+    const fresh = harness(store);
+    expect(await fresh.workspace.deleteBoard(bid("retry-flow"), humanCaller)).toEqual({ deleted: true });
+    expect(store.closed).toEqual([]);
+    expect(store.dropped).toEqual(["retry-flow"]);
+  });
+
+  it("deletes projects with their boards, but never default or the project holding main", async () => {
+    const { workspace, store } = harness();
+    await retryFlow(workspace);
+    await workspace.createBoard({ projectId: pid("auth"), name: "Second" }, humanCaller);
+    await workspace.createProject({ name: "Keep" }, humanCaller);
+    await expect(workspace.deleteProject(pid("auth"), agentCaller)).rejects.toMatchObject({
+      _tag: "ForbiddenError",
+      message: "Only humans may delete projects.",
+    });
+    await expect(workspace.deleteProject(DEFAULT_PROJECT_ID, humanCaller)).rejects.toMatchObject({
+      _tag: "BadRequestError",
+      message: "Project default cannot be deleted.",
+    });
+    await expect(workspace.deleteProject(pid("nope"), humanCaller)).rejects.toMatchObject({ _tag: "NotFoundError" });
+    await workspace.updateBoard(DEFAULT_BOARD_ID, { projectId: pid("keep") }, humanCaller);
+    await expect(workspace.deleteProject(pid("keep"), humanCaller)).rejects.toMatchObject({
+      _tag: "BadRequestError",
+      message: "Project keep holds board main; move it to another project first.",
+    });
+    expect(await workspace.deleteProject(pid("auth"), humanCaller)).toEqual({ deleted: true });
+    expect(store.dropped).toEqual(["retry-flow", "second"]);
+    expect(store.registry()).toMatchObject({
+      projects: [{ id: "default" }, { id: "keep" }],
+      boards: [{ id: "main", projectId: "keep" }],
+    });
+  });
+
+  it("signals workspace.updated on every board stream after workspace and count-changing writes", async () => {
+    const { workspace } = harness();
+    const board = await workspace.board((await retryFlow(workspace)).id);
+    const events = workspace.main.subscribeEvents(0, reader)[Symbol.asyncIterator]();
+    const sentinel = async (): Promise<void> => {
+      await workspace.updateProject(pid("auth"), { name: "Auth" }, other);
+      expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "other@mac" });
+    };
+    await write(workspace.main, "home");
+    expect(await nextEvent(events)).toMatchObject({ type: "card.written", cardId: "home" });
+    await workspace.createProject({ name: "P" }, agentCaller);
+    expect(await nextEvent(events)).toEqual({
+      seq: 0,
+      type: "workspace.updated",
+      instance: "codex@vps-1",
+      at: expect.any(String),
+      cardId: null,
+      markId: null,
+    });
+    await write(board, "a");
+    expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "codex@vps-1" });
+    const mark = await note(board);
+    expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
+    await board.patchCardFrame(cid("a"), { x: 5 }, agentCaller);
+    await board.updateMark(mark.id, { text: "edited" }, humanCaller);
+    await sentinel();
+    await board.resolveMark(mark.id, humanCaller);
+    expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
+    await board.deleteCard(cid("a"), humanCaller);
+    expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
+    await events.return?.();
+  });
+
+  it("ends a board's stream when its own event stream ends", async () => {
+    const store = makeFakeWorkspaceStore();
+    const finite = makeFakeEventBus().shape;
+    store.boards.set("retry-flow", {
+      store: makeFakeGitStore().shape,
+      bus: { ...finite, subscribe: () => Stream.make(makeEvent(1)) },
+    });
+    const { workspace } = harness(store);
+    const board = await workspace.board((await retryFlow(workspace)).id);
+    const seen: Array<DeskEvent> = [];
+    for await (const event of board.subscribeEvents(0, reader)) seen.push(event);
+    expect(seen).toEqual([makeEvent(1)]);
+  });
+
+  it("closes a board's scope when opening it fails, and every open board when the workspace scope closes", async () => {
+    const failed: Array<string> = [];
+    const { workspace, store } = harness(makeFakeWorkspaceStore(), {
+      openBoard: (id) =>
+        Effect.andThen(
+          Effect.addFinalizer(() => Effect.sync(() => failed.push(id))),
+          Effect.fail(new InternalError({ message: "disk full", cause: null })),
+        ),
+    });
+    await workspace.createProject({ name: "Auth" }, humanCaller);
+    await expect(
+      workspace.createBoard({ projectId: pid("auth"), name: "Retry flow" }, humanCaller),
+    ).rejects.toMatchObject({ _tag: "InternalError" });
+    expect(failed).toEqual(["retry-flow"]);
+    const ok = harness(store);
+    await ok.workspace.board(bid("retry-flow"));
+    await Effect.runPromise(Scope.close(ok.scope, Exit.void));
+    expect(store.closed).toEqual(["retry-flow"]);
+  });
+
+  it("keeps the registry unchanged when persisting fails", async () => {
+    const { workspace } = harness(makeFakeWorkspaceStore(), {
+      write: () => Effect.fail(new InternalError({ message: "read-only", cause: null })),
+    });
+    await expect(workspace.createProject({ name: "Auth" }, humanCaller)).rejects.toMatchObject({
+      _tag: "InternalError",
+    });
+    expect((await workspace.view(reader)).projects.map((p) => p.id)).toEqual(["default"]);
+  });
+});

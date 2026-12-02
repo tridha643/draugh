@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from "react";
-import { PALETTES, type ConnectionStatus, type Palette, type Point, type Tool } from "../types";
+import { PALETTES, type ConnectionStatus, type Palette, type Tool } from "../types";
 import { Icon, IconButton, type IconName } from "./icons";
 import { DEFAULT_PINS, loadPins, MAX_PINS, savePins, togglePin, type PinId } from "../engine/dockPins";
 import { ALL_PINS, CORE_PINS, OverflowMenu, PIN_IDS, type OverflowAction, type PinSpec } from "./OverflowMenu";
@@ -476,8 +476,7 @@ export const PaletteSwitcher = memo(function PaletteSwitcher({
   status,
 }: {
   palette: Palette;
-  /** `origin` is the clicked dot's center in client pixels, for the palette transition wave. */
-  onPalette: (p: Palette, origin?: Point) => void;
+  onPalette: (p: Palette) => void;
   status: ConnectionStatus;
 }): ReactElement {
   const tip = useTooltipGroup();
@@ -493,10 +492,9 @@ export const PaletteSwitcher = memo(function PaletteSwitcher({
               className={`palette-dot palette-dot--${p}`}
               aria-label={PALETTE_LABELS[p]}
               onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
+              onClick={() => {
                 tip.dismiss();
-                const r = e.currentTarget.getBoundingClientRect();
-                onPalette(p, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+                onPalette(p);
               }}
               onPointerEnter={() => tip.enter(`pal-${p}`, PALETTE_LABELS[p])}
               onPointerLeave={() => tip.leave(`pal-${p}`)}

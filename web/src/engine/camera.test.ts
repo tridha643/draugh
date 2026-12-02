@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, clampZoom, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, screenToWorld, unionBounds, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, clampZoom, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, screenToWorld, unionBounds, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
 const close = (a: { x: number; y: number }, b: { x: number; y: number }) => {
@@ -93,5 +93,12 @@ describe("parseSavedCamera", () => {
     for (const bad of [null, "", "{", "null", "[]", '{"x":0,"y":0}', '{"x":"1","y":0,"zoom":1}']) expect(parseSavedCamera(bad)).toBeNull();
     expect(parseSavedCamera(JSON.stringify({ x: 0, y: 0, zoom: MAX_ZOOM * 2 }))).toBeNull();
     expect(parseSavedCamera(JSON.stringify({ x: 0, y: 0, zoom: MIN_ZOOM / 2 }))).toBeNull();
+  });
+});
+
+describe("cameraKey", () => {
+  it("keeps main on the original key and gives every other board its own", () => {
+    expect(cameraKey("main")).toBe("desk.camera");
+    expect(cameraKey("retry-flow")).toBe("desk.camera.retry-flow");
   });
 });

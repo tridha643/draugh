@@ -35,6 +35,18 @@ import {
 } from "../../domain/api.ts";
 import { CardId, parseCardId, parseMarkId, type MarkId, type Scope } from "../../domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
+import {
+  CreateBoardRequest,
+  CreateProjectRequest,
+  DEFAULT_BOARD_ID,
+  UpdateBoardRequest,
+  UpdateProjectRequest,
+  parseBoardId,
+  parseProjectId,
+  type BoardId,
+  type ProjectId,
+  type WorkspaceHandlers,
+} from "../../domain/workspace.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, isSafeInlineMime } from "../../domain/limits.ts";
 import type { BoardListView, CardDetailView } from "../../domain/views.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
@@ -53,7 +65,7 @@ import { handleMcpLineJson } from "../mcp/server.ts";
 import { isDeskError } from "../mcp/tools.ts";
 
 export interface DeskHttpServerOptions {
-  readonly handlers: DeskApiHandlers;
+  readonly workspace: WorkspaceHandlers;
   readonly auth: AuthHandlers;
   /** Directory of uploaded assets served at `/a/:id` (`<id>.<ext>` files). */
   readonly assetsDir?: string;
@@ -130,6 +142,9 @@ interface ServerCaches {
 }
 
 interface RequestCtx {
+  /** The `?board=` / `X-Desk-Board` board's handlers on authed routes; board `main` on open ones. */
+  readonly handlers: DeskApiHandlers;
+  readonly boardId: BoardId;
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
   readonly url: ParsedUrl;
@@ -406,11 +421,11 @@ const authorize = (auth: RouteAuth, caller: Caller): void => {
 
 // ── route handlers ──────────────────────────────────────────────────────────
 
-const health = async ({ res, opts, gate }: RequestCtx): Promise<void> =>
-  sendJson(res, 200, { ...(await opts.handlers.health()), heldConnections: gate.count() });
+const health = async ({ res, handlers, gate }: RequestCtx): Promise<void> =>
+  sendJson(res, 200, { ...(await handlers.health()), heldConnections: gate.count() });
 
-const guide = async ({ res, opts }: RequestCtx): Promise<void> => {
-  const { markdown } = await opts.handlers.designGuide();
+const guide = async ({ res, handlers }: RequestCtx): Promise<void> => {
+  const { markdown } = await handlers.designGuide();
   sendBody(res, 200, "text/markdown; charset=utf-8", markdown === DESIGN_GUIDE_MARKDOWN ? DESIGN_GUIDE_BUF : markdown);
 };
 
@@ -432,10 +447,17 @@ const pollEnrollment = async (ctx: RequestCtx): Promise<void> => {
   }
 };
 
+/** `?board=<id>` for every board but `main`, so existing URLs stay unchanged. */
+const boardQuery = (boardId: BoardId): string => (boardId === DEFAULT_BOARD_ID ? "" : `?board=${boardId}`);
+
 /** Web UI shape: cards point at their `/s/:id` render URL (`apiUrl` keeps the API path) and `marks` mirrors `openMarks`. */
-const boardForWeb = (view: BoardListView, sandboxOrigin: string) => ({
+const boardForWeb = (view: BoardListView, sandboxOrigin: string, boardId: BoardId) => ({
   ...view,
-  cards: view.cards.map((card) => ({ ...card, url: `${sandboxOrigin}/s/${card.id}`, apiUrl: card.url })),
+  cards: view.cards.map((card) => ({
+    ...card,
+    url: `${sandboxOrigin}/s/${card.id}${boardQuery(boardId)}`,
+    apiUrl: card.url,
+  })),
   marks: view.openMarks,
 });
 
@@ -443,21 +465,21 @@ const EMPTY_BOARD_QUERY: typeof BoardSnapshotQuery.Type = {};
 const EMPTY_CARD_OPTS = {};
 const RAW_CARD_OPTS = { raw: true };
 
-const board = async ({ url, res, opts, caller, caches }: AuthedCtx): Promise<void> => {
+const board = async ({ url, res, opts, caller, caches, handlers, boardId }: AuthedCtx): Promise<void> => {
   const query =
     url.rawQuery === ""
       ? EMPTY_BOARD_QUERY
       : decodeOrThrow(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
-  const view = await opts.handlers.snapshot(query, caller);
+  const view = await handlers.snapshot(query, caller);
   if (query.since === undefined) {
     if (caches.board.view !== view || caches.board.buf === null) {
       caches.board.view = view;
-      caches.board.buf = Buffer.from(JSON.stringify(boardForWeb(view, opts.sandboxOrigin)), "utf8");
+      caches.board.buf = Buffer.from(JSON.stringify(boardForWeb(view, opts.sandboxOrigin, boardId)), "utf8");
     }
     sendJsonRaw(res, 200, caches.board.buf);
     return;
   }
-  sendJson(res, 200, boardForWeb(view, opts.sandboxOrigin));
+  sendJson(res, 200, boardForWeb(view, opts.sandboxOrigin, boardId));
 };
 
 const cardDetailJsonCache = new WeakMap<CardDetailView, Buffer>();
@@ -473,9 +495,9 @@ const cardDetailBuf = (detail: CardDetailView): Buffer => {
 const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   if (ctx.url.rawQuery !== "" && flag(ctx.url, "png"))
-    return sendPng(ctx.res, orNotFound(await ctx.opts.handlers.getCardPng(id), `card ${id} has no PNG`));
+    return sendPng(ctx.res, orNotFound(await ctx.handlers.getCardPng(id), `card ${id} has no PNG`));
   const opts = ctx.url.rawQuery !== "" && flag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
-  const detail = orNotFound(await ctx.opts.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
+  const detail = orNotFound(await ctx.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
   sendJsonRaw(ctx.res, 200, cardDetailBuf(detail), { "X-Desk-Base-Version": detail.baseVersion });
 };
 
@@ -507,7 +529,7 @@ const putCard = async (ctx: AuthedCtx): Promise<void> => {
     });
   }
   const req = decodeOrThrow(PutCardRequest, merged, "card write");
-  sendJson(ctx.res, 200, await ctx.opts.handlers.putCard(id, req, ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.putCard(id, req, ctx.caller));
 };
 
 /** Older web builds sent a fractional-index string `zIndex`; the API's integer `zIndex` ignores it. */
@@ -519,20 +541,16 @@ const frameFields = (body: Readonly<Record<string, unknown>>) => {
 const patchFrame = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const req = decodeOrThrow(PatchFrameRequest, frameFields(await readJsonRecord(ctx.req)), "frame patch");
-  sendJson(
-    ctx.res,
-    200,
-    orNotFound(await ctx.opts.handlers.patchCardFrame(id, req, ctx.caller), `card ${id} not found`),
-  );
+  sendJson(ctx.res, 200, orNotFound(await ctx.handlers.patchCardFrame(id, req, ctx.caller), `card ${id} not found`));
 };
 
 const deleteCard = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.opts.handlers.deleteCard(cardIdParam(ctx), ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.deleteCard(cardIdParam(ctx), ctx.caller));
 
 const cardHistory = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const query = decodeOrThrow(CardHistoryQuery, queryRecord(ctx.url, ["limit"]), "history query");
-  const revisions = orNotFound(await ctx.opts.handlers.cardHistory(id, query), `card ${id} not found`);
+  const revisions = orNotFound(await ctx.handlers.cardHistory(id, query), `card ${id} not found`);
   sendJson(ctx.res, 200, { id, revisions });
 };
 
@@ -543,39 +561,35 @@ const withIdempotencyHeader = async (ctx: AuthedCtx): Promise<Readonly<Record<st
 
 const revertCard = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(RevertCardRequest, await withIdempotencyHeader(ctx), "revert");
-  sendJson(ctx.res, 200, await ctx.opts.handlers.revertCard(req, ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.revertCard(req, ctx.caller));
 };
 
 const forkCard = async (ctx: AuthedCtx): Promise<void> => {
   const body = { ...(await withIdempotencyHeader(ctx)), sourceId: cardIdParam(ctx) };
-  sendJson(ctx.res, 200, await ctx.opts.handlers.forkCard(decodeOrThrow(ForkCardRequest, body, "fork"), ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.forkCard(decodeOrThrow(ForkCardRequest, body, "fork"), ctx.caller));
 };
 
 const edgeRoute =
   (action: "connect" | "disconnect") =>
   async (ctx: AuthedCtx): Promise<void> => {
     const req = decodeOrThrow(ConnectCardsRequest, { ...(await readJsonRecord(ctx.req)), action }, "edge");
-    sendJson(ctx.res, 200, await ctx.opts.handlers.connectCards(req, ctx.caller));
+    sendJson(ctx.res, 200, await ctx.handlers.connectCards(req, ctx.caller));
   };
 
 const drawCanvas = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.opts.handlers.drawCanvas(await readDecoded(ctx, CanvasDrawRequest), ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.drawCanvas(await readDecoded(ctx, CanvasDrawRequest), ctx.caller));
 
 const focusViewport = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(
-    ctx.res,
-    200,
-    await ctx.opts.handlers.focusViewport(await readDecoded(ctx, FocusViewportRequest), ctx.caller),
-  );
+  sendJson(ctx.res, 200, await ctx.handlers.focusViewport(await readDecoded(ctx, FocusViewportRequest), ctx.caller));
 
 const ingestX = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
-  sendJson(ctx.res, 200, await ctx.opts.handlers.ingestX(req, ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.ingestX(req, ctx.caller));
 };
 
-const listMarks = async ({ url, res, opts, caller }: AuthedCtx): Promise<void> => {
+const listMarks = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
   const query = decodeOrThrow(ListMarksQuery, queryRecord(url, ["status", "cardId", "since", "limit"]), "marks query");
-  sendJson(res, 200, await opts.handlers.listMarks(query, caller));
+  sendJson(res, 200, await handlers.listMarks(query, caller));
 };
 
 const ROUGH_KINDS = ["rect", "ellipse", "line", "arrow"] as const;
@@ -691,47 +705,47 @@ const createMarkInput = (record: Readonly<Record<string, unknown>>) =>
 
 const createMark = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(CreateMarkRequest, createMarkInput(await readJsonRecord(ctx.req)), "mark");
-  sendJson(ctx.res, 201, await ctx.opts.handlers.createMark(req, ctx.caller));
+  sendJson(ctx.res, 201, await ctx.handlers.createMark(req, ctx.caller));
 };
 
 const markCrop = async (ctx: AuthedCtx): Promise<void> => {
   const id = markIdParam(ctx);
-  sendPng(ctx.res, orNotFound(await ctx.opts.handlers.getMarkCropPng(id), `mark ${id} not found`));
+  sendPng(ctx.res, orNotFound(await ctx.handlers.getMarkCropPng(id), `mark ${id} not found`));
 };
 
 const replyMark = async (ctx: AuthedCtx): Promise<void> => {
   const id = markIdParam(ctx);
   const req = await readDecoded(ctx, AckMarkRequest);
-  sendJson(ctx.res, 200, orNotFound(await ctx.opts.handlers.ackMark(id, req, ctx.caller), `mark ${id} not found`));
+  sendJson(ctx.res, 200, orNotFound(await ctx.handlers.ackMark(id, req, ctx.caller), `mark ${id} not found`));
 };
 
 const updateMark = async (ctx: AuthedCtx): Promise<void> => {
   const id = markIdParam(ctx);
   const req = await readDecoded(ctx, UpdateMarkRequest);
-  sendJson(ctx.res, 200, orNotFound(await ctx.opts.handlers.updateMark(id, req, ctx.caller), `mark ${id} not found`));
+  sendJson(ctx.res, 200, orNotFound(await ctx.handlers.updateMark(id, req, ctx.caller), `mark ${id} not found`));
 };
 
 const resolveMark = async (ctx: AuthedCtx): Promise<void> => {
   const id = markIdParam(ctx);
-  sendJson(ctx.res, 200, orNotFound(await ctx.opts.handlers.resolveMark(id, ctx.caller), `mark ${id} not found`));
+  sendJson(ctx.res, 200, orNotFound(await ctx.handlers.resolveMark(id, ctx.caller), `mark ${id} not found`));
 };
 
 const setPalette = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.opts.handlers.setPalette(await readDecoded(ctx, SetPaletteRequest), ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.setPalette(await readDecoded(ctx, SetPaletteRequest), ctx.caller));
 
 const setCanvas = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.opts.handlers.setCanvas(await readDecoded(ctx, SetCanvasRequest), ctx.caller));
+  sendJson(ctx.res, 200, await ctx.handlers.setCanvas(await readDecoded(ctx, SetCanvasRequest), ctx.caller));
 
 const registerWebhook = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(
     ctx.res,
     201,
-    await ctx.opts.handlers.registerWebhook(await readDecoded(ctx, RegisterWebhookRequest), ctx.caller),
+    await ctx.handlers.registerWebhook(await readDecoded(ctx, RegisterWebhookRequest), ctx.caller),
   );
 
 const deleteWebhook = async (ctx: AuthedCtx): Promise<void> => {
   const id = decodeParam(ctx.params["id"]);
-  const out = await ctx.opts.handlers.deleteWebhook(id, ctx.caller);
+  const out = await ctx.handlers.deleteWebhook(id, ctx.caller);
   if (!out.deleted) throw new NotFoundError({ message: `webhook ${id} not found` });
   sendJson(ctx.res, 200, out);
 };
@@ -745,10 +759,52 @@ const revoke = async (ctx: AuthedCtx): Promise<void> =>
 const grants = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, { grants: await ctx.opts.auth.listGrants(ctx.caller) });
 
+// ── workspace ───────────────────────────────────────────────────────────────
+
+const projectIdParam = (ctx: RequestCtx): ProjectId => {
+  const raw = decodeParam(ctx.params["id"]);
+  return orNotFound(parseProjectId(raw), `project ${raw} not found`);
+};
+
+const boardIdParam = (ctx: RequestCtx): BoardId => {
+  const raw = decodeParam(ctx.params["id"]);
+  return orNotFound(parseBoardId(raw), `board ${raw} not found`);
+};
+
+const workspace = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.workspace.view(ctx.caller));
+
+const createProject = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(
+    ctx.res,
+    201,
+    await ctx.opts.workspace.createProject(await readDecoded(ctx, CreateProjectRequest), ctx.caller),
+  );
+
+const updateProject = async (ctx: AuthedCtx): Promise<void> => {
+  const req = await readDecoded(ctx, UpdateProjectRequest);
+  sendJson(ctx.res, 200, await ctx.opts.workspace.updateProject(projectIdParam(ctx), req, ctx.caller));
+};
+
+const deleteProject = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.workspace.deleteProject(projectIdParam(ctx), ctx.caller));
+
+const createBoard = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 201, await ctx.opts.workspace.createBoard(await readDecoded(ctx, CreateBoardRequest), ctx.caller));
+
+const updateBoard = async (ctx: AuthedCtx): Promise<void> => {
+  const req = await readDecoded(ctx, UpdateBoardRequest);
+  sendJson(ctx.res, 200, await ctx.opts.workspace.updateBoard(boardIdParam(ctx), req, ctx.caller));
+};
+
+const deleteBoard = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.opts.workspace.deleteBoard(boardIdParam(ctx), ctx.caller));
+
 // ── SSE ─────────────────────────────────────────────────────────────────────
 
+/** `seq: 0` events (`workspace.updated`) carry no `id:` so they never rewind the board's `Last-Event-ID`. */
 const formatSse = (event: DeskEvent): string =>
-  `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+  `${event.seq === 0 ? "" : `id: ${event.seq}\n`}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
 /** `Last-Event-ID` (set by EventSource on reconnect) wins over a stale `?since=` when it is newer. */
 const streamSince = (ctx: RequestCtx): number => {
@@ -759,7 +815,7 @@ const streamSince = (ctx: RequestCtx): number => {
 const STREAM_DONE: IteratorReturnResult<undefined> = { done: true, value: undefined };
 
 const pumpEvents = async (ctx: AuthedCtx, closed: Promise<IteratorReturnResult<undefined>>): Promise<void> => {
-  const events = ctx.opts.handlers.subscribeEvents(streamSince(ctx), ctx.caller)[Symbol.asyncIterator]();
+  const events = ctx.handlers.subscribeEvents(streamSince(ctx), ctx.caller)[Symbol.asyncIterator]();
   try {
     for (;;) {
       const next = await Promise.race([events.next().catch(() => STREAM_DONE), closed]);
@@ -794,7 +850,7 @@ const stream = async (ctx: AuthedCtx): Promise<void> => {
 // ── MCP, assets, static UI ──────────────────────────────────────────────────
 
 const mcp = async (ctx: AuthedCtx): Promise<void> => {
-  const response = await handleMcpLineJson(await readBody(ctx.req), ctx.opts.handlers, ctx.caller);
+  const response = await handleMcpLineJson(await readBody(ctx.req), ctx.opts.workspace, ctx.caller);
   if (response !== null) return sendJsonRaw(ctx.res, 200, response);
   ctx.res.writeHead(202);
   ctx.res.end();
@@ -965,9 +1021,12 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("PATCH", "/v1/marks/:id", "human", updateMark),
   authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),
   authed("DELETE", "/v1/cards/:id", "human", deleteCard),
+  authed("DELETE", "/v1/projects/:id", "human", deleteProject),
+  authed("DELETE", "/v1/boards/:id", "human", deleteBoard),
   authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF)),
   authed("POST", "/mcp", "read", mcp),
   authed("GET", "/v1/board", "read", board),
+  authed("GET", "/v1/workspace", "read", workspace),
   authed("GET", "/v1/cards/:id", "read", getCard),
   authed("GET", "/v1/cards/:id/history", "read", cardHistory),
   authed("GET", "/v1/marks", "read", listMarks),
@@ -976,9 +1035,13 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("GET", "/a/:id", "read", asset),
   authed("POST", "/v1/viewport/focus", "read", focusViewport),
   authed("POST", "/v1/test-card", "write", async (ctx) =>
-    sendJson(ctx.res, 200, await ctx.opts.handlers.sendTestCard(ctx.caller)),
+    sendJson(ctx.res, 200, await ctx.handlers.sendTestCard(ctx.caller)),
   ),
   authed("POST", "/v1/assets", "write", uploadAsset),
+  authed("POST", "/v1/projects", "write", createProject),
+  authed("PATCH", "/v1/projects/:id", "write", updateProject),
+  authed("POST", "/v1/boards", "write", createBoard),
+  authed("PATCH", "/v1/boards/:id", "write", updateBoard),
   authed("PUT", "/v1/cards/:id", "write", putCard),
   authed("PATCH", "/v1/cards/:id/frame", "write", patchFrame),
   authed("POST", "/v1/cards/revert", "write", revertCard),
@@ -1026,19 +1089,28 @@ const matchRoute = (method: string, pathname: string) => {
   return null;
 };
 
-const dispatch = async (base: Omit<RequestCtx, "params">): Promise<void> => {
+/** `?board=<id>` wins over `X-Desk-Board`; neither means board `main`. An unknown board is a 404. */
+const boardScope = async (ctx: RequestCtx): Promise<Pick<RequestCtx, "handlers" | "boardId">> => {
+  const raw = ctx.url.searchParams().get("board") ?? headerValue(ctx.req, "x-desk-board");
+  if (raw === null) return { handlers: ctx.opts.workspace.main, boardId: DEFAULT_BOARD_ID };
+  const id = orNotFound(parseBoardId(raw), `board ${raw} not found`);
+  return { handlers: await ctx.opts.workspace.board(id), boardId: id };
+};
+
+const dispatch = async (base: Omit<RequestCtx, "params" | "handlers" | "boardId">): Promise<void> => {
   if (base.opts.tailnetOnly && !isTailnetOrLoopbackIp(base.req.socket.remoteAddress ?? "")) {
     throw new UnauthorizedError({ message: "Draugh accepts only tailnet and loopback clients" });
   }
   const method = (base.req.method ?? "GET").toUpperCase();
   const found = matchRoute(method, base.url.pathname);
-  if (found === null) return serveStatic({ ...base, params: EMPTY_PARAMS }, method);
-  const ctx: RequestCtx = { ...base, params: found.params };
+  const main = { handlers: base.opts.workspace.main, boardId: DEFAULT_BOARD_ID };
+  if (found === null) return serveStatic({ ...base, ...main, params: EMPTY_PARAMS }, method);
+  const ctx: RequestCtx = { ...base, ...main, params: found.params };
   const { route } = found;
   if (route.auth === "tailnet") return route.run(ctx);
   const caller = await authenticate(ctx);
   authorize(route.auth, caller);
-  return route.run({ ...ctx, caller });
+  return route.run({ ...ctx, ...(await boardScope(ctx)), caller });
 };
 
 const URL_BASE = "http://desk.invalid";

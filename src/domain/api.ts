@@ -243,6 +243,7 @@ export const DESK_EVENT_TYPES = [
   "palette.changed",
   "canvas.updated",
   "viewport.focus",
+  "workspace.updated",
 ] as const;
 
 /** Fanned out live but never logged, replayed, or counted in `seq`. */
@@ -473,6 +474,17 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/openapi.json": { get: op("read", "OpenAPI 3.1 contract document") },
     "/v1/test-card": { post: op("write", "Idempotently create or reuse the welcome verification card") },
     "/v1/board": { get: op("read", "Board snapshot without card bodies: cards, edges, open marks, head, seq") },
+    "/v1/workspace": { get: op("read", "Projects and boards with settled state, card counts, and open marks") },
+    "/v1/projects": { post: op("write", "Create a project") },
+    "/v1/projects/{id}": {
+      patch: op("write", "Rename a project"),
+      delete: op("human", "Delete a project and its boards; agent tokens receive 403"),
+    },
+    "/v1/boards": { post: op("write", "Create a board in a project") },
+    "/v1/boards/{id}": {
+      patch: op("write", "Rename, move, settle, or reopen a board"),
+      delete: op("human", "Delete a board; agent tokens receive 403"),
+    },
     "/v1/palette": { put: op("human", "Switch the active surface palette (light, peach, black, night)") },
     "/v1/board/canvas": { put: op("human", "Replace the human canvas shapes and grouping frames") },
     "/v1/cards/{id}": {
@@ -537,6 +549,10 @@ ${UNTRUSTED_CONTENT_FENCE}
   - 422 design_lint_failed: fix every issues[] entry by following nextSteps[], then retry.
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once.
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
+
+## Boards
+- Every board route takes ?board=<boardId> (or X-Desk-Board); omitted means board "main".
+- GET /v1/workspace lists projects and boards; POST /v1/boards {projectId,name} creates one; PATCH /v1/boards/{id} {settled:true} settles it.
 
 ## Canvas
 - POST /v1/cards/{id}/fork {idempotencyKey} places a variant to the right with a lineage edge.

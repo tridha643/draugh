@@ -46,6 +46,7 @@ const PATHS = {
   inspect: "M10 3 v3.5 M10 13.5 V17 M3 10 h3.5 M13.5 10 H17 M6.5 10 a3.5 3.5 0 1 0 7 0 a3.5 3.5 0 1 0 -7 0",
   fork: "M6 6.4 V13.6 M14 7.4 c0 3.6 -8 2.6 -8 6.2 M4.6 5 a1.4 1.4 0 1 0 2.8 0 a1.4 1.4 0 1 0 -2.8 0 M4.6 15 a1.4 1.4 0 1 0 2.8 0 a1.4 1.4 0 1 0 -2.8 0 M12.6 6 a1.4 1.4 0 1 0 2.8 0 a1.4 1.4 0 1 0 -2.8 0",
   play: "M7 5 L15 10 L7 15 Z",
+  sidebar: "M3.5 4.5 h13 v11 h-13 Z M8.5 4.5 v11",
 } as const;
 
 export type IconName = keyof typeof PATHS;

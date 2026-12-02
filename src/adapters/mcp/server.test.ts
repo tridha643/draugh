@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { PassThrough } from "node:stream";
-import { Effect, Layer } from "effect";
+import { Layer } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   agentCaller,
@@ -11,34 +11,33 @@ import {
   makeFakeGitStore,
   makeFakeHydrator,
   makeFakeLinter,
+  makeFakeWorkspaceStore,
+  runWorkspace,
   makeMark,
 } from "../../../test/fakes.ts";
-import { makeDeskApiHandlers } from "../../control/handlers.ts";
 import { MCP_PROTOCOL_VERSION, TOOL_LIST, handleMcpLine, handleMcpPayload, runStdioMcp } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
 const card = makeCard("hero");
-const handlers = Effect.runSync(
-  Effect.provide(
-    makeDeskApiHandlers({ getHeldConnections: () => 0 }),
-    Layer.mergeAll(
-      makeFakeGitStore({
-        cards: [card],
-        marks: [makeMark("m1", { target: { cardId: card.id, x: 0, y: 0, w: 1, h: 1 } })],
-      }).layer,
-      makeFakeCapture().layer,
-      makeFakeEventBus().layer,
-      makeFakeHydrator([]).layer,
-      makeFakeLinter().layer,
-      makeFakeAuthStore().layer,
-    ),
+const { workspace } = runWorkspace(
+  Layer.mergeAll(
+    makeFakeGitStore({
+      cards: [card],
+      marks: [makeMark("m1", { target: { cardId: card.id, x: 0, y: 0, w: 1, h: 1 } })],
+    }).layer,
+    makeFakeCapture().layer,
+    makeFakeEventBus().layer,
+    makeFakeHydrator([]).layer,
+    makeFakeLinter().layer,
+    makeFakeAuthStore().layer,
+    makeFakeWorkspaceStore().layer,
   ),
 );
 
 const rpc = (method: string, params?: unknown) =>
-  handleMcpPayload({ jsonrpc: "2.0", id: 1, method, params }, handlers, agentCaller);
+  handleMcpPayload({ jsonrpc: "2.0", id: 1, method, params }, workspace, agentCaller);
 
-const notify = (method: string) => handleMcpPayload({ jsonrpc: "2.0", method }, handlers, agentCaller);
+const notify = (method: string) => handleMcpPayload({ jsonrpc: "2.0", method }, workspace, agentCaller);
 
 describe("adapters/mcp/server handleMcpPayload", () => {
   it("initializes with the negotiated protocol version and server instructions", async () => {
@@ -101,15 +100,23 @@ describe("adapters/mcp/server handleMcpPayload", () => {
     expect((await rpc("tools/call", { arguments: {} }))?.error?.code).toBe(-32602);
     expect((await rpc("resources/list"))?.error).toEqual({ code: -32601, message: "Method not found: resources/list" });
     expect(await notify("resources/list")).toBeNull();
-    expect((await handleMcpPayload([1, 2], handlers, agentCaller))?.error?.code).toBe(-32600);
+    expect((await handleMcpPayload([1, 2], workspace, agentCaller))?.error?.code).toBe(-32600);
   });
 });
 
 describe("adapters/mcp/server handleMcpLine", () => {
   it("maps unparseable JSON to a parse error", async () => {
-    expect((await handleMcpLine("{nope", handlers, agentCaller))?.error).toEqual({
+    expect((await handleMcpLine("{nope", workspace, agentCaller))?.error).toEqual({
       code: -32700,
       message: "Parse error",
+    });
+  });
+
+  it("answers a parsed request", async () => {
+    expect(await handleMcpLine('{"jsonrpc":"2.0","id":1,"method":"ping"}', workspace, agentCaller)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: {},
     });
   });
 });
@@ -119,7 +126,7 @@ describe("adapters/mcp/server runStdioMcp", () => {
     const input = new PassThrough();
     const output = new PassThrough();
     output.setEncoding("utf8");
-    runStdioMcp(handlers, agentCaller, input, output);
+    runStdioMcp(workspace, agentCaller, input, output);
     input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":7,');
     input.write('"method":"ping"}\n\n');
     const [line] = await once(output, "data");

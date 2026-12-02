@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { hostname } from "node:os";
 import { extname, join, resolve } from "node:path";
-import { Layer, ManagedRuntime, Option, Schema } from "effect";
+import { Context, Effect, Layer, ManagedRuntime, Option, Schema } from "effect";
 import { AuthStoreLayer } from "./adapters/auth/store.ts";
 import { CaptureServiceLayer } from "./adapters/chromium/capture.ts";
 import {
@@ -16,16 +16,19 @@ import {
 import { EventBusLayer } from "./adapters/events/bus.ts";
 import { XHydratorLayer } from "./adapters/fxtwitter/client.ts";
 import { GitBoardStoreLayer } from "./adapters/git/store.ts";
+import { WorkspaceStoreLayer } from "./adapters/git/workspace.ts";
 import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
 import { loadTriSiteRules, makeDsValidateLinter } from "./adapters/linter/ds-validate.ts";
 import { runStdioMcp } from "./adapters/mcp/server.ts";
 import { isDeskError } from "./adapters/mcp/tools.ts";
-import { makeAuthHandlers, makeDeskApiHandlers } from "./control/handlers.ts";
+import { makeAuthHandlers } from "./control/handlers.ts";
+import { makeWorkspaceHandlers } from "./control/workspace.ts";
 import { AckMarkRequest, IngestXRequest, PutCardRequest, type Caller, type DeskApiHandlers } from "./domain/api.ts";
 import { InstanceId, SCOPES, Scope, parseCardId, parseMarkId, type CardId, type CardKind } from "./domain/board.ts";
 import { decodeDeskEnv, type DeskEnv } from "./domain/env.ts";
 import type { BoardListView, MarkSummaryView } from "./domain/views.ts";
+import type { BoardId, WorkspaceHandlers } from "./domain/workspace.ts";
 import type { AuthStore } from "./ports/auth.ts";
 import type { CaptureService } from "./ports/capture.ts";
 import { BadRequestError, NotFoundError, toApiErrorEnvelope, type InternalError } from "./ports/errors.ts";
@@ -33,6 +36,7 @@ import type { EventBus } from "./ports/events.ts";
 import type { GitBoardStore } from "./ports/git-store.ts";
 import type { XHydrator } from "./ports/hydrator.ts";
 import { DesignLinter } from "./ports/linter.ts";
+import type { WorkspaceStore } from "./ports/workspace.ts";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "..");
 
@@ -119,10 +123,26 @@ interface ServeUrls {
   readonly sandbox: string;
 }
 
-type DeskServices = GitBoardStore | AuthStore | XHydrator | EventBus | CaptureService | DesignLinter;
+/** Every board's handlers; runtime disposal closes the non-main boards' stores and event logs. */
+class DeskWorkspace extends Context.Service<DeskWorkspace, WorkspaceHandlers>()("draugh/main/DeskWorkspace") {}
+
+type DeskServices =
+  | GitBoardStore
+  | AuthStore
+  | XHydrator
+  | EventBus
+  | CaptureService
+  | DesignLinter
+  | WorkspaceStore
+  | DeskWorkspace;
 type DeskRuntime = ManagedRuntime.ManagedRuntime<DeskServices, InternalError>;
 
-const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch) =>
+const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx["held"]) =>
+  Layer.effect(DeskWorkspace, makeWorkspaceHandlers({ getHeldConnections: () => held.count() })).pipe(
+    Layer.provideMerge(buildPortsLayer(env, fetchImpl)),
+  );
+
+const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) =>
   Layer.mergeAll(
     GitBoardStoreLayer(env.boardDir),
     AuthStoreLayer({ persistPath: join(env.boardDir, "auth.json"), approveBaseUrl: originOf(env.host, env.port) }),
@@ -130,6 +150,7 @@ const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch) =>
     EventBusLayer({ boardDir: env.boardDir, fetchImpl }),
     CaptureServiceLayer({ xProfileDir: env.xProfileDir, assetsDir: join(env.boardDir, "assets") }),
     Layer.succeed(DesignLinter, makeDsValidateLinter(loadTriSiteRules())),
+    WorkspaceStoreLayer({ boardDir: env.boardDir, fetchImpl }),
   );
 
 const localCaller = (instance: string, kind: Caller["kind"], scopes: ReadonlyArray<Scope>): Caller => ({
@@ -152,6 +173,8 @@ interface RuntimeCtx {
   readonly env: DeskEnv;
   readonly io: CliIo;
   readonly runtime: DeskRuntime;
+  readonly workspace: WorkspaceHandlers;
+  /** Board `main`, which every CLI board command reads and writes. */
   readonly handlers: DeskApiHandlers;
   /** `serve` points this at the HTTP server's held-connection count. */
   readonly held: { count: () => number };
@@ -194,20 +217,27 @@ const matchesCurrentRev = async (
   return history !== null && history[0]?.sha === rev;
 };
 
+/** A board that is unknown or cannot be opened renders as a missing card. */
+const boardHandlers = (workspace: WorkspaceHandlers, board: BoardId): Promise<DeskApiHandlers | null> =>
+  workspace.board(board).catch(() => null);
+
 const loadSandboxCard = async (
-  handlers: DeskApiHandlers,
+  workspace: WorkspaceHandlers,
   id: CardId,
   rev: string | null,
+  board: BoardId,
 ): Promise<SandboxCard | null> => {
+  const handlers = await boardHandlers(workspace, board);
+  if (handlers === null) return null;
   const card = await handlers.getCard(id, { raw: true }, SANDBOX_CALLER);
   if (card === null || !(await matchesCurrentRev(handlers, id, card.rev, rev))) return null;
   return { id: card.id, kind: card.kind, content: card.content };
 };
 
-const serve = async ({ env, io, runtime, handlers, held }: RuntimeCtx): Promise<number> => {
+const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {
   const urls = { api: originOf(env.host, env.port), sandbox: originOf(env.host, env.sandboxPort) };
   const desk = createDeskHttpServer({
-    handlers,
+    workspace,
     auth: await runtime.runPromise(makeAuthHandlers),
     assetsDir: join(env.boardDir, "assets"),
     webDistDir: env.webDistDir,
@@ -216,7 +246,7 @@ const serve = async ({ env, io, runtime, handlers, held }: RuntimeCtx): Promise<
   });
   held.count = desk.getHeldConnections;
   const sandbox = createSandboxServer({
-    loadCard: (id, rev) => loadSandboxCard(handlers, id, rev),
+    loadCard: (id, rev, board) => loadSandboxCard(workspace, id, rev, board),
     mainOrigin: urls.api,
     tailnetOnly: env.tailnetOnly,
   });
@@ -230,9 +260,9 @@ const serve = async ({ env, io, runtime, handlers, held }: RuntimeCtx): Promise<
   return 0;
 };
 
-const mcp = async ({ io, handlers }: RuntimeCtx): Promise<number> => {
+const mcp = async ({ io, workspace }: RuntimeCtx): Promise<number> => {
   const ended = new Promise<void>((done) => io.stdin.once("end", () => done()));
-  runStdioMcp(handlers, MCP_CALLER, io.stdin, io.stdout);
+  runStdioMcp(workspace, MCP_CALLER, io.stdin, io.stdout);
   await ended;
   return 0;
 };
@@ -488,11 +518,11 @@ const envWithFlags = (cli: ParsedCli, raw: CliIo["env"]): CliIo["env"] => ({
 const withRuntime =
   (command: (ctx: RuntimeCtx) => Promise<number>) =>
   async (ctx: LocalCtx): Promise<number> => {
-    const runtime = ManagedRuntime.make(buildDeskLayer(ctx.env, ctx.io.fetchImpl));
+    const held = { count: () => 0 };
+    const runtime = ManagedRuntime.make(buildDeskLayer(ctx.env, ctx.io.fetchImpl, held));
     try {
-      const held = { count: () => 0 };
-      const handlers = await runtime.runPromise(makeDeskApiHandlers({ getHeldConnections: () => held.count() }));
-      return await command({ ...ctx, runtime, handlers, held });
+      const workspace = await runtime.runPromise(Effect.service(DeskWorkspace));
+      return await command({ ...ctx, runtime, workspace, handlers: workspace.main, held });
     } finally {
       await runtime.dispose();
     }

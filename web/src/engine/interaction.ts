@@ -367,9 +367,32 @@ export function hitTestShape(shape: InkShape, p: Point, radius: number): boolean
 }
 
 /** Scrub eraser: drop every ink shape within `radius` of the point. Returns the same board when nothing was hit. */
+/** World-space title band above a frame's top edge: one 11px mono line, a 6px gap, ~7px per character. */
+export const FRAME_LABEL_H = 17;
+const FRAME_LABEL_CHAR_W = 7;
+
+const within = (v: number, lo: number, hi: number): boolean => v >= lo && v <= hi;
+
+function onFrameEdge(f: CanvasFrame, p: Point, tolerance: number): boolean {
+  const nearX = within(p.x, f.x - tolerance, f.x + f.w + tolerance);
+  const nearY = within(p.y, f.y - tolerance, f.y + f.h + tolerance);
+  const onSide = nearY && (Math.abs(p.x - f.x) <= tolerance || Math.abs(p.x - f.x - f.w) <= tolerance);
+  const onTopOrBottom = nearX && (Math.abs(p.y - f.y) <= tolerance || Math.abs(p.y - f.y - f.h) <= tolerance);
+  const onLabel = within(p.x, f.x, f.x + Math.min(f.w, f.name.length * FRAME_LABEL_CHAR_W)) && within(p.y, f.y - FRAME_LABEL_H, f.y);
+  return onSide || onTopOrBottom || onLabel;
+}
+
+/** The topmost frame whose outline passes within `tolerance` of `p` or whose title is under it; a press deeper inside misses. */
+export function frameEdgeAt(frames: readonly CanvasFrame[], p: Point, tolerance: number): string | null {
+  return frames.findLast((f) => onFrameEdge(f, p, tolerance))?.id ?? null;
+}
+
+/** Erases every ink shape under `p`, and the topmost frame whose outline or title is under it. */
 export function eraseAt(board: Board, p: Point, radius: number): Board {
   const ink = board.ink.filter((s) => !hitTestShape(s, p, radius));
-  return ink.length === board.ink.length ? board : { ...board, ink };
+  const frame = frameEdgeAt(board.frames, p, radius);
+  if (ink.length === board.ink.length && frame === null) return board;
+  return { ...board, ink, frames: frame === null ? board.frames : board.frames.filter((f) => f.id !== frame) };
 }
 
 // ── bucket fill ─────────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
@@ -59,7 +59,34 @@ const markDraft = (id: string): Omit<MarkRecord, "seq"> => ({
 
 const errorOf = <A, E>(effect: Effect.Effect<A, E>): Promise<E> => run(Effect.flip(effect));
 
+const gitConfig = (dir: string, key: string): string =>
+  execFileSync("git", ["-C", dir, "config", key], { encoding: "utf8" }).trim();
+
 describe("adapters/git/store", () => {
+  it("keeps side files and other boards out of history, adding missing entries to an older .gitignore", async () => {
+    const IGNORED = "idempotency.json\nauth.json\ncursors.json\nevents.ndjson\nworkspace.json\nboards/\n*.tmp\n";
+    const fresh = tempBoard();
+    await open(fresh);
+    expect(readFileSync(join(fresh, ".gitignore"), "utf8")).toBe(IGNORED);
+    expect(gitConfig(fresh, "user.email")).toBe("desk@localhost");
+    await open(fresh);
+    expect(readFileSync(join(fresh, ".gitignore"), "utf8")).toBe(IGNORED);
+    const old = tempBoard();
+    execFileSync("git", ["-C", old, "init", "-q"]);
+    execFileSync("git", ["-C", old, "config", "user.name", "someone"]);
+    writeFileSync(join(old, ".gitignore"), "auth.json\ncustom");
+    await open(old);
+    expect(gitConfig(old, "user.name")).toBe("someone");
+    expect(readFileSync(join(old, ".gitignore"), "utf8")).toBe(
+      "auth.json\ncustom\nidempotency.json\ncursors.json\nevents.ndjson\nworkspace.json\nboards/\n*.tmp\n",
+    );
+    const terminated = tempBoard();
+    execFileSync("git", ["-C", terminated, "init", "-q"]);
+    writeFileSync(join(terminated, ".gitignore"), "custom\n");
+    await open(terminated);
+    expect(readFileSync(join(terminated, ".gitignore"), "utf8")).toBe(`custom\n${IGNORED}`);
+  });
+
   it("creates a card as a 1:1 file, commits it, and reloads state from disk", async () => {
     const dir = tempBoard();
     const store = await open(dir);

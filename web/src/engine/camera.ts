@@ -108,7 +108,8 @@ export const cameraTransform = (cam: Camera): string => `translate3d(${cam.x}px,
 
 export const zoomLabel = (cam: Camera): string => `${Math.round(cam.z * 100)}%`;
 
-const CAMERA_KEY = "desk.camera";
+/** `desk.camera` for board `main` (as before boards existed), `desk.camera.<boardId>` for every other board. */
+export const cameraKey = (board: string): string => (board === "main" ? "desk.camera" : `desk.camera.${board}`);
 
 /** A saved `{ x, y, zoom }` camera, or null unless every value is finite and the zoom is within bounds. */
 export function parseSavedCamera(raw: string | null): Camera | null {
@@ -125,17 +126,17 @@ export function parseSavedCamera(raw: string | null): Camera | null {
 }
 
 /** Browser-local camera from the last visit; storage may be blocked (private mode), which reads as none. */
-export function loadSavedCamera(): Camera | null {
+export function loadSavedCamera(board: string): Camera | null {
   try {
-    return parseSavedCamera(localStorage.getItem(CAMERA_KEY));
+    return parseSavedCamera(localStorage.getItem(cameraKey(board)));
   } catch {
     return null;
   }
 }
 
-export function saveCamera(cam: Camera): void {
+export function saveCamera(cam: Camera, board: string): void {
   try {
-    localStorage.setItem(CAMERA_KEY, JSON.stringify({ x: cam.x, y: cam.y, zoom: cam.z }));
+    localStorage.setItem(cameraKey(board), JSON.stringify({ x: cam.x, y: cam.y, zoom: cam.z }));
   } catch {
     /* private mode: the camera just won't persist */
   }

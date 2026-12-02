@@ -1,0 +1,94 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Effect, Exit, Scope } from "effect";
+import { afterEach, describe, expect, it } from "vitest";
+import { bid, cid, iid } from "../../../test/fakes.ts";
+import { seedRegistry } from "../../domain/workspace.ts";
+import { makeWorkspaceStore } from "./workspace.ts";
+
+const dirs: string[] = [];
+const tempBoard = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-workspace-"));
+  dirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
+const failing: typeof fetch = () => Promise.reject(new Error("offline"));
+
+describe("adapters/git/workspace", () => {
+  it("seeds workspace.json on first read and round-trips atomic writes", async () => {
+    const dir = join(tempBoard(), "nested", ".board");
+    const store = makeWorkspaceStore({ boardDir: dir, fetchImpl: failing });
+    const seeded = await run(store.read());
+    expect(seeded).toEqual(seedRegistry(seeded.projects[0]?.createdAt ?? ""));
+    expect(JSON.parse(readFileSync(join(dir, "workspace.json"), "utf8"))).toEqual(seeded);
+    const next = { ...seeded, projects: [...seeded.projects, { ...seeded.projects[0]!, name: "Renamed" }] };
+    await run(store.write(next));
+    expect(readFileSync(join(dir, "workspace.json"), "utf8")).toBe(`${JSON.stringify(next, null, 2)}\n`);
+    expect(existsSync(join(dir, "workspace.json.tmp"))).toBe(false);
+    expect(await run(store.read())).toEqual(next);
+  });
+
+  it("fails with InternalError on unreadable or unwritable registries", async () => {
+    const dir = tempBoard();
+    writeFileSync(join(dir, "workspace.json"), "{nope");
+    const store = makeWorkspaceStore({ boardDir: dir, fetchImpl: failing });
+    expect(await run(Effect.flip(store.read()))).toMatchObject({ message: "cannot read workspace.json" });
+    const missing = makeWorkspaceStore({ boardDir: join(dir, "workspace.json", "x"), fetchImpl: failing });
+    expect(await run(Effect.flip(missing.write(seedRegistry(""))))).toMatchObject({
+      message: "cannot write workspace.json",
+    });
+  });
+
+  it("opens each board as its own git store and event log under boards/<id>, then drops it", async () => {
+    const dir = tempBoard();
+    const store = makeWorkspaceStore({ boardDir: dir, fetchImpl: failing });
+    const scope = await run(Scope.make());
+    const ports = await run(Scope.provide(scope)(store.openBoard(bid("retry-flow"))));
+    const boardDir = join(dir, "boards", "retry-flow");
+    expect(existsSync(join(boardDir, ".git"))).toBe(true);
+    await run(
+      ports.store.commitCard({
+        id: cid("plan"),
+        kind: "md",
+        title: "Plan",
+        content: "# plan",
+        baseVersion: null,
+        frame: undefined,
+        edges: undefined,
+        message: "plan",
+        author: iid("codex@vps-1"),
+        idempotencyKey: "k",
+      }),
+    );
+    await run(
+      ports.bus.publish({
+        seq: 1,
+        type: "card.written",
+        instance: iid("codex@vps-1"),
+        at: "",
+        cardId: null,
+        markId: null,
+      }),
+    );
+    await run(Scope.close(scope, Exit.void));
+    expect(readFileSync(join(boardDir, "cards", "plan.md"), "utf8")).toBe("# plan");
+    expect(readFileSync(join(boardDir, "events.ndjson"), "utf8")).toContain('"card.written"');
+    expect(existsSync(join(dir, "board.json"))).toBe(false);
+    await run(store.dropBoard(bid("retry-flow")));
+    expect(existsSync(boardDir)).toBe(false);
+    await run(store.dropBoard(bid("retry-flow")));
+  });
+
+  it("reports a board directory it cannot remove", async () => {
+    const dir = tempBoard();
+    writeFileSync(join(dir, "boards"), "not a directory");
+    const store = makeWorkspaceStore({ boardDir: dir, fetchImpl: failing });
+    expect(await run(Effect.flip(store.dropBoard(bid("x"))))).toMatchObject({ message: "cannot remove board x" });
+  });
+});

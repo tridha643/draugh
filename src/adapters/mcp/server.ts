@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
-import type { Caller, DeskApiHandlers } from "../../domain/api.ts";
+import type { Caller } from "../../domain/api.ts";
+import type { WorkspaceHandlers } from "../../domain/workspace.ts";
 import { SERVER_INSTRUCTIONS, TOOLS, ToolError, type McpTool, type ToolOutput } from "./tools.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -136,9 +137,9 @@ const serializeToolOutput = (out: ToolOutput): string => {
   return json;
 };
 
-const runTool = async (tool: McpTool, args: unknown, handlers: DeskApiHandlers, caller: Caller) => {
+const runTool = async (tool: McpTool, args: unknown, workspace: WorkspaceHandlers, caller: Caller) => {
   try {
-    const out = await tool.call(args, handlers, caller);
+    const out = await tool.call(args, workspace, caller);
     return { content: toContent(out), structuredContent: out.structured } satisfies ToolCallResult;
   } catch (err) {
     return { isError: true, content: [{ type: "text", text: toolFailure(tool.name, err) }] } satisfies ToolCallResult;
@@ -148,11 +149,11 @@ const runTool = async (tool: McpTool, args: unknown, handlers: DeskApiHandlers, 
 const runToolJson = async (
   tool: McpTool,
   args: unknown,
-  handlers: DeskApiHandlers,
+  workspace: WorkspaceHandlers,
   caller: Caller,
 ): Promise<string> => {
   try {
-    return serializeToolOutput(await tool.call(args, handlers, caller));
+    return serializeToolOutput(await tool.call(args, workspace, caller));
   } catch (err) {
     return JSON.stringify({
       isError: true,
@@ -174,23 +175,23 @@ const resolveToolCall = (params: unknown) => {
 const handleToolCall = async (
   id: JsonRpcId,
   params: unknown,
-  handlers: DeskApiHandlers,
+  workspace: WorkspaceHandlers,
   caller: Caller,
 ): Promise<JsonRpcResponse> => {
   const resolved = resolveToolCall(params);
   if ("error" in resolved) return rpcError(id, -32602, resolved.error);
-  return ok(id, await runTool(resolved.tool, resolved.args, handlers, caller));
+  return ok(id, await runTool(resolved.tool, resolved.args, workspace, caller));
 };
 
 const handleToolCallJson = async (
   id: JsonRpcId,
   params: unknown,
-  handlers: DeskApiHandlers,
+  workspace: WorkspaceHandlers,
   caller: Caller,
 ): Promise<string> => {
   const resolved = resolveToolCall(params);
   if ("error" in resolved) return JSON.stringify(rpcError(id, -32602, resolved.error));
-  return wrapOkJson(id, await runToolJson(resolved.tool, resolved.args, handlers, caller));
+  return wrapOkJson(id, await runToolJson(resolved.tool, resolved.args, workspace, caller));
 };
 
 const initializeResult = (params: unknown): InitializeResult =>
@@ -214,7 +215,7 @@ const SIMPLE_METHODS_JSON = new Map<string, (params: unknown) => string>([
 /** One JSON-RPC message for Streamable HTTP `POST /mcp` and stdio alike; `null` means no response (notification). */
 export const handleMcpPayload = async (
   raw: unknown,
-  handlers: DeskApiHandlers,
+  workspace: WorkspaceHandlers,
   caller: Caller,
 ): Promise<JsonRpcResponse | null> => {
   const request = decodeJsonRpcRequest(raw);
@@ -223,7 +224,7 @@ export const handleMcpPayload = async (
   if (method.startsWith("notifications/")) return null;
   const simple = SIMPLE_METHODS.get(method);
   if (simple !== undefined) return ok(id, simple(params));
-  if (method === "tools/call") return handleToolCall(id, params, handlers, caller);
+  if (method === "tools/call") return handleToolCall(id, params, workspace, caller);
   return id === undefined ? null : rpcError(id, -32601, `Method not found: ${method}`);
 };
 
@@ -237,18 +238,18 @@ const parseLine = (line: string): Option.Option<unknown> => {
 
 export const handleMcpLine = async (
   line: string,
-  handlers: DeskApiHandlers,
+  workspace: WorkspaceHandlers,
   caller: Caller,
 ): Promise<JsonRpcResponse | null> => {
   const parsed = parseLine(line);
   if (Option.isNone(parsed)) return rpcError(null, -32700, "Parse error");
-  return handleMcpPayload(parsed.value, handlers, caller);
+  return handleMcpPayload(parsed.value, workspace, caller);
 };
 
 /** Fast pre-serialized JSON path for Streamable HTTP `POST /mcp` and stdio transports. */
 export const handleMcpLineJson = async (
   line: string,
-  handlers: DeskApiHandlers,
+  workspace: WorkspaceHandlers,
   caller: Caller,
 ): Promise<string | null> => {
   const parsed = parseLine(line);
@@ -259,20 +260,20 @@ export const handleMcpLineJson = async (
   if (method.startsWith("notifications/")) return null;
   const simple = SIMPLE_METHODS_JSON.get(method);
   if (simple !== undefined) return wrapOkJson(id, simple(params));
-  if (method === "tools/call") return handleToolCallJson(id, params, handlers, caller);
+  if (method === "tools/call") return handleToolCallJson(id, params, workspace, caller);
   return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
 };
 
 /** Newline-delimited JSON-RPC over stdio for a local `desk mcp` bridge. */
 export const runStdioMcp = (
-  handlers: DeskApiHandlers,
+  workspace: WorkspaceHandlers,
   caller: Caller,
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,
 ): void => {
   let buffer = "";
   const respond = (line: string): void => {
-    void handleMcpLineJson(line, handlers, caller).then((resp) => {
+    void handleMcpLineJson(line, workspace, caller).then((resp) => {
       if (resp !== null) output.write(`${resp}\n`);
     });
   };
