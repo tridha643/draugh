@@ -349,6 +349,20 @@ describe("mark status from agent acks", () => {
   it("keeps a resolved mark resolved whatever its acks say", () => {
     expect(mark("resolved", { "a@vps": "working" })).toBe("resolved");
   });
+
+  it("reads latestReply from server marks and drops blank or malformed replies", () => {
+    const withReply = toMark({
+      id: "m1",
+      text: "fix this",
+      status: "open",
+      seenBy: { "t3code@devhost": "addressed" },
+      latestReply: { instance: "t3code@devhost", status: "addressed", body: "  Fixed card scroll  ", at: "2026-01-01T00:00:00Z" },
+    });
+    expect(withReply?.status).toBe("addressed");
+    expect(withReply?.reply).toEqual({ instance: "t3code@devhost", body: "Fixed card scroll" });
+    expect(toMark({ id: "m2", text: "x", latestReply: { instance: "a@b", body: "   " } })).not.toHaveProperty("reply");
+    expect(toMark({ id: "m3", text: "x", latestReply: "nope" })).not.toHaveProperty("reply");
+  });
 });
 
 describe("board-scoped urls", () => {

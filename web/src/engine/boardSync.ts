@@ -253,6 +253,12 @@ function toTargetRef(raw: unknown, cardId: string | null): MarkTargetRef | null 
   return cardId === null ? null : { kind: "card", id: cardId };
 }
 
+function toReply(v: unknown): { readonly instance: string; readonly body: string } | undefined {
+  if (!isObj(v) || typeof v.instance !== "string" || typeof v.body !== "string") return undefined;
+  const body = v.body.trim();
+  return v.instance && body ? { instance: v.instance, body } : undefined;
+}
+
 /** `cardId: null` (or `""`) with no `target.ref` is a free-floating sticky note. */
 export function toMark(v: unknown): Mark | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
@@ -260,6 +266,7 @@ export function toMark(v: unknown): Mark | null {
   const cardId = str(v.cardId ?? target.cardId, "") || null;
   const ref = toTargetRef(target.ref ?? v.targetRef, cardId);
   const element = toElement(target.element ?? v.element);
+  const reply = toReply(v.latestReply);
   return {
     id: v.id,
     label: str(v.label, `#${v.id}`),
@@ -268,6 +275,7 @@ export function toMark(v: unknown): Mark | null {
     note: toNote(v, ref),
     // Always present, so merging a detached server mark over a pinned local one clears the stale ref.
     targetRef: ref ?? undefined,
+    ...(reply ? { reply } : {}),
     ...(element ? { element } : {}),
   };
 }

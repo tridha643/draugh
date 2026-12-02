@@ -173,10 +173,35 @@ describe("domain/views", () => {
       shapeCount: 1,
       seenBy: { "codex@vps-1": "addressed", "claude@mac": "working" },
       replyCount: 3,
+      latestReply: { instance: "codex@vps-1", status: "addressed", body: "done", at: FIXED_NOW },
       cropUrl: "/v1/marks/m7/crop.png",
       createdAt: FIXED_NOW,
       resolvedAt: null,
     });
+
+    const bare = markSummaryView(
+      makeMark("m10", {
+        replies: [
+          { instance: iid("codex@vps-1"), status: "seen", body: null, commitSha: null, at: FIXED_NOW },
+          { instance: iid("codex@vps-1"), status: "working", body: "   ", commitSha: null, at: FIXED_NOW },
+        ],
+      }),
+    );
+    expect("latestReply" in bare).toBe(false);
+    const longReply = markSummaryView(
+      makeMark("m11", {
+        replies: [
+          {
+            instance: iid("codex@vps-1"),
+            status: "addressed",
+            body: "r".repeat(MAX_MARK_TEXT + 5),
+            commitSha: null,
+            at: FIXED_NOW,
+          },
+        ],
+      }),
+    );
+    expect(longReply.latestReply?.body).toHaveLength(MAX_MARK_TEXT);
 
     expect(markSummaryView(makeMark("m9")).textTruncated).toBe(false);
     expect("noteSize" in view).toBe(false);

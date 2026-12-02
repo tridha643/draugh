@@ -136,6 +136,12 @@ export interface MarkTargetRef {
   readonly id: string;
 }
 
+/** Most recent non-empty agent reply on a mark, shown below the note text. */
+export interface MarkReply {
+  readonly instance: string;
+  readonly body: string;
+}
+
 export interface Mark {
   readonly id: string;
   readonly label: string;
@@ -147,6 +153,7 @@ export interface Mark {
   readonly note?: MarkNoteData;
   /** Stable React key that survives the local → server id swap, so a focused note never remounts. */
   readonly clientKey?: string;
+  readonly reply?: MarkReply;
   readonly element?: MarkElement;
 }
 

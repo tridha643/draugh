@@ -78,6 +78,7 @@ export const MarkNote = memo(function MarkNote({
       className="mark-note"
       style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)`, width: w, minHeight: h }}
       data-mark-id={mark.id}
+      data-status={mark.status}
       data-tone={tone}
       data-sized={w !== undefined || undefined}
       data-free={markRef(mark) === null || undefined}
@@ -90,6 +91,9 @@ export const MarkNote = memo(function MarkNote({
         <div className="mark-note__head" data-note-handle="" onPointerDown={(e) => onHeadPointerDown(mark.id, e)}>
           <span className={`mark-dot mark-dot--${mark.status}`} title={STATUS_TEXT[mark.status]} aria-label={STATUS_TEXT[mark.status]} role="img" />
           <span className="mark-note__label">{mark.label}</span>
+          {(mark.status === "addressed" || mark.status === "working") && (
+            <span className={`mark-note__status mark-note__status--${mark.status}`}>{mark.status}</span>
+          )}
           {mark.element && (
             <span className="mark-note__element" title={mark.element.selector}>
               {elementBadge(mark.element.selector)}
@@ -98,7 +102,7 @@ export const MarkNote = memo(function MarkNote({
           <button
             type="button"
             className="mark-note__resolve"
-            title="Resolve mark"
+            title={mark.status === "addressed" ? "Accept & resolve mark" : "Resolve mark"}
             aria-label={`Resolve ${mark.label}`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onResolve(mark.id)}
@@ -128,6 +132,12 @@ export const MarkNote = memo(function MarkNote({
             else e.currentTarget.blur();
           }}
         />
+        {mark.reply && (
+          <div className="mark-note__reply">
+            <span className="mark-note__reply-by">{mark.reply.instance}</span>
+            <p className="mark-note__reply-body">{mark.reply.body}</p>
+          </div>
+        )}
       </div>
       {RESIZE_EDGES.map((edge) => (
         <div

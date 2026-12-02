@@ -25,6 +25,13 @@ import { frameContents, shapeBounds, type Bounds } from "./canvas.ts";
 import { edgeTargetId, markTargetRef } from "./mark-targets.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
 
+export interface MarkReplySummary {
+  readonly instance: InstanceId;
+  readonly status: AckStatus;
+  readonly body: string;
+  readonly at: string;
+}
+
 export interface MarkSummaryView {
   readonly id: MarkId;
   readonly seq: number;
@@ -40,6 +47,8 @@ export interface MarkSummaryView {
   readonly shapeCount: number;
   readonly seenBy: Readonly<Record<string, AckStatus>>;
   readonly replyCount: number;
+  /** Most recent agent reply carrying non-empty body text, shown next to the sticky note in the UI. */
+  readonly latestReply?: MarkReplySummary;
   readonly cropUrl: string;
   readonly createdAt: string;
   readonly resolvedAt: string | null;
@@ -188,8 +197,20 @@ const latestAckByInstance = (mark: MarkRecord): Readonly<Record<string, AckStatu
     ? EMPTY_SEEN_BY
     : Object.fromEntries(mark.replies.map((reply) => [reply.instance, reply.status]));
 
+const latestReplyOf = (mark: MarkRecord): MarkReplySummary | undefined => {
+  const found = mark.replies.findLast((reply) => reply.body !== null && reply.body.trim() !== "");
+  if (found === undefined || found.body === null) return undefined;
+  return {
+    instance: found.instance,
+    status: found.status,
+    body: truncateText(found.body, MAX_MARK_TEXT),
+    at: found.at,
+  };
+};
+
 export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
   const textTruncated = mark.text.length > MAX_MARK_TEXT;
+  const latestReply = latestReplyOf(mark);
   return {
     id: mark.id,
     seq: mark.seq,
@@ -205,6 +226,7 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
     shapeCount: mark.shapes.length,
     seenBy: latestAckByInstance(mark),
     replyCount: mark.replies.length,
+    ...(latestReply === undefined ? {} : { latestReply }),
     cropUrl: `/v1/marks/${mark.id}/crop.png`,
     createdAt: mark.createdAt,
     resolvedAt: mark.resolvedAt,
