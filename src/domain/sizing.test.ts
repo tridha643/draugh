@@ -51,9 +51,12 @@ describe("domain/sizing estimateInitialHeight", () => {
     expect(estimateInitialHeight("md", lines(6, "y".repeat(48)), 100)).toBe(364);
   });
 
-  it("adds 220px per Mermaid fence that opens a line", () => {
-    expect(estimateInitialHeight("md", "intro\n```mermaid\nA-->B\n```", 560)).toBe(384);
+  it("adds 340px per Mermaid fence and 20px extra per Markdown table row", () => {
+    expect(estimateInitialHeight("md", "intro\n```mermaid\nA-->B\n```", 560)).toBe(504);
     expect(estimateInitialHeight("md", "intro ```mermaid\nA-->B\nC\n```", 560)).toBe(164);
+    expect(estimateInitialHeight("md", "| a | b |\n|---|---|\n| 1 | 2 |", 560)).toBe(200);
+    expect(estimateInitialHeight("md", "prose | a | b |\nline 2\nline 3\nline 4", 560)).toBe(164);
+    expect(estimateInitialHeight("md", "| a | b | trailing\nline 2\nline 3\nline 4", 560)).toBe(164);
   });
 
   it("clamps Markdown into its envelope", () => {

@@ -38,14 +38,17 @@ export const clampAutoHeight = (kind: CardKind, h: number): number => {
 const MD_LINE_PX = 25;
 const MD_PADDING_PX = 64;
 const MD_CHAR_PX = 8.2;
-const MERMAID_BLOCK_PX = 220;
+const MERMAID_BLOCK_PX = 340;
+const TABLE_ROW_EXTRA_PX = 20;
 const MERMAID_FENCE_RE = /^```mermaid/gm;
+const TABLE_ROW_RE = /^\|.+\|$/gm;
 
 const estimateMarkdown = (content: string, w: number): number => {
   const charsPerLine = Math.max(24, Math.floor((w - MD_PADDING_PX) / MD_CHAR_PX));
   const lines = content.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
   const mermaid = content.match(MERMAID_FENCE_RE)?.length ?? 0;
-  return lines * MD_LINE_PX + mermaid * MERMAID_BLOCK_PX + MD_PADDING_PX;
+  const tableRows = content.match(TABLE_ROW_RE)?.length ?? 0;
+  return lines * MD_LINE_PX + mermaid * MERMAID_BLOCK_PX + tableRows * TABLE_ROW_EXTRA_PX + MD_PADDING_PX;
 };
 
 /** `@pierre/diffs` rows are 21px; each file adds a 40px header; the section pads 32px. */

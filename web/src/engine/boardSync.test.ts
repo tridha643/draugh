@@ -321,6 +321,17 @@ describe("sticky-note size over the wire", () => {
     await client.updateNote({ ...mark, id: "m1", note: { text: "hi", dx: 40, dy: 50 } }, null);
     expect(JSON.parse(String(calls[3]?.body)).noteSize).toBeNull();
   });
+
+  it("PATCHes only zIndex on rank-only shifts so stale geometry never overwrites remote moves", async () => {
+    const calls = captureFetch({ ok: true });
+    const client = new DeskClient("http://desk.test");
+    client.online = true;
+    const card = normalizeBoard(wire).board.cards[0]!;
+    await client.patchFrame({ ...card, frame: { ...card.frame, heightMode: "auto" } }, 3, false);
+    expect(JSON.parse(String(calls[0]?.body))).toEqual({ zIndex: 3 });
+    await client.patchFrame({ ...card, frame: { ...card.frame, heightMode: "auto" } }, 4, true);
+    expect(JSON.parse(String(calls[1]?.body))).toEqual({ x: 10, y: 20, w: 300, h: 200, zIndex: 4, heightMode: "auto" });
+  });
 });
 
 describe("mark status from agent acks", () => {

@@ -567,9 +567,10 @@ export function zoomShortcut(e: Omit<KeyLike, "shiftKey"> & { readonly code: str
 /**
  * Cards whose frame geometry or stack rank changed between two snapshots, each with its dense integer `zIndex`
  * (0 = bottom) for `PATCH /v1/cards/:id/frame`. Raising one card shifts the ranks of the cards it passes, so
- * those are reported too and the server's integer order always matches the canvas.
+ * those are reported too (`geomChanged: false`) and the client sends only `{ zIndex }` without clobbering
+ * concurrent remote moves.
  */
-export function changedFrames(prev: Board, next: Board): Array<{ readonly card: Card; readonly zIndex: number }> {
+export function changedFrames(prev: Board, next: Board): Array<{ readonly card: Card; readonly zIndex: number; readonly geomChanged: boolean }> {
   const before = new Map(prev.cards.map((c) => [c.id, c]));
   const prevRanks = stackRanks(prev.cards);
   const nextRanks = stackRanks(next.cards);
@@ -579,7 +580,7 @@ export function changedFrames(prev: Board, next: Board): Array<{ readonly card: 
     if (!old) return [];
     const a = old.frame;
     const b = c.frame;
-    const moved = a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || a.heightMode !== b.heightMode;
-    return moved || old.order !== c.order || prevRanks.get(c.id) !== rank ? [{ card: c, zIndex: rank - 1 }] : [];
+    const geomChanged = a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || a.heightMode !== b.heightMode;
+    return geomChanged || old.order !== c.order || prevRanks.get(c.id) !== rank ? [{ card: c, zIndex: rank - 1, geomChanged }] : [];
   });
 }

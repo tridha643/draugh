@@ -675,13 +675,14 @@ export class DeskClient {
   }
 
   /**
-   * `zIndex` is the card's dense integer stack rank (0 = bottom); the server stores integers only. Small
-   * immediate writes like this one go out with `keepalive` so a reload right after the gesture never drops them.
+   * `zIndex` is the card's dense integer stack rank (0 = bottom); the server stores integers only. When only
+   * stack rank shifted (`geomChanged: false`), send `{ zIndex }` alone so stale local coordinates can never
+   * clobber a concurrent remote move.
    */
-  patchFrame(card: Card, zIndex: number): Promise<unknown> {
+  patchFrame(card: Card, zIndex: number, geomChanged = true): Promise<unknown> {
     const { x, y, w, h, heightMode } = card.frame;
     // The server locks a patched `h` to `fixed` unless the mode rides along, so an `auto` card stays `auto` when moved.
-    const body = { x, y, w, h, zIndex, ...(heightMode ? { heightMode } : {}) };
+    const body = geomChanged ? { x, y, w, h, zIndex, ...(heightMode ? { heightMode } : {}) } : { zIndex };
     return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", body, undefined, true);
   }
 

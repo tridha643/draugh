@@ -209,8 +209,8 @@ export function useBoardState(
    * changed sticky notes, and notes whose object moved or resized, PATCH after a short debounce.
    */
   const syncFrames = useCallback((prev: Board, next: Board) => {
-    for (const { card, zIndex } of changedFrames(prev, next)) {
-      if (!card.id.startsWith(PENDING_CARD_PREFIX)) void client.patchFrame(card, zIndex);
+    for (const { card, zIndex, geomChanged } of changedFrames(prev, next)) {
+      if (!card.id.startsWith(PENDING_CARD_PREFIX)) void client.patchFrame(card, zIndex, geomChanged);
     }
     if (prev.ink !== next.ink || prev.frames !== next.frames) scheduleCanvas(next);
     syncChangedNotes(prev, next);
