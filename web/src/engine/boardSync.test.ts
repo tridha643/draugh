@@ -66,6 +66,21 @@ describe("boardSync", () => {
     expect(board.ink[0]?.markId).toBe("m1");
   });
 
+  it("keeps a card's heightMode from the wire and through frame events, dropping unknown modes", () => {
+    const { board } = normalizeBoard({
+      cards: [
+        { id: "auto", frame: { x: 0, y: 0, w: 560, h: 200, heightMode: "auto" } },
+        { id: "legacy", frame: { x: 0, y: 0, w: 10, h: 10 } },
+        { id: "odd", frame: { x: 0, y: 0, w: 10, h: 10, heightMode: "stretchy" } },
+      ],
+    });
+    expect(board.cards.map((c) => c.frame.heightMode)).toEqual(["auto", undefined, undefined]);
+    const moved = applyEvent(board, { seq: 2, type: "card.placed", data: { cardId: "auto", h: 320 } }, new Set());
+    expect(moved?.cards[0]?.frame).toEqual({ x: 0, y: 0, w: 560, h: 320, heightMode: "auto" });
+    const locked = applyEvent(board, { seq: 3, type: "card.placed", data: { cardId: "auto", h: 300, heightMode: "fixed" } }, new Set());
+    expect(locked?.cards[0]?.frame.heightMode).toBe("fixed");
+  });
+
   it("stacks cards by the wire's integer zIndex, stable for ties", () => {
     const at = (id: string, zIndex?: number) => ({ id, frame: { x: 0, y: 0, w: 10, h: 10, ...(zIndex === undefined ? {} : { zIndex }) } });
     const { board } = normalizeBoard({ cards: [at("top", 5), at("low", 0), at("mid", 2), at("tie", 2), at("bare")] });

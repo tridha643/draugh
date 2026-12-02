@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type PickedElement } from "../engine/bridge";
 import { cardPngUrl, sandboxUrl } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
+import { isOverflowing } from "../engine/sizing";
 import type { Card, Palette } from "../types";
 import { IconButton } from "../components/icons";
 
@@ -113,6 +114,8 @@ interface ArtifactCardProps {
   readonly onFork: (id: string) => void;
   /** Escape came from inside the card's iframe, where the board's own key handler never hears it. */
   readonly onEscape: (id: string) => void;
+  /** The live document's content height (`desk:height`), re-sent whenever the card's frame changes. */
+  readonly onContentHeight: (id: string, h: number) => void;
 }
 
 export const LOD_ZOOM = 0.3;
@@ -130,11 +133,17 @@ export const ArtifactCard = memo(function ArtifactCard({
   onPicked,
   onFork,
   onEscape,
+  onContentHeight,
 }: ArtifactCardProps): ReactElement {
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
+  const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(card.id));
   const { hostRef, frameRef } = useLiveFrame(card, {
-    onHeight: (h) => contentHeights.set(card.id, h),
+    onHeight: (h) => {
+      contentHeights.set(card.id, h);
+      setMeasuredH(h);
+      onContentHeight(card.id, h);
+    },
     onPicked: (picked) => onPicked(card.id, picked),
     onInspectCancel: () => onInspect(null),
     onEscape: () => onEscape(card.id),
@@ -148,6 +157,15 @@ export const ArtifactCard = memo(function ArtifactCard({
     frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
   }, [frameRef, inspecting]);
 
+  // The bridge only reports height changes, so a frame that moved for another reason (a server merge, a
+  // resize gesture ending, a switch back to `auto`) re-checks against the last measured height.
+  useEffect(() => {
+    const last = contentHeights.get(card.id);
+    if (last !== undefined) onContentHeight(card.id, last);
+  }, [card.id, card.frame.w, card.frame.h, card.frame.heightMode, onContentHeight]);
+
+  const overflow = isOverflowing(h, measuredH) && !showPng;
+
   return (
     <div
       className="card"
@@ -155,6 +173,7 @@ export const ArtifactCard = memo(function ArtifactCard({
       data-selected={selected || undefined}
       data-engaged={engaged || undefined}
       data-inspecting={inspecting || undefined}
+      data-overflow={overflow || undefined}
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
@@ -185,6 +204,19 @@ export const ArtifactCard = memo(function ArtifactCard({
       <div className="card-body">
         <div ref={hostRef} className="card-live" style={{ visibility: showPng ? "hidden" : "visible" }} />
         {showPng && <img className="card-png" src={cardPngUrl(card)} alt={`${card.title} snapshot`} draggable={false} onError={() => setPngFailed(true)} />}
+        {overflow && (
+          <div className="card-overflow-fade">
+            <button
+              type="button"
+              className="card-overflow-cta"
+              title={`${Math.round((measuredH ?? h) - h)}px more below`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onExpand(card.id)}
+            >
+              More · Deep dive
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

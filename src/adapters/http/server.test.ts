@@ -335,6 +335,56 @@ describe("adapters/http/server cards", () => {
     });
   });
 
+  it("422s agent Markdown and diffs that break the card contract, but never humans", async () => {
+    const { base } = await harness();
+    const token = await enrollAgent(base, ["read", "write"]);
+    const put = (id: string, json: Record<string, unknown>, auth?: string) =>
+      call(base, `/v1/cards/${id}`, {
+        method: "PUT",
+        ...(auth === undefined ? {} : { token: auth }),
+        json: { idempotencyKey: id, ...json },
+        headers: { "if-none-match": "*" },
+      });
+    const longMd = "line\n".repeat(200);
+    const tooLong = await put("long", { kind: "md", content: longMd }, token);
+    expect(tooLong.status).toBe(422);
+    expect((await bodyAs<ErrorBody>(tooLong)).error).toMatchObject({
+      code: "design_lint_failed",
+      issues: [expect.objectContaining({ rule: "md-too-long", fix: expect.stringContaining("connect_cards") })],
+    });
+    const badMermaid = await put("flow", { kind: "md", content: "```mermaid\nflowchart TD\n A -->\n```" }, token);
+    expect((await bodyAs<ErrorBody>(badMermaid)).error.issues).toEqual([
+      expect.objectContaining({ rule: "mermaid-syntax" }),
+    ]);
+    expect((await put("patch", { kind: "diff", content: "+x\n".repeat(300) }, token)).status).toBe(422);
+    const soft = await put("soft", { kind: "md", content: "line\n".repeat(50) }, token);
+    expect(soft.status).toBe(200);
+    expect(await body(soft)).toMatchObject({
+      frame: { w: 560, heightMode: "auto" },
+      warnings: [expect.objectContaining({ rule: "md-soft-length", severity: "warn" })],
+    });
+    const human = await put("pasted", { kind: "md", content: longMd });
+    expect(human.status).toBe(200);
+    expect(await body(human)).not.toHaveProperty("warnings");
+  });
+
+  it("settles autofit heights over PATCH without touching card history", async () => {
+    const { base } = await harness();
+    await call(base, "/v1/cards/note", {
+      method: "PUT",
+      json: { kind: "md", content: "# hi", idempotencyKey: "n1" },
+      headers: { "if-none-match": "*" },
+    });
+    const patch = (json: Record<string, unknown>) => call(base, "/v1/cards/note/frame", { method: "PATCH", json });
+    expect(await body(await patch({ h: 301, reason: "autofit" }))).toMatchObject({
+      frame: { h: 304, heightMode: "auto" },
+    });
+    expect(await body(await patch({ h: 500 }))).toMatchObject({ frame: { h: 500, heightMode: "fixed" } });
+    expect(await body(await patch({ h: 200, reason: "autofit" }))).toMatchObject({ frame: { h: 500 } });
+    expect((await patch({ reason: "nudge" })).status).toBe(400);
+    expect(await body(await patch({ x: 3, reason: "manual" }))).toMatchObject({ frame: { x: 3, h: 500 } });
+  });
+
   it("serves raw content, PNGs, history, and validates ids", async () => {
     const { base } = await harness({ cards: [makeCard("hero", { content: "y".repeat(9_000) })] });
     expect(await body(await call(base, "/v1/cards/hero"))).toMatchObject({ truncated: true });

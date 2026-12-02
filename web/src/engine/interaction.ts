@@ -579,7 +579,7 @@ export function changedFrames(prev: Board, next: Board): Array<{ readonly card: 
     if (!old) return [];
     const a = old.frame;
     const b = c.frame;
-    const moved = a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h;
+    const moved = a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || a.heightMode !== b.heightMode;
     return moved || old.order !== c.order || prevRanks.get(c.id) !== rank ? [{ card: c, zIndex: rank - 1 }] : [];
   });
 }

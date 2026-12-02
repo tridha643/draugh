@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import type { Board, Card, Frame } from "../types";
+import { AUTOFIT_HYSTERESIS_PX, AUTOFIT_SYNC_MS, CARD_SIZE_POLICY, autoFitTarget, clampAutoHeight, fitToContent, isAutoFitKind, isAutoHeight, isOverflowing, lockResizedHeights, snapHeight } from "./sizing";
+
+const card = (id: string, frame: Partial<Frame> = {}, kind: Card["kind"] = "md"): Card => ({
+  id,
+  kind,
+  title: id,
+  rev: 1,
+  order: "a0",
+  frame: { x: 0, y: 0, w: 560, h: 200, heightMode: "auto", ...frame },
+});
+const board = (cards: Card[]): Board => ({ cards, frames: [], edges: [], marks: [], ink: [], primitives: [], seq: 0 });
+
+describe("sizing envelopes", () => {
+  it("mirrors the server's per-kind widths and height envelopes", () => {
+    expect(CARD_SIZE_POLICY.md).toEqual({ w: 560, minH: 140, maxH: 880 });
+    expect(CARD_SIZE_POLICY.diff).toEqual({ w: 680, minH: 140, maxH: 760 });
+    expect(CARD_SIZE_POLICY.html).toEqual({ w: 640, minH: 160, maxH: 1400 });
+    expect(CARD_SIZE_POLICY["x-post"]).toEqual({ w: 440, minH: 180, maxH: 680 });
+    expect(AUTOFIT_HYSTERESIS_PX).toBe(4);
+    expect(AUTOFIT_SYNC_MS).toBe(500);
+  });
+
+  it("snaps to 4px and clamps into the kind envelope", () => {
+    expect([1, 4, 5].map(snapHeight)).toEqual([4, 4, 8]);
+    expect(clampAutoHeight("md", 50)).toBe(140);
+    expect(clampAutoHeight("md", 301)).toBe(304);
+    expect(clampAutoHeight("diff", 5000)).toBe(760);
+    expect(clampAutoHeight("html", 5000)).toBe(1400);
+  });
+
+  it("auto-fits only auto cards of content kinds; an absent mode is fixed", () => {
+    expect(["md", "diff", "html", "x-post", "image", "shader"].map((k) => isAutoFitKind(k as Card["kind"]))).toEqual([true, true, true, true, false, false]);
+    expect(isAutoHeight(card("a"))).toBe(true);
+    expect(isAutoHeight(card("a", { heightMode: undefined }))).toBe(false);
+    expect(isAutoHeight(card("a", { heightMode: "fixed" }))).toBe(false);
+    expect(isAutoHeight(card("a", {}, "image"))).toBe(false);
+  });
+});
+
+describe("autoFitTarget", () => {
+  it("grows and shrinks an auto card to its snapped, clamped content height", () => {
+    expect(autoFitTarget(card("a"), 401)).toBe(404);
+    expect(autoFitTarget(card("a", { h: 600 }), 150)).toBe(152);
+    expect(autoFitTarget(card("a"), 2000)).toBe(880);
+  });
+
+  it("ignores sub-4px jitter, fixed cards, and empty reports", () => {
+    expect(autoFitTarget(card("a", { h: 202 }), 203)).toBeNull();
+    expect(autoFitTarget(card("a", { h: 200 }), 201)).toBe(204);
+    expect(autoFitTarget(card("a", { heightMode: "fixed" }), 400)).toBeNull();
+    expect(autoFitTarget(card("a"), 0)).toBeNull();
+  });
+});
+
+describe("isOverflowing", () => {
+  it("flags content more than 8px taller than the card", () => {
+    expect(isOverflowing(400, 409)).toBe(true);
+    expect(isOverflowing(400, 408)).toBe(false);
+    expect(isOverflowing(400, undefined)).toBe(false);
+  });
+});
+
+describe("lockResizedHeights", () => {
+  const base = board([card("a"), card("b", { heightMode: "fixed" }), card("c")]);
+  const resized = (h: number, w = 560): Board => ({
+    ...base,
+    cards: base.cards.map((c) => (c.id === "c" ? c : { ...c, frame: { ...c.frame, h, w } })),
+  });
+
+  it("locks every card whose height a vertical handle changed", () => {
+    for (const handle of ["n", "s", "nw", "ne", "sw", "se"] as const) {
+      const next = lockResizedHeights(base, resized(300), handle);
+      expect(next.cards.map((c) => c.frame.heightMode)).toEqual(["fixed", "fixed", "auto"]);
+    }
+  });
+
+  it("keeps auto on pure horizontal drags and when the height did not change", () => {
+    const wide = resized(200, 800);
+    expect(lockResizedHeights(base, wide, "e")).toBe(wide);
+    expect(lockResizedHeights(base, wide, "w")).toBe(wide);
+    expect(lockResizedHeights(base, wide, "se")).toBe(wide);
+  });
+});
+
+describe("fitToContent", () => {
+  it("snaps back to auto at the measured height, or keeps h when nothing was measured", () => {
+    const fixed = card("a", { h: 700, heightMode: "fixed" });
+    expect(fitToContent(fixed, 301).frame).toEqual({ ...fixed.frame, h: 304, heightMode: "auto" });
+    expect(fitToContent(fixed, undefined).frame).toEqual({ ...fixed.frame, heightMode: "auto" });
+  });
+});

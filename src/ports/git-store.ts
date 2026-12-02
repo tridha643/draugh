@@ -53,6 +53,15 @@ export interface GitBoardStoreShape {
     patch: PatchFrameRequest,
     author: InstanceId,
   ) => Effect.Effect<CardRecord | null, InternalError>;
+  /**
+   * A browser's settled content height for an `auto` card: clamped to the kind's envelope and written to
+   * `board.json` without a git commit (the next real commit folds it in). `changed: false` when the card is
+   * `fixed` or the height moved less than the hysteresis; `null` when the card is unknown.
+   */
+  readonly syncAutoFitHeight: (
+    id: CardId,
+    height: number | undefined,
+  ) => Effect.Effect<{ readonly card: CardRecord; readonly changed: boolean } | null, InternalError>;
   /** Removes the card file, the card, and every edge touching it in one commit; `deleted: false` when unknown. */
   readonly deleteCard: (
     id: CardId,

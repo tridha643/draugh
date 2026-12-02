@@ -107,7 +107,7 @@
   {
     "name": "write_card",
     "title": "Write card",
-    "description": "Create or replace a card's content. HTML is checked by ds:validate before it is committed to git. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
+    "description": "Create or replace a card's content. Every write is checked before it is committed to git: ds:validate plus no 100vh / position: fixed for HTML; at most 160 lines / 12,000 chars, tables of at most 5 columns, and Mermaid fences that parse and fit frame.w for Markdown; at most 250 lines / 20,000 chars for diffs. Violations return design_lint_failed with issues[] of { rule, message, fix }. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px). Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus warnings[] (soft length findings to tighten) and userFeedback[]: new human marks delivered once.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -203,17 +203,21 @@
             },
             "zIndex": {
               "type": "integer"
+            },
+            "heightMode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "fixed"
+              ]
             }
           },
           "required": [
             "x",
-            "y",
-            "w",
-            "h",
-            "zIndex"
+            "y"
           ],
           "additionalProperties": false,
-          "description": "Position and size on the board, in world units."
+          "description": "Position and size in world units. Omit w for the kind's default width and h to auto-fit height to content; heightMode 'fixed' keeps an explicit h."
         },
         "edges": {
           "type": "array",
@@ -329,7 +333,15 @@
         "h": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Height in world units."
+          "description": "Height in world units; locks the height (heightMode 'fixed') unless heightMode is passed."
+        },
+        "heightMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "fixed"
+          ],
+          "description": "'auto' sizes the height to the card's content; 'fixed' keeps h."
         },
         "zIndex": {
           "type": "integer",
@@ -797,6 +809,13 @@
             },
             "zIndex": {
               "type": "integer"
+            },
+            "heightMode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "fixed"
+              ]
             }
           },
           "required": [

@@ -64,7 +64,19 @@ export const Seq = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)
 
 const Extent = Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)));
 
-export const Frame = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, w: Extent, h: Extent, zIndex: Schema.Int });
+/** `auto` cards grow and shrink to their content; `fixed` (and an absent mode on older boards) keep their height. */
+const HEIGHT_MODES = ["auto", "fixed"] as const;
+export const HeightMode = Schema.Literals(HEIGHT_MODES);
+export type HeightMode = typeof HeightMode.Type;
+
+export const Frame = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  w: Extent,
+  h: Extent,
+  zIndex: Schema.Int,
+  heightMode: Schema.optionalKey(HeightMode),
+});
 export type Frame = typeof Frame.Type;
 
 export const LINE_ROUTINGS = ["straight", "curved", "elbow"] as const;

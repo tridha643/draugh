@@ -5,6 +5,7 @@ import {
   type DeskApiHandlers,
   type RegisterWebhookRequest,
 } from "../domain/api.ts";
+import { CARD_SIZE_POLICY } from "../domain/sizing.ts";
 import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
@@ -58,7 +59,13 @@ const health = Effect.fn(function* (heldConnections: number) {
 /** The guide names the ruleset the linter actually enforces. */
 const designGuide = Effect.fn(function* () {
   const linter = yield* DesignLinter;
-  const { ruleset } = yield* linter.lint("", "guide.html");
+  const { ruleset } = yield* linter.lint({
+    kind: "html",
+    source: "",
+    fileName: "guide.html",
+    frameW: CARD_SIZE_POLICY.html.w,
+    heightMode: "fixed",
+  });
   return { ruleset, markdown: DESIGN_GUIDE_MARKDOWN };
 });
 

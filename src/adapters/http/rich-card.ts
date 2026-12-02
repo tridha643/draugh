@@ -70,6 +70,14 @@ export const renderDiffCard = async (patch: string): Promise<string> => {
   return `<section class="desk-diff">${body}</section>`;
 };
 
+/**
+ * Pele draws edge labels after the edges as `<g class="pele-edge-label"><rect/><text/></g>`, but the pill's
+ * fill is `--pele-bg` (transparent on cards), so strokes cut through the words. A solid ground pill plus a
+ * ground-colored text halo knocks the arrow out behind every label.
+ */
+const PELE_EDGE_LABEL_CSS =
+  ".pele-edge-label rect{fill:var(--desk-ground)}.pele-edge-label text{paint-order:stroke;stroke:var(--desk-ground);stroke-width:6px;stroke-linejoin:round}";
+
 /** Editorial Markdown and diff styling on the live `--desk-*` palette roles. */
 export const RICH_CARD_CSS = `
 :root{--desk-font:${CARD_FONT};--pele-bg:transparent;--pele-fg:var(--desk-ink);--pele-muted:var(--desk-soft);--pele-line:var(--desk-soft);--pele-surface:var(--desk-surface);--pele-surface-alt:color-mix(in srgb,var(--desk-rule) 55%,var(--desk-surface));--pele-border:var(--desk-rule);--pele-accent:var(--desk-accent);--pele-font:var(--desk-font);--pele-font-mono:var(--desk-font);--pele-radius:6px}
@@ -108,7 +116,8 @@ body{font-family:var(--desk-font)}
 .desk-md pre code{display:block;padding:0;border:0;background:none;font:inherit;white-space:pre}
 .desk-md pre code span[style]{color:light-dark(var(--hls-light,inherit),var(--hls-dark,inherit))}
 .desk-md [data-markdown=mermaid]{display:flex;justify-content:center;padding:20px 16px;background:var(--desk-ground)}
-.desk-md [data-markdown=mermaid] svg{max-width:100%;height:auto}
+.desk-md [data-markdown=mermaid] svg{display:block;min-width:0;max-width:100%;height:auto}
+${PELE_EDGE_LABEL_CSS}
 .desk-md [data-language=mermaid]:has(>[data-markdown=mermaid]) [data-markdown=code-header]{display:none}
 .desk-diff{box-sizing:border-box;display:grid;gap:12px;padding:16px}
 .desk-diff__file{display:block;color-scheme:inherit;border:1px solid var(--desk-rule);border-radius:8px;overflow:hidden;--diffs-font-family:var(--desk-font);--diffs-header-font-family:var(--desk-font);--diffs-font-size:13px;--diffs-line-height:21px;--diffs-font-features:"tnum" 1;--diffs-light-bg:var(--desk-surface);--diffs-dark-bg:var(--desk-surface);--diffs-light:var(--desk-ink);--diffs-dark:var(--desk-ink);--diffs-light-addition-color:#2f8f5b;--diffs-dark-addition-color:#5fc48d;--diffs-light-deletion-color:#c2415a;--diffs-dark-deletion-color:#ef7f94;--diffs-light-modified-color:var(--desk-accent);--diffs-dark-modified-color:var(--desk-accent)}

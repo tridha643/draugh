@@ -15,7 +15,12 @@ export interface Bounds {
   readonly h: number;
 }
 
-export type Frame = Bounds;
+/** `auto` cards grow and shrink to their content; `fixed` (and an absent mode on older boards) keep their height. */
+export type HeightMode = "auto" | "fixed";
+
+export interface Frame extends Bounds {
+  readonly heightMode?: HeightMode;
+}
 
 export interface XAuthor {
   readonly name: string;

@@ -14,6 +14,7 @@ import {
 import { AGENT_WRITE_GLOW_MS } from "./engine/agentWorking";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
+import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import { resolveBindings } from "./engine/snap";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type Frame, type InkShape, type Mark, type Palette } from "./types";
@@ -228,6 +229,38 @@ export function useBoardState(
     if (draftRef.current) setDraft(settle(draftRef.current));
   }, [setDraft, setHistory]);
 
+  /** Debounced auto-fit PATCHes: the newest height each card still owes the server, and its pending timer. */
+  const autoFitOwedRef = useRef(new Map<string, number>());
+  const autoFitTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const sendAutoFit = useCallback((id: string, keepalive: boolean) => {
+    const timers = autoFitTimersRef.current;
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    const h = autoFitOwedRef.current.get(id);
+    autoFitOwedRef.current.delete(id);
+    if (h !== undefined && client.online && !id.startsWith(PENDING_CARD_PREFIX)) void client.patchAutoFitHeight(id, h, keepalive);
+  }, [client]);
+
+  /**
+   * A live content height for an `auto` card: the card resizes in every history snapshot (never its own ⌘Z
+   * step), bound arrows re-glue through `applyRemote`, and the settled height PATCHes after `AUTOFIT_SYNC_MS`.
+   */
+  const applyAutoFitHeight = useCallback((id: string, measuredH: number) => {
+    const card = (draftRef.current ?? historyRef.current.present).cards.find((c) => c.id === id);
+    const h = card ? autoFitTarget(card, measuredH) : null;
+    if (h === null) return;
+    const inkBefore = historyRef.current.present.ink;
+    applyRemote((b) => ({ ...b, cards: b.cards.map((c) => (c.id === id && isAutoHeight(c) ? { ...c, frame: { ...c.frame, h } } : c)) }));
+    // Arrows bound to the card's ports re-glued to its new edge; persist them like any other canvas edit.
+    const present = historyRef.current.present;
+    if (present.ink !== inkBefore) scheduleCanvas(present);
+    autoFitOwedRef.current.set(id, h);
+    const timers = autoFitTimersRef.current;
+    clearTimeout(timers.get(id));
+    timers.set(id, setTimeout(() => sendAutoFit(id, false), AUTOFIT_SYNC_MS));
+  }, [applyRemote, scheduleCanvas, sendAutoFit]);
+
   /**
    * Cards leave every history snapshot (⌘Z must not resurrect what the server deleted), then
    * `DELETE /v1/cards/:id` runs for each server card; local-only placeholders never hit the network.
@@ -397,7 +430,8 @@ export function useBoardState(
       persistNoteRef.current(id, false, keepalive);
     }
     inkQueue.flushNow();
-  }, [flushCanvas, inkQueue]);
+    for (const id of [...autoFitOwedRef.current.keys()]) sendAutoFit(id, keepalive);
+  }, [flushCanvas, inkQueue, sendAutoFit]);
   const flushRef = useRef(flushPending);
   flushRef.current = flushPending;
 
@@ -451,6 +485,7 @@ export function useBoardState(
     syncNote,
     /** POST a local note immediately, even before it has text. */
     persistNoteNow: (id: string) => persistNoteRef.current(id, true),
+    applyAutoFitHeight,
     deleteCards,
     deleteCardsLater,
     restoreCards,

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
@@ -92,7 +92,7 @@ describe("adapters/git/store", () => {
     const store = await open(dir);
     const card = await run(store.commitCard(input()));
     expect(card).toMatchObject({ rev: 1, seq: 1, baseVersion: baseVersionOf("<main>v1</main>"), author: agent });
-    expect(card.frame).toEqual({ x: 0, y: 0, w: 640, h: 480, zIndex: 0 });
+    expect(card.frame).toEqual({ x: 0, y: 0, w: 640, h: 400, zIndex: 0, heightMode: "auto" });
     expect(readFileSync(join(dir, "cards/welcome.html"), "utf8")).toBe("<main>v1</main>");
     expect(gitLog(dir, "cards/welcome.html")).toEqual(["create welcome"]);
 
@@ -152,7 +152,7 @@ describe("adapters/git/store", () => {
       store.placeCard(cid("welcome"), { x: 40, zIndex: 3, edges: [{ from: cid("notes"), to: cid("welcome") }] }, human),
     );
     expect(placed).toMatchObject({ rev: 1, seq: 3, author: human, content: "<main>v1</main>" });
-    expect(placed?.frame).toEqual({ x: 40, y: 0, w: 640, h: 480, zIndex: 3 });
+    expect(placed?.frame).toEqual({ x: 40, y: 0, w: 640, h: 400, zIndex: 3, heightMode: "auto" });
     expect((await run(store.snapshot())).edges).toEqual([{ from: "notes", to: "welcome" }]);
 
     const styled = { from: cid("notes"), to: cid("welcome"), style: "sketchy", bend: { dx: 5, dy: 6 } } as const;
@@ -162,6 +162,72 @@ describe("adapters/git/store", () => {
     await run(store.placeCard(cid("welcome"), { edges: [] }, human));
     expect((await run(store.snapshot())).edges).toEqual([]);
     expect(await run(store.placeCard(cid("ghost"), { x: 1 }, human))).toBeNull();
+  });
+
+  it("locks the height when a place patches h without a heightMode", async () => {
+    const store = await open();
+    await run(store.commitCard(input()));
+    expect((await run(store.placeCard(cid("welcome"), { h: 500 }, human)))?.frame).toMatchObject({
+      h: 500,
+      heightMode: "fixed",
+    });
+    expect((await run(store.placeCard(cid("welcome"), { h: 520, heightMode: "auto" }, human)))?.frame).toMatchObject({
+      h: 520,
+      heightMode: "auto",
+    });
+  });
+
+  it("syncs autofit heights into board.json without a git commit, and the next commit folds them in", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    await run(
+      store.commitCard(input({ kind: "md", frame: { x: 0, y: 0, w: 560, h: 202, zIndex: 0, heightMode: "auto" } })),
+    );
+    await run(store.commitCard(input({ id: cid("pinned"), idempotencyKey: "k2" })));
+    await run(store.placeCard(cid("pinned"), { h: 300 }, human));
+    const commits = gitLog(dir, "board.json").length;
+
+    expect(await run(store.syncAutoFitHeight(cid("welcome"), 203))).toMatchObject({
+      changed: false,
+      card: { frame: { h: 202 } },
+    });
+    expect(await run(store.syncAutoFitHeight(cid("welcome"), undefined))).toMatchObject({ changed: false });
+    expect(await run(store.syncAutoFitHeight(cid("pinned"), 900))).toMatchObject({
+      changed: false,
+      card: { frame: { h: 300 } },
+    });
+    expect(await run(store.syncAutoFitHeight(cid("ghost"), 300))).toBeNull();
+
+    const grown = await run(store.syncAutoFitHeight(cid("welcome"), 2000));
+    expect(grown).toMatchObject({
+      changed: true,
+      card: { seq: 4, author: agent, frame: { h: 880, heightMode: "auto" } },
+    });
+    expect((await run(store.syncAutoFitHeight(cid("welcome"), 876)))?.card.frame.h).toBe(876);
+    expect((await run(store.snapshot())).cards.find((c) => c.id === "welcome")?.frame.h).toBe(876);
+    expect(gitLog(dir, "board.json")).toHaveLength(commits);
+    expect(JSON.parse(readFileSync(join(dir, "board.json"), "utf8"))).toMatchObject({ seq: 5 });
+
+    const reopened = await open(dir);
+    expect((await run(reopened.getCard(cid("welcome"))))?.frame.h).toBe(876);
+    await run(reopened.placeCard(cid("pinned"), { x: 5 }, human));
+    const committed = execFileSync("git", ["-C", dir, "show", "HEAD:board.json"], { encoding: "utf8" });
+    expect(JSON.parse(committed).cards.find((c: { id: string }) => c.id === "welcome").frame.h).toBe(876);
+  });
+
+  it("fails an autofit sync with an InternalError when board.json cannot be written", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    await run(
+      store.commitCard(input({ kind: "md", frame: { x: 0, y: 0, w: 560, h: 200, zIndex: 0, heightMode: "auto" } })),
+    );
+    rmSync(join(dir, "board.json"));
+    mkdirSync(join(dir, "board.json", "blocked"), { recursive: true });
+    expect(await errorOf(store.syncAutoFitHeight(cid("welcome"), 400))).toMatchObject({
+      _tag: "InternalError",
+      message: "cannot write board.json",
+    });
+    expect((await run(store.getCard(cid("welcome"))))?.frame.h).toBe(200);
   });
 
   it("deletes a card: removes its file, card, and every touching edge in one commit, then survives reload", async () => {

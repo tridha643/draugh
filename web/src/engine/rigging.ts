@@ -602,7 +602,7 @@ export function resizeSelection<C extends RigItem, S extends RigShape>(input: Re
     const f = c.frame;
     const x = mapX(affine, f.x);
     const y = mapY(affine, f.y);
-    return { ...c, frame: { x, y, w: mapX(affine, f.x + f.w) - x, h: mapY(affine, f.y + f.h) - y } };
+    return { ...c, frame: { ...f, x, y, w: mapX(affine, f.x + f.w) - x, h: mapY(affine, f.y + f.h) - y } };
   });
   const outShapes = selShapes.length === 0 ? shapes : shapes.map((s) => (selectedInkIds.has(s.id) ? translateShape(scaleShape(s, affine, textScale), shiftX, shiftY) : s));
   return { cards: outCards, shapes: outShapes, bounds: next };

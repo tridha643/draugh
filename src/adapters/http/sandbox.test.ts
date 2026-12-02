@@ -59,6 +59,9 @@ describe("adapters/http/sandbox palettes", () => {
   it("maps each surface palette onto --desk-* roles", () => {
     expect(paletteCss("night")).toContain("--desk-ground:var(--night)");
     expect(paletteCss("night")).toContain("color-scheme:dark");
+    expect(paletteCss("night")).toContain(
+      "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink)}body{display:flow-root}",
+    );
     expect(paletteCss("black")).toContain("--desk-ground:var(--void)");
     expect(paletteCss("black")).toContain("--desk-rule:var(--void-rule)");
     expect(paletteCss("light")).toContain("--desk-ground:var(--ground-light)");
@@ -208,8 +211,17 @@ const NOISY_STYLE: Record<string, string> = {
   color: "x".repeat(200),
 };
 let computedStyle: Record<string, string> = NOISY_STYLE;
+/** Elements the bridge's ResizeObserver watches, and its window-level (non-message) listeners. */
+const observed: unknown[] = [];
+const windowEvents = new Map<string, (event: { source: unknown; data: unknown }) => void>();
 
-const runBridge = (cardId: CardId): BridgeHarness => {
+/** A `<body>` whose scroll and box heights the test drives separately from the viewport-sized `<html>`. */
+interface FakeBody {
+  scrollHeight: number;
+  boxHeight: number;
+}
+
+const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness => {
   const messages: Array<Record<string, unknown>> = [];
   let height = 100;
   let onResize = (): void => undefined;
@@ -219,19 +231,30 @@ const runBridge = (cardId: CardId): BridgeHarness => {
   let onMessage = (_event: { source: unknown; data: unknown }): void => undefined;
   const root = new FakeElement("HTML");
   Object.defineProperty(root, "scrollHeight", { get: () => height });
+  const bodyEl =
+    body === null
+      ? null
+      : {
+          get scrollHeight() {
+            return body.scrollHeight;
+          },
+          getBoundingClientRect: () => ({ height: body.boxHeight }),
+        };
+  observed.length = 0;
   runInNewContext(bridgeJs(cardId), {
     parent,
     document: {
       documentElement: root,
-      body: null,
+      body: bodyEl,
       readyState: "complete",
       addEventListener: (type: string, fn: (event: Record<string, unknown>) => void) => {
         listeners.set(type, [...(listeners.get(type) ?? []), fn]);
       },
       createElement: (tag: string) => new FakeElement(tag.toUpperCase()),
     },
-    addEventListener: (_type: string, fn: typeof onMessage) => {
-      onMessage = fn;
+    addEventListener: (type: string, fn: typeof onMessage) => {
+      if (type === "message") onMessage = fn;
+      else windowEvents.set(type, fn);
     },
     CSS: { escape: (value: string) => value.replace(/[^\w-]/g, (ch) => `\\${ch}`) },
     getComputedStyle: () => computedStyle,
@@ -240,7 +263,9 @@ const runBridge = (cardId: CardId): BridgeHarness => {
       constructor(callback: () => void) {
         onResize = callback;
       }
-      observe(): void {}
+      observe(target: unknown): void {
+        observed.push(target);
+      }
     },
     Element: FakeElement,
     setTimeout,
@@ -446,6 +471,31 @@ describe("adapters/http/sandbox bridge", () => {
     bridge.drift(140);
     vi.advanceTimersByTime(TRAILING_MEASURE_MS);
     expect(bridge.heights()).toEqual([100, 117, 140]);
+  });
+
+  it("measures <body> rather than the viewport-sized <html>, so a card shrinks as well as grows", () => {
+    vi.useFakeTimers();
+    const body = { scrollHeight: 300, boxHeight: 280 };
+    const bridge = runBridge(cid("hero"), body);
+    expect(observed).toHaveLength(2);
+    expect(observed[0]).toBe(bridge.root);
+    expect(observed[1]).not.toBe(bridge.root);
+    body.boxHeight = 420.2;
+    bridge.resize(900);
+    vi.advanceTimersByTime(OSCILLATION_WINDOW_MS + 1);
+    body.scrollHeight = 120;
+    body.boxHeight = 110;
+    bridge.resize(900);
+    expect(bridge.heights()).toEqual([300, 421, 120]);
+  });
+
+  it("re-measures when the document finishes loading", () => {
+    vi.useFakeTimers();
+    const body = { scrollHeight: 200, boxHeight: 0 };
+    const bridge = runBridge(cid("hero"), body);
+    body.scrollHeight = 260;
+    windowEvents.get("load")?.({ source: null, data: null });
+    expect(bridge.heights()).toEqual([200, 260]);
   });
 
   it("re-measures after the trailing delay to catch silent layout changes", () => {

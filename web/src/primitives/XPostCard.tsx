@@ -1,7 +1,8 @@
-import { memo, useEffect, useState, type ReactElement } from "react";
+import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { cardRawUrl, toXPost } from "../engine/boardSync";
 import { isSafeHref } from "../engine/bridge";
 import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
+import { isAutoHeight } from "../engine/sizing";
 import type { Card, XAuthor, XMedia, XPost } from "../types";
 import { IconButton } from "../components/icons";
 
@@ -190,6 +191,8 @@ interface XPostCardProps {
   readonly rank: number;
   readonly selected: boolean;
   readonly onExpand?: (id: string) => void;
+  /** Reader-mode content height for an `auto` card, so it grows and shrinks with the post. */
+  readonly onContentHeight?: (id: string, h: number) => void;
 }
 
 /** Native X post card: the signed-in 2× X.com shot by default, or the hydrated reader text. No embed, no third-party script. */
@@ -226,7 +229,29 @@ function XVideo({ media, interactive }: { readonly media: XMedia; readonly inter
   );
 }
 
-export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpand }: XPostCardProps): ReactElement {
+/**
+ * Reports the reader's natural height (plus the article's padding) while the card is `auto` in reader mode.
+ * Layout px, not `getBoundingClientRect`, so the camera's zoom never skews the measure.
+ */
+function useReaderHeight(card: Card, active: boolean, onContentHeight: XPostCardProps["onContentHeight"]) {
+  const bodyRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const body = bodyRef.current;
+    const reader = body?.querySelector<HTMLElement>(".x-reader");
+    if (!active || !body || !reader || !onContentHeight) return;
+    const measure = (): void => {
+      const style = getComputedStyle(body);
+      onContentHeight(card.id, reader.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(reader);
+    measure();
+    return () => observer.disconnect();
+  }, [active, card.id, card.frame.w, card.frame.h, onContentHeight]);
+  return bodyRef;
+}
+
+export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpand, onContentHeight }: XPostCardProps): ReactElement {
   const post = useXPost(card);
   const [picked, setPicked] = useState<XMode | null>(null);
   const [shotFailed, setShotFailed] = useState(false);
@@ -239,6 +264,8 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
   const showShot = mode === "shot" && shot !== undefined;
   const showVideo = mode === "video" && video !== undefined;
   const pending = post?.pending === true;
+  const autoReader = mode === "reader" && post !== undefined && !pending && isAutoHeight(card);
+  const bodyRef = useReaderHeight(card, autoReader, onContentHeight);
   return (
     <div
       className="card card--x"
@@ -246,6 +273,7 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
       data-selected={selected || undefined}
       data-pending={pending || undefined}
       data-x-mode={mode}
+      data-auto-height={autoReader || undefined}
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
@@ -263,7 +291,7 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
           </span>
         )}
       </div>
-      <article className="card-body x-post">
+      <article ref={bodyRef} className="card-body x-post">
         {showVideo && <XVideo media={video} interactive={selected} />}
         {showShot && <img className="x-shot" src={shot.url} alt={`X post by @${post?.author.handle ?? "x"}`} draggable={false} onError={() => setShotFailed(true)} />}
         {mode === "reader" && post && !pending && <XReader post={post} />}

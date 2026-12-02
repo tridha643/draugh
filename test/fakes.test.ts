@@ -162,17 +162,16 @@ describe("test/fakes", () => {
     ]);
   });
 
-  it("linter runs the real ds:validate unless a report is forced", async () => {
+  it("linter runs the real card contract unless a report is forced", async () => {
+    const htmlTarget = { kind: "html", source: "", fileName: "hero.html", frameW: 640, heightMode: "auto" } as const;
     const real = makeFakeLinter();
     const program = Effect.gen(function* () {
-      return yield* (yield* DesignLinter).lint(`<p style="color:#fff">x</p>`, "hero.html");
+      return yield* (yield* DesignLinter).lint({ ...htmlTarget, source: `<p style="color:#fff">x</p>` });
     });
     expect((await Effect.runPromise(Effect.provide(program, real.layer))).errorCount).toBe(1);
-    expect(real.calls).toEqual([{ fileName: "hero.html", bytes: 27 }]);
+    expect(real.calls).toEqual([{ ...htmlTarget, source: `<p style="color:#fff">x</p>` }]);
     const forced = { ruleset: "forced", errorCount: 0, warnCount: 0, issues: [], nextSteps: [] };
-    expect(await Effect.runPromise(makeFakeLinter(forced).shape.lint("<p style='color:#fff'></p>", "x.html"))).toBe(
-      forced,
-    );
+    expect(await Effect.runPromise(makeFakeLinter(forced).shape.lint(htmlTarget))).toBe(forced);
   });
 
   it("auth store runs the device-code flow and hands out the token once", async () => {

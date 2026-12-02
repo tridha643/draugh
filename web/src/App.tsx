@@ -149,7 +149,8 @@ import {
   type SnapHit,
   type SnapTarget,
 } from "./engine/snap";
-import { ArtifactCard, LOD_ZOOM } from "./primitives/ArtifactCard";
+import { ArtifactCard, LOD_ZOOM, contentHeights } from "./primitives/ArtifactCard";
+import { CARD_SIZE_POLICY, fitToContent, isAutoFitKind, lockResizedHeights } from "./engine/sizing";
 import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
@@ -367,6 +368,8 @@ const RIG_HINTS: Partial<Record<RigHandle, string>> = {
   start: "Shift snaps 15°",
   end: "Shift snaps 15°",
   mid: "Double-click curve handle to straighten",
+  s: "Drag to resize · Double-click to fit content",
+  n: "Drag to resize · Double-click to fit content",
 };
 const TOOL_HINTS: Partial<Record<Tool, string>> = {
   arrow: "Drag card → card to connect · ends snap to ports",
@@ -1201,11 +1204,12 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
   const placeTextCard = useCallback(
     async (card: { readonly id: string; readonly kind: CardKind; readonly title: string; readonly content: string }, at?: Point) => {
       const z = cameraRef.current.z;
-      const w = SNIPPET_W_PX / z;
+      // Markdown and diffs take their kind width; pasted HTML keeps the snippet width. All three auto-fit height.
+      const w = (card.kind === "html" ? SNIPPET_W_PX : CARD_SIZE_POLICY[card.kind].w) / z;
       const h = SNIPPET_H_PX / z;
       const c = at ?? viewCenter();
       const cards = live.current.state.present().cards;
-      let frame = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+      let frame: Frame = { x: c.x - w / 2, y: c.y - h / 2, w, h, heightMode: "auto" };
       for (let i = 0; i < 8 && cards.some((other) => intersects(other.frame, frame)); i++) frame = { ...frame, x: frame.x + w + SNIPPET_GAP_PX / z };
       revealFrame(frame);
       if (!client.online) {
@@ -1291,7 +1295,8 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       const w = Math.min(EMBED_PX.w, r.width * 0.8) / z;
       const h = Math.min(EMBED_PX.h, r.height * 0.7) / z;
       const c = viewCenter();
-      const frame = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+      // A web embed is a fixed viewport onto another page; its height never follows content.
+      const frame: Frame = { x: c.x - w / 2, y: c.y - h / 2, w, h, heightMode: "fixed" };
       revealFrame(frame);
       const title = new URL(url).hostname;
       const html = embedCardHtml(url);
@@ -1731,6 +1736,14 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     e.preventDefault();
     rootRef.current?.setPointerCapture(e.pointerId);
     const present = state.present();
+    if ((handle === "s" || handle === "n") && selection.size === 1 && inkSelection.size === 0) {
+      const card = present.cards.find((c) => selection.has(c.id));
+      // Double-click the top or bottom handle: back to auto height, as one undoable step.
+      if (card && isAutoFitKind(card.kind) && isDoubleTap(`fit:${card.id}`)) {
+        state.commitBoard({ ...present, cards: present.cards.map((c) => (c.id === card.id ? fitToContent(c, contentHeights.get(c.id)) : c)) });
+        return;
+      }
+    }
     if (handle === "mid") {
       const lone = inkSelection.size === 1 && selection.size === 0 ? present.ink.find((sh) => inkSelection.has(sh.id)) : undefined;
       if (lone && isLineShape(lone) && isDoubleTap(`mid:${lone.id}`)) {
@@ -1765,7 +1778,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       readout = g.handle === "mid" ? null : { kind: "angle", rad: Math.atan2(moved.y2 - moved.y1, moved.x2 - moved.x1) };
     } else {
       const r = resizeSelection({ ...sel, handle: g.handle, shiftKey: e.shiftKey, altKey: e.altKey });
-      next = withRig(b, r);
+      next = lockResizedHeights(b, withRig(b, r), g.handle);
       readout = { kind: "size", w: r.bounds.w, h: r.bounds.h };
     }
     g.result = resolveBindings(next);
@@ -2075,6 +2088,11 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
       setRigReadout(null);
       if (g.result) state.commitBoard(g.result);
       state.setDraft(null);
+      // Heights measured mid-gesture were held back; an `e` / `w` drag settles to the reflowed content now.
+      for (const id of g.cardIds) {
+        const measured = contentHeights.get(id);
+        if (measured !== undefined) state.applyAutoFitHeight(id, measured);
+      }
     }
     if (g.kind === "erase") {
       state.commitBoard(g.result);
@@ -2381,6 +2399,18 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
     [showToast],
   );
 
+  /**
+   * Live content height from a card's document. Ignored while the card is borrowed by the Deep Dive (laid out
+   * at the modal's width) or under an active move / resize gesture; the gesture's end re-checks it.
+   */
+  const diveIdRef = useRef(diveId);
+  diveIdRef.current = diveId;
+  const onContentHeight = useCallback((cardId: string, h: number) => {
+    const s = live.current.state;
+    if (diveIdRef.current === cardId || s.draggingRef.current.has(cardId)) return;
+    s.applyAutoFitHeight(cardId, h);
+  }, []);
+
   /** Escape from inside an engaged card's iframe: disengage and hand the keyboard back to the board. */
   const onCardEscape = useCallback((cardId: string) => {
     if (live.current.engaged !== cardId) return;
@@ -2549,7 +2579,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
           <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined} style={{ "--z": camera.z } as CSSProperties}>
             {board.cards.map((card) =>
               card.kind === "x-post" ? (
-                <XPostCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} onExpand={setDiveId} />
+                <XPostCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} onExpand={setDiveId} onContentHeight={onContentHeight} />
               ) : card.kind === "image" ? (
                 <ImageCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} />
               ) : (
@@ -2566,6 +2596,7 @@ export function App({ boardId, onWorkspaceChange }: AppProps): ReactElement {
                   onPicked={onPicked}
                   onFork={onFork}
                   onEscape={onCardEscape}
+                  onContentHeight={onContentHeight}
                 />
               ),
             )}

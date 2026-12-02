@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import type { DesignLintIssue, LintReport } from "../../domain/api.ts";
-import type { DesignLinterShape } from "../../ports/linter.ts";
 
 const TriSiteRulesSchema = Schema.Struct({
   name: Schema.String,
@@ -68,7 +67,7 @@ interface LintContext {
   readonly lineAt: (index: number) => number;
 }
 
-type Finding = Omit<DesignLintIssue, "severity">;
+type Finding = Omit<DesignLintIssue, "severity" | "fix">;
 
 const buildLineStarts = (text: string): ReadonlyArray<number> => {
   const starts: number[] = [0];
@@ -494,7 +493,7 @@ export const validateDesign = (rules: TriSiteRules, source: string, fileName: st
     nextSteps.push(check.nextStep);
     if (check.severity === "error") errorCount += findings.length;
     else warnCount += findings.length;
-    for (const f of findings) issues.push({ ...f, severity: check.severity });
+    for (const f of findings) issues.push({ ...f, severity: check.severity, fix: check.nextStep });
   }
   if (issues.length > 0) nextSteps.push("Call get_design_guide for the full token list, then retry write_card.");
   return {
@@ -505,7 +504,3 @@ export const validateDesign = (rules: TriSiteRules, source: string, fileName: st
     nextSteps,
   };
 };
-
-export const makeDsValidateLinter = (rules: TriSiteRules): DesignLinterShape => ({
-  lint: (source, fileName) => Effect.sync(() => validateDesign(rules, source, fileName)),
-});

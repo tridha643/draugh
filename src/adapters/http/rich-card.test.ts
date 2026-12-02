@@ -142,4 +142,17 @@ describe("adapters/http/rich-card RICH_CARD_CSS", () => {
     expect(RICH_CARD_CSS).toContain("--diffs-light-bg:var(--desk-surface)");
     expect(RICH_CARD_CSS).toContain("color:light-dark(var(--hls-light,inherit),var(--hls-dark,inherit))");
   });
+
+  it("scales Mermaid SVGs into the card and knocks edge strokes out behind edge labels", () => {
+    expect(RICH_CARD_CSS).toContain(
+      ".desk-md [data-markdown=mermaid] svg{display:block;min-width:0;max-width:100%;height:auto}",
+    );
+    expect(RICH_CARD_CSS).toContain(".pele-edge-label rect{fill:var(--desk-ground)}");
+    expect(RICH_CARD_CSS).toContain(
+      ".pele-edge-label text{paint-order:stroke;stroke:var(--desk-ground);stroke-width:6px;stroke-linejoin:round}",
+    );
+    // The selectors above must hit Pele's real markup: label groups holding a pill rect and its text.
+    const html = renderMarkdownCard("```mermaid\nflowchart TD\n  A -->|yes| B\n```\n", "http://main");
+    expect(html).toMatch(/<g class="pele-edge-label"[^>]*><rect [^>]*\/><text [^>]*>yes<\/text><\/g>/);
+  });
 });

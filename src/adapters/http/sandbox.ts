@@ -142,7 +142,8 @@ export const paletteCss = (palette: Palette): string => {
   const t3 = Object.entries(T3_THEME_ALIASES).map(([name, value]) => `${name}:${value}`);
   return [
     `:root{${[...raw, ...aliases, ...t3, `color-scheme:${scheme}`].join(";")}}`,
-    "html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}",
+    // `height:auto` + `flow-root` lets the body report its true content height, so auto cards shrink as well as grow.
+    "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink)}body{display:flow-root}",
   ].join("\n");
 };
 
@@ -188,7 +189,8 @@ const PICKED_STYLE_PROPS = [
 const STYLE_NOISE = ["", "none", "normal", "0px"];
 
 /**
- * Parent bridge: oscillation-guarded height reports, `openLink` / `copyToClipboard`, the
+ * Parent bridge: oscillation-guarded height reports measured from `<body>` (never the viewport-sized
+ * `<html>`, so a card can shrink), `openLink` / `copyToClipboard`, the
  * `desk:inspect` element picker that answers with `desk:element-picked`, and `desk:escape` so
  * Escape pressed inside an engaged card hands the keyboard back to the board.
  * `__CARD_ID__` is replaced with the JSON-encoded card id.
@@ -197,7 +199,11 @@ const BRIDGE_TEMPLATE = `(() => {
   const cardId = __CARD_ID__;
   const post = (msg) => parent.postMessage(Object.assign({ cardId }, msg), "*");
   let last = 0, prev = 0, lastAt = 0, frozen = false, trailing = 0;
-  const measure = () => Math.ceil(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+  const measure = () => {
+    const body = document.body;
+    if (!body) return Math.ceil(document.documentElement.scrollHeight);
+    return Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height));
+  };
   const send = (height) => {
     if (height <= 0 || height === last) return;
     prev = last; last = height; lastAt = Date.now();
@@ -306,7 +312,10 @@ const BRIDGE_TEMPLATE = `(() => {
     if (event.source === parent && data && data.type === "desk:inspect") setInspect(Boolean(data.enabled));
   });
   const start = () => {
-    new ResizeObserver(observe).observe(document.documentElement);
+    const sizes = new ResizeObserver(observe);
+    sizes.observe(document.documentElement);
+    if (document.body) sizes.observe(document.body);
+    addEventListener("load", observe);
     observe();
     if (document.fonts) document.fonts.ready.then(observe);
   };

@@ -28,6 +28,7 @@ import {
   type CardRecord,
   type MarkId,
 } from "../../domain/board.ts";
+import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
 import { ConflictError, InternalError } from "../../ports/errors.ts";
 import {
@@ -76,7 +77,6 @@ const IdempotencyFile = Schema.Record(Schema.String, IdempotencyEntry);
 type IdempotencyFile = typeof IdempotencyFile.Type;
 
 const EMPTY_BOARD: BoardFile = { seq: 0, palette: "night", markCounter: 0, cards: [], edges: [], marks: [] };
-const DEFAULT_FRAME: Frame = { x: 0, y: 0, w: 640, h: 480, zIndex: 0 };
 /** Side files and other boards' storage that never belong in board history. */
 const IGNORED = [
   "idempotency.json",
@@ -437,7 +437,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
         id: input.id,
         kind: input.kind,
         title: input.title,
-        frame: input.frame ?? current?.frame ?? DEFAULT_FRAME,
+        frame: input.frame ?? current?.frame ?? resolveFrame(input.kind, input.content, undefined),
         baseVersion: baseVersionOf(input.content),
         rev: (current?.rev ?? 0) + 1,
         seq,
@@ -521,7 +521,11 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       const { edges, ...framePatch } = patch;
       const seq = state.board.seq + 1;
       const { content, ...storedCurrent } = current;
-      const card: StoredCard = { ...storedCurrent, frame: { ...current.frame, ...framePatch }, seq, author };
+      // An explicit height is a manual one: it locks the card out of auto-fit unless the patch says otherwise.
+      const lock =
+        framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
+      const frame = { ...current.frame, ...framePatch, ...lock };
+      const card: StoredCard = { ...storedCurrent, frame, seq, author };
       const record = toRecord(card, content);
       const cardsById = upsertMap(state.cardsById, id, record);
       const board: BoardFile = {
@@ -535,6 +539,33 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
         `place ${id}`,
         author,
       ).pipe(Effect.as(record));
+    };
+
+    const syncAutoFitLocked = (
+      id: CardId,
+      height: number | undefined,
+    ): Effect.Effect<{ readonly card: CardRecord; readonly changed: boolean } | null, InternalError> => {
+      const current = state.cardsById.get(id);
+      if (current === undefined) return Effect.succeed(null);
+      const h = height === undefined ? current.frame.h : clampAutoHeight(current.kind, height);
+      if (current.frame.heightMode !== "auto" || Math.abs(h - current.frame.h) < AUTOFIT_HYSTERESIS_PX) {
+        return Effect.succeed({ card: current, changed: false });
+      }
+      const seq = state.board.seq + 1;
+      const { content, ...storedCurrent } = current;
+      const card: StoredCard = { ...storedCurrent, frame: { ...current.frame, h }, seq };
+      const record = toRecord(card, content);
+      const board: BoardFile = { ...state.board, seq, cards: upsertCard(state.board.cards, card) };
+      return Effect.tryPromise({
+        try: () => writeJsonPretty(boardPath, board),
+        catch: internal("cannot write board.json"),
+      }).pipe(
+        Effect.map(() => {
+          state = { ...state, board, cardsById: upsertMap(state.cardsById, id, record) };
+          cachedSnapshot = null;
+          return { card: record, changed: true };
+        }),
+      );
     };
 
     const deleteLocked = (
@@ -742,6 +773,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       getCard: (id) => Effect.sync(() => state.cardsById.get(id) ?? null),
       commitCard: (input) => serialized(Effect.suspend(() => commitCardLocked(input))),
       placeCard: (id, patch, author) => serialized(Effect.suspend(() => placeLocked(id, patch, author))),
+      syncAutoFitHeight: (id, height) => serialized(Effect.suspend(() => syncAutoFitLocked(id, height))),
       deleteCard: (id, author) => serialized(Effect.suspend(() => deleteLocked(id, author))),
       history: (id, limit) => Effect.suspend(() => history(id, limit)),
       revertCard: (input) => serialized(Effect.suspend(() => revertLocked(input))),

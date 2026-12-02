@@ -95,8 +95,8 @@ describe("control/ingest ingestXPosts", () => {
       snapshotHeight: 860,
     });
     expect(commits.map((c) => c.frame)).toEqual([
-      { x: 672, y: 40, w: 440, h: 560, zIndex: 0 },
-      { x: 1144, y: 40, w: 440, h: 560, zIndex: 0 },
+      { x: 672, y: 40, w: 440, h: 633, zIndex: 0, heightMode: "fixed" },
+      { x: 1144, y: 40, w: 440, h: 633, zIndex: 0, heightMode: "fixed" },
     ]);
   });
 
@@ -171,16 +171,27 @@ describe("control/ingest placeNewCard", () => {
   const at = (x: number, w: number) => makeCard(`c${x}`, { frame: { x, y: 300, w, h: 100, zIndex: 0 } });
 
   it("starts at (60, 60) on an empty board with the no-shot fallback size", () => {
-    expect(placeNewCard([], null)).toEqual({ x: 60, y: 60, w: 420, h: 300, zIndex: 0 });
+    expect(placeNewCard([], null)).toEqual({ x: 60, y: 60, w: 440, h: 300, zIndex: 0, heightMode: "auto" });
   });
 
   it("lands 32px right of the rightmost card edge at y 40", () => {
-    expect(placeNewCard([at(900, 100), at(-50, 2000)], null)).toEqual({ x: 1982, y: 40, w: 420, h: 300, zIndex: 0 });
+    expect(placeNewCard([at(900, 100), at(-50, 2000)], null)).toEqual({
+      x: 1982,
+      y: 40,
+      w: 440,
+      h: 300,
+      zIndex: 0,
+      heightMode: "auto",
+    });
   });
 
-  it("matches the shot aspect ratio at 440px wide, clamped to 240-560", () => {
-    expect(placeNewCard([], { url: "/a/x.png", width: 600, height: 450 })).toMatchObject({ w: 440, h: 330 });
+  it("matches the shot aspect ratio at 440px wide, clamped to 240-680 and fixed", () => {
+    expect(placeNewCard([], { url: "/a/x.png", width: 600, height: 450 })).toMatchObject({
+      w: 440,
+      h: 330,
+      heightMode: "fixed",
+    });
     expect(placeNewCard([], { url: "/a/x.png", width: 600, height: 100 })).toMatchObject({ h: 240 });
-    expect(placeNewCard([], { url: "/a/x.png", width: 600, height: 2000 })).toMatchObject({ h: 560 });
+    expect(placeNewCard([], { url: "/a/x.png", width: 600, height: 2000 })).toMatchObject({ h: 680 });
   });
 });

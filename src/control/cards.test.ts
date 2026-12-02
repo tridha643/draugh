@@ -128,7 +128,7 @@ describe("control/cards writeCard", () => {
       baseVersion: baseVersionOf("# hello"),
       rev: 1,
       seq: 1,
-      frame: { x: 0, y: 0, w: 640, h: 480, zIndex: 0 },
+      frame: { x: 0, y: 0, w: 560, h: 140, zIndex: 0, heightMode: "auto" },
       userFeedback: [],
     });
     expect(bus.log).toEqual([
@@ -196,7 +196,7 @@ describe("control/cards writeCard", () => {
     expect(toApiErrorEnvelope(error).error.code).toBe("payload_too_large");
     expect(linter.calls).toEqual([]);
     expect(await run(git.shape.getCard(cid("doc")))).toBeNull();
-    const exact = await run(writeCard(cid("doc"), put("a".repeat(MAX_CARD_BYTES)), agentCaller));
+    const exact = await run(writeCard(cid("doc"), put("a".repeat(MAX_CARD_BYTES)), humanCaller));
     expect(exact.rev).toBe(1);
   });
 
@@ -208,18 +208,46 @@ describe("control/cards writeCard", () => {
     expect(envelope.code).toBe("design_lint_failed");
     expect(envelope.issues).toEqual([expect.objectContaining({ rule: "no-raw-color", line: 2, token: "#123456" })]);
     expect(envelope.nextSteps?.length).toBeGreaterThan(0);
-    expect(linter.calls).toEqual([{ fileName: "doc.html", bytes: DIRTY_HTML.length }]);
+    expect(linter.calls).toEqual([
+      { kind: "html", source: DIRTY_HTML, fileName: "doc.html", frameW: 640, heightMode: "auto" },
+    ]);
     expect(await run(git.shape.getCard(cid("doc")))).toBeNull();
     expect(bus.log).toEqual([]);
   });
 
-  it("commits html with warnings only and skips lint for non-html kinds", async () => {
-    const warnOnly: LintReport = { ruleset: "r", errorCount: 0, warnCount: 1, issues: [], nextSteps: [] };
+  it("commits with warnings only and returns them on the write view", async () => {
+    const warning = {
+      rule: "md-soft-length",
+      severity: "warn",
+      line: 1,
+      token: "60 lines / 900 chars",
+      message: "long",
+      fix: "split",
+    } as const;
+    const warnOnly: LintReport = { ruleset: "r", errorCount: 0, warnCount: 1, issues: [warning], nextSteps: [] };
     const { run, linter } = harness({}, warnOnly);
-    expect((await run(writeCard(cid("a"), put(DIRTY_HTML, { kind: "html" }), agentCaller))).rev).toBe(1);
-    expect(linter.calls).toHaveLength(1);
-    await run(writeCard(cid("b"), put(DIRTY_HTML, { kind: "md" }), agentCaller));
-    expect(linter.calls).toHaveLength(1);
+    const view = await run(writeCard(cid("a"), put("# long"), agentCaller));
+    expect(view).toMatchObject({ rev: 1, warnings: [warning] });
+    expect(linter.calls).toEqual([{ kind: "md", source: "# long", fileName: "a.md", frameW: 560, heightMode: "auto" }]);
+    const clean = await run(writeCard(cid("b"), put("ok", { frame: { x: 1, y: 2, w: 900, h: 300 } }), humanCaller));
+    expect(clean).not.toHaveProperty("warnings");
+  });
+
+  it("checks Markdown and diffs against the frame they land in, and 422s agents on contract errors", async () => {
+    const { run, fail, linter, git } = harness({
+      cards: [makeCard("wide", { kind: "md", frame: { x: 0, y: 0, w: 1200, h: 400, zIndex: 0 } })],
+    });
+    const table = "| a | b | c | d | e | f |\n| - | - | - | - | - | - |\n| 1 | 2 | 3 | 4 | 5 | 6 |";
+    const error = await fail(writeCard(cid("t"), put(table), agentCaller));
+    expect(toApiErrorEnvelope(error).error).toMatchObject({
+      code: "design_lint_failed",
+      issues: [expect.objectContaining({ rule: "md-table-too-wide", fix: expect.stringContaining("5 columns") })],
+    });
+    expect(await run(git.shape.getCard(cid("t")))).toBeNull();
+    expect((await run(writeCard(cid("t"), put(table), humanCaller))).rev).toBe(1);
+    const current = await run(git.shape.getCard(cid("wide")));
+    await run(writeCard(cid("wide"), put("v2", { baseVersion: current?.baseVersion ?? null }), agentCaller));
+    expect(linter.calls.at(-1)).toMatchObject({ fileName: "wide.md", frameW: 1200, heightMode: "fixed" });
   });
 
   it("skips the linter for human writes so pasted snippets are never blocked", async () => {
@@ -286,6 +314,40 @@ describe("control/cards placeCard", () => {
     expect(view).toMatchObject({ frame: { x: 40, y: 0, w: 640, h: 480, zIndex: 2 }, seq: 2 });
     expect(view?.userFeedback?.map((m) => m.id)).toEqual(["m1"]);
     expect(bus.log.map((e) => [e.type, e.cardId, e.seq])).toEqual([["card.placed", "a", 2]]);
+  });
+
+  it("locks the height when h is patched without a heightMode, and honors an explicit one", async () => {
+    const auto = { x: 0, y: 0, w: 560, h: 200, zIndex: 0, heightMode: "auto" } as const;
+    const { run } = harness({ cards: [makeCard("a", { frame: auto }), makeCard("b", { frame: auto })] });
+    expect((await run(placeCard(cid("a"), { h: 300, reason: "manual" }, humanCaller)))?.frame).toEqual({
+      ...auto,
+      h: 300,
+      heightMode: "fixed",
+    });
+    expect((await run(placeCard(cid("b"), { h: 320, heightMode: "auto" }, humanCaller)))?.frame).toEqual({
+      ...auto,
+      h: 320,
+    });
+    expect((await run(placeCard(cid("b"), { x: 9 }, humanCaller)))?.frame).toEqual({ ...auto, x: 9, h: 320 });
+  });
+
+  it("syncs autofit heights without feedback, publishing only when the height moved", async () => {
+    const auto = { x: 0, y: 0, w: 560, h: 202, zIndex: 0, heightMode: "auto" } as const;
+    const { run, bus } = harness({ cards: [makeCard("a", { kind: "md", frame: auto })], marks: [makeMark("m1")] });
+    const autofit = (h?: number) =>
+      run(placeCard(cid("a"), { ...(h === undefined ? {} : { h }), reason: "autofit" }, humanCaller));
+    expect(await autofit(203)).toMatchObject({ frame: { h: 202 } });
+    expect(await autofit()).toMatchObject({ frame: { h: 202 } });
+    expect(bus.log).toEqual([]);
+    const grown = await autofit(205);
+    expect(grown).toMatchObject({ frame: { ...auto, h: 208 }, seq: 2 });
+    expect(grown).not.toHaveProperty("userFeedback");
+    expect(await autofit(212)).toMatchObject({ frame: { h: 212 }, seq: 3 });
+    expect(bus.log.map((e) => [e.type, e.cardId, e.seq])).toEqual([
+      ["card.placed", "a", 2],
+      ["card.placed", "a", 3],
+    ]);
+    expect(await run(placeCard(cid("nope"), { h: 300, reason: "autofit" }, humanCaller))).toBeNull();
   });
 
   it("returns null for an unknown card without publishing, and 403s without write", async () => {

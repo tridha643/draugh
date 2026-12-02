@@ -227,6 +227,11 @@ describe("resizeSelection", () => {
     const c = resizeSelection({ cards: [card("c", 0, 0, 400, 300)], shapes: [], selectedCardIds: ids("c"), selectedInkIds: NONE, handle: "se", startPointer: { x: 400, y: 300 }, pointer: { x: 0, y: 0 } });
     expect(c.cards[0]!.frame).toEqual({ x: 0, y: 0, w: 160, h: 120 });
   });
+  it("keeps card frame fields beyond the bounds, such as heightMode", () => {
+    const auto = { id: "a", frame: { x: 0, y: 0, w: 400, h: 300, heightMode: "auto" } };
+    const r = resizeSelection({ cards: [auto], shapes: [], selectedCardIds: ids("a"), selectedInkIds: NONE, handle: "e", startPointer: { x: 400, y: 150 }, pointer: { x: 300, y: 150 } });
+    expect(r.cards[0]!.frame).toEqual({ x: 0, y: 0, w: 300, h: 300, heightMode: "auto" });
+  });
   it("lets image cards shrink to 64×48 while other cards stop at 160×120", () => {
     const img = { ...card("i", 0, 0, 400, 300), kind: "image" };
     const r = resizeSelection({ cards: [img], shapes: [], selectedCardIds: ids("i"), selectedInkIds: NONE, handle: "e", startPointer: { x: 400, y: 150 }, pointer: { x: -900, y: 150 } });

@@ -1,9 +1,8 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { loadTriSiteRules, makeDsValidateLinter, validateDesign } from "./ds-validate.ts";
+import { loadTriSiteRules, validateDesign } from "./ds-validate.ts";
 
 const rules = loadTriSiteRules();
 const lint = (source: string, fileName = "card.html") => validateDesign(rules, source, fileName);
@@ -41,6 +40,7 @@ describe("adapters/linter/ds-validate", () => {
         line: 3,
         token: "#2F3CFF",
         message: "Raw hex #2F3CFF bypasses the tri-site token palette. Replace with var(--blue).",
+        fix: "Replace raw hex colors with var(--token) from the active palette, or define them inside :root.",
       },
       {
         rule: "no-raw-color",
@@ -49,6 +49,7 @@ describe("adapters/linter/ds-validate", () => {
         token: "#123456",
         message:
           "Raw hex #123456 bypasses the tri-site token palette. Replace with var(--night | --ink | --soft | --rule | --blue).",
+        fix: "Replace raw hex colors with var(--token) from the active palette, or define them inside :root.",
       },
     ]);
     expect(rulesOf(`<p style='color:#fff'>x</p>`)).toEqual(["no-raw-color"]);
@@ -112,6 +113,7 @@ describe("adapters/linter/ds-validate", () => {
         line: 2,
         token: '<a class="x primary-cta">',
         message: "Found 3 primary actions in one view (max 1). Downgrade secondary actions to ghost or link.",
+        fix: "Keep one primary action per card; restyle the rest as ghost buttons or links.",
       },
     ]);
   });
@@ -150,6 +152,7 @@ describe("adapters/linter/ds-validate", () => {
         line: 2,
         token: ".big",
         message: ".big shows metrics without font-variant-numeric: lining-nums tabular-nums.",
+        fix: "Add font-variant-numeric: lining-nums tabular-nums to .big, .kpi, and .metric rules.",
       },
       {
         rule: "require-tabular-nums",
@@ -157,6 +160,7 @@ describe("adapters/linter/ds-validate", () => {
         line: 6,
         token: ".kpi",
         message: ".kpi shows metrics without font-variant-numeric: lining-nums tabular-nums.",
+        fix: "Add font-variant-numeric: lining-nums tabular-nums to .big, .kpi, and .metric rules.",
       },
     ]);
     expect(report.nextSteps).toEqual([
@@ -256,15 +260,10 @@ describe("adapters/linter/ds-validate", () => {
         line: 1,
         token: "@media (prefers-reduced-motion: reduce)",
         message: "Animations or transitions without an @media (prefers-reduced-motion: reduce) guard.",
+        fix: "Add @media (prefers-reduced-motion: reduce) that disables animations and transitions.",
       },
     ]);
     expect(rulesOf(`<style>@keyframes a {} @media (prefers-reduced-motion : reduce) {}</style>`)).toEqual([]);
     expect(rulesOf(`<style>.kpi { font-variant-numeric : tabular-nums; }</style>`)).toEqual([]);
-  });
-
-  it("exposes the DesignLinter port shape", () => {
-    const linter = makeDsValidateLinter(rules);
-    const report = Effect.runSync(linter.lint(`<p style="color:#fff">x</p>`, "card.html"));
-    expect(report.errorCount).toBe(1);
   });
 });

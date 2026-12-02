@@ -341,7 +341,21 @@ describe("domain/api", () => {
   it("keeps the design guide in sync with rules/tri-site.rules.json", () => {
     for (const [token, hex] of Object.entries(rules.tokens.colors))
       expect(DESIGN_GUIDE_MARKDOWN).toContain(`${token} ${hex}`);
-    expect([...DESIGN_RULE_IDS].toSorted()).toEqual(Object.keys(rules.rules).toSorted());
+    const contractRules = new Set([
+      "no-viewport-height",
+      "no-fixed-position",
+      "md-too-long",
+      "md-soft-length",
+      "md-table-too-wide",
+      "mermaid-syntax",
+      "mermaid-too-wide",
+      "mermaid-wide-lr",
+      "diff-too-long",
+      "diff-soft-length",
+    ]);
+    const triSite = DESIGN_RULE_IDS.filter((rule) => !contractRules.has(rule));
+    expect(triSite.toSorted()).toEqual(Object.keys(rules.rules).toSorted());
+    expect(DESIGN_RULE_IDS).toHaveLength(triSite.length + contractRules.size);
     for (const rule of DESIGN_RULE_IDS) expect(DESIGN_GUIDE_MARKDOWN).toContain(rule);
   });
 });

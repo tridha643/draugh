@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import type { Caller, IngestXRequest } from "../domain/api.ts";
 import { CardId, parseTweetRef, type CardRecord, type Frame, type TweetRef } from "../domain/board.ts";
+import { CARD_SIZE_POLICY } from "../domain/sizing.ts";
 import { cardWriteView } from "../domain/views.ts";
 import { CaptureService, type XSnapshotImage } from "../ports/capture.ts";
 import { BadRequestError } from "../ports/errors.ts";
@@ -39,14 +40,22 @@ const noValidRefs = (refs: ReadonlyArray<string>): BadRequestError =>
   });
 
 const PLACE_GAP = 32;
-const CARD_WIDTH = 440;
-const FALLBACK_SIZE = { w: 420, h: 300 } as const;
+const CARD_WIDTH = CARD_SIZE_POLICY["x-post"].w;
+/** Reader-only posts (no shot) auto-fit their text inside the x-post envelope. */
+const FALLBACK_SIZE = { w: CARD_WIDTH, h: CARD_SIZE_POLICY["x-post"].seedH, heightMode: "auto" } as const;
 
 /** Card height follows the shot's aspect ratio, clamped so tall threads stay readable on the floor. */
-const sizeFor = (shot: XSnapshotImage | null): { readonly w: number; readonly h: number } =>
+const sizeFor = (shot: XSnapshotImage | null): Pick<Frame, "w" | "h" | "heightMode"> =>
   shot === null
     ? FALLBACK_SIZE
-    : { w: CARD_WIDTH, h: Math.min(560, Math.max(240, Math.round((CARD_WIDTH * shot.height) / shot.width))) };
+    : {
+        w: CARD_WIDTH,
+        h: Math.min(
+          CARD_SIZE_POLICY["x-post"].maxH,
+          Math.max(240, Math.round((CARD_WIDTH * shot.height) / shot.width)),
+        ),
+        heightMode: "fixed",
+      };
 
 /** New cards land right of the rightmost card instead of stacking on the origin. */
 export const placeNewCard = (cards: ReadonlyArray<CardRecord>, shot: XSnapshotImage | null): Frame => {

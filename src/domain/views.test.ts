@@ -40,6 +40,9 @@ describe("domain/views", () => {
     const feedback = [markSummaryView(makeMark("m1"))];
     expect(cardWriteView(card, feedback).userFeedback).toEqual(feedback);
     expect(cardWriteView(card, []).userFeedback).toEqual([]);
+    expect("warnings" in cardWriteView(card, undefined, [])).toBe(false);
+    const warning = { rule: "md-soft-length", severity: "warn", line: 1, token: "t", message: "m", fix: "f" } as const;
+    expect(cardWriteView(card, undefined, [warning]).warnings).toEqual([warning]);
   });
 
   it("boardListView drops every card body and summarizes open marks per card", () => {

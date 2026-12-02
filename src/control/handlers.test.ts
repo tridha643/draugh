@@ -76,7 +76,9 @@ describe("control/handlers makeDeskApiHandlers", () => {
       ruleset: "tri-site-design-system (https://tri-site.vercel.app)",
       markdown: DESIGN_GUIDE_MARKDOWN,
     });
-    expect(linter.calls).toEqual([{ fileName: "guide.html", bytes: 0 }]);
+    expect(linter.calls).toEqual([
+      { kind: "html", source: "", fileName: "guide.html", frameW: 640, heightMode: "fixed" },
+    ]);
   });
 
   it("rejects with DeskErrors that map to 403, 404, 409, 413, and 422 envelopes", async () => {

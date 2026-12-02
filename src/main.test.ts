@@ -91,7 +91,7 @@ describe("main start", () => {
   it("guide prints the design guide markdown", async () => {
     const res = await makeCli().run(["guide"]);
     expect(res.code).toBe(0);
-    expect(res.out).toContain("# Draugh HTML card guide (tri-site + void)");
+    expect(res.out).toContain("# Draugh card guide (tri-site + void)");
   });
 
   it("put creates then overwrites a card, inferring kind from the extension, and read prints the base version", async () => {

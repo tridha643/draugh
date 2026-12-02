@@ -23,6 +23,41 @@ describe("anchorOnBoundary", () => {
   });
 });
 
+const cubicY = (p: ReturnType<typeof lineagePath>, t: number): number =>
+  (1 - t) ** 3 * p.start.y + 3 * (1 - t) ** 2 * t * p.c1.y + 3 * (1 - t) * t ** 2 * p.c2.y + t ** 3 * p.end.y;
+
+describe("lineagePath handle clamp", () => {
+  it("sizes the handle from the travel-axis gap, so a diagonal short hop never dips below its target edge", () => {
+    const to = { x: 150, y: 160, w: 200, h: 100 };
+    expect(facingSides(a, to)).toEqual(["bottom", "top"]);
+    const path = lineagePath(a, to);
+    expect(path.start).toEqual({ x: 100, y: 100 });
+    expect(path.end).toEqual({ x: 250, y: 160 });
+    expect(path.c1).toEqual({ x: 100, y: 133 });
+    expect(path.c2).toEqual({ x: 250, y: 127 });
+    for (let t = 0; t <= 1; t += 0.05) {
+      const y = cubicY(path, t);
+      expect(y).toBeGreaterThanOrEqual(100 - 1e-9);
+      expect(y).toBeLessThanOrEqual(160 + 1e-9);
+    }
+  });
+
+  it("never lets a tiny gap's handle pass the other card, and caps long ones at 160", () => {
+    const tiny = lineagePath(a, { x: 50, y: 110, w: 200, h: 100 });
+    expect(tiny.c1.y).toBe(110);
+    expect(tiny.c2.y).toBe(100);
+    const far = lineagePath(a, { x: 0, y: 1100, w: 200, h: 100 });
+    expect(far.c1.y).toBe(260);
+    expect(lineagePath(a, { x: 0, y: 140, w: 200, h: 100 }).c1.y).toBe(122);
+  });
+
+  it("uses the horizontal gap for side-by-side cards", () => {
+    const path = lineagePath(a, { x: 400, y: 300, w: 100, h: 100 });
+    expect(path.c1).toEqual({ x: 310, y: 50 });
+    expect(path.c2).toEqual({ x: 290, y: 350 });
+  });
+});
+
 describe("lineagePath", () => {
   it("connects facing sides horizontally", () => {
     expect(facingSides(a, right)).toEqual(["right", "left"]);

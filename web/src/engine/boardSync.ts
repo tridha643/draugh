@@ -14,6 +14,7 @@ import type {
   Edge,
   FillStyle,
   Frame,
+  HeightMode,
   ImageContent,
   InkPoint,
   InkShape,
@@ -92,9 +93,13 @@ const pick = <T extends string>(v: unknown, allowed: readonly T[], d: T): T => (
 
 export const isPalette = (v: unknown): v is Palette => PALETTES.includes(v as Palette);
 
+const HEIGHT_MODES: readonly HeightMode[] = ["auto", "fixed"];
+
 function toFrame(v: unknown, fallback?: Frame): Frame {
   const f = isObj(v) ? v : {};
-  return { x: num(f.x, fallback?.x ?? 0), y: num(f.y, fallback?.y ?? 0), w: num(f.w, fallback?.w ?? 480), h: num(f.h, fallback?.h ?? 320) };
+  const frame = { x: num(f.x, fallback?.x ?? 0), y: num(f.y, fallback?.y ?? 0), w: num(f.w, fallback?.w ?? 480), h: num(f.h, fallback?.h ?? 320) };
+  const heightMode = HEIGHT_MODES.find((m) => m === f.heightMode) ?? fallback?.heightMode;
+  return heightMode ? { ...frame, heightMode } : frame;
 }
 
 const isHttpUrl = (v: unknown): v is string => typeof v === "string" && /^(?:https?:\/\/|\/a\/)/.test(v);
@@ -659,8 +664,15 @@ export class DeskClient {
    * immediate writes like this one go out with `keepalive` so a reload right after the gesture never drops them.
    */
   patchFrame(card: Card, zIndex: number): Promise<unknown> {
-    const { x, y, w, h } = card.frame;
-    return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", { x, y, w, h, zIndex }, undefined, true);
+    const { x, y, w, h, heightMode } = card.frame;
+    // The server locks a patched `h` to `fixed` unless the mode rides along, so an `auto` card stays `auto` when moved.
+    const body = { x, y, w, h, zIndex, ...(heightMode ? { heightMode } : {}) };
+    return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", body, undefined, true);
+  }
+
+  /** A settled auto-fit height: the server writes `board.json` without a git commit, so Activity stays quiet. */
+  patchAutoFitHeight(cardId: string, h: number, keepalive = false): Promise<unknown> {
+    return this.send(`/v1/cards/${encodeURIComponent(cardId)}/frame`, "PATCH", { h, reason: "autofit" }, undefined, keepalive);
   }
 
   /** `PUT /v1/board/canvas` (human-only): every human ink shape and grouping frame; true on 200. */

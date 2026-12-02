@@ -16,6 +16,7 @@ import {
   Edge,
   FILL_STYLES,
   Frame,
+  HeightMode,
   HexColor,
   InkStroke,
   InstanceId,
@@ -59,6 +60,19 @@ type BoardSnapshotQuery = typeof BoardSnapshotQuery.Type;
 export const ReadCardOpts = Schema.Struct({ raw: Schema.optionalKey(Schema.Boolean) });
 type ReadCardOpts = typeof ReadCardOpts.Type;
 
+/**
+ * `write_card` frame: only the position is required. An omitted `h` seeds a height from the content and lets
+ * the card auto-fit; `heightMode` overrides that choice.
+ */
+const PutFrameInput = Schema.Struct({
+  x: Frame.fields.x,
+  y: Frame.fields.y,
+  w: Schema.optionalKey(Frame.fields.w),
+  h: Schema.optionalKey(Frame.fields.h),
+  zIndex: Schema.optionalKey(Frame.fields.zIndex),
+  heightMode: Frame.fields.heightMode,
+});
+
 /** `PUT /v1/cards/:id` / `write_card`. `baseVersion: null` means create-only (`If-None-Match: *`). */
 export const PutCardRequest = Schema.Struct({
   kind: CardKind,
@@ -67,18 +81,26 @@ export const PutCardRequest = Schema.Struct({
   idempotencyKey: IdempotencyKey,
   title: Schema.optionalKey(Title),
   commitMessage: Schema.optionalKey(Title),
-  frame: Schema.optionalKey(Frame),
+  frame: Schema.optionalKey(PutFrameInput),
   edges: Schema.optionalKey(Schema.Array(Edge)),
 });
 type PutCardRequest = typeof PutCardRequest.Type;
 
-/** `PATCH /v1/cards/:id/frame` / `place_card`: every field optional, merged onto the current frame. */
+const FRAME_PATCH_REASONS = ["manual", "autofit"] as const;
+
+/**
+ * `PATCH /v1/cards/:id/frame` / `place_card`: every field optional, merged onto the current frame. Patching `h`
+ * without `heightMode` locks the height (`fixed`). `reason: "autofit"` is a browser's settled content height for
+ * an `auto` card: it updates `board.json` without a git commit.
+ */
 export const PatchFrameRequest = Schema.Struct({
   x: Schema.optionalKey(Schema.Finite),
   y: Schema.optionalKey(Schema.Finite),
   w: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)))),
   h: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)))),
   zIndex: Schema.optionalKey(Schema.Int),
+  heightMode: Schema.optionalKey(HeightMode),
+  reason: Schema.optionalKey(Schema.Literals(FRAME_PATCH_REASONS)),
   edges: Schema.optionalKey(Schema.Array(Edge)),
 });
 export type PatchFrameRequest = typeof PatchFrameRequest.Type;
@@ -491,18 +513,33 @@ export const DESIGN_RULE_IDS = [
   "no-stacked-headers",
   "require-reduced-motion",
   "require-tabular-nums",
+  "no-viewport-height",
+  "no-fixed-position",
+  "md-too-long",
+  "md-soft-length",
+  "md-table-too-wide",
+  "mermaid-syntax",
+  "mermaid-too-wide",
+  "mermaid-wide-lr",
+  "diff-too-long",
+  "diff-soft-length",
 ] as const;
 export type DesignRuleId = (typeof DESIGN_RULE_IDS)[number];
 
+/** One `write_card` contract finding: what broke (`rule`, `message`) and how to repair it (`fix`). */
 export interface DesignLintIssue {
   readonly rule: DesignRuleId;
   readonly severity: "error" | "warn";
   readonly line: number;
   readonly token: string;
   readonly message: string;
+  readonly fix: string;
 }
 
-/** Silent `ds:validate` result; `errorCount > 0` blocks the commit with `422 design_lint_failed`. */
+/**
+ * Silent agent-write contract result (`ds:validate` for HTML, length and Mermaid checks for Markdown and diffs);
+ * `errorCount > 0` blocks the commit with `422 design_lint_failed`.
+ */
 export interface LintReport {
   readonly ruleset: string;
   readonly errorCount: number;
@@ -663,7 +700,8 @@ ${UNTRUSTED_CONTENT_FENCE}
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key.
   - 409 conflict: re-read the card and retry with the current baseVersion.
-  - 422 design_lint_failed: fix every issues[] entry by following nextSteps[], then retry.
+  - 422 design_lint_failed: fix every issues[] entry ({rule, message, fix}), then retry. warnings[] on a 200 are soft findings to tighten.
+- Card size budgets (GET /guide has the full list): omit frame.h to auto-fit height. md 560px wide, 140-880px, <= 160 lines / 12,000 chars, tables <= 5 columns, Mermaid must parse and stay within 1.35x frame.w; diff 680px wide, 140-760px, <= 250 lines; html 640px wide, 160-1400px, no vh heights, no position: fixed.
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once.
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
 
@@ -680,7 +718,7 @@ ${UNTRUSTED_CONTENT_FENCE}
 - POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
 `;
 
-export const DESIGN_GUIDE_MARKDOWN = `# Draugh HTML card guide (tri-site + void)
+export const DESIGN_GUIDE_MARKDOWN = `# Draugh card guide (tri-site + void)
 
 ${UNTRUSTED_CONTENT_FENCE}
 
@@ -711,4 +749,15 @@ The sandbox injects the active palette as CSS variables. Use var(--token); never
 - no-stacked-headers: no topbar, top-chrome, hud-top, widget-header, or card-header-bar chrome.
 - require-reduced-motion: @keyframes or transition needs @media (prefers-reduced-motion: reduce).
 - require-tabular-nums (warning): .big, .kpi, and .metric set font-variant-numeric: lining-nums tabular-nums.
+- no-viewport-height: no vh / dvh / svh heights on auto-sized cards (they grow without end).
+- no-fixed-position: no position: fixed (it escapes the card and clips in PNG captures).
+
+## Card sizing and length budgets (every kind)
+Omit frame.h (or pass heightMode "auto") and the card height follows its content inside its envelope. Width never changes on its own.
+- md: 560px wide, 140-880px tall. Aim for <= 45 lines, one concept per card (md-soft-length warns past 45 lines or 2,400 chars). Errors: md-too-long (> 160 lines or > 12,000 chars; split into linked cards), md-table-too-wide (> 5 columns).
+- Mermaid in md: every fence must parse (mermaid-syntax) and render at most 1.35x frame.w wide (mermaid-too-wide; switch to flowchart TD, shorten labels, or widen frame.w). LR chains over 4 edges warn (mermaid-wide-lr).
+- diff: 680px wide, 140-760px tall. Aim for <= 60 lines and <= 2 files (diff-soft-length warns past that). Error: diff-too-long (> 250 lines or > 20,000 chars; split per file or hunk).
+- html: 640px wide, 160-1400px tall; no line cap. An explicit frame.h is fixed. Keep content in normal flow.
+- x-post: 440px wide, up to 680px. image: aspect-matched, longest side <= 560px.
+- Read frames from board_snapshot before placing siblings so auto-grown cards never overlap.
 `;

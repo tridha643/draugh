@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Effect, Layer, PubSub, Schema, Scope as EffectScope, Stream } from "effect";
-import { validateDesign, loadTriSiteRules } from "../src/adapters/linter/ds-validate.ts";
+import { lintCard } from "../src/adapters/linter/card-contract.ts";
+import { loadTriSiteRules } from "../src/adapters/linter/ds-validate.ts";
 import type { Caller, CaptureStatus, CardRevision, DeskEvent, LintReport, WebhookRecord } from "../src/domain/api.ts";
 import {
   CardId,
@@ -21,13 +22,14 @@ import {
   type Scope,
 } from "../src/domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
+import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../src/domain/sizing.ts";
 import { AuthStore, type AgentGrant, type AuthStoreShape, type EnrollmentStatus } from "../src/ports/auth.ts";
 import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../src/ports/errors.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
 import { GitBoardStore, type CommitCardInput, type GitBoardStoreShape } from "../src/ports/git-store.ts";
 import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
-import { DesignLinter, type DesignLinterShape } from "../src/ports/linter.ts";
+import { DesignLinter, type DesignLinterShape, type LintTarget } from "../src/ports/linter.ts";
 import { WorkspaceStore, type BoardPorts, type WorkspaceStoreShape } from "../src/ports/workspace.ts";
 import {
   BoardId,
@@ -166,7 +168,7 @@ const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<Ca
     kind: input.kind,
     title: input.title,
     content: input.content,
-    frame: input.frame ?? current?.frame ?? DEFAULT_FRAME,
+    frame: input.frame ?? current?.frame ?? resolveFrame(input.kind, input.content, undefined),
     baseVersion: baseVersionOf(input.content),
     rev: (current?.rev ?? 0) + 1,
     seq: state.seq,
@@ -212,8 +214,23 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       const { edges, ...framePatch } = patch;
       replaceEdgesInto(state, id, edges);
       state.seq += 1;
-      const card = { ...current, frame: { ...current.frame, ...framePatch }, seq: state.seq, author };
+      const lock =
+        framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
+      const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: state.seq, author };
       return commitRevision(state, card, `place ${id}`);
+    }),
+  syncAutoFitHeight: (id, height) =>
+    Effect.sync(() => {
+      const current = state.cards.get(id);
+      if (current === undefined) return null;
+      const h = height === undefined ? current.frame.h : clampAutoHeight(current.kind, height);
+      if (current.frame.heightMode !== "auto" || Math.abs(h - current.frame.h) < AUTOFIT_HYSTERESIS_PX) {
+        return { card: current, changed: false };
+      }
+      state.seq += 1;
+      const card = { ...current, frame: { ...current.frame, h }, seq: state.seq };
+      state.cards.set(id, card);
+      return { card, changed: true };
     }),
   deleteCard: (id) =>
     Effect.sync(() => {
@@ -440,18 +457,18 @@ export const makeFakeHydrator = (snapshots: ReadonlyArray<XPostSnapshot>): FakeH
 export interface FakeLinter {
   readonly layer: Layer.Layer<DesignLinter>;
   readonly shape: DesignLinterShape;
-  readonly calls: Array<{ readonly fileName: string; readonly bytes: number }>;
+  readonly calls: Array<LintTarget>;
 }
 
 /** Real `ds:validate` with call recording; pass `forced` to pin the report (e.g. to drive a 422). */
 export const makeFakeLinter = (forced?: LintReport): FakeLinter => {
   const rules = loadTriSiteRules();
-  const calls: Array<{ readonly fileName: string; readonly bytes: number }> = [];
+  const calls: Array<LintTarget> = [];
   const shape: DesignLinterShape = {
-    lint: (source, fileName) =>
+    lint: (target) =>
       Effect.sync(() => {
-        calls.push({ fileName, bytes: source.length });
-        return forced ?? validateDesign(rules, source, fileName);
+        calls.push(target);
+        return forced ?? lintCard(rules, target);
       }),
   };
   return { layer: Layer.succeed(DesignLinter, shape), shape, calls };

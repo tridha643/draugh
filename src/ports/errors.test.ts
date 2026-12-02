@@ -57,7 +57,9 @@ describe("ports/errors", () => {
       ruleset: "tri-site",
       errorCount: 1,
       warnCount: 0,
-      issues: [{ rule: "no-raw-color", severity: "error", line: 3, token: "#fff", message: "Raw hex" }] as const,
+      issues: [
+        { rule: "no-raw-color", severity: "error", line: 3, token: "#fff", message: "Raw hex", fix: "Use tokens" },
+      ] as const,
       nextSteps: ["Use tokens"],
     };
     const lint = new DesignLintFailedError({ report });

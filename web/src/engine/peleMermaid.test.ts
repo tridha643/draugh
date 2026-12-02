@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mermaidCardMarkdown, renderMermaidSvg } from "./peleMermaid";
 
@@ -19,5 +20,24 @@ describe("peleMermaid", () => {
 
   it("wraps source as a single mermaid fence for a Markdown card", () => {
     expect(mermaidCardMarkdown("  flowchart LR\n A --> B \n")).toBe("```mermaid\nflowchart LR\n A --> B\n```\n");
+  });
+});
+
+describe("pele edge-label knockout", () => {
+  const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+
+  it("targets the label pill and text Pele actually draws", () => {
+    const svg = renderMermaidSvg("flowchart TD\n  A[Start] -->|yes please| B[End]") ?? "";
+    expect(svg).toMatch(/<g class="pele-edge-label"[^>]*><rect [^>]*fill="var\(--_bg\)"\/><text [^>]*>yes please<\/text><\/g>/);
+    // Labels draw after the edge strokes, so a solid pill and a text halo knock the strokes out.
+    expect(svg.indexOf('class="pele-edge-labels"')).toBeGreaterThan(svg.indexOf('class="pele-edges"'));
+  });
+
+  it("fills the pill and haloes the text with the ground, and scales the SVG into its box", () => {
+    expect(css).toContain(".gen-dialog__preview .pele-edge-label rect {\n  fill: var(--ground);\n}");
+    expect(css).toContain(
+      ".gen-dialog__preview .pele-edge-label text {\n  paint-order: stroke;\n  stroke: var(--ground);\n  stroke-width: 6px;\n  stroke-linejoin: round;\n}",
+    );
+    expect(css).toContain(".gen-dialog__preview svg {\n  display: block;\n  max-width: 100%;\n  height: auto;\n}");
   });
 });

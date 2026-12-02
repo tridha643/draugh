@@ -10,8 +10,17 @@ import type {
   RevertCardRequest,
   SetPaletteRequest,
 } from "../domain/api.ts";
-import { CardId, forkCardId, type CardKind, type CardRecord, type Frame } from "../domain/board.ts";
+import type { DesignLintIssue } from "../domain/api.ts";
+import {
+  CardId,
+  cardExtensionForKind,
+  forkCardId,
+  type CardKind,
+  type CardRecord,
+  type Frame,
+} from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
+import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { DesignLintFailedError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
@@ -71,37 +80,55 @@ const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeEr
       );
 };
 
+interface ContractTarget {
+  readonly kind: CardKind;
+  readonly content: string;
+  /** The frame the card lands in. */
+  readonly frame: Frame;
+}
+
 /**
- * Silent `ds:validate` for agent writes: errors go back to the agent as `422`. Human writes
- * (snippets pasted in the browser) skip the linter so they are never blocked.
+ * Silent card contract for agent writes (`ds:validate` for HTML, length and Mermaid checks for Markdown and
+ * diffs): errors go back to the agent as `422`, warnings ride on the write view. Human writes (snippets pasted
+ * in the browser) skip the linter so they are never blocked.
  */
-const requireCleanDesign = Effect.fn(function* (
-  id: CardId,
-  req: { readonly kind: CardKind; readonly content: string },
-  caller: Caller,
-) {
-  if (req.kind !== "html" || caller.kind !== "agent") return;
+const requireCardContract = Effect.fn(function* (id: CardId, target: ContractTarget, caller: Caller) {
+  if (caller.kind !== "agent") return [];
   const linter = yield* DesignLinter;
-  const report = yield* linter.lint(req.content, `${id}.html`);
-  if (report.errorCount === 0) return;
+  const report = yield* linter.lint({
+    kind: target.kind,
+    source: target.content,
+    fileName: `${id}.${cardExtensionForKind(target.kind)}`,
+    frameW: target.frame.w,
+    heightMode: target.frame.heightMode ?? "fixed",
+  });
+  if (report.errorCount === 0) return report.issues;
   return yield* new DesignLintFailedError({ report });
 });
 
-/** Git commit → `card.written` → piggybacked feedback. */
-const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
+/** Git commit → `card.written` → piggybacked feedback and contract warnings. */
+const commitWritten = Effect.fn(function* (
+  input: CommitCardInput,
+  caller: Caller,
+  warnings: ReadonlyArray<DesignLintIssue> = [],
+) {
   const store = yield* GitBoardStore;
   const card = yield* store.commitCard(input);
   yield* publishEvent("card.written", caller, { seq: card.seq, cardId: card.id, markId: null });
-  return cardWriteView(card, yield* drainUserFeedback(caller));
+  return cardWriteView(card, yield* drainUserFeedback(caller), warnings);
 });
 
-/** Size check → silent lint → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
+/** Size check → silent contract → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireCardSize(req.content);
-  yield* requireCleanDesign(id, req, caller);
   const store = yield* GitBoardStore;
   const current = yield* store.getCard(id);
+  // An explicit frame resolves to a full kind-aware one; without one the store keeps the current frame or
+  // places a new card at the same kind default the contract checks against.
+  const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
+  const landing = frame ?? current?.frame ?? resolveFrame(req.kind, req.content, undefined);
+  const warnings = yield* requireCardContract(id, { kind: req.kind, content: req.content, frame: landing }, caller);
   return yield* commitWritten(
     {
       id,
@@ -109,20 +136,32 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
       title: req.title ?? current?.title ?? id,
       content: req.content,
       baseVersion: req.baseVersion,
-      frame: req.frame,
+      frame,
       edges: req.edges,
       message: req.commitMessage ?? `write ${id}`,
       author: caller.instance,
       idempotencyKey: req.idempotencyKey,
     },
     caller,
+    warnings,
   );
+});
+
+/** A browser's settled content height: `board.json` only, no git commit; an event only when the height moved. */
+const syncAutoFit = Effect.fn(function* (id: CardId, h: number | undefined, caller: Caller) {
+  const store = yield* GitBoardStore;
+  const synced = yield* store.syncAutoFitHeight(id, h);
+  if (synced === null) return null;
+  if (synced.changed) yield* publishEvent("card.placed", caller, { seq: synced.card.seq, cardId: id, markId: null });
+  return cardWriteView(synced.card);
 });
 
 export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest, caller: Caller) {
   yield* requireScope(caller, "write");
+  const { reason, ...patch } = req;
+  if (reason === "autofit") return yield* syncAutoFit(id, patch.h, caller);
   const store = yield* GitBoardStore;
-  const card = yield* store.placeCard(id, req, caller.instance);
+  const card = yield* store.placeCard(id, patch, caller.instance);
   if (card === null) return null;
   yield* publishEvent("card.placed", caller, { seq: card.seq, cardId: id, markId: null });
   return cardWriteView(card, yield* drainUserFeedback(caller));
@@ -145,7 +184,7 @@ const requireForkContent = Effect.fn(function* (
 ) {
   if (content === undefined) return source.content;
   yield* requireCardSize(content);
-  yield* requireCleanDesign(id, { kind: source.kind, content }, caller);
+  yield* requireCardContract(id, { kind: source.kind, content, frame: source.frame }, caller);
   return content;
 });
 

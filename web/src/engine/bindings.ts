@@ -12,9 +12,9 @@ const NORMALS: Record<Side, Point> = {
   bottom: { x: 0, y: 1 },
 };
 
-const MIN_HANDLE = 24;
+const MIN_HANDLE = 16;
 const MAX_HANDLE = 160;
-const HANDLE_RATIO = 0.4;
+const HANDLE_RATIO = 0.55;
 
 export const center = (f: Frame): Point => ({ x: f.x + f.w / 2, y: f.y + f.h / 2 });
 
@@ -64,12 +64,22 @@ export interface Connector {
 
 const fmt = (n: number): string => (Math.round(n * 100) / 100).toString();
 
+/**
+ * Bezier handle length for a connector whose ends leave along `side`'s axis. It scales with the gap on that
+ * travel axis only (not the diagonal distance) and never exceeds the gap, so a short, sideways-offset hop
+ * never loops back past its target edge and through the card title above it.
+ */
+function handleLength(start: Point, end: Point, side: Side): number {
+  const gap = side === "top" || side === "bottom" ? Math.abs(end.y - start.y) : Math.abs(end.x - start.x);
+  return Math.min(MAX_HANDLE, Math.max(Math.min(MIN_HANDLE, gap), gap * HANDLE_RATIO));
+}
+
 /** Smooth single-stroke cubic bezier from one card boundary to another, leaving each side along its normal. */
 export function lineagePath(from: Frame, to: Frame): Connector {
   const [sa, sb] = facingSides(from, to);
   const start = sideAnchor(from, sa);
   const end = sideAnchor(to, sb);
-  const k = Math.min(MAX_HANDLE, Math.max(MIN_HANDLE, Math.hypot(end.x - start.x, end.y - start.y) * HANDLE_RATIO));
+  const k = handleLength(start, end, sa);
   const c1 = { x: start.x + NORMALS[sa].x * k, y: start.y + NORMALS[sa].y * k };
   const c2 = { x: end.x + NORMALS[sb].x * k, y: end.y + NORMALS[sb].y * k };
   const d = `M ${fmt(start.x)} ${fmt(start.y)} C ${fmt(c1.x)} ${fmt(c1.y)}, ${fmt(c2.x)} ${fmt(c2.y)}, ${fmt(end.x)} ${fmt(end.y)}`;

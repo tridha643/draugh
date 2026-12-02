@@ -398,11 +398,16 @@ button {
   pointer-events: none;
 }
 
+/* A ground-colored knockout keeps the title crisp when a lineage curve or arrow passes behind it. */
 .card-label {
   display: inline-flex;
   gap: 8px;
   min-width: 0;
   overflow: hidden;
+  margin-left: -4px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--ground);
   font: 400 11px/1 var(--mono);
   letter-spacing: 0.02em;
   color: var(--faint);
@@ -508,6 +513,45 @@ button {
   user-select: none;
   -webkit-user-drag: none;
   pointer-events: none;
+}
+
+/* Content runs past the card's bottom edge: a quiet fade and a way into the Deep Dive. Hidden while the card is
+   live (engaged / inspecting, so its own scroll and clicks reach the bottom) and when zoomed far out. */
+.card-overflow-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 0 8px 8px;
+  background: linear-gradient(to bottom, transparent, var(--surface));
+  pointer-events: none;
+}
+.card-overflow-cta {
+  padding: 3px 8px;
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  color: var(--soft);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--frame-radius);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.card-overflow-cta:hover {
+  color: var(--ink);
+}
+.card[data-engaged] .card-overflow-fade,
+.card[data-inspecting] .card-overflow-fade,
+.cards-layer[data-zoom-far] .card-overflow-fade {
+  display: none;
+}
+/* Auto-height reader posts measure their natural height, so the reader must not stretch to fill the card. */
+.card--x[data-auto-height] .x-reader {
+  min-height: 0;
 }
 
 .card-png {
@@ -1438,8 +1482,19 @@ h4.x-md__heading {
   background: var(--ground);
 }
 .gen-dialog__preview svg {
+  display: block;
   max-width: 100%;
   height: auto;
+}
+/* Pele's edge-label pill fills with --pele-bg (transparent here), so arrows slice the words; knock them out on the ground. */
+.gen-dialog__preview .pele-edge-label rect {
+  fill: var(--ground);
+}
+.gen-dialog__preview .pele-edge-label text {
+  paint-order: stroke;
+  stroke: var(--ground);
+  stroke-width: 6px;
+  stroke-linejoin: round;
 }
 .gen-dialog__field::placeholder {
   color: var(--faint);

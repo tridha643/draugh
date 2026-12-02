@@ -20,6 +20,7 @@ import type {
   Palette,
   Point,
 } from "./board.ts";
+import type { DesignLintIssue } from "./api.ts";
 import { frameContents, shapeBounds, type Bounds } from "./canvas.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
 
@@ -54,6 +55,8 @@ export interface CardWriteView {
   readonly seq: number;
   readonly frame: Frame;
   readonly userFeedback?: ReadonlyArray<MarkSummaryView>;
+  /** Non-blocking contract findings on an agent write (length, Mermaid direction, tabular numerals). */
+  readonly warnings?: ReadonlyArray<DesignLintIssue>;
 }
 
 export interface CardListItem {
@@ -207,7 +210,11 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
   };
 };
 
-export const cardWriteView = (card: CardRecord, userFeedback?: ReadonlyArray<MarkSummaryView>): CardWriteView => {
+export const cardWriteView = (
+  card: CardRecord,
+  userFeedback?: ReadonlyArray<MarkSummaryView>,
+  warnings: ReadonlyArray<DesignLintIssue> = [],
+): CardWriteView => {
   const view: CardWriteView = {
     id: card.id,
     kind: card.kind,
@@ -217,6 +224,7 @@ export const cardWriteView = (card: CardRecord, userFeedback?: ReadonlyArray<Mar
     rev: card.rev,
     seq: card.seq,
     frame: card.frame,
+    ...(warnings.length === 0 ? {} : { warnings }),
   };
   return userFeedback === undefined ? view : { ...view, userFeedback };
 };
