@@ -87,7 +87,7 @@ describe("findSnap", () => {
 });
 
 describe("snapTargets", () => {
-  it("collects cards, frames and closed shapes but never lines, strokes or text", () => {
+  it("collects cards, frames, closed shapes, and non-empty textboxes but never lines, strokes, or blank text", () => {
     const b = board({
       cards: [card("c", 0, 0)],
       frames: [{ id: "f", name: "F", x: 0, y: 0, w: 10, h: 10 }],
@@ -95,7 +95,8 @@ describe("snapTargets", () => {
         { id: "e", seed: 1, kind: "ellipse", x1: 10, y1: 10, x2: 0, y2: 0, rotation: 0.5 },
         { id: "d", seed: 1, kind: "diamond", x1: 0, y1: 0, x2: 4, y2: 4 },
         arrow(),
-        { id: "t", seed: 1, kind: "text", x: 0, y: 0, text: "x", size: 10 },
+        { id: "t", seed: 1, kind: "text", x: 0, y: 10, text: "hi", size: 10, rotation: 0.25 },
+        { id: "blank", seed: 1, kind: "text", x: 0, y: 10, text: "  ", size: 10 },
       ],
     });
     expect(snapTargets(b).map((t) => [t.kind, t.id, t.outline, t.rotation])).toEqual([
@@ -103,6 +104,7 @@ describe("snapTargets", () => {
       ["frame", "f", "rect", 0],
       ["shape", "e", "ellipse", 0.5],
       ["shape", "d", "diamond", 0],
+      ["shape", "t", "rect", 0.25],
     ]);
     expect(snapTargets(b)[2]?.bounds).toEqual({ x: 0, y: 0, w: 10, h: 10 });
   });

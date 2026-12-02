@@ -99,12 +99,15 @@ export function findSnap(p: Point, targets: readonly SnapTarget[], threshold: nu
   return best ? nearestPort(best, p) : null;
 }
 
-/** Every card, grouping frame, and closed ink shape on the board, as snap targets. */
+/** Every card, grouping frame, closed ink shape, and non-empty textbox on the board, as snap targets. */
 export function snapTargets(board: Pick<Board, "cards" | "frames" | "ink">): SnapTarget[] {
   const out: SnapTarget[] = board.cards.map((c) => ({ kind: "card", id: c.id, bounds: c.frame, rotation: 0, outline: "rect" }));
   for (const f of board.frames) out.push({ kind: "frame", id: f.id, bounds: f, rotation: 0, outline: "rect" });
   for (const s of board.ink) {
     if (isClosedShape(s)) out.push({ kind: "shape", id: s.id, bounds: shapeBounds(s), rotation: s.rotation ?? 0, outline: s.kind });
+    else if (s.kind === "text" && s.text.trim().length > 0) {
+      out.push({ kind: "shape", id: s.id, bounds: shapeBounds(s), rotation: s.rotation ?? 0, outline: "rect" });
+    }
   }
   return out;
 }

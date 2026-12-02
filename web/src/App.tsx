@@ -112,6 +112,7 @@ import {
 } from "./engine/interaction";
 import {
   alignSelection,
+  clampTextSize,
   distributeSelection,
   duplicateInkShapes,
   findTopInkAt,
@@ -297,6 +298,7 @@ type Gesture =
       size: NoteSize;
       el: HTMLElement | null;
       leaderEl: SVGPathElement | null;
+      snapIndex: SnapIndex;
       moved: boolean;
       at: Point;
       /** Shift-press: a click toggles this note in the selection instead of selecting it alone. */
@@ -561,7 +563,7 @@ function TextDraftInput({ at, z, onDone }: { at: TextDraft; z: number; onDone: (
     <textarea
       ref={ref}
       className="ink-text-draft"
-      style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)`, fontSize: at.size ?? TEXT_PX / z, "--z": z } as CSSProperties}
+      style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)`, fontSize: at.size ?? clampTextSize(TEXT_PX / z), "--z": z } as CSSProperties}
       defaultValue={at.text ?? ""}
       placeholder="Type…"
       rows={1}
@@ -718,7 +720,10 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
 
   const flushCameraDom = useCallback((cam: Camera) => {
     const world = worldRef.current;
-    if (world) world.style.transform = cameraTransform(cam);
+    if (world) {
+      world.style.transform = cameraTransform(cam);
+      world.style.setProperty("--z", String(cam.z));
+    }
     minimapRef.current?.syncCamera(cam);
     const zBtn = zoomTextRef.current;
     if (zBtn) zBtn.textContent = zoomLabel(cam);
@@ -1493,21 +1498,27 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     // A lone line renders through the draft instead of a CSS transform, so its ends can magnet-snap mid-drag.
     const lone = ids.size === 0 && inkIds.size === 1 ? (base.ink.find((sh) => inkIds.has(sh.id) && isLineInk(sh))?.id ?? null) : null;
     const movingFrames: Bounds[] = [];
-    const targetFrames: Frame[] = [];
+    const targetFrames: Bounds[] = [];
     const frameMap = new Map<string, Frame>();
     for (const c of base.cards) {
       frameMap.set(c.id, c.frame);
       if (ids.has(c.id)) movingFrames.push(c.frame);
       else targetFrames.push(c.frame);
     }
+    for (const f of base.frames) targetFrames.push(f);
     const inkEls: SVGElement[] = [];
     for (const sh of base.ink) {
-      if (!inkIds.has(sh.id)) continue;
+      if (!inkIds.has(sh.id)) {
+        if (isClosedShape(sh) || (sh.kind === "text" && sh.text.trim().length > 0)) targetFrames.push(rotatedShapeBounds(sh));
+        continue;
+      }
       movingFrames.push(rotatedShapeBounds(sh));
       if (sh.id === lone) continue;
       const el = world.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(sh.id)}"]`);
       if (el) inkEls.push(el);
     }
+    const baseTargets = targetLookup(base);
+    for (const n of openNoteBoxes(base.marks, baseTargets)) targetFrames.push(n.box);
     const movingBounds = unionBounds(movingFrames);
     if (!movingBounds) return null;
 
@@ -1960,7 +1971,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     startDraw(e, world);
   };
 
-  const dragMove = (g: Extract<Gesture, { kind: "move" }>, world: Point): void => {
+  const dragMove = (g: Extract<Gesture, { kind: "move" }>, world: Point, altKey = false): void => {
     const dx = world.x - g.origin.x;
     const dy = world.y - g.origin.y;
     const z = cameraRef.current.z;
@@ -1973,7 +1984,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     const session = g.session;
     if (!session) return;
     const m = session.movingBounds;
-    const snap = snapMoveIndexed({ x: m.x + dx, y: m.y + dy, w: m.w, h: m.h }, session.snapIndex, SNAP_THRESHOLD_PX / z);
+    const snap = altKey ? { dx: 0, dy: 0, guides: [] } : snapMoveIndexed({ x: m.x + dx, y: m.y + dy, w: m.w, h: m.h }, session.snapIndex, SNAP_THRESHOLD_PX / z);
     g.lastDx = dx + snap.dx;
     g.lastDy = dy + snap.dy;
     g.lastGuides = snap.guides;
@@ -2005,13 +2016,13 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     const world = screenToWorld(cameraRef.current, screen);
     switch (g.kind) {
       case "note-move":
-        return dragNote(g, world);
+        return dragNote(g, world, e.altKey);
       case "note-resize":
         return dragNoteResize(g, world);
       case "edge-bend":
         return dragEdgeBend(g, world);
       case "move":
-        return dragMove(g, world);
+        return dragMove(g, world, e.altKey);
       case "frame-move":
         return dragFrame(g, world);
       case "frame-draw":
@@ -2207,15 +2218,23 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     e.preventDefault();
     rootRef.current?.setPointerCapture(e.pointerId);
     const world = worldRef.current;
+    const presentTargets = targetLookup(present);
+    const snapBoxes: Bounds[] = [
+      ...present.cards.map((c) => c.frame),
+      ...present.frames,
+      ...present.ink.flatMap((sh) => (isClosedShape(sh) || (sh.kind === "text" && sh.text.trim().length > 0) ? [rotatedShapeBounds(sh)] : [])),
+      ...openNoteBoxes(present.marks, presentTargets).flatMap((n) => (n.key === noteKey(mark) ? [] : [n.box])),
+    ];
     begin({
       kind: "note-move",
       id,
       origin: screenToWorld(cameraRef.current, localPoint(e)),
       start: at,
-      frame: noteTargetBounds(mark, targets),
+      frame: noteTargetBounds(mark, presentTargets),
       size: noteSizeOf(mark.note),
       el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(id)}"]`) ?? null,
       leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(id)}"]`) ?? null,
+      snapIndex: createSnapIndex(snapBoxes),
       moved: false,
       at,
       shift: e.shiftKey,
@@ -2225,18 +2244,24 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
   noteHeadRef.current = noteHeadDown;
   const onNoteHead = useCallback((id: string, e: ReactPointerEvent<HTMLDivElement>) => noteHeadRef.current(id, e), []);
 
-  const dragNote = (g: Extract<Gesture, { kind: "note-move" }>, world: Point): void => {
+  const dragNote = (g: Extract<Gesture, { kind: "note-move" }>, world: Point, altKey = false): void => {
     const dx = world.x - g.origin.x;
     const dy = world.y - g.origin.y;
-    if (!g.moved && Math.hypot(dx, dy) * cameraRef.current.z < DRAG_SLOP_PX) return;
+    const z = cameraRef.current.z;
+    if (!g.moved && Math.hypot(dx, dy) * z < DRAG_SLOP_PX) return;
     if (!g.moved) markDragging();
     g.moved = true;
-    g.at = { x: g.start.x + dx, y: g.start.y + dy };
+    const rawX = g.start.x + dx;
+    const rawY = g.start.y + dy;
+    const snap = altKey ? { dx: 0, dy: 0, guides: [] } : snapMoveIndexed({ x: rawX, y: rawY, w: g.size.w, h: g.size.h }, g.snapIndex, SNAP_THRESHOLD_PX / z);
+    g.at = { x: rawX + snap.dx, y: rawY + snap.dy };
     if (g.el) g.el.style.transform = `translate3d(${g.at.x}px, ${g.at.y}px, 0)`;
     if (g.frame && g.leaderEl) g.leaderEl.setAttribute("d", leaderPath(g.frame, { ...noteOffsetAt(g.frame, g.at), ...g.size }));
+    selectionRef.current?.setGuides(snap.guides);
   };
 
   const finishNoteMove = (g: Extract<Gesture, { kind: "note-move" }>): void => {
+    selectionRef.current?.setGuides([]);
     if (!g.moved) {
       const mark = state.present().marks.find((m) => m.id === g.id);
       const key = mark ? noteKey(mark) : g.id;
@@ -2362,7 +2387,7 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     const text = raw.trimEnd();
     if (at.editId) return commitTextEdit(at.editId, text);
     if (!text.trim()) return;
-    const size = TEXT_PX / cameraRef.current.z;
+    const size = clampTextSize(TEXT_PX / cameraRef.current.z);
     finishDraw({ id: newId("ink"), seed: newSeed(), kind: "text", x: at.x, y: at.y + size, text, size });
   };
 
@@ -2571,7 +2596,6 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
   };
 
   const effectiveTool: Tool = spaceHeld ? "hand" : tool;
-  const farAway = camera.z < LOD_ZOOM;
   const primitives = board.primitives ?? NO_PRIMITIVES;
   const targets: TargetLookup = useMemo(
     () => targetLookup({ cards: board.cards, ink: board.ink, frames: board.frames, edges: board.edges, primitives }),
@@ -2641,11 +2665,11 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
         onDragOver={onDragOver}
         onDrop={onDrop}
       >
-        <div ref={worldRef} className="world" style={{ transform: cameraTransform(camera) }}>
+        <div ref={worldRef} className="world" style={{ transform: cameraTransform(camera), "--z": camera.z } as CSSProperties}>
           <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} onDelete={onDeleteFrame} />
           <FrameLayer frames={agentFrames} selected={null} editing={null} z={camera.z} onRename={onRenameFrame} agent />
           <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} />
-          <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined} style={{ "--z": camera.z } as CSSProperties}>
+          <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined}>
             {board.cards.map((card) =>
               card.kind === "x-post" ? (
                 <XPostCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} onExpand={setDiveId} onContentHeight={onContentHeight} />
@@ -2658,7 +2682,6 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
                   rank={ranks.get(card.id) ?? 0}
                   selected={selection.has(card.id)}
                   engaged={engaged === card.id}
-                  farAway={farAway}
                   inspecting={inspectId === card.id}
                   onExpand={setDiveId}
                   onInspect={setInspectId}

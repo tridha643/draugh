@@ -139,8 +139,12 @@ const sceneTargets = (scene: BindingScene): TargetResolver => {
   const targets = new Map<string, SnapTarget>();
   for (const c of scene.cards) targets.set(`card:${c.id}`, boxTarget(c.frame));
   for (const f of scene.frames) targets.set(`frame:${f.id}`, boxTarget(f));
-  for (const s of scene.ink.filter(isClosed)) {
-    targets.set(`shape:${s.id}`, { bounds: shapeBounds(s), rotation: s.rotation ?? 0, outline: s.kind });
+  for (const s of scene.ink) {
+    if (isClosed(s))
+      targets.set(`shape:${s.id}`, { bounds: shapeBounds(s), rotation: s.rotation ?? 0, outline: s.kind });
+    else if (s.kind === "text" && s.text.trim() !== "") {
+      targets.set(`shape:${s.id}`, { bounds: shapeBounds(s), rotation: s.rotation ?? 0, outline: "rect" });
+    }
   }
   return (b) => targets.get(`${b.targetKind}:${b.targetId}`);
 };

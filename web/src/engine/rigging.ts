@@ -70,6 +70,8 @@ export interface RigResult<C extends RigItem, S extends RigShape> {
 }
 
 export const MIN_SHAPE_SIZE = 24;
+export const MIN_TEXT_SIZE = 10;
+export const MAX_TEXT_SIZE = 160;
 export const MIN_CARD_W = 160;
 export const MIN_CARD_H = 120;
 export const MIN_IMAGE_W = 64;
@@ -78,6 +80,9 @@ export const SNAP_ANGLE = Math.PI / 12;
 export const NUDGE_STEP = 1;
 export const NUDGE_STEP_SHIFT = 10;
 const TAU = Math.PI * 2;
+
+/** Enforces readable canvas textbox font-size bounds in world px. */
+export const clampTextSize = (size: number): number => Math.round(Math.min(MAX_TEXT_SIZE, Math.max(MIN_TEXT_SIZE, size)) * 10) / 10;
 
 // ── small geometry ──────────────────────────────────────────────────────────
 
@@ -485,7 +490,7 @@ function scaleShape<S extends RigShape>(s: S, a: Affine, textScale: number): S {
     case "stroke":
       return { ...s, points: s.points.map((pt) => [mapX(a, pt[0]), mapY(a, pt[1]), pt[2]] as const) };
     case "text": {
-      const size = s.size * textScale;
+      const size = clampTextSize(s.size * textScale);
       return { ...s, x: mapX(a, s.x), y: mapY(a, s.y - s.size) + size, size };
     }
     default:
@@ -564,10 +569,30 @@ function minimumBox(start: Bounds, cards: readonly RigItem[]): { w: number; h: n
   return { w: start.w * Math.min(1, sx), h: start.h * Math.min(1, sy) };
 }
 
-/** A lone image card keeps its aspect on corner drags unless Shift frees it; everything else locks only with Shift. */
+/** A lone image card or lone textbox keeps its aspect on corner drags unless Shift frees it; everything else locks only with Shift. */
 export function locksAspect(cards: readonly RigItem[], shapes: readonly RigShape[], shiftKey = false): boolean {
   const loneImage = shapes.length === 0 && cards.length === 1 && cards[0]?.kind === "image";
-  return loneImage ? !shiftKey : shiftKey;
+  const loneText = cards.length === 0 && shapes.length === 1 && shapes[0]?.kind === "text";
+  return loneImage || loneText ? !shiftKey : shiftKey;
+}
+
+/** Scales a lone textbox uniformly around the pinned anchor edge/corner, enforcing `MIN_TEXT_SIZE..MAX_TEXT_SIZE`. */
+function scaleLoneTextBounds(start: Bounds, text: RigTextShape, handle: BoxHandle, raw: Bounds, altKey: boolean): { readonly bounds: Bounds; readonly scale: number } {
+  const sx = start.w > 0 ? raw.w / start.w : 1;
+  const sy = start.h > 0 ? raw.h / start.h : 1;
+  const rawScale = handle === "e" || handle === "w" ? sx : handle === "n" || handle === "s" ? sy : Math.sqrt(sx * sy);
+  const clamped = clampTextSize(text.size * rawScale);
+  const scale = text.size > 0 ? clamped / text.size : 1;
+  const w = start.w * scale;
+  const h = start.h * scale;
+  const c = boundsCenter(start);
+  const movesW = handle.includes("w");
+  const movesE = handle.includes("e");
+  const movesN = handle.startsWith("n");
+  const movesS = handle.startsWith("s");
+  const x = altKey || (!movesW && !movesE) ? c.x - w / 2 : movesW ? start.x + start.w - w : start.x;
+  const y = altKey || (!movesN && !movesS) ? c.y - h / 2 : movesN ? start.y + start.h - h : start.y;
+  return { bounds: { x, y, w, h }, scale };
 }
 
 /** Proportionally resizes every selected card and ink shape from the pointerdown snapshot. */
@@ -582,9 +607,21 @@ export function resizeSelection<C extends RigItem, S extends RigShape>(input: Re
   // Work in the box's local axes so a rotated lone shape resizes along its own edges.
   const local = rotatePoint({ x: pointer.x - startPointer.x, y: pointer.y - startPointer.y }, { x: 0, y: 0 }, -rotation);
   const mods = { altKey: input.altKey, shiftKey: locksAspect(selCards, selShapes, input.shiftKey) };
-  const next = resizeBounds(start, handle, local.x, local.y, mods, minimumBox(start, selCards));
+  const firstShape: RigShape | undefined = selShapes[0];
+  const loneText = selCards.length === 0 && selShapes.length === 1 && firstShape?.kind === "text" ? firstShape : null;
+  const minTextScale = loneText && loneText.size > 0 ? Math.min(1, MIN_TEXT_SIZE / loneText.size) : null;
+  const minBox = minTextScale !== null ? { w: start.w * minTextScale, h: start.h * minTextScale } : minimumBox(start, selCards);
+  const rawNext = resizeBounds(start, handle, local.x, local.y, mods, minBox);
+  const textFit = loneText ? scaleLoneTextBounds(start, loneText, handle, rawNext, input.altKey === true) : null;
+  const next = textFit ? textFit.bounds : rawNext;
   const affine = makeAffine(start, next);
-  const textScale = handle === "e" || handle === "w" ? affine.sx : handle === "n" || handle === "s" ? affine.sy : Math.sqrt(affine.sx * affine.sy);
+  const textScale = textFit
+    ? textFit.scale
+    : handle === "e" || handle === "w"
+      ? affine.sx
+      : handle === "n" || handle === "s"
+        ? affine.sy
+        : Math.sqrt(affine.sx * affine.sy);
 
   // A rotated box grows around its local anchor; shift the result so that anchor stays put in world space.
   let shiftX = 0;

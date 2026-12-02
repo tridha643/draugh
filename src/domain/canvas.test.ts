@@ -101,6 +101,41 @@ describe("domain/canvas followBindings", () => {
     expect(followBindings({ cards, frames, ink: [toFrame] })).toEqual([{ ...toFrame, x1: 0, y1: 0, x2: 200, y2: 200 }]);
   });
 
+  it("snaps arrows to non-empty textboxes (honoring rotation) and ignores blank textboxes", () => {
+    const label: CanvasShape = { id: "txt", seed: 1, kind: "text", x: 0, y: 20, text: "abcd", size: 20 };
+    const turned: CanvasShape = {
+      id: "rot",
+      seed: 1,
+      kind: "text",
+      x: 0,
+      y: 20,
+      text: "abcd",
+      size: 20,
+      rotation: Math.PI / 2,
+    };
+    const blank: CanvasShape = { id: "blank", seed: 1, kind: "text", x: 0, y: 20, text: "   ", size: 20 };
+    const toLabel = rough("a1", "arrow", [0, 0, 1, 1], {
+      endBinding: { targetKind: "shape", targetId: "txt", anchor: "ne" },
+    });
+    const toTurned = rough("a2", "arrow", [0, 0, 1, 1], {
+      endBinding: { targetKind: "shape", targetId: "rot", anchor: "e" },
+    });
+    const toBlank = rough("a3", "arrow", [0, 0, 9, 9], {
+      endBinding: { targetKind: "shape", targetId: "blank", anchor: "e" },
+    });
+    const res = followBindings({
+      cards: [],
+      frames: [],
+      ink: [label, turned, blank, toLabel, toTurned, toBlank],
+    }).slice(3);
+    expect(rounded(res)).toMatchObject([
+      { x2: 40, y2: 0 },
+      { x2: 20, y2: 32.5 },
+      { x2: 9, y2: 9 },
+    ]);
+    expect(res[2]).not.toHaveProperty("endBinding");
+  });
+
   it("keeps side ports on the box edge for every outline", () => {
     const ellipse = rough("e", "ellipse", [0, 0, 100, 60]);
     const bind = (anchor: "n" | "e" | "s" | "w") =>

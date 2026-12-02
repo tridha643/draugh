@@ -74,7 +74,6 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
     // Delegated to nested players (web embed cards); the sandbox keeps the card itself opaque-origin.
     frame.setAttribute("allow", "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write");
     frame.setAttribute("referrerpolicy", "no-referrer");
-    frame.setAttribute("loading", "lazy");
     frame.title = card.title;
     frame.className = "artifact-frame";
     // A palette switch posted while the frame was still loading is lost; re-send the current one on every load.
@@ -123,8 +122,6 @@ interface ArtifactCardProps {
   readonly rank: number;
   readonly selected: boolean;
   readonly engaged: boolean;
-  /** Camera is zoomed out far enough that a 2× PNG reads the same as the live artifact. */
-  readonly farAway: boolean;
   /** The live iframe takes pointer input and answers clicks with `desk:element-picked`. */
   readonly inspecting: boolean;
   readonly onExpand: (id: string) => void;
@@ -145,7 +142,6 @@ export const ArtifactCard = memo(function ArtifactCard({
   rank,
   selected,
   engaged,
-  farAway,
   inspecting,
   onExpand,
   onInspect,
@@ -156,6 +152,7 @@ export const ArtifactCard = memo(function ArtifactCard({
 }: ArtifactCardProps): ReactElement {
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
+  const [pngLoaded, setPngLoaded] = useState(false);
   const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(card.id));
   const [atBottom, setAtBottom] = useState(false);
   const { hostRef, frameRef } = useLiveFrame(card, {
@@ -173,9 +170,15 @@ export const ArtifactCard = memo(function ArtifactCard({
     onEscape: () => onEscape(card.id),
   });
   const hasPng = !card.srcdoc && !pngFailed;
-  const showPng = hasPng && !inspecting && (forcePng || farAway);
+  // Keep the live renderer active at every zoom level; PNG mode is explicit opt-in and waits until loaded.
+  const showPng = hasPng && !inspecting && forcePng;
+  const hideLive = showPng && pngLoaded;
   const canInspect = card.kind === "html";
   const { x, y, w, h } = card.frame;
+
+  useEffect(() => {
+    setPngLoaded(false);
+  }, [card.rev, forcePng]);
 
   useEffect(() => {
     frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
@@ -235,8 +238,17 @@ export const ArtifactCard = memo(function ArtifactCard({
         </span>
       </div>
       <div className="card-body">
-        <div ref={hostRef} className="card-live" style={{ visibility: showPng ? "hidden" : "visible" }} />
-        {showPng && <img className="card-png" src={cardPngUrl(card)} alt={`${card.title} snapshot`} draggable={false} onError={() => setPngFailed(true)} />}
+        <div ref={hostRef} className="card-live" style={{ visibility: hideLive ? "hidden" : "visible" }} />
+        {showPng && (
+          <img
+            className="card-png"
+            src={cardPngUrl(card)}
+            alt={`${card.title} snapshot`}
+            draggable={false}
+            onLoad={() => setPngLoaded(true)}
+            onError={() => setPngFailed(true)}
+          />
+        )}
         {overflow && !atBottom && <div className="card-overflow-fade" aria-hidden="true" />}
       </div>
     </div>

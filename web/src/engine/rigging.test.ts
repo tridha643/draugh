@@ -4,6 +4,7 @@ import {
   alignSelection,
   arrowHeadLength,
   arrowTangentFrom,
+  clampTextSize,
   cursorForRigHandle,
   distributeSelection,
   duplicateInkShapes,
@@ -16,6 +17,8 @@ import {
   lineRouting,
   isFilled,
   lineEndpoints,
+  MAX_TEXT_SIZE,
+  MIN_TEXT_SIZE,
   moveEndpoint,
   normalizeDegrees,
   nudgeSelection,
@@ -249,13 +252,48 @@ describe("resizeSelection", () => {
     const nw = resizeSelection({ ...base, startPointer: { x: 0, y: 0 }, handle: "nw", pointer: { x: 200, y: 10 } });
     expect(nw.cards[0]!.frame).toEqual({ x: 200, y: 150, w: 200, h: 150 });
   });
-  it("locks aspect by default only for a lone image card", () => {
+  it("locks aspect by default for a lone image card or lone textbox", () => {
     const img = { ...card("i", 0, 0, 40, 30), kind: "image" };
+    const txt: RigShape = { id: "t", seed: 1, kind: "text", x: 0, y: 20, text: "hello", size: 20 };
     expect(locksAspect([img], [])).toBe(true);
     expect(locksAspect([img], [], true)).toBe(false);
+    expect(locksAspect([], [txt])).toBe(true);
+    expect(locksAspect([], [txt], true)).toBe(false);
     expect(locksAspect([img, card("c", 0, 0, 1, 1)], [])).toBe(false);
     expect(locksAspect([img], [rect("r", 0, 0, 1, 1)])).toBe(false);
     expect(locksAspect([card("c", 0, 0, 1, 1)], [], true)).toBe(true);
+  });
+
+  it("enforces bounded uniform size scaling when resizing a lone textbox", () => {
+    expect(clampTextSize(2)).toBe(MIN_TEXT_SIZE);
+    expect(clampTextSize(400)).toBe(MAX_TEXT_SIZE);
+    const txt: RigShape = { id: "t", seed: 1, kind: "text", x: 0, y: 24, text: "hello", size: 24 };
+    const startBox = shapeBounds(txt);
+    const tiny = resizeSelection({
+      cards: [],
+      shapes: [txt],
+      selectedCardIds: NONE,
+      selectedInkIds: ids("t"),
+      handle: "se",
+      startPointer: { x: startBox.w, y: startBox.h },
+      pointer: { x: 2, y: 2 },
+    });
+    expect(tiny.shapes[0]?.kind === "text" && tiny.shapes[0].size).toBe(MIN_TEXT_SIZE);
+    near(tiny.bounds.w, shapeBounds(tiny.shapes[0]!).w);
+    near(tiny.bounds.h, shapeBounds(tiny.shapes[0]!).h);
+
+    const huge = resizeSelection({
+      cards: [],
+      shapes: [txt],
+      selectedCardIds: NONE,
+      selectedInkIds: ids("t"),
+      handle: "se",
+      startPointer: { x: startBox.w, y: startBox.h },
+      pointer: { x: 5000, y: 5000 },
+    });
+    expect(huge.shapes[0]?.kind === "text" && huge.shapes[0].size).toBe(MAX_TEXT_SIZE);
+    near(huge.bounds.w, shapeBounds(huge.shapes[0]!).w);
+    near(huge.bounds.h, shapeBounds(huge.shapes[0]!).h);
   });
   it("leaves unselected items untouched by reference", () => {
     const other = rect("o", 0, 0, 10, 10);

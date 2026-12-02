@@ -969,23 +969,23 @@ h4.x-md__heading {
 }
 .mark-note__resize[data-note-resize="e"] {
   top: 6px;
-  right: -4px;
+  right: calc(-1 * clamp(4px, calc(5px / var(--z, 1)), 14px));
   bottom: 10px;
-  width: 8px;
+  width: clamp(8px, calc(10px / var(--z, 1)), 28px);
   cursor: ew-resize;
 }
 .mark-note__resize[data-note-resize="s"] {
   right: 10px;
-  bottom: -4px;
+  bottom: calc(-1 * clamp(4px, calc(5px / var(--z, 1)), 14px));
   left: 6px;
-  height: 8px;
+  height: clamp(8px, calc(10px / var(--z, 1)), 28px);
   cursor: ns-resize;
 }
 .mark-note__resize[data-note-resize="se"] {
-  right: -3px;
-  bottom: -3px;
-  width: 14px;
-  height: 14px;
+  right: calc(-1 * clamp(3px, calc(4px / var(--z, 1)), 12px));
+  bottom: calc(-1 * clamp(3px, calc(4px / var(--z, 1)), 12px));
+  width: clamp(14px, calc(16px / var(--z, 1)), 36px);
+  height: clamp(14px, calc(16px / var(--z, 1)), 36px);
   cursor: nwse-resize;
   opacity: 0;
   background:
