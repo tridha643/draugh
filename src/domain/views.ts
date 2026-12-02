@@ -20,6 +20,7 @@ import type {
   Palette,
   Point,
 } from "./board.ts";
+import { frameContents, shapeBounds, type Bounds } from "./canvas.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
 
 export interface MarkSummaryView {
@@ -101,6 +102,33 @@ export interface FocusView {
   readonly focused: true;
   readonly cardId: CardId | null;
   readonly bounds: { readonly x: number; readonly y: number; readonly w: number; readonly h: number } | null;
+}
+
+/** `mutate_canvas` result: the whole human canvas after the change. */
+export interface CanvasMutationView {
+  readonly ink: ReadonlyArray<CanvasShape>;
+  readonly frames: ReadonlyArray<CanvasFrame>;
+  readonly seq: number;
+  readonly userFeedback: ReadonlyArray<MarkSummaryView>;
+}
+
+/** A canvas shape plus its unrotated world `bounds`. */
+export type AnnotatedShape = CanvasShape & { readonly bounds: Bounds };
+
+/** A grouping frame plus the cards and shapes whose centers lie inside it. */
+export interface AnnotatedFrame extends CanvasFrame {
+  readonly cardIds: ReadonlyArray<CardId>;
+  readonly shapeIds: ReadonlyArray<string>;
+}
+
+/** `read_annotations`: every mark, lineage edge, canvas shape, frame, and agent primitive, laid out spatially. */
+export interface AnnotationsView {
+  readonly seq: number;
+  readonly marks: ReadonlyArray<MarkSummaryView>;
+  readonly edges: ReadonlyArray<Edge>;
+  readonly shapes: ReadonlyArray<AnnotatedShape>;
+  readonly frames: ReadonlyArray<AnnotatedFrame>;
+  readonly primitives: ReadonlyArray<AgentPrimitive>;
 }
 
 export interface CardDetailView {
@@ -232,6 +260,33 @@ export const boardListView = (board: BoardState): BoardListView => {
   };
   boardListCache.set(board, view);
   return view;
+};
+
+export interface AnnotationsFilter {
+  readonly cardId?: CardId;
+  readonly includeResolved?: boolean;
+}
+
+const touchesCard = (shape: CanvasShape, cardId: CardId): boolean =>
+  shape.cardId === cardId ||
+  ("x1" in shape &&
+    [shape.startBinding, shape.endBinding].some((b) => b?.targetKind === "card" && b.targetId === cardId));
+
+/** With `cardId`: its marks, edges touching it, shapes on or bound to it, and frames around it. Agent primitives stay unfiltered. */
+export const annotationsView = (board: BoardState, { cardId, includeResolved }: AnnotationsFilter): AnnotationsView => {
+  const around = <T>(items: ReadonlyArray<T>, touches: (item: T, id: CardId) => boolean): ReadonlyArray<T> =>
+    cardId === undefined ? items : items.filter((item) => touches(item, cardId));
+  const marks = includeResolved === true ? board.marks : board.marks.filter((m) => m.status === "open");
+  const frames = board.canvasFrames.map((f) => ({ ...f, ...frameContents(f, board.cards, board.canvasShapes) }));
+  const shapes = board.canvasShapes.map((s) => ({ ...s, bounds: shapeBounds(s) }));
+  return {
+    seq: board.seq,
+    marks: around(marks, (m, id) => m.target.cardId === id).map(markSummaryView),
+    edges: around(board.edges, (e, id) => e.from === id || e.to === id),
+    shapes: around(shapes, touchesCard),
+    frames: around(frames, (f, id) => f.cardIds.includes(id)),
+    primitives: board.agentPrimitives,
+  };
 };
 
 const cardDetailCappedCache = new WeakMap<CardRecord, CardDetailView>();

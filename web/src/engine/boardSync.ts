@@ -1,4 +1,5 @@
 import { generateNKeysBetween } from "fractional-indexing";
+import { cappedStyles, toRect } from "./bridge";
 import type {
   AgentPrimitive,
   AgentPrimitiveKind,
@@ -214,7 +215,15 @@ function toNote(v: Loose, cardId: string | null): MarkNoteData | undefined {
 
 function toElement(v: unknown): MarkElement | undefined {
   if (!isObj(v) || typeof v.selector !== "string" || !v.selector) return undefined;
-  return { selector: v.selector, tag: str(v.tag, ""), textSnippet: str(v.textSnippet, ""), outerHtmlSnippet: str(v.outerHtmlSnippet, "") };
+  const styles = cappedStyles(v.styles);
+  return {
+    selector: v.selector,
+    tag: str(v.tag, ""),
+    textSnippet: str(v.textSnippet, ""),
+    outerHtmlSnippet: str(v.outerHtmlSnippet, ""),
+    ...(styles ? { styles } : {}),
+    ...(isObj(v.rect) ? { rect: toRect(v.rect) } : {}),
+  };
 }
 
 const ACK_PRECEDENCE: readonly MarkStatus[] = ["seen", "working", "addressed"];

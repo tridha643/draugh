@@ -153,6 +153,27 @@ describe("domain/board", () => {
     }
   });
 
+  it("carries a picked element's computed styles and rect, capped", () => {
+    const element = { selector: "p", tag: "p", textSnippet: "", outerHtmlSnippet: "<p>" };
+    const target = { cardId: null, x: 0, y: 0, w: 1, h: 1 };
+    const styled = {
+      ...target,
+      element: { ...element, styles: { ["k".repeat(40)]: "v".repeat(160) }, rect: { x: 1, y: 2, w: 3, h: 4 } },
+    };
+    expect(Schema.decodeUnknownSync(MarkTarget)(styled)).toEqual(styled);
+    const many = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`p${i}`, "1px"]));
+    const full = { ...target, element: { ...element, styles: many } };
+    expect(Schema.decodeUnknownSync(MarkTarget)(full)).toEqual(full);
+    const longKey = { ...target, element: { ...element, styles: { ["k".repeat(41)]: "v", ok: "1" } } };
+    expect(Schema.decodeUnknownSync(MarkTarget)(longKey)).toEqual({
+      ...target,
+      element: { ...element, styles: { ok: "1" } },
+    });
+    for (const styles of [{ ...many, p24: "1px" }, { k: "v".repeat(161) }]) {
+      expect(() => Schema.decodeUnknownSync(MarkTarget)({ ...target, element: { ...element, styles } })).toThrow();
+    }
+  });
+
   it("maps every card kind to its file extension", () => {
     expect(CARD_KINDS.map(cardExtensionForKind)).toEqual(["html", "md", "diff", "glsl", "x.json", "image.json"]);
   });
@@ -319,6 +340,16 @@ describe("domain/board", () => {
       expect(toggledEdges([bent], { ...ab, routing: "elbow" }, true)).toEqual([{ ...bent, routing: "elbow" }]);
       expect(toggledEdges([bent], { ...ab, bend: { dx: 10, dy: 21 } }, true)).toEqual([
         { ...bent, bend: { dx: 10, dy: 21 } },
+      ]);
+    });
+
+    it("clears a bend with bend: null and never stores the null", () => {
+      const bent: Edge = { ...ab, routing: "curved", bend: { dx: 10, dy: 20 } };
+      expect(toggledEdges([bent], { ...ab, bend: null }, true)).toEqual([{ ...ab, routing: "curved" }]);
+      expect(toggledEdges([{ ...ab, routing: "curved" }], { ...ab, bend: null }, true)).toBeNull();
+      expect(toggledEdges([], { ...ab, bend: null }, true)).toEqual([ab]);
+      expect(toggledEdges([], { ...ab, bend: { dx: 0, dy: -90 } }, true)).toEqual([
+        { ...ab, bend: { dx: 0, dy: -90 } },
       ]);
     });
   });

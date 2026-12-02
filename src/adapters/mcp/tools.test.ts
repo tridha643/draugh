@@ -14,6 +14,7 @@ import {
   makeFakeWorkspaceStore,
   runWorkspace,
   makeMark,
+  cid,
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
 import type { Caller } from "../../domain/api.ts";
@@ -45,7 +46,7 @@ const harness = (
 const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
 
 describe("adapters/mcp/tools TOOLS", () => {
-  it("defines the 20 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 22 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -61,6 +62,8 @@ describe("adapters/mcp/tools TOOLS", () => {
       "ack_mark",
       "fork_card",
       "connect_cards",
+      "read_annotations",
+      "mutate_canvas",
       "canvas_draw",
       "focus_viewport",
       "list_projects",
@@ -215,7 +218,15 @@ describe("adapters/mcp/tools TOOLS", () => {
 
 describe("adapters/mcp/tools canvas control", () => {
   it("points agents at the canvas tools in the server instructions", () => {
-    for (const name of ["fork_card", "connect_cards", "canvas_draw", "focus_viewport", "board_snapshot"]) {
+    for (const name of [
+      "fork_card",
+      "connect_cards",
+      "canvas_draw",
+      "focus_viewport",
+      "board_snapshot",
+      "read_annotations",
+      "mutate_canvas",
+    ]) {
       expect(SERVER_INSTRUCTIONS).toContain(name);
     }
   });
@@ -240,6 +251,64 @@ describe("adapters/mcp/tools canvas control", () => {
     });
     await expect(call("connect_cards", { from: "a", to: "b", action: "toggle" })).rejects.toThrow(
       "Invalid arguments for connect_cards",
+    );
+  });
+
+  it("connect_cards bends an edge and bend: null clears it", async () => {
+    const call = harness({ cards: [makeCard("a"), makeCard("b")] });
+    const bent = { from: "a", to: "b", style: "smooth", routing: "curved", bend: { dx: 0, dy: -90 }, color: "#2f3cff" };
+    expect((await call("connect_cards", bent)).structured).toMatchObject({ edges: [bent] });
+    const cleared = await call("connect_cards", { from: "a", to: "b", bend: null });
+    expect(cleared.structured).toMatchObject({ edges: [{ from: "a", to: "b", style: "smooth", routing: "curved" }] });
+    expect(JSON.stringify(cleared.structured)).not.toContain("bend");
+  });
+
+  it("read_annotations returns marks, shapes, and frames, optionally around one card", async () => {
+    const reader: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
+    const call = harness({
+      cards: [makeCard("a")],
+      marks: [makeMark("m1", { target: { cardId: cid("a"), x: 0, y: 0, w: 1, h: 1 } }), makeMark("m2")],
+    });
+    expect((await call("read_annotations", {}, reader)).structured).toMatchObject({
+      marks: [{ id: "m1" }, { id: "m2" }],
+      shapes: [],
+      frames: [],
+    });
+    const around = await call("read_annotations", { cardId: "a", includeResolved: true }, reader);
+    expect(around.structured).toMatchObject({ marks: [{ id: "m1" }] });
+    await expect(call("read_annotations", { cardId: "A!" }, reader)).rejects.toThrow(
+      "Invalid arguments for read_annotations",
+    );
+  });
+
+  it("mutate_canvas draws bound cobalt arrows and explains unknown ids", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    const out = await call("mutate_canvas", {
+      upsertShapes: [
+        { id: "box", kind: "rect", x1: 800, y1: 0, x2: 900, y2: 100 },
+        {
+          kind: "arrow",
+          x1: 0,
+          y1: 0,
+          x2: 0,
+          y2: 0,
+          routing: "elbow",
+          color: "#f43f5e",
+          startBinding: { targetKind: "card", targetId: "a", anchor: "e" },
+          endBinding: { targetKind: "shape", targetId: "box", anchor: "w" },
+        },
+      ],
+      upsertFrames: [{ name: "Flow", x: 0, y: 0, w: 1000, h: 600 }],
+    });
+    expect(out.structured).toMatchObject({
+      ink: [{ id: "box" }, { id: "sh-2", x1: 640, y1: 240, x2: 800, y2: 50, color: "#2f3cff" }],
+      frames: [{ id: "fr-1", name: "Flow" }],
+    });
+    await expect(call("mutate_canvas", { patchShapes: [{ id: "ghost", dx: 1 }] })).rejects.toThrow(
+      /^not_found: shape ghost not found\. Call read_annotations/,
+    );
+    await expect(call("mutate_canvas", { upsertShapes: [{ kind: "blob" }] })).rejects.toThrow(
+      "Invalid arguments for mutate_canvas",
     );
   });
 

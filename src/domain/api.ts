@@ -4,8 +4,13 @@ import {
   AckStatus,
   AgentPrimitive,
   BaseVersion,
+  ArrowBinding,
   CanvasFrame,
+  CanvasRough,
   CanvasShape,
+  CanvasShapeBase,
+  CanvasStroke,
+  CanvasText,
   CardId,
   CardKind,
   Edge,
@@ -24,12 +29,15 @@ import {
   RoughShape,
   Scope,
   Seq,
+  ShapeId,
 } from "./board.ts";
-import { MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
+import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import type {
+  AnnotationsView,
   BoardListView,
   BoardRestoreView,
   BoardSnapshotSummary,
+  CanvasMutationView,
   CanvasView,
   CardDetailView,
   CardWriteView,
@@ -117,6 +125,8 @@ export const ConnectCardsRequest = Schema.Struct({
   style: Edge.fields.style,
   routing: Edge.fields.routing,
   color: Edge.fields.color,
+  /** `{ dx, dy }` bends the edge; `null` clears the bend back to the auto shape; absent keeps any bend. */
+  bend: Schema.optionalKey(Schema.NullOr(Edge.fields.bend.schema)),
 });
 type ConnectCardsRequest = typeof ConnectCardsRequest.Type;
 
@@ -211,15 +221,96 @@ type UpdateMarkRequest = typeof UpdateMarkRequest.Type;
 export const SetPaletteRequest = Schema.Struct({ palette: Palette });
 type SetPaletteRequest = typeof SetPaletteRequest.Type;
 
-const MAX_CANVAS_SHAPES = 2000;
-const MAX_CANVAS_FRAMES = 200;
-
 /** Human-only: replaces every human canvas shape and grouping frame (`PUT /v1/board/canvas`). */
 export const SetCanvasRequest = Schema.Struct({
   ink: Schema.Array(CanvasShape).pipe(Schema.check(Schema.isMaxLength(MAX_CANVAS_SHAPES))),
   frames: Schema.Array(CanvasFrame).pipe(Schema.check(Schema.isMaxLength(MAX_CANVAS_FRAMES))),
 });
 type SetCanvasRequest = typeof SetCanvasRequest.Type;
+
+/** `GET /v1/annotations` / `read_annotations`: everything drawn on the board, optionally around one card. */
+export const ReadAnnotationsQuery = Schema.Struct({
+  cardId: Schema.optionalKey(CardId),
+  includeResolved: Schema.optionalKey(Schema.Boolean),
+});
+type ReadAnnotationsQuery = typeof ReadAnnotationsQuery.Type;
+
+/** Shape key fields the server fills in when absent: `id` (`sh-<n>`) and a deterministic roughjs `seed`. */
+const ServerFilled = {
+  id: Schema.optionalKey(CanvasShapeBase.id),
+  seed: Schema.optionalKey(CanvasShapeBase.seed),
+};
+
+/** A canvas shape as a caller sends it. */
+const CanvasShapeInput = Schema.Union([
+  Schema.Struct({ ...CanvasStroke.fields, ...ServerFilled }),
+  Schema.Struct({ ...CanvasRough.fields, ...ServerFilled }),
+  Schema.Struct({ ...CanvasText.fields, ...ServerFilled }),
+]);
+export type CanvasShapeInput = typeof CanvasShapeInput.Type;
+
+const Delta = Schema.optionalKey(Schema.Finite);
+
+/**
+ * Partial update of one canvas shape: `dx` / `dy` translate it, the other fields overwrite, and `null` clears
+ * `curve` or detaches `startBinding` / `endBinding`. Fields that do not apply to the shape's kind are rejected.
+ */
+const ShapePatch = Schema.Struct({
+  id: ShapeId,
+  dx: Delta,
+  dy: Delta,
+  x1: Delta,
+  y1: Delta,
+  x2: Delta,
+  y2: Delta,
+  x: Delta,
+  y: Delta,
+  text: CanvasText.fields.text.pipe(Schema.optionalKey),
+  size: Delta,
+  strokeStyle: CanvasRough.fields.strokeStyle,
+  routing: CanvasRough.fields.routing,
+  fillStyle: CanvasRough.fields.fillStyle,
+  curve: Schema.optionalKey(Schema.NullOr(Point)),
+  startBinding: Schema.optionalKey(Schema.NullOr(ArrowBinding)),
+  endBinding: Schema.optionalKey(Schema.NullOr(ArrowBinding)),
+  color: CanvasShapeBase.color,
+  strokeWidth: CanvasShapeBase.strokeWidth,
+  opacity: CanvasShapeBase.opacity,
+  rotation: CanvasShapeBase.rotation,
+});
+export type ShapePatch = typeof ShapePatch.Type;
+
+const CanvasFrameInput = Schema.Struct({ ...CanvasFrame.fields, id: Schema.optionalKey(CanvasFrame.fields.id) });
+export type CanvasFrameInput = typeof CanvasFrameInput.Type;
+
+const FramePatch = Schema.Struct({
+  id: ShapeId,
+  name: Schema.optionalKey(CanvasFrame.fields.name),
+  x: Delta,
+  y: Delta,
+  w: Delta,
+  h: Delta,
+  dx: Delta,
+  dy: Delta,
+});
+export type FramePatch = typeof FramePatch.Type;
+
+const capped = <S extends Schema.Top>(item: S, max: number) =>
+  Schema.optionalKey(Schema.Array(item).pipe(Schema.check(Schema.isMaxLength(max))));
+
+/**
+ * `PATCH /v1/board/canvas` / `mutate_canvas`: one atomic edit of the human canvas. Frames apply first (upsert,
+ * patch, delete), then shapes; bound arrow endpoints then re-snap to their targets' ports.
+ */
+export const MutateCanvasRequest = Schema.Struct({
+  upsertShapes: capped(CanvasShapeInput, MAX_CANVAS_SHAPES),
+  patchShapes: capped(ShapePatch, MAX_CANVAS_SHAPES),
+  deleteShapeIds: capped(ShapeId, MAX_CANVAS_SHAPES),
+  upsertFrames: capped(CanvasFrameInput, MAX_CANVAS_FRAMES),
+  patchFrames: capped(FramePatch, MAX_CANVAS_FRAMES),
+  deleteFrameIds: capped(ShapeId, MAX_CANVAS_FRAMES),
+});
+export type MutateCanvasRequest = typeof MutateCanvasRequest.Type;
 
 export const WEBHOOK_EVENTS = ["mark.created"] as const;
 
@@ -381,6 +472,8 @@ export interface DeskApiHandlers {
   readonly setPalette: (req: SetPaletteRequest, caller: Caller) => Promise<PaletteView>;
   /** Human-only. */
   readonly setCanvas: (req: SetCanvasRequest, caller: Caller) => Promise<HumanCanvasView>;
+  readonly mutateCanvas: (req: MutateCanvasRequest, caller: Caller) => Promise<CanvasMutationView>;
+  readonly readAnnotations: (query: ReadAnnotationsQuery, caller: Caller) => Promise<AnnotationsView>;
   readonly boardHistory: (query: BoardHistoryQuery, caller: Caller) => Promise<ReadonlyArray<BoardSnapshotSummary>>;
   /** Human-only. */
   readonly restoreBoard: (req: RestoreBoardRequest, caller: Caller) => Promise<BoardRestoreView>;
@@ -502,7 +595,13 @@ export const openApiDocument = (): OpenApiSpec => ({
       delete: op("human", "Delete a board; agent tokens receive 403"),
     },
     "/v1/palette": { put: op("human", "Switch the active surface palette (light, peach, black, night)") },
-    "/v1/board/canvas": { put: op("human", "Replace the human canvas shapes and grouping frames") },
+    "/v1/board/canvas": {
+      put: op("human", "Replace the human canvas shapes and grouping frames"),
+      patch: op("write", "Upsert, patch, or delete canvas shapes, arrows, text, and frames in one commit"),
+    },
+    "/v1/annotations": {
+      get: op("read", "Marks, edges, canvas shapes with bounds, frames with contents, and agent primitives"),
+    },
     "/v1/board/history": { get: op("read", "Board snapshots (git commits) newest first; ?limit= up to 100") },
     "/v1/board/restore": { post: op("human", "Restore the whole board to a snapshot in a new commit; agents get 403") },
     "/v1/cards/{id}": {
@@ -574,7 +673,9 @@ ${UNTRUSTED_CONTENT_FENCE}
 
 ## Canvas
 - POST /v1/cards/{id}/fork {idempotencyKey} places a variant to the right with a lineage edge.
-- POST /v1/edges {from,to,style?,routing?,color?} connects (or restyles) two cards; DELETE /v1/edges {from,to} disconnects them.
+- GET /v1/annotations?cardId=&includeResolved= reads every mark, edge, canvas shape (with bounds), frame (with the cards and shapes inside), and agent primitive.
+- POST /v1/edges {from,to,style?,routing?,color?,bend?} connects (or restyles) two cards; bend {dx,dy} bends the curve, bend null clears it; DELETE /v1/edges {from,to} disconnects them.
+- PATCH /v1/board/canvas {upsertShapes?,patchShapes?,deleteShapeIds?,upsertFrames?,patchFrames?,deleteFrameIds?} edits canvas shapes, arrows (startBinding/endBinding snap to card, shape, or frame ports), text, and frames in one commit.
 - POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
 - POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
 `;

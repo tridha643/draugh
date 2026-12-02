@@ -70,6 +70,8 @@ const HANDLER_NAMES = [
   "focusViewport",
   "boardHistory",
   "restoreBoard",
+  "mutateCanvas",
+  "readAnnotations",
 ] as const satisfies ReadonlyArray<keyof DeskApiHandlers>;
 const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)[number]> extends never ? true : false =
   true;
@@ -77,7 +79,7 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(29);
+    expect(new Set(HANDLER_NAMES).size).toBe(31);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -290,6 +292,8 @@ describe("domain/api", () => {
       "DELETE /v1/boards/{id} human",
       "PUT /v1/palette human",
       "PUT /v1/board/canvas human",
+      "PATCH /v1/board/canvas write",
+      "GET /v1/annotations read",
       "GET /v1/board/history read",
       "POST /v1/board/restore human",
       "GET /v1/cards/{id} read",

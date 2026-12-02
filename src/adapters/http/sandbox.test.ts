@@ -198,6 +198,17 @@ class FakeElement {
   }
 }
 
+const NOISY_STYLE: Record<string, string> = {
+  display: "inline-block",
+  fontFamily: '"Instrument Sans", system-ui',
+  fontWeight: "normal",
+  padding: "0px",
+  margin: "",
+  border: "none",
+  color: "x".repeat(200),
+};
+let computedStyle: Record<string, string> = NOISY_STYLE;
+
 const runBridge = (cardId: CardId): BridgeHarness => {
   const messages: Array<Record<string, unknown>> = [];
   let height = 100;
@@ -223,6 +234,7 @@ const runBridge = (cardId: CardId): BridgeHarness => {
       onMessage = fn;
     },
     CSS: { escape: (value: string) => value.replace(/[^\w-]/g, (ch) => `\\${ch}`) },
+    getComputedStyle: () => computedStyle,
     window,
     ResizeObserver: class {
       constructor(callback: () => void) {
@@ -336,10 +348,45 @@ describe("adapters/http/sandbox bridge", () => {
       tag: "button",
       textSnippet: "Ship it",
       outerHtmlSnippet: "<button>  Ship\n it  </button>",
+      styles: {
+        display: "inline-block",
+        fontFamily: '"Instrument Sans", system-ui',
+        color: `${"x".repeat(159)}\u2026`,
+      },
       rect: { x: 4, y: 30, w: 80, h: 20 },
     });
     expect(bridge.root.style["cursor"]).toBe("");
     expect(box?.style["display"]).toBe("none");
+  });
+
+  it("reports every tracked computed style of a picked element", () => {
+    const props = [
+      "display",
+      "position",
+      "width",
+      "height",
+      "padding",
+      "margin",
+      "gap",
+      "fontFamily",
+      "fontSize",
+      "fontWeight",
+      "lineHeight",
+      "letterSpacing",
+      "color",
+      "backgroundColor",
+      "border",
+      "borderRadius",
+      "opacity",
+    ];
+    computedStyle = Object.fromEntries(props.map((p, i) => [p, `v${i}`]));
+    const bridge = runBridge(cid("hero"));
+    const p = new FakeElement("P");
+    bridge.root.append(p);
+    bridge.message(bridge.parent, { type: "desk:inspect", enabled: true });
+    bridge.fire("click", pickEvent(p).event);
+    computedStyle = NOISY_STYLE;
+    expect(bridge.messages.at(-1)?.["styles"]).toEqual(Object.fromEntries(props.map((p, i) => [p, `v${i}`])));
   });
 
   it("anchors selectors at the nearest id, caps long snippets, and cancels on Escape", () => {

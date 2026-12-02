@@ -8,6 +8,10 @@ export const MAX_MARK_TEXT = 8_000;
 export const MAX_TITLE_CHARS = 500;
 /** Default `read_card` text budget, in chars; longer content is truncated with `rawUrl`. */
 export const PART_TEXT_CAP = 8_000;
+/** Most human canvas shapes (pen, boxes, arrows, text) one board holds (`400 bad_request`). */
+export const MAX_CANVAS_SHAPES = 2000;
+/** Most grouping frames one board holds (`400 bad_request`). */
+export const MAX_CANVAS_FRAMES = 200;
 /** Concurrent held SSE streams + enroll long-polls (`503 unavailable` beyond). */
 export const MAX_HOLD_CONNECTIONS = 32;
 

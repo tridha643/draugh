@@ -19,8 +19,10 @@ import {
   IngestXRequest,
   LLMS_TXT_CONTENT,
   ListMarksQuery,
+  MutateCanvasRequest,
   PatchFrameRequest,
   PutCardRequest,
+  ReadAnnotationsQuery,
   RegisterWebhookRequest,
   RestoreBoardRequest,
   RevertCardRequest,
@@ -36,6 +38,7 @@ import {
   type ValidationIssue,
 } from "../../domain/api.ts";
 import { CardId, parseCardId, parseMarkId, type MarkId, type Scope } from "../../domain/board.ts";
+import { pointsBounds } from "../../domain/canvas.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import {
   CreateBoardRequest,
@@ -650,15 +653,7 @@ const shapePoints = (shape: DraftShape): ReadonlyArray<readonly [number, number]
   }
 };
 
-const boundsOf = (shapes: ReadonlyArray<DraftShape>) => {
-  const points = shapes.flatMap(shapePoints);
-  if (points.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
-  const xs = points.map(([x]) => x);
-  const ys = points.map(([, y]) => y);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-};
+const boundsOf = (shapes: ReadonlyArray<DraftShape>) => pointsBounds(shapes.flatMap(shapePoints));
 
 const clampPressure = (pressure: number): number => Math.min(1, Math.max(0, pressure));
 
@@ -745,6 +740,21 @@ const setPalette = async (ctx: AuthedCtx): Promise<void> =>
 
 const setCanvas = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.handlers.setCanvas(await readDecoded(ctx, SetCanvasRequest), ctx.caller));
+
+const mutateCanvas = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.handlers.mutateCanvas(await readDecoded(ctx, MutateCanvasRequest), ctx.caller));
+
+const annotations = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
+  const record = {
+    ...queryRecord(url, ["cardId"]),
+    ...(flag(url, "includeResolved") ? { includeResolved: true } : {}),
+  };
+  sendJson(
+    res,
+    200,
+    await handlers.readAnnotations(decodeOrThrow(ReadAnnotationsQuery, record, "annotations query"), caller),
+  );
+};
 
 const registerWebhook = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(
@@ -1038,6 +1048,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("POST", "/mcp", "read", mcp),
   authed("GET", "/v1/board", "read", board),
   authed("GET", "/v1/board/history", "read", boardHistory),
+  authed("GET", "/v1/annotations", "read", annotations),
   authed("GET", "/v1/workspace", "read", workspace),
   authed("GET", "/v1/cards/:id", "read", getCard),
   authed("GET", "/v1/cards/:id/history", "read", cardHistory),
@@ -1061,6 +1072,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("POST", "/v1/edges", "write", edgeRoute("connect")),
   authed("DELETE", "/v1/edges", "write", edgeRoute("disconnect")),
   authed("POST", "/v1/canvas/primitives", "write", drawCanvas),
+  authed("PATCH", "/v1/board/canvas", "write", mutateCanvas),
   authed("POST", "/v1/marks/:id/reply", "write", replyMark),
   authed("POST", "/v1/ingest/x", "ingest", ingestX),
   authed("POST", "/v1/webhooks", "webhooks", registerWebhook),

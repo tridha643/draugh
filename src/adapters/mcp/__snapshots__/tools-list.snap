@@ -851,7 +851,7 @@
   {
     "name": "connect_cards",
     "title": "Connect cards",
-    "description": "Draw (connect) or remove (disconnect) a lineage edge from one card to another. Connecting an existing edge restyles it with any style, routing, or color you pass. Returns every edge after the change plus userFeedback[].",
+    "description": "Draw (connect) or remove (disconnect) a lineage edge from one card to another. Connecting an existing edge restyles it with any style, routing, color, or bend you pass. Returns every edge after the change plus userFeedback[].",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -911,6 +911,30 @@
           "type": "string",
           "pattern": "^#[0-9a-f]{6}$",
           "description": "Hex color like #2f3cff; omit for the board default."
+        },
+        "bend": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "dx": {
+                  "type": "number"
+                },
+                "dy": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "dx",
+                "dy"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "{dx, dy} offsets the curve's midpoint from the straight midpoint of its two card anchors (an elbow slides its middle segment); null clears the bend back to the auto shape; omit to keep any bend."
         }
       },
       "required": [
@@ -924,6 +948,799 @@
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_annotations",
+    "title": "Read annotations",
+    "description": "Read everything drawn on the board, laid out spatially: open marks and sticky notes (text, tone, anchor, picked DOM element with its live computed CSS), lineage edges (style, routing, color, bend), canvas shapes with bounds (rects, diamonds, ellipses, lines, arrows with startBinding/endBinding, text, pen strokes), frames with the cardIds and shapeIds inside them, and agent primitives. Pass cardId to keep only what is attached to, bound to, or around that card.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "cardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Only marks on this card, edges touching it, shapes on or bound to it, and frames around it."
+        },
+        "includeResolved": {
+          "type": "boolean",
+          "description": "Also return resolved marks.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read annotations",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "mutate_canvas",
+    "title": "Mutate canvas",
+    "description": "Create, adjust, bend, re-route, re-bind, move, restyle, or delete canvas shapes, arrows, text, and frames in one atomic commit that every open browser renders live. Frames apply first, then shapes; arrow endpoints with startBinding/endBinding snap to the named card, shape, or frame port on the server. Your colors default to agent cobalt #2f3cff; the human's crimson is reserved. Returns the whole canvas (ink, frames) plus userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "upsertShapes": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "seed": {
+                    "type": "number"
+                  },
+                  "markId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "cardId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "rotation": {
+                    "type": "number"
+                  },
+                  "color": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "strokeWidth": {
+                    "type": "number"
+                  },
+                  "opacity": {
+                    "type": "number"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "stroke"
+                    ]
+                  },
+                  "points": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ],
+                      "maxItems": 3,
+                      "minItems": 3
+                    }
+                  },
+                  "size": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "points",
+                  "size"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "seed": {
+                    "type": "number"
+                  },
+                  "markId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "cardId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "rotation": {
+                    "type": "number"
+                  },
+                  "color": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "strokeWidth": {
+                    "type": "number"
+                  },
+                  "opacity": {
+                    "type": "number"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "rect",
+                      "diamond",
+                      "ellipse",
+                      "line",
+                      "arrow"
+                    ]
+                  },
+                  "x1": {
+                    "type": "number"
+                  },
+                  "y1": {
+                    "type": "number"
+                  },
+                  "x2": {
+                    "type": "number"
+                  },
+                  "y2": {
+                    "type": "number"
+                  },
+                  "fill": {
+                    "type": "boolean"
+                  },
+                  "fillStyle": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "hachure",
+                      "cross-hatch",
+                      "solid"
+                    ]
+                  },
+                  "curve": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "routing": {
+                    "type": "string",
+                    "enum": [
+                      "straight",
+                      "curved",
+                      "elbow"
+                    ]
+                  },
+                  "strokeStyle": {
+                    "type": "string",
+                    "enum": [
+                      "smooth",
+                      "sketchy"
+                    ]
+                  },
+                  "startBinding": {
+                    "type": "object",
+                    "properties": {
+                      "targetKind": {
+                        "type": "string",
+                        "enum": [
+                          "card",
+                          "shape",
+                          "frame"
+                        ]
+                      },
+                      "targetId": {
+                        "type": "string",
+                        "allOf": [
+                          {
+                            "minLength": 1
+                          },
+                          {
+                            "maxLength": 128
+                          }
+                        ]
+                      },
+                      "anchor": {
+                        "type": "string",
+                        "enum": [
+                          "n",
+                          "ne",
+                          "e",
+                          "se",
+                          "s",
+                          "sw",
+                          "w",
+                          "nw"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "targetKind",
+                      "targetId",
+                      "anchor"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "endBinding": {
+                    "type": "object",
+                    "properties": {
+                      "targetKind": {
+                        "type": "string",
+                        "enum": [
+                          "card",
+                          "shape",
+                          "frame"
+                        ]
+                      },
+                      "targetId": {
+                        "type": "string",
+                        "allOf": [
+                          {
+                            "minLength": 1
+                          },
+                          {
+                            "maxLength": 128
+                          }
+                        ]
+                      },
+                      "anchor": {
+                        "type": "string",
+                        "enum": [
+                          "n",
+                          "ne",
+                          "e",
+                          "se",
+                          "s",
+                          "sw",
+                          "w",
+                          "nw"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "targetKind",
+                      "targetId",
+                      "anchor"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "kind",
+                  "x1",
+                  "y1",
+                  "x2",
+                  "y2"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "seed": {
+                    "type": "number"
+                  },
+                  "markId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "cardId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "rotation": {
+                    "type": "number"
+                  },
+                  "color": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "strokeWidth": {
+                    "type": "number"
+                  },
+                  "opacity": {
+                    "type": "number"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "text"
+                    ]
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 8000
+                  },
+                  "size": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "x",
+                  "y",
+                  "text",
+                  "size"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "maxItems": 2000,
+          "description": "Shapes to create or replace by id (omit id for a new sh-<n>). rect/diamond/ellipse/line/arrow span (x1, y1) to (x2, y2); text sits at (x, y) baseline with size; stroke is [x, y, pressure] points with size. Lines and arrows take strokeStyle (smooth | sketchy), routing (straight | curved | elbow), curve {x, y} control point, and startBinding/endBinding {targetKind: card | shape | frame, targetId, anchor: n | ne | e | se | s | sw | w | nw}."
+        },
+        "patchShapes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "minLength": 1
+                  },
+                  {
+                    "maxLength": 128
+                  }
+                ]
+              },
+              "dx": {
+                "type": "number"
+              },
+              "dy": {
+                "type": "number"
+              },
+              "x1": {
+                "type": "number"
+              },
+              "y1": {
+                "type": "number"
+              },
+              "x2": {
+                "type": "number"
+              },
+              "y2": {
+                "type": "number"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 8000
+              },
+              "size": {
+                "type": "number"
+              },
+              "strokeStyle": {
+                "type": "string",
+                "enum": [
+                  "smooth",
+                  "sketchy"
+                ]
+              },
+              "routing": {
+                "type": "string",
+                "enum": [
+                  "straight",
+                  "curved",
+                  "elbow"
+                ]
+              },
+              "fillStyle": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "hachure",
+                  "cross-hatch",
+                  "solid"
+                ]
+              },
+              "curve": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "startBinding": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "targetKind": {
+                        "type": "string",
+                        "enum": [
+                          "card",
+                          "shape",
+                          "frame"
+                        ]
+                      },
+                      "targetId": {
+                        "type": "string",
+                        "allOf": [
+                          {
+                            "minLength": 1
+                          },
+                          {
+                            "maxLength": 128
+                          }
+                        ]
+                      },
+                      "anchor": {
+                        "type": "string",
+                        "enum": [
+                          "n",
+                          "ne",
+                          "e",
+                          "se",
+                          "s",
+                          "sw",
+                          "w",
+                          "nw"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "targetKind",
+                      "targetId",
+                      "anchor"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "endBinding": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "targetKind": {
+                        "type": "string",
+                        "enum": [
+                          "card",
+                          "shape",
+                          "frame"
+                        ]
+                      },
+                      "targetId": {
+                        "type": "string",
+                        "allOf": [
+                          {
+                            "minLength": 1
+                          },
+                          {
+                            "maxLength": 128
+                          }
+                        ]
+                      },
+                      "anchor": {
+                        "type": "string",
+                        "enum": [
+                          "n",
+                          "ne",
+                          "e",
+                          "se",
+                          "s",
+                          "sw",
+                          "w",
+                          "nw"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "targetKind",
+                      "targetId",
+                      "anchor"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "color": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "strokeWidth": {
+                "type": "number"
+              },
+              "opacity": {
+                "type": "number"
+              },
+              "rotation": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 2000,
+          "description": "Partial updates by existing id: dx/dy translate, other fields overwrite, null clears curve or detaches startBinding/endBinding. Moving an endpoint detaches it unless the same patch re-binds it."
+        },
+        "deleteShapeIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "allOf": [
+              {
+                "minLength": 1
+              },
+              {
+                "maxLength": 128
+              }
+            ]
+          },
+          "maxItems": 2000,
+          "description": "Shape ids to remove; arrows bound to them come loose."
+        },
+        "upsertFrames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "minLength": 1
+                  },
+                  {
+                    "maxLength": 128
+                  }
+                ]
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 200,
+          "description": "Named grouping frames {id?, name, x, y, w, h} to create or replace (omit id for a new fr-<n>)."
+        },
+        "patchFrames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "minLength": 1
+                  },
+                  {
+                    "maxLength": 128
+                  }
+                ]
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              },
+              "dx": {
+                "type": "number"
+              },
+              "dy": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 200,
+          "description": "Frame updates by id: name, x, y, w, h overwrite; dx/dy translate. Bound arrows follow."
+        },
+        "deleteFrameIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "allOf": [
+              {
+                "minLength": 1
+              },
+              {
+                "maxLength": 128
+              }
+            ]
+          },
+          "maxItems": 200,
+          "description": "Frame ids to remove; arrows bound to them come loose."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Mutate canvas",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
       "openWorldHint": false
     }
   },

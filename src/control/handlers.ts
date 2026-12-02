@@ -12,7 +12,7 @@ import { GitBoardStore } from "../ports/git-store.ts";
 import { XHydrator } from "../ports/hydrator.ts";
 import { DesignLinter } from "../ports/linter.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
-import { connectCards, drawCanvas, focusViewport, setHumanCanvas } from "./canvas.ts";
+import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
 import {
   deleteCard,
   forkCard,
@@ -115,6 +115,8 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       resolveMark: (id, caller) => run(resolveMark(id, caller)),
       setPalette: (req, caller) => run(setPalette(req, caller)),
       setCanvas: (req, caller) => run(setHumanCanvas(req, caller)),
+      mutateCanvas: (req, caller) => run(mutateCanvas(req, caller)),
+      readAnnotations: (query, caller) => run(readAnnotations(query, caller)),
       boardHistory: (query, caller) => run(getBoardHistory(query, caller)),
       restoreBoard: (req, caller) => run(restoreBoard(req, caller)),
       subscribeEvents: (since, caller) =>

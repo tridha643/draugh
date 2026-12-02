@@ -71,9 +71,19 @@ describe("bridge element picker", () => {
     });
     expect(picked).toEqual({
       kind: "picked",
-      element: { selector: "s".repeat(240), tag: "button", textSnippet: "", outerHtmlSnippet: "<button>" },
+      element: { selector: "s".repeat(240), tag: "button", textSnippet: "", outerHtmlSnippet: "<button>", rect: { x: 4, y: 0, w: 80, h: 20 } },
       rect: { x: 4, y: 0, w: 80, h: 20 },
     });
+    const styled = parseBridgeMessage({
+      type: "desk:element-picked",
+      selector: "p",
+      styles: { fontSize: "16px", color: "c".repeat(200), ["k".repeat(41)]: "x", opacity: 1, ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`p${i}`, "1px"])) },
+    });
+    const styles = styled?.kind === "picked" ? styled.element.styles : undefined;
+    expect(styles).toMatchObject({ fontSize: "16px", color: "c".repeat(160) });
+    expect(Object.keys(styles ?? {})).toHaveLength(24);
+    expect(styles).not.toHaveProperty("opacity");
+    expect(parseBridgeMessage({ type: "desk:element-picked", selector: "a", styles: { k: 1 } })).not.toHaveProperty("element.styles");
     expect(parseBridgeMessage({ type: "desk:element-picked", selector: "" })).toBeNull();
     expect(parseBridgeMessage({ type: "desk:element-picked", selector: "a" })).toMatchObject({ rect: { x: 0, y: 0, w: 0, h: 0 } });
     expect(parseBridgeMessage({ type: "desk:inspect-cancel" })).toEqual({ kind: "inspect-cancel" });

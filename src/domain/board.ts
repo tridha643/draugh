@@ -91,7 +91,14 @@ export type Edge = typeof Edge.Type;
 
 const EDGE_LOOK_KEYS = ["style", "routing", "color", "bend"] as const;
 
-const sameEndpoints = (a: Edge, b: Edge): boolean => a.from === b.from && a.to === b.to;
+/** An edge as a caller sends it: `bend: null` clears a manual bend back to the auto shape; an absent `bend` keeps it. */
+export type EdgeChange = Omit<Edge, "bend"> & { readonly bend?: Edge["bend"] | null };
+
+const withoutNullBend = ({ bend, ...rest }: EdgeChange): Edge =>
+  bend === null || bend === undefined ? rest : { ...rest, bend };
+
+const sameEndpoints = (a: Pick<Edge, "from" | "to">, b: Pick<Edge, "from" | "to">): boolean =>
+  a.from === b.from && a.to === b.to;
 const sameLook = (a: Edge, b: Edge): boolean =>
   EDGE_LOOK_KEYS.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 
@@ -99,11 +106,15 @@ const sameLook = (a: Edge, b: Edge): boolean =>
  * Edge list after connecting or disconnecting `edge`, or `null` when nothing changes. Connecting an edge that
  * already exists merges only the look fields `edge` sets, so a bare re-connect never wipes a human's styling.
  */
-export const toggledEdges = (edges: ReadonlyArray<Edge>, edge: Edge, connect: boolean): ReadonlyArray<Edge> | null => {
+export const toggledEdges = (
+  edges: ReadonlyArray<Edge>,
+  edge: EdgeChange,
+  connect: boolean,
+): ReadonlyArray<Edge> | null => {
   const current = edges.find((e) => sameEndpoints(e, edge));
   if (!connect) return current === undefined ? null : edges.filter((e) => e !== current);
-  if (current === undefined) return [...edges, edge];
-  const merged: Edge = { ...current, ...edge };
+  if (current === undefined) return [...edges, withoutNullBend(edge)];
+  const merged = withoutNullBend({ ...current, ...edge });
   return sameLook(current, merged) ? null : edges.map((e) => (e === current ? merged : e));
 };
 
@@ -143,12 +154,22 @@ export const RoughShape = Schema.Struct({
 
 const cappedText = (max: number) => Schema.String.pipe(Schema.check(Schema.isMaxLength(max)));
 
-/** DOM element picked inside a live `/s/:id` card with the inspect tool. */
+/** Most computed-style entries a picked element carries. */
+const MAX_ELEMENT_STYLES = 24;
+
+/**
+ * DOM element picked inside a live `/s/:id` card with the inspect tool. `styles` holds a few of its live
+ * computed CSS properties (`fontFamily`, `padding`, `color`, ...) and `rect` its box in the card's CSS px.
+ */
 const MarkElement = Schema.Struct({
   selector: cappedText(240),
   tag: cappedText(40),
   textSnippet: cappedText(240),
   outerHtmlSnippet: cappedText(600),
+  styles: Schema.optionalKey(
+    Schema.Record(cappedText(40), cappedText(160)).pipe(Schema.check(Schema.isMaxProperties(MAX_ELEMENT_STYLES))),
+  ),
+  rect: Schema.optionalKey(Schema.Struct({ x: Schema.Finite, y: Schema.Finite, w: Schema.Finite, h: Schema.Finite })),
 });
 
 /** World-space bounding box of a mark, optionally attached to one card and one picked element. */
@@ -231,10 +252,10 @@ export const AgentPrimitive = Schema.Struct({
 });
 export type AgentPrimitive = typeof AgentPrimitive.Type;
 
-const ShapeId = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
+export const ShapeId = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
 
 /** Fields every human canvas shape shares (`web/src/types.ts` `InkBase`). */
-const CanvasShapeBase = {
+export const CanvasShapeBase = {
   id: ShapeId,
   seed: Schema.Finite,
   markId: Schema.optionalKey(ShapeId),
@@ -246,22 +267,26 @@ const CanvasShapeBase = {
 };
 
 /** Freehand pen stroke: `[x, y, pressure]` world points. */
-const CanvasStroke = Schema.Struct({
+export const CanvasStroke = Schema.Struct({
   ...CanvasShapeBase,
   kind: Schema.Literal("stroke"),
   points: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])),
   size: Schema.Finite,
 });
 
+const SNAP_ANCHORS = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
+export type SnapAnchor = (typeof SNAP_ANCHORS)[number];
+
 /** Line / arrow endpoint glued to one of the eight perimeter ports of a card, frame, or closed shape. */
-const ArrowBinding = Schema.Struct({
+export const ArrowBinding = Schema.Struct({
   targetKind: Schema.Literals(["card", "shape", "frame"]),
   targetId: ShapeId,
-  anchor: Schema.Literals(["n", "ne", "e", "se", "s", "sw", "w", "nw"]),
+  anchor: Schema.Literals(SNAP_ANCHORS),
 });
+export type ArrowBinding = typeof ArrowBinding.Type;
 
 /** Box or line shape spanning `(x1, y1)` to `(x2, y2)`; `curve`, `routing`, and `strokeStyle` apply to lines and arrows. */
-const CanvasRough = Schema.Struct({
+export const CanvasRough = Schema.Struct({
   ...CanvasShapeBase,
   kind: Schema.Literals(["rect", "diamond", "ellipse", "line", "arrow"]),
   x1: Schema.Finite,
@@ -277,7 +302,7 @@ const CanvasRough = Schema.Struct({
   endBinding: Schema.optionalKey(ArrowBinding),
 });
 
-const CanvasText = Schema.Struct({
+export const CanvasText = Schema.Struct({
   ...CanvasShapeBase,
   kind: Schema.Literal("text"),
   x: Schema.Finite,

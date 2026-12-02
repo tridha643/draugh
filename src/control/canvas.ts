@@ -5,13 +5,24 @@ import type {
   Caller,
   ConnectCardsRequest,
   FocusViewportRequest,
+  MutateCanvasRequest,
+  ReadAnnotationsQuery,
   SetCanvasRequest,
 } from "../domain/api.ts";
 import { agentColorOf, type AgentPrimitive, type BoardState, type CardId } from "../domain/board.ts";
-import type { CanvasView, EdgesView, FocusView } from "../domain/views.ts";
+import { followBindings } from "../domain/canvas.ts";
+import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
+import {
+  annotationsView,
+  type CanvasMutationView,
+  type CanvasView,
+  type EdgesView,
+  type FocusView,
+} from "../domain/views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
+import { editFrames, editShapes } from "./canvas-edit.ts";
 import { drainUserFeedback, nowIso, publishEvent, requireHuman, requireScope } from "./feedback.ts";
 
 const requireCard = (board: BoardState, id: CardId): Effect.Effect<void, NotFoundError> =>
@@ -86,6 +97,42 @@ export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.
   const seq = yield* store.setHumanCanvas(req.ink, req.frames, caller.instance);
   yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
   return { seq };
+});
+
+const requireWithin = (count: number, max: number, noun: string): Effect.Effect<void, BadRequestError> =>
+  count <= max
+    ? Effect.void
+    : Effect.fail(
+        new BadRequestError({
+          message: `a board holds at most ${max} canvas ${noun}`,
+          issues: [{ path: noun, message: `${count} exceeds ${max}` }],
+        }),
+      );
+
+/**
+ * One atomic edit of the human canvas by any `write` caller: frames, then shapes, then every bound arrow endpoint
+ * re-snapped to its target's port. Committed with the board and broadcast as `canvas.updated`.
+ */
+export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, caller: Caller) {
+  yield* requireScope(caller, "write");
+  const store = yield* GitBoardStore;
+  const board = yield* store.snapshot();
+  const frames = yield* editFrames(board.canvasFrames, req);
+  const shapes = yield* editShapes(board.canvasShapes, req, caller);
+  yield* requireWithin(shapes.length, MAX_CANVAS_SHAPES, "shapes");
+  yield* requireWithin(frames.length, MAX_CANVAS_FRAMES, "frames");
+  const ink = followBindings({ cards: board.cards, frames, ink: shapes });
+  const seq = yield* store.setHumanCanvas(ink, frames, caller.instance);
+  yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
+  const view: CanvasMutationView = { ink, frames, seq, userFeedback: yield* drainUserFeedback(caller) };
+  return view;
+});
+
+/** Every mark, edge, canvas shape, frame, and agent primitive on the board, optionally around one card. */
+export const readAnnotations = Effect.fn(function* (query: typeof ReadAnnotationsQuery.Type, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const store = yield* GitBoardStore;
+  return annotationsView(yield* store.snapshot(), query);
 });
 
 /** Ephemeral camera hint: fanned out to live browsers, never logged or counted in `seq`. */

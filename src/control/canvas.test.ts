@@ -11,13 +11,17 @@ import {
   makeMark,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
-import { AGENT_COLOR } from "../domain/board.ts";
-import { connectCards, drawCanvas, focusViewport, setHumanCanvas } from "./canvas.ts";
+import { AGENT_COLOR, type CanvasFrame, type CanvasShape } from "../domain/board.ts";
+import { shapeSeed } from "../domain/canvas.ts";
+import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
 
-const harness = () => {
+const harness = (
+  canvas: { canvasShapes?: ReadonlyArray<CanvasShape>; canvasFrames?: ReadonlyArray<CanvasFrame> } = {},
+) => {
   const git = makeFakeGitStore({
     cards: [makeCard("a", { seq: 1 }), makeCard("b", { seq: 2 })],
     marks: [makeMark("m1", { seq: 3, author: humanCaller.instance })],
+    ...canvas,
   });
   const bus = makeFakeEventBus();
   const layer = Layer.mergeAll(git.layer, bus.layer);
@@ -74,6 +78,31 @@ describe("control/canvas connectCards", () => {
     const restyled = await run(connectCards({ from: cid("a"), to: cid("b"), routing: "straight" }, agentCaller));
     expect(restyled).toMatchObject({ edges: [{ ...styled, routing: "straight" }], seq: 5 });
     expect(bus.log.map((e) => e.seq)).toEqual([4, 5]);
+  });
+
+  it("bends an edge, keeps the bend on a bare restyle, and clears it with bend: null", async () => {
+    const { run, bus } = harness();
+    const bent = {
+      from: cid("a"),
+      to: cid("b"),
+      style: "smooth",
+      routing: "curved",
+      bend: { dx: 0, dy: -90 },
+    } as const;
+    expect(await run(connectCards({ ...bent, color: "#2f3cff" }, agentCaller))).toMatchObject({
+      edges: [{ ...bent, color: "#2f3cff" }],
+      seq: 4,
+    });
+    expect((await run(connectCards({ from: cid("a"), to: cid("b"), style: "sketchy" }, agentCaller))).edges).toEqual([
+      { ...bent, style: "sketchy", color: "#2f3cff" },
+    ]);
+    const cleared = await run(connectCards({ from: cid("a"), to: cid("b"), bend: null }, agentCaller));
+    expect(cleared.edges).toEqual([{ from: "a", to: "b", style: "sketchy", routing: "curved", color: "#2f3cff" }]);
+    expect(bus.log.map((e) => [e.type, e.seq])).toEqual([
+      ["card.placed", 4],
+      ["card.placed", 5],
+      ["card.placed", 6],
+    ]);
   });
 
   it("400s on a self edge, 404s on an unknown card, and 403s without write", async () => {
@@ -197,5 +226,358 @@ describe("control/canvas focusViewport", () => {
     expect((await fail(focusViewport({ cardId: cid("zz") }, readOnly))).message).toBe("card zz not found");
     expect((await fail(focusViewport({ cardId: cid("a") }, noScopes))).message).toContain(`"read"`);
     expect(bus.log).toEqual([]);
+  });
+});
+
+const rect = (id: string, x1: number, y1: number, x2: number, y2: number, extra: Partial<CanvasShape> = {}) =>
+  ({ id, seed: 1, kind: "rect", x1, y1, x2, y2, ...extra }) as CanvasShape;
+const toCardA = (anchor: "e" | "w" | "n") => ({ targetKind: "card", targetId: "a", anchor }) as const;
+
+describe("control/canvas mutateCanvas", () => {
+  it("creates shapes with fresh ids and seeds, coerces agent colors, commits, and publishes", async () => {
+    const { run, git, bus } = harness({ canvasShapes: [rect("sh-1", 0, 0, 1, 1)] });
+    const out = await run(
+      mutateCanvas(
+        {
+          upsertShapes: [
+            { kind: "rect", x1: 0, y1: 0, x2: 10, y2: 10, color: "#F43F5E" },
+            { id: "sh-3", kind: "text", x: 5, y: 5, text: "hi", size: 16, color: "#ABCDEF", seed: 7 },
+            { kind: "stroke", points: [[0, 0, 0.5]], size: 4 },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    expect(out.ink).toEqual([
+      rect("sh-1", 0, 0, 1, 1),
+      { id: "sh-4", seed: shapeSeed("sh-4"), kind: "rect", x1: 0, y1: 0, x2: 10, y2: 10, color: AGENT_COLOR },
+      { id: "sh-3", seed: 7, kind: "text", x: 5, y: 5, text: "hi", size: 16, color: "#abcdef" },
+      { id: "sh-5", seed: shapeSeed("sh-5"), kind: "stroke", points: [[0, 0, 0.5]], size: 4, color: AGENT_COLOR },
+    ]);
+    expect(out).toMatchObject({ frames: [], seq: 4 });
+    expect(out.userFeedback.map((m) => m.id)).toEqual(["m1"]);
+    expect(await run(git.shape.snapshot())).toMatchObject({ seq: 4, canvasShapes: out.ink, canvasFrames: [] });
+    expect(bus.log).toEqual([expect.objectContaining({ type: "canvas.updated", seq: 4, cardId: null, markId: null })]);
+  });
+
+  it("keeps human colors, replaces by id in place, and lets the last duplicate win", async () => {
+    const { run } = harness({ canvasShapes: [rect("r1", 0, 0, 1, 1), rect("r2", 0, 0, 2, 2)] });
+    const out = await run(
+      mutateCanvas(
+        {
+          upsertShapes: [
+            { id: "r1", seed: 3, kind: "ellipse", x1: 0, y1: 0, x2: 5, y2: 5, color: "#f43f5e" },
+            { id: "n1", seed: 4, kind: "line", x1: 0, y1: 0, x2: 1, y2: 1 },
+            { id: "n1", seed: 5, kind: "line", x1: 0, y1: 0, x2: 9, y2: 9 },
+          ],
+        },
+        humanCaller,
+      ),
+    );
+    expect(out.ink).toEqual([
+      { id: "r1", seed: 3, kind: "ellipse", x1: 0, y1: 0, x2: 5, y2: 5, color: "#f43f5e" },
+      rect("r2", 0, 0, 2, 2),
+      { id: "n1", seed: 5, kind: "line", x1: 0, y1: 0, x2: 9, y2: 9 },
+    ]);
+  });
+
+  it("translates every shape kind, carrying curves", async () => {
+    const shapes: CanvasShape[] = [
+      { id: "s", seed: 1, kind: "stroke", points: [[1, 2, 0.5]], size: 4 },
+      { id: "t", seed: 1, kind: "text", x: 1, y: 2, text: "a", size: 10 },
+      { id: "c", seed: 1, kind: "arrow", x1: 0, y1: 0, x2: 10, y2: 0, curve: { x: 5, y: 5 } },
+      { id: "l", seed: 1, kind: "line", x1: 0, y1: 0, x2: 10, y2: 0 },
+    ];
+    const { run } = harness({ canvasShapes: shapes });
+    const out = await run(
+      mutateCanvas({ patchShapes: shapes.map((s) => ({ id: s.id, dx: 10, dy: -1 })) }, humanCaller),
+    );
+    expect(out.ink).toEqual([
+      { id: "s", seed: 1, kind: "stroke", points: [[11, 1, 0.5]], size: 4 },
+      { id: "t", seed: 1, kind: "text", x: 11, y: 1, text: "a", size: 10 },
+      { id: "c", seed: 1, kind: "arrow", x1: 10, y1: -1, x2: 20, y2: -1, curve: { x: 15, y: 4 } },
+      { id: "l", seed: 1, kind: "line", x1: 10, y1: -1, x2: 20, y2: -1 },
+    ]);
+    const dyOnly = await run(
+      mutateCanvas(
+        {
+          patchShapes: [
+            { id: "t", dy: 5 },
+            { id: "s", dx: 1 },
+          ],
+        },
+        humanCaller,
+      ),
+    );
+    expect(dyOnly.ink.slice(0, 2)).toEqual([
+      { id: "s", seed: 1, kind: "stroke", points: [[12, 1, 0.5]], size: 4 },
+      { id: "t", seed: 1, kind: "text", x: 11, y: 6, text: "a", size: 10 },
+    ]);
+  });
+
+  it("re-routes, restyles, clears curves, and re-binds an arrow onto snapped ports", async () => {
+    const arrow: CanvasShape = {
+      id: "a1",
+      seed: 1,
+      kind: "arrow",
+      x1: 0,
+      y1: 0,
+      x2: 50,
+      y2: 50,
+      curve: { x: 9, y: 9 },
+      strokeStyle: "sketchy",
+      color: "#d62839",
+      startBinding: toCardA("n"),
+    };
+    const { run } = harness({ canvasShapes: [arrow, rect("box", 1000, 0, 1100, 100)] });
+    const out = await run(
+      mutateCanvas(
+        {
+          patchShapes: [
+            {
+              id: "a1",
+              routing: "elbow",
+              strokeStyle: "smooth",
+              curve: null,
+              startBinding: toCardA("e"),
+              endBinding: { targetKind: "shape", targetId: "box", anchor: "w" },
+              color: "#F43F5E",
+              opacity: 0.5,
+            },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    expect(out.ink[0]).toEqual({
+      id: "a1",
+      seed: 1,
+      kind: "arrow",
+      x1: 640,
+      y1: 240,
+      x2: 1000,
+      y2: 50,
+      strokeStyle: "smooth",
+      routing: "elbow",
+      color: AGENT_COLOR,
+      opacity: 0.5,
+      startBinding: toCardA("e"),
+      endBinding: { targetKind: "shape", targetId: "box", anchor: "w" },
+    });
+    const { run: runHuman } = harness({
+      canvasShapes: [rect("h", 0, 0, 1, 1, { color: "#d62839" }), rect("bare", 0, 0, 1, 1)],
+    });
+    const untouched = await runHuman(
+      mutateCanvas(
+        {
+          patchShapes: [
+            { id: "h", dx: 1 },
+            { id: "bare", dy: 1 },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    expect(untouched.ink).toEqual([rect("h", 1, 0, 2, 1, { color: "#d62839" }), rect("bare", 0, 1, 1, 2)]);
+    const kept = await run(mutateCanvas({ patchShapes: [{ id: "a1", strokeWidth: 3 }] }, agentCaller));
+    expect(kept.ink[0]).toMatchObject({ color: AGENT_COLOR, strokeWidth: 3, startBinding: toCardA("e") });
+    const human = await run(
+      mutateCanvas({ patchShapes: [{ id: "a1", color: "#f43f5e", endBinding: null }] }, humanCaller),
+    );
+    expect(human.ink[0]).toMatchObject({ color: "#f43f5e", x2: 1000, y2: 50 });
+    expect(human.ink[0]).not.toHaveProperty("endBinding");
+  });
+
+  it("detaches the endpoints a patch moves unless it re-binds them", async () => {
+    const bound: CanvasShape = {
+      id: "a",
+      seed: 1,
+      kind: "arrow",
+      x1: 0,
+      y1: 0,
+      x2: 0,
+      y2: 0,
+      startBinding: toCardA("w"),
+      endBinding: toCardA("e"),
+    };
+    const ends = async (patch: Record<string, unknown>) => {
+      const { run } = harness({ canvasShapes: [bound] });
+      const [a] = (await run(mutateCanvas({ patchShapes: [{ id: "a", ...patch }] }, humanCaller))).ink;
+      return [a !== undefined && "startBinding" in a, a !== undefined && "endBinding" in a];
+    };
+    expect(await ends({})).toEqual([true, true]);
+    expect(await ends({ dx: 5 })).toEqual([false, false]);
+    expect(await ends({ dy: 5 })).toEqual([false, false]);
+    expect(await ends({ x1: 5 })).toEqual([false, true]);
+    expect(await ends({ y1: 5 })).toEqual([false, true]);
+    expect(await ends({ x2: 5 })).toEqual([true, false]);
+    expect(await ends({ y2: 5 })).toEqual([true, false]);
+    expect(await ends({ dx: 5, startBinding: toCardA("n") })).toEqual([true, false]);
+    const { run } = harness({ canvasShapes: [bound] });
+    const [moved] = (await run(mutateCanvas({ patchShapes: [{ id: "a", x1: 7, y1: 8 }] }, humanCaller))).ink;
+    expect(moved).toMatchObject({ x1: 7, y1: 8, x2: 640, y2: 240 });
+  });
+
+  it("rejects fields that do not apply to a shape's kind", async () => {
+    const { fail, bus } = harness({
+      canvasShapes: [
+        { id: "s", seed: 1, kind: "stroke", points: [], size: 2 },
+        { id: "t", seed: 1, kind: "text", x: 0, y: 0, text: "", size: 2 },
+        rect("r", 0, 0, 1, 1),
+      ],
+    });
+    expect(
+      await fail(mutateCanvas({ patchShapes: [{ id: "s", x: 1, text: "no", opacity: 1 }] }, humanCaller)),
+    ).toMatchObject({
+      _tag: "BadRequestError",
+      message: "shape s is a stroke; x, text does not apply",
+      issues: [
+        { path: "patchShapes.s.x", message: "not a stroke field" },
+        { path: "patchShapes.s.text", message: "not a stroke field" },
+      ],
+    });
+    expect((await fail(mutateCanvas({ patchShapes: [{ id: "t", x1: 1 }] }, humanCaller))).message).toBe(
+      "shape t is a text; x1 does not apply",
+    );
+    expect((await fail(mutateCanvas({ patchShapes: [{ id: "r", size: 1 }] }, humanCaller))).message).toBe(
+      "shape r is a rect; size does not apply",
+    );
+    expect(bus.log).toEqual([]);
+  });
+
+  it("applies kind-specific geometry overrides", async () => {
+    const { run } = harness({
+      canvasShapes: [
+        { id: "s", seed: 1, kind: "stroke", points: [], size: 2 },
+        { id: "t", seed: 1, kind: "text", x: 0, y: 0, text: "", size: 2 },
+        rect("r", 0, 0, 1, 1),
+      ],
+    });
+    const out = await run(
+      mutateCanvas(
+        {
+          patchShapes: [
+            { id: "s", size: 9, rotation: 1 },
+            { id: "t", x: 4, y: 5, text: "label", size: 20 },
+            { id: "r", x1: 2, y1: 3, x2: 4, y2: 5, fillStyle: "solid" },
+          ],
+        },
+        humanCaller,
+      ),
+    );
+    expect(out.ink).toEqual([
+      { id: "s", seed: 1, kind: "stroke", points: [], size: 9, rotation: 1 },
+      { id: "t", seed: 1, kind: "text", x: 4, y: 5, text: "label", size: 20 },
+      { id: "r", seed: 1, kind: "rect", x1: 2, y1: 3, x2: 4, y2: 5, fillStyle: "solid" },
+    ]);
+  });
+
+  it("404s on patches to unknown shapes or frames", async () => {
+    const { fail } = harness({ canvasShapes: [rect("r", 0, 0, 1, 1)] });
+    expect(
+      await fail(mutateCanvas({ patchShapes: [{ id: "x" }, { id: "r" }, { id: "y" }] }, humanCaller)),
+    ).toMatchObject({
+      _tag: "NotFoundError",
+      message: "shape x, y not found",
+    });
+    expect((await fail(mutateCanvas({ patchFrames: [{ id: "f9" }] }, humanCaller))).message).toBe("frame f9 not found");
+  });
+
+  it("deletes shapes and frames, loosening arrows bound to them", async () => {
+    const arrow: CanvasShape = {
+      id: "a",
+      seed: 1,
+      kind: "arrow",
+      x1: 0,
+      y1: 0,
+      x2: 0,
+      y2: 0,
+      startBinding: { targetKind: "shape", targetId: "r", anchor: "e" },
+      endBinding: { targetKind: "frame", targetId: "f", anchor: "w" },
+    };
+    const { run } = harness({
+      canvasShapes: [rect("r", 0, 0, 10, 10), arrow, rect("keep", 0, 0, 1, 1)],
+      canvasFrames: [{ id: "f", name: "F", x: 100, y: 0, w: 10, h: 10 }],
+    });
+    const bound = await run(mutateCanvas({}, humanCaller));
+    expect(bound.ink[1]).toMatchObject({ x1: 10, y1: 5, x2: 100, y2: 5 });
+    const out = await run(mutateCanvas({ deleteShapeIds: ["r", "nope"], deleteFrameIds: ["f"] }, humanCaller));
+    expect(out.frames).toEqual([]);
+    expect(out.ink).toEqual([
+      { id: "a", seed: 1, kind: "arrow", x1: 10, y1: 5, x2: 100, y2: 5 },
+      rect("keep", 0, 0, 1, 1),
+    ]);
+  });
+
+  it("upserts, patches, and moves frames, and bound arrows follow", async () => {
+    const arrow: CanvasShape = {
+      id: "a",
+      seed: 1,
+      kind: "line",
+      x1: 0,
+      y1: 0,
+      x2: 0,
+      y2: 0,
+      endBinding: { targetKind: "frame", targetId: "f", anchor: "n" },
+    };
+    const { run } = harness({
+      canvasShapes: [arrow],
+      canvasFrames: [
+        { id: "f", name: "Old", x: 0, y: 0, w: 100, h: 100 },
+        { id: "fr-2", name: "Taken", x: 0, y: 0, w: 1, h: 1 },
+      ],
+    });
+    const out = await run(
+      mutateCanvas(
+        {
+          upsertFrames: [
+            { name: "New", x: 1, y: 2, w: 3, h: 4 },
+            { id: "fr-2", name: "Swapped", x: 0, y: 0, w: 2, h: 2 },
+          ],
+          patchFrames: [
+            { id: "f", name: "Renamed", w: 300, dx: 10, dy: 20 },
+            { id: "fr-3", x: 50, dx: 5 },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    expect(out.frames).toEqual([
+      { id: "f", name: "Renamed", x: 10, y: 20, w: 300, h: 100 },
+      { id: "fr-2", name: "Swapped", x: 0, y: 0, w: 2, h: 2 },
+      { id: "fr-3", name: "New", x: 50, y: 2, w: 3, h: 4 },
+    ]);
+    expect(out.ink).toEqual([{ ...arrow, x2: 160, y2: 20 }]);
+  });
+
+  it("enforces the board caps and the write scope", async () => {
+    const many = Array.from({ length: 2000 }, (_, i) => rect(`r${i}`, 0, 0, 1, 1));
+    const frames = Array.from({ length: 200 }, (_, i) => ({ id: `f${i}`, name: "F", x: 0, y: 0, w: 1, h: 1 }));
+    const { run, fail, bus } = harness({ canvasShapes: many, canvasFrames: frames });
+    expect((await run(mutateCanvas({}, humanCaller))).ink).toHaveLength(2000);
+    const over = await fail(
+      mutateCanvas({ upsertShapes: [{ kind: "rect", x1: 0, y1: 0, x2: 1, y2: 1 }] }, humanCaller),
+    );
+    expect(over).toMatchObject({
+      _tag: "BadRequestError",
+      message: "a board holds at most 2000 canvas shapes",
+      issues: [{ path: "shapes", message: "2001 exceeds 2000" }],
+    });
+    const tooManyFrames = await fail(
+      mutateCanvas({ upsertFrames: [{ name: "x", x: 0, y: 0, w: 1, h: 1 }] }, humanCaller),
+    );
+    expect(tooManyFrames.message).toBe("a board holds at most 200 canvas frames");
+    expect((await fail(mutateCanvas({}, readOnly))).message).toContain(`"write"`);
+    expect(bus.log).toHaveLength(1);
+  });
+});
+
+describe("control/canvas readAnnotations", () => {
+  it("returns the spatial annotations view and needs read", async () => {
+    const { run, fail } = harness({ canvasShapes: [rect("r", 0, 0, 10, 10, { cardId: "a" })] });
+    const view = await run(readAnnotations({ cardId: cid("a") }, readOnly));
+    expect(view).toMatchObject({ seq: 3, marks: [], shapes: [{ id: "r", bounds: { x: 0, y: 0, w: 10, h: 10 } }] });
+    expect((await run(readAnnotations({}, readOnly))).marks.map((m) => m.id)).toEqual(["m1"]);
+    expect((await fail(readAnnotations({}, noScopes))).message).toContain(`"read"`);
   });
 });

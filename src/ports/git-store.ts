@@ -11,6 +11,7 @@ import type {
   CardKind,
   CardRecord,
   Edge,
+  EdgeChange,
   Frame,
   InstanceId,
   MarkId,
@@ -76,7 +77,7 @@ export interface GitBoardStoreShape {
   readonly setPalette: (palette: Palette, author: InstanceId) => Effect.Effect<number, InternalError>;
   /** Adds (`connect: true`) or removes one lineage edge in one commit; a no-op skips the commit and keeps `seq`. */
   readonly setEdge: (
-    edge: Edge,
+    edge: EdgeChange,
     connect: boolean,
     author: InstanceId,
   ) => Effect.Effect<{ readonly edges: ReadonlyArray<Edge>; readonly seq: number }, InternalError>;

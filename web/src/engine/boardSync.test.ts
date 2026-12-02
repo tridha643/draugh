@@ -54,6 +54,8 @@ describe("boardSync", () => {
     const element = { selector: "main > p", tag: "p", textSnippet: "x", outerHtmlSnippet: "<p>x</p>" };
     expect(toMark({ id: "m1", text: "", target: { cardId: "hero", x: 0, y: 0, w: 1, h: 1, element } })?.element).toEqual(element);
     expect(toMark({ id: "m1", text: "", target: { cardId: "hero", element: { selector: "" } } })).not.toHaveProperty("element");
+    const styled = { ...element, styles: { fontFamily: "Instrument Sans", padding: "12px" }, rect: { x: 1, y: 2, w: 3, h: 4 } };
+    expect(toMark({ id: "m1", text: "", target: { cardId: "hero", x: 0, y: 0, w: 1, h: 1, element: styled } })?.element).toEqual(styled);
   });
 
   it("normalizes boardListView into a local board", () => {

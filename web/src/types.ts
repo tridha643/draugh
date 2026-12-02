@@ -116,6 +116,10 @@ export interface MarkElement {
   readonly tag: string;
   readonly textSnippet: string;
   readonly outerHtmlSnippet: string;
+  /** A few live computed CSS properties (`fontFamily`, `padding`, `color`, ...), so agents see how it renders. */
+  readonly styles?: Readonly<Record<string, string>>;
+  /** Box in the card document's CSS px when it was picked. */
+  readonly rect?: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 }
 
 export interface Mark {

@@ -314,7 +314,13 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
 
 /** In-memory git board: sha256 baseVersion preconditions, per-author idempotency, revisions, and seq. */
 export const makeFakeGitStore = (
-  seed: { readonly cards?: ReadonlyArray<CardRecord>; readonly marks?: ReadonlyArray<MarkRecord> } = {},
+  seed: {
+    readonly cards?: ReadonlyArray<CardRecord>;
+    readonly marks?: ReadonlyArray<MarkRecord>;
+    readonly edges?: ReadonlyArray<Edge>;
+    readonly canvasShapes?: ReadonlyArray<CanvasShape>;
+    readonly canvasFrames?: ReadonlyArray<CanvasFrame>;
+  } = {},
 ): FakeGitStore => {
   const cards = seed.cards ?? [];
   const marks = seed.marks ?? [];
@@ -323,10 +329,10 @@ export const makeFakeGitStore = (
     head: null,
     palette: "night",
     markCounter: marks.length,
-    edges: [],
+    edges: seed.edges ?? [],
     agentPrimitives: [],
-    canvasShapes: [],
-    canvasFrames: [],
+    canvasShapes: seed.canvasShapes ?? [],
+    canvasFrames: seed.canvasFrames ?? [],
     cards: new Map(),
     revisions: new Map(),
     marks: new Map(marks.map((m) => [m.id, m])),

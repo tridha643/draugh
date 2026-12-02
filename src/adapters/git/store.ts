@@ -14,6 +14,7 @@ import {
   CardId,
   CardKind,
   Edge,
+  type EdgeChange,
   Frame,
   InstanceId,
   MarkRecord,
@@ -609,7 +610,7 @@ export const makeGitBoardStore = (boardDir: string): Effect.Effect<GitBoardStore
       );
     };
 
-    const setEdgeLocked = (edge: Edge, connect: boolean, author: InstanceId) => {
+    const setEdgeLocked = (edge: EdgeChange, connect: boolean, author: InstanceId) => {
       const edges = toggledEdges(state.board.edges, edge, connect);
       if (edges === null) return Effect.succeed({ edges: state.board.edges, seq: state.board.seq });
       const seq = state.board.seq + 1;

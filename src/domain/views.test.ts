@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_FRAME, FIXED_NOW, cid, iid, makeCard, makeMark } from "../../test/fakes.ts";
 import type { BoardState } from "./board.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
-import { boardListView, cardWriteView, escapeHtml, markSummaryView, mcpCardDetailView } from "./views.ts";
+import {
+  annotationsView,
+  boardListView,
+  cardWriteView,
+  escapeHtml,
+  markSummaryView,
+  mcpCardDetailView,
+} from "./views.ts";
 
 const SECRET_BODY = "<main><script>window.secret = 1</script></main>";
 
@@ -174,5 +181,91 @@ describe("domain/views", () => {
     const exact = markSummaryView(makeMark("m8", { text: "y".repeat(MAX_MARK_TEXT) }));
     expect(exact.textTruncated).toBe(false);
     expect(exact.text).toHaveLength(MAX_MARK_TEXT);
+  });
+
+  describe("annotationsView", () => {
+    const on = (cardId: string | null) => ({ cardId: cardId === null ? null : cid(cardId), x: 0, y: 0, w: 1, h: 1 });
+    const arrow = (id: string, binding: Record<string, unknown>) =>
+      ({ id, kind: "arrow", seed: 1, x1: 0, y1: 0, x2: 10, y2: 0, ...binding }) as const;
+    const toCard = (targetId: string) => ({ targetKind: "card", targetId, anchor: "e" }) as const;
+    const primitive = {
+      id: "p1",
+      kind: "rect",
+      x: 0,
+      y: 0,
+      w: 1,
+      h: 1,
+      color: "#2f3cff",
+      author: iid("codex@vps-1"),
+    } as const;
+    const board: BoardState = {
+      head: null,
+      seq: 9,
+      palette: "night",
+      cards: [
+        makeCard("hero"),
+        makeCard("notes", { frame: { x: 1000, y: 0, w: 200, h: 200, zIndex: 0 } }),
+        makeCard("c", { frame: { x: 2000, y: 0, w: 200, h: 200, zIndex: 0 } }),
+      ],
+      marks: [
+        makeMark("m1", { target: on("hero") }),
+        makeMark("m2", { status: "resolved", target: on("hero") }),
+        makeMark("m3", { target: on("notes") }),
+        makeMark("m4", { target: on(null) }),
+      ],
+      edges: [
+        { from: cid("notes"), to: cid("hero") },
+        { from: cid("hero"), to: cid("c"), bend: { dx: 0, dy: -90 } },
+        { from: cid("c"), to: cid("notes") },
+      ],
+      agentPrimitives: [primitive],
+      canvasShapes: [
+        { id: "r1", kind: "rect", seed: 1, x1: 10, y1: 10, x2: 30, y2: 50, cardId: "hero" },
+        arrow("a1", { startBinding: toCard("hero") }),
+        arrow("a2", { endBinding: toCard("hero") }),
+        arrow("a3", { startBinding: { targetKind: "shape", targetId: "hero", anchor: "w" } }),
+        arrow("a4", { endBinding: toCard("notes") }),
+        { id: "t1", kind: "text", seed: 1, x: 1050, y: 100, text: "hi", size: 10, cardId: "notes" },
+      ],
+      canvasFrames: [
+        { id: "f1", name: "Hero", x: -10, y: -10, w: 700, h: 600 },
+        { id: "f2", name: "Notes", x: 990, y: -10, w: 300, h: 300 },
+      ],
+    };
+
+    it("returns every open mark, edge, shape with bounds, frame with contents, and primitive", () => {
+      const view = annotationsView(board, {});
+      expect(view.seq).toBe(9);
+      expect(view.marks.map((m) => m.id)).toEqual(["m1", "m3", "m4"]);
+      expect(view.marks[0]).toEqual(markSummaryView(board.marks[0]!));
+      expect(view.edges).toBe(board.edges);
+      expect(view.shapes.map((s) => s.id)).toEqual(["r1", "a1", "a2", "a3", "a4", "t1"]);
+      expect(view.shapes[0]).toEqual({ ...board.canvasShapes[0], bounds: { x: 10, y: 10, w: 20, h: 40 } });
+      expect(view.frames).toEqual([
+        { ...board.canvasFrames[0], cardIds: ["hero"], shapeIds: ["r1", "a1", "a2", "a3", "a4"] },
+        { ...board.canvasFrames[1], cardIds: ["notes"], shapeIds: ["t1"] },
+      ]);
+      expect(view.primitives).toEqual([primitive]);
+      expect(annotationsView(board, { includeResolved: true }).marks.map((m) => m.id)).toEqual([
+        "m1",
+        "m2",
+        "m3",
+        "m4",
+      ]);
+      expect(annotationsView(board, { includeResolved: false }).marks.map((m) => m.id)).toEqual(["m1", "m3", "m4"]);
+    });
+
+    it("narrows to one card's marks, edges, attached or bound shapes, and enclosing frames", () => {
+      const view = annotationsView(board, { cardId: cid("hero") });
+      expect(view.seq).toBe(9);
+      expect(view.marks.map((m) => m.id)).toEqual(["m1"]);
+      expect(view.edges).toEqual(board.edges.slice(0, 2));
+      expect(view.shapes.map((s) => s.id)).toEqual(["r1", "a1", "a2"]);
+      expect(view.frames.map((f) => f.id)).toEqual(["f1"]);
+      expect(view.primitives).toEqual([primitive]);
+      const resolved = annotationsView(board, { cardId: cid("hero"), includeResolved: true });
+      expect(resolved.marks.map((m) => m.id)).toEqual(["m1", "m2"]);
+      expect(annotationsView(board, { cardId: cid("c") }).edges).toEqual(board.edges.slice(1));
+    });
   });
 });

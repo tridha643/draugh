@@ -27,10 +27,30 @@ const ELEMENT_CAPS = { selector: 240, tag: 40, textSnippet: 240, outerHtmlSnippe
 const capped = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
 const finite = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
+/** Mirrors the server's `MarkElement.styles` caps: at most 24 entries, keys up to 40 chars, values up to 160. */
+const STYLE_CAPS = { entries: 24, key: 40, value: 160 } as const;
+
+/** Computed styles within the server caps (string values only, over-long keys dropped), or undefined when none. */
+export function cappedStyles(v: unknown): Readonly<Record<string, string>> | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const entries = Object.entries(v)
+    .filter((e): e is [string, string] => typeof e[1] === "string" && e[0].length <= STYLE_CAPS.key)
+    .slice(0, STYLE_CAPS.entries)
+    .map(([k, value]) => [k, value.slice(0, STYLE_CAPS.value)] as const);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+/** `{ x, y, w, h }` with non-finite parts zeroed. */
+export function toRect(v: unknown): PickedElement["rect"] {
+  const r = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+  return { x: finite(r.x), y: finite(r.y), w: finite(r.w), h: finite(r.h) };
+}
+
 function parsePicked(d: Record<string, unknown>): BridgeMessage | null {
   const selector = capped(d.selector, ELEMENT_CAPS.selector);
   if (!selector) return null;
-  const r = typeof d.rect === "object" && d.rect !== null ? (d.rect as Record<string, unknown>) : {};
+  const rect = toRect(d.rect);
+  const styles = cappedStyles(d.styles);
   return {
     kind: "picked",
     element: {
@@ -38,8 +58,10 @@ function parsePicked(d: Record<string, unknown>): BridgeMessage | null {
       tag: capped(d.tag, ELEMENT_CAPS.tag),
       textSnippet: capped(d.textSnippet, ELEMENT_CAPS.textSnippet),
       outerHtmlSnippet: capped(d.outerHtmlSnippet, ELEMENT_CAPS.outerHtmlSnippet),
+      ...(styles ? { styles } : {}),
+      rect,
     },
-    rect: { x: finite(r.x), y: finite(r.y), w: finite(r.w), h: finite(r.h) },
+    rect,
   };
 }
 

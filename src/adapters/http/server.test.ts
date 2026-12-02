@@ -19,6 +19,7 @@ import {
   makeFakeWorkspaceStore,
   runWorkspace,
   makeMark,
+  cid,
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
@@ -441,6 +442,77 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect(await bodyAs<ErrorBody>(forbidden)).toMatchObject({ error: { code: "forbidden" } });
   });
 
+  it("lets write agents mutate the canvas and anyone with read query annotations", async () => {
+    const { base, bus } = await harness({
+      cards: [makeCard("hero")],
+      marks: [
+        makeMark("m1", { target: { cardId: cid("hero"), x: 0, y: 0, w: 1, h: 1 } }),
+        makeMark("m2", { status: "resolved", target: { cardId: cid("hero"), x: 0, y: 0, w: 1, h: 1 } }),
+      ],
+    });
+    const token = await enrollAgent(base, ["read", "write"]);
+    const mutated = await call(base, "/v1/board/canvas", {
+      method: "PATCH",
+      token,
+      json: {
+        upsertShapes: [
+          { id: "r1", kind: "rect", x1: 700, y1: 0, x2: 800, y2: 100, color: "#f43f5e" },
+          {
+            kind: "arrow",
+            x1: 0,
+            y1: 0,
+            x2: 0,
+            y2: 0,
+            routing: "elbow",
+            startBinding: { targetKind: "card", targetId: "hero", anchor: "e" },
+            endBinding: { targetKind: "shape", targetId: "r1", anchor: "w" },
+          },
+        ],
+        upsertFrames: [{ id: "f1", name: "Group", x: -10, y: -10, w: 900, h: 600 }],
+      },
+    });
+    expect(mutated.status).toBe(200);
+    expect(await body(mutated)).toMatchObject({
+      ink: [
+        { id: "r1", color: "#2f3cff" },
+        { id: "sh-2", x1: 640, y1: 240, x2: 700, y2: 50, color: "#2f3cff" },
+      ],
+      frames: [{ id: "f1" }],
+      seq: 2,
+    });
+    expect(bus.log.at(-1)).toMatchObject({ type: "canvas.updated", seq: 2 });
+    const bad = await call(base, "/v1/board/canvas", {
+      method: "PATCH",
+      token,
+      json: { patchShapes: [{ id: "nope" }] },
+    });
+    expect(bad.status).toBe(404);
+    expect(
+      (await call(base, "/v1/board/canvas", { method: "PATCH", token, json: { upsertShapes: [{}] } })).status,
+    ).toBe(400);
+    const all = await bodyAs<{ marks: ReadonlyArray<{ id: string }>; frames: unknown }>(
+      await call(base, "/v1/annotations", { token }),
+    );
+    expect(all.marks.map((m) => m.id)).toEqual(["m1"]);
+    expect(all.frames).toEqual([
+      { id: "f1", name: "Group", x: -10, y: -10, w: 900, h: 600, cardIds: ["hero"], shapeIds: ["r1", "sh-2"] },
+    ]);
+    const around = await bodyAs<{ marks: ReadonlyArray<{ id: string }>; shapes: ReadonlyArray<{ id: string }> }>(
+      await call(base, "/v1/annotations?cardId=hero&includeResolved=1", { token }),
+    );
+    expect(around.marks.map((m) => m.id)).toEqual(["m1", "m2"]);
+    expect(around.shapes.map((s) => s.id)).toEqual(["sh-2"]);
+    const unresolved = await bodyAs<{ marks: ReadonlyArray<{ id: string }> }>(
+      await call(base, "/v1/annotations?cardId=hero&includeResolved=0", { token }),
+    );
+    expect(unresolved.marks.map((m) => m.id)).toEqual(["m1"]);
+    const invalid = await call(base, "/v1/annotations?cardId=Bad!", { token });
+    expect(invalid.status).toBe(400);
+    expect((await bodyAs<ErrorBody>(invalid)).error.message).toBe("annotations query failed validation");
+    const reader = await enrollAgent(base, ["read"], "reader");
+    expect((await call(base, "/v1/board/canvas", { method: "PATCH", token: reader, json: {} })).status).toBe(403);
+  });
+
   it("adapts the web canvas MarkDraft onto CreateMarkRequest", async () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const res = await call(base, "/v1/marks", {
@@ -771,7 +843,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(20);
+    expect(listed.result.tools).toHaveLength(22);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",

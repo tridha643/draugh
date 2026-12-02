@@ -163,6 +163,29 @@ const MAX_SELECTOR_CHARS = 240;
 const MAX_TAG_CHARS = 40;
 const MAX_TEXT_SNIPPET_CHARS = 240;
 const MAX_OUTER_HTML_CHARS = 600;
+const MAX_STYLE_VALUE_CHARS = 160;
+/** Layout and type properties a picked element reports from `getComputedStyle`, so agents see its live CSS. */
+const PICKED_STYLE_PROPS = [
+  "display",
+  "position",
+  "width",
+  "height",
+  "padding",
+  "margin",
+  "gap",
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "lineHeight",
+  "letterSpacing",
+  "color",
+  "backgroundColor",
+  "border",
+  "borderRadius",
+  "opacity",
+];
+/** Computed values that say nothing about the element. */
+const STYLE_NOISE = ["", "none", "normal", "0px"];
 
 /**
  * Parent bridge: oscillation-guarded height reports, `openLink` / `copyToClipboard`, the
@@ -240,6 +263,16 @@ const BRIDGE_TEMPLATE = `(() => {
     document.documentElement.style.cursor = on ? "crosshair" : "";
     if (!on) hide();
   };
+  const styleNoise = new Set(${JSON.stringify(STYLE_NOISE)});
+  const stylesOf = (el) => {
+    const computed = getComputedStyle(el);
+    const styles = {};
+    for (const key of ${JSON.stringify(PICKED_STYLE_PROPS)}) {
+      const value = String(computed[key] || "");
+      if (!styleNoise.has(value)) styles[key] = clip(value, ${MAX_STYLE_VALUE_CHARS});
+    }
+    return styles;
+  };
   const isPickable = (el) => el instanceof Element && !el.hasAttribute("data-desk-inspect");
   document.addEventListener("pointermove", (event) => {
     if (inspecting && isPickable(event.target)) show(event.target);
@@ -258,6 +291,7 @@ const BRIDGE_TEMPLATE = `(() => {
       tag: clip(el.tagName.toLowerCase(), ${MAX_TAG_CHARS}),
       textSnippet: clip((el.textContent || "").replace(/\\s+/g, " ").trim(), ${MAX_TEXT_SNIPPET_CHARS}),
       outerHtmlSnippet: clip(el.outerHTML, ${MAX_OUTER_HTML_CHARS}),
+      styles: stylesOf(el),
       rect: { x: r.left, y: r.top, w: r.width, h: r.height },
     });
   }, true);
