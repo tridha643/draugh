@@ -158,7 +158,7 @@ import {
   type SnapHit,
   type SnapTarget,
 } from "./engine/snap";
-import { ArtifactCard, LOD_ZOOM, contentHeights } from "./primitives/ArtifactCard";
+import { ArtifactCard, LOD_ZOOM, contentHeights, scrollCard } from "./primitives/ArtifactCard";
 import { CARD_SIZE_POLICY, fitToContent, isAutoFitKind, lockResizedHeights } from "./engine/sizing";
 import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
@@ -1013,6 +1013,24 @@ export function App({ boardId, workspacePalette, onPaletteChange, onWorkspaceCha
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
       const r = rootRectRef.current;
+      const zooming = e.ctrlKey || e.metaKey;
+      const z = cameraRef.current.z;
+      if (!zooming && z >= LOD_ZOOM && Math.abs(e.deltaY) >= Math.abs(e.deltaX) && e.deltaY !== 0) {
+        const dyPx = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * r.height : e.deltaY;
+        const dy = dyPx / z;
+        const target = e.target instanceof Element ? e.target : null;
+        const reader = target?.closest<HTMLElement>(".card--x .x-reader");
+        if (reader && reader.scrollHeight > reader.clientHeight + 1) {
+          const max = reader.scrollHeight - reader.clientHeight;
+          if ((dy > 0 && reader.scrollTop < max - 1) || (dy < 0 && reader.scrollTop > 1)) {
+            reader.scrollTop = Math.max(0, Math.min(max, reader.scrollTop + dy));
+            return;
+          }
+        }
+        const cardEl = target?.closest<HTMLElement>(".card[data-overflow][data-card-id]");
+        const cardId = cardEl?.dataset.cardId;
+        if (cardId && scrollCard(cardId, dy)) return;
+      }
       const input = { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, x: e.clientX - r.left, y: e.clientY - r.top };
       applyCamera(applyWheel(cameraRef.current, input), false);
     };

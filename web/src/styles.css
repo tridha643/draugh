@@ -515,36 +515,16 @@ button {
   pointer-events: none;
 }
 
-/* Content runs past the card's bottom edge: a quiet fade and a way into the Deep Dive. Hidden while the card is
-   live (engaged / inspecting, so its own scroll and clicks reach the bottom) and when zoomed far out. */
+/* Quiet bottom fade while an overflowing card still has more content below; clears once scrolled to the bottom. */
 .card-overflow-fade {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 44px;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  padding: 0 8px 8px;
+  height: 28px;
   background: linear-gradient(to bottom, transparent, var(--surface));
   pointer-events: none;
 }
-.card-overflow-cta {
-  padding: 3px 8px;
-  font: 400 11px/1 var(--mono);
-  letter-spacing: 0.02em;
-  color: var(--soft);
-  background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: var(--frame-radius);
-  cursor: pointer;
-  pointer-events: auto;
-}
-.card-overflow-cta:hover {
-  color: var(--ink);
-}
-.card[data-engaged] .card-overflow-fade,
 .card[data-inspecting] .card-overflow-fade,
 .cards-layer[data-zoom-far] .card-overflow-fade {
   display: none;

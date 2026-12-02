@@ -225,7 +225,14 @@ const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness 
   const messages: Array<Record<string, unknown>> = [];
   let height = 100;
   let onResize = (): void => undefined;
-  const window: Record<string, unknown> = {};
+  const window: Record<string, unknown> = {
+    scrollY: 0,
+    innerHeight: 60,
+    scrollBy: (_x: number, dy: number) => {
+      const max = Math.max(0, height - Number(window["innerHeight"]));
+      window["scrollY"] = Math.max(0, Math.min(max, Number(window["scrollY"]) + dy));
+    },
+  };
   const parent = { postMessage: (msg: Record<string, unknown>) => messages.push(msg) };
   const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
   let onMessage = (_event: { source: unknown; data: unknown }): void => undefined;
@@ -448,6 +455,18 @@ describe("adapters/http/sandbox bridge", () => {
     expect(bridge.messages).toHaveLength(before);
     bridge.fire("keydown", { key: "Escape" });
     expect(bridge.messages.slice(before)).toEqual([{ cardId: "hero", type: "desk:escape" }]);
+  });
+
+  it("scrolls on desk:scroll from the parent only and reports desk:scroll-state", () => {
+    const bridge = runBridge(cid("hero"));
+    bridge.resize(300);
+    const before = bridge.messages.length;
+    bridge.message({}, { type: "desk:scroll", dy: 40 });
+    bridge.message(bridge.parent, { type: "desk:scroll", dy: Number.NaN });
+    expect(bridge.messages.slice(before)).toEqual([]);
+    bridge.message(bridge.parent, { type: "desk:scroll", dy: 80 });
+    expect(bridge.window["scrollY"]).toBe(80);
+    expect(bridge.messages.slice(before)).toEqual([{ cardId: "hero", type: "desk:scroll-state", top: 80, max: 240 }]);
   });
 
   it("posts desk:height with the card id on start and on real growth", () => {

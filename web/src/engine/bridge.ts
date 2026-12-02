@@ -9,6 +9,7 @@ export interface PickedElement {
 /** postMessage bridge spoken by /s/:id sandbox documents (opaque origin, so `source` identity is the only trust check). */
 export type BridgeMessage =
   | { readonly kind: "height"; readonly height: number }
+  | { readonly kind: "scroll-state"; readonly top: number; readonly max: number }
   | { readonly kind: "open"; readonly href: string }
   | { readonly kind: "copy"; readonly text: string }
   | ({ readonly kind: "picked" } & PickedElement)
@@ -70,6 +71,9 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   const d = data as Record<string, unknown>;
   const type = typeof d.type === "string" ? d.type : "";
   if (HEIGHT_TYPES.has(type) && typeof d.height === "number" && d.height > 0) return { kind: "height", height: Math.min(MAX_HEIGHT, d.height) };
+  if (type === "desk:scroll-state" && typeof d.top === "number" && Number.isFinite(d.top) && typeof d.max === "number" && Number.isFinite(d.max)) {
+    return { kind: "scroll-state", top: Math.max(0, d.top), max: Math.max(0, d.max) };
+  }
   const href = d.href ?? d.url;
   if (OPEN_TYPES.has(type) && typeof href === "string" && isSafeHref(href)) return { kind: "open", href };
   if (COPY_TYPES.has(type) && typeof d.text === "string") return { kind: "copy", text: d.text };

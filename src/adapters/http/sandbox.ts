@@ -307,9 +307,19 @@ const BRIDGE_TEMPLATE = `(() => {
     setInspect(false);
     post({ type: "desk:inspect-cancel" });
   }, true);
+  const reportScroll = () => {
+    const max = Math.max(0, Math.ceil(document.documentElement.scrollHeight - (window.innerHeight || 0)));
+    post({ type: "desk:scroll-state", top: Math.round(window.scrollY || 0), max });
+  };
+  addEventListener("scroll", reportScroll, { passive: true });
   addEventListener("message", (event) => {
     const data = event.data;
-    if (event.source === parent && data && data.type === "desk:inspect") setInspect(Boolean(data.enabled));
+    if (event.source !== parent || !data) return;
+    if (data.type === "desk:inspect") setInspect(Boolean(data.enabled));
+    if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
+      if (typeof window.scrollBy === "function") window.scrollBy(0, data.dy);
+      reportScroll();
+    }
   });
   const start = () => {
     const sizes = new ResizeObserver(observe);

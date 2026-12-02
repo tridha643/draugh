@@ -13,8 +13,24 @@ import { IconButton } from "../components/icons";
  */
 const liveFrames = new Map<string, HTMLIFrameElement>();
 export const contentHeights = new Map<string, number>();
+const scrollStates = new Map<string, { top: number; max: number }>();
 
 let currentPalette: Palette = "night";
+
+/**
+ * Scrolls an overflowing artifact card's iframe by `dy` CSS px. Returns `true` when the card consumed the
+ * scroll and `false` once it hits its top/bottom edge (so the canvas wheel handler can chain into panning).
+ */
+export function scrollCard(cardId: string, dy: number): boolean {
+  const frame = liveFrames.get(cardId);
+  const state = scrollStates.get(cardId);
+  if (!frame || !state || state.max <= 0 || dy === 0) return false;
+  if (dy > 0 && state.top >= state.max - 1) return false;
+  if (dy < 0 && state.top <= 1) return false;
+  state.top = Math.max(0, Math.min(state.max, state.top + dy));
+  frame.contentWindow?.postMessage({ type: "desk:scroll", dy }, "*");
+  return true;
+}
 
 export function postPalette(palette: Palette): void {
   currentPalette = palette;
@@ -41,6 +57,7 @@ function frameSource(card: Card, palette: Palette): { src?: string; srcdoc?: str
 
 interface FrameHandlers {
   readonly onHeight: (h: number) => void;
+  readonly onScrollState: (top: number, max: number) => void;
   readonly onPicked: (picked: PickedElement) => void;
   readonly onInspectCancel: () => void;
   /** Escape pressed inside the live document. */
@@ -72,7 +89,8 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
     const onMessage = (e: MessageEvent): void => {
       if (e.source !== frame.contentWindow) return;
       const msg = parseBridgeMessage(e.data);
-      if (msg?.kind === "picked") handlersRef.current.onPicked(msg);
+      if (msg?.kind === "scroll-state") handlersRef.current.onScrollState(msg.top, msg.max);
+      else if (msg?.kind === "picked") handlersRef.current.onPicked(msg);
       else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
       else if (msg?.kind === "escape") handlersRef.current.onEscape();
       else if (msg) runBridgeMessage(msg, (h) => handlersRef.current.onHeight(h));
@@ -81,6 +99,7 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
     return () => {
       window.removeEventListener("message", onMessage);
       liveFrames.delete(card.id);
+      scrollStates.delete(card.id);
       frame.remove();
       frameRef.current = null;
     };
@@ -138,11 +157,16 @@ export const ArtifactCard = memo(function ArtifactCard({
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
   const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(card.id));
+  const [atBottom, setAtBottom] = useState(false);
   const { hostRef, frameRef } = useLiveFrame(card, {
     onHeight: (h) => {
       contentHeights.set(card.id, h);
       setMeasuredH(h);
       onContentHeight(card.id, h);
+    },
+    onScrollState: (top, max) => {
+      scrollStates.set(card.id, { top, max });
+      setAtBottom(max <= 0 || top >= max - 2);
     },
     onPicked: (picked) => onPicked(card.id, picked),
     onInspectCancel: () => onInspect(null),
@@ -156,6 +180,15 @@ export const ArtifactCard = memo(function ArtifactCard({
   useEffect(() => {
     frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
   }, [frameRef, inspecting]);
+
+  // Keep the card's scrollable range in sync whenever its frame height or measured content height changes.
+  useEffect(() => {
+    const max = measuredH === undefined ? 0 : Math.max(0, Math.ceil(measuredH - h));
+    const prev = scrollStates.get(card.id);
+    const top = prev ? Math.min(prev.top, max) : 0;
+    scrollStates.set(card.id, { top, max });
+    setAtBottom(max <= 0 || top >= max - 2);
+  }, [card.id, h, measuredH]);
 
   // The bridge only reports height changes, so a frame that moved for another reason (a server merge, a
   // resize gesture ending, a switch back to `auto`) re-checks against the last measured height.
@@ -204,19 +237,7 @@ export const ArtifactCard = memo(function ArtifactCard({
       <div className="card-body">
         <div ref={hostRef} className="card-live" style={{ visibility: showPng ? "hidden" : "visible" }} />
         {showPng && <img className="card-png" src={cardPngUrl(card)} alt={`${card.title} snapshot`} draggable={false} onError={() => setPngFailed(true)} />}
-        {overflow && (
-          <div className="card-overflow-fade">
-            <button
-              type="button"
-              className="card-overflow-cta"
-              title={`${Math.round((measuredH ?? h) - h)}px more below`}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => onExpand(card.id)}
-            >
-              More · Deep dive
-            </button>
-          </div>
-        )}
+        {overflow && !atBottom && <div className="card-overflow-fade" aria-hidden="true" />}
       </div>
     </div>
   );
