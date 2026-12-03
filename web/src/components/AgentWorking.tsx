@@ -27,8 +27,8 @@ void main() {
 `;
 
 /**
- * The Bayer-8 sine wave: a 162° crest drifting across the card with a slow cross-swell, dithered in 2px blocks.
- * Fill peaks at 44% so the drifting crest is unmistakably legible while card text stays readable underneath.
+ * The Bayer-8 sine wave: a slow 162° crest drifting across the card perimeter in 2px blocks.
+ * Density caps at 28% and CSS feathers the center so card typography stays completely legible.
  */
 const FRAG_SRC = `
 precision mediump float;
@@ -42,10 +42,10 @@ void main() {
   vec2 pos = blockIdx * 2.0;
   const vec2 dir1 = vec2(-0.9510565, 0.3090170);
   const vec2 dir2 = vec2(0.3090170, 0.9510565);
-  float t = u_time * 1.9;
-  float w1 = 0.5 + 0.5 * sin(dot(pos, dir1) * 0.0172 - t);
-  float w2 = 0.5 + 0.5 * sin(dot(pos, dir2) * 0.0108 + t * 0.37);
-  float density = (w1 * 0.8 + w2 * 0.2) * 0.44;
+  float t = u_time * 1.25;
+  float w1 = 0.5 + 0.5 * sin(dot(pos, dir1) * 0.016 - t);
+  float w2 = 0.5 + 0.5 * sin(dot(pos, dir2) * 0.010 + t * 0.35);
+  float density = (w1 * 0.8 + w2 * 0.2) * 0.28;
   float threshold = texture2D(u_bayer, (mod(blockIdx, 8.0) + 0.5) / 8.0).r;
   gl_FragColor = vec4(u_color, step(threshold, density));
 }
@@ -181,10 +181,14 @@ export const AgentWorkingLayer = memo(function AgentWorkingLayer({ cards, states
               data-agent-state={mode}
               style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: ranks.get(id) ?? 0 }}
             >
-              <DitherCanvas w={w} h={h} palette={palette} />
+              {mode === "working" ? (
+                <DitherCanvas w={w} h={h} palette={palette} />
+              ) : (
+                <div className="agent-working__arrival" aria-hidden="true" />
+              )}
               <span className="agent-working__pill">
                 <span className="agent-working__dot" aria-hidden="true" />
-                {mode === "working" ? "Agent working" : "Updated by agent"}
+                {mode === "working" ? "Working" : "Updated"}
               </span>
             </div>
           );

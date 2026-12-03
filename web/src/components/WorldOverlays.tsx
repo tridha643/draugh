@@ -14,6 +14,7 @@ const EdgeView = memo(function EdgeView({
   to,
   z,
   selected,
+  emphasized,
   dimmed,
 }: {
   edge: Edge;
@@ -21,6 +22,7 @@ const EdgeView = memo(function EdgeView({
   to: Frame;
   z: number;
   selected: boolean;
+  emphasized: boolean;
   dimmed: boolean;
 }): ReactElement {
   const headSize = 7 / z;
@@ -30,10 +32,11 @@ const EdgeView = memo(function EdgeView({
     <g
       data-edge-id={edge.id}
       data-selected={selected || undefined}
+      data-active={emphasized ? "branch" : undefined}
       data-dim={dimmed ? "branch" : undefined}
       data-edge-style={edge.style ?? "smooth"}
       data-routing={edge.routing ?? "curved"}
-      strokeWidth={selected ? strokeW * 1.6 : strokeW}
+      strokeWidth={selected ? strokeW * 1.6 : emphasized ? strokeW * 1.25 : strokeW}
       style={edge.color ? { stroke: edge.color } : undefined}
     >
       <path data-edge-shaft="" d={paths.shaft} />
@@ -64,8 +67,9 @@ export const LineageLayer = memo(function LineageLayer({
         const a = frames.get(e.from);
         const b = frames.get(e.to);
         if (!a || !b) return null;
-        const dimmed = focusCardId !== null && e.from !== focusCardId && e.to !== focusCardId && e.id !== selectedId;
-        return <EdgeView key={e.id} edge={e} from={a} to={b} z={z} selected={e.id === selectedId} dimmed={dimmed} />;
+        const touchesFocus = focusCardId !== null && (e.from === focusCardId || e.to === focusCardId);
+        const dimmed = focusCardId !== null && !touchesFocus && e.id !== selectedId;
+        return <EdgeView key={e.id} edge={e} from={a} to={b} z={z} selected={e.id === selectedId} emphasized={touchesFocus} dimmed={dimmed} />;
       })}
     </svg>
   );

@@ -625,7 +625,7 @@ interface AppProps {
 
 const SIDEBAR_INSET_PX = 260;
 const ACTIVITY_INSET_PX = 320;
-const HOVER_INTENT_MS = 140;
+const HOVER_INTENT_MS = 180;
 const TIDY_SPRING_MS = 420;
 const NAV_KEYS: Readonly<Record<string, NavDirection>> = {
   arrowup: "up",
@@ -2761,10 +2761,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   }, [board.marks]);
   const activeCardId = diveId ?? engaged ?? (selection.size === 1 ? ([...selection][0] ?? null) : null);
   const searchMatches = useMemo(() => (searchOpen ? filterCardIds(board.cards, searchQuery) : null), [board.cards, searchOpen, searchQuery]);
-  const branchFocusId =
-    searchMatches === null && !interacting && (tool === "select" || tool === "hand") && board.cards.length >= 2 && board.edges.length > 0
-      ? (activeCardId ?? hoverCardId)
-      : null;
+  const canHighlightTree =
+    searchMatches === null && !interacting && (tool === "select" || tool === "hand") && board.cards.length >= 2 && board.edges.length > 0;
+  // Passive hover only lifts connected lineage edges; gentle card recession happens strictly on explicit card focus.
+  const edgeFocusId = canHighlightTree ? (activeCardId ?? hoverCardId) : null;
+  const branchFocusId = canHighlightTree ? activeCardId : null;
   const activeBranch = useMemo(
     () => (branchFocusId ? branchCardIds(board.cards, board.edges, branchFocusId) : null),
     [board.cards, board.edges, branchFocusId],
@@ -2904,7 +2905,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         <div ref={worldRef} className="world" style={{ transform: cameraTransform(camera), "--z": camera.z } as CSSProperties}>
           <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} onDelete={onDeleteFrame} />
           <FrameLayer frames={agentFrames} selected={null} editing={null} z={camera.z} onRename={onRenameFrame} agent />
-          <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} focusCardId={branchFocusId} />
+          <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} focusCardId={edgeFocusId} />
           <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined}>
             {board.cards.map((card) =>
               card.kind === "x-post" ? (
