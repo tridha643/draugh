@@ -24,7 +24,7 @@ import {
 } from "../../../test/fakes.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
-import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS } from "../../domain/limits.ts";
+import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
 import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions } from "./server.ts";
 
 const SANDBOX_ORIGIN = "http://127.0.0.1:4243";
@@ -938,6 +938,8 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
 describe("adapters/http/server assets and static UI", () => {
   const assetsDir = mkdtempSync(join(tmpdir(), "desk-assets-"));
   writeFileSync(join(assetsDir, "shot.png"), "png-bytes");
+  writeFileSync(join(assetsDir, "clip.mp4"), "0123456789");
+  writeFileSync(join(assetsDir, "empty.mp4"), "");
   writeFileSync(join(assetsDir, "diagram.svg"), "<svg onload=alert(1)>");
   writeFileSync(join(assetsDir, "page.html"), "<script>alert(1)</script>");
   const webDistDir = mkdtempSync(join(tmpdir(), "desk-web-"));
@@ -945,11 +947,17 @@ describe("adapters/http/server assets and static UI", () => {
   writeFileSync(join(webDistDir, "index.html"), "<!doctype html><title>Draugh</title>");
   writeFileSync(join(webDistDir, "assets", "app.js"), "console.log(1)");
 
-  it("serves raster assets inline and forces everything else to attachment + nosniff", async () => {
+  it("serves raster and video assets inline with Accept-Ranges and forces everything else to attachment + nosniff", async () => {
     const { base } = await harness({ assetsDir });
     const png = await call(base, "/a/shot.png");
     expect(png.headers.get("content-disposition")).toBe("inline");
     expect(png.headers.get("content-type")).toBe("image/png");
+    expect(png.headers.get("accept-ranges")).toBe("bytes");
+    const mp4 = await call(base, "/a/clip.mp4");
+    expect(mp4.headers.get("content-disposition")).toBe("inline");
+    expect(mp4.headers.get("content-type")).toBe("video/mp4");
+    expect(mp4.headers.get("accept-ranges")).toBe("bytes");
+    expect(await mp4.text()).toBe("0123456789");
     const svg = await call(base, "/a/diagram.svg");
     expect(svg.headers.get("content-disposition")).toBe('attachment; filename="diagram.svg"');
     expect(svg.headers.get("x-content-type-options")).toBe("nosniff");
@@ -957,6 +965,64 @@ describe("adapters/http/server assets and static UI", () => {
     expect((await call(base, "/a/page.html")).headers.get("content-disposition")).toMatch(/^attachment/);
     expect((await call(base, "/a/..%2Fsecret")).status).toBe(404);
     expect((await call(base, "/a/missing.png")).status).toBe(404);
+  });
+
+  it("supports HTTP Range scrubbing (206 Partial Content and 416 Range Not Satisfiable) on /a/:id", async () => {
+    const { base } = await harness({ assetsDir });
+    const first = await call(base, "/a/clip.mp4", { headers: { range: "bytes=0-3" } });
+    expect(first.status).toBe(206);
+    expect(first.headers.get("content-type")).toBe("video/mp4");
+    expect(first.headers.get("accept-ranges")).toBe("bytes");
+    expect(first.headers.get("content-range")).toBe("bytes 0-3/10");
+    expect(first.headers.get("content-disposition")).toBe("inline");
+    expect(await first.text()).toBe("0123");
+
+    const single = await call(base, "/a/clip.mp4", { headers: { range: "bytes=3-3" } });
+    expect(single.status).toBe(206);
+    expect(single.headers.get("content-range")).toBe("bytes 3-3/10");
+    expect(await single.text()).toBe("3");
+
+    const open = await call(base, "/a/clip.mp4", { headers: { range: "bytes=6-" } });
+    expect(open.status).toBe(206);
+    expect(open.headers.get("content-range")).toBe("bytes 6-9/10");
+    expect(await open.text()).toBe("6789");
+
+    const clamped = await call(base, "/a/clip.mp4", { headers: { range: "bytes=7-999" } });
+    expect(clamped.status).toBe(206);
+    expect(clamped.headers.get("content-range")).toBe("bytes 7-9/10");
+    expect(await clamped.text()).toBe("789");
+
+    const suffix = await call(base, "/a/clip.mp4", { headers: { range: "bytes=-3" } });
+    expect(suffix.status).toBe(206);
+    expect(suffix.headers.get("content-range")).toBe("bytes 7-9/10");
+    expect(await suffix.text()).toBe("789");
+
+    const hugeSuffix = await call(base, "/a/clip.mp4", { headers: { range: "bytes=-999" } });
+    expect(hugeSuffix.status).toBe(206);
+    expect(hugeSuffix.headers.get("content-range")).toBe("bytes 0-9/10");
+    expect(await hugeSuffix.text()).toBe("0123456789");
+
+    for (const invalid of [
+      "bytes=10-",
+      "bytes=5-3",
+      "bytes=-0",
+      "bytes=-",
+      "items=0-1",
+      "bytes=0-1, 2-3",
+      "xbytes=0-1",
+    ]) {
+      const bad = await call(base, "/a/clip.mp4", { headers: { range: invalid } });
+      expect(bad.status).toBe(416);
+      expect(bad.headers.get("content-range")).toBe("bytes */10");
+      expect(bad.headers.get("accept-ranges")).toBe("bytes");
+      expect(bad.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(await bad.text()).toBe("");
+    }
+    for (const emptyRangeHeader of ["bytes=0-0", "bytes=-1"]) {
+      const emptyRange = await call(base, "/a/empty.mp4", { headers: { range: emptyRangeHeader } });
+      expect(emptyRange.status).toBe(416);
+      expect(emptyRange.headers.get("content-range")).toBe("bytes */0");
+    }
   });
 
   it("404s assets when no assets directory is configured", async () => {
@@ -999,7 +1065,65 @@ describe("adapters/http/server assets and static UI", () => {
     expect(jpeg.url).toMatch(/\.jpeg$/);
   });
 
-  it("rejects non-raster, empty, and oversized uploads", async () => {
+  it("stores uploaded MP4, WebM, and MOV videos and serves them inline up to the video ceiling", async () => {
+    const uploads = mkdtempSync(join(tmpdir(), "desk-video-uploads-"));
+    const { base } = await harness({ assetsDir: uploads });
+    for (const [mimeType, ext, payload] of [
+      ["video/mp4", "mp4", "ftypmp42"],
+      ["video/webm", "webm", "webm-bytes"],
+      ["video/quicktime", "mov", "ftypqt"],
+    ] as const) {
+      const res = await call(base, "/v1/assets", {
+        method: "POST",
+        headers: { "content-type": `${mimeType}; codecs=avc1` },
+        body: payload,
+      });
+      expect(res.status).toBe(201);
+      const out = await bodyAs<{ id: string; url: string; mimeType: string; bytes: number }>(res);
+      expect(out).toEqual({
+        id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        url: `/a/${out.id}.${ext}`,
+        mimeType,
+        bytes: payload.length,
+      });
+      const served = await call(base, out.url);
+      expect(served.status).toBe(200);
+      expect(served.headers.get("content-type")).toBe(mimeType);
+      expect(served.headers.get("content-disposition")).toBe("inline");
+      expect(served.headers.get("accept-ranges")).toBe("bytes");
+      expect(await served.text()).toBe(payload);
+    }
+
+    const largeVideo = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "video/mp4" },
+      body: new Uint8Array(MAX_BODY_BYTES + 1),
+    });
+    expect(largeVideo.status).toBe(201);
+
+    const tooLargeVideo = await new Promise<{ status: number; body: string }>((done, fail) => {
+      const req = httpRequest(
+        `${base}/v1/assets`,
+        {
+          method: "POST",
+          headers: { "content-type": "video/mp4", "content-length": String(MAX_VIDEO_ASSET_BYTES + 1) },
+        },
+        (res) => {
+          const chunks: Array<Buffer> = [];
+          res.on("data", (c: Buffer) => chunks.push(c));
+          res.on("end", () => done({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+        },
+      );
+      req.on("error", fail);
+      req.end();
+    });
+    expect(tooLargeVideo.status).toBe(413);
+    expect(JSON.parse(tooLargeVideo.body)).toMatchObject({
+      error: { code: "payload_too_large", message: `request body exceeds ${MAX_VIDEO_ASSET_BYTES} bytes` },
+    });
+  });
+
+  it("rejects unsupported, empty, and oversized uploads", async () => {
     const { base } = await harness({ assetsDir });
     const svg = await call(base, "/v1/assets", {
       method: "POST",
@@ -1010,7 +1134,7 @@ describe("adapters/http/server assets and static UI", () => {
     expect(await bodyAs<ErrorBody>(svg)).toMatchObject({
       error: {
         code: "bad_request",
-        message: "upload a PNG, JPEG, GIF, WebP, or AVIF image",
+        message: "upload a PNG, JPEG, GIF, WebP, AVIF image or MP4, WebM, MOV video",
         issues: [{ path: "content-type", message: "unsupported asset type 'image/svg+xml'" }],
       },
     });
@@ -1026,6 +1150,12 @@ describe("adapters/http/server assets and static UI", () => {
     expect(await bodyAs<ErrorBody>(empty)).toMatchObject({
       error: { code: "bad_request", message: "asset upload is empty" },
     });
+    const exactLimit = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: new Uint8Array(MAX_BODY_BYTES),
+    });
+    expect(exactLimit.status).toBe(201);
     const huge = await call(base, "/v1/assets", {
       method: "POST",
       headers: { "content-type": "image/png" },

@@ -11,6 +11,7 @@ import {
   textToDiagramPrompt,
   toEmbedSrc,
   toWireShapes,
+  videoCardHtml,
   wireframePrompt,
 } from "./generate";
 
@@ -88,6 +89,13 @@ describe("web embed", () => {
     expect(html).not.toContain('"<x>"');
     expect(html).not.toMatch(/#[0-9a-f]{3,6}\b/i);
     expect(embedCardHtml("https://youtu.be/dQw4w9WgXcQ")).toContain('src="https://www.youtube.com/embed/dQw4w9WgXcQ"');
+  });
+
+  it("renders a clean HTML video player card with escaped attributes and theme tokens only", () => {
+    const html = videoCardHtml("/a/demo.mp4", 'OAuth "flow" <v1>');
+    expect(html).toContain('<video src="/a/demo.mp4" title="OAuth &#34;flow&#34; &#60;v1&#62;" controls playsinline preload="metadata"></video>');
+    expect(html).toContain("var(--desk-ground)");
+    expect(html).not.toMatch(/#[0-9a-f]{3,6}\b/i);
   });
 });
 

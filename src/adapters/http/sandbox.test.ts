@@ -134,6 +134,22 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
     expect(headless).toMatch(/^<html><head><meta charset="utf-8">.*<\/head><p>a<\/p><\/html><svg/s);
   });
 
+  it("rewrites root-relative /a/:id src and poster attributes in HTML cards onto mainOrigin", async () => {
+    const html = [
+      "<video src=\"/a/demo-1.mp4\" poster='/a/thumb_1.png' controls></video>",
+      '<video controls><source SRC = "/a/clip.webm" type="video/webm"></video>',
+      '<img src="/a/shot.avif" alt="shot">',
+      '<video src="https://example.com/a/remote.mp4"></video>',
+      "<p>path /a/demo-1.mp4 stays literal</p>",
+    ].join("");
+    const doc = await renderSandboxDocument(htmlCard(html), "night", MAIN);
+    expect(doc).toContain(`<video src="${MAIN}/a/demo-1.mp4" poster='${MAIN}/a/thumb_1.png' controls></video>`);
+    expect(doc).toContain(`<source SRC="${MAIN}/a/clip.webm" type="video/webm">`);
+    expect(doc).toContain(`<img src="${MAIN}/a/shot.avif" alt="shot">`);
+    expect(doc).toContain('<video src="https://example.com/a/remote.mp4"></video>');
+    expect(doc).toContain("<p>path /a/demo-1.mp4 stays literal</p>");
+  });
+
   it("renders Markdown cards as a styled article with Instrument Sans, never raw script", async () => {
     const doc = await renderSandboxDocument(htmlCard("# Hi\n\n<script>alert('x')</script>", "md"), "peach", MAIN);
     expect(doc).toContain('<article class="desk-md"><h1 data-markdown="h1">Hi</h1>');

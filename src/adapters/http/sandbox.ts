@@ -485,8 +485,17 @@ const injectIntoDocument = (html: string, head: string, body: string): string =>
 
 const RICH_KINDS: ReadonlySet<CardKind> = new Set(["md", "diff"]);
 
+const HTML_ASSET_ATTR_RE = /\b(src|poster)\s*=\s*(["'])(\/a\/[a-z0-9][a-z0-9_.-]{0,136})\2/gi;
+
+/** Rewrites root-relative `/a/:id` `src` and `poster` attributes in HTML cards onto Draugh's main origin. */
+const rewriteHtmlAssetUrls = (html: string, mainOrigin: string): string =>
+  html.replace(
+    HTML_ASSET_ATTR_RE,
+    (_match, attr: string, quote: string, path: string) => `${attr}=${quote}${mainOrigin}${path}${quote}`,
+  );
+
 const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<string> => {
-  if (card.kind === "html") return card.content;
+  if (card.kind === "html") return rewriteHtmlAssetUrls(card.content, mainOrigin);
   if (card.kind === "md") return renderMarkdownCard(card.content, mainOrigin);
   if (card.kind === "diff") return renderDiffCard(card.content);
   return `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
@@ -498,7 +507,7 @@ const richHead = (kind: CardKind): string =>
 
 /**
  * Full `/s/:id` document: palette variables, `#arrow` defs, and the parent bridge around the card. `mainOrigin`
- * rewrites Markdown `/a/:id` images onto Draugh's main origin, the only image host the sandbox CSP allows.
+ * rewrites HTML and Markdown `/a/:id` images and videos onto Draugh's main origin, the only asset host CSP allows.
  */
 export const renderSandboxDocument = async (
   card: SandboxCard,

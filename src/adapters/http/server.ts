@@ -52,7 +52,13 @@ import {
   type ProjectId,
   type WorkspaceHandlers,
 } from "../../domain/workspace.ts";
-import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, isSafeInlineMime } from "../../domain/limits.ts";
+import {
+  MAX_BODY_BYTES,
+  MAX_HOLD_CONNECTIONS,
+  assetBodyLimit,
+  assetExtensionForMime,
+  isSafeInlineMime,
+} from "../../domain/limits.ts";
 import type { BoardListView, CardDetailView } from "../../domain/views.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
 import {
@@ -245,17 +251,17 @@ const sendFailure = (res: ServerResponse, err: unknown): void => {
 
 // ── request parsing ─────────────────────────────────────────────────────────
 
-const tooLarge = (req: IncomingMessage): PayloadTooLargeError => {
+const tooLarge = (req: IncomingMessage, maxBytes: number): PayloadTooLargeError => {
   req.resume();
-  return new PayloadTooLargeError({ message: `request body exceeds ${MAX_BODY_BYTES} bytes` });
+  return new PayloadTooLargeError({ message: `request body exceeds ${maxBytes} bytes` });
 };
 
 const toBuffer = (chunk: unknown): Buffer => (Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
 
 const EMPTY_BYTES = Buffer.alloc(0);
 
-const readBytes = (req: IncomingMessage): Promise<Buffer> => {
-  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) return Promise.reject(tooLarge(req));
+const readBytes = (req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> => {
+  if (Number(req.headers["content-length"] ?? 0) > maxBytes) return Promise.reject(tooLarge(req, maxBytes));
   return new Promise((resolveBody, rejectBody) => {
     let first: Buffer | null = null;
     let rest: Array<Buffer> | null = null;
@@ -265,10 +271,10 @@ const readBytes = (req: IncomingMessage): Promise<Buffer> => {
       if (overflowed) return;
       const buf = toBuffer(chunk);
       size += buf.byteLength;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         overflowed = true;
         req.off("data", onData);
-        rejectBody(tooLarge(req));
+        rejectBody(tooLarge(req, maxBytes));
         return;
       }
       if (first === null) first = buf;
@@ -899,6 +905,7 @@ const MIME_BY_EXT = new Map([
   [".woff2", "font/woff2"],
   [".mp4", "video/mp4"],
   [".webm", "video/webm"],
+  [".mov", "video/quicktime"],
   [".pdf", "application/pdf"],
 ]);
 
@@ -953,17 +960,51 @@ const loadStaticCached = async (
 };
 
 const ASSET_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,127}(?:\.[a-z0-9]{1,8})?$/i;
+const BYTE_RANGE_RE = /^bytes=(\d*)-(\d*)$/;
 
-/** Raster images render inline; everything else downloads so uploaded HTML/SVG never runs same-origin. */
+type ByteRange = { readonly start: number; readonly end: number };
+
+const suffixRange = (suffix: number, total: number): ByteRange | null =>
+  suffix === 0 ? null : { start: Math.max(0, total - suffix), end: total - 1 };
+
+const parseByteRange = (raw: string, total: number): ByteRange | null => {
+  const match = BYTE_RANGE_RE.exec(raw);
+  if (match === null || total === 0) return null;
+  const [, startText, endText] = match;
+  if (startText === "") return suffixRange(Number(endText), total);
+  const start = Number(startText);
+  const end = endText === "" ? total - 1 : Math.min(Number(endText), total - 1);
+  return start <= end ? { start, end } : null;
+};
+
+/** Raster images and web videos render inline with byte-range scrubbing; everything else downloads as attachment. */
 const asset = async (ctx: AuthedCtx): Promise<void> => {
   const name = decodeParam(ctx.params["id"]);
   const root = ctx.caches.assetsRoot;
   const bytes = root === null || !ASSET_NAME_RE.test(name) ? null : await fileWithin(root, name);
   const body = orNotFound(bytes, `asset ${name} not found`);
   const mime = mimeOf(name);
-  sendBody(ctx.res, 200, mime, body, {
+  const baseHeaders = {
+    "Accept-Ranges": "bytes",
     "Content-Disposition": isSafeInlineMime(mime) ? "inline" : `attachment; filename="${name}"`,
     "Content-Security-Policy": "default-src 'none'; sandbox",
+  };
+  const rangeHeader = headerValue(ctx.req, "range");
+  if (rangeHeader === null) {
+    sendBody(ctx.res, 200, mime, body, baseHeaders);
+    return;
+  }
+  const range = parseByteRange(rangeHeader, body.byteLength);
+  if (range === null) {
+    sendBody(ctx.res, 416, "text/plain; charset=utf-8", "", {
+      ...baseHeaders,
+      "Content-Range": `bytes */${body.byteLength}`,
+    });
+    return;
+  }
+  sendBody(ctx.res, 206, mime, body.subarray(range.start, range.end + 1), {
+    ...baseHeaders,
+    "Content-Range": `bytes ${range.start}-${range.end}/${body.byteLength}`,
   });
 };
 
@@ -973,20 +1014,21 @@ const mimeEssence = (raw: string | null): string =>
     .trim()
     .toLowerCase();
 
-/** Raw raster bytes in, `<assetsDir>/<uuid>.<subtype>` out; non-raster types never land on disk. */
+/** Raw image or video bytes in, `<assetsDir>/<uuid>.<ext>` out; unsupported types never land on disk. */
 const uploadAsset = async (ctx: AuthedCtx): Promise<void> => {
   const root = orNotFound(ctx.caches.assetsRoot, "asset uploads are not configured");
   const mimeType = mimeEssence(headerValue(ctx.req, "content-type"));
-  if (!isSafeInlineMime(mimeType)) {
+  const ext = assetExtensionForMime(mimeType);
+  if (ext === null) {
     throw new BadRequestError({
-      message: "upload a PNG, JPEG, GIF, WebP, or AVIF image",
+      message: "upload a PNG, JPEG, GIF, WebP, AVIF image or MP4, WebM, MOV video",
       issues: [{ path: "content-type", message: `unsupported asset type '${mimeType}'` }],
     });
   }
-  const bytes = await readBytes(ctx.req);
+  const bytes = await readBytes(ctx.req, assetBodyLimit(mimeType));
   if (bytes.byteLength === 0) throw new BadRequestError({ message: "asset upload is empty", issues: [] });
   const id = randomUUID();
-  const name = `${id}.${mimeType.slice("image/".length)}`;
+  const name = `${id}.${ext}`;
   await mkdir(root, { recursive: true });
   await writeFile(join(root, name), bytes);
   sendJson(ctx.res, 201, { id, url: `/a/${name}`, mimeType, bytes: bytes.byteLength });

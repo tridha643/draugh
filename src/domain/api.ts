@@ -683,8 +683,18 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/stream": { get: op("read", "SSE event stream resumable with since or Last-Event-ID") },
     "/v1/webhooks": { post: op("webhooks", "Register a tailnet-only HMAC-SHA256 webhook for mark.created") },
     "/v1/webhooks/{id}": { delete: op("webhooks", "Remove a registered webhook") },
-    "/v1/assets": { post: op("write", "Upload raw PNG, JPEG, GIF, WebP, or AVIF bytes; returns the /a/{id} URL") },
-    "/a/{id}": { get: op("read", "Uploaded asset; raster images inline, everything else attachment + nosniff") },
+    "/v1/assets": {
+      post: op(
+        "write",
+        "Upload raw PNG, JPEG, GIF, WebP, AVIF image (<= 16 MiB) or MP4, WebM, MOV video (<= 64 MiB); returns the /a/{id} URL",
+      ),
+    },
+    "/a/{id}": {
+      get: op(
+        "read",
+        "Uploaded asset with HTTP Range support; images and videos inline, everything else attachment + nosniff",
+      ),
+    },
   },
 });
 
@@ -716,6 +726,7 @@ ${UNTRUSTED_CONTENT_FENCE}
   - 422 design_lint_failed: fix every issues[] entry ({rule, message, fix}), or pass skipDesignLint: true when uploading T3 Code html_render or external HTML artifacts as-is. warnings[] on a 200 are soft findings to tighten.
 - Card size budgets (GET /guide has the full list): omit frame.h to auto-fit height. md 560px wide, 140-880px, <= 160 lines / 12,000 chars, tables <= 5 columns, Mermaid must parse and stay within 1.35x frame.w; diff 680px wide, 140-760px, <= 250 lines; html 640px wide, 160-1400px, no vh heights, no position: fixed.
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once.
+- POST /v1/assets accepts raw PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB) and MP4, WebM, MOV videos (<= 64 MiB), returning /a/{id}; embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
 
 ## Boards
@@ -785,7 +796,7 @@ Omit frame.h (or pass heightMode "auto") and the card height follows its content
 - md: 560px wide, 140-880px tall. Aim for <= 45 lines, one concept per card (md-soft-length warns past 45 lines or 2,400 chars). Errors: md-too-long (> 160 lines or > 12,000 chars; trim first, then split into at most 2 linked cards within the card budget), md-table-too-wide (> 5 columns).
 - Mermaid in md: every fence must parse (mermaid-syntax) and render at most 1.35x frame.w wide (mermaid-too-wide; switch to flowchart TD, shorten labels, or widen frame.w). LR chains over 4 edges warn (mermaid-wide-lr).
 - diff: 680px wide, 140-760px tall. Aim for <= 60 lines and <= 2 files (diff-soft-length warns past that). Error: diff-too-long (> 250 lines or > 20,000 chars; split per file or hunk).
-- html: 640px wide, 160-1400px tall; no line cap. An explicit frame.h is fixed. Keep content in normal flow.
+- html: 640px wide, 160-1400px tall; no line cap. An explicit frame.h is fixed. Keep content in normal flow. Embed uploaded recordings with POST /v1/assets (video/mp4, video/webm, video/quicktime up to 64 MiB) and <video src="/a/..." controls playsinline>; the sandbox rewrites root-relative /a/ src and poster URLs onto Draugh's main origin and serves HTTP byte ranges for scrubbing.
 - x-post: 440px wide, up to 680px. image: aspect-matched, longest side <= 560px.
 - Read frames from board_snapshot before placing siblings so auto-grown cards never overlap.
 
