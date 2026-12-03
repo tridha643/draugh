@@ -18,14 +18,14 @@ export interface PinSpec {
 /** Always on the dock beside Select, so the ⋮ menu never repeats them. */
 export const CORE_PINS: readonly PinSpec[] = [
   { id: "pen", icon: "pen", label: "Pen", key: "P", tool: "pen" },
-  { id: "arrow", icon: "arrow", label: "Arrow", key: "5", tool: "arrow" },
+  { id: "arrow", icon: "arrow", label: "Arrow", key: "A", tool: "arrow" },
   { id: "note", icon: "note", label: "Note", key: "N", tool: "note" },
 ];
 
 const TOOL_PINS: readonly PinSpec[] = [
   { id: "hand", icon: "hand", label: "Hand", key: "H", tool: "hand" },
   { id: "rect", icon: "rect", label: "Rectangle", key: "R", tool: "rect" },
-  { id: "diamond", icon: "diamond", label: "Diamond", key: "3", tool: "diamond" },
+  { id: "diamond", icon: "diamond", label: "Diamond", key: "D", tool: "diamond" },
   { id: "oval", icon: "oval", label: "Oval", key: "O", tool: "oval" },
   { id: "line", icon: "line", label: "Line", key: "L", tool: "line" },
   { id: "text", icon: "text", label: "Text", key: "T", tool: "text" },
