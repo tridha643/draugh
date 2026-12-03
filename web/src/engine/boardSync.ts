@@ -28,6 +28,7 @@ import type {
   Palette,
   Point,
   RoughKind,
+  SectionAnchor,
   SnapAnchor,
   XMedia,
   XPost,
@@ -318,15 +319,34 @@ const isPoint = (v: unknown): v is Point => isObj(v) && isFiniteNum(v.x) && isFi
 const ifStr = <K extends string>(k: K, v: unknown) => (typeof v === "string" ? ({ [k]: v } as Record<K, string>) : {});
 const ifNum = <K extends string>(k: K, v: unknown) => (isFiniteNum(v) ? ({ [k]: v } as Record<K, number>) : {});
 
+/** A well-formed DOM section anchor, or null when malformed. */
+function toSectionAnchor(v: unknown): SectionAnchor | null {
+  if (!isObj(v) || typeof v.selector !== "string" || !v.selector) return null;
+  if (![v.offsetX, v.offsetY, v.fallbackDocX, v.fallbackDocY].every(isFiniteNum)) return null;
+  const snippet = typeof v.textSnippet === "string" && v.textSnippet ? { textSnippet: v.textSnippet } : {};
+  return {
+    selector: v.selector,
+    ...snippet,
+    offsetX: v.offsetX as number,
+    offsetY: v.offsetY as number,
+    fallbackDocX: v.fallbackDocX as number,
+    fallbackDocY: v.fallbackDocY as number,
+  };
+}
+
 /** Optional fields every ink shape shares; invalid values are dropped. */
-const inkExtras = (v: Loose) => ({
-  ...ifStr("markId", v.markId),
-  ...ifStr("cardId", v.cardId),
-  ...ifNum("rotation", v.rotation),
-  ...ifStr("color", v.color),
-  ...ifNum("strokeWidth", v.strokeWidth),
-  ...ifNum("opacity", v.opacity),
-});
+const inkExtras = (v: Loose) => {
+  const anchor = toSectionAnchor(v.sectionAnchor);
+  return {
+    ...ifStr("markId", v.markId),
+    ...ifStr("cardId", v.cardId),
+    ...(anchor ? { sectionAnchor: anchor } : {}),
+    ...ifNum("rotation", v.rotation),
+    ...ifStr("color", v.color),
+    ...ifNum("strokeWidth", v.strokeWidth),
+    ...ifNum("opacity", v.opacity),
+  };
+};
 
 /** A well-formed endpoint binding, or null; unknown target kinds or anchors are dropped. */
 function toBinding(v: unknown): ArrowBinding | null {

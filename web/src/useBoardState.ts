@@ -18,7 +18,7 @@ import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
 import { postPalette } from "./primitives/ArtifactCard";
-import { PALETTES, type Board, type Card, type ConnectionStatus, type Mark, type Palette } from "./types";
+import { PALETTES, type Board, type Card, type ConnectionStatus, type Mark, type Palette, type SectionAnchor } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
@@ -241,6 +241,21 @@ export function useBoardState(
     setHistory(n);
     syncFrames(h.present, n.present);
   }, [setHistory, syncFrames]);
+
+  /** Upgrades a shape's resolved DOM section anchor in place without adding a second undo step. */
+  const patchShapeAnchor = useCallback(
+    (shapeId: string, cardId: string, sectionAnchor: SectionAnchor) => {
+      const h = historyRef.current;
+      if (!h.present.ink.some((s) => s.id === shapeId && s.cardId === cardId)) return;
+      const nextPresent: Board = {
+        ...h.present,
+        ink: h.present.ink.map((s) => (s.id === shapeId && s.cardId === cardId ? { ...s, sectionAnchor } : s)),
+      };
+      setHistory({ ...h, present: nextPresent });
+      scheduleCanvas(nextPresent);
+    },
+    [scheduleCanvas, setHistory],
+  );
 
   const step = useCallback((dir: "undo" | "redo") => {
     const h = historyRef.current;
@@ -555,6 +570,7 @@ export function useBoardState(
     draft: () => draftRef.current,
     setDraft,
     commitBoard,
+    patchShapeAnchor,
     undo: () => step("undo"),
     redo: () => step("redo"),
     canUndo: canUndo(history),

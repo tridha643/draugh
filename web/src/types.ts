@@ -159,11 +159,26 @@ export interface Mark {
 
 export type InkPoint = readonly [number, number, number];
 
+/**
+ * DOM section inside a card's sandboxed document that an ink shape is anchored to.
+ * `offsetX`/`offsetY` place the shape's bounds top-left relative to the element's top-left;
+ * `fallbackDocX`/`fallbackDocY` preserve document-space coordinates if the element is removed.
+ */
+export interface SectionAnchor {
+  readonly selector: string;
+  readonly textSnippet?: string;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly fallbackDocX: number;
+  readonly fallbackDocY: number;
+}
+
 interface InkBase {
   readonly id: string;
   readonly seed: number;
   readonly markId?: string;
   readonly cardId?: string;
+  readonly sectionAnchor?: SectionAnchor;
   /** Radians, clockwise, around the shape's own bounds center. */
   readonly rotation?: number;
   /** CSS color; absent means the layer's red-pen ink. */

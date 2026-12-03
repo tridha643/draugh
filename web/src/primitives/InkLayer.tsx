@@ -7,7 +7,7 @@ import { primitiveToInk } from "../engine/agentCanvas";
 import { leaderPath, noteTargetBounds, type TargetLookup } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
 import { arrowHeadLength, arrowTangentFrom, curveControl, elbowPoints, isLineShape, lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths } from "../engine/rigging";
-import type { AgentPrimitive, Bounds, InkPoint, InkShape, Mark, Point } from "../types";
+import type { AgentPrimitive, Bounds, Frame, InkPoint, InkShape, Mark, Point } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
@@ -232,13 +232,18 @@ interface InkLayerProps {
   readonly marks: readonly Mark[];
   /** Bounds of every object a note can pin to; each anchored note draws a dashed leader to its object. */
   readonly targets: TargetLookup;
+  /** Card frames used to clip section-anchored shapes cleanly to their host card's viewport. */
+  readonly cardFrames?: ReadonlyMap<string, Frame>;
 }
+
+/** Stable SVG `<clipPath>` id for one card's anchored ink group. */
+const cardClipId = (cardId: string): string => `ink-clip-${cardId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
 /**
  * Memoized committed human red-pen layer. Lives inside the world transform and stacks above every live card.
  * Completely isolated from the live active stroke overlay so drawing never re-renders or re-diffs existing shapes.
  */
-export const InkLayer = memo(function InkLayer({ ink, marks, targets }: InkLayerProps): ReactElement {
+export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames }: InkLayerProps): ReactElement {
   const hidden = useMemo(() => {
     const set = new Set<string>();
     for (const m of marks) {
@@ -247,14 +252,54 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets }: InkLayer
     return set;
   }, [marks]);
 
+  const { free, byCard } = useMemo(() => {
+    const freeList: InkShape[] = [];
+    const grouped = new Map<string, InkShape[]>();
+    for (const s of ink) {
+      if (s.markId && hidden.has(s.markId)) continue;
+      if (s.cardId && s.sectionAnchor && cardFrames?.has(s.cardId)) {
+        const list = grouped.get(s.cardId);
+        if (list) list.push(s);
+        else grouped.set(s.cardId, [s]);
+      } else {
+        freeList.push(s);
+      }
+    }
+    return { free: freeList, byCard: grouped };
+  }, [ink, hidden, cardFrames]);
+
   return (
     <svg className="layer layer--ink" aria-hidden="true">
+      {byCard.size > 0 && cardFrames && (
+        <defs>
+          {[...byCard.keys()].map((cardId) => {
+            const f = cardFrames.get(cardId);
+            if (!f) return null;
+            return (
+              <clipPath key={cardId} id={cardClipId(cardId)}>
+                <rect x={f.x} y={f.y} width={f.w} height={f.h} rx={3} />
+              </clipPath>
+            );
+          })}
+        </defs>
+      )}
       {marks.map((m) => {
         const box = m.note && m.status !== "resolved" ? noteTargetBounds(m, targets) : null;
         if (!box || !m.note) return null;
         return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} className="note-leader" d={leaderPath(box, m.note)} />;
       })}
-      {ink.map((s) => (s.markId && hidden.has(s.markId) ? null : <InkShapeView key={s.id} shape={s} />))}
+      {[...byCard.entries()].map(([cardId, shapes]) => (
+        <g key={`card-ink-${cardId}`} data-card-ink-group={cardId}>
+          <g clipPath={`url(#${cardClipId(cardId)})`}>
+            {shapes.map((s) => (
+              <InkShapeView key={s.id} shape={s} />
+            ))}
+          </g>
+        </g>
+      ))}
+      {free.map((s) => (
+        <InkShapeView key={s.id} shape={s} />
+      ))}
     </svg>
   );
 });

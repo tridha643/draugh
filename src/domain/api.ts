@@ -29,6 +29,7 @@ import {
   Point,
   RoughShape,
   Scope,
+  SectionAnchor,
   Seq,
   ShapeId,
 } from "./board.ts";
@@ -299,6 +300,7 @@ const ShapePatch = Schema.Struct({
   curve: Schema.optionalKey(Schema.NullOr(Point)),
   startBinding: Schema.optionalKey(Schema.NullOr(ArrowBinding)),
   endBinding: Schema.optionalKey(Schema.NullOr(ArrowBinding)),
+  sectionAnchor: Schema.optionalKey(Schema.NullOr(SectionAnchor)),
   color: CanvasShapeBase.color,
   strokeWidth: CanvasShapeBase.strokeWidth,
   opacity: CanvasShapeBase.opacity,
