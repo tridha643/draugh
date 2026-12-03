@@ -709,7 +709,7 @@ ${UNTRUSTED_CONTENT_FENCE}
 ## Work loop
 - GET /v1/board for card metadata, edges, and open marks. Bodies are omitted.
 - GET /v1/marks?status=open&since=<seq> between turns; GET /v1/marks/{id}/crop.png to see the markup.
-- GET /guide before you author any HTML card.
+- GET /guide before you author any card or lay out a board. Card budget: open with 1-3 cards, keep a board <= 6; at 7+ revise or merge an existing card, draw on the canvas, or POST /v1/boards for a separate topic.
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key.
   - 409 conflict: re-read the card and retry with the current baseVersion.
@@ -734,6 +734,20 @@ ${UNTRUSTED_CONTENT_FENCE}
 export const DESIGN_GUIDE_MARKDOWN = `# Draugh card guide (tri-site + void)
 
 ${UNTRUSTED_CONTENT_FENCE}
+
+## Card budget (decide this before you create a card)
+A board is read at a glance. Count the cards in board_snapshot before every create.
+- Budget: open a board with 1-3 cards. Keep a board at <= 6 cards. At 7, stop adding: the next create is paired with a revise, a merge, or a move to a new board.
+- Answer first: card 01 carries the conclusion or overview and stands alone. Every later card holds something the human will mark up separately.
+- Pick the lightest move that works, in this order:
+  1. Revise: the change corrects, extends, or answers a mark on an existing card -> write_card on that card with baseVersion. History keeps the old version.
+  2. Merge: points share one subject, or each would run under ~15 lines -> one card with sections. Cards the human always reads together are one card.
+  3. Draw: the content is a relationship, flow, grouping, label, or callout between things already on the board -> mutate_canvas shapes, arrows, text, or a frame. A caption of <= 2 sentences is canvas text.
+  4. Fork: the human asked to compare alternatives -> fork_card, 2-3 variants at most.
+  5. New card: a distinct artifact the human reviews on its own (a design, a diff, a spec section), and the board stays <= 6.
+  6. New board: a separate topic, or a breakdown past the budget -> create_board with one overview card, plus a one-line canvas text pointer on the original board.
+- Depth on request: appendices, exhaustive option lists, per-file breakdowns, and raw data wait until the human asks. Offer them in one closing line on the overview card ("Deeper: rollout plan, per-endpoint latency"). When the human asks for a full breakdown, the budget rises to 10 on a dedicated board, laid out as one spine.
+- Before you end a turn, re-count. At 7+ cards, say in your reply which cards you merged and why each remaining card stands alone.
 
 ## Palettes
 The sandbox injects the active palette as CSS variables. Use var(--token); never hardcode hex outside :root.
@@ -767,7 +781,7 @@ The sandbox injects the active palette as CSS variables. Use var(--token); never
 
 ## Card sizing and length budgets (every kind)
 Omit frame.h (or pass heightMode "auto") and the card height follows its content inside its envelope. Width never changes on its own.
-- md: 560px wide, 140-880px tall. Aim for <= 45 lines, one concept per card (md-soft-length warns past 45 lines or 2,400 chars). Errors: md-too-long (> 160 lines or > 12,000 chars; split into linked cards), md-table-too-wide (> 5 columns).
+- md: 560px wide, 140-880px tall. Aim for <= 45 lines, one concept per card (md-soft-length warns past 45 lines or 2,400 chars). Errors: md-too-long (> 160 lines or > 12,000 chars; trim first, then split into at most 2 linked cards within the card budget), md-table-too-wide (> 5 columns).
 - Mermaid in md: every fence must parse (mermaid-syntax) and render at most 1.35x frame.w wide (mermaid-too-wide; switch to flowchart TD, shorten labels, or widen frame.w). LR chains over 4 edges warn (mermaid-wide-lr).
 - diff: 680px wide, 140-760px tall. Aim for <= 60 lines and <= 2 files (diff-soft-length warns past that). Error: diff-too-long (> 250 lines or > 20,000 chars; split per file or hunk).
 - html: 640px wide, 160-1400px tall; no line cap. An explicit frame.h is fixed. Keep content in normal flow.

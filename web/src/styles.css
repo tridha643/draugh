@@ -1892,9 +1892,12 @@ h4.x-md__heading {
 /* ── branch focus highlight, search-to-dim, and Deep Dive card picker ─────── */
 
 .card {
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 120ms var(--ease-out);
 }
-/* Gentle editorial recession on explicit single-card focus; stays fully legible side-by-side. */
+/* Gentle editorial recession on explicit single-card focus; 80ms delay prevents branch flicker during rapid taps. */
+.card[data-dim] {
+  transition: opacity 180ms var(--ease-out) 80ms;
+}
 .card[data-dim="branch"] {
   opacity: 0.72;
 }
@@ -1902,7 +1905,7 @@ h4.x-md__heading {
   opacity: 0.16;
 }
 .layer--lineage g {
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), stroke 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 120ms var(--ease-out);
 }
 .layer--lineage g[data-active="branch"] {
   stroke: color-mix(in srgb, var(--accent) 76%, var(--lineage));

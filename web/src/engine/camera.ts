@@ -124,31 +124,68 @@ export function criticallyDampedGlide(t: number): number {
   return (1 - (1 + GLIDE_K * clamped) * Math.exp(-GLIDE_K * clamped)) / GLIDE_NORM;
 }
 
+/** Natural frequency (rad/s) for critically damped keyboard card-switching glides (99% at ~302ms). */
+export const GLIDE_OMEGA_KEY = 22;
+/** Calmer natural frequency (rad/s) for agent focus, search jumps, and tidy-tree framing (99% at ~474ms). */
+export const GLIDE_OMEGA_AUTO = 14;
+
+/** Camera spring velocity in world center px/s (`vx`, `vy`) and log-zoom/s (`vz`). */
+export interface GlideVelocity {
+  readonly vx: number;
+  readonly vy: number;
+  readonly vz: number;
+}
+
+export const ZERO_GLIDE_VELOCITY: GlideVelocity = { vx: 0, vy: 0, vz: 0 };
+
+/** Rounds camera screen translation onto the device pixel grid so text lands crisp at rest. */
+export function snapCameraToDpr(cam: Camera, dpr = 1): Camera {
+  const scale = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  return { x: Math.round(cam.x * scale) / scale, y: Math.round(cam.y * scale) / scale, z: cam.z };
+}
+
+/** Exact analytical critically damped spring step (ζ = 1); unconditionally stable at any positive `dt`. */
+function stepCriticalAxis(pos: number, vel: number, goal: number, omega: number, dt: number, exp: number): readonly [number, number] {
+  const disp = pos - goal;
+  const n = (vel + omega * disp) * dt;
+  return [goal + (disp + n) * exp, (vel - omega * n) * exp];
+}
+
 /**
- * One frame-rate-independent log-space camera step toward `target`.
- * Interpolating zoom in log space and world center exponentially allows seamless mid-flight retargeting
- * when stepping rapidly across cards with WASD or arrow keys.
+ * One frame-rate-independent critically damped spring step in world-center + log-zoom space.
+ * Preserving velocity across mid-flight retargets eliminates frame-1 launch spikes and keeps rapid
+ * WASD / Arrow card switching continuous and overshoot-free.
  */
-export function stepLogCamera(
+export function stepSpringCamera(
   current: Camera,
+  velocity: GlideVelocity,
   target: Camera,
   viewport: Viewport,
   dtSec: number,
-  rate = 11,
-): { readonly camera: Camera; readonly settled: boolean } {
-  const dt = Math.max(0, Math.min(0.05, dtSec));
-  const k = 1 - Math.exp(-dt * rate);
+  omega = GLIDE_OMEGA_KEY,
+): { readonly camera: Camera; readonly velocity: GlideVelocity; readonly settled: boolean } {
+  const dt = Math.max(0, Math.min(1 / 30, dtSec));
+  const exp = Math.exp(-omega * dt);
   const mid = { x: viewport.w / 2, y: viewport.h / 2 };
   const c0 = screenToWorld(current, mid);
   const c1 = screenToWorld(target, mid);
-  const z = clampZoom(Math.exp(Math.log(current.z) + (Math.log(target.z) - Math.log(current.z)) * k));
-  const cx = c0.x + (c1.x - c0.x) * k;
-  const cy = c0.y + (c1.y - c0.y) * k;
-  const settled =
-    Math.abs(target.z - z) / Math.max(MIN_ZOOM, target.z) < 0.0015 &&
-    Math.hypot(c1.x - cx, c1.y - cy) * z < 0.4;
-  if (settled) return { camera: target, settled: true };
-  return { camera: { x: mid.x - cx * z, y: mid.y - cy * z, z }, settled: false };
+  const lnZ0 = Math.log(Math.max(MIN_ZOOM, current.z));
+  const lnZ1 = Math.log(Math.max(MIN_ZOOM, target.z));
+
+  const [cx, vx] = stepCriticalAxis(c0.x, velocity.vx, c1.x, omega, dt, exp);
+  const [cy, vy] = stepCriticalAxis(c0.y, velocity.vy, c1.y, omega, dt, exp);
+  const [lnZ, vz] = stepCriticalAxis(lnZ0, velocity.vz, lnZ1, omega, dt, exp);
+
+  const z = clampZoom(Math.exp(lnZ));
+  const errPx = Math.hypot(c1.x - cx, c1.y - cy) * z;
+  const speedPx = Math.hypot(vx, vy) * z;
+  const settled = errPx < 0.5 && speedPx < 30 && Math.abs(lnZ1 - lnZ) < 0.0005 && Math.abs(vz) < 0.01;
+  if (settled) return { camera: target, velocity: ZERO_GLIDE_VELOCITY, settled: true };
+  return {
+    camera: { x: mid.x - cx * z, y: mid.y - cy * z, z },
+    velocity: { vx, vy, vz },
+    settled: false,
+  };
 }
 
 export function visibleWorld(cam: Camera, viewport: Viewport): Bounds {

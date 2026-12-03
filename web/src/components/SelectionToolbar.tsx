@@ -242,8 +242,8 @@ function noteGroups(tone: MarkTone, onTone: (tone: MarkTone) => void, onResolve:
 }
 
 const CSS = `
-.rig-tb-anchor { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; transition: opacity 140ms var(--ease-out); }
-.rig-tb-anchor[data-interacting] { opacity: 0; transition-duration: 90ms; }
+.rig-tb-anchor { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; transition: opacity 120ms var(--ease-out); }
+.rig-tb-anchor[data-interacting] { opacity: 0; transition-duration: 0ms; }
 .rig-tb-anchor[data-interacting] .rig-tb { pointer-events: none; }
 .rig-tb {
   display: flex; align-items: center; gap: 2px; padding: var(--overlay-pad, 4px);

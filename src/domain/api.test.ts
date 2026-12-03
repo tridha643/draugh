@@ -366,6 +366,9 @@ describe("domain/api", () => {
     expect(triSite.toSorted()).toEqual(Object.keys(rules.rules).toSorted());
     expect(DESIGN_RULE_IDS).toHaveLength(triSite.length + contractRules.size);
     for (const rule of DESIGN_RULE_IDS) expect(DESIGN_GUIDE_MARKDOWN).toContain(rule);
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card budget");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("<= 6 cards");
+    expect(LLMS_TXT_CONTENT).toContain("Card budget");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Freeform Excalidraw canvas drawing");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("mutate_canvas");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("startBinding");
