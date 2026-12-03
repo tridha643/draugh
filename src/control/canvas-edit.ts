@@ -94,7 +94,7 @@ const SHARED_PATCH_KEYS: ReadonlySet<string> = new Set([
 ]);
 const FAMILY_PATCH_KEYS = {
   stroke: new Set(["size"]),
-  text: new Set(["x", "y", "text", "size"]),
+  text: new Set(["x", "y", "text", "size", "fontFamily"]),
   rough: new Set([
     "x1",
     "y1",

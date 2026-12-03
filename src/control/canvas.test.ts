@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   agentCaller,
@@ -10,7 +10,7 @@ import {
   makeFakeGitStore,
   makeMark,
 } from "../../test/fakes.ts";
-import type { Caller } from "../domain/api.ts";
+import { CanvasDrawRequest, MutateCanvasRequest, type Caller } from "../domain/api.ts";
 import { AGENT_COLOR, type CanvasFrame, type CanvasShape } from "../domain/board.ts";
 import { shapeSeed } from "../domain/canvas.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
@@ -32,6 +32,7 @@ const harness = (
   return { git, bus, run, fail };
 };
 
+const textPrimitive = { kind: "text", x: 0, y: 0, w: 10, h: 10, text: "t" };
 const readOnly: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
 const noScopes: Caller = { kind: "agent", instance: iid("nobody@vps-1"), scopes: new Set() };
 
@@ -188,6 +189,35 @@ describe("control/canvas drawCanvas", () => {
       ["canvas.updated", null, null],
       ["canvas.updated", null, null],
     ]);
+  });
+
+  it("keeps a text primitive's fontFamily and rejects unknown families", async () => {
+    const { run, git } = harness();
+    const out = await run(
+      drawCanvas(
+        {
+          primitives: [
+            { id: "t1", kind: "text", x: 0, y: 0, w: 120, h: 20, text: "Hand", fontFamily: "excalidraw" },
+            { id: "t2", kind: "text", x: 0, y: 40, w: 120, h: 20, text: "Code", fontFamily: "mono" },
+            { id: "t3", kind: "text", x: 0, y: 80, w: 120, h: 20, text: "Default" },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    expect(out.primitives.map((p) => [p.id, p.fontFamily])).toEqual([
+      ["t1", "excalidraw"],
+      ["t2", "mono"],
+      ["t3", undefined],
+    ]);
+    expect(out.primitives[2]).not.toHaveProperty("fontFamily");
+    expect((await run(git.shape.snapshot())).agentPrimitives).toEqual(out.primitives);
+    expect(
+      Schema.decodeUnknownExit(CanvasDrawRequest)({ primitives: [{ ...textPrimitive, fontFamily: "comic" }] })._tag,
+    ).toBe("Failure");
+    expect(
+      Schema.decodeUnknownExit(CanvasDrawRequest)({ primitives: [{ ...textPrimitive, fontFamily: "sans" }] })._tag,
+    ).toBe("Success");
   });
 
   it("clears selected ids or everything, and 403s without write", async () => {
@@ -489,6 +519,80 @@ describe("control/canvas mutateCanvas", () => {
       { id: "t", seed: 1, kind: "text", x: 4, y: 5, text: "label", size: 20 },
       { id: "r", seed: 1, kind: "rect", x1: 2, y1: 3, x2: 4, y2: 5, fillStyle: "solid" },
     ]);
+  });
+
+  it("upserts, patches, and replaces a text shape's fontFamily", async () => {
+    const { run, fail, git } = harness();
+    const created = await run(
+      mutateCanvas(
+        {
+          upsertShapes: [
+            { id: "t1", kind: "text", x: 0, y: 20, text: "Sketch", size: 20, fontFamily: "excalidraw" },
+            { id: "t2", kind: "text", x: 0, y: 60, text: "Plain", size: 16 },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    expect(created.ink.map((s) => [s.id, s.kind === "text" ? s.fontFamily : null])).toEqual([
+      ["t1", "excalidraw"],
+      ["t2", undefined],
+    ]);
+    const patched = await run(
+      mutateCanvas(
+        {
+          patchShapes: [
+            { id: "t1", fontFamily: "mono" },
+            { id: "t2", fontFamily: "sans", dx: 5 },
+          ],
+        },
+        humanCaller,
+      ),
+    );
+    expect(patched.ink).toEqual([
+      {
+        id: "t1",
+        seed: shapeSeed("t1"),
+        kind: "text",
+        x: 0,
+        y: 20,
+        text: "Sketch",
+        size: 20,
+        fontFamily: "mono",
+        color: AGENT_COLOR,
+      },
+      {
+        id: "t2",
+        seed: shapeSeed("t2"),
+        kind: "text",
+        x: 5,
+        y: 60,
+        text: "Plain",
+        size: 16,
+        fontFamily: "sans",
+        color: AGENT_COLOR,
+      },
+    ]);
+    const replaced = await run(
+      mutateCanvas({ upsertShapes: [{ id: "t1", kind: "text", x: 0, y: 20, text: "Sketch", size: 20 }] }, humanCaller),
+    );
+    expect(replaced.ink[0]).not.toHaveProperty("fontFamily");
+    expect((await run(git.shape.snapshot())).canvasShapes).toEqual(replaced.ink);
+    expect(
+      (await fail(mutateCanvas({ patchShapes: [{ id: "t1", fontFamily: "sans", x1: 1 }] }, humanCaller))).message,
+    ).toBe("shape t1 is a text; x1 does not apply");
+  });
+
+  it("rejects fontFamily on non-text shapes and unknown families", async () => {
+    const { fail } = harness({ canvasShapes: [rect("r", 0, 0, 1, 1)] });
+    expect((await fail(mutateCanvas({ patchShapes: [{ id: "r", fontFamily: "mono" }] }, humanCaller))).message).toBe(
+      "shape r is a rect; fontFamily does not apply",
+    );
+    const decode = Schema.decodeUnknownExit(MutateCanvasRequest);
+    expect(decode({ patchShapes: [{ id: "r", fontFamily: "serif" }] })._tag).toBe("Failure");
+    expect(decode({ upsertShapes: [{ kind: "text", x: 0, y: 0, text: "x", size: 9, fontFamily: "serif" }] })._tag).toBe(
+      "Failure",
+    );
   });
 
   it("404s on patches to unknown shapes or frames", async () => {

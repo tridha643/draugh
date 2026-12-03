@@ -19,7 +19,7 @@ export function primitiveToInk(p: AgentPrimitive): InkShape | null {
   if (p.kind === "frame") return null;
   if (p.kind === "text") {
     const size = textSize(p.h);
-    return { ...base, kind: "text", x: p.x, y: p.y + size, text: p.text ?? "", size };
+    return { ...base, kind: "text", x: p.x, y: p.y + size, text: p.text ?? "", size, ...(p.fontFamily ? { fontFamily: p.fontFamily } : {}) };
   }
   return {
     ...base,

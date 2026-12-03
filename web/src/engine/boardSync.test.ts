@@ -16,6 +16,7 @@ import {
   parseStreamMessage,
   removeCards,
   toInkShape,
+  toPrimitive,
   toMark,
   toXPost,
 } from "./boardSync";
@@ -120,6 +121,18 @@ describe("boardSync", () => {
     expect(board.ink).toEqual([arrow, stroke, text]);
     expect(board.frames).toEqual([{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 100, h: 50 }]);
     expect(toInkShape({ ...arrow, routing: "zigzag", strokeStyle: 3, curve: { x: 1 } })).not.toHaveProperty("routing");
+  });
+
+  it("keeps a known text fontFamily on ink and agent primitives and drops unknown ones", () => {
+    const text = { id: "t1", kind: "text", seed: 3, x: 1, y: 2, text: "Hand", size: 20 };
+    for (const fontFamily of ["excalidraw", "sans", "mono"] as const) {
+      expect(toInkShape({ ...text, fontFamily })).toEqual({ ...text, fontFamily });
+      expect(toPrimitive({ id: "p1", kind: "text", fontFamily })).toMatchObject({ fontFamily });
+    }
+    expect(toInkShape({ ...text, fontFamily: "comic" })).toEqual(text);
+    expect(toInkShape({ ...text, fontFamily: 3 })).not.toHaveProperty("fontFamily");
+    expect(toPrimitive({ id: "p1", kind: "text", fontFamily: "serif" })).not.toHaveProperty("fontFamily");
+    expect(normalizeBoard({ ink: [{ ...text, fontFamily: "mono" }] }).board.ink).toEqual([{ ...text, fontFamily: "mono" }]);
   });
 
   it("round-trips arrow endpoint bindings and drops malformed ones", () => {

@@ -647,7 +647,7 @@ const canvasDrawTool = defineBoardTool({
     action: CanvasDrawRequest.fields.action.annotate({ description: "Add or clear primitives.", default: "add" }),
     primitives: CanvasDrawRequest.fields.primitives.annotate({
       description:
-        "Up to 200 primitives to add; reusing an id replaces that primitive. Boxes (frame, rect, diamond, ellipse, text) span x, y, w, h; line and arrow run from (x, y) to (x + w, y + h). text labels frames and text primitives. color defaults to agent cobalt #2f3cff; the human's crimson is reserved.",
+        "Up to 200 primitives to add; reusing an id replaces that primitive. Boxes (frame, rect, diamond, ellipse, text) span x, y, w, h; line and arrow run from (x, y) to (x + w, y + h). text labels frames and text primitives; text primitives take fontFamily (excalidraw | sans | mono, default excalidraw hand-drawn Excalifont). color defaults to agent cobalt #2f3cff; the human's crimson is reserved.",
     }),
     ids: CanvasDrawRequest.fields.ids.annotate({ description: "With action 'clear', only remove these ids." }),
   }),
@@ -685,7 +685,7 @@ const mutateCanvasTool = defineBoardTool({
     boardId: OptionalBoardId,
     upsertShapes: MutateCanvasRequest.fields.upsertShapes.annotate({
       description:
-        "Shapes to create or replace by id (omit id for a new sh-<n>). rect/diamond/ellipse/line/arrow span (x1, y1) to (x2, y2); text sits at (x, y) baseline with size; stroke is [x, y, pressure] points with size. Lines and arrows take strokeStyle (smooth | sketchy), routing (straight | curved | elbow), curve {x, y} control point, and startBinding/endBinding {targetKind: card | shape | frame, targetId, anchor: n | ne | e | se | s | sw | w | nw}.",
+        "Shapes to create or replace by id (omit id for a new sh-<n>). rect/diamond/ellipse/line/arrow span (x1, y1) to (x2, y2); text sits at (x, y) baseline with size and optional fontFamily (excalidraw | sans | mono, default excalidraw hand-drawn Excalifont); stroke is [x, y, pressure] points with size. Lines and arrows take strokeStyle (smooth | sketchy), routing (straight | curved | elbow), curve {x, y} control point, and startBinding/endBinding {targetKind: card | shape | frame, targetId, anchor: n | ne | e | se | s | sw | w | nw}.",
     }),
     patchShapes: MutateCanvasRequest.fields.patchShapes.annotate({
       description:

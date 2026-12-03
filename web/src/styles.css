@@ -3,6 +3,16 @@
  * One elevation model in all four: `--surface` (cards, overlays) is always lighter than `--ground` (the floor).
  */
 
+/* Excalidraw's open-source Excalifont (OFL-1.1, Latin subset), bundled so canvas text never needs a CDN. */
+@font-face {
+  font-family: "Excalifont";
+  src: url("./assets/fonts/Excalifont-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+20-7E, U+A0-A3, U+A5-A6, U+A8-AB, U+AD-B1, U+B4, U+B6-B8, U+BA-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC, U+304, U+308, U+2013-2014, U+2018-201A, U+201C-201E, U+2020, U+2022, U+2024-2026, U+2030, U+2039-203A, U+20AC, U+2122, U+2212;
+}
+
 :root,
 :root[data-palette="night"] {
   --ground: #0a0a1e;
@@ -113,7 +123,9 @@
   --sans: "Instrument Sans", "Geist", system-ui, sans-serif;
   --serif: "Geist Serif", "Newsreader", "Instrument Serif", "Iowan Old Style", Georgia, serif;
   --mono: "IBM Plex Mono", "Geist Mono", ui-monospace, Menlo, monospace;
-  /* Human notes and canvas text share the calm UI sans; the red-pen color, not a script face, marks them as human. */
+  /* Canvas text (human and agent) defaults to Excalidraw's hand-drawn face; `fontFamily` picks sans or mono. */
+  --font-excalidraw: "Excalifont", "Virgil", "Segoe Print", "Bradley Hand", cursive;
+  /* Human notes share the calm UI sans; the red-pen color, not a script face, marks them as human. */
   --hand: var(--sans);
   --frame-radius: 3px;
   /* Floating overlays: concentric radii (outer = inner + padding). */
@@ -792,9 +804,18 @@ h4.x-md__heading {
 
 /* ── human marks ─────────────────────────────────────────────────────────── */
 
-.ink-text {
-  font-family: var(--hand);
+.ink-text,
+.ink-text-draft {
+  font-family: var(--font-excalidraw);
   font-weight: 400;
+}
+.ink-text[data-font="sans"],
+.ink-text-draft[data-font="sans"] {
+  font-family: var(--sans);
+}
+.ink-text[data-font="mono"],
+.ink-text-draft[data-font="mono"] {
+  font-family: var(--mono);
 }
 .note-leader {
   fill: none;
@@ -1091,8 +1112,6 @@ h4.x-md__heading {
   background: color-mix(in srgb, var(--ground) 60%, transparent);
   color: var(--mark-human);
   caret-color: var(--mark-human);
-  font-family: var(--hand);
-  font-weight: 400;
   line-height: 1.35;
   white-space: pre;
   overflow: hidden;

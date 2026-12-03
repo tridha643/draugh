@@ -170,6 +170,7 @@ const AgentPrimitiveInput = Schema.Struct({
   text: AgentPrimitive.fields.text,
   routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
   fillStyle: Schema.optionalKey(Schema.Literals(FILL_STYLES)),
+  fontFamily: AgentPrimitive.fields.fontFamily,
   color: Schema.optionalKey(HexColor),
 });
 export type AgentPrimitiveInput = typeof AgentPrimitiveInput.Type;
@@ -294,6 +295,7 @@ const ShapePatch = Schema.Struct({
   y: Delta,
   text: CanvasText.fields.text.pipe(Schema.optionalKey),
   size: Delta,
+  fontFamily: CanvasText.fields.fontFamily,
   strokeStyle: CanvasRough.fields.strokeStyle,
   routing: CanvasRough.fields.routing,
   fillStyle: CanvasRough.fields.fillStyle,
@@ -788,7 +790,7 @@ Not everything belongs inside an HTML or Markdown card. Whenever a spatial diagr
 - Primitives in mutate_canvas.upsertShapes:
   - Boxes & nodes: rect, diamond (decisions), ellipse (start/end/stores) spanning { id?, kind, x1, y1, x2, y2 }.
   - Connectors: line and arrow spanning { id?, kind, x1, y1, x2, y2 } with routing ("straight" | "curved" | "elbow"), optional curve { x, y }, and strokeStyle ("sketchy" for Excalidraw roughjs hand-drawn look or "smooth" for crisp vectors).
-  - Text labels: { id?, kind: "text", x, y, text, size } (16px for node labels, 20px for headers; non-empty text boxes are also magnetic arrow snap targets).
+  - Text labels: { id?, kind: "text", x, y, text, size, fontFamily? } (16px for node labels, 20px for headers; non-empty text boxes are also magnetic arrow snap targets). fontFamily: "excalidraw" | "sans" | "mono" (default "excalidraw", the hand-drawn Excalifont; "sans" for calm UI labels, "mono" for code, ids, and paths). canvas_draw text primitives take the same fontFamily.
   - Freehand strokes: { id?, kind: "stroke", points: [[x, y, pressure], ...], size }.
   - Grouping frames: upsertFrames [{ id?, name, x, y, w, h }] to wrap a canvas diagram or cluster of cards cleanly.
 - Magnetic bindings: attach startBinding / endBinding { targetKind: "card" | "shape" | "frame", targetId, anchor: "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" } on arrows/lines. The server snaps endpoints to the exact port and keeps them attached as targets move.

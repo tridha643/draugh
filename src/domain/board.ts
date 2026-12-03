@@ -321,6 +321,9 @@ export type CardRecord = typeof CardRecord.Type;
 
 export const AGENT_PRIMITIVE_KINDS = ["frame", "rect", "diamond", "ellipse", "line", "arrow", "text"] as const;
 export const FILL_STYLES = ["none", "hachure", "cross-hatch", "solid"] as const;
+/** Canvas text typefaces; absent means `excalidraw` (the hand-drawn Excalifont). */
+const TEXT_FONT_FAMILIES = ["excalidraw", "sans", "mono"] as const;
+const TextFontFamily = Schema.optionalKey(Schema.Literals(TEXT_FONT_FAMILIES));
 
 /** Agent cobalt; human crimson (`--mark-human`, `--mark-human-light`) is reserved for the human's pen. */
 export const AGENT_COLOR = "#2f3cff";
@@ -343,6 +346,7 @@ export const AgentPrimitive = Schema.Struct({
   text: Schema.optionalKey(cappedText(500)),
   routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
   fillStyle: Schema.optionalKey(Schema.Literals(FILL_STYLES)),
+  fontFamily: TextFontFamily,
   color: HexColor,
   author: InstanceId,
 });
@@ -420,6 +424,7 @@ export const CanvasText = Schema.Struct({
   y: Schema.Finite,
   text: cappedText(8000),
   size: Schema.Finite,
+  fontFamily: TextFontFamily,
 });
 
 /** Human canvas shape drawn in the web UI; stored verbatim in `board.json` so it survives reloads. */
