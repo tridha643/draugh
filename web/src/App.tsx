@@ -2762,8 +2762,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const activeCardId = diveId ?? engaged ?? (selection.size === 1 ? ([...selection][0] ?? null) : null);
   const searchMatches = useMemo(() => (searchOpen ? filterCardIds(board.cards, searchQuery) : null), [board.cards, searchOpen, searchQuery]);
   const canHighlightTree =
-    searchMatches === null && !interacting && (tool === "select" || tool === "hand") && board.cards.length >= 2 && board.edges.length > 0;
-  // Passive hover only lifts connected lineage edges; gentle card recession happens strictly on explicit card focus.
+    searchMatches === null && (tool === "select" || tool === "hand") && board.cards.length >= 2 && board.edges.length > 0;
+  // Selected-card highlight stays steady across canvas scroll/pan/zoom; passive hover only lifts connected edges.
   const edgeFocusId = canHighlightTree ? (activeCardId ?? hoverCardId) : null;
   const branchFocusId = canHighlightTree ? activeCardId : null;
   const activeBranch = useMemo(
