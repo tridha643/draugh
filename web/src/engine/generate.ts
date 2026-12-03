@@ -163,6 +163,19 @@ export function embedCardHtml(href: string): string {
 `;
 }
 
+/** Native HTML `<video>` card for an uploaded `/a/:id` recording (MP4, WebM, MOV). */
+export function videoCardHtml(src: string, title: string): string {
+  const safeSrc = escapeHtml(src);
+  const safeTitle = escapeHtml(title);
+  return `<!doctype html>
+<style>
+  html, body { margin: 0; background: var(--desk-ground); }
+  video { display: block; width: 100%; height: auto; background: var(--desk-ground); }
+</style>
+<video src="${safeSrc}" title="${safeTitle}" controls playsinline preload="metadata"></video>
+`;
+}
+
 const SNIPPET_TAGS = /<(?:style|div|svg|table|section|main|!doctype)\b/i;
 
 /** True when pasted `text/plain` reads as an HTML or SVG snippet (e.g. copied from T3 Code's `html_render`). */

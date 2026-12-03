@@ -93,7 +93,7 @@ import {
 } from "./engine/camera";
 import { mermaidCardMarkdown } from "./engine/peleMermaid";
 import { docCardId, docFileKind, docTitle, pastedDocKind, type DocKind } from "./engine/docCards";
-import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, regionMark, snippetId, snippetTitle, textToDiagramPrompt, wireframePrompt } from "./engine/generate";
+import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, regionMark, snippetId, snippetTitle, textToDiagramPrompt, videoCardHtml, wireframePrompt } from "./engine/generate";
 import {
   addFrame,
   bringToFront,
@@ -374,7 +374,7 @@ const NO_PRIMITIVES: readonly AgentPrimitive[] = [];
 const SHAPE_TOOLS: Partial<Record<Tool, RoughKind>> = { rect: "rect", diamond: "diamond", oval: "ellipse", line: "line", arrow: "arrow" };
 /** Without tool lock (Q) these hand back to Select after one shape; pen, erase, laser, bucket and lasso stay armed. */
 const AUTO_SELECT: ReadonlySet<Tool> = new Set(["rect", "diamond", "oval", "line", "arrow", "text", "note", "frame", "autoshape"]);
-const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov";
 const IMAGE_MAX_PX = 480;
 const TOAST_MS = 2600;
 /** World height of a card's title row and tools (24px tools over a 10px gap); the selection toolbar sits above it. */
@@ -519,6 +519,26 @@ async function imageSize(file: Blob): Promise<{ w: number; h: number }> {
 }
 
 const imageFiles = (list: FileList | null | undefined): File[] => [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
+
+const VIDEO_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+};
+const SUPPORTED_VIDEO_MIMES = new Set(Object.values(VIDEO_MIME_BY_EXT));
+
+const videoMimeFor = (file: File): string | null => {
+  const direct = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (SUPPORTED_VIDEO_MIMES.has(direct)) return direct;
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() ?? "";
+  return VIDEO_MIME_BY_EXT[ext] ?? null;
+};
+
+const videoFiles = (list: FileList | null | undefined): { file: File; mimeType: string }[] =>
+  [...(list ?? [])].flatMap((file) => {
+    const mimeType = videoMimeFor(file);
+    return mimeType ? [{ file, mimeType }] : [];
+  });
 
 function materializeDraw(g: Extract<Gesture, { kind: "draw" }>, prefs: ArrowPrefs): InkShape {
   if (g.drawKind === "stroke") {
@@ -1384,6 +1404,39 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     [addLocalCard, client, viewCenter],
   );
 
+  // ── insert video (paste / drop / picker) → POST /v1/assets → html <video> card ──
+  const insertVideo = useCallback(
+    async (file: File, mimeType: string, at?: Point) => {
+      if (!client.online) {
+        showToast("Offline — video not uploaded");
+        return;
+      }
+      const uploaded = await client.uploadAsset(file, mimeType);
+      if (!uploaded) {
+        showToast("Couldn't upload video (MP4/WebM/MOV up to 64 MiB)");
+        return;
+      }
+      const title = (file.name.replace(/\.[^.]+$/, "") || "Video").slice(0, 80);
+      const id = newId("vid");
+      const content = videoCardHtml(uploaded, title);
+      const z = cameraRef.current.z;
+      const w = CARD_SIZE_POLICY.html.w / z;
+      const h = 380 / z;
+      const c = at ?? viewCenter();
+      const cards = live.current.state.present().cards;
+      let frame: Frame = { x: c.x - w / 2, y: c.y - h / 2, w, h, heightMode: "auto" };
+      for (let i = 0; i < 8 && cards.some((other) => intersects(other.frame, frame)); i++) frame = { ...frame, x: frame.x + w + SNIPPET_GAP_PX / z };
+      revealFrame(frame);
+      const ok = await client.createCard(id, { kind: "html", title, content, frame }, cards.length);
+      showToast(ok ? `Added ${title}` : "Video card was rejected");
+      if (ok) {
+        await live.current.state.refresh();
+        setSelection(new Set([id]));
+      }
+    },
+    [client, revealFrame, showToast, viewCenter],
+  );
+
   /**
    * A pasted or dropped text card (HTML / SVG snippet, Markdown, diff) lands in the first free slot right of
    * `at` (view center by default). Offline, only HTML renders locally; Markdown and diffs need the server.
@@ -1426,9 +1479,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const onPaste = (e: ClipboardEvent): void => {
       if (isEditableTarget(e.target)) return;
       const files = imageFiles(e.clipboardData?.files);
-      if (files.length > 0) {
+      const videos = videoFiles(e.clipboardData?.files);
+      if (files.length > 0 || videos.length > 0) {
         e.preventDefault();
         for (const f of files) void insertImage(f);
+        for (const v of videos) void insertVideo(v.file, v.mimeType);
         return;
       }
       const text = e.clipboardData?.getData("text/plain") ?? "";
@@ -1452,7 +1507,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [ingestXUrl, insertImage, placeDocCard, placeTextCard]);
+  }, [ingestXUrl, insertImage, insertVideo, placeDocCard, placeTextCard]);
 
   /** Persists a card → card lineage edge; the server keys edges by their target card. */
   const connectCards = useCallback(
@@ -2952,17 +3007,19 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const onDragOver = (e: ReactDragEvent<HTMLDivElement>): void => {
     if (e.dataTransfer.types.includes("Files")) e.preventDefault();
   };
-  /** Images become image cards; `.md` / `.markdown` files become Markdown cards and `.diff` / `.patch` files diff cards. */
+  /** Images become image cards; MP4/WebM/MOV become video cards; `.md` / `.markdown` become Markdown cards and `.diff` / `.patch` diff cards. */
   const onDrop = (e: ReactDragEvent<HTMLDivElement>): void => {
     const files = imageFiles(e.dataTransfer.files);
+    const videos = videoFiles(e.dataTransfer.files);
     const docs = [...e.dataTransfer.files].flatMap((file) => {
       const kind = docFileKind(file.name);
       return kind ? [{ file, kind }] : [];
     });
-    if (files.length === 0 && docs.length === 0) return;
+    if (files.length === 0 && videos.length === 0 && docs.length === 0) return;
     e.preventDefault();
     const at = screenToWorld(cameraRef.current, localPoint(e));
     files.forEach((f, i) => void insertImage(f, { x: at.x + i * 24, y: at.y + i * 24 }));
+    videos.forEach((v, i) => void insertVideo(v.file, v.mimeType, { x: at.x + (files.length + i) * 24, y: at.y + (files.length + i) * 24 }));
     for (const { file, kind } of docs) void file.text().then((text) => placeDocCard(kind, text, file.name, at));
   };
 
@@ -3176,8 +3233,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         data-image-input=""
         onChange={(e) => {
           const files = imageFiles(e.currentTarget.files);
+          const videos = videoFiles(e.currentTarget.files);
           e.currentTarget.value = "";
           for (const f of files) void insertImage(f);
+          for (const v of videos) void insertVideo(v.file, v.mimeType);
         }}
       />
       {tool === "note" && <NoteToneBar tone={noteTone} onTone={rememberNoteTone} />}

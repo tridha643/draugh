@@ -779,11 +779,11 @@ export class DeskClient {
     return isObj(out) && typeof out.id === "string" ? out.id : null;
   }
 
-  /** Raw raster upload → `/a/<id>.<ext>`, or null when offline or rejected. */
-  async uploadAsset(file: Blob): Promise<string | null> {
+  /** Raw image or video upload → `/a/<id>.<ext>`, or null when offline or rejected. */
+  async uploadAsset(file: Blob, mimeType?: string): Promise<string | null> {
     if (!this.online) return null;
     try {
-      const res = await fetch(`${this.base}/v1/assets`, { method: "POST", body: file, headers: { "content-type": file.type } });
+      const res = await fetch(`${this.base}/v1/assets`, { method: "POST", body: file, headers: { "content-type": mimeType ?? file.type } });
       const out: unknown = res.ok ? await res.json() : null;
       return isObj(out) && typeof out.url === "string" ? `${this.base}${out.url}` : null;
     } catch {
