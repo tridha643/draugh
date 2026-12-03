@@ -229,6 +229,7 @@ const BRIDGE_TEMPLATE = `(() => {
     clearTimeout(trailing);
     trailing = setTimeout(settle, ${TRAILING_MEASURE_MS});
     if (!frozen) report();
+    reportAnchors();
   };
   const openLink = (href) => post({ type: "desk:open", href: String(href) });
   const copyToClipboard = (text) => post({ type: "desk:copy", text: String(text) });
@@ -240,7 +241,10 @@ const BRIDGE_TEMPLATE = `(() => {
     if (link && /^https?:/i.test(link.href)) { event.preventDefault(); openLink(link.href); }
   });
   let inspecting = false, box = null, badge = null;
+  const INLINE_TAGS = new Set(["span","strong","b","em","i","a","code","small","sub","sup","mark","abbr","br","u","s","time","kbd","samp","var","path","rect","circle","line","polygon","polyline","g","text","tspan"]);
+  const ANCHOR_CANDIDATES = "section,article,main,aside,header,footer,h1,h2,h3,h4,h5,h6,p,li,pre,table,tr,blockquote,figure,details,div[id],div[class]";
   const clip = (value, max) => (value.length > max ? value.slice(0, max - 1) + "\u2026" : value);
+  const normText = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim();
   const classes = (el) => [...el.classList].slice(0, 2);
   const labelOf = (el) => el.tagName.toLowerCase() + classes(el).map((c) => "." + c).join("");
   const stepOf = (el) => {
@@ -250,12 +254,80 @@ const BRIDGE_TEMPLATE = `(() => {
     return siblings.length > 1 ? step + ":nth-of-type(" + (siblings.indexOf(el) + 1) + ")" : step;
   };
   const selectorOf = (el) => {
+    if (el === document.body) return "body";
     const steps = [];
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
       if (node.id) { steps.unshift("#" + CSS.escape(node.id)); break; }
       steps.unshift(stepOf(node));
     }
     return clip(steps.join(" > "), ${MAX_SELECTOR_CHARS});
+  };
+  const isPickable = (el) => el instanceof Element && !el.hasAttribute("data-desk-inspect");
+  const CONTAINER_TAGS = new Set(["body","main","article"]);
+  const nearestChildBlock = (container, x, y) => {
+    let best = null, bestDist = Infinity;
+    for (const child of container.children) {
+      if (!isPickable(child)) continue;
+      const r = child.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      const dist = dy * 2 + dx;
+      if (dist < bestDist) { bestDist = dist; best = child; }
+    }
+    return best && bestDist <= 48 ? best : null;
+  };
+  const anchorTargetOf = (el, x, y) => {
+    for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+      if (!isPickable(node)) continue;
+      const tag = node.tagName.toLowerCase();
+      if (CONTAINER_TAGS.has(tag) && !node.id && node.children.length > 0) {
+        const near = nearestChildBlock(node, x, y);
+        if (near) return near;
+      }
+      if (node === document.body) return document.body;
+      if (node.id) return node;
+      if (!INLINE_TAGS.has(tag)) return node;
+    }
+    return document.body || null;
+  };
+  let watchedAnchors = [];
+  let lastAnchorPayload = "";
+  const findWatched = (item) => {
+    let direct = null;
+    try { direct = document.querySelector(item.selector); } catch {}
+    const needle = item.textSnippet ? item.textSnippet.slice(0, 32) : "";
+    if (direct && (!needle || item.selector.startsWith("#") || item.selector === "body" || normText(direct).includes(needle))) {
+      return direct;
+    }
+    if (needle.length >= 6) {
+      let best = null, bestLen = Infinity;
+      for (const cand of document.querySelectorAll(ANCHOR_CANDIDATES)) {
+        if (!isPickable(cand)) continue;
+        const txt = normText(cand);
+        if (txt.includes(needle) && txt.length < bestLen) { best = cand; bestLen = txt.length; }
+      }
+      if (best) return best;
+    }
+    return direct;
+  };
+  const reportAnchors = (force) => {
+    if (watchedAnchors.length === 0) return;
+    const rects = {};
+    for (const item of watchedAnchors) {
+      const el = findWatched(item);
+      if (el) {
+        const r = el.getBoundingClientRect();
+        rects[item.key] = { x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 };
+      } else {
+        rects[item.key] = null;
+      }
+    }
+    const scrollTop = Math.round(window.scrollY || 0);
+    const key = scrollTop + "|" + JSON.stringify(rects);
+    if (!force && key === lastAnchorPayload) return;
+    lastAnchorPayload = key;
+    post({ type: "desk:anchor-rects", scrollTop, rects });
   };
   const overlay = (css) => {
     const el = document.createElement("div");
@@ -288,7 +360,6 @@ const BRIDGE_TEMPLATE = `(() => {
     }
     return styles;
   };
-  const isPickable = (el) => el instanceof Element && !el.hasAttribute("data-desk-inspect");
   document.addEventListener("pointermove", (event) => {
     if (inspecting && isPickable(event.target)) show(event.target);
   }, true);
@@ -319,8 +390,10 @@ const BRIDGE_TEMPLATE = `(() => {
   const reportScroll = () => {
     const max = Math.max(0, Math.ceil(document.documentElement.scrollHeight - (window.innerHeight || 0)));
     post({ type: "desk:scroll-state", top: Math.round(window.scrollY || 0), max });
+    reportAnchors(false);
   };
   addEventListener("scroll", reportScroll, { passive: true });
+  addEventListener("resize", () => reportAnchors(false), { passive: true });
   addEventListener("message", (event) => {
     const data = event.data;
     if (event.source !== parent || !data) return;
@@ -328,6 +401,34 @@ const BRIDGE_TEMPLATE = `(() => {
     if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
       if (typeof window.scrollBy === "function") window.scrollBy(0, data.dy);
       reportScroll();
+    }
+    if (data.type === "desk:resolve-anchor" && typeof data.requestId === "string" && typeof data.x === "number" && typeof data.y === "number") {
+      const hit = document.elementFromPoint(data.x, data.y);
+      const target = hit ? anchorTargetOf(hit, data.x, data.y) : (document.body || null);
+      const scrollTop = Math.round(window.scrollY || 0);
+      if (target) {
+        const r = target.getBoundingClientRect();
+        const selector = selectorOf(target);
+        const textSnippet = target === document.body ? "" : clip(normText(target), 120);
+        post({
+          type: "desk:anchor-resolved",
+          requestId: data.requestId,
+          selector,
+          textSnippet,
+          rect: { x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 },
+          scrollTop,
+        });
+      } else {
+        post({ type: "desk:anchor-resolved", requestId: data.requestId, selector: null, textSnippet: "", rect: null, scrollTop });
+      }
+    }
+    if (data.type === "desk:watch-anchors" && Array.isArray(data.anchors)) {
+      watchedAnchors = data.anchors
+        .filter((a) => a && typeof a.key === "string" && typeof a.selector === "string" && a.selector)
+        .slice(0, 128)
+        .map((a) => ({ key: a.key, selector: a.selector, textSnippet: typeof a.textSnippet === "string" ? a.textSnippet : "" }));
+      lastAnchorPayload = "";
+      reportAnchors(true);
     }
   });
   const start = () => {

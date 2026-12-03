@@ -90,6 +90,7 @@ const SHARED_PATCH_KEYS: ReadonlySet<string> = new Set([
   "strokeWidth",
   "opacity",
   "rotation",
+  "sectionAnchor",
 ]);
 const FAMILY_PATCH_KEYS = {
   stroke: new Set(["size"]),

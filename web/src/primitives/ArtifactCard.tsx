@@ -1,9 +1,10 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
-import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type PickedElement } from "../engine/bridge";
+import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
 import { cardPngUrl, sandboxUrl } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
+import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
 import { isOverflowing } from "../engine/sizing";
-import type { Card, Palette } from "../types";
+import type { Card, Palette, Point } from "../types";
 import { IconButton } from "../components/icons";
 
 /**
@@ -14,8 +15,43 @@ import { IconButton } from "../components/icons";
 const liveFrames = new Map<string, HTMLIFrameElement>();
 export const contentHeights = new Map<string, number>();
 const scrollStates = new Map<string, { top: number; max: number }>();
+const anchorRectsByCard = new Map<string, Readonly<Record<string, AnchorRect | null>>>();
+const watchedAnchorsByCard = new Map<string, readonly WatchedAnchor[]>();
+const pendingAnchorResolvers = new Map<string, (res: ResolvedAnchor | null) => void>();
+let nextAnchorReqId = 1;
 
 let currentPalette: Palette = "night";
+
+/** Current vertical scroll offset of a live card iframe in CSS px (0 when unseen). */
+export function currentCardScrollTop(cardId: string): number {
+  return scrollStates.get(cardId)?.top ?? 0;
+}
+
+/** Asks a live card's sandbox iframe which semantic DOM element sits under card-local `(point.x, point.y)`. */
+export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400): Promise<ResolvedAnchor | null> {
+  const frame = liveFrames.get(cardId);
+  const win = frame?.contentWindow;
+  if (!win) return Promise.resolve(null);
+  const requestId = `anc-${nextAnchorReqId++}`;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingAnchorResolvers.delete(requestId);
+      resolve(null);
+    }, timeoutMs);
+    pendingAnchorResolvers.set(requestId, (res) => {
+      clearTimeout(timer);
+      resolve(res);
+    });
+    win.postMessage({ type: "desk:resolve-anchor", requestId, x: point.x, y: point.y }, "*");
+  });
+}
+
+/** Registers the DOM section selectors a live card iframe should track on scroll, resize, and reload. */
+export function watchCardAnchors(cardId: string, anchors: readonly WatchedAnchor[]): void {
+  if (anchors.length === 0) watchedAnchorsByCard.delete(cardId);
+  else watchedAnchorsByCard.set(cardId, anchors);
+  liveFrames.get(cardId)?.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors }, "*");
+}
 
 /** Scrolls an overflowing artifact card's iframe vertically by `dy` CSS px, clamping cleanly inside `[0, max]`. */
 export function scrollCard(cardId: string, dy: number): void {
@@ -54,6 +90,7 @@ function frameSource(card: Card, palette: Palette): { src?: string; srcdoc?: str
 interface FrameHandlers {
   readonly onHeight: (h: number) => void;
   readonly onScrollState: (top: number, max: number) => void;
+  readonly onAnchorRects: (scrollTop: number, rects: Readonly<Record<string, AnchorRect | null>>) => void;
   readonly onPicked: (picked: PickedElement) => void;
   readonly onInspectCancel: () => void;
   /** Escape pressed inside the live document. */
@@ -76,8 +113,12 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.title = card.title;
     frame.className = "artifact-frame";
-    // A palette switch posted while the frame was still loading is lost; re-send the current one on every load.
-    frame.addEventListener("load", () => frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*"));
+    // A palette switch or watched-anchor list posted while the frame was loading is lost; re-send on every load.
+    frame.addEventListener("load", () => {
+      frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*");
+      const watched = watchedAnchorsByCard.get(card.id);
+      if (watched && watched.length > 0) frame.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watched }, "*");
+    });
     host.appendChild(frame);
     frameRef.current = frame;
     liveFrames.set(card.id, frame);
@@ -85,6 +126,13 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
       if (e.source !== frame.contentWindow) return;
       const msg = parseBridgeMessage(e.data);
       if (msg?.kind === "scroll-state") handlersRef.current.onScrollState(msg.top, msg.max);
+      else if (msg?.kind === "anchor-resolved") {
+        const done = pendingAnchorResolvers.get(msg.requestId);
+        if (done) {
+          pendingAnchorResolvers.delete(msg.requestId);
+          done(msg);
+        }
+      } else if (msg?.kind === "anchor-rects") handlersRef.current.onAnchorRects(msg.scrollTop, msg.rects);
       else if (msg?.kind === "picked") handlersRef.current.onPicked(msg);
       else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
       else if (msg?.kind === "escape") handlersRef.current.onEscape();
@@ -95,6 +143,7 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
       window.removeEventListener("message", onMessage);
       liveFrames.delete(card.id);
       scrollStates.delete(card.id);
+      anchorRectsByCard.delete(card.id);
       frame.remove();
       frameRef.current = null;
     };
@@ -132,6 +181,8 @@ interface ArtifactCardProps {
   readonly onEscape: (id: string) => void;
   /** The live document's content height (`desk:height`), re-sent whenever the card's frame changes. */
   readonly onContentHeight: (id: string, h: number) => void;
+  /** Live scroll position and watched DOM section rects for section-anchored ink. */
+  readonly onAnchorLayout?: (id: string, layout: CardAnchorLayout) => void;
   /** Softly dim non-matching cards during `/` search or branch focus. */
   readonly dimmed?: "branch" | "search";
 }
@@ -151,6 +202,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   onFork,
   onEscape,
   onContentHeight,
+  onAnchorLayout,
   dimmed,
 }: ArtifactCardProps): ReactElement {
   const [forcePng, setForcePng] = useState(false);
@@ -167,6 +219,13 @@ export const ArtifactCard = memo(function ArtifactCard({
     onScrollState: (top, max) => {
       scrollStates.set(card.id, { top, max });
       setAtBottom(max <= 0 || top >= max - 2);
+      if (watchedAnchorsByCard.has(card.id)) {
+        onAnchorLayout?.(card.id, { scrollTop: top, rects: anchorRectsByCard.get(card.id) ?? {} });
+      }
+    },
+    onAnchorRects: (scrollTop, rects) => {
+      anchorRectsByCard.set(card.id, rects);
+      onAnchorLayout?.(card.id, { scrollTop, rects });
     },
     onPicked: (picked) => onPicked(card.id, picked),
     onInspectCancel: () => onInspect(null),

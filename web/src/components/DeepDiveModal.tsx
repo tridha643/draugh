@@ -1,13 +1,14 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { parseBridgeMessage, runBridgeMessage } from "../engine/bridge";
 import { sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
 import { withPalette } from "../engine/fallbackBoard";
+import { resolveShapeForDeepDive, watchListForCard, type CardAnchorLayout, type WatchedAnchor } from "../engine/sectionAnchor";
 import type { Card, InkPoint, InkShape, Palette } from "../types";
 import { borrowLiveFrame } from "../primitives/ArtifactCard";
 import { useXPost, XReader } from "../primitives/XPostCard";
-import { strokePath } from "../primitives/InkLayer";
+import { InkShapeView, strokePath } from "../primitives/InkLayer";
 import { CardPickerMenu } from "./CardNavigator";
 import { Icon, IconButton } from "./icons";
 
@@ -76,6 +77,10 @@ interface DeepDiveModalProps {
   readonly card: Card;
   readonly ordered: readonly OrderedCard[];
   readonly openMarks?: ReadonlyMap<string, number>;
+  /** Canvas shapes anchored to DOM sections of this card; rendered live over the Deep Dive artifact. */
+  readonly anchoredInk?: readonly InkShape[];
+  /** Live anchor layout reported by the borrowed canvas iframe. */
+  readonly anchorLayout?: CardAnchorLayout;
   readonly palette: Palette;
   readonly client: DeskClient;
   readonly onNavigate: (cardId: string) => void;
@@ -106,28 +111,68 @@ function XStage({ card }: { readonly card: Card }): ReactElement {
 }
 
 /** Latest revision borrows the board's live iframe (state intact); older revisions or no moveBefore get their own. */
-function Stage({ card, palette, revSha, latest }: { card: Card; palette: Palette; revSha: string | null; latest: boolean }): ReactElement {
+function Stage({
+  card,
+  palette,
+  revSha,
+  latest,
+  watchedAnchors,
+  onOwnAnchorLayout,
+  onBorrowedChange,
+}: {
+  card: Card;
+  palette: Palette;
+  revSha: string | null;
+  latest: boolean;
+  watchedAnchors: readonly WatchedAnchor[];
+  onOwnAnchorLayout: (layout: CardAnchorLayout) => void;
+  onBorrowedChange: (borrowed: boolean) => void;
+}): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const [borrowed, setBorrowed] = useState(false);
   const ownRef = useRef<HTMLIFrameElement>(null);
+  const watchedRef = useRef(watchedAnchors);
+  watchedRef.current = watchedAnchors;
+  const ownRectsRef = useRef<CardAnchorLayout["rects"]>({});
+  const onOwnAnchorLayoutRef = useRef(onOwnAnchorLayout);
+  onOwnAnchorLayoutRef.current = onOwnAnchorLayout;
 
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (!latest || !host) return;
+    if (!latest || !host) {
+      onBorrowedChange(false);
+      return;
+    }
     const restore = borrowLiveFrame(card.id, host);
-    setBorrowed(restore !== null);
+    const isBorrowed = restore !== null;
+    setBorrowed(isBorrowed);
+    onBorrowedChange(isBorrowed);
     return () => {
       restore?.();
       setBorrowed(false);
+      onBorrowedChange(false);
     };
-  }, [card.id, latest]);
+  }, [card.id, latest, onBorrowedChange]);
+
+  useEffect(() => {
+    if (borrowed) return;
+    ownRef.current?.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watchedAnchors }, "*");
+  }, [borrowed, watchedAnchors]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent): void => {
       const own = ownRef.current?.contentWindow;
       const fromOwn = own !== undefined && own !== null && e.source === own;
       const msg = fromOwn ? parseBridgeMessage(e.data) : null;
-      if (msg) runBridgeMessage(msg, () => undefined);
+      if (!msg) return;
+      if (msg.kind === "anchor-rects") {
+        ownRectsRef.current = msg.rects;
+        onOwnAnchorLayoutRef.current({ scrollTop: msg.scrollTop, rects: msg.rects });
+      } else if (msg.kind === "scroll-state") {
+        onOwnAnchorLayoutRef.current({ scrollTop: msg.top, rects: ownRectsRef.current });
+      } else {
+        runBridgeMessage(msg, () => undefined);
+      }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -147,6 +192,11 @@ function Stage({ card, palette, revSha, latest }: { card: Card; palette: Palette
           referrerPolicy="no-referrer"
           src={srcdoc ? undefined : sandboxUrl(card, palette, revSha ?? undefined)}
           srcDoc={srcdoc}
+          onLoad={() => {
+            if (watchedRef.current.length > 0) {
+              ownRef.current?.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watchedRef.current }, "*");
+            }
+          }}
         />
       )}
     </div>
@@ -232,16 +282,42 @@ function useRedPen(active: boolean) {
 }
 
 /** Pure human Artifact Deep Dive: one 44px header (switcher, revisions, tools) over the live artifact and a red pen. */
-export const DeepDiveModal = memo(function DeepDiveModal({ card, ordered, openMarks, palette, client, onNavigate, onClose, onMark }: DeepDiveModalProps): ReactElement {
+export const DeepDiveModal = memo(function DeepDiveModal({
+  card,
+  ordered,
+  openMarks,
+  anchoredInk,
+  anchorLayout,
+  palette,
+  client,
+  onNavigate,
+  onClose,
+  onMark,
+}: DeepDiveModalProps): ReactElement {
   const revisions = useRevisions(client, card);
   const [revIndex, setRevIndex] = useState<number | null>(null);
   const [viewport, setViewport] = useState<ViewportMode>("desktop");
   const [penOn, setPenOn] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
+  const [borrowedStage, setBorrowedStage] = useState(false);
+  const [ownAnchorLayout, setOwnAnchorLayout] = useState<CardAnchorLayout | undefined>(undefined);
   const pen = useRedPen(penOn);
   const strokesRef = useRef(pen.strokes);
   strokesRef.current = pen.strokes;
+
+  const watchedAnchors = useMemo(() => (anchoredInk ? watchListForCard(anchoredInk, card.id) : []), [anchoredInk, card.id]);
+  const activeAnchorLayout = borrowedStage ? anchorLayout : ownAnchorLayout;
+  const resolvedDiveInk = useMemo(() => {
+    if (!anchoredInk || anchoredInk.length === 0) return [];
+    const out: InkShape[] = [];
+    for (const s of anchoredInk) {
+      if (s.cardId !== card.id) continue;
+      const resolved = resolveShapeForDeepDive(s, activeAnchorLayout);
+      if (resolved) out.push(resolved);
+    }
+    return out;
+  }, [anchoredInk, card.id, activeAnchorLayout]);
 
   const isX = card.kind === "x-post";
   const nav = cardNeighborhood(ordered, card.id);
@@ -423,7 +499,28 @@ export const DeepDiveModal = memo(function DeepDiveModal({ card, ordered, openMa
         </header>
         <div ref={stageRef} className="dive-stage" onWheel={onStageWheel}>
           <div className="dive-artifact" data-kind={isX ? "x-post" : "frame"}>
-            {isX ? <XStage card={card} /> : revisions.length > 0 && <Stage card={card} palette={palette} revSha={rev?.sha ?? null} latest={current === latestIndex} />}
+            {isX ? (
+              <XStage card={card} />
+            ) : (
+              revisions.length > 0 && (
+                <Stage
+                  card={card}
+                  palette={palette}
+                  revSha={rev?.sha ?? null}
+                  latest={current === latestIndex}
+                  watchedAnchors={watchedAnchors}
+                  onOwnAnchorLayout={setOwnAnchorLayout}
+                  onBorrowedChange={setBorrowedStage}
+                />
+              )
+            )}
+            {resolvedDiveInk.length > 0 && (
+              <svg className="dive-anchored-ink" aria-hidden="true">
+                {resolvedDiveInk.map((s) => (
+                  <InkShapeView key={s.id} shape={s} />
+                ))}
+              </svg>
+            )}
             <svg className="dive-ink" data-pen={penOn || undefined} aria-hidden={!penOn} {...pen.handlers}>
               <CommittedDiveStrokes strokes={pen.strokes} />
               <path ref={pen.draftPathRef} />

@@ -167,7 +167,17 @@ import {
   type SnapHit,
   type SnapTarget,
 } from "./engine/snap";
-import { ArtifactCard, LOD_ZOOM, contentHeights, scrollCard } from "./primitives/ArtifactCard";
+import {
+  anchorSamplePoint,
+  buildDocumentAnchor,
+  buildSectionAnchor,
+  reconcileMovedAnchors,
+  resolveBoardInk,
+  supportsSectionAnchor,
+  watchListForCard,
+  type CardAnchorLayout,
+} from "./engine/sectionAnchor";
+import { ArtifactCard, LOD_ZOOM, contentHeights, currentCardScrollTop, resolveCardAnchor, scrollCard, watchCardAnchors } from "./primitives/ArtifactCard";
 import { CARD_SIZE_POLICY, fitToContent, isAutoFitKind, lockResizedHeights } from "./engine/sizing";
 import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
@@ -847,6 +857,58 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
   const state = useBoardState(boardId, restoreCamera, onFocusEvent, onWorkspaceChange, workspacePalette, onPaletteChange);
   const { board, client } = state;
+  const [anchorLayouts, setAnchorLayouts] = useState<ReadonlyMap<string, CardAnchorLayout>>(() => new Map());
+  const anchorLayoutsRef = useRef<ReadonlyMap<string, CardAnchorLayout>>(anchorLayouts);
+  anchorLayoutsRef.current = anchorLayouts;
+  const onAnchorLayout = useCallback((cardId: string, layout: CardAnchorLayout) => {
+    setAnchorLayouts((prev) => {
+      const next = new Map(prev);
+      next.set(cardId, layout);
+      anchorLayoutsRef.current = next;
+      return next;
+    });
+  }, []);
+  const watchedAnchorSigRef = useRef(new Map<string, string>());
+  useEffect(() => {
+    const prevSigs = watchedAnchorSigRef.current;
+    const seenCards = new Set<string>();
+    for (const card of board.cards) {
+      if (!supportsSectionAnchor(card)) continue;
+      seenCards.add(card.id);
+      const list = watchListForCard(board.ink, card.id);
+      const sig = list.map((a) => a.key).join("\x1f");
+      if (prevSigs.get(card.id) !== sig) {
+        if (sig) prevSigs.set(card.id, sig);
+        else prevSigs.delete(card.id);
+        watchCardAnchors(card.id, list);
+      }
+    }
+    for (const id of [...prevSigs.keys()]) {
+      if (!seenCards.has(id)) {
+        prevSigs.delete(id);
+        watchCardAnchors(id, []);
+      }
+    }
+  }, [board.cards, board.ink]);
+  const anchored = useMemo(() => resolveBoardInk(board.ink, board.cards, anchorLayouts), [board.ink, board.cards, anchorLayouts]);
+  const resolvedBoard = useMemo(() => (anchored.ink === board.ink ? board : { ...board, ink: anchored.ink }), [board, anchored.ink]);
+  const resolveAndPatchAnchor = useCallback(
+    (shape: InkShape, card: Card) => {
+      if (!supportsSectionAnchor(card)) return;
+      const sample = anchorSamplePoint(shape, card.frame);
+      void resolveCardAnchor(card.id, sample).then((res) => {
+        if (!res?.selector || !res.rect) return;
+        const anchor = buildSectionAnchor(shape, card.frame, {
+          selector: res.selector,
+          textSnippet: res.textSnippet,
+          rect: res.rect,
+          scrollTop: res.scrollTop,
+        });
+        state.patchShapeAnchor(shape.id, card.id, anchor);
+      });
+    },
+    [state],
+  );
   const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes });
   live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes };
 
@@ -1578,13 +1640,24 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     }
     for (const f of base.frames) targetFrames.push(f);
     const inkEls: SVGElement[] = [];
-    for (const sh of base.ink) {
+    const carriedCards = new Set<string>();
+    for (const c of base.cards) {
+      if (!ids.has(c.id)) continue;
+      const grp = world.querySelector<SVGElement>(`[data-card-ink-group="${CSS.escape(c.id)}"]`);
+      if (grp) {
+        inkEls.push(grp);
+        carriedCards.add(c.id);
+      }
+    }
+    const visualInk = resolveBoardInk(base.ink, base.cards, anchorLayoutsRef.current).ink;
+    for (const sh of visualInk) {
       if (!inkIds.has(sh.id)) {
         if (isClosedShape(sh) || (sh.kind === "text" && sh.text.trim().length > 0)) targetFrames.push(rotatedShapeBounds(sh));
         continue;
       }
       movingFrames.push(rotatedShapeBounds(sh));
       if (sh.id === lone) continue;
+      if (sh.cardId && sh.sectionAnchor && carriedCards.has(sh.cardId)) continue;
       const el = world.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(sh.id)}"]`);
       if (el) inkEls.push(el);
     }
@@ -1792,7 +1865,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (frameId) return startFrameDrag(e, frameId, world);
     if (selectedFrame !== null) setSelectedFrame(null);
     const z = cameraRef.current.z;
-    const ink = findTopInkAt(visibleInk(board), world, INK_HIT_PX / z);
+    const hitPool = visibleInk(resolvedBoard).filter((sh) => !anchored.hiddenIds.has(sh.id));
+    const ink = findTopInkAt(hitPool, world, INK_HIT_PX / z);
     if (ink?.kind === "text" && !e.shiftKey && isDoubleTap(`text:${ink.id}`)) {
       // Double-click a text shape: edit it in place (one undoable commit on close).
       e.preventDefault();
@@ -2163,8 +2237,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const present = state.present();
     const b = shapeBounds(shape);
     const target = cardAt(present.cards, { x: b.x + b.w / 2, y: b.y + b.h / 2 }) ?? cardAt(present.cards, { x: b.x, y: b.y });
-    const placed: InkShape = target ? { ...shape, cardId: target.id } : shape;
+    const placed: InkShape = target
+      ? supportsSectionAnchor(target)
+        ? { ...shape, cardId: target.id, sectionAnchor: buildDocumentAnchor(shape, target.frame, currentCardScrollTop(target.id)) }
+        : { ...shape, cardId: target.id }
+      : shape;
     state.commitBoard({ ...present, ink: [...present.ink, placed] });
+    if (target && supportsSectionAnchor(target)) resolveAndPatchAnchor(placed, target);
     // Back on Select, the shape just drawn is the selection, ready to restyle or drag. Text keeps its own flow.
     if (afterCreate() && placed.kind !== "text") {
       setSelection(new Set());
@@ -2194,10 +2273,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const finishLasso = (g: Extract<Gesture, { kind: "lasso" }>): void => {
     selectionRef.current?.setLasso(null);
     const present = state.present();
-    const hit = lassoSelect(present, g.points);
+    const resolved = resolveBoardInk(present.ink, present.cards, anchorLayoutsRef.current);
+    const visibleForLasso: Board = { ...present, ink: resolved.ink.filter((sh) => !resolved.hiddenIds.has(sh.id)) };
+    const hit = lassoSelect(visibleForLasso, g.points);
     setSelection(new Set(hit.cards));
     setInkSelection(new Set(hit.ink));
-    setSelectedNotes(new Set(notesInLasso(present.marks, targetLookup(present), g.points)));
+    setSelectedNotes(new Set(notesInLasso(present.marks, targetLookup(visibleForLasso), g.points)));
   };
 
   const finalizeDraw = (g: Extract<Gesture, { kind: "draw" }>): InkShape => {
@@ -2229,14 +2310,27 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       const base = g.session?.base;
       // Selecting is not an edit: a press without movement commits nothing, so it never reaches undo or the server.
       if (g.moved && base) {
+        const nudged = nudgeSelection(base.cards, base.ink, g.ids, g.inkIds, g.lastDx, g.lastDy);
+        const reconciled = reconcileMovedAnchors(
+          nudged.shapes,
+          base.ink,
+          nudged.cards,
+          g.ids,
+          g.inkIds,
+          g.lastDx,
+          g.lastDy,
+          anchorLayoutsRef.current,
+          cardAt,
+        );
         state.commitBoard(
           rebindMovedLines(
-            withRig(base, nudgeSelection(base.cards, base.ink, g.ids, g.inkIds, g.lastDx, g.lastDy)),
+            withRig(base, { cards: nudged.cards, shapes: reconciled.shapes }),
             lineIdsIn(base.ink, g.inkIds),
             carriedKeys(g.ids, g.inkIds),
             SNAP_RADIUS_PX / cameraRef.current.z,
           ),
         );
+        for (const item of reconciled.reanchor) resolveAndPatchAnchor(item.shape, item.card);
       }
       if (g.session?.follow) state.setDraft(null);
     }
@@ -2806,8 +2900,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const frames = useMemo(() => new Map(board.cards.map((c) => [c.id, c.frame])), [board.cards]);
   const selectedCards = useMemo(() => board.cards.filter((c) => selection.has(c.id)), [board.cards, selection]);
   const diveCard = useMemo(() => (diveId ? board.cards.find((c) => c.id === diveId) : undefined), [board.cards, diveId]);
-  const selectedShapes = useMemo(() => board.ink.filter((s) => inkSelection.has(s.id)), [board.ink, inkSelection]);
-  const hoverTargets = useMemo(() => (tool === "arrow" || tool === "line" ? snapTargets(board) : []), [board, tool]);
+  const selectedShapes = useMemo(() => anchored.ink.filter((s) => inkSelection.has(s.id) && !anchored.hiddenIds.has(s.id)), [anchored, inkSelection]);
+  const hoverTargets = useMemo(() => (tool === "arrow" || tool === "line" ? snapTargets(resolvedBoard) : []), [resolvedBoard, tool]);
   const closeDialog = useCallback(() => setDialog(null), []);
 
   /** Right-drag pans, so the native menu only opens inside text fields. */
@@ -2835,8 +2929,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const effectiveTool: Tool = spaceHeld ? "hand" : tool;
   const primitives = board.primitives ?? NO_PRIMITIVES;
   const targets: TargetLookup = useMemo(
-    () => targetLookup({ cards: board.cards, ink: board.ink, frames: board.frames, edges: board.edges, primitives }),
-    [board.cards, board.ink, board.frames, board.edges, primitives],
+    () => targetLookup({ cards: board.cards, ink: anchored.ink, frames: board.frames, edges: board.edges, primitives }),
+    [board.cards, anchored.ink, board.frames, board.edges, primitives],
   );
   const agentFrames = useMemo(() => primitiveFrames(primitives), [primitives]);
   // An engaged card is being used, not arranged: no rig box or toolbar sits between the pointer and its content.
@@ -2935,12 +3029,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                   onFork={onFork}
                   onEscape={onCardEscape}
                   onContentHeight={onContentHeight}
+                  onAnchorLayout={onAnchorLayout}
                 />
               ),
             )}
             <AgentWorkingLayer cards={board.cards} states={agentStates} ranks={ranks} palette={state.palette} />
           </div>
-          <InkLayer ink={board.ink} marks={board.marks} targets={targets} />
+          <InkLayer ink={anchored.ink} marks={board.marks} targets={targets} cardFrames={frames} />
           <AgentInkLayer primitives={primitives} />
           <ActiveInkOverlay ref={activeInkRef} />
           <div className="notes-layer">
@@ -3085,7 +3180,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         ref={minimapRef}
         cards={board.cards}
         frames={board.frames}
-        ink={board.ink}
+        ink={anchored.ink}
         marks={board.marks}
         targets={targets}
         selection={selection}
@@ -3109,6 +3204,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           card={diveCard}
           ordered={orderedCards}
           openMarks={openMarksByCard}
+          anchoredInk={board.ink}
+          anchorLayout={anchorLayouts.get(diveCard.id)}
           palette={state.palette}
           client={client}
           onNavigate={onNavigateDive}

@@ -2119,6 +2119,15 @@ h4.x-md__heading {
   fill: var(--mark-human);
   pointer-events: none;
 }
+.dive-anchored-ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--mark-human);
+  pointer-events: none;
+  overflow: hidden;
+}
 .dive-ink[data-pen] {
   pointer-events: all;
   cursor: crosshair;

@@ -1,0 +1,224 @@
+import type { Bounds, Card, Frame, InkShape, Point, SectionAnchor } from "../types";
+import type { AnchorRect } from "./bridge";
+import { shapeBounds, translateShape } from "./rigging";
+
+/** Watched DOM section descriptor posted to a card's sandbox iframe (`desk:watch-anchors`). */
+export interface WatchedAnchor {
+  readonly key: string;
+  readonly selector: string;
+  readonly textSnippet: string;
+}
+
+/** Live scroll and element bounding boxes reported by one sandboxed card iframe. */
+export interface CardAnchorLayout {
+  readonly scrollTop: number;
+  readonly rects: Readonly<Record<string, AnchorRect | null>>;
+}
+
+/** Stable dedup key shared between parent and iframe for one `(selector, textSnippet)` anchor. */
+export function anchorKey(anchor: Pick<SectionAnchor, "selector" | "textSnippet">): string {
+  return `${anchor.selector}\0${anchor.textSnippet ?? ""}`;
+}
+
+/** Card-local `(x, y)` sample point inside `frame` to query `document.elementFromPoint` for a drawn shape. */
+export function anchorSamplePoint(shape: InkShape, frame: Frame): Point {
+  const b = shapeBounds(shape);
+  const cx = b.x + b.w / 2 - frame.x;
+  const cy = b.y + b.h / 2 - frame.y;
+  return {
+    x: Math.max(1, Math.min(Math.max(1, frame.w - 1), cx)),
+    y: Math.max(1, Math.min(Math.max(1, frame.h - 1), cy)),
+  };
+}
+
+/** Captures a `SectionAnchor` linking `shape`'s bounds top-left to a resolved DOM element inside `frame`. */
+export function buildSectionAnchor(
+  shape: InkShape,
+  frame: Frame,
+  resolved: { readonly selector: string; readonly textSnippet?: string; readonly rect: AnchorRect; readonly scrollTop: number },
+): SectionAnchor {
+  const b = shapeBounds(shape);
+  const localX = b.x - frame.x;
+  const localY = b.y - frame.y;
+  return {
+    selector: resolved.selector,
+    ...(resolved.textSnippet ? { textSnippet: resolved.textSnippet } : {}),
+    offsetX: Math.round((localX - resolved.rect.x) * 10) / 10,
+    offsetY: Math.round((localY - resolved.rect.y) * 10) / 10,
+    fallbackDocX: Math.round(localX * 10) / 10,
+    fallbackDocY: Math.round((localY + resolved.scrollTop) * 10) / 10,
+  };
+}
+
+/** Pure document-scroll anchor when no inner DOM selector is available yet (or for `x-post` / fallback). */
+export function buildDocumentAnchor(shape: InkShape, frame: Frame, scrollTop: number): SectionAnchor {
+  const b = shapeBounds(shape);
+  const localX = b.x - frame.x;
+  const localY = b.y - frame.y;
+  return {
+    selector: "body",
+    offsetX: Math.round(localX * 10) / 10,
+    offsetY: Math.round((localY + scrollTop) * 10) / 10,
+    fallbackDocX: Math.round(localX * 10) / 10,
+    fallbackDocY: Math.round((localY + scrollTop) * 10) / 10,
+  };
+}
+
+/** Shifts a stored `SectionAnchor` by `(dx, dy)` when the user explicitly drags an anchored shape. */
+export function shiftSectionAnchor(anchor: SectionAnchor, dx: number, dy: number): SectionAnchor {
+  return {
+    ...anchor,
+    offsetX: Math.round((anchor.offsetX + dx) * 10) / 10,
+    offsetY: Math.round((anchor.offsetY + dy) * 10) / 10,
+    fallbackDocX: Math.round((anchor.fallbackDocX + dx) * 10) / 10,
+    fallbackDocY: Math.round((anchor.fallbackDocY + dy) * 10) / 10,
+  };
+}
+
+/** Deduplicated watch list for all shapes anchored to `cardId`. */
+export function watchListForCard(ink: readonly InkShape[], cardId: string): WatchedAnchor[] {
+  const seen = new Set<string>();
+  const out: WatchedAnchor[] = [];
+  for (const s of ink) {
+    if (s.cardId !== cardId || !s.sectionAnchor) continue;
+    const key = anchorKey(s.sectionAnchor);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, selector: s.sectionAnchor.selector, textSnippet: s.sectionAnchor.textSnippet ?? "" });
+  }
+  return out;
+}
+
+function rectsOverlap(a: Bounds, b: Bounds): boolean {
+  return a.x + a.w >= b.x && a.x <= b.x + b.w && a.y + a.h >= b.y && a.y <= b.y + b.h;
+}
+
+/** Resolves one anchored shape relative to a card frame (`origin = (frame.x, frame.y)`). */
+export function resolveAnchoredShape(
+  shape: InkShape,
+  frame: Frame,
+  layout: CardAnchorLayout | undefined,
+): { readonly shape: InkShape; readonly dx: number; readonly dy: number; readonly visible: boolean } {
+  const anchor = shape.sectionAnchor;
+  if (!anchor) return { shape, dx: 0, dy: 0, visible: true };
+  const b = shapeBounds(shape);
+  const key = anchorKey(anchor);
+  const rect = layout?.rects[key];
+  const scrollTop = layout?.scrollTop ?? 0;
+  const targetX = rect ? frame.x + rect.x + anchor.offsetX : frame.x + anchor.fallbackDocX;
+  const targetY = rect ? frame.y + rect.y + anchor.offsetY : frame.y + anchor.fallbackDocY - scrollTop;
+  const dx = Math.round((targetX - b.x) * 10) / 10;
+  const dy = Math.round((targetY - b.y) * 10) / 10;
+  const shifted = dx === 0 && dy === 0 ? shape : translateShape(shape, dx, dy);
+  const sb: Bounds = dx === 0 && dy === 0 ? b : { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h };
+  return { shape: shifted, dx, dy, visible: rectsOverlap(sb, frame) };
+}
+
+/** Resolves one anchored shape into Deep Dive iframe-local coordinates (`origin = (0, 0)`). */
+export function resolveShapeForDeepDive(shape: InkShape, layout: CardAnchorLayout | undefined): InkShape | null {
+  const anchor = shape.sectionAnchor;
+  if (!anchor) return null;
+  const b = shapeBounds(shape);
+  const rect = layout?.rects[anchorKey(anchor)];
+  const scrollTop = layout?.scrollTop ?? 0;
+  const targetX = rect ? rect.x + anchor.offsetX : anchor.fallbackDocX;
+  const targetY = rect ? rect.y + anchor.offsetY : anchor.fallbackDocY - scrollTop;
+  const dx = Math.round((targetX - b.x) * 10) / 10;
+  const dy = Math.round((targetY - b.y) * 10) / 10;
+  return dx === 0 && dy === 0 ? shape : translateShape(shape, dx, dy);
+}
+
+/** Resolves every anchored shape on the board to its live scrolled/reflowed world position. */
+export function resolveBoardInk(
+  ink: readonly InkShape[],
+  cards: readonly Card[],
+  layouts: ReadonlyMap<string, CardAnchorLayout>,
+): {
+  readonly ink: readonly InkShape[];
+  readonly hiddenIds: ReadonlySet<string>;
+  readonly clippedCardIds: ReadonlySet<string>;
+} {
+  let hasAnchored = false;
+  for (const s of ink) {
+    if (s.cardId && s.sectionAnchor) {
+      hasAnchored = true;
+      break;
+    }
+  }
+  if (!hasAnchored) return { ink, hiddenIds: new Set(), clippedCardIds: new Set() };
+
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const hiddenIds = new Set<string>();
+  const clippedCardIds = new Set<string>();
+  const resolved = ink.map((s) => {
+    if (!s.cardId || !s.sectionAnchor) return s;
+    const card = byId.get(s.cardId);
+    if (!card) return s;
+    clippedCardIds.add(card.id);
+    const out = resolveAnchoredShape(s, card.frame, layouts.get(card.id));
+    if (!out.visible) hiddenIds.add(s.id);
+    return out.shape;
+  });
+  return { ink: resolved, hiddenIds, clippedCardIds };
+}
+
+/** True when a card supports live DOM section anchoring (sandboxed HTML, Markdown, Diff, Shader iframes). */
+export function supportsSectionAnchor(card: Pick<Card, "kind">): boolean {
+  return card.kind !== "x-post" && card.kind !== "image";
+}
+
+/**
+ * Reconciles `cardId` and `sectionAnchor` for shapes explicitly dragged by `(dx, dy)` on the canvas.
+ * - Shapes dragged along with their own card keep their anchor unchanged.
+ * - Shapes dragged onto a different spot on the same card shift their anchor offsets immediately and return in `reanchor`.
+ * - Shapes dragged onto another anchorable card bake their visual position and switch to the new card (`reanchor`).
+ * - Shapes dragged off all cards bake their visual position and clear `cardId` / `sectionAnchor`.
+ */
+export function reconcileMovedAnchors(
+  shapes: readonly InkShape[],
+  baseShapes: readonly InkShape[],
+  cards: readonly Card[],
+  movedCardIds: ReadonlySet<string>,
+  movedInkIds: ReadonlySet<string>,
+  dx: number,
+  dy: number,
+  layouts: ReadonlyMap<string, CardAnchorLayout>,
+  cardAtPoint: (cards: readonly Card[], p: Point) => Card | null | undefined,
+): { readonly shapes: readonly InkShape[]; readonly reanchor: readonly { readonly shape: InkShape; readonly card: Card }[] } {
+  if (movedInkIds.size === 0) return { shapes, reanchor: [] };
+  const baseById = new Map(baseShapes.map((s) => [s.id, s]));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  const reanchor: { readonly shape: InkShape; readonly card: Card }[] = [];
+
+  const next = shapes.map((s) => {
+    if (!movedInkIds.has(s.id)) return s;
+    const orig = baseById.get(s.id) ?? s;
+    if (orig.cardId && movedCardIds.has(orig.cardId)) return s;
+
+    const prevCard = orig.cardId ? cardById.get(orig.cardId) : undefined;
+    const visualBefore = orig.sectionAnchor && prevCard ? resolveAnchoredShape(orig, prevCard.frame, layouts.get(prevCard.id)).shape : orig;
+    const visualAfter = translateShape(visualBefore, dx, dy);
+    const vb = shapeBounds(visualAfter);
+    const hit = cardAtPoint(cards, { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 }) ?? cardAtPoint(cards, { x: vb.x, y: vb.y });
+
+    if (hit && supportsSectionAnchor(hit)) {
+      if (orig.cardId === hit.id && orig.sectionAnchor) {
+        const updated: InkShape = { ...s, sectionAnchor: shiftSectionAnchor(orig.sectionAnchor, dx, dy) };
+        reanchor.push({ shape: visualAfter, card: hit });
+        return updated;
+      }
+      const scrollTop = layouts.get(hit.id)?.scrollTop ?? 0;
+      const updated: InkShape = { ...visualAfter, cardId: hit.id, sectionAnchor: buildDocumentAnchor(visualAfter, hit.frame, scrollTop) };
+      reanchor.push({ shape: updated, card: hit });
+      return updated;
+    }
+
+    if (orig.sectionAnchor || orig.cardId) {
+      const { cardId: _c, sectionAnchor: _a, ...rest } = visualAfter;
+      return hit ? ({ ...rest, cardId: hit.id } as InkShape) : (rest as InkShape);
+    }
+    return hit ? { ...s, cardId: hit.id } : s;
+  });
+
+  return { shapes: next, reanchor };
+}

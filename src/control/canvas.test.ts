@@ -589,6 +589,34 @@ describe("control/canvas mutateCanvas", () => {
     expect((await fail(mutateCanvas({}, readOnly))).message).toContain(`"write"`);
     expect(bus.log).toHaveLength(1);
   });
+
+  it("persists, updates, and clears sectionAnchor on canvas shapes", async () => {
+    const anchor = {
+      selector: "#pricing",
+      textSnippet: "Pricing tiers",
+      offsetX: 12,
+      offsetY: 18,
+      fallbackDocX: 36,
+      fallbackDocY: 420,
+    };
+    const { run } = harness({ canvasShapes: [rect("r1", 0, 0, 10, 10, { cardId: "a", sectionAnchor: anchor })] });
+    const updated = await run(
+      mutateCanvas(
+        {
+          patchShapes: [
+            {
+              id: "r1",
+              sectionAnchor: { ...anchor, selector: "#faq", offsetY: 24 },
+            },
+          ],
+        },
+        humanCaller,
+      ),
+    );
+    expect(updated.ink[0]).toMatchObject({ id: "r1", sectionAnchor: { ...anchor, selector: "#faq", offsetY: 24 } });
+    const cleared = await run(mutateCanvas({ patchShapes: [{ id: "r1", sectionAnchor: null }] }, humanCaller));
+    expect(cleared.ink[0]).not.toHaveProperty("sectionAnchor");
+  });
 });
 
 describe("control/canvas readAnnotations", () => {

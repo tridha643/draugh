@@ -1074,6 +1074,39 @@
                       }
                     ]
                   },
+                  "sectionAnchor": {
+                    "type": "object",
+                    "properties": {
+                      "selector": {
+                        "type": "string",
+                        "maxLength": 240
+                      },
+                      "textSnippet": {
+                        "type": "string",
+                        "maxLength": 160
+                      },
+                      "offsetX": {
+                        "type": "number"
+                      },
+                      "offsetY": {
+                        "type": "number"
+                      },
+                      "fallbackDocX": {
+                        "type": "number"
+                      },
+                      "fallbackDocY": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "selector",
+                      "offsetX",
+                      "offsetY",
+                      "fallbackDocX",
+                      "fallbackDocY"
+                    ],
+                    "additionalProperties": false
+                  },
                   "rotation": {
                     "type": "number"
                   },
@@ -1161,6 +1194,39 @@
                         "maxLength": 128
                       }
                     ]
+                  },
+                  "sectionAnchor": {
+                    "type": "object",
+                    "properties": {
+                      "selector": {
+                        "type": "string",
+                        "maxLength": 240
+                      },
+                      "textSnippet": {
+                        "type": "string",
+                        "maxLength": 160
+                      },
+                      "offsetX": {
+                        "type": "number"
+                      },
+                      "offsetY": {
+                        "type": "number"
+                      },
+                      "fallbackDocX": {
+                        "type": "number"
+                      },
+                      "fallbackDocY": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "selector",
+                      "offsetX",
+                      "offsetY",
+                      "fallbackDocX",
+                      "fallbackDocY"
+                    ],
+                    "additionalProperties": false
                   },
                   "rotation": {
                     "type": "number"
@@ -1374,6 +1440,39 @@
                         "maxLength": 128
                       }
                     ]
+                  },
+                  "sectionAnchor": {
+                    "type": "object",
+                    "properties": {
+                      "selector": {
+                        "type": "string",
+                        "maxLength": 240
+                      },
+                      "textSnippet": {
+                        "type": "string",
+                        "maxLength": 160
+                      },
+                      "offsetX": {
+                        "type": "number"
+                      },
+                      "offsetY": {
+                        "type": "number"
+                      },
+                      "fallbackDocX": {
+                        "type": "number"
+                      },
+                      "fallbackDocY": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "selector",
+                      "offsetX",
+                      "offsetY",
+                      "fallbackDocX",
+                      "fallbackDocY"
+                    ],
+                    "additionalProperties": false
                   },
                   "rotation": {
                     "type": "number"
@@ -1608,6 +1707,46 @@
                       "targetKind",
                       "targetId",
                       "anchor"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sectionAnchor": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "selector": {
+                        "type": "string",
+                        "maxLength": 240
+                      },
+                      "textSnippet": {
+                        "type": "string",
+                        "maxLength": 160
+                      },
+                      "offsetX": {
+                        "type": "number"
+                      },
+                      "offsetY": {
+                        "type": "number"
+                      },
+                      "fallbackDocX": {
+                        "type": "number"
+                      },
+                      "fallbackDocY": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "selector",
+                      "offsetX",
+                      "offsetY",
+                      "fallbackDocX",
+                      "fallbackDocY"
                     ],
                     "additionalProperties": false
                   },

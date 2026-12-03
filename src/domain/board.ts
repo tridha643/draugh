@@ -350,12 +350,27 @@ export type AgentPrimitive = typeof AgentPrimitive.Type;
 
 export const ShapeId = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
 
+/**
+ * DOM section inside a card's sandboxed document that a canvas shape is anchored to.
+ * `offsetX`/`offsetY` place the shape's bounds top-left relative to the element's top-left;
+ * `fallbackDocX`/`fallbackDocY` preserve document-space position if the element is removed.
+ */
+export const SectionAnchor = Schema.Struct({
+  selector: cappedText(240),
+  textSnippet: Schema.optionalKey(cappedText(160)),
+  offsetX: Schema.Finite,
+  offsetY: Schema.Finite,
+  fallbackDocX: Schema.Finite,
+  fallbackDocY: Schema.Finite,
+});
+
 /** Fields every human canvas shape shares (`web/src/types.ts` `InkBase`). */
 export const CanvasShapeBase = {
   id: ShapeId,
   seed: Schema.Finite,
   markId: Schema.optionalKey(ShapeId),
   cardId: Schema.optionalKey(ShapeId),
+  sectionAnchor: Schema.optionalKey(SectionAnchor),
   rotation: Schema.optionalKey(Schema.Finite),
   color: Schema.optionalKey(cappedText(64)),
   strokeWidth: Schema.optionalKey(Schema.Finite),
