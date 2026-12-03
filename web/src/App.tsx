@@ -130,6 +130,7 @@ import {
   NUDGE_STEP_SHIFT,
   reorderInkShapes,
   resizeSelection,
+  restyleShape,
   rotatedShapeBounds,
   rotateSelection,
   selectInMarquee,
@@ -141,7 +142,7 @@ import {
   type ReorderDirection,
   type RigHandle,
   type RigLineRouting,
-  type RigStyle,
+  type RigStylePatch,
 } from "./engine/rigging";
 import { diagramToInk, type DiagramGraph } from "./engine/mermaid";
 import { recognizeShape } from "./engine/shapeRecognizer";
@@ -183,7 +184,7 @@ import { ImageCard } from "./primitives/ImageCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
-import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, Tool } from "./types";
+import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, TextFontFamily, Tool } from "./types";
 import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -339,6 +340,7 @@ interface TextDraft {
   readonly editId?: string;
   readonly text?: string;
   readonly size?: number;
+  readonly fontFamily?: TextFontFamily;
 }
 
 const PEN_PX = 5;
@@ -577,6 +579,7 @@ function TextDraftInput({ at, z, onDone }: { at: TextDraft; z: number; onDone: (
     <textarea
       ref={ref}
       className="ink-text-draft"
+      data-font={at.fontFamily ?? "excalidraw"}
       style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)`, fontSize: at.size ?? clampTextSize(TEXT_PX / z), "--z": z } as CSSProperties}
       defaultValue={at.text ?? ""}
       placeholder="Type…"
@@ -1013,16 +1016,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   }, []);
 
   const onStyle = useCallback(
-    (patch: Partial<RigStyle>) =>
-      commitRig((b, _c, inkIds) => {
-        const { fillStyle, ...rest } = patch;
-        const ink = b.ink.map((sh) => {
-          if (!inkIds.has(sh.id)) return sh;
-          const styled = { ...sh, ...rest };
-          return fillStyle !== undefined && isClosedShape(styled) ? { ...styled, fillStyle } : styled;
-        });
-        return { ...b, ink };
-      }),
+    (patch: RigStylePatch) => commitRig((b, _c, inkIds) => ({ ...b, ink: b.ink.map((sh) => (inkIds.has(sh.id) ? restyleShape(sh, patch) : sh)) })),
     [commitRig],
   );
   const onAlign = useCallback((mode: AlignMode) => commitRig((b, c, i) => withRig(b, alignSelection(b.cards, b.ink, c, i, mode))), [commitRig]);
@@ -1871,7 +1865,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       // Double-click a text shape: edit it in place (one undoable commit on close).
       e.preventDefault();
       setInkSelection(new Set([ink.id]));
-      setTextDraft({ key: newId("text"), x: ink.x, y: ink.y - ink.size, editId: ink.id, text: ink.text, size: ink.size });
+      setTextDraft({ key: newId("text"), x: ink.x, y: ink.y - ink.size, editId: ink.id, text: ink.text, size: ink.size, ...(ink.fontFamily ? { fontFamily: ink.fontFamily } : {}) });
       return;
     }
     if (ink) {

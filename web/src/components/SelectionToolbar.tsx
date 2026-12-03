@@ -6,9 +6,10 @@ import {
   type AlignMode,
   type DistributeAxis,
   type RigFillStyle,
+  type RigFontFamily,
   type RigLineRouting,
   type RigShape,
-  type RigStyle,
+  type RigStylePatch,
   type ReorderDirection,
 } from "../engine/rigging";
 import { placeToolbar } from "../engine/toolbarPlacement";
@@ -34,6 +35,11 @@ export const STROKE_WIDTHS: readonly { readonly label: string; readonly value: n
 ];
 export const FILL_STYLES: readonly RigFillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
 export const OPACITIES: readonly number[] = [1, 0.6, 0.3];
+const TEXT_FONTS: readonly { readonly label: string; readonly value: RigFontFamily }[] = [
+  { label: "Excalifont", value: "excalidraw" },
+  { label: "Sans", value: "sans" },
+  { label: "Mono", value: "mono" },
+];
 
 const DEFAULT_COLOR = "currentColor";
 const DEFAULT_WIDTH = 4;
@@ -54,7 +60,7 @@ export interface SelectionToolbarProps {
   readonly interacting?: boolean;
   /** Selected ink shapes; their shared style drives the pressed states. */
   readonly shapes: readonly RigShape[];
-  readonly onStyle?: (patch: Partial<RigStyle>) => void;
+  readonly onStyle?: (patch: RigStylePatch) => void;
   readonly onAlign?: (mode: AlignMode) => void;
   readonly onDistribute?: (axis: DistributeAxis) => void;
   readonly onReorder?: (dir: ReorderDirection) => void;
@@ -167,6 +173,20 @@ function RoutingGroup({ value, onPick }: { readonly value: RigLineRouting | unde
   );
 }
 
+function FontGroup({ value, onPick }: { readonly value: RigFontFamily | undefined; readonly onPick: (font: RigFontFamily) => void }): ReactElement {
+  return (
+    <div className="rig-tb__group" role="group" aria-label="Font family">
+      {TEXT_FONTS.map((f) => (
+        <Btn key={f.value} label={`${f.label} font`} pressed={value === f.value} onClick={() => onPick(f.value)}>
+          <span className="rig-tb__font" data-font={f.value} aria-hidden="true">
+            Aa
+          </span>
+        </Btn>
+      ))}
+    </div>
+  );
+}
+
 function ColorGroup({ value, onPick }: { readonly value: string | undefined; readonly onPick: (color: string) => void }): ReactElement {
   return (
     <div className="rig-tb__group" role="group" aria-label="Stroke color">
@@ -256,6 +276,9 @@ const CSS = `
 .rig-tb__btn--dot[aria-pressed="true"] { background: transparent; }
 .rig-tb__mono { font: 400 11px/1 var(--mono); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; min-width: 34px; text-align: center; }
 .rig-tb__icon { display: block; }
+.rig-tb__font { font: 400 14px/1 var(--font-excalidraw); min-width: 20px; text-align: center; }
+.rig-tb__font[data-font="sans"] { font-family: var(--sans); font-size: 13px; }
+.rig-tb__font[data-font="mono"] { font-family: var(--mono); font-size: 12px; }
 .rig-tb .note-tones { padding: 0 4px; }
 @media (hover: hover) and (pointer: fine) {
   .rig-tb__btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
@@ -319,6 +342,8 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const opacity = shared(shapes, (s) => s.opacity ?? 1);
   const closed = shapes.filter(isClosedShape);
   const fill = shared(closed, (s) => s.fillStyle ?? (s.fill === true ? "hachure" : "none"));
+  const texts = shapes.filter((s) => s.kind === "text");
+  const font = shared(texts, (s) => s.fontFamily ?? "excalidraw");
 
   const lines = shapes.filter(isLineShape);
   const arrowStyle = shared(lines, (s) => s.strokeStyle ?? "sketchy");
@@ -349,6 +374,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   if (plain && showArrowStyle) groups.push(<StyleGroup key="arrow-style" value={arrowStyle} onPick={onArrowStyle} />);
   if (plain && showRouting) groups.push(<RoutingGroup key="routing" value={routing} onPick={onRouting} />);
   if (plain && showStyle) {
+    if (texts.length > 0) groups.push(<FontGroup key="font" value={font} onPick={(fontFamily) => onStyle({ fontFamily })} />);
     groups.push(
       <ColorGroup key="color" value={color} onPick={(c) => onStyle({ color: c })} />,
       <div key="width" className="rig-tb__group" role="group" aria-label="Stroke width">

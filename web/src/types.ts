@@ -205,6 +205,9 @@ export interface ArrowBinding {
   readonly anchor: SnapAnchor;
 }
 export type FillStyle = "none" | "hachure" | "cross-hatch" | "solid";
+/** Canvas text typeface (`fontFamily` on the wire); absent means `excalidraw`, the hand-drawn Excalifont. */
+export const TEXT_FONT_FAMILIES = ["excalidraw", "sans", "mono"] as const;
+export type TextFontFamily = (typeof TEXT_FONT_FAMILIES)[number];
 export type LineRouting = "straight" | "curved" | "elbow";
 
 export type InkShape =
@@ -229,7 +232,14 @@ export type InkShape =
       /** Line / arrow only: the item `(x2, y2)` is glued to. */
       readonly endBinding?: ArrowBinding;
     })
-  | (InkBase & { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly size: number });
+  | (InkBase & {
+      readonly kind: "text";
+      readonly x: number;
+      readonly y: number;
+      readonly text: string;
+      readonly size: number;
+      readonly fontFamily?: TextFontFamily;
+    });
 
 /** Architectural grouping frame drawn under cards and ink. */
 export interface CanvasFrame {
@@ -254,6 +264,8 @@ export interface AgentPrimitive {
   readonly text?: string;
   readonly routing?: LineRouting;
   readonly fillStyle?: FillStyle;
+  /** Text primitives only; absent means `excalidraw`. */
+  readonly fontFamily?: TextFontFamily;
   readonly color: string;
 }
 

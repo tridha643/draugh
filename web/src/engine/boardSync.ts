@@ -34,7 +34,7 @@ import type {
   XPost,
   XSnapshot,
 } from "../types";
-import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS } from "../types";
+import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from "../types";
 import { toSnapshots, type BoardSnapshot } from "./activity";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
@@ -285,6 +285,10 @@ const PRIMITIVE_KINDS: readonly AgentPrimitiveKind[] = ["frame", "rect", "diamon
 const ROUTINGS: readonly LineRouting[] = ["straight", "curved", "elbow"];
 const FILL_STYLES: readonly FillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+const ifFontFamily = (v: unknown) => {
+  const fontFamily = TEXT_FONT_FAMILIES.find((f) => f === v);
+  return fontFamily ? { fontFamily } : {};
+};
 export const AGENT_COBALT = "#2f3cff";
 
 export function toPrimitive(v: unknown): AgentPrimitive | null {
@@ -301,6 +305,7 @@ export function toPrimitive(v: unknown): AgentPrimitive | null {
     ...(typeof v.text === "string" ? { text: v.text } : {}),
     ...(ROUTINGS.includes(v.routing as LineRouting) ? { routing: v.routing as LineRouting } : {}),
     ...(FILL_STYLES.includes(v.fillStyle as FillStyle) ? { fillStyle: v.fillStyle as FillStyle } : {}),
+    ...ifFontFamily(v.fontFamily),
   };
 }
 
@@ -379,7 +384,7 @@ export function toInkShape(v: unknown): InkShape | null {
     return { ...base, kind: "stroke", points: v.points.map(([x, y, p]) => [x, y, p] as const), size: v.size };
   }
   if (v.kind === "text" && isFiniteNum(v.x) && isFiniteNum(v.y) && typeof v.text === "string" && isFiniteNum(v.size)) {
-    return { ...base, kind: "text", x: v.x, y: v.y, text: v.text, size: v.size };
+    return { ...base, kind: "text", x: v.x, y: v.y, text: v.text, size: v.size, ...ifFontFamily(v.fontFamily) };
   }
   const { x1, y1, x2, y2 } = v;
   if (!ROUGH_KINDS.includes(v.kind as RoughKind) || ![x1, y1, x2, y2].every(isFiniteNum)) return null;

@@ -17,6 +17,7 @@ export const CORNER_HANDLES: readonly BoxHandle[] = ["nw", "ne", "se", "sw"];
 export const EDGE_HANDLES: readonly BoxHandle[] = ["n", "e", "s", "w"];
 
 export type RigFillStyle = "none" | "hachure" | "cross-hatch" | "solid";
+export type RigFontFamily = "excalidraw" | "sans" | "mono";
 export type RigRoughKind = "rect" | "diamond" | "ellipse" | "line" | "arrow";
 export type RigPoint = readonly [number, number, number];
 
@@ -27,6 +28,11 @@ export interface RigStyle {
   readonly strokeWidth?: number;
   readonly fillStyle?: RigFillStyle;
   readonly opacity?: number;
+}
+
+/** Toolbar style patch: `fillStyle` lands only on closed shapes and `fontFamily` only on text. */
+export interface RigStylePatch extends RigStyle {
+  readonly fontFamily?: RigFontFamily;
 }
 
 interface RigShapeBase extends RigStyle {
@@ -48,7 +54,15 @@ export type RigRoughShape = RigShapeBase & {
   /** Line / arrow only: absent means `sketchy`. */
   readonly strokeStyle?: "smooth" | "sketchy";
 };
-export type RigTextShape = RigShapeBase & { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly size: number };
+export type RigTextShape = RigShapeBase & {
+  readonly kind: "text";
+  readonly x: number;
+  readonly y: number;
+  readonly text: string;
+  readonly size: number;
+  /** Absent means `excalidraw`. */
+  readonly fontFamily?: RigFontFamily;
+};
 export type RigShape = RigStrokeShape | RigRoughShape | RigTextShape;
 export type RigLineShape = RigRoughShape & { readonly kind: "line" | "arrow" };
 
@@ -136,6 +150,15 @@ export function isClosedShape(s: RigShape): s is RigRoughShape & { kind: "rect" 
 }
 
 export const isLineShape = (s: RigShape): s is RigLineShape => s.kind === "line" || s.kind === "arrow";
+
+/** A toolbar style patch over one shape: shared fields everywhere, `fillStyle` on closed shapes, `fontFamily` on text. */
+export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch): S {
+  const { fillStyle, fontFamily, ...shared } = patch;
+  const styled = { ...shape, ...shared };
+  if (fillStyle !== undefined && isClosedShape(styled)) return { ...styled, fillStyle };
+  if (fontFamily !== undefined && styled.kind === "text") return { ...styled, fontFamily };
+  return styled;
+}
 
 /** A closed shape counts as filled when its fill style is anything but "none", falling back to the legacy boolean. */
 export function isFilled(s: RigShape): boolean {
@@ -262,7 +285,8 @@ function quadExtent(a: number, c: number, b: number): readonly [number, number] 
 
 // ── bounds ──────────────────────────────────────────────────────────────────
 
-const TEXT_ADVANCE = 0.5;
+/** Average glyph advance per em by typeface, so selection boxes hug Excalifont, sans, and mono text alike. */
+const TEXT_ADVANCE: Record<RigFontFamily, number> = { excalidraw: 0.5, sans: 0.5, mono: 0.6 };
 const TEXT_LEADING = 1.25;
 
 /** Unrotated geometric bounds: stroke point extents, rough-shape endpoints, or the text box (baseline at `y`). */
@@ -289,7 +313,7 @@ export function shapeBounds(shape: RigShape): Bounds {
       const lines = shape.text.split("\n");
       let longest = 0;
       for (const l of lines) if (l.length > longest) longest = l.length;
-      return { x: shape.x, y: shape.y - shape.size, w: longest * shape.size * TEXT_ADVANCE, h: shape.size * TEXT_LEADING * lines.length };
+      return { x: shape.x, y: shape.y - shape.size, w: longest * shape.size * TEXT_ADVANCE[shape.fontFamily ?? "excalidraw"], h: shape.size * TEXT_LEADING * lines.length };
     }
     default: {
       const c = curveControl(shape);

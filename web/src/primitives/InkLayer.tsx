@@ -176,7 +176,7 @@ function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
   if (shape.kind === "stroke") return <path d={cachedStroke(shape)} fill={INK} stroke="none" />;
   if (shape.kind === "text") {
     return (
-      <text x={shape.x} y={shape.y} className="ink-text" fontSize={shape.size} fill={INK}>
+      <text x={shape.x} y={shape.y} className="ink-text" data-font={shape.fontFamily ?? "excalidraw"} fontSize={shape.size} fill={INK}>
         {shape.text.split("\n").map((line, i) => (
           <tspan key={i} x={shape.x} dy={i === 0 ? 0 : "1.35em"}>
             {line}

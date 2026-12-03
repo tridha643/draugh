@@ -26,6 +26,7 @@ import {
   resizeBounds,
   locksAspect,
   resizeSelection,
+  restyleShape,
   rigFrame,
   rigHandlePoint,
   rotatedShapeBounds,
@@ -84,8 +85,26 @@ describe("shapeBounds", () => {
     expect(shapeBounds(text("t", 0, 20, "abcd"))).toEqual({ x: 0, y: 0, w: 40, h: 25 });
     expect(shapeBounds(text("t", 0, 20, "ab\nabcdef"))).toEqual({ x: 0, y: 0, w: 60, h: 50 });
   });
+  it("widens mono text boxes; Excalifont and sans share the default advance", () => {
+    const at = (fontFamily?: "excalidraw" | "sans" | "mono") => shapeBounds({ id: "t", seed: 1, kind: "text", x: 0, y: 20, text: "abcd", size: 20, ...(fontFamily ? { fontFamily } : {}) }).w;
+    expect([at(), at("excalidraw"), at("sans"), at("mono")]).toEqual([40, 40, 40, 48]);
+  });
   it("rotatedShapeBounds swaps extents at 90°", () => {
     nearBounds(rotatedShapeBounds(rect("a", 0, 0, 100, 20, { rotation: Math.PI / 2 })), { x: 40, y: -40, w: 20, h: 100 });
+  });
+});
+
+describe("restyleShape", () => {
+  it("sets fontFamily only on text shapes and fillStyle only on closed shapes", () => {
+    const label = text("t", 0, 20, "abcd");
+    const box = rect("r", 0, 0, 10, 10);
+    const pen = stroke("s", [[0, 0]]);
+    expect(restyleShape(label, { fontFamily: "mono", color: "#2f3cff" })).toEqual({ ...label, fontFamily: "mono", color: "#2f3cff" });
+    expect(restyleShape(box, { fontFamily: "mono", opacity: 0.6 })).toEqual({ ...box, opacity: 0.6 });
+    expect(restyleShape(pen, { fontFamily: "sans", fillStyle: "solid" })).toEqual(pen);
+    expect(restyleShape(box, { fillStyle: "solid" })).toEqual({ ...box, fillStyle: "solid" });
+    expect(restyleShape(label, { fillStyle: "solid" })).toEqual(label);
+    expect(restyleShape({ ...label, fontFamily: "sans" } as RigShape, { strokeWidth: 2 })).toEqual({ ...label, fontFamily: "sans", strokeWidth: 2 });
   });
 });
 
