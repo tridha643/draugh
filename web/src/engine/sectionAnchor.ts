@@ -1,6 +1,7 @@
-import type { Bounds, Card, Frame, InkShape, Point, SectionAnchor } from "../types";
+import type { Bounds, CanvasFrame, Card, Frame, InkShape, Point, SectionAnchor } from "../types";
 import type { AnchorRect } from "./bridge";
 import { shapeBounds, translateShape } from "./rigging";
+import { followBindings, isLineInk, snapTargets, targetMap } from "./snap";
 
 /** Watched DOM section descriptor posted to a card's sandbox iframe (`desk:watch-anchors`). */
 export interface WatchedAnchor {
@@ -93,6 +94,31 @@ function rectsOverlap(a: Bounds, b: Bounds): boolean {
   return a.x + a.w >= b.x && a.x <= b.x + b.w && a.y + a.h >= b.y && a.y <= b.y + b.h;
 }
 
+function pointInFrame(p: Point, frame: Frame): boolean {
+  return p.x >= frame.x && p.x <= frame.x + frame.w && p.y >= frame.y && p.y <= frame.y + frame.h;
+}
+
+/**
+ * True when `shape` lives inside `frame` and should anchor/clip to a DOM section of that card.
+ * Cross-boundary lines/arrows (with either endpoint outside `frame`) stay unclipped in free canvas space
+ * so callout arrows pointing from inside a card out into the canvas are never chopped off at the card edge.
+ */
+export function shapeLivesInsideCard(shape: InkShape, frame: Frame): boolean {
+  if (isLineInk(shape)) {
+    return pointInFrame({ x: shape.x1, y: shape.y1 }, frame) && pointInFrame({ x: shape.x2, y: shape.y2 }, frame);
+  }
+  const b = shapeBounds(shape);
+  return pointInFrame({ x: b.x + b.w / 2, y: b.y + b.h / 2 }, frame);
+}
+
+/** True when a line/arrow spans across the boundary of `frame` (one endpoint inside, one outside). */
+function crossesCardBoundary(shape: InkShape, frame: Frame): boolean {
+  if (!isLineInk(shape)) return false;
+  const aIn = pointInFrame({ x: shape.x1, y: shape.y1 }, frame);
+  const bIn = pointInFrame({ x: shape.x2, y: shape.y2 }, frame);
+  return aIn !== bIn;
+}
+
 /** Resolves one anchored shape relative to a card frame (`origin = (frame.x, frame.y)`). */
 export function resolveAnchoredShape(
   shape: InkShape,
@@ -128,14 +154,16 @@ export function resolveShapeForDeepDive(shape: InkShape, layout: CardAnchorLayou
   return dx === 0 && dy === 0 ? shape : translateShape(shape, dx, dy);
 }
 
-/** Resolves every anchored shape on the board to its live scrolled/reflowed world position. */
+/** Resolves every anchored shape on the board to its live scrolled/reflowed world position and re-glues bound arrows. */
 export function resolveBoardInk(
   ink: readonly InkShape[],
   cards: readonly Card[],
   layouts: ReadonlyMap<string, CardAnchorLayout>,
+  frames: readonly CanvasFrame[] = [],
 ): {
   readonly ink: readonly InkShape[];
   readonly hiddenIds: ReadonlySet<string>;
+  readonly clippedIds: ReadonlySet<string>;
   readonly clippedCardIds: ReadonlySet<string>;
 } {
   let hasAnchored = false;
@@ -145,21 +173,43 @@ export function resolveBoardInk(
       break;
     }
   }
-  if (!hasAnchored) return { ink, hiddenIds: new Set(), clippedCardIds: new Set() };
+  if (!hasAnchored) return { ink, hiddenIds: new Set(), clippedIds: new Set(), clippedCardIds: new Set() };
 
   const byId = new Map(cards.map((c) => [c.id, c]));
   const hiddenIds = new Set<string>();
+  const clippedIds = new Set<string>();
   const clippedCardIds = new Set<string>();
+  const anchoredMoved = new Set<string>();
   const resolved = ink.map((s) => {
     if (!s.cardId || !s.sectionAnchor) return s;
     const card = byId.get(s.cardId);
     if (!card) return s;
-    clippedCardIds.add(card.id);
+    // Legacy or edited cross-boundary arrows stay unclipped so callouts pointing outside the card remain visible.
+    if (crossesCardBoundary(s, card.frame)) return s;
     const out = resolveAnchoredShape(s, card.frame, layouts.get(card.id));
+    if (crossesCardBoundary(out.shape, card.frame)) return s;
+    clippedIds.add(s.id);
+    clippedCardIds.add(card.id);
+    if (out.dx !== 0 || out.dy !== 0) anchoredMoved.add(s.id);
     if (!out.visible) hiddenIds.add(s.id);
     return out.shape;
   });
-  return { ink: resolved, hiddenIds, clippedCardIds };
+
+  // Unclipped arrows bound to a scrolled/reflowed anchored shape keep their attached endpoint glued to its port.
+  const needsFollow =
+    anchoredMoved.size > 0 &&
+    resolved.some(
+      (s) =>
+        isLineInk(s) &&
+        !clippedIds.has(s.id) &&
+        ((s.startBinding?.targetKind === "shape" && anchoredMoved.has(s.startBinding.targetId)) ||
+          (s.endBinding?.targetKind === "shape" && anchoredMoved.has(s.endBinding.targetId))),
+    );
+  const finalInk = needsFollow
+    ? followBindings(resolved, targetMap(snapTargets({ cards, frames, ink: resolved })), clippedIds)
+    : resolved;
+
+  return { ink: finalInk, hiddenIds, clippedIds, clippedCardIds };
 }
 
 /** True when a card supports live DOM section anchoring (sandboxed HTML, Markdown, Diff, Shader iframes). */
@@ -199,9 +249,9 @@ export function reconcileMovedAnchors(
     const visualBefore = orig.sectionAnchor && prevCard ? resolveAnchoredShape(orig, prevCard.frame, layouts.get(prevCard.id)).shape : orig;
     const visualAfter = translateShape(visualBefore, dx, dy);
     const vb = shapeBounds(visualAfter);
-    const hit = cardAtPoint(cards, { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 }) ?? cardAtPoint(cards, { x: vb.x, y: vb.y });
+    const hit = cardAtPoint(cards, { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 });
 
-    if (hit && supportsSectionAnchor(hit)) {
+    if (hit && supportsSectionAnchor(hit) && shapeLivesInsideCard(visualAfter, hit.frame)) {
       if (orig.cardId === hit.id && orig.sectionAnchor) {
         const updated: InkShape = { ...s, sectionAnchor: shiftSectionAnchor(orig.sectionAnchor, dx, dy) };
         reanchor.push({ shape: visualAfter, card: hit });
@@ -215,9 +265,9 @@ export function reconcileMovedAnchors(
 
     if (orig.sectionAnchor || orig.cardId) {
       const { cardId: _c, sectionAnchor: _a, ...rest } = visualAfter;
-      return hit ? ({ ...rest, cardId: hit.id } as InkShape) : (rest as InkShape);
+      return hit && shapeLivesInsideCard(visualAfter, hit.frame) ? ({ ...rest, cardId: hit.id } as InkShape) : (rest as InkShape);
     }
-    return hit ? { ...s, cardId: hit.id } : s;
+    return hit && shapeLivesInsideCard(visualAfter, hit.frame) ? { ...s, cardId: hit.id } : s;
   });
 
   return { shapes: next, reanchor };

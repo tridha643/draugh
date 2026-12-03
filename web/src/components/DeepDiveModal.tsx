@@ -402,17 +402,16 @@ export const DeepDiveModal = memo(function DeepDiveModal({
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const k = e.key.toLowerCase();
-      if ((e.key === "[" || e.key === "ArrowLeft" || k === "a") && actionsRef.current.prev) {
+      if ((e.key === "[" || e.key === "ArrowLeft") && actionsRef.current.prev) {
         e.preventDefault();
         actionsRef.current.navigateTo(actionsRef.current.prev.card.id);
-      } else if ((e.key === "]" || e.key === "ArrowRight" || k === "d") && actionsRef.current.next) {
+      } else if ((e.key === "]" || e.key === "ArrowRight") && actionsRef.current.next) {
         e.preventDefault();
         actionsRef.current.navigateTo(actionsRef.current.next.card.id);
-      } else if (k === "w" && actionsRef.current.parent) {
+      } else if (e.key === "ArrowUp" && actionsRef.current.parent) {
         e.preventDefault();
         actionsRef.current.navigateTo(actionsRef.current.parent.card.id);
-      } else if (k === "s" && actionsRef.current.firstChild) {
+      } else if (e.key === "ArrowDown" && actionsRef.current.firstChild) {
         e.preventDefault();
         actionsRef.current.navigateTo(actionsRef.current.firstChild.card.id);
       }

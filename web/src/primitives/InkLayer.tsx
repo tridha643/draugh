@@ -234,6 +234,8 @@ interface InkLayerProps {
   readonly targets: TargetLookup;
   /** Card frames used to clip section-anchored shapes cleanly to their host card's viewport. */
   readonly cardFrames?: ReadonlyMap<string, Frame>;
+  /** Shape ids that should be clipped to their host card's frame (excludes cross-boundary callout arrows). */
+  readonly clippedIds?: ReadonlySet<string>;
 }
 
 /** Stable SVG `<clipPath>` id for one card's anchored ink group. */
@@ -243,7 +245,7 @@ const cardClipId = (cardId: string): string => `ink-clip-${cardId.replace(/[^a-z
  * Memoized committed human red-pen layer. Lives inside the world transform and stacks above every live card.
  * Completely isolated from the live active stroke overlay so drawing never re-renders or re-diffs existing shapes.
  */
-export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames }: InkLayerProps): ReactElement {
+export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames, clippedIds }: InkLayerProps): ReactElement {
   const hidden = useMemo(() => {
     const set = new Set<string>();
     for (const m of marks) {
@@ -257,7 +259,8 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
     const grouped = new Map<string, InkShape[]>();
     for (const s of ink) {
       if (s.markId && hidden.has(s.markId)) continue;
-      if (s.cardId && s.sectionAnchor && cardFrames?.has(s.cardId)) {
+      const shouldClip = clippedIds ? clippedIds.has(s.id) : Boolean(s.sectionAnchor);
+      if (s.cardId && shouldClip && cardFrames?.has(s.cardId)) {
         const list = grouped.get(s.cardId);
         if (list) list.push(s);
         else grouped.set(s.cardId, [s]);
@@ -266,7 +269,7 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
       }
     }
     return { free: freeList, byCard: grouped };
-  }, [ink, hidden, cardFrames]);
+  }, [ink, hidden, cardFrames, clippedIds]);
 
   return (
     <svg className="layer layer--ink" aria-hidden="true">
