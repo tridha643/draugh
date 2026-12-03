@@ -179,6 +179,7 @@ import {
   buildSectionAnchor,
   reconcileMovedAnchors,
   resolveBoardInk,
+  shapeLivesInsideCard,
   supportsSectionAnchor,
   watchListForCard,
   type CardAnchorLayout,
@@ -650,10 +651,6 @@ const NAV_KEYS: Readonly<Record<string, NavDirection>> = {
   arrowdown: "down",
   arrowleft: "left",
   arrowright: "right",
-  w: "up",
-  s: "down",
-  a: "left",
-  d: "right",
 };
 
 export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteChange, onWorkspaceChange }: AppProps): ReactElement {
@@ -911,7 +908,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       }
     }
   }, [board.cards, board.ink]);
-  const anchored = useMemo(() => resolveBoardInk(board.ink, board.cards, anchorLayouts), [board.ink, board.cards, anchorLayouts]);
+  const anchored = useMemo(() => resolveBoardInk(board.ink, board.cards, anchorLayouts, board.frames), [board.ink, board.cards, anchorLayouts, board.frames]);
   const resolvedBoard = useMemo(() => (anchored.ink === board.ink ? board : { ...board, ink: anchored.ink }), [board, anchored.ink]);
   const resolveAndPatchAnchor = useCallback(
     (shape: InkShape, card: Card) => {
@@ -1662,7 +1659,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         carriedCards.add(c.id);
       }
     }
-    const visualInk = resolveBoardInk(base.ink, base.cards, anchorLayoutsRef.current).ink;
+    const visualInk = resolveBoardInk(base.ink, base.cards, anchorLayoutsRef.current, base.frames).ink;
     for (const sh of visualInk) {
       if (!inkIds.has(sh.id)) {
         if (isClosedShape(sh) || (sh.kind === "text" && sh.text.trim().length > 0)) targetFrames.push(rotatedShapeBounds(sh));
@@ -2249,7 +2246,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (!isShapeBigEnough(shape, cameraRef.current.z)) return;
     const present = state.present();
     const b = shapeBounds(shape);
-    const target = cardAt(present.cards, { x: b.x + b.w / 2, y: b.y + b.h / 2 }) ?? cardAt(present.cards, { x: b.x, y: b.y });
+    const hit = cardAt(present.cards, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
+    const target = hit && shapeLivesInsideCard(shape, hit.frame) ? hit : null;
     const placed: InkShape = target
       ? supportsSectionAnchor(target)
         ? { ...shape, cardId: target.id, sectionAnchor: buildDocumentAnchor(shape, target.frame, currentCardScrollTop(target.id)) }
@@ -2286,7 +2284,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const finishLasso = (g: Extract<Gesture, { kind: "lasso" }>): void => {
     selectionRef.current?.setLasso(null);
     const present = state.present();
-    const resolved = resolveBoardInk(present.ink, present.cards, anchorLayoutsRef.current);
+    const resolved = resolveBoardInk(present.ink, present.cards, anchorLayoutsRef.current, present.frames);
     const visibleForLasso: Board = { ...present, ink: resolved.ink.filter((sh) => !resolved.hiddenIds.has(sh.id)) };
     const hit = lassoSelect(visibleForLasso, g.points);
     setSelection(new Set(hit.cards));
@@ -3085,7 +3083,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
             )}
             <AgentWorkingLayer cards={board.cards} states={agentStates} ranks={ranks} palette={state.palette} />
           </div>
-          <InkLayer ink={anchored.ink} marks={board.marks} targets={targets} cardFrames={frames} />
+          <InkLayer ink={anchored.ink} marks={board.marks} targets={targets} cardFrames={frames} clippedIds={anchored.clippedIds} />
           <AgentInkLayer primitives={primitives} />
           <ActiveInkOverlay ref={activeInkRef} />
           <div className="notes-layer">

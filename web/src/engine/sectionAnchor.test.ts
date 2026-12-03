@@ -9,6 +9,7 @@ import {
   resolveAnchoredShape,
   resolveBoardInk,
   resolveShapeForDeepDive,
+  shapeLivesInsideCard,
   shiftSectionAnchor,
   supportsSectionAnchor,
   watchListForCard,
@@ -168,5 +169,52 @@ describe("sectionAnchor", () => {
     expect(supportsSectionAnchor(makeCard("d", frame, "diff"))).toBe(true);
     expect(supportsSectionAnchor(makeCard("x", frame, "x-post"))).toBe(false);
     expect(supportsSectionAnchor(makeCard("i", frame, "image"))).toBe(false);
+  });
+
+  it("never clips cross-boundary callout arrows and keeps bound arrows glued as anchored shapes scroll", () => {
+    const card = makeCard("c1", frame);
+    const insideArrow: InkShape = { id: "a-in", seed: 1, kind: "arrow", x1: 140, y1: 140, x2: 300, y2: 240 };
+    const crossArrow: InkShape = { id: "a-out", seed: 1, kind: "arrow", x1: 300, y1: 420, x2: 180, y2: 640 };
+    expect(shapeLivesInsideCard(insideArrow, frame)).toBe(true);
+    expect(shapeLivesInsideCard(crossArrow, frame)).toBe(false);
+
+    // Anchored rect inside card + free arrow bound to its south port pointing out into the canvas
+    const baseRect = rectShape("r1", 160, 220, 360, 320, { cardId: "c1" });
+    const anchor = buildSectionAnchor(baseRect, frame, {
+      selector: "#sec-2",
+      rect: { x: 20, y: 100, w: 560, h: 140 },
+      scrollTop: 0,
+    });
+    const anchoredRect: InkShape = { ...baseRect, sectionAnchor: anchor };
+    const calloutArrow: InkShape = {
+      id: "arrow-callout",
+      seed: 2,
+      kind: "arrow",
+      x1: 260,
+      y1: 320,
+      x2: 200,
+      y2: 620,
+      startBinding: { targetKind: "shape", targetId: "r1", anchor: "s" },
+    };
+    // Legacy cross-boundary arrow that previously got saved with a stale sectionAnchor
+    const legacyArrow: InkShape = {
+      ...crossArrow,
+      cardId: "c1",
+      sectionAnchor: buildDocumentAnchor(crossArrow, frame, 0),
+    };
+
+    // Scroll #sec-2 up by 60px (y: 100 -> 40)
+    const layouts = new Map<string, CardAnchorLayout>([
+      ["c1", { scrollTop: 60, rects: { [anchorKey(anchor)]: { x: 20, y: 40, w: 560, h: 140 } } }],
+    ]);
+    const res = resolveBoardInk([anchoredRect, calloutArrow, legacyArrow], [card], layouts);
+    expect(res.clippedIds.has("r1")).toBe(true);
+    expect(res.clippedIds.has("arrow-callout")).toBe(false);
+    expect(res.clippedIds.has("a-out")).toBe(false);
+
+    // Callout arrow's bound start endpoint moved up 60px with r1's south port (320 -> 260), tail stayed at y=620
+    const resolvedArrow = res.ink.find((s) => s.id === "arrow-callout");
+    expect(resolvedArrow?.kind === "arrow" && resolvedArrow.y1).toBe(260);
+    expect(resolvedArrow?.kind === "arrow" && resolvedArrow.y2).toBe(620);
   });
 });
