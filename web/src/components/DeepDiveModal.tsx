@@ -184,13 +184,13 @@ function Stage({
     <div ref={hostRef} className="dive-frame-host">
       {showOwn && (
         <iframe
-          key={`${card.id}:${revSha ?? "live"}`}
+          key={`${card.id}:${latest ? "live" : (revSha ?? "live")}`}
           ref={ownRef}
           className="artifact-frame artifact-frame--live"
           title={card.title}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          src={srcdoc ? undefined : sandboxUrl(card, palette, revSha ?? undefined)}
+          src={srcdoc ? undefined : sandboxUrl(card, palette, latest ? undefined : (revSha ?? undefined))}
           srcDoc={srcdoc}
           onLoad={() => {
             if (watchedRef.current.length > 0) {
@@ -502,17 +502,15 @@ export const DeepDiveModal = memo(function DeepDiveModal({
             {isX ? (
               <XStage card={card} />
             ) : (
-              revisions.length > 0 && (
-                <Stage
-                  card={card}
-                  palette={palette}
-                  revSha={rev?.sha ?? null}
-                  latest={current === latestIndex}
-                  watchedAnchors={watchedAnchors}
-                  onOwnAnchorLayout={setOwnAnchorLayout}
-                  onBorrowedChange={setBorrowedStage}
-                />
-              )
+              <Stage
+                card={card}
+                palette={palette}
+                revSha={rev?.sha ?? null}
+                latest={revIndex === null || (revisions.length > 0 && current === latestIndex)}
+                watchedAnchors={watchedAnchors}
+                onOwnAnchorLayout={setOwnAnchorLayout}
+                onBorrowedChange={setBorrowedStage}
+              />
             )}
             {resolvedDiveInk.length > 0 && (
               <svg className="dive-anchored-ink" aria-hidden="true">

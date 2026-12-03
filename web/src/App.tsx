@@ -70,6 +70,8 @@ import {
   cameraTransform,
   criticallyDampedGlide,
   fitBounds,
+  GLIDE_OMEGA_AUTO,
+  GLIDE_OMEGA_KEY,
   IDENTITY,
   loadSavedCamera,
   panBy,
@@ -77,11 +79,14 @@ import {
   resolveWheelTarget,
   saveCamera,
   screenToWorld,
-  stepLogCamera,
+  snapCameraToDpr,
+  stepSpringCamera,
   unionBounds,
+  ZERO_GLIDE_VELOCITY,
   zoomLabel,
   zoomStep,
   type Camera,
+  type GlideVelocity,
   type Viewport,
   type ViewportInsets,
   type WheelLockState,
@@ -757,27 +762,40 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     [syncInteracting],
   );
 
-  const flushCameraDom = useCallback((cam: Camera) => {
+  const lastWrittenZRef = useRef<number>(IDENTITY.z);
+  const lastZoomLabelRef = useRef<string>("");
+
+  const flushCameraDom = useCallback((cam: Camera, commitZoomVar: boolean) => {
     const world = worldRef.current;
     if (world) {
       world.style.transform = cameraTransform(cam);
-      world.style.setProperty("--z", String(cam.z));
+      const prevZ = lastWrittenZRef.current;
+      if ((commitZoomVar && cam.z !== prevZ) || Math.abs(Math.log(Math.max(1e-4, cam.z) / Math.max(1e-4, prevZ))) > 0.18) {
+        world.style.setProperty("--z", String(cam.z));
+        lastWrittenZRef.current = cam.z;
+      }
     }
     minimapRef.current?.syncCamera(cam);
     const zBtn = zoomTextRef.current;
-    if (zBtn) zBtn.textContent = zoomLabel(cam);
+    if (zBtn) {
+      const nextLabel = zoomLabel(cam);
+      if (nextLabel !== lastZoomLabelRef.current) {
+        zBtn.textContent = nextLabel;
+        lastZoomLabelRef.current = nextLabel;
+      }
+    }
   }, []);
 
   /**
    * Zero-React-re-render camera fast path for pan & zoom:
-   * - Continuous gestures write `world.style.transform`, GPU Bayer texture offset, and zoom readout on rAF,
-   *   then commit React state once after idle so hairline strokes & LOD stay crisp without per-frame re-renders.
+   * - Continuous gestures write `world.style.transform` only on rAF (deferring `--z` style recalcs to
+   *   settle or large zoom steps), then commit React state once after idle so hairline strokes & LOD stay crisp.
    * - Discrete actions (fit, keyboard/button zoom) update DOM and commit immediately.
    */
   const applyCamera = useCallback(
     (next: Camera, immediateCommit: boolean | "hold") => {
       cameraRef.current = next;
-      flushCameraDom(next);
+      flushCameraDom(next, immediateCommit === true);
       if (cameraRestoredRef.current) {
         if (cameraSaveRef.current !== null) clearTimeout(cameraSaveRef.current);
         cameraSaveRef.current = setTimeout(() => {
@@ -1136,6 +1154,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       }
       const input = { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, x: e.clientX - r.left, y: e.clientY - r.top };
       focusTargetRef.current = null;
+      focusVelRef.current = ZERO_GLIDE_VELOCITY;
       applyCamera(applyWheel(cameraRef.current, input), false);
     };
     root.addEventListener("wheel", onWheel, { passive: false });
@@ -2578,7 +2597,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   // ── agent canvas control: focus, inspect, fork ────────────────────────────
   const focusAnimRef = useRef<number | null>(null);
   const focusTargetRef = useRef<Camera | null>(null);
+  const focusVelRef = useRef<GlideVelocity>(ZERO_GLIDE_VELOCITY);
+  const focusOmegaRef = useRef<number>(GLIDE_OMEGA_KEY);
   const focusLastRef = useRef<number>(0);
+  const focusFirstTickRef = useRef<boolean>(false);
   const tidyAnimRef = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -2589,36 +2611,48 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     [],
   );
 
+  const cancelFocusGlide = useCallback(() => {
+    focusTargetRef.current = null;
+    focusVelRef.current = ZERO_GLIDE_VELOCITY;
+    if (focusAnimRef.current !== null) {
+      cancelAnimationFrame(focusAnimRef.current);
+      focusAnimRef.current = null;
+    }
+  }, []);
+
   /**
-   * Frame-rate-independent log-space camera glide: retargets seamlessly mid-flight when stepping rapidly
-   * across cards with WASD / Arrow keys; any human gesture or wheel event cancels it immediately.
+   * Critically damped spring camera glide in world-center + log-zoom space: preserves velocity across
+   * rapid WASD / Arrow retargets, batches `setCameraMoving(true)` with selection to prevent toolbar flash,
+   * and cancels immediately on any pointer gesture or wheel event.
    */
   const glideCamera = useCallback(
-    (target: Camera): void => {
+    (rawTarget: Camera, omega = GLIDE_OMEGA_KEY): void => {
+      const target = snapCameraToDpr(rawTarget, window.devicePixelRatio || 1);
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (reduced) {
-        focusTargetRef.current = null;
-        if (focusAnimRef.current !== null) {
-          cancelAnimationFrame(focusAnimRef.current);
-          focusAnimRef.current = null;
-        }
+        cancelFocusGlide();
         applyCamera(target, true);
         return;
       }
       focusTargetRef.current = target;
+      focusOmegaRef.current = omega;
+      setCameraMoving(true);
       if (focusAnimRef.current !== null) return;
-      focusLastRef.current = performance.now();
+      focusFirstTickRef.current = true;
       const step = (now: number): void => {
         const goal = focusTargetRef.current;
         if (gestureRef.current || !goal) {
           focusAnimRef.current = null;
           focusTargetRef.current = null;
+          focusVelRef.current = ZERO_GLIDE_VELOCITY;
           return;
         }
-        const dt = (now - focusLastRef.current) / 1000;
+        const dt = focusFirstTickRef.current ? 1 / 60 : (now - focusLastRef.current) / 1000;
+        focusFirstTickRef.current = false;
         focusLastRef.current = now;
         const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
-        const { camera: next, settled } = stepLogCamera(cameraRef.current, goal, vp, dt);
+        const { camera: next, velocity: nextVel, settled } = stepSpringCamera(cameraRef.current, focusVelRef.current, goal, vp, dt, focusOmegaRef.current);
+        focusVelRef.current = nextVel;
         applyCamera(next, settled ? true : "hold");
         if (settled) {
           focusAnimRef.current = null;
@@ -2629,7 +2663,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       };
       focusAnimRef.current = requestAnimationFrame(step);
     },
-    [applyCamera],
+    [applyCamera, cancelFocusGlide, setCameraMoving],
   );
 
   /** `focus_viewport` from an agent: ignored mid-gesture, while typing text, and in Deep Dive. */
@@ -2639,7 +2673,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const bounds = frame ?? target.bounds;
     const r = rootRectRef.current;
     if (!bounds || r.width <= 0 || r.height <= 0) return;
-    glideCamera(fitBounds(bounds, { w: r.width, h: r.height }, undefined, 1, chromeInsetsRef.current));
+    glideCamera(fitBounds(bounds, { w: r.width, h: r.height }, undefined, 1, chromeInsetsRef.current), GLIDE_OMEGA_AUTO);
   };
 
   /**
@@ -2771,7 +2805,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       s.commitBoard({ ...s.present(), cards: nextCards });
       const b = unionBounds(nextCards.map((c) => c.frame));
       const r = rootRectRef.current;
-      if (b && r.width > 0 && r.height > 0) glideCamera(fitBounds(b, { w: r.width, h: r.height }, 80, 1, chromeInsetsRef.current));
+      if (b && r.width > 0 && r.height > 0) glideCamera(fitBounds(b, { w: r.width, h: r.height }, 80, 1, chromeInsetsRef.current), GLIDE_OMEGA_AUTO);
       showToast("Tidied into tree");
     };
     if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
@@ -2805,12 +2839,26 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     tidyAnimRef.current = requestAnimationFrame(tick);
   }, [glideCamera, showToast]);
   tidyTreeRef.current = tidyTree;
+  /** While Deep Dive is open, jump the hidden canvas camera immediately so the modal backdrop never re-blurs per frame. */
   const onNavigateDive = useCallback(
     (cardId: string) => {
       setDiveId(cardId);
-      focusCard(cardId);
+      const card = live.current.state.present().cards.find((c) => c.id === cardId);
+      if (!card) return;
+      setEngaged(null);
+      setInspectId(null);
+      setSelectedNotes(NO_NOTES);
+      setInkSelection(new Set());
+      setSelectedFrame(null);
+      setSelectedEdge(null);
+      setSelection(new Set([cardId]));
+      cancelFocusGlide();
+      const r = rootRectRef.current;
+      if (r.width > 0 && r.height > 0) {
+        applyCamera(snapCameraToDpr(fitBounds(card.frame, { w: r.width, h: r.height }, 72, 1, chromeInsetsRef.current), window.devicePixelRatio || 1), true);
+      }
     },
-    [focusCard],
+    [applyCamera, cancelFocusGlide],
   );
   const closeActivity = useCallback(() => setActivityOpen(false), []);
   /** Restore from the Activity drawer: the board swaps in place, and the restore itself lands on top as a new snapshot. */
@@ -2871,7 +2919,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       const frames = live.current.state.present().cards.filter((c) => hits.has(c.id)).map((c) => c.frame);
       const b = unionBounds(frames);
       const r = rootRectRef.current;
-      if (b && r.width > 0 && r.height > 0) glideCamera(fitBounds(b, { w: r.width, h: r.height }, 72, 1, chromeInsetsRef.current));
+      if (b && r.width > 0 && r.height > 0) glideCamera(fitBounds(b, { w: r.width, h: r.height }, 72, 1, chromeInsetsRef.current), GLIDE_OMEGA_AUTO);
     },
     [glideCamera],
   );
@@ -2925,6 +2973,14 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const targets: TargetLookup = useMemo(
     () => targetLookup({ cards: board.cards, ink: anchored.ink, frames: board.frames, edges: board.edges, primitives }),
     [board.cards, anchored.ink, board.frames, board.edges, primitives],
+  );
+  const noteItems = useMemo(
+    () =>
+      board.marks.flatMap((mark) => {
+        const at = notePosition(mark, targets);
+        return at ? [{ mark, at }] : [];
+      }),
+    [board.marks, targets],
   );
   const agentFrames = useMemo(() => primitiveFrames(primitives), [primitives]);
   // An engaged card is being used, not arranged: no rig box or toolbar sits between the pointer and its content.
@@ -3033,23 +3089,20 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           <AgentInkLayer primitives={primitives} />
           <ActiveInkOverlay ref={activeInkRef} />
           <div className="notes-layer">
-            {board.marks.map((m) => {
-              const at = notePosition(m, targets);
-              return at ? (
-                <MarkNote
-                  key={m.clientKey ?? m.id}
-                  mark={m}
-                  at={at}
-                  autoFocus={focusMark === m.id}
-                  selected={selectedNotes.has(noteKey(m))}
-                  onInput={onNoteInput}
-                  onCommit={onNoteCommit}
-                  onResolve={onResolve}
-                  onHeadPointerDown={onNoteHead}
-                  onResizePointerDown={onNoteResize}
-                />
-              ) : null;
-            })}
+            {noteItems.map(({ mark: m, at }) => (
+              <MarkNote
+                key={m.clientKey ?? m.id}
+                mark={m}
+                at={at}
+                autoFocus={focusMark === m.id}
+                selected={selectedNotes.has(noteKey(m))}
+                onInput={onNoteInput}
+                onCommit={onNoteCommit}
+                onResolve={onResolve}
+                onHeadPointerDown={onNoteHead}
+                onResizePointerDown={onNoteResize}
+              />
+            ))}
             {textDraft && <TextDraftInput key={textDraft.key} at={textDraft} z={camera.z} onDone={onTextDone} />}
           </div>
           <SelectionOverlay ref={selectionRef} z={camera.z} />

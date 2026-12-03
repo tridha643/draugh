@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, cameraKey, clampZoom, criticallyDampedGlide, fitBounds, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, stepLogCamera, unionBounds, WHEEL_LOCK_MS, worldToScreen, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBounds, WHEEL_LOCK_MS, worldToScreen, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
 const close = (a: { x: number; y: number }, b: { x: number; y: number }) => {
@@ -146,21 +146,43 @@ describe("sidebar-aware framing, log camera, and spring curve", () => {
     expect(withLeft.x - bare.x).toBeCloseTo(130, 5);
   });
 
-  it("converges monotonically in log-space zoom and settles cleanly", () => {
+  it("converges smoothly with a critically damped spring, preserves velocity on retarget, and snaps DPR", () => {
     const vp = { w: 1200, h: 800 };
-    let cur: Camera = { x: 0, y: 0, z: 0.4 };
-    const target: Camera = { x: -300, y: -100, z: 1 };
-    let settled = false;
-    for (let i = 0; i < 120; i++) {
-      const next = stepLogCamera(cur, target, vp, 1 / 60);
+    let cur: Camera = { x: 0, y: 0, z: 1 };
+    let vel = ZERO_GLIDE_VELOCITY;
+    const target: Camera = { x: -1000, y: 0, z: 1 };
+
+    // Frame 1 launches smoothly (~5.3% of travel, not an abrupt exponential jump)
+    const first = stepSpringCamera(cur, vel, target, vp, 1 / 60, GLIDE_OMEGA_KEY);
+    expect(Math.abs(first.camera.x)).toBeGreaterThan(45);
+    expect(Math.abs(first.camera.x)).toBeLessThan(65);
+    expect(first.velocity.vx).toBeGreaterThan(0);
+
+    // Full 1000px hop settles cleanly under 500ms (~27 frames at 60fps) with zero overshoot
+    cur = first.camera;
+    vel = first.velocity;
+    let frames = 1;
+    let settled = first.settled;
+    while (!settled && frames < 60) {
+      const next = stepSpringCamera(cur, vel, target, vp, 1 / 60, GLIDE_OMEGA_KEY);
+      expect(next.camera.x).toBeGreaterThanOrEqual(target.x - 1e-6);
       cur = next.camera;
-      if (next.settled) {
-        settled = true;
-        break;
-      }
+      vel = next.velocity;
+      settled = next.settled;
+      frames++;
     }
     expect(settled).toBe(true);
+    expect(frames).toBeLessThanOrEqual(32);
     expect(cur).toEqual(target);
+    expect(vel).toEqual(ZERO_GLIDE_VELOCITY);
+
+    // Mid-flight retarget carries velocity smoothly forward without snapping back
+    const mid = stepSpringCamera({ x: 0, y: 0, z: 1 }, ZERO_GLIDE_VELOCITY, { x: -600, y: 0, z: 1 }, vp, 1 / 60);
+    const retarget = stepSpringCamera(mid.camera, mid.velocity, { x: -1200, y: 0, z: 1 }, vp, 1 / 60);
+    expect(retarget.velocity.vx).toBeGreaterThan(mid.velocity.vx);
+
+    // DPR pixel snapping keeps coordinates crisp on 1x and 2x displays
+    expect(snapCameraToDpr({ x: 10.37, y: -4.62, z: 1 }, 2)).toEqual({ x: 10.5, y: -4.5, z: 1 });
   });
 
   it("criticallyDampedGlide starts at 0, reaches 1 at t=1, and never overshoots", () => {
