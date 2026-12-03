@@ -709,7 +709,7 @@ ${UNTRUSTED_CONTENT_FENCE}
 ## Work loop
 - GET /v1/board for card metadata, edges, and open marks. Bodies are omitted.
 - GET /v1/marks?status=open&since=<seq> between turns; GET /v1/marks/{id}/crop.png to see the markup.
-- GET /guide before you author any card or lay out a board. Card budget: open with 1-3 cards, keep a board <= 6; at 7+ revise or merge an existing card, draw on the canvas, or POST /v1/boards for a separate topic.
+- GET /guide before you author any card or lay out a board. Card budget: open with 1-3 cards, keep a board <= 6, and condense info with visual aids (canvas diagrams, compact HTML visuals, flowcharts, short tables) rather than prose walls; at 7+ revise or merge an existing card, draw on the canvas, or POST /v1/boards for a separate topic.
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key.
   - 409 conflict: re-read the card and retry with the current baseVersion.
@@ -738,6 +738,7 @@ ${UNTRUSTED_CONTENT_FENCE}
 ## Card budget (decide this before you create a card)
 A board is read at a glance. Count the cards in board_snapshot before every create.
 - Budget: open a board with 1-3 cards. Keep a board at <= 6 cards. At 7, stop adding: the next create is paired with a revise, a merge, or a move to a new board.
+- Show, don't essay (visual-first compression): stay within the card budget by condensing information into visual aids rather than packing walls of text into fewer cards. Prefer Excalidraw flows on the canvas (mutate_canvas), compact HTML diagrams/comparison grids/KPI strips, Mermaid charts, or tight tables (<= 5 columns) over prose paragraphs. One clear visual replaces three text cards; keep written text to crisp headlines, short labels, and 1-2 line takeaways.
 - Answer first: card 01 carries the conclusion or overview and stands alone. Every later card holds something the human will mark up separately.
 - Pick the lightest move that works, in this order:
   1. Revise: the change corrects, extends, or answers a mark on an existing card -> write_card on that card with baseVersion. History keeps the old version.

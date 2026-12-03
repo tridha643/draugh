@@ -368,6 +368,7 @@ describe("domain/api", () => {
     for (const rule of DESIGN_RULE_IDS) expect(DESIGN_GUIDE_MARKDOWN).toContain(rule);
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card budget");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("<= 6 cards");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("visual-first compression");
     expect(LLMS_TXT_CONTENT).toContain("Card budget");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Freeform Excalidraw canvas drawing");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("mutate_canvas");
