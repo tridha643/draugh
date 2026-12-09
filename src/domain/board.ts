@@ -1,7 +1,18 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 
-export const CARD_KINDS = ["html", "md", "diff", "shader", "x-post", "image"] as const;
+export const CARD_KINDS = [
+  "html",
+  "md",
+  "diff",
+  "shader",
+  "x-post",
+  "image",
+  "code",
+  "terminal",
+  "json",
+  "trace",
+] as const;
 export const CardKind = Schema.Literals(CARD_KINDS);
 export type CardKind = typeof CardKind.Type;
 
@@ -23,6 +34,55 @@ export const resolveCardKits = (
   return [...new Set(chosen)];
 };
 
+/** `unified` (default) interleaves removals and additions; `split` shows before and after side by side. */
+export const DIFF_LAYOUTS = ["unified", "split"] as const;
+export type DiffLayout = (typeof DIFF_LAYOUTS)[number];
+
+const LANGUAGE_RE = /^[a-z0-9][a-z0-9+#._-]{0,39}$/i;
+const metaFields = {
+  /** `code`: `@pierre/highlights` language id (`ts`, `python`, ...); inferred from `filename` when absent. */
+  language: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isPattern(LANGUAGE_RE)))),
+  /** `code`: path shown in the header, e.g. `src/app.ts`. */
+  filename: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 240)))),
+  /** `code`: 1-based number of the first line, so an excerpt keeps its source line numbers; absent means 1. */
+  lineStart: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 })))),
+  /** `terminal`: render width hint in columns. */
+  cols: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 20, maximum: 400 })))),
+  /** `diff`: `unified` (default) or `split`. */
+  diffLayout: Schema.optionalKey(Schema.Literals(DIFF_LAYOUTS)),
+};
+
+/** Per-kind render hints (`code`: language, filename, lineStart; `terminal`: cols; `diff`: diffLayout). */
+export const CardMeta = Schema.Struct(metaFields);
+export type CardMeta = typeof CardMeta.Type;
+
+/** Decoding through a kind's struct keeps only that kind's fields. */
+const META_BY_KIND: ReadonlyMap<CardKind, (meta: CardMeta) => CardMeta> = new Map<
+  CardKind,
+  (meta: CardMeta) => CardMeta
+>([
+  [
+    "code",
+    Schema.decodeUnknownSync(
+      Schema.Struct({ language: metaFields.language, filename: metaFields.filename, lineStart: metaFields.lineStart }),
+    ),
+  ],
+  ["terminal", Schema.decodeUnknownSync(Schema.Struct({ cols: metaFields.cols }))],
+  ["diff", Schema.decodeUnknownSync(Schema.Struct({ diffLayout: metaFields.diffLayout }))],
+]);
+
+/** Effective render hints on a write: the kind's fields only, preserved when omitted, cleared when empty. */
+export const resolveCardMeta = (
+  kind: CardKind,
+  next: CardMeta | undefined,
+  current: CardMeta | undefined,
+): CardMeta | undefined => {
+  const pick = META_BY_KIND.get(kind);
+  if (pick === undefined) return undefined;
+  const kept = pick(next ?? current ?? {});
+  return Object.keys(kept).length === 0 ? undefined : kept;
+};
+
 export const PALETTES = ["light", "peach", "black", "night"] as const;
 export const Palette = Schema.Literals(PALETTES);
 export type Palette = typeof Palette.Type;
@@ -41,7 +101,12 @@ export const MARK_TONES = ["default", "butter", "rose", "mist", "sage"] as const
 export const MarkTone = Schema.Literals(MARK_TONES);
 export type MarkTone = typeof MarkTone.Type;
 
-/** Agent `seen_by` acknowledgements; agents never resolve. */
+/** Who wrote a mark: the human's red pen, or an agent's cobalt sticky note. Absent on older marks means `human`. */
+const AUTHOR_KINDS = ["human", "agent"] as const;
+export const AuthorKind = Schema.Literals(AUTHOR_KINDS);
+export type AuthorKind = typeof AuthorKind.Type;
+
+/** Agent `seen_by` acknowledgements; agents never resolve human marks. */
 export const ACK_STATUSES = ["seen", "working", "addressed"] as const;
 export const AckStatus = Schema.Literals(ACK_STATUSES);
 export type AckStatus = typeof AckStatus.Type;
@@ -259,7 +324,7 @@ const MAX_ELEMENT_STYLES = 24;
  * DOM element picked inside a live `/s/:id` card with the inspect tool. `styles` holds a few of its live
  * computed CSS properties (`fontFamily`, `padding`, `color`, ...) and `rect` its box in the card's CSS px.
  */
-const MarkElement = Schema.Struct({
+export const MarkElement = Schema.Struct({
   selector: cappedText(240),
   tag: cappedText(40),
   textSnippet: cappedText(240),
@@ -315,6 +380,7 @@ export const MarkRecord = Schema.Struct({
   id: MarkId,
   seq: Seq,
   author: InstanceId,
+  authorKind: Schema.optionalKey(AuthorKind),
   status: MarkStatus,
   text: Schema.String,
   tone: Schema.optionalKey(MarkTone),
@@ -330,6 +396,8 @@ export const MarkRecord = Schema.Struct({
 });
 export type MarkRecord = typeof MarkRecord.Type;
 
+export const markAuthorKind = (mark: Pick<MarkRecord, "authorKind">): AuthorKind => mark.authorKind ?? "human";
+
 export const CardRecord = Schema.Struct({
   id: CardId,
   kind: CardKind,
@@ -342,6 +410,7 @@ export const CardRecord = Schema.Struct({
   author: InstanceId,
   updatedAt: Schema.String,
   kits: Schema.optionalKey(HtmlKits),
+  meta: Schema.optionalKey(CardMeta),
 });
 export type CardRecord = typeof CardRecord.Type;
 
@@ -392,6 +461,11 @@ export const SectionAnchor = Schema.Struct({
   offsetY: Schema.Finite,
   fallbackDocX: Schema.Finite,
   fallbackDocY: Schema.Finite,
+  /**
+   * Set on an anchor whose element has not been measured yet: the browser sizes the closed shape to the
+   * element's live rect grown by this many units on each side, stores the measured offsets, and drops the key.
+   */
+  fitPadding: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 200 })))),
 });
 
 /** Fields every human canvas shape shares (`web/src/types.ts` `InkBase`). */
@@ -522,6 +596,10 @@ const CARD_EXTENSIONS = {
   shader: "glsl",
   "x-post": "x.json",
   image: "image.json",
+  code: "code.txt",
+  terminal: "term.txt",
+  json: "json",
+  trace: "trace.json",
 } satisfies Record<CardKind, string>;
 
 const FORK_SUFFIX_CHARS = 6;
@@ -536,5 +614,5 @@ export const forkCardId = (source: CardId, author: InstanceId, idempotencyKey: s
   return Schema.decodeSync(CardId)(`${stem}-${hash}`);
 };
 
-/** File extension for `.board/cards/<id>.<ext>`; image cards store asset metadata, not bytes. */
+/** File extension for `.board/cards/<id>.<ext>`; image cards store asset metadata, and trace cards a `TraceDocument`. */
 export const cardExtensionForKind = (kind: CardKind): string => CARD_EXTENSIONS[kind];

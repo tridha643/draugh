@@ -151,7 +151,7 @@ export function embedCardHtml(href: string): string {
   header a:hover { color: var(--desk-ink); }
   iframe { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: var(--desk-ground); }
 </style>
-<header><span>${host}</span><a href="${safe}" target="_blank" rel="noopener" data-desk-open>Open ↗</a></header>
+<header><span>${host}</span><a href="${safe}" target="_blank" rel="noopener noreferrer" data-desk-open>Open ↗</a></header>
 <iframe src="${src}" title="${host}" allow="${EMBED_ALLOW}" allowfullscreen referrerpolicy="strict-origin"></iframe>
 <script>
   document.querySelector("[data-desk-open]").addEventListener("click", (e) => {
@@ -178,7 +178,7 @@ export function videoCardHtml(src: string, title: string): string {
 
 const SNIPPET_TAGS = /<(?:style|div|svg|table|section|main|!doctype)\b/i;
 
-/** True when pasted `text/plain` reads as an HTML or SVG snippet (e.g. copied from T3 Code's `html_render`). */
+/** True when pasted `text/plain` reads as an HTML or SVG snippet. */
 export function looksLikeHtmlSnippet(text: string): boolean {
   const t = text.trim();
   if (t.length < 3) return false;

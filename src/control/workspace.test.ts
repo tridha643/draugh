@@ -7,6 +7,7 @@ import {
   humanCaller,
   iid,
   makeEvent,
+  makeFakeAssetStore,
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
@@ -360,5 +361,53 @@ describe("control/workspace", () => {
     const second = await restarted.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Second" }, agentCaller);
     expect((await (await restarted.board(second.id)).snapshot({}, reader)).palette).toBe("black");
     expect((await restarted.view(reader)).palette).toBe("black");
+  });
+});
+
+describe("control/workspace assets", () => {
+  const upload = (workspace: WorkspaceHandlers, text: string) =>
+    workspace.uploadAsset({ contentType: "text/plain", bytes: Buffer.from(text) }, agentCaller);
+
+  it("keeps assets that a card on any board references when an upload has to evict", async () => {
+    const assets = makeFakeAssetStore();
+    const layer = Layer.mergeAll(
+      makeFakeGitStore().layer,
+      makeFakeCapture().layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer, () => 0, { layer: assets.layer, budgetBytes: 8 });
+    const kept = await upload(workspace, "keep");
+    const board = await workspace.board((await retryFlow(workspace)).id);
+    await board.putCard(
+      cid("shot"),
+      { kind: "md", content: `![shot](${kept.url})`, baseVersion: null, idempotencyKey: "k-shot" },
+      agentCaller,
+    );
+    const dropped = await upload(workspace, "drop");
+    expect(await workspace.readAsset(dropped.url.slice(3))).toEqual(Buffer.from("drop"));
+    await upload(workspace, "next");
+    expect([...assets.files.keys()].toSorted()).toEqual([kept.url.slice(3), expect.any(String)].toSorted());
+    expect(await workspace.readAsset(dropped.url.slice(3))).toBeNull();
+    expect(await workspace.readAsset(kept.url.slice(3))).toEqual(Buffer.from("keep"));
+  });
+
+  it("defaults to the 512 MiB workspace budget", async () => {
+    const assets = makeFakeAssetStore([["big.png", Buffer.from("big"), 1, 512 * 1024 * 1024 - 4]]);
+    const layer = Layer.mergeAll(
+      makeFakeGitStore().layer,
+      makeFakeCapture().layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer, () => 0, { layer: assets.layer });
+    await upload(workspace, "fits");
+    expect(assets.files.has("big.png")).toBe(true);
+    await upload(workspace, "over");
+    expect(assets.files.has("big.png")).toBe(false);
   });
 });

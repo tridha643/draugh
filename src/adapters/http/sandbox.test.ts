@@ -10,6 +10,7 @@ import {
   ARROW_DEFS,
   CDN_ALLOWLIST,
   HTML_KIT_CSS,
+  MAX_PROMPT_CHARS,
   OSCILLATION_WINDOW_MS,
   PALETTE_TOKENS,
   TRAILING_MEASURE_MS,
@@ -22,6 +23,7 @@ import {
   sandboxCsp,
   type SandboxCard,
 } from "./sandbox.ts";
+import { TRACE_CARD_CSS } from "./trace-card.ts";
 
 const MAIN_ORIGIN = "http://desk.tail1234.ts.net:4242";
 
@@ -41,6 +43,7 @@ describe("adapters/http/sandbox sandboxCsp", () => {
     expect(directives.get("media-src")).toBe(`https: ${MAIN_ORIGIN} data: blob:`);
     expect(directives.get("connect-src")).toBe("'none'");
     expect(directives.get("frame-src")).toBe("https: http:");
+    expect(directives.get("sandbox")).toBe("allow-scripts");
     expect(CDN_ALLOWLIST).toEqual([
       "https://cdnjs.cloudflare.com",
       "https://esm.sh",
@@ -104,24 +107,10 @@ describe("adapters/http/sandbox palettes", () => {
     expect(peach).toContain("color-scheme:light");
   });
 
-  it("aliases Sideshow font/radius tokens and T3 Code theme variables onto the active Draugh roles", () => {
+  it("emits Sideshow font/radius tokens and no foreign theme aliases on every palette", () => {
     for (const palette of ["light", "peach", "black", "night"] as const) {
       const css = paletteCss(palette);
-      expect(css).toContain("--background:var(--desk-ground)");
-      expect(css).toContain("--card:var(--desk-surface)");
-      expect(css).toContain("--card-foreground:var(--desk-ink)");
-      expect(css).toContain("--popover:var(--desk-surface)");
-      expect(css).toContain("--popover-foreground:var(--desk-ink)");
-      expect(css).toContain("--border:var(--desk-rule)");
-      expect(css).toContain("--input:var(--desk-rule)");
-      expect(css).toContain("--ring:var(--desk-accent)");
-      expect(css).toContain("--accent:var(--desk-surface)");
-      expect(css).toContain("--accent-foreground:var(--desk-ink)");
-      expect(css).toContain("--primary-foreground:var(--desk-ground)");
-      expect(css).toContain("--destructive:var(--desk-mark)");
-      expect(css).toContain("--destructive-foreground:var(--desk-ground)");
-      expect(css).toContain("--muted-foreground:var(--desk-soft)");
-      expect(css).toContain("--radius:3px");
+      expect(css).not.toMatch(/[{;]--(?:background|foreground|card|border|radius|primary|muted|accent):/);
       expect(css).toContain("--border-radius-md:8px");
       expect(css).toContain("--border-radius-lg:12px");
       expect(css).toContain("--border-radius-xl:16px");
@@ -234,8 +223,46 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
   it("renders diff cards through @pierre/diffs", async () => {
     const patch = "--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-old\n+new\n";
     const doc = await renderSandboxDocument(htmlCard(patch, "diff"), "night", MAIN);
-    expect(doc).toContain('<section class="desk-diff"><diffs-container class="desk-diff__file">');
+    expect(doc).toContain('<section class="desk-diff" data-layout="unified"><diffs-container class="desk-diff__file">');
     expect(doc).toContain('<style id="desk-rich">');
+    const split = await renderSandboxDocument(
+      { ...htmlCard(patch, "diff"), meta: { diffLayout: "split" } },
+      "night",
+      MAIN,
+    );
+    expect(split).toContain('<section class="desk-diff" data-layout="split">');
+  });
+
+  it("renders code, terminal, and json cards natively with the rich sheet", async () => {
+    const code = await renderSandboxDocument(
+      { ...htmlCard("const a = 1;", "code"), meta: { filename: "a.ts", lineStart: 3 } },
+      "light",
+      MAIN,
+    );
+    expect(code).toContain('<span class="desk-code__file">a.ts<span class="desk-code__range">:3-3</span>');
+    expect(code).toContain('<style id="desk-rich">');
+    expect(code).not.toContain('<style id="desk-kit">');
+    const titled = await renderSandboxDocument({ ...htmlCard("ok", "terminal"), title: "make <all>" }, "black", MAIN);
+    expect(titled).toContain('<span class="desk-term__title">make &lt;all&gt;</span>');
+    expect(titled).toContain('<style id="desk-rich">');
+    const untitled = await renderSandboxDocument({ ...htmlCard("ok", "terminal"), meta: { cols: 40 } }, "black", MAIN);
+    expect(untitled).toContain('<span class="desk-term__title">terminal</span>');
+    expect(untitled).toContain('style="width:40ch"');
+    const json = await renderSandboxDocument(htmlCard('{"a":1}', "json"), "peach", MAIN);
+    expect(json).toContain('<span class="desk-json__summary">object · 1 key</span>');
+    expect(json).toContain('<style id="desk-rich">');
+  });
+
+  it("renders trace cards as step rows with the trace sheet and a main-origin download", async () => {
+    const content = JSON.stringify({ steps: [{ kind: "tool", title: "Bash ls" }], assetUrl: "/a/t.jsonl" });
+    const doc = await renderSandboxDocument(htmlCard(content, "trace"), "night", MAIN);
+    expect(doc).toContain(`<body>${ARROW_DEFS}<section class="desk-trace">`);
+    expect(doc).toContain('<span class="desk-trace__label">Bash ls</span>');
+    expect(doc).toContain(`href="${MAIN}/a/t.jsonl"`);
+    expect(doc).toContain(`Instrument+Sans`);
+    expect(doc).toContain(`<style id="desk-trace">${TRACE_CARD_CSS}</style><script>`);
+    expect(doc).not.toContain("desk-rich");
+    expect(doc).not.toContain("desk-text");
   });
 
   it("renders shader cards as a live WebGL canvas without the rich sheet", async () => {
@@ -257,6 +284,7 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
     );
     expect(doc).toContain(`<style id="desk-palette">${paletteCss("light")}</style><script>`);
     expect(doc).not.toContain("desk-rich");
+    expect(doc).not.toContain("desk-trace");
   });
 });
 
@@ -688,6 +716,35 @@ describe("adapters/http/sandbox bridge", () => {
       { cardId: "hero", type: "desk:copy", text: "hello" },
     ]);
   });
+
+  it("exposes sendPrompt as a cleaned, bounded desk:send-prompt message and drops empty prompts", () => {
+    vi.useFakeTimers();
+    const bridge = runBridge(cid("hero"));
+    const desk = bridge.window["desk"];
+    const sendPrompt = bridge.window["sendPrompt"];
+    if (typeof sendPrompt !== "function") throw new Error("bridge did not install window.sendPrompt");
+    if (typeof desk !== "object" || desk === null || !("sendPrompt" in desk)) {
+      throw new Error("bridge did not install window.desk.sendPrompt");
+    }
+    expect(desk.sendPrompt).toBe(sendPrompt);
+    const sent = (): ReadonlyArray<unknown> =>
+      bridge.messages.filter((m) => m["type"] === "desk:send-prompt").map((m) => m["text"]);
+    sendPrompt("  Go deeper\u0000 on\u0007 B\u007f\u001f\n\tnext line\r  ");
+    expect(bridge.messages.at(-1)).toEqual({
+      cardId: "hero",
+      type: "desk:send-prompt",
+      text: "Go deeper on B\n\tnext line",
+    });
+    sendPrompt(42);
+    expect(sent().at(-1)).toBe("42");
+    expect(MAX_PROMPT_CHARS).toBe(4000);
+    sendPrompt(`  ${"x".repeat(MAX_PROMPT_CHARS)}y`);
+    expect(sent().at(-1)).toBe("x".repeat(MAX_PROMPT_CHARS));
+    const before = sent().length;
+    sendPrompt(" \n\u0000 ");
+    sendPrompt("");
+    expect(sent()).toHaveLength(before);
+  });
 });
 
 const listening: Array<Server> = [];
@@ -720,6 +777,7 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     const res = await fetch(`${base}/s/hero?palette=black&rev=3`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-security-policy")).toBe(sandboxCsp(MAIN_ORIGIN));
+    expect(res.headers.get("content-security-policy")).toContain("; sandbox allow-scripts");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
     const html = await res.text();

@@ -387,6 +387,11 @@ export function noteOffsetFromWire(ref: MarkTargetRef | null, anchor: Point, tar
   return { dx: anchor.x - (target.x + target.w), dy: anchor.y - target.y };
 }
 
+/** Agent-note badge: `codex` from `codex@vps-1`, or `agent` when the author is unknown. */
+export function agentBadge(author: string | undefined): string {
+  return author?.split("@")[0] || "agent";
+}
+
 /** `<button.btn-primary>` from a picked selector's last step, without `:nth-of-type` or CSS escapes. */
 /** Compact review-line badge: `L12–L24`, or `L7` for a single line. */
 export function lineRangeLabel({ start, end }: LineRange): string {
@@ -396,4 +401,18 @@ export function lineRangeLabel({ start, end }: LineRange): string {
 export function elementBadge(selector: string): string {
   const last = selector.split(">").at(-1)?.trim() ?? selector;
   return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;
+}
+
+/**
+ * What "Copy for agent" puts on the clipboard: the mark id, the card (title and id) or other target, the picked
+ * element if any, and the note text, so an agent handed the block alone can find and act on the mark.
+ */
+export function agentPasteBlock(mark: Pick<Mark, "id" | "cardId" | "targetRef" | "note" | "element">, cardTitle: string | null): string {
+  const ref = markRef(mark);
+  const target = ref ? `Target: ${ref.kind} ${ref.id}` : "Target: free-floating note";
+  const where = mark.cardId === null ? target : `Card: ${cardTitle ?? mark.cardId} (card id: ${mark.cardId})`;
+  const el = mark.element;
+  const snippet = el?.textSnippet ? ` — “${el.textSnippet}”` : "";
+  const lines = [`Draugh mark ${mark.id}`, where, ...(el ? [`Element: ${el.selector}${snippet}`] : []), `Note:\n${(mark.note?.text ?? "").trim()}`];
+  return lines.join("\n");
 }

@@ -19,7 +19,7 @@ import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./en
 import { resolveBindings } from "./engine/snap";
 import { boardActivityOf, type BoardActivity } from "./engine/workspace";
 import { postPalette } from "./primitives/ArtifactCard";
-import { PALETTES, type Board, type Card, type ConnectionStatus, type Mark, type Palette, type SectionAnchor } from "./types";
+import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette, type SectionAnchor } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
@@ -96,6 +96,7 @@ export function useBoardState(
   const draftRef = useRef<Board | null>(null);
   const [palette, setPaletteState] = useState<Palette>(() => workspacePalette ?? storedPalette());
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [traceRev, setTraceRev] = useState(0);
   const draggingRef = useRef<ReadonlySet<string>>(new Set());
   const loadedRef = useRef(onLoaded);
   loadedRef.current = onLoaded;
@@ -252,6 +253,19 @@ export function useBoardState(
         ...h.present,
         ink: h.present.ink.map((s) => (s.id === shapeId && s.cardId === cardId ? { ...s, sectionAnchor } : s)),
       };
+      setHistory({ ...h, present: nextPresent });
+      scheduleCanvas(nextPresent);
+    },
+    [scheduleCanvas, setHistory],
+  );
+
+  /** Swaps in browser-fitted agent section boxes (and re-glues arrows bound to them) without an undo step. */
+  const fitShapes = useCallback(
+    (fitted: readonly InkShape[]) => {
+      const h = historyRef.current;
+      const byId = new Map(fitted.map((s) => [s.id, s]));
+      if (!h.present.ink.some((s) => byId.has(s.id))) return;
+      const nextPresent = resolveBindings({ ...h.present, ink: h.present.ink.map((s) => byId.get(s.id) ?? s) });
       setHistory({ ...h, present: nextPresent });
       scheduleCanvas(nextPresent);
     },
@@ -445,6 +459,10 @@ export function useBoardState(
       workspaceRef.current?.(boardActivityOf(ev));
       return;
     }
+    if (ev.type === "trace.updated") {
+      setTraceRev((n) => n + 1);
+      return;
+    }
     if (ev.type === "viewport.focus") {
       const target = focusTargetOf(ev);
       if (target) focusRef.current?.(target);
@@ -572,6 +590,7 @@ export function useBoardState(
     setDraft,
     commitBoard,
     patchShapeAnchor,
+    fitShapes,
     undo: () => step("undo"),
     redo: () => step("redo"),
     canUndo: canUndo(history),
@@ -580,6 +599,8 @@ export function useBoardState(
     palette,
     choosePalette,
     status,
+    /** Bumps on every `trace.updated` event so an open Timeline refetches. */
+    traceRev,
     agentWrites,
     syncNote,
     /** POST a local note immediately, even before it has text. */

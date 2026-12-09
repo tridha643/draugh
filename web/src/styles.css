@@ -440,6 +440,93 @@ button {
 .card[data-selected] .card-label {
   color: var(--soft);
 }
+.card-ident {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Card menus (share / export, versions): a small popover that drops from its trigger over the card. */
+.card-menu {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  pointer-events: auto;
+}
+.card-menu__list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 176px;
+  max-height: 264px;
+  padding: 4px;
+  display: grid;
+  gap: 1px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-radius);
+  background: var(--ground);
+  box-shadow: var(--overlay-shadow);
+}
+.card-menu--rev .card-menu__list {
+  right: auto;
+  left: 0;
+  min-width: 148px;
+}
+.card-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  font: 400 12px/1.25 var(--sans);
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.card-menu__item:hover,
+.card-menu__item:focus-visible,
+.card-menu__item[data-active] {
+  background: var(--surface);
+  color: var(--ink);
+}
+.card-menu__item[data-active] {
+  font-weight: 500;
+}
+.card-menu__meta {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--faint);
+  font: 400 10px/1 var(--mono);
+}
+.card-rev--btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--ground);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.card-rev--btn:hover,
+.card-rev--btn[aria-expanded="true"] {
+  color: var(--ink);
+}
+.card-rev--btn[data-preview] {
+  color: var(--accent);
+}
 
 .card-tools {
   display: inline-flex;
@@ -450,12 +537,13 @@ button {
   transition: opacity 140ms var(--ease-out);
 }
 .card[data-selected] .card-tools,
+.card-tools:has([data-open]),
 .card-tools:focus-within {
   opacity: 1;
   pointer-events: auto;
 }
 /* Zoomed far out the board stays calm: the revision tag fades unless the card is selected or hovered. */
-.cards-layer[data-zoom-far] .card:not([data-selected]) .card-rev {
+.cards-layer[data-zoom-far] .card:not([data-selected]) .card-rev:not([aria-expanded="true"]) {
   opacity: 0;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -512,8 +600,32 @@ button {
 /* The <img> fills the body absolutely: as a grid item its percentage size would resolve against an auto row
    sized by the image itself, so it could never shrink below its natural pixels while the frame resized. */
 .card-body--image {
+  display: flex;
+  flex-direction: column;
+}
+.image-card__frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   display: grid;
   place-items: center;
+}
+.image-card__caption {
+  flex: none;
+  margin: 0;
+  padding: 7px 10px 8px;
+  border-top: calc(1px / var(--z, 1)) solid var(--rule);
+  font: 400 12.5px/1.35 var(--sans);
+  color: var(--soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.image-card__missing {
+  padding: 16px;
+  text-align: center;
+  font: 400 12px/1.4 var(--mono);
+  color: var(--faint);
 }
 .image-card__img {
   position: absolute;
@@ -890,6 +1002,26 @@ h4.x-md__heading {
   color: var(--mark-human);
   font: 500 12px/1.2 var(--hand);
 }
+/* Agent sticky notes: cobalt accent rail and label plus an author badge, so crimson stays the human's pen. */
+.mark-note[data-author-kind="agent"] .mark-note__inner {
+  border-left: 3px solid var(--accent);
+}
+.mark-note[data-author-kind="agent"] .mark-note__label,
+.mark-note[data-author-kind="agent"] .mark-note__resolve {
+  color: var(--accent);
+}
+.note-leader[data-author-kind="agent"] {
+  stroke: var(--accent);
+}
+.mark-note__agent {
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 3px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font: 500 10px/1.3 var(--mono);
+  white-space: nowrap;
+}
 /* Sticky-note paper tones: picked in the Note tool's sub-bar and in a selected note's toolbar, never on the note. */
 .note-tones {
   display: flex;
@@ -1042,6 +1174,12 @@ h4.x-md__heading {
 .mark-note__resolve:focus-visible {
   opacity: 1;
 }
+.mark-note .mark-note__copy {
+  color: var(--faint);
+}
+.mark-note__copy + .mark-note__resolve {
+  margin-left: 0;
+}
 .mark-note__resolve:active {
   transform: scale(0.97);
 }
@@ -1066,7 +1204,7 @@ h4.x-md__heading {
   padding: 2px 5px;
   border-radius: 3px;
   border: 1px solid color-mix(in srgb, var(--blue) 35%, transparent);
-  color: var(--blue);
+  color: var(--accent);
   background: color-mix(in srgb, var(--blue) 10%, transparent);
 }
 .mark-note__status--working {
@@ -1079,7 +1217,7 @@ h4.x-md__heading {
 }
 .mark-note[data-status="addressed"] .mark-note__resolve {
   opacity: 0.85;
-  color: var(--blue);
+  color: var(--accent);
 }
 .mark-note__reply {
   margin-top: 6px;
@@ -1090,7 +1228,11 @@ h4.x-md__heading {
 }
 .mark-note__reply-by {
   font: 500 10px/1.2 var(--mono);
-  color: var(--blue);
+  color: var(--accent);
+}
+.mark-note__reply-status {
+  font-weight: 400;
+  color: var(--faint);
 }
 .mark-note__reply-body {
   margin: 0;
@@ -1575,11 +1717,12 @@ h4.x-md__heading {
   cursor: default;
 }
 
+/* Above the Deep Dive (z-index 40), so share, revert, and prompt outcomes stay visible there. */
 .toast {
   position: fixed;
   left: 50%;
   top: 16px;
-  z-index: 25;
+  z-index: 45;
   padding: 8px 12px;
   border: 1px solid var(--rule);
   border-radius: var(--frame-radius);
@@ -2073,15 +2216,31 @@ h4.x-md__heading {
   flex: none;
   gap: 2px;
 }
-.dive-copied {
-  padding: 0 6px;
+.dive-revert {
+  flex: none;
+  height: 24px;
+  margin-left: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 99px;
+  background: transparent;
   color: var(--soft);
   font: 400 11px/1 var(--mono);
-  letter-spacing: 0.02em;
   white-space: nowrap;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), border-color 120ms ease, color 120ms ease;
 }
-.dive-copied[data-state="failed"] {
-  color: var(--mark-human);
+.dive-revert:hover,
+.dive-revert:focus-visible {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.dive-revert:active {
+  transform: scale(0.97);
+}
+.dive-revert:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .rev-pill {
   height: 24px;
@@ -2531,7 +2690,7 @@ h4.x-md__heading {
 
 .layer--agent {
   z-index: 3;
-  color: var(--blue);
+  color: var(--accent);
 }
 .frames-layer[data-agent] .canvas-frame {
   outline-style: dashed;
@@ -3307,6 +3466,230 @@ h4.x-md__heading {
   .activity-toggle,
   .activity__restore {
     transition: none;
+  }
+}
+
+/* Timeline: the agent-trace drawer shares the Activity shell; its toggle sits to the left of Activity's. */
+.timeline-toggle {
+  right: 38px;
+}
+.timeline {
+  width: 320px;
+}
+.timeline__tally {
+  margin-left: 8px;
+  color: var(--faint);
+  font-weight: 400;
+  font-size: 11px;
+}
+.timeline__list {
+  flex: 1;
+  padding: 0 8px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.timeline__turn + .timeline__turn {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+.timeline__prompt {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 6px 2px;
+  color: var(--faint);
+  font-size: 11px;
+}
+.timeline__who {
+  font-weight: 500;
+  color: var(--soft);
+}
+
+/* ── trace card and shared step rows ─────────────────────────────────────── */
+
+.trace-card__scroll {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.trace-card {
+  padding: 12px 14px 14px;
+  color: var(--ink);
+  font: 400 13px/1.4 var(--sans);
+}
+.trace-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.trace-card__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-card__tally {
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.trace-card__downloads {
+  display: flex;
+  gap: 4px;
+}
+.trace-card__download {
+  padding: 3px 6px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  font: 500 10px/1 var(--mono);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.trace-card__download:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.trace-card__empty {
+  margin: 0;
+  color: var(--faint);
+}
+.trace-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trace-card .trace-steps {
+  border-top: 1px solid var(--rule);
+}
+.trace-step {
+  --trace-status: var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+}
+.trace-card .trace-step {
+  border-bottom: 1px solid var(--rule);
+}
+.trace-step[data-status="ok"] {
+  --trace-status: #1f9d63;
+}
+.trace-step[data-status="error"] {
+  --trace-status: var(--mark-human);
+}
+.trace-step[data-status="running"] {
+  --trace-status: #c27c0e;
+}
+.trace-step__row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.trace-step__row {
+  cursor: pointer;
+}
+button.trace-step__row:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.trace-step__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--trace-status);
+}
+.trace-step[data-status="running"] .trace-step__dot {
+  animation: trace-pulse 1.2s ease-in-out infinite;
+}
+.trace-step__kind {
+  flex: none;
+  width: 52px;
+  color: var(--faint);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.trace-step__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-step[data-kind="prompt"] .trace-step__title {
+  font-weight: 500;
+}
+.trace-step[data-status="error"] .trace-step__title {
+  color: var(--mark-human);
+}
+.trace-step[data-open] .trace-step__title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trace-step__time {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.trace-step__card {
+  flex: none;
+  max-width: 96px;
+  padding: 3px 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font: 500 10px/1 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.trace-step__card:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.trace-step__detail {
+  flex-basis: 100%;
+  max-height: 260px;
+  margin: 2px 0 8px 21px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--soft);
+  font: 400 11px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@keyframes trace-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-step[data-status="running"] .trace-step__dot {
+    animation: none;
   }
 }
 

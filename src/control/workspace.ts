@@ -17,10 +17,13 @@ import {
   type WorkspaceHandlers,
   type WorkspaceRegistry,
 } from "../domain/workspace.ts";
+import { DEFAULT_ASSET_BUDGET_BYTES } from "../domain/limits.ts";
+import { AssetStore } from "../ports/assets.ts";
 import { BadRequestError, ConflictError, NotFoundError, type InternalError } from "../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { GitBoardStore, type GitBoardStoreShape } from "../ports/git-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
+import { readAsset, uploadAsset } from "./assets.ts";
 import { nowIso, requireHuman, requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 
@@ -91,11 +94,16 @@ const idsOf = (items: ReadonlyArray<{ readonly id: string }>): ReadonlySet<strin
  * Binds one `DeskApiHandlers` per board over the shared ports. Board `main` keeps the runtime's store and bus;
  * every other board opens its own on first use and closes when deleted or when the caller's scope closes.
  */
+interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
+  /** Workspace-wide asset byte budget; defaults to `DEFAULT_ASSET_BUDGET_BYTES`. */
+  readonly assetBudgetBytes?: number;
+}
+
 export const makeWorkspaceHandlers = (
-  opts: DeskApiHandlerOptions,
-): Effect.Effect<WorkspaceHandlers, InternalError, DeskPorts | WorkspaceStore | Scope.Scope> =>
+  opts: WorkspaceHandlerOptions,
+): Effect.Effect<WorkspaceHandlers, InternalError, DeskPorts | WorkspaceStore | AssetStore | Scope.Scope> =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<DeskPorts | WorkspaceStore>();
+    const context = yield* Effect.context<DeskPorts | WorkspaceStore | AssetStore>();
     const storage = Context.get(context, WorkspaceStore);
     const signals = yield* PubSub.unbounded<WorkspaceSignal>();
     const root = yield* Scope.Scope;
@@ -289,6 +297,18 @@ export const makeWorkspaceHandlers = (
       return recentFeed(sources, query);
     });
 
+    const assetPolicy = {
+      store: Context.get(context, AssetStore),
+      budgetBytes: opts.assetBudgetBytes ?? DEFAULT_ASSET_BUDGET_BYTES,
+      cardContents: () =>
+        Effect.map(
+          Effect.forEach(registry.boards, (record) =>
+            Effect.flatMap(ensureOpen(record.id), (open) => open.store.snapshot()),
+          ),
+          (states) => states.flatMap((state) => state.cards.map((card) => card.content)),
+        ),
+    };
+
     return {
       main: main.handlers,
       board: (id) => run(Effect.map(ensureOpen(id), (open) => open.handlers)),
@@ -300,5 +320,7 @@ export const makeWorkspaceHandlers = (
       createBoard: (req, caller) => run(createBoard(req, caller)),
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
+      uploadAsset: (upload, caller) => run(uploadAsset(upload, caller, assetPolicy)),
+      readAsset: (name) => runPromise(readAsset(assetPolicy.store, name)),
     } satisfies WorkspaceHandlers;
   });

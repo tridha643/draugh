@@ -147,28 +147,8 @@ const KIT_ACCENTS = {
   },
 } as const;
 
-/** Static typography and radius tokens shared by Sideshow HTML cards and T3 Code snippets. */
+/** Static Sideshow typography and radius tokens. */
 const STATIC_TOKENS = {
-  "--background": "var(--desk-ground)",
-  "--foreground": "var(--desk-ink)",
-  "--card": "var(--desk-surface)",
-  "--card-foreground": "var(--desk-ink)",
-  "--popover": "var(--desk-surface)",
-  "--popover-foreground": "var(--desk-ink)",
-  "--secondary": "var(--desk-surface)",
-  "--secondary-foreground": "var(--desk-soft)",
-  "--border": "var(--desk-rule)",
-  "--input": "var(--desk-rule)",
-  "--ring": "var(--desk-accent)",
-  "--muted": "var(--desk-surface)",
-  "--muted-foreground": "var(--desk-soft)",
-  "--accent": "var(--desk-surface)",
-  "--accent-foreground": "var(--desk-ink)",
-  "--primary": "var(--desk-accent)",
-  "--primary-foreground": "var(--desk-ground)",
-  "--destructive": "var(--desk-mark)",
-  "--destructive-foreground": "var(--desk-ground)",
-  "--radius": "3px",
   "--font-sans": '"Instrument Sans", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
   "--font-serif": '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
   "--font-mono": '"IBM Plex Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -218,7 +198,7 @@ const deskRoleDecls = (role: PaletteRoles): ReadonlyArray<string> =>
 
 /**
  * Full `:root` token sheet for one Draugh palette: raw palette tokens, `--desk-*` roles, Sideshow
- * `--color-*` + `--c-teal-*`/`--c-coral-*` + `--font-*`/`--border-radius-*` tokens, and T3 Code aliases.
+ * `--color-*` + `--c-teal-*`/`--c-coral-*` + `--font-*`/`--border-radius-*` tokens.
  */
 export const paletteCss = (palette: Palette): string => {
   const role = PALETTE_ROLES[palette];
@@ -382,6 +362,43 @@ const KIT_BUNDLES = {
 } satisfies Record<HtmlKit, KitAssets>;
 
 const EMPTY_KIT_ASSETS: KitAssets = { css: "", js: "" };
+
+/** Discovery descriptor for one HTML kit (no CSS or JS payload), the shape of Sideshow's `GET /api/kits`. */
+export interface KitSummary {
+  readonly id: "builtin" | HtmlKit;
+  readonly label: string;
+  readonly summary: string;
+  readonly classes: string;
+  /** `false` for the built-in kit every html card gets; `true` for kits a card lists in `kits`. */
+  readonly optIn: boolean;
+}
+
+const KIT_SUMMARIES: ReadonlyArray<KitSummary> = [
+  {
+    id: "builtin",
+    label: "Built-in",
+    summary: "pre-styled form controls and SVG utility classes in every html card",
+    classes: "t · ts · th · box · arr · leader · node · c-{blue,teal,amber,coral,green,red,gray} · #arrow marker",
+    optIn: false,
+  },
+  {
+    id: "issues",
+    label: "Issues",
+    summary: "issue / PR / CI status — trees, badges, chips, rollup bars",
+    classes: "card · tree · badge · chip · dot · bar",
+    optIn: true,
+  },
+  {
+    id: "slides",
+    label: "Slides",
+    summary: "a stepped, cross-fading deck with prev/next controls and a counter",
+    classes: "deck · slide (+ injected controls)",
+    optIn: true,
+  },
+];
+
+/** `GET /v1/kits`: the built-in kit plus each opt-in kit (`issues`, `slides`), without their CSS/JS payloads. */
+export const kitSummaries = (): ReadonlyArray<KitSummary> => KIT_SUMMARIES;
 
 /** Resolves opt-in Sideshow kits (`issues`, `slides`) into combined CSS and inline JS; empty when none requested. */
 export const kitAssets = (kits: ReadonlyArray<HtmlKit> | undefined): KitAssets => {

@@ -85,7 +85,7 @@ describe("web embed", () => {
     expect(html).toContain("<span>example.com</span>");
     expect(html).toContain('<iframe src="https://www.example.com/p?q=%22%3Cx%3E%22" title="example.com"');
     expect(html).toContain("allowfullscreen");
-    expect(html).toContain("data-desk-open>Open ↗</a>");
+    expect(html).toContain('target="_blank" rel="noopener noreferrer" data-desk-open>Open ↗</a>');
     expect(html).toContain("height: 28px");
     expect(html).not.toContain('"<x>"');
     expect(html).not.toMatch(/#[0-9a-f]{3,6}\b/i);
@@ -101,8 +101,8 @@ describe("web embed", () => {
 });
 
 describe("HTML snippet paste", () => {
-  it("detects T3 Code html_render snippets and SVG markup", () => {
-    expect(looksLikeHtmlSnippet('<div style="background: var(--card)">hi</div>')).toBe(true);
+  it("detects HTML snippets and SVG markup", () => {
+    expect(looksLikeHtmlSnippet('<div style="background: var(--color-background-secondary)">hi</div>')).toBe(true);
     expect(looksLikeHtmlSnippet("  <svg viewBox='0 0 10 10'><path d='M0 0'/></svg>")).toBe(true);
     expect(looksLikeHtmlSnippet("<!doctype html><html><body>x</body></html>")).toBe(true);
     expect(looksLikeHtmlSnippet("Look at this:\n<style>p{}</style><p>x</p>")).toBe(true);
