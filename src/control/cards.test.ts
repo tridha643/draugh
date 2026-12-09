@@ -16,11 +16,13 @@ import type { Caller } from "../domain/api.ts";
 import { baseVersionOf, forkCardId, type CardRecord, type MarkRecord } from "../domain/board.ts";
 import { MAX_CARD_BYTES, PART_TEXT_CAP } from "../domain/limits.ts";
 import { toApiErrorEnvelope } from "../ports/errors.ts";
+import { GitBoardStore } from "../ports/git-store.ts";
 import {
   WELCOME_CARD_HTML,
   deleteCard,
   forkCard,
   getBoardSnapshot,
+  getCardContentAt,
   getCardHistory,
   getCardPng,
   placeCard,
@@ -387,6 +389,29 @@ describe("control/cards getCardHistory", () => {
     expect(history?.[0]?.rev).toBe(21);
     expect(await run(getCardHistory(cid("a"), { limit: 2 }))).toHaveLength(2);
     expect(await run(getCardHistory(cid("nope"), {}))).toBeNull();
+  });
+});
+
+describe("control/cards getCardContentAt", () => {
+  it("reads a card's content at an older commit and null for an unknown card or commit", async () => {
+    const { run } = harness();
+    const v1 = await run(writeCard(cid("a"), put("first"), agentCaller));
+    await run(writeCard(cid("a"), put("second", { baseVersion: v1.baseVersion }), agentCaller));
+    const [head, first] = (await run(getCardHistory(cid("a"), {}))) ?? [];
+    expect(await run(getCardContentAt(cid("a"), first?.sha ?? ""))).toBe("first");
+    expect(await run(getCardContentAt(cid("a"), head?.sha ?? ""))).toBe("second");
+    expect(await run(getCardContentAt(cid("a"), "deadbeef"))).toBeNull();
+    expect(await run(getCardContentAt(cid("nope"), first?.sha ?? ""))).toBeNull();
+  });
+
+  it("never hands the store a rev that is not a commit SHA", async () => {
+    const store = { ...makeFakeGitStore().shape, contentAt: () => Effect.succeed("from git") };
+    const read = (sha: string) =>
+      Effect.runPromise(Effect.provide(getCardContentAt(cid("a"), sha), Layer.succeed(GitBoardStore, store)));
+    expect(await read("abcdef1")).toBe("from git");
+    expect(await read("HEAD")).toBeNull();
+    expect(await read("--output=x")).toBeNull();
+    expect(await read("99")).toBeNull();
   });
 });
 

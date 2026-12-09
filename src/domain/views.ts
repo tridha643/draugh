@@ -47,8 +47,10 @@ export interface MarkSummaryView {
   readonly shapeCount: number;
   readonly seenBy: Readonly<Record<string, AckStatus>>;
   readonly replyCount: number;
-  /** Most recent agent reply carrying non-empty body text, shown next to the sticky note in the UI. */
+  /** Most recent reply carrying non-empty body text. */
   readonly latestReply?: MarkReplySummary;
+  /** Every reply carrying non-empty body text, oldest first: the conversation thread under the sticky note. */
+  readonly replies?: ReadonlyArray<MarkReplySummary>;
   readonly cropUrl: string;
   readonly createdAt: string;
   readonly resolvedAt: string | null;
@@ -196,20 +198,24 @@ const latestAckByInstance = (mark: MarkRecord): Readonly<Record<string, AckStatu
     ? EMPTY_SEEN_BY
     : Object.fromEntries(mark.replies.map((reply) => [reply.instance, reply.status]));
 
-const latestReplyOf = (mark: MarkRecord): MarkReplySummary | undefined => {
-  const found = mark.replies.findLast((reply) => reply.body !== null && reply.body.trim() !== "");
-  if (found === undefined || found.body === null) return undefined;
-  return {
-    instance: found.instance,
-    status: found.status,
-    body: truncateText(found.body, MAX_MARK_TEXT),
-    at: found.at,
-  };
-};
+const repliesOf = (mark: MarkRecord): ReadonlyArray<MarkReplySummary> =>
+  mark.replies.flatMap((reply) =>
+    reply.body === null || reply.body.trim() === ""
+      ? []
+      : [
+          {
+            instance: reply.instance,
+            status: reply.status,
+            body: truncateText(reply.body, MAX_MARK_TEXT),
+            at: reply.at,
+          },
+        ],
+  );
 
 export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
   const textTruncated = mark.text.length > MAX_MARK_TEXT;
-  const latestReply = latestReplyOf(mark);
+  const replies = repliesOf(mark);
+  const latestReply = replies.at(-1);
   return {
     id: mark.id,
     seq: mark.seq,
@@ -225,7 +231,7 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
     shapeCount: mark.shapes.length,
     seenBy: latestAckByInstance(mark),
     replyCount: mark.replies.length,
-    ...(latestReply === undefined ? {} : { latestReply }),
+    ...(latestReply === undefined ? {} : { latestReply, replies }),
     cropUrl: `/v1/marks/${mark.id}/crop.png`,
     createdAt: mark.createdAt,
     resolvedAt: mark.resolvedAt,

@@ -151,7 +151,7 @@ export function embedCardHtml(href: string): string {
   header a:hover { color: var(--desk-ink); }
   iframe { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: var(--desk-ground); }
 </style>
-<header><span>${host}</span><a href="${safe}" target="_blank" rel="noopener" data-desk-open>Open ↗</a></header>
+<header><span>${host}</span><a href="${safe}" target="_blank" rel="noopener noreferrer" data-desk-open>Open ↗</a></header>
 <iframe src="${src}" title="${host}" allow="${EMBED_ALLOW}" allowfullscreen referrerpolicy="strict-origin"></iframe>
 <script>
   document.querySelector("[data-desk-open]").addEventListener("click", (e) => {

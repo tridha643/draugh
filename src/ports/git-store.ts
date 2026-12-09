@@ -70,6 +70,8 @@ export interface GitBoardStoreShape {
     author: InstanceId,
   ) => Effect.Effect<{ readonly deleted: boolean; readonly seq: number }, InternalError>;
   readonly history: (id: CardId, limit: number) => Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError>;
+  /** The card file's content as of commit `sha`; `null` when the card is unknown or `sha` does not hold it. */
+  readonly contentAt: (id: CardId, sha: string) => Effect.Effect<string | null, InternalError>;
   readonly revertCard: (input: RevertCardInput) => Effect.Effect<CardRecord | null, ConflictError | InternalError>;
   /** Board-level commits, newest first, at most `limit`; empty before the first commit. */
   readonly boardHistory: (limit: number) => Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError>;

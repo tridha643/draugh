@@ -21,7 +21,8 @@ export const CDN_ALLOWLIST = [
 /**
  * Opaque-origin iframe policy: inline + allowlisted CDN scripts/styles/fonts (including Tabler icons),
  * no network reads (`connect-src 'none'`), https + Draugh's main origin for `/a/:id` images and videos,
- * and nested http(s) frames for web embed cards.
+ * and nested http(s) frames for web embed cards. `sandbox allow-scripts` keeps a card opened directly in a
+ * tab as isolated as it is inside the board's sandboxed iframe.
  */
 export const sandboxCsp = (mainOrigin: string): string => {
   const cdns = CDN_ALLOWLIST.join(" ");
@@ -36,6 +37,7 @@ export const sandboxCsp = (mainOrigin: string): string => {
     "frame-src https: http:",
     "base-uri 'none'",
     "form-action 'none'",
+    "sandbox allow-scripts",
   ].join("; ");
 };
 
@@ -51,6 +53,8 @@ const MAX_TAG_CHARS = 40;
 const MAX_TEXT_SNIPPET_CHARS = 240;
 const MAX_OUTER_HTML_CHARS = 600;
 const MAX_STYLE_VALUE_CHARS = 160;
+/** Longest `sendPrompt` text a card may post; the board prefixes it and stores it as a mark note. */
+export const MAX_PROMPT_CHARS = 4000;
 /** Layout and type properties a picked element reports from `getComputedStyle`, so agents see its live CSS. */
 const PICKED_STYLE_PROPS = [
   "display",
@@ -76,7 +80,7 @@ const STYLE_NOISE = ["", "none", "normal", "0px"];
 
 /**
  * Parent bridge: oscillation-guarded height reports measured from `<body>` (never the viewport-sized
- * `<html>`, so a card can shrink), `openLink` / `copyToClipboard`, the
+ * `<html>`, so a card can shrink), `openLink` / `copyToClipboard` / `sendPrompt`, the
  * `desk:inspect` element picker that answers with `desk:element-picked`, and `desk:escape` so
  * Escape pressed inside an engaged card hands the keyboard back to the board.
  * `__CARD_ID__` is replaced with the JSON-encoded card id.
@@ -110,9 +114,14 @@ const BRIDGE_TEMPLATE = `(() => {
   };
   const openLink = (href) => post({ type: "desk:open", href: String(href) });
   const copyToClipboard = (text) => post({ type: "desk:copy", text: String(text) });
-  window.desk = { openLink, copyToClipboard };
+  const sendPrompt = (text) => {
+    const prompt = String(text).replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, "").trim().slice(0, ${MAX_PROMPT_CHARS});
+    if (prompt) post({ type: "desk:send-prompt", text: prompt });
+  };
+  window.desk = { openLink, copyToClipboard, sendPrompt };
   window.openLink = openLink;
   window.copyToClipboard = copyToClipboard;
+  window.sendPrompt = sendPrompt;
   document.addEventListener("click", (event) => {
     const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
     if (link && /^https?:/i.test(link.href)) { event.preventDefault(); openLink(link.href); }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
+import { baseVersionOf } from "./domain/board.ts";
 import { parseCliArgs, start } from "./main.ts";
 
 const LINT_FAILING_HTML = "<style>h1 { font-weight: 700; }</style><h1>Loud</h1>\n";
@@ -286,6 +287,16 @@ describe("main serve, enroll, auth, ack, watch", () => {
           headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-kit" },
           body: JSON.stringify({ kind: "html", content: '<ul class="tree"></ul>', kits: ["issues"] }),
         });
+        await fetch(`${api}/v1/cards/note?board=side`, {
+          method: "PUT",
+          headers: { "content-type": "application/json", "idempotency-key": "side-2" },
+          body: JSON.stringify({ kind: "md", content: "# side v2", baseVersion: baseVersionOf("# side note") }),
+        });
+        const history = await (await fetch(`${api}/v1/cards/note/history?board=side`)).text();
+        const [headSha, firstSha] = [...history.matchAll(/"sha":"([0-9a-f]{40})"/g)].map((match) => match[1]);
+        seen["oldRev"] = await (await fetch(`${sandbox}/s/note?board=side&rev=${firstSha}`)).text();
+        seen["headRev"] = await (await fetch(`${sandbox}/s/note?board=side&rev=${headSha}`)).text();
+        seen["unknownSha"] = (await fetch(`${sandbox}/s/note?board=side&rev=deadbeef`)).status;
         seen["sideCard"] = await (await fetch(`${sandbox}/s/note?board=side`)).text();
         seen["kittedCard"] = await (await fetch(`${sandbox}/s/kitted?board=side`)).text();
         seen["sideOnMain"] = (await fetch(`${sandbox}/s/note`)).status;
@@ -329,7 +340,11 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect(seen["ui"]).toContain("<title>Draugh UI</title>");
     expect(seen["sandbox"]).toContain("Draugh is connected");
     expect(seen["staleRev"]).toBe(404);
-    expect(seen["sideCard"]).toContain("side note");
+    expect(seen["oldRev"]).toContain("side note");
+    expect(seen["oldRev"]).not.toContain("side v2");
+    expect(seen["headRev"]).toContain("side v2");
+    expect(seen["unknownSha"]).toBe(404);
+    expect(seen["sideCard"]).toContain("side v2");
     expect(seen["kittedCard"]).toContain('<style id="desk-kits">');
     expect(seen["sideOnMain"]).toBe(404);
     expect(seen["unknownBoard"]).toBe(404);

@@ -322,6 +322,10 @@ describe("adapters/git/store", () => {
     expect(await run(store.revertCard(revertInput))).toEqual(reverted);
     expect((await run(store.history(cid("welcome"), 10)))?.[0]?.message).toBe(`revert welcome to ${v1Sha}`);
 
+    expect(await run(store.contentAt(cid("welcome"), v1Sha))).toBe("<main>v1</main>");
+    expect(await run(store.contentAt(cid("welcome"), "deadbeef"))).toBeNull();
+    expect(await run(store.contentAt(cid("ghost"), v1Sha))).toBeNull();
+
     const reused = await errorOf(store.revertCard({ ...revertInput, targetSha: "abcdef1" }));
     expect(reused._tag).toBe("ConflictError");
     expect(await run(store.revertCard({ ...revertInput, targetSha: "deadbeef", idempotencyKey: "r2" }))).toBeNull();

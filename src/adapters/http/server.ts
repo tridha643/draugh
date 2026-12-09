@@ -40,6 +40,7 @@ import {
 import { CardId, parseCardId, parseMarkId, type MarkId, type Scope } from "../../domain/board.ts";
 import { pointsBounds } from "../../domain/canvas.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
+import { cardMarkdown } from "../../domain/markdown-export.ts";
 import {
   CreateBoardRequest,
   CreateProjectRequest,
@@ -510,6 +511,14 @@ const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const opts = ctx.url.rawQuery !== "" && flag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const detail = orNotFound(await ctx.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
   sendJsonRaw(ctx.res, 200, cardDetailBuf(detail), { "X-Desk-Base-Version": detail.baseVersion });
+};
+
+/** Portable Markdown of the full card body; an `html` card links back to its live `/s/:id` render. */
+const getCardMarkdown = async (ctx: AuthedCtx): Promise<void> => {
+  const id = cardIdParam(ctx);
+  const detail = orNotFound(await ctx.handlers.getCard(id, RAW_CARD_OPTS, ctx.caller), `card ${id} not found`);
+  const liveUrl = `${ctx.opts.sandboxOrigin}/s/${id}${boardQuery(ctx.boardId)}`;
+  sendBody(ctx.res, 200, "text/markdown; charset=utf-8", cardMarkdown(detail, { liveUrl }));
 };
 
 const ETAG_QUOTES_RE = /^(?:W\/)?"?([^"]*)"?$/;
@@ -1034,17 +1043,23 @@ const uploadAsset = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 201, { id, url: `/a/${name}`, mimeType, bytes: bytes.byteLength });
 };
 
+/** The trusted web UI never renders inside another origin's frame, so a hostile page cannot clickjack it. */
+const UI_FRAME_HEADERS = {
+  "Content-Security-Policy": "frame-ancestors 'self'",
+  "X-Frame-Options": "SAMEORIGIN",
+} as const;
+
 const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
   const root = ctx.caches.webDistRoot;
   const name = ctx.url.pathname === "/" ? "index.html" : ctx.url.pathname.slice(1);
   const entry = root === null || method !== "GET" ? null : await loadStaticCached(root, name, ctx.caches.staticFiles);
   const found = orNotFound(entry, `route not found: ${method} ${ctx.url.pathname}`);
   if (headerValue(ctx.req, "if-none-match") === found.etag) {
-    ctx.res.writeHead(304, { ETag: found.etag });
+    ctx.res.writeHead(304, { ...UI_FRAME_HEADERS, ETag: found.etag });
     ctx.res.end();
     return;
   }
-  sendBody(ctx.res, 200, found.mime, found.bytes, { ETag: found.etag });
+  sendBody(ctx.res, 200, found.mime, found.bytes, { ...UI_FRAME_HEADERS, ETag: found.etag });
 };
 
 // ── routing ─────────────────────────────────────────────────────────────────
@@ -1096,6 +1111,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("GET", "/v1/workspace", "read", workspace),
   authed("GET", "/v1/cards/:id", "read", getCard),
   authed("GET", "/v1/cards/:id/history", "read", cardHistory),
+  authed("GET", "/v1/cards/:id/markdown", "read", getCardMarkdown),
   authed("GET", "/v1/marks", "read", listMarks),
   authed("GET", "/v1/marks/:id/crop.png", "read", markCrop),
   authed("GET", "/v1/stream", "read", stream),

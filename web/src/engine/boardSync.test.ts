@@ -3,6 +3,7 @@ import {
   applyEvent,
   boardPath,
   cardBoard,
+  cardMarkdownUrl,
   cardPngUrl,
   cardRawUrl,
   DeskClient,
@@ -10,6 +11,7 @@ import {
   changedEdgeTargets,
   edgeWire,
   isAgentEvent,
+  isCommitSha,
   mergeServerBoard,
   normalizeBoard,
   oldestFirst,
@@ -318,6 +320,36 @@ describe("sticky-note size over the wire", () => {
     });
   });
 
+  it("fetches a card's Markdown from its own board and rejects on a failed export", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return url.includes("missing") ? new Response("nope", { status: 404 }) : new Response("# Plan\n", { status: 200 });
+    });
+    const client = new DeskClient("http://desk.test");
+    expect(await client.cardMarkdown({ id: "plan", url: "http://sandbox.test/s/plan?board=retry-flow" })).toBe("# Plan\n");
+    expect(await client.cardMarkdown({ id: "a b" })).toBe("# Plan\n");
+    expect(urls).toEqual(["/v1/cards/plan/markdown?board=retry-flow", "/v1/cards/a%20b/markdown"]);
+    expect(cardMarkdownUrl({ id: "plan" })).toBe("/v1/cards/plan/markdown");
+    await expect(client.cardMarkdown({ id: "missing" })).rejects.toThrow("markdown export → 404");
+  });
+
+  it("POSTs a revert with an idempotency key and reports offline or rejected reverts as false", async () => {
+    const calls = captureFetch({ id: "hero", rev: 4 });
+    const client = new DeskClient("http://desk.test");
+    expect(await client.revertCard("hero", "abc1234")).toBe(false);
+    expect(calls).toHaveLength(0);
+    client.online = true;
+    expect(await client.revertCard("hero", "abc1234")).toBe(true);
+    const sent = JSON.parse(String(calls[0]?.body)) as Record<string, unknown>;
+    expect(calls[0]?.method).toBe("POST");
+    expect(sent).toMatchObject({ cardId: "hero", targetSha: "abc1234" });
+    expect(String(sent.idempotencyKey).length).toBeGreaterThan(0);
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 404 }));
+    expect(await client.revertCard("hero", "abc1234")).toBe(false);
+    expect([isCommitSha("abc1234"), isCommitSha("3"), isCommitSha("ABC1234"), isCommitSha("abc1234 ")]).toEqual([true, false, false, false]);
+  });
+
   it("POSTs noteSize only for resized notes and PATCHes it (null clears), round-tripping through toMark", async () => {
     const reply = { id: "m1", text: "hi", noteSize: { w: 340, h: 180 }, target: { cardId: null, x: 40, y: 50, w: 0, h: 0 }, anchor: { x: 40, y: 50 } };
     const calls = captureFetch(reply);
@@ -364,18 +396,38 @@ describe("mark status from agent acks", () => {
     expect(mark("resolved", { "a@vps": "working" })).toBe("resolved");
   });
 
-  it("reads latestReply from server marks and drops blank or malformed replies", () => {
+  it("reads the replies[] thread from server marks and drops blank or malformed replies", () => {
+    const withThread = toMark({
+      id: "m1",
+      text: "Fix scroll",
+      replies: [
+        { instance: "t3code@devhost", status: "working", body: "  On it  ", at: "2026-01-01T00:00:00Z" },
+        { instance: "t3code@devhost", status: "seen", body: "   " },
+        "nope",
+        { instance: "", body: "anonymous" },
+        { instance: "tri@mac", body: "Also the header" },
+      ],
+      latestReply: { instance: "ignored@x", body: "superseded by replies[]" },
+    });
+    expect(withThread?.replies).toEqual([
+      { instance: "t3code@devhost", body: "On it", status: "working", at: "2026-01-01T00:00:00Z" },
+      { instance: "tri@mac", body: "Also the header" },
+    ]);
+    expect(toMark({ id: "m2", text: "x", replies: [] })).not.toHaveProperty("replies");
+  });
+
+  it("falls back to latestReply for a server without replies[]", () => {
     const withReply = toMark({
       id: "m1",
-      text: "fix this",
+      text: "x",
       status: "open",
       seenBy: { "t3code@devhost": "addressed" },
-      latestReply: { instance: "t3code@devhost", status: "addressed", body: "  Fixed card scroll  ", at: "2026-01-01T00:00:00Z" },
+      latestReply: { instance: "t3code@devhost", status: "addressed", body: "  Fixed card scroll  " },
     });
     expect(withReply?.status).toBe("addressed");
-    expect(withReply?.reply).toEqual({ instance: "t3code@devhost", body: "Fixed card scroll" });
-    expect(toMark({ id: "m2", text: "x", latestReply: { instance: "a@b", body: "   " } })).not.toHaveProperty("reply");
-    expect(toMark({ id: "m3", text: "x", latestReply: "nope" })).not.toHaveProperty("reply");
+    expect(withReply?.replies).toEqual([{ instance: "t3code@devhost", body: "Fixed card scroll", status: "addressed" }]);
+    expect(toMark({ id: "m2", text: "x", latestReply: { instance: "a@b", body: "   " } })).not.toHaveProperty("replies");
+    expect(toMark({ id: "m3", text: "x", latestReply: "nope" })).not.toHaveProperty("replies");
   });
 });
 
@@ -425,6 +477,6 @@ describe("isAgentEvent & pending note merges", () => {
     const merged = mergeServerBoard(local, server, new Set(), "local", new Set(["m1"]));
     expect(merged.marks[0]?.note?.text).toBe("typing newer draft");
     expect(merged.marks[0]?.status).toBe("addressed");
-    expect(merged.marks[0]?.reply).toEqual({ instance: "t3code@devhost", body: "Done" });
+    expect(merged.marks[0]?.replies).toEqual([{ instance: "t3code@devhost", body: "Done", status: "addressed", at: "2026-01-01T00:00:00Z" }]);
   });
 });

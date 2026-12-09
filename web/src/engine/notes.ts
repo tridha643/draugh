@@ -392,3 +392,17 @@ export function elementBadge(selector: string): string {
   const last = selector.split(">").at(-1)?.trim() ?? selector;
   return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;
 }
+
+/**
+ * What "Copy for agent" puts on the clipboard: the mark id, the card (title and id) or other target, the picked
+ * element if any, and the note text, so an agent handed the block alone can find and act on the mark.
+ */
+export function agentPasteBlock(mark: Pick<Mark, "id" | "cardId" | "targetRef" | "note" | "element">, cardTitle: string | null): string {
+  const ref = markRef(mark);
+  const target = ref ? `Target: ${ref.kind} ${ref.id}` : "Target: free-floating note";
+  const where = mark.cardId === null ? target : `Card: ${cardTitle ?? mark.cardId} (card id: ${mark.cardId})`;
+  const el = mark.element;
+  const snippet = el?.textSnippet ? ` — “${el.textSnippet}”` : "";
+  const lines = [`Draugh mark ${mark.id}`, where, ...(el ? [`Element: ${el.selector}${snippet}`] : []), `Note:\n${(mark.note?.text ?? "").trim()}`];
+  return lines.join("\n");
+}

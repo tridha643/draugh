@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentPasteBlock,
   arrowNoteSpot,
   clampNoteSize,
   clearNoteSpot,
@@ -250,5 +251,32 @@ describe("sticky notes in multi-selection", () => {
     expect(next.marks[2]).toBe(marks[2]);
     expect(resolveNotes(board, new Set())).toBe(board);
     expect(resolveNotes(board, new Set(["m3", "nope"]))).toBe(board);
+  });
+});
+
+describe("agentPasteBlock", () => {
+  it("names the mark, its card, the picked element, and the note text", () => {
+    const mark = {
+      id: "m7",
+      cardId: "hero",
+      note: { text: "  tighten this headline\nand the subhead  ", dx: 0, dy: 0 },
+      element: { selector: "main > h1.title", tag: "h1", textSnippet: "Retry flow", outerHtmlSnippet: "<h1>Retry flow</h1>" },
+    };
+    expect(agentPasteBlock(mark, "Hero card")).toBe(
+      ["Draugh mark m7", "Card: Hero card (card id: hero)", "Element: main > h1.title — “Retry flow”", "Note:", "tighten this headline", "and the subhead"].join("\n"),
+    );
+  });
+
+  it("falls back to the card id, omits a missing element, and keeps an element without text", () => {
+    expect(agentPasteBlock({ id: "m1", cardId: "hero", note: { text: "x", dx: 0, dy: 0 } }, null)).toBe("Draugh mark m1\nCard: hero (card id: hero)\nNote:\nx");
+    const bare = { selector: "svg > path", tag: "path", textSnippet: "", outerHtmlSnippet: "" };
+    expect(agentPasteBlock({ id: "m2", cardId: "hero", element: bare }, "Hero")).toBe("Draugh mark m2\nCard: Hero (card id: hero)\nElement: svg > path\nNote:\n");
+  });
+
+  it("names a non-card target or a free-floating note", () => {
+    expect(agentPasteBlock({ id: "m3", cardId: null, targetRef: { kind: "edge", id: "a->b" }, note: { text: "why?", dx: 0, dy: 0 } }, null)).toBe(
+      "Draugh mark m3\nTarget: edge a->b\nNote:\nwhy?",
+    );
+    expect(agentPasteBlock({ id: "m4", cardId: null, note: { text: "loose", dx: 0, dy: 0 } }, null)).toBe("Draugh mark m4\nTarget: free-floating note\nNote:\nloose");
   });
 });

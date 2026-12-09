@@ -720,6 +720,11 @@ export const makeGitBoardStore = (
       );
     };
 
+    const contentAt = (id: CardId, sha: string): Effect.Effect<string | null> => {
+      const card = state.cardsById.get(id);
+      return card === undefined ? Effect.succeed(null) : showFile(sha, cardPath(card));
+    };
+
     const boardHistory = (limit: number): Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError> => {
       const head = state.head;
       if (head === null) return Effect.succeed([]);
@@ -808,6 +813,7 @@ export const makeGitBoardStore = (
       syncAutoFitHeight: (id, height) => serialized(Effect.suspend(() => syncAutoFitLocked(id, height))),
       deleteCard: (id, author) => serialized(Effect.suspend(() => deleteLocked(id, author))),
       history: (id, limit) => Effect.suspend(() => history(id, limit)),
+      contentAt: (id, sha) => Effect.suspend(() => contentAt(id, sha)),
       revertCard: (input) => serialized(Effect.suspend(() => revertLocked(input))),
       boardHistory: (limit) => serialized(Effect.suspend(() => boardHistory(limit))),
       restoreBoard: (targetSha, author) => serialized(Effect.suspend(() => restoreLocked(targetSha, author))),
