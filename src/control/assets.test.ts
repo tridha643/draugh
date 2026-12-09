@@ -4,7 +4,7 @@ import { agentCaller, iid, makeFakeAssetStore } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
 import { assetAddress } from "../domain/assets.ts";
 import { MAX_BODY_BYTES, MAX_VIDEO_ASSET_BYTES } from "../domain/limits.ts";
-import { SUPPORTED_ASSET_TYPES_MESSAGE, readAsset, uploadAsset, type AssetPolicy } from "./assets.ts";
+import { SUPPORTED_ASSET_TYPES_MESSAGE, openAsset, readAsset, uploadAsset, type AssetPolicy } from "./assets.ts";
 
 const reader: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
 const bytes = (text: string): Uint8Array => Buffer.from(text);
@@ -136,5 +136,10 @@ describe("control/assets readAsset", () => {
     expect(await Effect.runPromise(readAsset(assets.shape, "missing.png"))).toBeNull();
     expect(await Effect.runPromise(readAsset(assets.shape, "../a.png"))).toBeNull();
     expect(assets.clock.now).toBe(2);
+
+    const opened = await Effect.runPromise(openAsset(assets.shape, "a.png"));
+    expect(opened?.size).toBe(3);
+    expect(opened?.etag).toBe('"a.png-3"');
+    expect(await Effect.runPromise(openAsset(assets.shape, "../a.png"))).toBeNull();
   });
 });

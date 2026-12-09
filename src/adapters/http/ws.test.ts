@@ -46,10 +46,17 @@ describe("adapters/http/ws", () => {
     expect(textFrame("x".repeat(125)).length).toBe(127);
     expect([...textFrame("x".repeat(126)).subarray(0, 4)]).toEqual([0x81, 126, 0, 126]);
     expect(textFrame("x".repeat(126)).length).toBe(130);
-    expect([...textFrame("x".repeat(65_535)).subarray(0, 4)]).toEqual([0x81, 126, 0xff, 0xff]);
+    const mediumMax = textFrame("x".repeat(65_535));
+    expect([...mediumMax.subarray(0, 4)]).toEqual([0x81, 126, 0xff, 0xff]);
+    expect(mediumMax.length).toBe(65_539);
     const big = textFrame("x".repeat(65_536));
     expect([...big.subarray(0, 10)]).toEqual([0x81, 127, 0, 0, 0, 0, 0, 1, 0, 0]);
     expect(big.length).toBe(65_546);
+    expect(big.subarray(10).toString("utf8")).toBe("x".repeat(65_536));
+    const utf8 = textFrame("héllo 🚀");
+    expect(utf8[0]).toBe(0x81);
+    expect(utf8[1]).toBe(Buffer.byteLength("héllo 🚀", "utf8"));
+    expect(utf8.subarray(2).toString("utf8")).toBe("héllo 🚀");
   });
 
   it("has empty ping and close frames and spots a client close frame", () => {

@@ -23,7 +23,7 @@ import { BadRequestError, ConflictError, NotFoundError, type InternalError } fro
 import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { GitBoardStore, type GitBoardStoreShape } from "../ports/git-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
-import { readAsset, uploadAsset } from "./assets.ts";
+import { openAsset, readAsset, uploadAsset } from "./assets.ts";
 import { nowIso, requireHuman, requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 
@@ -56,6 +56,9 @@ const workspaceEvent = (signal: WorkspaceSignal, at: string): DeskEvent => ({
   markId: null,
 });
 
+const publishSignal = (signals: PubSub.PubSub<DeskEvent>, signal: WorkspaceSignal): Effect.Effect<void> =>
+  Effect.flatMap(nowIso, (at) => PubSub.publish(signals, workspaceEvent(signal, at))).pipe(Effect.asVoid);
+
 /** Live-feed tap for hosts with their own transport (for example a hibernatable WebSocket Durable Object). */
 export type BoardEventTap = (event: DeskEvent, boardId: BoardId) => void;
 
@@ -72,7 +75,7 @@ const tapEvent = (tap: BoardEventTap | undefined, event: DeskEvent, boardId: Boa
 /** The board's own bus, plus `workspace.updated` on its stream and after every count-changing event. */
 const linkBus = (
   bus: EventBusShape,
-  signals: PubSub.PubSub<WorkspaceSignal>,
+  signals: PubSub.PubSub<DeskEvent>,
   boardId: BoardId,
   tap: (event: DeskEvent) => Effect.Effect<void>,
 ): EventBusShape => ({
@@ -81,15 +84,11 @@ const linkBus = (
     Effect.andThen(
       Effect.tap(bus.publish(event), () => tap(event)),
       COUNT_EVENTS.has(event.type)
-        ? PubSub.publish(signals, { ...Struct.pick(event, ["instance", "authorKind"]), boardId })
+        ? publishSignal(signals, { ...Struct.pick(event, ["instance", "authorKind"]), boardId })
         : Effect.void,
     ),
   subscribe: (since, exclude) =>
-    Stream.merge(
-      bus.subscribe(since, exclude),
-      Stream.mapEffect(Stream.fromPubSub(signals), (signal) => Effect.map(nowIso, (at) => workspaceEvent(signal, at))),
-      { haltStrategy: "left" },
-    ),
+    Stream.merge(bus.subscribe(since, exclude), Stream.fromPubSub(signals), { haltStrategy: "left" }),
 });
 
 const notFound = (what: string) =>
@@ -137,9 +136,10 @@ export const makeWorkspaceHandlers = (
   Effect.gen(function* () {
     const context = yield* Effect.context<DeskPorts | WorkspaceStore | AssetStore>();
     const storage = Context.get(context, WorkspaceStore);
-    const signals = yield* PubSub.sliding<WorkspaceSignal>(256);
+    const signals = yield* PubSub.sliding<DeskEvent>(256);
     const root = yield* Scope.Scope;
     const lock = yield* Semaphore.make(1);
+    const assetLock = yield* Semaphore.make(1);
     const boards = new Map<BoardId, OpenBoard>();
     const paletteOverrides = new WeakMap<BoardState, PaletteOverride>();
     let registry: WorkspaceRegistry = yield* storage.read();
@@ -151,11 +151,12 @@ export const makeWorkspaceHandlers = (
             registry = next;
           }),
         ),
-        PubSub.publish(signals, { instance: caller.instance }),
+        publishSignal(signals, { instance: caller.instance }),
       );
 
     const runPromise = Effect.runPromiseWith(context);
     const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(lock.withPermits(1)(effect));
+    const runAsset = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(assetLock.withPermits(1)(effect));
 
     const bind = (id: BoardId, ports: BoardPorts, scope: Scope.Closeable | null): Effect.Effect<OpenBoard> => {
       const store: GitBoardStoreShape = {
@@ -213,6 +214,13 @@ export const makeWorkspaceHandlers = (
         return Effect.andThen(findIn(registry.boards, id, `Board ${id}`), openBoard(id));
       });
 
+    /** Fast lock-free map lookup for already-open boards; acquires the registry lock only on cold open. */
+    const openOrFetch = (id: BoardId): Effect.Effect<OpenBoard, NotFoundError | InternalError> =>
+      Effect.suspend(() => {
+        const open = boards.get(id);
+        return open !== undefined ? Effect.succeed(open) : lock.withPermits(1)(ensureOpen(id));
+      });
+
     const closeBoard = (id: BoardId): Effect.Effect<void> =>
       Effect.suspend(() => {
         const scope = boards.get(id)?.scope ?? null;
@@ -220,10 +228,14 @@ export const makeWorkspaceHandlers = (
         return scope === null ? Effect.void : Scope.close(scope, Exit.void);
       });
 
-    const summary = (record: BoardRecord) =>
-      Effect.flatMap(ensureOpen(record.id), (open) =>
-        Effect.map(open.store.snapshot(), (state) => boardSummaryView(record, state)),
-      );
+    const summaryWith =
+      (fetchOpen: (id: BoardId) => Effect.Effect<OpenBoard, NotFoundError | InternalError>) => (record: BoardRecord) =>
+        Effect.flatMap(fetchOpen(record.id), (open) =>
+          Effect.map(open.store.snapshot(), (state) => boardSummaryView(record, state)),
+        );
+
+    const summary = summaryWith(ensureOpen);
+    const summaryFast = summaryWith(openOrFetch);
 
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
       Effect.forEach(ids, (id) => Effect.andThen(closeBoard(id), storage.dropBoard(id)));
@@ -310,9 +322,10 @@ export const makeWorkspaceHandlers = (
 
     const view = Effect.fn(function* (caller: Caller) {
       yield* requireScope(caller, "read");
+      const current = registry;
       return {
-        projects: registry.projects,
-        boards: yield* Effect.forEach(registry.boards, summary),
+        projects: current.projects,
+        boards: yield* Effect.forEach(current.boards, summaryFast),
         palette: yield* currentPalette(),
       };
     });
@@ -321,7 +334,7 @@ export const makeWorkspaceHandlers = (
       yield* requireScope(caller, "read");
       const active = registry.boards.filter((board) => !board.settled);
       const sources = yield* Effect.forEach(active, (board) =>
-        Effect.flatMap(ensureOpen(board.id), (open) =>
+        Effect.flatMap(openOrFetch(board.id), (open) =>
           Effect.map(open.store.snapshot(), (state) => ({ board, state })),
         ),
       );
@@ -334,7 +347,7 @@ export const makeWorkspaceHandlers = (
       cardContents: () =>
         Effect.map(
           Effect.forEach(registry.boards, (record) =>
-            Effect.flatMap(ensureOpen(record.id), (open) => open.store.snapshot()),
+            Effect.flatMap(openOrFetch(record.id), (open) => open.store.snapshot()),
           ),
           (states) => states.flatMap((state) => state.cards.map((card) => card.content)),
         ),
@@ -342,16 +355,22 @@ export const makeWorkspaceHandlers = (
 
     return {
       main: main.handlers,
-      board: (id) => run(Effect.map(ensureOpen(id), (open) => open.handlers)),
-      view: (caller) => run(view(caller)),
-      feed: (query, caller) => run(feed(query, caller)),
+      board: (id) => {
+        const open = boards.get(id);
+        return open !== undefined
+          ? Promise.resolve(open.handlers)
+          : run(Effect.map(ensureOpen(id), (entry) => entry.handlers));
+      },
+      view: (caller) => runPromise(view(caller)),
+      feed: (query, caller) => runPromise(feed(query, caller)),
       createProject: (req, caller) => run(createProject(req, caller)),
       updateProject: (id, req, caller) => run(updateProject(id, req, caller)),
       deleteProject: (id, caller) => run(deleteProject(id, caller)),
       createBoard: (req, caller) => run(createBoard(req, caller)),
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
-      uploadAsset: (upload, caller) => run(uploadAsset(upload, caller, assetPolicy)),
+      uploadAsset: (upload, caller) => runAsset(uploadAsset(upload, caller, assetPolicy)),
       readAsset: (name) => runPromise(readAsset(assetPolicy.store, name)),
+      openAsset: (name) => runPromise(openAsset(assetPolicy.store, name)),
     } satisfies WorkspaceHandlers;
   });

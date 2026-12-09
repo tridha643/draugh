@@ -70,6 +70,19 @@ export const referencedAssetNames = (texts: ReadonlyArray<string>): ReadonlySet<
     ),
   );
 
+/** Inclusive byte range for partial `/a/:id` responses. */
+export interface AssetByteRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Metadata and lazy byte source for serving `/a/:id` without buffering large files in memory. */
+export interface AssetContent {
+  readonly size: number;
+  readonly etag: string;
+  readonly stream: (range?: AssetByteRange) => NodeJS.ReadableStream;
+}
+
 /** One file under `assetsDir`; `accessedMs` is bumped whenever `/a/:id` serves it. */
 export interface StoredAsset {
   readonly name: string;

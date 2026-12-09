@@ -139,8 +139,8 @@ describe("adapters/auth/store", () => {
     // Cached within TTL: repeat lookup avoids spawning tailscale whois again.
     expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(calls).toEqual([["tailscale", "whois", "--json", "100.101.102.103"]]);
-    // After TTL expires, refreshes via tailscale whois.
-    state.ms += 31_000;
+    // At exact TTL expiry (expiresAt === now), refreshes via tailscale whois.
+    state.ms += 30_000;
     expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(await run(store.whois("100.64.0.9"))).toBeNull();
     expect(await run(store.whois("100.64.0.8"))).toBeNull();
@@ -213,5 +213,45 @@ describe("adapters/auth/store", () => {
     await run(store.enroll({ ...request, label: "g" }));
     const tighter = makeAuthStore({ now, persistPath, maxPendingEnrollments: 1 });
     expect((await run(Effect.flip(tighter.enroll({ ...request, label: "h" }))))._tag).toBe("UnavailableError");
+  });
+
+  it("coalesces concurrent tailscale whois subprocesses per IP and clears in-flight state on failure", async () => {
+    let calls = 0;
+    let releaseFirst!: (value: string) => void;
+    let failNext = false;
+    const runCommand: CommandRunner = async (_file, _args) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<string>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      if (failNext) throw new Error("transient failure");
+      return JSON.stringify({
+        Node: { ComputedName: "mac.tail.ts.net" },
+        UserProfile: { LoginName: "tri@github" },
+      });
+    };
+    const store = makeAuthStore({ runCommand });
+    const pending = Promise.all(Array.from({ length: 5 }, () => run(store.whois("100.64.1.10"))));
+    expect(calls).toBe(1);
+    releaseFirst(
+      JSON.stringify({
+        Node: { ComputedName: "mac.tail.ts.net" },
+        UserProfile: { LoginName: "tri@github" },
+      }),
+    );
+    const resolved = await pending;
+    expect(resolved).toHaveLength(5);
+    for (const caller of resolved) expect(caller).toMatchObject({ kind: "human", instance: "tri@mac" });
+    expect(calls).toBe(1);
+
+    // Failed lookup clears in-flight tracking so a subsequent lookup retries and succeeds.
+    failNext = true;
+    expect(await run(store.whois("100.64.1.11"))).toBeNull();
+    expect(calls).toBe(2);
+    failNext = false;
+    expect(await run(store.whois("100.64.1.11"))).toMatchObject({ kind: "human", instance: "tri@mac" });
+    expect(calls).toBe(3);
   });
 });

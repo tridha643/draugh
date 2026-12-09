@@ -21,6 +21,7 @@ import {
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
 import { boardListView } from "../domain/views.ts";
 import { DEFAULT_BOARD_ID, DEFAULT_PROJECT_ID, type WorkspaceHandlers } from "../domain/workspace.ts";
+import { AssetStore } from "../ports/assets.ts";
 import { InternalError } from "../ports/errors.ts";
 import { WorkspaceStore, type WorkspaceStoreShape } from "../ports/workspace.ts";
 
@@ -479,5 +480,50 @@ describe("control/workspace assets", () => {
     expect(assets.files.has("big.png")).toBe(true);
     await upload(workspace, "over");
     expect(assets.files.has("big.png")).toBe(false);
+  });
+
+  it("does not block board lookups, view, or feed behind an in-flight asset upload", async () => {
+    let releaseWrite!: () => void;
+    const baseAssets = makeFakeAssetStore();
+    const slowAssetLayer = Layer.succeed(AssetStore, {
+      ...baseAssets.shape,
+      write: (name, bytes) =>
+        Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              releaseWrite = () => {
+                Effect.runSync(baseAssets.shape.write(name, bytes));
+                resolve();
+              };
+            }),
+        ),
+    });
+    const layer = Layer.mergeAll(
+      makeFakeGitStore().layer,
+      makeFakeCapture().layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer, () => 0, { layer: slowAssetLayer });
+    const created = await retryFlow(workspace);
+    const order: Array<string> = [];
+    const uploading = workspace
+      .uploadAsset({ contentType: "text/plain", bytes: Buffer.from("large-payload") }, agentCaller)
+      .then(() => order.push("upload"));
+
+    const boardHandlers = await workspace.board(created.id);
+    order.push("board");
+    expect(boardHandlers).toBeDefined();
+    expect((await workspace.view(reader)).boards).toHaveLength(2);
+    order.push("view");
+    expect((await workspace.feed({}, reader)).items).toEqual([]);
+    order.push("feed");
+
+    releaseWrite();
+    await uploading;
+    expect(order).toEqual(["board", "view", "feed", "upload"]);
+    expect(await workspace.openAsset("missing.png")).toBeNull();
   });
 });

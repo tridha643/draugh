@@ -5,6 +5,7 @@ import {
   isAssetName,
   referencedAssetNames,
   selectEvictions,
+  type AssetContent,
   type AssetUpload,
   type AssetView,
 } from "../domain/assets.ts";
@@ -85,3 +86,7 @@ export const uploadAsset = Effect.fn(function* (upload: AssetUpload, caller: Cal
 /** Bytes for `/a/:id`, bumping the LRU clock; names that could escape `assetsDir` are simply absent. */
 export const readAsset = (store: AssetStoreShape, name: string): Effect.Effect<Uint8Array | null, InternalError> =>
   isAssetName(name) ? store.read(name) : Effect.succeed(null);
+
+/** Streamable metadata + content for `/a/:id`; names that could escape `assetsDir` are simply absent. */
+export const openAsset = (store: AssetStoreShape, name: string): Effect.Effect<AssetContent | null, InternalError> =>
+  isAssetName(name) ? store.open(name) : Effect.succeed(null);

@@ -125,9 +125,20 @@ const markdownRenderer = ({ highlights, wordsHighlights, wordsHtml, pele }: Mark
 export const renderMarkdownCard = async (markdown: string, mainOrigin: string): Promise<string> =>
   `<article class="desk-md">${markdownRenderer(await loadMarkdownStack(), mainOrigin).render(markdown, false).html}</article>`;
 
+const MERMAID_FENCE_RE = /(?:```|~~~)[ \t]*mermaid\b/i;
+
+/** Fast pre-check for fenced mermaid blocks so plain Markdown writes skip loading the Markdown + Pele stack. */
+export const hasMermaidFence = (markdown: string): boolean => MERMAID_FENCE_RE.test(markdown);
+
+type MermaidStack = Pick<MarkdownStack, "wordsHtml" | "pele">;
+
 /** Every distinct ```` ```mermaid ```` fence in `markdown` that Pele cannot draw, in document order. */
-export const mermaidDiagnostics = async (markdown: string): Promise<ReadonlyArray<CardDiagnostic>> => {
-  const { wordsHtml, pele } = await loadMarkdownStack();
+export const mermaidDiagnostics = async (
+  markdown: string,
+  loadStack: () => Promise<MermaidStack> = loadMarkdownStack,
+): Promise<ReadonlyArray<CardDiagnostic>> => {
+  if (!hasMermaidFence(markdown)) return [];
+  const { wordsHtml, pele } = await loadStack();
   const problems: CardDiagnostic[] = [];
   const collect: MermaidPlugin = {
     render: ({ code }) => {

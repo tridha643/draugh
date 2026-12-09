@@ -105,6 +105,21 @@
       "review_key": "70f0d00949c32a7a",
       "verdict": "equivalent",
       "note": "Performance fast-path in handleMcpLineJson: comparing method against '' falls straight through to dispatchCall + JSON.stringify, which runs the identical tool with callCtx and serializes the exact same JSON-RPC response."
+    },
+    {
+      "review_key": "e7a8e318a00a6921",
+      "verdict": "equivalent",
+      "note": "parseBatchBlob: nl < offset vs nl <= offset only differs when nl === offset (an empty header line ''), which splits into [''] and is still rejected as null by parts.length !== 3."
+    },
+    {
+      "review_key": "091fa09b83a1e0b2",
+      "verdict": "equivalent",
+      "note": "parseCatFileBatch: parseBatchBlob enforces end + 1 <= raw.length and returns nextOffset = end + 1, so offset never exceeds raw.length and offset < raw.length agrees with offset != raw.length for every input."
+    },
+    {
+      "review_key": "7e8f546fe2ef6088",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in runGitCommit: skipping the single-spawn git commit -- <paths> path falls back to git add -A -- <paths> followed by git commit, producing the exact same commit, tree, index, and working tree."
     }
   ]
 }

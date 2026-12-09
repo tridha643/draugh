@@ -6,7 +6,7 @@ import { cid } from "../../../test/fakes.ts";
 import { agent, human, withTempBoard, run, open, gitLog, input, errorOf, gitConfig } from "../../../test/git-store.ts";
 import { baseVersionOf } from "../../domain/board.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
-import { isValidGitSha, makeGitBoardStore, putIdempotencyEntry } from "./store.ts";
+import { isValidGitSha, makeGitBoardStore, parseCatFileBatch, putIdempotencyEntry } from "./store.ts";
 
 describe("adapters/git/store", () => {
   it("keeps side files and other boards out of history, adding missing entries to an older .gitignore without re-initializing its repo", () =>
@@ -164,6 +164,15 @@ describe("adapters/git/store", () => {
       expect(otherAuthor).toMatchObject({ _tag: "ConflictError", message: "card already exists" });
 
       const reopened = await open(dir);
+      expect(await run(reopened.commitCard(input()))).toEqual(first);
+
+      // Replaying an older key after the card moved on falls back to git show for the historical content.
+      const v2 = await run(
+        reopened.commitCard(
+          input({ content: "<main>v2</main>", baseVersion: first.baseVersion, idempotencyKey: "k-v2" }),
+        ),
+      );
+      expect(v2.content).toBe("<main>v2</main>");
       expect(await run(reopened.commitCard(input()))).toEqual(first);
     }));
   it("places a card: merges the frame, replaces inbound edges, bumps seq, and keeps rev", () =>
@@ -370,4 +379,83 @@ describe("adapters/git/store", () => {
         expect(existsSync(join(outside, "second.html"))).toBe(false);
       }),
     ));
+
+  it("parses git cat-file --batch blob output and rejects malformed or missing entries", () => {
+    const body1 = "hello 🌍";
+    const body2 = "";
+    const batch = Buffer.concat([
+      Buffer.from(`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa blob ${Buffer.byteLength(body1)}\n`, "utf8"),
+      Buffer.from(body1, "utf8"),
+      Buffer.from("\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb blob 0\n\n", "utf8"),
+    ]);
+    expect(parseCatFileBatch(batch, 2)).toEqual([body1, body2]);
+    expect(parseCatFileBatch(batch, 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("deadbeef missing\n"), 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa tree 5\n12345\n"), 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("aaa blob 0X"), 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("aaa blob 3\nabc"), 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("aaa blob 3\nabc\n"), 1)).toEqual(["abc"]);
+    expect(parseCatFileBatch(Buffer.from("aaa blob -1\n"), 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa blob -1\n\n"), 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa blob 999\nabc\n"), 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa blob nope\n\n"), 1)).toBeNull();
+  });
+
+  it("allocates mark ids and saves marks atomically in createMark", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const created = await run(
+        store.createMark({
+          author: human,
+          authorKind: "human",
+          status: "open",
+          text: "atomic note",
+          target: { cardId: null, x: 0, y: 0, w: 0, h: 0 },
+          anchor: { x: 10, y: 20 },
+          strokes: [],
+          shapes: [],
+          replies: [],
+          createdAt: "2026-01-15T10:00:00.000Z",
+          resolvedAt: null,
+        }),
+      );
+      expect(created).toMatchObject({ id: "m1", seq: 1, text: "atomic note" });
+      expect(await run(store.nextMarkId())).toBe("m2");
+      const reopened = await open(dir);
+      expect(await run(reopened.getMark(created.id))).toEqual(created);
+      expect(await run(reopened.nextMarkId())).toBe("m3");
+    }));
+
+  it("restores empty snapshots and skips rewriting unchanged card files on restoreBoard", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      await run(store.setPalette("light", human));
+      const emptySha = (await run(store.boardHistory(1)))[0]?.sha ?? "";
+      const v1 = await run(store.commitCard(input({ id: cid("keep"), idempotencyKey: "k-keep" })));
+      await run(store.commitCard(input({ id: cid("drop"), idempotencyKey: "k-drop" })));
+      const twoCardsSha = (await run(store.boardHistory(1)))[0]?.sha ?? "";
+      await run(store.commitCard(input({ id: cid("extra"), idempotencyKey: "k-extra" })));
+
+      // Restoring twoCardsSha keeps `keep` and `drop` without rewriting them on disk, while removing `extra`.
+      writeFileSync(join(dir, "cards", "keep.html"), "untouched-marker");
+      expect(await run(store.restoreBoard(twoCardsSha, human))).toMatchObject({ restoredFrom: twoCardsSha });
+      expect(readFileSync(join(dir, "cards", "keep.html"), "utf8")).toBe("untouched-marker");
+      expect(existsSync(join(dir, "cards", "extra.html"))).toBe(false);
+      expect(v1.id).toBe("keep");
+
+      // Restoring emptySha removes every card without spawning cat-file for 0 cards.
+      expect(await run(store.restoreBoard(emptySha, human))).toMatchObject({ restoredFrom: emptySha });
+      expect((await run(store.snapshot())).cards).toEqual([]);
+      expect(existsSync(join(dir, "cards", "keep.html"))).toBe(false);
+
+      // Restoring a commit whose board.json references a missing card blob fails with InternalError.
+      await run(store.commitCard(input({ id: cid("broken"), idempotencyKey: "k-broken" })));
+      execFileSync("git", ["-C", dir, "rm", "-q", "cards/broken.html"]);
+      execFileSync("git", ["-C", dir, "commit", "-q", "-m", "drop blob"]);
+      const brokenSha = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+      expect(await errorOf(store.restoreBoard(brokenSha, human))).toMatchObject({
+        _tag: "InternalError",
+        message: "git cat-file failed",
+      });
+    }));
 });

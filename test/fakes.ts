@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
 import { Effect, Layer, PubSub, Schema, Scope as EffectScope, Stream } from "effect";
 import {
   registrationOf,
@@ -373,6 +374,14 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): GitBoard
       state.seq += 1;
       state.head = shaOf(`restore:${targetSha}:${state.seq}`);
       return { sha: state.head, seq: state.seq, restoredFrom: targetSha };
+    }),
+  createMark: (mark) =>
+    Effect.sync(() => {
+      state.markCounter += 1;
+      state.seq += 1;
+      const saved: MarkRecord = { ...mark, id: mid(`m${state.markCounter}`), seq: state.seq };
+      state.marks.set(saved.id, saved);
+      return saved;
     }),
   saveMark: (mark) =>
     Effect.sync(() => {
@@ -866,6 +875,18 @@ export const makeFakeAssetStore = (
   };
   const shape: AssetStoreShape = {
     read: (name) => Effect.sync(() => (touch(name) ? (files.get(name)?.bytes ?? null) : null)),
+    open: (name) =>
+      Effect.sync(() => {
+        if (!touch(name)) return null;
+        const file = files.get(name);
+        if (file === undefined) return null;
+        const bytes = file.bytes;
+        return {
+          size: bytes.byteLength,
+          etag: `"${name}-${bytes.byteLength}"`,
+          stream: (range) => Readable.from([range === undefined ? bytes : bytes.subarray(range.start, range.end + 1)]),
+        };
+      }),
     touch: (name) => Effect.sync(() => touch(name)),
     list: () =>
       Effect.sync(() => [...files].map(([name, file]) => ({ name, bytes: file.size, accessedMs: file.accessedMs }))),

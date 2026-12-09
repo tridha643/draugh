@@ -48,7 +48,7 @@ export interface RevertCardInput {
 
 /** Board persistence: one git commit per mutation, serialized behind `Semaphore(1)`; the store owns `seq`. */
 export interface GitBoardStoreShape {
-  /** Waits for writes already queued, so every snapshot reflects them (read-your-writes). */
+  /** Lock-free read of the latest committed board state; reflects every awaited write (read-your-writes). */
   readonly snapshot: () => Effect.Effect<BoardState, InternalError>;
   readonly getCard: (id: CardId) => Effect.Effect<CardRecord | null, InternalError>;
   /** Replays the stored result for a repeated `(author, idempotencyKey)` with the same payload. */
@@ -86,6 +86,8 @@ export interface GitBoardStoreShape {
     targetSha: string,
     author: InstanceId,
   ) => Effect.Effect<BoardRestoreView | null, InternalError>;
+  /** Allocates the next mark id, inserts the mark, and commits it in one atomic write. */
+  readonly createMark: (mark: Omit<MarkRecord, "id" | "seq">) => Effect.Effect<MarkRecord, InternalError>;
   /** Inserts or replaces a mark and assigns it the next `seq`. */
   readonly saveMark: (mark: Omit<MarkRecord, "seq">) => Effect.Effect<MarkRecord, InternalError>;
   /** Stamps `submittedAt` on `ids` in one commit and returns the new `seq`. */

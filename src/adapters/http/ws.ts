@@ -40,33 +40,38 @@ export const rejectResponse = (status: number, body: string, headers: Readonly<R
     body,
   ].join("\r\n");
 
-/** Header bytes for an unmasked server frame: 7-bit, 16-bit, or 64-bit payload length. */
-const frameHeader = (opcode: number, length: number): Buffer => {
-  if (length <= SHORT_LENGTH_MAX) return Buffer.from([FIN | opcode, length]);
-  if (length <= MEDIUM_LENGTH_MAX) {
-    const header = Buffer.alloc(4);
-    header.writeUInt8(FIN | opcode, 0);
-    header.writeUInt8(126, 1);
-    header.writeUInt16BE(length, 2);
-    return header;
+const headerLength = (length: number): number =>
+  length <= SHORT_LENGTH_MAX ? 2 : length <= MEDIUM_LENGTH_MAX ? 4 : 10;
+
+const writeFrameHeader = (buf: Buffer, opcode: number, length: number): number => {
+  buf[0] = FIN | opcode;
+  if (length <= SHORT_LENGTH_MAX) {
+    buf[1] = length;
+    return 2;
   }
-  const header = Buffer.alloc(10);
-  header.writeUInt8(FIN | opcode, 0);
-  header.writeUInt8(127, 1);
-  header.writeBigUInt64BE(BigInt(length), 2);
-  return header;
+  if (length <= MEDIUM_LENGTH_MAX) {
+    buf[1] = 126;
+    buf.writeUInt16BE(length, 2);
+    return 4;
+  }
+  buf[1] = 127;
+  buf.writeBigUInt64BE(BigInt(length), 2);
+  return 10;
 };
 
-/** One unfragmented, unmasked server-to-client frame. */
-const frame = (opcode: number, payload: Buffer): Buffer =>
-  Buffer.concat([frameHeader(opcode, payload.length), payload]);
-
-export const textFrame = (text: string): Buffer => frame(OPCODE_TEXT, Buffer.from(text));
+/** Single-allocation unfragmented, unmasked server-to-client UTF-8 text frame. */
+export const textFrame = (text: string): Buffer => {
+  const length = Buffer.byteLength(text, "utf8");
+  const buf = Buffer.allocUnsafe(headerLength(length) + length);
+  const offset = writeFrameHeader(buf, OPCODE_TEXT, length);
+  buf.write(text, offset, length, "utf8");
+  return buf;
+};
 
 /** Keeps idle proxies from closing the socket; browsers answer with a pong on their own. */
-export const PING_FRAME: Buffer = frame(OPCODE_PING, Buffer.alloc(0));
+export const PING_FRAME: Buffer = Buffer.from([FIN | OPCODE_PING, 0]);
 
-export const CLOSE_FRAME: Buffer = frame(OPCODE_CLOSE, Buffer.alloc(0));
+export const CLOSE_FRAME: Buffer = Buffer.from([FIN | OPCODE_CLOSE, 0]);
 
 /** Whether a client chunk starts with a close frame; the live feed ignores every other client frame. */
 export const isCloseFrame = (chunk: Buffer): boolean => chunk.length !== 0 && chunk.readUInt8(0) % 16 === OPCODE_CLOSE;

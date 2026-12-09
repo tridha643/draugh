@@ -151,6 +151,7 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   const grants = new Map(loaded.grants.map((g) => [g.instance, g]));
   const bearerIndex = new Map(loaded.grants.map((g) => [g.tokenHash, toIndexedGrant(g)]));
   const whoisCache = new Map<string, { readonly caller: Caller; readonly expiresAt: number }>();
+  const whoisInFlight = new Map<string, Promise<Caller | null>>();
 
   const persist = (): void => {
     if (options.persistPath === undefined) return;
@@ -211,18 +212,31 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     return { status: enrollment.status };
   };
 
+  const parseWhois = (stdout: string): Caller | null => {
+    const instance = Option.match(decodeWhois(stdout), { onNone: () => null, onSome: instanceFromWhois });
+    return instance === null ? null : { kind: "human", instance, scopes: HUMAN_SCOPES };
+  };
+
+  const resolveWhois = (ip: string): Promise<Caller | null> => {
+    const existing = whoisInFlight.get(ip);
+    if (existing !== undefined) return existing;
+    const pending = runCommand("tailscale", ["whois", "--json", ip])
+      .then(parseWhois, () => null)
+      .then((caller) => {
+        if (caller !== null) whoisCache.set(ip, { caller, expiresAt: now() + WHOIS_CACHE_TTL_MS });
+        return caller;
+      })
+      .finally(() => {
+        whoisInFlight.delete(ip);
+      });
+    whoisInFlight.set(ip, pending);
+    return pending;
+  };
+
   const whoisTailnet = (ip: string): Effect.Effect<Caller | null> => {
     const cached = whoisCache.get(ip);
     if (cached !== undefined && cached.expiresAt > now()) return Effect.succeed(cached.caller);
-    return Effect.promise(() => runCommand("tailscale", ["whois", "--json", ip]).catch(() => "")).pipe(
-      Effect.map((stdout) => {
-        const instance = Option.match(decodeWhois(stdout), { onNone: () => null, onSome: instanceFromWhois });
-        if (instance === null) return null;
-        const caller: Caller = { kind: "human", instance, scopes: HUMAN_SCOPES };
-        whoisCache.set(ip, { caller, expiresAt: now() + WHOIS_CACHE_TTL_MS });
-        return caller;
-      }),
-    );
+    return Effect.promise(() => resolveWhois(ip));
   };
 
   return {
