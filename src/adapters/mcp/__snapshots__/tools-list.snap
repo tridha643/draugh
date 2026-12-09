@@ -671,6 +671,39 @@
     }
   },
   {
+    "name": "wait_for_feedback",
+    "title": "Wait for feedback",
+    "description": "Block until the human leaves new red-pen marks, then return them. Returns at once when undelivered marks already exist; each mark is delivered once, sharing the userFeedback[] cursor. items: [] means the wait timed out; call again to keep listening.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "timeoutSec": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60,
+          "description": "Seconds to wait; 0 only checks.",
+          "default": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Wait for feedback",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "get_mark_crop",
     "title": "Get mark crop",
     "description": "See a mark: returns a 2x PNG of the human's crimson strokes over the target card, plus the mark's metadata. Use it to understand what the human circled before editing.",
@@ -2115,6 +2148,39 @@
     "annotations": {
       "title": "Focus viewport",
       "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "upload_asset",
+    "title": "Upload asset",
+    "description": "Store a file on the board and get its url (/a/<id>.<ext>) to reference from image, md, or html cards. Accepts PNG, JPEG, GIF, WebP, AVIF images and MP4, WebM, MOV videos (rendered inline), plus SVG, JSON, NDJSON, text, CSV, and PDF files (served as sandboxed downloads). The id hashes the bytes, so uploading the same file again returns the same url. Returns { id, url, contentType, bytes, sha256 }.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dataBase64": {
+          "type": "string",
+          "description": "The file's bytes as standard base64 (whitespace ignored)."
+        },
+        "contentType": {
+          "type": "string",
+          "description": "MIME type such as image/png; omit to infer it from filename."
+        },
+        "filename": {
+          "type": "string",
+          "description": "Original file name; its extension sets the type when contentType is omitted."
+        }
+      },
+      "required": [
+        "dataBase64"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Upload asset",
+      "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
