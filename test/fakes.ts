@@ -18,6 +18,7 @@ import {
   baseVersionOf,
   resolveCardKits,
   resolveCardMeta,
+  replaceIncomingEdges,
   toggledEdges,
   type CardRecord,
   type Edge,
@@ -141,7 +142,7 @@ const commitRevision = (state: GitState, card: CardRecord, message: string): Car
 };
 
 const replaceEdgesInto = (state: GitState, id: CardId, edges: ReadonlyArray<Edge> | undefined): void => {
-  if (edges !== undefined) state.edges = [...state.edges.filter((e) => e.to !== id), ...edges];
+  state.edges = replaceIncomingEdges(state.edges, id, edges);
 };
 
 const idempotent = (

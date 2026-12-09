@@ -54,9 +54,21 @@ export const decodeBase64 = (text: string): Uint8Array | null => {
   return compact.length % 4 === 0 && BASE64_RE.test(compact) ? Buffer.from(compact, "base64") : null;
 };
 
-/** Every `/a/<name>` an image, html, or md card body points at. */
+/** A JSON string may escape `/` as `\/`, so `"\/a\/<name>"` still points at `/a/<name>`. */
+const JSON_ESCAPED_SLASH_RE = /\\\//g;
+
+/**
+ * Every `/a/<name>` a card body points at, lowercased: a JSON body may spell the path `\/a\/<name>`, and a
+ * case-insensitive disk serves `/a/<NAME>` too.
+ */
 export const referencedAssetNames = (texts: ReadonlyArray<string>): ReadonlySet<string> =>
-  new Set(texts.flatMap((text) => [...text.matchAll(ASSET_REF_RE)].flatMap((match) => match.slice(1))));
+  new Set(
+    texts.flatMap((text) =>
+      [...text.replace(JSON_ESCAPED_SLASH_RE, "/").matchAll(ASSET_REF_RE)].flatMap((match) =>
+        match.slice(1).map((name) => name.toLowerCase()),
+      ),
+    ),
+  );
 
 /** One file under `assetsDir`; `accessedMs` is bumped whenever `/a/:id` serves it. */
 export interface StoredAsset {
@@ -67,7 +79,7 @@ export interface StoredAsset {
 
 /**
  * Unreferenced assets, least recently served first, until `incoming` more bytes fit in `budget`.
- * Referenced assets are never evicted; `null` means even evicting every unreferenced one is not enough.
+ * Referenced assets (matched case-insensitively, as `referencedAssetNames` lowercases) are never evicted; `null` means even evicting every unreferenced one is not enough.
  */
 export const selectEvictions = (
   stored: ReadonlyArray<StoredAsset>,
@@ -78,7 +90,7 @@ export const selectEvictions = (
   let total = incoming + stored.reduce((sum, asset) => sum + asset.bytes, 0);
   const evict: Array<string> = [];
   const candidates = stored
-    .filter((asset) => !referenced.has(asset.name))
+    .filter((asset) => !referenced.has(asset.name.toLowerCase()))
     .toSorted((a, b) => a.accessedMs - b.accessedMs);
   for (const asset of candidates) {
     if (total <= budget) break;

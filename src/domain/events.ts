@@ -17,6 +17,13 @@ const WEBHOOK_EVENT_BY_TYPE: ReadonlyMap<DeskEvent["type"], WebhookEvent> = new 
 
 export const webhookEventOf = (type: DeskEvent["type"]): WebhookEvent | null => WEBHOOK_EVENT_BY_TYPE.get(type) ?? null;
 
+/**
+ * The public event a board event surfaces as on webhooks and `events/poll`, or `null` when it stays on the board.
+ * Agents only create, edit, and resolve their own sticky notes, so every agent-authored `mark.*` event stays put.
+ */
+export const publicEventOf = (event: Pick<DeskEvent, "type" | "authorKind">): WebhookEvent | null =>
+  event.authorKind === "agent" && event.type.startsWith("mark.") ? null : webhookEventOf(event.type);
+
 /** SEP-3415 event names are the webhook event types under the `draugh.` namespace. */
 export const eventNameOf = (event: WebhookEvent): string => `draugh.${event}`;
 
