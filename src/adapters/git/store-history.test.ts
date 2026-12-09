@@ -156,6 +156,15 @@ describe("adapters/git/store history", () => {
         const store = await open(dir);
         await run(store.commitCard(input()));
         expect(await run(store.restoreBoard("deadbeef", human))).toBeNull();
+        expect(await run(store.restoreBoard("--all", human))).toBeNull();
+        expect(await run(store.restoreBoard("HEAD", human))).toBeNull();
+        expect(await run(store.contentAt(cid("welcome"), "--format=%H"))).toBeNull();
+        expect(await run(store.contentAt(cid("welcome"), "HEAD"))).toBeNull();
+        expect(
+          await run(
+            store.revertCard({ cardId: cid("welcome"), targetSha: "--help", author: agent, idempotencyKey: "opt" }),
+          ),
+        ).toBeNull();
         const dangling = execFileSync("git", ["-C", dir, "commit-tree", "HEAD^{tree}", "-m", "dangling"], {
           encoding: "utf8",
         }).trim();

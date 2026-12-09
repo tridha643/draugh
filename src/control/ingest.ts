@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { Caller, IngestXRequest } from "../domain/api.ts";
-import { CardId, parseTweetRef, type CardRecord, type Frame, type TweetRef } from "../domain/board.ts";
+import { CardId, isAllowedXUrl, parseTweetRef, type CardRecord, type Frame, type TweetRef } from "../domain/board.ts";
 import { CARD_SIZE_POLICY } from "../domain/sizing.ts";
 import { cardWriteView } from "../domain/views.ts";
 import { CaptureService, type XSnapshotImage } from "../ports/capture.ts";
@@ -79,7 +79,8 @@ const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequ
   const store = yield* GitBoardStore;
   const capture = yield* CaptureService;
   const board = yield* store.snapshot();
-  const shot = yield* capture.captureXPost(hydrated.id, hydrated.url, board.palette);
+  const captureUrl = isAllowedXUrl(hydrated.url) ? hydrated.url : `https://x.com/i/status/${hydrated.id}`;
+  const shot = yield* capture.captureXPost(hydrated.id, captureUrl, board.palette);
   const post = withShot(hydrated, shot);
   const id = Schema.decodeSync(CardId)(`x-${post.id}`);
   const content = JSON.stringify(post, null, 2);

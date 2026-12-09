@@ -87,6 +87,16 @@
       "note": "Performance guard: a repo `git init` just created has no HEAD, so looking it up anyway also yields null and loads the same empty board."
     },
     {
+      "review_key": "c91ec90b715a37d4",
+      "verdict": "equivalent",
+      "note": "writeAtomicFile: tmp uses a fresh 64-bit randomBytes(8) hex suffix, so no file exists at tmp and O_EXCL (flag: 'wx') behaves identically to default 'w' outside a concurrent TOCTOU symlink race."
+    },
+    {
+      "review_key": "cfdba0d9ac7ab87c",
+      "verdict": "equivalent",
+      "note": "auth/store persist: tmp uses a fresh 64-bit randomBytes(8) hex suffix, so no file exists at tmp and O_EXCL (flag: 'wx') behaves identically to default 'w' outside a concurrent TOCTOU symlink race."
+    },
+    {
       "review_key": "e3871fb1f474ff7d",
       "verdict": "equivalent",
       "note": "Performance fast-path in handleMcpLineJson: skipping handleToolCallJson falls straight through to dispatchCall + JSON.stringify, which runs the identical tool with callCtx and serializes the exact same JSON-RPC response."

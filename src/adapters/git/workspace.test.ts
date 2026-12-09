@@ -56,10 +56,16 @@ describe("adapters/git/workspace", () => {
     const store = makeWorkspaceStore({
       boardDir: dir,
       fetchImpl: recorder.fetchImpl,
-      allowedWebhookHosts: new Set(["hooks.grok.example"]),
+      allowedWebhookHosts: new Set(["hooks.grok.example", "127.0.0.1"]),
+      blockedWebhookPorts: new Set([5050]),
+      lookupIp: async () => ["93.184.216.34"],
     });
     const scope = await run(Scope.make());
     const ports = await run(Scope.provide(scope)(store.openBoard(bid("retry-flow"), "peach")));
+    expect(
+      (await run(Effect.flip(ports.bus.registerWebhook(webhookReg("http://127.0.0.1:5050/self"), iid("codex@vps-1")))))
+        ._tag,
+    ).toBe("BadRequestError");
     const boardDir = join(dir, "boards", "retry-flow");
     expect(existsSync(join(boardDir, ".git"))).toBe(true);
     expect((await run(ports.store.snapshot())).palette).toBe("peach");

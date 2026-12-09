@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
+import { splitSseChunk } from "../../domain/events.ts";
 import { CliAck, CliAsset, CliBoard, CliCard, CliMarkPage, CliRecord, type BoardClient } from "../../ports/client.ts";
 
 export interface HttpClientOptions {
@@ -73,9 +74,9 @@ async function* sseEvents(response: Promise<Response>, signal: AbortSignal): Asy
     if (!res.ok) throw await failure(res);
     if (res.body === null) return;
     for await (const chunk of res.body) {
-      const frames = (buffer + decoder.decode(chunk, { stream: true })).split("\n\n");
-      buffer = String(frames.pop());
-      yield* frames.flatMap(frameEvent);
+      const split = splitSseChunk(buffer, decoder.decode(chunk, { stream: true }));
+      buffer = split.pending;
+      yield* split.frames.flatMap(frameEvent);
     }
   } catch (err) {
     if (!signal.aborted) throw err;

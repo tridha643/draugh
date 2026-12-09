@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -70,5 +80,43 @@ describe("adapters/fs/assets", () => {
     expect(await failure(makeAssetStore(join(fileAsDir, "x")).remove("a.png"))).toMatchObject({
       message: "cannot remove asset a.png",
     });
+  });
+
+  it("rejects path traversal and symlinks on read, write, touch, remove, and ignores symlinks and .tmp files on list", async () => {
+    const outer = tempDir();
+    const dir = join(outer, "assets");
+    mkdirSync(dir);
+    const secret = join(outer, "secret.txt");
+    writeFileSync(secret, "top-secret");
+    symlinkSync(secret, join(dir, "escape.png"));
+    writeFileSync(join(dir, "a.png.1234567890abcdef.tmp"), "partial");
+    writeFileSync(join(dir, "good.png"), "ok");
+
+    const store = makeAssetStore(dir);
+    expect((await run(store.list())).map((item) => item.name)).toEqual(["good.png"]);
+
+    expect(await failure(store.read("escape.png"))).toMatchObject({
+      _tag: "InternalError",
+      message: "cannot read asset escape.png",
+    });
+    expect(await failure(store.touch("escape.png"))).toMatchObject({
+      _tag: "InternalError",
+      message: "cannot touch asset escape.png",
+    });
+    expect(await failure(store.write("escape.png", Buffer.from("overwrite")))).toMatchObject({
+      _tag: "InternalError",
+      message: "cannot write asset escape.png",
+    });
+    expect(readFileSync(secret, "utf8")).toBe("top-secret");
+
+    for (const bad of ["../secret.txt", "sub/a.png", ".", "/etc/passwd"]) {
+      expect((await failure(store.read(bad)))._tag, bad).toBe("InternalError");
+      expect((await failure(store.write(bad, Buffer.from("x"))))._tag, bad).toBe("InternalError");
+      expect((await failure(store.touch(bad)))._tag, bad).toBe("InternalError");
+      expect((await failure(store.remove(bad)))._tag, bad).toBe("InternalError");
+    }
+
+    await run(store.write("fresh.png", Buffer.from("data")));
+    expect(readdirSync(dir).filter((name) => name.startsWith("fresh.png."))).toEqual([]);
   });
 });

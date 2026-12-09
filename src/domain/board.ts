@@ -589,7 +589,28 @@ const parseTweetId = (raw: string): TweetId | null => Option.getOrNull(Schema.de
 export const baseVersionOf = (content: string): BaseVersion =>
   Schema.decodeSync(BaseVersion)(`sha256:${createHash("sha256").update(content).digest("hex")}`);
 
-const TWEET_URL_RE = /(?:x\.com|twitter\.com)\/([^/]+)\/status\/(\d+)/i;
+/** Allowlisted HTTPS hosts for X-post ingestion and browser capture. */
+const ALLOWED_X_HOSTS: ReadonlySet<string> = new Set([
+  "x.com",
+  "twitter.com",
+  "mobile.twitter.com",
+  "mobile.x.com",
+  "fxtwitter.com",
+  "api.fxtwitter.com",
+  "publish.twitter.com",
+]);
+
+const parseAllowedXUrl = (raw: string): URL | null => {
+  const url = URL.parse(raw);
+  if (url === null || url.protocol !== "https:") return null;
+  if (url.username !== "" || url.password !== "" || url.port !== "") return null;
+  return ALLOWED_X_HOSTS.has(url.hostname.toLowerCase()) ? url : null;
+};
+
+/** True only for `https:` URLs on an allowlisted X/Twitter host with no userinfo or custom port. */
+export const isAllowedXUrl = (raw: string): boolean => parseAllowedXUrl(raw) !== null;
+
+const TWEET_STATUS_PATH_RE = /^\/([A-Za-z0-9_]{1,64})\/status\/(\d+)(?:\/.*)?$/i;
 
 export interface TweetRef {
   readonly id: TweetId;
@@ -597,16 +618,17 @@ export interface TweetRef {
   readonly authorHandle: string | null;
 }
 
-/** Accepts an `x.com` / `twitter.com` status URL or a bare numeric snowflake. */
+/** Accepts an allowlisted `https:` X/Twitter status URL or a bare numeric snowflake. */
 export const parseTweetRef = (input: string): TweetRef | null => {
   const trimmed = input.trim();
-  const match = TWEET_URL_RE.exec(trimmed);
-  if (match?.[1] !== undefined && match[2] !== undefined) {
-    const id = parseTweetId(match[2]);
-    if (id !== null) return { id, url: `https://x.com/${match[1]}/status/${id}`, authorHandle: match[1] };
-  }
-  const id = parseTweetId(trimmed);
-  return id === null ? null : { id, url: `https://x.com/i/status/${id}`, authorHandle: null };
+  const bare = parseTweetId(trimmed);
+  if (bare !== null) return { id: bare, url: `https://x.com/i/status/${bare}`, authorHandle: null };
+  const url = parseAllowedXUrl(trimmed);
+  if (url === null) return null;
+  const match = TWEET_STATUS_PATH_RE.exec(url.pathname);
+  if (match?.[1] === undefined || match[2] === undefined) return null;
+  const id = parseTweetId(match[2]);
+  return id === null ? null : { id, url: `https://x.com/${match[1]}/status/${id}`, authorHandle: match[1] };
 };
 
 const CARD_EXTENSIONS = {

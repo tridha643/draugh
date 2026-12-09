@@ -1,3 +1,6 @@
+import { createHmac } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,9 +8,9 @@ import { Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DeskEvent } from "../../domain/api.ts";
 import { CardId, InstanceId, MarkId } from "../../domain/board.ts";
+import { MAX_FEEDBACK_CURSORS, MAX_WEBHOOKS_PER_BOARD, MAX_WEBHOOK_RESPONSE_BYTES } from "../../domain/limits.ts";
 import type { EventBusShape } from "../../ports/events.ts";
 import { recordingFetch, webhookReg } from "../../../test/fakes.ts";
-import { createHmac } from "node:crypto";
 import {
   isAllowedWebhookUrl,
   makeEventBus,
@@ -50,9 +53,19 @@ const take = (stream: Stream.Stream<DeskEvent>, n: number) => run(Stream.runColl
 const seqs = (events: ReadonlyArray<DeskEvent>) => events.map((e) => e.seq);
 
 const dirs: string[] = [];
+const servers: Server[] = [];
 afterEach(async () => {
   for (const scope of scopes.splice(0)) await run(Scope.close(scope, Exit.void));
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((done) => {
+          server.closeAllConnections();
+          server.close(() => done());
+        }),
+    ),
+  );
 });
 const tempDir = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "desk-events-"));
@@ -141,20 +154,22 @@ describe("adapters/events/bus", () => {
     expect(seqs(await take(reopened.subscribe(0, null), 2))).toEqual([1, 2]);
   });
 
-  it("accepts only loopback and tailnet webhook destinations", async () => {
+  it("accepts tailnet destinations and blocks loopback by default to prevent Self-SSRF", async () => {
     const allowed = [
-      "http://127.0.0.1:9000/hook",
-      "http://localhost:9000/hook",
-      "http://[::1]:9000/hook",
       "http://100.101.1.2/hook",
       "https://agent.tail1234.ts.net/hook",
       "http://[fd7a:115c:a1e0::1]/hook",
     ];
     const rejected = [
+      "http://127.0.0.1:4242/auth/approve",
+      "http://127.0.0.1:9000/hook",
+      "http://localhost:9000/hook",
+      "http://[::1]:9000/hook",
+      "http://[::ffff:127.0.0.1]:9000/hook",
       "https://example.com/hook",
       "http://8.8.8.8/hook",
       "http://100.128.0.1/",
-      "ftp://127.0.0.1/",
+      "ftp://100.101.1.2/",
       "nope",
     ];
     expect(allowed.filter((url) => isAllowedWebhookUrl(url))).toEqual(allowed);
@@ -167,10 +182,15 @@ describe("adapters/events/bus", () => {
       issues: [
         {
           path: "url",
-          message: "host is not loopback, 100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net, or an allowlisted https host",
+          message:
+            "host is not 100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net, or an allowlisted host (loopback requires explicit allowlist and non-self port)",
         },
       ],
     });
+    const selfSsrf = await run(
+      Effect.flip(bus.registerWebhook(webhookReg("http://127.0.0.1:4242/auth/approve"), agent)),
+    );
+    expect(selfSsrf._tag).toBe("BadRequestError");
   });
 
   it("posts HMAC-signed mark.created payloads to registered webhooks only", async () => {
@@ -199,7 +219,7 @@ describe("adapters/events/bus", () => {
     const recorder = recordingFetch();
     const bus = await open({ fetchImpl: recorder.fetchImpl });
     const events = ["mark.created", "mark.updated", "mark.resolved"] as const;
-    await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/hook", { events: [...events] }), agent));
+    await run(bus.registerWebhook(webhookReg("http://100.101.1.2/hook", { events: [...events] }), agent));
     const arrived = recorder.next();
     const note = (seq: number, type: DeskEvent["type"]) => ({
       ...markEvent(seq),
@@ -219,22 +239,22 @@ describe("adapters/events/bus", () => {
   it("only lets the owner delete a webhook, and stops delivering once deleted", async () => {
     const recorder = recordingFetch();
     const bus = await open({ fetchImpl: recorder.fetchImpl });
-    const first = await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/a"), agent));
+    const first = await run(bus.registerWebhook(webhookReg("http://100.101.1.2/a"), agent));
     expect(await run(bus.deleteWebhook(first.id, human))).toBe(false);
     expect(await run(bus.deleteWebhook(first.id, agent))).toBe(true);
     expect(await run(bus.deleteWebhook(first.id, agent))).toBe(false);
 
-    await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/b"), agent));
+    await run(bus.registerWebhook(webhookReg("http://100.101.1.2/b"), agent));
     const arrived = recorder.next();
     await publishAll(bus, [markEvent(1)]);
-    expect((await arrived).url).toBe("http://127.0.0.1:1/b");
-    expect(recorder.deliveries.map((d) => d.url)).toEqual(["http://127.0.0.1:1/b"]);
+    expect((await arrived).url).toBe("http://100.101.1.2/b");
+    expect(recorder.deliveries.map((d) => d.url)).toEqual(["http://100.101.1.2/b"]);
   });
 
   it("swallows webhook delivery failures without failing publish", async () => {
     const recorder = recordingFetch(true);
     const bus = await open({ fetchImpl: recorder.fetchImpl });
-    await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/down"), agent));
+    await run(bus.registerWebhook(webhookReg("http://100.101.1.2/down"), agent));
     const arrived = recorder.next();
     await expect(publishAll(bus, [markEvent(1)])).resolves.toBeUndefined();
     await arrived;
@@ -250,7 +270,7 @@ describe("adapters/events/bus", () => {
     expect(isAllowedWebhookUrl("https://other.example/r", hosts)).toBe(false);
     expect(isAllowedWebhookUrl("https://169.254.169.254/latest", hosts)).toBe(false);
     expect(isAllowedWebhookUrl("https://[fe80::1]/r", hosts)).toBe(false);
-    expect(isAllowedWebhookUrl("http://127.0.0.1/r", hosts)).toBe(true);
+    expect(isAllowedWebhookUrl("http://127.0.0.1/r", hosts)).toBe(false);
 
     const bus = await open({ allowedWebhookHosts: new Set(["hooks.grok.example"]) });
     const hook = await run(bus.registerWebhook(webhookReg("https://hooks.grok.example/r"), agent));
@@ -264,7 +284,7 @@ describe("adapters/events/bus", () => {
     const bus = await open({ fetchImpl: recorder.fetchImpl });
     const all = await run(
       bus.registerWebhook(
-        webhookReg("http://127.0.0.1:1/all", {
+        webhookReg("http://100.101.1.2/all", {
           events: ["card.written", "board.updated", "mark.updated", "mark.resolved"],
         }),
         agent,
@@ -273,7 +293,7 @@ describe("adapters/events/bus", () => {
     expect(all.events).toEqual(["card.written", "board.updated", "mark.updated", "mark.resolved"]);
     const welcome = Schema.decodeSync(CardId)("welcome");
     await run(
-      bus.registerWebhook(webhookReg("http://127.0.0.1:1/card", { events: ["card.written"], cardId: welcome }), agent),
+      bus.registerWebhook(webhookReg("http://100.101.1.2/card", { events: ["card.written"], cardId: welcome }), agent),
     );
     const types = [
       "card.reverted",
@@ -294,8 +314,8 @@ describe("adapters/events/bus", () => {
     await recorder.count(10);
     const typesAt = (url: string) =>
       recorder.deliveries.filter((d) => d.url === url).map((d) => d.headers["x-desk-event"]);
-    expect(typesAt("http://127.0.0.1:1/all")).toEqual([...types.slice(0, 8), "card.written"]);
-    expect(typesAt("http://127.0.0.1:1/card")).toEqual(["card.reverted"]);
+    expect(typesAt("http://100.101.1.2/all")).toEqual([...types.slice(0, 8), "card.written"]);
+    expect(typesAt("http://100.101.1.2/card")).toEqual(["card.reverted"]);
   });
 
   it("posts grok-routine trigger bodies with the routine's bearer token", async () => {
@@ -303,7 +323,7 @@ describe("adapters/events/bus", () => {
     const bus = await open({ fetchImpl: recorder.fetchImpl, boardId: "retry-flow" });
     const hook = await run(
       bus.registerWebhook(
-        webhookReg("http://127.0.0.1:1/routine", { format: "grok-routine", bearerToken: "routine-key" }),
+        webhookReg("http://100.101.1.2/routine", { format: "grok-routine", bearerToken: "routine-key" }),
         agent,
       ),
     );
@@ -330,7 +350,7 @@ describe("adapters/events/bus", () => {
     const secret = `whsec_${Buffer.alloc(24, 7).toString("base64")}`;
     const bus = await open({ fetchImpl: recorder.fetchImpl, now: () => 1_739_980_800_999 });
     await run(
-      bus.registerWebhook(webhookReg("http://127.0.0.1:1/mcp", { id: "sub_1", format: "mcp-events", secret }), agent),
+      bus.registerWebhook(webhookReg("http://100.101.1.2/mcp", { id: "sub_1", format: "mcp-events", secret }), agent),
     );
     const arrived = recorder.next();
     await publishAll(bus, [markEvent(4)]);
@@ -368,24 +388,197 @@ describe("adapters/events/bus", () => {
     const recorder = recordingFetch();
     let clock = 1_000_000;
     const bus = await open({ fetchImpl: recorder.fetchImpl, now: () => clock });
-    const first = await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/old", { id: "sub_x" }), agent));
+    const first = await run(bus.registerWebhook(webhookReg("http://100.101.1.2/old", { id: "sub_x" }), agent));
     expect(first.createdAt).toBe(new Date(1_000_000).toISOString());
     const expiresAt = new Date(1_000_500).toISOString();
     const second = await run(
-      bus.registerWebhook(webhookReg("http://127.0.0.1:1/new", { id: "sub_x", secret: "s3cret", expiresAt }), agent),
+      bus.registerWebhook(webhookReg("http://100.101.1.2/new", { id: "sub_x", secret: "s3cret", expiresAt }), agent),
     );
     expect(second).toMatchObject({ id: "sub_x", secret: "s3cret", expiresAt });
     clock = 1_000_499;
     const arrived = recorder.next();
     await publishAll(bus, [markEvent(1)]);
-    expect((await arrived).url).toBe("http://127.0.0.1:1/new");
+    expect((await arrived).url).toBe("http://100.101.1.2/new");
     clock = 1_000_500;
     await publishAll(bus, [markEvent(2)]);
     expect(await run(bus.deleteWebhook("sub_x", agent))).toBe(false);
-    const stale = webhookReg("http://127.0.0.1:1/stale", { id: "sub_y", expiresAt: new Date(1_000_000).toISOString() });
+    const stale = webhookReg("http://100.101.1.2/stale", { id: "sub_y", expiresAt: new Date(1_000_000).toISOString() });
     await run(bus.registerWebhook(stale, agent));
     await publishAll(bus, [markEvent(3)]);
     expect(await run(bus.deleteWebhook("sub_y", agent))).toBe(false);
+  });
+
+  it("refuses HTTP redirects and resolves allowlisted localhost via default DNS lookup", async () => {
+    const hits: string[] = [];
+    let redirectHit = (): void => undefined;
+    const sawRedirect = new Promise<void>((done) => {
+      redirectHit = done;
+    });
+    const server = createServer((req, res) => {
+      hits.push(req.url ?? "");
+      if (req.url === "/redirect") {
+        redirectHit();
+        res.writeHead(302, { Location: "/secret" });
+        res.end();
+        return;
+      }
+      res.writeHead(200);
+      res.end("ok");
+    });
+    servers.push(server);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const port = (server.address() as AddressInfo).port;
+    const redirectBus = await open({
+      allowedWebhookHosts: new Set(["127.0.0.1", "localhost"]),
+      blockedWebhookPorts: new Set([4242, 4243]),
+    });
+    await run(redirectBus.registerWebhook(webhookReg(`http://127.0.0.1:${port}/redirect`), agent));
+    await publishAll(redirectBus, [markEvent(1)]);
+    await sawRedirect;
+    await run(redirectBus.registerWebhook(webhookReg(`http://localhost:${port}/ok`), agent));
+    await publishAll(redirectBus, [markEvent(2)]);
+    while (!hits.includes("/ok")) await Effect.runPromise(Effect.yieldNow);
+    expect(hits).not.toContain("/secret");
+  });
+
+  it("enforces DNS resolution checks before fetch and cancels oversized response bodies", async () => {
+    const fetched: Array<{ readonly url: string; readonly redirect: RequestRedirect | undefined }> = [];
+    let resolveTo: ReadonlyArray<string> = ["127.0.0.1"];
+    let wakeDelivery = (): void => undefined;
+    const nextDelivery = () =>
+      new Promise<void>((done) => {
+        wakeDelivery = done;
+      });
+    let cancelled = false;
+    let exactCancelled = false;
+    let hugeChunks = 0;
+    let exactChunks = 0;
+    const hugeResponses: Response[] = [];
+    const customFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      fetched.push({ url: String(input), redirect: init?.redirect });
+      wakeDelivery();
+      if (String(input).endsWith("/huge")) {
+        const res = new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                hugeChunks += 1;
+                controller.enqueue(new Uint8Array(MAX_WEBHOOK_RESPONSE_BYTES / 2 + 1));
+              },
+              cancel() {
+                cancelled = true;
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        );
+        hugeResponses.push(res);
+        return res;
+      }
+      if (String(input).endsWith("/exact")) {
+        return new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                exactChunks += 1;
+                controller.enqueue(new Uint8Array(MAX_WEBHOOK_RESPONSE_BYTES / 2));
+              },
+              cancel() {
+                exactCancelled = true;
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        );
+      }
+      if (String(input).endsWith("/empty")) return new Response(null, { status: 204 });
+      return new Response("ok", { status: 200 });
+    };
+    let lookups = 0;
+    const dnsBus = await open({
+      fetchImpl: customFetch,
+      allowedWebhookHosts: new Set(["hooks.grok.example"]),
+      lookupIp: async () => {
+        lookups += 1;
+        return resolveTo;
+      },
+    });
+    await run(dnsBus.registerWebhook(webhookReg("https://hooks.grok.example/hook"), agent));
+    await run(dnsBus.registerWebhook(webhookReg("https://hooks.grok.example/huge"), agent));
+    await run(dnsBus.registerWebhook(webhookReg("https://hooks.grok.example/exact"), agent));
+    await run(dnsBus.registerWebhook(webhookReg("https://hooks.grok.example/empty"), agent));
+    let expectedLookups = 0;
+    for (const badIps of [["127.0.0.1"], ["::ffff:169.254.169.254"], ["93.184.216.34", "169.254.169.254"], []]) {
+      resolveTo = badIps;
+      expectedLookups += 4;
+      await publishAll(dnsBus, [markEvent(1)]);
+      while (lookups < expectedLookups) await Effect.runPromise(Effect.yieldNow);
+    }
+    expect(fetched).toEqual([]);
+    resolveTo = ["93.184.216.34"];
+    const waited = nextDelivery();
+    await publishAll(dnsBus, [markEvent(2)]);
+    await waited;
+    while (fetched.length < 4) await Effect.runPromise(Effect.yieldNow);
+    while (!cancelled || !exactCancelled || hugeResponses[0]?.body?.locked === true) {
+      await Effect.runPromise(Effect.yieldNow);
+    }
+    expect(fetched.every((entry) => entry.redirect === "error")).toBe(true);
+    expect(fetched.map((entry) => entry.url).sort()).toEqual([
+      "https://hooks.grok.example/empty",
+      "https://hooks.grok.example/exact",
+      "https://hooks.grok.example/hook",
+      "https://hooks.grok.example/huge",
+    ]);
+    expect(cancelled).toBe(true);
+    expect(exactCancelled).toBe(true);
+    expect(hugeChunks).toBe(2);
+    expect(exactChunks).toBe(2);
+    expect(hugeResponses[0]?.body?.locked).toBe(false);
+  });
+
+  it("caps webhooks per board at MAX_WEBHOOKS_PER_BOARD and bounds feedback cursors", async () => {
+    let clock = 1_000_000;
+    const bus = await open({ now: () => clock });
+    for (let i = 0; i < MAX_WEBHOOKS_PER_BOARD; i += 1) {
+      await run(
+        bus.registerWebhook(
+          webhookReg(`http://100.101.1.2/h${i}`, {
+            id: `wh_${i}`,
+            expiresAt: i === 0 ? new Date(clock + 100).toISOString() : null,
+          }),
+          agent,
+        ),
+      );
+    }
+    // Upserting an existing id while full succeeds.
+    await expect(
+      run(bus.registerWebhook(webhookReg("http://100.101.1.2/updated", { id: "wh_1" }), agent)),
+    ).resolves.toMatchObject({ id: "wh_1" });
+    // Registering a 33rd unique webhook fails.
+    const fullErr = await run(
+      Effect.flip(bus.registerWebhook(webhookReg("http://100.101.1.2/overflow", { id: "wh_extra" }), agent)),
+    );
+    expect(fullErr).toMatchObject({
+      _tag: "BadRequestError",
+      message: `maximum of ${MAX_WEBHOOKS_PER_BOARD} webhooks per board reached`,
+    });
+    // Expiring one frees its slot.
+    clock += 100;
+    await expect(
+      run(bus.registerWebhook(webhookReg("http://100.101.1.2/freed", { id: "wh_extra" }), agent)),
+    ).resolves.toMatchObject({ id: "wh_extra" });
+
+    // Feedback cursors cap at MAX_FEEDBACK_CURSORS, refreshing active instances and evicting the oldest.
+    for (let i = 0; i < MAX_FEEDBACK_CURSORS; i += 1) {
+      await run(bus.advanceFeedbackCursor(iid(`bot${i}@vps`), i + 1));
+    }
+    expect(await run(bus.feedbackCursor(iid("bot0@vps")))).toBe(1);
+    await run(bus.advanceFeedbackCursor(iid("bot0@vps"), 999));
+    await run(bus.advanceFeedbackCursor(iid(`bot${MAX_FEEDBACK_CURSORS}@vps`), MAX_FEEDBACK_CURSORS + 1));
+    expect(await run(bus.feedbackCursor(iid("bot0@vps")))).toBe(999);
+    expect(await run(bus.feedbackCursor(iid("bot1@vps")))).toBe(0);
+    expect(await run(bus.feedbackCursor(iid(`bot${MAX_FEEDBACK_CURSORS}@vps`)))).toBe(MAX_FEEDBACK_CURSORS + 1);
   });
 
   it("replays the retained backlog with its head and eviction floor", async () => {

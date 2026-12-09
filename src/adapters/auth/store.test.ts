@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
@@ -154,6 +154,22 @@ describe("adapters/auth/store", () => {
     );
     expect(instanceFromWhois({ UserProfile: { LoginName: "a@b" } })).toBe("a@tailnet");
     expect(instanceFromWhois({})).toBeNull();
+  });
+
+  it("cleans up its unique temp file when persist fails and preserves the original write error", async () => {
+    const blocked = tempAuthPath();
+    const store = makeAuthStore({ persistPath: blocked });
+    mkdirSync(join(blocked, "nested"), { recursive: true });
+    await expect(
+      run(store.enroll({ name: "codex", label: "vps", host: "vps", requestedScopes: ["read"] })),
+    ).rejects.toThrow();
+    expect(readdirSync(join(blocked, ".."))).toEqual(["auth.json"]);
+
+    const missingParent = join(tempAuthPath(), "no-such-dir", "auth.json");
+    const uncreated = makeAuthStore({ persistPath: missingParent });
+    await expect(
+      run(uncreated.enroll({ name: "codex", label: "vps", host: "vps", requestedScopes: ["read"] })),
+    ).rejects.toThrow(/ENOENT.*no-such-dir/);
   });
 
   it("caps active pending enrollments and prunes expired ones to free capacity", async () => {

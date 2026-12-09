@@ -18,6 +18,20 @@ export const MAX_CANVAS_SHAPES = 2000;
 export const MAX_CANVAS_FRAMES = 200;
 /** Concurrent held SSE streams + enroll long-polls (`503 unavailable` beyond). */
 export const MAX_HOLD_CONNECTIONS = 32;
+/** Maximum live webhook registrations kept per board (`400 bad_request` beyond). */
+export const MAX_WEBHOOKS_PER_BOARD = 32;
+/** Maximum per-instance feedback cursors retained per board (oldest evicted first). */
+export const MAX_FEEDBACK_CURSORS = 256;
+/** Maximum persisted idempotency replay entries retained per board (oldest evicted first). */
+export const MAX_IDEMPOTENCY_ENTRIES = 1_000;
+/** Maximum byte length of a single stdio JSON-RPC line (`mcp` / `channel`). */
+export const MAX_STDIO_LINE_BYTES = 4 * 1024 * 1024;
+/** Maximum byte length of a single buffered SSE frame (`channel` / `watch`). */
+export const MAX_SSE_FRAME_BYTES = 4 * 1024 * 1024;
+/** Maximum webhook response bytes drained before cancelling the receiver's stream. */
+export const MAX_WEBHOOK_RESPONSE_BYTES = 64 * 1024;
+/** Maximum response bytes read from X-post hydration providers. */
+export const MAX_X_RESPONSE_BYTES = 5 * 1024 * 1024;
 /** Concurrent active pending `/auth/enroll` device-code requests (`503 unavailable` beyond). */
 export const MAX_PENDING_ENROLLMENTS = 64;
 

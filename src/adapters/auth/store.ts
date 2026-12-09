@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { Effect, Layer, Option, Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
@@ -154,10 +154,15 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
 
   const persist = (): void => {
     if (options.persistPath === undefined) return;
-    const tmp = `${options.persistPath}.tmp`;
+    const tmp = `${options.persistPath}.${randomBytes(8).toString("hex")}.tmp`;
     const file: AuthFile = { enrollments: [...enrollments.values()], grants: [...grants.values()] };
-    writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, options.persistPath);
+    writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    try {
+      renameSync(tmp, options.persistPath);
+    } catch (err) {
+      rmSync(tmp);
+      throw err;
+    }
   };
 
   const setGrant = (grant: StoredGrant): void => {

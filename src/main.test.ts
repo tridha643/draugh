@@ -9,7 +9,7 @@ import { humanCaller, makeCard, makeEvent, makeMark, mid, pid } from "../test/fa
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { baseVersionOf } from "./domain/board.ts";
-import { parseCliArgs, start } from "./main.ts";
+import { parseCliArgs, shellQuote, start } from "./main.ts";
 
 const LINT_FAILING_HTML = "<style>h1 { font-weight: 700; }</style><h1>Loud</h1>\n";
 
@@ -581,8 +581,15 @@ describe("main trace-sync", () => {
 });
 
 describe("main install-hook", () => {
-  const COMMAND = `"${process.execPath}" "${join(import.meta.dirname, "main.ts")}" trace-sync --hook`;
+  const COMMAND = `${shellQuote(process.execPath)} ${shellQuote(join(import.meta.dirname, "main.ts"))} trace-sync --hook`;
   const ENTRY = { hooks: [{ type: "command", command: COMMAND }] };
+
+  it("quotes shell arguments with POSIX single-quote escaping so metacharacters cannot expand", () => {
+    expect(shellQuote("/usr/local/bin/node")).toBe("'/usr/local/bin/node'");
+    expect(shellQuote('/tmp/it\'s $(id) `whoami` "$HOME" \\path/main.ts')).toBe(
+      `'/tmp/it'\\''s $(id) \`whoami\` "$HOME" \\path/main.ts'`,
+    );
+  });
 
   it("adds the Stop hook to project-local settings once, creating the file", async () => {
     const cli = makeCli();

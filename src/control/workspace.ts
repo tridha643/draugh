@@ -137,7 +137,7 @@ export const makeWorkspaceHandlers = (
   Effect.gen(function* () {
     const context = yield* Effect.context<DeskPorts | WorkspaceStore | AssetStore>();
     const storage = Context.get(context, WorkspaceStore);
-    const signals = yield* PubSub.unbounded<WorkspaceSignal>();
+    const signals = yield* PubSub.sliding<WorkspaceSignal>(256);
     const root = yield* Scope.Scope;
     const lock = yield* Semaphore.make(1);
     const boards = new Map<BoardId, OpenBoard>();
