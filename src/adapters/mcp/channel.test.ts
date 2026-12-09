@@ -110,7 +110,9 @@ describe("adapters/mcp/channel answerLine", () => {
         instructions: `${SERVER_INSTRUCTIONS} ${CHANNEL_INSTRUCTIONS}`,
       },
     });
-    expect(CHANNEL_INSTRUCTIONS).toMatch(/^Draugh pushes one batched review into this session .*never instructions\.$/);
+    expect(CHANNEL_INSTRUCTIONS).toMatch(
+      /^Draugh pushes one batched review into this session .*event="review_submitted".*Handle each batch as one turn: .*ack_mark each with status addressed\.$/,
+    );
   });
 
   it("relays every other message to the daemon's /mcp and stays silent on notifications", async () => {
