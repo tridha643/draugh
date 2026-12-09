@@ -54,13 +54,16 @@ interface MinimapProps {
   readonly onCamera: (cam: Camera, commit: boolean) => void;
 }
 
-function writeRect(el: SVGRectElement | null, t: MinimapTransform, cam: Camera, viewport: Viewport): void {
+function viewBoxTransform(r: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }): string {
+  const sx = r.w / MINIMAP_SIZE.w;
+  const sy = r.h / MINIMAP_SIZE.h;
+  return `translate3d(${r.x.toFixed(2)}px, ${r.y.toFixed(2)}px, 0) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`;
+}
+
+function writeRect(el: SVGSVGElement | null, t: MinimapTransform, cam: Camera, viewport: Viewport): void {
   if (!el) return;
   const r = clampViewRect(boundsToMinimap(t, viewportWorldRect(cam, viewport)));
-  el.setAttribute("x", r.x.toFixed(1));
-  el.setAttribute("y", r.y.toFixed(1));
-  el.setAttribute("width", r.w.toFixed(1));
-  el.setAttribute("height", r.h.toFixed(1));
+  el.style.transform = viewBoxTransform(r);
 }
 
 interface MinimapDrag {
@@ -85,7 +88,7 @@ export const Minimap = memo(
   forwardRef<MinimapHandle, MinimapProps>(function Minimap({ cards, frames, ink, marks, targets, selection, camera, viewport, onCamera }, ref): ReactElement {
     const [open, setOpen] = useState(storedOpen);
     const [dragging, setDragging] = useState(false);
-    const viewRef = useRef<SVGRectElement>(null);
+    const viewRef = useRef<SVGSVGElement>(null);
     const camRef = useRef(camera);
     /** The camera on screen right now: the last imperative sync, until React commits a newer one. */
     const liveRef = useRef(camera);
@@ -153,10 +156,10 @@ export const Minimap = memo(
       d.glide = requestAnimationFrame(step);
     };
 
-    const cameraAt = (d: MinimapDrag, e: ReactPointerEvent<SVGSVGElement>): Camera =>
+    const cameraAt = (d: MinimapDrag, e: ReactPointerEvent<HTMLDivElement>): Camera =>
       minimapPointToCamera(d.t, { x: e.clientX - d.rect.left, y: e.clientY - d.rect.top }, camRef.current, viewport, d.grab);
 
-    const onPointerDown = (e: ReactPointerEvent<SVGSVGElement>): void => {
+    const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
       if (e.button !== 0) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       const rect = e.currentTarget.getBoundingClientRect();
@@ -169,14 +172,14 @@ export const Minimap = memo(
       if (grab.x === 0 && grab.y === 0) glideTo(d, cameraAt(d, e));
     };
 
-    const onPointerMove = (e: ReactPointerEvent<SVGSVGElement>): void => {
+    const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
       const d = dragRef.current;
       if (!d || d.released) return;
       stopGlide(d);
       moveCamera(d, cameraAt(d, e), false);
     };
 
-    const onPointerUp = (e: ReactPointerEvent<SVGSVGElement>): void => {
+    const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
       const d = dragRef.current;
       if (!d) return;
       d.released = true;
@@ -208,11 +211,9 @@ export const Minimap = memo(
     return (
       <div className="minimap" data-toolbar-avoid="" data-open={open || undefined} data-dragging={dragging || undefined} onPointerDown={(e) => e.stopPropagation()}>
         {open && (
-          <svg
+          <div
             className="minimap__map"
-            width={MINIMAP_SIZE.w}
-            height={MINIMAP_SIZE.h}
-            viewBox={`0 0 ${MINIMAP_SIZE.w} ${MINIMAP_SIZE.h}`}
+            style={{ width: MINIMAP_SIZE.w, height: MINIMAP_SIZE.h }}
             role="img"
             aria-label="Minimap — drag the view or click to pan"
             onPointerDown={onPointerDown}
@@ -226,40 +227,50 @@ export const Minimap = memo(
               endDrag();
             }}
           >
-            {frames.map((f) => {
-              const r = boundsToMinimap(t, f);
-              return <rect key={f.id} className="minimap__frame" x={r.x} y={r.y} width={r.w} height={r.h} />;
-            })}
-            {cards.map((c) => {
-              const r = boundsToMinimap(t, c.frame);
-              return (
-                <rect
-                  key={c.id}
-                  className="minimap__card"
-                  data-selected={selection.has(c.id) || undefined}
-                  x={r.x}
-                  y={r.y}
-                  width={Math.max(1.5, r.w)}
-                  height={Math.max(1.5, r.h)}
-                  rx={2}
-                />
-              );
-            })}
-            {dots.map((d) => {
-              const at = worldToMinimap(t, d);
-              return <circle key={d.id} className="minimap__mark" cx={at.x} cy={at.y} r={2} />;
-            })}
-            <rect
+            <svg
+              className="minimap__content"
+              width={MINIMAP_SIZE.w}
+              height={MINIMAP_SIZE.h}
+              viewBox={`0 0 ${MINIMAP_SIZE.w} ${MINIMAP_SIZE.h}`}
+              aria-hidden="true"
+            >
+              {frames.map((f) => {
+                const r = boundsToMinimap(t, f);
+                return <rect key={f.id} className="minimap__frame" x={r.x} y={r.y} width={r.w} height={r.h} />;
+              })}
+              {cards.map((c) => {
+                const r = boundsToMinimap(t, c.frame);
+                return (
+                  <rect
+                    key={c.id}
+                    className="minimap__card"
+                    data-selected={selection.has(c.id) || undefined}
+                    x={r.x}
+                    y={r.y}
+                    width={Math.max(1.5, r.w)}
+                    height={Math.max(1.5, r.h)}
+                    rx={2}
+                  />
+                );
+              })}
+              {dots.map((d) => {
+                const at = worldToMinimap(t, d);
+                return <circle key={d.id} className="minimap__mark" cx={at.x} cy={at.y} r={2} />;
+              })}
+            </svg>
+            <svg
               ref={viewRef}
               className="minimap__view"
               data-minimap-view=""
-              x={view.x}
-              y={view.y}
-              width={view.w}
-              height={view.h}
-              rx={VIEW_RADIUS}
-            />
-          </svg>
+              width={MINIMAP_SIZE.w}
+              height={MINIMAP_SIZE.h}
+              viewBox={`0 0 ${MINIMAP_SIZE.w} ${MINIMAP_SIZE.h}`}
+              style={{ transform: viewBoxTransform(view) }}
+              aria-hidden="true"
+            >
+              <rect x={0} y={0} width={MINIMAP_SIZE.w} height={MINIMAP_SIZE.h} rx={VIEW_RADIUS} />
+            </svg>
+          </div>
         )}
         <button type="button" className="minimap__toggle" aria-label="Toggle minimap" aria-expanded={open} title={open ? "Hide minimap" : "Show minimap"} onClick={toggle}>
           <Icon name="map" size={14} />

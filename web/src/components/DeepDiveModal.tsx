@@ -7,7 +7,7 @@ import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
 import { withPalette } from "../engine/fallbackBoard";
 import { resolveShapeForDeepDive, watchListForCard, type CardAnchorLayout, type WatchedAnchor } from "../engine/sectionAnchor";
 import type { Card, InkPoint, InkShape, Palette } from "../types";
-import { borrowLiveFrame } from "../primitives/ArtifactCard";
+import { borrowLiveFrame, canBorrowLiveFrame } from "../primitives/ArtifactCard";
 import { useXPost, XReader } from "../primitives/XPostCard";
 import { InkShapeView, strokePath } from "../primitives/InkLayer";
 import { ShareMenu } from "./CardMenus";
@@ -110,7 +110,8 @@ function Stage({
   onPrompt: (text: string) => void;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [borrowed, setBorrowed] = useState(false);
+  const stageKey = `${card.id}:${latest ? "live" : "rev"}`;
+  const [outcome, setOutcome] = useState<{ readonly key: string; readonly borrowed: boolean } | null>(null);
   const ownRef = useRef<HTMLIFrameElement>(null);
   const watchedRef = useRef(watchedAnchors);
   watchedRef.current = watchedAnchors;
@@ -120,22 +121,25 @@ function Stage({
   const onPromptRef = useRef(onPrompt);
   onPromptRef.current = onPrompt;
 
+  // Check synchronously before mount so borrowing a live iframe never mounts and aborts a throwaway fallback iframe.
+  const borrowed = latest && (outcome?.key === stageKey ? outcome.borrowed : canBorrowLiveFrame(card.id));
+
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!latest || !host) {
+      setOutcome({ key: stageKey, borrowed: false });
       onBorrowedChange(false);
       return;
     }
     const restore = borrowLiveFrame(card.id, host);
     const isBorrowed = restore !== null;
-    setBorrowed(isBorrowed);
+    setOutcome({ key: stageKey, borrowed: isBorrowed });
     onBorrowedChange(isBorrowed);
     return () => {
       restore?.();
-      setBorrowed(false);
       onBorrowedChange(false);
     };
-  }, [card.id, latest, onBorrowedChange]);
+  }, [card.id, latest, stageKey, onBorrowedChange]);
 
   useEffect(() => {
     if (borrowed) return;

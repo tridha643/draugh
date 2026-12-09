@@ -1,6 +1,6 @@
 import { Context, Effect, Exit, PubSub, Scope, Semaphore, Stream, Struct } from "effect";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
-import type { Palette } from "../domain/board.ts";
+import type { BoardState, Palette } from "../domain/board.ts";
 import {
   DEFAULT_BOARD_ID,
   DEFAULT_PROJECT_ID,
@@ -108,6 +108,25 @@ const replaceIn = <A extends { readonly id: string }>(items: ReadonlyArray<A>, n
 const idsOf = (items: ReadonlyArray<{ readonly id: string }>): ReadonlySet<string> =>
   new Set(items.map((item) => item.id));
 
+interface PaletteOverride {
+  readonly palette: Palette;
+  readonly state: BoardState;
+}
+
+/** Preserves `BoardState` object identity across repeated snapshots so downstream WeakMap caches stay warm. */
+const withPaletteOverride = (
+  cache: WeakMap<BoardState, PaletteOverride>,
+  state: BoardState,
+  palette: Palette | undefined,
+): BoardState => {
+  if (palette === undefined || state.palette === palette) return state;
+  const cached = cache.get(state);
+  if (cached?.palette === palette) return cached.state;
+  const next: BoardState = { ...state, palette };
+  cache.set(state, { palette, state: next });
+  return next;
+};
+
 /**
  * Binds one `DeskApiHandlers` per board over the shared ports. Board `main` keeps the runtime's store and bus;
  * every other board opens its own on first use and closes when deleted or when the caller's scope closes.
@@ -122,6 +141,7 @@ export const makeWorkspaceHandlers = (
     const root = yield* Scope.Scope;
     const lock = yield* Semaphore.make(1);
     const boards = new Map<BoardId, OpenBoard>();
+    const paletteOverrides = new WeakMap<BoardState, PaletteOverride>();
     let registry: WorkspaceRegistry = yield* storage.read();
 
     const persist = (next: WorkspaceRegistry, caller: Caller) =>
@@ -141,9 +161,7 @@ export const makeWorkspaceHandlers = (
       const store: GitBoardStoreShape = {
         ...ports.store,
         snapshot: () =>
-          Effect.map(ports.store.snapshot(), (state) =>
-            registry.palette === undefined ? state : { ...state, palette: registry.palette },
-          ),
+          Effect.map(ports.store.snapshot(), (state) => withPaletteOverride(paletteOverrides, state, registry.palette)),
       };
       const boardContext = Context.add(
         Context.add(context, GitBoardStore, store),

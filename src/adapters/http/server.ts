@@ -98,10 +98,14 @@ import {
 import { permalinkCsp, permalinkHtml } from "./permalink.ts";
 import { kitSummaries } from "./surface-kit.ts";
 import {
+  compressCached,
   createLruCache,
   etagMatches,
+  isCompressibleExt,
+  preferredEncoding,
   strongEtag,
   type CacheStatus,
+  type ContentEncoding,
   type LruCache,
   type LruLimits,
 } from "./http-cache.ts";
@@ -186,6 +190,8 @@ interface StaticCacheEntry {
   readonly size: number;
   readonly etag: string;
   readonly mime: string;
+  readonly compressible: boolean;
+  readonly encoded: Partial<Record<ContentEncoding, Buffer>>;
 }
 
 /** One board's serialized `GET /v1/board` body, valid while the store hands back the same `view`. */
@@ -197,10 +203,14 @@ interface BoardSnapshotEntry {
 
 /** Write and read-only variants of up to 32 boards, capped at 32 MiB of JSON. */
 const BOARD_CACHE_LIMITS: LruLimits = { maxEntries: 64, maxBytes: 32 * 1024 * 1024 };
+/** Up to 64 `(boardId, head, limit)` history JSON bodies, capped at 4 MiB. */
+const HISTORY_CACHE_LIMITS: LruLimits = { maxEntries: 64, maxBytes: 4 * 1024 * 1024 };
 
 interface ServerCaches {
   /** Keyed by `boardId`, or `read:<boardId>` for read-only callers, so switching boards evicts nothing. */
   readonly boards: LruCache<string, BoardSnapshotEntry>;
+  /** Keyed by `(boardId, head, limit)` so Activity drawer opens avoid repeated `git log` spawns. */
+  readonly boardHistory: LruCache<string, Buffer>;
   readonly staticFiles: Map<string, StaticCacheEntry>;
   readonly webDistRoot: string | null;
   /** `normalizeBasePath(opts.basePath)`: `""` at the origin root. */
@@ -720,7 +730,13 @@ const focusViewport = async (ctx: AuthedCtx): Promise<void> =>
 
 const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
   const query = decodeOrThrow(BoardHistoryQuery, queryRecord(ctx.url, ["limit"]), "board history query");
-  sendJson(ctx.res, 200, { snapshots: await ctx.handlers.boardHistory(query, ctx.caller) });
+  const { head } = await ctx.handlers.snapshot(EMPTY_BOARD_QUERY, ctx.caller);
+  const key = `${ctx.boardId}:${String(head)}:${String(query.limit)}`;
+  const cached = ctx.caches.boardHistory.get(key);
+  if (cached !== undefined) return sendJsonRaw(ctx.res, 200, cached, { "X-Desk-Cache": "hit" });
+  const body = Buffer.from(JSON.stringify({ snapshots: await ctx.handlers.boardHistory(query, ctx.caller) }), "utf8");
+  ctx.caches.boardHistory.set(key, body);
+  sendJsonRaw(ctx.res, 200, body, { "X-Desk-Cache": "miss" });
 };
 
 const restoreBoard = async (ctx: AuthedCtx): Promise<void> =>
@@ -1179,9 +1195,14 @@ const putStaticCache = (
   return entry;
 };
 
+/** `index.html` learns its public prefix when Draugh is mounted below the origin root. */
+const staticFileBytes = (raw: Buffer, name: string, basePath: string): Buffer =>
+  name === "index.html" && basePath !== "" ? Buffer.from(withBasePath(raw.toString("utf8"), basePath), "utf8") : raw;
+
 const loadStaticCached = async (
   root: string,
   name: string,
+  basePath: string,
   cache: Map<string, StaticCacheEntry>,
 ): Promise<StaticCacheEntry | null> => {
   const path = resolveWithin(root, name);
@@ -1193,11 +1214,13 @@ const loadStaticCached = async (
   const bytes = await readFile(path).catch(() => null);
   if (bytes === null) return null;
   return putStaticCache(cache, path, {
-    bytes,
+    bytes: staticFileBytes(bytes, name, basePath),
     mtimeMs: info.mtimeMs,
     size: info.size,
     etag: `W/"${info.size}-${Math.trunc(info.mtimeMs)}"`,
     mime: mimeOf(name),
+    compressible: isCompressibleExt(extname(name)),
+    encoded: {},
   });
 };
 
@@ -1281,15 +1304,18 @@ const permalink = async (ctx: AuthedCtx): Promise<void> => {
   });
 };
 
-/** `index.html` learns its public prefix when Draugh is mounted below the origin root. */
-const staticBytes = (entry: StaticCacheEntry, name: string, basePath: string): Uint8Array | string =>
-  name === "index.html" && basePath !== "" ? withBasePath(entry.bytes.toString("utf8"), basePath) : entry.bytes;
-
 /** The trusted web UI never renders inside another origin's frame, so a hostile page cannot clickjack it. */
 const UI_FRAME_HEADERS = {
   "Content-Security-Policy": "frame-ancestors 'self'",
   "X-Frame-Options": "SAMEORIGIN",
 } as const;
+
+const staticHeaders = (entry: StaticCacheEntry, encoding: ContentEncoding | null) => ({
+  ...UI_FRAME_HEADERS,
+  ETag: entry.etag,
+  ...(entry.compressible ? { Vary: "Accept-Encoding" } : {}),
+  ...(encoding === null ? {} : { "Content-Encoding": encoding }),
+});
 
 const assetUpload = async (req: IncomingMessage): Promise<AssetUpload> => {
   const contentType = mimeEssence(headerValue(req, "content-type") ?? "");
@@ -1306,17 +1332,19 @@ const uploadAsset = async (ctx: AuthedCtx): Promise<void> =>
 const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
   const root = ctx.caches.webDistRoot;
   const name = ctx.url.pathname === "/" ? "index.html" : ctx.url.pathname.slice(1);
-  const entry = root === null || method !== "GET" ? null : await loadStaticCached(root, name, ctx.caches.staticFiles);
+  const entry =
+    root === null || method !== "GET"
+      ? null
+      : await loadStaticCached(root, name, ctx.caches.basePath, ctx.caches.staticFiles);
   const found = orNotFound(entry, `route not found: ${method} ${ctx.url.pathname}`);
   if (headerValue(ctx.req, "if-none-match") === found.etag) {
-    ctx.res.writeHead(304, { ...UI_FRAME_HEADERS, ETag: found.etag });
+    ctx.res.writeHead(304, staticHeaders(found, null));
     ctx.res.end();
     return;
   }
-  sendBody(ctx.res, 200, found.mime, staticBytes(found, name, ctx.caches.basePath), {
-    ...UI_FRAME_HEADERS,
-    ETag: found.etag,
-  });
+  const encoding = found.compressible ? preferredEncoding(headerValue(ctx.req, "accept-encoding")) : null;
+  const body = encoding === null ? found.bytes : compressCached(found.bytes, encoding, found.encoded);
+  sendBody(ctx.res, 200, found.mime, body, staticHeaders(found, encoding));
 };
 
 // ── routing ─────────────────────────────────────────────────────────────────
@@ -1553,6 +1581,7 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
   const basePath = normalizeBasePath(opts.basePath);
   const caches: ServerCaches = {
     boards: createLruCache(BOARD_CACHE_LIMITS, (entry) => entry.body.byteLength),
+    boardHistory: createLruCache(HISTORY_CACHE_LIMITS, (body) => body.byteLength),
     staticFiles: new Map(),
     webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
     basePath,

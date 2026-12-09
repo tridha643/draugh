@@ -19,6 +19,7 @@ import {
   type FakeWorkspaceStore,
 } from "../../test/fakes.ts";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
+import { boardListView } from "../domain/views.ts";
 import { DEFAULT_BOARD_ID, DEFAULT_PROJECT_ID, type WorkspaceHandlers } from "../domain/workspace.ts";
 import { InternalError } from "../ports/errors.ts";
 import { WorkspaceStore, type WorkspaceStoreShape } from "../ports/workspace.ts";
@@ -361,6 +362,47 @@ describe("control/workspace", () => {
     const second = await restarted.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Second" }, agentCaller);
     expect((await (await restarted.board(second.id)).snapshot({}, reader)).palette).toBe("black");
     expect((await restarted.view(reader)).palette).toBe("black");
+  });
+
+  it("preserves snapshot object identity across repeated reads with and without a palette override", async () => {
+    const mainGit = makeFakeGitStore({ palette: "peach" });
+    const store = makeFakeWorkspaceStore();
+    const layer = Layer.mergeAll(
+      mainGit.layer,
+      makeFakeCapture().layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      Layer.succeed(WorkspaceStore, store.shape),
+    );
+    const { workspace } = runWorkspace(layer);
+    const rawMain = await Effect.runPromise(mainGit.shape.snapshot());
+    // Without a workspace palette override, repeated snapshots reuse the underlying BoardState and BoardListView.
+    const initialA = await workspace.main.snapshot({}, reader);
+    const initialB = await workspace.main.snapshot({}, reader);
+    expect(initialA).toBe(initialB);
+    expect(initialA).toBe(boardListView(rawMain));
+    // Changing palette on another board overrides main's palette while memoizing the overridden BoardState.
+    const first = await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "First" }, humanCaller);
+    const firstBoard = await workspace.board(first.id);
+    await firstBoard.setPalette({ palette: "black" }, humanCaller);
+    const firstPorts = store.boards.get(first.id);
+    if (firstPorts === undefined) throw new Error("expected board ports");
+    // When a board's own palette already matches the workspace palette, state passes through unchanged.
+    const rawFirst = await Effect.runPromise(firstPorts.store.snapshot());
+    expect(await firstBoard.snapshot({}, reader)).toBe(boardListView(rawFirst));
+    // When overridden (main has peach, workspace has black), repeated snapshots return the exact same view identity.
+    const overA = await workspace.main.snapshot({}, reader);
+    const overB = await workspace.main.snapshot({}, reader);
+    expect(overA.palette).toBe("black");
+    expect(overA).toBe(overB);
+    // Changing the workspace palette again produces a fresh view identity and memoizes it.
+    await firstBoard.setPalette({ palette: "light" }, humanCaller);
+    const overC = await workspace.main.snapshot({}, reader);
+    const overD = await workspace.main.snapshot({}, reader);
+    expect(overC.palette).toBe("light");
+    expect(overC).not.toBe(overA);
+    expect(overC).toBe(overD);
   });
 
   it("taps every published board event with its board id, and a throwing tap never fails the write", async () => {

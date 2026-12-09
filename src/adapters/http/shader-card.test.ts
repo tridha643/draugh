@@ -58,6 +58,7 @@ const fakeGl = (opts: GlOptions) => {
 interface RunOptions extends GlOptions {
   readonly webgl?: "webgl2" | "webgl" | "none";
   readonly reducedMotion?: boolean;
+  readonly hidden?: boolean;
 }
 
 /** Runs the card's inline script against a tiny DOM: one canvas, toggle, status, and the JSON source. */
@@ -69,17 +70,27 @@ const runShader = (source: string, opts: RunOptions = {}) => {
   const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
   const on = (type: string, fn: (event: Record<string, unknown>) => void) =>
     listeners.set(type, [...(listeners.get(type) ?? []), fn]);
-  const contexts: string[] = [];
+  const contexts: Array<readonly [string, unknown]> = [];
+  let inInit = true;
+  let rafLayoutReads = 0;
+  let cssWidth = 400;
+  let cssHeight = 200;
   const canvas = {
     width: 0,
     height: 0,
-    clientWidth: 400,
-    clientHeight: 200,
-    getContext: (kind: string) => {
-      contexts.push(kind);
+    get clientWidth() {
+      if (!inInit) rafLayoutReads += 1;
+      return cssWidth;
+    },
+    get clientHeight() {
+      if (!inInit) rafLayoutReads += 1;
+      return cssHeight;
+    },
+    getContext: (kind: string, options?: unknown) => {
+      contexts.push([kind, options]);
       return (opts.webgl ?? "webgl2") === kind ? fake.gl : null;
     },
-    getBoundingClientRect: () => ({ left: 10, bottom: 210, width: 400 }),
+    getBoundingClientRect: () => ({ left: 10, bottom: 210, width: cssWidth }),
     addEventListener: on,
   };
   const attrs = new Map<string, string>();
@@ -98,14 +109,50 @@ const runShader = (source: string, opts: RunOptions = {}) => {
         ".desk-shader__status pre": status.pre,
       })[sel],
   };
-  const frames: Array<(now: number) => void> = [];
+  const doc = {
+    hidden: opts.hidden === true,
+    getElementById: (id: string) => (id === "desk-shader" ? root : { textContent: json }),
+    addEventListener: on,
+  };
+  const frames = new Map<number, (now: number) => void>();
+  let nextFrameId = 1;
+  let resizeCb:
+    | ((entries: ReadonlyArray<{ readonly contentRect?: { readonly width: number; readonly height: number } }>) => void)
+    | null = null;
+  let intersectCb: ((entries: ReadonlyArray<{ readonly isIntersecting: boolean }>) => void) | null = null;
+  const observed = { resize: false, intersect: false };
   runInNewContext(script, {
-    document: {
-      getElementById: (id: string) => (id === "desk-shader" ? root : { textContent: json }),
-    },
+    document: doc,
     matchMedia: () => ({ matches: opts.reducedMotion === true }),
     performance: { now: () => 1000 },
-    requestAnimationFrame: (fn: (now: number) => void) => frames.push(fn),
+    requestAnimationFrame: (fn: (now: number) => void) => {
+      const id = nextFrameId++;
+      frames.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame: (id: number) => {
+      frames.delete(id);
+    },
+    ResizeObserver: class {
+      constructor(
+        cb: (
+          entries: ReadonlyArray<{ readonly contentRect?: { readonly width: number; readonly height: number } }>,
+        ) => void,
+      ) {
+        resizeCb = cb;
+      }
+      observe(target: unknown) {
+        if (target === canvas) observed.resize = true;
+      }
+    },
+    IntersectionObserver: class {
+      constructor(cb: (entries: ReadonlyArray<{ readonly isIntersecting: boolean }>) => void) {
+        intersectCb = cb;
+      }
+      observe(target: unknown) {
+        if (target === canvas) observed.intersect = true;
+      }
+    },
     addEventListener: on,
     devicePixelRatio: 2,
     Float32Array,
@@ -114,11 +161,42 @@ const runShader = (source: string, opts: RunOptions = {}) => {
     String,
     Error,
   });
+  inInit = false;
   const fire = (type: string, event: Record<string, unknown> = {}) => {
     for (const fn of listeners.get(type) ?? []) fn(event);
   };
-  const tick = (now: number) => frames.shift()?.(now);
-  return { ...fake, root, attrs, status, canvas, contexts, frames, fire, tick };
+  const tick = (now: number) => {
+    const first = frames.entries().next().value as [number, (now: number) => void] | undefined;
+    if (first === undefined) return;
+    frames.delete(first[0]);
+    first[1](now);
+  };
+  const setHidden = (hidden: boolean) => {
+    doc.hidden = hidden;
+    fire("visibilitychange");
+  };
+  const setIntersecting = (isIntersecting: boolean) => intersectCb?.([{ isIntersecting }]);
+  const triggerResize = (width: number, height: number) => {
+    cssWidth = width;
+    cssHeight = height;
+    resizeCb?.([{ contentRect: { width, height } }]);
+  };
+  return {
+    ...fake,
+    root,
+    attrs,
+    status,
+    canvas,
+    contexts,
+    frames,
+    observed,
+    rafLayoutReads: () => rafLayoutReads,
+    fire,
+    tick,
+    setHidden,
+    setIntersecting,
+    triggerResize,
+  };
 };
 
 describe("adapters/http/shader-card renderShaderCard", () => {
@@ -136,12 +214,14 @@ describe("adapters/http/shader-card renderShaderCard", () => {
     );
     expect(html).toContain(".desk-shader[data-state=error] .desk-shader__status{display:block}");
     expect(html).toContain(".desk-shader[data-source=on] .desk-shader__code{display:block}");
+    expect(html).not.toContain("preserveDrawingBuffer");
     expect(html.endsWith("})();</script>")).toBe(true);
   });
 
-  it("wraps a Shadertoy mainImage with uniforms and a main(), then animates every uniform", () => {
+  it("wraps a Shadertoy mainImage with uniforms and a main(), then animates without per-frame layout reads", () => {
     const run = runShader(SHADERTOY);
-    expect(run.contexts).toEqual(["webgl2"]);
+    expect(run.contexts).toEqual([["webgl2", undefined]]);
+    expect(run.observed).toEqual({ resize: true, intersect: true });
     expect(run.sources[0]).toBe("attribute vec2 p;\nvoid main() { gl_Position = vec4(p, 0.0, 1.0); }");
     expect(run.sources[1]).toBe(
       "precision highp float;\nuniform vec2 u_resolution;\nuniform float u_time;\nuniform vec2 u_mouse;\nuniform vec3 iResolution;\nuniform float iTime;\nuniform vec4 iMouse;\n" +
@@ -155,7 +235,7 @@ describe("adapters/http/shader-card renderShaderCard", () => {
     expect(run.uniforms.get("u_time")).toEqual([2]);
     expect(run.uniforms.get("iTime")).toEqual([2]);
     expect(run.draws()).toBe(1);
-    expect(run.frames).toHaveLength(1);
+    expect(run.frames.size).toBe(1);
     run.fire("pointerdown", { clientX: 60, clientY: 110 });
     run.tick(4000);
     expect(run.uniforms.get("u_mouse")).toEqual([100, 200]);
@@ -164,7 +244,36 @@ describe("adapters/http/shader-card renderShaderCard", () => {
     run.fire("pointermove", { clientX: 110, clientY: 160 });
     run.tick(5000);
     expect(run.uniforms.get("iMouse")).toEqual([200, 100, -100, -200]);
+    expect(run.rafLayoutReads()).toBe(0);
+    run.triggerResize(500, 300);
+    expect([run.canvas.width, run.canvas.height]).toEqual([1000, 600]);
+    expect(run.rafLayoutReads()).toBe(0);
     expect(run.root.dataset).toEqual({});
+  });
+
+  it("pauses rAF while document.hidden or offscreen and resumes cleanly when visible", () => {
+    const run = runShader(SHADERTOY);
+    run.tick(2000);
+    expect(run.draws()).toBe(1);
+    expect(run.frames.size).toBe(1);
+    run.setHidden(true);
+    expect(run.frames.size).toBe(0);
+    run.tick(3000);
+    expect(run.draws()).toBe(1);
+    run.setHidden(false);
+    expect(run.frames.size).toBe(1);
+    run.tick(4000);
+    expect(run.draws()).toBe(2);
+    run.setIntersecting(false);
+    expect(run.frames.size).toBe(0);
+    run.setHidden(true);
+    run.setHidden(false);
+    // Still offscreen, so visibilitychange must not resume rAF yet.
+    expect(run.frames.size).toBe(0);
+    run.setIntersecting(true);
+    expect(run.frames.size).toBe(1);
+    run.tick(5000);
+    expect(run.draws()).toBe(3);
   });
 
   it("keeps a plain main() as written and adds precision only when missing", () => {
@@ -176,7 +285,10 @@ describe("adapters/http/shader-card renderShaderCard", () => {
 
   it("compiles #version 300 es sources unchanged with a matching vertex shader, on WebGL1 when WebGL2 is missing", () => {
     const run = runShader(ES3, { webgl: "webgl" });
-    expect(run.contexts).toEqual(["webgl2", "webgl"]);
+    expect(run.contexts).toEqual([
+      ["webgl2", undefined],
+      ["webgl", undefined],
+    ]);
     expect(run.sources).toEqual(["#version 300 es\nin vec2 p;\nvoid main() { gl_Position = vec4(p, 0.0, 1.0); }", ES3]);
   });
 
@@ -184,10 +296,23 @@ describe("adapters/http/shader-card renderShaderCard", () => {
     const run = runShader(SHADERTOY, { reducedMotion: true });
     run.tick(9000);
     expect(run.uniforms.get("iTime")).toEqual([0]);
-    expect(run.frames).toHaveLength(0);
-    run.fire("resize");
+    expect(run.frames.size).toBe(0);
+    run.triggerResize(300, 150);
+    expect(run.frames.size).toBe(1);
+    run.tick(9100);
+    expect([run.canvas.width, run.canvas.height]).toEqual([600, 300]);
     run.fire("pointermove", { clientX: 10, clientY: 210 });
-    expect(run.frames).toHaveLength(2);
+    expect(run.frames.size).toBe(1);
+    run.tick(9200);
+    expect(run.draws()).toBe(3);
+    // A reduced-motion shader loaded in a background tab draws its single frame once visible.
+    const hiddenStill = runShader(SHADERTOY, { reducedMotion: true, hidden: true });
+    expect(hiddenStill.frames.size).toBe(0);
+    hiddenStill.setHidden(false);
+    expect(hiddenStill.frames.size).toBe(1);
+    hiddenStill.tick(9300);
+    expect(hiddenStill.draws()).toBe(1);
+    expect(hiddenStill.frames.size).toBe(0);
   });
 
   it("shows the source with a clear error when WebGL is missing or the shader fails", () => {
@@ -201,7 +326,7 @@ describe("adapters/http/shader-card renderShaderCard", () => {
     const broken = runShader(PLAIN, { compileError: "ERROR: 0:3: 'foo' : undeclared identifier" });
     expect(broken.status.strong.textContent).toBe("Shader did not compile");
     expect(broken.status.pre.textContent).toBe("ERROR: 0:3: 'foo' : undeclared identifier");
-    expect(broken.frames).toHaveLength(0);
+    expect(broken.frames.size).toBe(0);
     expect(runShader(PLAIN, { compileError: "" }).status.pre.textContent).toBe("compile failed");
     expect(runShader(PLAIN, { linkError: "varying mismatch" }).status.pre.textContent).toBe("varying mismatch");
     expect(runShader(PLAIN, { linkError: "" }).status.pre.textContent).toBe("link failed");

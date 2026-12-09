@@ -800,7 +800,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   );
 
   const lastWrittenZRef = useRef<number>(IDENTITY.z);
-  const lastZoomLabelRef = useRef<string>("");
+  const lastZoomPctRef = useRef<number>(Math.round(IDENTITY.z * 100));
 
   const flushCameraDom = useCallback((cam: Camera, commitZoomVar: boolean) => {
     const world = worldRef.current;
@@ -815,10 +815,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     minimapRef.current?.syncCamera(cam);
     const zBtn = zoomTextRef.current;
     if (zBtn) {
-      const nextLabel = zoomLabel(cam);
-      if (nextLabel !== lastZoomLabelRef.current) {
-        zBtn.textContent = nextLabel;
-        lastZoomLabelRef.current = nextLabel;
+      const pct = Math.round(cam.z * 100);
+      if (pct !== lastZoomPctRef.current) {
+        lastZoomPctRef.current = pct;
+        zBtn.textContent = `${pct}%`;
       }
     }
   }, []);
