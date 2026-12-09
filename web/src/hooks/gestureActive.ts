@@ -1,0 +1,348 @@
+import { edgeBendAt, edgePaths } from "../engine/bindings";
+import { withoutCarried } from "../engine/gesture";
+import {
+  eraseAt,
+  frameContents,
+  normalizeRect,
+  snapMoveIndexed,
+  SNAP_THRESHOLD_PX,
+} from "../engine/interaction";
+import { notesInRect } from "../engine/notes";
+import { moveEndpoint, selectInMarquee } from "../engine/rigging";
+import {
+  findSnapIndexed,
+  lineEnd,
+  otherEndKey,
+  placeEndpoint,
+  SNAP_RADIUS_PX,
+  targetKey,
+  type LineEnd,
+  type LineInk,
+  type SnapHit,
+  type SnapTargetIndex,
+} from "../engine/snap";
+import type { Card, Frame, Point } from "../types";
+import {
+  carriedKeys,
+  DRAG_SLOP_PX,
+  ERASE_PX,
+  NO_HITS,
+  patchEdge,
+  sameSet,
+  visibleInk,
+} from "./canvasHelpers";
+import {
+  computeRigFollowers,
+  computeRigStep,
+  createMoveSession,
+  flushDragDom,
+  flushEdgeBindingsDom,
+  flushNoteDom,
+  flushRigPinnedNotes,
+  noteBindingsFor,
+  previewFollow,
+  queryFrameEl,
+  queryInkEl,
+} from "./gestureDom";
+import {
+  materializeDraw,
+  planFollow,
+  type Gesture,
+  type GestureContext,
+  type PendingMove,
+} from "./gestureTypes";
+
+export function applyFrameMove(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "frame-move" }>,
+  world: Point,
+): void {
+  const { state, camera, worldEl, journal, anchorLayouts, activeInk, rig, selectionOverlay, showSnap, markDragging } =
+    ctx;
+  const dx = world.x - gesture.origin.x;
+  const dy = world.y - gesture.origin.y;
+  if (!gesture.moved && Math.hypot(dx, dy) * camera.z < DRAG_SLOP_PX) return;
+  if (!gesture.moved) {
+    gesture.moved = true;
+    markDragging();
+    const inside = frameContents(gesture.base, gesture.frameBase);
+    const cardIds = new Set(inside.cards);
+    gesture.session =
+      cardIds.size > 0
+        ? createMoveSession({
+            world: worldEl,
+            journal,
+            present: state.present(),
+            anchorLayouts,
+            cardIds,
+            follow: false,
+          })
+        : null;
+    const baseBoard = gesture.session?.base ?? gesture.base;
+    gesture.follow = planFollow(
+      worldEl,
+      baseBoard,
+      carriedKeys(cardIds, inside.ink, gesture.id),
+      new Set(inside.ink),
+      null,
+    );
+    gesture.frameEl = queryFrameEl(worldEl, gesture.id);
+    const inkEls = inside.ink.flatMap((id) => {
+      const element = queryInkEl(worldEl, id);
+      return element ? [element] : [];
+    });
+    gesture.inkEls = withoutCarried(inkEls, gesture.session?.ink ?? []);
+    gesture.notes = noteBindingsFor(worldEl, baseBoard, {
+      cards: new Set(),
+      ink: new Set(inside.ink),
+      frames: new Set([gesture.id]),
+    });
+    state.draggingRef.current = cardIds;
+  }
+  gesture.dx = dx;
+  gesture.dy = dy;
+  flushNoteDom(journal, gesture.notes, dx, dy);
+  if (gesture.frameEl) {
+    journal.style(
+      gesture.frameEl,
+      "transform",
+      `translate3d(${gesture.frameBase.x + dx}px, ${gesture.frameBase.y + dy}px, 0)`,
+    );
+  }
+  for (const element of gesture.inkEls) {
+    journal.style(element, "transform", `translate(${dx}px, ${dy}px)`);
+  }
+  if (gesture.session) {
+    flushDragDom(
+      { journal, camera, activeInk, rig, selectionOverlay, showSnap },
+      gesture.session,
+      dx,
+      dy,
+      [],
+    );
+  }
+  if (gesture.follow) {
+    previewFollow(journal, gesture.follow, dx, dy, camera.z, activeInk, showSnap);
+  }
+}
+
+export function applyEdgeBend(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "edge-bend" }>,
+  world: Point,
+): void {
+  const bend = edgeBendAt(gesture.from, gesture.to, world);
+  const patch =
+    gesture.edge.routing === "straight" ? { bend, routing: "curved" as const } : { bend };
+  const next = patchEdge(gesture.base, gesture.id, patch);
+  if (!next) return;
+  ctx.markDragging();
+  gesture.result = next;
+  const paths = edgePaths(
+    gesture.from,
+    gesture.to,
+    { ...gesture.edge, ...patch },
+    7 / ctx.camera.z,
+  );
+  if (gesture.shaftEl) ctx.journal.attr(gesture.shaftEl, "d", paths.shaft);
+  if (gesture.arrowEl) ctx.journal.attr(gesture.arrowEl, "d", paths.head);
+  if (gesture.midEl) {
+    ctx.journal.attr(gesture.midEl, "cx", String(paths.mid.x));
+    ctx.journal.attr(gesture.midEl, "cy", String(paths.mid.y));
+  }
+}
+
+export function applyRigFrame(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "rig" }>,
+  world: Point,
+  move: PendingMove,
+): void {
+  const dragLineEnd = (
+    line: LineInk,
+    end: LineEnd,
+    targetWorld: Point,
+    shiftKey: boolean,
+    targetIndex: SnapTargetIndex,
+  ): LineInk => {
+    const point = shiftKey ? lineEnd(moveEndpoint(line, end, targetWorld, true), end) : targetWorld;
+    const hit = shiftKey
+      ? null
+      : findSnapIndexed(
+          point,
+          targetIndex,
+          SNAP_RADIUS_PX / ctx.camera.z,
+          otherEndKey(line, end),
+        );
+    ctx.showSnap(hit ? [hit] : NO_HITS);
+    return placeEndpoint(line, end, point, hit);
+  };
+
+  const computed = computeRigStep(gesture, world, move, dragLineEnd);
+  if (!computed) return;
+  const { next, readout } = computed;
+
+  const nextSelectedCards: Card[] = [];
+  const movedCardFrames = new Map<string, Frame>();
+  for (const card of next.cards) {
+    if (!gesture.cardIds.has(card.id)) continue;
+    nextSelectedCards.push(card);
+    movedCardFrames.set(card.id, card.frame);
+    const element = gesture.dom.cardEls.get(card.id);
+    if (element) {
+      ctx.journal.style(element, "transform", `translate3d(${card.frame.x}px, ${card.frame.y}px, 0)`);
+      ctx.journal.style(element, "width", `${card.frame.w}px`);
+      ctx.journal.style(element, "height", `${card.frame.h}px`);
+    }
+  }
+
+  const nextSelectedShapes = next.ink.filter((shape) => gesture.inkIds.has(shape.id));
+  const updatedFollowers = computeRigFollowers(gesture.dom, nextSelectedCards, nextSelectedShapes);
+
+  flushEdgeBindingsDom(
+    ctx.journal,
+    gesture.dom.edgeBindings,
+    ctx.camera.z,
+    (binding) =>
+      binding.fromMoved
+        ? (movedCardFrames.get(binding.edge.from) ?? binding.fromBase)
+        : binding.fromBase,
+    (binding) =>
+      binding.toMoved ? (movedCardFrames.get(binding.edge.to) ?? binding.toBase) : binding.toBase,
+  );
+
+  if (gesture.dom.hiddenInkEls.length > 0) {
+    for (const element of gesture.dom.hiddenInkEls) ctx.journal.style(element, "display", "none");
+    ctx.activeInk?.setPreviewShapes([...nextSelectedShapes, ...updatedFollowers]);
+  }
+
+  flushRigPinnedNotes(gesture.dom, movedCardFrames, nextSelectedShapes, updatedFollowers, ctx.journal);
+
+  if (updatedFollowers.length > 0) {
+    const followerById = new Map(updatedFollowers.map((follower) => [follower.id, follower]));
+    gesture.result = {
+      ...next,
+      ink: next.ink.map((shape) => followerById.get(shape.id) ?? shape),
+    };
+  } else {
+    gesture.result = next;
+  }
+  ctx.rig?.setLive({ cards: nextSelectedCards, shapes: nextSelectedShapes, readout });
+}
+
+export function applyMoveFrame(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "move" }>,
+  world: Point,
+  altKey: boolean,
+): void {
+  const dx = world.x - gesture.origin.x;
+  const dy = world.y - gesture.origin.y;
+  const zoom = ctx.camera.z;
+  if (!gesture.moved && Math.hypot(dx, dy) * zoom < DRAG_SLOP_PX) return;
+  if (!gesture.moved) {
+    gesture.moved = true;
+    ctx.markDragging();
+    gesture.session = createMoveSession({
+      world: ctx.worldEl,
+      journal: ctx.journal,
+      present: ctx.state.present(),
+      anchorLayouts: ctx.anchorLayouts,
+      cardIds: gesture.ids,
+      inkIds: gesture.inkIds,
+      carryRig: true,
+    });
+  }
+  const session = gesture.session;
+  if (!session) return;
+  const moving = session.movingBounds;
+  const snap = altKey
+    ? { dx: 0, dy: 0, guides: [] }
+    : snapMoveIndexed(
+        { x: moving.x + dx, y: moving.y + dy, w: moving.w, h: moving.h },
+        session.snapIndex,
+        SNAP_THRESHOLD_PX / zoom,
+      );
+  gesture.lastDx = dx + snap.dx;
+  gesture.lastDy = dy + snap.dy;
+  gesture.lastGuides = snap.guides;
+  flushDragDom(
+    {
+      journal: ctx.journal,
+      camera: ctx.camera,
+      activeInk: ctx.activeInk,
+      rig: ctx.rig,
+      selectionOverlay: ctx.selectionOverlay,
+      showSnap: ctx.showSnap,
+    },
+    session,
+    gesture.lastDx,
+    gesture.lastDy,
+    gesture.lastGuides,
+  );
+}
+
+export function applyMarqueeFrame(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "marquee" }>,
+  world: Point,
+): void {
+  gesture.last = world;
+  const movedPastSlop =
+    Math.hypot(world.x - gesture.origin.x, world.y - gesture.origin.y) * ctx.camera.z >=
+    DRAG_SLOP_PX;
+  if (!gesture.moved && movedPastSlop) gesture.moved = true;
+  if (!gesture.moved) return;
+  const rect = normalizeRect(gesture.origin, world);
+  ctx.selectionOverlay?.setMarquee(rect);
+  const hit = selectInMarquee(ctx.board.cards, visibleInk(ctx.board), rect);
+  const nextCards = new Set([...gesture.base, ...hit.cardIds]);
+  const nextInk = new Set([...gesture.baseInk, ...hit.inkIds]);
+  const nextNotes = new Set([
+    ...gesture.baseNotes,
+    ...notesInRect(ctx.board.marks, ctx.targets, rect),
+  ]);
+  const current = ctx.selection.selectionRef.current;
+  if (!sameSet(current.selection, nextCards)) ctx.selection.setSelection(nextCards);
+  if (!sameSet(current.inkSelection, nextInk)) ctx.selection.setInkSelection(nextInk);
+  if (!sameSet(current.selectedNotes, nextNotes)) ctx.selection.setSelectedNotes(nextNotes);
+}
+
+export function applyDrawFrame(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "draw" }>,
+  world: Point,
+): void {
+  if (gesture.drawKind !== "stroke") {
+    const excludeKey =
+      gesture.startHit && targetKey(gesture.startHit.target.kind, gesture.startHit.target.id);
+    gesture.endHit = gesture.targetIndex
+      ? findSnapIndexed(world, gesture.targetIndex, SNAP_RADIUS_PX / ctx.camera.z, excludeKey)
+      : null;
+    const end = gesture.endHit?.point ?? world;
+    gesture.x2 = end.x;
+    gesture.y2 = end.y;
+    if (gesture.targetIndex) {
+      ctx.showSnap(
+        [gesture.startHit, gesture.endHit].filter((hit): hit is SnapHit => hit !== null),
+      );
+    }
+  }
+  ctx.activeInk?.setDraft(materializeDraw(gesture, ctx.arrowPrefs));
+}
+
+export function applyEraseFrame(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "erase" }>,
+): void {
+  const radius = ERASE_PX / ctx.camera.z;
+  let result = gesture.result;
+  for (const point of gesture.trail) {
+    result = eraseAt(result, point, radius, { from: gesture.last, visual: gesture.visual });
+    gesture.last = point;
+  }
+  gesture.trail.length = 0;
+  if (result === gesture.result) return;
+  gesture.result = result;
+  ctx.state.setDraft(result);
+}

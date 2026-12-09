@@ -1,0 +1,639 @@
+import { isObj, type Loose } from "./loose";
+import {
+  CARD_EVENTS,
+  edgeWire,
+  FRAME_EVENTS,
+  MARK_EVENTS,
+  markShapes,
+  readString,
+  toCanvasFrame,
+  toCard,
+  toInkShape,
+  toMark,
+  type DeskEvent,
+} from "./wireDecode";
+import type {
+  AgentPrimitive,
+  ArrowBinding,
+  Board,
+  Bounds,
+  CanvasFrame,
+  Card,
+  Edge,
+  Frame,
+  ImageContent,
+  InkPoint,
+  InkShape,
+  LineRange,
+  Mark,
+  MarkElement,
+  MarkNoteData,
+  MarkReply,
+  MarkTargetRef,
+  Point,
+  SectionAnchor,
+  XMedia,
+  XPost,
+} from "../types";
+
+/**
+ * Merge a freshly fetched server snapshot into local board state. Card stack order follows the server's integer
+ * `zIndex`, active drags keep their local x/y, and `canvas: "local"` keeps this browser's ink and frames (an
+ * unsaved or in-flight `PUT /v1/board/canvas`, or the echo of our own save) instead of the server's copy.
+ * Unchanged cards, marks, edges, frames, ink shapes, and primitives keep their prior object references.
+ */
+export function mergeServerBoard(
+  local: Board,
+  server: Board,
+  dragging: ReadonlySet<string>,
+  canvas: "local" | "server" = "local",
+  pendingNoteIds?: ReadonlySet<string>,
+): Board {
+  const cards = mergeServerCards(local.cards, server.cards, dragging);
+  const frames =
+    canvas === "server" ? reuseById(local.frames, server.frames, sameCanvasFrame) : local.frames;
+  const edges = reuseById(local.edges, server.edges, sameEdge);
+  const marks = mergeMarks(local.marks, server.marks, pendingNoteIds);
+  const ink = canvas === "server" ? reuseById(local.ink, server.ink, sameInkShape) : local.ink;
+  const primitives = reuseById(local.primitives ?? [], server.primitives ?? [], samePrimitive);
+  const seq = Math.max(local.seq, server.seq);
+
+  const unchanged =
+    cards === local.cards &&
+    frames === local.frames &&
+    edges === local.edges &&
+    marks === local.marks &&
+    ink === local.ink &&
+    primitives === local.primitives &&
+    seq === local.seq;
+  if (unchanged) return local;
+  return { cards, frames, edges, marks, ink, primitives, seq };
+}
+
+/** Apply one SSE/WS event. Returns null when the event is unknown and the caller should refetch the board. */
+export function applyEvent(
+  board: Board,
+  event: DeskEvent,
+  dragging: ReadonlySet<string>,
+): Board | null {
+  if (event.seq > 0 && event.seq <= board.seq) return board;
+  const next = applyKnownEvent(board, event, dragging);
+  if (next === null) return null;
+  const seq = Math.max(board.seq, event.seq);
+  return next === board && seq === board.seq ? board : { ...next, seq };
+}
+
+/** True when an SSE event came from an agent (or a legacy non-loopback stream without `authorKind`). */
+export function isAgentEvent(event: DeskEvent): boolean {
+  if (event.data.authorKind === "agent") return true;
+  if (event.data.authorKind === "human") return false;
+  return typeof event.data.instance === "string"
+    ? event.data.instance !== "local@loopback"
+    : true;
+}
+
+/** Stable fingerprint of human ink and frames, comparable between a local board and a fetched server board. */
+export function canvasKey(board: Pick<Board, "ink" | "frames">): string {
+  return JSON.stringify([board.ink.map(toInkShape), board.frames.map(toCanvasFrame)]);
+}
+
+/** Cards (still on the board) whose inbound edges differ between two snapshots; the server keys edges by target card. */
+export function changedEdgeTargets(previous: Board, next: Board): string[] {
+  if (previous.edges === next.edges) return [];
+  const liveCardIds = new Set(next.cards.map((card) => card.id));
+  const targetCardIds = new Set([...previous.edges, ...next.edges].map((edge) => edge.to));
+  return [...targetCardIds].filter(
+    (cardId) =>
+      liveCardIds.has(cardId) &&
+      inboundEdgesFingerprint(previous.edges, cardId) !== inboundEdgesFingerprint(next.edges, cardId),
+  );
+}
+
+/** Drops cards and every lineage edge touching them. */
+export function removeCards(board: Board, ids: ReadonlySet<string>): Board {
+  if (!board.cards.some((card) => ids.has(card.id))) return board;
+  return {
+    ...board,
+    cards: board.cards.filter((card) => !ids.has(card.id)),
+    edges: board.edges.filter((edge) => !ids.has(edge.from) && !ids.has(edge.to)),
+  };
+}
+
+// ── Event reducers & collection merging ─────────────────────────────────────
+
+function applyKnownEvent(
+  board: Board,
+  event: DeskEvent,
+  dragging: ReadonlySet<string>,
+): Board | null {
+  const payload = event.data.card ?? event.data.mark ?? event.data;
+  if (CARD_EVENTS.has(event.type)) return upsertCard(board, payload, dragging);
+  if (FRAME_EVENTS.has(event.type)) return patchFrame(board, event.data, dragging);
+  if (MARK_EVENTS.has(event.type)) return upsertMark(board, payload);
+  if (event.type === "card.deleted") {
+    return removeCards(board, new Set([readString(event.data.cardId ?? event.data.id, "")]));
+  }
+  return null;
+}
+
+function upsertCard(board: Board, rawCard: unknown, dragging: ReadonlySet<string>): Board | null {
+  const cardId = isObj(rawCard) ? rawCard.id : undefined;
+  const previous = board.cards.find((card) => card.id === cardId);
+  const parsed = toCard(rawCard, previous);
+  if (!parsed) return null;
+  const card = reuseCard(previous, guardDrag(parsed, previous, dragging));
+  if (previous) {
+    if (card === previous) return board;
+    return { ...board, cards: board.cards.map((entry) => (entry.id === card.id ? card : entry)) };
+  }
+  const topOrder = board.cards.reduce((max, entry) => Math.max(max, entry.order), -1);
+  return { ...board, cards: [...board.cards, { ...card, order: topOrder + 1 }] };
+}
+
+function patchFrame(board: Board, data: Loose, dragging: ReadonlySet<string>): Board | null {
+  const cardId = readString(data.cardId ?? data.id, "");
+  const previous = board.cards.find((card) => card.id === cardId);
+  const source = isObj(data.frame) ? data.frame : data;
+  const hasGeometry =
+    typeof source.x === "number" ||
+    typeof source.y === "number" ||
+    typeof source.w === "number" ||
+    typeof source.h === "number";
+  if (!previous || !hasGeometry) return null;
+  return upsertCard(board, { id: cardId, frame: { ...previous.frame, ...source } }, dragging);
+}
+
+function upsertMark(board: Board, rawMark: unknown): Board | null {
+  const mark = toMark(rawMark);
+  if (!mark) return null;
+  const previous = board.marks.find((entry) => entry.id === mark.id);
+  const merged = previous ? { ...previous, ...mark, note: mark.note ?? previous.note } : mark;
+  const nextMark = previous && sameMark(previous, merged) ? previous : merged;
+  const marks = replaceOrAppendMark(board.marks, previous, nextMark);
+  const shapes = markShapes(rawMark);
+  const ink = shapes.length
+    ? reuseById(
+        board.ink,
+        [...board.ink.filter((shape) => shape.markId !== mark.id), ...shapes],
+        sameInkShape,
+      )
+    : board.ink;
+  if (marks === board.marks && ink === board.ink) return board;
+  return { ...board, marks, ink };
+}
+
+function replaceOrAppendMark(
+  marks: readonly Mark[],
+  previous: Mark | undefined,
+  nextMark: Mark,
+): readonly Mark[] {
+  if (!previous) return [...marks, nextMark];
+  if (nextMark === previous) return marks;
+  return marks.map((entry) => (entry.id === nextMark.id ? nextMark : entry));
+}
+
+function mergeServerCards(
+  localCards: readonly Card[],
+  serverCards: readonly Card[],
+  dragging: ReadonlySet<string>,
+): readonly Card[] {
+  const previousById = new Map(localCards.map((card) => [card.id, card]));
+  const ordered = serverCardsInLocalOrder(localCards, serverCards);
+  let unchanged = ordered.length === localCards.length;
+  const nextCards = ordered.map((serverCard, index) => {
+    const previous = previousById.get(serverCard.id);
+    const hydrated =
+      serverCard.image || !previous?.image ? serverCard : { ...serverCard, image: previous.image };
+    const merged = guardDrag(hydrated, previous, dragging);
+    const kept = reuseCard(previous, merged);
+    if (unchanged && kept !== localCards[index]) unchanged = false;
+    return kept;
+  });
+  return unchanged ? localCards : nextCards;
+}
+
+/** Server cards in local array order (so live iframes never remount), then cards new to this browser. */
+function serverCardsInLocalOrder(localCards: readonly Card[], serverCards: readonly Card[]): Card[] {
+  const rank = new Map(localCards.map((card, index) => [card.id, index]));
+  return serverCards.toSorted(
+    (left, right) => (rank.get(left.id) ?? Infinity) - (rank.get(right.id) ?? Infinity),
+  );
+}
+
+/** Keep the local x/y of a card the human is dragging right now; everything else follows the server. */
+function guardDrag(next: Card, previous: Card | undefined, dragging: ReadonlySet<string>): Card {
+  if (!previous || !dragging.has(next.id)) return next;
+  return { ...next, frame: { ...next.frame, x: previous.frame.x, y: previous.frame.y } };
+}
+
+/** Server marks win, keeping each note's stable React key, unposted local notes, and active local drafts. */
+function mergeMarks(
+  localMarks: readonly Mark[],
+  serverMarks: readonly Mark[],
+  pendingNoteIds?: ReadonlySet<string>,
+): readonly Mark[] {
+  const localById = new Map(localMarks.map((mark) => [mark.id, mark]));
+  const merged = serverMarks.map((serverMark) => {
+    const previous = localById.get(serverMark.id);
+    if (!previous) return serverMark;
+    const withKey = previous.clientKey ? { ...serverMark, clientKey: previous.clientKey } : serverMark;
+    const next =
+      pendingNoteIds?.has(serverMark.id) && previous.note
+        ? { ...withKey, note: previous.note, targetRef: previous.targetRef, cardId: previous.cardId }
+        : withKey;
+    return sameMark(previous, next) ? previous : next;
+  });
+  const localOnly = localMarks.filter((mark) => mark.id.startsWith("local-"));
+  const combined = localOnly.length === 0 ? merged : [...merged, ...localOnly];
+  if (
+    combined.length === localMarks.length &&
+    combined.every((mark, index) => mark === localMarks[index])
+  ) {
+    return localMarks;
+  }
+  return combined;
+}
+
+function inboundEdgesFingerprint(edges: readonly Edge[], targetCardId: string): string {
+  return JSON.stringify(edges.filter((edge) => edge.to === targetCardId).map(edgeWire));
+}
+
+// ── Structural sharing helpers (preserve referential identity across rebase/merge) ──
+
+/** Reuse unchanged item references from `previous` by id, and return `previous` itself when every slot matches. */
+function reuseById<T extends { readonly id: string }>(
+  previous: readonly T[],
+  next: readonly T[],
+  isSame: (left: T, right: T) => boolean,
+): readonly T[] {
+  if (previous === next) return previous;
+  if (previous.length === 0) return next.length === 0 ? previous : next;
+  const byId = new Map<string, T>();
+  for (let index = 0; index < previous.length; index++) {
+    const item = previous[index]!;
+    byId.set(item.id, item);
+  }
+  let allSame = previous.length === next.length;
+  const output: T[] = new Array(next.length);
+  for (let index = 0; index < next.length; index++) {
+    const item = next[index]!;
+    const existing = byId.get(item.id);
+    const kept = existing !== undefined && isSame(existing, item) ? existing : item;
+    output[index] = kept;
+    if (allSame && kept !== previous[index]) allSame = false;
+  }
+  return allSame ? previous : output;
+}
+
+function reuseCard(previous: Card | undefined, next: Card): Card {
+  if (!previous) return next;
+  if (sameCard(previous, next)) return previous;
+  const frame = sameFrame(previous.frame, next.frame) ? previous.frame : next.frame;
+  const x = sameXPost(previous.x, next.x) ? previous.x : next.x;
+  const image = sameImage(previous.image, next.image) ? previous.image : next.image;
+  if (frame === next.frame && x === next.x && image === next.image) return next;
+  return { ...next, frame, x, image };
+}
+
+function sameFrame(left: Frame, right: Frame): boolean {
+  return (
+    left === right ||
+    (left.x === right.x &&
+      left.y === right.y &&
+      left.w === right.w &&
+      left.h === right.h &&
+      left.heightMode === right.heightMode)
+  );
+}
+
+function sameOptionalPoint(left: Point | undefined, right: Point | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.x === right.x && left.y === right.y;
+}
+
+function sameBounds(left: Bounds | undefined, right: Bounds | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.x === right.x && left.y === right.y && left.w === right.w && left.h === right.h;
+}
+
+function sameStringArray(left: readonly string[], right: readonly string[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function sameXMedia(
+  left: readonly XMedia[] | undefined,
+  right: readonly XMedia[] | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const itemA = left[index]!;
+    const itemB = right[index]!;
+    if (itemA.type !== itemB.type || itemA.url !== itemB.url || itemA.poster !== itemB.poster) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameXPost(left: XPost | undefined, right: XPost | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (
+    left.url !== right.url ||
+    left.text !== right.text ||
+    left.createdAt !== right.createdAt ||
+    left.pending !== right.pending ||
+    left.author.name !== right.author.name ||
+    left.author.handle !== right.author.handle ||
+    left.author.avatarUrl !== right.author.avatarUrl
+  ) {
+    return false;
+  }
+  if (left.quote !== right.quote) {
+    const qA = left.quote;
+    const qB = right.quote;
+    if (
+      !qA ||
+      !qB ||
+      qA.text !== qB.text ||
+      qA.author.name !== qB.author.name ||
+      qA.author.handle !== qB.author.handle ||
+      qA.author.avatarUrl !== qB.author.avatarUrl
+    ) {
+      return false;
+    }
+  }
+  if (left.article !== right.article) {
+    const aA = left.article;
+    const aB = right.article;
+    if (!aA || !aB || aA.title !== aB.title || aA.excerpt !== aB.excerpt || aA.markdown !== aB.markdown) {
+      return false;
+    }
+  }
+  if (left.snapshot !== right.snapshot) {
+    const sA = left.snapshot;
+    const sB = right.snapshot;
+    if (!sA || !sB || sA.url !== sB.url || sA.width !== sB.width || sA.height !== sB.height) {
+      return false;
+    }
+  }
+  return sameStringArray(left.mediaUrls, right.mediaUrls) && sameXMedia(left.media, right.media);
+}
+
+function sameImage(left: ImageContent | undefined, right: ImageContent | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.url === right.url &&
+    left.alt === right.alt &&
+    left.naturalWidth === right.naturalWidth &&
+    left.naturalHeight === right.naturalHeight &&
+    left.caption === right.caption
+  );
+}
+
+function sameCard(left: Card, right: Card): boolean {
+  return (
+    left === right ||
+    (left.id === right.id &&
+      left.kind === right.kind &&
+      left.title === right.title &&
+      left.rev === right.rev &&
+      left.order === right.order &&
+      left.url === right.url &&
+      left.pngUrl === right.pngUrl &&
+      left.srcdoc === right.srcdoc &&
+      sameFrame(left.frame, right.frame) &&
+      sameXPost(left.x, right.x) &&
+      sameImage(left.image, right.image))
+  );
+}
+
+function sameEdge(left: Edge, right: Edge): boolean {
+  return (
+    left === right ||
+    (left.id === right.id &&
+      left.from === right.from &&
+      left.to === right.to &&
+      left.style === right.style &&
+      left.routing === right.routing &&
+      left.color === right.color &&
+      sameOptionalPoint(left.bend, right.bend))
+  );
+}
+
+function sameCanvasFrame(left: CanvasFrame, right: CanvasFrame): boolean {
+  return (
+    left === right ||
+    (left.id === right.id &&
+      left.name === right.name &&
+      left.x === right.x &&
+      left.y === right.y &&
+      left.w === right.w &&
+      left.h === right.h)
+  );
+}
+
+function sameNoteData(left: MarkNoteData | undefined, right: MarkNoteData | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.text === right.text &&
+    left.dx === right.dx &&
+    left.dy === right.dy &&
+    left.tone === right.tone &&
+    left.w === right.w &&
+    left.h === right.h
+  );
+}
+
+function sameTargetRef(left: MarkTargetRef | undefined, right: MarkTargetRef | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.kind === right.kind && left.id === right.id;
+}
+
+function sameLineRange(left: LineRange | undefined, right: LineRange | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.start === right.start && left.end === right.end;
+}
+
+function sameRecord(
+  left: Readonly<Record<string, string>> | undefined,
+  right: Readonly<Record<string, string>> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (let index = 0; index < leftKeys.length; index++) {
+    const key = leftKeys[index]!;
+    if (left[key] !== right[key]) return false;
+  }
+  return true;
+}
+
+function sameElement(left: MarkElement | undefined, right: MarkElement | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.selector === right.selector &&
+    left.tag === right.tag &&
+    left.textSnippet === right.textSnippet &&
+    left.outerHtmlSnippet === right.outerHtmlSnippet &&
+    sameBounds(left.rect, right.rect) &&
+    sameRecord(left.styles, right.styles)
+  );
+}
+
+function sameReplies(
+  left: readonly MarkReply[] | undefined,
+  right: readonly MarkReply[] | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const replyA = left[index]!;
+    const replyB = right[index]!;
+    if (
+      replyA.instance !== replyB.instance ||
+      replyA.body !== replyB.body ||
+      replyA.status !== replyB.status ||
+      replyA.at !== replyB.at
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameMark(left: Mark, right: Mark): boolean {
+  return (
+    left === right ||
+    (left.id === right.id &&
+      left.clientKey === right.clientKey &&
+      left.label === right.label &&
+      left.cardId === right.cardId &&
+      left.status === right.status &&
+      left.submittedAt === right.submittedAt &&
+      left.authorKind === right.authorKind &&
+      left.author === right.author &&
+      sameTargetRef(left.targetRef, right.targetRef) &&
+      sameNoteData(left.note, right.note) &&
+      sameLineRange(left.lineRange, right.lineRange) &&
+      sameElement(left.element, right.element) &&
+      sameReplies(left.replies, right.replies))
+  );
+}
+
+function sameBinding(left: ArrowBinding | undefined, right: ArrowBinding | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.targetKind === right.targetKind &&
+    left.targetId === right.targetId &&
+    left.anchor === right.anchor
+  );
+}
+
+function sameSectionAnchor(
+  left: SectionAnchor | undefined,
+  right: SectionAnchor | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.selector === right.selector &&
+    left.textSnippet === right.textSnippet &&
+    left.offsetX === right.offsetX &&
+    left.offsetY === right.offsetY &&
+    left.fallbackDocX === right.fallbackDocX &&
+    left.fallbackDocY === right.fallbackDocY &&
+    left.fitPadding === right.fitPadding
+  );
+}
+
+function sameInkPoints(left: readonly InkPoint[], right: readonly InkPoint[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const pointA = left[index]!;
+    const pointB = right[index]!;
+    if (pointA[0] !== pointB[0] || pointA[1] !== pointB[1] || pointA[2] !== pointB[2]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameInkShape(left: InkShape, right: InkShape): boolean {
+  if (left === right) return true;
+  if (
+    left.kind !== right.kind ||
+    left.id !== right.id ||
+    left.seed !== right.seed ||
+    left.markId !== right.markId ||
+    left.cardId !== right.cardId ||
+    left.rotation !== right.rotation ||
+    left.color !== right.color ||
+    left.strokeWidth !== right.strokeWidth ||
+    left.opacity !== right.opacity ||
+    !sameSectionAnchor(left.sectionAnchor, right.sectionAnchor)
+  ) {
+    return false;
+  }
+  if (left.kind === "stroke" && right.kind === "stroke") {
+    return left.size === right.size && sameInkPoints(left.points, right.points);
+  }
+  if (left.kind === "text" && right.kind === "text") {
+    return (
+      left.x === right.x &&
+      left.y === right.y &&
+      left.text === right.text &&
+      left.size === right.size &&
+      left.fontFamily === right.fontFamily
+    );
+  }
+  if ("x1" in left && "x1" in right) {
+    return (
+      left.x1 === right.x1 &&
+      left.y1 === right.y1 &&
+      left.x2 === right.x2 &&
+      left.y2 === right.y2 &&
+      left.fillStyle === right.fillStyle &&
+      left.routing === right.routing &&
+      left.strokeStyle === right.strokeStyle &&
+      sameOptionalPoint(left.curve, right.curve) &&
+      sameBinding(left.startBinding, right.startBinding) &&
+      sameBinding(left.endBinding, right.endBinding)
+    );
+  }
+  return false;
+}
+
+function samePrimitive(left: AgentPrimitive, right: AgentPrimitive): boolean {
+  return (
+    left === right ||
+    (left.id === right.id &&
+      left.kind === right.kind &&
+      left.x === right.x &&
+      left.y === right.y &&
+      left.w === right.w &&
+      left.h === right.h &&
+      left.color === right.color &&
+      left.text === right.text &&
+      left.routing === right.routing &&
+      left.fillStyle === right.fillStyle &&
+      left.fontFamily === right.fontFamily)
+  );
+}
