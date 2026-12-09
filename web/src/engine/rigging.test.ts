@@ -11,7 +11,9 @@ import {
   controlThrough,
   elbowPoints,
   findTopInkAt,
+  hitTestInkSegment,
   hitTestInkShape,
+  segmentToSegmentDistance,
   lineMidpoint,
   linePolyline,
   lineRouting,
@@ -584,5 +586,69 @@ describe("smooth arrow rendering", () => {
   it("caps the head at 18 units, else 35% of the chord", () => {
     expect(arrowHeadLength(arrow)).toBe(18);
     expect(arrowHeadLength({ ...arrow, x2: 20, y2: 0 })).toBeCloseTo(7);
+  });
+});
+
+describe("swept hit-testing (eraser path)", () => {
+  const stroke = (id: string, pts: [number, number][], size = 2): RigShape => ({ id, seed: 1, kind: "stroke", size, points: pts.map(([x, y]) => [x, y, 0.5] as const) });
+
+  it("segmentToSegmentDistance is 0 for crossing segments and a point test when the probe has no length", () => {
+    expect(segmentToSegmentDistance({ x: 0, y: -10 }, { x: 0, y: 10 }, -10, 0, 10, 0)).toBe(0);
+    expect(segmentToSegmentDistance({ x: 0, y: 3 }, { x: 10, y: 3 }, 0, 0, 10, 0)).toBe(3);
+    expect(segmentToSegmentDistance({ x: 5, y: 4 }, { x: 5, y: 4 }, 0, 0, 10, 0)).toBe(4);
+    expect(segmentToSegmentDistance({ x: 20, y: 0 }, { x: 30, y: 0 }, 0, 0, 10, 0)).toBe(10);
+  });
+
+  it("a fast swipe whose two samples both miss still hits the thin line it crossed", () => {
+    const thin = stroke("s", [[0, 100], [400, 100]], 1);
+    const before = { x: 200, y: 40 };
+    const after = { x: 200, y: 160 };
+    expect(hitTestInkShape(thin, before, 4)).toBe(false);
+    expect(hitTestInkShape(thin, after, 4)).toBe(false);
+    expect(hitTestInkSegment(thin, before, after, 4)).toBe(true);
+    expect(hitTestInkSegment(thin, { x: 500, y: 40 }, { x: 500, y: 160 }, 4)).toBe(false);
+  });
+
+  it("un-rotates the probe into the shape's own frame", () => {
+    // 200x20 bar turned 90° around (100, 10): it now stands from y=-90 to y=110 at x≈90..110.
+    const bar = rect("r", 0, 0, 200, 20, { rotation: Math.PI / 2 });
+    expect(hitTestInkShape(bar, { x: 90, y: -50 }, 2)).toBe(true);
+    // The unrotated top edge (y=0, x=20) is empty canvas after the turn.
+    expect(hitTestInkShape(bar, { x: 20, y: 0 }, 2)).toBe(false);
+    // A swipe across the turned bar's long side.
+    expect(hitTestInkSegment(bar, { x: 60, y: -50 }, { x: 140, y: -50 }, 2)).toBe(true);
+  });
+
+  it("follows a curved arrow's bow, not its chord or bounding box", () => {
+    const curved: RigShape = { ...line("c", 0, 0, 200, 0, "arrow"), curve: { x: 100, y: 100 }, routing: "curved" };
+    // The quadratic peaks at y = 50 halfway along.
+    expect(hitTestInkShape(curved, { x: 100, y: 50 }, 3)).toBe(true);
+    expect(hitTestInkShape(curved, { x: 100, y: 0 }, 3)).toBe(false);
+    expect(hitTestInkShape(curved, { x: 100, y: 25 }, 3)).toBe(false);
+    expect(hitTestInkSegment(curved, { x: 100, y: 20 }, { x: 100, y: 80 }, 3)).toBe(true);
+  });
+
+  it("follows an elbow arrow's three legs, not the empty corner of its box", () => {
+    const elbow: RigShape = { ...line("e", 0, 0, 200, 100, "arrow"), routing: "elbow" };
+    expect(hitTestInkShape(elbow, { x: 100, y: 50 }, 2)).toBe(true);
+    expect(hitTestInkShape(elbow, { x: 50, y: 0 }, 2)).toBe(true);
+    expect(hitTestInkShape(elbow, { x: 150, y: 100 }, 2)).toBe(true);
+    // Straight-chord territory: the diagonal from (0,0) to (200,100) passes (40, 20); the elbow does not.
+    expect(hitTestInkShape(elbow, { x: 40, y: 20 }, 2)).toBe(false);
+    expect(hitTestInkSegment(elbow, { x: 20, y: 20 }, { x: 80, y: 80 }, 2)).toBe(false);
+    expect(hitTestInkSegment(elbow, { x: 60, y: 50 }, { x: 140, y: 50 }, 2)).toBe(true);
+  });
+
+  it("samples an ellipse outline along a long swipe and spares a pass through its empty middle", () => {
+    const ring = ellipse("o", 0, 0, 200, 100);
+    expect(hitTestInkSegment(ring, { x: -50, y: 50 }, { x: 60, y: 50 }, 2)).toBe(true);
+    expect(hitTestInkSegment(ring, { x: 60, y: 50 }, { x: 140, y: 50 }, 2)).toBe(false);
+    expect(hitTestInkSegment(ellipse("f", 0, 0, 200, 100, { fillStyle: "solid" }), { x: 60, y: 50 }, { x: 140, y: 50 }, 2)).toBe(true);
+  });
+
+  it("text counts anywhere a swipe crosses its box", () => {
+    const label = text("t", 0, 20, "hello", 20);
+    expect(hitTestInkSegment(label, { x: 20, y: -40 }, { x: 20, y: 60 }, 0)).toBe(true);
+    expect(hitTestInkSegment(label, { x: 200, y: -40 }, { x: 200, y: 60 }, 0)).toBe(false);
   });
 });

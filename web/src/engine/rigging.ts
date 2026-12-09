@@ -379,19 +379,36 @@ export function lineEndpoints(shape: RigLineShape): { readonly start: Point; rea
 
 // ── hit-testing ─────────────────────────────────────────────────────────────
 
-function hitPolyline(points: readonly InkPoint[], p: Point, tol: number): boolean {
+const cross = (ox: number, oy: number, ax: number, ay: number, bx: number, by: number): number => (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+
+/** Shortest distance between segments `ab` and `cd`: 0 when they cross. A zero-length `ab` is a point test. */
+export function segmentToSegmentDistance(a: Point, b: Point, cx: number, cy: number, dx: number, dy: number): number {
+  const d1 = cross(cx, cy, dx, dy, a.x, a.y);
+  const d2 = cross(cx, cy, dx, dy, b.x, b.y);
+  const d3 = cross(a.x, a.y, b.x, b.y, cx, cy);
+  const d4 = cross(a.x, a.y, b.x, b.y, dx, dy);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  return Math.min(
+    segmentDistance(a, cx, cy, dx, dy),
+    segmentDistance(b, cx, cy, dx, dy),
+    segmentDistance({ x: cx, y: cy }, a.x, a.y, b.x, b.y),
+    segmentDistance({ x: dx, y: dy }, a.x, a.y, b.x, b.y),
+  );
+}
+
+function hitPolyline(points: readonly InkPoint[], a: Point, b: Point, tol: number): boolean {
   const first = points[0];
   if (!first) return false;
-  if (points.length === 1) return Math.hypot(p.x - first[0], p.y - first[1]) <= tol;
+  if (points.length === 1) return segmentDistance({ x: first[0], y: first[1] }, a.x, a.y, b.x, b.y) <= tol;
   for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1]!;
-    const b = points[i]!;
-    if (segmentDistance(p, a[0], a[1], b[0], b[1]) <= tol) return true;
+    const p = points[i - 1]!;
+    const q = points[i]!;
+    if (segmentToSegmentDistance(a, b, p[0], p[1], q[0], q[1]) <= tol) return true;
   }
   return false;
 }
 
-function hitPolygon(xs: readonly number[], ys: readonly number[], p: Point, tol: number, filled: boolean): boolean {
+function hitPolygon(xs: readonly number[], ys: readonly number[], a: Point, b: Point, tol: number, filled: boolean): boolean {
   const n = xs.length;
   let inside = false;
   for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -399,13 +416,13 @@ function hitPolygon(xs: readonly number[], ys: readonly number[], p: Point, tol:
     const yi = ys[i]!;
     const xj = xs[j]!;
     const yj = ys[j]!;
-    if (segmentDistance(p, xj, yj, xi, yi) <= tol) return true;
-    if (yi > p.y !== yj > p.y && p.x < ((xj - xi) * (p.y - yi)) / (yj - yi) + xi) inside = !inside;
+    if (segmentToSegmentDistance(a, b, xj, yj, xi, yi) <= tol) return true;
+    if (yi > a.y !== yj > a.y && a.x < ((xj - xi) * (a.y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return filled && inside;
 }
 
-export function hitEllipse(b: Bounds, p: Point, tol: number, filled: boolean): boolean {
+function hitEllipse(b: Bounds, p: Point, tol: number, filled: boolean): boolean {
   const rx = Math.max(1, b.w / 2);
   const ry = Math.max(1, b.h / 2);
   const nx = (p.x - (b.x + rx)) / rx;
@@ -415,36 +432,64 @@ export function hitEllipse(b: Bounds, p: Point, tol: number, filled: boolean): b
   return Math.abs(d - 1) * Math.min(rx, ry) <= tol;
 }
 
-/** True when `worldPoint` lands on the shape, within `tolerance` world units of its outline (or anywhere inside a filled shape or text box). */
-export function hitTestInkShape(shape: RigShape, worldPoint: Point, tolerance: number): boolean {
+/** Most probes a swept ellipse test samples; a probe this long already spans the whole screen. */
+const MAX_SWEEP_SAMPLES = 256;
+
+/** Ellipse outline (or filled body) against a segment, sampled every half tolerance so a thin ring is never stepped over. */
+function hitEllipseAlong(bounds: Bounds, a: Point, b: Point, tol: number, filled: boolean): boolean {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  const steps = Math.min(MAX_SWEEP_SAMPLES, Math.ceil(len / Math.max(0.5, tol / 2)));
+  for (let i = 0; i <= steps; i++) {
+    const t = steps === 0 ? 0 : i / steps;
+    if (hitEllipse(bounds, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, tol, filled)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when the pointer's path from `from` to `to` passes over the shape: within `tolerance` world units of its
+ * drawn outline (rotation, curve and elbow routing included), or anywhere inside a filled shape or text box. Fast
+ * eraser swipes test the whole segment, so a thin line between two pointer samples is never skipped.
+ */
+export function hitTestInkSegment(shape: RigShape, from: Point, to: Point, tolerance: number): boolean {
   const b = shapeBounds(shape);
   const rot = shapeRotation(shape);
-  const p = rot === 0 ? worldPoint : rotatePoint(worldPoint, boundsCenter(b), -rot);
+  const c = boundsCenter(b);
+  // Rotation is rigid, so distances in the shape's own unrotated frame equal world distances.
+  const p = rot === 0 ? from : rotatePoint(from, c, -rot);
+  const q = rot === 0 ? to : rotatePoint(to, c, -rot);
+  const pad = tolerance + (shape.kind === "stroke" ? shape.size / 2 : 0);
+  if (Math.max(p.x, q.x) < b.x - pad || Math.min(p.x, q.x) > b.x + b.w + pad || Math.max(p.y, q.y) < b.y - pad || Math.min(p.y, q.y) > b.y + b.h + pad) return false;
   switch (shape.kind) {
     case "stroke":
-      return hitPolyline(shape.points, p, tolerance + shape.size / 2);
-    case "text":
-      return p.x >= b.x - tolerance && p.x <= b.x + b.w + tolerance && p.y >= b.y - tolerance && p.y <= b.y + b.h + tolerance;
-    case "rect":
-      return hitPolygon([b.x, b.x + b.w, b.x + b.w, b.x], [b.y, b.y, b.y + b.h, b.y + b.h], p, tolerance, isFilled(shape));
-    case "diamond": {
-      const cx = b.x + b.w / 2;
-      const cy = b.y + b.h / 2;
-      return hitPolygon([cx, b.x + b.w, cx, b.x], [b.y, cy, b.y + b.h, cy], p, tolerance, isFilled(shape));
+      return hitPolyline(shape.points, p, q, pad);
+    case "text": {
+      const x0 = b.x - tolerance;
+      const y0 = b.y - tolerance;
+      const x1 = b.x + b.w + tolerance;
+      const y1 = b.y + b.h + tolerance;
+      return hitPolygon([x0, x1, x1, x0], [y0, y0, y1, y1], p, q, 0, true);
     }
+    case "rect":
+      return hitPolygon([b.x, b.x + b.w, b.x + b.w, b.x], [b.y, b.y, b.y + b.h, b.y + b.h], p, q, tolerance, isFilled(shape));
+    case "diamond":
+      return hitPolygon([c.x, b.x + b.w, c.x, b.x], [b.y, c.y, b.y + b.h, c.y], p, q, tolerance, isFilled(shape));
     case "ellipse":
-      return hitEllipse(b, p, tolerance, isFilled(shape));
+      return hitEllipseAlong(b, p, q, tolerance, isFilled(shape));
     default: {
       const pts = linePolyline(shape);
       for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1]!;
-        const b = pts[i]!;
-        if (segmentDistance(p, a.x, a.y, b.x, b.y) <= tolerance) return true;
+        const s = pts[i - 1]!;
+        const e = pts[i]!;
+        if (segmentToSegmentDistance(p, q, s.x, s.y, e.x, e.y) <= tolerance) return true;
       }
       return false;
     }
   }
 }
+
+/** True when `worldPoint` lands on the shape, within `tolerance` world units of its outline (or anywhere inside a filled shape or text box). */
+export const hitTestInkShape = (shape: RigShape, worldPoint: Point, tolerance: number): boolean => hitTestInkSegment(shape, worldPoint, worldPoint, tolerance);
 
 /** Topmost (last-painted) shape under the point. */
 export function findTopInkAt<S extends RigShape>(shapes: readonly S[], worldPoint: Point, tolerance: number): S | null {

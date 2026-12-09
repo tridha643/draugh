@@ -1,6 +1,7 @@
-import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
+import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useSyncExternalStore, type ReactElement } from "react";
 import { edgePaths } from "../engine/bindings";
 import type { Guide } from "../engine/interaction";
+import type { LiveZoom } from "../engine/liveZoom";
 import { snapPorts, type SnapHit, type SnapTarget } from "../engine/snap";
 import type { Bounds, Card, Edge, Frame, Point } from "../types";
 
@@ -90,7 +91,8 @@ function outlinePath(t: SnapTarget): string {
  * Magnetic snap feedback while drawing or re-attaching a line or arrow: a calm outline around each candidate target
  * and its eight perimeter ports (screen-crisp at `1 / z`), with the port the endpoint is glued to drawn as a filled ring.
  */
-export const SnapOverlay = memo(function SnapOverlay({ hits, z }: { hits: readonly SnapHit[]; z: number }): ReactElement | null {
+export const SnapOverlay = memo(function SnapOverlay({ hits, zoom }: { hits: readonly SnapHit[]; zoom: LiveZoom }): ReactElement | null {
+  const z = useSyncExternalStore(zoom.subscribe, zoom.get);
   if (hits.length === 0) return null;
   return (
     <svg className="layer layer--snap" data-snap-overlay="" aria-hidden="true" strokeWidth={1.25 / z}>
@@ -143,12 +145,14 @@ function setRect(el: SVGRectElement | null, rect: Bounds | null): void {
 }
 
 interface SelectionOverlayProps {
-  readonly z: number;
+  /** Painted camera zoom: marquee, lasso and snap-guide hairlines stay 1 screen px through a live zoom. */
+  readonly zoom: LiveZoom;
 }
 
 /** Marquee, lasso, frame preview and snap guides, driven imperatively; the RiggingBox is the only selection box. */
 export const SelectionOverlay = memo(
-  forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ z }, ref): ReactElement {
+  forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ zoom }, ref): ReactElement {
+    const z = useSyncExternalStore(zoom.subscribe, zoom.get);
     const guideXRef = useRef<SVGLineElement>(null);
     const guideYRef = useRef<SVGLineElement>(null);
     const marqueeRef = useRef<SVGRectElement>(null);
