@@ -1,14 +1,16 @@
 // Pi coding-agent extension for Draugh: native draugh_* tools over the HTTP API.
 // Standalone on purpose (Node built-ins only), so `pi -e extensions/draugh.js` works from any checkout.
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { extname, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 
 const DEFAULT_URL = "http://127.0.0.1:4242";
 const DEFAULT_BOARD = "main";
 const DEFAULT_PROJECT = "default";
 const TOOL_PREFIX = "draugh_";
 const STATUS_KEY = "draugh";
+const MAX_IMAGE_ASSET_BYTES = 16_777_216;
+const MAX_VIDEO_ASSET_BYTES = 67_108_864;
 
 const ASSET_TYPES = {
   ".png": "image/png",
@@ -46,6 +48,29 @@ export function assetContentType(file) {
     throw new Error(`Draugh assets must be PNG, JPEG, GIF, WebP, AVIF, MP4, WebM, or MOV files; got ${file}`);
   }
   return type;
+}
+
+const isInsideRoot = (root, candidate) => {
+  const rel = relative(root, candidate);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+};
+
+async function readSafeUpload(cwd, filePath, contentType) {
+  const root = resolve(cwd);
+  const candidate = localPath(root, filePath);
+  if (!isInsideRoot(root, candidate)) {
+    throw new Error(`Asset path must stay inside the working directory: ${filePath}`);
+  }
+  const [realRoot, realTarget] = await Promise.all([realpath(root), realpath(candidate)]);
+  if (!realTarget.startsWith(`${realRoot}${sep}`)) {
+    throw new Error(`Asset path escapes the working directory via symlink: ${filePath}`);
+  }
+  const info = await stat(realTarget);
+  if (!info.isFile()) throw new Error(`Asset path must be a regular file: ${filePath}`);
+  const limit = contentType.startsWith("video/") ? MAX_VIDEO_ASSET_BYTES : MAX_IMAGE_ASSET_BYTES;
+  if (info.size === 0) throw new Error(`Asset file is empty: ${filePath}`);
+  if (info.size > limit) throw new Error(`Asset file exceeds ${limit} bytes: ${filePath}`);
+  return readFile(realTarget);
 }
 
 /** One line per mark, so piggybacked feedback reads as review notes rather than a JSON blob. */
@@ -394,12 +419,15 @@ const TOOLS = [
       contentType: string("MIME type; inferred from the file extension when omitted."),
     },
     required: ["path"],
-    request: async ({ path, contentType }, ctx) => ({
-      path: "/v1/assets",
-      method: "POST",
-      contentType: contentType ?? assetContentType(path),
-      body: await readFile(localPath(ctx.cwd, path)),
-    }),
+    request: async ({ path, contentType }, ctx) => {
+      const resolvedType = contentType ?? assetContentType(path);
+      return {
+        path: "/v1/assets",
+        method: "POST",
+        contentType: resolvedType,
+        body: await readSafeUpload(ctx.cwd, path, resolvedType),
+      };
+    },
     respond: async (response) => {
       const asset = await response.json();
       return [

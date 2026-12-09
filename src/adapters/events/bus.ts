@@ -1,19 +1,37 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { open, rename, writeFile, type FileHandle } from "node:fs/promises";
-import { isIP } from "node:net";
+import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Layer, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import { DeskEvent, isEphemeralEvent, type WebhookEvent, type WebhookRecord } from "../../domain/api.ts";
-import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import { eventData, occurrenceOf, publicEventOf, routinePayloadOf } from "../../domain/events.ts";
+import { MAX_FEEDBACK_CURSORS, MAX_WEBHOOKS_PER_BOARD, MAX_WEBHOOK_RESPONSE_BYTES } from "../../domain/limits.ts";
+import {
+  DEFAULT_SELF_PORTS,
+  classifyIp,
+  isAllowedResolvedWebhookIp,
+  isAllowedWebhookUrl,
+  webhookHostOf,
+} from "../../domain/webhooks.ts";
 import { DEFAULT_BOARD_ID } from "../../domain/workspace.ts";
 import { BadRequestError } from "../../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../../ports/events.ts";
+import { writeAtomicFile } from "../fs/atomic.ts";
+
+export { isAllowedWebhookUrl };
 
 /** Default in-memory backlog served to `subscribe(since)`. */
 const DEFAULT_BUFFER_SIZE = 1_000;
+const MIN_PUBSUB_CAPACITY = 64;
 const WEBHOOK_TIMEOUT_MS = 5_000;
+
+export type HostLookup = (hostname: string) => Promise<ReadonlyArray<string>>;
+
+const defaultLookup: HostLookup = async (hostname) => {
+  const entries = await dnsLookup(hostname, { all: true });
+  return entries.map((entry) => entry.address);
+};
 
 const Cursors = Schema.Record(Schema.String, Schema.Int);
 const decodeEventLine = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
@@ -26,25 +44,43 @@ export interface EventBusOptions {
   readonly fetchImpl?: typeof fetch;
   /** Names this board in `grok-routine` and `mcp-events` payloads. */
   readonly boardId?: string;
-  /** `DESK_WEBHOOK_ALLOWED_HOSTS`: external HTTPS hosts trusted as webhook destinations. */
+  /** `DESK_WEBHOOK_ALLOWED_HOSTS`: external HTTPS hosts (or explicitly allowed loopback hosts) trusted for webhooks. */
   readonly allowedWebhookHosts?: ReadonlySet<string>;
+  /** Ports owned by Draugh itself; loopback webhooks targeting these ports are always refused. */
+  readonly blockedWebhookPorts?: ReadonlySet<number> | undefined;
+  /** Injected in tests so DNS resolution checks never depend on external resolvers. */
+  readonly lookupIp?: HostLookup | undefined;
   /** Injected in tests to pin webhook timestamps and expiry. */
   readonly now?: () => number;
 }
 
-const isLocalHost = (host: string): boolean =>
-  host === "localhost" || host.endsWith(".ts.net") || isTailnetOrLoopbackIp(host);
+/** Drains at most `maxBytes` of a response body and cancels the stream past the cap so connections close cleanly. */
+const drainBoundedBody = async (res: Response, maxBytes: number): Promise<void> => {
+  const reader = res.body?.getReader();
+  if (reader === undefined) return;
+  let seen = 0;
+  try {
+    while (seen < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      seen += value.byteLength;
+    }
+    await reader.cancel();
+  } finally {
+    reader.releaseLock();
+  }
+};
 
-/**
- * Loopback and tailnet destinations over http(s), plus HTTPS hosts named in `allowedHosts`. An allowlisted
- * destination must be a DNS name: IP literals such as `169.254.169.254` never pass, whatever the allowlist says.
- */
-export const isAllowedWebhookUrl = (raw: string, allowedHosts: ReadonlySet<string> = new Set()): boolean => {
-  const url = URL.parse(raw);
-  if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) return false;
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (isLocalHost(host)) return true;
-  return url.protocol === "https:" && isIP(host) === 0 && allowedHosts.has(host);
+/** Verifies all DNS-resolved IPs for a hostname destination before firing a webhook fetch. */
+const verifyWebhookTarget = async (
+  rawUrl: string,
+  allowedHosts: ReadonlySet<string>,
+  lookupIp: HostLookup,
+): Promise<boolean> => {
+  const host = webhookHostOf(rawUrl);
+  if (classifyIp(host) !== "invalid") return true;
+  const addresses = await lookupIp(host);
+  return addresses.length !== 0 && addresses.every((ip) => isAllowedResolvedWebhookIp(host, ip, allowedHosts));
 };
 
 /** `sha256=<hex>` HMAC of the exact request body, sent as `X-Desk-Signature-256`. */
@@ -147,7 +183,6 @@ const createLineAppender = (path: string) => {
 
 /** Coalesces concurrent atomic file replacements so only the latest snapshot writes to disk. */
 const createAtomicWriter = (path: string) => {
-  const tmp = `${path}.tmp`;
   let latest: string | null = null;
   let activeWrite: Promise<void> = Promise.resolve();
   let queuedFlush: Promise<void> | null = null;
@@ -157,8 +192,7 @@ const createAtomicWriter = (path: string) => {
     if (latest === null) return;
     const text = latest;
     latest = null;
-    await writeFile(tmp, text, "utf8");
-    await rename(tmp, path);
+    await writeAtomicFile(path, text);
   };
 
   return (text: string): Promise<void> => {
@@ -222,6 +256,8 @@ const createRingBuffer = (initial: DeskEvent[], capacity: number) => {
 const webhookSettings = (options: EventBusOptions) => ({
   boardId: options.boardId ?? DEFAULT_BOARD_ID,
   allowedHosts: options.allowedWebhookHosts ?? new Set<string>(),
+  blockedPorts: options.blockedWebhookPorts ?? DEFAULT_SELF_PORTS,
+  lookupIp: options.lookupIp ?? defaultLookup,
   now: options.now ?? Date.now,
 });
 
@@ -239,7 +275,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
   Effect.gen(function* () {
     const bufferSize = options.bufferSize ?? DEFAULT_BUFFER_SIZE;
     const doFetch = options.fetchImpl ?? fetch;
-    const { boardId, allowedHosts, now } = webhookSettings(options);
+    const { boardId, allowedHosts, blockedPorts, lookupIp, now } = webhookSettings(options);
     const boardDir = options.boardDir ?? null;
     if (boardDir !== null) mkdirSync(boardDir, { recursive: true });
     const logPath = boardDir === null ? null : join(boardDir, "events.ndjson");
@@ -250,18 +286,21 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
     const writeCursors = cursorsPath === null ? null : createAtomicWriter(cursorsPath);
     const cursors = loadCursors(cursorsPath);
     const webhooks = new Map<string, WebhookRecord>();
-    const pubsub = yield* PubSub.unbounded<DeskEvent>();
+    const pubsub = yield* PubSub.sliding<DeskEvent>(Math.max(bufferSize, MIN_PUBSUB_CAPACITY));
     const cursorOf = (instance: string): number => cursors.get(instance) ?? 0;
 
     const deliver = (hook: WebhookRecord, event: DeskEvent, name: WebhookEvent): Effect.Effect<void> =>
-      Effect.tryPromise(() => {
+      Effect.tryPromise(async () => {
+        if (!(await verifyWebhookTarget(hook.url, allowedHosts, lookupIp))) return;
         const { body, headers } = deliveryFor(hook, event, name, boardId, now());
-        return doFetch(hook.url, {
+        const res = await doFetch(hook.url, {
           method: "POST",
           body,
           headers: { "Content-Type": "application/json", ...authorizationOf(hook), ...headers },
+          redirect: "error",
           signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
         });
+        await drainBoundedBody(res, MAX_WEBHOOK_RESPONSE_BYTES);
       }).pipe(Effect.ignore);
 
     /** Live hooks; expired ones are dropped on the way. */
@@ -314,29 +353,44 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
       advanceFeedbackCursor: (instance, seq) =>
         Effect.suspend(() => {
           if (seq <= cursorOf(instance)) return Effect.void;
+          cursors.delete(instance);
           cursors.set(instance, seq);
+          if (cursors.size > MAX_FEEDBACK_CURSORS) {
+            const oldest = cursors.keys().next().value;
+            if (oldest !== undefined) cursors.delete(oldest);
+          }
           if (writeCursors === null) return Effect.void;
           return Effect.promise(() => writeCursors(`${JSON.stringify(Object.fromEntries(cursors))}\n`));
         }),
       registerWebhook: (req, instance) =>
         Effect.suspend(() => {
-          if (!isAllowedWebhookUrl(req.url, allowedHosts)) {
+          if (!isAllowedWebhookUrl(req.url, allowedHosts, blockedPorts)) {
             return Effect.fail(
               new BadRequestError({
-                message: "webhook destinations must be loopback, tailnet, or DESK_WEBHOOK_ALLOWED_HOSTS hosts",
+                message: "webhook destinations must be tailnet or DESK_WEBHOOK_ALLOWED_HOSTS hosts",
                 issues: [
                   {
                     path: "url",
                     message:
-                      "host is not loopback, 100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net, or an allowlisted https host",
+                      "host is not 100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net, or an allowlisted host (loopback requires explicit allowlist and non-self port)",
                   },
                 ],
               }),
             );
           }
+          liveHooks();
+          const id = req.id ?? `wh_${randomBytes(8).toString("hex")}`;
+          if (!webhooks.has(id) && webhooks.size === MAX_WEBHOOKS_PER_BOARD) {
+            return Effect.fail(
+              new BadRequestError({
+                message: `maximum of ${MAX_WEBHOOKS_PER_BOARD} webhooks per board reached`,
+                issues: [],
+              }),
+            );
+          }
           const hook: WebhookRecord = {
             ...req,
-            id: req.id ?? `wh_${randomBytes(8).toString("hex")}`,
+            id,
             events: [...new Set(req.events)],
             instance,
             createdAt: new Date(now()).toISOString(),

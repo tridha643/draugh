@@ -410,7 +410,7 @@ describe("invariant: the review batch gate never lets agent notes or raw drafts 
         );
         const events = ["mark.created", "mark.updated", "mark.resolved", "review.submitted"] as const;
         await Effect.runPromise(
-          shape.registerWebhook(webhookReg("http://127.0.0.1:9/hook", { events: [...events] }), humanCaller.instance),
+          shape.registerWebhook(webhookReg("http://100.101.1.2:9/hook", { events: [...events] }), humanCaller.instance),
         );
         const log: DeskEvent[] = [];
         const tapped: EventBusShape = {
@@ -622,14 +622,13 @@ const ALLOWLIST: ReadonlySet<string> = decodeDeskEnv(
 /** Independent spec: the destination fetch would dial, by WHATWG URL rules. */
 const safeDestination = (url: URL): boolean => {
   const host = url.hostname;
-  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return true;
   if (host.startsWith("[fd7a:115c:a1e0:") || host.endsWith(".ts.net")) return true;
   const v4 = /^100\.(\d+)\.\d+\.\d+$/.exec(host);
   if (v4 !== null) return Number(v4[1]) >= 64 && Number(v4[1]) <= 127;
   return url.protocol === "https:" && host === "hooks.example.com";
 };
 
-describe("invariant: webhook destinations stay loopback, tailnet, or allowlisted HTTPS names", () => {
+describe("invariant: webhook destinations stay tailnet or allowlisted HTTPS names (loopback blocked by default)", () => {
   it("parses the allowlist case- and space-insensitively", () => {
     expect([...ALLOWLIST]).toEqual(["hooks.example.com", "169.254.169.254", "[::1]"]);
   });

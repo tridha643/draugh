@@ -188,16 +188,28 @@ const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx[
     Layer.provideMerge(buildPortsLayer(env, fetchImpl)),
   );
 
-const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) =>
-  Layer.mergeAll(
+const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) => {
+  const blockedWebhookPorts = new Set([env.port, env.sandboxPort]);
+  return Layer.mergeAll(
     GitBoardStoreLayer(env.boardDir),
     AuthStoreLayer({ persistPath: join(env.boardDir, "auth.json"), approveBaseUrl: originOf(env.host, env.port) }),
     XHydratorLayer({ fetchImpl }),
-    EventBusLayer({ boardDir: env.boardDir, fetchImpl, allowedWebhookHosts: env.webhookAllowedHosts }),
+    EventBusLayer({
+      boardDir: env.boardDir,
+      fetchImpl,
+      allowedWebhookHosts: env.webhookAllowedHosts,
+      blockedWebhookPorts,
+    }),
     CaptureServiceLayer({ xProfileDir: env.xProfileDir, assetsDir: join(env.boardDir, "assets") }),
-    WorkspaceStoreLayer({ boardDir: env.boardDir, fetchImpl, allowedWebhookHosts: env.webhookAllowedHosts }),
+    WorkspaceStoreLayer({
+      boardDir: env.boardDir,
+      fetchImpl,
+      allowedWebhookHosts: env.webhookAllowedHosts,
+      blockedWebhookPorts,
+    }),
     AssetStoreLayer(join(env.boardDir, "assets")),
   );
+};
 
 const localCaller = (instance: string, kind: Caller["kind"], scopes: ReadonlyArray<Scope>): Caller => ({
   kind,
@@ -682,12 +694,15 @@ const hookSettingsPath = ({ cli, io }: LocalCtx): string => {
   return join(io.cwd, ".claude", cli.booleans.has("shared") ? "settings.json" : "settings.local.json");
 };
 
+/** Wraps one shell argument in POSIX single quotes so `$`, `` ` ``, `\`, and `"` are never expanded. */
+export const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+
 const installHook = async (ctx: LocalCtx): Promise<number> => {
   const path = hookSettingsPath(ctx);
   const current = existsSync(path)
     ? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(path, "utf8"))
     : {};
-  const command = `"${process.execPath}" "${join(PROJECT_ROOT, "src", "main.ts")}" trace-sync --hook`;
+  const command = `${shellQuote(process.execPath)} ${shellQuote(join(PROJECT_ROOT, "src", "main.ts"))} trace-sync --hook`;
   const { settings, status } = Option.getOrThrowWith(installStopHook(current, command), () =>
     usageError(`${path} is not a Claude Code settings object; fix it, then run install-hook again.`),
   );

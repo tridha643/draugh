@@ -14,6 +14,7 @@ import {
   runWorkspace,
   makeMark,
 } from "../../../test/fakes.ts";
+import { MAX_STDIO_LINE_BYTES } from "../../domain/limits.ts";
 import {
   MCP_PROTOCOL_VERSION,
   TOOL_LIST,
@@ -157,5 +158,56 @@ describe("adapters/mcp/server runStdioMcp", () => {
     input.write(utf8.subarray(split));
     const [emoji] = await once(output, "data");
     expect(JSON.parse(String(emoji))).toEqual({ jsonrpc: "2.0", id: "😀", result: {} });
+  });
+
+  it("rejects oversized stdio lines with -32600, discards until newline, and recovers cleanly", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.setEncoding("utf8");
+    const lines: string[] = [];
+    const waiters: Array<() => void> = [];
+    let buf = "";
+    output.on("data", (chunk: string) => {
+      buf += chunk;
+      const parts = buf.split("\n");
+      buf = parts.pop() ?? "";
+      lines.push(...parts);
+      for (const wake of waiters.splice(0)) wake();
+    });
+    const nextLine = async () => {
+      while (lines.length === 0) await new Promise<void>((wake) => waiters.push(wake));
+      return JSON.parse(lines.shift() ?? "");
+    };
+
+    runStdioMcp(localMcpHandler(workspace, agentCaller), input, output);
+
+    // 1. Complete line exceeding MAX_STDIO_LINE_BYTES in one chunk.
+    input.write(`${"x".repeat(MAX_STDIO_LINE_BYTES + 1)}\n`);
+    expect(await nextLine()).toEqual({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: `Request line exceeds ${MAX_STDIO_LINE_BYTES} byte limit` },
+    });
+
+    // 2. Unterminated oversized stream across multiple chunks: emits one error, discards until newline, then answers next ping.
+    const half = "y".repeat(MAX_STDIO_LINE_BYTES / 2 + 1);
+    input.write(half);
+    input.write(half);
+    expect(await nextLine()).toEqual({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: `Request line exceeds ${MAX_STDIO_LINE_BYTES} byte limit` },
+    });
+    input.write("still-discarded-without-newline");
+    input.write('end-of-bad-line\n{"jsonrpc":"2.0","id":99,"method":"ping"}\n');
+    expect(await nextLine()).toEqual({ jsonrpc: "2.0", id: 99, result: {} });
+
+    // 3. Exact boundary line (<= MAX_STDIO_LINE_BYTES) split before its newline is buffered and answered cleanly.
+    const ping = '{"jsonrpc":"2.0","id":42,"method":"ping"}';
+    const exactPing = `${" ".repeat(MAX_STDIO_LINE_BYTES - Buffer.byteLength(ping, "utf8"))}${ping}`;
+    expect(Buffer.byteLength(exactPing, "utf8")).toBe(MAX_STDIO_LINE_BYTES);
+    input.write(exactPing);
+    input.write("\n");
+    expect(await nextLine()).toEqual({ jsonrpc: "2.0", id: 42, result: {} });
   });
 });

@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Layer, Schema } from "effect";
 import { WorkspaceRegistry, seedRegistry, type BoardId } from "../../domain/workspace.ts";
 import { InternalError } from "../../ports/errors.ts";
 import { WorkspaceStore, type WorkspaceStoreShape } from "../../ports/workspace.ts";
-import { makeEventBus } from "../events/bus.ts";
+import { makeEventBus, type HostLookup } from "../events/bus.ts";
+import { writeAtomicFile } from "../fs/atomic.ts";
 import { makeGitBoardStore } from "./store.ts";
 
 const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceRegistry));
@@ -16,12 +17,14 @@ interface WorkspaceStoreOptions {
   readonly fetchImpl: typeof fetch;
   /** `DESK_WEBHOOK_ALLOWED_HOSTS`, shared by every board's event bus. */
   readonly allowedWebhookHosts: ReadonlySet<string>;
+  /** Draugh's own listening ports, refused as loopback webhook targets. */
+  readonly blockedWebhookPorts?: ReadonlySet<number>;
+  /** Injected in tests so DNS lookups for board webhooks stay offline. */
+  readonly lookupIp?: HostLookup;
 }
 
-const writeRegistry = async (path: string, registry: WorkspaceRegistry): Promise<void> => {
-  await writeFile(`${path}.tmp`, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
-  await rename(`${path}.tmp`, path);
-};
+const writeRegistry = async (path: string, registry: WorkspaceRegistry): Promise<void> =>
+  writeAtomicFile(path, `${JSON.stringify(registry, null, 2)}\n`);
 
 const readOrSeed = async (boardDir: string, path: string): Promise<WorkspaceRegistry> => {
   if (existsSync(path)) return decodeRegistry(await readFile(path, "utf8"));
@@ -53,6 +56,8 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
           fetchImpl: opts.fetchImpl,
           boardId: id,
           allowedWebhookHosts: opts.allowedWebhookHosts,
+          blockedWebhookPorts: opts.blockedWebhookPorts,
+          lookupIp: opts.lookupIp,
         }),
       }),
     dropBoard: (id) =>

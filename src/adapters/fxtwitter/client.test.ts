@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { parseTweetRef, type TweetRef } from "../../domain/board.ts";
+import { MAX_X_RESPONSE_BYTES } from "../../domain/limits.ts";
 import { makeXHydrator, syndicationToken } from "./client.ts";
 
 type Route = { readonly status: number; readonly body: unknown } | "network-error";
@@ -223,5 +224,131 @@ describe("adapters/fxtwitter/client", () => {
       retryAfterSeconds: 30,
     });
     expect(fake.requested).toHaveLength(3);
+  });
+
+  it("enforces redirect: error, timeout signal, safe post URLs, and the 5 MiB response byte cap", async () => {
+    const seenInit: Array<RequestInit | undefined> = [];
+    const respond = (handler: (url: string, init?: RequestInit) => Response) => {
+      const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+        handler(String(input), init);
+      return fetchImpl;
+    };
+    const safeFx = await Effect.runPromise(
+      makeXHydrator({
+        fetchImpl: respond((url, init) => {
+          seenInit.push(init);
+          return url.startsWith(FX_STATUS)
+            ? Response.json({
+                code: 200,
+                status: { ...fxPost.status, url: "http://127.0.0.1:4242/auth/approve" },
+              })
+            : new Response(null, { status: 404 });
+        }),
+      }).hydrate(ref("https://x.com/alice/status/111"), { includeThread: false }),
+    );
+    expect(safeFx.url).toBe("https://x.com/alice/status/111");
+    expect(seenInit[0]?.redirect).toBe("error");
+    expect(seenInit[0]?.signal).toBeInstanceOf(AbortSignal);
+    expect(new Headers(seenInit[0]?.headers).get("accept")).toBe("application/json");
+
+    // Non-OK response with a valid JSON body must still cancel its body and fall back (never treated as OK).
+    let errorBodyCancelled = false;
+    const safeVx = await Effect.runPromise(
+      makeXHydrator({
+        fetchImpl: respond((url) => {
+          if (url.startsWith(FX_STATUS)) {
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode(JSON.stringify(fxPost)));
+                },
+                cancel() {
+                  errorBodyCancelled = true;
+                },
+              }),
+              { status: 503 },
+            );
+          }
+          if (url.startsWith(VX)) {
+            return Response.json({ tweetID: "333", tweetURL: "file:///etc/passwd", text: "vx" });
+          }
+          return new Response(null, { status: 404 });
+        }),
+      }).hydrate(ref("333"), { includeThread: false }),
+    );
+    expect(safeVx.url).toBe("https://x.com/i/status/333");
+    expect(safeVx.source).toBe("vxtwitter");
+    expect(errorBodyCancelled).toBe(true);
+
+    // Exact MAX_X_RESPONSE_BYTES response (both declared Content-Length and streamed bytes) succeeds and releases lock.
+    const baseJson = JSON.stringify({ code: 200, status: { ...fxPost.status, id: "444" } });
+    const exactBody = `${" ".repeat(MAX_X_RESPONSE_BYTES - Buffer.byteLength(baseJson, "utf8"))}${baseJson}`;
+    const exactResponses: Response[] = [];
+    const exactOk = await Effect.runPromise(
+      makeXHydrator({
+        fetchImpl: respond(() => {
+          const res = new Response(exactBody, {
+            status: 200,
+            headers: { "content-length": String(MAX_X_RESPONSE_BYTES) },
+          });
+          exactResponses.push(res);
+          return res;
+        }),
+      }).hydrate(ref("444"), { includeThread: false }),
+    );
+    expect(exactOk.source).toBe("fxtwitter");
+    expect(exactResponses[0]?.body?.locked).toBe(false);
+
+    // Oversized Content-Length header and oversized chunked stream both cancel and fall back cleanly.
+    let headerCancelled = false;
+    let streamCancelled = false;
+    const hydrated = await Effect.runPromise(
+      makeXHydrator({
+        fetchImpl: respond((url) => {
+          if (url.startsWith(FX_STATUS)) {
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                cancel() {
+                  headerCancelled = true;
+                },
+              }),
+              { status: 200, headers: { "content-length": String(MAX_X_RESPONSE_BYTES + 1) } },
+            );
+          }
+          if (url.startsWith(VX)) {
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                pull(controller) {
+                  controller.enqueue(new Uint8Array(1024 * 1024));
+                },
+                cancel() {
+                  streamCancelled = true;
+                },
+              }),
+              { status: 200 },
+            );
+          }
+          return Response.json({ id_str: "777", text: "from syndication" });
+        }),
+      }).hydrate(ref("777"), { includeThread: false }),
+    );
+    expect(hydrated).toMatchObject({ id: "777", text: "from syndication", source: "syndication" });
+    expect(headerCancelled).toBe(true);
+    expect(streamCancelled).toBe(true);
+
+    // Non-JSON / null-body responses fall back cleanly too.
+    expect(
+      (
+        await Effect.runPromise(
+          makeXHydrator({
+            fetchImpl: respond((url) => {
+              if (url.startsWith(FX_STATUS)) return new Response("not-json", { status: 200 });
+              if (url.startsWith(VX)) return new Response(null, { status: 200 });
+              return Response.json({ id_str: "888", text: "ok" });
+            }),
+          }).hydrate(ref("888"), { includeThread: false }),
+        )
+      ).source,
+    ).toBe("syndication");
   });
 });

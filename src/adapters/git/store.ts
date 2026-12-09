@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 import { promisify } from "node:util";
-import { Effect, Layer, Option, Schema, Semaphore } from "effect";
+import { Effect, Layer, Option, Predicate, Schema, Semaphore } from "effect";
 import type { CardRevision, PatchFrameRequest } from "../../domain/api.ts";
 import {
   AgentPrimitive,
@@ -34,6 +34,7 @@ import {
   type HtmlKit,
   type MarkId,
 } from "../../domain/board.ts";
+import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
 import { detachRemovedTargets } from "../../domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
 import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
@@ -45,6 +46,7 @@ import {
   type GitBoardStoreShape,
   type RevertCardInput,
 } from "../../ports/git-store.ts";
+import { writeAtomicFile } from "../fs/atomic.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -87,8 +89,8 @@ const IdempotencyFile = Schema.Record(Schema.String, IdempotencyEntry);
 type IdempotencyFile = typeof IdempotencyFile.Type;
 
 /** `trace.json` is a disposable side file: steps that no longer fit `TraceStep` are dropped, never fatal. */
-const loadTrace = async (path: string): Promise<ReadonlyArray<TraceStep>> =>
-  existsSync(path) ? parseTraceContent(await readFile(path, "utf8")).steps : [];
+const loadTrace = async (boardDir: string, path: string): Promise<ReadonlyArray<TraceStep>> =>
+  existsSync(path) ? parseTraceContent(await readContainedText(boardDir, path)).steps : [];
 
 const EMPTY_BOARD: BoardFile = { seq: 0, palette: "night", markCounter: 0, cards: [], edges: [], marks: [] };
 /** Side files and other boards' storage that never belong in board history. */
@@ -104,8 +106,23 @@ const IGNORED = [
 ];
 
 const SHA_HEX_RE = /^[0-9a-f]{40}$/;
+const GIT_REV_SHA_RE = /^[0-9a-f]{7,40}$/;
 /** Committer identity appended to a fresh repo's `.git/config`; same result as two `git config` spawns. */
 const DESK_IDENTITY = "[user]\n\tname = desk\n\temail = desk@localhost\n";
+
+/** Validates a git commit SHA revspec before passing it to `git` (rejects flags, refs, and option injection). */
+export const isValidGitSha = (sha: string): boolean => GIT_REV_SHA_RE.test(sha);
+
+/** Upserts one idempotency replay record while capping the table to the newest `MAX_IDEMPOTENCY_ENTRIES`. */
+export const putIdempotencyEntry = (
+  current: IdempotencyFile,
+  slot: string,
+  entry: IdempotencyEntry,
+): IdempotencyFile => {
+  const entries = Object.entries(current).filter(([key]) => key !== slot);
+  entries.push([slot, entry]);
+  return Object.fromEntries(entries.slice(-MAX_IDEMPOTENCY_ENTRIES));
+};
 
 interface HistoryCacheEntry {
   readonly key: string;
@@ -138,41 +155,68 @@ const cardExtras = (
   return { ...(kits === undefined ? {} : { kits }), ...(meta === undefined ? {} : { meta }) };
 };
 
-const writeAtomicAsync = async (path: string, text: string): Promise<void> => {
-  const tmp = `${path}.tmp`;
-  await writeFile(tmp, text, "utf8");
-  await rename(tmp, path);
+const isMissingFile = (err: unknown): boolean => Predicate.hasProperty(err, "code") && err.code === "ENOENT";
+
+const assertNotSymlink = async (path: string): Promise<void> => {
+  try {
+    if ((await lstat(path)).isSymbolicLink()) throw new Error(`refusing symlink path: ${path}`);
+  } catch (err) {
+    if (isMissingFile(err)) return;
+    throw err;
+  }
 };
 
-const writeJsonPretty = (path: string, value: unknown): Promise<void> =>
-  writeAtomicAsync(path, `${JSON.stringify(value, null, 2)}\n`);
+const isInsideDir = (realRoot: string, candidate: string): boolean =>
+  candidate === realRoot || candidate.startsWith(`${realRoot}${sep}`);
 
-const writeJsonCompact = (path: string, value: unknown): Promise<void> =>
-  writeAtomicAsync(path, `${JSON.stringify(value)}\n`);
+const assertContainedDir = async (boardDir: string, targetDir: string): Promise<void> => {
+  const [realRoot, realTargetDir] = await Promise.all([realpath(boardDir), realpath(targetDir)]);
+  if (!isInsideDir(realRoot, realTargetDir)) throw new Error(`path escapes board root: ${targetDir}`);
+};
+
+const readContainedText = async (boardDir: string, path: string): Promise<string> => {
+  await assertNotSymlink(path);
+  const [realRoot, realTarget] = await Promise.all([realpath(boardDir), realpath(path)]);
+  if (!realTarget.startsWith(`${realRoot}${sep}`)) throw new Error(`path escapes board root: ${path}`);
+  return readFile(realTarget, "utf8");
+};
+
+const writeAtomicAsync = async (boardDir: string, path: string, text: string): Promise<void> => {
+  await assertNotSymlink(path);
+  await assertContainedDir(boardDir, dirname(path));
+  await writeAtomicFile(path, text);
+};
+
+const writeJsonPretty = (boardDir: string, path: string, value: unknown): Promise<void> =>
+  writeAtomicAsync(boardDir, path, `${JSON.stringify(value, null, 2)}\n`);
+
+const writeJsonCompact = (boardDir: string, path: string, value: unknown): Promise<void> =>
+  writeAtomicAsync(boardDir, path, `${JSON.stringify(value)}\n`);
 
 /** Appends whichever `IGNORED` entries an existing `.gitignore` lacks; boards created before workspaces gain them. */
-const ensureGitignore = async (path: string): Promise<void> => {
-  const current = existsSync(path) ? await readFile(path, "utf8") : "";
+const ensureGitignore = async (boardDir: string, path: string): Promise<void> => {
+  const current = existsSync(path) ? await readContainedText(boardDir, path) : "";
   const present = new Set(current.split("\n"));
   const missing = IGNORED.filter((line) => !present.has(line));
   if (missing.length === 0) return;
   const lead = current === "" || current.endsWith("\n") ? current : `${current}\n`;
-  await writeAtomicAsync(path, `${lead}${missing.join("\n")}\n`);
+  await writeAtomicAsync(boardDir, path, `${lead}${missing.join("\n")}\n`);
 };
 
 /** Gives a repo `git init` just created the `desk` committer identity, then tops up `.gitignore`. */
 const writeRepoFiles = async (boardDir: string, fresh: boolean): Promise<void> => {
   if (fresh) await appendFile(join(boardDir, ".git", "config"), DESK_IDENTITY);
-  await ensureGitignore(join(boardDir, ".gitignore"));
+  await ensureGitignore(boardDir, join(boardDir, ".gitignore"));
 };
 
 const readJsonFileAsync = async <S extends Schema.Top & { readonly DecodingServices: never }>(
+  boardDir: string,
   path: string,
   schema: S,
   fallback: S["Type"],
 ): Promise<S["Type"]> => {
   if (!existsSync(path)) return fallback;
-  return Schema.decodeUnknownSync(Schema.fromJsonString(schema))(await readFile(path, "utf8"));
+  return Schema.decodeUnknownSync(Schema.fromJsonString(schema))(await readContainedText(boardDir, path));
 };
 
 /** Reads the loose HEAD SHA directly from `.git/HEAD` (+ ref file) to avoid spawning `git rev-parse HEAD`. */
@@ -276,11 +320,13 @@ const loadInitialState = async (
   defaultPalette: Palette,
 ) => {
   const [board, idempotency] = await Promise.all([
-    readJsonFileAsync(boardPath, BoardFile, { ...EMPTY_BOARD, palette: defaultPalette }),
-    readJsonFileAsync(idempotencyPath, IdempotencyFile, {}),
+    readJsonFileAsync(boardDir, boardPath, BoardFile, { ...EMPTY_BOARD, palette: defaultPalette }),
+    readJsonFileAsync(boardDir, idempotencyPath, IdempotencyFile, {}),
   ]);
   const entries = await Promise.all(
-    board.cards.map(async (card) => [card.id, await readFile(join(boardDir, cardPath(card)), "utf8")] as const),
+    board.cards.map(
+      async (card) => [card.id, await readContainedText(boardDir, join(boardDir, cardPath(card)))] as const,
+    ),
   );
   const contents = new Map(entries);
   return {
@@ -371,7 +417,7 @@ export const makeGitBoardStore = (
       catch: internal("cannot load board state"),
     });
     let trace: ReadonlyArray<TraceStep> = yield* Effect.tryPromise({
-      try: () => loadTrace(tracePath),
+      try: () => loadTrace(boardDir, tracePath),
       catch: internal("cannot load trace.json"),
     });
     let cachedSnapshot: BoardState | null = null;
@@ -389,15 +435,14 @@ export const makeGitBoardStore = (
         ),
       );
 
-    const writeDeltaFiles = (delta: CommitDelta): Promise<void> => {
-      const ops: Array<Promise<void>> = [writeJsonPretty(boardPath, delta.board)];
+    const writeDeltaFiles = async (delta: CommitDelta): Promise<void> => {
       for (const file of delta.writtenCards ?? []) {
-        ops.push(writeAtomicAsync(join(boardDir, file.path), file.content));
+        await writeAtomicAsync(boardDir, join(boardDir, file.path), file.content);
       }
+      await writeJsonPretty(boardDir, boardPath, delta.board);
       for (const path of delta.removedPaths ?? []) {
-        ops.push(rm(join(boardDir, path), { force: true }));
+        await rm(join(boardDir, path), { force: true });
       }
-      return Promise.all(ops).then(() => undefined);
     };
 
     const runGitCommit = (
@@ -451,7 +496,9 @@ export const makeGitBoardStore = (
     };
 
     const showFile = (sha: string, path: string): Effect.Effect<string | null> =>
-      git("show", `${sha}:${path}`).pipe(Effect.orElseSucceed(() => null));
+      isValidGitSha(sha)
+        ? git("show", "--end-of-options", `${sha}:${path}`).pipe(Effect.orElseSucceed(() => null))
+        : Effect.succeed(null);
 
     /** Returns the stored result for a repeated key, fails on a reused key, or `null` for a fresh key. */
     const replay = (
@@ -469,7 +516,7 @@ export const makeGitBoardStore = (
           }),
         );
       }
-      return git("show", `${prior.sha}:${cardPath(prior.card)}`).pipe(
+      return git("show", "--end-of-options", `${prior.sha}:${cardPath(prior.card)}`).pipe(
         Effect.map((content) => toRecord(prior.card, content)),
       );
     };
@@ -524,9 +571,13 @@ export const makeGitBoardStore = (
       return Effect.gen(function* () {
         const sha = yield* commit(delta, `${singleLine(input.message)}\n\n${trailers}`, input.author);
         historyCache.delete(card.id);
-        const idempotency = { ...state.idempotency, [input.slot]: { fingerprint: input.fingerprint, sha, card } };
+        const idempotency = putIdempotencyEntry(state.idempotency, input.slot, {
+          fingerprint: input.fingerprint,
+          sha,
+          card,
+        });
         yield* Effect.tryPromise({
-          try: () => writeJsonCompact(idempotencyPath, idempotency),
+          try: () => writeJsonCompact(boardDir, idempotencyPath, idempotency),
           catch: internal("cannot write idempotency.json"),
         });
         state = { ...state, idempotency };
@@ -617,7 +668,7 @@ export const makeGitBoardStore = (
       const record = toRecord(card, content);
       const board: BoardFile = { ...state.board, seq, cards: upsertCard(state.board.cards, card) };
       return Effect.tryPromise({
-        try: () => writeJsonPretty(boardPath, board),
+        try: () => writeJsonPretty(boardDir, boardPath, board),
         catch: internal("cannot write board.json"),
       }).pipe(
         Effect.map(() => {
@@ -695,7 +746,7 @@ export const makeGitBoardStore = (
       const board: BoardFile = { ...state.board, markCounter };
       return Effect.tryPromise({
         try: async () => {
-          await writeJsonPretty(boardPath, board);
+          await writeJsonPretty(boardDir, boardPath, board);
           state = { ...state, board };
           return decodeMarkId(`m${markCounter}`);
         },
@@ -772,29 +823,31 @@ export const makeGitBoardStore = (
     const boardHistory = (limit: number): Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError> => {
       const head = state.head;
       if (head === null) return Effect.succeed([]);
-      return git("log", `-n${limit}`, BOARD_LOG_FORMAT).pipe(
+      return git("log", `-n${limit}`, BOARD_LOG_FORMAT, "--").pipe(
         Effect.map((out) => out.split("\n").flatMap(parseBoardCommit(head))),
       );
     };
 
     /** Full SHA of `targetSha` when it names a commit reachable from HEAD, else `null`. */
-    const resolveAncestor = (targetSha: string): Effect.Effect<string | null> =>
-      git("rev-parse", "--verify", "-q", `${targetSha}^{commit}`).pipe(
+    const resolveAncestor = (targetSha: string): Effect.Effect<string | null> => {
+      if (!isValidGitSha(targetSha)) return Effect.succeed(null);
+      return git("rev-parse", "--verify", "-q", "--end-of-options", `${targetSha}^{commit}`).pipe(
         Effect.map((out) => out.trim()),
         Effect.tap((sha) => git("merge-base", "--is-ancestor", sha, "HEAD")),
         Effect.orElseSucceed(() => null),
       );
+    };
 
     /** `board.json` and every card file it lists, as committed at `sha`. */
     const readSnapshotAt = (sha: string) =>
       Effect.gen(function* () {
-        const text = yield* git("show", `${sha}:board.json`);
+        const text = yield* git("show", "--end-of-options", `${sha}:board.json`);
         const board = yield* Effect.try({
           try: () => decodeBoardFile(text),
           catch: internal("cannot decode board.json"),
         });
         const files = yield* Effect.forEach(board.cards, (card) =>
-          Effect.map(git("show", `${sha}:${cardPath(card)}`), (content) => ({ card, content })),
+          Effect.map(git("show", "--end-of-options", `${sha}:${cardPath(card)}`), (content) => ({ card, content })),
         );
         return { board, files };
       });
@@ -835,7 +888,7 @@ export const makeGitBoardStore = (
     const updateTraceLocked = (update: (current: ReadonlyArray<TraceStep>) => ReadonlyArray<TraceStep>) => {
       const next = update(trace);
       return Effect.tryPromise({
-        try: () => writeJsonCompact(tracePath, next),
+        try: () => writeJsonCompact(boardDir, tracePath, next),
         catch: internal("cannot write trace.json"),
       }).pipe(
         Effect.map(() => {

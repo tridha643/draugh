@@ -353,7 +353,7 @@ describe("adapters/mcp/events events/subscribe", () => {
       {
         name: "draugh.mark.created",
         arguments: { cardId: "hero" },
-        delivery: { mode: "webhook", url: "https://127.0.0.1:8443/hook", secret: SECRET },
+        delivery: { mode: "webhook", url: "https://100.101.1.2:8443/hook", secret: SECRET },
         ...overrides,
       },
       caller,
@@ -378,7 +378,7 @@ describe("adapters/mcp/events events/subscribe", () => {
     await rpc(
       h,
       "events/unsubscribe",
-      { name: "draugh.mark.created", delivery: { url: "https://127.0.0.1:8443/hook" } },
+      { name: "draugh.mark.created", delivery: { url: "https://100.101.1.2:8443/hook" } },
       humanCaller,
     );
 
@@ -404,12 +404,13 @@ describe("adapters/mcp/events events/subscribe", () => {
   it("rejects plain http, malformed secrets, unknown events, disallowed hosts, and missing scopes", async () => {
     const h = harness();
     const delivery = (patch: Record<string, string>) => ({
-      delivery: { url: "https://127.0.0.1/hook", secret: SECRET, ...patch },
+      delivery: { url: "https://100.101.1.2/hook", secret: SECRET, ...patch },
     });
-    expect((await subscribe(h, delivery({ url: "http://127.0.0.1/hook" })))?.error).toEqual({
+    expect((await subscribe(h, delivery({ url: "http://100.101.1.2/hook" })))?.error).toEqual({
       code: -32602,
       message: "delivery.url must be an https URL.",
     });
+    expect(code(await subscribe(h, delivery({ url: "https://127.0.0.1:4242/hook" })))).toBe(-32602);
     expect(code(await subscribe(h, delivery({ url: "nope" })))).toBe(-32602);
     const oversized = `whsec_${Buffer.alloc(65).toString("base64")}`;
     for (const secret of ["whsec_short", oversized, "nope", `${SECRET}!`, `x${SECRET}`]) {
@@ -436,7 +437,7 @@ describe("adapters/mcp/events events/unsubscribe", () => {
     const key = {
       name: "draugh.card.written",
       arguments: { boardId: "main" },
-      delivery: { url: "https://127.0.0.1/h" },
+      delivery: { url: "https://100.101.1.2/h" },
     };
     await rpc(h, "events/subscribe", { ...key, delivery: { ...key.delivery, secret: SECRET } }, humanCaller);
     expect((await rpc(h, "events/unsubscribe", { ...key, arguments: {} }, humanCaller))?.result).toEqual({});

@@ -20,6 +20,7 @@ import {
 } from "../../../test/fakes.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
 import type { DeskEvent } from "../../domain/api.ts";
+import { MAX_SSE_FRAME_BYTES } from "../../domain/limits.ts";
 import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./client.ts";
 import { createDeskHttpServer } from "./server.ts";
 
@@ -192,6 +193,25 @@ describe("adapters/http/client httpBoardClient", () => {
       new AbortController().signal,
     );
     await expect(events[Symbol.asyncIterator]().next()).rejects.toThrow("socket hang up");
+  });
+
+  it("rejects oversized SSE frames without unbounded buffering", async () => {
+    const oversized = async (): Promise<Response> =>
+      new Response(
+        new ReadableStream({
+          start: (controller) => {
+            controller.enqueue(new Uint8Array(MAX_SSE_FRAME_BYTES + 1).fill(0x61));
+            controller.close();
+          },
+        }),
+      );
+    const events = httpBoardClient(options("http://draugh.invalid", { fetchImpl: oversized })).events(
+      0,
+      new AbortController().signal,
+    );
+    await expect(events[Symbol.asyncIterator]().next()).rejects.toThrow(
+      `SSE frame exceeds ${MAX_SSE_FRAME_BYTES} byte limit`,
+    );
   });
 });
 
