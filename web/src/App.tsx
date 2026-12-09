@@ -16,6 +16,7 @@ import {
 } from "react";
 import { AgentWorkingLayer } from "./components/AgentWorking";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
+import { Presence } from "./components/motion";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
 import { SearchBar } from "./components/SearchBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
@@ -3382,15 +3383,20 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           type="button"
           className="send-agent-btn"
           data-send-agent=""
+          data-sending={sendingReview || undefined}
           disabled={sendingReview}
+          aria-busy={sendingReview}
           title="Send open review notes to subscribed agents (Claude Channels, Codex, Grok Bot)"
           aria-label={`Send ${unsubmittedMarks.length} ${unsubmittedMarks.length === 1 ? "note" : "notes"} to agent`}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => void onSubmitReview()}
         >
-          <Icon name="send" size={14} />
-          <span>Send to agent</span>
-          <span className="send-agent-btn__count">{unsubmittedMarks.length}</span>
+          {sendingReview ? <span className="send-agent-btn__spinner" aria-hidden="true" /> : <Icon name="send" size={14} />}
+          <span>{sendingReview ? "Sending…" : "Send to agent"}</span>
+          {/* Keyed by the count so each new note replays the badge bump. */}
+          <span key={unsubmittedMarks.length} className="send-agent-btn__count">
+            {unsubmittedMarks.length}
+          </span>
         </button>
       )}
       <button
@@ -3427,8 +3433,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         </button>
       )}
       <Suspense fallback={null}>
-        {timelineOpen && !state.readonly && <TraceTimeline client={state.client} rev={state.traceRev} cardIds={cardIdSet} onFocusCard={focusCard} onClose={closeTimeline} />}
-        {activityOpen && !state.readonly && <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} />}
+        <Presence show={timelineOpen && !state.readonly}>
+          {(leaving) => <TraceTimeline client={state.client} rev={state.traceRev} cardIds={cardIdSet} onFocusCard={focusCard} onClose={closeTimeline} leaving={leaving} />}
+        </Presence>
+        <Presence show={activityOpen && !state.readonly}>
+          {(leaving) => <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} leaving={leaving} />}
+        </Presence>
       </Suspense>
       {!state.readonly && <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />}
       {dialog && !state.readonly && (

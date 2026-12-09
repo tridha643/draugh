@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { App } from "./App";
+import { Presence } from "./components/motion";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { DEFAULT_BOARD_ID } from "./engine/boardSync";
 import { isOwnFrameSource, parseBridgeMessage } from "./engine/bridge";
@@ -354,11 +355,11 @@ export function Desk(): ReactElement {
         onOpenFeed={openFeed}
       />
       )}
-      {!readonly && feedOpen && (
-        <Suspense fallback={null}>
-          <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} />
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        <Presence show={!readonly && feedOpen}>
+          {(leaving) => <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} leaving={leaving} />}
+        </Presence>
+      </Suspense>
       {toast && (
         <div key={toast.id} className="toast ws-toast" role="status">
           <span>{toast.text}</span>

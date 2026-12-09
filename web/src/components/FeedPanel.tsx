@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { relativeAge, type FeedItem, type WorkspaceClient } from "../engine/workspace";
 import { Icon } from "./icons";
+import { stagger } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
 
 interface FeedPanelProps {
@@ -11,6 +12,8 @@ interface FeedPanelProps {
   readonly refreshKey: number;
   readonly onSelect: (boardId: string) => void;
   readonly onClose: () => void;
+  /** Playing its exit: inert while the scrim and panel fade away. */
+  readonly leaving?: boolean;
 }
 
 type FeedState = { readonly kind: "loading" } | { readonly kind: "failed" } | { readonly kind: "ready"; readonly items: readonly FeedItem[] };
@@ -18,7 +21,7 @@ type FeedState = { readonly kind: "loading" } | { readonly kind: "failed" } | { 
 const FEED_ITEMS = "[data-feed-item]";
 
 /** "Recent across boards": the newest cards on every active board, newest first; picking one opens its board. */
-export function FeedPanel({ client, activeBoardId, unread, refreshKey, onSelect, onClose }: FeedPanelProps): ReactElement {
+export function FeedPanel({ client, activeBoardId, unread, refreshKey, onSelect, onClose, leaving = false }: FeedPanelProps): ReactElement {
   const [state, setState] = useState<FeedState>({ kind: "loading" });
   const panelRef = useRef<HTMLElement>(null);
   const onListKey = useRovingMenu(panelRef, FEED_ITEMS, FEED_ITEMS);
@@ -55,7 +58,7 @@ export function FeedPanel({ client, activeBoardId, unread, refreshKey, onSelect,
 
   const now = Date.now();
   return (
-    <div className="feed" role="dialog" aria-modal="true" aria-labelledby="feed-title" onPointerDown={(e) => e.stopPropagation()}>
+    <div className="feed" role="dialog" aria-modal="true" aria-labelledby="feed-title" data-leaving={leaving || undefined} inert={leaving} onPointerDown={(e) => e.stopPropagation()}>
       <div className="feed__scrim" onClick={onClose} />
       <section ref={panelRef} className="feed__panel" onKeyDown={onListKey}>
         <header className="feed__head">
@@ -71,8 +74,8 @@ export function FeedPanel({ client, activeBoardId, unread, refreshKey, onSelect,
         {state.kind === "ready" && state.items.length === 0 && <p className="feed__empty">No cards on any active board yet.</p>}
         {state.kind === "ready" && state.items.length > 0 && (
           <ol className="feed__list">
-            {state.items.map((item) => (
-              <li key={`${item.boardId}/${item.cardId}`}>
+            {state.items.map((item, i) => (
+              <li key={`${item.boardId}/${item.cardId}`} style={stagger(i)}>
                 <button
                   type="button"
                   className="feed__item"

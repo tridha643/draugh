@@ -13,6 +13,7 @@ import { InkShapeView, strokePath } from "../primitives/InkLayer";
 import { ShareMenu } from "./CardMenus";
 import { CardPickerMenu } from "./CardNavigator";
 import { Icon, IconButton } from "./icons";
+import { useDeferredClose } from "./motion";
 
 type ViewportMode = "desktop" | "mobile";
 const PEN_SIZE = 5;
@@ -347,9 +348,10 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     navigateTo(prevId, false);
   };
 
+  const [leaving, deferClose] = useDeferredClose();
   const close = (): void => {
     flushMarks();
-    onClose();
+    deferClose(onClose);
   };
 
   const actionsRef = useRef({ close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null });
@@ -432,7 +434,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   }, []);
 
   const modal = (
-    <div ref={rootRef} className="dive" role="dialog" aria-modal="true" aria-label={`${card.title} deep dive`}>
+    <div ref={rootRef} className="dive" role="dialog" aria-modal="true" aria-label={`${card.title} deep dive`} data-leaving={leaving || undefined} inert={leaving}>
       <div className="dive-backdrop" onClick={close} />
       <div className="dive-panel" data-viewport={viewport}>
         <header className="dive-head">
