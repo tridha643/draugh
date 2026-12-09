@@ -200,7 +200,7 @@ describe("domain/events", () => {
       timestamp: "2026-01-15T10:00:00.000Z",
       data,
     });
-    expect(routinePayloadOf(event, "mark.created", "main")).toEqual({
+    expect(routinePayloadOf(event, "mark.created", "main")).toStrictEqual({
       event: "mark.created",
       boardId: "main",
       cardId: "hero",

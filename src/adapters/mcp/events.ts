@@ -134,13 +134,7 @@ const matches = (event: DeskEvent, name: WebhookEvent, args: EventArgs): boolean
 
 /** Marks and cards named by `batch`, read once each so a poll answers without follow-up fetches. */
 const lookups = async (handlers: DeskApiHandlers, batch: ReadonlyArray<DeskEvent>, caller: Caller) => {
-  const hasBatchMarks = batch.some((event) => (event.markIds?.length ?? 0) > 0);
-  const first = batch.find((event) => event.markId !== null);
-  const marks = hasBatchMarks
-    ? (await handlers.listMarks({ status: "all" }, caller)).items
-    : first === undefined
-      ? []
-      : (await handlers.listMarks({ status: "all", since: first.seq - 1 }, caller)).items;
+  const marks = (await handlers.listMarks({ status: "all" }, caller)).items;
   const cards = batch.some((event) => event.cardId !== null) ? (await handlers.snapshot({}, caller)).cards : [];
   return {
     marks: new Map<string | null, ReviewMarkDigest>(

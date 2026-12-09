@@ -287,6 +287,29 @@ describe("adapters/mcp/channel runChannel", () => {
     );
   });
 
+  it("skips mark and board lookups when a submitted review has no markIds", async () => {
+    const paths: string[] = [];
+    const base = await scripted((req, res) => {
+      const url = new URL(req.url ?? "/", "http://x");
+      paths.push(url.pathname);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const ev = makeEvent(1, {
+        type: "review.submitted",
+        instance: humanCaller.instance,
+        cardId: null,
+        markId: null,
+        markIds: [],
+        message: "hi",
+      });
+      res.end(`data: ${JSON.stringify(ev)}\nid: 1\n\n`);
+    });
+    const channel = openChannel(base, { since: 0 });
+    const notice = await channel.next();
+    await channel.stop();
+    expect(notice.params?.meta).toMatchObject({ event: "review_submitted", count: "0" });
+    expect(paths.every((path) => path === "/v1/stream")).toBe(true);
+  });
+
   it("sends the bearer token and retries until the board head can be read", async () => {
     const seen: string[] = [];
     const base = await scripted((req, res) => {

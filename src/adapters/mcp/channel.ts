@@ -134,19 +134,13 @@ const cardTitles = async (opts: ChannelOptions): Promise<ReadonlyMap<string, str
   return new Map(board.cards.map((card) => [card.id, card.title]));
 };
 
-const submittedIdsOf = (event: DeskEvent): ReadonlyArray<string> =>
-  event.markIds ?? (event.markId === null ? [] : [event.markId]);
-
 /** The notice for one submitted review batch; lookups are best-effort so a failed read never drops the notification. */
 const noticeFor = async (opts: ChannelOptions, event: DeskEvent): Promise<ChannelNotice> => {
-  const ids = submittedIdsOf(event);
+  const ids = event.markIds ?? [];
+  if (ids.length === 0) return channelNotice({ event, boardId: opts.boardId, marks: [] });
   const [byId, titles] = await Promise.all([
-    ids.length === 0
-      ? Promise.resolve(new Map<string, PageMark>())
-      : readAllMarks(opts).catch(() => new Map<string, PageMark>()),
-    ids.length === 0
-      ? Promise.resolve(new Map<string, string>())
-      : cardTitles(opts).catch(() => new Map<string, string>()),
+    readAllMarks(opts).catch(() => new Map<string, PageMark>()),
+    cardTitles(opts).catch(() => new Map<string, string>()),
   ]);
   const marks: ReadonlyArray<ChannelMarkItem> = ids.map((id) => {
     const found = byId.get(id);

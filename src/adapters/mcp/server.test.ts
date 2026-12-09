@@ -151,5 +151,11 @@ describe("adapters/mcp/server runStdioMcp", () => {
     input.write('"method":"ping"}\n\n');
     const [line] = await once(output, "data");
     expect(JSON.parse(String(line))).toEqual({ jsonrpc: "2.0", id: 7, result: {} });
+    const utf8 = Buffer.from('{"jsonrpc":"2.0","id":"😀","method":"ping"}\n', "utf8");
+    const split = utf8.indexOf(0xf0) + 2;
+    input.write(utf8.subarray(0, split));
+    input.write(utf8.subarray(split));
+    const [emoji] = await once(output, "data");
+    expect(JSON.parse(String(emoji))).toEqual({ jsonrpc: "2.0", id: "😀", result: {} });
   });
 });
