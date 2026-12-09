@@ -467,6 +467,32 @@ describe("control/canvas mutateCanvas", () => {
     expect(moved).toMatchObject({ x1: 7, y1: 8, x2: 640, y2: 240 });
   });
 
+  it("re-homes a shape onto a card with cardId and frees it with null, on every shape kind", async () => {
+    const { run } = harness({
+      canvasShapes: [
+        { id: "s", seed: 1, kind: "stroke", points: [], size: 2, cardId: "a" },
+        { id: "t", seed: 1, kind: "text", x: 0, y: 0, text: "t", size: 2 },
+        rect("r", 0, 0, 1, 1),
+      ],
+    });
+    const moved = await run(
+      mutateCanvas(
+        {
+          patchShapes: [
+            { id: "s", cardId: null },
+            { id: "t", cardId: "b" },
+            { id: "r", cardId: "a" },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    const [s, t, r] = moved.ink;
+    expect(s !== undefined && "cardId" in s).toBe(false);
+    expect(t).toMatchObject({ cardId: "b" });
+    expect(r).toMatchObject({ cardId: "a" });
+  });
+
   it("rejects fields that do not apply to a shape's kind", async () => {
     const { fail, bus } = harness({
       canvasShapes: [

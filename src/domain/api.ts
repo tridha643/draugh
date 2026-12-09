@@ -5,6 +5,7 @@ import {
   AgentPrimitive,
   BaseVersion,
   ArrowBinding,
+  AuthorKind,
   CanvasFrame,
   CanvasRough,
   CanvasShape,
@@ -21,8 +22,10 @@ import {
   HtmlKits,
   InkStroke,
   InstanceId,
+  MarkElement,
   MarkId,
   MarkTarget,
+  MarkTargetRef,
   MarkTone,
   NoteSize,
   Palette,
@@ -35,7 +38,9 @@ import {
   ShapeId,
 } from "./board.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
+import { SIDES } from "./placement.ts";
 import type {
+  AnnotationView,
   AnnotationsView,
   BoardListView,
   BoardRestoreView,
@@ -213,6 +218,8 @@ export const ListMarksQuery = Schema.Struct({
   cardId: Schema.optionalKey(CardId),
   since: Schema.optionalKey(Seq),
   limit: Schema.optionalKey(PageLimit),
+  /** Only the human's red-pen marks (`human`) or only agent sticky notes (`agent`); absent returns both. */
+  authorKind: Schema.optionalKey(AuthorKind),
 });
 type ListMarksQuery = typeof ListMarksQuery.Type;
 
@@ -223,19 +230,27 @@ export const AckMarkRequest = Schema.Struct({
 });
 type AckMarkRequest = typeof AckMarkRequest.Type;
 
-/** Human-only: the web UI's red pen posts strokes, shapes, and an optional margin note. */
+/** A target named by `ref` alone: the server fills `cardId` and the object's current bounds. */
+const MarkTargetPin = Schema.Struct({ ref: MarkTargetRef, element: Schema.optionalKey(MarkElement) });
+
+/**
+ * `POST /v1/marks`: the web UI's red pen posts strokes, shapes, and an optional margin note with a full target box;
+ * agents post cobalt sticky notes. `target` may be a full box or just `{ ref }`; omit it for a note on the floor at
+ * `anchor`. With a target and no `anchor`, the server places the note beside the target, clear of other objects.
+ * Only humans send `strokes` and `shapes`: mark ink is the human's crimson pen.
+ */
 export const CreateMarkRequest = Schema.Struct({
   text: MarkText,
   tone: Schema.optionalKey(MarkTone),
   noteSize: Schema.optionalKey(NoteSize),
-  target: MarkTarget,
-  anchor: Point,
-  strokes: Schema.Array(InkStroke),
-  shapes: Schema.Array(RoughShape),
+  target: Schema.optionalKey(Schema.Union([MarkTarget, MarkTargetPin])),
+  anchor: Schema.optionalKey(Point),
+  strokes: Schema.optionalKey(Schema.Array(InkStroke)),
+  shapes: Schema.optionalKey(Schema.Array(RoughShape)),
 });
 type CreateMarkRequest = typeof CreateMarkRequest.Type;
 
-/** Human-only: sticky-note edits from the web UI (text, tone, size, drag position, re-anchoring); omitted keys stay. */
+/** Sticky-note edits (text, tone, size, drag position, re-anchoring); omitted keys stay. Agents edit only their own notes. */
 export const UpdateMarkRequest = Schema.Struct({
   text: Schema.optionalKey(MarkText),
   tone: Schema.optionalKey(MarkTone),
@@ -304,6 +319,8 @@ const ShapePatch = Schema.Struct({
   startBinding: Schema.optionalKey(Schema.NullOr(ArrowBinding)),
   endBinding: Schema.optionalKey(Schema.NullOr(ArrowBinding)),
   sectionAnchor: Schema.optionalKey(Schema.NullOr(SectionAnchor)),
+  /** Card the shape belongs to (and clips to when section-anchored); `null` frees it onto the floor. */
+  cardId: Schema.optionalKey(Schema.NullOr(ShapeId)),
   color: CanvasShapeBase.color,
   strokeWidth: CanvasShapeBase.strokeWidth,
   opacity: CanvasShapeBase.opacity,
@@ -342,6 +359,54 @@ export const MutateCanvasRequest = Schema.Struct({
   deleteFrameIds: capped(ShapeId, MAX_CANVAS_FRAMES),
 });
 export type MutateCanvasRequest = typeof MutateCanvasRequest.Type;
+
+/** Ids an annotation derives `-label`, `-box`, `-arrow`, and `-section` part ids from. */
+const AnnotationId = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/i)));
+
+/** A card, canvas shape, or grouping frame on the board. */
+const AnnotationRef = Schema.Struct({ kind: Schema.Literals(["card", "shape", "frame"]), id: ShapeId });
+
+/** A DOM section inside a live card, found by CSS `selector` (and `textSnippet` when the markup shifts). */
+const SectionTarget = Schema.Struct({
+  kind: Schema.Literal("section"),
+  cardId: CardId,
+  selector: SectionAnchor.fields.selector,
+  textSnippet: SectionAnchor.fields.textSnippet,
+});
+
+const AnnotationTarget = Schema.Union([AnnotationRef, SectionTarget]);
+export type AnnotationTarget = typeof AnnotationTarget.Type;
+
+const CALLOUT_STYLES = ["label", "box"] as const;
+const HIGHLIGHT_SHAPES = ["rect", "ellipse", "frame"] as const;
+
+/** Fields of a callout: text beside a target with a sketchy arrow bound from it to the target. */
+export const CalloutFields = {
+  id: Schema.optionalKey(AnnotationId),
+  target: AnnotationTarget,
+  text: Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 500))),
+  side: Schema.optionalKey(Schema.Literals(SIDES)),
+  style: Schema.optionalKey(Schema.Literals(CALLOUT_STYLES)),
+};
+
+/** Fields of a highlight: a padded box, ellipse, or titled frame around targets, sized from their bounds. */
+export const HighlightFields = {
+  id: Schema.optionalKey(AnnotationId),
+  targets: Schema.Array(AnnotationTarget).pipe(Schema.check(Schema.isLengthBetween(1, 50))),
+  shape: Schema.optionalKey(Schema.Literals(HIGHLIGHT_SHAPES)),
+  padding: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 200 })))),
+  title: Schema.optionalKey(CanvasFrame.fields.name),
+};
+
+/**
+ * `POST /v1/canvas/annotate` / `add_callout` + `add_highlight`: one high-level annotation, laid out by the server
+ * and committed as a `mutate_canvas` edit. Reusing `id` replaces the annotation's parts.
+ */
+export const AnnotateRequest = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("callout"), ...CalloutFields }),
+  Schema.Struct({ kind: Schema.Literal("highlight"), ...HighlightFields }),
+]);
+export type AnnotateRequest = typeof AnnotateRequest.Type;
 
 export const WEBHOOK_EVENTS = ["mark.created"] as const;
 
@@ -492,18 +557,19 @@ export interface DeskApiHandlers {
   readonly ingestX: (req: IngestXRequest, caller: Caller) => Promise<IngestXResponse>;
   readonly listMarks: (query: ListMarksQuery, caller: Caller) => Promise<MarkPage>;
   readonly getMarkCropPng: (id: MarkId) => Promise<Uint8Array | null>;
-  /** Human-only. */
+  /** Humans mark anything; `write` agents post cobalt sticky notes. */
   readonly createMark: (req: CreateMarkRequest, caller: Caller) => Promise<MarkSummaryView>;
-  /** Human-only. */
+  /** Humans edit any mark; agents only their own notes. */
   readonly updateMark: (id: MarkId, req: UpdateMarkRequest, caller: Caller) => Promise<MarkSummaryView | null>;
   readonly ackMark: (id: MarkId, req: AckMarkRequest, caller: Caller) => Promise<AckMarkResponse | null>;
-  /** Human-only. */
+  /** Humans resolve any mark; agents only their own notes. */
   readonly resolveMark: (id: MarkId, caller: Caller) => Promise<MarkSummaryView | null>;
   /** Human-only. */
   readonly setPalette: (req: SetPaletteRequest, caller: Caller) => Promise<PaletteView>;
   /** Human-only. */
   readonly setCanvas: (req: SetCanvasRequest, caller: Caller) => Promise<HumanCanvasView>;
   readonly mutateCanvas: (req: MutateCanvasRequest, caller: Caller) => Promise<CanvasMutationView>;
+  readonly annotate: (req: AnnotateRequest, caller: Caller) => Promise<AnnotationView>;
   readonly readAnnotations: (query: ReadAnnotationsQuery, caller: Caller) => Promise<AnnotationsView>;
   readonly boardHistory: (query: BoardHistoryQuery, caller: Caller) => Promise<ReadonlyArray<BoardSnapshotSummary>>;
   /** Human-only. */
@@ -604,6 +670,9 @@ export const openApiDocument = (): OpenApiSpec => ({
       put: op("human", "Replace the human canvas shapes and grouping frames"),
       patch: op("write", "Upsert, patch, or delete canvas shapes, arrows, text, and frames in one commit"),
     },
+    "/v1/canvas/annotate": {
+      post: op("write", "Lay out a callout or highlight around cards, shapes, frames, or a card's DOM section"),
+    },
     "/v1/annotations": {
       get: op("read", "Marks, edges, canvas shapes with bounds, frames with contents, and agent primitives"),
     },
@@ -626,15 +695,17 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/viewport/focus": { post: op("read", "Ask connected browsers to focus the camera on a card or region") },
     "/v1/ingest/x": { post: op("ingest", "Hydrate x.com posts, articles, or threads into x-post cards") },
     "/v1/marks": {
-      get: op("read", "Red-pen marks filtered by status, card, and since cursor"),
-      post: op("human", "Create a red-pen mark from strokes, shapes, and a margin note"),
+      get: op("read", "Marks filtered by status, card, author kind, and since cursor"),
+      post: op("write", "Create a red-pen mark (human) or an auto-placed cobalt sticky note (agent)"),
     },
     "/v1/marks/{id}": {
-      patch: op("human", "Edit a sticky note's text, tone, anchor, or target; agent tokens receive 403"),
+      patch: op("write", "Edit a sticky note's text, tone, anchor, or target; agents only their own notes"),
     },
     "/v1/marks/{id}/crop.png": { get: op("read", "2x PNG of the crimson strokes over the target card") },
     "/v1/marks/{id}/reply": { post: op("write", "Record seen_by (seen, working, addressed) with an optional reply") },
-    "/v1/marks/{id}/resolve": { post: op("human", "Resolve a mark; agent tokens receive 403") },
+    "/v1/marks/{id}/resolve": {
+      post: op("write", "Resolve a mark; agents only their own notes, human marks return 403"),
+    },
     "/v1/stream": { get: op("read", "SSE event stream resumable with since or Last-Event-ID") },
     "/v1/webhooks": { post: op("webhooks", "Register a tailnet-only HMAC-SHA256 webhook for mark.created") },
     "/v1/webhooks/{id}": { delete: op("webhooks", "Remove a registered webhook") },
@@ -679,9 +750,16 @@ ${UNTRUSTED_CONTENT_FENCE}
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards.
   - 409 conflict: re-read the card and retry with the current baseVersion.
 - Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
-- Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once.
+- Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once (never agent notes).
 - POST /v1/assets accepts raw PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB) and MP4, WebM, MOV videos (<= 64 MiB), returning /a/{id}; embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
+
+## Agent notes and annotations
+- POST /v1/marks {text, target?:{ref:{kind,id}}, anchor?, tone?} leaves a cobalt agent sticky note (authorKind "agent"); pinned without anchor, the server places it beside the target clear of cards, shapes, and notes. PATCH /v1/marks/{id} and POST /v1/marks/{id}/resolve work only on your own notes; human marks return 403.
+- GET /v1/marks?authorKind=human lists only the human's red-pen marks.
+- POST /v1/canvas/annotate {kind:"callout",target,text,side?,style?,id?} places a label beside a card, shape, frame, or DOM section with a sketchy arrow bound to it.
+- POST /v1/canvas/annotate {kind:"highlight",targets,shape?,padding?,title?,id?} encloses targets in a padded box, ellipse, or titled frame.
+- A section target {kind:"section",cardId,selector,textSnippet?} lets the browser fit the box to that element's live rect.
 
 ## Boards
 - Every board route takes ?board=<boardId> (or X-Desk-Board); omitted means board "main".
@@ -941,9 +1019,7 @@ invisible in Black and Night.
 - Borders: \`--color-border-tertiary\` (default, faint), \`-secondary\`, \`-primary\`,
   plus semantic variants
 - Fonts: \`--font-sans|serif|mono\`; radius: \`--border-radius-md|lg|xl\` (8/12/16px)
-- Compatibility aliases: Draugh also maps \`--desk-ground|surface|ink|soft|rule|accent|mark\`
-  and T3 Code \`html_render\` variables (\`--background\`, \`--foreground\`, \`--card\`, \`--secondary\`,
-  \`--border\`, \`--muted-foreground\`, etc.) onto all 4 palettes automatically.
+- Draugh roles: \`--desk-ground|surface|ink|soft|rule|accent|mark\` also track all 4 palettes.
 
 Mental test: if the background were near-black or warm cream peach, would every element still read?
 
@@ -975,6 +1051,8 @@ and how you show a relationship; just land it in this register:
 - Two font weights only: 400 and 500.
 - SVG works great — for diagrams use \`<svg width="100%" viewBox="0 0 680 H">\`
   with the kit classes above.
+- SVG \`<text>\` never wraps, so long sentences clip at the fixed \`viewBox\` edge.
+  Keep in-SVG labels short and put sentences in HTML below the \`<svg>\`.
 - Keep it focused: one concept per card. Publish a small set of focused cards
   with distinct titles rather than one giant page.
 
@@ -1067,5 +1145,27 @@ directly on the infinite canvas, draw with Draugh's built-in Excalidraw primitiv
 - Spatial hygiene: call \`read_annotations\` first to inspect existing cards, frames, and shapes so
   drawings never collide with cards. Size node boxes generously (e.g. 220x72 rects, 180x100
   diamonds) with 80–120px gaps, keep flow left-to-right or top-to-bottom without crossing arrows,
-  and refine iteratively via \`patchShapes\` (\`dx\`/\`dy\` or field updates) and \`deleteShapeIds\`.
+  and refine iteratively via \`patchShapes\` (\`dx\`/\`dy\`, field updates, or \`cardId\`) and
+  \`deleteShapeIds\`.
+
+## Agent notes, callouts, and highlights (no pixel math)
+
+Name what you annotate and let the server lay it out from the board's current bounds:
+
+- **Sticky notes** — \`create_note\` (\`POST /v1/marks\`) leaves the human a cobalt agent note pinned to a card,
+  shape, frame, lineage edge, or agent primitive (\`pin: { kind, id }\`), or on the floor (\`at: { x, y }\`). A
+  pinned note without \`at\` lands beside its target, clear of cards, shapes, and other notes. With a card pin,
+  \`section: { selector, textSnippet? }\` names the DOM element the note is about. Agent notes never come back as
+  \`userFeedback[]\`. Edit or resolve only your own notes (\`update_note\`, \`resolve_note\`); human marks stay
+  the human's to resolve, so reply to them with \`ack_mark\`.
+- **Callouts** — \`add_callout\` (\`POST /v1/canvas/annotate\`, \`kind: "callout"\`) places a short label (\`style:
+  "label"\`) or boxed label (\`"box"\`) on \`side: "top" | "right" | "bottom" | "left"\` of the target, or the first
+  clear side, and binds a sketchy arrow from the label to the target's facing port so it follows moves.
+- **Highlights** — \`add_highlight\` (\`kind: "highlight"\`) encloses 1–50 \`targets\` in a padded \`rect\`, \`ellipse\`
+  (optional \`title\` above it), or titled grouping \`frame\`.
+- **DOM sections** — a target \`{ kind: "section", cardId, selector, textSnippet? }\` points inside a live card. The
+  server stores a box with a \`sectionAnchor\` and \`fitPadding\`; the browser measures the element, fits the box to it,
+  and keeps it glued as the card scrolls. Use a callout to label a section.
+- Pass an \`id\` to re-lay the same annotation later; parts are \`<id>\`, \`<id>-label\`, \`<id>-box\`, \`<id>-arrow\`,
+  and \`<id>-section\`, all editable with \`mutate_canvas\`.
 `;

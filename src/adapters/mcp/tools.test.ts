@@ -44,7 +44,7 @@ const harness = (
 const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
 
 describe("adapters/mcp/tools TOOLS", () => {
-  it("defines the 22 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 27 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -58,10 +58,15 @@ describe("adapters/mcp/tools TOOLS", () => {
       "list_marks",
       "get_mark_crop",
       "ack_mark",
+      "create_note",
+      "update_note",
+      "resolve_note",
       "fork_card",
       "connect_cards",
       "read_annotations",
       "mutate_canvas",
+      "add_callout",
+      "add_highlight",
       "canvas_draw",
       "focus_viewport",
       "list_projects",
@@ -215,6 +220,98 @@ describe("adapters/mcp/tools TOOLS", () => {
       "Only humans resolve marks; use status='addressed'.",
     );
     await expect(call("ack_mark", { id: "m1", status: "resolve" }, humanCaller)).rejects.toBeInstanceOf(ToolError);
+  });
+});
+
+describe("adapters/mcp/tools agent notes and annotations", () => {
+  const other: Caller = { ...agentCaller, instance: iid("claude@mac") };
+
+  it("points agents at notes, callouts, and highlights in the server instructions", () => {
+    for (const name of ["create_note", "update_note", "resolve_note", "add_callout", "add_highlight"]) {
+      expect(SERVER_INSTRUCTIONS).toContain(name);
+    }
+    expect(SERVER_INSTRUCTIONS).toContain("never agent notes");
+  });
+
+  it("create_note pins an auto-placed cobalt note, on the floor, or to a card section", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    const pinned = await call("create_note", { text: "axis", pin: { kind: "card", id: "a" }, tone: "mist" });
+    expect(pinned.structured).toMatchObject({
+      authorKind: "agent",
+      tone: "mist",
+      target: { cardId: "a", ref: { kind: "card", id: "a" } },
+      anchor: { x: 704, y: 204 },
+    });
+    expect("element" in (pinned.structured as { target: object }).target).toBe(false);
+    const floor = await call("create_note", { text: "aside", at: { x: 3, y: 4 } });
+    expect(floor.structured).toMatchObject({ target: { cardId: null, x: 3, y: 4 }, anchor: { x: 3, y: 4 } });
+    expect("tone" in (floor.structured as object)).toBe(false);
+    const section = await call("create_note", {
+      text: "legend",
+      pin: { kind: "card", id: "a" },
+      section: { selector: "#legend", textSnippet: "Legend" },
+      at: { x: 1, y: 2 },
+    });
+    expect(section.structured).toMatchObject({
+      anchor: { x: 1, y: 2 },
+      target: { element: { selector: "#legend", tag: "", textSnippet: "Legend", outerHtmlSnippet: "" } },
+    });
+    const bare = await call("create_note", { text: "h1", pin: { kind: "card", id: "a" }, section: { selector: "h1" } });
+    expect(bare.structured).toMatchObject({ target: { element: { selector: "h1", textSnippet: "" } } });
+    for (const args of [
+      { text: "x", section: { selector: "h1" } },
+      { text: "x", pin: { kind: "frame", id: "f1" }, section: { selector: "h1" } },
+    ]) {
+      await expect(call("create_note", args)).rejects.toThrow(
+        "section needs pin {kind: 'card', id} naming the card that holds the element.",
+      );
+    }
+    await expect(call("create_note", { text: "", at: { x: 0, y: 0 } })).rejects.toThrow(/Invalid arguments/);
+    await expect(call("create_note", { text: "x", pin: { kind: "card", id: "zz" } })).rejects.toThrow(
+      "not_found: card zz not found on the board.. Call read_annotations or list_marks to find valid ids.",
+    );
+  });
+
+  it("update_note and resolve_note touch only the caller's own notes", async () => {
+    const call = harness({
+      marks: [makeMark("m1"), makeMark("m2", { authorKind: "agent", author: agentCaller.instance })],
+    });
+    const edited = await call("update_note", { id: "m2", text: "better", at: { x: 7, y: 8 }, tone: "sage" });
+    expect(edited.structured).toMatchObject({ text: "better", anchor: { x: 7, y: 8 }, tone: "sage" });
+    const kept = await call("update_note", { id: "m2", text: "again" });
+    expect(kept.structured).toMatchObject({ text: "again", anchor: { x: 7, y: 8 } });
+    await expect(call("update_note", { id: "m2", text: "x" }, other)).rejects.toThrow(
+      "Agents edit and resolve only their own notes. Reply to a human mark with ack_mark instead.",
+    );
+    await expect(call("resolve_note", { id: "m1" })).rejects.toThrow(/^forbidden: Only humans may resolve mark m1/);
+    await expect(call("update_note", { id: "m9", text: "x" })).rejects.toThrow("Mark m9 not found");
+    await expect(call("resolve_note", { id: "m9" })).rejects.toThrow("Mark m9 not found");
+    expect((await call("resolve_note", { id: "m2" })).structured).toMatchObject({ status: "resolved" });
+  });
+
+  it("list_marks filters by author kind", async () => {
+    const call = harness({ marks: [makeMark("m1"), makeMark("m2", { seq: 2, authorKind: "agent" })] });
+    const humans = await call("list_marks", { authorKind: "human" });
+    expect((humans.structured as { items: ReadonlyArray<{ id: string }> }).items.map((m) => m.id)).toEqual(["m1"]);
+  });
+
+  it("add_callout and add_highlight lay out annotations from ids", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    const callout = await call("add_callout", { target: { kind: "card", id: "a" }, text: "hot", side: "left" });
+    expect(callout.structured).toMatchObject({ annotation: { kind: "callout", side: "left" } });
+    const box = await call("add_highlight", {
+      id: "hl",
+      targets: [{ kind: "card", id: "a" }],
+      shape: "frame",
+      title: "A",
+    });
+    expect(box.structured).toMatchObject({ annotation: { id: "hl", kind: "highlight", frameIds: ["hl"] } });
+    await expect(call("add_highlight", { targets: [{ kind: "card", id: "zz" }] })).rejects.toThrow(
+      "not_found: card zz not found on the board. Call read_annotations or board_snapshot to find valid ids.",
+    );
+    await expect(call("add_callout", { target: { kind: "card", id: "zz" }, text: "x" })).rejects.toThrow(
+      "Call read_annotations or board_snapshot to find valid ids.",
+    );
   });
 });
 

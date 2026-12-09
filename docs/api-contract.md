@@ -173,10 +173,13 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `GET /v1/cards/:id/history` | `read` | Git revisions (`v1`, `v2`, `v3`) with commit SHAs & timestamps |
 | `POST /v1/cards/revert` | `write` | Idempotent revert `{ cardId, targetSha }` with `Idempotency-Key` + piggybacked `userFeedback[]` |
 | `POST /v1/ingest/x` | `ingest` | Hydrate `x.com` status/article/thread via FxTwitter v2 + fallbacks, cache `.board/cards/<id>.x.json`, place card |
-| `GET /v1/marks?status=open&since=<seq>` | `read` | Open red-pen marks, targets, anchors, `seenBy`, `replies`, `nextSeq` |
+| `GET /v1/marks?status=open&since=<seq>&authorKind=` | `read` | Open marks (`authorKind: human` red pen, `agent` cobalt notes), targets, anchors, `seenBy`, `replies`, `nextSeq` |
+| `POST /v1/marks` | `write` | Humans: red-pen mark (strokes, shapes, margin note). Agents: cobalt sticky note `{ text, tone?, target?: { ref } \| box, anchor? }`; a pinned note without `anchor` is auto-placed beside its target clear of cards, shapes, and notes; agent strokes/shapes are `403` |
+| `PATCH /v1/marks/:id` | `write` | Edit note text, tone, size, anchor, or target. Humans edit any mark; agents only their own agent notes (`403` otherwise) |
 | `GET /v1/marks/:id/crop.png` | `read` | Composite 2× PNG of human crimson strokes over target card |
 | `POST /v1/marks/:id/reply` | `write` | Record `seen_by` (`seen` / `working` / `addressed`) + commit SHA + optional echo + piggybacked `userFeedback[]` |
-| `POST /v1/marks/:id/resolve` | **Human** (WhoIs) | Resolve mark (`403 forbidden` for agent tokens) |
+| `POST /v1/marks/:id/resolve` | `write` | Resolve a mark. Humans resolve any mark; agents only their own agent notes (`403 forbidden` on human marks) |
+| `POST /v1/canvas/annotate` | `write` | High-level annotation laid out by the server and committed as one `mutate_canvas` edit (see below) |
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
 | `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
 | `POST /v1/assets` | `write` | Upload raw raster bytes (`Content-Type` PNG, JPEG, GIF, WebP, or AVIF, ≤ `MAX_BODY_BYTES`); `201 { id, url: "/a/<id>.<ext>", mimeType, bytes }` |
@@ -208,6 +211,30 @@ const SERVER_INSTRUCTIONS =
 | `list_marks` | `READ_ONLY` | `status?: "open"\|"resolved"\|"all"`, `cardId?`, `since?: int`, `limit?: 1..50` | `markSummaryView[]` + `nextSeq` |
 | `get_mark_crop` | `READ_ONLY` | `id: MarkId` | **Image** (2× crimson composite PNG) + structured mark metadata |
 | `ack_mark` | `LOCAL_UPDATE` | `id: MarkId`, `status: "seen"\|"working"\|"addressed"`, `body?`, `commitSha?` | Updated mark + piggybacked `userFeedback[]`. On resolve attempt: `"Only humans resolve marks; use status='addressed'."` |
+| `create_note` | `LOCAL_CREATE` | `text`, `pin?: { kind: card\|shape\|frame\|edge\|primitive, id }`, `section?: { selector, textSnippet? }` (card pins), `at?: { x, y }`, `tone?` | Cobalt agent sticky note (`authorKind: "agent"`), auto-placed beside `pin` unless `at` is given |
+| `update_note` | `LOCAL_UPDATE` | `id`, `text?`, `tone?`, `at?` | Updated note; `forbidden` on human marks and other agents' notes |
+| `resolve_note` | `LOCAL_UPDATE` | `id` | Resolved note; `forbidden` on human marks and other agents' notes |
+| `add_callout` | `LOCAL_CREATE` | `target`, `text`, `side?: top\|right\|bottom\|left`, `style?: label\|box`, `id?` | Canvas + `annotation { id, side, shapeIds }` |
+| `add_highlight` | `LOCAL_CREATE` | `targets[]`, `shape?: rect\|ellipse\|frame`, `padding?`, `title?`, `id?` | Canvas + `annotation { id, shapeIds, frameIds }` |
+
+### Agent notes and annotations
+
+- **Agent sticky notes.** Every mark carries `authorKind` (`human` when absent on older marks). Agent notes render with a
+  cobalt accent and an agent badge; human crimson stays reserved for the human's pen. `userFeedback[]`, the
+  delivered-once cursor, and `mark.created` webhooks carry **human marks only**, so an agent note never wakes the
+  agent that wrote it or any other agent.
+- **Targets.** An annotation target is `{ kind: "card" | "shape" | "frame", id }` or a DOM section
+  `{ kind: "section", cardId, selector, textSnippet? }` inside a live card.
+- **Callout** (`add_callout`, `POST /v1/canvas/annotate { kind: "callout", ... }`): a label (or boxed label) placed on
+  `side` of the target, or on the first clear side in reading order (right, bottom, left, top), pushed outward until it
+  overlaps no card, closed shape, or open note; plus a `sketchy` arrow whose `startBinding` / `endBinding` glue it from
+  the label to the target's facing port. Parts are `<id>-label`, `<id>-box`, `<id>-arrow`, and `<id>-section`.
+- **Highlight** (`add_highlight`, `POST /v1/canvas/annotate { kind: "highlight", ... }`): a padded `rect` or `ellipse`
+  (optional `title` above it) or a titled grouping `frame` around the union of the targets' bounds.
+- **DOM section pinning.** A section target becomes a box with `cardId` and a `sectionAnchor` that has a `selector` and
+  `fitPadding` but no measured offsets yet. The browser watches the selector through the sandbox bridge, sizes the box to
+  the element's live rect grown by `fitPadding`, stores the measured offsets, and keeps it glued as the card scrolls and
+  reflows. `mutate_canvas` `patchShapes` also accepts `cardId` (`null` frees a shape onto the floor).
 
 ---
 
