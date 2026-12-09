@@ -1,4 +1,5 @@
 import type { MarkElement } from "../types";
+import { isObj } from "./loose";
 
 export interface AnchorRect {
   readonly x: number;
@@ -90,7 +91,7 @@ export function cappedStyles(v: unknown): Readonly<Record<string, string>> | und
 
 /** `{ x, y, w, h }` with non-finite parts zeroed. */
 export function toRect(v: unknown): PickedElement["rect"] {
-  const r = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+  const r = isObj(v) ? v : {};
   return { x: finite(r.x), y: finite(r.y), w: finite(r.w), h: finite(r.h) };
 }
 
@@ -116,7 +117,7 @@ function parsePicked(d: Record<string, unknown>): BridgeMessage | null {
 function parseAnchorResolved(d: Record<string, unknown>): BridgeMessage | null {
   if (typeof d.requestId !== "string" || !d.requestId) return null;
   const selector = typeof d.selector === "string" && d.selector ? capped(d.selector, ELEMENT_CAPS.selector) : null;
-  const rect = selector && typeof d.rect === "object" && d.rect !== null ? toRect(d.rect) : null;
+  const rect = selector && isObj(d.rect) ? toRect(d.rect) : null;
   return {
     kind: "anchor-resolved",
     requestId: d.requestId,
@@ -128,10 +129,10 @@ function parseAnchorResolved(d: Record<string, unknown>): BridgeMessage | null {
 }
 
 function parseAnchorRects(d: Record<string, unknown>): BridgeMessage | null {
-  if (typeof d.rects !== "object" || d.rects === null) return null;
+  if (!isObj(d.rects)) return null;
   const out: Record<string, AnchorRect | null> = {};
-  for (const [k, v] of Object.entries(d.rects as Record<string, unknown>)) {
-    out[k] = typeof v === "object" && v !== null ? toRect(v) : null;
+  for (const [k, v] of Object.entries(d.rects)) {
+    out[k] = isObj(v) ? toRect(v) : null;
   }
   return { kind: "anchor-rects", scrollTop: Math.max(0, finite(d.scrollTop)), rects: out };
 }

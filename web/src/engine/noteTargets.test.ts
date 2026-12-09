@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentPrimitive, Board, Card, Mark, MarkTargetRef } from "../types";
 import { edgeGeometry } from "./bindings";
 import { toMark } from "./boardSync";
-import { shapeBounds } from "./interaction";
+import { shapeBounds } from "./rigging";
 import { cardNear, noteTargetAt } from "./noteTargets";
 import {
   detachOrphanNotes,
@@ -16,7 +16,7 @@ import {
   targetLookup,
 } from "./notes";
 
-const card = (id: string, x: number, y: number, order = "a"): Card => ({
+const card = (id: string, x: number, y: number, order = 0): Card => ({
   id,
   kind: "html",
   title: id,
@@ -28,7 +28,7 @@ const arrowPrimitive: AgentPrimitive = { id: "p1", kind: "arrow", x: 900, y: 600
 const framePrimitive: AgentPrimitive = { id: "p2", kind: "frame", x: 1500, y: 0, w: 200, h: 200, text: "Agent", color: "#2f3cff" };
 
 const board: Board = {
-  cards: [card("hero", 0, 0), card("notes", 600, 0, "b")],
+  cards: [card("hero", 0, 0), card("notes", 600, 0, 1)],
   edges: [{ id: "hero->notes", from: "hero", to: "notes" }],
   ink: [
     { id: "r1", kind: "rect", seed: 1, x1: 0, y1: 300, x2: 120, y2: 380 },
@@ -178,7 +178,7 @@ describe("live follow", () => {
     const prev = { ...board, marks };
     const next = {
       ...prev,
-      cards: [board.cards[0]!, card("notes", 600, 400, "b")],
+      cards: [board.cards[0]!, card("notes", 600, 400, 1)],
       ink: [{ ...board.ink[0]!, x2: 160 } as Board["ink"][number], board.ink[1]!],
     };
     expect(movedTargetNotes(prev, next)).toEqual(["m-shape"]);

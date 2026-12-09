@@ -72,8 +72,8 @@ export interface Card {
   readonly title: string;
   readonly rev: number;
   readonly frame: Frame;
-  /** fractional-indexing key; higher sorts in front. */
-  readonly order: string;
+  /** Integer stack order from the wire's `zIndex`; higher sorts in front. */
+  readonly order: number;
   readonly url?: string;
   readonly pngUrl?: string;
   readonly x?: XPost;
@@ -239,8 +239,6 @@ export type InkShape =
       readonly y1: number;
       readonly x2: number;
       readonly y2: number;
-      /** Legacy ⌥-drag hachure flag; `fillStyle` wins when present. */
-      readonly fill?: boolean;
       readonly fillStyle?: FillStyle;
       /** Line / arrow only: quadratic Bezier control point in world units. */
       readonly curve?: Point;

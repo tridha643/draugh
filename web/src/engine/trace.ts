@@ -1,3 +1,5 @@
+import { isObj } from "./loose";
+
 /** Agent trace steps, mirrored from the server's `src/domain/trace.ts`. */
 export type TraceStepKind = "prompt" | "message" | "reasoning" | "tool";
 export type TraceStatus = "ok" | "error" | "running";
@@ -29,7 +31,6 @@ const KINDS: readonly TraceStepKind[] = ["prompt", "message", "reasoning", "tool
 const STATUSES: readonly TraceStatus[] = ["ok", "error", "running"];
 const ASSET_URL_RE = /^(?:https:\/\/\S+|\/a\/[A-Za-z0-9][A-Za-z0-9_.-]{0,136})$/;
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const optStr = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
 
 function toStep(raw: unknown): TraceStep[] {

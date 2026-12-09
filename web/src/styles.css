@@ -26,8 +26,6 @@
   --mark-human: #f43f5e;
   --lineage: var(--blue-soft);
   --accent: var(--blue-soft);
-  --dither: #98a0ff;
-  --dither-opacity: 0.1;
   --chrome: color-mix(in srgb, var(--surface) 88%, transparent);
   --scrim: color-mix(in srgb, var(--ground) 72%, transparent);
   --glass: color-mix(in srgb, var(--surface) 72%, transparent);
@@ -50,8 +48,6 @@
   --mark-human: #f43f5e;
   --lineage: var(--blue-soft);
   --accent: var(--blue-soft);
-  --dither: #a1a1aa;
-  --dither-opacity: 0.08;
   --chrome: color-mix(in srgb, var(--surface) 90%, transparent);
   --scrim: color-mix(in srgb, var(--ground) 76%, transparent);
   --glass: color-mix(in srgb, var(--surface) 72%, transparent);
@@ -74,8 +70,6 @@
   --mark-human: #d62839;
   --lineage: var(--blue);
   --accent: var(--blue);
-  --dither: #52525b;
-  --dither-opacity: 0.07;
   --chrome: color-mix(in srgb, var(--surface) 92%, transparent);
   --scrim: color-mix(in srgb, var(--ink) 28%, transparent);
   --glass: color-mix(in srgb, var(--surface) 78%, transparent);
@@ -98,8 +92,6 @@
   --mark-human: #d62839;
   --lineage: var(--blue);
   --accent: var(--blue);
-  --dither: #c79973;
-  --dither-opacity: 0.24;
   --chrome: color-mix(in srgb, var(--surface) 90%, transparent);
   --scrim: color-mix(in srgb, var(--ink) 26%, transparent);
   --glass: color-mix(in srgb, var(--surface) 78%, transparent);
@@ -1522,9 +1514,6 @@ h4.x-md__heading {
   cursor: pointer;
   transition: transform 140ms var(--ease-out), color 120ms ease;
 }
-.dock-pill:active {
-  transform: scale(0.97);
-}
 .dock-rule {
   width: 1px;
   height: 20px;
@@ -1659,9 +1648,6 @@ h4.x-md__heading {
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, transform 140ms var(--ease-out);
-}
-.overflow-item:active {
-  transform: scale(0.98);
 }
 .overflow-item[data-active] {
   background: color-mix(in srgb, var(--blue) 18%, transparent);
@@ -1809,9 +1795,6 @@ h4.x-md__heading {
   cursor: pointer;
   transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
 }
-.gen-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
 .gen-btn--primary {
   border-color: var(--blue);
   background: var(--blue);
@@ -1905,9 +1888,6 @@ h4.x-md__heading {
   color: var(--soft);
   cursor: pointer;
   transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
-}
-.icon-btn:active:not(:disabled) {
-  transform: scale(0.97);
 }
 .icon-btn[data-active] {
   background: color-mix(in srgb, var(--blue) 18%, transparent);
@@ -2389,9 +2369,6 @@ h4.x-md__heading {
   cursor: pointer;
   transition: transform 140ms var(--ease-out), border-color 120ms ease, color 120ms ease;
 }
-.rev-pill:active {
-  transform: scale(0.97);
-}
 .rev-pill[data-active] {
   border-color: var(--rule);
   color: var(--ink);
@@ -2465,11 +2442,6 @@ h4.x-md__heading {
   position: relative;
   display: block;
   overflow: hidden;
-  border: 1px solid var(--rule);
-  border-radius: var(--overlay-radius);
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   cursor: pointer;
   touch-action: none;
 }
@@ -2843,11 +2815,8 @@ h4.x-md__heading {
   .overflow-item::before {
     transition: none;
   }
-  .icon-btn:active:not(:disabled),
-  .dock-pill:active,
   .zoom-readout:active,
   .palette-dot:active,
-  .rev-pill:active,
   .mark-note__resolve:active,
   .tone-swatch:active,
   .minimap__toggle:active {
@@ -2874,16 +2843,6 @@ h4.x-md__heading {
 
 /* ── picked element badge, native X video ─────────────────────────────────── */
 
-/* Tones take no room until the note is focused or hovered, so a picked-element badge reads in full at rest. */
-.mark-note__tones {
-  max-width: 0;
-  overflow: clip;
-  overflow-clip-margin: 4px;
-}
-.mark-note:focus-within .mark-note__tones,
-.mark-note__head:hover .mark-note__tones {
-  max-width: 120px;
-}
 .mark-note__element {
   flex: 0 1 auto;
   min-width: 4ch;

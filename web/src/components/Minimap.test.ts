@@ -28,7 +28,7 @@ describe("Minimap", () => {
       id: "c1",
       kind: "html",
       title: "One",
-      order: "a0",
+      order: 0,
       url: "/s/c1",
       frame: { x: 0, y: 0, w: 600, h: 400 },
       rev: 1,

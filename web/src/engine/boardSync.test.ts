@@ -67,7 +67,7 @@ describe("boardSync", () => {
   it("normalizes boardListView into a local board", () => {
     const { board, palette } = normalizeBoard(wire);
     expect(palette).toBe("black");
-    expect(board.cards.every((c) => c.order.length > 0)).toBe(true);
+    expect(board.cards.map((c) => c.order)).toEqual(board.cards.map((_, i) => i));
     expect(board.edges).toEqual([{ id: "brief->hero", from: "brief", to: "hero" }]);
     expect(board.ink[0]?.markId).toBe("m1");
   });
@@ -94,6 +94,16 @@ describe("boardSync", () => {
     expect(["low", "bare", "mid", "tie", "top"].map((id) => ranks.get(id))).toEqual([1, 2, 3, 4, 5]);
   });
 
+  it("stacks a card new to this browser on top and keeps a known card's local order", () => {
+    const { board } = normalizeBoard(wire);
+    const created = applyEvent(board, { seq: 5, type: "card.created", data: { card: { id: "fresh", frame: { x: 0, y: 0, w: 10, h: 10, zIndex: 0 } } } }, new Set());
+    expect(created?.cards.map((c) => [c.id, c.order])).toEqual([["hero", 0], ["brief", 1], ["fresh", 2]]);
+    const updated = applyEvent(created!, { seq: 6, type: "card.updated", data: { card: { id: "hero", rev: 4, frame: { zIndex: 9 } } } }, new Set());
+    expect(updated?.cards.map((c) => [c.id, c.order])).toEqual([["hero", 0], ["brief", 1], ["fresh", 2]]);
+    const first = applyEvent({ ...board, cards: [] }, { seq: 5, type: "card.created", data: { card: { id: "only" } } }, new Set());
+    expect(first?.cards.map((c) => c.order)).toEqual([0]);
+  });
+
   it("parses persisted ink and frames with every field, dropping malformed entries and legacy duplicates", () => {
     const arrow = {
       id: "a1",
@@ -107,7 +117,6 @@ describe("boardSync", () => {
       routing: "elbow",
       strokeStyle: "smooth",
       fillStyle: "solid",
-      fill: true,
       rotation: 0.5,
       color: "#2f3cff",
       strokeWidth: 7,
@@ -125,6 +134,13 @@ describe("boardSync", () => {
     expect(board.ink).toEqual([arrow, stroke, text]);
     expect(board.frames).toEqual([{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 100, h: 50 }]);
     expect(toInkShape({ ...arrow, routing: "zigzag", strokeStyle: 3, curve: { x: 1 } })).not.toHaveProperty("routing");
+  });
+
+  it("reads the legacy boolean fill as hachure and lets fillStyle win", () => {
+    const rect = { id: "r1", kind: "rect", seed: 1, x1: 0, y1: 0, x2: 9, y2: 9 };
+    expect(toInkShape({ ...rect, fill: true })).toEqual({ ...rect, fillStyle: "hachure" });
+    expect(toInkShape({ ...rect, fill: true, fillStyle: "solid" })).toEqual({ ...rect, fillStyle: "solid" });
+    expect(toInkShape({ ...rect, fill: false })).toEqual(rect);
   });
 
   it("keeps a known text fontFamily on ink and agent primitives and drops unknown ones", () => {

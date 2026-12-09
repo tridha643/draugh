@@ -1,38 +1,30 @@
-import type { Bounds, Point } from "../types";
+import type { ArrowStyle, Bounds, FillStyle, InkPoint, LineRouting, Point, RoughKind, TextFontFamily } from "../types";
 import { arrowHead } from "./bindings";
 
 // ── structural types ────────────────────────────────────────────────────────
-// Structural mirrors of `Card` and `InkShape` so the rig engine works on either the
-// current or the extended board types without importing them. Every transform is generic
-// over the caller's concrete type and returns that same type.
+// Structural subsets of `Card` and `InkShape`: every transform is generic over the caller's
+// concrete type and returns that same type.
 
 export type BoxHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 export type RigHandle = BoxHandle | "rotate" | "start" | "end" | "mid";
 /** Line / arrow handles: the two endpoints plus the curve midpoint. */
 export type EndpointHandle = "start" | "end" | "mid";
-export type RigLineRouting = "straight" | "curved" | "elbow";
 
-export const BOX_HANDLES: readonly BoxHandle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 export const CORNER_HANDLES: readonly BoxHandle[] = ["nw", "ne", "se", "sw"];
 export const EDGE_HANDLES: readonly BoxHandle[] = ["n", "e", "s", "w"];
-
-export type RigFillStyle = "none" | "hachure" | "cross-hatch" | "solid";
-export type RigFontFamily = "excalidraw" | "sans" | "mono";
-export type RigRoughKind = "rect" | "diamond" | "ellipse" | "line" | "arrow";
-export type RigPoint = readonly [number, number, number];
 
 export interface RigStyle {
   /** Radians, clockwise, around the shape's own bounds center. */
   readonly rotation?: number;
   readonly color?: string;
   readonly strokeWidth?: number;
-  readonly fillStyle?: RigFillStyle;
+  readonly fillStyle?: FillStyle;
   readonly opacity?: number;
 }
 
 /** Toolbar style patch: `fillStyle` lands only on closed shapes and `fontFamily` only on text. */
 export interface RigStylePatch extends RigStyle {
-  readonly fontFamily?: RigFontFamily;
+  readonly fontFamily?: TextFontFamily;
 }
 
 interface RigShapeBase extends RigStyle {
@@ -40,19 +32,18 @@ interface RigShapeBase extends RigStyle {
   readonly seed: number;
 }
 
-export type RigStrokeShape = RigShapeBase & { readonly kind: "stroke"; readonly points: readonly RigPoint[]; readonly size: number };
+export type RigStrokeShape = RigShapeBase & { readonly kind: "stroke"; readonly points: readonly InkPoint[]; readonly size: number };
 export type RigRoughShape = RigShapeBase & {
-  readonly kind: RigRoughKind;
+  readonly kind: RoughKind;
   readonly x1: number;
   readonly y1: number;
   readonly x2: number;
   readonly y2: number;
-  readonly fill?: boolean;
   /** Line / arrow only: quadratic Bezier control point. */
   readonly curve?: Point;
-  readonly routing?: RigLineRouting;
+  readonly routing?: LineRouting;
   /** Line / arrow only: absent means `sketchy`. */
-  readonly strokeStyle?: "smooth" | "sketchy";
+  readonly strokeStyle?: ArrowStyle;
 };
 export type RigTextShape = RigShapeBase & {
   readonly kind: "text";
@@ -61,7 +52,7 @@ export type RigTextShape = RigShapeBase & {
   readonly text: string;
   readonly size: number;
   /** Absent means `excalidraw`. */
-  readonly fontFamily?: RigFontFamily;
+  readonly fontFamily?: TextFontFamily;
 };
 export type RigShape = RigStrokeShape | RigRoughShape | RigTextShape;
 export type RigLineShape = RigRoughShape & { readonly kind: "line" | "arrow" };
@@ -128,7 +119,7 @@ function unionInto(acc: { minX: number; minY: number; maxX: number; maxY: number
   if (b.y + b.h > acc.maxY) acc.maxY = b.y + b.h;
 }
 
-const intersects = (a: Bounds, b: Bounds): boolean => a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
+export const intersects = (a: Bounds, b: Bounds): boolean => a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
 
 export function normalizeRadians(rad: number): number {
   const r = rad % TAU;
@@ -160,16 +151,16 @@ export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch)
   return styled;
 }
 
-/** A closed shape counts as filled when its fill style is anything but "none", falling back to the legacy boolean. */
+/** A closed shape counts as filled when its fill style is anything but "none". */
 export function isFilled(s: RigShape): boolean {
   if (s.kind === "stroke" || s.kind === "text") return false;
-  return s.fillStyle !== undefined ? s.fillStyle !== "none" : s.fill === true;
+  return s.fillStyle !== undefined && s.fillStyle !== "none";
 }
 
 // ── line routing ────────────────────────────────────────────────────────────
 
 /** Effective routing: an explicit `routing` wins; a bare `curve` means curved. */
-export function lineRouting(s: RigRoughShape): RigLineRouting {
+export function lineRouting(s: RigRoughShape): LineRouting {
   if (s.routing === "elbow") return "elbow";
   if (s.routing === "straight") return "straight";
   return s.curve ? "curved" : "straight";
@@ -258,7 +249,7 @@ export function lineMidpoint(shape: RigLineShape): Point {
 export const controlThrough = (m: Point, start: Point, end: Point): Point => ({ x: 2 * m.x - 0.5 * (start.x + end.x), y: 2 * m.y - 0.5 * (start.y + end.y) });
 
 /** Switches a line's routing. Curved without a control point bows 20% of its length to the left of travel. */
-export function setLineRouting<S extends RigLineShape>(shape: S, routing: RigLineRouting): S {
+export function setLineRouting<S extends RigLineShape>(shape: S, routing: LineRouting): S {
   if (routing === "straight") return { ...shape, curve: undefined, routing: "straight" };
   if (routing === "elbow") return { ...shape, curve: undefined, routing: "elbow" };
   if (shape.curve) return { ...shape, routing: "curved" };
@@ -286,7 +277,7 @@ function quadExtent(a: number, c: number, b: number): readonly [number, number] 
 // ── bounds ──────────────────────────────────────────────────────────────────
 
 /** Average glyph advance per em by typeface, so selection boxes hug Excalifont, sans, and mono text alike. */
-const TEXT_ADVANCE: Record<RigFontFamily, number> = { excalidraw: 0.5, sans: 0.5, mono: 0.6 };
+const TEXT_ADVANCE: Record<TextFontFamily, number> = { excalidraw: 0.5, sans: 0.5, mono: 0.6 };
 const TEXT_LEADING = 1.25;
 
 /** Unrotated geometric bounds: stroke point extents, rough-shape endpoints, or the text box (baseline at `y`). */
@@ -388,7 +379,7 @@ export function lineEndpoints(shape: RigLineShape): { readonly start: Point; rea
 
 // ── hit-testing ─────────────────────────────────────────────────────────────
 
-function hitPolyline(points: readonly RigPoint[], p: Point, tol: number): boolean {
+function hitPolyline(points: readonly InkPoint[], p: Point, tol: number): boolean {
   const first = points[0];
   if (!first) return false;
   if (points.length === 1) return Math.hypot(p.x - first[0], p.y - first[1]) <= tol;
@@ -414,7 +405,7 @@ function hitPolygon(xs: readonly number[], ys: readonly number[], p: Point, tol:
   return filled && inside;
 }
 
-function hitEllipse(b: Bounds, p: Point, tol: number, filled: boolean): boolean {
+export function hitEllipse(b: Bounds, p: Point, tol: number, filled: boolean): boolean {
   const rx = Math.max(1, b.w / 2);
   const ry = Math.max(1, b.h / 2);
   const nx = (p.x - (b.x + rx)) / rx;

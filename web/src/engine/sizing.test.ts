@@ -7,7 +7,7 @@ const card = (id: string, frame: Partial<Frame> = {}, kind: Card["kind"] = "md")
   kind,
   title: id,
   rev: 1,
-  order: "a0",
+  order: 0,
   frame: { x: 0, y: 0, w: 560, h: 200, heightMode: "auto", ...frame },
 });
 const board = (cards: Card[]): Board => ({ cards, frames: [], edges: [], marks: [], ink: [], primitives: [], seq: 0 });

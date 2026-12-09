@@ -1,8 +1,8 @@
 import type { AgentPrimitive, Board, Bounds, LineRange, Mark, MarkElement, MarkNoteData, MarkTargetRef, MarkTone, Point } from "../types";
 import { MARK_TONES } from "../types";
 import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
-import { intersects, pointInPolygon, shapeBounds } from "./interaction";
-import { isLineShape, lineEndpoints, type RigLineShape } from "./rigging";
+import { pointInPolygon } from "./interaction";
+import { intersects, isLineShape, lineEndpoints, shapeBounds, type RigLineShape } from "./rigging";
 
 /** Sticky-note width in world units; Tab spawns the next note one width + `NOTE_GAP` to the right. */
 export const NOTE_W = 208;

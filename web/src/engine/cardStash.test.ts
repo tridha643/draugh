@@ -3,7 +3,7 @@ import type { Board, Card, InkShape } from "../types";
 import { hideStash, restoreStash, stashCards } from "./cardStash";
 import { resolveBindings } from "./snap";
 
-const card = (id: string, x: number): Card => ({ id, kind: "html", title: id, rev: 1, order: "a0", frame: { x, y: 0, w: 200, h: 100 } });
+const card = (id: string, x: number): Card => ({ id, kind: "html", title: id, rev: 1, order: 0, frame: { x, y: 0, w: 200, h: 100 } });
 const board = (over: Partial<Board>): Board => ({ cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0, ...over });
 const arrow: InkShape = {
   id: "a",

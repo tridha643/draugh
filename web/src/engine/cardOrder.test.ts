@@ -8,7 +8,7 @@ const card = (id: string, title: string, x: number, y = 60): Card => ({
   title,
   rev: 1,
   frame: { x, y, w: 560, h: 400 },
-  order: "a0",
+  order: 0,
 });
 
 const edge = (from: string, to: string): Edge => ({ id: `${from}->${to}`, from, to });

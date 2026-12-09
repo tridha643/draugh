@@ -12,7 +12,7 @@ const CARD: Card = {
   id: "hero",
   kind: "html",
   title: "Hero",
-  order: "a0",
+  order: 0,
   url: "http://127.0.0.1:4243/s/hero",
   frame: { x: 0, y: 0, w: 480, h: 320 },
   rev: 2,

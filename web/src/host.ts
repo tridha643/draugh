@@ -128,7 +128,3 @@ export function createDefaultRouter(): HostRouter {
     },
   };
 }
-
-export function createDefaultHost(): DraughHost {
-  return { router: createDefaultRouter() };
-}

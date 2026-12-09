@@ -24,7 +24,6 @@ describe("inkPathKey", () => {
       rect({ seed: 8 }),
       rect({ strokeWidth: 7 }),
       rect({ fillStyle: "cross-hatch" }),
-      rect({ fill: true }),
       rect({ kind: "ellipse" }),
       rect({ kind: "arrow", routing: "elbow" }),
       rect({ kind: "arrow", curve: { x: 10, y: 30 } }),

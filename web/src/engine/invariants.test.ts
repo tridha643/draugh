@@ -53,7 +53,7 @@ const pick = <T>(rng: Rng, xs: readonly T[]): T => xs[rng.int(0, xs.length - 1)]
 
 const IDS = ["a", "b", "c", "d"] as const;
 
-const card = (id: string): Card => ({ id, kind: "md", title: id, rev: 1, frame: { x: 0, y: 0, w: 100, h: 80 }, order: `a${id}` });
+const card = (id: string): Card => ({ id, kind: "md", title: id, rev: 1, frame: { x: 0, y: 0, w: 100, h: 80 }, order: 0 });
 
 const emptyBoard = (): Board => ({ cards: IDS.map(card), frames: [], edges: [], marks: [], ink: [], seq: 0 });
 
