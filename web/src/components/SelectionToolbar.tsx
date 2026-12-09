@@ -12,6 +12,7 @@ import {
 import { placeToolbar } from "../engine/toolbarPlacement";
 import type { ArrowStyle, Bounds, Edge, FillStyle, LineRouting, MarkTone, TextFontFamily } from "../types";
 import { NoteToneGroup } from "./NoteTones";
+import { TooltipBubble, useTooltipGroup } from "./Tooltip";
 
 export interface InkColorOption {
   readonly label: string;
@@ -135,12 +136,42 @@ function Glyph({ d, solid = false }: { readonly d: string; readonly solid?: bool
   );
 }
 
-function Btn({ label, pressed, onClick, children, kbd }: { readonly label: string; readonly pressed?: boolean; readonly onClick: () => void; readonly children: ReactNode; readonly kbd?: string }): ReactElement {
-  const title = kbd ? `${label}  ${kbd}` : label;
+interface BtnProps {
+  readonly label: string;
+  /** Tooltip text when it should read shorter than the accessible label. */
+  readonly tipText?: string;
+  readonly pressed?: boolean;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+  readonly kbd?: string;
+  readonly variant?: "dot" | "danger";
+}
+
+/** Toolbar button with the shared chrome tooltip: the first waits, gliding along the toolbar (or from the dock) is instant. */
+function Btn({ label, tipText = label, pressed, onClick, children, kbd, variant }: BtnProps): ReactElement {
+  const tip = useTooltipGroup();
+  const id = `rig:${label}`;
+  const show = (): void => tip.enter(id, tipText, kbd);
   return (
-    <button type="button" className="rig-tb__btn" title={title} aria-label={label} aria-pressed={pressed} onClick={onClick}>
-      {children}
-    </button>
+    <span className="rig-tb__slot">
+      <button
+        type="button"
+        className={variant ? `rig-tb__btn rig-tb__btn--${variant}` : "rig-tb__btn"}
+        aria-label={label}
+        aria-pressed={pressed}
+        onClick={() => {
+          tip.dismiss();
+          onClick();
+        }}
+        onPointerEnter={show}
+        onPointerLeave={() => tip.leave(id)}
+        onFocus={show}
+        onBlur={() => tip.leave(id)}
+      >
+        {children}
+      </button>
+      <TooltipBubble item={tip.active?.id === id ? tip.active : null} />
+    </span>
   );
 }
 
@@ -188,9 +219,9 @@ function ColorGroup({ value, onPick }: { readonly value: string | undefined; rea
   return (
     <div className="rig-tb__group" role="group" aria-label="Stroke color">
       {INK_COLORS.map((c) => (
-        <button key={c.label} type="button" className="rig-tb__btn rig-tb__btn--dot" title={c.label} aria-label={`${c.label} stroke`} aria-pressed={value === c.value} onClick={() => onPick(c.value)}>
+        <Btn key={c.label} variant="dot" label={`${c.label} stroke`} tipText={c.label} pressed={value === c.value} onClick={() => onPick(c.value)}>
           <span className="rig-tb__dot" style={{ "--dot": c.value === "currentColor" ? "var(--ink)" : c.value } as CSSProperties} />
-        </button>
+        </Btn>
       ))}
     </div>
   );
@@ -198,9 +229,9 @@ function ColorGroup({ value, onPick }: { readonly value: string | undefined; rea
 
 function DeleteBtn({ onClick }: { readonly onClick: () => void }): ReactElement {
   return (
-    <button type="button" className="rig-tb__btn rig-tb__btn--danger" title="Delete  ⌫" aria-label="Delete" onClick={onClick}>
+    <Btn variant="danger" label="Delete" kbd="⌫" onClick={onClick}>
       <Glyph d={GLYPH.delete} />
-    </button>
+    </Btn>
   );
 }
 
@@ -256,12 +287,16 @@ const CSS = `
 @starting-style { .rig-tb { opacity: 0; transform: scale(0.96); } }
 .rig-tb__group { display: flex; align-items: center; gap: 2px; }
 .rig-tb__rule { width: 1px; height: 16px; margin: 0 4px; background: var(--rule); flex: none; }
+.rig-tb__slot { position: relative; display: inline-flex; }
 .rig-tb__btn {
-  display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 4px;
+  position: relative; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 4px;
   border: 0; border-radius: var(--overlay-inner-radius, 2px); background: transparent; color: inherit; cursor: pointer;
-  transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
+  transition: transform var(--dur-press, 120ms) var(--ease-out), background-color 120ms ease, color 120ms ease;
 }
-.rig-tb__btn:active { transform: scale(0.96); transition-duration: 100ms; transition-timing-function: ease-out; }
+/* 28px to look at, 40px tall to hit; sideways it only reaches into the 2px gap, so neighbours never overlap. */
+.rig-tb__btn::after { content: ""; position: absolute; inset: -6px -1px; }
+.rig-tb__btn:active { transform: scale(var(--press-scale, 0.96)); transition-duration: var(--dur-press, 120ms); }
+.rig-tb[data-placement="below"] .dock-tooltip { bottom: auto; top: calc(100% + 8px); transform-origin: top center; }
 .rig-tb__btn[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 18%, transparent); color: var(--ink); }
 .rig-tb__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .rig-tb__btn--danger { color: var(--mark-human); }

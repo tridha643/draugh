@@ -221,6 +221,10 @@ export const paletteCss = (palette: Palette): string => {
 export const HTML_KIT_CSS = `
 html{box-sizing:border-box;scrollbar-width:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--color-text-tertiary) 45%,transparent) transparent}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--color-text-tertiary) 45%,transparent) padding-box;border:2px solid transparent;border-radius:8px}
 *,*::before,*::after{box-sizing:inherit}
 body{padding:16px;font:16px/1.6 var(--font-sans)}
 button{font:500 14px/1.4 var(--font-sans);color:var(--color-text-primary);background:none;border:0.5px solid var(--color-border-secondary);border-radius:var(--border-radius-md);padding:6px 14px;cursor:pointer}
