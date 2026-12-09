@@ -326,6 +326,7 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
     mainOrigin: urls.api,
     tailnetOnly: env.tailnetOnly,
     allowedParentOrigins: env.allowedOrigins,
+    trustProxy: env.trustProxy,
     publicRead: env.publicRead,
     verifyRenderToken: renderTokens.verify,
   });

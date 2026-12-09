@@ -103,6 +103,15 @@ function frameSource(card: Card, palette: Palette, previewSha: string | null): {
   return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette, previewSha ?? undefined) };
 }
 
+/** Strips ephemeral `?rt=` render-token expiry so board refreshes with unchanged content never reload iframes. */
+function stableCardUrlKey(url: string | undefined): string {
+  if (!url) return "";
+  const parsed = URL.parse(url, "http://desk.invalid");
+  if (!parsed) return url;
+  parsed.searchParams.delete("rt");
+  return `${parsed.origin}${parsed.pathname}${parsed.search}`;
+}
+
 interface FrameHandlers {
   readonly onHeight: (h: number) => void;
   readonly onScrollState: (top: number, max: number) => void;
@@ -188,15 +197,18 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
   }, [card.title, hydrated]);
 
   // Only content revisions (or a revision preview) reload; palette changes are pushed over postMessage instead.
+  const latestCardRef = useRef(card);
+  latestCardRef.current = card;
+  const stableUrlKey = stableCardUrlKey(card.url);
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
     if (previewSha === null) previewingCards.delete(card.id);
     else previewingCards.add(card.id);
-    const source = frameSource(card, livePalette(), previewSha);
+    const source = frameSource(latestCardRef.current, livePalette(), previewSha);
     if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
     else if (source.src) frame.src = source.src;
-  }, [card.id, card.rev, card.url, card.srcdoc, previewSha, hydrated]);
+  }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, hydrated]);
 
   return { hostRef, frameRef };
 }

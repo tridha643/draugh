@@ -3208,13 +3208,12 @@ h4.x-md__heading {
   position: fixed;
   top: 16px;
   left: 16px;
-  bottom: calc(var(--hud-side-bottom) + 48px);
+  bottom: calc(var(--hud-side-bottom) + 52px);
   z-index: var(--z-rail);
-  /* Same 16px inset and width as the view controls below it, so the left column shares both edges. */
-  width: 237px;
-  padding: var(--overlay-pad);
-  border: 0;
-  font: 400 13px/1.3 var(--sans);
+  width: min(272px, calc(100vw - 32px));
+  padding: 10px;
+  border: 1px solid var(--rule);
+  font: 400 13px/1.35 var(--sans);
   transition: opacity var(--dur-panel) var(--ease-out), transform var(--dur-panel) var(--ease-drawer);
 
   @starting-style {
@@ -3240,26 +3239,82 @@ h4.x-md__heading {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 4px 4px 8px 8px;
-  border-bottom: 1px solid var(--rule);
+  padding: 2px 2px 8px 6px;
 }
 .ws-brand {
   flex: 1;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.ws-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 2px 8px;
+}
+.ws-search__icon {
+  position: absolute;
+  left: 8px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--faint);
+  pointer-events: none;
+}
+.ws-search__input {
+  width: 100%;
+  height: 30px;
+  padding: 0 26px 0 28px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink);
+  font: 400 12.5px/1 var(--sans);
+  outline: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.ws-search__input::placeholder {
+  color: var(--faint);
+}
+.ws-search__input::-webkit-search-cancel-button {
+  display: none;
+}
+.ws-search__input:focus {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--rule));
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.ws-search__clear {
+  position: absolute;
+  right: 4px;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+}
+.ws-search__clear:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
 }
 .ws-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-top: 6px;
+  padding: 2px 0 8px;
   scrollbar-width: thin;
 }
-.ws-icon-btn,
-.ws-text-btn {
+.ws-icon-btn {
   display: inline-grid;
   place-items: center;
+  width: 24px;
   height: 24px;
+  padding: 0;
   border: 0;
   border-radius: var(--overlay-inner-radius);
   background: transparent;
@@ -3267,17 +3322,9 @@ h4.x-md__heading {
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.ws-icon-btn {
-  width: 24px;
-  padding: 0;
-}
-.ws-text-btn {
-  padding: 0 6px;
-  font: 400 11px/1 var(--sans);
-}
 .ws-input {
   width: 100%;
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
   border: 1px solid var(--accent);
   border-radius: var(--overlay-inner-radius);
@@ -3286,15 +3333,19 @@ h4.x-md__heading {
   font: 400 13px/1 var(--sans);
   outline: none;
 }
+.ws-project {
+  position: relative;
+}
 .ws-project + .ws-project {
-  margin-top: 6px;
+  margin-top: 10px;
 }
 .ws-project__row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   min-height: 28px;
-  padding-right: 2px;
+  padding: 0 2px;
 }
 .ws-project__toggle,
 .ws-settled__toggle {
@@ -3302,18 +3353,28 @@ h4.x-md__heading {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   height: 26px;
-  padding: 0 4px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--overlay-inner-radius);
   background: transparent;
   color: var(--soft);
-  font: 400 11px/1 var(--mono);
-  letter-spacing: 0.04em;
+  font: 500 10.5px/1 var(--mono);
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   text-align: left;
   cursor: pointer;
+}
+.ws-project__count {
+  flex: none;
+  margin-left: 2px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--faint);
+  font: 400 10px/1.2 var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 .ws-chevron {
   display: inline-grid;
@@ -3327,11 +3388,13 @@ h4.x-md__heading {
 .ws-project__actions {
   display: flex;
   align-items: center;
+  gap: 1px;
   opacity: 0;
   transition: opacity 120ms ease;
 }
 .ws-project__row:hover .ws-project__actions,
-.ws-project__row:focus-within .ws-project__actions {
+.ws-project__row:focus-within .ws-project__actions,
+.ws-project[data-menu-open] .ws-project__actions {
   opacity: 1;
 }
 .ws-boards,
@@ -3340,16 +3403,22 @@ h4.x-md__heading {
   padding: 0;
   list-style: none;
 }
+.ws-boards {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 2px;
+}
 .ws-board {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 30px;
+  min-height: 34px;
   border-radius: var(--overlay-inner-radius);
   transition: background-color 120ms ease;
 }
 .ws-board[data-editing] {
-  padding: 2px 0;
+  padding: 3px 2px;
 }
 .ws-board[data-active] {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -3358,10 +3427,10 @@ h4.x-md__heading {
   content: "";
   position: absolute;
   left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  border-radius: 1px;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
+  border-radius: 2px;
   background: var(--accent);
 }
 .ws-board__open {
@@ -3369,15 +3438,18 @@ h4.x-md__heading {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 8px 0 12px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px 0 11px;
   border: 0;
   background: transparent;
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+.ws-board[data-active] .ws-board__open {
+  font-weight: 500;
 }
 .ws-board[data-settled] .ws-board__open {
   color: var(--soft);
@@ -3386,62 +3458,169 @@ h4.x-md__heading {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
 }
 .ws-board__project {
   flex: none;
-  max-width: 84px;
+  max-width: 72px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--faint);
-  font: 400 10.5px/1 var(--mono);
+  font: 400 10px/1 var(--mono);
+}
+/* Fixed-width tail slot: count and ⋯ menu trigger swap in place without shifting or truncating the board name. */
+.ws-board__tail {
+  flex: none;
+  display: grid;
+  place-items: center end;
+  min-width: 30px;
+  padding-right: 4px;
+}
+.ws-board__tail > * {
+  grid-area: 1 / 1;
 }
 .ws-board__count {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  padding-right: 4px;
   color: var(--faint);
   font: 400 11px/1 var(--mono);
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition: opacity 110ms ease;
 }
 .ws-board__marks {
   min-width: 16px;
-  padding: 2px 4px;
-  border-radius: 8px;
+  padding: 2px 5px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--mark-human) 16%, transparent);
   color: var(--mark-human);
   text-align: center;
 }
-/* Hover swaps a board's counts for its actions, so the name keeps the row's full width otherwise. */
-.ws-board__actions {
-  display: none;
-  align-items: center;
-  padding-right: 2px;
+.ws-board__more {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease, background-color 120ms ease, color 120ms ease;
 }
-.ws-board:hover .ws-board__actions,
-.ws-board:focus-within .ws-board__actions {
-  display: flex;
+.ws-board:hover .ws-board__more,
+.ws-board:focus-within .ws-board__more,
+.ws-board[data-menu-open] .ws-board__more {
+  opacity: 1;
+  pointer-events: auto;
 }
 .ws-board:hover .ws-board__count,
-.ws-board:focus-within .ws-board__count {
-  display: none;
+.ws-board:focus-within .ws-board__count,
+.ws-board[data-menu-open] .ws-board__count {
+  opacity: 0;
+}
+.ws-menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 4px;
+  z-index: calc(var(--z-popover) + 2);
+  min-width: 148px;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-inner-radius);
+  background: var(--glass-strong);
+  box-shadow: var(--overlay-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ws-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--overlay-inner-radius) - 2px);
+  background: transparent;
+  color: var(--ink);
+  font: 400 12.5px/1 var(--sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+.ws-menu__item:hover,
+.ws-menu__item:focus-visible {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.ws-menu__item--danger {
+  color: var(--soft);
+}
+.ws-menu__item--danger:hover,
+.ws-menu__item--danger[data-armed] {
+  background: color-mix(in srgb, var(--mark-human) 16%, transparent);
+  color: var(--mark-human);
+}
+.ws-menu__item--danger[data-armed] {
+  font-weight: 500;
+}
+.ws-menu__sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--rule);
 }
 .ws-empty {
-  margin: 2px 0 4px;
-  padding: 0 12px;
+  margin: 4px 0 4px;
+  padding: 0 11px;
   color: var(--faint);
   font-size: 12px;
 }
+.ws-empty--filter {
+  padding: 16px 11px;
+  text-align: center;
+}
 .ws-settled {
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--rule);
 }
+.ws-settled__label {
+  flex: 0 1 auto;
+}
+.ws-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px 4px 2px;
+  border-top: 1px solid var(--rule);
+}
+.ws-foot__new {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  font: 450 12.5px/1 var(--sans);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ws-foot__new:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+.ws-foot__kbd {
+  padding: 2px 5px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--faint);
+  font: 400 10.5px/1 var(--mono);
+}
 @media (hover: hover) {
-  .ws-icon-btn:hover:not(:disabled),
-  .ws-text-btn:hover {
+  .ws-icon-btn:hover:not(:disabled) {
     background: color-mix(in srgb, var(--ink) 8%, transparent);
     color: var(--ink);
   }
@@ -4205,9 +4384,11 @@ button.trace-step__row:hover {
     opacity: 1;
   }
   .icon-btn,
-  .ws-icon-btn,
-  .ws-text-btn {
+  .ws-icon-btn {
     min-width: 36px;
+    min-height: 36px;
+  }
+  .ws-menu__item {
     min-height: 36px;
   }
   .ws-toggle {
@@ -4230,12 +4411,14 @@ button.trace-step__row:hover {
   .feed__item {
     min-height: 44px;
   }
-  /* Hover swaps a board's counts for its actions on desktop; on touch the open board always shows them. */
-  .ws-board[data-active] .ws-board__actions {
-    display: flex;
+  /* Hover swaps a board's count for its ⋯ menu on desktop; on touch the open board and project headers stay reachable. */
+  .ws-board[data-active] .ws-board__more,
+  .ws-project__actions {
+    opacity: 1;
+    pointer-events: auto;
   }
   .ws-board[data-active] .ws-board__count {
-    display: none;
+    opacity: 0;
   }
 }
 
