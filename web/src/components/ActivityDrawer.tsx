@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { relativeTime, snapshotLabel, type BoardSnapshot } from "../engine/activity";
 import type { DeskClient } from "../engine/boardSync";
 import { Icon } from "./icons";
+import { stagger } from "./motion";
 
 interface ActivityDrawerProps {
   readonly client: DeskClient;
@@ -11,6 +12,8 @@ interface ActivityDrawerProps {
   readonly revision: unknown;
   readonly onClose: () => void;
   readonly onRestore: (snapshot: BoardSnapshot) => Promise<void>;
+  /** Playing its exit: inert, sliding back out to the right. */
+  readonly leaving?: boolean;
 }
 
 type Feed = { readonly status: "loading" } | { readonly status: "offline" } | { readonly status: "ready"; readonly snapshots: readonly BoardSnapshot[] };
@@ -19,7 +22,7 @@ type Feed = { readonly status: "loading" } | { readonly status: "offline" } | { 
 /** Debounced saves (canvas, notes) reach the server about a second after a local edit. */
 const LOCAL_EDIT_SETTLE_MS = 1200;
 
-export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revision, onClose, onRestore }: ActivityDrawerProps): ReactElement {
+export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revision, onClose, onRestore, leaving = false }: ActivityDrawerProps): ReactElement {
   const [feed, setFeed] = useState<Feed>({ status: "loading" });
   const [restoring, setRestoring] = useState<string | null>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -66,7 +69,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
   };
 
   return (
-    <aside ref={rootRef} className="activity" data-toolbar-avoid="" data-activity-drawer="" aria-label="Board activity" onPointerDown={(e) => e.stopPropagation()}>
+    <aside ref={rootRef} className="activity" data-toolbar-avoid="" data-activity-drawer="" data-leaving={leaving || undefined} inert={leaving} aria-label="Board activity" onPointerDown={(e) => e.stopPropagation()}>
       <header className="activity__head">
         <span className="activity__title">Activity</span>
         <button type="button" className="activity__close" aria-label="Close activity" title="Close (Esc)" onClick={onClose}>
@@ -78,8 +81,8 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
       {feed.status === "ready" && feed.snapshots.length === 0 && <p className="activity__empty">No snapshots yet.</p>}
       {feed.status === "ready" && feed.snapshots.length > 0 && (
         <ol className="activity__list">
-          {feed.snapshots.map((s) => (
-            <li key={s.sha} className="activity__item" data-snapshot={s.sha} data-head={s.isHead || undefined}>
+          {feed.snapshots.map((s, i) => (
+            <li key={s.sha} className="activity__item" style={stagger(i)} data-snapshot={s.sha} data-head={s.isHead || undefined}>
               <span className="activity__label">{snapshotLabel(s.message)}</span>
               <span className="activity__meta">
                 <span>{relativeTime(s.at, now)}</span>

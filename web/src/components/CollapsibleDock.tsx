@@ -3,6 +3,8 @@ import { PALETTES, type ConnectionStatus, type Palette, type Tool } from "../typ
 import { Icon, IconButton, type IconName } from "./icons";
 import { DEFAULT_PINS, loadPins, MAX_PINS, savePins, togglePin, type PinId } from "../engine/dockPins";
 import { ALL_PINS, CORE_PINS, OverflowMenu, PIN_IDS, type OverflowAction, type PinSpec } from "./OverflowMenu";
+import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
+import { prefersReducedMotion } from "./motion";
 
 interface ToolSpec {
   readonly tool: Tool;
@@ -176,7 +178,7 @@ const KeyHint = ({ shortcut }: { readonly shortcut: string }): ReactElement | nu
 const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onTool, tip }: ToolButtonProps): ReactElement {
   const showTip = tip.active?.id === spec.tool ? tip.active : null;
   return (
-    <span className="dock-slot" data-locked={locked || undefined}>
+    <span className="dock-slot" data-dock-tool={spec.tool} data-locked={locked || undefined}>
       <IconButton
         icon={spec.icon}
         label={`${spec.label} (${spec.key})`}
@@ -216,6 +218,44 @@ const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { reado
   );
 });
 
+interface Glide {
+  target: number;
+  state: SpringState;
+  cancel: (() => void) | null;
+}
+
+/**
+ * Glides the active-tool pill to the armed tool's slot on a spring. A retarget mid-glide (tapping through tools, or a
+ * pin shifting the bar) starts from the pill's live position and velocity, so it never snaps or restarts. The first
+ * placement, keyboard switches (`instant`), and reduced motion jump straight there.
+ */
+function useToolGlide(dockRef: RefObject<HTMLDivElement | null>, pillRef: RefObject<HTMLSpanElement | null>, tool: Tool, instant: boolean): void {
+  const glideRef = useRef<Glide | null>(null);
+  useEffect(() => () => glideRef.current?.cancel?.(), []);
+  useLayoutEffect(() => {
+    const pill = pillRef.current;
+    const slot = dockRef.current?.querySelector<HTMLElement>(`[data-dock-tool="${tool}"]`);
+    if (!pill) return;
+    pill.hidden = !slot;
+    const target = slot?.offsetLeft;
+    const glide = glideRef.current;
+    if (target === undefined || target === glide?.target) return;
+    glide?.cancel?.();
+    const place = (state: SpringState): void => {
+      pill.style.transform = `translate3d(${state.position}px, 0, 0)`;
+      if (glideRef.current) glideRef.current.state = state;
+    };
+    const at: SpringState = { position: target, velocity: 0 };
+    if (!glide || instant || prefersReducedMotion()) {
+      glideRef.current = { target, state: at, cancel: null };
+      place(at);
+      return;
+    }
+    glideRef.current = { target, state: glide.state, cancel: null };
+    glideRef.current.cancel = runSpring(glide.state, target, SPRINGS.snappy, place);
+  });
+}
+
 interface CollapsibleDockProps {
   readonly tool: Tool;
   readonly onTool: (t: Tool) => void;
@@ -237,6 +277,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
   const [menuRight, setMenuRight] = useState(0);
   const anchorRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLSpanElement>(null);
   const moreRef = useRef<HTMLSpanElement>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const tip = useTooltipGroup();
@@ -247,6 +288,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
   // Whatever is armed but not on the bar shows in its own slot, so the armed tool is always visible.
   const armed = onBar ? null : current;
   const onPick = useCallback((spec: PinSpec) => (spec.tool ? onTool(spec.tool) : onAction(spec.id as OverflowAction)), [onAction, onTool]);
+  useToolGlide(dockRef, pillRef, tool, instant);
 
   // The dock grows and shrinks as tools are pinned, so the menu re-anchors to ⋮ on every commit while open.
   useLayoutEffect(() => {
@@ -260,6 +302,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
   return (
     <div ref={anchorRef} className="dock-anchor" data-instant={instant || undefined}>
       <div ref={dockRef} className={`dock${tucked ? " dock--hidden" : ""}`} role="toolbar" aria-label="Tools" aria-hidden={tucked || undefined} inert={tucked}>
+        <span ref={pillRef} className="dock-indicator" data-tone={tool === "pen" ? "pen" : undefined} aria-hidden="true" />
         {CORE_TOOLS.map((spec) => (
           <ToolButton key={spec.tool} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
         ))}
@@ -269,7 +312,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
           return <ToolButton key={pin.id} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />;
         })}
         {armed && (
-          <span className="dock-slot dock-slot--armed" data-armed-tool={armed.tool} data-locked={locked || undefined}>
+          <span className="dock-slot dock-slot--armed" data-armed-tool={armed.tool} data-dock-tool={armed.tool} data-locked={locked || undefined}>
             <IconButton
               icon={armed.icon}
               label={`${armed.label} armed`}

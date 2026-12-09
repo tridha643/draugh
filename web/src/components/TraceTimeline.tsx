@@ -4,6 +4,7 @@ import type { DeskClient } from "../engine/boardSync";
 import { groupTurns, tallyLabel, tallyTrace, type TraceStep } from "../engine/trace";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { Icon } from "./icons";
+import { stagger } from "./motion";
 
 interface TraceTimelineProps {
   readonly client: DeskClient;
@@ -13,6 +14,8 @@ interface TraceTimelineProps {
   readonly cardIds: ReadonlySet<string>;
   readonly onFocusCard: (cardId: string) => void;
   readonly onClose: () => void;
+  /** Playing its exit: inert, sliding back out to the right. */
+  readonly leaving?: boolean;
 }
 
 type Feed = { readonly status: "loading" } | { readonly status: "offline" } | { readonly status: "ready"; readonly steps: readonly TraceStep[] };
@@ -24,7 +27,7 @@ const PIN_SLACK_PX = 48;
  * Right-side Timeline drawer: the board's agent trace in order, one group per human prompt, with each step's
  * reasoning, replies, and tool calls expandable and linked to the cards they touched. Separate from git Activity.
  */
-export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds, onFocusCard, onClose }: TraceTimelineProps): ReactElement {
+export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds, onFocusCard, onClose, leaving = false }: TraceTimelineProps): ReactElement {
   const [feed, setFeed] = useState<Feed>({ status: "loading" });
   const [open, toggle] = useOpenRows();
   const listRef = useRef<HTMLDivElement>(null);
@@ -70,7 +73,7 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
   };
 
   return (
-    <aside className="activity timeline" data-toolbar-avoid="" data-timeline-drawer="" aria-label="Agent timeline" onPointerDown={(e) => e.stopPropagation()}>
+    <aside className="activity timeline" data-toolbar-avoid="" data-timeline-drawer="" data-leaving={leaving || undefined} inert={leaving} aria-label="Agent timeline" onPointerDown={(e) => e.stopPropagation()}>
       <header className="activity__head">
         <span className="activity__title">
           Timeline
@@ -89,8 +92,9 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
       )}
       {steps.length > 0 && (
         <div ref={listRef} className="timeline__list" onScroll={onScroll}>
-          {groupTurns(steps).map((turn, t) => (
-            <section key={t} className="timeline__turn">
+          {groupTurns(steps).map((turn, t, turns) => (
+            // Pinned to the newest turn at the bottom, so the stagger runs upward from it.
+            <section key={t} className="timeline__turn" style={stagger(turns.length - 1 - t)}>
               {turn.prompt && (
                 <header className="timeline__prompt">
                   <span className="timeline__who">You</span>
