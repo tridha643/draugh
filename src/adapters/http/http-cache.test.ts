@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { createLruCache, etagMatches, strongEtag } from "./http-cache.ts";
+import {
+  compressCached,
+  createLruCache,
+  etagMatches,
+  isCompressibleExt,
+  preferredEncoding,
+  strongEtag,
+  type ContentEncoding,
+} from "./http-cache.ts";
 
 const sized = (maxEntries: number, maxBytes: number) =>
   createLruCache<string, string>({ maxEntries, maxBytes }, (value) => value.length);
@@ -73,5 +82,43 @@ describe("adapters/http/http-cache etagMatches", () => {
     expect(etagMatches("*", etag)).toBe(true);
     expect(etagMatches('"abd"', etag)).toBe(false);
     expect(etagMatches('X/"abc"', etag)).toBe(false);
+  });
+});
+
+describe("adapters/http/http-cache static compression", () => {
+  it("flags compressible web asset extensions case-insensitively", () => {
+    for (const ext of [".js", ".JS", ".css", ".html", ".svg", ".json"]) expect(isCompressibleExt(ext)).toBe(true);
+    for (const ext of [".png", ".woff2", ".mp4", ".ico", ""]) expect(isCompressibleExt(ext)).toBe(false);
+  });
+
+  it("prefers br over gzip and ignores zero-quality or unknown tokens", () => {
+    expect(preferredEncoding(null)).toBeNull();
+    expect(preferredEncoding("gzip, deflate, br")).toBe("br");
+    expect(preferredEncoding("br, gzip")).toBe("br");
+    expect(preferredEncoding("gzip, deflate")).toBe("gzip");
+    expect(preferredEncoding("GZIP")).toBe("gzip");
+    expect(preferredEncoding("br;q=0, gzip;q=0.8")).toBe("gzip");
+    expect(preferredEncoding("br; q=0.0, gzip; q=0")).toBeNull();
+    expect(preferredEncoding("br;q=-0.5")).toBeNull();
+    expect(preferredEncoding("br;q=bad")).toBeNull();
+    expect(preferredEncoding("br;level=1")).toBe("br");
+    expect(preferredEncoding("br;level=1;q=0, gzip")).toBe("gzip");
+    expect(preferredEncoding("br;q=0.5")).toBe("br");
+    expect(preferredEncoding("identity, deflate, x-gzip")).toBeNull();
+  });
+
+  it("compresses and memoizes buffers independently per encoding", () => {
+    const raw = Buffer.from("export const desk = 'draugh';\n".repeat(40), "utf8");
+    const encoded: Partial<Record<ContentEncoding, Buffer>> = {};
+    const br1 = compressCached(raw, "br", encoded);
+    const br2 = compressCached(raw, "br", encoded);
+    const gz1 = compressCached(raw, "gzip", encoded);
+    const gz2 = compressCached(raw, "gzip", encoded);
+    expect(br1).toBe(br2);
+    expect(gz1).toBe(gz2);
+    expect(br1.byteLength).toBeLessThan(raw.byteLength);
+    expect(gz1.byteLength).toBeLessThan(raw.byteLength);
+    expect(brotliDecompressSync(br1).equals(raw)).toBe(true);
+    expect(gunzipSync(gz1).equals(raw)).toBe(true);
   });
 });

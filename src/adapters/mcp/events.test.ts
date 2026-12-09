@@ -113,6 +113,29 @@ describe("adapters/mcp/events events/poll", () => {
     }
   });
 
+  it("skips listMarks and snapshot when the poll batch is empty", async () => {
+    const h = harness();
+    await h.publish([makeEvent(1, { cardId: hero.id })]);
+    const listMarks = vi.spyOn(h.workspace.main, "listMarks");
+    const snapshot = vi.spyOn(h.workspace.main, "snapshot");
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: null }))?.result).toMatchObject({
+      events: [],
+      cursor: "1",
+    });
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "0" }))?.result).toMatchObject({
+      events: [],
+      cursor: "1",
+    });
+    expect(listMarks).not.toHaveBeenCalled();
+    expect(snapshot).not.toHaveBeenCalled();
+    await h.publish([humanMark(2)]);
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "1" }))?.result).toMatchObject({
+      events: [{ eventId: "main:2" }],
+    });
+    expect(listMarks).toHaveBeenCalledTimes(1);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+  });
+
   it("returns matching events after the cursor, enriched with the mark and card, skipping the caller's own", async () => {
     const h = harness();
     await h.publish([

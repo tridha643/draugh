@@ -73,6 +73,12 @@ export function postPalette(palette: Palette): void {
   for (const frame of liveFrames.values()) frame.contentWindow?.postMessage({ type: "desk:palette", palette }, "*");
 }
 
+/** Whether `borrowLiveFrame(cardId, host)` can borrow the card's live iframe synchronously right now. */
+export function canBorrowLiveFrame(cardId: string): boolean {
+  const frame = liveFrames.get(cardId);
+  return Boolean(frame && frame.parentElement && supportsMoveBefore() && !previewingCards.has(cardId));
+}
+
 /** Move a card's live iframe into `host` without reloading it. Returns a restore fn, or null when unsupported. */
 export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void) | null {
   const frame = liveFrames.get(cardId);

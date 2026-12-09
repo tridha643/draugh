@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 
 /** Bounds for an {@link LruCache}: whichever limit is hit first evicts the least recently used entries. */
 export interface LruLimits {
@@ -64,3 +65,44 @@ export const etagMatches = (header: string | null, etag: string): boolean =>
     const tag = raw.trim();
     return tag === "*" || opaqueTag(tag) === etag;
   });
+
+export type ContentEncoding = "br" | "gzip";
+
+const COMPRESSIBLE_EXTS: ReadonlySet<string> = new Set([".js", ".css", ".html", ".svg", ".json"]);
+
+/** Static web asset extensions worth compressing on the wire. */
+export const isCompressibleExt = (ext: string): boolean => COMPRESSIBLE_EXTS.has(ext.toLowerCase());
+
+const acceptsToken = (header: string, token: ContentEncoding): boolean =>
+  header
+    .toLowerCase()
+    .split(",")
+    .some((part) => {
+      const [name, ...params] = part.trim().split(";");
+      if (name?.trim() !== token) return false;
+      const quality = params.find((param) => param.trim().startsWith("q="));
+      return quality === undefined || Number(quality.trim().slice(2)) > 0;
+    });
+
+/** Prefers brotli over gzip when `Accept-Encoding` advertises it with a non-zero quality. */
+export const preferredEncoding = (header: string | null): ContentEncoding | null => {
+  if (header === null) return null;
+  if (acceptsToken(header, "br")) return "br";
+  if (acceptsToken(header, "gzip")) return "gzip";
+  return null;
+};
+
+const BROTLI_OPTS = { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 6 } };
+
+/** Compresses `bytes` with brotli or gzip, memoized per encoding on `encoded`. */
+export const compressCached = (
+  bytes: Buffer,
+  encoding: ContentEncoding,
+  encoded: Partial<Record<ContentEncoding, Buffer>>,
+): Buffer => {
+  const cached = encoded[encoding];
+  if (cached !== undefined) return cached;
+  const compressed = encoding === "br" ? brotliCompressSync(bytes, BROTLI_OPTS) : gzipSync(bytes);
+  encoded[encoding] = compressed;
+  return compressed;
+};

@@ -132,8 +132,14 @@ const parseCursor = (cursor: string | null | undefined): number | null => {
 const matches = (event: DeskEvent, name: WebhookEvent, args: EventArgs): boolean =>
   webhookEventOf(event.type) === name && (args.cardId === undefined || event.cardId === args.cardId);
 
+const EMPTY_LOOKUPS = {
+  marks: new Map<string | null, ReviewMarkDigest>(),
+  cards: new Map<string | null, CardDigest>(),
+};
+
 /** Marks and cards named by `batch`, read once each so a poll answers without follow-up fetches. */
 const lookups = async (handlers: DeskApiHandlers, batch: ReadonlyArray<DeskEvent>, caller: Caller) => {
+  if (batch.length === 0) return EMPTY_LOOKUPS;
   const marks = (await handlers.listMarks({ status: "all" }, caller)).items;
   const cards = batch.some((event) => event.cardId !== null) ? (await handlers.snapshot({}, caller)).cards : [];
   return {

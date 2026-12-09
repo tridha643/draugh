@@ -34,8 +34,7 @@ const SHADER_JS = `(() => {
     root.querySelector(".desk-shader__status pre").textContent = detail;
     showSource(true);
   };
-  const options = { preserveDrawingBuffer: true };
-  const gl = canvas.getContext("webgl2", options) || canvas.getContext("webgl", options);
+  const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
   if (!gl) return fail("WebGL is unavailable", "This browser could not create a WebGL context, so the shader source is shown instead.");
   const es3 = /^\\s*#version\\s+300\\s+es/.test(source);
   const shadertoy = /\\bmainImage\\s*\\(/.test(source);
@@ -73,15 +72,31 @@ const SHADER_JS = `(() => {
   const mouse = { x: 0, y: 0, down: false, cx: 0, cy: 0 };
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const started = performance.now();
-  const resize = () => {
+  const resize = (cssW, cssH) => {
     const dpr = Math.min(2, devicePixelRatio || 1);
-    const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
-    const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    const w = Math.max(1, Math.round((cssW ?? canvas.clientWidth) * dpr));
+    const h = Math.max(1, Math.round((cssH ?? canvas.clientHeight) * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.viewport(0, 0, w, h);
   };
+  resize();
+  let inView = true;
+  let drawn = false;
+  let rafId = 0;
+  const active = () => !document.hidden && inView;
+  const schedule = () => {
+    if (rafId === 0 && active()) rafId = requestAnimationFrame(draw);
+  };
+  const stop = () => {
+    if (rafId !== 0) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
   const draw = (now) => {
-    resize();
+    rafId = 0;
+    if (!active() && !still) return;
+    drawn = true;
     const t = still ? 0 : (now - started) / 1000;
     gl.uniform2f(u.res, canvas.width, canvas.height);
     gl.uniform1f(u.time, t);
@@ -90,9 +105,13 @@ const SHADER_JS = `(() => {
     gl.uniform1f(u.iTime, t);
     gl.uniform4f(u.iMouse, mouse.x, mouse.y, mouse.down ? mouse.cx : -mouse.cx, -mouse.cy);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (!still) requestAnimationFrame(draw);
+    if (!still) schedule();
   };
-  const redraw = () => { if (still) requestAnimationFrame(draw); };
+  const redraw = () => { if (still) schedule(); };
+  const syncVisibility = () => {
+    if (!active()) stop();
+    else if (!still || !drawn) schedule();
+  };
   const track = (event) => {
     const r = canvas.getBoundingClientRect();
     const scale = canvas.width / Math.max(1, r.width);
@@ -103,8 +122,22 @@ const SHADER_JS = `(() => {
   canvas.addEventListener("pointermove", track);
   canvas.addEventListener("pointerdown", (event) => { track(event); mouse.down = true; mouse.cx = mouse.x; mouse.cy = mouse.y; });
   addEventListener("pointerup", () => { mouse.down = false; });
-  addEventListener("resize", redraw);
-  requestAnimationFrame(draw);
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver((entries) => {
+      const box = entries && entries[0] && entries[0].contentRect;
+      resize(box ? box.width : undefined, box ? box.height : undefined);
+      redraw();
+    }).observe(canvas);
+  }
+  addEventListener("resize", () => { resize(); redraw(); });
+  if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", syncVisibility);
+  if (typeof IntersectionObserver === "function") {
+    new IntersectionObserver((entries) => {
+      inView = entries.some((entry) => entry.isIntersecting);
+      syncVisibility();
+    }).observe(canvas);
+  }
+  schedule();
 })();`;
 
 /** JSON safe inside a `<script>` element: `<` never appears raw, so the source cannot close the tag. */

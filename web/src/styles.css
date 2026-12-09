@@ -2462,6 +2462,7 @@ h4.x-md__heading {
   justify-items: end;
 }
 .minimap__map {
+  position: relative;
   display: block;
   overflow: hidden;
   border: 1px solid var(--rule);
@@ -2471,6 +2472,10 @@ h4.x-md__heading {
   -webkit-backdrop-filter: blur(12px);
   cursor: pointer;
   touch-action: none;
+}
+.minimap__content {
+  display: block;
+  pointer-events: none;
 }
 .minimap__frame {
   fill: none;
@@ -2490,19 +2495,28 @@ h4.x-md__heading {
 }
 /* A soft lens rather than a hard box: faint ink wash, hairline rule-tinted edge, a touch of accent. */
 .minimap__view {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: visible;
+  transform-origin: 0 0;
+  will-change: transform;
+  pointer-events: all;
+  cursor: grab;
+}
+.minimap__view rect {
   fill: color-mix(in srgb, var(--ink) 6%, transparent);
   stroke: color-mix(in srgb, var(--accent) 45%, var(--rule));
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
-  pointer-events: all;
-  cursor: grab;
   transition: fill 120ms ease, stroke 120ms ease;
 }
 .minimap[data-dragging] .minimap__map,
 .minimap[data-dragging] .minimap__view {
   cursor: grabbing;
 }
-.minimap[data-dragging] .minimap__view {
+.minimap[data-dragging] .minimap__view rect {
   fill: color-mix(in srgb, var(--accent) 10%, transparent);
   stroke: color-mix(in srgb, var(--accent) 70%, var(--rule));
 }

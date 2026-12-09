@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1491,6 +1492,65 @@ describe("adapters/http/server assets and static UI", () => {
     expect((await call(base, "/", { method: "POST" })).status).toBe(404);
     expect(await rawFrom(desk.server, "127.0.0.1", "/assets/..%2F..%2Fetc%2Fpasswd")).toMatch(/^HTTP\/1\.1 404 /);
   });
+
+  it("serves brotli/gzip static assets with Vary: Accept-Encoding and skips binary files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-web-compress-"));
+    mkdirSync(join(dir, "assets"));
+    const js = "export const hello = 'draugh';\n".repeat(40);
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+    writeFileSync(join(dir, "index.html"), '<head><script src="/assets/bundle-12345678.js"></script></head>');
+    writeFileSync(join(dir, "assets", "bundle-12345678.js"), js);
+    writeFileSync(join(dir, "assets", "logo.png"), png);
+    const { base } = await harness({ webDistDir: dir, basePath: "/u/tri" });
+    const rawGet = (path: string, headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>(
+        (done, fail) => {
+          const req = httpRequest(`${base}${path}`, { method: "GET", headers }, (res) => {
+            const chunks: Array<Buffer> = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () =>
+              done({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }),
+            );
+          });
+          req.on("error", fail);
+          req.end();
+        },
+      );
+    const br = await rawGet("/u/tri/assets/bundle-12345678.js", { "accept-encoding": "gzip, br" });
+    expect(br.status).toBe(200);
+    expect(br.headers["content-encoding"]).toBe("br");
+    expect(br.headers["vary"]).toBe("Accept-Encoding");
+    expect(br.body.byteLength).toBeLessThan(Buffer.byteLength(js));
+    expect(brotliDecompressSync(br.body).toString("utf8")).toBe(js);
+    // Repeat request serves the cached brotli bytes identically.
+    const brAgain = await rawGet("/u/tri/assets/bundle-12345678.js", { "accept-encoding": "br" });
+    expect(brAgain.body.equals(br.body)).toBe(true);
+    const gz = await rawGet("/u/tri/assets/bundle-12345678.js", { "accept-encoding": "gzip" });
+    expect(gz.headers["content-encoding"]).toBe("gzip");
+    expect(gz.headers["vary"]).toBe("Accept-Encoding");
+    expect(gz.body.byteLength).toBeLessThan(Buffer.byteLength(js));
+    expect(gunzipSync(gz.body).toString("utf8")).toBe(js);
+    const plain = await rawGet("/u/tri/assets/bundle-12345678.js", { "accept-encoding": "identity" });
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(plain.headers["vary"]).toBe("Accept-Encoding");
+    expect(plain.body.toString("utf8")).toBe(js);
+    const notMod = await rawGet("/u/tri/assets/bundle-12345678.js", {
+      "accept-encoding": "br",
+      "if-none-match": String(br.headers["etag"]),
+    });
+    expect(notMod.status).toBe(304);
+    expect(notMod.headers["content-encoding"]).toBeUndefined();
+    expect(notMod.headers["vary"]).toBe("Accept-Encoding");
+    // Base-path rewritten index.html is also compressed cleanly.
+    const indexBr = await rawGet("/u/tri/", { "accept-encoding": "br" });
+    expect(indexBr.headers["content-encoding"]).toBe("br");
+    expect(brotliDecompressSync(indexBr.body).toString("utf8")).toContain('window.__DRAUGH_BASE_PATH__="/u/tri";');
+    // Binary images stay uncompressed without Vary.
+    const img = await rawGet("/u/tri/assets/logo.png", { "accept-encoding": "br, gzip" });
+    expect(img.headers["content-encoding"]).toBeUndefined();
+    expect(img.headers["vary"]).toBeUndefined();
+    expect(img.body.equals(png)).toBe(true);
+  });
 });
 
 describe("adapters/http/server workspace and boards", () => {
@@ -1677,6 +1737,43 @@ describe("adapters/http/server workspace and boards", () => {
     expect((await restore({ json: { targetSha: "abcdef1" } })).status).toBe(404);
     expect((await restore({ json: { targetSha: "HEAD" } })).status).toBe(400);
     expect((await call(base, "/v1/board/restore", { method: "POST", json: { targetSha } })).status).toBe(404);
+  });
+
+  it("caches GET /v1/board/history per (boardId, head, limit) and invalidates when head changes", async () => {
+    const { base } = await harness();
+    await createRetryFlow(base);
+    const fetchHistory = async (path: string) => {
+      const res = await call(base, path);
+      return [res.status, res.headers.get("x-desk-cache"), await res.text()] as const;
+    };
+    // Empty board (head === null): miss then hit.
+    const [, emptyFirst, emptyBody] = await fetchHistory("/v1/board/history");
+    expect([emptyFirst, JSON.parse(emptyBody)]).toEqual(["miss", { snapshots: [] }]);
+    expect(await fetchHistory("/v1/board/history")).toEqual([200, "hit", emptyBody]);
+    // Writing a card advances head and invalidates the cache.
+    expect((await putMd(base, "/v1/cards/home")).status).toBe(200);
+    expect((await putMd(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
+    const [, mainMiss, mainBody] = await fetchHistory("/v1/board/history");
+    expect(mainMiss).toBe("miss");
+    expect(await fetchHistory("/v1/board/history")).toEqual([200, "hit", mainBody]);
+    // Different limit and different board get independent entries.
+    const [, limMiss, limBody] = await fetchHistory("/v1/board/history?limit=1");
+    expect(limMiss).toBe("miss");
+    expect(await fetchHistory("/v1/board/history?limit=1")).toEqual([200, "hit", limBody]);
+    const [, flowMiss, flowBody] = await fetchHistory("/v1/board/history?board=retry-flow");
+    expect(flowMiss).toBe("miss");
+    expect(await fetchHistory("/v1/board/history?board=retry-flow")).toEqual([200, "hit", flowBody]);
+    // Another commit on main misses main while retry-flow stays warm, and distinct limits stay separate.
+    expect((await putMd(base, "/v1/cards/second")).status).toBe(200);
+    const [, mainNext, mainNextBody] = await fetchHistory("/v1/board/history");
+    expect(mainNext).toBe("miss");
+    expect(JSON.parse(mainNextBody).snapshots).toHaveLength(2);
+    const [, lim1Miss, lim1Body] = await fetchHistory("/v1/board/history?limit=1");
+    const [, lim2Miss, lim2Body] = await fetchHistory("/v1/board/history?limit=2");
+    expect([lim1Miss, lim2Miss]).toEqual(["miss", "miss"]);
+    expect(JSON.parse(lim1Body).snapshots).toHaveLength(1);
+    expect(JSON.parse(lim2Body).snapshots).toHaveLength(2);
+    expect((await fetchHistory("/v1/board/history?board=retry-flow"))[1]).toBe("hit");
   });
 
   it("keeps project and board deletes human-only and enforces write scope", async () => {
