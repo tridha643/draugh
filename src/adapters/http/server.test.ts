@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import {
   iid,
   makeCard,
   makeEvent,
+  makeFakeAssetStore,
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
@@ -21,7 +23,10 @@ import {
   cid,
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
+import { SUPPORTED_ASSET_TYPES_MESSAGE } from "../../control/assets.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
+import { AssetStoreLayer } from "../fs/assets.ts";
+import { kitSummaries } from "./surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
 import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions } from "./server.ts";
@@ -29,7 +34,10 @@ import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions }
 const SANDBOX_ORIGIN = "http://127.0.0.1:4243";
 const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
 
-interface HarnessOptions extends Partial<Pick<DeskHttpServerOptions, "assetsDir" | "webDistDir" | "tailnetOnly">> {
+interface HarnessOptions extends Partial<Pick<DeskHttpServerOptions, "webDistDir" | "tailnetOnly">> {
+  /** Real files under this directory; an in-memory asset store when omitted. */
+  readonly assetsDir?: string;
+  readonly assetBudgetBytes?: number;
   readonly cards?: ReadonlyArray<CardRecord>;
   readonly marks?: ReadonlyArray<MarkRecord>;
   readonly humans?: ReadonlyMap<string, ReturnType<typeof iid>>;
@@ -61,14 +69,17 @@ const harness = async (opts: HarnessOptions = {}) => {
     workspaceStore.layer,
   );
   const held = { count: () => 0 };
-  const { workspace } = runWorkspace(layer, () => held.count());
+  const assetLayer = opts.assetsDir === undefined ? makeFakeAssetStore().layer : AssetStoreLayer(opts.assetsDir);
+  const { workspace } = runWorkspace(layer, () => held.count(), {
+    layer: assetLayer,
+    ...(opts.assetBudgetBytes === undefined ? {} : { budgetBytes: opts.assetBudgetBytes }),
+  });
   const desk: DeskHttpServer = createDeskHttpServer({
     workspace,
     auth: Effect.runSync(Effect.provide(makeAuthHandlers, layer)),
     tailnetOnly: opts.tailnetOnly ?? true,
     sandboxOrigin: SANDBOX_ORIGIN,
     heartbeatMs: 20,
-    ...(opts.assetsDir === undefined ? {} : { assetsDir: opts.assetsDir }),
     ...(opts.webDistDir === undefined ? {} : { webDistDir: opts.webDistDir }),
   });
   held.count = desk.getHeldConnections;
@@ -142,17 +153,24 @@ const enrollAgent = async (base: string, scopes: ReadonlyArray<Scope>, name = "c
   return claimed.token;
 };
 
-/** Sends one raw HTTP/1.1 request over an in-memory socket that reports `remoteAddress`. */
-const rawFrom = async (server: Server, remoteAddress: string, path: string): Promise<string> => {
+/** Sends raw request bytes over an in-memory socket that reports `remoteAddress`. */
+const rawRequest = async (server: Server, remoteAddress: string, request: string): Promise<string> => {
   const [socket, client] = duplexPair();
   Object.defineProperty(socket, "remoteAddress", { value: remoteAddress });
   server.emit("connection", socket);
   client.setEncoding("utf8");
-  client.write(`GET ${path} HTTP/1.1\r\nHost: desk\r\nConnection: close\r\n\r\n`);
+  client.write(request);
   let raw = "";
   for await (const chunk of client) raw += String(chunk);
   return raw;
 };
+
+const rawFrom = (server: Server, remoteAddress: string, path: string): Promise<string> =>
+  rawRequest(server, remoteAddress, `GET ${path} HTTP/1.1\r\nHost: desk\r\nConnection: close\r\n\r\n`);
+
+/** A loopback `GET` with exactly these header lines, so tests control `Host` and proxy headers. */
+const rawGet = (server: Server, path: string, headers: ReadonlyArray<string>): Promise<string> =>
+  rawRequest(server, "127.0.0.1", [`GET ${path} HTTP/1.0`, ...headers, "", ""].join("\r\n"));
 
 const readUntil = async (res: Response, needle: string): Promise<string> => {
   const reader = res.body?.getReader();
@@ -179,6 +197,50 @@ describe("adapters/http/server public routes", () => {
     expect(guide.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
     expect(await guide.text()).toContain("## Built-in kit");
     expect(await body(await call(base, "/v1/openapi.json"))).toMatchObject({ openapi: "3.1.0" });
+    const kits = await call(base, "/v1/kits");
+    expect(kits.headers.get("content-type")).toContain("application/json");
+    expect(await body(kits)).toEqual(kitSummaries());
+  });
+
+  it("serves the agent setup snippet written against the request origin", async () => {
+    const { base } = await harness();
+    const setup = await call(base, "/setup");
+    expect(setup.status).toBe(200);
+    expect(setup.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    const text = await setup.text();
+    expect(text).toContain("## Visual review board (Draugh)");
+    expect(text).toContain(`claude mcp add --transport http draugh ${base}/mcp`);
+    expect(text).toContain(`draugh enroll <agent>@<machine> --url $DRAUGH_URL`);
+    expect(text).toContain(`export DRAUGH_URL=${base}\n`);
+    expect(text).toContain(`curl -s ${base}/guide`);
+    expect(text).not.toContain("127.0.0.1:4242");
+  });
+
+  it("rewrites llms.txt and the guide onto the request origin", async () => {
+    const { base } = await harness();
+    const llms = await (await call(base, "/llms.txt")).text();
+    expect(llms).toContain(`Paths below are relative to ${base}. MCP clients use Streamable HTTP at ${base}/mcp`);
+    expect(llms).not.toContain("127.0.0.1:4242");
+    const guide = await (await call(base, "/guide")).text();
+    expect(guide).toContain(`relative to this Draugh's origin (\`${base}\``);
+    expect(guide).not.toContain("127.0.0.1:4242");
+  });
+
+  it("derives the origin from Host and X-Forwarded-Proto, and falls back to the default when Host is unusable", async () => {
+    const { desk } = await harness();
+    const mcpUrl = async (headers: ReadonlyArray<string>): Promise<string | undefined> =>
+      /draugh (\S+)\/mcp --header/.exec(await rawGet(desk.server, "/setup", headers))?.[1];
+
+    expect(await mcpUrl([])).toBe("http://127.0.0.1:4242");
+    expect(await mcpUrl(["Host: Desk.Tail-Net.ts.net", "X-Forwarded-Proto: HTTPS"])).toBe(
+      "https://desk.tail-net.ts.net",
+    );
+    expect(await mcpUrl(["Host: [::1]:9000"])).toBe("http://[::1]:9000");
+    expect(await mcpUrl(["Host: desk.ts.net:8443", "X-Forwarded-Proto: ftp"])).toBe("http://desk.ts.net:8443");
+    expect(await mcpUrl(["Host: evil.example/path"])).toBe("http://127.0.0.1:4242");
+    expect(await mcpUrl(["Host: user@evil.example"])).toBe("http://127.0.0.1:4242");
+    expect(await mcpUrl(["Host: evil.example?<script>"])).toBe("http://127.0.0.1:4242");
+    expect(await mcpUrl(["Host: bad host"])).toBe("http://127.0.0.1:4242");
   });
 
   it("returns a not_found envelope for unknown routes", async () => {
@@ -229,7 +291,7 @@ describe("adapters/http/server auth", () => {
     expect(
       (await call(base, "/auth/approve", { method: "POST", token, json: { userCode: "x", scopes: [] } })).status,
     ).toBe(403);
-    expect((await call(base, "/v1/marks/m1/resolve", { method: "POST", token })).status).toBe(403);
+    expect((await call(base, "/v1/palette", { method: "PUT", token, json: { palette: "night" } })).status).toBe(403);
     expect(await body(await call(base, "/auth/grants"))).toMatchObject({ grants: [{ instance: "codex@vps-1" }] });
     const revoked = await call(base, "/auth/revoke", { method: "POST", json: { instance: "codex@vps-1" } });
     expect(await body(revoked)).toEqual({ revoked: true });
@@ -350,6 +412,29 @@ describe("adapters/http/server cards", () => {
     expect(await body(await patch({ h: 200, reason: "autofit" }))).toMatchObject({ frame: { h: 500 } });
     expect((await patch({ reason: "nudge" })).status).toBe(400);
     expect(await body(await patch({ x: 3, reason: "manual" }))).toMatchObject({ frame: { x: 3, h: 500 } });
+  });
+
+  it("serves a card as portable Markdown, uncapped, linking html cards to their board's live render", async () => {
+    const long = "y".repeat(9_000);
+    const { base } = await harness({
+      cards: [
+        makeCard("notes", { kind: "md", content: `# Notes\n\n${long}` }),
+        makeCard("hero", { title: "Hero", content: "<main>hello</main>" }),
+      ],
+    });
+    const notes = await call(base, "/v1/cards/notes/markdown");
+    expect(notes.status).toBe(200);
+    expect(notes.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    expect(notes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await notes.text()).toBe(`# Notes\n\n${long}\n`);
+    expect(await (await call(base, "/v1/cards/hero/markdown")).text()).toBe(
+      `## Hero\n\n[Open live card](${SANDBOX_ORIGIN}/s/hero)\n\n> hello\n`,
+    );
+    const missing = await call(base, "/v1/cards/nope/markdown");
+    expect(missing.status).toBe(404);
+    expect(await bodyAs<ErrorBody>(missing)).toMatchObject({ error: { message: "card nope not found" } });
+    expect((await call(base, "/v1/cards/Bad%20Id/markdown")).status).toBe(400);
+    expect((await call(base, "/v1/cards/hero/markdown", { method: "POST" })).status).toBe(404);
   });
 
   it("serves raw content, PNGs, history, and validates ids", async () => {
@@ -565,6 +650,48 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     });
     const bad = await call(base, "/v1/marks", { method: "POST", json: { cardId: "hero", shapes: [{ kind: "blob" }] } });
     expect(bad.status).toBe(400);
+    expect(await body(bad)).toMatchObject({ error: { message: "mark draft failed validation" } });
+    const pinned = await call(base, "/v1/marks", {
+      method: "POST",
+      json: { cardId: "hero", text: "pinned wins", target: { ref: { kind: "card", id: "hero" } } },
+    });
+    expect(pinned.status).toBe(201);
+  });
+
+  it("long-polls GET /v1/marks?wait for undelivered marks, delivering each once and timing out empty", async () => {
+    const { base, desk } = await harness({ marks: [makeMark("m1", { seq: 1 })] });
+    const token = await enrollAgent(base, ["read"]);
+    expect(await body(await call(base, "/v1/marks?wait=5", { token }))).toMatchObject({
+      items: [{ id: "m1" }],
+      nextSeq: 1,
+    });
+    for (const wait of ["0.05", "abc", "-3", ""]) {
+      expect(await body(await call(base, `/v1/marks?wait=${wait}`, { token }))).toEqual({ items: [], nextSeq: 1 });
+    }
+    const waiting = call(base, "/v1/marks?wait=5", { token });
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
+    await call(base, "/v1/marks", {
+      method: "POST",
+      json: {
+        text: "later",
+        target: { cardId: null, x: 0, y: 0, w: 1, h: 1 },
+        anchor: { x: 0, y: 0 },
+        strokes: [],
+        shapes: [],
+      },
+    });
+    expect(await body(await waiting)).toMatchObject({ items: [{ id: "m2", text: "later" }], nextSeq: 2 });
+    expect(desk.getHeldConnections()).toBe(0);
+  });
+
+  it("releases a GET /v1/marks?wait slot as soon as the client disconnects", async () => {
+    const { base, desk } = await harness();
+    const abandoned = new AbortController();
+    const waiting = call(base, "/v1/marks?wait=30", { signal: abandoned.signal }).catch(() => null);
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
+    abandoned.abort();
+    expect(await waiting).toBeNull();
+    await expect.poll(() => desk.getHeldConnections()).toBe(0);
   });
 
   it("accepts canonical marks and runs list, crop, reply, and resolve", async () => {
@@ -582,7 +709,14 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     const { id } = await bodyAs<{ readonly id: string }>(created);
     expect(id).toMatch(/^m\d+$/);
     expect(await body(await call(base, "/v1/marks?status=open&limit=10"))).toMatchObject({ items: [{ id }] });
-    expect((await call(base, "/v1/marks?limit=500")).status).toBe(400);
+    const listed = async (query: string) =>
+      (await bodyAs<{ readonly items: ReadonlyArray<unknown> }>(await call(base, `/v1/marks?${query}`))).items;
+    expect(await listed("status=resolved")).toEqual([]);
+    expect(await listed("cardId=other")).toEqual([]);
+    expect(await listed("since=999999")).toEqual([]);
+    const tooMany = await call(base, "/v1/marks?limit=500");
+    expect(tooMany.status).toBe(400);
+    expect(await body(tooMany)).toMatchObject({ error: { message: "marks query failed validation" } });
     const crop = await call(base, `/v1/marks/${id}/crop.png`);
     expect(crop.headers.get("content-type")).toBe("image/png");
     const reply = await call(base, `/v1/marks/${id}/reply`, { method: "POST", json: { status: "working" } });
@@ -640,6 +774,66 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect("noteSize" in cleared).toBe(false);
     const token = await enrollAgent(base, ["read", "write"]);
     expect((await call(base, `/v1/marks/${id}`, { method: "PATCH", token, json: { text: "x" } })).status).toBe(403);
+  });
+
+  it("lets agents post, edit, and resolve their own cobalt notes but never human marks", async () => {
+    const { base } = await harness({ cards: [makeCard("a")] });
+    const human = await bodyAs<{ readonly id: string }>(
+      await call(base, "/v1/marks", { method: "POST", json: { text: "human", anchor: { x: 0, y: 0 } } }),
+    );
+    const token = await enrollAgent(base, ["read", "write"]);
+    const pinned = await call(base, "/v1/marks", {
+      method: "POST",
+      token,
+      json: { text: "axis clipped", target: { ref: { kind: "card", id: "a" } } },
+    });
+    expect(pinned.status).toBe(201);
+    const note = await bodyAs<{ readonly id: string }>(pinned);
+    expect(note).toMatchObject({ authorKind: "agent", target: { cardId: "a", w: 640 }, anchor: { x: 704, y: 204 } });
+    const floor = await call(base, "/v1/marks", {
+      method: "POST",
+      token,
+      json: { text: "aside", anchor: { x: 9, y: 9 } },
+    });
+    expect(await body(floor)).toMatchObject({ authorKind: "agent", target: { cardId: null, x: 9, y: 9 } });
+    const edit = { method: "PATCH", token, json: { text: "axis fixed" } } as const;
+    expect(await body(await call(base, `/v1/marks/${note.id}`, edit))).toMatchObject({ text: "axis fixed" });
+    expect((await call(base, `/v1/marks/${human.id}`, edit)).status).toBe(403);
+    expect((await call(base, `/v1/marks/${human.id}/resolve`, { method: "POST", token })).status).toBe(403);
+    const resolved = await call(base, `/v1/marks/${note.id}/resolve`, { method: "POST", token });
+    expect(await body(resolved)).toMatchObject({ status: "resolved" });
+    const humans = await bodyAs<{ readonly items: ReadonlyArray<{ readonly id: string }> }>(
+      await call(base, "/v1/marks?authorKind=human", { token }),
+    );
+    expect(humans.items.map((m) => m.id)).toEqual([human.id]);
+    expect((await call(base, "/v1/marks?authorKind=robot", { token })).status).toBe(400);
+  });
+
+  it("lays out callouts and highlights on POST /v1/canvas/annotate", async () => {
+    const { base } = await harness({ cards: [makeCard("a")] });
+    const token = await enrollAgent(base, ["read", "write"]);
+    const callout = await call(base, "/v1/canvas/annotate", {
+      method: "POST",
+      token,
+      json: { kind: "callout", target: { kind: "card", id: "a" }, text: "hot path" },
+    });
+    expect(callout.status).toBe(200);
+    expect(await body(callout)).toMatchObject({
+      annotation: { id: "an-1", kind: "callout", side: "right", shapeIds: ["an-1-label", "an-1-arrow"] },
+    });
+    const bad = await call(base, "/v1/canvas/annotate", {
+      method: "POST",
+      token,
+      json: { kind: "highlight", targets: [] },
+    });
+    expect(bad.status).toBe(400);
+    const readOnly = await enrollAgent(base, ["read"], "reader");
+    const denied = {
+      method: "POST",
+      token: readOnly,
+      json: { kind: "highlight", targets: [{ kind: "card", id: "a" }] },
+    };
+    expect((await call(base, "/v1/canvas/annotate", denied)).status).toBe(403);
   });
 
   it("deletes cards for humans with their edges: 200, 404 unknown, 403 agents", async () => {
@@ -880,7 +1074,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(22);
+    expect(listed.result.tools).toHaveLength(29);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",
@@ -992,37 +1186,42 @@ describe("adapters/http/server assets and static UI", () => {
     }
   });
 
-  it("404s assets when no assets directory is configured", async () => {
+  it("404s missing assets and names that could escape the assets directory", async () => {
     const { base } = await harness();
     expect((await call(base, "/a/shot.png")).status).toBe(404);
-    const upload = await call(base, "/v1/assets", {
-      method: "POST",
-      headers: { "content-type": "image/png" },
-      body: "x",
-    });
-    expect(upload.status).toBe(404);
-    expect(await bodyAs<ErrorBody>(upload)).toEqual({
-      error: { code: "not_found", message: "asset uploads are not configured" },
+    const escape = await call(base, "/a/..%2Fsecret.png");
+    expect(escape.status).toBe(404);
+    expect(await bodyAs<ErrorBody>(escape)).toEqual({
+      error: { code: "not_found", message: "asset ../secret.png not found" },
     });
   });
 
-  it("stores uploaded raster images and serves them back from /a/:id", async () => {
+  it("stores uploaded raster images at content-addressed ids, dedupes identical bytes, and serves them back", async () => {
     const uploads = mkdtempSync(join(tmpdir(), "desk-uploads-"));
     const { base } = await harness({ assetsDir: join(uploads, "nested") });
     const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+    const sha256 = createHash("sha256").update(png).digest("hex");
     const res = await call(base, "/v1/assets", {
       method: "POST",
       headers: { "content-type": "Image/PNG; charset=binary" },
       body: png,
     });
     expect(res.status).toBe(201);
-    const out = await bodyAs<{ id: string; url: string; mimeType: string; bytes: number }>(res);
+    const out = await bodyAs<{ url: string }>(res);
     expect(out).toEqual({
-      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      url: `/a/${out.id}.png`,
-      mimeType: "image/png",
+      id: sha256.slice(0, 32),
+      url: `/a/${sha256.slice(0, 32)}.png`,
+      contentType: "image/png",
       bytes: 11,
+      sha256,
     });
+    const again = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: png,
+    });
+    expect(await body(again)).toEqual(out);
+    expect(readdirSync(join(uploads, "nested"))).toEqual([`${sha256.slice(0, 32)}.png`]);
     const served = await call(base, out.url);
     expect(served.headers.get("content-type")).toBe("image/png");
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(png);
@@ -1032,20 +1231,72 @@ describe("adapters/http/server assets and static UI", () => {
     expect(jpeg.url).toMatch(/\.jpeg$/);
   });
 
-  it("stores uploaded JSON and JSONL traces and serves them back as attachments", async () => {
-    const { base } = await harness({ assetsDir: mkdtempSync(join(tmpdir(), "desk-trace-uploads-")) });
-    for (const [mimeType, ext, served] of [
-      ["application/json", "json", "application/json; charset=utf-8"],
-      ["application/x-ndjson", "jsonl", "application/x-ndjson; charset=utf-8"],
+  it("accepts a base64 JSON envelope and keeps a JSON body without one as a raw JSON asset", async () => {
+    const { base } = await harness();
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg'/>";
+    const envelope = await call(base, "/v1/assets", {
+      method: "POST",
+      json: { dataBase64: Buffer.from(svg).toString("base64"), filename: "Chart.SVG" },
+    });
+    expect(envelope.status).toBe(201);
+    const out = await bodyAs<{ url: string; contentType: string; bytes: number }>(envelope);
+    expect(out).toMatchObject({ url: expect.stringMatching(/^\/a\/[0-9a-f]{32}\.svg$/), contentType: "image/svg+xml" });
+    expect(out.bytes).toBe(svg.length);
+    const served = await call(base, out.url);
+    expect(served.headers.get("content-type")).toBe("image/svg+xml");
+    expect(served.headers.get("content-disposition")).toMatch(/^attachment; filename="[0-9a-f]{32}\.svg"$/);
+    expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(served.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(await served.text()).toBe(svg);
+
+    const typed = await bodyAs<{ contentType: string }>(
+      await call(base, "/v1/assets", {
+        method: "POST",
+        json: { contentType: "text/csv", dataBase64: Buffer.from("a,b\n1,2\n").toString("base64"), filename: "x.png" },
+      }),
+    );
+    expect(typed.contentType).toBe("text/csv");
+
+    const raw = await call(base, "/v1/assets", { method: "POST", json: { rows: [1, 2] } });
+    expect(raw.status).toBe(201);
+    const rawOut = await bodyAs<{ url: string; contentType: string }>(raw);
+    expect(rawOut.contentType).toBe("application/json");
+    const rawServed = await call(base, rawOut.url);
+    expect(rawServed.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(await rawServed.text()).toBe('{"rows":[1,2]}');
+
+    const bad = await call(base, "/v1/assets", {
+      method: "POST",
+      json: { contentType: "image/png", dataBase64: "@@" },
+    });
+    expect(bad.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(bad)).toEqual({
+      error: {
+        code: "bad_request",
+        message: "dataBase64 is not valid base64",
+        issues: [{ path: "dataBase64", message: "expected base64" }],
+      },
+    });
+    const untyped = await call(base, "/v1/assets", { method: "POST", json: { dataBase64: "aGk=" } });
+    expect(await bodyAs<ErrorBody>(untyped)).toMatchObject({
+      error: { issues: [{ path: "contentType", message: "unsupported asset type ''" }] },
+    });
+  });
+
+  it("serves CSV, JSONL, and NDJSON uploads as sandboxed attachments", async () => {
+    const { base } = await harness();
+    for (const [contentType, ext, served] of [
+      ["text/csv", "csv", "text/csv; charset=utf-8"],
+      ["application/x-ndjson", "ndjson", "application/x-ndjson"],
+      ["application/jsonl", "jsonl", "application/x-ndjson; charset=utf-8"],
     ] as const) {
-      const res = await call(base, "/v1/assets", { method: "POST", headers: { "content-type": mimeType }, body: "{}" });
-      expect(res.status).toBe(201);
-      const out = await bodyAs<{ id: string; url: string }>(res);
-      expect(out.url).toBe(`/a/${out.id}.${ext}`);
-      const download = await call(base, out.url);
-      expect(download.headers.get("content-type")).toBe(served);
-      expect(download.headers.get("content-disposition")).toBe(`attachment; filename="${out.id}.${ext}"`);
-      expect(await download.text()).toBe("{}");
+      const out = await bodyAs<{ url: string }>(
+        await call(base, "/v1/assets", { method: "POST", headers: { "content-type": contentType }, body: "{}\n" }),
+      );
+      expect(out.url.endsWith(`.${ext}`)).toBe(true);
+      const res = await call(base, out.url);
+      expect(res.headers.get("content-type")).toBe(served);
+      expect(res.headers.get("content-disposition")).toMatch(/^attachment/);
     }
   });
 
@@ -1063,13 +1314,8 @@ describe("adapters/http/server assets and static UI", () => {
         body: payload,
       });
       expect(res.status).toBe(201);
-      const out = await bodyAs<{ id: string; url: string; mimeType: string; bytes: number }>(res);
-      expect(out).toEqual({
-        id: expect.stringMatching(/^[0-9a-f-]{36}$/),
-        url: `/a/${out.id}.${ext}`,
-        mimeType,
-        bytes: payload.length,
-      });
+      const out = await bodyAs<{ id: string; url: string }>(res);
+      expect(out).toMatchObject({ url: `/a/${out.id}.${ext}`, contentType: mimeType, bytes: payload.length });
       const served = await call(base, out.url);
       expect(served.status).toBe(200);
       expect(served.headers.get("content-type")).toBe(mimeType);
@@ -1108,23 +1354,19 @@ describe("adapters/http/server assets and static UI", () => {
   });
 
   it("rejects unsupported, empty, and oversized uploads", async () => {
-    const { base } = await harness({ assetsDir });
-    const svg = await call(base, "/v1/assets", {
+    const { base } = await harness();
+    const html = await call(base, "/v1/assets", {
       method: "POST",
-      headers: { "content-type": "image/svg+xml" },
-      body: "<svg/>",
+      headers: { "content-type": "text/html" },
+      body: "<p>",
     });
-    expect(svg.status).toBe(400);
-    expect(await bodyAs<ErrorBody>(svg)).toMatchObject({
+    expect(html.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(html)).toEqual({
       error: {
         code: "bad_request",
-        message: "upload a PNG, JPEG, GIF, WebP, AVIF image, MP4, WebM, MOV video, or JSON / JSONL trace",
-        issues: [{ path: "content-type", message: "unsupported asset type 'image/svg+xml'" }],
+        message: SUPPORTED_ASSET_TYPES_MESSAGE,
+        issues: [{ path: "contentType", message: "unsupported asset type 'text/html'" }],
       },
-    });
-    const untyped = await call(base, "/v1/assets", { method: "POST", body: "x" });
-    expect(await bodyAs<ErrorBody>(untyped)).toMatchObject({
-      error: { issues: [{ message: "unsupported asset type 'text/plain'" }] },
     });
     const bare = await call(base, "/v1/assets", { method: "POST", body: Uint8Array.from([1]) });
     expect(await bodyAs<ErrorBody>(bare)).toMatchObject({
@@ -1146,6 +1388,34 @@ describe("adapters/http/server assets and static UI", () => {
       body: new Uint8Array(MAX_BODY_BYTES + 1),
     });
     expect(huge.status).toBe(413);
+    const hugeEnvelope = await call(base, "/v1/assets", {
+      method: "POST",
+      json: { contentType: "image/png", dataBase64: Buffer.alloc(MAX_BODY_BYTES + 3).toString("base64") },
+    });
+    expect(await bodyAs<ErrorBody>(hugeEnvelope)).toEqual({
+      error: { code: "payload_too_large", message: `asset exceeds ${MAX_BODY_BYTES} bytes` },
+    });
+  });
+
+  it("evicts unreferenced assets, least recently served first, to stay within the workspace budget", async () => {
+    const { base } = await harness({ assetBudgetBytes: 10 });
+    const upload = async (text: string) =>
+      bodyAs<{ url: string }>(
+        await call(base, "/v1/assets", { method: "POST", headers: { "content-type": "text/plain" }, body: text }),
+      );
+    const first = await upload("aaaa");
+    const second = await upload("bbbb");
+    expect((await call(base, first.url)).status).toBe(200);
+    const third = await upload("cccc");
+    expect((await call(base, second.url)).status).toBe(404);
+    expect((await call(base, first.url)).status).toBe(200);
+    expect((await call(base, third.url)).status).toBe(200);
+    const tooBig = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "x".repeat(11),
+    });
+    expect(tooBig.status).toBe(413);
   });
 
   it("requires the write scope to upload", async () => {
@@ -1164,10 +1434,18 @@ describe("adapters/http/server assets and static UI", () => {
     const { base, desk } = await harness({ webDistDir });
     const index = await call(base, "/");
     expect(index.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const frameHeaders = (res: Response): ReadonlyArray<string | null> => [
+      res.headers.get("content-security-policy"),
+      res.headers.get("x-frame-options"),
+    ];
+    expect(frameHeaders(index)).toEqual(["frame-ancestors 'self'", "SAMEORIGIN"]);
     expect(await index.text()).toContain("<title>Draugh</title>");
     const etag = index.headers.get("etag");
     expect(etag).toMatch(/^W\/"/);
-    expect((await call(base, "/", { headers: { "if-none-match": etag ?? "" } })).status).toBe(304);
+    const cached = await call(base, "/", { headers: { "if-none-match": etag ?? "" } });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get("etag")).toBe(etag);
+    expect(frameHeaders(cached)).toEqual(["frame-ancestors 'self'", "SAMEORIGIN"]);
     expect(await (await call(base, "/assets/app.js")).text()).toBe("console.log(1)");
     expect((await call(base, "/assets/missing.js")).status).toBe(404);
     expect((await call(base, "/", { method: "POST" })).status).toBe(404);
@@ -1237,13 +1515,21 @@ describe("adapters/http/server workspace and boards", () => {
     const since = await bodyAs<BoardBody>(await call(base, "/v1/board?board=retry-flow&since=0"));
     expect(since.cards).toHaveLength(2);
     expect((await call(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
+    await call(base, "/v1/cards/sketch?board=retry-flow", {
+      method: "PUT",
+      headers: { "if-none-match": "*", "idempotency-key": "k-sketch" },
+      json: { kind: "html", title: "Sketch", content: "<p>draft</p>" },
+    });
+    expect(await (await call(base, "/v1/cards/sketch/markdown?board=retry-flow")).text()).toBe(
+      `## Sketch\n\n[Open live card](${SANDBOX_ORIGIN}/s/sketch?board=retry-flow)\n\n> draft\n`,
+    );
     expect((await call(base, "/v1/cards/plan")).status).toBe(404);
     expect((await call(base, "/v1/board?board=nope")).status).toBe(404);
     expect((await call(base, "/v1/board", { headers: { "x-desk-board": "Bad Id" } })).status).toBe(404);
     expect(await body(await call(base, "/v1/workspace"))).toMatchObject({
       boards: [
         { id: "main", cardCount: 1 },
-        { id: "retry-flow", cardCount: 2 },
+        { id: "retry-flow", cardCount: 3 },
       ],
     });
   });

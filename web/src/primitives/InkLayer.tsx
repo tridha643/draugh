@@ -289,7 +289,7 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
       {marks.map((m) => {
         const box = m.note && m.status !== "resolved" ? noteTargetBounds(m, targets) : null;
         if (!box || !m.note) return null;
-        return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} className="note-leader" d={leaderPath(box, m.note)} />;
+        return <path key={`lead-${m.clientKey ?? m.id}`} data-leader-mark={m.id} data-author-kind={m.authorKind} className="note-leader" d={leaderPath(box, m.note)} />;
       })}
       {[...byCard.entries()].map(([cardId, shapes]) => (
         <g key={`card-ink-${cardId}`} data-card-ink-group={cardId}>

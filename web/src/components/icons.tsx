@@ -54,6 +54,8 @@ const PATHS = {
   back: "M9 6 L5 10 L9 14 M5 10 h10",
   tree: "M3.5 5 h4 v3.5 h-4 Z M12.5 5 h4 v3.5 h-4 Z M12.5 12 h4 v3.5 h-4 Z M7.5 6.75 h5 M10 6.75 v7 h2.5",
   search: "M9 4.5 a4.5 4.5 0 1 0 0 9 a4.5 4.5 0 1 0 0 -9 M12.4 12.4 L16 16",
+  share: "M10 12.5 V3.8 M6.8 7 L10 3.8 L13.2 7 M5 10.5 v5.5 h10 v-5.5",
+  download: "M10 3.8 v8.6 M6.8 9.2 L10 12.4 L13.2 9.2 M4.5 15.8 h11",
 } as const;
 
 export type IconName = keyof typeof PATHS;

@@ -40,6 +40,11 @@
     "guide": "node src/main.ts guide",
     "test-card": "node src/main.ts test"
   },
+  "pi": {
+    "extensions": [
+      "./extensions/draugh.js"
+    ]
+  },
   "dependencies": {
     "@gdp-ts/core": "0.1.0",
     "@pierre/diffs": "1.7.2",

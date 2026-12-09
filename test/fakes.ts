@@ -9,6 +9,7 @@ import {
   TweetId,
   baseVersionOf,
   resolveCardKits,
+  resolveCardMeta,
   toggledEdges,
   type CardRecord,
   type Edge,
@@ -24,6 +25,7 @@ import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
 import { detachRemovedTargets, type TargetScene } from "../src/domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../src/domain/sizing.ts";
 import type { TraceStep } from "../src/domain/trace.ts";
+import { AssetStore, type AssetStoreShape } from "../src/ports/assets.ts";
 import { AuthStore, type AgentGrant, type AuthStoreShape, type EnrollmentStatus } from "../src/ports/auth.ts";
 import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../src/ports/errors.ts";
@@ -164,6 +166,14 @@ const cardKitsField = (
   return kits === undefined ? {} : { kits };
 };
 
+const cardMetaField = (
+  input: Pick<CommitCardInput, "kind" | "meta">,
+  current: CardRecord | undefined,
+): { readonly meta?: NonNullable<CardRecord["meta"]> } => {
+  const meta = resolveCardMeta(input.kind, input.meta, current?.meta);
+  return meta === undefined ? {} : { meta };
+};
+
 const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<CardRecord, ConflictError> => {
   const current = state.cards.get(input.id);
   const currentVersion = current?.baseVersion ?? null;
@@ -184,6 +194,7 @@ const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<Ca
     author: input.author,
     updatedAt: FIXED_NOW,
     ...cardKitsField(input, current),
+    ...cardMetaField(input, current),
   };
   return Effect.succeed(commitRevision(state, card, input.message));
 };
@@ -279,6 +290,7 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       const revisions = state.revisions.get(id);
       return revisions === undefined ? null : revisions.toReversed().slice(0, limit).map(toCardRevision);
     }),
+  contentAt: (id, sha) => Effect.sync(() => state.revisions.get(id)?.find((r) => r.sha === sha)?.card.content ?? null),
   revertCard: (input) =>
     Effect.suspend(() => {
       const target = state.revisions.get(input.cardId)?.find((r) => r.sha === input.targetSha);
@@ -720,14 +732,67 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
   };
 };
 
+interface FakeAssetFile {
+  readonly bytes: Uint8Array;
+  accessedMs: number;
+  /** Size `list` reports, so budget tests need not allocate huge buffers. */
+  readonly size: number;
+}
+
+export interface FakeAssetStore {
+  readonly layer: Layer.Layer<AssetStore>;
+  readonly shape: AssetStoreShape;
+  readonly files: Map<string, FakeAssetFile>;
+  /** Advances on every read, touch, and write, standing in for file mtimes. */
+  readonly clock: { now: number };
+}
+
+/** In-memory asset files keyed by `<id>.<ext>` name; a seed entry may claim a larger `size` than its bytes. */
+export const makeFakeAssetStore = (
+  seed: ReadonlyArray<readonly [name: string, bytes: Uint8Array, accessedMs: number, size?: number]> = [],
+): FakeAssetStore => {
+  const files = new Map<string, FakeAssetFile>(
+    seed.map(([name, bytes, accessedMs, size = bytes.byteLength]) => [name, { bytes, accessedMs, size }]),
+  );
+  const clock = { now: Math.max(0, ...seed.map(([, , accessedMs]) => accessedMs)) };
+  const tick = (): number => {
+    clock.now += 1;
+    return clock.now;
+  };
+  const touch = (name: string): boolean => {
+    const file = files.get(name);
+    if (file !== undefined) file.accessedMs = tick();
+    return file !== undefined;
+  };
+  const shape: AssetStoreShape = {
+    read: (name) => Effect.sync(() => (touch(name) ? (files.get(name)?.bytes ?? null) : null)),
+    touch: (name) => Effect.sync(() => touch(name)),
+    list: () =>
+      Effect.sync(() => [...files].map(([name, file]) => ({ name, bytes: file.size, accessedMs: file.accessedMs }))),
+    write: (name, bytes) =>
+      Effect.sync(() => {
+        files.set(name, { bytes, accessedMs: tick(), size: bytes.byteLength });
+      }),
+    remove: (name) =>
+      Effect.sync(() => {
+        files.delete(name);
+      }),
+  };
+  return { layer: Layer.succeed(AssetStore, shape), shape, files, clock };
+};
+
 /** Workspace handlers over fake ports; closing `scope` closes every non-main board, as runtime disposal does. */
 export const runWorkspace = (
   layer: Layer.Layer<DeskPorts | WorkspaceStore>,
   getHeldConnections: () => number = () => 0,
+  assets: { readonly layer: Layer.Layer<AssetStore>; readonly budgetBytes?: number } = makeFakeAssetStore(),
 ): { readonly workspace: WorkspaceHandlers; readonly scope: EffectScope.Closeable } => {
   const scope = Effect.runSync(EffectScope.make());
   const workspace = Effect.runSync(
-    makeWorkspaceHandlers({ getHeldConnections }).pipe(EffectScope.provide(scope), Effect.provide(layer)),
+    makeWorkspaceHandlers({
+      getHeldConnections,
+      ...(assets.budgetBytes === undefined ? {} : { assetBudgetBytes: assets.budgetBytes }),
+    }).pipe(EffectScope.provide(scope), Effect.provide(Layer.merge(layer, assets.layer))),
   );
   return { workspace, scope };
 };

@@ -19,6 +19,7 @@ import {
 import type { Caller } from "../../domain/api.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
 import { ConflictError, NotFoundError } from "../../ports/errors.ts";
+import { EventBus } from "../../ports/events.ts";
 import { SERVER_INSTRUCTIONS, TOOLS, ToolError, isDeskError } from "./tools.ts";
 
 const harness = (
@@ -44,7 +45,7 @@ const harness = (
 const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
 
 describe("adapters/mcp/tools TOOLS", () => {
-  it("defines the 22 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 29 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -56,14 +57,21 @@ describe("adapters/mcp/tools TOOLS", () => {
       "revert_card",
       "ingest_x_posts",
       "list_marks",
+      "wait_for_feedback",
       "get_mark_crop",
       "ack_mark",
+      "create_note",
+      "update_note",
+      "resolve_note",
       "fork_card",
       "connect_cards",
       "read_annotations",
       "mutate_canvas",
+      "add_callout",
+      "add_highlight",
       "canvas_draw",
       "focus_viewport",
+      "upload_asset",
       "list_projects",
       "create_project",
       "create_board",
@@ -215,6 +223,98 @@ describe("adapters/mcp/tools TOOLS", () => {
       "Only humans resolve marks; use status='addressed'.",
     );
     await expect(call("ack_mark", { id: "m1", status: "resolve" }, humanCaller)).rejects.toBeInstanceOf(ToolError);
+  });
+});
+
+describe("adapters/mcp/tools agent notes and annotations", () => {
+  const other: Caller = { ...agentCaller, instance: iid("claude@mac") };
+
+  it("points agents at notes, callouts, and highlights in the server instructions", () => {
+    for (const name of ["create_note", "update_note", "resolve_note", "add_callout", "add_highlight"]) {
+      expect(SERVER_INSTRUCTIONS).toContain(name);
+    }
+    expect(SERVER_INSTRUCTIONS).toContain("never agent notes");
+  });
+
+  it("create_note pins an auto-placed cobalt note, on the floor, or to a card section", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    const pinned = await call("create_note", { text: "axis", pin: { kind: "card", id: "a" }, tone: "mist" });
+    expect(pinned.structured).toMatchObject({
+      authorKind: "agent",
+      tone: "mist",
+      target: { cardId: "a", ref: { kind: "card", id: "a" } },
+      anchor: { x: 704, y: 204 },
+    });
+    expect("element" in (pinned.structured as { target: object }).target).toBe(false);
+    const floor = await call("create_note", { text: "aside", at: { x: 3, y: 4 } });
+    expect(floor.structured).toMatchObject({ target: { cardId: null, x: 3, y: 4 }, anchor: { x: 3, y: 4 } });
+    expect("tone" in (floor.structured as object)).toBe(false);
+    const section = await call("create_note", {
+      text: "legend",
+      pin: { kind: "card", id: "a" },
+      section: { selector: "#legend", textSnippet: "Legend" },
+      at: { x: 1, y: 2 },
+    });
+    expect(section.structured).toMatchObject({
+      anchor: { x: 1, y: 2 },
+      target: { element: { selector: "#legend", tag: "", textSnippet: "Legend", outerHtmlSnippet: "" } },
+    });
+    const bare = await call("create_note", { text: "h1", pin: { kind: "card", id: "a" }, section: { selector: "h1" } });
+    expect(bare.structured).toMatchObject({ target: { element: { selector: "h1", textSnippet: "" } } });
+    for (const args of [
+      { text: "x", section: { selector: "h1" } },
+      { text: "x", pin: { kind: "frame", id: "f1" }, section: { selector: "h1" } },
+    ]) {
+      await expect(call("create_note", args)).rejects.toThrow(
+        "section needs pin {kind: 'card', id} naming the card that holds the element.",
+      );
+    }
+    await expect(call("create_note", { text: "", at: { x: 0, y: 0 } })).rejects.toThrow(/Invalid arguments/);
+    await expect(call("create_note", { text: "x", pin: { kind: "card", id: "zz" } })).rejects.toThrow(
+      "not_found: card zz not found on the board.. Call read_annotations or list_marks to find valid ids.",
+    );
+  });
+
+  it("update_note and resolve_note touch only the caller's own notes", async () => {
+    const call = harness({
+      marks: [makeMark("m1"), makeMark("m2", { authorKind: "agent", author: agentCaller.instance })],
+    });
+    const edited = await call("update_note", { id: "m2", text: "better", at: { x: 7, y: 8 }, tone: "sage" });
+    expect(edited.structured).toMatchObject({ text: "better", anchor: { x: 7, y: 8 }, tone: "sage" });
+    const kept = await call("update_note", { id: "m2", text: "again" });
+    expect(kept.structured).toMatchObject({ text: "again", anchor: { x: 7, y: 8 } });
+    await expect(call("update_note", { id: "m2", text: "x" }, other)).rejects.toThrow(
+      "Agents edit and resolve only their own notes. Reply to a human mark with ack_mark instead.",
+    );
+    await expect(call("resolve_note", { id: "m1" })).rejects.toThrow(/^forbidden: Only humans may resolve mark m1/);
+    await expect(call("update_note", { id: "m9", text: "x" })).rejects.toThrow("Mark m9 not found");
+    await expect(call("resolve_note", { id: "m9" })).rejects.toThrow("Mark m9 not found");
+    expect((await call("resolve_note", { id: "m2" })).structured).toMatchObject({ status: "resolved" });
+  });
+
+  it("list_marks filters by author kind", async () => {
+    const call = harness({ marks: [makeMark("m1"), makeMark("m2", { seq: 2, authorKind: "agent" })] });
+    const humans = await call("list_marks", { authorKind: "human" });
+    expect((humans.structured as { items: ReadonlyArray<{ id: string }> }).items.map((m) => m.id)).toEqual(["m1"]);
+  });
+
+  it("add_callout and add_highlight lay out annotations from ids", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    const callout = await call("add_callout", { target: { kind: "card", id: "a" }, text: "hot", side: "left" });
+    expect(callout.structured).toMatchObject({ annotation: { kind: "callout", side: "left" } });
+    const box = await call("add_highlight", {
+      id: "hl",
+      targets: [{ kind: "card", id: "a" }],
+      shape: "frame",
+      title: "A",
+    });
+    expect(box.structured).toMatchObject({ annotation: { id: "hl", kind: "highlight", frameIds: ["hl"] } });
+    await expect(call("add_highlight", { targets: [{ kind: "card", id: "zz" }] })).rejects.toThrow(
+      "not_found: card zz not found on the board. Call read_annotations or board_snapshot to find valid ids.",
+    );
+    await expect(call("add_callout", { target: { kind: "card", id: "zz" }, text: "x" })).rejects.toThrow(
+      "Call read_annotations or board_snapshot to find valid ids.",
+    );
   });
 });
 
@@ -412,5 +512,83 @@ describe("adapters/mcp/tools isDeskError", () => {
     expect(isDeskError(new Error("x"))).toBe(false);
     expect(isDeskError({ _tag: "SomethingElse" })).toBe(false);
     expect(isDeskError(null)).toBe(false);
+  });
+});
+
+describe("adapters/mcp/tools assets and feedback waits", () => {
+  it("points agents at wait_for_feedback and upload_asset in the server instructions", () => {
+    expect(SERVER_INSTRUCTIONS).toContain("wait_for_feedback");
+    expect(SERVER_INSTRUCTIONS).toContain("upload_asset");
+  });
+
+  it("upload_asset stores base64 bytes at a content-addressed url and dedupes re-uploads", async () => {
+    const call = harness();
+    const args = { dataBase64: Buffer.from("png!").toString("base64"), filename: "shot.png" };
+    const out = await call("upload_asset", args);
+    expect(out.structured).toMatchObject({
+      url: expect.stringMatching(/^\/a\/[0-9a-f]{32}\.png$/),
+      contentType: "image/png",
+      bytes: 4,
+    });
+    expect((await call("upload_asset", { ...args, contentType: "image/png" })).structured).toEqual(out.structured);
+    expect(TOOLS.find((t) => t.name === "upload_asset")?.annotations).toMatchObject({
+      readOnlyHint: false,
+      idempotentHint: true,
+    });
+  });
+
+  it("upload_asset explains malformed base64, unsupported types, oversized files, and missing scopes", async () => {
+    const call = harness();
+    await expect(call("upload_asset", { dataBase64: "@@", contentType: "image/png" })).rejects.toThrow(
+      "dataBase64 is not valid base64. Encode the file's bytes as standard base64 with padding.",
+    );
+    await expect(call("upload_asset", { dataBase64: "aGk=", contentType: "text/html" })).rejects.toThrow(
+      /^bad_request: upload a PNG.*Fix the arguments named in issues\[\]/,
+    );
+    await expect(
+      call("upload_asset", {
+        dataBase64: Buffer.alloc(16 * 1024 * 1024 + 1).toString("base64"),
+        contentType: "image/png",
+      }),
+    ).rejects.toThrow(/^payload_too_large: asset exceeds 16777216 bytes\. Assets are capped at 16 MiB here/);
+    const reader: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
+    await expect(call("upload_asset", { dataBase64: "aGk=", contentType: "text/plain" }, reader)).rejects.toThrow(
+      "upload_asset needs the 'write' scope",
+    );
+  });
+
+  it("wait_for_feedback returns undelivered marks once, waits 30s by default, and times out empty", async () => {
+    const bus = makeFakeEventBus();
+    const subscriptions = { count: 0 };
+    const layer = Layer.mergeAll(
+      makeFakeGitStore({ marks: [makeMark("m1", { seq: 3 })] }).layer,
+      makeFakeCapture().layer,
+      Layer.succeed(EventBus, {
+        ...bus.shape,
+        subscribe: (since, exclude) => {
+          subscriptions.count += 1;
+          return bus.shape.subscribe(since, exclude);
+        },
+      }),
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer);
+    const tool = TOOLS.find((t) => t.name === "wait_for_feedback");
+    if (tool === undefined) throw new Error("no wait_for_feedback");
+    const wait = (args: unknown) => tool.call(args, workspace, agentCaller);
+    expect((await wait({ timeoutSec: 60 })).structured).toMatchObject({ items: [{ id: "m1" }], nextSeq: 3 });
+    expect((await wait({ timeoutSec: 0.05 })).structured).toEqual({ items: [], nextSeq: 3 });
+    const waiting = wait({});
+    await expect.poll(() => subscriptions.count).toBe(2);
+    const created = await workspace.main.createMark(
+      { text: "n", target: { cardId: null, x: 0, y: 0, w: 1, h: 1 }, anchor: { x: 0, y: 0 }, strokes: [], shapes: [] },
+      humanCaller,
+    );
+    expect((await waiting).structured).toMatchObject({ items: [{ id: created.id }] });
+    await expect(wait({ timeoutSec: 61 })).rejects.toThrow(/Invalid arguments for wait_for_feedback/);
+    await expect(wait({ timeoutSec: -1 })).rejects.toThrow(/Invalid arguments for wait_for_feedback/);
+    expect(tool.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: false });
   });
 });

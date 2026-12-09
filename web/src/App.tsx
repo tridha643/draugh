@@ -34,6 +34,7 @@ import { computeTreeLayout } from "./engine/treeLayout";
 import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import {
+  agentPasteBlock,
   arrowNoteSpot,
   clearNoteSpot,
   findNote,
@@ -65,7 +66,8 @@ import {
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
 import { agentCardStates } from "./engine/agentWorking";
-import type { PickedElement } from "./engine/bridge";
+import { PROMPT_MUTE_MS, isPromptMuted, mutePrompts, promptConfirmText, promptNoteText, type PickedElement, type PromptMutes } from "./engine/bridge";
+import { writeClipboard } from "./engine/clipboard";
 import {
   applyWheel,
   cameraTransform,
@@ -182,6 +184,7 @@ import {
   resolveBoardInk,
   shapeLivesInsideCard,
   supportsSectionAnchor,
+  fitSectionShapes,
   watchListForCard,
   type CardAnchorLayout,
 } from "./engine/sectionAnchor";
@@ -931,6 +934,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       }
     }
   }, [board.cards, board.ink]);
+  // Agent-pinned section boxes carry `fitPadding` until this browser measures their element; fit and persist them once.
+  useEffect(() => {
+    const fitted = fitSectionShapes(board.ink, board.cards, anchorLayouts);
+    if (fitted.length > 0) state.fitShapes(fitted);
+  }, [board.ink, board.cards, anchorLayouts, state]);
   const anchored = useMemo(() => resolveBoardInk(board.ink, board.cards, anchorLayouts, board.frames), [board.ink, board.cards, anchorLayouts, board.frames]);
   const resolvedBoard = useMemo(() => (anchored.ink === board.ink ? board : { ...board, ink: anchored.ink }), [board, anchored.ink]);
   const resolveAndPatchAnchor = useCallback(
@@ -2757,6 +2765,52 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     s.persistNoteNow(mark.id);
   }, []);
 
+  const promptMutesRef = useRef<PromptMutes>(new Map());
+
+  /**
+   * A card script called `sendPrompt(text)`. Card content is untrusted, so nothing reaches the agent until the
+   * human confirms the exact text; a decline mutes that card's prompts so a script cannot nag with dialogs.
+   */
+  const onCardPrompt = useCallback(
+    (cardId: string, text: string) => {
+      const s = live.current.state;
+      const present = s.present();
+      const card = present.cards.find((c) => c.id === cardId);
+      const mutes = promptMutesRef.current;
+      if (!card || isPromptMuted(mutes, cardId, Date.now())) return;
+      if (!window.confirm(promptConfirmText(card.title, text))) {
+        mutePrompts(mutes, cardId, Date.now());
+        return showToast(`Prompt dismissed · muted “${card.title}” for ${PROMPT_MUTE_MS / 1000}s`);
+      }
+      const spot = clearNoteSpot({ x: card.frame.x + card.frame.w + PICKED_NOTE_DX, y: card.frame.y }, noteObstacles(present));
+      const mark: Mark = {
+        id: newId("local"),
+        label: nextMarkLabel(present.marks),
+        cardId,
+        status: "open",
+        note: { text: promptNoteText(card.title, text), ...noteOffsetAt(card.frame, spot) },
+      };
+      s.commitBoard({ ...present, marks: [...present.marks, mark] });
+      s.persistNoteNow(mark.id);
+      showToast(s.client.online ? `Sent prompt to the agent as ${mark.label}` : "Offline — prompt kept as a local note");
+    },
+    [showToast],
+  );
+
+  const onCopyForAgent = useCallback(
+    (id: string) => {
+      const present = live.current.state.present();
+      const mark = findNote(present.marks, id);
+      if (!mark) return;
+      const title = present.cards.find((c) => c.id === mark.cardId)?.title ?? null;
+      void writeClipboard(agentPasteBlock(mark, title)).then((ok) => showToast(ok ? "Copied — paste it to your agent" : "Couldn’t copy to clipboard"));
+    },
+    [showToast],
+  );
+
+  const onNotify = useCallback((text: string) => showToast(text), [showToast]);
+  const onReverted = useCallback(() => void live.current.state.refresh(), []);
+
   /** Human 1-click fork: the server places the variant and its lineage edge; SSE skips our own write, so refresh. */
   const onFork = useCallback(
     (cardId: string) => {
@@ -3143,11 +3197,14 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                   engaged={engaged === card.id}
                   inspecting={inspectId === card.id}
                   dimmed={dimOf(card.id)}
+                  client={client}
                   onExpand={setDiveId}
                   onInspect={setInspectId}
                   onPicked={onPicked}
                   onFork={onFork}
                   onEscape={onCardEscape}
+                  onPrompt={onCardPrompt}
+                  onNotify={onNotify}
                   onContentHeight={onContentHeight}
                   onAnchorLayout={onAnchorLayout}
                 />
@@ -3169,6 +3226,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                 onInput={onNoteInput}
                 onCommit={onNoteCommit}
                 onResolve={onResolve}
+                onCopyForAgent={onCopyForAgent}
                 onHeadPointerDown={onNoteHead}
                 onResizePointerDown={onNoteResize}
               />
@@ -3349,6 +3407,9 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           onNavigate={onNavigateDive}
           onClose={onCloseDive}
           onMark={onDiveMark}
+          onPrompt={onCardPrompt}
+          onNotify={onNotify}
+          onReverted={onReverted}
         />
       )}
     </div>

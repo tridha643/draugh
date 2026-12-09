@@ -155,6 +155,26 @@ describe("adapters/git/store", () => {
     expect((await run((await open(dir)).getCard(cid("welcome"))))?.kits).toEqual(["issues"]);
   });
 
+  it("persists a kind's render hints, keeps them on updates that omit them, and stores code under .code.txt", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const meta = { language: "ts", lineStart: 7, cols: 80 } as const;
+    const v1 = await run(store.commitCard(input({ kind: "code", content: "const a = 1;", meta })));
+    expect(v1.meta).toEqual({ language: "ts", lineStart: 7 });
+    expect(readFileSync(join(dir, "cards/welcome.code.txt"), "utf8")).toBe("const a = 1;");
+    const v2 = await run(
+      store.commitCard(
+        input({ kind: "code", content: "const a = 2;", baseVersion: v1.baseVersion, idempotencyKey: "k2" }),
+      ),
+    );
+    expect(v2.meta).toEqual({ language: "ts", lineStart: 7 });
+    expect((await run((await open(dir)).getCard(cid("welcome"))))?.meta).toEqual({ language: "ts", lineStart: 7 });
+    const plain = await run(
+      store.commitCard(input({ kind: "md", content: "# x", baseVersion: v2.baseVersion, idempotencyKey: "k3" })),
+    );
+    expect("meta" in plain).toBe(false);
+  });
+
   it("updates on a matching baseVersion and rejects stale or create-only writes with the current version", async () => {
     const store = await open();
     const v1 = await run(store.commitCard(input()));
@@ -358,6 +378,10 @@ describe("adapters/git/store", () => {
     expect(reverted).toMatchObject({ rev: 3, seq: 3, content: "<main>v1</main>", baseVersion: v1.baseVersion });
     expect(await run(store.revertCard(revertInput))).toEqual(reverted);
     expect((await run(store.history(cid("welcome"), 10)))?.[0]?.message).toBe(`revert welcome to ${v1Sha}`);
+
+    expect(await run(store.contentAt(cid("welcome"), v1Sha))).toBe("<main>v1</main>");
+    expect(await run(store.contentAt(cid("welcome"), "deadbeef"))).toBeNull();
+    expect(await run(store.contentAt(cid("ghost"), v1Sha))).toBeNull();
 
     const reused = await errorOf(store.revertCard({ ...revertInput, targetSha: "abcdef1" }));
     expect(reused._tag).toBe("ConflictError");

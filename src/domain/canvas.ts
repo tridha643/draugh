@@ -4,11 +4,14 @@ import type { ArrowBinding, CanvasFrame, CanvasShape, CardRecord, Point, SnapAnc
  * Server-side twin of the web canvas geometry (`web/src/engine/rigging.ts` bounds and `web/src/engine/snap.ts`
  * ports), so agent mutations land bound arrow endpoints exactly where the browser would.
  */
-export interface Bounds {
-  readonly x: number;
-  readonly y: number;
+export interface Size {
   readonly w: number;
   readonly h: number;
+}
+
+export interface Bounds extends Size {
+  readonly x: number;
+  readonly y: number;
 }
 
 type StrokeShape = Extract<CanvasShape, { kind: "stroke" }>;
@@ -42,12 +45,15 @@ export const pointsBounds = (points: ReadonlyArray<readonly [number, number]>): 
 
 const strokeBounds = (s: StrokeShape): Bounds => pointsBounds(s.points.map(([x, y]) => [x, y] as const));
 
-/** Text box with its baseline at `y`, `size * 0.5` per character and `size * 1.25` per line. */
-const textBounds = (s: TextShape): Bounds => {
-  const lines = s.text.split("\n");
+/** Width and height of `text` at `size`: `size * 0.5` per character and `size * 1.25` per line. */
+export const textExtent = (text: string, size: number): Size => {
+  const lines = text.split("\n");
   const longest = Math.max(...lines.map((l) => l.length));
-  return { x: s.x, y: s.y - s.size, w: longest * s.size * TEXT_ADVANCE, h: s.size * TEXT_LEADING * lines.length };
+  return { w: longest * size * TEXT_ADVANCE, h: size * TEXT_LEADING * lines.length };
 };
+
+/** Text box with its baseline at `y`. */
+const textBounds = (s: TextShape): Bounds => ({ x: s.x, y: s.y - s.size, ...textExtent(s.text, s.size) });
 
 /** Control point of a curved line: a bare `curve` means curved unless `routing` says straight or elbow. */
 const curveControl = (s: RoughShape): Point | null =>

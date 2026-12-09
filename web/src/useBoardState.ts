@@ -18,7 +18,7 @@ import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
 import { postPalette } from "./primitives/ArtifactCard";
-import { PALETTES, type Board, type Card, type ConnectionStatus, type Mark, type Palette, type SectionAnchor } from "./types";
+import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette, type SectionAnchor } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
@@ -252,6 +252,19 @@ export function useBoardState(
         ...h.present,
         ink: h.present.ink.map((s) => (s.id === shapeId && s.cardId === cardId ? { ...s, sectionAnchor } : s)),
       };
+      setHistory({ ...h, present: nextPresent });
+      scheduleCanvas(nextPresent);
+    },
+    [scheduleCanvas, setHistory],
+  );
+
+  /** Swaps in browser-fitted agent section boxes (and re-glues arrows bound to them) without an undo step. */
+  const fitShapes = useCallback(
+    (fitted: readonly InkShape[]) => {
+      const h = historyRef.current;
+      const byId = new Map(fitted.map((s) => [s.id, s]));
+      if (!h.present.ink.some((s) => byId.has(s.id))) return;
+      const nextPresent = resolveBindings({ ...h.present, ink: h.present.ink.map((s) => byId.get(s.id) ?? s) });
       setHistory({ ...h, present: nextPresent });
       scheduleCanvas(nextPresent);
     },
@@ -576,6 +589,7 @@ export function useBoardState(
     setDraft,
     commitBoard,
     patchShapeAnchor,
+    fitShapes,
     undo: () => step("undo"),
     redo: () => step("redo"),
     canUndo: canUndo(history),
