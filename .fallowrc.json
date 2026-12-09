@@ -33,6 +33,10 @@
       {
         "name": "extensions",
         "patterns": ["extensions/**"]
+      },
+      {
+        "name": "scripts",
+        "patterns": ["scripts/**"]
       }
     ],
     "rules": [
@@ -43,7 +47,8 @@
       { "from": "main", "allow": ["adapters", "control", "domain", "ports"] },
       { "from": "testing", "allow": ["adapters", "control", "domain", "extensions", "main", "ports"] },
       { "from": "config", "allow": [] },
-      { "from": "extensions", "allow": [] }
+      { "from": "extensions", "allow": [] },
+      { "from": "scripts", "allow": ["adapters"] }
     ],
     "coverage": {
       "requireAllFiles": true
@@ -56,7 +61,7 @@
   "mutation": {
     "runner": "vitest",
     "minScore": 100,
-    "concurrency": 8
+    "concurrency": 12
   },
   "ignorePatterns": ["tools/oxlint/anti-slop/**", "web/**", "docs/**", "examples/**"],
   "ignoreDependencies": ["@oxlint/plugins", "@gdp-ts/core", "playwright"]
