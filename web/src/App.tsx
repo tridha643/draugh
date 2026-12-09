@@ -1,5 +1,7 @@
 import { DRAWER_MAX_PX, type BoardActivity } from "./engine/workspace";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -12,16 +14,13 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
-import { ActivityDrawer } from "./components/ActivityDrawer";
-import { TraceTimeline } from "./components/TraceTimeline";
 import { AgentWorkingLayer } from "./components/AgentWorking";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
 import { SearchBar } from "./components/SearchBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
-import { DeepDiveModal } from "./components/DeepDiveModal";
 import { FrameLayer } from "./components/FrameLayer";
-import { GenerateDialog, type DialogMode } from "./components/GenerateDialog";
+import type { DialogMode } from "./components/GenerateDialog";
 import { LaserOverlay, type LaserOverlayHandle } from "./components/LaserOverlay";
 import { Minimap, type MinimapHandle } from "./components/Minimap";
 import { NoteToneBar } from "./components/NoteTones";
@@ -69,6 +68,7 @@ import { primitiveFrames } from "./engine/agentCanvas";
 import { agentCardStates } from "./engine/agentWorking";
 import { PROMPT_MUTE_MS, isPromptMuted, mutePrompts, promptConfirmText, promptNoteText, type PickedElement, type PromptMutes } from "./engine/bridge";
 import { writeClipboard } from "./engine/clipboard";
+import { createFrameBatch, type FrameClock } from "./engine/frameBatch";
 import {
   applyWheel,
   cameraTransform,
@@ -95,7 +95,6 @@ import {
   type ViewportInsets,
   type WheelLockState,
 } from "./engine/camera";
-import { mermaidCardMarkdown } from "./engine/peleMermaid";
 import { docCardId, docFileKind, docTitle, pastedDocKind, type DocKind } from "./engine/docCards";
 import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, regionMark, snippetId, snippetTitle, textToDiagramPrompt, videoCardHtml, wireframePrompt } from "./engine/generate";
 import {
@@ -153,7 +152,7 @@ import {
   type RigLineRouting,
   type RigStylePatch,
 } from "./engine/rigging";
-import { diagramToInk, type DiagramGraph } from "./engine/mermaid";
+import { diagramToInk, mermaidCardMarkdown, type DiagramGraph } from "./engine/mermaid";
 import { recognizeShape } from "./engine/shapeRecognizer";
 import {
   bindingFor,
@@ -354,6 +353,17 @@ interface TextDraft {
   readonly size?: number;
   readonly fontFamily?: TextFontFamily;
 }
+
+// Panels and dialogs open on demand, so each loads as its own chunk (GenerateDialog's carries Pele) off the first paint.
+const ActivityDrawer = lazy(() => import("./components/ActivityDrawer").then((m) => ({ default: m.ActivityDrawer })));
+const DeepDiveModal = lazy(() => import("./components/DeepDiveModal").then((m) => ({ default: m.DeepDiveModal })));
+const GenerateDialog = lazy(() => import("./components/GenerateDialog").then((m) => ({ default: m.GenerateDialog })));
+const TraceTimeline = lazy(() => import("./components/TraceTimeline").then((m) => ({ default: m.TraceTimeline })));
+
+const ANIMATION_FRAMES: FrameClock = {
+  request: (run) => requestAnimationFrame(run),
+  cancel: (handle) => cancelAnimationFrame(handle),
+};
 
 const PEN_PX = 5;
 /** Half-size of the box around a selected edge's midpoint that the edge toolbar clears. */
@@ -1164,6 +1174,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     });
     ro.observe(root);
     let wheelLock: WheelLockState = { target: null, at: 0 };
+    // Each event folds into `cameraRef` right away; the DOM write, minimap sync and settle timer run once per frame.
+    const wheelFrame = createFrameBatch(ANIMATION_FRAMES, () => applyCamera(cameraRef.current, false));
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
       const r = rootRectRef.current;
@@ -1193,11 +1205,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       const input = { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, x: e.clientX - r.left, y: e.clientY - r.top };
       focusTargetRef.current = null;
       focusVelRef.current = ZERO_GLIDE_VELOCITY;
-      applyCamera(applyWheel(cameraRef.current, input), false);
+      cameraRef.current = applyWheel(cameraRef.current, input);
+      wheelFrame.schedule();
     };
     root.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("resize", syncRect);
     return () => {
+      wheelFrame.cancel();
       ro.disconnect();
       root.removeEventListener("wheel", onWheel);
       window.removeEventListener("resize", syncRect);
@@ -1577,6 +1591,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     },
     [addLocalCard, client, ingestXUrl, revealFrame, showToast, viewCenter],
   );
+  const onDialogEmbed = useCallback((raw: string) => void embedUrl(raw), [embedUrl]);
 
   const placeDiagram = useCallback(
     (graph: DiagramGraph) => {
@@ -1601,6 +1616,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     },
     [client, showToast, viewportWorld],
   );
+  const onDialogSend = useCallback((prompt: string) => void sendTextToDiagram(prompt), [sendTextToDiagram]);
 
   const sendWireframe = useCallback(async () => {
     const { selection: cards, inkSelection: inkIds, selectedFrame: frameId, state: s } = live.current;
@@ -3410,11 +3426,15 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           <Icon name="timeline" size={16} />
         </button>
       )}
-      {timelineOpen && !state.readonly && <TraceTimeline client={state.client} rev={state.traceRev} cardIds={cardIdSet} onFocusCard={focusCard} onClose={closeTimeline} />}
-      {activityOpen && !state.readonly && <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} />}
+      <Suspense fallback={null}>
+        {timelineOpen && !state.readonly && <TraceTimeline client={state.client} rev={state.traceRev} cardIds={cardIdSet} onFocusCard={focusCard} onClose={closeTimeline} />}
+        {activityOpen && !state.readonly && <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} />}
+      </Suspense>
       {!state.readonly && <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />}
       {dialog && !state.readonly && (
-        <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onMermaidCard={placeMermaidCard} onSend={(p) => void sendTextToDiagram(p)} onEmbed={(u) => void embedUrl(u)} />
+        <Suspense fallback={null}>
+          <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onMermaidCard={placeMermaidCard} onSend={onDialogSend} onEmbed={onDialogEmbed} />
+        </Suspense>
       )}
       {toast && (
         <div key={toast.id} className="toast" role="status">
@@ -3463,21 +3483,23 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         />
       )}
       {diveCard && (
-        <DeepDiveModal
-          card={diveCard}
-          ordered={orderedCards}
-          openMarks={openMarksByCard}
-          anchoredInk={board.ink}
-          anchorLayout={anchorLayouts.get(diveCard.id)}
-          palette={state.palette}
-          client={client}
-          onNavigate={onNavigateDive}
-          onClose={onCloseDive}
-          onMark={onDiveMark}
-          onPrompt={onCardPrompt}
-          onNotify={onNotify}
-          onReverted={onReverted}
-        />
+        <Suspense fallback={null}>
+          <DeepDiveModal
+            card={diveCard}
+            ordered={orderedCards}
+            openMarks={openMarksByCard}
+            anchoredInk={board.ink}
+            anchorLayout={anchorLayouts.get(diveCard.id)}
+            palette={state.palette}
+            client={client}
+            onNavigate={onNavigateDive}
+            onClose={onCloseDive}
+            onMark={onDiveMark}
+            onPrompt={onCardPrompt}
+            onNotify={onNotify}
+            onReverted={onReverted}
+          />
+        </Suspense>
       )}
     </div>
   );
