@@ -310,10 +310,21 @@ describe("main serve, enroll, auth, ack, watch", () => {
       untilShutdown: async ({ api, sandbox }) => {
         seen["urls"] = { api, sandbox };
         seen["health"] = await (await fetch(`${api}/health`)).json();
+        seen["sandboxHealth"] = (await fetch(`${sandbox}/health`)).status;
+        seen["sandboxUnauth"] = (await fetch(`${sandbox}/s/welcome`)).status;
         seen["llms"] = (await fetch(`${api}/llms.txt`)).status;
         seen["ui"] = await (await fetch(`${api}/`)).text();
-        seen["sandbox"] = await (await fetch(`${sandbox}/s/welcome?rev=1&palette=black`)).text();
-        seen["staleRev"] = (await fetch(`${sandbox}/s/welcome?rev=99`)).status;
+        const cardUrl = async (id: string, board?: string): Promise<string> => {
+          const b = (await (await fetch(`${api}/v1/board${board ? `?board=${board}` : ""}`)).json()) as {
+            cards: ReadonlyArray<{ id: string; url: string }>;
+          };
+          const found = b.cards.find((c) => c.id === id);
+          if (!found) throw new Error(`missing card ${id}`);
+          return found.url;
+        };
+        const welcomeUrl = await cardUrl("welcome");
+        seen["sandbox"] = await (await fetch(`${welcomeUrl}&rev=1&palette=black`)).text();
+        seen["staleRev"] = (await fetch(`${welcomeUrl}&rev=99`)).status;
         await fetch(`${api}/v1/boards`, {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -336,19 +347,23 @@ describe("main serve, enroll, auth, ack, watch", () => {
         });
         const history = await (await fetch(`${api}/v1/cards/note/history?board=side`)).text();
         const [headSha, firstSha] = [...history.matchAll(/"sha":"([0-9a-f]{40})"/g)].map((match) => match[1]);
-        seen["oldRev"] = await (await fetch(`${sandbox}/s/note?board=side&rev=${firstSha}`)).text();
-        seen["headRev"] = await (await fetch(`${sandbox}/s/note?board=side&rev=${headSha}`)).text();
-        seen["unknownSha"] = (await fetch(`${sandbox}/s/note?board=side&rev=deadbeef`)).status;
+        const noteSideUrl = await cardUrl("note", "side");
+        const kittedSideUrl = await cardUrl("kitted", "side");
+        seen["oldRev"] = await (await fetch(`${noteSideUrl}&rev=${firstSha}`)).text();
+        seen["headRev"] = await (await fetch(`${noteSideUrl}&rev=${headSha}`)).text();
+        seen["unknownSha"] = (await fetch(`${noteSideUrl}&rev=deadbeef`)).status;
         await fetch(`${api}/v1/cards/term?board=side`, {
           method: "PUT",
           headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-term" },
           body: JSON.stringify({ kind: "terminal", title: "make all", content: "ok", meta: { cols: 72 } }),
         });
-        seen["termCard"] = await (await fetch(`${sandbox}/s/term?board=side`)).text();
-        seen["sideCard"] = await (await fetch(`${sandbox}/s/note?board=side`)).text();
-        seen["kittedCard"] = await (await fetch(`${sandbox}/s/kitted?board=side`)).text();
-        seen["sideOnMain"] = (await fetch(`${sandbox}/s/note`)).status;
-        seen["unknownBoard"] = (await fetch(`${sandbox}/s/welcome?board=nope`)).status;
+        const termSideUrl = await cardUrl("term", "side");
+        seen["termCard"] = await (await fetch(termSideUrl)).text();
+        seen["sideCard"] = await (await fetch(noteSideUrl)).text();
+        seen["kittedCard"] = await (await fetch(kittedSideUrl)).text();
+        const sideRt = new URL(noteSideUrl).searchParams.get("rt") ?? "";
+        seen["sideOnMain"] = (await fetch(`${sandbox}/s/note?rt=${sideRt}`)).status;
+        seen["unknownBoard"] = (await fetch(`${sandbox}/s/welcome?board=nope&rt=${sideRt}`)).status;
 
         let approve: Promise<Run> | null = null;
         const enrolled = await cli.run(["enroll", "bot@vps", "--url", `${api}/`], {
@@ -398,6 +413,8 @@ describe("main serve, enroll, auth, ack, watch", () => {
       sandbox: `http://127.0.0.1:${sandboxPort}`,
     });
     expect(seen["health"]).toMatchObject({ status: "ok", seq: 1, heldConnections: 0 });
+    expect(seen["sandboxHealth"]).toBe(200);
+    expect(seen["sandboxUnauth"]).toBe(401);
     expect(seen["llms"]).toBe(200);
     expect(seen["ui"]).toContain("<title>Draugh UI</title>");
     expect(seen["sandbox"]).toContain("Draugh is connected");
@@ -410,8 +427,8 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect(seen["kittedCard"]).toContain('<style id="desk-kits">');
     expect(seen["termCard"]).toContain('<span class="desk-term__title">make all</span>');
     expect(seen["termCard"]).toContain('<pre class="desk-term__body" style="width:72ch">');
-    expect(seen["sideOnMain"]).toBe(404);
-    expect(seen["unknownBoard"]).toBe(404);
+    expect(seen["sideOnMain"]).toBe(401);
+    expect(seen["unknownBoard"]).toBe(401);
 
     expect(seen["approve"]).toMatchObject({ code: 0 });
     const enrolled = seen["enrolled"] as Run;

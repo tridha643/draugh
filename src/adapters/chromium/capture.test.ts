@@ -15,10 +15,16 @@ import {
 import type { CaptureServiceShape } from "../../ports/capture.ts";
 import {
   cardMarkup,
+  createPooledPageRenderer,
   cropBoxOf,
+  installCaptureRouteGuard,
+  isAllowedCaptureUrl,
+  launchPlaywright,
   makeCaptureService,
   markCropMarkup,
   markOverlaySvg,
+  type CaptureBrowser,
+  type CaptureRoute,
   type PageRenderer,
   type RenderJob,
 } from "./capture.ts";
@@ -222,6 +228,171 @@ describe("adapters/chromium/capture", () => {
     expect(crop).toContain('sandbox="allow-scripts" srcdoc="&lt;!doctype html&gt;');
     expect(crop).toContain('stroke="#f43f5e"');
     expect(markCropMarkup(mark, null, "night")).not.toContain("<iframe");
+  });
+
+  it("blocks external, private-IP, metadata, and file URLs while allowing local Draugh origins and inline data", async () => {
+    const allowed = new Set(["http://127.0.0.1:4242", "http://127.0.0.1:4243"]);
+    for (const ok of [
+      "about:blank",
+      "about:srcdoc",
+      "data:image/png;base64,AA==",
+      "blob:null/123",
+      "http://127.0.0.1:4242/a/shot.png",
+      "http://127.0.0.1:4243/s/hero",
+    ]) {
+      expect(isAllowedCaptureUrl(ok, allowed)).toBe(true);
+    }
+    for (const blocked of [
+      "http://169.254.169.254/latest/meta-data/",
+      "https://evil.example/exfil.png",
+      "http://127.0.0.1:6379/",
+      "http://localhost:4242/a/shot.png",
+      "file:///etc/passwd",
+      "about:settings",
+      "ftp://127.0.0.1:4242/x",
+      "javascript:alert(1)",
+      "not a url",
+    ]) {
+      expect(isAllowedCaptureUrl(blocked, allowed)).toBe(false);
+    }
+    expect(isAllowedCaptureUrl("https://127.0.0.1:4242/a/x", new Set(["https://127.0.0.1:4242"]))).toBe(true);
+
+    const patterns: string[] = [];
+    const actions: Array<readonly [string, string]> = [];
+    let handler: ((route: CaptureRoute) => Promise<void>) | null = null;
+    await installCaptureRouteGuard(
+      {
+        route: async (pattern, fn) => {
+          patterns.push(pattern);
+          handler = fn;
+        },
+      },
+      allowed,
+    );
+    expect(patterns).toEqual(["**/*"]);
+    const fire = async (url: string): Promise<void> => {
+      await handler?.({
+        request: () => ({ url: () => url }),
+        continue: async () => void actions.push(["continue", url]),
+        abort: async (code) => void actions.push([`abort:${code ?? ""}`, url]),
+      });
+    };
+    await fire("http://127.0.0.1:4242/a/ok.png");
+    await fire("http://169.254.169.254/latest/meta-data/");
+    await fire("https://evil.example/tracker.gif");
+    expect(actions).toEqual([
+      ["continue", "http://127.0.0.1:4242/a/ok.png"],
+      ["abort:blockedbyclient", "http://169.254.169.254/latest/meta-data/"],
+      ["abort:blockedbyclient", "https://evil.example/tracker.gif"],
+    ]);
+  });
+
+  it("installs the SSRF route guard on every pooled page and recycles, resizes, and cleans up contexts", async () => {
+    const allowed = new Set(["http://127.0.0.1:4242"]);
+    const events: string[] = [];
+    let failNextSetContent = false;
+    let failNextReset = false;
+    let contextSeq = 0;
+
+    const barriers: Array<() => void> = [];
+    let resolveThree = (): void => undefined;
+    const threeWaiting = new Promise<void>((done) => {
+      resolveThree = done;
+    });
+    let holdOnSetContent = false;
+
+    const browser: CaptureBrowser = {
+      newContext: async ({ viewport, deviceScaleFactor }) => {
+        const id = ++contextSeq;
+        events.push(`newContext:${id}:${viewport.width}x${viewport.height}@${deviceScaleFactor}`);
+        return {
+          newPage: async () => ({
+            route: async (pattern, handler) => {
+              events.push(`route:${id}:${pattern}`);
+              await handler({
+                request: () => ({ url: () => "http://169.254.169.254/" }),
+                continue: async () => void events.push(`continue:${id}`),
+                abort: async (code) => void events.push(`abort:${id}:${code}`),
+              });
+            },
+            setViewportSize: async ({ width, height }) => void events.push(`resize:${id}:${width}x${height}`),
+            goto: async (url) => {
+              if (failNextReset) {
+                failNextReset = false;
+                throw new Error("reset failed");
+              }
+              events.push(`goto:${id}:${url}`);
+            },
+            setContent: async (_html, { waitUntil }) => {
+              if (failNextSetContent) {
+                failNextSetContent = false;
+                throw new Error("render boom");
+              }
+              events.push(`setContent:${id}:${waitUntil}`);
+              if (holdOnSetContent) {
+                await new Promise<void>((done) => {
+                  barriers.push(done);
+                  if (barriers.length === 3) resolveThree();
+                });
+              }
+            },
+            screenshot: async ({ type }) => {
+              events.push(`screenshot:${id}:${type}`);
+              return bytes(`shot-${id}`);
+            },
+          }),
+          clearCookies: async () => void events.push(`clearCookies:${id}`),
+          close: async () => void events.push(`close:${id}`),
+        };
+      },
+    };
+
+    const renderer = createPooledPageRenderer(browser, allowed);
+    expect(decode(await renderer.render({ html: "<p>1</p>", width: 100, height: 80 }))).toBe("shot-1");
+    // Second render reuses page 1 without resizing when dimensions match, then resizes on change.
+    expect(decode(await renderer.render({ html: "<p>2</p>", width: 100, height: 80 }))).toBe("shot-1");
+    expect(decode(await renderer.render({ html: "<p>3</p>", width: 200, height: 90 }))).toBe("shot-1");
+    expect(events).toContain("route:1:**/*");
+    expect(events).toContain("abort:1:blockedbyclient");
+    expect(events).toContain("resize:1:200x90");
+    expect(events).toContain("goto:1:about:blank");
+    expect(events).toContain("clearCookies:1");
+
+    // Failed render closes context and rethrows; failed recycle closes context cleanly.
+    failNextSetContent = true;
+    await expect(renderer.render({ html: "<p>bad</p>", width: 200, height: 90 })).rejects.toThrow("render boom");
+    expect(events).toContain("close:1");
+
+    failNextReset = true;
+    expect(decode(await renderer.render({ html: "<p>4</p>", width: 120, height: 60 }))).toBe("shot-2");
+    expect(events).toContain("close:2");
+
+    // Concurrent renders exceeding POOL_SIZE close overflow contexts once POOL_SIZE slots are already idle.
+    holdOnSetContent = true;
+    const p1 = renderer.render({ html: "<p>a</p>", width: 50, height: 50 });
+    const p2 = renderer.render({ html: "<p>b</p>", width: 50, height: 50 });
+    const p3 = renderer.render({ html: "<p>c</p>", width: 50, height: 50 });
+    await threeWaiting;
+    barriers[0]!();
+    barriers[1]!();
+    await Promise.all([p1, p2]);
+    barriers[2]!();
+    await p3;
+    expect(events.filter((e) => e.startsWith("close:")).length).toBe(3);
+
+    // launchPlaywright always launches Chromium in headless mode and binds the SSRF-guarded pooled renderer.
+    let launchOpts: { readonly headless: boolean } | null = null;
+    holdOnSetContent = false;
+    const launched = await launchPlaywright(allowed, async () => ({
+      chromium: {
+        launch: async (opts) => {
+          launchOpts = opts;
+          return browser;
+        },
+      },
+    }));
+    expect(launchOpts).toEqual({ headless: true });
+    expect(decode(await launched.render({ html: "<p>via-launch</p>", width: 64, height: 64 }))).toMatch(/^shot-/);
   });
 });
 

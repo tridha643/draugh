@@ -72,10 +72,10 @@ import {
   type TargetBoard,
   type TargetLookup,
 } from "./engine/notes";
-import { edgeId, type FocusTarget } from "./engine/boardSync";
+import { cardSandboxOrigin, edgeId, sandboxOrigin, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
 import { agentCardStates } from "./engine/agentWorking";
-import { PROMPT_MUTE_MS, findSourceFrame, isPromptMuted, parseBridgeMessage, mutePrompts, promptConfirmText, promptNoteText, type PickedElement, type PromptMutes } from "./engine/bridge";
+import { PROMPT_MUTE_MS, findTrustedSourceFrame, isPromptMuted, parseBridgeMessage, mutePrompts, promptConfirmText, promptNoteText, type PickedElement, type PromptMutes } from "./engine/bridge";
 import { writeClipboard } from "./engine/clipboard";
 import { createFrameBatch, type FrameClock } from "./engine/frameBatch";
 import { cancelGesture, createDomJournal, withoutCarried } from "./engine/gesture";
@@ -1531,7 +1531,9 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const onFrameMessage = (e: MessageEvent): void => {
       const msg = parseBridgeMessage(e.data);
       if (msg?.kind !== "wheel" && msg?.kind !== "gesture" && msg?.kind !== "key") return;
-      const frame = findSourceFrame(e.source, root.querySelectorAll("iframe"));
+      const firstCard = live.current.state.present().cards[0];
+      const expectedOrigin = firstCard ? cardSandboxOrigin(firstCard) : sandboxOrigin();
+      const frame = findTrustedSourceFrame(e, root.querySelectorAll("iframe"), expectedOrigin);
       if (!frame) return;
       if (msg.kind === "key") {
         const { phase, key, code, metaKey, ctrlKey, shiftKey, altKey } = msg;

@@ -10,8 +10,9 @@ import {
   type Palette,
 } from "../../domain/board.ts";
 import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
-import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
+import { isTailnetOrLoopbackIp, type PublicReadMode } from "../../domain/env.ts";
 import { escapeHtml } from "../../domain/views.ts";
+import type { RenderTokenScope } from "./render-token.ts";
 import {
   CARD_FONT_LINK,
   RICH_CARD_CSS,
@@ -45,14 +46,22 @@ export const CDN_ALLOWLIST = [
   "https://fonts.gstatic.com",
 ] as const;
 
+/** Unique parent origins allowed to frame `/s/:id` and exchange `postMessage` with it. */
+export const allowedParentOrigins = (
+  mainOrigin: string,
+  extraParentOrigins: ReadonlyArray<string> = [],
+): ReadonlyArray<string> => [...new Set([mainOrigin, ...extraParentOrigins])];
+
 /**
  * Opaque-origin iframe policy: inline + allowlisted CDN scripts/styles/fonts (including Tabler icons),
  * no network reads (`connect-src 'none'`), https + Draugh's main origin for `/a/:id` images and videos,
- * and nested http(s) frames for web embed cards. `sandbox allow-scripts` keeps a card opened directly in a
- * tab as isolated as it is inside the board's sandboxed iframe.
+ * nested http(s) frames for web embed cards, and `frame-ancestors` pinned to Draugh's main origin plus any
+ * explicitly configured embed host origins. `sandbox allow-scripts` keeps a card opened directly in a tab
+ * as isolated as it is inside the board's sandboxed iframe.
  */
-export const sandboxCsp = (mainOrigin: string): string => {
+export const sandboxCsp = (mainOrigin: string, extraParentOrigins: ReadonlyArray<string> = []): string => {
   const cdns = CDN_ALLOWLIST.join(" ");
+  const ancestors = allowedParentOrigins(mainOrigin, extraParentOrigins).join(" ");
   return [
     "default-src 'none'",
     `script-src 'unsafe-inline' ${cdns}`,
@@ -62,6 +71,7 @@ export const sandboxCsp = (mainOrigin: string): string => {
     `media-src https: ${mainOrigin} data: blob:`,
     "connect-src 'none'",
     "frame-src https: http:",
+    `frame-ancestors ${ancestors}`,
     "base-uri 'none'",
     "form-action 'none'",
     "sandbox allow-scripts",
@@ -121,7 +131,13 @@ const STYLE_NOISE = ["", "none", "normal", "0px"];
  */
 const BRIDGE_TEMPLATE = `(() => {
   const cardId = __CARD_ID__;
-  const post = (msg) => parent.postMessage(Object.assign({ cardId }, msg), "*");
+  const allowedOrigins = __ALLOWED_ORIGINS__;
+  let targetOrigin = allowedOrigins.length === 1 ? allowedOrigins[0] : "";
+  const post = (msg) => {
+    const payload = Object.assign({ cardId }, msg);
+    if (targetOrigin) { parent.postMessage(payload, targetOrigin); return; }
+    for (const origin of allowedOrigins) parent.postMessage(payload, origin);
+  };
   let last = 0, prev = 0, lastAt = 0, frozen = false, trailing = 0;
   const measure = () => {
     const body = document.body;
@@ -379,7 +395,8 @@ const BRIDGE_TEMPLATE = `(() => {
   addEventListener("resize", () => reportAnchors(false), { passive: true });
   addEventListener("message", (event) => {
     const data = event.data;
-    if (event.source !== parent || !data) return;
+    if (event.source !== parent || !allowedOrigins.includes(event.origin) || !data) return;
+    targetOrigin = event.origin;
     if (data.type === "desk:inspect") setInspect(Boolean(data.enabled));
     if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
       if (typeof window.scrollBy === "function") window.scrollBy(0, data.dy);
@@ -426,24 +443,35 @@ const BRIDGE_TEMPLATE = `(() => {
   else start();
 })();`;
 
-export const bridgeJs = (cardId: CardId): string => BRIDGE_TEMPLATE.replace("__CARD_ID__", JSON.stringify(cardId));
+const jsonForScript = (value: unknown): string => JSON.stringify(value).replaceAll("<", "\\u003c");
+
+export const bridgeJs = (cardId: CardId, mainOrigin: string, extraParentOrigins: ReadonlyArray<string> = []): string =>
+  BRIDGE_TEMPLATE.replace("__CARD_ID__", jsonForScript(cardId)).replace(
+    "__ALLOWED_ORIGINS__",
+    jsonForScript(allowedParentOrigins(mainOrigin, extraParentOrigins)),
+  );
+
+const PALETTE_SHEETS_JSON = jsonForScript(
+  Object.fromEntries(PALETTES.map((palette) => [palette, paletteCss(palette)])),
+);
 
 /** Live palette switch: the board posts `desk:palette` and the card swaps its `#desk-palette` sheet without reloading. */
-const buildPaletteSwitchJs = (): string => {
-  const sheets = Object.fromEntries(PALETTES.map((palette) => [palette, paletteCss(palette)]));
-  return `(() => {
-  const sheets = ${JSON.stringify(sheets).replaceAll("<", "\\u003c")};
+const PALETTE_SWITCH_TEMPLATE = `(() => {
+  const sheets = ${PALETTE_SHEETS_JSON};
+  const allowedOrigins = __ALLOWED_ORIGINS__;
   addEventListener("message", (event) => {
     const data = event.data;
-    if (event.source !== parent || !data || data.type !== "desk:palette" || !Object.hasOwn(sheets, data.palette)) return;
+    if (event.source !== parent || !allowedOrigins.includes(event.origin) || !data || data.type !== "desk:palette" || !Object.hasOwn(sheets, data.palette)) return;
     const el = document.getElementById("desk-palette");
     if (el) el.textContent = sheets[data.palette];
   });
 })();`;
-};
 
-/** Built once: every palette sheet is a constant, so each `/s/:id` document shares this script. */
-export const PALETTE_SWITCH_JS = buildPaletteSwitchJs();
+export const paletteSwitchJs = (mainOrigin: string, extraParentOrigins: ReadonlyArray<string> = []): string =>
+  PALETTE_SWITCH_TEMPLATE.replace(
+    "__ALLOWED_ORIGINS__",
+    jsonForScript(allowedParentOrigins(mainOrigin, extraParentOrigins)),
+  );
 
 export interface SandboxCard {
   readonly id: CardId;
@@ -532,6 +560,7 @@ export const renderSandboxDocument = async (
   card: SandboxCard,
   palette: Palette,
   mainOrigin: string,
+  extraParentOrigins: ReadonlyArray<string> = [],
 ): Promise<string> => {
   const head = [
     '<meta charset="utf-8">',
@@ -539,8 +568,8 @@ export const renderSandboxDocument = async (
     `<style id="desk-palette">${paletteCss(palette)}</style>`,
     htmlKitHead(card),
     richHead(card.kind),
-    `<script>${bridgeJs(card.id)}</script>`,
-    `<script>${PALETTE_SWITCH_JS}</script>`,
+    `<script>${bridgeJs(card.id, mainOrigin, extraParentOrigins)}</script>`,
+    `<script>${paletteSwitchJs(mainOrigin, extraParentOrigins)}</script>`,
   ].join("");
   const body = await cardBody(card, mainOrigin);
   if (card.kind === "html" && HTML_OPEN_RE.test(body)) return injectIntoDocument(body, head, ARROW_DEFS);
@@ -563,9 +592,16 @@ type RenderCache = LruCache<string, RenderedDocument>;
  * bytes. The JSON prefix is self-delimiting, so a change to any input, including a new revision's content,
  * yields a new key and never a stale document.
  */
-const renderKey = (card: SandboxCard, palette: Palette, mainOrigin: string): string =>
+const renderKey = (
+  card: SandboxCard,
+  palette: Palette,
+  mainOrigin: string,
+  extraParentOrigins: ReadonlyArray<string>,
+): string =>
   createHash("sha256")
-    .update(JSON.stringify([card.id, card.kind, card.title, card.kits, card.meta, palette, mainOrigin]))
+    .update(
+      JSON.stringify([card.id, card.kind, card.title, card.kits, card.meta, palette, mainOrigin, extraParentOrigins]),
+    )
     .update(card.content)
     .digest("base64url");
 
@@ -575,11 +611,12 @@ const renderCachedDocument = async (
   card: SandboxCard,
   palette: Palette,
   mainOrigin: string,
+  extraParentOrigins: ReadonlyArray<string>,
 ): Promise<readonly [RenderedDocument, CacheStatus]> => {
-  const key = renderKey(card, palette, mainOrigin);
+  const key = renderKey(card, palette, mainOrigin, extraParentOrigins);
   const cached = cache.get(key);
   if (cached !== undefined) return [cached, "hit"];
-  const body = Buffer.from(await renderSandboxDocument(card, palette, mainOrigin), "utf8");
+  const body = Buffer.from(await renderSandboxDocument(card, palette, mainOrigin, extraParentOrigins), "utf8");
   const doc: RenderedDocument = { body, etag: strongEtag(body) };
   cache.set(key, doc);
   return [doc, "miss"];
@@ -588,20 +625,34 @@ const renderCachedDocument = async (
 export interface SandboxServerDeps {
   /** Loads the card bytes at `rev` (a revision number or commit SHA), or the latest when `rev` is null. */
   readonly loadCard: (id: CardId, rev: string | null, board: BoardId) => Promise<SandboxCard | null>;
-  /** Draugh's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets. */
+  /** Draugh's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets and in `frame-ancestors`. */
   readonly mainOrigin: string;
   readonly tailnetOnly: boolean;
+  /** Additional origins explicitly allowed to frame `/s/:id` and exchange `postMessage` with it. */
+  readonly allowedParentOrigins?: ReadonlyArray<string>;
+  /** Anonymous read mode; `"off"` (default) requires a valid signed `?rt=` render token on `/s/:id`. */
+  readonly publicRead?: PublicReadMode;
+  /** Verifies `?rt=` HMAC-SHA256 render tokens when `publicRead === "off"`. */
+  readonly verifyRenderToken?: (token: string, scope: RenderTokenScope) => boolean;
 }
 
 const DEFAULT_PALETTE: Palette = "night";
 
 const parsePalette = (raw: string | null): Palette => PALETTES.find((palette) => palette === raw) ?? DEFAULT_PALETTE;
 
-const sendPlain = (res: ServerResponse, status: number, text: string): void => {
+const sendPlain = (
+  res: ServerResponse,
+  status: number,
+  text: string,
+  extraHeaders?: Readonly<Record<string, string>>,
+): void => {
   res.writeHead(status, {
     "Content-Type": "text/plain; charset=utf-8",
     "Content-Length": Buffer.byteLength(text),
     "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    ...extraHeaders,
   });
   res.end(text);
 };
@@ -613,12 +664,12 @@ interface SandboxRequest {
   readonly res: ServerResponse;
 }
 
-/** `no-cache` lets the browser keep the bytes but revalidate every load, so an edit shows up immediately. */
-const documentHeaders = (mainOrigin: string, etag: string, status: CacheStatus) => ({
-  "Content-Security-Policy": sandboxCsp(mainOrigin),
+/** `no-cache` lets the browser keep the bytes but revalidate every load; `private` when auth-gated. */
+const documentHeaders = (deps: SandboxServerDeps, etag: string, status: CacheStatus) => ({
+  "Content-Security-Policy": sandboxCsp(deps.mainOrigin, deps.allowedParentOrigins),
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
-  "Cache-Control": "no-cache",
+  "Cache-Control": (deps.publicRead ?? "off") === "off" ? "private, no-cache" : "no-cache",
   ETag: etag,
   "X-Desk-Cache": status,
 });
@@ -627,7 +678,7 @@ const sendDocument = (
   { req, res, deps }: SandboxRequest,
   [doc, status]: readonly [RenderedDocument, CacheStatus],
 ): void => {
-  const headers = documentHeaders(deps.mainOrigin, doc.etag, status);
+  const headers = documentHeaders(deps, doc.etag, status);
   if (etagMatches(req.headers["if-none-match"] ?? null, doc.etag)) {
     res.writeHead(304, headers);
     res.end();
@@ -643,16 +694,29 @@ const sendDocument = (
 
 const SANDBOX_PATH_RE = /^\/s\/(?<id>[^/]+)$/;
 
+const isAuthorizedCardRequest = (deps: SandboxServerDeps, url: URL, scope: RenderTokenScope): boolean => {
+  if ((deps.publicRead ?? "off") !== "off") return true;
+  const token = url.searchParams.get("rt");
+  return token !== null && deps.verifyRenderToken !== undefined && deps.verifyRenderToken(token, scope);
+};
+
 const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
   const { deps, cache, res } = request;
   const rawId = SANDBOX_PATH_RE.exec(url.pathname)?.groups?.["id"];
   const id = rawId === undefined ? null : parseCardId(rawId);
   const board = parseBoardId(url.searchParams.get("board") ?? DEFAULT_BOARD_ID);
   if (id === null || board === null) return sendPlain(res, 404, "not found");
-  const card = await deps.loadCard(id, url.searchParams.get("rev"), board);
+  const rev = url.searchParams.get("rev");
+  if (!isAuthorizedCardRequest(deps, url, { boardId: board, cardId: id, rev })) {
+    return sendPlain(res, 401, "unauthorized", { "Cache-Control": "no-store" });
+  }
+  const card = await deps.loadCard(id, rev, board);
   if (card === null) return sendPlain(res, 404, "card not found");
   const palette = parsePalette(url.searchParams.get("palette"));
-  sendDocument(request, await renderCachedDocument(cache, card, palette, deps.mainOrigin));
+  sendDocument(
+    request,
+    await renderCachedDocument(cache, card, palette, deps.mainOrigin, deps.allowedParentOrigins ?? []),
+  );
 };
 
 const routeSandbox = async (request: SandboxRequest): Promise<void> => {

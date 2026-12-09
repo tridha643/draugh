@@ -8,7 +8,8 @@ import { resetEngine, setEngine, type DraughHost } from "./host";
 import stylesCss from "./styles.css?inline";
 
 export type { DraughHost, HostRouter, LiveTransport, Route, ThemeTokenName, ThemeTokens } from "./host";
-export { THEME_TOKEN_NAMES, createDefaultRouter } from "./host";
+export { THEME_TOKEN_NAMES, createDefaultRouter, hostSandboxOrigin } from "./host";
+export { findTrustedSourceFrame, isTrustedBridgeEvent, isTrustedBridgeOrigin } from "./engine/bridge";
 
 export interface ViewerHandle {
   /** Unmounts React, removes the engine's shadow content, and resets the engine for the next mount. */
