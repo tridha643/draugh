@@ -222,7 +222,7 @@ All of these are opt-in; with none set, every route keeps the tailnet gate and b
 
 ### Embeddable viewer (`web/src/embed.tsx`)
 
-`mountViewer(el, host?)` renders the canvas into a shadow root on `el` and returns `{ unmount() }`. `host` (`web/src/host.ts`) carries `baseUrl`, a `HostRouter` (`get` / `navigate` / `subscribe` over `{ boardId }`), `readonly`, `hideBrand`, `liveTransport: "sse" | "ws"`, `onThemeChange(tokens, { palette })`, and `onReady()`. `pnpm --dir web build` also emits `web/dist-embed/draugh-embed.js`; `examples/embed-host/` mounts it.
+`mountViewer(el, host?)` renders the canvas into a shadow root on `el` and returns `{ unmount() }`. `host` (`web/src/host.ts`) carries `baseUrl`, a `HostRouter` (`get` / `navigate` / `subscribe` over `{ boardId }`), `readonly`, `hideBrand`, `liveTransport: "sse" | "ws"`, `onThemeChange(tokens, { palette })`, and `onReady()`. `pnpm --dir web build` also emits `web/dist-embed/draugh-embed.js` plus the on-demand panels and dialogs it imports from `web/dist-embed/chunks/`, so serve the whole folder; `examples/embed-host/` mounts it.
 
 ---
 

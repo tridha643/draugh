@@ -22,6 +22,9 @@ export interface DiagramGraph {
   readonly edges: readonly DiagramEdge[];
 }
 
+/** A `kind: "md"` card body whose single ```` ```mermaid ```` fence the sandbox renders with Pele. */
+export const mermaidCardMarkdown = (source: string): string => `\`\`\`mermaid\n${source.trim()}\n\`\`\`\n`;
+
 // ── Mermaid flowchart parsing ───────────────────────────────────────────────
 
 const HEADER = /^\s*(?:graph|flowchart)(?:\s+(TD|TB|LR|RL|BT))?\s*$/i;

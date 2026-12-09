@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { App } from "./App";
-import { FeedPanel } from "./components/FeedPanel";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { DEFAULT_BOARD_ID } from "./engine/boardSync";
 import { isOwnFrameSource, parseBridgeMessage } from "./engine/bridge";
@@ -23,6 +22,9 @@ import {
   type BoardActivity,
   type Workspace,
 } from "./engine/workspace";
+
+/** The feed opens on demand, so it loads as its own chunk. */
+const FeedPanel = lazy(() => import("./components/FeedPanel").then((m) => ({ default: m.FeedPanel })));
 
 /** How long Settle and Delete stay undoable from their toast. */
 const UNDO_MS = 5000;
@@ -352,7 +354,11 @@ export function Desk(): ReactElement {
         onOpenFeed={openFeed}
       />
       )}
-      {!readonly && feedOpen && <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} />}
+      {!readonly && feedOpen && (
+        <Suspense fallback={null}>
+          <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} />
+        </Suspense>
+      )}
       {toast && (
         <div key={toast.id} className="toast ws-toast" role="status">
           <span>{toast.text}</span>

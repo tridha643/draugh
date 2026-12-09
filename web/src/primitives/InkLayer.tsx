@@ -4,6 +4,7 @@ import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { primitiveToInk } from "../engine/agentCanvas";
+import { createInkPathCache } from "../engine/inkPathCache";
 import { leaderPath, noteTargetBounds, type TargetLookup } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
 import { arrowHeadLength, arrowTangentFrom, curveControl, elbowPoints, isLineShape, lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths } from "../engine/rigging";
@@ -76,7 +77,13 @@ export const ROUGH_STYLE: Record<RoughPath["kind"], { fill: string; stroke: stri
   solid: { fill: INK, stroke: "none", width: "0", opacity: "0.2" },
 };
 
-const roughCache = new WeakMap<object, RoughPath[]>();
+/**
+ * Committed shapes' generated paths. Re-rendering 50 shapes after a refresh, undo or one new stroke regenerates
+ * only shapes whose geometry changed; the live draft overlay calls `computeRoughPaths` directly and stays out.
+ */
+const PATH_CACHE_CAPACITY = 2048;
+const roughCache = createInkPathCache<RoughPath[]>(PATH_CACHE_CAPACITY);
+const strokeCache = createInkPathCache<string>(PATH_CACHE_CAPACITY);
 
 /** Toolbar stroke weight → rough.js width: the default 4 keeps the original 1.6px hand-drawn line. */
 const DEFAULT_STROKE_WIDTH = 4;
@@ -147,11 +154,7 @@ function lineDrawables(g: RoughGenerator, shape: Extract<InkShape, { x1: number 
 }
 
 function roughPaths(shape: Extract<InkShape, { x1: number }>): RoughPath[] {
-  const cached = roughCache.get(shape);
-  if (cached) return cached;
-  const paths = computeRoughPaths(shape);
-  roughCache.set(shape, paths);
-  return paths;
+  return roughCache.get(shape, () => computeRoughPaths(shape));
 }
 
 function arrowHeadLines(g: RoughGenerator, from: Point, tip: Point, len: number, opts: Options) {
@@ -162,14 +165,8 @@ function arrowHeadLines(g: RoughGenerator, from: Point, tip: Point, len: number,
   });
 }
 
-const strokeCache = new WeakMap<object, string>();
-
 function cachedStroke(shape: Extract<InkShape, { kind: "stroke" }>): string {
-  const hit = strokeCache.get(shape);
-  if (hit !== undefined) return hit;
-  const d = strokePath(shape.points, (shape.size * (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH)) / DEFAULT_STROKE_WIDTH);
-  strokeCache.set(shape, d);
-  return d;
+  return strokeCache.get(shape, () => strokePath(shape.points, (shape.size * (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH)) / DEFAULT_STROKE_WIDTH));
 }
 
 function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
