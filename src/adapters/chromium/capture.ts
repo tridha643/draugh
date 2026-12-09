@@ -7,6 +7,7 @@ import type { CardRecord, MarkRecord, MarkTarget, Palette, TweetId } from "../..
 import { escapeHtml } from "../../domain/views.ts";
 import { CaptureService, type CaptureServiceShape, type XSnapshotImage } from "../../ports/capture.ts";
 import { UnavailableError } from "../../ports/errors.ts";
+import { ARROW_DEFS, HTML_KIT_CSS, kitAssets, paletteCss } from "../http/surface-kit.ts";
 import { shootXPost, type XShot } from "./x-snapshot.ts";
 
 /** Concurrent Chromium pages. */
@@ -62,40 +63,35 @@ const makeXCapture = (options: CaptureServiceOptions): CaptureServiceShape["capt
   };
 };
 
-interface PaletteTokens {
-  readonly ground: string;
-  readonly surface: string;
-  readonly ink: string;
-  readonly rule: string;
-  readonly mark: string;
-}
-
-const PALETTE_TOKENS = {
-  light: { ground: "#ffffff", surface: "#f6f6f7", ink: "#111113", rule: "#e5e5ea", mark: "#d62839" },
-  peach: { ground: "#faf2e9", surface: "#fff9f2", ink: "#1f1915", rule: "#e8dacb", mark: "#d62839" },
-  black: { ground: "#09090b", surface: "#111114", ink: "#f2f2f2", rule: "#232329", mark: "#f43f5e" },
-  night: { ground: "#101028", surface: "#0a0a1e", ink: "#f2f2f2", rule: "#2a2c57", mark: "#f43f5e" },
-} satisfies Record<Palette, PaletteTokens>;
-
-const PALETTE_STYLE = {
-  light: `<style>:root{--desk-ground:${PALETTE_TOKENS.light.ground};--desk-surface:${PALETTE_TOKENS.light.surface};--desk-ink:${PALETTE_TOKENS.light.ink};--desk-rule:${PALETTE_TOKENS.light.rule};--desk-mark:${PALETTE_TOKENS.light.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
-  peach: `<style>:root{--desk-ground:${PALETTE_TOKENS.peach.ground};--desk-surface:${PALETTE_TOKENS.peach.surface};--desk-ink:${PALETTE_TOKENS.peach.ink};--desk-rule:${PALETTE_TOKENS.peach.rule};--desk-mark:${PALETTE_TOKENS.peach.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
-  black: `<style>:root{--desk-ground:${PALETTE_TOKENS.black.ground};--desk-surface:${PALETTE_TOKENS.black.surface};--desk-ink:${PALETTE_TOKENS.black.ink};--desk-rule:${PALETTE_TOKENS.black.rule};--desk-mark:${PALETTE_TOKENS.black.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
-  night: `<style>:root{--desk-ground:${PALETTE_TOKENS.night.ground};--desk-surface:${PALETTE_TOKENS.night.surface};--desk-ink:${PALETTE_TOKENS.night.ink};--desk-rule:${PALETTE_TOKENS.night.rule};--desk-mark:${PALETTE_TOKENS.night.mark}}html,body{margin:0;background:var(--desk-ground);color:var(--desk-ink)}</style>`,
+const MARK_COLOR = {
+  light: "#d62839",
+  peach: "#d62839",
+  black: "#f43f5e",
+  night: "#f43f5e",
 } satisfies Record<Palette, string>;
 
-const paletteStyle = (palette: Palette): string => PALETTE_STYLE[palette];
-
 const HEAD_RE = /<head\b[^>]*>/i;
+const BODY_RE = /<body\b[^>]*>/i;
 
-/** Standalone document for a card; HTML cards keep their own markup, other kinds render as escaped text. */
+const htmlCapturePrelude = (card: CardRecord, palette: Palette): string => {
+  const kit = kitAssets(card.kits);
+  const optInCss = kit.css === "" ? "" : `<style id="desk-kits">${kit.css}</style>`;
+  const optInJs = kit.js === "" ? "" : `<script>${kit.js}</script>`;
+  return `<style id="desk-palette">${paletteCss(palette)}</style><style id="desk-kit">${HTML_KIT_CSS}</style>${optInCss}${optInJs}`;
+};
+
+/** Standalone document for a card; HTML cards get the same palette, Sideshow kit, and `#arrow` defs as `/s/:id`. */
 export const cardMarkup = (card: CardRecord, palette: Palette): string => {
-  const style = paletteStyle(palette);
   if (card.kind === "html") {
-    return HEAD_RE.test(card.content)
-      ? card.content.replace(HEAD_RE, (head) => `${head}${style}`)
-      : `${style}${card.content}`;
+    const prelude = htmlCapturePrelude(card, palette);
+    if (HEAD_RE.test(card.content)) {
+      return card.content
+        .replace(HEAD_RE, (head) => `${head}${prelude}`)
+        .replace(BODY_RE, (body) => `${body}${ARROW_DEFS}`);
+    }
+    return `${prelude}${ARROW_DEFS}${card.content}`;
   }
+  const style = `<style id="desk-palette">${paletteCss(palette)}</style>`;
   const pre = `<pre style="margin:0;padding:16px;font:13px/1.5 'IBM Plex Mono',ui-monospace,monospace;white-space:pre-wrap">${escapeHtml(card.content)}</pre>`;
   return `<!doctype html><html><head><meta charset="utf-8">${style}</head><body>${pre}</body></html>`;
 };
@@ -131,7 +127,7 @@ export const cropBoxOf = (target: MarkTarget): MarkTarget => ({
 
 /** Crimson SVG overlay of a mark's strokes and shapes, in world coordinates clipped to `box`. */
 export const markOverlaySvg = (mark: MarkRecord, palette: Palette, box: MarkTarget): string => {
-  const color = PALETTE_TOKENS[palette].mark;
+  const color = MARK_COLOR[palette];
   const fill = (s: Shape) => (s.hachure ? color : "none");
   const shapes = mark.shapes.map((s) => SHAPE_MARKUP[s.shape](s, fill(s))).join("");
   const strokes = mark.strokes.map(strokeMarkup).join("");
@@ -151,7 +147,7 @@ export const markCropMarkup = (mark: MarkRecord, card: CardRecord | null, palett
       ? ""
       : `<iframe sandbox="allow-scripts" srcdoc="${escapeHtml(cardMarkup(card, palette))}" style="left:${card.frame.x - box.x}px;top:${card.frame.y - box.y}px;width:${card.frame.w}px;height:${card.frame.h}px"></iframe>`;
   return [
-    `<!doctype html><html><head><meta charset="utf-8">${paletteStyle(palette)}`,
+    `<!doctype html><html><head><meta charset="utf-8"><style id="desk-palette">${paletteCss(palette)}</style>`,
     `<style>body{position:relative;overflow:hidden;width:${box.w}px;height:${box.h}px}iframe{position:absolute;border:0}svg{position:absolute;left:0;top:0}</style>`,
     `</head><body>${frame}${markOverlaySvg(mark, palette, box)}</body></html>`,
   ].join("");

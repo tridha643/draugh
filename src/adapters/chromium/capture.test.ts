@@ -105,7 +105,8 @@ describe("adapters/chromium/capture", () => {
     await gate.started(1);
     gate.release();
     expect(decode(await run(Fiber.join(fiber)))).toBe("png:321x240");
-    expect(gate.jobs[0]?.html).toContain("--desk-ground:#101028");
+    expect(gate.jobs[0]?.html).toContain("--desk-ground:var(--night)");
+    expect(gate.jobs[0]?.html).toContain("--color-background-primary:var(--night)");
     expect(await run(capture.status())).toBe("ready");
     expect(launches).toHaveLength(1);
   });
@@ -157,18 +158,35 @@ describe("adapters/chromium/capture", () => {
     expect(await run(capture.status())).toBe("ready");
   });
 
-  it("injects palette tokens into HTML cards and escapes non-HTML cards", () => {
-    expect(cardMarkup(card(), "light")).toContain("<head><style>:root{--desk-ground:#ffffff");
-    expect(cardMarkup(card(), "peach")).toContain(
-      "<style>:root{--desk-ground:#faf2e9;--desk-surface:#fff9f2;--desk-ink:#1f1915;--desk-rule:#e8dacb;--desk-mark:#d62839}",
-    );
+  it("injects palette tokens, Sideshow kit, and #arrow defs into HTML cards and escapes non-HTML cards", () => {
+    const light = cardMarkup(card(), "light");
+    expect(light).toContain('<head><style id="desk-palette">:root{');
+    expect(light).toContain("--desk-ground:var(--ground-light)");
+    expect(light).toContain('<style id="desk-kit">');
+    expect(light).not.toContain('id="desk-kits"');
+    expect(light).not.toContain("<script>");
+    expect(light).toContain('id="arrow"');
+    const issuesOnly = cardMarkup(card({ kits: ["issues"] }), "black");
+    expect(issuesOnly).toContain('<style id="desk-kits">');
+    expect(issuesOnly).not.toContain("<script>");
+    const peach = cardMarkup(card({ kits: ["issues", "slides"] }), "peach");
+    expect(peach).toContain("--desk-ground:var(--ground-peach)");
+    expect(peach).toContain("--color-background-primary:var(--ground-peach)");
+    expect(peach).toContain('<style id="desk-kits">');
+    expect(peach).toContain("Previous slide");
     expect(markOverlaySvg(mark, "peach", cropBoxOf(mark.target))).toContain('stroke="#d62839"');
+    expect(markOverlaySvg(mark, "black", cropBoxOf(mark.target))).toContain('stroke="#f43f5e"');
+    expect(
+      cardMarkup(card({ content: '<html><head></head><body class="x"><main>hi</main></body></html>' }), "night"),
+    ).toContain('<body class="x"><svg');
+    expect(cardMarkup(card({ content: "<head><title>x</title></head>" }), "night")).toContain('<style id="desk-kit">');
     expect(cardMarkup(card({ content: "<main>bare</main>" }), "night")).toMatch(
-      /^<style>.*<\/style><main>bare<\/main>$/,
+      /^<style id="desk-palette">.*<\/style><style id="desk-kit">.*<\/style><svg .*<\/svg><main>bare<\/main>$/s,
     );
     const md = cardMarkup(card({ kind: "md", content: "# <script>x</script> & 'q'" }), "black");
     expect(md).toContain("# &lt;script&gt;x&lt;/script&gt; &amp; &#39;q&#39;");
     expect(md).not.toContain("<script>");
+    expect(md).not.toContain('id="desk-kit"');
   });
 
   it("composites crimson strokes and shapes over the target card in crop space", () => {

@@ -6,6 +6,6 @@
 - **Keep complexity low.** `maxCyclomatic: 10` and `maxCognitive: 10` apply to all files under `src/`.
 - **Changed code keeps a 100% mutation score.** Run `pnpm mutate` after changes under `src/`. Surviving killable mutants get tests; only genuinely equivalent mutants belong in `mutation-verdicts.json`.
 - **Shared test helpers live under `test/`.** Never put shared test helpers under `src/` so `fallow mutation` scores only product code.
-- **Silent agent linter.** `ds:validate` (`rules/tri-site.rules.json`) runs server-side before git commit on agent-written HTML cards and returns structured `422` diagnostics to the agent; never surface linter errors or raw code walls in the human UI.
+- **No blocking design linter.** Card authoring follows the on-demand Sideshow-based design guide (`GET /guide` / `get_design_guide`) with built-in SVG/form kit CSS, optional HTML kits (`issues`, `slides`), and semantic theme tokens across all four palettes; never block card writes with `422` style lint.
 - **Never touch live `.board/` data in tests.** Always use `mkdtempSync` temp directories or in-memory fakes.
 - **`CONTEXT.md` is the domain glossary.** Use its terms consistently across code, tests, and docs.

@@ -6,7 +6,6 @@ import { CaptureService } from "../src/ports/capture.ts";
 import { EventBus } from "../src/ports/events.ts";
 import { GitBoardStore, type CommitCardInput } from "../src/ports/git-store.ts";
 import { XHydrator } from "../src/ports/hydrator.ts";
-import { DesignLinter } from "../src/ports/linter.ts";
 import {
   FIXED_NOW,
   agentCaller,
@@ -21,7 +20,6 @@ import {
   makeFakeEventBus,
   makeFakeGitStore,
   makeFakeHydrator,
-  makeFakeLinter,
   makeMark,
   makeXPostSnapshot,
   mid,
@@ -160,18 +158,6 @@ describe("test/fakes", () => {
       { id: "123", includeThread: true },
       { id: "9", includeThread: false },
     ]);
-  });
-
-  it("linter runs the real card contract unless a report is forced", async () => {
-    const htmlTarget = { kind: "html", source: "", fileName: "hero.html", frameW: 640, heightMode: "auto" } as const;
-    const real = makeFakeLinter();
-    const program = Effect.gen(function* () {
-      return yield* (yield* DesignLinter).lint({ ...htmlTarget, source: `<p style="color:#fff">x</p>` });
-    });
-    expect((await Effect.runPromise(Effect.provide(program, real.layer))).errorCount).toBe(1);
-    expect(real.calls).toEqual([{ ...htmlTarget, source: `<p style="color:#fff">x</p>` }]);
-    const forced = { ruleset: "forced", errorCount: 0, warnCount: 0, issues: [], nextSteps: [] };
-    expect(await Effect.runPromise(makeFakeLinter(forced).shape.lint(htmlTarget))).toBe(forced);
   });
 
   it("auth store runs the device-code flow and hands out the token once", async () => {

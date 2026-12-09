@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,7 +9,6 @@ import {
   CreateMarkRequest,
   UpdateMarkRequest,
   DESIGN_GUIDE_MARKDOWN,
-  DESIGN_RULE_IDS,
   DESK_EVENT_TYPES,
   DeskEvent,
   EnrollRequest,
@@ -33,11 +31,6 @@ import {
   openApiDocument,
 } from "./api.ts";
 import { baseVersionOf } from "./board.ts";
-
-const rules = JSON.parse(readFileSync(new URL("../../rules/tri-site.rules.json", import.meta.url), "utf8")) as {
-  readonly tokens: { readonly colors: Record<string, string> };
-  readonly rules: Record<string, unknown>;
-};
 
 /** Every handler shared by HTTP, MCP, and the CLI; adding one without listing it here fails typecheck. */
 const HANDLER_NAMES = [
@@ -84,8 +77,8 @@ describe("domain/api", () => {
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
     expect(apiError("not_found", "no card")).toEqual({ error: { code: "not_found", message: "no card" } });
-    expect(apiError("design_lint_failed", "lint", { nextSteps: ["fix"] })).toEqual({
-      error: { code: "design_lint_failed", message: "lint", nextSteps: ["fix"] },
+    expect(apiError("bad_request", "bad", { issues: [{ path: "kind", message: "invalid" }] })).toEqual({
+      error: { code: "bad_request", message: "bad", issues: [{ path: "kind", message: "invalid" }] },
     });
     expect(
       [
@@ -95,11 +88,10 @@ describe("domain/api", () => {
         "not_found",
         "conflict",
         "payload_too_large",
-        "design_lint_failed",
         "unavailable",
         "internal",
       ].map((code) => httpStatusForError(code as Parameters<typeof httpStatusForError>[0])),
-    ).toEqual([400, 401, 403, 404, 409, 413, 422, 503, 500]);
+    ).toEqual([400, 401, 403, 404, 409, 413, 503, 500]);
   });
 
   it("validates card requests", () => {
@@ -113,6 +105,11 @@ describe("domain/api", () => {
       edges: [{ from: "notes", to: "hero" }],
     };
     expect(Schema.decodeUnknownSync(PutCardRequest)(put)).toEqual(put);
+    expect(Schema.decodeUnknownSync(PutCardRequest)({ ...put, kits: ["issues", "slides"] }).kits).toEqual([
+      "issues",
+      "slides",
+    ]);
+    expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, kits: ["unknown"] })).toThrow();
     expect(Schema.decodeUnknownSync(PutCardRequest)({ ...put, baseVersion: baseVersionOf("x") }).baseVersion).toBe(
       baseVersionOf("x"),
     );
@@ -347,31 +344,25 @@ describe("domain/api", () => {
     expect(LLMS_TXT_CONTENT).toContain("Only humans resolve marks");
   });
 
-  it("keeps the design guide in sync with rules/tri-site.rules.json", () => {
-    for (const [token, hex] of Object.entries(rules.tokens.colors))
-      expect(DESIGN_GUIDE_MARKDOWN).toContain(`${token} ${hex}`);
-    const contractRules = new Set([
-      "no-viewport-height",
-      "no-fixed-position",
-      "md-too-long",
-      "md-soft-length",
-      "md-table-too-wide",
-      "mermaid-syntax",
-      "mermaid-too-wide",
-      "mermaid-wide-lr",
-      "diff-too-long",
-      "diff-soft-length",
-    ]);
-    const triSite = DESIGN_RULE_IDS.filter((rule) => !contractRules.has(rule));
-    expect(triSite.toSorted()).toEqual(Object.keys(rules.rules).toSorted());
-    expect(DESIGN_RULE_IDS).toHaveLength(triSite.length + contractRules.size);
-    for (const rule of DESIGN_RULE_IDS) expect(DESIGN_GUIDE_MARKDOWN).toContain(rule);
+  it("ships the Sideshow design guide extended with Draugh's spatial and canvas additions", () => {
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("# draugh — design guide for agents");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("## HTML contract");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Built-in kit");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Kits — opt-in component bundles");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("--color-background-primary");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("--color-text-primary");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("--color-border-tertiary");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("tabler-icons");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("flowchart TD");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card budget");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("<= 6 cards");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("visual-first compression");
-    expect(LLMS_TXT_CONTENT).toContain("Card budget");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Board layout, ordering, and tree rules");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Freeform Excalidraw canvas drawing");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("mutate_canvas");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("startBinding");
+    expect(DESIGN_GUIDE_MARKDOWN).not.toContain("ds:validate");
+    expect(LLMS_TXT_CONTENT).toContain("Card budget");
+    expect(LLMS_TXT_CONTENT).not.toContain("design_lint_failed");
   });
 });

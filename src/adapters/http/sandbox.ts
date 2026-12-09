@@ -1,166 +1,43 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { PALETTES, parseCardId, type CardId, type CardKind, type Palette } from "../../domain/board.ts";
+import { PALETTES, parseCardId, type CardId, type CardKind, type HtmlKit, type Palette } from "../../domain/board.ts";
 import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import { escapeHtml } from "../../domain/views.ts";
 import { CARD_FONT_LINK, RICH_CARD_CSS, renderDiffCard, renderMarkdownCard } from "./rich-card.ts";
+import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
 
-/** Script and style CDNs an `/s/:id` card may load from; everything else is blocked by CSP. */
+export { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss };
+
+/** Script, style, and font CDNs an `/s/:id` card may load from; matches Sideshow's allowlist. */
 export const CDN_ALLOWLIST = [
+  "https://cdnjs.cloudflare.com",
+  "https://esm.sh",
   "https://cdn.jsdelivr.net",
   "https://unpkg.com",
-  "https://esm.sh",
   "https://fonts.googleapis.com",
   "https://fonts.gstatic.com",
 ] as const;
 
 /**
- * Opaque-origin iframe policy: inline + allowlisted scripts, no network reads (`connect-src 'none'`),
- * Draugh's main origin for `/a/:id` images and media, and nested http(s) frames for web embed cards.
+ * Opaque-origin iframe policy: inline + allowlisted CDN scripts/styles/fonts (including Tabler icons),
+ * no network reads (`connect-src 'none'`), https + Draugh's main origin for `/a/:id` images and videos,
+ * and nested http(s) frames for web embed cards.
  */
-export const sandboxCsp = (mainOrigin: string): string =>
-  [
+export const sandboxCsp = (mainOrigin: string): string => {
+  const cdns = CDN_ALLOWLIST.join(" ");
+  return [
     "default-src 'none'",
-    `script-src 'unsafe-inline' ${CDN_ALLOWLIST.join(" ")}`,
-    "style-src 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src https://fonts.gstatic.com",
-    `img-src ${mainOrigin} data: blob:`,
-    `media-src ${mainOrigin} data: blob:`,
+    `script-src 'unsafe-inline' ${cdns}`,
+    `style-src 'unsafe-inline' ${cdns}`,
+    `font-src ${cdns} data:`,
+    `img-src https: ${mainOrigin} data: blob:`,
+    `media-src https: ${mainOrigin} data: blob:`,
     "connect-src 'none'",
     "frame-src https: http:",
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
-
-/** Raw color tokens, identical to `tokens.colors` in `rules/tri-site.rules.json`. */
-export const PALETTE_TOKENS = {
-  "--void": "#09090b",
-  "--void-surface": "#111114",
-  "--void-rule": "#232329",
-  "--night": "#101028",
-  "--screen": "#0a0a1e",
-  "--ink": "#f2f2f2",
-  "--soft": "#adb0d0",
-  "--faint": "#7275a0",
-  "--rule": "#2a2c57",
-  "--blue": "#2f3cff",
-  "--blue-soft": "#98a0ff",
-  "--mark-human": "#f43f5e",
-  "--mark-human-light": "#d62839",
-  "--ground-light": "#ffffff",
-  "--surface-light": "#f6f6f7",
-  "--ink-light": "#111113",
-  "--rule-light": "#e5e5ea",
-  "--ground-peach": "#faf2e9",
-  "--surface-peach": "#fff9f2",
-  "--ink-peach": "#1f1915",
-  "--soft-peach": "#64574d",
-  "--faint-peach": "#9b8c80",
-  "--rule-peach": "#e8dacb",
-  "--blue-soft-peach": "#4f5bff",
-} as const;
-
-interface PaletteRoles {
-  readonly scheme: "light" | "dark";
-  readonly ground: string;
-  readonly surface: string;
-  readonly ink: string;
-  readonly soft: string;
-  readonly rule: string;
-  readonly accent: string;
-  readonly mark: string;
-}
-
-/** Semantic `--desk-*` aliases per surface palette, each pointing at a raw token. */
-const PALETTE_ROLES = {
-  light: {
-    scheme: "light",
-    ground: "--ground-light",
-    surface: "--surface-light",
-    ink: "--ink-light",
-    soft: "--faint",
-    rule: "--rule-light",
-    accent: "--blue",
-    mark: "--mark-human-light",
-  },
-  peach: {
-    scheme: "light",
-    ground: "--ground-peach",
-    surface: "--surface-peach",
-    ink: "--ink-peach",
-    soft: "--soft-peach",
-    rule: "--rule-peach",
-    accent: "--blue",
-    mark: "--mark-human-light",
-  },
-  black: {
-    scheme: "dark",
-    ground: "--void",
-    surface: "--void-surface",
-    ink: "--ink",
-    soft: "--soft",
-    rule: "--void-rule",
-    accent: "--blue-soft",
-    mark: "--mark-human",
-  },
-  night: {
-    scheme: "dark",
-    ground: "--night",
-    surface: "--screen",
-    ink: "--ink",
-    soft: "--soft",
-    rule: "--rule",
-    accent: "--blue-soft",
-    mark: "--mark-human",
-  },
-} satisfies Record<Palette, PaletteRoles>;
-
-/**
- * T3 Code's `html_render` theme variables, pointed at the active Draugh roles so a snippet
- * pasted from T3 Code renders natively in Light, Cream Peach, Black, and Night.
- */
-const T3_THEME_ALIASES = {
-  "--background": "var(--desk-ground)",
-  "--foreground": "var(--desk-ink)",
-  "--card": "var(--desk-surface)",
-  "--card-foreground": "var(--desk-ink)",
-  "--popover": "var(--desk-surface)",
-  "--popover-foreground": "var(--desk-ink)",
-  "--secondary": "var(--desk-surface)",
-  "--secondary-foreground": "var(--desk-soft)",
-  "--border": "var(--desk-rule)",
-  "--input": "var(--desk-rule)",
-  "--ring": "var(--desk-accent)",
-  "--muted": "var(--desk-surface)",
-  "--muted-foreground": "var(--desk-soft)",
-  "--accent": "var(--desk-surface)",
-  "--accent-foreground": "var(--desk-ink)",
-  "--primary": "var(--desk-accent)",
-  "--primary-foreground": "var(--desk-ground)",
-  "--destructive": "var(--desk-mark)",
-  "--destructive-foreground": "var(--desk-ground)",
-  "--radius": "3px",
-  "--font-sans": '"Instrument Sans", "Geist", system-ui, sans-serif',
-  "--font-mono": '"IBM Plex Mono", "Geist Mono", ui-monospace, Menlo, monospace',
-} as const;
-
-export const paletteCss = (palette: Palette): string => {
-  const { scheme, ...roles } = PALETTE_ROLES[palette];
-  const raw = Object.entries(PALETTE_TOKENS).map(([name, value]) => `${name}:${value}`);
-  const aliases = Object.entries(roles).map(([role, token]) => `--desk-${role}:var(${token})`);
-  const t3 = Object.entries(T3_THEME_ALIASES).map(([name, value]) => `${name}:${value}`);
-  return [
-    `:root{${[...raw, ...aliases, ...t3, `color-scheme:${scheme}`].join(";")}}`,
-    // `height:auto` + `flow-root` lets the body report its true content height, so auto cards shrink as well as grow.
-    "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink);overscroll-behavior:contain}body{display:flow-root}",
-  ].join("\n");
 };
-
-/** Shared `<defs>` so card SVGs can use `marker-end="url(#arrow)"`. */
-export const ARROW_DEFS =
-  '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
-  '<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">' +
-  '<path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs></svg>';
 
 /** Flip window for detecting an `A -> B -> A` height 2-cycle (scrollbar reflow thrash). */
 export const OSCILLATION_WINDOW_MS = 250;
@@ -463,6 +340,7 @@ export interface SandboxCard {
   readonly id: CardId;
   readonly kind: CardKind;
   readonly content: string;
+  readonly kits?: ReadonlyArray<HtmlKit> | undefined;
 }
 
 const insertAfter = (html: string, pattern: RegExp, insert: string): string | null => {
@@ -505,9 +383,18 @@ const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<strin
 const richHead = (kind: CardKind): string =>
   RICH_KINDS.has(kind) ? `${CARD_FONT_LINK}<style id="desk-rich">${RICH_CARD_CSS}</style>` : "";
 
+/** Built-in Sideshow kit plus any requested opt-in kits, injected for HTML cards only. */
+const htmlKitHead = (card: SandboxCard): string => {
+  if (card.kind !== "html") return "";
+  const kit = kitAssets(card.kits);
+  const optInCss = kit.css === "" ? "" : `<style id="desk-kits">${kit.css}</style>`;
+  const optInJs = kit.js === "" ? "" : `<script>${kit.js}</script>`;
+  return `<style id="desk-kit">${HTML_KIT_CSS}</style>${optInCss}${optInJs}`;
+};
+
 /**
- * Full `/s/:id` document: palette variables, `#arrow` defs, and the parent bridge around the card. `mainOrigin`
- * rewrites HTML and Markdown `/a/:id` images and videos onto Draugh's main origin, the only asset host CSP allows.
+ * Full `/s/:id` document: palette variables, Sideshow HTML kit, `#arrow` defs, and the parent bridge around
+ * the card. `mainOrigin` rewrites HTML and Markdown `/a/:id` images and videos onto Draugh's main origin.
  */
 export const renderSandboxDocument = async (
   card: SandboxCard,
@@ -518,6 +405,7 @@ export const renderSandboxDocument = async (
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="desk-palette">${paletteCss(palette)}</style>`,
+    htmlKitHead(card),
     richHead(card.kind),
     `<script>${bridgeJs(card.id)}</script>`,
     `<script>${paletteSwitchJs()}</script>`,

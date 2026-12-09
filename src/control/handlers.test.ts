@@ -11,7 +11,6 @@ import {
   makeFakeEventBus,
   makeFakeGitStore,
   makeFakeHydrator,
-  makeFakeLinter,
   makeXPostSnapshot,
   mid,
   iid,
@@ -28,17 +27,15 @@ const harness = (cards: ReadonlyArray<CardRecord> = []) => {
   const git = makeFakeGitStore({ cards });
   const capture = makeFakeCapture();
   const bus = makeFakeEventBus();
-  const linter = makeFakeLinter();
   const layer = Layer.mergeAll(
     git.layer,
     capture.layer,
     bus.layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
-    linter.layer,
     makeFakeAuthStore(humans).layer,
   );
   const handlers = Effect.runSync(Effect.provide(makeDeskApiHandlers({ getHeldConnections: () => 3 }), layer));
-  return { handlers, capture, bus, linter };
+  return { handlers, capture, bus };
 };
 
 /** Maps a rejected handler call to its wire status and envelope, as the HTTP adapter does. */
@@ -70,18 +67,12 @@ describe("control/handlers makeDeskApiHandlers", () => {
     });
   });
 
-  it("serves the design guide with the linter's ruleset", async () => {
-    const { handlers, linter } = harness();
-    expect(await handlers.designGuide()).toEqual({
-      ruleset: "tri-site-design-system (https://tri-site.vercel.app)",
-      markdown: DESIGN_GUIDE_MARKDOWN,
-    });
-    expect(linter.calls).toEqual([
-      { kind: "html", source: "", fileName: "guide.html", frameW: 640, heightMode: "fixed" },
-    ]);
+  it("serves the design guide markdown", async () => {
+    const { handlers } = harness();
+    expect(await handlers.designGuide()).toEqual({ markdown: DESIGN_GUIDE_MARKDOWN });
   });
 
-  it("rejects with DeskErrors that map to 403, 404, 409, 413, and 422 envelopes", async () => {
+  it("rejects with DeskErrors that map to 403, 404, 409, and 413 envelopes", async () => {
     const { handlers } = harness([makeCard("doc")]);
     expect(await wireError(handlers.setPalette({ palette: "light" }, agentCaller))).toMatchObject({
       status: 403,
@@ -101,19 +92,6 @@ describe("control/handlers makeDeskApiHandlers", () => {
       status: 413,
       code: "payload_too_large",
     });
-    const lint = await wireError(
-      handlers.putCard(
-        cid("new"),
-        { kind: "html", content: "<p style='color:#fff'>x</p>", baseVersion: null, idempotencyKey: "k3" },
-        agentCaller,
-      ),
-    );
-    expect(lint).toMatchObject({
-      status: 422,
-      code: "design_lint_failed",
-      issues: [expect.objectContaining({ rule: "no-raw-color" })],
-    });
-    expect(lint.nextSteps?.length).toBeGreaterThan(0);
   });
 
   it("writes cards while capture is offline and only the PNG route 503s", async () => {

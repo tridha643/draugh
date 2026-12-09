@@ -14,6 +14,7 @@ import {
   CardRecord,
   EDGE_STYLES,
   Edge,
+  HTML_KITS,
   LINE_ROUTINGS,
   MARK_STATUSES,
   MARK_TARGET_KINDS,
@@ -32,6 +33,7 @@ import {
   parseInstanceId,
   parseMarkId,
   parseTweetRef,
+  resolveCardKits,
   toggledEdges,
   validateTreeEdgeAdditions,
 } from "./board.ts";
@@ -39,6 +41,7 @@ import {
 describe("domain/board", () => {
   it("locks the v1 vocabularies", () => {
     expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "x-post", "image"]);
+    expect(HTML_KITS).toEqual(["issues", "slides"]);
     expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
     expect(SCOPES).toEqual(["read", "write", "ingest", "webhooks"]);
     expect(MARK_STATUSES).toEqual(["open", "resolved"]);
@@ -317,6 +320,15 @@ describe("domain/board", () => {
     expect(() => Schema.decodeUnknownSync(CardRecord)({ ...card, seq: -1 })).toThrow();
     const badPressure = [{ id: "s", points: [{ x: 0, y: 0, pressure: 1.5 }], size: 3 }];
     expect(() => Schema.decodeUnknownSync(MarkRecord)({ ...mark, strokes: badPressure })).toThrow();
+  });
+
+  it("resolves HTML kits cleanly across creates, updates, clears, and non-HTML kinds", () => {
+    expect(resolveCardKits("html", undefined, undefined)).toBeUndefined();
+    expect(resolveCardKits("html", [], undefined)).toBeUndefined();
+    expect(resolveCardKits("html", ["issues", "issues", "slides"], undefined)).toEqual(["issues", "slides"]);
+    expect(resolveCardKits("html", undefined, ["issues"])).toEqual(["issues"]);
+    expect(resolveCardKits("html", [], ["issues"])).toBeUndefined();
+    expect(resolveCardKits("md", ["issues"], ["slides"])).toBeUndefined();
   });
 
   it("decodes styled edges and keeps bare edges backwards-compatible", () => {

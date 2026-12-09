@@ -5,13 +5,11 @@ import {
   type DeskApiHandlers,
   type RegisterWebhookRequest,
 } from "../domain/api.ts";
-import { CARD_SIZE_POLICY } from "../domain/sizing.ts";
 import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
 import { XHydrator } from "../ports/hydrator.ts";
-import { DesignLinter } from "../ports/linter.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
 import {
@@ -32,7 +30,7 @@ import { getBoardHistory, restoreBoard } from "./history.ts";
 import { ingestXPosts } from "./ingest.ts";
 import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
 
-export type DeskPorts = GitBoardStore | CaptureService | XHydrator | DesignLinter | AuthStore | EventBus;
+export type DeskPorts = GitBoardStore | CaptureService | XHydrator | AuthStore | EventBus;
 
 type HealthStatus = Awaited<ReturnType<DeskApiHandlers["health"]>>;
 
@@ -56,18 +54,7 @@ const health = Effect.fn(function* (heldConnections: number) {
   return status;
 });
 
-/** The guide names the ruleset the linter actually enforces. */
-const designGuide = Effect.fn(function* () {
-  const linter = yield* DesignLinter;
-  const { ruleset } = yield* linter.lint({
-    kind: "html",
-    source: "",
-    fileName: "guide.html",
-    frameW: CARD_SIZE_POLICY.html.w,
-    heightMode: "fixed",
-  });
-  return { ruleset, markdown: DESIGN_GUIDE_MARKDOWN };
-});
+const designGuide = () => Promise.resolve({ markdown: DESIGN_GUIDE_MARKDOWN });
 
 /** Backlog after `since`, then live events; skips the caller's own unless `includeSelf` is set. */
 const subscribeEvents = (since: number, caller: Caller, includeSelf = false) =>
@@ -99,7 +86,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
     const run = Effect.runPromiseWith(context);
     return {
       health: () => run(health(opts.getHeldConnections())),
-      designGuide: () => run(designGuide()),
+      designGuide,
       sendTestCard: (caller) => run(sendTestCard(caller)),
       snapshot: (query, caller) => run(getBoardSnapshot(query, caller)),
       getCard: (id, readOpts, caller) => run(readCard(id, readOpts, caller)),

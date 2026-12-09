@@ -46,6 +46,7 @@ describe("regionMark", () => {
     expect(inkInRegion(b, { x: 0, y: 0, w: 50, h: 50 }).map((s) => s.id)).toEqual(["d"]);
     expect(textToDiagramPrompt("  login flow ")).toMatch(/^\[text-to-diagram\][\s\S]*login flow$/);
     expect(wireframePrompt({ x: 0, y: 10, w: 100, h: 50 }, 3)).toContain("x=148, y=10");
+    expect(wireframePrompt({ x: 0, y: 10, w: 100, h: 50 }, 3)).not.toContain("ds:validate");
   });
 });
 

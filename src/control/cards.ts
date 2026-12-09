@@ -10,13 +10,10 @@ import type {
   RevertCardRequest,
   SetPaletteRequest,
 } from "../domain/api.ts";
-import type { DesignLintIssue } from "../domain/api.ts";
 import {
   CardId,
-  cardExtensionForKind,
   forkCardId,
   validateTreeEdgeAdditions,
-  type CardKind,
   type CardRecord,
   type Edge,
   type Frame,
@@ -25,21 +22,19 @@ import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
-import { BadRequestError, DesignLintFailedError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
+import { BadRequestError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
 import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
-import { DesignLinter } from "../ports/linter.ts";
 import { drainUserFeedback, publishEvent, requireHuman, requireScope } from "./feedback.ts";
 
 const DEFAULT_HISTORY_LIMIT = 20;
 
 const WELCOME_CARD_ID = Schema.decodeSync(CardId)("welcome");
 
-/** Passes `ds:validate` with zero issues: tokens only, 4px rhythm, 3px corners, serif 400. */
-export const WELCOME_CARD_HTML = `<!doctype html>
-<style>
-  main { display: grid; gap: 12px; padding: 24px; margin: 0; max-width: 1120px; color: var(--ink); background: var(--screen); border: 1px solid var(--rule); border-radius: 3px; }
-  h1 { margin: 0; font-family: "Geist Serif", "Newsreader", serif; font-weight: 400; text-wrap: balance; }
-  p { margin: 0; font-family: "Instrument Sans", system-ui, sans-serif; font-weight: 400; color: var(--soft); text-wrap: pretty; }
+/** Connection smoke card using the shared Sideshow semantic theme tokens. */
+export const WELCOME_CARD_HTML = `<style>
+  main { display: grid; gap: 12px; padding: 24px; margin: 0; max-width: 1120px; color: var(--color-text-primary); background: var(--color-background-secondary); border: 1px solid var(--color-border-tertiary); border-radius: var(--border-radius-md); }
+  h1 { margin: 0; font-family: var(--font-sans); font-size: 20px; font-weight: 500; text-wrap: balance; }
+  p { margin: 0; font-family: var(--font-sans); font-size: 14px; font-weight: 400; color: var(--color-text-secondary); text-wrap: pretty; }
 </style>
 <main>
   <h1>Draugh is connected</h1>
@@ -82,48 +77,12 @@ const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeEr
       );
 };
 
-interface ContractTarget {
-  readonly kind: CardKind;
-  readonly content: string;
-  /** The frame the card lands in. */
-  readonly frame: Frame;
-}
-
-/**
- * Silent card contract for agent writes (`ds:validate` for HTML, length and Mermaid checks for Markdown and
- * diffs): errors go back to the agent as `422`, warnings ride on the write view. Human writes (snippets pasted
- * in the browser) and agent uploads with `skipDesignLint: true` (e.g. T3 Code `html_render` artifacts) skip
- * the linter so they are never blocked.
- */
-const requireCardContract = Effect.fn(function* (
-  id: CardId,
-  target: ContractTarget,
-  caller: Caller,
-  skipDesignLint = false,
-) {
-  if (caller.kind !== "agent" || skipDesignLint) return [];
-  const linter = yield* DesignLinter;
-  const report = yield* linter.lint({
-    kind: target.kind,
-    source: target.content,
-    fileName: `${id}.${cardExtensionForKind(target.kind)}`,
-    frameW: target.frame.w,
-    heightMode: target.frame.heightMode ?? "fixed",
-  });
-  if (report.errorCount === 0) return report.issues;
-  return yield* new DesignLintFailedError({ report });
-});
-
-/** Git commit → `card.written` → piggybacked feedback and contract warnings. */
-const commitWritten = Effect.fn(function* (
-  input: CommitCardInput,
-  caller: Caller,
-  warnings: ReadonlyArray<DesignLintIssue> = [],
-) {
+/** Git commit → `card.written` → piggybacked feedback. */
+const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
   const store = yield* GitBoardStore;
   const card = yield* store.commitCard(input);
   yield* publishEvent("card.written", caller, { seq: card.seq, cardId: card.id, markId: null });
-  return cardWriteView(card, yield* drainUserFeedback(caller), warnings);
+  return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
 const requireTreeEdges = Effect.fn(function* (id: CardId, edges: ReadonlyArray<Edge> | undefined) {
@@ -137,23 +96,14 @@ const requireTreeEdges = Effect.fn(function* (id: CardId, edges: ReadonlyArray<E
   }
 });
 
-/** Size check → silent contract → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
+/** Size check → tree-edge check → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireCardSize(req.content);
   yield* requireTreeEdges(id, req.edges);
   const store = yield* GitBoardStore;
   const current = yield* store.getCard(id);
-  // An explicit frame resolves to a full kind-aware one; without one the store keeps the current frame or
-  // places a new card at the same kind default the contract checks against.
   const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
-  const landing = frame ?? current?.frame ?? resolveFrame(req.kind, req.content, undefined);
-  const warnings = yield* requireCardContract(
-    id,
-    { kind: req.kind, content: req.content, frame: landing },
-    caller,
-    req.skipDesignLint,
-  );
   return yield* commitWritten(
     {
       id,
@@ -163,12 +113,12 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
       baseVersion: req.baseVersion,
       frame,
       edges: req.edges,
+      kits: req.kits,
       message: req.commitMessage ?? `write ${id}`,
       author: caller.instance,
       idempotencyKey: req.idempotencyKey,
     },
     caller,
-    warnings,
   );
 });
 
@@ -201,17 +151,9 @@ const forkFrame = (source: CardRecord): Frame => ({
   x: source.frame.x + source.frame.w + FORK_GAP,
 });
 
-/** Overridden agent HTML goes through the same silent lint as `write_card` unless `skipDesignLint` is set. */
-const requireForkContent = Effect.fn(function* (
-  id: CardId,
-  source: CardRecord,
-  content: string | undefined,
-  caller: Caller,
-  skipDesignLint = false,
-) {
+const requireForkContent = Effect.fn(function* (source: CardRecord, content: string | undefined) {
   if (content === undefined) return source.content;
   yield* requireCardSize(content);
-  yield* requireCardContract(id, { kind: source.kind, content, frame: source.frame }, caller, skipDesignLint);
   return content;
 });
 
@@ -222,7 +164,7 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
   const source = yield* store.getCard(req.sourceId);
   if (source === null) return yield* new NotFoundError({ message: `card ${req.sourceId} not found` });
   const id = req.id ?? forkCardId(source.id, caller.instance, req.idempotencyKey);
-  const content = yield* requireForkContent(id, source, req.content, caller, req.skipDesignLint);
+  const content = yield* requireForkContent(source, req.content);
   return yield* commitWritten(
     {
       id,
@@ -232,6 +174,7 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
       baseVersion: null,
       frame: req.frame ?? forkFrame(source),
       edges: [{ from: source.id, to: id }],
+      kits: req.kits ?? source.kits,
       message: req.commitMessage ?? `fork ${source.id} -> ${id}`,
       author: caller.instance,
       idempotencyKey: req.idempotencyKey,

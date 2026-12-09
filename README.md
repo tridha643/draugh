@@ -88,7 +88,7 @@ contract is in [docs/api-contract.md](docs/api-contract.md).
 flowchart TD
   agent["coding agent"] -->|"MCP /mcp · HTTP /v1"| server["Effect v4 server :4242"]
   human["you, in the browser"] -->|"marks, frames, canvas"| server
-  server -->|"ds:validate, then git commit"| store[".board/ git store"]
+  server -->|"git commit"| store[".board/ git store"]
   server -->|"card bytes"| sandbox["CSP sandbox :4243 /s/:id"]
   server -->|"SSE /v1/stream"| canvas["browser canvas"]
   sandbox -->|"iframe, allow-scripts only"| canvas
@@ -100,25 +100,26 @@ flowchart TD
   marks and canvas shapes live in `.board/board.json`, and the browser flushes pending edits
   with `keepalive` requests on `pagehide`, so a reload or a hard restart loses nothing.
 - **HTML runs in an isolated origin.** `/s/:id` on `:4243` serves each card inside
-  `sandbox="allow-scripts"` with an explicit CSP and a CDN allowlist. The active palette
-  (`light`, `peach`, `black`, `night`) is injected as `--desk-*` variables and updates live.
+  `sandbox="allow-scripts"` with an explicit CSP and Sideshow's CDN allowlist (`connect-src 'none'`).
+  All four live palettes (`light`, `peach`, `black`, `night`) inject Sideshow `--color-*` tokens,
+  built-in SVG/form kit classes, optional `issues` / `slides` kits, `--desk-*` roles, and T3 Code
+  aliases, updating live without reloading.
 - **One rendering stack, one typeface.** Markdown cards render server-side through
   `@pierre/words`, code through `@pierre/highlights`, Mermaid fences through `pele`, and
   diffs through `@pierre/diffs`, all in Instrument Sans.
-- **The design linter talks only to agents.** `ds:validate` checks agent HTML against
-  `rules/tri-site.rules.json` before the commit and returns a `422` with `issues[]` and
-  `nextSteps[]`. Humans never see linter output.
+- **Sideshow design guide, zero lint gate.** `GET /guide` and `get_design_guide` serve the
+  Sideshow authoring guide extended with Draugh's card budget, tree-only layout, Excalidraw
+  canvas drawing, and red-pen feedback loop—without blocking card writes.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/domain` | schemas, the handler contract, wire views, limits, env |
-| `src/ports` | interfaces for the git store, events, auth, capture, hydrator, linter |
+| `src/ports` | interfaces for the git store, events, auth, capture, hydrator, workspace |
 | `src/control` | card, mark, canvas, ingest and auth use cases |
 | `src/adapters` | `node:http` server and sandbox, MCP, git, events, Chromium capture, FxTwitter |
 | `web/src` | React canvas: engine, primitives, dock, Deep Dive |
-| `rules/` | `tri-site.rules.json`, the design system `ds:validate` enforces |
 | `docs/` | API contract, implementation plan, README media |
 
 ## Develop

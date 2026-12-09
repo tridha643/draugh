@@ -10,14 +10,12 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeGitStore,
-  makeFakeLinter,
   makeMark,
 } from "../../test/fakes.ts";
-import type { Caller, LintReport } from "../domain/api.ts";
+import type { Caller } from "../domain/api.ts";
 import { baseVersionOf, forkCardId, type CardRecord, type MarkRecord } from "../domain/board.ts";
 import { MAX_CARD_BYTES, PART_TEXT_CAP } from "../domain/limits.ts";
 import { toApiErrorEnvelope } from "../ports/errors.ts";
-import { loadTriSiteRules, validateDesign } from "../adapters/linter/ds-validate.ts";
 import {
   WELCOME_CARD_HTML,
   deleteCard,
@@ -38,17 +36,16 @@ interface Seed {
   readonly marks?: ReadonlyArray<MarkRecord>;
 }
 
-const harness = (seed: Seed = {}, forcedLint?: LintReport) => {
+const harness = (seed: Seed = {}) => {
   const git = makeFakeGitStore(seed);
   const bus = makeFakeEventBus();
-  const linter = makeFakeLinter(forcedLint);
   const capture = makeFakeCapture();
-  const layer = Layer.mergeAll(git.layer, bus.layer, linter.layer, capture.layer);
+  const layer = Layer.mergeAll(git.layer, bus.layer, capture.layer);
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
     Effect.runPromise(Effect.provide(effect, layer));
   const fail = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
     Effect.runPromise(Effect.provide(Effect.flip(effect), layer));
-  return { git, bus, linter, capture, run, fail };
+  return { git, bus, capture, run, fail };
 };
 
 const readOnly: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
@@ -221,89 +218,33 @@ describe("control/cards writeCard", () => {
     expect(bus.log.map((e) => e.seq)).toEqual([1, 1]);
   });
 
-  it("413s when UTF-8 bytes exceed MAX_CARD_BYTES, before lint or commit", async () => {
-    const { run, fail, linter, git } = harness();
+  it("413s when UTF-8 bytes exceed MAX_CARD_BYTES, before commit", async () => {
+    const { run, fail, git } = harness();
     const multibyte = "é".repeat(MAX_CARD_BYTES / 2 + 1);
     const error = await fail(writeCard(cid("doc"), put(multibyte, { kind: "html" }), agentCaller));
     expect(error._tag).toBe("PayloadTooLargeError");
     expect(error.message).toContain(`${MAX_CARD_BYTES + 2} bytes`);
     expect(toApiErrorEnvelope(error).error.code).toBe("payload_too_large");
-    expect(linter.calls).toEqual([]);
     expect(await run(git.shape.getCard(cid("doc")))).toBeNull();
     const exact = await run(writeCard(cid("doc"), put("a".repeat(MAX_CARD_BYTES)), humanCaller));
     expect(exact.rev).toBe(1);
   });
 
-  it("422s on design lint errors with issues[] and nextSteps[], committing nothing", async () => {
-    const { run, fail, linter, git, bus } = harness();
-    const error = await fail(writeCard(cid("doc"), put(DIRTY_HTML, { kind: "html" }), agentCaller));
-    if (error._tag !== "DesignLintFailedError") throw new Error(`expected 422, got ${error._tag}`);
-    const envelope = toApiErrorEnvelope(error).error;
-    expect(envelope.code).toBe("design_lint_failed");
-    expect(envelope.issues).toEqual([expect.objectContaining({ rule: "no-raw-color", line: 2, token: "#123456" })]);
-    expect(envelope.nextSteps?.length).toBeGreaterThan(0);
-    expect(linter.calls).toEqual([
-      { kind: "html", source: DIRTY_HTML, fileName: "doc.html", frameW: 640, heightMode: "auto" },
-    ]);
-    expect(await run(git.shape.getCard(cid("doc")))).toBeNull();
-    expect(bus.log).toEqual([]);
-  });
-
-  it("commits with warnings only and returns them on the write view", async () => {
-    const warning = {
-      rule: "md-soft-length",
-      severity: "warn",
-      line: 1,
-      token: "60 lines / 900 chars",
-      message: "long",
-      fix: "split",
-    } as const;
-    const warnOnly: LintReport = { ruleset: "r", errorCount: 0, warnCount: 1, issues: [warning], nextSteps: [] };
-    const { run, linter } = harness({}, warnOnly);
-    const view = await run(writeCard(cid("a"), put("# long"), agentCaller));
-    expect(view).toMatchObject({ rev: 1, warnings: [warning] });
-    expect(linter.calls).toEqual([{ kind: "md", source: "# long", fileName: "a.md", frameW: 560, heightMode: "auto" }]);
-    const clean = await run(writeCard(cid("b"), put("ok", { frame: { x: 1, y: 2, w: 900, h: 300 } }), humanCaller));
-    expect(clean).not.toHaveProperty("warnings");
-  });
-
-  it("checks Markdown and diffs against the frame they land in, and 422s agents on contract errors", async () => {
-    const { run, fail, linter, git } = harness({
-      cards: [makeCard("wide", { kind: "md", frame: { x: 0, y: 0, w: 1200, h: 400, zIndex: 0 } })],
-    });
-    const table = "| a | b | c | d | e | f |\n| - | - | - | - | - | - |\n| 1 | 2 | 3 | 4 | 5 | 6 |";
-    const error = await fail(writeCard(cid("t"), put(table), agentCaller));
-    expect(toApiErrorEnvelope(error).error).toMatchObject({
-      code: "design_lint_failed",
-      issues: [expect.objectContaining({ rule: "md-table-too-wide", fix: expect.stringContaining("5 columns") })],
-    });
-    expect(await run(git.shape.getCard(cid("t")))).toBeNull();
-    expect((await run(writeCard(cid("t"), put(table), humanCaller))).rev).toBe(1);
-    const current = await run(git.shape.getCard(cid("wide")));
-    await run(writeCard(cid("wide"), put("v2", { baseVersion: current?.baseVersion ?? null }), agentCaller));
-    expect(linter.calls.at(-1)).toMatchObject({ fileName: "wide.md", frameW: 1200, heightMode: "fixed" });
-  });
-
-  it("skips the linter for human writes and agent uploads with skipDesignLint: true", async () => {
-    const { run, linter } = harness();
-    const human = await run(writeCard(cid("human-doc"), put(DIRTY_HTML, { kind: "html" }), humanCaller));
-    expect(human.rev).toBe(1);
-    const agent = await run(
-      writeCard(cid("t3-html"), put(DIRTY_HTML, { kind: "html", skipDesignLint: true }), agentCaller),
+  it("commits arbitrary html and optional Sideshow kits without blocking lint", async () => {
+    const { run, git } = harness();
+    const first = await run(
+      writeCard(cid("a"), put(DIRTY_HTML, { kind: "html", kits: ["issues", "issues"] }), agentCaller),
     );
-    expect(agent.rev).toBe(1);
-    expect(linter.calls).toEqual([]);
-  });
-
-  it("skips the linter for human writes so pasted snippets are never blocked", async () => {
-    const { run, linter } = harness();
-    expect((await run(writeCard(cid("snippet"), put(DIRTY_HTML, { kind: "html" }), humanCaller))).rev).toBe(1);
-    expect(linter.calls).toEqual([]);
-  });
-
-  it("commits clean html through the real linter", async () => {
-    const { run } = harness();
-    expect((await run(writeCard(cid("a"), put(CLEAN_HTML, { kind: "html" }), agentCaller))).kind).toBe("html");
+    expect(first.kind).toBe("html");
+    expect((await run(git.shape.getCard(cid("a"))))?.kits).toEqual(["issues"]);
+    const kept = await run(
+      writeCard(cid("a"), put(CLEAN_HTML, { kind: "html", baseVersion: first.baseVersion }), agentCaller),
+    );
+    expect((await run(git.shape.getCard(cid("a"))))?.kits).toEqual(["issues"]);
+    await run(
+      writeCard(cid("a"), put(CLEAN_HTML, { kind: "html", baseVersion: kept.baseVersion, kits: [] }), agentCaller),
+    );
+    expect((await run(git.shape.getCard(cid("a"))))?.kits).toBeUndefined();
   });
 
   it("403s without write scope", async () => {
@@ -483,12 +424,9 @@ describe("control/cards revertCard", () => {
 });
 
 describe("control/cards sendTestCard", () => {
-  it("ships a welcome card that passes ds:validate with zero issues", () => {
-    expect(validateDesign(loadTriSiteRules(), WELCOME_CARD_HTML, "welcome.html")).toMatchObject({
-      errorCount: 0,
-      warnCount: 0,
-      issues: [],
-    });
+  it("ships a welcome card using the Sideshow semantic theme tokens", () => {
+    expect(WELCOME_CARD_HTML).toContain("var(--color-text-primary)");
+    expect(WELCOME_CARD_HTML).toContain("var(--color-background-secondary)");
   });
 
   it("creates the welcome card once and reuses it for every later caller", async () => {
@@ -545,11 +483,12 @@ describe("control/cards forkCard", () => {
     kind: "html",
     title: "Hero",
     content: DIRTY_HTML,
+    kits: ["issues"],
     frame: { x: 10, y: 20, w: 300, h: 200, zIndex: 2 },
   });
 
   it("copies the source beside it with a lineage edge, publishes card.written, and replays the key", async () => {
-    const { run, git, bus, linter } = harness({ cards: [source] });
+    const { run, git, bus } = harness({ cards: [source] });
     const view = await run(forkCard({ sourceId: cid("hero"), idempotencyKey: "f1" }, agentCaller));
     const id = forkCardId(cid("hero"), agentCaller.instance, "f1");
     expect(view).toMatchObject({
@@ -559,17 +498,16 @@ describe("control/cards forkCard", () => {
       frame: { x: 342, y: 20, w: 300, h: 200, zIndex: 2 },
       userFeedback: [],
     });
-    expect((await run(git.shape.getCard(id)))?.content).toBe(DIRTY_HTML);
+    expect(await run(git.shape.getCard(id))).toMatchObject({ content: DIRTY_HTML, kits: ["issues"] });
     expect((await run(git.shape.snapshot())).edges).toEqual([{ from: "hero", to: id }]);
     expect(bus.log.map((e) => [e.type, e.cardId])).toEqual([["card.written", id]]);
-    expect(linter.calls).toEqual([]);
     const [latest] = (await run(getCardHistory(id, {}))) ?? [];
     expect(latest?.message).toBe(`fork hero -> ${id}`);
     const replay = await run(forkCard({ sourceId: cid("hero"), idempotencyKey: "f1" }, agentCaller));
     expect(replay).toMatchObject({ id, rev: 1, seq: view.seq });
   });
 
-  it("honors id, title, frame, content, and commit message overrides", async () => {
+  it("honors id, title, frame, content, kits, and commit message overrides", async () => {
     const { run, git } = harness({ cards: [source] });
     const frame = { x: 0, y: 900, w: 10, h: 10, zIndex: 0 };
     const view = await run(
@@ -579,6 +517,7 @@ describe("control/cards forkCard", () => {
           id: cid("hero-b"),
           title: "B",
           content: CLEAN_HTML,
+          kits: ["slides"],
           frame,
           commitMessage: "try b",
           idempotencyKey: "f2",
@@ -587,30 +526,17 @@ describe("control/cards forkCard", () => {
       ),
     );
     expect(view).toMatchObject({ id: "hero-b", title: "B", frame });
-    expect((await run(git.shape.getCard(cid("hero-b"))))?.content).toBe(CLEAN_HTML);
+    expect(await run(git.shape.getCard(cid("hero-b")))).toMatchObject({ content: CLEAN_HTML, kits: ["slides"] });
     const [latest] = (await run(getCardHistory(cid("hero-b"), {}))) ?? [];
     expect(latest?.message).toBe("try b");
   });
 
-  it("lints overridden agent html, skips lint for humans, and 413s oversize content", async () => {
-    const { run, fail, linter } = harness({ cards: [source] });
-    const lint = await fail(
+  it("commits overridden html without blocking lint and 413s oversize content", async () => {
+    const { run, fail } = harness({ cards: [source] });
+    const agent = await run(
       forkCard({ sourceId: cid("hero"), content: DIRTY_HTML, idempotencyKey: "f3" }, agentCaller),
     );
-    expect(lint._tag).toBe("DesignLintFailedError");
-    expect(linter.calls).toHaveLength(1);
-    const human = await run(
-      forkCard({ sourceId: cid("hero"), content: DIRTY_HTML, idempotencyKey: "f4" }, humanCaller),
-    );
-    expect(human.rev).toBe(1);
-    const skipped = await run(
-      forkCard(
-        { sourceId: cid("hero"), content: DIRTY_HTML, idempotencyKey: "f4b", skipDesignLint: true },
-        agentCaller,
-      ),
-    );
-    expect(skipped.rev).toBe(1);
-    expect(linter.calls).toHaveLength(1);
+    expect(agent.rev).toBe(1);
     const big = await fail(
       forkCard({ sourceId: cid("hero"), content: "a".repeat(MAX_CARD_BYTES + 1), idempotencyKey: "f5" }, agentCaller),
     );

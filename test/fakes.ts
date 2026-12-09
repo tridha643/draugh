@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
 import { Effect, Layer, PubSub, Schema, Scope as EffectScope, Stream } from "effect";
-import { lintCard } from "../src/adapters/linter/card-contract.ts";
-import { loadTriSiteRules } from "../src/adapters/linter/ds-validate.ts";
-import type { Caller, CaptureStatus, CardRevision, DeskEvent, LintReport, WebhookRecord } from "../src/domain/api.ts";
+import type { Caller, CaptureStatus, CardRevision, DeskEvent, WebhookRecord } from "../src/domain/api.ts";
 import {
   CardId,
   InstanceId,
@@ -10,6 +8,7 @@ import {
   SCOPES,
   TweetId,
   baseVersionOf,
+  resolveCardKits,
   toggledEdges,
   type CardRecord,
   type Edge,
@@ -30,7 +29,6 @@ import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from 
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
 import { GitBoardStore, type CommitCardInput, type GitBoardStoreShape } from "../src/ports/git-store.ts";
 import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
-import { DesignLinter, type DesignLinterShape, type LintTarget } from "../src/ports/linter.ts";
 import { WorkspaceStore, type BoardPorts, type WorkspaceStoreShape } from "../src/ports/workspace.ts";
 import {
   BoardId,
@@ -156,6 +154,14 @@ const idempotent = (
       );
 };
 
+const cardKitsField = (
+  input: Pick<CommitCardInput, "kind" | "kits">,
+  current: CardRecord | undefined,
+): { readonly kits?: ReadonlyArray<NonNullable<CardRecord["kits"]>[number]> } => {
+  const kits = resolveCardKits(input.kind, input.kits, current?.kits);
+  return kits === undefined ? {} : { kits };
+};
+
 const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<CardRecord, ConflictError> => {
   const current = state.cards.get(input.id);
   const currentVersion = current?.baseVersion ?? null;
@@ -175,6 +181,7 @@ const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<Ca
     seq: state.seq,
     author: input.author,
     updatedAt: FIXED_NOW,
+    ...cardKitsField(input, current),
   };
   return Effect.succeed(commitRevision(state, card, input.message));
 };
@@ -485,26 +492,6 @@ export const makeFakeHydrator = (snapshots: ReadonlyArray<XPostSnapshot>): FakeH
       }),
   };
   return { layer: Layer.succeed(XHydrator, shape), shape, calls };
-};
-
-export interface FakeLinter {
-  readonly layer: Layer.Layer<DesignLinter>;
-  readonly shape: DesignLinterShape;
-  readonly calls: Array<LintTarget>;
-}
-
-/** Real `ds:validate` with call recording; pass `forced` to pin the report (e.g. to drive a 422). */
-export const makeFakeLinter = (forced?: LintReport): FakeLinter => {
-  const rules = loadTriSiteRules();
-  const calls: Array<LintTarget> = [];
-  const shape: DesignLinterShape = {
-    lint: (target) =>
-      Effect.sync(() => {
-        calls.push(target);
-        return forced ?? lintCard(rules, target);
-      }),
-  };
-  return { layer: Layer.succeed(DesignLinter, shape), shape, calls };
 };
 
 interface Enrollment {

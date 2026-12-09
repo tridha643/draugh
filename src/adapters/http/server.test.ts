@@ -15,7 +15,6 @@ import {
   makeFakeEventBus,
   makeFakeGitStore,
   makeFakeHydrator,
-  makeFakeLinter,
   makeFakeWorkspaceStore,
   runWorkspace,
   makeMark,
@@ -58,7 +57,6 @@ const harness = async (opts: HarnessOptions = {}) => {
     makeFakeCapture().layer,
     bus.layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
-    makeFakeLinter().layer,
     makeFakeAuthStore(opts.humans ?? LOOPBACK_HUMAN).layer,
     workspaceStore.layer,
   );
@@ -179,7 +177,7 @@ describe("adapters/http/server public routes", () => {
     expect(await llms.text()).toContain("Trust boundary");
     const guide = await call(base, "/guide/");
     expect(guide.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
-    expect(await guide.text()).toContain("ds:validate");
+    expect(await guide.text()).toContain("## Built-in kit");
     expect(await body(await call(base, "/v1/openapi.json"))).toMatchObject({ openapi: "3.1.0" });
   });
 
@@ -312,60 +310,29 @@ describe("adapters/http/server cards", () => {
     expect(await body(update)).toMatchObject({ rev: 2 });
   });
 
-  it("returns 422 with lint issues and nextSteps for off-system agent HTML, never for humans", async () => {
+  it("commits arbitrary agent HTML, Markdown, diffs, and optional Sideshow kits without blocking lint", async () => {
     const { base } = await harness();
     const token = await enrollAgent(base, ["read", "write"]);
-    const res = await call(base, "/v1/cards/loud", {
-      method: "PUT",
-      token,
-      json: { kind: "html", content: '<main style="color:#ff0000">x</main>', idempotencyKey: "k" },
-      headers: { "if-none-match": "*" },
-    });
-    const human = await call(base, "/v1/cards/pasted", {
-      method: "PUT",
-      json: { kind: "html", content: '<main style="color:#ff0000">x</main>', idempotencyKey: "k2" },
-      headers: { "if-none-match": "*" },
-    });
-    expect(human.status).toBe(200);
-    expect(res.status).toBe(422);
-    expect((await bodyAs<ErrorBody>(res)).error).toMatchObject({
-      code: "design_lint_failed",
-      issues: expect.arrayContaining([expect.objectContaining({ rule: "no-raw-color" })]),
-      nextSteps: expect.any(Array),
-    });
-  });
-
-  it("422s agent Markdown and diffs that break the card contract, but never humans", async () => {
-    const { base } = await harness();
-    const token = await enrollAgent(base, ["read", "write"]);
-    const put = (id: string, json: Record<string, unknown>, auth?: string) =>
+    const put = (id: string, json: Record<string, unknown>) =>
       call(base, `/v1/cards/${id}`, {
         method: "PUT",
-        ...(auth === undefined ? {} : { token: auth }),
+        token,
         json: { idempotencyKey: id, ...json },
         headers: { "if-none-match": "*" },
       });
-    const longMd = "line\n".repeat(200);
-    const tooLong = await put("long", { kind: "md", content: longMd }, token);
-    expect(tooLong.status).toBe(422);
-    expect((await bodyAs<ErrorBody>(tooLong)).error).toMatchObject({
-      code: "design_lint_failed",
-      issues: [expect.objectContaining({ rule: "md-too-long", fix: expect.stringContaining("connect_cards") })],
+    const html = await put("loud", {
+      kind: "html",
+      content: '<ul class="tree"><li class="card" style="color:#ff0000">x</li></ul>',
+      kits: ["issues"],
     });
-    const badMermaid = await put("flow", { kind: "md", content: "```mermaid\nflowchart TD\n A -->\n```" }, token);
-    expect((await bodyAs<ErrorBody>(badMermaid)).error.issues).toEqual([
-      expect.objectContaining({ rule: "mermaid-syntax" }),
-    ]);
-    expect((await put("patch", { kind: "diff", content: "+x\n".repeat(300) }, token)).status).toBe(422);
-    const soft = await put("soft", { kind: "md", content: "line\n".repeat(50) }, token);
-    expect(soft.status).toBe(200);
-    expect(await body(soft)).toMatchObject({
-      frame: { w: 560, heightMode: "auto" },
-      warnings: [expect.objectContaining({ rule: "md-soft-length", severity: "warn" })],
-    });
-    const human = await put("pasted", { kind: "md", content: longMd });
-    expect(human.status).toBe(200);
-    expect(await body(human)).not.toHaveProperty("warnings");
+    expect(html.status).toBe(200);
+    expect(await body(await call(base, "/v1/cards/loud", { token }))).toMatchObject({ kits: ["issues"] });
+    const longMd = await put("long", { kind: "md", content: "line\n".repeat(200) });
+    expect(longMd.status).toBe(200);
+    const longDiff = await put("patch", { kind: "diff", content: "+x\n".repeat(300) });
+    expect(longDiff.status).toBe(200);
+    const badKit = await put("bad-kit", { kind: "html", content: "<p>x</p>", kits: ["nope"] });
+    expect(badKit.status).toBe(400);
   });
 
   it("settles autofit heights over PATCH without touching card history", async () => {
