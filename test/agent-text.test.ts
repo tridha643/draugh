@@ -109,7 +109,7 @@ describe("docs and prompts name the live tool surface", () => {
 const BUDGET_BYTES: Readonly<Record<string, number>> = {
   "AGENTS.md": 700,
   "CONTEXT.md": 3_700,
-  "README.md": 10_900,
+  "README.md": 11_100,
   "docs/agent-events.md": 8_900,
   "docs/api-contract.md": 6_100,
   "docs/connecting-agents.md": 5_200,
@@ -118,7 +118,7 @@ const BUDGET_BYTES: Readonly<Record<string, number>> = {
   SERVER_INSTRUCTIONS: 1_200,
   CHANNEL_INSTRUCTIONS: 400,
   LLMS_TXT_CONTENT: 7_500,
-  DESIGN_GUIDE_MARKDOWN: 29_200,
+  DESIGN_GUIDE_MARKDOWN: 29_400,
   AGENT_SETUP_MARKDOWN: 1_300,
 };
 

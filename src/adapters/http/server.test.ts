@@ -1196,7 +1196,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(29);
+    expect(listed.result.tools).toHaveLength(38);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",
@@ -1215,6 +1215,37 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     expect(await body(noStream)).toEqual({
       error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" },
     });
+  });
+});
+
+describe("adapters/http/server MCP parity tools", () => {
+  const toolCall = async (base: string, token: string, name: string, args: unknown) =>
+    bodyAs<RpcBody>(
+      await call(base, "/mcp", {
+        method: "POST",
+        token,
+        json: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      }),
+    );
+
+  it("keeps HTTP's human-only and webhook destination rules over POST /mcp", async () => {
+    const { base } = await harness({ cards: [makeCard("a")] });
+    const token = await enrollAgent(base, ["read", "write", "webhooks"]);
+    expect((await toolCall(base, token, "delete_card", { id: "a" })).result).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringMatching(/^forbidden: Only humans may delete cards/) }],
+    });
+    expect((await call(base, "/v1/cards/a", { method: "DELETE", token })).status).toBe(403);
+    const outside = { url: "https://example.com/hook", events: ["mark.created"] };
+    expect((await toolCall(base, token, "register_webhook", outside)).result).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringMatching(/^bad_request: webhook destinations must be /) }],
+    });
+    const tailnet = { url: "http://100.64.0.9:9000/hook", events: ["mark.created"] };
+    const created = await toolCall(base, token, "register_webhook", tailnet);
+    const { id } = (created.result as { readonly structuredContent: { readonly id: string } }).structuredContent;
+    expect(await body(await call(base, `/v1/webhooks/${id}`, { method: "DELETE", token }))).toEqual({ deleted: true });
+    expect((await toolCall(base, token, "delete_webhook", { id })).result).toMatchObject({ isError: true });
   });
 });
 

@@ -1,4 +1,5 @@
 import { Layer } from "effect";
+import { EventBusLayer } from "../events/bus.ts";
 import { describe, expect, it } from "vitest";
 import {
   agentCaller,
@@ -25,11 +26,12 @@ import { SERVER_INSTRUCTIONS, TOOLS, ToolError, isDeskError } from "./tools.ts";
 const harness = (
   seed: Parameters<typeof makeFakeGitStore>[0] = {},
   capture: Parameters<typeof makeFakeCapture>[0] = "ready",
+  bus: Layer.Layer<EventBus> = makeFakeEventBus().layer,
 ) => {
   const layer = Layer.mergeAll(
     makeFakeGitStore(seed).layer,
     makeFakeCapture(capture).layer,
-    makeFakeEventBus().layer,
+    bus,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
     makeFakeAuthStore().layer,
     makeFakeWorkspaceStore().layer,
@@ -64,7 +66,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it("defines the 29 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 38 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -95,6 +97,15 @@ describe("adapters/mcp/tools TOOLS", () => {
       "create_project",
       "create_board",
       "settle_board",
+      "delete_card",
+      "board_feed",
+      "board_history",
+      "restore_board",
+      "read_trace",
+      "sync_trace",
+      "set_palette",
+      "register_webhook",
+      "delete_webhook",
     ]);
     for (const tool of TOOLS) {
       expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
@@ -105,6 +116,16 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(hints["write_card"]).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
     expect(hints["ingest_x_posts"]).toMatchObject({ readOnlyHint: false, openWorldHint: true });
     expect(hints["create_board"]).toMatchObject({ readOnlyHint: false, idempotentHint: false });
+    const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+    expect(hints["delete_card"]).toMatchObject(destructive);
+    expect(hints["restore_board"]).toMatchObject(destructive);
+    expect(hints["delete_webhook"]).toMatchObject(destructive);
+    expect(hints["register_webhook"]).toMatchObject({
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    });
+    expect(hints["sync_trace"]).toMatchObject({ readOnlyHint: false, idempotentHint: false, openWorldHint: false });
   });
 
   it("get_design_guide returns the markdown as text and the doc as structured content", async () => {
@@ -598,5 +619,145 @@ describe("adapters/mcp/tools assets and feedback waits", () => {
     await expect(wait({ timeoutSec: 61 })).rejects.toThrow(/Invalid arguments for wait_for_feedback/);
     await expect(wait({ timeoutSec: -1 })).rejects.toThrow(/Invalid arguments for wait_for_feedback/);
     expect(tool.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: false });
+  });
+});
+
+describe("adapters/mcp/tools HTTP parity", () => {
+  const reader: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
+  const hooker: Caller = { kind: "agent", instance: iid("hook@vps-1"), scopes: new Set(["read", "webhooks"]) };
+
+  it("delete_card, restore_board, and set_palette are human-only", async () => {
+    const call = harness({ cards: [makeCard("a")] });
+    await expect(call("delete_card", { id: "a" })).rejects.toThrow(
+      "forbidden: Only humans may delete cards.. Agent tokens cannot do this; ask the human to do it in the Draugh UI.",
+    );
+    await expect(call("set_palette", { palette: "night" })).rejects.toThrow(
+      /^forbidden: Only humans may change.*ask the human/,
+    );
+    await expect(call("restore_board", { targetSha: "abcdef1" })).rejects.toThrow(
+      /^forbidden: Only humans may restore/,
+    );
+    await expect(call("set_palette", { palette: "sand" }, humanCaller)).rejects.toThrow(
+      "Invalid arguments for set_palette",
+    );
+    expect((await call("set_palette", { palette: "night" }, humanCaller)).structured).toEqual({
+      palette: "night",
+      seq: expect.any(Number),
+    });
+  });
+
+  it("delete_card removes a card on the routed board and 404s unknown ids", async () => {
+    const call = harness({ cards: [makeCard("a"), makeCard("b")] });
+    expect((await call("delete_card", { id: "a" }, humanCaller)).structured).toEqual({
+      deleted: true,
+      seq: expect.any(Number),
+    });
+    const left = await call("board_snapshot", {});
+    expect((left.structured as { cards: ReadonlyArray<{ id: string }> }).cards.map((c) => c.id)).toEqual(["b"]);
+    await expect(call("delete_card", { id: "a" }, humanCaller)).rejects.toThrow(/^not_found: card a not found/);
+    await expect(call("delete_card", { id: "b", boardId: "nope" }, humanCaller)).rejects.toThrow(
+      /^not_found: Board nope/,
+    );
+  });
+
+  it("board_history lists snapshots and restore_board brings one back", async () => {
+    const call = harness({ cards: [makeCard("a"), makeCard("b", { seq: 2 })] });
+    const history = await call("board_history", {}, reader);
+    const { snapshots } = history.structured as { snapshots: ReadonlyArray<{ sha: string }> };
+    expect(snapshots).toHaveLength(2);
+    expect(JSON.parse(history.text)).toEqual(history.structured);
+    expect((await call("board_history", { limit: 1 }, reader)).structured).toEqual({ snapshots: [snapshots[0]] });
+    await expect(call("board_history", { limit: 101 }, reader)).rejects.toThrow("Invalid arguments for board_history");
+    const sha = snapshots[1]?.sha ?? "";
+    expect((await call("restore_board", { targetSha: sha }, humanCaller)).structured).toMatchObject({
+      restoredFrom: sha,
+    });
+    await expect(call("restore_board", { targetSha: "abcdef1" }, humanCaller)).rejects.toThrow(
+      /^not_found: .*Call board_history to pick a valid targetSha\./,
+    );
+  });
+
+  it("board_feed lists the newest cards across boards", async () => {
+    const call = harness({ cards: [makeCard("old", { updatedAt: "2026-01-01T00:00:00.000Z" })] });
+    await call("create_board", { projectId: "default", name: "Other", id: "other" }, writer);
+    const write = {
+      id: "new",
+      kind: "md",
+      content: "# new",
+      baseVersion: null,
+      idempotencyKey: "k1",
+      boardId: "other",
+    };
+    await call("write_card", write, writer);
+    const feed = await call("board_feed", {}, reader);
+    expect(feed.structured).toMatchObject({
+      items: [
+        { boardId: "other", cardId: "new" },
+        { boardId: "main", cardId: "old" },
+      ],
+    });
+    expect((await call("board_feed", { limit: 1 }, reader)).structured).toMatchObject({ items: [{ cardId: "new" }] });
+    await expect(call("board_feed", { boardId: "main" }, reader)).rejects.toThrow("Invalid arguments for board_feed");
+  });
+
+  it("sync_trace appends or replaces a source's steps and read_trace reads them back", async () => {
+    const call = harness();
+    const step = (title: string) => ({ kind: "tool", title });
+    expect((await call("sync_trace", { steps: [step("a"), step("b")], source: "s1" })).structured).toEqual({
+      added: 2,
+      count: 2,
+    });
+    expect((await call("sync_trace", { steps: [step("c")], source: "s1" })).structured).toEqual({
+      added: 1,
+      count: 1,
+    });
+    await call("sync_trace", { steps: [step("d")] });
+    const all = await call("read_trace", {}, reader);
+    expect(all.structured).toMatchObject({ steps: [{ title: "c", source: "s1" }, { title: "d" }], count: 2 });
+    expect((await call("read_trace", { limit: 1 }, reader)).structured).toMatchObject({
+      steps: [{ title: "d" }],
+      count: 2,
+    });
+    await expect(call("sync_trace", { steps: [step("e")] }, reader)).rejects.toThrow(
+      "sync_trace needs the 'write' scope",
+    );
+  });
+
+  it("register_webhook enforces the event bus's SSRF rules and per-board cap", async () => {
+    const call = harness({}, "ready", EventBusLayer({}));
+    const reg = (url: string) => ({ url, events: ["review.submitted"] });
+    await expect(call("register_webhook", reg("http://100.64.0.9/hook"))).rejects.toThrow(
+      "register_webhook needs the 'webhooks' scope",
+    );
+    for (const url of ["https://example.com/hook", "http://127.0.0.1:4242/auth/approve", "http://10.0.0.1/hook"]) {
+      await expect(call("register_webhook", reg(url), hooker)).rejects.toThrow(
+        /^bad_request: webhook destinations must be tailnet or DESK_WEBHOOK_ALLOWED_HOSTS hosts\./,
+      );
+    }
+    const first = await call("register_webhook", { ...reg("http://100.64.0.9/hook"), bearerToken: "tok" }, hooker);
+    expect(first.structured).toMatchObject({
+      url: "http://100.64.0.9/hook",
+      events: ["review.submitted"],
+      format: "draugh",
+      instance: "hook@vps-1",
+      secret: expect.stringMatching(/^whsec_/),
+    });
+    expect(first.text).not.toContain("tok");
+    for (let i = 1; i < 32; i += 1) await call("register_webhook", reg(`http://100.64.0.9/${i}`), hooker);
+    await expect(call("register_webhook", reg("http://100.64.0.9/full"), hooker)).rejects.toThrow(
+      /^bad_request: maximum of 32 webhooks per board reached\./,
+    );
+  });
+
+  it("delete_webhook removes only the caller's own webhook", async () => {
+    const call = harness({}, "ready", EventBusLayer({}));
+    const hook = await call("register_webhook", { url: "http://100.64.0.9/hook", events: ["mark.created"] }, hooker);
+    const { id } = hook.structured as { id: string };
+    const other: Caller = { ...hooker, instance: iid("other@vps-1") };
+    const missing = `Webhook ${id} not found. Pass an id that register_webhook returned to you.`;
+    await expect(call("delete_webhook", { id }, other)).rejects.toThrow(missing);
+    expect((await call("delete_webhook", { id }, hooker)).structured).toEqual({ deleted: true });
+    await expect(call("delete_webhook", { id }, hooker)).rejects.toThrow(missing);
+    await expect(call("delete_webhook", { id }, writer)).rejects.toThrow("delete_webhook needs the 'webhooks' scope");
   });
 });
