@@ -131,8 +131,14 @@ function useLiveFrame(card: Card, previewSha: string | null, handlers: FrameHand
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.title = card.title;
     frame.className = "artifact-frame";
+    // Cold load: the frame stays invisible over the card's palette surface until its document has painted, then
+    // fades in, so no palette ever flashes a blank or mismatched canvas. Revision reloads keep the old paint showing.
+    frame.dataset.loading = "";
+    const reveal = (): void => frame.removeAttribute("data-loading");
     // A palette switch or watched-anchor list posted while the frame was loading is lost; re-send on every load.
     frame.addEventListener("load", () => {
+      // Appending the frame loads `about:blank` before the source effect runs; only the card's own document counts.
+      if (frame.hasAttribute("src") || frame.hasAttribute("srcdoc")) reveal();
       frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*");
       const watched = watchedAnchorsByCard.get(card.id);
       if (watched && watched.length > 0) frame.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watched }, "*");
@@ -155,7 +161,11 @@ function useLiveFrame(card: Card, previewSha: string | null, handlers: FrameHand
       else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
       else if (msg?.kind === "escape") handlersRef.current.onEscape();
       else if (msg?.kind === "prompt") handlersRef.current.onPrompt(msg.text);
-      else if (msg) runBridgeMessage(msg, (h) => handlersRef.current.onHeight(h));
+      else if (msg)
+        runBridgeMessage(msg, (h) => {
+          reveal();
+          handlersRef.current.onHeight(h);
+        });
     };
     window.addEventListener("message", onMessage);
     return () => {

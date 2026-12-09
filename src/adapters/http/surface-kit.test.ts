@@ -259,4 +259,15 @@ describe("adapters/http/surface-kit", () => {
     expect(ARROW_DEFS).toContain('id="arrow"');
     expect(HTML_KIT_CSS).toContain(".c-gray");
   });
+
+  it("gives nested scrollers one subtle palette-tinted thin scrollbar while the card's own root scroll stays hidden", () => {
+    const thumb = "color-mix(in srgb,var(--color-text-tertiary) 45%,transparent)";
+    expect(HTML_KIT_CSS).toContain("html{box-sizing:border-box;scrollbar-width:none}");
+    expect(HTML_KIT_CSS).toContain("html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}");
+    expect(HTML_KIT_CSS).toContain(`*{scrollbar-width:thin;scrollbar-color:${thumb} transparent}`);
+    expect(HTML_KIT_CSS).toContain("::-webkit-scrollbar{width:8px;height:8px}");
+    expect(HTML_KIT_CSS).toContain(
+      `::-webkit-scrollbar-thumb{background:${thumb} padding-box;border:2px solid transparent;border-radius:8px}`,
+    );
+  });
 });
