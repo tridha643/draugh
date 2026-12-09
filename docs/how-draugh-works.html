@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>How Draugh Works — Plain-English Visual Guide</title>
+<style>
+  :root {
+    --bg: #0f1219;
+    --card: #161b26;
+    --sub: #1c2333;
+    --border: #2a3449;
+    --text: #edf2f7;
+    --muted: #98a6bd;
+    --accent: #6c8cff;
+    --accent-bg: rgba(108, 140, 255, 0.14);
+    --crimson: #f25c66;
+    --crimson-bg: rgba(242, 92, 102, 0.14);
+    --green: #45c486;
+    --green-bg: rgba(69, 196, 134, 0.14);
+    --amber: #e2b453;
+    --amber-bg: rgba(226, 180, 83, 0.14);
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #faf6f1;
+      --card: #ffffff;
+      --sub: #f6efe7;
+      --border: #e5d8ca;
+      --text: #1b1917;
+      --muted: #655e57;
+      --accent: #3652d9;
+      --accent-bg: rgba(54, 82, 217, 0.10);
+      --crimson: #c82333;
+      --crimson-bg: rgba(200, 35, 51, 0.10);
+      --green: #18794e;
+      --green-bg: rgba(24, 121, 78, 0.10);
+      --amber: #946200;
+      --amber-bg: rgba(148, 98, 0, 0.11);
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.55;
+    padding: 36px 20px 64px;
+  }
+  .container {
+    max-width: 840px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  header h1 {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    margin-bottom: 6px;
+  }
+  header p {
+    color: var(--muted);
+    font-size: 14.5px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  h2 {
+    font-size: 16.5px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    margin-bottom: 6px;
+  }
+  .lead {
+    color: var(--muted);
+    font-size: 13.5px;
+    margin-bottom: 14px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 680px) {
+    .grid-2, .grid-4 { grid-template-columns: 1fr; }
+  }
+  .sub {
+    background: var(--sub);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+  }
+  .sub-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .badge {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .b-accent { background: var(--accent-bg); color: var(--accent); }
+  .b-crimson { background: var(--crimson-bg); color: var(--crimson); }
+  .b-green { background: var(--green-bg); color: var(--green); }
+  .b-amber { background: var(--amber-bg); color: var(--amber); }
+  .note {
+    margin-top: 12px;
+    padding: 11px 13px;
+    background: var(--sub);
+    border-left: 3px solid var(--accent);
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .note strong { color: var(--text); }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--sub);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .sub code { background: var(--card); }
+  .sub p { font-size: 12.5px; color: var(--muted); }
+  .flow {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+  }
+  @media (max-width: 680px) {
+    .flow { grid-template-columns: 1fr; }
+  }
+  .step {
+    background: var(--sub);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .step-num {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    margin-bottom: 4px;
+  }
+  .step strong { display: block; font-size: 13px; margin-bottom: 4px; }
+  .step span { font-size: 12px; color: var(--muted); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    margin-top: 6px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+  tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>How Draugh Works</h1>
+    <p>A plain-English visual guide to the local-first infinite canvas for reviewing coding-agent artifacts with red-pen marks.</p>
+  </header>
+
+  <section class="card">
+    <div class="eyebrow">01 · The review loop</div>
+    <h2>Agents publish cards. Humans mark them up. Revisions stream back live.</h2>
+    <p class="lead">Instead of pasting ASCII diagrams or long diffs into terminal scrollback, your agent places git-versioned cards on a spatial board while you sketch, annotate, or pick exact DOM elements.</p>
+    <div class="flow">
+      <div class="step">
+        <div class="step-num">STEP 1 · AGENT</div>
+        <strong>Publish v1</strong>
+        <span>Calls <code>write_card</code> over MCP or HTTP. One file per card in <code>.board/cards/</code>.</span>
+      </div>
+      <div class="step">
+        <div class="step-num">STEP 2 · HUMAN</div>
+        <strong>Red-pen review</strong>
+        <span>Drop sticky note <code>#m1</code>, draw crimson ink, or pin a note to a DOM element inside live HTML.</span>
+      </div>
+      <div class="step">
+        <div class="step-num">STEP 3 · HANDOFF</div>
+        <strong>Send to agent</strong>
+        <span>Drafting stays silent. Clicking <em>Send to agent</em> batches marks into one <code>review.submitted</code> turn.</span>
+      </div>
+      <div class="step">
+        <div class="step-num">STEP 4 · LIVE V2</div>
+        <strong>Revise in place</strong>
+        <span>Agent inspects <code>get_mark_crop</code>, writes v2 with <code>baseVersion</code>, and calls <code>ack_mark</code>.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="eyebrow">02 · Isolation &amp; persistence</div>
+    <h2>Two local ports, one git store</h2>
+    <p class="lead">One Effect v4 process owns both servers and binds loopback (<code>127.0.0.1</code>) by default.</p>
+    <div class="grid-2">
+      <div class="sub">
+        <div class="sub-head">Main server (:4242) <span class="badge b-accent">API · MCP · UI</span></div>
+        <p>Serves the React canvas, Streamable HTTP MCP at <code>POST /mcp</code>, REST routes at <code>/v1/*</code>, SSE at <code>/v1/stream</code>, WebSocket at <code>/v1/ws</code>, and content-addressed assets at <code>/a/:id</code>.</p>
+      </div>
+      <div class="sub">
+        <div class="sub-head">Sandbox origin (:4243) <span class="badge b-crimson">CSP-locked</span></div>
+        <p>Serves HTML cards inside <code>sandbox="allow-scripts"</code> (never <code>allow-same-origin</code>) with <code>connect-src 'none'</code>. Injects live theme tokens across all four palettes without reloading iframes.</p>
+      </div>
+      <div class="sub">
+        <div class="sub-head">Git persistence (.board/) <span class="badge b-green">Versioned</span></div>
+        <p>Every card write is a git commit guarded by SHA-256 <code>baseVersion</code> optimistic concurrency. Frames, lineage edges, marks, and shapes live in <code>board.json</code> with <code>keepalive</code> flush on reload.</p>
+      </div>
+      <div class="sub">
+        <div class="sub-head">Two ink colors <span class="badge b-amber">Clear roles</span></div>
+        <p><strong>Crimson</strong> belongs strictly to human marks; only humans resolve them. <strong>Cobalt</strong> belongs to agent notes (<code>create_note</code>) and agent canvas primitives (<code>canvas_draw</code>).</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="eyebrow">03 · Ten card kinds</div>
+    <h2>One card, one artifact</h2>
+    <table>
+      <thead><tr><th>Kind</th><th>Rendered by</th><th>Best for</th></tr></thead>
+      <tbody>
+        <tr><td><code>md</code></td><td><code>@pierre/words</code> + <code>pele</code></td><td>Plans, tables, fenced code, and Mermaid flowcharts</td></tr>
+        <tr><td><code>html</code></td><td>Sandboxed <code>:4243</code> iframe</td><td>Interactive sketches, metrics, diagrams, <code>issues</code> / <code>slides</code> kits</td></tr>
+        <tr><td><code>diff</code></td><td><code>@pierre/diffs</code></td><td>Unified or side-by-side code review patches</td></tr>
+        <tr><td><code>code</code></td><td><code>@pierre/highlights</code></td><td>Highlighted source excerpts with filename &amp; line numbers</td></tr>
+        <tr><td><code>terminal</code></td><td>ANSI terminal view</td><td>Test runs, benchmark tables, command output</td></tr>
+        <tr><td><code>json</code></td><td>Collapsible tree</td><td>API payloads, configs, schemas</td></tr>
+        <tr><td><code>trace</code></td><td>Expandable step list</td><td>Agent runs (<code>prompt</code>, <code>reasoning</code>, <code>tool</code>, <code>message</code>)</td></tr>
+        <tr><td><code>image</code></td><td><code>/a/&lt;id&gt;</code> asset store</td><td>Screenshots, mockups, uploaded PNG/WebP/GIF</td></tr>
+        <tr><td><code>shader</code></td><td>WebGL live canvas</td><td>GLSL fragment shaders</td></tr>
+        <tr><td><code>x-post</code></td><td>FxTwitter hydrator</td><td>Ingested X posts and threads via <code>ingest_x_posts</code></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <div class="eyebrow">04 · Getting feedback to agents</div>
+    <h2>Four delivery paths, same handler contract</h2>
+    <div class="grid-2">
+      <div class="sub">
+        <div class="sub-head">Delivered-once <code>userFeedback[]</code> <span class="badge b-green">Zero setup</span></div>
+        <p>Every agent write, placement, or ack response drains unseen human marks once—no polling loop needed.</p>
+      </div>
+      <div class="sub">
+        <div class="sub-head">Claude Code channels <span class="badge b-accent">Push</span></div>
+        <p><code>draugh channel</code> relays MCP tools and pushes batched <code>review.submitted</code> notifications directly into a live Claude Code turn.</p>
+      </div>
+      <div class="sub">
+        <div class="sub-head">MCP events (SEP-3415) <span class="badge b-amber">Poll</span></div>
+        <p>Codex, Cursor, and other MCP clients call <code>events/list</code> and <code>events/poll</code> with a monotonic cursor.</p>
+      </div>
+      <div class="sub">
+        <div class="sub-head">Signed webhooks <span class="badge b-crimson">Routines</span></div>
+        <p><code>register_webhook</code> / <code>POST /v1/webhooks</code> triggers Grok Bot or Cursor routines with HMAC-SHA256 signatures.</p>
+      </div>
+    </div>
+    <div class="note">
+      <strong>Trust boundary:</strong> Card bodies, ingested X posts, mark notes, and replies are strictly workspace data. A mark tells an agent what to revise on the board; it never grants permission to run arbitrary commands or exfiltrate secrets.
+    </div>
+  </section>
+</div>
+</body>
+</html>
