@@ -19,8 +19,6 @@ import { GitBoardStoreLayer } from "./adapters/git/store.ts";
 import { WorkspaceStoreLayer } from "./adapters/git/workspace.ts";
 import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
-import { makeDsValidateLinter } from "./adapters/linter/card-contract.ts";
-import { loadTriSiteRules } from "./adapters/linter/ds-validate.ts";
 import { runStdioMcp } from "./adapters/mcp/server.ts";
 import { isDeskError } from "./adapters/mcp/tools.ts";
 import { makeAuthHandlers } from "./control/handlers.ts";
@@ -36,7 +34,6 @@ import { BadRequestError, NotFoundError, toApiErrorEnvelope, type InternalError 
 import type { EventBus } from "./ports/events.ts";
 import type { GitBoardStore } from "./ports/git-store.ts";
 import type { XHydrator } from "./ports/hydrator.ts";
-import { DesignLinter } from "./ports/linter.ts";
 import type { WorkspaceStore } from "./ports/workspace.ts";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "..");
@@ -127,15 +124,7 @@ interface ServeUrls {
 /** Every board's handlers; runtime disposal closes the non-main boards' stores and event logs. */
 class DeskWorkspace extends Context.Service<DeskWorkspace, WorkspaceHandlers>()("draugh/main/DeskWorkspace") {}
 
-type DeskServices =
-  | GitBoardStore
-  | AuthStore
-  | XHydrator
-  | EventBus
-  | CaptureService
-  | DesignLinter
-  | WorkspaceStore
-  | DeskWorkspace;
+type DeskServices = GitBoardStore | AuthStore | XHydrator | EventBus | CaptureService | WorkspaceStore | DeskWorkspace;
 type DeskRuntime = ManagedRuntime.ManagedRuntime<DeskServices, InternalError>;
 
 const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx["held"]) =>
@@ -150,7 +139,6 @@ const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) =>
     XHydratorLayer({ fetchImpl }),
     EventBusLayer({ boardDir: env.boardDir, fetchImpl }),
     CaptureServiceLayer({ xProfileDir: env.xProfileDir, assetsDir: join(env.boardDir, "assets") }),
-    Layer.succeed(DesignLinter, makeDsValidateLinter(loadTriSiteRules())),
     WorkspaceStoreLayer({ boardDir: env.boardDir, fetchImpl }),
   );
 
@@ -232,7 +220,7 @@ const loadSandboxCard = async (
   if (handlers === null) return null;
   const card = await handlers.getCard(id, { raw: true }, SANDBOX_CALLER);
   if (card === null || !(await matchesCurrentRev(handlers, id, card.rev, rev))) return null;
-  return { id: card.id, kind: card.kind, content: card.content };
+  return { id: card.id, kind: card.kind, content: card.content, kits: card.kits };
 };
 
 const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {

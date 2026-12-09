@@ -2,7 +2,7 @@
   {
     "name": "get_design_guide",
     "title": "Get design guide",
-    "description": "Fetch the authoring, board layout, and Excalidraw canvas drawing guide: tri-site + void palette tokens, typography and spacing rules, ds:validate rules, deterministic tree-layout guidelines, and freeform canvas primitives (mutate_canvas shapes, bound arrows, text, frames). Call this once before authoring HTML cards, laying out a multi-card board, or drawing diagrams on the canvas.",
+    "description": "Fetch the authoring, board layout, and Excalidraw canvas drawing guide: Sideshow HTML contract, built-in SVG/form kit, opt-in kits ('issues', 'slides'), semantic palette tokens across all 4 live palettes, Mermaid layout tips, card budget, deterministic tree-layout guidelines, and freeform canvas primitives (mutate_canvas shapes, bound arrows, text, frames). Call this once before authoring HTML cards, laying out a multi-card board, or drawing diagrams on the canvas.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false
@@ -107,7 +107,7 @@
   {
     "name": "write_card",
     "title": "Write card",
-    "description": "Create or replace a card's content. By default writes are checked before commit: ds:validate plus no 100vh / position: fixed for HTML; at most 160 lines / 12,000 chars, tables of at most 5 columns, and Mermaid fences that parse and fit frame.w for Markdown; at most 250 lines / 20,000 chars for diffs. Violations return design_lint_failed with issues[] of { rule, message, fix }. Pass skipDesignLint: true to upload T3 Code html_render snippets or external HTML visuals as-is (the sandbox maps T3 Code CSS tokens onto all 4 palettes automatically). Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px). Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus warnings[] and userFeedback[]: new human marks delivered once.",
+    "description": "Create or replace a card's content. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -276,10 +276,16 @@
           },
           "description": "Lineage connectors to draw between cards."
         },
-        "skipDesignLint": {
-          "type": "boolean",
-          "description": "Skip blocking ds:validate / contract lint when uploading a T3 Code html_render diagram, prototype, or external HTML artifact as-is.",
-          "default": false
+        "kits": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "issues",
+              "slides"
+            ]
+          },
+          "description": "Opt-in Sideshow HTML component bundles ('issues', 'slides'). Omit on updates to keep existing kits, or pass [] to clear."
         }
       },
       "required": [
@@ -761,7 +767,7 @@
   {
     "name": "fork_card",
     "title": "Fork card",
-    "description": "Fork a card into a sibling variant placed to its right, linked by a lineage edge. Copies the source content unless you pass content (HTML is checked by ds:validate). Returns the new card's write view plus userFeedback[].",
+    "description": "Fork a card into a sibling variant placed to its right, linked by a lineage edge. Copies the source content and HTML kits unless you override them. Returns the new card's write view plus userFeedback[].",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -857,10 +863,16 @@
             }
           ]
         },
-        "skipDesignLint": {
-          "type": "boolean",
-          "description": "Skip blocking ds:validate / contract lint when forking with custom or T3 Code HTML content.",
-          "default": false
+        "kits": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "issues",
+              "slides"
+            ]
+          },
+          "description": "Override opt-in Sideshow HTML kits ('issues', 'slides'); omit to inherit from the source card."
         }
       },
       "required": [

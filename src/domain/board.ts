@@ -5,6 +5,24 @@ export const CARD_KINDS = ["html", "md", "diff", "shader", "x-post", "image"] as
 export const CardKind = Schema.Literals(CARD_KINDS);
 export type CardKind = typeof CardKind.Type;
 
+/** Opt-in Sideshow HTML component kits (`issues`, `slides`); ignored for non-HTML cards. */
+export const HTML_KITS = ["issues", "slides"] as const;
+const HtmlKit = Schema.Literals(HTML_KITS);
+export type HtmlKit = typeof HtmlKit.Type;
+export const HtmlKits = Schema.Array(HtmlKit);
+
+/** Resolves effective HTML kits on a write: deduplicated for HTML, preserved when omitted, cleared when empty or non-HTML. */
+export const resolveCardKits = (
+  kind: CardKind,
+  next: ReadonlyArray<HtmlKit> | undefined,
+  current: ReadonlyArray<HtmlKit> | undefined,
+): ReadonlyArray<HtmlKit> | undefined => {
+  if (kind !== "html") return undefined;
+  const chosen = next ?? current;
+  if (chosen === undefined || chosen.length === 0) return undefined;
+  return [...new Set(chosen)];
+};
+
 export const PALETTES = ["light", "peach", "black", "night"] as const;
 export const Palette = Schema.Literals(PALETTES);
 export type Palette = typeof Palette.Type;
@@ -316,6 +334,7 @@ export const CardRecord = Schema.Struct({
   seq: Seq,
   author: InstanceId,
   updatedAt: Schema.String,
+  kits: Schema.optionalKey(HtmlKits),
 });
 export type CardRecord = typeof CardRecord.Type;
 

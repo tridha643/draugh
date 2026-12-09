@@ -103,6 +103,19 @@ describe("adapters/git/store", () => {
     const reopened = await open(dir);
     expect(await run(reopened.getCard(cid("welcome")))).toEqual(card);
     expect((await run(reopened.snapshot())).head).toBe(snap.head);
+
+    const kitted = await run(
+      reopened.commitCard(
+        input({
+          content: '<ul class="tree"></ul>',
+          baseVersion: card.baseVersion,
+          kits: ["issues", "issues"],
+          idempotencyKey: "k-kit",
+        }),
+      ),
+    );
+    expect(kitted.kits).toEqual(["issues"]);
+    expect((await run((await open(dir)).getCard(cid("welcome"))))?.kits).toEqual(["issues"]);
   });
 
   it("updates on a matching baseVersion and rejects stale or create-only writes with the current version", async () => {

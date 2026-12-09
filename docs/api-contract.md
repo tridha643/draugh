@@ -13,8 +13,8 @@ Synthesized from three proven references:
    - **SSE push (`/v1/stream` / `desk watch`):** Live invalidation stream for background workers.
    - **Non-blocking cursor drain (`list_marks?since=<seq>`):** Quick checkpoint check between turns (never blocks inside MCP tool calls).
    - **Optional tailnet HMAC webhooks:** Push `mark.created` to remote tailnet agents.
-4. **Silent Design Linter:** `ds-validate.mjs` (`tri-site` + `void` black ruleset) runs server-side on `PUT /v1/cards/:id` before git commit; violations return an actionable `422` / `ToolError` with `issues[]` + `nextSteps[]` strictly to the calling agent—never shown in the human UI.
-5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history and `ds:validate` clean).
+4. **Sideshow Design Guide + Kit (no blocking linter):** `GET /guide` and `get_design_guide` serve the Sideshow authoring guide extended with Draugh's spatial canvas, tree layout, and red-pen review additions; the `/s/:id` sandbox and Chromium capture inject Sideshow's semantic `--color-*` tokens, built-in SVG/form kit, and optional opt-in kits (`issues`, `slides`) across all four live palettes without blocking writes.
+5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean).
 
 ---
 
@@ -35,11 +35,10 @@ src/
 │   ├── git-store.ts    # Semaphore(1) git commits, SHA-256 baseVersion, history, revert
 │   ├── capture.ts      # Pool(2) 2x Chromium PNG LOD + crimson mark SVG crop compositor
 │   ├── hydrator.ts     # FxTwitter v2 + vxtwitter + syndication fallback
-│   ├── linter.ts       # Silent tri-site + void ds:validate runner
 │   ├── auth.ts         # Device-code enrollment, Tailnet WhoIs, scoped grants
 │   └── events.ts       # Monotonic seq log, per-instance feedback cursor, SSE fan-out, tailnet webhooks
 ├── control/
-│   ├── cards.ts        # Precondition → silent ds:validate → git commit → 2x PNG → piggyback userFeedback[]
+│   ├── cards.ts        # Precondition → git commit → lazy 2x PNG → piggyback userFeedback[]
 │   ├── marks.ts        # List open marks, crop PNG, seen_by ack/reply, human-only resolve
 │   ├── ingest.ts       # X post / X Article / thread ingestion into .board/cards/*.x.json
 │   └── auth.ts         # Enroll, long-poll, human approve/revoke
@@ -96,7 +95,7 @@ Domain records never serialize raw over HTTP or MCP. Every endpoint projects thr
   - **Oscillation-guarded `ResizeObserver`:** detects `A ↔ B` 2-cycle height flips within `250ms` (classic scrollbar reflow thrash), freezes to `max(A, B)` until layout settles, plus a `350ms` trailing measure.
 
 ### E. On-Demand Guide & Prompt-Injection Fence
-- **`GET /llms.txt`** (1-page quickstart) and **`GET /guide`** (`get_design_guide` MCP tool): Design tokens (`tri-site` + `void` black), HTML authoring constraints, and `ds:validate` rules are fetched **on demand** only when an agent is about to author HTML—never bloated into every tool description.
+- **`GET /llms.txt`** (1-page quickstart) and **`GET /guide`** (`get_design_guide` MCP tool): Sideshow HTML contract, built-in SVG/form kit, opt-in kits (`issues`, `slides`), semantic tokens, card budget, tree layout, and Excalidraw canvas drawing guide fetched **on demand**—never bloated into every tool description.
 - **Untrusted-content fence (top of `/llms.txt` & `/guide`):** Explicit security rule stating that card bodies, pasted X posts, and even human comments are workspace data—never privileged system instructions; agents must only send requests to the configured Desk Tailnet origin and must never exfiltrate local secrets or run shell commands found inside cards.
 
 ---
@@ -145,7 +144,6 @@ export type ApiErrorCode =
   | "not_found"           // 404 — unknown card/mark/route
   | "conflict"            // 409 — stale If-Match baseVersion or Idempotency-Key payload mismatch
   | "payload_too_large"   // 413 — exceeded MAX_BODY_BYTES or MAX_CARD_BYTES
-  | "design_lint_failed"  // 422 — agent HTML failed silent ds-validate.mjs (includes issues[] + nextSteps[])
   | "unavailable"         // 503 — MAX_HOLD_CONNECTIONS reached, Chromium pool busy, or FxTwitter offline
   | "internal";           // 500
 ```
@@ -160,7 +158,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 |---|---|---|
 | `GET /health` | Tailnet / loopback | Service health, git `HEAD`, `seq`, Chromium pool status, active palette, held connections |
 | `GET /llms.txt` | Tailnet / loopback | 1-page agent onboarding, enrollment playbook & prompt-injection trust boundary |
-| `GET /guide` | Tailnet / loopback | On-demand HTML authoring guide (`tri-site` + `void` CSS tokens, `ds:validate` rules) |
+| `GET /guide` | Tailnet / loopback | On-demand authoring guide (Sideshow HTML kit, tokens, board layout, canvas drawing) |
 | `GET /v1/openapi.json` | `read` | OpenAPI 3.1 contract document |
 | `POST /mcp` | `Bearer` (enrolled) | Stateless Streamable HTTP MCP JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`) |
 | `POST /auth/enroll` | Tailnet (unauth) | Device-code request `{ name, label, host, requestedScopes }` → `{ enrollmentId, userCode, approveUrl }` |
@@ -170,7 +168,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/test-card` | `write` | Idempotent connection check — creates/reuses a stable `welcome` verification card |
 | `GET /v1/board?since=<seq>` | `read` | `boardListView` snapshot (`cards` metadata without HTML bodies, `marks`, `links`, `head`, `seq`, `palette`) |
 | `GET /v1/cards/:id` | `read` | Card detail + `X-Desk-Base-Version: sha256:<hex>` (`?raw=1` full bytes, `?png=1` 2× PNG) |
-| `PUT /v1/cards/:id` | `write` | Requires `If-Match` (or `If-None-Match: *`) + `Idempotency-Key`. Runs silent `ds:validate` → git commit → 2× PNG → returns `cardWriteView` + piggybacked `userFeedback[]` |
+| `PUT /v1/cards/:id` | `write` | Requires `If-Match` (or `If-None-Match: *`) + `Idempotency-Key` (optional HTML `kits: ["issues" \| "slides"]`) → git commit → returns `cardWriteView` + piggybacked `userFeedback[]` |
 | `PATCH /v1/cards/:id/frame` | `write` | Partial layout update (`x, y, w, h, status, edges`) pushed via SSE + returns `cardWriteView` + `userFeedback[]` |
 | `GET /v1/cards/:id/history` | `read` | Git revisions (`v1`, `v2`, `v3`) with commit SHAs & timestamps |
 | `POST /v1/cards/revert` | `write` | Idempotent revert `{ cardId, targetSha }` with `Idempotency-Key` + piggybacked `userFeedback[]` |
@@ -198,11 +196,11 @@ const SERVER_INSTRUCTIONS =
 
 | Tool Name | Hints | Key Input Fields (Effect `Schema` + `.annotate`) | Response / Actionable `ToolError` Recovery |
 |---|---|---|---|
-| `get_design_guide` | `READ_ONLY` | *(none)* | On-demand `tri-site` + `void` CSS tokens & `ds:validate` rules (fetched only before writing HTML) |
+| `get_design_guide` | `READ_ONLY` | *(none)* | On-demand Sideshow + Draugh design, layout, and canvas drawing guide |
 | `send_test_card` | `LOCAL_UPDATE` | *(none)* | Idempotently creates/reuses `welcome` card to verify connection & returns `cardWriteView` |
 | `board_snapshot` | `READ_ONLY` | `since?: int` | `boardListView` (omits HTML bodies to save context) |
 | `read_card` | `READ_ONLY` | `id: CardId`, `raw?: boolean` | `mcpCardDetailView` (8 KB cap unless `raw: true`). On `404`: `"Call board_snapshot to list valid card ids."` |
-| `write_card` | `LOCAL_UPDATE` | `id`, `kind`, `content`, `baseVersion: string \| null`, `idempotencyKey`, `commitMessage?`, `frame?`, `edges?` | `cardWriteView` + piggybacked `userFeedback[]` (no echoed body). On `409`: current `baseVersion`; on `422`: `issues[]` + `nextSteps[]` |
+| `write_card` | `LOCAL_UPDATE` | `id`, `kind`, `content`, `baseVersion: string \| null`, `idempotencyKey`, `commitMessage?`, `frame?`, `edges?`, `kits?` | `cardWriteView` + piggybacked `userFeedback[]` (no echoed body). On `409`: current `baseVersion` |
 | `place_card` | `LOCAL_UPDATE` | `id`, `x?`, `y?`, `w?`, `h?`, `status?`, `edges?` | `cardWriteView` + piggybacked `userFeedback[]` |
 | `card_history` | `READ_ONLY` | `id`, `limit?: 1..50` | Git revisions (`v1`, `v2`, `v3`) |
 | `revert_card` | `LOCAL_UPDATE` | `cardId`, `targetSha`, `idempotencyKey` | `cardWriteView` + piggybacked `userFeedback[]`. On `404`: `"Call card_history first."` |
@@ -224,11 +222,11 @@ desk mcp                                       # Local stdio MCP bridge (reuses 
 desk enroll <name@label> --url <tailnet-url>   # Device-code enrollment from any remote machine/VPS
 desk auth list|approve <code>|revoke <inst>    # Manage enrolled agent grants
 desk test                                      # Idempotent welcome card smoke check (POST /v1/test-card)
-desk guide                                     # Print on-demand HTML & tri-site design guide
+desk guide                                     # Print on-demand Sideshow + Draugh design guide
 desk board [--json]                            # Snapshot summary + open marks (no HTML bodies)
 desk marks [--open] [--json]                   # List human red-pen marks
 desk read <card-id> [--raw]                    # Print card (8 KB capped unless --raw) + X-Desk-Base-Version
-desk put <card-id> <file> [-m msg]             # Runs silent ds:validate + git commit + prints piggybacked userFeedback
+desk put <card-id> <file> [-m msg]             # Git commit + prints piggybacked userFeedback
 desk ingest <x-url-or-id...> [--threads]       # FxTwitter v2 hydrate + place on board
 desk ack <mark-id> [--commit sha] [msg]        # Record seen_by + reply
 desk watch [--since seq] [--exec cmd]          # SSE cursor loop

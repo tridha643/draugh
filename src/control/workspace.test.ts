@@ -12,7 +12,6 @@ import {
   makeFakeEventBus,
   makeFakeGitStore,
   makeFakeHydrator,
-  makeFakeLinter,
   makeFakeWorkspaceStore,
   runWorkspace,
   pid,
@@ -32,7 +31,6 @@ const harness = (store: FakeWorkspaceStore = makeFakeWorkspaceStore(), override:
     makeFakeCapture().layer,
     makeFakeEventBus().layer,
     makeFakeHydrator([]).layer,
-    makeFakeLinter().layer,
     makeFakeAuthStore().layer,
     Layer.succeed(WorkspaceStore, { ...store.shape, ...override }),
   );
@@ -289,7 +287,6 @@ describe("control/workspace", () => {
         makeFakeCapture().layer,
         makeFakeEventBus().layer,
         makeFakeHydrator([]).layer,
-        makeFakeLinter().layer,
         makeFakeAuthStore().layer,
         Layer.succeed(WorkspaceStore, store.shape),
       );

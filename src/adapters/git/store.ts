@@ -16,6 +16,7 @@ import {
   Edge,
   type EdgeChange,
   Frame,
+  HtmlKits,
   InstanceId,
   MarkRecord,
   Palette,
@@ -23,9 +24,11 @@ import {
   baseVersionOf,
   cardExtensionForKind,
   parseInstanceId,
+  resolveCardKits,
   toggledEdges,
   type BoardState,
   type CardRecord,
+  type HtmlKit,
   type MarkId,
 } from "../../domain/board.ts";
 import { detachRemovedTargets } from "../../domain/mark-targets.ts";
@@ -51,6 +54,7 @@ const StoredCard = Schema.Struct({
   seq: Seq,
   author: InstanceId,
   updatedAt: Schema.String,
+  kits: Schema.optionalKey(HtmlKits),
 });
 type StoredCard = typeof StoredCard.Type;
 
@@ -449,6 +453,7 @@ export const makeGitBoardStore = (
       readonly content: string;
       readonly frame: Frame | undefined;
       readonly edges: ReadonlyArray<Edge> | undefined;
+      readonly kits?: ReadonlyArray<HtmlKit> | undefined;
       readonly message: string;
       readonly author: InstanceId;
       readonly slot: string;
@@ -458,6 +463,7 @@ export const makeGitBoardStore = (
     const writeCard = (input: WriteCard): Effect.Effect<CardRecord, InternalError> => {
       const current = state.cardsById.get(input.id);
       const seq = state.board.seq + 1;
+      const kits = resolveCardKits(input.kind, input.kits, current?.kits);
       const card: StoredCard = {
         id: input.id,
         kind: input.kind,
@@ -468,6 +474,7 @@ export const makeGitBoardStore = (
         seq,
         author: input.author,
         updatedAt: nowIso(),
+        ...(kits === undefined ? {} : { kits }),
       };
       const record = toRecord(card, input.content);
       const contents = new Map(state.contents).set(card.id, input.content);

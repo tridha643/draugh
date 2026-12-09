@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { duplexPair } from "node:stream";
@@ -10,11 +9,13 @@ import type { BoardId } from "../../domain/workspace.ts";
 import {
   ARROW_DEFS,
   CDN_ALLOWLIST,
+  HTML_KIT_CSS,
   OSCILLATION_WINDOW_MS,
   PALETTE_TOKENS,
   TRAILING_MEASURE_MS,
   bridgeJs,
   createSandboxServer,
+  kitAssets,
   paletteCss,
   paletteSwitchJs,
   renderSandboxDocument,
@@ -25,23 +26,26 @@ import {
 const MAIN_ORIGIN = "http://desk.tail1234.ts.net:4242";
 
 describe("adapters/http/sandbox sandboxCsp", () => {
-  it("allows only inline + allowlisted scripts, no network reads, main-origin media, and http(s) embeds", () => {
+  it("allows inline + Sideshow CDN scripts/styles/fonts, no network reads, https + main-origin media, and http(s) embeds", () => {
     const directives = new Map(
       sandboxCsp(MAIN_ORIGIN)
         .split("; ")
         .map((d) => [d.slice(0, d.indexOf(" ")), d.slice(d.indexOf(" ") + 1)]),
     );
+    const cdns = CDN_ALLOWLIST.join(" ");
     expect(directives.get("default-src")).toBe("'none'");
-    expect(directives.get("script-src")).toBe(`'unsafe-inline' ${CDN_ALLOWLIST.join(" ")}`);
-    expect(directives.get("style-src")).toBe("'unsafe-inline' https://fonts.googleapis.com");
-    expect(directives.get("img-src")).toContain(MAIN_ORIGIN);
-    expect(directives.get("media-src")).toContain(MAIN_ORIGIN);
+    expect(directives.get("script-src")).toBe(`'unsafe-inline' ${cdns}`);
+    expect(directives.get("style-src")).toBe(`'unsafe-inline' ${cdns}`);
+    expect(directives.get("font-src")).toBe(`${cdns} data:`);
+    expect(directives.get("img-src")).toBe(`https: ${MAIN_ORIGIN} data: blob:`);
+    expect(directives.get("media-src")).toBe(`https: ${MAIN_ORIGIN} data: blob:`);
     expect(directives.get("connect-src")).toBe("'none'");
     expect(directives.get("frame-src")).toBe("https: http:");
     expect(CDN_ALLOWLIST).toEqual([
+      "https://cdnjs.cloudflare.com",
+      "https://esm.sh",
       "https://cdn.jsdelivr.net",
       "https://unpkg.com",
-      "https://esm.sh",
       "https://fonts.googleapis.com",
       "https://fonts.gstatic.com",
     ]);
@@ -49,24 +53,41 @@ describe("adapters/http/sandbox sandboxCsp", () => {
 });
 
 describe("adapters/http/sandbox palettes", () => {
-  it("mirrors the tri-site ruleset color tokens exactly", () => {
-    const rules: { tokens: { colors: Record<string, string> } } = JSON.parse(
-      readFileSync(new URL("../../../rules/tri-site.rules.json", import.meta.url), "utf8"),
-    );
-    expect(PALETTE_TOKENS).toEqual(rules.tokens.colors);
-  });
+  it("exposes raw Draugh tokens and maps each palette onto --desk-* and Sideshow --color-* roles", () => {
+    expect(PALETTE_TOKENS["--night"]).toBe("#101028");
+    expect(PALETTE_TOKENS["--void"]).toBe("#09090b");
+    expect(PALETTE_TOKENS["--ground-light"]).toBe("#ffffff");
+    expect(PALETTE_TOKENS["--ground-peach"]).toBe("#faf2e9");
 
-  it("maps each surface palette onto --desk-* roles", () => {
-    expect(paletteCss("night")).toContain("--desk-ground:var(--night)");
-    expect(paletteCss("night")).toContain("color-scheme:dark");
-    expect(paletteCss("night")).toContain(
+    const night = paletteCss("night");
+    expect(night).toContain("--desk-ground:var(--night)");
+    expect(night).toContain("--color-background-primary:var(--night)");
+    expect(night).toContain("--color-background-secondary:var(--screen)");
+    expect(night).toContain("--color-text-primary:var(--ink)");
+    expect(night).toContain("--color-border-tertiary:var(--rule)");
+    expect(night).toContain("--c-teal-text:#6fd0c2");
+    expect(night).toContain("--c-coral-text:#f0a987");
+    expect(night).toContain("color-scheme:dark");
+    expect(night).toContain(
       "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink);overscroll-behavior:contain}body{display:flow-root}",
     );
-    expect(paletteCss("black")).toContain("--desk-ground:var(--void)");
-    expect(paletteCss("black")).toContain("--desk-rule:var(--void-rule)");
-    expect(paletteCss("light")).toContain("--desk-ground:var(--ground-light)");
-    expect(paletteCss("light")).toContain("--desk-mark:var(--mark-human-light)");
-    expect(paletteCss("light")).toContain("color-scheme:light");
+
+    const black = paletteCss("black");
+    expect(black).toContain("--desk-ground:var(--void)");
+    expect(black).toContain("--desk-rule:var(--void-rule)");
+    expect(black).toContain("--color-background-primary:var(--void)");
+    expect(black).toContain("--color-background-info:rgba(47, 60, 255, 0.18)");
+    expect(black).toContain("--color-border-primary:#363640");
+
+    const light = paletteCss("light");
+    expect(light).toContain("--desk-ground:var(--ground-light)");
+    expect(light).toContain("--desk-mark:var(--mark-human-light)");
+    expect(light).toContain("--color-background-primary:var(--ground-light)");
+    expect(light).toContain("--color-text-secondary:#59636e");
+    expect(light).toContain("--c-teal-text:#0c6e62");
+    expect(light).toContain("--c-coral-text:#a44f28");
+    expect(light).toContain("color-scheme:light");
+
     const peach = paletteCss("peach");
     expect(peach).toContain("--ground-peach:#faf2e9");
     expect(peach).toContain("--desk-ground:var(--ground-peach)");
@@ -76,10 +97,14 @@ describe("adapters/http/sandbox palettes", () => {
     expect(peach).toContain("--desk-rule:var(--rule-peach)");
     expect(peach).toContain("--desk-accent:var(--blue)");
     expect(peach).toContain("--desk-mark:var(--mark-human-light)");
+    expect(peach).toContain("--color-background-primary:var(--ground-peach)");
+    expect(peach).toContain("--color-background-tertiary:#f2e6d8");
+    expect(peach).toContain("--color-text-info:var(--blue)");
+    expect(peach).toContain("--color-border-primary:#d6c4b2");
     expect(peach).toContain("color-scheme:light");
   });
 
-  it("aliases T3 Code theme variables onto the active Draugh roles", () => {
+  it("aliases Sideshow font/radius tokens and T3 Code theme variables onto the active Draugh roles", () => {
     for (const palette of ["light", "peach", "black", "night"] as const) {
       const css = paletteCss(palette);
       expect(css).toContain("--background:var(--desk-ground)");
@@ -97,29 +122,76 @@ describe("adapters/http/sandbox palettes", () => {
       expect(css).toContain("--destructive-foreground:var(--desk-ground)");
       expect(css).toContain("--muted-foreground:var(--desk-soft)");
       expect(css).toContain("--radius:3px");
+      expect(css).toContain("--border-radius-md:8px");
+      expect(css).toContain("--border-radius-lg:12px");
+      expect(css).toContain("--border-radius-xl:16px");
+      expect(css).toMatch(/--font-serif:[^;]*serif/);
       expect(css).toMatch(/--font-mono:[^;]*monospace/);
     }
   });
+
+  it("resolves opt-in Sideshow kits (issues, slides) and keeps default HTML freeform", () => {
+    expect(kitAssets(undefined)).toEqual({ css: "", js: "" });
+    expect(kitAssets([])).toEqual({ css: "", js: "" });
+    const issues = kitAssets(["issues", "issues"]);
+    expect(issues).toEqual(kitAssets(["issues"]));
+    expect(issues.css).toContain(".stack{");
+    expect(issues.css).toContain(".tree{");
+    expect(issues.js).toBe("");
+    const slides = kitAssets(["slides"]);
+    expect(slides.css).toContain(".deck{");
+    expect(slides.js).toContain('className = "deck-ctl"');
+    const both = kitAssets(["issues", "slides"]);
+    expect(both.css).toContain(".badge{");
+    expect(both.css).toContain(".deck{");
+    expect(both.js).toContain("Previous slide");
+    expect(HTML_KIT_CSS).toContain(".c-blue");
+    expect(HTML_KIT_CSS).toContain(".box{");
+  });
 });
 
-const htmlCard = (content: string, kind: SandboxCard["kind"] = "html"): SandboxCard => ({
+const htmlCard = (content: string, kind: SandboxCard["kind"] = "html", kits?: SandboxCard["kits"]): SandboxCard => ({
   id: cid("hero"),
   kind,
   content,
+  ...(kits === undefined ? {} : { kits }),
 });
 
 const MAIN = "http://127.0.0.1:4242";
 
 describe("adapters/http/sandbox renderSandboxDocument", () => {
-  it("wraps an HTML fragment with palette, bridge, and #arrow defs", async () => {
+  it("wraps an HTML fragment with palette, Sideshow kit, bridge, and #arrow defs", async () => {
     const doc = await renderSandboxDocument(htmlCard("<main>hi</main>"), "black", MAIN);
     expect(doc).toMatch(/^<!doctype html><html><head><meta charset="utf-8">/);
     expect(doc).toContain("--desk-ground:var(--void)");
+    expect(doc).toContain('<style id="desk-kit">');
+    expect(doc).not.toContain('id="desk-kits"');
     expect(doc).toContain('const cardId = "hero";');
     expect(doc).toContain(`<body>${ARROW_DEFS}<main>hi</main></body>`);
     expect(doc).not.toContain("desk-rich");
     expect(doc).not.toContain("Instrument+Sans");
     expect(doc).toContain("</style><script>");
+  });
+
+  it("injects opt-in kit CSS and JS only when requested on HTML cards", async () => {
+    const issuesDoc = await renderSandboxDocument(
+      htmlCard('<ul class="tree"></ul>', "html", ["issues"]),
+      "light",
+      MAIN,
+    );
+    expect(issuesDoc).toContain('<style id="desk-kits">');
+    expect(issuesDoc).toContain(".tree{");
+    expect(issuesDoc).not.toContain("<script></script>");
+    expect(issuesDoc).not.toContain("Previous slide");
+
+    const slidesDoc = await renderSandboxDocument(
+      htmlCard('<div class="deck"><div class="slide">1</div></div>', "html", ["slides"]),
+      "night",
+      MAIN,
+    );
+    expect(slidesDoc).toContain('<style id="desk-kits">');
+    expect(slidesDoc).toContain(".deck{");
+    expect(slidesDoc).toContain("Previous slide");
   });
 
   it("splices the prelude into a full HTML document", async () => {
@@ -171,6 +243,7 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
     expect(doc).toContain(
       '<pre class="desk-text">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;q&quot;</pre>',
     );
+    expect(doc).toContain(`<style id="desk-palette">${paletteCss("light")}</style><script>`);
     expect(doc).not.toContain("desk-rich");
   });
 });

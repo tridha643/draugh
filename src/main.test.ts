@@ -91,7 +91,7 @@ describe("main start", () => {
   it("guide prints the design guide markdown", async () => {
     const res = await makeCli().run(["guide"]);
     expect(res.code).toBe(0);
-    expect(res.out).toContain("# Draugh card guide (tri-site + void)");
+    expect(res.out).toContain("# draugh — design guide for agents");
   });
 
   it("put creates then overwrites a card, inferring kind from the extension, and read prints the base version", async () => {
@@ -281,7 +281,13 @@ describe("main serve, enroll, auth, ack, watch", () => {
           headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-1" },
           body: JSON.stringify({ kind: "md", content: "# side note" }),
         });
+        await fetch(`${api}/v1/cards/kitted?board=side`, {
+          method: "PUT",
+          headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-kit" },
+          body: JSON.stringify({ kind: "html", content: '<ul class="tree"></ul>', kits: ["issues"] }),
+        });
         seen["sideCard"] = await (await fetch(`${sandbox}/s/note?board=side`)).text();
+        seen["kittedCard"] = await (await fetch(`${sandbox}/s/kitted?board=side`)).text();
         seen["sideOnMain"] = (await fetch(`${sandbox}/s/note`)).status;
         seen["unknownBoard"] = (await fetch(`${sandbox}/s/welcome?board=nope`)).status;
 
@@ -324,6 +330,7 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect(seen["sandbox"]).toContain("Draugh is connected");
     expect(seen["staleRev"]).toBe(404);
     expect(seen["sideCard"]).toContain("side note");
+    expect(seen["kittedCard"]).toContain('<style id="desk-kits">');
     expect(seen["sideOnMain"]).toBe(404);
     expect(seen["unknownBoard"]).toBe(404);
 

@@ -40,9 +40,6 @@ describe("domain/views", () => {
     const feedback = [markSummaryView(makeMark("m1"))];
     expect(cardWriteView(card, feedback).userFeedback).toEqual(feedback);
     expect(cardWriteView(card, []).userFeedback).toEqual([]);
-    expect("warnings" in cardWriteView(card, undefined, [])).toBe(false);
-    const warning = { rule: "md-soft-length", severity: "warn", line: 1, token: "t", message: "m", fix: "f" } as const;
-    expect(cardWriteView(card, undefined, [warning]).warnings).toEqual([warning]);
   });
 
   it("boardListView drops every card body and summarizes open marks per card", () => {
@@ -129,6 +126,10 @@ describe("domain/views", () => {
     const raw = mcpCardDetailView(big, { raw: true });
     expect(raw.truncated).toBe(false);
     expect(raw.content).toBe(big.content);
+
+    const kitted = makeCard("kitted", { content: "<div class='deck'></div>", kits: ["slides"] });
+    expect(mcpCardDetailView(kitted, {}).kits).toEqual(["slides"]);
+    expect("kits" in mcpCardDetailView(short, {})).toBe(false);
   });
 
   it("never splits a surrogate pair at the cap", () => {

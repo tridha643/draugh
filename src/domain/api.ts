@@ -18,6 +18,7 @@ import {
   Frame,
   HeightMode,
   HexColor,
+  HtmlKits,
   InkStroke,
   InstanceId,
   MarkId,
@@ -84,8 +85,8 @@ export const PutCardRequest = Schema.Struct({
   commitMessage: Schema.optionalKey(Title),
   frame: Schema.optionalKey(PutFrameInput),
   edges: Schema.optionalKey(Schema.Array(Edge)),
-  /** Skip blocking `ds:validate` / contract lint (for T3 Code `html_render` or external HTML artifacts). */
-  skipDesignLint: Schema.optionalKey(Schema.Boolean),
+  /** Opt-in Sideshow HTML component bundles (`issues`, `slides`); ignored for non-HTML cards. */
+  kits: Schema.optionalKey(HtmlKits),
 });
 type PutCardRequest = typeof PutCardRequest.Type;
 
@@ -137,8 +138,8 @@ export const ForkCardRequest = Schema.Struct({
   frame: Schema.optionalKey(Frame),
   commitMessage: Schema.optionalKey(Title),
   idempotencyKey: IdempotencyKey,
-  /** Skip blocking `ds:validate` / contract lint when forking with custom or external HTML content. */
-  skipDesignLint: Schema.optionalKey(Schema.Boolean),
+  /** Override opt-in Sideshow HTML kits on the forked card; omit to inherit from the source. */
+  kits: Schema.optionalKey(HtmlKits),
 });
 type ForkCardRequest = typeof ForkCardRequest.Type;
 
@@ -417,7 +418,6 @@ interface HealthStatus {
 export type CaptureStatus = "ready" | "busy" | "offline";
 
 interface DesignGuideDoc {
-  readonly ruleset: string;
   readonly markdown: string;
 }
 
@@ -517,50 +517,6 @@ export interface DeskApiHandlers {
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
 }
 
-export const DESIGN_RULE_IDS = [
-  "no-raw-color",
-  "no-bold-headings",
-  "no-one-off-values",
-  "limit-per-view",
-  "crisp-frame-radius",
-  "no-stacked-headers",
-  "require-reduced-motion",
-  "require-tabular-nums",
-  "no-viewport-height",
-  "no-fixed-position",
-  "md-too-long",
-  "md-soft-length",
-  "md-table-too-wide",
-  "mermaid-syntax",
-  "mermaid-too-wide",
-  "mermaid-wide-lr",
-  "diff-too-long",
-  "diff-soft-length",
-] as const;
-export type DesignRuleId = (typeof DESIGN_RULE_IDS)[number];
-
-/** One `write_card` contract finding: what broke (`rule`, `message`) and how to repair it (`fix`). */
-export interface DesignLintIssue {
-  readonly rule: DesignRuleId;
-  readonly severity: "error" | "warn";
-  readonly line: number;
-  readonly token: string;
-  readonly message: string;
-  readonly fix: string;
-}
-
-/**
- * Silent agent-write contract result (`ds:validate` for HTML, length and Mermaid checks for Markdown and diffs);
- * `errorCount > 0` blocks the commit with `422 design_lint_failed`.
- */
-export interface LintReport {
-  readonly ruleset: string;
-  readonly errorCount: number;
-  readonly warnCount: number;
-  readonly issues: ReadonlyArray<DesignLintIssue>;
-  readonly nextSteps: ReadonlyArray<string>;
-}
-
 export interface ValidationIssue {
   readonly path: string;
   readonly message: string;
@@ -573,13 +529,11 @@ export type ApiErrorCode =
   | "not_found"
   | "conflict"
   | "payload_too_large"
-  | "design_lint_failed"
   | "unavailable"
   | "internal";
 
 export interface ApiErrorDetails {
-  readonly issues?: ReadonlyArray<ValidationIssue> | ReadonlyArray<DesignLintIssue>;
-  readonly nextSteps?: ReadonlyArray<string>;
+  readonly issues?: ReadonlyArray<ValidationIssue>;
   readonly currentBaseVersion?: BaseVersion | null;
 }
 
@@ -598,7 +552,6 @@ const ERROR_STATUS = {
   not_found: 404,
   conflict: 409,
   payload_too_large: 413,
-  design_lint_failed: 422,
   unavailable: 503,
   internal: 500,
 } satisfies Record<ApiErrorCode, number>;
@@ -624,7 +577,9 @@ export const openApiDocument = (): OpenApiSpec => ({
   paths: {
     "/health": { get: op("tailnet", "Service health, git HEAD, seq, capture pool, palette, held connections") },
     "/llms.txt": { get: op("tailnet", "One-page agent quickstart with the untrusted-content fence") },
-    "/guide": { get: op("tailnet", "On-demand HTML authoring guide: tri-site + void tokens and ds:validate rules") },
+    "/guide": {
+      get: op("tailnet", "On-demand authoring guide: Sideshow HTML kit, tokens, board layout, and canvas drawing"),
+    },
     "/mcp": { post: op("bearer", "Stateless Streamable HTTP MCP JSON-RPC endpoint") },
     "/auth/enroll": { post: op("tailnet", "Start device-code enrollment for an agent name@label") },
     "/auth/enroll/{id}": { get: op("tailnet", "Long-poll enrollment approval; returns the bearer token once") },
@@ -656,7 +611,7 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/board/restore": { post: op("human", "Restore the whole board to a snapshot in a new commit; agents get 403") },
     "/v1/cards/{id}": {
       get: op("read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
-      put: op("write", "Write a card with If-Match + Idempotency-Key after silent ds:validate"),
+      put: op("write", "Write a card with If-Match + Idempotency-Key (optional HTML kits: issues, slides)"),
       delete: op("human", "Delete a card and every lineage edge touching it; agent tokens receive 403"),
     },
     "/v1/cards/{id}/frame": { patch: op("write", "Partial frame and lineage edge update") },
@@ -721,10 +676,9 @@ ${UNTRUSTED_CONTENT_FENCE}
 - GET /v1/marks?status=open&since=<seq> between turns; GET /v1/marks/{id}/crop.png to see the markup.
 - GET /guide before you author any card or lay out a board. Card budget: open with 1-3 cards, keep a board <= 6, and condense info with visual aids (canvas diagrams, compact HTML visuals, flowcharts, short tables) rather than prose walls; at 7+ revise or merge an existing card, draw on the canvas, or POST /v1/boards for a separate topic.
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
-- PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key.
+- PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards.
   - 409 conflict: re-read the card and retry with the current baseVersion.
-  - 422 design_lint_failed: fix every issues[] entry ({rule, message, fix}), or pass skipDesignLint: true when uploading T3 Code html_render or external HTML artifacts as-is. warnings[] on a 200 are soft findings to tighten.
-- Card size budgets (GET /guide has the full list): omit frame.h to auto-fit height. md 560px wide, 140-880px, <= 160 lines / 12,000 chars, tables <= 5 columns, Mermaid must parse and stay within 1.35x frame.w; diff 680px wide, 140-760px, <= 250 lines; html 640px wide, 160-1400px, no vh heights, no position: fixed.
+- Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once.
 - POST /v1/assets accepts raw PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB) and MP4, WebM, MOV videos (<= 64 MiB), returning /a/{id}; embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
@@ -742,84 +696,376 @@ ${UNTRUSTED_CONTENT_FENCE}
 - POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
 `;
 
-export const DESIGN_GUIDE_MARKDOWN = `# Draugh card guide (tri-site + void)
+export const DESIGN_GUIDE_MARKDOWN = `# draugh — design guide for agents
 
 ${UNTRUSTED_CONTENT_FENCE}
 
+You are drawing to a persistent spatial visual workspace the user keeps open in a browser.
+Your cards appear live on a git-versioned infinite canvas, grouped into projects and boards.
+Read this once before your first publish.
+
+## Cards and kinds
+
+A **board** holds spatial **cards**, lineage edges, Excalidraw canvas shapes, grouping frames,
+and human red-pen marks. Each card has one primary \`kind\`:
+
+- **\`html\`** — arbitrary markup you write, rendered in a sandboxed iframe (the rest of this
+  guide is the contract for it). Reach for it for diagrams, UI sketches, data viz, interactive
+  tools, video embeds — anything you draw. For an issue/PR/CI tree, status board, or stepped
+  deck, opt into a kit (\`kits: ["issues"]\` or \`["slides"]\`, see Kits below).
+- **\`md\`** — prose you hand over as _text_; the server renders it with consistent typography
+  (headings, lists, tables, links, syntax-highlighted fenced code blocks via \`@pierre/highlights\` —
+  tag the fence with a language, e.g. \` \`\`\`ts \`, and inline \` \`\`\`mermaid \` diagrams rendered to
+  Pele SVG). Reach for it for explanations, plans, and tradeoff write-ups — anything you'd
+  otherwise hand-format in html. Markdown image syntax works too: \`![caption](/a/<id>)\` embeds
+  an uploaded image (see Uploads below) inline, so one markdown card can interleave prose, tables,
+  code, diagrams, and pictures. Raw HTML in markdown is dropped — reach for an \`html\` card when
+  you need live markup (interactivity, vector graphics, custom layout).
+- **\`diff\`** — a unified or git patch you hand over as _data_; the server renders it natively
+  through \`@pierre/diffs\` as a syntax-highlighted code review. Reach for it to show a changeset
+  or review code, not to draw.
+- **\`image\`** — an uploaded image (JSON metadata pointing at \`/a/<id>\`), rendered natively on
+  the canvas. Reach for it to show a screenshot or a generated picture.
+- **\`x-post\`** — hydrated X posts, X Articles, or threads created by \`ingest_x_posts\`.
+- **\`shader\`** — GLSL shader source.
+
+Place related cards beside each other and link them with \`connect_cards\` (e.g. an \`html\`
+diagram connected to its \`diff\` code review). Omit \`frame.h\` (or pass \`heightMode: "auto"\`) so
+each card sizes its height to its content inside its envelope (defaults: \`md\` 560px wide,
+140–880px tall; \`diff\` 680px wide, 140–760px tall; \`html\` 640px wide, 160–1400px tall;
+\`x-post\` 440px wide; \`image\` longest side <= 560px). Read frames from \`board_snapshot\` before
+placing siblings so auto-grown cards never overlap.
+
+### Mermaid layout tips
+
+Mermaid diagrams inside \`md\` cards (\` \`\`\`mermaid \` fences) render server-side via Pele inside the
+same card column as everything else, so huge left-to-right canvases are scaled down until the
+text is tiny. Optimize for the card first:
+
+- Default to \`flowchart TD\` or \`flowchart TB\`. Use \`LR\` only for short, truly linear flows
+  with a handful of columns.
+- Split whole-system architecture maps into multiple diagrams/cards: context, data flow,
+  deploy/runtime, and ownership are usually easier to read separately.
+- Keep node labels short; put explanation in prose above or below the diagram. Use \`<br/>\` in
+  labels when a name needs wrapping.
+- Use \`subgraph\` blocks to group layers vertically rather than stretching one row across the
+  card.
+- Pele themes the diagram automatically across all four Draugh palettes (light, peach, black,
+  night) — **don't set your own colors**.
+
+Prefer this shape:
+
+\`\`\`mermaid
+flowchart TD
+  subgraph Product[Product surface]
+    Dashboard[Dashboard<br/>Next.js]
+    Agent[Agent gateway<br/>MCP tools]
+  end
+  subgraph Backend[Backend]
+    API[API<br/>oRPC]
+    Ingest[Ingest pipeline]
+    DB[(Postgres)]
+  end
+  Dashboard --> API
+  Agent --> API
+  API --> Ingest
+  Ingest --> DB
+\`\`\`
+
+Avoid one-screen maps that put every package/service in a single \`flowchart LR\` row; they will
+fit the width by shrinking the text.
+
+## Uploads (images and videos)
+
+Push a binary asset once, reference it by its \`/a/<id>\` URL:
+
+\`\`\`
+POST /v1/assets   Content-Type: image/png | image/jpeg | image/gif | image/webp | image/avif   <= 16 MiB
+POST /v1/assets   Content-Type: video/mp4 | video/webm | video/quicktime                       <= 64 MiB
+\`\`\`
+
+The response carries \`{ id, url: "/a/<id>.<ext>", mimeType, bytes }\`. Embed images as an
+\`image\` card, inline in a \`md\` card (\`![caption](/a/<id>)\`), or inside an \`html\` card
+(\`<img src="/a/<id>">\`). Embed recordings inside an \`html\` card with
+\`<video src="/a/<id>" controls playsinline>\` (and optional \`poster="/a/<thumb>"\`). The sandbox
+rewrites root-relative \`/a/\` URLs onto Draugh's main origin automatically, and \`GET /a/:id\`
+serves HTTP byte ranges for scrubbing.
+
+## Publishing
+
+Via MCP tools (preferred): \`board_snapshot\`, \`read_card\`, \`write_card\`, \`place_card\`,
+\`fork_card\`, \`card_history\`, \`revert_card\`, \`connect_cards\`, \`ingest_x_posts\`,
+\`list_projects\`, \`create_project\`, \`create_board\`, \`settle_board\`, \`focus_viewport\`.
+Via CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`,
+\`draugh guide\`. Via raw HTTP:
+
+\`\`\`
+GET  /v1/board                                  # metadata, frames, edges, open marks (no bodies)
+GET  /v1/cards/:id                              # content (8 KB cap unless ?raw=1) + baseVersion
+PUT  /v1/cards/:id                              # If-Match: <baseVersion> (or If-None-Match: *) + Idempotency-Key
+PATCH /v1/cards/:id/frame                       # move, resize, change zIndex, or replace edges
+POST /v1/cards/:id/fork                         # sibling variant placed to the right with a lineage edge
+POST /v1/cards/revert                           # restore an earlier git revision as a new commit
+\`\`\`
+
+Pass \`baseVersion: null\` (\`If-None-Match: *\`) to create a new card, or the \`baseVersion\` from
+\`read_card\` to revise an existing card — git history keeps every version. Always pass a fresh
+\`idempotencyKey\`. Work targets board \`main\` unless you pass \`boardId\` (or \`?board=<id>\`).
+To refine a card, UPDATE it in place rather than creating near-duplicates.
+
+## The feedback loop
+
+The human reviews cards with red-pen marks, sticky notes, Excalidraw shapes, and a live DOM
+element picker. Feedback reaches you three ways:
+
+- **Piggyback (automatic).** Every write, place, revert, fork, edge, canvas, or ack response
+  includes \`userFeedback[]\` — new human marks since your last call, delivered once per caller
+  instance. You never need to poll while you are actively writing.
+- **Non-blocking check & visual inspection.** Call \`list_marks\` (\`status: "open"\`, passing
+  \`nextSeq\` back as \`since\`), \`get_mark_crop\` for a 2x PNG of the human's crimson strokes over
+  the target card, and \`read_annotations\` for every mark, picked DOM element (selector, HTML
+  snippet, live computed CSS), lineage edge, canvas shape, and grouping frame spatially.
+- **Live stream.** \`GET /v1/stream?since=<seq>\` (SSE) or \`draugh watch\` for background workers.
+
+Acknowledge marks with \`ack_mark\` (\`status: "seen" | "working" | "addressed"\`, optional short
+\`body\` and \`commitSha\`). Only humans resolve marks. Call \`focus_viewport\` after meaningful
+changes to glide the human's camera to what changed.
+
+## HTML contract
+
+An \`html\` card is a blank canvas — invent the visualization the idea deserves.
+Custom SVG, bespoke layouts, small interactions, animation, an unusual way to
+show a relationship: all fair game, and more useful than a safe diagram. The
+contract below is a short list of hard constraints (sandboxing, sizing) plus
+helpers — the kit and theme tokens — that exist to remove busywork and
+guarantee legibility in every palette, **not** to push every card toward one
+look. Reach for them when they fit; hand-roll freely when your idea is better
+served another way. The constraints keep it readable; what you draw inside them
+is yours.
+
+- Send a **body fragment only** — no \`<!doctype>\`, \`<html>\`, \`<head>\`, or \`<body>\`.
+  The server wraps your fragment in a themed, sandboxed document. (Full HTML documents are also
+  supported when uploading an external visual as-is.)
+- The default card column is **640px wide** (widen \`frame.w\` when a visual genuinely needs more
+  room). Content sizes its own height automatically when \`frame.h\` is omitted.
+- \`<style>\` and \`<script>\` tags are allowed. Scripts run inside a sandboxed
+  iframe (\`sandbox="allow-scripts"\`, no \`allow-same-origin\`) with no access to the host page.
+- **Keep content in normal flow.** The frame measures your content's height from
+  the document box, so anything taken out of flow is invisible to the sizer and
+  can leave the card clipped — or frozen at the wrong height after load.
+  - Never use \`position: fixed\`.
+  - Never use \`vh\` / \`dvh\` / \`svh\` heights on auto-sized cards (they feed back into the card's
+    own height; pass an explicit \`frame.h\` with \`heightMode: "fixed"\` if you need a fixed viewport).
+  - Don't stack \`position: absolute\` layers over a fixed-\`height\`/\`min-height\`
+    box (the usual cross-fade-deck mistake): the overlay grows \`scrollHeight\` but
+    not the measured box, so the frame won't follow it.
+  - To **overlap** elements (e.g. a cross-fading slide deck), grid-stack them in
+    normal flow instead — \`display: grid\` on the container, \`grid-area: 1 / 1\` on
+    each child: they overlap, but the container still sizes to the tallest child.
+    (The \`slides\` kit does exactly this — reach for it before hand-rolling a deck.)
+
+## Built-in kit — a head start, not a straitjacket
+
+These primitives save you from restyling the basics; ignore any that don't suit
+the picture you have in mind. Bare \`button\`, \`input\`, \`select\`, and \`textarea\`
+are pre-styled to match the board, hover/focus included — write the plain
+element, don't restyle it.
+Checkboxes, radios, ranges, and progress bars are themed via \`accent-color\`.
+
+SVG utility classes, available in every html card:
+
+| class                                                            | effect                                                                                                               |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| \`t\` / \`ts\` / \`th\`                                                | text presets: 14px / 12px muted / 14px medium heading                                                                |
+| \`box\`                                                            | neutral rect — secondary fill, faint stroke, rx 8                                                                    |
+| \`arr\`                                                            | 1.2px connector line                                                                                                 |
+| \`leader\`                                                         | dashed guide line                                                                                                    |
+| \`node\`                                                           | pointer cursor + hover dim, for clickable shapes                                                                     |
+| \`c-blue\` \`c-teal\` \`c-amber\` \`c-coral\` \`c-green\` \`c-red\` \`c-gray\` | color ramp: fill+stroke on shapes (or a whole \`<g>\`); child \`<text>\` auto-switches to readable ink in light and dark |
+
+A \`<marker id="arrow">\` is injected into every html card — end any line with
+\`marker-end="url(#arrow)"\` and the arrowhead inherits the line's stroke color.
+
+\`\`\`html
+<svg width="100%" viewBox="0 0 680 70">
+  <g class="c-blue">
+    <rect class="box" x="10" y="10" width="130" height="40" />
+    <text class="th" x="75" y="35" text-anchor="middle">API</text>
+  </g>
+  <text class="ts" x="250" y="24" text-anchor="middle">202 + job id</text>
+  <line class="arr" x1="140" y1="30" x2="360" y2="30" marker-end="url(#arrow)" />
+</svg>
+\`\`\`
+
+Icons: the Tabler webfont is on the CSP allowlist —
+\`<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3/dist/tabler-icons.min.css">\`
+then \`<i class="ti ti-check"></i>\`.
+
+## Kits — opt-in component bundles
+
+A **kit** is a richer vocabulary an html card opts into. List kit ids in the
+card's \`kits\` field (\`write_card\`, \`fork_card\`, or \`PUT /v1/cards/:id\`) and the sandbox doc
+gets that kit's CSS (and, for behavior kits, JS) on top of the base — so you write compact
+class-based markup instead of hand-rolling styles. A plain html card (no \`kits\`) is untouched:
+the vocabulary ships only when you ask, so default html stays fully freeform. Every class
+resolves against the theme tokens, so kit output re-themes live across all four Draugh palettes.
+
+- **\`issues\`** — \`.card\` · nesting \`.tree\` rail · \`.badge\` (\`.ok\`/\`.info\`/\`.warn\`/\`.danger\`)
+  · \`.dot\` · mono \`.chip\` · \`.bar > i\` rollup, plus layout (\`.row\`/\`.stack\`/\`.between\`/\`.grow\`)
+  and text (\`.dim\`/\`.faint\`/\`.mono\`/\`.title\`) helpers. Composes an issue/PR/CI
+  tree — nest a \`.tree\` inside a \`.tree\` to indent — or a status board, from
+  generic primitives.
+- **\`slides\`** — author a \`.deck\` with \`.slide\` children; the kit cross-fades one
+  at a time (grid-stacked in normal flow, so the frame always sizes to the tallest
+  slide) and injects prev/dots/counter/next controls. Arrow keys and PageUp/Down
+  navigate.
+
+\`\`\`js
+write_card({ id: "ci-status", kind: "html", content: "<ul class=\\"tree\\">...</ul>", kits: ["issues"], ... });
+\`\`\`
+
+A kit only adds vocabulary — you can hand-roll custom markup right beside the
+kit classes in the same card.
+
+## Theming — dark mode and all 4 palettes
+
+This is the one firm rule, because it's about adaptiveness, not taste: drive
+every color from the pre-defined CSS variables (a full semantic palette to
+compose with) so it adapts to Light, Cream Peach, Black, and Night automatically
+when the human flips palettes live. Never hardcode colors; \`color: #333\` is
+invisible in Black and Night.
+
+- Backgrounds: \`--color-background-primary|secondary|tertiary\` and semantic
+  \`-info|-danger|-success|-warning\`
+- Text: \`--color-text-primary|secondary|tertiary\`, plus the same semantic variants
+- Borders: \`--color-border-tertiary\` (default, faint), \`-secondary\`, \`-primary\`,
+  plus semantic variants
+- Fonts: \`--font-sans|serif|mono\`; radius: \`--border-radius-md|lg|xl\` (8/12/16px)
+- Compatibility aliases: Draugh also maps \`--desk-ground|surface|ink|soft|rule|accent|mark\`
+  and T3 Code \`html_render\` variables (\`--background\`, \`--foreground\`, \`--card\`, \`--secondary\`,
+  \`--border\`, \`--muted-foreground\`, etc.) onto all 4 palettes automatically.
+
+Mental test: if the background were near-black or warm cream peach, would every element still read?
+
+## External resources
+
+A CSP allows loading scripts, styles, and fonts ONLY from these origins (anything else silently
+fails): \`cdnjs.cloudflare.com\`, \`esm.sh\`, \`cdn.jsdelivr.net\`, \`unpkg.com\`,
+\`fonts.googleapis.com\`, \`fonts.gstatic.com\`. Network fetches (\`connect-src\`) are disabled
+(\`'none'\`). Images and videos may load from any \`https:\` URL, a \`data:\` or \`blob:\` URI, or
+an asset you uploaded to this server (\`/a/<id>\`).
+
+## Interactivity
+
+Two globals are injected into every html card (also available on \`window.desk\`):
+
+- \`openLink(url)\` — asks the host to open an external link. Plain \`<a href>\` clicks are routed
+  through this automatically.
+- \`copyToClipboard(text)\` — copies \`text\` via the trusted host (since the sandbox iframe has an
+  opaque origin).
+
+## Style
+
+A few guardrails that keep cards feeling native to the workspace — they shape
+the finish, not the idea. Be as inventive as you like with structure, layout,
+and how you show a relationship; just land it in this register:
+
+- Flat and clean: no gradients, drop shadows, or decorative effects.
+- Sentence case for headings and labels. No emoji.
+- Two font weights only: 400 and 500.
+- SVG works great — for diagrams use \`<svg width="100%" viewBox="0 0 680 H">\`
+  with the kit classes above.
+- Keep it focused: one concept per card. Publish a small set of focused cards
+  with distinct titles rather than one giant page.
+
 ## Card budget (decide this before you create a card)
-A board is read at a glance. Count the cards in board_snapshot before every create.
-- Budget: open a board with 1-3 cards. Keep a board at <= 6 cards. At 7, stop adding: the next create is paired with a revise, a merge, or a move to a new board.
-- Show, don't essay (visual-first compression): stay within the card budget by condensing information into visual aids rather than packing walls of text into fewer cards. Prefer Excalidraw flows on the canvas (mutate_canvas), compact HTML diagrams/comparison grids/KPI strips, Mermaid charts, or tight tables (<= 5 columns) over prose paragraphs. One clear visual replaces three text cards; keep written text to crisp headlines, short labels, and 1-2 line takeaways.
-- Answer first: card 01 carries the conclusion or overview and stands alone. Every later card holds something the human will mark up separately.
+
+A board is read at a glance. Count the cards in \`board_snapshot\` before every create.
+
+- Budget: open a board with 1–3 cards. Keep a board at <= 6 cards. At 7, stop adding: the next
+  create is paired with a revise, a merge, or a move to a new board.
+- Show, don't essay (visual-first compression): stay within the card budget by condensing
+  information into visual aids rather than packing walls of text into fewer cards. Prefer
+  Excalidraw flows on the canvas (\`mutate_canvas\`), compact HTML diagrams/comparison grids/KPI
+  strips, Mermaid charts, or tight tables (<= 5 columns) over prose paragraphs. One clear visual
+  replaces three text cards; keep written text to crisp headlines, short labels, and 1–2 line
+  takeaways.
+- Answer first: card 01 carries the conclusion or overview and stands alone. Every later card
+  holds something the human will mark up separately.
 - Pick the lightest move that works, in this order:
-  1. Revise: the change corrects, extends, or answers a mark on an existing card -> write_card on that card with baseVersion. History keeps the old version.
-  2. Merge: points share one subject, or each would run under ~15 lines -> one card with sections. Cards the human always reads together are one card.
-  3. Draw: the content is a relationship, flow, grouping, label, or callout between things already on the board -> mutate_canvas shapes, arrows, text, or a frame. A caption of <= 2 sentences is canvas text.
-  4. Fork: the human asked to compare alternatives -> fork_card, 2-3 variants at most.
-  5. New card: a distinct artifact the human reviews on its own (a design, a diff, a spec section), and the board stays <= 6.
-  6. New board: a separate topic, or a breakdown past the budget -> create_board with one overview card, plus a one-line canvas text pointer on the original board.
-- Depth on request: appendices, exhaustive option lists, per-file breakdowns, and raw data wait until the human asks. Offer them in one closing line on the overview card ("Deeper: rollout plan, per-endpoint latency"). When the human asks for a full breakdown, the budget rises to 10 on a dedicated board, laid out as one spine.
-- Before you end a turn, re-count. At 7+ cards, say in your reply which cards you merged and why each remaining card stands alone.
-
-## Palettes
-The sandbox injects the active palette as CSS variables. Use var(--token); never hardcode hex outside :root.
-- Night (tri-site): --night #101028, --screen #0a0a1e, --ink #f2f2f2, --soft #adb0d0, --faint #7275a0, --rule #2a2c57, --blue #2f3cff, --blue-soft #98a0ff
-- Black (void): --void #09090b, --void-surface #111114, --void-rule #232329, --mark-human #f43f5e
-- Light: --ground-light #ffffff, --surface-light #f6f6f7, --ink-light #111113, --rule-light #e5e5ea, --mark-human-light #d62839
-- Cream Peach: --ground-peach #faf2e9, --surface-peach #fff9f2, --ink-peach #1f1915, --soft-peach #64574d, --faint-peach #9b8c80, --rule-peach #e8dacb, --blue #2f3cff, --blue-soft-peach #4f5bff, --mark-human-light #d62839
-
-## Type
-- Display: "Geist Serif", "Newsreader", serif at weight 400 only, text-wrap: balance.
-- Body: "Instrument Sans", system-ui, sans-serif at 400 or 500, text-wrap: pretty.
-- Mono: "IBM Plex Mono", ui-monospace, monospace at 400 or 500.
-- Caveat is reserved for human marks. Never use 600, 700, 800, 900, or bold.
-
-## Geometry
-- Spacing snaps to the 4px rhythm: 0 1 2 3 4 6 8 10 12 14 16 18 20 22 24 26 28 32 36 40 44 48 56 64 72 80 96 px.
-- Frames use 3px corners; 14px is the ceiling. No bubbly 16px-48px SaaS cards.
-- Max content width 1120px.
-
-## ds:validate rules (enforced before commit; failures return 422 to you only)
-- no-raw-color: hex colors only inside :root or [data-theme] token blocks.
-- no-bold-headings: serif 400, sans 400-500.
-- no-one-off-values: padding, margin, and gap stay on the spacing scale.
-- limit-per-view: at most one primary action (btn-primary, primary-cta, variant="primary").
-- crisp-frame-radius: border-radius 15px-89px is rejected.
-- no-stacked-headers: no topbar, top-chrome, hud-top, widget-header, or card-header-bar chrome.
-- require-reduced-motion: @keyframes or transition needs @media (prefers-reduced-motion: reduce).
-- require-tabular-nums (warning): .big, .kpi, and .metric set font-variant-numeric: lining-nums tabular-nums.
-- no-viewport-height: no vh / dvh / svh heights on auto-sized cards (they grow without end).
-- no-fixed-position: no position: fixed (it escapes the card and clips in PNG captures).
-
-## Card sizing and length budgets (every kind)
-Omit frame.h (or pass heightMode "auto") and the card height follows its content inside its envelope. Width never changes on its own.
-- md: 560px wide, 140-880px tall. Aim for <= 45 lines, one concept per card (md-soft-length warns past 45 lines or 2,400 chars). Errors: md-too-long (> 160 lines or > 12,000 chars; trim first, then split into at most 2 linked cards within the card budget), md-table-too-wide (> 5 columns).
-- Mermaid in md: every fence must parse (mermaid-syntax) and render at most 1.35x frame.w wide (mermaid-too-wide; switch to flowchart TD, shorten labels, or widen frame.w). LR chains over 4 edges warn (mermaid-wide-lr).
-- diff: 680px wide, 140-760px tall. Aim for <= 60 lines and <= 2 files (diff-soft-length warns past that). Error: diff-too-long (> 250 lines or > 20,000 chars; split per file or hunk).
-- html: 640px wide, 160-1400px tall; no line cap. An explicit frame.h is fixed. Keep content in normal flow. Embed uploaded recordings with POST /v1/assets (video/mp4, video/webm, video/quicktime up to 64 MiB) and <video src="/a/..." controls playsinline>; the sandbox rewrites root-relative /a/ src and poster URLs onto Draugh's main origin and serves HTTP byte ranges for scrubbing.
-- x-post: 440px wide, up to 680px. image: aspect-matched, longest side <= 560px.
-- Read frames from board_snapshot before placing siblings so auto-grown cards never overlap.
+  1. Revise: the change corrects, extends, or answers a mark on an existing card -> \`write_card\`
+     on that card with \`baseVersion\`. History keeps the old version.
+  2. Merge: points share one subject, or each would run under ~15 lines -> one card with
+     sections. Cards the human always reads together are one card.
+  3. Draw: the content is a relationship, flow, grouping, label, or callout between things
+     already on the board -> \`mutate_canvas\` shapes, arrows, text, or a frame. A caption of <= 2
+     sentences is canvas text.
+  4. Fork: the human asked to compare alternatives -> \`fork_card\`, 2–3 variants at most.
+  5. New card: a distinct artifact the human reviews on its own (a design, a diff, a spec
+     section), and the board stays <= 6.
+  6. New board: a separate topic, or a breakdown past the budget -> \`create_board\` with one
+     overview card, plus a one-line canvas text pointer on the original board.
+- Depth on request: appendices, exhaustive option lists, per-file breakdowns, and raw data wait
+  until the human asks. Offer them in one closing line on the overview card ("Deeper: rollout
+  plan, per-endpoint latency"). When the human asks for a full breakdown, the budget rises to 10
+  on a dedicated board, laid out as one spine.
+- Before you end a turn, re-count. At 7+ cards, say in your reply which cards you merged and why
+  each remaining card stands alone.
 
 ## Board layout, ordering, and tree rules
+
 Boards are ordered trees (forests), never tangled graphs with backlinks or crossing arrows:
-- Tree-only lineage (enforced by the API): every card has at most one parent (from -> to), with no cycles, backlinks, or multi-parent merge diamonds. Violations return 400 bad_request; disconnect the old parent before reparenting.
-- Numbered titles in tree pre-order: prefix titles (01 · ..., 02 · ..., or 03a · ... for branches) so reading order matches the tree hierarchy.
-- Single primary flow axis with uniform gutters (96-140px):
-  - Horizontal spine (preferred): place the main sequence left-to-right in one row (y = 60, x step = card.w + 120, e.g. 40, 720, 1400, 2080 for 560px md cards; 40, 800, 1560 for 640px html cards). Hang child branches below their parent (y = parent.y + maxRowH + 140, starting at parent.x, spaced by w + 120).
-  - Vertical spine (alternative): place the main sequence top-to-bottom in one column (x = 60, y step = card.h + 120) and hang child branches to the right of their parent.
-- Never wrap a sequential chain into a zig-zag grid where edges reverse direction or cut across intermediate cards.
-- Prefer routing: "straight" or "elbow" between adjacent tree neighbors so connectors stay clean and legible.
+
+- Tree-only lineage (enforced by the API): every card has at most one parent (\`from -> to\`), with
+  no cycles, backlinks, or multi-parent merge diamonds. Violations return \`400 bad_request\`;
+  disconnect the old parent before reparenting.
+- Numbered titles in tree pre-order: prefix titles (\`01 · ...\`, \`02 · ...\`, or \`03a · ...\` for
+  branches) so reading order matches the tree hierarchy.
+- Single primary flow axis with uniform gutters (96–140px):
+  - Horizontal spine (preferred): place the main sequence left-to-right in one row (\`y = 60\`,
+    \`x\` step = \`card.w + 120\`, e.g. 40, 720, 1400, 2080 for 560px \`md\` cards; 40, 800, 1560 for
+    640px \`html\` cards). Hang child branches below their parent (\`y = parent.y + maxRowH + 140\`,
+    starting at \`parent.x\`, spaced by \`w + 120\`).
+  - Vertical spine (alternative): place the main sequence top-to-bottom in one column (\`x = 60\`,
+    \`y\` step = \`card.h + 120\`) and hang child branches to the right of their parent.
+- Never wrap a sequential chain into a zig-zag grid where edges reverse direction or cut across
+  intermediate cards.
+- Prefer \`routing: "straight"\` or \`"elbow"\` between adjacent tree neighbors so connectors stay
+  clean and legible.
 
 ## Freeform Excalidraw canvas drawing (beyond HTML / Markdown)
-Not everything belongs inside an HTML or Markdown card. Whenever a spatial diagram, state machine, architecture sketch, decision flow, callout, or cross-card annotation reads clearer directly on the infinite canvas, draw with Draugh's built-in Excalidraw primitives:
-- Prefer mutate_canvas (PATCH /v1/board/canvas) for editable diagrams: humans can select, drag, resize, and refine your shapes, and bound arrows stay glued when cards or shapes move. Use canvas_draw (POST /v1/canvas/primitives) only for temporary cobalt overlays you plan to clear in one call (action: "clear").
-- Primitives in mutate_canvas.upsertShapes:
-  - Boxes & nodes: rect, diamond (decisions), ellipse (start/end/stores) spanning { id?, kind, x1, y1, x2, y2 }.
-  - Connectors: line and arrow spanning { id?, kind, x1, y1, x2, y2 } with routing ("straight" | "curved" | "elbow"), optional curve { x, y }, and strokeStyle ("sketchy" for Excalidraw roughjs hand-drawn look or "smooth" for crisp vectors).
-  - Text labels: { id?, kind: "text", x, y, text, size, fontFamily? } (16px for node labels, 20px for headers; non-empty text boxes are also magnetic arrow snap targets). fontFamily: "excalidraw" | "sans" | "mono" (default "excalidraw", the hand-drawn Excalifont; "sans" for calm UI labels, "mono" for code, ids, and paths). canvas_draw text primitives take the same fontFamily.
-  - Freehand strokes: { id?, kind: "stroke", points: [[x, y, pressure], ...], size }.
-  - Grouping frames: upsertFrames [{ id?, name, x, y, w, h }] to wrap a canvas diagram or cluster of cards cleanly.
-- Magnetic bindings: attach startBinding / endBinding { targetKind: "card" | "shape" | "frame", targetId, anchor: "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" } on arrows/lines. The server snaps endpoints to the exact port and keeps them attached as targets move.
-- Styling & color discipline: fillStyle ("none" | "hachure" | "cross-hatch" | "solid"), strokeWidth, opacity, rotation. Agent drawings default to cobalt #2f3cff; human crimson (#f43f5e / #d62839) is reserved.
-- Spatial hygiene: call read_annotations first to inspect existing cards, frames, and shapes so drawings never collide with cards. Size node boxes generously (e.g. 220x72 rects, 180x100 diamonds) with 80-120px gaps, keep flow left-to-right or top-to-bottom without crossing arrows, and refine iteratively via patchShapes (dx/dy or field updates) and deleteShapeIds.
+
+Not everything belongs inside an HTML or Markdown card. Whenever a spatial diagram, state
+machine, architecture sketch, decision flow, callout, or cross-card annotation reads clearer
+directly on the infinite canvas, draw with Draugh's built-in Excalidraw primitives:
+
+- Prefer \`mutate_canvas\` (\`PATCH /v1/board/canvas\`) for editable diagrams: humans can select,
+  drag, resize, and refine your shapes, and bound arrows stay glued when cards or shapes move.
+  Use \`canvas_draw\` (\`POST /v1/canvas/primitives\`) only for temporary cobalt overlays you plan to
+  clear in one call (\`action: "clear"\`).
+- Primitives in \`mutate_canvas.upsertShapes\`:
+  - Boxes & nodes: \`rect\`, \`diamond\` (decisions), \`ellipse\` (start/end/stores) spanning
+    \`{ id?, kind, x1, y1, x2, y2 }\`.
+  - Connectors: \`line\` and \`arrow\` spanning \`{ id?, kind, x1, y1, x2, y2 }\` with \`routing\`
+    (\`"straight" | "curved" | "elbow"\`), optional \`curve { x, y }\`, and \`strokeStyle\`
+    (\`"sketchy"\` for Excalidraw roughjs hand-drawn look or \`"smooth"\` for crisp vectors).
+  - Text labels: \`{ id?, kind: "text", x, y, text, size, fontFamily? }\` (16px for node labels,
+    20px for headers; non-empty text boxes are also magnetic arrow snap targets). \`fontFamily\`:
+    \`"excalidraw" | "sans" | "mono"\` (default \`"excalidraw"\`, the hand-drawn Excalifont; \`"sans"\`
+    for calm UI labels, \`"mono"\` for code, ids, and paths). \`canvas_draw\` text primitives take
+    the same \`fontFamily\`.
+  - Freehand strokes: \`{ id?, kind: "stroke", points: [[x, y, pressure], ...], size }\`.
+  - Grouping frames: \`upsertFrames [{ id?, name, x, y, w, h }]\` to wrap a canvas diagram or
+    cluster of cards cleanly.
+- Magnetic bindings: attach \`startBinding\` / \`endBinding\`
+  \`{ targetKind: "card" | "shape" | "frame", targetId, anchor: "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" }\`
+  on arrows/lines. The server snaps endpoints to the exact port and keeps them attached as
+  targets move.
+- Styling & color discipline: \`fillStyle\` (\`"none" | "hachure" | "cross-hatch" | "solid"\`),
+  \`strokeWidth\`, \`opacity\`, \`rotation\`. Agent drawings default to cobalt \`#2f3cff\`; human
+  crimson (\`#f43f5e\` / \`#d62839\`) is reserved.
+- Spatial hygiene: call \`read_annotations\` first to inspect existing cards, frames, and shapes so
+  drawings never collide with cards. Size node boxes generously (e.g. 220x72 rects, 180x100
+  diamonds) with 80–120px gaps, keep flow left-to-right or top-to-bottom without crossing arrows,
+  and refine iteratively via \`patchShapes\` (\`dx\`/\`dy\` or field updates) and \`deleteShapeIds\`.
 `;

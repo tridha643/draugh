@@ -4,7 +4,6 @@ import { baseVersionOf } from "../domain/board.ts";
 import {
   BadRequestError,
   ConflictError,
-  DesignLintFailedError,
   ForbiddenError,
   InternalError,
   NotFoundError,
@@ -23,13 +22,6 @@ describe("ports/errors", () => {
       [new NotFoundError({ message: "gone" }), "not_found", 404],
       [new ConflictError({ message: "stale", currentBaseVersion: null }), "conflict", 409],
       [new PayloadTooLargeError({ message: "too big" }), "payload_too_large", 413],
-      [
-        new DesignLintFailedError({
-          report: { ruleset: "r", errorCount: 0, warnCount: 0, issues: [], nextSteps: [] },
-        }),
-        "design_lint_failed",
-        422,
-      ],
       [new UnavailableError({ message: "busy", retryAfterSeconds: 5 }), "unavailable", 503],
       [new InternalError({ message: "disk", cause: new Error("EIO") }), "internal", 500],
     ] as const;
@@ -40,7 +32,7 @@ describe("ports/errors", () => {
     }
   });
 
-  it("carries recovery details: issues, nextSteps, and the current baseVersion", () => {
+  it("carries recovery details: issues and the current baseVersion", () => {
     const issues = [{ path: "kind", message: "Expected html" }];
     expect(toApiErrorEnvelope(new BadRequestError({ message: "invalid body", issues }))).toEqual({
       error: { code: "bad_request", message: "invalid body", issues },
@@ -51,21 +43,6 @@ describe("ports/errors", () => {
       toApiErrorEnvelope(new ConflictError({ message: "stale baseVersion", currentBaseVersion: current })),
     ).toEqual({
       error: { code: "conflict", message: "stale baseVersion", currentBaseVersion: current },
-    });
-
-    const report = {
-      ruleset: "tri-site",
-      errorCount: 1,
-      warnCount: 0,
-      issues: [
-        { rule: "no-raw-color", severity: "error", line: 3, token: "#fff", message: "Raw hex", fix: "Use tokens" },
-      ] as const,
-      nextSteps: ["Use tokens"],
-    };
-    const lint = new DesignLintFailedError({ report });
-    expect(lint.message).toBe("ds:validate found 1 design error(s); fix issues[] and retry");
-    expect(toApiErrorEnvelope(lint)).toEqual({
-      error: { code: "design_lint_failed", message: lint.message, issues: report.issues, nextSteps: ["Use tokens"] },
     });
 
     expect(toApiErrorEnvelope(new UnavailableError({ message: "pool busy", retryAfterSeconds: 5 }))).toEqual({

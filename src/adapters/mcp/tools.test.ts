@@ -10,7 +10,6 @@ import {
   makeFakeEventBus,
   makeFakeGitStore,
   makeFakeHydrator,
-  makeFakeLinter,
   makeFakeWorkspaceStore,
   runWorkspace,
   makeMark,
@@ -31,7 +30,6 @@ const harness = (
     makeFakeCapture(capture).layer,
     makeFakeEventBus().layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
-    makeFakeLinter().layer,
     makeFakeAuthStore().layer,
     makeFakeWorkspaceStore().layer,
   );
@@ -84,8 +82,8 @@ describe("adapters/mcp/tools TOOLS", () => {
 
   it("get_design_guide returns the markdown as text and the doc as structured content", async () => {
     const out = await harness()("get_design_guide", {});
-    expect(out.text).toContain("ds:validate");
-    expect(out.structured).toMatchObject({ ruleset: expect.any(String), markdown: out.text });
+    expect(out.text).toContain("## Built-in kit");
+    expect(out.structured).toEqual({ markdown: out.text });
   });
 
   it("rejects excess arguments with an actionable message", async () => {
@@ -141,29 +139,19 @@ describe("adapters/mcp/tools TOOLS", () => {
     await expect(stale).rejects.toThrow(/^conflict: .*Call read_card for the current baseVersion.*currentBaseVersion/);
   });
 
-  it("write_card returns ds:validate issues and nextSteps on a design lint failure, and allows skipDesignLint uploads", async () => {
+  it("write_card accepts arbitrary HTML and optional Sideshow kits without blocking lint", async () => {
     const call = harness();
-    const out = call("write_card", {
-      id: "loud",
+    const uploaded = await call("write_card", {
+      id: "status-board",
       kind: "html",
-      content: '<main style="color:#ff0000">hi</main>',
+      title: "Status board",
+      content: '<ul class="tree"><li class="card">ok</li></ul>',
       baseVersion: null,
       idempotencyKey: "k1",
+      kits: ["issues"],
     });
-    await expect(out).rejects.toThrow(
-      /^design_lint_failed: .*skipDesignLint: true.*"issues":\[.*no-raw-color.*"nextSteps"/,
-    );
-    const uploaded = await call("write_card", {
-      id: "t3-diagram",
-      kind: "html",
-      title: "T3 Code Diagram",
-      content:
-        '<div style="background:var(--card);border:1px solid var(--border);color:#ff0000;font-weight:700">hi</div>',
-      baseVersion: null,
-      idempotencyKey: "k2",
-      skipDesignLint: true,
-    });
-    expect(uploaded.structured).toMatchObject({ id: "t3-diagram", rev: 1 });
+    expect(uploaded.structured).toMatchObject({ id: "status-board", rev: 1 });
+    expect((await call("read_card", { id: "status-board" })).structured).toMatchObject({ kits: ["issues"] });
   });
 
   it("place_card moves a card and reports unknown ids", async () => {

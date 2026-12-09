@@ -83,7 +83,7 @@ export const textToDiagramPrompt = (prompt: string): string =>
   `${TEXT_TO_DIAGRAM_TAG} Build this as a diagram on the board (native shapes + arrows near this region):\n\n${prompt.trim()}`;
 
 export const wireframePrompt = (region: Bounds, count: number): string =>
-  `${WIREFRAME_TAG} Turn the ${count}-element sketch inside this region (crop.png) into a live HTML card that passes ds:validate. ` +
+  `${WIREFRAME_TAG} Turn the ${count}-element sketch inside this region (crop.png) into a live HTML card following the Draugh design guide. ` +
   `Place it right beside the wireframe at x=${Math.round(region.x + region.w + 48)}, y=${Math.round(region.y)}.`;
 
 // ── web embed card ──────────────────────────────────────────────────────────

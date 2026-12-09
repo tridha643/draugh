@@ -13,6 +13,7 @@ import type {
   Edge,
   EdgeChange,
   Frame,
+  HtmlKit,
   InstanceId,
   MarkId,
   MarkRecord,
@@ -29,6 +30,7 @@ export interface CommitCardInput {
   readonly baseVersion: BaseVersion | null;
   readonly frame: Frame | undefined;
   readonly edges: ReadonlyArray<Edge> | undefined;
+  readonly kits?: ReadonlyArray<HtmlKit> | undefined;
   readonly message: string;
   readonly author: InstanceId;
   readonly idempotencyKey: string;
