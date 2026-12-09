@@ -176,7 +176,7 @@ describe("domain/events", () => {
     const { markIds: _noIds, ...reviewWithoutIds } = reviewEvent({ markId: null, cardId: null });
     expect(eventSummary(reviewWithoutIds, "main")).toBe("tri@mac submitted review (board main)");
     const data = eventData(event, "main");
-    expect(data).toEqual({
+    expect(data).toStrictEqual({
       boardId: "main",
       seq: 7,
       type: "mark.created",
@@ -279,11 +279,11 @@ describe("domain/events", () => {
         { id: "m3", cardId: null, cardTitle: "ignored", mark: { ...digest, selector: null } },
       ],
     });
-    expect(batch.content).toContain("Review submitted by tri@mac on board b (3 marks):");
-    expect(batch.content).toContain('- m1 (on card hero): "tighten this headline" · Target element: h1.title');
-    expect(batch.content).toContain('- m2 (on card hero): "tighten this headline" · Target element: h1.title');
+    expect(batch.content).toContain("Review submitted by tri@mac on board b (3 marks):\n");
+    expect(batch.content).toContain('- m1 (on card hero): "tighten this headline" · Target element: h1.title\n');
+    expect(batch.content).toContain('- m2 (on card hero): "tighten this headline" · Target element: h1.title\n');
     expect(batch.content).toContain(
-      '- m3 (on the canvas): "tighten this headline" · Target: a region of the board (see the crop).',
+      '- m3 (on the canvas): "tighten this headline" · Target: a region of the board (see the crop).\n',
     );
     expect(batch.meta).toEqual({
       event: "review_submitted",

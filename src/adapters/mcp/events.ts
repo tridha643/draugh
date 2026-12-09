@@ -159,7 +159,7 @@ const reviewMarksOf = (
   event: DeskEvent,
   byId: ReadonlyMap<string | null, ReviewMarkDigest>,
 ): ReadonlyArray<ReviewMarkDigest> | undefined => {
-  if (event.markIds === undefined || event.markIds.length === 0) return undefined;
+  if (event.markIds === undefined) return undefined;
   const found = event.markIds.flatMap((id) => {
     const item = byId.get(id);
     return item === undefined ? [] : [item];

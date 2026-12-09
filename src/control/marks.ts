@@ -339,7 +339,7 @@ export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, c
   const board = yield* store.snapshot();
   const selected = yield* resolveSubmittedMarks(board.marks, req.markIds);
   const trimmed = req.message?.trim();
-  const message = trimmed === undefined || trimmed === "" ? undefined : trimmed;
+  const message = trimmed === "" ? undefined : trimmed;
   const submittedAt = yield* nowIso;
   if (selected.length === 0 && message === undefined) {
     return { seq: board.seq, submittedAt, markIds: [], count: 0 } satisfies SubmitFeedbackView;

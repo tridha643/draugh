@@ -27,6 +27,11 @@
       "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
     },
     {
+      "review_key": "aafe27d83f2d97e3",
+      "verdict": "equivalent",
+      "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
+    },
+    {
       "review_key": "117a4d5b7d5ed08d",
       "verdict": "equivalent",
       "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."

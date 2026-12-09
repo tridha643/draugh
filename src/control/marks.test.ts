@@ -654,6 +654,7 @@ describe("control/marks submitFeedback", () => {
     expect(await fail(submitFeedback({ markIds: [mid("m1")] }, humanCaller))).toMatchObject({
       _tag: "BadRequestError",
       message: "Mark m1 cannot be submitted; only open human marks can be sent to an agent.",
+      issues: [{ path: "markIds", message: "mark m1 is not an open human mark" }],
     });
     expect(await fail(submitFeedback({ markIds: [mid("m2")] }, humanCaller))).toMatchObject({
       _tag: "BadRequestError",
