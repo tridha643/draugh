@@ -57,8 +57,11 @@ describe("domain/assets", () => {
         '{"url":"/a/0f8e-legacy.jpeg","w":1}',
         "see /b/not-an-asset.png and /a/",
       ]),
-    ).toEqual(new Set(["abc.png", "clip.MP4", "0f8e-legacy.jpeg"]));
+    ).toEqual(new Set(["abc.png", "clip.mp4", "0f8e-legacy.jpeg"]));
     expect(referencedAssetNames([])).toEqual(new Set());
+    expect(referencedAssetNames(['{"assetUrl":"\\/a\\/abc.json"}', "/a/DEF.PNG"])).toEqual(
+      new Set(["abc.json", "def.png"]),
+    );
   });
 
   it("uses the envelope's type, else the filename's extension, else none", () => {
@@ -96,5 +99,7 @@ describe("domain/assets selectEvictions", () => {
     expect(selectEvictions(stored, 4, 12, new Set(["old.png"]))).toEqual(["mid.png"]);
     expect(selectEvictions(stored, 9, 12, new Set(["old.png"]))).toBeNull();
     expect(selectEvictions(stored, 13, 12, new Set())).toBeNull();
+    const legacy = [{ name: "Old.PNG", bytes: 4, accessedMs: 10 }, ...stored.slice(0, 1)];
+    expect(selectEvictions(legacy, 4, 8, new Set(["old.png"]))).toEqual(["new.png"]);
   });
 });

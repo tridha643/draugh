@@ -37,6 +37,7 @@ import {
   parseTweetRef,
   resolveCardKits,
   resolveCardMeta,
+  replaceIncomingEdges,
   toggledEdges,
   validateTreeEdgeAdditions,
 } from "./board.ts";
@@ -436,6 +437,26 @@ describe("domain/board", () => {
     expect(() => decode({ from: "a", to: "b", routing: "zigzag" })).toThrow();
     expect(() => decode({ from: "a", to: "b", color: "red" })).toThrow();
     expect(() => decode({ from: "a", to: "b", bend: { dx: Number.NaN, dy: 0 } })).toThrow();
+  });
+
+  describe("replaceIncomingEdges", () => {
+    const ab = { from: CardId.make("a"), to: CardId.make("b") } as Edge;
+    const ac = { from: CardId.make("a"), to: CardId.make("c") } as Edge;
+    const xc = { from: CardId.make("x"), to: CardId.make("c") } as Edge;
+
+    it("keeps the list when nothing is sent and swaps the card's inbound edges otherwise", () => {
+      const edges = [ab, ac];
+      expect(replaceIncomingEdges(edges, CardId.make("c"), undefined)).toBe(edges);
+      expect(replaceIncomingEdges(edges, CardId.make("c"), [xc])).toEqual([ab, xc]);
+      expect(replaceIncomingEdges(edges, CardId.make("c"), [])).toEqual([ab]);
+    });
+
+    it("replaces an already-listed edge in place instead of duplicating it", () => {
+      const sketchy: Edge = { ...ab, style: "sketchy" };
+      expect(replaceIncomingEdges([ab, ac], CardId.make("c"), [sketchy])).toEqual([sketchy]);
+      expect(replaceIncomingEdges([ab, xc], CardId.make("c"), [sketchy, ac])).toEqual([sketchy, ac]);
+      expect(replaceIncomingEdges([], CardId.make("c"), [ac, ac])).toEqual([ac]);
+    });
   });
 
   describe("toggledEdges", () => {

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Effect, Layer, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import { DeskEvent, isEphemeralEvent, type WebhookEvent, type WebhookRecord } from "../../domain/api.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
-import { eventData, occurrenceOf, routinePayloadOf, webhookEventOf } from "../../domain/events.ts";
+import { eventData, occurrenceOf, publicEventOf, routinePayloadOf } from "../../domain/events.ts";
 import { DEFAULT_BOARD_ID } from "../../domain/workspace.ts";
 import { BadRequestError } from "../../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../../ports/events.ts";
@@ -273,8 +273,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
 
     /** Agent sticky notes must never wake webhooks or start another agent's loop. */
     const dispatch = (event: DeskEvent): Effect.Effect<void> => {
-      if (event.type === "mark.created" && event.authorKind === "agent") return Effect.void;
-      const name = webhookEventOf(event.type);
+      const name = publicEventOf(event);
       if (name === null) return Effect.void;
       const targets = liveHooks().filter((hook) => wantsEvent(hook, name, event));
       return Effect.asVoid(Effect.forEach(targets, (hook) => Effect.forkDetach(deliver(hook, event, name))));

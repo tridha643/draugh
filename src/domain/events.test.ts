@@ -12,6 +12,7 @@ import {
   occurrenceOf,
   routinePayloadOf,
   webhookEventNamed,
+  publicEventOf,
   webhookEventOf,
   type MarkDigest,
 } from "./events.ts";
@@ -70,6 +71,17 @@ describe("domain/events", () => {
       "viewport.focus": null,
       "workspace.updated": null,
     });
+  });
+
+  it("keeps every agent-authored mark event on the board and surfaces the rest", () => {
+    const agentMarkEvents = DESK_EVENT_TYPES.filter((type) => type.startsWith("mark.")).map((type) =>
+      publicEventOf({ type, authorKind: "agent" }),
+    );
+    expect(agentMarkEvents).toEqual([null, null, null, null]);
+    expect(publicEventOf({ type: "mark.updated", authorKind: "human" })).toBe("mark.updated");
+    expect(publicEventOf({ type: "mark.resolved" })).toBe("mark.resolved");
+    expect(publicEventOf({ type: "card.written", authorKind: "agent" })).toBe("card.written");
+    expect(publicEventOf({ type: "trace.updated", authorKind: "human" })).toBeNull();
   });
 
   it("names events under draugh. and resolves the names back", () => {

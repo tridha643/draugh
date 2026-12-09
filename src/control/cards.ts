@@ -78,11 +78,25 @@ const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeEr
       );
 };
 
-/** Git commit → `card.written` → piggybacked feedback. */
+/**
+ * Publishes `type` for a card a commit returned, unless it is an Idempotency-Key replay: a replayed card keeps its
+ * original `seq`, at or below the board's, and re-publishing it would rewind the event log.
+ */
+const publishCommitted = Effect.fn(function* (
+  type: "card.written" | "card.reverted",
+  card: CardRecord,
+  seqBefore: number,
+  caller: Caller,
+) {
+  if (card.seq > seqBefore) yield* publishEvent(type, caller, { seq: card.seq, cardId: card.id, markId: null });
+});
+
+/** Git commit → `card.written` (fresh writes only) → piggybacked feedback. */
 const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
   const store = yield* GitBoardStore;
+  const { seq } = yield* store.snapshot();
   const card = yield* store.commitCard(input);
-  yield* publishEvent("card.written", caller, { seq: card.seq, cardId: card.id, markId: null });
+  yield* publishCommitted("card.written", card, seq, caller);
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
@@ -201,6 +215,7 @@ export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
 export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   const store = yield* GitBoardStore;
+  const { seq } = yield* store.snapshot();
   const card = yield* store.revertCard({
     cardId: req.cardId,
     targetSha: req.targetSha,
@@ -212,7 +227,7 @@ export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Typ
       message: `Card ${req.cardId} has no revision ${req.targetSha}. Call card_history first.`,
     });
   }
-  yield* publishEvent("card.reverted", caller, { seq: card.seq, cardId: card.id, markId: null });
+  yield* publishCommitted("card.reverted", card, seq, caller);
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 

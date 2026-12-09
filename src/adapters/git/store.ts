@@ -27,6 +27,7 @@ import {
   parseInstanceId,
   resolveCardKits,
   resolveCardMeta,
+  replaceIncomingEdges,
   toggledEdges,
   type BoardState,
   type CardRecord,
@@ -196,12 +197,6 @@ const buildMarksIndex = (marks: ReadonlyArray<MarkRecord>): Map<MarkId, MarkReco
 const nowIso = (): string => new Date().toISOString();
 
 const singleLine = (text: string): string => text.replace(/\s+/g, " ").trim() || "update";
-
-const replaceEdges = (
-  edges: ReadonlyArray<Edge>,
-  id: CardId,
-  next: ReadonlyArray<Edge> | undefined,
-): ReadonlyArray<Edge> => (next === undefined ? edges : [...edges.filter((e) => e.to !== id), ...next]);
 
 const upsertCard = (cards: ReadonlyArray<StoredCard>, card: StoredCard): ReadonlyArray<StoredCard> => [
   ...cards.filter((c) => c.id !== card.id),
@@ -507,7 +502,7 @@ export const makeGitBoardStore = (
         ...state.board,
         seq,
         cards: upsertCard(state.board.cards, card),
-        edges: replaceEdges(state.board.edges, card.id, input.edges),
+        edges: replaceIncomingEdges(state.board.edges, card.id, input.edges),
       };
       const delta: CommitDelta = {
         board,
@@ -588,7 +583,7 @@ export const makeGitBoardStore = (
         ...state.board,
         seq,
         cards: upsertCard(state.board.cards, card),
-        edges: replaceEdges(state.board.edges, id, edges),
+        edges: replaceIncomingEdges(state.board.edges, id, edges),
       };
       return commit(
         { board, contents: state.contents, cardsById, marksById: state.marksById },

@@ -213,6 +213,25 @@ export const toggledEdges = (
   return sameLook(current, merged) ? null : edges.map((e) => (e === current ? merged : e));
 };
 
+/**
+ * Edge list after a write or place of card `id` that sends `next`: `id`'s inbound edges become `next`, and an
+ * edge whose endpoints are already listed replaces that entry instead of duplicating it. `undefined` keeps `edges`.
+ */
+export const replaceIncomingEdges = (
+  edges: ReadonlyArray<Edge>,
+  id: CardId,
+  next: ReadonlyArray<Edge> | undefined,
+): ReadonlyArray<Edge> => {
+  if (next === undefined) return edges;
+  const out = edges.filter((e) => e.to !== id);
+  for (const edge of next) {
+    const at = out.findIndex((e) => sameEndpoints(e, edge));
+    if (at === -1) out.push(edge);
+    else out[at] = edge;
+  }
+  return out;
+};
+
 export interface TreeEdgeViolation {
   readonly message: string;
   readonly issue: { readonly path: string; readonly message: string };

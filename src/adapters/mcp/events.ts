@@ -8,7 +8,7 @@ import {
   markDigest,
   occurrenceOf,
   webhookEventNamed,
-  webhookEventOf,
+  publicEventOf,
   type CardDigest,
   type MarkDigest,
   type ReviewMarkDigest,
@@ -130,7 +130,7 @@ const parseCursor = (cursor: string | null | undefined): number | null => {
 };
 
 const matches = (event: DeskEvent, name: WebhookEvent, args: EventArgs): boolean =>
-  webhookEventOf(event.type) === name && (args.cardId === undefined || event.cardId === args.cardId);
+  publicEventOf(event) === name && (args.cardId === undefined || event.cardId === args.cardId);
 
 /** Marks and cards named by `batch`, read once each so a poll answers without follow-up fetches. */
 const lookups = async (handlers: DeskApiHandlers, batch: ReadonlyArray<DeskEvent>, caller: Caller) => {
