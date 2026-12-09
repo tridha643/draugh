@@ -9,9 +9,16 @@ export interface PermalinkInput {
   readonly sandboxOrigin: string;
   /** `""` on board `main`, else `?board=<id>`. */
   readonly boardQuery: string;
+  /** Short-lived signed render token when `publicRead === "off"`, appended as `rt=...` on the sandbox iframe. */
+  readonly renderToken?: string | undefined;
 }
 
 const boardParam = (boardQuery: string): string => (boardQuery === "" ? "" : `&${boardQuery.slice(1)}`);
+
+const sandboxQuery = (boardQuery: string, renderToken: string | undefined): string => {
+  if (renderToken === undefined) return boardQuery;
+  return `${boardQuery}${boardQuery === "" ? "?" : "&"}rt=${encodeURIComponent(renderToken)}`;
+};
 
 /** Link-preview tags: canonical URL, OpenGraph, and a large Twitter card over the card's PNG snapshot. */
 const previewHead = (input: PermalinkInput): string => {
@@ -42,7 +49,7 @@ const PERMALINK_CSS =
 
 /** `GET /p/:id`: a standalone, shareable page around one card's sandboxed `/s/:id` render. */
 export const permalinkHtml = (input: PermalinkInput): string => {
-  const src = escapeHtml(`${input.sandboxOrigin}/s/${input.id}${input.boardQuery}`);
+  const src = escapeHtml(`${input.sandboxOrigin}/s/${input.id}${sandboxQuery(input.boardQuery, input.renderToken)}`);
   const title = escapeHtml(input.title);
   return `<!doctype html>
 <html lang="en">

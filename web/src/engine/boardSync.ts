@@ -1,5 +1,5 @@
-import { apiBase, websocketUrl, type LiveTransport } from "../host";
-import { cappedStyles, toRect } from "./bridge";
+import { apiBase, hostSandboxOrigin, websocketUrl, type LiveTransport } from "../host";
+import { cappedStyles, isSafeMediaUrl, toRect } from "./bridge";
 import type {
   LineRange,
   AgentPrimitive,
@@ -48,9 +48,11 @@ export { FALLBACK_BOARD };
 
 const env = import.meta.env as Record<string, string | undefined>;
 
-/** Sandboxed artifact origin (`:4243`). Overridable with VITE_DESK_SANDBOX for tailscale-serve setups. */
+/** Sandboxed artifact origin (`:4243`). Overridable with `DraughHost.sandboxOrigin` or `VITE_DESK_SANDBOX`. */
 export function sandboxOrigin(): string {
-  if (env.VITE_DESK_SANDBOX) return env.VITE_DESK_SANDBOX;
+  const hostOrigin = hostSandboxOrigin();
+  if (hostOrigin) return hostOrigin;
+  if (env.VITE_DESK_SANDBOX) return env.VITE_DESK_SANDBOX.replace(/\/+$/, "");
   if (typeof location === "undefined") return "";
   return `${location.protocol}//${location.hostname}:4243`;
 }
@@ -67,15 +69,40 @@ export function boardPath(path: string, board: string): string {
 export const cardBoard = (card: Pick<Card, "url">): string =>
   (card.url ? URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") : null) || DEFAULT_BOARD_ID;
 
+/** The signed `?rt=` render token the server placed on a card's render URL when `publicRead === "off"`, if any. */
+const cardRenderToken = (card: Pick<Card, "url">): string | null =>
+  (card.url ? URL.parse(card.url, "http://desk.invalid")?.searchParams.get("rt") : null) || null;
+
+const isLoopbackCardUrl = (url: string): boolean => /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(url);
+
+const shouldUseBrowserOrigin = (cardUrl: string | undefined): boolean => {
+  const isRemoteBrowser = typeof location !== "undefined" && location.hostname !== "127.0.0.1" && location.hostname !== "localhost";
+  return isRemoteBrowser && (!cardUrl || isLoopbackCardUrl(cardUrl));
+};
+
+/** Configured sandbox origin expected for a card's iframe. */
+export function cardSandboxOrigin(card: Pick<Card, "url">): string {
+  const hostOrigin = hostSandboxOrigin();
+  if (hostOrigin) return hostOrigin;
+  if (!shouldUseBrowserOrigin(card.url) && card.url) {
+    const parsed = URL.parse(card.url);
+    if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) return parsed.origin;
+  }
+  return sandboxOrigin();
+}
+
 /** `GET /v1/cards/:id?raw=1` on the card's own board. */
 export const cardRawUrl = (card: Pick<Card, "id" | "url">): string =>
   `${apiBase()}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, cardBoard(card))}`;
 
 export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Palette, revSha?: string): string {
-  const isRemoteBrowser = typeof location !== "undefined" && location.hostname !== "127.0.0.1" && location.hostname !== "localhost";
-  const useBrowserOrigin = isRemoteBrowser && (!card.url || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(card.url));
+  const useBrowserOrigin = shouldUseBrowserOrigin(card.url);
   const base = !useBrowserOrigin && card.url ? card.url : boardPath(`${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`, cardBoard(card));
   const params = new URLSearchParams({ palette, rev: revSha ?? String(card.rev) });
+  if (useBrowserOrigin) {
+    const rt = cardRenderToken(card);
+    if (rt) params.set("rt", rt);
+  }
   return `${base}${base.includes("?") ? "&" : "?"}${params.toString()}`;
 }
 
@@ -110,7 +137,7 @@ function toFrame(v: unknown, fallback?: Frame): Frame {
   return heightMode ? { ...frame, heightMode } : frame;
 }
 
-const isHttpUrl = (v: unknown): v is string => typeof v === "string" && /^(?:https?:\/\/|\/a\/)/.test(v);
+const isHttpUrl = (v: unknown): v is string => typeof v === "string" && isSafeMediaUrl(v);
 
 /** `snapshotUrl` must be a same-origin `/a/` asset so a hostile card cannot point the board at another origin. */
 function toXSnapshot(v: Loose): XSnapshot | undefined {
@@ -156,9 +183,11 @@ export function toXPost(v: unknown): XPost | undefined {
   const snapshot = toXSnapshot(v);
   const media = arr(v.media).flatMap(toXMedia);
   const quoteText = quote ? str(quote.text, "") : optStr(v.quoteText);
+  const rawAvatar = optStr(author.avatarUrl ?? author.avatar_url);
+  const avatarUrl = rawAvatar !== undefined && isSafeMediaUrl(rawAvatar) ? rawAvatar : undefined;
   return {
     url: str(v.url, ""),
-    author: { name, handle, avatarUrl: optStr(author.avatarUrl ?? author.avatar_url) },
+    author: { name, handle, avatarUrl },
     text: articleTitle ? withoutArticleLink(str(v.text, "")) : str(v.text, ""),
     createdAt: optStr(v.createdAt ?? v.created_at),
     quote: quoteText
@@ -177,9 +206,9 @@ export function toXPost(v: unknown): XPost | undefined {
   };
 }
 
-/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
+/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. Only `http(s)` or `/a/` URLs pass. */
 export function toImage(v: unknown): ImageContent | undefined {
-  if (!isObj(v) || typeof v.url !== "string" || !v.url) return undefined;
+  if (!isObj(v) || typeof v.url !== "string" || !isSafeMediaUrl(v.url)) return undefined;
   const w = num(v.naturalWidth, 0);
   const h = num(v.naturalHeight, 0);
   const caption = str(v.caption, "").trim();

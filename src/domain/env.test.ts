@@ -14,6 +14,8 @@ describe("domain/env", () => {
       webhookAllowedHosts: new Set(),
       publicRead: "off",
       basePath: "",
+      trustProxy: false,
+      allowedOrigins: [],
     });
   });
 
@@ -38,6 +40,9 @@ describe("domain/env", () => {
         DESK_WEBHOOK_ALLOWED_HOSTS: " Hooks.Grok.example , ,api.cursor.example",
         DESK_PUBLIC_READ: "board",
         DESK_BASE_PATH: "draugh/",
+        DESK_TRUST_PROXY: "true",
+        DESK_ALLOWED_ORIGINS:
+          " https://embed.example/path , http://localhost:5173 , javascript:alert(1) , https://embed.example ",
       },
       "/srv/desk",
     );
@@ -52,7 +57,12 @@ describe("domain/env", () => {
       webhookAllowedHosts: new Set(["hooks.grok.example", "api.cursor.example"]),
       publicRead: "board",
       basePath: "/draugh",
+      trustProxy: true,
+      allowedOrigins: ["https://embed.example", "http://localhost:5173"],
     });
+    expect(decodeDeskEnv({ DESK_TRUST_PROXY: "1" }, "/").trustProxy).toBe(true);
+    expect(decodeDeskEnv({ DESK_TRUST_PROXY: "0" }, "/").trustProxy).toBe(false);
+    expect(decodeDeskEnv({ DESK_TRUST_PROXY: "false" }, "/").trustProxy).toBe(false);
     expect(decodeDeskEnv({ DESK_PUBLIC_READ: "full" }, "/").publicRead).toBe("full");
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "1" }, "/").tailnetOnly).toBe(true);
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "true" }, "/").tailnetOnly).toBe(true);

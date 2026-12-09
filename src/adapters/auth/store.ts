@@ -6,13 +6,21 @@ import { Effect, Layer, Option, Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
 import { InstanceId, SCOPES, Scope, parseInstanceId } from "../../domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
-import { AuthStore, type AgentGrant, type AuthStoreShape, type EnrollmentStatus } from "../../ports/auth.ts";
-import { ConflictError, NotFoundError } from "../../ports/errors.ts";
+import { MAX_PENDING_ENROLLMENTS } from "../../domain/limits.ts";
+import {
+  AuthStore,
+  type AgentGrant,
+  type AuthStoreShape,
+  type EnrollmentStatus,
+  type EnrollmentTicket,
+} from "../../ports/auth.ts";
+import { ConflictError, NotFoundError, UnavailableError } from "../../ports/errors.ts";
 
 const execFileAsync = promisify(execFile);
 
 /** Device codes stay valid for ten minutes. */
 const ENROLLMENT_TTL_MS = 10 * 60 * 1000;
+const ENROLL_RETRY_AFTER_SECONDS = 60;
 /** Tailscale WhoIs identity cache TTL for positive lookups. */
 const WHOIS_CACHE_TTL_MS = 30 * 1000;
 /** No 0/O or 1/I so codes survive being read aloud. */
@@ -66,6 +74,8 @@ export interface AuthStoreOptions {
   readonly persistPath?: string;
   /** Origin prefixed to `/approve?code=...`, e.g. `http://desk.tailnet.ts.net:4242`. */
   readonly approveBaseUrl?: string;
+  /** Maximum active pending enrollments kept in memory / `auth.json` (default `MAX_PENDING_ENROLLMENTS`). */
+  readonly maxPendingEnrollments?: number;
   readonly runCommand?: CommandRunner;
   readonly now?: () => number;
 }
@@ -135,6 +145,7 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   const now = options.now ?? Date.now;
   const runCommand = options.runCommand ?? defaultRunner;
   const approveBase = options.approveBaseUrl ?? "";
+  const maxPending = options.maxPendingEnrollments ?? MAX_PENDING_ENROLLMENTS;
   const loaded = loadFile(options.persistPath);
   const enrollments = new Map(loaded.enrollments.map((e) => [e.enrollmentId, e]));
   const grants = new Map(loaded.grants.map((g) => [g.instance, g]));
@@ -168,6 +179,14 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
 
   const isActivePending = (enrollment: Enrollment): boolean =>
     enrollment.status === "pending" && !isExpired(enrollment);
+
+  const pruneExpired = (): void => {
+    for (const [id, enrollment] of enrollments) {
+      if (isExpired(enrollment)) enrollments.delete(id);
+    }
+  };
+
+  const pendingCount = (): number => [...enrollments.values()].filter(isActivePending).length;
 
   const update = (enrollment: Enrollment): void => {
     enrollments.set(enrollment.enrollmentId, enrollment);
@@ -203,11 +222,20 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
 
   return {
     enroll: (req) =>
-      Effect.suspend(() => {
+      Effect.suspend((): Effect.Effect<EnrollmentTicket, ConflictError | UnavailableError> => {
+        pruneExpired();
         const instance = Schema.decodeSync(InstanceId)(`${req.name}@${req.label}`);
         if ([...enrollments.values()].some((e) => e.instance === instance && isActivePending(e))) {
           return Effect.fail(
             new ConflictError({ message: `${instance} already has a pending enrollment`, currentBaseVersion: null }),
+          );
+        }
+        if (pendingCount() >= maxPending) {
+          return Effect.fail(
+            new UnavailableError({
+              message: `pending enrollment cap (${maxPending}) reached`,
+              retryAfterSeconds: ENROLL_RETRY_AFTER_SECONDS,
+            }),
           );
         }
         const enrollment: Enrollment = {
@@ -235,6 +263,7 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
       }),
     approve: (userCode, scopes, approver) =>
       Effect.suspend(() => {
+        pruneExpired();
         const code = userCode.trim().toUpperCase();
         const enrollment = [...enrollments.values()].find((e) => e.userCode === code && isActivePending(e));
         if (enrollment === undefined) {

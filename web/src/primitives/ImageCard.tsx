@@ -1,11 +1,9 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
 import { IconButton } from "../components/icons";
 import { cardRawUrl, toImage } from "../engine/boardSync";
+import { isSafeMediaUrl } from "../engine/bridge";
 import { containBox } from "../engine/diveInk";
 import type { Bounds, Card, ImageContent } from "../types";
-
-/** Only web and Draugh asset URLs open in a new tab, so card content can never launch a `javascript:` URL. */
-const OPENABLE_RE = /^(?:https?:\/\/|\/a\/)/;
 
 /** An image card's `{ url, alt, caption? }`: inline when the board carries it, else hydrated from /v1/cards/:id. */
 export function useImageContent(card: Card): ImageContent | undefined {
@@ -27,8 +25,8 @@ export function useImageContent(card: Card): ImageContent | undefined {
   return card.image ?? (loaded?.key === key ? loaded.image : undefined);
 }
 
-/** True when `url` is a web or Draugh asset URL that is safe to open in a new tab. */
-export const isOpenableImage = (url: string): boolean => OPENABLE_RE.test(url);
+/** True when `url` is a safe `http(s)` or Draugh `/a/` asset URL. */
+export const isOpenableImage = (url: string): boolean => isSafeMediaUrl(url);
 
 /**
  * World box of the picture a card paints right now (its `object-fit: contain` area), read from the live card so the
@@ -86,8 +84,8 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed 
         <div className="image-card__frame">
           {!image && <span className="x-pending">Loading image…</span>}
           {image && broken && <span className="image-card__missing">Image unavailable — the asset may have been removed.</span>}
-          {image && !broken && (
-            <img className="image-card__img" src={image.url} alt={image.alt || image.caption || card.title} draggable={false} onError={() => setFailedUrl(image.url)} />
+          {image && !broken && isOpenableImage(image.url) && (
+            <img className="image-card__img" src={image.url} alt={image.alt || image.caption || card.title} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedUrl(image.url)} />
           )}
         </div>
         {image?.caption && <p className="image-card__caption">{image.caption}</p>}

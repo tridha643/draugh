@@ -18,6 +18,8 @@ export const MAX_CANVAS_SHAPES = 2000;
 export const MAX_CANVAS_FRAMES = 200;
 /** Concurrent held SSE streams + enroll long-polls (`503 unavailable` beyond). */
 export const MAX_HOLD_CONNECTIONS = 32;
+/** Concurrent active pending `/auth/enroll` device-code requests (`503 unavailable` beyond). */
+export const MAX_PENDING_ENROLLMENTS = 64;
 
 /** Workspace-wide asset byte budget; uploads evict unreferenced assets, least recently served first, to fit. */
 export const DEFAULT_ASSET_BUDGET_BYTES = 512 * 1024 * 1024;

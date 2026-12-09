@@ -5,10 +5,16 @@ import {
   cleanPrompt,
   externalHref,
   findSourceFrame,
+  findTrustedSourceFrame,
+  frameExpectedOrigin,
   isForwardedShortcut,
+  isOpaqueSandboxFrame,
   isOwnFrameSource,
   isPromptMuted,
   isSafeHref,
+  isSafeMediaUrl,
+  isTrustedBridgeEvent,
+  isTrustedBridgeOrigin,
   mutePrompts,
   openExternalLink,
   openLinkConfirmText,
@@ -163,5 +169,57 @@ describe("engaged-card gesture forwarding", () => {
     expect(findSourceFrame(null, [a, b])).toBeNull();
     expect(findSourceFrame({} as MessageEventSource, [a, b])).toBeNull();
     expect([isOwnFrameSource(source, [a, b]), isOwnFrameSource(null, [a])]).toEqual([true, false]);
+  });
+
+  it("verifies both event.source and event.origin against the configured sandbox origin and rejects spoofed origins", () => {
+    const SANDBOX = "http://127.0.0.1:4243";
+    const makeFrame = (attrs: Record<string, string | null>) => {
+      const win = {} as MessageEventSource;
+      return {
+        contentWindow: win,
+        getAttribute: (name: string) => attrs[name] ?? null,
+        hasAttribute: (name: string) => attrs[name] !== undefined && attrs[name] !== null,
+      } as unknown as HTMLIFrameElement;
+    };
+
+    const sandboxed = makeFrame({ sandbox: "allow-scripts", src: `${SANDBOX}/s/hero?palette=night&rev=1` });
+    const srcdocFrame = makeFrame({ sandbox: "allow-scripts", srcdoc: "<p>offline</p>" });
+    const evilSrc = makeFrame({ sandbox: "allow-scripts", src: "https://evil.example/s/hero" });
+    const sameOriginFrame = makeFrame({ sandbox: "allow-scripts allow-same-origin", src: `${SANDBOX}/s/hero` });
+    const unsandboxed = makeFrame({ src: `${SANDBOX}/s/hero` });
+
+    expect(isOpaqueSandboxFrame(sandboxed)).toBe(true);
+    expect(isOpaqueSandboxFrame(sameOriginFrame)).toBe(false);
+    expect(isOpaqueSandboxFrame(unsandboxed)).toBe(false);
+    expect(frameExpectedOrigin(sandboxed, SANDBOX)).toBe(SANDBOX);
+    expect(frameExpectedOrigin(srcdocFrame, SANDBOX)).toBe("null");
+    expect(frameExpectedOrigin(evilSrc, SANDBOX)).toBeNull();
+
+    // Direct matching sandbox origin passes.
+    expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: SANDBOX }, [sandboxed], SANDBOX)).toBe(sandboxed);
+    // Opaque-origin ("null") passes ONLY for a verified opaque-sandboxed card iframe whose src belongs to sandboxOrigin (or srcdoc).
+    expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: "null" }, [sandboxed], SANDBOX)).toBe(sandboxed);
+    expect(findTrustedSourceFrame({ source: srcdocFrame.contentWindow, origin: "null" }, [srcdocFrame], SANDBOX)).toBe(srcdocFrame);
+    // Spoofed origins, empty origins, unknown sources, evil iframe src, and non-opaque "null" origins are rejected!
+    expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: "https://evil.example" }, [sandboxed], SANDBOX)).toBeNull();
+    expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: "http://127.0.0.1:9999" }, [sandboxed], SANDBOX)).toBeNull();
+    expect(findTrustedSourceFrame({ source: sandboxed.contentWindow, origin: "" }, [sandboxed], SANDBOX)).toBeNull();
+    expect(findTrustedSourceFrame({ source: {} as MessageEventSource, origin: SANDBOX }, [sandboxed], SANDBOX)).toBeNull();
+    expect(findTrustedSourceFrame({ source: evilSrc.contentWindow, origin: "null" }, [evilSrc], SANDBOX)).toBeNull();
+    expect(findTrustedSourceFrame({ source: sameOriginFrame.contentWindow, origin: "null" }, [sameOriginFrame], SANDBOX)).toBeNull();
+    expect(findTrustedSourceFrame({ source: unsandboxed.contentWindow, origin: "null" }, [unsandboxed], SANDBOX)).toBeNull();
+    expect(isTrustedBridgeEvent({ source: sandboxed.contentWindow, origin: "https://evil.example" }, sandboxed, SANDBOX)).toBe(false);
+    expect(isTrustedBridgeEvent({ source: sandboxed.contentWindow, origin: SANDBOX }, sandboxed, SANDBOX)).toBe(true);
+    expect(isTrustedBridgeEvent({ source: sandboxed.contentWindow, origin: SANDBOX }, null, SANDBOX)).toBe(false);
+    expect(isTrustedBridgeOrigin("https://evil.example", SANDBOX, true)).toBe(false);
+  });
+
+  it("allows only http(s) and safe /a/ asset URLs in isSafeMediaUrl", () => {
+    for (const ok of ["https://pbs.twimg.com/a.jpg", "http://127.0.0.1:4242/a/img.png", "/a/shot-1.png"]) {
+      expect(isSafeMediaUrl(ok)).toBe(true);
+    }
+    for (const bad of ["javascript:alert(1)", "data:image/svg+xml,<svg/>", "file:///etc/passwd", "//evil.com/a.png", "/a/../etc/passwd", ""]) {
+      expect(isSafeMediaUrl(bad)).toBe(false);
+    }
   });
 });

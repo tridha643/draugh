@@ -85,6 +85,16 @@
       "review_key": "9fa4735187fee048",
       "verdict": "equivalent",
       "note": "Performance guard: a repo `git init` just created has no HEAD, so looking it up anyway also yields null and loads the same empty board."
+    },
+    {
+      "review_key": "e3871fb1f474ff7d",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in handleMcpLineJson: skipping handleToolCallJson falls straight through to dispatchCall + JSON.stringify, which runs the identical tool with callCtx and serializes the exact same JSON-RPC response."
+    },
+    {
+      "review_key": "70f0d00949c32a7a",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in handleMcpLineJson: comparing method against '' falls straight through to dispatchCall + JSON.stringify, which runs the identical tool with callCtx and serializes the exact same JSON-RPC response."
     }
   ]
 }

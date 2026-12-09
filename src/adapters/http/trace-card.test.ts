@@ -42,12 +42,12 @@ describe("adapters/http/trace-card", () => {
       '<h1 class="desk-trace__title">Agent trace</h1><span class="desk-trace__count">1 step</span>',
     );
     expect(one).toContain(
-      `<a class="desk-trace__download" href="${MAIN}/a/t.jsonl" download>Download trace</a></header><ol`,
+      `<a class="desk-trace__download" href="${MAIN}/a/t.jsonl" download rel="noopener noreferrer">Download trace</a></header><ol`,
     );
     expect(one).toContain('data-status="ok"');
     expect(one).toContain('<span class="desk-trace__time">0ms</span>');
     expect(render({ assetUrl: "https://x.dev/t.json?a=1&b=2" })).toBe(
-      '<section class="desk-trace"><header class="desk-trace__head"><h1 class="desk-trace__title">Agent trace</h1><span class="desk-trace__count">0 steps</span><a class="desk-trace__download" href="https://x.dev/t.json?a=1&amp;b=2" download>Download trace</a></header><p class="desk-trace__empty">Steps are in the downloadable trace.</p></section>',
+      '<section class="desk-trace"><header class="desk-trace__head"><h1 class="desk-trace__title">Agent trace</h1><span class="desk-trace__count">0 steps</span><a class="desk-trace__download" href="https://x.dev/t.json?a=1&amp;b=2" download rel="noopener noreferrer">Download trace</a></header><p class="desk-trace__empty">Steps are in the downloadable trace.</p></section>',
     );
   });
 
