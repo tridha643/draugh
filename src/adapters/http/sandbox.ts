@@ -1,9 +1,25 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { PALETTES, parseCardId, type CardId, type CardKind, type HtmlKit, type Palette } from "../../domain/board.ts";
+import {
+  PALETTES,
+  parseCardId,
+  type CardId,
+  type CardKind,
+  type CardMeta,
+  type HtmlKit,
+  type Palette,
+} from "../../domain/board.ts";
 import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
 import { escapeHtml } from "../../domain/views.ts";
-import { CARD_FONT_LINK, RICH_CARD_CSS, renderDiffCard, renderMarkdownCard } from "./rich-card.ts";
+import {
+  CARD_FONT_LINK,
+  RICH_CARD_CSS,
+  renderCodeCard,
+  renderDiffCard,
+  renderJsonCard,
+  renderMarkdownCard,
+  renderTerminalCard,
+} from "./rich-card.ts";
 import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
 
 export { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss };
@@ -341,6 +357,10 @@ export interface SandboxCard {
   readonly kind: CardKind;
   readonly content: string;
   readonly kits?: ReadonlyArray<HtmlKit> | undefined;
+  /** Render hints for `code`, `terminal`, and `diff` cards. */
+  readonly meta?: CardMeta | undefined;
+  /** Card title, shown in the terminal window chrome. */
+  readonly title?: string | undefined;
 }
 
 const insertAfter = (html: string, pattern: RegExp, insert: string): string | null => {
@@ -361,7 +381,7 @@ const injectIntoDocument = (html: string, head: string, body: string): string =>
   return insertAfter(doc, BODY_OPEN_RE, body) ?? `${doc}${body}`;
 };
 
-const RICH_KINDS: ReadonlySet<CardKind> = new Set(["md", "diff"]);
+const RICH_KINDS: ReadonlySet<CardKind> = new Set(["md", "diff", "code", "terminal", "json"]);
 
 const HTML_ASSET_ATTR_RE = /\b(src|poster)\s*=\s*(["'])(\/a\/[a-z0-9][a-z0-9_.-]{0,136})\2/gi;
 
@@ -372,12 +392,20 @@ const rewriteHtmlAssetUrls = (html: string, mainOrigin: string): string =>
     (_match, attr: string, quote: string, path: string) => `${attr}=${quote}${mainOrigin}${path}${quote}`,
   );
 
-const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<string> => {
-  if (card.kind === "html") return rewriteHtmlAssetUrls(card.content, mainOrigin);
-  if (card.kind === "md") return renderMarkdownCard(card.content, mainOrigin);
-  if (card.kind === "diff") return renderDiffCard(card.content);
-  return `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
-};
+type BodyRenderer = (card: SandboxCard, mainOrigin: string) => string | Promise<string>;
+
+/** Kinds Draugh renders itself; any other non-HTML kind shows as escaped text. */
+const BODY_RENDERERS: ReadonlyMap<CardKind, BodyRenderer> = new Map<CardKind, BodyRenderer>([
+  ["html", (card, mainOrigin) => rewriteHtmlAssetUrls(card.content, mainOrigin)],
+  ["md", (card, mainOrigin) => renderMarkdownCard(card.content, mainOrigin)],
+  ["diff", (card) => renderDiffCard(card.content, card.meta?.diffLayout)],
+  ["code", (card) => renderCodeCard(card.content, card.meta)],
+  ["terminal", (card) => renderTerminalCard(card.content, card.meta, card.title ?? "terminal")],
+  ["json", (card) => renderJsonCard(card.content)],
+]);
+
+const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<string> =>
+  BODY_RENDERERS.get(card.kind)?.(card, mainOrigin) ?? `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
 
 /** Instrument Sans and the editorial Markdown / diff sheet, only for the kinds Draugh renders itself. */
 const richHead = (kind: CardKind): string =>

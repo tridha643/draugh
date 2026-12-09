@@ -9,6 +9,7 @@ import {
   type CanvasShape,
   type CardId,
   type CardKind,
+  type CardMeta,
   type CardRecord,
   type Edge,
   type Frame,
@@ -172,6 +173,7 @@ export interface CardDetailView {
   readonly totalBytes: number;
   readonly rawUrl: string;
   readonly kits?: ReadonlyArray<HtmlKit>;
+  readonly meta?: CardMeta;
 }
 
 /** One board-level git commit in the Activity drawer (`GET /v1/board/history`), newest first. */
@@ -373,6 +375,7 @@ export const mcpCardDetailView = (card: CardRecord, opts: CardDetailOpts): CardD
     totalBytes: Buffer.byteLength(card.content, "utf8"),
     rawUrl: `${cardUrl(card.id)}?raw=1`,
     ...(card.kits === undefined ? {} : { kits: card.kits }),
+    ...(card.meta === undefined ? {} : { meta: card.meta }),
   };
   cache.set(card, view);
   return view;

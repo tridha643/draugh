@@ -84,7 +84,7 @@ export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): s
 type Loose = Record<string, unknown>;
 const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
 const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image"];
+const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json"];
 const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 
 const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null;
@@ -172,12 +172,18 @@ export function toXPost(v: unknown): XPost | undefined {
   };
 }
 
-/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight }`. */
+/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
 export function toImage(v: unknown): ImageContent | undefined {
   if (!isObj(v) || typeof v.url !== "string" || !v.url) return undefined;
   const w = num(v.naturalWidth, 0);
   const h = num(v.naturalHeight, 0);
-  return { url: v.url, alt: str(v.alt, ""), ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}) };
+  const caption = str(v.caption, "").trim();
+  return {
+    url: v.url,
+    alt: str(v.alt, ""),
+    ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}),
+    ...(caption ? { caption } : {}),
+  };
 }
 
 /** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local key. */

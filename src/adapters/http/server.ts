@@ -75,6 +75,7 @@ import {
 } from "../../ports/errors.ts";
 import { handleMcpLineJson } from "../mcp/server.ts";
 import { isDeskError } from "../mcp/tools.ts";
+import { kitSummaries } from "./surface-kit.ts";
 
 export interface DeskHttpServerOptions {
   readonly workspace: WorkspaceHandlers;
@@ -196,6 +197,7 @@ const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 const LLMS_TXT_BUF = Buffer.from(LLMS_TXT_CONTENT, "utf8");
 const DESIGN_GUIDE_BUF = Buffer.from(DESIGN_GUIDE_MARKDOWN, "utf8");
 const OPENAPI_JSON_BUF = Buffer.from(JSON.stringify(openApiDocument()), "utf8");
+const KITS_JSON_BUF = Buffer.from(JSON.stringify(kitSummaries()), "utf8");
 const MCP_NO_STREAM_BUF = Buffer.from(
   JSON.stringify({ error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" } }),
   "utf8",
@@ -1097,6 +1099,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("DELETE", "/v1/projects/:id", "human", deleteProject),
   authed("DELETE", "/v1/boards/:id", "human", deleteBoard),
   authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF)),
+  authed("GET", "/v1/kits", "read", async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF)),
   authed("POST", "/mcp", "read", mcp),
   authed("GET", "/v1/board", "read", board),
   authed("GET", "/v1/board/history", "read", boardHistory),

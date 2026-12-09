@@ -166,6 +166,10 @@ describe("domain/api", () => {
       "slides",
     ]);
     expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, kits: ["unknown"] })).toThrow();
+    expect(Schema.decodeUnknownSync(PutCardRequest)({ ...put, kind: "code", meta: { language: "ts" } }).meta).toEqual({
+      language: "ts",
+    });
+    expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, meta: { diffLayout: "stacked" } })).toThrow();
     expect(Schema.decodeUnknownSync(PutCardRequest)({ ...put, baseVersion: baseVersionOf("x") }).baseVersion).toBe(
       baseVersionOf("x"),
     );
@@ -343,6 +347,7 @@ describe("domain/api", () => {
       "POST /auth/approve human",
       "POST /auth/revoke human",
       "GET /v1/openapi.json read",
+      "GET /v1/kits read",
       "POST /v1/test-card write",
       "GET /v1/board read",
       "GET /v1/workspace read",

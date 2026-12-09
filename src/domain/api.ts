@@ -14,6 +14,7 @@ import {
   CanvasText,
   CardId,
   CardKind,
+  CardMeta,
   Edge,
   FILL_STYLES,
   Frame,
@@ -92,6 +93,8 @@ export const PutCardRequest = Schema.Struct({
   edges: Schema.optionalKey(Schema.Array(Edge)),
   /** Opt-in Sideshow HTML component bundles (`issues`, `slides`); ignored for non-HTML cards. */
   kits: Schema.optionalKey(HtmlKits),
+  /** Render hints: `code` language/filename/lineStart, `terminal` cols, `diff` diffLayout; omit to keep them. */
+  meta: Schema.optionalKey(CardMeta),
 });
 type PutCardRequest = typeof PutCardRequest.Type;
 
@@ -145,6 +148,8 @@ export const ForkCardRequest = Schema.Struct({
   idempotencyKey: IdempotencyKey,
   /** Override opt-in Sideshow HTML kits on the forked card; omit to inherit from the source. */
   kits: Schema.optionalKey(HtmlKits),
+  /** Override render hints on the forked card; omit to inherit from the source. */
+  meta: Schema.optionalKey(CardMeta),
 });
 type ForkCardRequest = typeof ForkCardRequest.Type;
 
@@ -652,6 +657,9 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/auth/approve": { post: op("human", "Approve a pending userCode with granted scopes") },
     "/auth/revoke": { post: op("human", "Revoke an agent instance token") },
     "/v1/openapi.json": { get: op("read", "OpenAPI 3.1 contract document") },
+    "/v1/kits": {
+      get: op("read", "HTML kit discovery: built-in kit plus opt-in issues and slides (id, label, summary, classes)"),
+    },
     "/v1/test-card": { post: op("write", "Idempotently create or reuse the welcome verification card") },
     "/v1/board": { get: op("read", "Board snapshot without card bodies: cards, edges, open marks, head, seq") },
     "/v1/workspace": { get: op("read", "Projects and boards with settled state, card counts, and open marks") },
@@ -747,9 +755,10 @@ ${UNTRUSTED_CONTENT_FENCE}
 - GET /v1/marks?status=open&since=<seq> between turns; GET /v1/marks/{id}/crop.png to see the markup.
 - GET /guide before you author any card or lay out a board. Card budget: open with 1-3 cards, keep a board <= 6, and condense info with visual aids (canvas diagrams, compact HTML visuals, flowcharts, short tables) rather than prose walls; at 7+ revise or merge an existing card, draw on the canvas, or POST /v1/boards for a separate topic.
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
-- PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards.
+- PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards (GET /v1/kits lists them). Optional meta render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: "unified" | "split"}.
+- Kinds: html, md, diff (unified patch or JSON {files:[{filename,before,after,language?}]}), code (source text), terminal (raw output with ANSI colors), json (any JSON value, shown as a collapsible tree), image (JSON {url, alt, caption?}), x-post, shader.
   - 409 conflict: re-read the card and retry with the current baseVersion.
-- Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
+- Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px; code 640px wide, 96-900px; terminal 680px wide, 96-760px; json 560px wide, 96-880px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once (never agent notes).
 - POST /v1/assets accepts raw PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB) and MP4, WebM, MOV videos (<= 64 MiB), returning /a/{id}; embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
@@ -801,9 +810,23 @@ and human red-pen marks. Each card has one primary \`kind\`:
   you need live markup (interactivity, vector graphics, custom layout).
 - **\`diff\`** — a unified or git patch you hand over as _data_; the server renders it natively
   through \`@pierre/diffs\` as a syntax-highlighted code review. Reach for it to show a changeset
-  or review code, not to draw.
-- **\`image\`** — an uploaded image (JSON metadata pointing at \`/a/<id>\`), rendered natively on
-  the canvas. Reach for it to show a screenshot or a generated picture.
+  or review code, not to draw. No patch handy? Send JSON
+  \`{ "files": [{ "filename", "before", "after", "language"? }] }\` and the server diffs each pair.
+  Pass \`meta: { diffLayout: "split" }\` for side-by-side before/after (good for refactors);
+  \`unified\` is the default.
+- **\`code\`** — source code as plain text, highlighted by \`@pierre/highlights\` under a header
+  with the filename, \`:start-end\` range, language, and a Copy button. Pass
+  \`meta: { language?, filename?, lineStart? }\` (\`language\` is inferred from the filename when
+  omitted; \`lineStart\` keeps an excerpt's real line numbers, default 1). Reach for it to show an
+  excerpt or a whole file, not a change (that's \`diff\`).
+- **\`terminal\`** — raw command output, ANSI SGR colors and styles included (\`\\x1b[31m\`...);
+  carriage-return progress lines collapse to their final state. Rendered in dark terminal chrome
+  titled with the card title. Optional \`meta: { cols }\` wraps output at that many columns.
+- **\`json\`** — any JSON value, rendered as a collapsible tree with key/item counts, typed
+  value colors, and Expand all / Collapse all. Invalid JSON shows as raw text with a notice.
+- **\`image\`** — an uploaded image (JSON \`{ url: "/a/<id>", alt, caption? }\`), rendered natively
+  on the canvas with an optional caption below and a link to open the full asset. Reach for it to
+  show a screenshot or a generated picture.
 - **\`x-post\`** — hydrated X posts, X Articles, or threads created by \`ingest_x_posts\`.
 - **\`shader\`** — GLSL shader source.
 
@@ -811,7 +834,8 @@ Place related cards beside each other and link them with \`connect_cards\` (e.g.
 diagram connected to its \`diff\` code review). Omit \`frame.h\` (or pass \`heightMode: "auto"\`) so
 each card sizes its height to its content inside its envelope (defaults: \`md\` 560px wide,
 140–880px tall; \`diff\` 680px wide, 140–760px tall; \`html\` 640px wide, 160–1400px tall;
-\`x-post\` 440px wide; \`image\` longest side <= 560px). Read frames from \`board_snapshot\` before
+\`code\` 640px wide, 96–900px tall; \`terminal\` 680px wide, 96–760px tall; \`json\` 560px wide,
+96–880px tall; \`x-post\` 440px wide; \`image\` longest side <= 560px). Read frames from \`board_snapshot\` before
 placing siblings so auto-grown cards never overlap.
 
 ### Mermaid layout tips
@@ -1003,7 +1027,8 @@ write_card({ id: "ci-status", kind: "html", content: "<ul class=\\"tree\\">...</
 \`\`\`
 
 A kit only adds vocabulary — you can hand-roll custom markup right beside the
-kit classes in the same card.
+kit classes in the same card. \`GET /v1/kits\` lists every kit (\`id\`, \`label\`, \`summary\`,
+\`classes\`, \`optIn\`) for programmatic discovery.
 
 ## Theming — dark mode and all 4 palettes
 

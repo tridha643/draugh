@@ -347,7 +347,7 @@ const writeCardTool = defineBoardTool({
   name: "write_card",
   title: "Write card",
   description:
-    "Create or replace a card's content. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
+    "Create or replace a card's content. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px; code 640px, 96-900px; terminal 680px, 96-760px; json 560px, 96-880px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass meta for render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: 'unified' | 'split'}. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
   hints: LOCAL_UPDATE,
   scope: "write",
   input: Schema.Struct({
@@ -355,7 +355,8 @@ const writeCardTool = defineBoardTool({
     id: CardIdArg,
     kind: PutCardRequest.fields.kind.annotate({ description: "Card kind; one primary artifact per card." }),
     content: PutCardRequest.fields.content.annotate({
-      description: "Full card body: HTML, Markdown, unified diff, GLSL, or JSON for x-post and image cards.",
+      description:
+        "Full card body: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for x-post and image cards ({url, alt, caption?}).",
     }),
     baseVersion: PutCardRequest.fields.baseVersion.annotate({
       description: "baseVersion from read_card for an update, or null to create a card that must not exist yet.",
@@ -373,6 +374,10 @@ const writeCardTool = defineBoardTool({
     kits: PutCardRequest.fields.kits.annotate({
       description:
         "Opt-in Sideshow HTML component bundles ('issues', 'slides'). Omit on updates to keep existing kits, or pass [] to clear.",
+    }),
+    meta: PutCardRequest.fields.meta.annotate({
+      description:
+        "Render hints: code {language?, filename?, lineStart? (default 1)}, terminal {cols?}, diff {diffLayout?: 'unified' | 'split'}. Other kinds ignore it; omit on updates to keep the current hints.",
     }),
   }),
   recover: {
@@ -731,7 +736,7 @@ const forkCardTool = defineBoardTool({
   name: "fork_card",
   title: "Fork card",
   description:
-    "Fork a card into a sibling variant placed to its right, linked by a lineage edge. Copies the source content and HTML kits unless you override them. Returns the new card's write view plus userFeedback[].",
+    "Fork a card into a sibling variant placed to its right, linked by a lineage edge. Copies the source content, HTML kits, and render hints unless you override them. Returns the new card's write view plus userFeedback[].",
   hints: LOCAL_UPDATE,
   scope: "write",
   input: Schema.Struct({
@@ -753,6 +758,9 @@ const forkCardTool = defineBoardTool({
     idempotencyKey: IdempotencyKeyArg,
     kits: ForkCardRequest.fields.kits.annotate({
       description: "Override opt-in Sideshow HTML kits ('issues', 'slides'); omit to inherit from the source card.",
+    }),
+    meta: ForkCardRequest.fields.meta.annotate({
+      description: "Override render hints (code, terminal, diff); omit to inherit from the source card.",
     }),
   }),
   recover: { conflict: "A card with that id already exists. Pick another id or omit id." },

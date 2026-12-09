@@ -512,8 +512,32 @@ button {
 /* The <img> fills the body absolutely: as a grid item its percentage size would resolve against an auto row
    sized by the image itself, so it could never shrink below its natural pixels while the frame resized. */
 .card-body--image {
+  display: flex;
+  flex-direction: column;
+}
+.image-card__frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   display: grid;
   place-items: center;
+}
+.image-card__caption {
+  flex: none;
+  margin: 0;
+  padding: 7px 10px 8px;
+  border-top: calc(1px / var(--z, 1)) solid var(--rule);
+  font: 400 12.5px/1.35 var(--sans);
+  color: var(--soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.image-card__missing {
+  padding: 16px;
+  text-align: center;
+  font: 400 12px/1.4 var(--mono);
+  color: var(--faint);
 }
 .image-card__img {
   position: absolute;

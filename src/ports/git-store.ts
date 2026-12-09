@@ -9,6 +9,7 @@ import type {
   CanvasShape,
   CardId,
   CardKind,
+  CardMeta,
   CardRecord,
   Edge,
   EdgeChange,
@@ -31,6 +32,7 @@ export interface CommitCardInput {
   readonly frame: Frame | undefined;
   readonly edges: ReadonlyArray<Edge> | undefined;
   readonly kits?: ReadonlyArray<HtmlKit> | undefined;
+  readonly meta?: CardMeta | undefined;
   readonly message: string;
   readonly author: InstanceId;
   readonly idempotencyKey: string;

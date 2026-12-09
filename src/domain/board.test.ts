@@ -11,7 +11,9 @@ import {
   MarkId,
   TweetId,
   CARD_KINDS,
+  CardMeta,
   CardRecord,
+  DIFF_LAYOUTS,
   EDGE_STYLES,
   Edge,
   HTML_KITS,
@@ -34,13 +36,15 @@ import {
   parseMarkId,
   parseTweetRef,
   resolveCardKits,
+  resolveCardMeta,
   toggledEdges,
   validateTreeEdgeAdditions,
 } from "./board.ts";
 
 describe("domain/board", () => {
   it("locks the v1 vocabularies", () => {
-    expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "x-post", "image"]);
+    expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json"]);
+    expect(DIFF_LAYOUTS).toEqual(["unified", "split"]);
     expect(HTML_KITS).toEqual(["issues", "slides"]);
     expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
     expect(SCOPES).toEqual(["read", "write", "ingest", "webhooks"]);
@@ -202,7 +206,17 @@ describe("domain/board", () => {
   });
 
   it("maps every card kind to its file extension", () => {
-    expect(CARD_KINDS.map(cardExtensionForKind)).toEqual(["html", "md", "diff", "glsl", "x.json", "image.json"]);
+    expect(CARD_KINDS.map(cardExtensionForKind)).toEqual([
+      "html",
+      "md",
+      "diff",
+      "glsl",
+      "x.json",
+      "image.json",
+      "code.txt",
+      "term.txt",
+      "json",
+    ]);
   });
 
   it("decodes persisted board records and rejects malformed ones", () => {
@@ -329,6 +343,67 @@ describe("domain/board", () => {
     expect(resolveCardKits("html", undefined, ["issues"])).toEqual(["issues"]);
     expect(resolveCardKits("html", [], ["issues"])).toBeUndefined();
     expect(resolveCardKits("md", ["issues"], ["slides"])).toBeUndefined();
+  });
+
+  it("bounds card render hints", () => {
+    const ok = (meta: unknown) => Schema.decodeUnknownOption(CardMeta)(meta)._tag === "Some";
+    expect(ok({})).toBe(true);
+    expect(ok({ language: "ts" })).toBe(true);
+    expect(ok({ language: "TS" })).toBe(true);
+    expect(ok({ language: "c++" })).toBe(true);
+    expect(ok({ language: "objective-c.x_y#" })).toBe(true);
+    expect(ok({ language: "a".repeat(40) })).toBe(true);
+    expect(ok({ language: "a".repeat(41) })).toBe(false);
+    expect(ok({ language: "" })).toBe(false);
+    expect(ok({ language: "-ts" })).toBe(false);
+    expect(ok({ language: "t s" })).toBe(false);
+    expect(ok({ language: "ts\n" })).toBe(false);
+    expect(ok({ language: "\nts" })).toBe(false);
+    expect(ok({ filename: "a" })).toBe(true);
+    expect(ok({ filename: "a".repeat(240) })).toBe(true);
+    expect(ok({ filename: "a".repeat(241) })).toBe(false);
+    expect(ok({ filename: "" })).toBe(false);
+    expect(ok({ lineStart: 1 })).toBe(true);
+    expect(ok({ lineStart: 10_000_000 })).toBe(true);
+    expect(ok({ lineStart: 10_000_001 })).toBe(false);
+    expect(ok({ lineStart: 0 })).toBe(false);
+    expect(ok({ lineStart: 1.5 })).toBe(false);
+    expect(ok({ cols: 20 })).toBe(true);
+    expect(ok({ cols: 400 })).toBe(true);
+    expect(ok({ cols: 19 })).toBe(false);
+    expect(ok({ cols: 401 })).toBe(false);
+    expect(ok({ cols: 80.5 })).toBe(false);
+    expect(ok({ diffLayout: "split" })).toBe(true);
+    expect(ok({ diffLayout: "unified" })).toBe(true);
+    expect(ok({ diffLayout: "stacked" })).toBe(false);
+    const card = {
+      id: "c",
+      kind: "code",
+      title: "c",
+      content: "x",
+      frame: { x: 0, y: 0, w: 1, h: 1, zIndex: 0 },
+      baseVersion: baseVersionOf("x"),
+      rev: 1,
+      seq: 1,
+      author: "codex@vps-1",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      meta: { language: "ts", lineStart: 3 },
+    };
+    expect(Schema.decodeUnknownSync(CardRecord)(card).meta).toEqual({ language: "ts", lineStart: 3 });
+  });
+
+  it("keeps only the render hints a kind uses, preserved when omitted and cleared when empty", () => {
+    const all = { language: "ts", filename: "a.ts", lineStart: 4, cols: 80, diffLayout: "split" } as const;
+    expect(resolveCardMeta("code", all, undefined)).toEqual({ language: "ts", filename: "a.ts", lineStart: 4 });
+    expect(resolveCardMeta("terminal", all, undefined)).toEqual({ cols: 80 });
+    expect(resolveCardMeta("diff", all, undefined)).toEqual({ diffLayout: "split" });
+    expect(resolveCardMeta("html", all, all)).toBeUndefined();
+    expect(resolveCardMeta("json", all, all)).toBeUndefined();
+    expect(resolveCardMeta("code", undefined, { lineStart: 9 })).toEqual({ lineStart: 9 });
+    expect(resolveCardMeta("code", { filename: "b.ts" }, { lineStart: 9 })).toEqual({ filename: "b.ts" });
+    expect(resolveCardMeta("code", {}, { lineStart: 9 })).toBeUndefined();
+    expect(resolveCardMeta("code", undefined, undefined)).toBeUndefined();
+    expect(resolveCardMeta("terminal", undefined, { language: "ts" })).toBeUndefined();
   });
 
   it("decodes styled edges and keeps bare edges backwards-compatible", () => {
