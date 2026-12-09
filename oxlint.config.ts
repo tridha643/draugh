@@ -5,6 +5,9 @@ const preset = gdp({
   allowAssertions: ["src/**/*.test.ts", "test/**"],
 });
 
+const testOnly =
+  "Test-only: product code under src/ must not import vitest. Shared test helpers live under test/, so `fallow mutation` scores only product code.";
+
 const shapeless =
   "Shapeless: says 'some object' while telling readers nothing. Name the domain type, or take `unknown` and decode where you read it.";
 
@@ -34,12 +37,17 @@ export default {
   overrides: [
     ...preset.overrides,
     {
+      files: ["src/**/*.ts"],
+      rules: { "no-restricted-imports": ["error", { patterns: [{ regex: "^vitest(/|$)", message: testOnly }] }] },
+    },
+    {
       files: ["src/**/*.test.ts", "test/**"],
       rules: {
         "anti-slop/no-known-value-widening": "off",
         "anti-slop/no-runtime-typeof": "off",
         "anti-slop/no-unknown-returns": "off",
         "typescript/no-restricted-types": "off",
+        "no-restricted-imports": "off",
       },
     },
   ],
