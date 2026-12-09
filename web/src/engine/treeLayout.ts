@@ -1,5 +1,5 @@
 import type { Card, Edge, Frame } from "../types";
-import { compareCards } from "./cardOrder";
+import { orderCards } from "./cardOrder";
 
 /** Horizontal gap between sibling cards and columns in world units. */
 export const TREE_COL_GAP = 120;
@@ -23,34 +23,12 @@ interface TreeNode {
  */
 export function computeTreeLayout(cards: readonly Card[], edges: readonly Edge[]): ReadonlyMap<string, Frame> {
   if (cards.length === 0) return new Map();
-  const byId = new Map(cards.map((c) => [c.id, c]));
-  const parentOf = new Map<string, string>();
-  const childrenOf = new Map<string, Card[]>();
-
-  for (const e of edges) {
-    if (e.from === e.to || !byId.has(e.from) || !byId.has(e.to)) continue;
-    if (parentOf.has(e.to)) continue;
-    parentOf.set(e.to, e.from);
-    const list = childrenOf.get(e.from);
-    const child = byId.get(e.to)!;
-    if (list) list.push(child);
-    else childrenOf.set(e.from, [child]);
-  }
-  for (const list of childrenOf.values()) list.sort(compareCards);
-
-  const visited = new Set<string>();
-  const build = (card: Card): TreeNode => {
-    visited.add(card.id);
-    const kids: TreeNode[] = [];
-    for (const c of childrenOf.get(card.id) ?? []) {
-      if (!visited.has(c.id)) kids.push(build(c));
-    }
-    return { card, children: kids };
-  };
-
-  const roots = cards.filter((c) => !parentOf.has(c.id)).sort(compareCards).map(build);
-  for (const c of cards.filter((card) => !visited.has(card.id)).sort(compareCards)) {
-    if (!visited.has(c.id)) roots.push(build(c));
+  const nodes = new Map<string, TreeNode>();
+  const roots: TreeNode[] = [];
+  for (const { card, parentId } of orderCards(cards, edges)) {
+    const node: TreeNode = { card, children: [] };
+    nodes.set(card.id, node);
+    (parentId === null ? roots : nodes.get(parentId)!.children).push(node);
   }
 
   const placed = new Map<string, Frame>();

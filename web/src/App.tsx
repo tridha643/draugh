@@ -97,7 +97,7 @@ import {
   type WheelLockState,
 } from "./engine/camera";
 import { docCardId, docFileKind, docTitle, pastedDocKind, type DocKind } from "./engine/docCards";
-import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, regionMark, snippetId, snippetTitle, textToDiagramPrompt, videoCardHtml, wireframePrompt } from "./engine/generate";
+import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, penMark, regionMark, snippetId, snippetTitle, textToDiagramPrompt, videoCardHtml, wireframePrompt } from "./engine/generate";
 import {
   addFrame,
   bringToFront,
@@ -111,13 +111,11 @@ import {
   frameEdgeAt,
   FRAME_LABEL_H,
   historyShortcut,
-  intersects,
   lassoSelect,
   MIN_FRAME_SIZE,
   moveFrame,
   normalizeRect,
   renameFrame,
-  shapeBounds,
   snapMoveIndexed,
   SNAP_THRESHOLD_PX,
   stackRanks,
@@ -131,6 +129,7 @@ import {
   distributeSelection,
   duplicateInkShapes,
   findTopInkAt,
+  intersects,
   isClosedShape,
   isLineShape,
   moveEndpoint,
@@ -145,12 +144,12 @@ import {
   selectInMarquee,
   selectionBounds,
   setLineRouting,
+  shapeBounds,
   translateShape,
   type AlignMode,
   type DistributeAxis,
   type ReorderDirection,
   type RigHandle,
-  type RigLineRouting,
   type RigStylePatch,
 } from "./engine/rigging";
 import { diagramToInk, mermaidCardMarkdown, type DiagramGraph } from "./engine/mermaid";
@@ -196,7 +195,7 @@ import { TraceCard } from "./primitives/TraceCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
-import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, Mark, MarkTone, Palette, Point, RoughKind, TextFontFamily, Tool } from "./types";
+import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, LineRouting, Mark, MarkTone, Palette, Point, RoughKind, TextFontFamily, Tool } from "./types";
 import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -565,7 +564,7 @@ function materializeDraw(g: Extract<Gesture, { kind: "draw" }>, prefs: ArrowPref
     ...(g.startHit ? { startBinding: bindingFor(g.startHit) } : {}),
     ...(g.endHit ? { endBinding: bindingFor(g.endHit) } : {}),
   };
-  return applyArrowPrefs({ id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, fill: g.fill, ...bindings }, prefs);
+  return applyArrowPrefs({ id: g.id, seed: g.seed, kind: g.drawKind, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, ...(g.fill ? { fillStyle: "hachure" as const } : {}), ...bindings }, prefs);
 }
 
 /** Board with one edge's look patched; `null` when the edge is gone or nothing changes. */
@@ -1097,7 +1096,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     [commitRig],
   );
   const onRouting = useCallback(
-    (routing: RigLineRouting) => {
+    (routing: LineRouting) => {
       rememberArrow({ routing });
       commitRig((b, _c, i) => ({ ...b, ink: b.ink.map((sh) => (i.has(sh.id) && isLineShape(sh) ? setLineRouting(sh, routing) : sh)) }));
     },
@@ -1398,7 +1397,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         kind: "x-post",
         title: `x.com/${handle}`,
         rev: 0,
-        order: "",
+        order: 0,
         frame,
         x: { url, author: { name: handle, handle }, text: "", mediaUrls: [], pending: true },
       };
@@ -1433,7 +1432,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       const image: ImageContent = { url, alt: file.name || "image", naturalWidth: size.w, naturalHeight: size.h };
       const id = newId("img");
       const title = file.name || "image";
-      addLocalCard({ id, kind: "image", title, rev: 1, order: "", frame, image });
+      addLocalCard({ id, kind: "image", title, rev: 1, order: 0, frame, image });
       const zIndex = live.current.state.present().cards.filter((card) => card.id !== id).length;
       if (uploaded && (await client.createCard(id, { kind: "image", title, content: JSON.stringify(image), frame }, zIndex))) await live.current.state.refresh();
     },
@@ -1489,7 +1488,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       for (let i = 0; i < 8 && cards.some((other) => intersects(other.frame, frame)); i++) frame = { ...frame, x: frame.x + w + SNIPPET_GAP_PX / z };
       revealFrame(frame);
       if (!client.online) {
-        if (card.kind === "html") addLocalCard({ id: card.id, kind: "html", title: card.title, rev: 1, order: "", frame, srcdoc: card.content });
+        if (card.kind === "html") addLocalCard({ id: card.id, kind: "html", title: card.title, rev: 1, order: 0, frame, srcdoc: card.content });
         else showToast("Offline — card not created");
         return;
       }
@@ -1580,7 +1579,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       const html = embedCardHtml(url);
       const id = newId("embed");
       if (!client.online) {
-        addLocalCard({ id, kind: "html", title, rev: 1, order: "", frame, srcdoc: html });
+        addLocalCard({ id, kind: "html", title, rev: 1, order: 0, frame, srcdoc: html });
         return;
       }
       const ok = await client.createCard(id, { kind: "html", title, content: html, frame }, live.current.state.present().cards.length);
@@ -2906,8 +2905,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     window.focus();
   }, []);
 
-  const onDiveMark = useCallback((cardId: string, shapes: InkShape[], viewportMode: "desktop" | "mobile") => {
-    void live.current.state.client.postMark({ cardId, shapes, surface: "deep-dive", viewport: viewportMode });
+  const onDiveMark = useCallback((cardId: string, shapes: InkShape[]) => {
+    void live.current.state.client.postRegionMark(penMark(cardId, shapes));
   }, []);
 
   const onZoomIn = useCallback(() => {

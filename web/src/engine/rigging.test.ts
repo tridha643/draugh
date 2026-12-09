@@ -64,7 +64,7 @@ const nearBounds = (a: { x: number; y: number; w: number; h: number }, b: { x: n
 
 describe("structural compatibility", () => {
   it("accepts real Card and InkShape values", () => {
-    const c: Card = { id: "c", kind: "md", title: "t", rev: 1, order: "a", frame: { x: 0, y: 0, w: 200, h: 100 } };
+    const c: Card = { id: "c", kind: "md", title: "t", rev: 1, order: 0, frame: { x: 0, y: 0, w: 200, h: 100 } };
     const s: InkShape = { id: "s", seed: 1, kind: "rect", x1: 300, y1: 0, x2: 400, y2: 50 };
     const b = selectionBounds([c], [s]);
     expect(b).toEqual({ x: 0, y: 0, w: 400, h: 100 });
@@ -137,9 +137,8 @@ describe("hitTestInkShape", () => {
     const r = rect("r", 0, 0, 100, 100);
     expect(hitTestInkShape(r, { x: 2, y: 50 }, 4)).toBe(true);
     expect(hitTestInkShape(r, { x: 50, y: 50 }, 4)).toBe(false);
-    expect(hitTestInkShape(rect("r", 0, 0, 100, 100, { fill: true }), { x: 50, y: 50 }, 4)).toBe(true);
     expect(hitTestInkShape(rect("r", 0, 0, 100, 100, { fillStyle: "hachure" }), { x: 50, y: 50 }, 4)).toBe(true);
-    expect(hitTestInkShape(rect("r", 0, 0, 100, 100, { fill: true, fillStyle: "none" }), { x: 50, y: 50 }, 4)).toBe(false);
+    expect(hitTestInkShape(rect("r", 0, 0, 100, 100, { fillStyle: "none" }), { x: 50, y: 50 }, 4)).toBe(false);
   });
   it("diamond edges and interior; corners of its box miss", () => {
     const d = diamond("d", 0, 0, 100, 100);
@@ -165,7 +164,7 @@ describe("hitTestInkShape", () => {
   });
   it("un-rotates the point for rotated shapes", () => {
     // 200×20 bar centered at (100, 10); rotated 90° it becomes a vertical bar through x=100.
-    const r = rect("r", 0, 0, 200, 20, { rotation: Math.PI / 2, fill: true });
+    const r = rect("r", 0, 0, 200, 20, { rotation: Math.PI / 2, fillStyle: "hachure" });
     expect(hitTestInkShape(r, { x: 100, y: 90 }, 0)).toBe(true);
     expect(hitTestInkShape(r, { x: 180, y: 10 }, 0)).toBe(false);
     const l = line("l", 0, 0, 100, 0);
@@ -173,14 +172,14 @@ describe("hitTestInkShape", () => {
     expect(hitTestInkShape({ ...l, rotation: Math.PI / 2 }, { x: 90, y: 0 }, 1)).toBe(false);
   });
   it("findTopInkAt returns the last painted hit", () => {
-    const shapes = [rect("a", 0, 0, 100, 100, { fill: true }), rect("b", 50, 50, 150, 150, { fill: true })];
+    const shapes = [rect("a", 0, 0, 100, 100, { fillStyle: "hachure" }), rect("b", 50, 50, 150, 150, { fillStyle: "hachure" })];
     expect(findTopInkAt(shapes, { x: 75, y: 75 }, 0)?.id).toBe("b");
     expect(findTopInkAt(shapes, { x: 10, y: 10 }, 0)?.id).toBe("a");
     expect(findTopInkAt(shapes, { x: 500, y: 500 }, 0)).toBeNull();
   });
   it("isFilled ignores open shapes", () => {
     expect(isFilled(line("l", 0, 0, 1, 1))).toBe(false);
-    expect(isFilled(rect("r", 0, 0, 1, 1, { fill: true }))).toBe(true);
+    expect(isFilled(rect("r", 0, 0, 1, 1, { fillStyle: "hachure" }))).toBe(true);
   });
 });
 

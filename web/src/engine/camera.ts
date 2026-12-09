@@ -188,11 +188,6 @@ export function stepSpringCamera(
   };
 }
 
-export function visibleWorld(cam: Camera, viewport: Viewport): Bounds {
-  const tl = screenToWorld(cam, { x: 0, y: 0 });
-  return { x: tl.x, y: tl.y, w: viewport.w / cam.z, h: viewport.h / cam.z };
-}
-
 export const cameraTransform = (cam: Camera): string => `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.z})`;
 
 export const zoomLabel = (cam: Camera): string => `${Math.round(cam.z * 100)}%`;

@@ -10,6 +10,7 @@ import {
   CreateMarkRequest,
   UpdateMarkRequest,
   AGENT_SETUP_MARKDOWN,
+  API_ROUTES,
   DEFAULT_DRAUGH_ORIGIN,
   DESIGN_GUIDE_MARKDOWN,
   DESK_EVENT_TYPES,
@@ -404,11 +405,13 @@ describe("domain/api", () => {
       "GET /llms.txt tailnet",
       "GET /setup tailnet",
       "GET /guide tailnet",
-      "POST /mcp bearer",
+      "POST /mcp read",
+      "GET /mcp tailnet",
       "POST /auth/enroll tailnet",
       "GET /auth/enroll/{id} tailnet",
       "POST /auth/approve human",
       "POST /auth/revoke human",
+      "GET /auth/grants human",
       "GET /v1/openapi.json read",
       "GET /v1/kits read",
       "POST /v1/test-card write",
@@ -422,6 +425,7 @@ describe("domain/api", () => {
       "PATCH /v1/boards/{id} write",
       "DELETE /v1/boards/{id} human",
       "PUT /v1/palette human",
+      "PUT /v1/board/palette human",
       "PUT /v1/board/canvas human",
       "PATCH /v1/board/canvas write",
       "POST /v1/canvas/annotate write",
@@ -455,10 +459,23 @@ describe("domain/api", () => {
       "DELETE /v1/webhooks/{id} webhooks",
       "POST /v1/assets write",
       "GET /a/{id} read",
+      "GET /p/{id} read",
     ]);
     for (const methods of Object.values(doc.paths)) {
       for (const operation of Object.values(methods)) expect(operation.summary.length).toBeGreaterThan(10);
     }
+  });
+
+  it("derives the OpenAPI contract from API_ROUTES, so no route can go undocumented", () => {
+    const { paths } = openApiDocument();
+    for (const route of API_ROUTES) {
+      expect(route.key).toBe(`${route.method} ${route.template}`);
+      const operation = paths[route.template.replaceAll(/:(\w+)/g, "{$1}")]?.[route.method.toLowerCase()];
+      expect(operation, route.key).toEqual({ summary: route.summary, "x-desk-auth": route.auth });
+    }
+    expect(Object.values(paths).flatMap((methods) => Object.keys(methods))).toHaveLength(API_ROUTES.length);
+    expect(new Set(API_ROUTES.map((route) => route.key)).size).toBe(API_ROUTES.length);
+    expect(Object.keys(paths).some((path) => path.includes(":"))).toBe(false);
   });
 
   it("puts the untrusted-content fence at the top of llms.txt and the design guide", () => {

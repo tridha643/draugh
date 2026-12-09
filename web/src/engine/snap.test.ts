@@ -18,7 +18,7 @@ import {
 } from "./snap";
 
 const box = (over: Partial<SnapTarget> = {}): SnapTarget => ({ kind: "shape", id: "r", bounds: { x: 0, y: 0, w: 100, h: 50 }, rotation: 0, outline: "rect", ...over });
-const card = (id: string, x: number, y: number, w = 200, h = 100): Card => ({ id, kind: "html", title: id, rev: 1, order: "a0", frame: { x, y, w, h } });
+const card = (id: string, x: number, y: number, w = 200, h = 100): Card => ({ id, kind: "html", title: id, rev: 1, order: 0, frame: { x, y, w, h } });
 const arrow = (over: Partial<Extract<InkShape, { x1: number }>> = {}) => ({ id: "a", seed: 1, x1: 0, y1: 0, x2: 10, y2: 10, ...over, kind: "arrow" as const });
 const board = (over: Partial<Board>): Board => ({ cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0, ...over });
 const close = (p: { x: number; y: number }, x: number, y: number) => {

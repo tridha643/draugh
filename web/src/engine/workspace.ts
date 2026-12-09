@@ -1,6 +1,7 @@
 import type { Palette } from "../types";
 import { apiBase } from "../host";
 import { DEFAULT_BOARD_ID, isAgentEvent, isPalette, type DeskEvent } from "./boardSync";
+import { isObj } from "./loose";
 
 export interface ProjectRecord {
   readonly id: string;
@@ -36,8 +37,6 @@ export const SEED_WORKSPACE: Workspace = {
   boards: [{ id: DEFAULT_BOARD_ID, projectId: DEFAULT_PROJECT_ID, name: "Main", settled: false, cardCount: 0, openMarks: 0 }],
 };
 
-type Loose = Record<string, unknown>;
-const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null;
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 

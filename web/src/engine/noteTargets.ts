@@ -1,8 +1,9 @@
 import type { AgentPrimitive, Bounds, Card, CanvasFrame, InkShape, MarkTargetRef, Point } from "../types";
 import { primitiveFrames, primitiveToInk } from "./agentCanvas";
 import { edgeAt } from "./bindings";
-import { cardAt, containsPoint, frameEdgeAt, hitTestShape, shapeBounds } from "./interaction";
+import { cardAt, containsPoint, frameEdgeAt, hitTestShape } from "./interaction";
 import type { TargetBoard } from "./notes";
+import { shapeBounds } from "./rigging";
 
 const CLOSED_KINDS: ReadonlySet<InkShape["kind"]> = new Set(["rect", "diamond", "ellipse", "text"]);
 

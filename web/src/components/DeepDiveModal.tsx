@@ -58,7 +58,7 @@ interface DeepDiveModalProps {
   readonly client: DeskClient;
   readonly onNavigate: (cardId: string) => void;
   readonly onClose: () => void;
-  readonly onMark: (cardId: string, shapes: InkShape[], viewport: ViewportMode) => void;
+  readonly onMark: (cardId: string, shapes: InkShape[]) => void;
   /** An earlier revision shown in its own iframe called `sendPrompt(text)`. */
   readonly onPrompt: (cardId: string, text: string) => void;
   /** One-line outcome of a share, export, or revert. */
@@ -330,7 +330,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
 
   const flushMarks = (): void => {
     if (strokesRef.current.length) {
-      onMark(card.id, strokesRef.current, viewport);
+      onMark(card.id, strokesRef.current);
       pen.clear();
     }
   };

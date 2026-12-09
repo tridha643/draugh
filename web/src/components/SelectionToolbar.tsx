@@ -5,15 +5,12 @@ import {
   lineRouting,
   type AlignMode,
   type DistributeAxis,
-  type RigFillStyle,
-  type RigFontFamily,
-  type RigLineRouting,
   type RigShape,
   type RigStylePatch,
   type ReorderDirection,
 } from "../engine/rigging";
 import { placeToolbar } from "../engine/toolbarPlacement";
-import type { ArrowStyle, Bounds, Edge, MarkTone } from "../types";
+import type { ArrowStyle, Bounds, Edge, FillStyle, LineRouting, MarkTone, TextFontFamily } from "../types";
 import { NoteToneGroup } from "./NoteTones";
 
 export interface InkColorOption {
@@ -33,9 +30,9 @@ export const STROKE_WIDTHS: readonly { readonly label: string; readonly value: n
   { label: "Medium", value: 4 },
   { label: "Bold", value: 7 },
 ];
-export const FILL_STYLES: readonly RigFillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
+export const FILL_STYLES: readonly FillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
 export const OPACITIES: readonly number[] = [1, 0.6, 0.3];
-const TEXT_FONTS: readonly { readonly label: string; readonly value: RigFontFamily }[] = [
+const TEXT_FONTS: readonly { readonly label: string; readonly value: TextFontFamily }[] = [
   { label: "Excalifont", value: "excalidraw" },
   { label: "Sans", value: "sans" },
   { label: "Mono", value: "mono" },
@@ -67,7 +64,7 @@ export interface SelectionToolbarProps {
   readonly onDuplicate?: () => void;
   readonly onDelete?: () => void;
   /** Shown for a lone line or arrow: straight / curved / elbow routing. */
-  readonly onRouting?: (routing: RigLineRouting) => void;
+  readonly onRouting?: (routing: LineRouting) => void;
   /** Shown when the selection holds a line or arrow: clean (smooth vector) or sketchy (roughjs) stroke. */
   readonly onArrowStyle?: (style: ArrowStyle) => void;
   /** A selected card-to-card edge: the toolbar shows only its style, routing, color and delete. */
@@ -122,13 +119,13 @@ const ARROW_STYLES: readonly [ArrowStyle, string, string][] = [
   ["sketchy", "Sketchy", GLYPH.styleSketchy],
 ];
 
-const ROUTINGS: readonly [RigLineRouting, string, string][] = [
+const ROUTINGS: readonly [LineRouting, string, string][] = [
   ["straight", "Straight", GLYPH.routeStraight],
   ["curved", "Curved", GLYPH.routeCurved],
   ["elbow", "Elbow", GLYPH.routeElbow],
 ];
 
-const FILL_GLYPH: Record<RigFillStyle, string> = { none: GLYPH.fillNone, hachure: GLYPH.fillHachure, "cross-hatch": GLYPH.fillCross, solid: GLYPH.fillNone };
+const FILL_GLYPH: Record<FillStyle, string> = { none: GLYPH.fillNone, hachure: GLYPH.fillHachure, "cross-hatch": GLYPH.fillCross, solid: GLYPH.fillNone };
 
 function Glyph({ d, solid = false }: { readonly d: string; readonly solid?: boolean }): ReactElement {
   return (
@@ -161,7 +158,7 @@ function StyleGroup({ value, onPick }: { readonly value: ArrowStyle | undefined;
   );
 }
 
-function RoutingGroup({ value, onPick }: { readonly value: RigLineRouting | undefined; readonly onPick: (r: RigLineRouting) => void }): ReactElement {
+function RoutingGroup({ value, onPick }: { readonly value: LineRouting | undefined; readonly onPick: (r: LineRouting) => void }): ReactElement {
   return (
     <div className="rig-tb__group" role="group" aria-label="Line routing">
       {ROUTINGS.map(([r, label, d]) => (
@@ -173,7 +170,7 @@ function RoutingGroup({ value, onPick }: { readonly value: RigLineRouting | unde
   );
 }
 
-function FontGroup({ value, onPick }: { readonly value: RigFontFamily | undefined; readonly onPick: (font: RigFontFamily) => void }): ReactElement {
+function FontGroup({ value, onPick }: { readonly value: TextFontFamily | undefined; readonly onPick: (font: TextFontFamily) => void }): ReactElement {
   return (
     <div className="rig-tb__group" role="group" aria-label="Font family">
       {TEXT_FONTS.map((f) => (
@@ -341,7 +338,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const width = shared(shapes, (s) => s.strokeWidth ?? DEFAULT_WIDTH);
   const opacity = shared(shapes, (s) => s.opacity ?? 1);
   const closed = shapes.filter(isClosedShape);
-  const fill = shared(closed, (s) => s.fillStyle ?? (s.fill === true ? "hachure" : "none"));
+  const fill = shared(closed, (s) => s.fillStyle ?? "none");
   const texts = shapes.filter((s) => s.kind === "text");
   const font = shared(texts, (s) => s.fontFamily ?? "excalidraw");
 

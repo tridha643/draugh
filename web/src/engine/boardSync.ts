@@ -1,4 +1,3 @@
-import { generateNKeysBetween } from "fractional-indexing";
 import { apiBase, websocketUrl, type LiveTransport } from "../host";
 import { cappedStyles, toRect } from "./bridge";
 import type {
@@ -41,7 +40,8 @@ import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from ".
 import { toSnapshots, type BoardSnapshot } from "./activity";
 import { toTraceSteps, type TraceStep } from "./trace";
 import { FALLBACK_BOARD } from "./fallbackBoard";
-import { toWireShapes, type RegionMark } from "./generate";
+import { isObj, type Loose } from "./loose";
+import type { RegionMark } from "./generate";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, noteSizeWire, noteWire, type NoteSize } from "./notes";
 
 export { FALLBACK_BOARD };
@@ -88,13 +88,11 @@ export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): s
 
 // ── wire normalization (boardListView → local Board) ────────────────────────
 
-type Loose = Record<string, unknown>;
 const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
 const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json", "trace"];
 const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 
-const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null;
 const num = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string): string => (typeof v === "string" ? v : d);
 const optStr = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -193,7 +191,7 @@ export function toImage(v: unknown): ImageContent | undefined {
   };
 }
 
-/** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local key. */
+/** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local order. */
 export function toCard(v: unknown, prev?: Card): Card | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
   const frameSrc = isObj(v.frame) ? v.frame : v;
@@ -203,7 +201,7 @@ export function toCard(v: unknown, prev?: Card): Card | null {
     title: str(v.title ?? v.name, prev?.title ?? v.id),
     rev: num(v.rev, prev?.rev ?? 1),
     frame: toFrame(frameSrc, prev?.frame),
-    order: prev?.order ?? "",
+    order: prev?.order ?? 0,
     url: optStr(v.url) ?? prev?.url,
     pngUrl: optStr(v.pngUrl) ?? prev?.pngUrl,
     x: toXPost(v.x ?? v.post) ?? prev?.x,
@@ -405,15 +403,23 @@ const ifBinding = <K extends string>(k: K, v: unknown) => {
   return b ? ({ [k]: b } as Record<K, ArrowBinding>) : {};
 };
 
-const roughExtras = (v: Loose) => ({
-  ...(typeof v.fill === "boolean" ? { fill: v.fill } : {}),
-  ...(FILL_STYLES.includes(v.fillStyle as FillStyle) ? { fillStyle: v.fillStyle as FillStyle } : {}),
-  ...(isPoint(v.curve) ? { curve: { x: v.curve.x, y: v.curve.y } } : {}),
-  ...(ROUTINGS.includes(v.routing as LineRouting) ? { routing: v.routing as LineRouting } : {}),
-  ...(ARROW_STYLES.includes(v.strokeStyle as ArrowStyle) ? { strokeStyle: v.strokeStyle as ArrowStyle } : {}),
-  ...ifBinding("startBinding", v.startBinding),
-  ...ifBinding("endBinding", v.endBinding),
-});
+/** `fillStyle` from the wire; a board saved before fill styles carries `fill: true`, which meant hachure. */
+function toFillStyle(v: Loose): FillStyle | undefined {
+  if (FILL_STYLES.includes(v.fillStyle as FillStyle)) return v.fillStyle as FillStyle;
+  return v.fill === true ? "hachure" : undefined;
+}
+
+function roughExtras(v: Loose) {
+  const fillStyle = toFillStyle(v);
+  return {
+    ...(fillStyle ? { fillStyle } : {}),
+    ...(isPoint(v.curve) ? { curve: { x: v.curve.x, y: v.curve.y } } : {}),
+    ...(ROUTINGS.includes(v.routing as LineRouting) ? { routing: v.routing as LineRouting } : {}),
+    ...(ARROW_STYLES.includes(v.strokeStyle as ArrowStyle) ? { strokeStyle: v.strokeStyle as ArrowStyle } : {}),
+    ...ifBinding("startBinding", v.startBinding),
+    ...ifBinding("endBinding", v.endBinding),
+  };
+}
 
 /** One validated ink shape from the wire (`board.ink` or a mark's shapes), or null when malformed. */
 export function toInkShape(v: unknown): InkShape | null {
@@ -447,7 +453,7 @@ function uniqueById<T extends { readonly id: string }>(items: readonly T[]): T[]
   });
 }
 
-/** Sorts cards by the wire's integer `zIndex` (stable for ties) and assigns fractional keys in that order. */
+/** Sorts cards by the wire's integer `zIndex` (stable for ties) and numbers them densely in that order. */
 function rankByZIndex(raw: readonly unknown[]): Card[] {
   const parsed = raw.flatMap((v) => {
     const card = toCard(v);
@@ -455,19 +461,7 @@ function rankByZIndex(raw: readonly unknown[]): Card[] {
     const frame = isObj(v.frame) ? v.frame : v;
     return [{ card, z: num(frame.zIndex, 0) }];
   });
-  const sorted = parsed.toSorted((a, b) => a.z - b.z);
-  const keys = generateNKeysBetween(null, null, sorted.length);
-  return sorted.map(({ card }, i) => ({ ...card, order: keys[i] ?? "" }));
-}
-
-/** Assign fractional-index keys to any card that arrived without one, preserving wire order. */
-function ensureOrder(cards: Card[]): Card[] {
-  const missing = cards.filter((c) => !c.order).length;
-  if (missing === 0) return cards;
-  const top = cards.reduce<string | null>((m, c) => (c.order && (m === null || c.order > m) ? c.order : m), null);
-  const keys = generateNKeysBetween(top, null, missing);
-  let i = 0;
-  return cards.map((c) => (c.order ? c : { ...c, order: keys[i++] ?? "" }));
+  return parsed.toSorted((a, b) => a.z - b.z).map(({ card }, order) => ({ ...card, order }));
 }
 
 /** Stable client id for a server edge, which is identified only by its endpoints. */
@@ -570,7 +564,8 @@ function upsertCard(board: Board, raw: unknown, dragging: ReadonlySet<string>): 
   if (!parsed) return null;
   const card = guardDrag(parsed, prev, dragging);
   if (prev) return { ...board, cards: board.cards.map((c) => (c.id === card.id ? card : c)) };
-  return { ...board, cards: ensureOrder([...board.cards, card]) };
+  const top = board.cards.reduce((max, c) => Math.max(max, c.order), -1);
+  return { ...board, cards: [...board.cards, { ...card, order: top + 1 }] };
 }
 
 function patchFrame(board: Board, data: Loose, dragging: ReadonlySet<string>): Board | null {
@@ -715,12 +710,20 @@ export function oldestFirst(revs: readonly Revision[]): Revision[] {
   return reversed.every((r) => Number.isFinite(revNumber(r))) ? reversed.toSorted((a, b) => revNumber(a) - revNumber(b)) : reversed;
 }
 
-export interface MarkDraft {
-  readonly cardId: string;
-  readonly shapes: readonly InkShape[];
-  readonly note?: MarkNoteData;
-  readonly surface?: "board" | "deep-dive";
-  readonly viewport?: "desktop" | "mobile";
+/** What a live subscriber supplies, whatever the transport. */
+interface LiveFeed {
+  readonly since: number;
+  readonly onEvent: (ev: DeskEvent) => void;
+  readonly onStatus: (s: ConnectionStatus) => void;
+  readonly onReconnect?: () => void;
+}
+
+/** How one connection reports back to the shared reconnect loop. */
+interface LiveLink {
+  readonly opened: () => void;
+  readonly message: (type: string, data: string, lastEventId: string) => void;
+  /** `closed` means the connection will not come back by itself, so the loop schedules a retry. */
+  readonly lost: (closed: boolean) => void;
 }
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -803,11 +806,7 @@ export class DeskClient {
     return (await this.send(`/v1/cards/${encodeURIComponent(toCardId)}/frame`, "PATCH", { edges: wire }, undefined, true)) !== null;
   }
 
-  async postMark(draft: MarkDraft): Promise<Mark | null> {
-    return toMark(await this.send("/v1/marks", "POST", { ...draft, shapes: toWireShapes(draft.shapes) }, { "Idempotency-Key": newKey() }));
-  }
-
-  /** Region mark (no card required); resolves to the server mark id (`m7`) or null when offline/rejected. */
+  /** Region or pen mark (no card required); resolves to the server mark id (`m7`) or null when offline/rejected. */
   async postRegionMark(mark: RegionMark): Promise<string | null> {
     const saved = await this.send("/v1/marks", "POST", mark, { "Idempotency-Key": newKey() });
     return isObj(saved) && typeof saved.id === "string" ? saved.id : null;
@@ -936,128 +935,95 @@ export class DeskClient {
     onReconnect?: () => void,
     transport: LiveTransport = "sse",
   ): () => void {
-    if (transport === "ws") return this.subscribeSocket(since, onEvent, onStatus, onReconnect);
-    if (typeof EventSource === "undefined") {
-      onStatus(this.online ? "live" : "offline");
-      return () => undefined;
-    }
-    let es: EventSource | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let retryMs = 1000;
-    let lastSeq = since;
-    let openedOnce = false;
-    let needsSync = !this.online;
-    let disposed = false;
-
-    const handle = (e: MessageEvent<string>): void => {
-      const ev = parseStreamMessage(e.type, e.data, e.lastEventId);
-      if (!ev) return;
-      if (ev.seq > lastSeq) lastSeq = ev.seq;
-      onEvent(ev);
-    };
-
-    const connect = (): void => {
-      if (disposed) return;
-      onStatus("connecting");
-      const current = new EventSource(`${this.base}${boardPath(`/v1/stream?since=${lastSeq}`, this.board)}`);
-      es = current;
-      current.onopen = () => {
-        if (disposed || es !== current) return;
-        this.online = true;
-        retryMs = 1000;
-        onStatus("live");
-        if (openedOnce || needsSync) onReconnect?.();
-        openedOnce = true;
-        needsSync = false;
-      };
-      current.onerror = () => {
-        if (disposed || es !== current) return;
-        needsSync = true;
-        onStatus("connecting");
-        if (current.readyState === EventSource.CLOSED) {
-          current.close();
-          es = null;
-          if (retryTimer !== null) clearTimeout(retryTimer);
-          const delay = retryMs;
-          retryMs = Math.min(retryMs * 2, 5000);
-          retryTimer = setTimeout(() => {
-            retryTimer = null;
-            connect();
-          }, delay);
-        }
-      };
-      current.onmessage = handle;
-      for (const t of STREAM_EVENT_TYPES) current.addEventListener(t, handle);
-    };
-
-    connect();
-    return () => {
-      disposed = true;
-      if (retryTimer !== null) clearTimeout(retryTimer);
-      es?.close();
-      es = null;
-    };
+    const feed = { since, onEvent, onStatus, onReconnect };
+    if (transport === "ws") return this.subscribeSocket(feed);
+    if (typeof EventSource === "undefined") return this.noLiveFeed(onStatus);
+    return this.liveFeed({ ...feed, syncFirstOpen: true }, (from, link) => {
+      const es = new EventSource(`${this.base}${boardPath(`/v1/stream?since=${from}`, this.board)}`);
+      const handle = (e: MessageEvent<string>): void => link.message(e.type, e.data, e.lastEventId);
+      es.onopen = link.opened;
+      // An `EventSource` that is not `CLOSED` reconnects by itself.
+      es.onerror = () => link.lost(es.readyState === EventSource.CLOSED);
+      es.onmessage = handle;
+      for (const t of STREAM_EVENT_TYPES) es.addEventListener(t, handle);
+      return es;
+    });
   }
 
   /**
    * The same live feed over `GET /v1/ws` for hosts whose edge speaks WebSockets (hibernatable Durable Objects):
    * one JSON event per text frame, `?since=` resume on every reconnect, and the same backoff as SSE.
    */
-  private subscribeSocket(
-    since: number,
-    onEvent: (ev: DeskEvent) => void,
-    onStatus: (s: ConnectionStatus) => void,
-    onReconnect?: () => void,
-  ): () => void {
-    if (typeof WebSocket === "undefined") {
-      onStatus(this.online ? "live" : "offline");
-      return () => undefined;
-    }
-    let socket: WebSocket | null = null;
+  private subscribeSocket(feed: LiveFeed): () => void {
+    if (typeof WebSocket === "undefined") return this.noLiveFeed(feed.onStatus);
+    return this.liveFeed({ ...feed, syncFirstOpen: false }, (from, link) => {
+      const socket = new WebSocket(websocketUrl(boardPath(`/v1/ws?since=${from}`, this.board)));
+      socket.onopen = link.opened;
+      socket.onmessage = (e: MessageEvent) => link.message("message", String(e.data), "");
+      socket.onclose = () => link.lost(true);
+      return socket;
+    });
+  }
+
+  private noLiveFeed(onStatus: (s: ConnectionStatus) => void): () => void {
+    onStatus(this.online ? "live" : "offline");
+    return () => undefined;
+  }
+
+  /**
+   * The reconnect loop both transports share: resume after the last seen `seq`, back off 1s doubling to 5s once
+   * a connection is gone, and ignore every callback from a replaced connection or after dispose.
+   */
+  private liveFeed(feed: LiveFeed & { readonly syncFirstOpen: boolean }, open: (since: number, link: LiveLink) => { close(): void }): () => void {
+    let source: { close(): void } | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retryMs = 1000;
-    let lastSeq = since;
+    let lastSeq = feed.since;
     let openedOnce = false;
+    let needsSync = feed.syncFirstOpen && !this.online;
     let disposed = false;
 
     const connect = (): void => {
       if (disposed) return;
-      onStatus("connecting");
-      const current = new WebSocket(websocketUrl(boardPath(`/v1/ws?since=${lastSeq}`, this.board)));
-      socket = current;
-      current.onopen = () => {
-        if (disposed || socket !== current) return;
-        this.online = true;
-        retryMs = 1000;
-        onStatus("live");
-        if (openedOnce) onReconnect?.();
-        openedOnce = true;
-      };
-      current.onmessage = (e: MessageEvent) => {
-        const ev = parseStreamMessage("message", String(e.data), "");
-        if (!ev) return;
-        if (ev.seq > lastSeq) lastSeq = ev.seq;
-        onEvent(ev);
-      };
-      current.onclose = () => {
-        if (disposed || socket !== current) return;
-        socket = null;
-        onStatus("connecting");
-        const delay = retryMs;
-        retryMs = Math.min(retryMs * 2, 5000);
-        retryTimer = setTimeout(() => {
-          retryTimer = null;
-          connect();
-        }, delay);
-      };
+      feed.onStatus("connecting");
+      const stale = (): boolean => disposed || source !== current;
+      const current = open(lastSeq, {
+        opened: () => {
+          if (stale()) return;
+          this.online = true;
+          retryMs = 1000;
+          feed.onStatus("live");
+          if (openedOnce || needsSync) feed.onReconnect?.();
+          openedOnce = true;
+          needsSync = false;
+        },
+        message: (type, data, lastEventId) => {
+          const ev = parseStreamMessage(type, data, lastEventId);
+          if (!ev) return;
+          if (ev.seq > lastSeq) lastSeq = ev.seq;
+          feed.onEvent(ev);
+        },
+        lost: (closed) => {
+          if (stale()) return;
+          needsSync = feed.syncFirstOpen;
+          feed.onStatus("connecting");
+          if (!closed) return;
+          current.close();
+          source = null;
+          const delay = retryMs;
+          retryMs = Math.min(retryMs * 2, 5000);
+          retryTimer = setTimeout(connect, delay);
+        },
+      });
+      source = current;
     };
 
     connect();
     return () => {
       disposed = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
-      socket?.close();
-      socket = null;
+      source?.close();
+      source = null;
     };
   }
 }

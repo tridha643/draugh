@@ -728,9 +728,12 @@ const ERROR_STATUS = {
 
 export const httpStatusForError = (code: ApiErrorCode): number => ERROR_STATUS[code];
 
+/** `tailnet` routes need no credential; `human` rejects agent tokens; a scope is what the bearer token must carry. */
+type RouteAuth = "tailnet" | "human" | Scope;
+
 interface OpenApiOperation {
   readonly summary: string;
-  readonly "x-desk-auth": string;
+  readonly "x-desk-auth": RouteAuth;
 }
 
 export interface OpenApiSpec {
@@ -739,113 +742,182 @@ export interface OpenApiSpec {
   readonly paths: Record<string, Record<string, OpenApiOperation>>;
 }
 
-const op = (auth: string, summary: string): OpenApiOperation => ({ summary, "x-desk-auth": auth });
+const route = <const M extends string, const T extends string, const A extends RouteAuth>(
+  method: M,
+  template: T,
+  auth: A,
+  summary: string,
+) => ({ key: `${method} ${template}` as const, method, template, auth, summary });
+
+/**
+ * Every HTTP route, in OpenAPI document order: the server binds one handler to each `key`, and
+ * `openApiDocument()` is derived from this table, so a route cannot exist without being documented.
+ */
+export const API_ROUTES = [
+  route("GET", "/health", "tailnet", "Service health, git HEAD, seq, capture pool, palette, held connections"),
+  route("GET", "/llms.txt", "tailnet", "One-page agent quickstart with the untrusted-content fence"),
+  route("GET", "/setup", "tailnet", "Copy-pasteable AGENTS.md setup snippet written against the request origin"),
+  route(
+    "GET",
+    "/guide",
+    "tailnet",
+    "On-demand authoring guide: Sideshow HTML kit, tokens, board layout, and canvas drawing",
+  ),
+  route("POST", "/mcp", "read", "Stateless Streamable HTTP MCP JSON-RPC endpoint"),
+  route("GET", "/mcp", "tailnet", "Always 405 with Allow: POST; Draugh MCP is stateless and opens no stream"),
+  route("POST", "/auth/enroll", "tailnet", "Start device-code enrollment for an agent name@label"),
+  route("GET", "/auth/enroll/:id", "tailnet", "Long-poll enrollment approval; returns the bearer token once"),
+  route("POST", "/auth/approve", "human", "Approve a pending userCode with granted scopes"),
+  route("POST", "/auth/revoke", "human", "Revoke an agent instance token"),
+  route("GET", "/auth/grants", "human", "List every agent grant; agent tokens receive 403"),
+  route("GET", "/v1/openapi.json", "read", "OpenAPI 3.1 contract document"),
+  route(
+    "GET",
+    "/v1/kits",
+    "read",
+    "HTML kit discovery: built-in kit plus opt-in issues and slides (id, label, summary, classes)",
+  ),
+  route("POST", "/v1/test-card", "write", "Idempotently create or reuse the welcome verification card"),
+  route("GET", "/v1/board", "read", "Board snapshot without card bodies: cards, edges, open marks, head, seq"),
+  route("GET", "/v1/workspace", "read", "Projects and boards with settled state, card counts, and open marks"),
+  route("GET", "/v1/feed", "read", "Newest cards across every active board, with board and project ids"),
+  route("POST", "/v1/projects", "write", "Create a project"),
+  route("PATCH", "/v1/projects/:id", "write", "Rename a project"),
+  route("DELETE", "/v1/projects/:id", "human", "Delete a project and its boards; agent tokens receive 403"),
+  route("POST", "/v1/boards", "write", "Create a board in a project"),
+  route("PATCH", "/v1/boards/:id", "write", "Rename, move, settle, or reopen a board"),
+  route("DELETE", "/v1/boards/:id", "human", "Delete a board; agent tokens receive 403"),
+  route("PUT", "/v1/palette", "human", "Switch the active surface palette (light, peach, black, night)"),
+  route("PUT", "/v1/board/palette", "human", "Alias of PUT /v1/palette; the path the web UI calls"),
+  route("PUT", "/v1/board/canvas", "human", "Replace the human canvas shapes and grouping frames"),
+  route(
+    "PATCH",
+    "/v1/board/canvas",
+    "write",
+    "Upsert, patch, or delete canvas shapes, arrows, text, and frames in one commit",
+  ),
+  route(
+    "POST",
+    "/v1/canvas/annotate",
+    "write",
+    "Lay out a callout or highlight around cards, shapes, frames, or a card's DOM section",
+  ),
+  route(
+    "GET",
+    "/v1/annotations",
+    "read",
+    "Marks, edges, canvas shapes with bounds, frames with contents, and agent primitives",
+  ),
+  route("GET", "/v1/board/history", "read", "Board snapshots (git commits) newest first; ?limit= up to 100"),
+  route("POST", "/v1/board/restore", "human", "Restore the whole board to a snapshot in a new commit; agents get 403"),
+  route(
+    "GET",
+    "/v1/trace",
+    "read",
+    "Board agent trace steps for the Timeline, oldest first; ?limit= newest N up to 2000",
+  ),
+  route(
+    "POST",
+    "/v1/trace",
+    "write",
+    "Append agent trace steps; with source, replace the steps synced from that source",
+  ),
+  route("GET", "/v1/cards/:id", "read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
+  route(
+    "PUT",
+    "/v1/cards/:id",
+    "write",
+    "Write a card with If-Match + Idempotency-Key (optional HTML kits: issues, slides)",
+  ),
+  route(
+    "DELETE",
+    "/v1/cards/:id",
+    "human",
+    "Delete a card and every lineage edge touching it; agent tokens receive 403",
+  ),
+  route("PATCH", "/v1/cards/:id/frame", "write", "Partial frame and lineage edge update"),
+  route("GET", "/v1/cards/:id/history", "read", "Git revisions with commit SHAs and timestamps"),
+  route(
+    "GET",
+    "/v1/cards/:id/markdown",
+    "read",
+    "Card flattened to portable Markdown (text/markdown); html cards link to their live render",
+  ),
+  route("POST", "/v1/cards/revert", "write", "Idempotent revert of a card to a prior commit"),
+  route("POST", "/v1/cards/:id/fork", "write", "Fork a card into a sibling variant with a lineage edge"),
+  route("POST", "/v1/edges", "write", "Connect two cards with a lineage edge"),
+  route("DELETE", "/v1/edges", "write", "Remove the lineage edge between two cards"),
+  route("POST", "/v1/canvas/primitives", "write", "Add or clear agent canvas primitives (frames, shapes, labels)"),
+  route("POST", "/v1/viewport/focus", "read", "Ask connected browsers to focus the camera on a card or region"),
+  route("POST", "/v1/ingest/x", "ingest", "Hydrate x.com posts, articles, or threads into x-post cards"),
+  route(
+    "GET",
+    "/v1/marks",
+    "read",
+    "Marks filtered by status, card, author kind, and since cursor; ?wait=<0..60> long-polls for undelivered human marks",
+  ),
+  route("POST", "/v1/marks", "write", "Create a red-pen mark (human) or an auto-placed cobalt sticky note (agent)"),
+  route(
+    "PATCH",
+    "/v1/marks/:id",
+    "write",
+    "Edit a sticky note's text, tone, anchor, or target; agents only their own notes",
+  ),
+  route("GET", "/v1/marks/:id/crop.png", "read", "2x PNG of the crimson strokes over the target card"),
+  route("POST", "/v1/marks/:id/reply", "write", "Record seen_by (seen, working, addressed) with an optional reply"),
+  route(
+    "POST",
+    "/v1/marks/:id/resolve",
+    "write",
+    "Resolve a mark; agents only their own notes, human marks return 403",
+  ),
+  route(
+    "POST",
+    "/v1/feedback/submit",
+    "human",
+    "Submit unsubmitted open human marks (or explicit markIds) as one review.submitted event",
+  ),
+  route("GET", "/v1/stream", "read", "SSE event stream resumable with since or Last-Event-ID"),
+  route(
+    "POST",
+    "/v1/webhooks",
+    "webhooks",
+    "Register an HMAC-SHA256 webhook (draugh or grok-routine format) for board events",
+  ),
+  route("DELETE", "/v1/webhooks/:id", "webhooks", "Remove a registered webhook"),
+  route(
+    "POST",
+    "/v1/assets",
+    "write",
+    "Upload raw bytes or a JSON { contentType, dataBase64, filename } envelope: images, videos, or SVG, JSON, NDJSON/JSONL traces, text, CSV, PDF files; returns the content-addressed /a/{id} URL",
+  ),
+  route(
+    "GET",
+    "/a/:id",
+    "read",
+    "Uploaded asset with HTTP Range support; images and videos inline, everything else (traces included) attachment + nosniff",
+  ),
+  route("GET", "/p/:id", "read", "Standalone permalink page around one card's sandboxed render"),
+];
+
+export type ApiRoute = (typeof API_ROUTES)[number];
+
+/** `/v1/cards/:id` as OpenAPI writes it: `/v1/cards/{id}`. */
+const openApiPath = (template: string): string => template.replace(/:(\w+)/g, "{$1}");
+
+const openApiPaths = (): OpenApiSpec["paths"] => {
+  const paths: OpenApiSpec["paths"] = {};
+  for (const { method, template, auth, summary } of API_ROUTES) {
+    const path = openApiPath(template);
+    paths[path] = { ...paths[path], [method.toLowerCase()]: { summary, "x-desk-auth": auth } };
+  }
+  return paths;
+};
 
 export const openApiDocument = (): OpenApiSpec => ({
   openapi: "3.1.0",
   info: { title: "Draugh API", version: "1.0.0" },
-  paths: {
-    "/health": { get: op("tailnet", "Service health, git HEAD, seq, capture pool, palette, held connections") },
-    "/llms.txt": { get: op("tailnet", "One-page agent quickstart with the untrusted-content fence") },
-    "/setup": { get: op("tailnet", "Copy-pasteable AGENTS.md setup snippet written against the request origin") },
-    "/guide": {
-      get: op("tailnet", "On-demand authoring guide: Sideshow HTML kit, tokens, board layout, and canvas drawing"),
-    },
-    "/mcp": { post: op("bearer", "Stateless Streamable HTTP MCP JSON-RPC endpoint") },
-    "/auth/enroll": { post: op("tailnet", "Start device-code enrollment for an agent name@label") },
-    "/auth/enroll/{id}": { get: op("tailnet", "Long-poll enrollment approval; returns the bearer token once") },
-    "/auth/approve": { post: op("human", "Approve a pending userCode with granted scopes") },
-    "/auth/revoke": { post: op("human", "Revoke an agent instance token") },
-    "/v1/openapi.json": { get: op("read", "OpenAPI 3.1 contract document") },
-    "/v1/kits": {
-      get: op("read", "HTML kit discovery: built-in kit plus opt-in issues and slides (id, label, summary, classes)"),
-    },
-    "/v1/test-card": { post: op("write", "Idempotently create or reuse the welcome verification card") },
-    "/v1/board": { get: op("read", "Board snapshot without card bodies: cards, edges, open marks, head, seq") },
-    "/v1/workspace": { get: op("read", "Projects and boards with settled state, card counts, and open marks") },
-    "/v1/feed": { get: op("read", "Newest cards across every active board, with board and project ids") },
-    "/v1/projects": { post: op("write", "Create a project") },
-    "/v1/projects/{id}": {
-      patch: op("write", "Rename a project"),
-      delete: op("human", "Delete a project and its boards; agent tokens receive 403"),
-    },
-    "/v1/boards": { post: op("write", "Create a board in a project") },
-    "/v1/boards/{id}": {
-      patch: op("write", "Rename, move, settle, or reopen a board"),
-      delete: op("human", "Delete a board; agent tokens receive 403"),
-    },
-    "/v1/palette": { put: op("human", "Switch the active surface palette (light, peach, black, night)") },
-    "/v1/board/canvas": {
-      put: op("human", "Replace the human canvas shapes and grouping frames"),
-      patch: op("write", "Upsert, patch, or delete canvas shapes, arrows, text, and frames in one commit"),
-    },
-    "/v1/canvas/annotate": {
-      post: op("write", "Lay out a callout or highlight around cards, shapes, frames, or a card's DOM section"),
-    },
-    "/v1/annotations": {
-      get: op("read", "Marks, edges, canvas shapes with bounds, frames with contents, and agent primitives"),
-    },
-    "/v1/board/history": { get: op("read", "Board snapshots (git commits) newest first; ?limit= up to 100") },
-    "/v1/board/restore": { post: op("human", "Restore the whole board to a snapshot in a new commit; agents get 403") },
-    "/v1/trace": {
-      get: op("read", "Board agent trace steps for the Timeline, oldest first; ?limit= newest N up to 2000"),
-      post: op("write", "Append agent trace steps; with source, replace the steps synced from that source"),
-    },
-    "/v1/cards/{id}": {
-      get: op("read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
-      put: op("write", "Write a card with If-Match + Idempotency-Key (optional HTML kits: issues, slides)"),
-      delete: op("human", "Delete a card and every lineage edge touching it; agent tokens receive 403"),
-    },
-    "/v1/cards/{id}/frame": { patch: op("write", "Partial frame and lineage edge update") },
-    "/v1/cards/{id}/history": { get: op("read", "Git revisions with commit SHAs and timestamps") },
-    "/v1/cards/{id}/markdown": {
-      get: op("read", "Card flattened to portable Markdown (text/markdown); html cards link to their live render"),
-    },
-    "/v1/cards/revert": { post: op("write", "Idempotent revert of a card to a prior commit") },
-    "/v1/cards/{id}/fork": { post: op("write", "Fork a card into a sibling variant with a lineage edge") },
-    "/v1/edges": {
-      post: op("write", "Connect two cards with a lineage edge"),
-      delete: op("write", "Remove the lineage edge between two cards"),
-    },
-    "/v1/canvas/primitives": { post: op("write", "Add or clear agent canvas primitives (frames, shapes, labels)") },
-    "/v1/viewport/focus": { post: op("read", "Ask connected browsers to focus the camera on a card or region") },
-    "/v1/ingest/x": { post: op("ingest", "Hydrate x.com posts, articles, or threads into x-post cards") },
-    "/v1/marks": {
-      get: op(
-        "read",
-        "Marks filtered by status, card, author kind, and since cursor; ?wait=<0..60> long-polls for undelivered human marks",
-      ),
-      post: op("write", "Create a red-pen mark (human) or an auto-placed cobalt sticky note (agent)"),
-    },
-    "/v1/marks/{id}": {
-      patch: op("write", "Edit a sticky note's text, tone, anchor, or target; agents only their own notes"),
-    },
-    "/v1/marks/{id}/crop.png": { get: op("read", "2x PNG of the crimson strokes over the target card") },
-    "/v1/marks/{id}/reply": { post: op("write", "Record seen_by (seen, working, addressed) with an optional reply") },
-    "/v1/marks/{id}/resolve": {
-      post: op("write", "Resolve a mark; agents only their own notes, human marks return 403"),
-    },
-    "/v1/feedback/submit": {
-      post: op("human", "Submit unsubmitted open human marks (or explicit markIds) as one review.submitted event"),
-    },
-    "/v1/stream": { get: op("read", "SSE event stream resumable with since or Last-Event-ID") },
-    "/v1/webhooks": {
-      post: op("webhooks", "Register an HMAC-SHA256 webhook (draugh or grok-routine format) for board events"),
-    },
-    "/v1/webhooks/{id}": { delete: op("webhooks", "Remove a registered webhook") },
-    "/v1/assets": {
-      post: op(
-        "write",
-        "Upload raw bytes or a JSON { contentType, dataBase64, filename } envelope: images, videos, or SVG, JSON, NDJSON/JSONL traces, text, CSV, PDF files; returns the content-addressed /a/{id} URL",
-      ),
-    },
-    "/a/{id}": {
-      get: op(
-        "read",
-        "Uploaded asset with HTTP Range support; images and videos inline, everything else (traces included) attachment + nosniff",
-      ),
-    },
-  },
+  paths: openApiPaths(),
 });
 
 const UNTRUSTED_CONTENT_FENCE = `## Trust boundary (read first)

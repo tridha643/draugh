@@ -1,3 +1,5 @@
+import { isObj } from "./loose";
+
 /** One board snapshot (a git commit) in the Activity drawer, newest first from `GET /v1/board/history`. */
 export interface BoardSnapshot {
   readonly sha: string;
@@ -8,7 +10,6 @@ export interface BoardSnapshot {
   readonly isHead: boolean;
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const SHA_RE = /^[0-9a-f]{7,64}$/;
 

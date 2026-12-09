@@ -1,4 +1,4 @@
-import { shapeBounds } from "./interaction";
+import { shapeBounds } from "./rigging";
 import type { Bounds, Card, Edge, InkShape, Mark } from "../types";
 
 /** How long a card shimmers after an agent writes, creates, or reverts it over SSE. */

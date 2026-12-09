@@ -9,8 +9,8 @@ import {
   snippetId,
   snippetTitle,
   textToDiagramPrompt,
+  penMark,
   toEmbedSrc,
-  toWireShapes,
   videoCardHtml,
   wireframePrompt,
 } from "./generate";
@@ -19,13 +19,22 @@ const diamond: InkShape = { id: "d", seed: 10, kind: "diamond", x1: 0, y1: 0, x2
 const stroke: InkShape = { id: "s", seed: 1, kind: "stroke", size: 4, points: [[1, 2, 0.5], [3, 4, 1.4]] };
 const label: InkShape = { id: "t", seed: 1, kind: "text", x: 10, y: 10, text: "Login", size: 20 };
 
-describe("toWireShapes", () => {
-  it("sends diamonds as four edges and bucket fills as hachure booleans", () => {
-    const wire = toWireShapes([diamond, { id: "r", seed: 2, kind: "rect", x1: 0, y1: 0, x2: 5, y2: 5, fillStyle: "solid" }, stroke]);
-    expect(wire.map((s) => s.kind)).toEqual(["line", "line", "line", "line", "rect", "stroke"]);
-    expect(wire[0]).toMatchObject({ id: "d-e0", x1: 50, y1: 0, x2: 100, y2: 30 });
-    expect(wire[4]).toMatchObject({ fill: true });
-    expect(wire[4]).not.toHaveProperty("fillStyle");
+describe("penMark", () => {
+  it("sends diamonds as four edges and fill styles as hachure booleans", () => {
+    const m = penMark("hero", [diamond, { id: "r", seed: 2.4, kind: "rect", x1: 0, y1: 0, x2: 5, y2: 5, fillStyle: "solid" }, stroke]);
+    expect(m.shapes.map((s) => s.shape)).toEqual(["line", "line", "line", "line", "rect"]);
+    expect(m.shapes[0]).toEqual({ id: "d-e0", shape: "line", x: 50, y: 0, w: 50, h: 30, seed: 10, hachure: false });
+    expect(m.shapes[4]).toEqual({ id: "r", shape: "rect", x: 0, y: 0, w: 5, h: 5, seed: 2, hachure: true });
+    expect(m.strokes).toHaveLength(1);
+  });
+
+  it("targets the ink's extent on the card, anchors at its top-right, and joins sketch labels", () => {
+    const m = penMark("hero", [{ ...stroke, points: [[10, 20, 0.5], [30, 60, 1.4]] }, { ...label, text: "too loud" }, { ...label, id: "t2", text: "  " }]);
+    expect(m.text).toBe("too loud");
+    expect(m.target).toMatchObject({ cardId: "hero", x: 10, y: -10 });
+    expect(m.anchor).toEqual({ x: m.target.x + m.target.w, y: m.target.y });
+    expect(penMark("hero", [stroke])).toMatchObject({ text: "", target: { cardId: "hero", x: 1, y: 2, w: 2, h: 2 }, anchor: { x: 3, y: 2 } });
+    expect(penMark("hero", []).target).toEqual({ cardId: "hero", x: 0, y: 0, w: 0, h: 0 });
   });
 });
 

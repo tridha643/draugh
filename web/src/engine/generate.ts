@@ -1,27 +1,8 @@
 import type { Board, Bounds, InkShape } from "../types";
-import { diamondPoints, fillStyleOf, intersects, shapeBounds } from "./interaction";
+import { diamondPoints, fillStyleOf } from "./interaction";
+import { intersects, selectionBounds, shapeBounds } from "./rigging";
 
 type RoughShape = Extract<InkShape, { x1: number }>;
-
-/**
- * Server mark drafts know rect / ellipse / line / arrow with a boolean hachure. Diamonds travel as their
- * four rough edges and any bucket fill style as `fill: true`, so `/v1/marks/:id/crop.png` still shows them.
- */
-export function toWireShapes(shapes: readonly InkShape[]): InkShape[] {
-  return shapes.flatMap((s): InkShape[] => {
-    if (s.kind === "stroke" || s.kind === "text") return [s];
-    const fill = fillStyleOf(s) !== "none";
-    const { fillStyle: _style, ...rest } = s;
-    if (s.kind !== "diamond") return [{ ...rest, fill }];
-    const pts = diamondPoints(shapeBounds(s));
-    return pts.map((a, i) => {
-      const b = pts[(i + 1) % pts.length] ?? a;
-      return { ...rest, id: `${s.id}-e${i}`, kind: "line", seed: s.seed + i, x1: a.x, y1: a.y, x2: b.x, y2: b.y, fill: false };
-    });
-  });
-}
-
-// ── region marks (text-to-diagram, wireframe-to-code) ───────────────────────
 
 interface WireStroke {
   readonly id: string;
@@ -49,28 +30,52 @@ export interface RegionMark {
   readonly shapes: WireRough[];
 }
 
-const toRough = (s: RoughShape): WireRough => ({
+/**
+ * Mark ink knows rect / ellipse / line / arrow with a boolean hachure. Diamonds travel as their four rough
+ * edges and any fill style as hachure, so `/v1/marks/:id/crop.png` still shows them.
+ */
+function toWireRoughs(s: RoughShape): WireRough[] {
+  if (s.kind !== "diamond") {
+    return [{ id: s.id, shape: s.kind, x: s.x1, y: s.y1, w: s.x2 - s.x1, h: s.y2 - s.y1, seed: Math.round(s.seed), hachure: fillStyleOf(s) !== "none" }];
+  }
+  const pts = diamondPoints(shapeBounds(s));
+  return pts.map((a, i) => {
+    const b = pts[(i + 1) % pts.length] ?? a;
+    return { id: `${s.id}-e${i}`, shape: "line", x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, seed: Math.round(s.seed + i), hachure: false };
+  });
+}
+
+const toWireStroke = (s: Extract<InkShape, { kind: "stroke" }>): WireStroke => ({
   id: s.id,
-  shape: s.kind === "diamond" ? "line" : s.kind,
-  x: s.x1,
-  y: s.y1,
-  w: s.x2 - s.x1,
-  h: s.y2 - s.y1,
-  seed: Math.round(s.seed),
-  hachure: s.fill === true,
+  size: s.size,
+  points: s.points.map(([x, y, p]) => ({ x, y, pressure: Math.min(1, Math.max(0, p)) })),
 });
 
+const wireInk = (ink: readonly InkShape[]): Pick<RegionMark, "strokes" | "shapes"> => ({
+  strokes: ink.flatMap((s) => (s.kind === "stroke" ? [toWireStroke(s)] : [])),
+  shapes: ink.flatMap((s) => (s.kind === "stroke" || s.kind === "text" ? [] : toWireRoughs(s))),
+});
+
+const inkLabels = (ink: readonly InkShape[]): string[] => ink.flatMap((s) => (s.kind === "text" ? [s.text] : []));
+
 export function regionMark(text: string, region: Bounds, cardId: string | null, ink: readonly InkShape[]): RegionMark {
-  const wire = toWireShapes(ink);
-  const labels = wire.flatMap((s) => (s.kind === "text" ? [s.text] : []));
+  const labels = inkLabels(ink);
   return {
     text: labels.length ? `${text}\n\nSketch labels: ${labels.join(" · ")}` : text,
     target: { cardId, x: region.x, y: region.y, w: Math.max(1, region.w), h: Math.max(1, region.h) },
     anchor: { x: region.x + region.w, y: region.y },
-    strokes: wire.flatMap((s) =>
-      s.kind === "stroke" ? [{ id: s.id, size: s.size, points: s.points.map(([x, y, p]) => ({ x, y, pressure: Math.min(1, Math.max(0, p)) })) }] : [],
-    ),
-    shapes: wire.flatMap((s) => (s.kind === "stroke" || s.kind === "text" ? [] : [toRough(s)])),
+    ...wireInk(ink),
+  };
+}
+
+/** Red-pen ink on one card: the target box is the ink's extent and the note anchors at its top-right corner. */
+export function penMark(cardId: string, ink: readonly InkShape[]): RegionMark {
+  const box = selectionBounds([], ink) ?? { x: 0, y: 0, w: 0, h: 0 };
+  return {
+    text: inkLabels(ink).filter((label) => label.trim() !== "").join("\n"),
+    target: { cardId, ...box },
+    anchor: { x: box.x + box.w, y: box.y },
+    ...wireInk(ink),
   };
 }
 

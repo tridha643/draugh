@@ -1,7 +1,7 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Camera, Viewport } from "../engine/camera";
 import { unionBounds } from "../engine/camera";
-import { shapeBounds } from "../engine/interaction";
+import { shapeBounds } from "../engine/rigging";
 import {
   boundsToMinimap,
   clampViewRect,

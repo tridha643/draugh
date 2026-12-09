@@ -5,6 +5,7 @@ import type { Duplex } from "node:stream";
 import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
   AGENT_SETUP_MARKDOWN,
+  API_ROUTES,
   AckMarkRequest,
   AnnotateRequest,
   ApproveRequest,
@@ -36,14 +37,14 @@ import {
   httpStatusForError,
   openApiDocument,
   withOrigin,
+  type ApiRoute,
   type Caller,
   type DeskApiHandlers,
   type DeskEvent,
   type ValidationIssue,
 } from "../../domain/api.ts";
 import { UploadAssetRequest, uploadFromEnvelope, type AssetUpload } from "../../domain/assets.ts";
-import { CardId, parseCardId, parseMarkId, type MarkId, type Scope } from "../../domain/board.ts";
-import { pointsBounds } from "../../domain/canvas.ts";
+import { parseCardId, parseMarkId, type CardId, type MarkId } from "../../domain/board.ts";
 import { isTailnetOrLoopbackIp, normalizeBasePath, type PublicReadMode } from "../../domain/env.ts";
 import { cardMarkdown } from "../../domain/markdown-export.ts";
 import {
@@ -234,23 +235,18 @@ interface AuthedCtx extends RequestCtx {
   readonly caller: Caller;
 }
 
-type RouteAuth = "human" | Scope;
+type OpenRoute = Extract<ApiRoute, { readonly auth: "tailnet" }>;
+type AuthedRoute = Exclude<ApiRoute, OpenRoute>;
 
 type Route =
-  | {
-      readonly method: string;
-      readonly template: string;
+  | (Pick<OpenRoute, "method" | "template" | "auth"> & {
       readonly path: RegExp;
-      readonly auth: "tailnet";
       readonly run: (ctx: RequestCtx) => Promise<void>;
-    }
-  | {
-      readonly method: string;
-      readonly template: string;
+    })
+  | (Pick<AuthedRoute, "method" | "template" | "auth"> & {
       readonly path: RegExp;
-      readonly auth: RouteAuth;
       readonly run: (ctx: AuthedCtx) => Promise<void>;
-    };
+    });
 
 // ── responses ───────────────────────────────────────────────────────────────
 
@@ -388,6 +384,12 @@ const decodeOrThrow = <A>(schema: Schema.Decoder<A>, input: unknown, what: strin
 const readDecoded = async <A>(ctx: RequestCtx, schema: Schema.Decoder<A>): Promise<A> =>
   decodeOrThrow(schema, await readJsonRecord(ctx.req), `${ctx.req.method ?? "GET"} ${ctx.url.pathname} body`);
 
+/** The common handler shape: decode the JSON body, call the API with it, answer with the result as JSON. */
+const jsonRoute =
+  <Ctx extends RequestCtx, A, B>(status: number, schema: Schema.Decoder<A>, call: (req: A, ctx: Ctx) => Promise<B>) =>
+  async (ctx: Ctx): Promise<void> =>
+    sendJson(ctx.res, status, await call(await readDecoded(ctx, schema), ctx));
+
 const headerValue = (req: IncomingMessage, name: string): string | null => {
   const raw = req.headers[name];
   const value = Array.isArray(raw) ? raw[0] : raw;
@@ -506,7 +508,7 @@ const authenticate = async (ctx: CallerCtx, method: string, template: string): P
   throw new UnauthorizedError({ message: "missing bearer token; enroll with POST /auth/enroll" });
 };
 
-const authorize = (auth: RouteAuth, caller: Caller): void => {
+const authorize = (auth: AuthedRoute["auth"], caller: Caller): void => {
   if (auth === "human") {
     if (caller.kind !== "human")
       throw new ForbiddenError({ message: "human-only action; agent tokens cannot do this" });
@@ -541,9 +543,6 @@ const guide = async ({ req, res, handlers }: RequestCtx): Promise<void> => {
   const { markdown } = await handlers.designGuide();
   sendBody(res, 200, MARKDOWN_CONTENT_TYPE, withOrigin(markdown, requestOrigin(req)));
 };
-
-const enroll = async (ctx: RequestCtx): Promise<void> =>
-  sendJson(ctx.res, 201, await ctx.opts.auth.enroll(await readDecoded(ctx, EnrollRequest)));
 
 /** Long-poll holds a slot until the poll settles or the client disconnects, whichever comes first. */
 const pollEnrollment = async (ctx: RequestCtx): Promise<void> => {
@@ -678,15 +677,9 @@ const putCard = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, await withCardDiagnostics(await ctx.handlers.putCard(id, req, ctx.caller), req));
 };
 
-/** Older web builds sent a fractional-index string `zIndex`; the API's integer `zIndex` ignores it. */
-const frameFields = (body: Readonly<Record<string, unknown>>) => {
-  const { zIndex, ...rest } = body;
-  return Predicate.isNumber(zIndex) ? { ...rest, zIndex } : rest;
-};
-
 const patchFrame = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
-  const req = decodeOrThrow(PatchFrameRequest, frameFields(await readJsonRecord(ctx.req)), "frame patch");
+  const req = decodeOrThrow(PatchFrameRequest, await readJsonRecord(ctx.req), "frame patch");
   sendJson(ctx.res, 200, orNotFound(await ctx.handlers.patchCardFrame(id, req, ctx.caller), `card ${id} not found`));
 };
 
@@ -722,12 +715,6 @@ const edgeRoute =
     sendJson(ctx.res, 200, await ctx.handlers.connectCards(req, ctx.caller));
   };
 
-const drawCanvas = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.drawCanvas(await readDecoded(ctx, CanvasDrawRequest), ctx.caller));
-
-const focusViewport = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.focusViewport(await readDecoded(ctx, FocusViewportRequest), ctx.caller));
-
 const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
   const query = decodeOrThrow(BoardHistoryQuery, queryRecord(ctx.url, ["limit"]), "board history query");
   const { head } = await ctx.handlers.snapshot(EMPTY_BOARD_QUERY, ctx.caller);
@@ -739,16 +726,10 @@ const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
   sendJsonRaw(ctx.res, 200, body, { "X-Desk-Cache": "miss" });
 };
 
-const restoreBoard = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.restoreBoard(await readDecoded(ctx, RestoreBoardRequest), ctx.caller));
-
 const readTrace = async (ctx: AuthedCtx): Promise<void> => {
   const query = decodeOrThrow(ReadTraceQuery, queryRecord(ctx.url, ["limit"]), "trace query");
   sendJson(ctx.res, 200, await ctx.handlers.readTrace(query, ctx.caller));
 };
-
-const syncTrace = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.syncTrace(await readDecoded(ctx, SyncTraceRequest), ctx.caller));
 
 const ingestX = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
@@ -786,114 +767,8 @@ const listMarks = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(res, 200, await handlers.listMarks(query, caller));
 };
 
-const ROUGH_KINDS = ["rect", "ellipse", "line", "arrow"] as const;
-
-/** `web/src/engine/boardSync.ts` `MarkDraft`: canvas ink shapes for one card plus an optional margin note. */
-const DraftStroke = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.Literal("stroke"),
-  points: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])),
-  size: Schema.Finite,
-});
-const DraftRough = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.Literals(ROUGH_KINDS),
-  x1: Schema.Finite,
-  y1: Schema.Finite,
-  x2: Schema.Finite,
-  y2: Schema.Finite,
-  seed: Schema.Finite,
-  fill: Schema.optionalKey(Schema.Boolean),
-});
-const DraftText = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.Literal("text"),
-  x: Schema.Finite,
-  y: Schema.Finite,
-  text: Schema.String,
-});
-const MarkDraft = Schema.Struct({
-  cardId: CardId,
-  shapes: Schema.Array(Schema.Union([DraftStroke, DraftRough, DraftText])),
-  note: Schema.optionalKey(Schema.Struct({ text: Schema.String })),
-});
-type MarkDraft = typeof MarkDraft.Type;
-type DraftShape = MarkDraft["shapes"][number];
-
-const shapePoints = (shape: DraftShape): ReadonlyArray<readonly [number, number]> => {
-  switch (shape.kind) {
-    case "stroke":
-      return shape.points.map(([x, y]) => [x, y]);
-    case "text":
-      return [[shape.x, shape.y]];
-    default:
-      return [
-        [shape.x1, shape.y1],
-        [shape.x2, shape.y2],
-      ];
-  }
-};
-
-const boundsOf = (shapes: ReadonlyArray<DraftShape>) => pointsBounds(shapes.flatMap(shapePoints));
-
-const clampPressure = (pressure: number): number => Math.min(1, Math.max(0, pressure));
-
-const draftStrokes = (shapes: ReadonlyArray<DraftShape>) =>
-  shapes.flatMap((shape) =>
-    shape.kind === "stroke"
-      ? [
-          {
-            id: shape.id,
-            size: shape.size,
-            points: shape.points.map(([x, y, p]) => ({ x, y, pressure: clampPressure(p) })),
-          },
-        ]
-      : [],
-  );
-
-const draftRoughShapes = (shapes: ReadonlyArray<DraftShape>) =>
-  shapes.flatMap((shape) =>
-    shape.kind === "stroke" || shape.kind === "text"
-      ? []
-      : [
-          {
-            id: shape.id,
-            shape: shape.kind,
-            x: shape.x1,
-            y: shape.y1,
-            w: shape.x2 - shape.x1,
-            h: shape.y2 - shape.y1,
-            seed: Math.round(shape.seed),
-            hachure: shape.fill === true,
-          },
-        ],
-  );
-
-const draftNoteText = (draft: MarkDraft): string =>
-  [draft.note?.text ?? "", ...draft.shapes.flatMap((shape) => (shape.kind === "text" ? [shape.text] : []))]
-    .filter((text) => text.trim() !== "")
-    .join("\n");
-
-/** Maps a canvas `MarkDraft` onto `CreateMarkRequest`: target box = ink bounds, anchor = its top-right corner. */
-const markDraftToRequest = (draft: MarkDraft) => {
-  const target = { cardId: draft.cardId, ...boundsOf(draft.shapes) };
-  return {
-    text: draftNoteText(draft),
-    target,
-    anchor: { x: target.x + target.w, y: target.y },
-    strokes: draftStrokes(draft.shapes),
-    shapes: draftRoughShapes(draft.shapes),
-  };
-};
-
-/** The web pen's legacy `MarkDraft` carries a top-level `cardId`; everything else is a `CreateMarkRequest`. */
-const createMarkInput = (record: Readonly<Record<string, unknown>>) =>
-  "cardId" in record && !("target" in record)
-    ? markDraftToRequest(decodeOrThrow(MarkDraft, record, "mark draft"))
-    : record;
-
 const createMark = async (ctx: AuthedCtx): Promise<void> => {
-  const req = decodeOrThrow(CreateMarkRequest, createMarkInput(await readJsonRecord(ctx.req)), "mark");
+  const req = decodeOrThrow(CreateMarkRequest, await readJsonRecord(ctx.req), "mark");
   sendJson(ctx.res, 201, await ctx.handlers.createMark(req, ctx.caller));
 };
 
@@ -919,20 +794,7 @@ const resolveMark = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, orNotFound(await ctx.handlers.resolveMark(id, ctx.caller), `mark ${id} not found`));
 };
 
-const submitFeedback = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.submitFeedback(await readDecoded(ctx, SubmitFeedbackRequest), ctx.caller));
-
-const setPalette = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.setPalette(await readDecoded(ctx, SetPaletteRequest), ctx.caller));
-
-const setCanvas = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.setCanvas(await readDecoded(ctx, SetCanvasRequest), ctx.caller));
-
-const mutateCanvas = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.mutateCanvas(await readDecoded(ctx, MutateCanvasRequest), ctx.caller));
-
-const annotate = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.handlers.annotate(await readDecoded(ctx, AnnotateRequest), ctx.caller));
+const setPalette = jsonRoute(200, SetPaletteRequest, (req, ctx: AuthedCtx) => ctx.handlers.setPalette(req, ctx.caller));
 
 const annotations = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
   const record = {
@@ -946,25 +808,12 @@ const annotations = async ({ url, res, handlers, caller }: AuthedCtx): Promise<v
   );
 };
 
-const registerWebhook = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(
-    ctx.res,
-    201,
-    await ctx.handlers.registerWebhook(await readDecoded(ctx, RegisterWebhookRequest), ctx.caller),
-  );
-
 const deleteWebhook = async (ctx: AuthedCtx): Promise<void> => {
   const id = decodeParam(ctx.params["id"]);
   const out = await ctx.handlers.deleteWebhook(id, ctx.caller);
   if (!out.deleted) throw new NotFoundError({ message: `webhook ${id} not found` });
   sendJson(ctx.res, 200, out);
 };
-
-const approve = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.opts.auth.approve(await readDecoded(ctx, ApproveRequest), ctx.caller));
-
-const revoke = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.opts.auth.revoke(await readDecoded(ctx, RevokeRequest), ctx.caller));
 
 const grants = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, { grants: await ctx.opts.auth.listGrants(ctx.caller) });
@@ -989,28 +838,8 @@ const feed = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, await ctx.opts.workspace.feed(query, ctx.caller));
 };
 
-const createProject = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(
-    ctx.res,
-    201,
-    await ctx.opts.workspace.createProject(await readDecoded(ctx, CreateProjectRequest), ctx.caller),
-  );
-
-const updateProject = async (ctx: AuthedCtx): Promise<void> => {
-  const req = await readDecoded(ctx, UpdateProjectRequest);
-  sendJson(ctx.res, 200, await ctx.opts.workspace.updateProject(projectIdParam(ctx), req, ctx.caller));
-};
-
 const deleteProject = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.opts.workspace.deleteProject(projectIdParam(ctx), ctx.caller));
-
-const createBoard = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 201, await ctx.opts.workspace.createBoard(await readDecoded(ctx, CreateBoardRequest), ctx.caller));
-
-const updateBoard = async (ctx: AuthedCtx): Promise<void> => {
-  const req = await readDecoded(ctx, UpdateBoardRequest);
-  sendJson(ctx.res, 200, await ctx.opts.workspace.updateBoard(boardIdParam(ctx), req, ctx.caller));
-};
 
 const deleteBoard = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.opts.workspace.deleteBoard(boardIdParam(ctx), ctx.caller));
@@ -1352,85 +1181,95 @@ const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
 const pathPattern = (template: string): RegExp =>
   new RegExp(`^${template.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`);
 
-const open = (method: string, template: string, run: (ctx: RequestCtx) => Promise<void>): Route => ({
-  method,
-  template,
-  path: pathPattern(template),
-  auth: "tailnet",
-  run,
-});
+const OPEN_HANDLERS = {
+  "GET /health": health,
+  "GET /llms.txt": agentDoc("text/plain; charset=utf-8", LLMS_TXT_CONTENT),
+  "GET /setup": agentDoc(MARKDOWN_CONTENT_TYPE, AGENT_SETUP_MARKDOWN),
+  "GET /guide": guide,
+  "GET /mcp": mcpNoStream,
+  "POST /auth/enroll": jsonRoute(201, EnrollRequest, (req, ctx) => ctx.opts.auth.enroll(req)),
+  "GET /auth/enroll/:id": pollEnrollment,
+} satisfies Record<OpenRoute["key"], (ctx: RequestCtx) => Promise<void>>;
 
-const authed = (method: string, template: string, auth: RouteAuth, run: (ctx: AuthedCtx) => Promise<void>): Route => ({
-  method,
-  template,
-  path: pathPattern(template),
-  auth,
-  run,
-});
-
-const ROUTES: ReadonlyArray<Route> = [
-  open("GET", "/health", health),
-  open("GET", "/llms.txt", agentDoc("text/plain; charset=utf-8", LLMS_TXT_CONTENT)),
-  open("GET", "/setup", agentDoc(MARKDOWN_CONTENT_TYPE, AGENT_SETUP_MARKDOWN)),
-  open("GET", "/guide", guide),
-  open("POST", "/auth/enroll", enroll),
-  open("GET", "/auth/enroll/:id", pollEnrollment),
-  open("GET", "/mcp", mcpNoStream),
-  authed("POST", "/auth/approve", "human", approve),
-  authed("POST", "/auth/revoke", "human", revoke),
-  authed("GET", "/auth/grants", "human", grants),
-  authed("PUT", "/v1/palette", "human", setPalette),
-  authed("PUT", "/v1/board/palette", "human", setPalette),
-  authed("PUT", "/v1/board/canvas", "human", setCanvas),
-  authed("POST", "/v1/board/restore", "human", restoreBoard),
-  authed("DELETE", "/v1/cards/:id", "human", deleteCard),
-  authed("DELETE", "/v1/projects/:id", "human", deleteProject),
-  authed("DELETE", "/v1/boards/:id", "human", deleteBoard),
-  authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF)),
-  authed("GET", "/v1/kits", "read", async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF)),
-  authed("POST", "/mcp", "read", mcp),
-  authed("GET", "/v1/board", "read", board),
-  authed("GET", "/v1/board/history", "read", boardHistory),
-  authed("GET", "/v1/trace", "read", readTrace),
-  authed("POST", "/v1/trace", "write", syncTrace),
-  authed("GET", "/v1/annotations", "read", annotations),
-  authed("GET", "/v1/workspace", "read", workspace),
-  authed("GET", "/v1/feed", "read", feed),
-  authed("GET", "/v1/cards/:id", "read", getCard),
-  authed("GET", "/v1/cards/:id/history", "read", cardHistory),
-  authed("GET", "/v1/cards/:id/markdown", "read", getCardMarkdown),
-  authed("GET", "/v1/marks", "read", listMarks),
-  authed("GET", "/v1/marks/:id/crop.png", "read", markCrop),
-  authed("GET", "/v1/stream", "read", stream),
-  authed("GET", "/p/:id", "read", permalink),
-  authed("GET", "/a/:id", "read", asset),
-  authed("POST", "/v1/viewport/focus", "read", focusViewport),
-  authed("POST", "/v1/test-card", "write", async (ctx) =>
-    sendJson(ctx.res, 200, await ctx.handlers.sendTestCard(ctx.caller)),
+const AUTHED_HANDLERS = {
+  "POST /mcp": mcp,
+  "POST /auth/approve": jsonRoute(200, ApproveRequest, (req, ctx) => ctx.opts.auth.approve(req, ctx.caller)),
+  "POST /auth/revoke": jsonRoute(200, RevokeRequest, (req, ctx) => ctx.opts.auth.revoke(req, ctx.caller)),
+  "GET /auth/grants": grants,
+  "GET /v1/openapi.json": async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF),
+  "GET /v1/kits": async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF),
+  "POST /v1/test-card": async (ctx) => sendJson(ctx.res, 200, await ctx.handlers.sendTestCard(ctx.caller)),
+  "GET /v1/board": board,
+  "GET /v1/workspace": workspace,
+  "GET /v1/feed": feed,
+  "POST /v1/projects": jsonRoute(201, CreateProjectRequest, (req, ctx) =>
+    ctx.opts.workspace.createProject(req, ctx.caller),
   ),
-  authed("POST", "/v1/assets", "write", uploadAsset),
-  authed("POST", "/v1/projects", "write", createProject),
-  authed("PATCH", "/v1/projects/:id", "write", updateProject),
-  authed("POST", "/v1/boards", "write", createBoard),
-  authed("PATCH", "/v1/boards/:id", "write", updateBoard),
-  authed("PUT", "/v1/cards/:id", "write", putCard),
-  authed("PATCH", "/v1/cards/:id/frame", "write", patchFrame),
-  authed("POST", "/v1/cards/revert", "write", revertCard),
-  authed("POST", "/v1/cards/:id/fork", "write", forkCard),
-  authed("POST", "/v1/edges", "write", edgeRoute("connect")),
-  authed("DELETE", "/v1/edges", "write", edgeRoute("disconnect")),
-  authed("POST", "/v1/canvas/primitives", "write", drawCanvas),
-  authed("PATCH", "/v1/board/canvas", "write", mutateCanvas),
-  authed("POST", "/v1/canvas/annotate", "write", annotate),
-  authed("POST", "/v1/marks", "write", createMark),
-  authed("PATCH", "/v1/marks/:id", "write", updateMark),
-  authed("POST", "/v1/marks/:id/resolve", "write", resolveMark),
-  authed("POST", "/v1/marks/:id/reply", "write", replyMark),
-  authed("POST", "/v1/feedback/submit", "human", submitFeedback),
-  authed("POST", "/v1/ingest/x", "ingest", ingestX),
-  authed("POST", "/v1/webhooks", "webhooks", registerWebhook),
-  authed("DELETE", "/v1/webhooks/:id", "webhooks", deleteWebhook),
-];
+  "PATCH /v1/projects/:id": jsonRoute(200, UpdateProjectRequest, (req, ctx) =>
+    ctx.opts.workspace.updateProject(projectIdParam(ctx), req, ctx.caller),
+  ),
+  "DELETE /v1/projects/:id": deleteProject,
+  "POST /v1/boards": jsonRoute(201, CreateBoardRequest, (req, ctx) => ctx.opts.workspace.createBoard(req, ctx.caller)),
+  "PATCH /v1/boards/:id": jsonRoute(200, UpdateBoardRequest, (req, ctx) =>
+    ctx.opts.workspace.updateBoard(boardIdParam(ctx), req, ctx.caller),
+  ),
+  "DELETE /v1/boards/:id": deleteBoard,
+  "PUT /v1/palette": setPalette,
+  "PUT /v1/board/palette": setPalette,
+  "PUT /v1/board/canvas": jsonRoute(200, SetCanvasRequest, (req, ctx) => ctx.handlers.setCanvas(req, ctx.caller)),
+  "PATCH /v1/board/canvas": jsonRoute(200, MutateCanvasRequest, (req, ctx) =>
+    ctx.handlers.mutateCanvas(req, ctx.caller),
+  ),
+  "POST /v1/canvas/annotate": jsonRoute(200, AnnotateRequest, (req, ctx) => ctx.handlers.annotate(req, ctx.caller)),
+  "GET /v1/annotations": annotations,
+  "GET /v1/board/history": boardHistory,
+  "POST /v1/board/restore": jsonRoute(200, RestoreBoardRequest, (req, ctx) =>
+    ctx.handlers.restoreBoard(req, ctx.caller),
+  ),
+  "GET /v1/trace": readTrace,
+  "POST /v1/trace": jsonRoute(200, SyncTraceRequest, (req, ctx) => ctx.handlers.syncTrace(req, ctx.caller)),
+  "GET /v1/cards/:id": getCard,
+  "PUT /v1/cards/:id": putCard,
+  "DELETE /v1/cards/:id": deleteCard,
+  "PATCH /v1/cards/:id/frame": patchFrame,
+  "GET /v1/cards/:id/history": cardHistory,
+  "GET /v1/cards/:id/markdown": getCardMarkdown,
+  "POST /v1/cards/revert": revertCard,
+  "POST /v1/cards/:id/fork": forkCard,
+  "POST /v1/edges": edgeRoute("connect"),
+  "DELETE /v1/edges": edgeRoute("disconnect"),
+  "POST /v1/canvas/primitives": jsonRoute(200, CanvasDrawRequest, (req, ctx) =>
+    ctx.handlers.drawCanvas(req, ctx.caller),
+  ),
+  "POST /v1/viewport/focus": jsonRoute(200, FocusViewportRequest, (req, ctx) =>
+    ctx.handlers.focusViewport(req, ctx.caller),
+  ),
+  "POST /v1/ingest/x": ingestX,
+  "GET /v1/marks": listMarks,
+  "POST /v1/marks": createMark,
+  "PATCH /v1/marks/:id": updateMark,
+  "GET /v1/marks/:id/crop.png": markCrop,
+  "POST /v1/marks/:id/reply": replyMark,
+  "POST /v1/marks/:id/resolve": resolveMark,
+  "POST /v1/feedback/submit": jsonRoute(200, SubmitFeedbackRequest, (req, ctx) =>
+    ctx.handlers.submitFeedback(req, ctx.caller),
+  ),
+  "GET /v1/stream": stream,
+  "POST /v1/webhooks": jsonRoute(201, RegisterWebhookRequest, (req, ctx) =>
+    ctx.handlers.registerWebhook(req, ctx.caller),
+  ),
+  "DELETE /v1/webhooks/:id": deleteWebhook,
+  "POST /v1/assets": uploadAsset,
+  "GET /a/:id": asset,
+  "GET /p/:id": permalink,
+} satisfies Record<AuthedRoute["key"], (ctx: AuthedCtx) => Promise<void>>;
+
+const bindRoute = (spec: ApiRoute): Route =>
+  spec.auth === "tailnet"
+    ? { ...spec, path: pathPattern(spec.template), run: OPEN_HANDLERS[spec.key] }
+    : { ...spec, path: pathPattern(spec.template), run: AUTHED_HANDLERS[spec.key] };
+
+const ROUTES: ReadonlyArray<Route> = API_ROUTES.map(bindRoute);
 
 const EMPTY_PARAMS: Readonly<Record<string, string>> = {};
 const STATIC_ROUTES = new Map<string, Map<string, Route>>();

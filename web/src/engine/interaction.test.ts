@@ -40,12 +40,12 @@ import {
   undo,
 } from "./interaction";
 
-const card = (id: string, x: number, y: number, w = 100, h = 100, order = "a0"): Card => ({ id, kind: "html", title: id, rev: 1, order, frame: { x, y, w, h } });
+const card = (id: string, x: number, y: number, w = 100, h = 100, order = 0): Card => ({ id, kind: "html", title: id, rev: 1, order, frame: { x, y, w, h } });
 const board = (cards: Card[], ink: InkShape[] = []): Board => ({ cards, frames: [], edges: [], marks: [], ink, seq: 0 });
 
-const A = card("a", 0, 0, 100, 100, "a0");
-const B = card("b", 200, 0, 100, 100, "a1");
-const C = card("c", 0, 300, 100, 100, "a2");
+const A = card("a", 0, 0, 100, 100, 0);
+const B = card("b", 200, 0, 100, 100, 1);
+const C = card("c", 0, 300, 100, 100, 2);
 
 describe("marquee box-select", () => {
   it("normalizes a rectangle dragged in any direction", () => {
@@ -58,7 +58,7 @@ describe("marquee box-select", () => {
   });
 
   it("cardAt picks the topmost card", () => {
-    const top = card("top", 50, 50, 100, 100, "a9");
+    const top = card("top", 50, 50, 100, 100, 9);
     expect(cardAt([A, top], { x: 60, y: 60 })?.id).toBe("top");
     expect(cardAt([A, top], { x: 500, y: 500 })).toBeNull();
   });
@@ -79,7 +79,7 @@ describe("multi-select drag", () => {
     expect(moveCards(b, new Set(["a"]), 0, 0)).toBe(b);
   });
 
-  it("bringToFront raises with fractional keys and leaves DOM order alone", () => {
+  it("bringToFront raises above the top card and leaves DOM order alone", () => {
     const b = board([A, B, C]);
     const raised = bringToFront(b, new Set(["a"]));
     expect(raised.cards.map((c) => c.id)).toEqual(["a", "b", "c"]);
@@ -149,7 +149,7 @@ describe("alignment snap guides", () => {
 describe("scrub eraser", () => {
   const stroke: InkShape = { id: "s", kind: "stroke", seed: 1, size: 4, points: [[0, 0, 0.5], [100, 0, 0.5]] };
   const rect: InkShape = { id: "r", kind: "rect", seed: 2, x1: 200, y1: 200, x2: 300, y2: 260 };
-  const filled: InkShape = { ...rect, id: "rf", fill: true };
+  const filled: InkShape = { ...rect, id: "rf", fillStyle: "hachure" };
   const oval: InkShape = { id: "o", kind: "ellipse", seed: 3, x1: 0, y1: 300, x2: 100, y2: 400 };
   const arrow: InkShape = { id: "a", kind: "arrow", seed: 4, x1: 0, y1: 500, x2: 100, y2: 600 };
 
@@ -275,7 +275,7 @@ describe("⌘Z / ⌘⇧Z command stack", () => {
   });
 
   it("changedFrames sends dense integer zIndex for a raised card and every card it passed, marking rank-only shifts", () => {
-    const C = card("c", 400, 0, 100, 100, "a2");
+    const C = card("c", 400, 0, 100, 100, 2);
     const before = board([A, B, C]);
     const after = bringToFront(before, new Set(["a"]));
     expect(changedFrames(before, after).map(({ card: c, zIndex, geomChanged }) => [c.id, zIndex, geomChanged])).toEqual([
@@ -328,10 +328,10 @@ describe("bucketFill", () => {
     expect(b.ink[0]).toBe(under);
   });
 
-  it("falls through to the shape underneath and upgrades legacy fill", () => {
-    const legacy: InkShape = { ...rough("r", "rect", 0, 0, 200, 200), fill: true } as InkShape;
-    const next = bucketFill(board([], [legacy, rough("e", "ellipse", 150, 150, 200, 200)]), { x: 10, y: 10 });
-    expect(next.ink[0]).toMatchObject({ fillStyle: "cross-hatch", fill: undefined });
+  it("falls through to the shape underneath", () => {
+    const under: InkShape = { ...rough("r", "rect", 0, 0, 200, 200), fillStyle: "hachure" };
+    const next = bucketFill(board([], [under, rough("e", "ellipse", 150, 150, 200, 200)]), { x: 10, y: 10 });
+    expect(next.ink[0]).toMatchObject({ fillStyle: "cross-hatch" });
   });
 
   it("returns the same board when nothing closed is under the point", () => {
@@ -398,5 +398,11 @@ describe("canvas frames", () => {
     expect(b.ink[2]).toMatchObject({ x: 180, y: 130 });
     expect(b.ink[3]).toBe(ink[3]);
     expect(moveFrame(b, "f", 0, 0)).toBe(b);
+  });
+
+  it("moves a curved arrow's control point with its endpoints when its frame is dragged", () => {
+    const curved: InkShape = { id: "c", seed: 1, kind: "arrow", x1: 10, y1: 10, x2: 90, y2: 10, curve: { x: 50, y: 60 }, routing: "curved" };
+    const b = moveFrame(addFrame(board([], [curved]), "f", { x: 0, y: 0, w: 100, h: 100 }), "f", 100, 50);
+    expect(b.ink[0]).toEqual({ ...curved, x1: 110, y1: 60, x2: 190, y2: 60, curve: { x: 150, y: 110 } });
   });
 });

@@ -25,7 +25,7 @@ const makeCard = (id: string, frame: Frame, kind: Card["kind"] = "html"): Card =
   title: id,
   rev: 1,
   frame,
-  order: "a0",
+  order: 0,
 });
 
 const rectShape = (id: string, x1: number, y1: number, x2: number, y2: number, extra: Partial<InkShape> = {}): InkShape =>

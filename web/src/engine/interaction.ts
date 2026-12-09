@@ -1,5 +1,5 @@
-import { generateKeyBetween } from "fractional-indexing";
 import type { Board, Bounds, CanvasFrame, Card, FillStyle, Frame, InkShape, Point } from "../types";
+import { hitEllipse, intersects, isClosedShape, shapeBounds, translateShape } from "./rigging";
 
 export const SNAP_THRESHOLD_PX = 6;
 export const MIN_CARD_SIZE = 48;
@@ -11,10 +11,6 @@ export type Corner = "nw" | "ne" | "sw" | "se";
 
 export function normalizeRect(a: Point, b: Point): Bounds {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
-}
-
-export function intersects(a: Bounds, b: Bounds): boolean {
-  return a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
 }
 
 export function containsPoint(b: Bounds, p: Point): boolean {
@@ -51,19 +47,14 @@ export function moveCards(board: Board, ids: ReadonlySet<string>, dx: number, dy
   return { ...board, cards };
 }
 
-const byOrder = (a: Card, b: Card): number => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
+const byOrder = (a: Card, b: Card): number => a.order - b.order;
 
-/** Raise the cards above everything else with fresh fractional-index keys (no-op when already on top). */
+/** Raise the cards above everything else, keeping their relative order (no-op when already on top). */
 export function bringToFront(board: Board, ids: ReadonlySet<string>): Board {
   const chosen = board.cards.filter((c) => ids.has(c.id)).sort(byOrder);
-  const top = board.cards.reduce<string | null>((max, c) => (!ids.has(c.id) && (max === null || c.order > max) ? c.order : max), null);
+  const top = board.cards.reduce<number | null>((max, c) => (!ids.has(c.id) && (max === null || c.order > max) ? c.order : max), null);
   if (chosen.length === 0 || top === null || chosen.every((c) => c.order > top)) return board;
-  let key = top;
-  const raised = new Map<string, string>();
-  for (const c of chosen) {
-    key = generateKeyBetween(key, null);
-    raised.set(c.id, key);
-  }
+  const raised = new Map(chosen.map((c, i) => [c.id, top + 1 + i]));
   return { ...board, cards: board.cards.map((c) => {
     const order = raised.get(c.id);
     return order === undefined ? c : { ...c, order };
@@ -254,34 +245,6 @@ export function snapMove(moving: Bounds, targets: readonly Bounds[], threshold: 
 
 // ── ink hit-testing & scrub eraser ──────────────────────────────────────────
 
-export function shapeBounds(shape: InkShape): Bounds {
-  switch (shape.kind) {
-    case "stroke": {
-      if (shape.points.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (let i = 0; i < shape.points.length; i++) {
-        const pt = shape.points[i];
-        if (!pt) continue;
-        if (pt[0] < minX) minX = pt[0];
-        if (pt[0] > maxX) maxX = pt[0];
-        if (pt[1] < minY) minY = pt[1];
-        if (pt[1] > maxY) maxY = pt[1];
-      }
-      return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-    }
-    case "text": {
-      const lines = shape.text.split("\n");
-      const longest = Math.max(...lines.map((l) => l.length));
-      return { x: shape.x, y: shape.y - shape.size, w: longest * shape.size * 0.5, h: shape.size * 1.35 * lines.length };
-    }
-    default:
-      return normalizeRect({ x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 });
-  }
-}
-
 function hitPolyline(points: readonly Point[], p: Point, radius: number): boolean {
   if (points.length === 1 && points[0]) return Math.hypot(p.x - points[0].x, p.y - points[0].y) <= radius;
   for (let i = 1; i < points.length; i++) {
@@ -290,16 +253,6 @@ function hitPolyline(points: readonly Point[], p: Point, radius: number): boolea
     if (a && b && distanceToSegment(p, a, b) <= radius) return true;
   }
   return false;
-}
-
-function hitEllipse(b: Bounds, p: Point, radius: number, filled: boolean): boolean {
-  const rx = Math.max(1, b.w / 2);
-  const ry = Math.max(1, b.h / 2);
-  const nx = (p.x - (b.x + rx)) / rx;
-  const ny = (p.y - (b.y + ry)) / ry;
-  const d = Math.hypot(nx, ny);
-  if (filled && d <= 1) return true;
-  return Math.abs(d - 1) * Math.min(rx, ry) <= radius;
 }
 
 /** Diamond vertices (top, right, bottom, left) inscribed in the bounds. */
@@ -316,17 +269,11 @@ export function diamondPoints(b: Bounds): [Point, Point, Point, Point] {
 
 type RoughShape = Extract<InkShape, { x1: number }>;
 
-/** Effective fill: `fillStyle` wins; legacy `fill: true` means hachure. */
-export function fillStyleOf(shape: RoughShape): FillStyle {
-  return shape.fillStyle ?? (shape.fill === true ? "hachure" : "none");
-}
-
-const isClosed = (shape: InkShape): shape is RoughShape & { kind: "rect" | "diamond" | "ellipse" } =>
-  shape.kind === "rect" || shape.kind === "diamond" || shape.kind === "ellipse";
+export const fillStyleOf = (shape: RoughShape): FillStyle => shape.fillStyle ?? "none";
 
 /** Point strictly inside the closed outline (rect, diamond via L1, ellipse via L2). */
 export function insideClosedShape(shape: InkShape, p: Point): boolean {
-  if (!isClosed(shape)) return false;
+  if (!isClosedShape(shape)) return false;
   const b = shapeBounds(shape);
   const nx = Math.abs(p.x - (b.x + b.w / 2)) / Math.max(1e-6, b.w / 2);
   const ny = Math.abs(p.y - (b.y + b.h / 2)) / Math.max(1e-6, b.h / 2);
@@ -405,8 +352,8 @@ export const nextFillStyle = (s: FillStyle): FillStyle => FILL_CYCLE[(FILL_CYCLE
 export function bucketFill(board: Board, p: Point): Board {
   for (let i = board.ink.length - 1; i >= 0; i--) {
     const shape = board.ink[i];
-    if (!shape || !isClosed(shape) || !insideClosedShape(shape, p)) continue;
-    const filled: InkShape = { ...shape, fill: undefined, fillStyle: nextFillStyle(fillStyleOf(shape)) };
+    if (!shape || !isClosedShape(shape) || !insideClosedShape(shape, p)) continue;
+    const filled: InkShape = { ...shape, fillStyle: nextFillStyle(fillStyleOf(shape)) };
     return { ...board, ink: board.ink.map((s, j) => (j === i ? filled : s)) };
   }
   return board;
@@ -478,17 +425,6 @@ export function frameContents(board: Board, frame: Bounds): LassoHit {
     cards: board.cards.filter((c) => containsPoint(frame, centerOf(c.frame))).map((c) => c.id),
     ink: board.ink.filter((s) => containsPoint(frame, centerOf(shapeBounds(s)))).map((s) => s.id),
   };
-}
-
-export function translateShape(shape: InkShape, dx: number, dy: number): InkShape {
-  switch (shape.kind) {
-    case "stroke":
-      return { ...shape, points: shape.points.map(([x, y, p]) => [x + dx, y + dy, p] as const) };
-    case "text":
-      return { ...shape, x: shape.x + dx, y: shape.y + dy };
-    default:
-      return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy };
-  }
 }
 
 /** Move a frame together with every card and ink shape it groups. */

@@ -1,4 +1,3 @@
-import { generateNKeysBetween } from "fractional-indexing";
 import type { Board, Card, InkPoint, InkShape } from "../types";
 
 /**
@@ -79,18 +78,16 @@ function underline(x: number, y: number, w: number): InkPoint[] {
   return points;
 }
 
-const [k1, k2, k3, k4] = generateNKeysBetween(null, null, 4);
-
 const cards: Card[] = [
-  { id: "brief", kind: "md", title: "brief.md", rev: 1, order: k1 ?? "a0", frame: { x: 0, y: 64, w: 300, h: 336 }, srcdoc: BRIEF_DOC },
-  { id: "hero", kind: "html", title: "hero.html", rev: 3, order: k2 ?? "a1", frame: { x: 400, y: 0, w: 640, h: 400 }, srcdoc: HERO_DOC },
-  { id: "hero-mobile", kind: "html", title: "hero-mobile.html", rev: 1, order: k3 ?? "a2", frame: { x: 1136, y: 0, w: 260, h: 480 }, srcdoc: MOBILE_DOC },
+  { id: "brief", kind: "md", title: "brief.md", rev: 1, order: 0, frame: { x: 0, y: 64, w: 300, h: 336 }, srcdoc: BRIEF_DOC },
+  { id: "hero", kind: "html", title: "hero.html", rev: 3, order: 1, frame: { x: 400, y: 0, w: 640, h: 400 }, srcdoc: HERO_DOC },
+  { id: "hero-mobile", kind: "html", title: "hero-mobile.html", rev: 1, order: 2, frame: { x: 1136, y: 0, w: 260, h: 480 }, srcdoc: MOBILE_DOC },
   {
     id: "x-1874402211",
     kind: "x-post",
     title: "x.com/studio_ink",
     rev: 1,
-    order: k4 ?? "a3",
+    order: 3,
     frame: { x: 400, y: 496, w: 400, h: 248 },
     x: {
       url: "https://x.com/studio_ink/status/1874402211",
@@ -106,7 +103,7 @@ const cards: Card[] = [
 const ink: InkShape[] = [
   { id: "ink-m1-loop", kind: "stroke", seed: 11, markId: "m1", cardId: "hero", size: 5, points: freehandLoop(640, 148, 236, 66) },
   { id: "ink-m1-arrow", kind: "arrow", seed: 4821, markId: "m1", cardId: "hero", x1: 1000, y1: -60, x2: 872, y2: 120 },
-  { id: "ink-m2-box", kind: "rect", seed: 9137, markId: "m2", cardId: "hero-mobile", x1: 1148, y1: 300, x2: 1384, y2: 352, fill: true },
+  { id: "ink-m2-box", kind: "rect", seed: 9137, markId: "m2", cardId: "hero-mobile", x1: 1148, y1: 300, x2: 1384, y2: 352, fillStyle: "hachure" },
   { id: "ink-free-underline", kind: "stroke", seed: 3, cardId: "brief", size: 4, points: underline(24, 216, 196) },
 ];
 
