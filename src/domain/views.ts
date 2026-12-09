@@ -1,29 +1,32 @@
-import type {
-  AckStatus,
-  AgentPrimitive,
-  BaseVersion,
-  BoardState,
-  CanvasFrame,
-  CanvasShape,
-  CardId,
-  CardKind,
-  CardRecord,
-  Edge,
-  Frame,
-  HtmlKit,
-  InstanceId,
-  MarkId,
-  MarkRecord,
-  MarkStatus,
-  MarkTarget,
-  MarkTone,
-  NoteSize,
-  Palette,
-  Point,
+import {
+  markAuthorKind,
+  type AckStatus,
+  type AgentPrimitive,
+  type AuthorKind,
+  type BaseVersion,
+  type BoardState,
+  type CanvasFrame,
+  type CanvasShape,
+  type CardId,
+  type CardKind,
+  type CardRecord,
+  type Edge,
+  type Frame,
+  type HtmlKit,
+  type InstanceId,
+  type MarkId,
+  type MarkRecord,
+  type MarkStatus,
+  type MarkTarget,
+  type MarkTone,
+  type NoteSize,
+  type Palette,
+  type Point,
 } from "./board.ts";
 import { frameContents, shapeBounds, type Bounds } from "./canvas.ts";
 import { edgeTargetId, markTargetRef } from "./mark-targets.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
+import type { Side } from "./placement.ts";
 
 export interface MarkReplySummary {
   readonly instance: InstanceId;
@@ -37,6 +40,8 @@ export interface MarkSummaryView {
   readonly seq: number;
   readonly status: MarkStatus;
   readonly author: InstanceId;
+  /** `agent` for a cobalt agent sticky note, which never lands in any agent's `userFeedback[]`. */
+  readonly authorKind: AuthorKind;
   readonly text: string;
   readonly textTruncated: boolean;
   readonly tone?: MarkTone;
@@ -121,6 +126,18 @@ export interface CanvasMutationView {
   readonly frames: ReadonlyArray<CanvasFrame>;
   readonly seq: number;
   readonly userFeedback: ReadonlyArray<MarkSummaryView>;
+}
+
+/** `add_callout` / `add_highlight` result: the whole canvas plus the ids of the parts this annotation laid out. */
+export interface AnnotationView extends CanvasMutationView {
+  readonly annotation: {
+    readonly id: string;
+    readonly kind: "callout" | "highlight";
+    /** Side of the target a callout landed on. */
+    readonly side?: Side;
+    readonly shapeIds: ReadonlyArray<string>;
+    readonly frameIds: ReadonlyArray<string>;
+  };
 }
 
 /** A canvas shape plus its unrotated world `bounds`. */
@@ -215,6 +232,7 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
     seq: mark.seq,
     status: mark.status,
     author: mark.author,
+    authorKind: markAuthorKind(mark),
     text: truncateText(mark.text, MAX_MARK_TEXT),
     textTruncated,
     ...(mark.tone === undefined ? {} : { tone: mark.tone }),

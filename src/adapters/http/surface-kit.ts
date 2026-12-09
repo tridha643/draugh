@@ -147,28 +147,8 @@ const KIT_ACCENTS = {
   },
 } as const;
 
-/** Static typography and radius tokens shared by Sideshow HTML cards and T3 Code snippets. */
+/** Static Sideshow typography and radius tokens. */
 const STATIC_TOKENS = {
-  "--background": "var(--desk-ground)",
-  "--foreground": "var(--desk-ink)",
-  "--card": "var(--desk-surface)",
-  "--card-foreground": "var(--desk-ink)",
-  "--popover": "var(--desk-surface)",
-  "--popover-foreground": "var(--desk-ink)",
-  "--secondary": "var(--desk-surface)",
-  "--secondary-foreground": "var(--desk-soft)",
-  "--border": "var(--desk-rule)",
-  "--input": "var(--desk-rule)",
-  "--ring": "var(--desk-accent)",
-  "--muted": "var(--desk-surface)",
-  "--muted-foreground": "var(--desk-soft)",
-  "--accent": "var(--desk-surface)",
-  "--accent-foreground": "var(--desk-ink)",
-  "--primary": "var(--desk-accent)",
-  "--primary-foreground": "var(--desk-ground)",
-  "--destructive": "var(--desk-mark)",
-  "--destructive-foreground": "var(--desk-ground)",
-  "--radius": "3px",
   "--font-sans": '"Instrument Sans", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
   "--font-serif": '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
   "--font-mono": '"IBM Plex Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -218,7 +198,7 @@ const deskRoleDecls = (role: PaletteRoles): ReadonlyArray<string> =>
 
 /**
  * Full `:root` token sheet for one Draugh palette: raw palette tokens, `--desk-*` roles, Sideshow
- * `--color-*` + `--c-teal-*`/`--c-coral-*` + `--font-*`/`--border-radius-*` tokens, and T3 Code aliases.
+ * `--color-*` + `--c-teal-*`/`--c-coral-*` + `--font-*`/`--border-radius-*` tokens.
  */
 export const paletteCss = (palette: Palette): string => {
   const role = PALETTE_ROLES[palette];

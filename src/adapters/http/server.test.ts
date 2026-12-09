@@ -229,7 +229,7 @@ describe("adapters/http/server auth", () => {
     expect(
       (await call(base, "/auth/approve", { method: "POST", token, json: { userCode: "x", scopes: [] } })).status,
     ).toBe(403);
-    expect((await call(base, "/v1/marks/m1/resolve", { method: "POST", token })).status).toBe(403);
+    expect((await call(base, "/v1/palette", { method: "PUT", token, json: { palette: "night" } })).status).toBe(403);
     expect(await body(await call(base, "/auth/grants"))).toMatchObject({ grants: [{ instance: "codex@vps-1" }] });
     const revoked = await call(base, "/auth/revoke", { method: "POST", json: { instance: "codex@vps-1" } });
     expect(await body(revoked)).toEqual({ revoked: true });
@@ -565,6 +565,12 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     });
     const bad = await call(base, "/v1/marks", { method: "POST", json: { cardId: "hero", shapes: [{ kind: "blob" }] } });
     expect(bad.status).toBe(400);
+    expect(await body(bad)).toMatchObject({ error: { message: "mark draft failed validation" } });
+    const pinned = await call(base, "/v1/marks", {
+      method: "POST",
+      json: { cardId: "hero", text: "pinned wins", target: { ref: { kind: "card", id: "hero" } } },
+    });
+    expect(pinned.status).toBe(201);
   });
 
   it("accepts canonical marks and runs list, crop, reply, and resolve", async () => {
@@ -582,7 +588,14 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     const { id } = await bodyAs<{ readonly id: string }>(created);
     expect(id).toMatch(/^m\d+$/);
     expect(await body(await call(base, "/v1/marks?status=open&limit=10"))).toMatchObject({ items: [{ id }] });
-    expect((await call(base, "/v1/marks?limit=500")).status).toBe(400);
+    const listed = async (query: string) =>
+      (await bodyAs<{ readonly items: ReadonlyArray<unknown> }>(await call(base, `/v1/marks?${query}`))).items;
+    expect(await listed("status=resolved")).toEqual([]);
+    expect(await listed("cardId=other")).toEqual([]);
+    expect(await listed("since=999999")).toEqual([]);
+    const tooMany = await call(base, "/v1/marks?limit=500");
+    expect(tooMany.status).toBe(400);
+    expect(await body(tooMany)).toMatchObject({ error: { message: "marks query failed validation" } });
     const crop = await call(base, `/v1/marks/${id}/crop.png`);
     expect(crop.headers.get("content-type")).toBe("image/png");
     const reply = await call(base, `/v1/marks/${id}/reply`, { method: "POST", json: { status: "working" } });
@@ -640,6 +653,66 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect("noteSize" in cleared).toBe(false);
     const token = await enrollAgent(base, ["read", "write"]);
     expect((await call(base, `/v1/marks/${id}`, { method: "PATCH", token, json: { text: "x" } })).status).toBe(403);
+  });
+
+  it("lets agents post, edit, and resolve their own cobalt notes but never human marks", async () => {
+    const { base } = await harness({ cards: [makeCard("a")] });
+    const human = await bodyAs<{ readonly id: string }>(
+      await call(base, "/v1/marks", { method: "POST", json: { text: "human", anchor: { x: 0, y: 0 } } }),
+    );
+    const token = await enrollAgent(base, ["read", "write"]);
+    const pinned = await call(base, "/v1/marks", {
+      method: "POST",
+      token,
+      json: { text: "axis clipped", target: { ref: { kind: "card", id: "a" } } },
+    });
+    expect(pinned.status).toBe(201);
+    const note = await bodyAs<{ readonly id: string }>(pinned);
+    expect(note).toMatchObject({ authorKind: "agent", target: { cardId: "a", w: 640 }, anchor: { x: 704, y: 204 } });
+    const floor = await call(base, "/v1/marks", {
+      method: "POST",
+      token,
+      json: { text: "aside", anchor: { x: 9, y: 9 } },
+    });
+    expect(await body(floor)).toMatchObject({ authorKind: "agent", target: { cardId: null, x: 9, y: 9 } });
+    const edit = { method: "PATCH", token, json: { text: "axis fixed" } } as const;
+    expect(await body(await call(base, `/v1/marks/${note.id}`, edit))).toMatchObject({ text: "axis fixed" });
+    expect((await call(base, `/v1/marks/${human.id}`, edit)).status).toBe(403);
+    expect((await call(base, `/v1/marks/${human.id}/resolve`, { method: "POST", token })).status).toBe(403);
+    const resolved = await call(base, `/v1/marks/${note.id}/resolve`, { method: "POST", token });
+    expect(await body(resolved)).toMatchObject({ status: "resolved" });
+    const humans = await bodyAs<{ readonly items: ReadonlyArray<{ readonly id: string }> }>(
+      await call(base, "/v1/marks?authorKind=human", { token }),
+    );
+    expect(humans.items.map((m) => m.id)).toEqual([human.id]);
+    expect((await call(base, "/v1/marks?authorKind=robot", { token })).status).toBe(400);
+  });
+
+  it("lays out callouts and highlights on POST /v1/canvas/annotate", async () => {
+    const { base } = await harness({ cards: [makeCard("a")] });
+    const token = await enrollAgent(base, ["read", "write"]);
+    const callout = await call(base, "/v1/canvas/annotate", {
+      method: "POST",
+      token,
+      json: { kind: "callout", target: { kind: "card", id: "a" }, text: "hot path" },
+    });
+    expect(callout.status).toBe(200);
+    expect(await body(callout)).toMatchObject({
+      annotation: { id: "an-1", kind: "callout", side: "right", shapeIds: ["an-1-label", "an-1-arrow"] },
+    });
+    const bad = await call(base, "/v1/canvas/annotate", {
+      method: "POST",
+      token,
+      json: { kind: "highlight", targets: [] },
+    });
+    expect(bad.status).toBe(400);
+    const readOnly = await enrollAgent(base, ["read"], "reader");
+    const denied = {
+      method: "POST",
+      token: readOnly,
+      json: { kind: "highlight", targets: [{ kind: "card", id: "a" }] },
+    };
+    expect((await call(base, "/v1/canvas/annotate", denied)).status).toBe(403);
   });
 
   it("deletes cards for humans with their edges: 200, 404 unknown, 403 agents", async () => {
@@ -880,7 +953,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(22);
+    expect(listed.result.tools).toHaveLength(27);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",

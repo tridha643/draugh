@@ -260,6 +260,12 @@ function toReply(v: unknown): { readonly instance: string; readonly body: string
   return v.instance && body ? { instance: v.instance, body } : undefined;
 }
 
+/** Agent sticky notes carry `authorKind: "agent"` and their author instance; human marks carry neither. */
+function agentAuthor(v: Loose): Pick<Mark, "authorKind" | "author"> {
+  if (v.authorKind !== "agent") return {};
+  return { authorKind: "agent", ...(typeof v.author === "string" && v.author ? { author: v.author } : {}) };
+}
+
 /** `cardId: null` (or `""`) with no `target.ref` is a free-floating sticky note. */
 export function toMark(v: unknown): Mark | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
@@ -278,6 +284,7 @@ export function toMark(v: unknown): Mark | null {
     targetRef: ref ?? undefined,
     ...(reply ? { reply } : {}),
     ...(element ? { element } : {}),
+    ...agentAuthor(v),
   };
 }
 
@@ -336,6 +343,7 @@ function toSectionAnchor(v: unknown): SectionAnchor | null {
     offsetY: v.offsetY as number,
     fallbackDocX: v.fallbackDocX as number,
     fallbackDocY: v.fallbackDocY as number,
+    ...ifNum("fitPadding", v.fitPadding),
   };
 }
 

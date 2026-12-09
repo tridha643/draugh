@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentBadge,
   arrowNoteSpot,
   clampNoteSize,
   clearNoteSpot,
@@ -250,5 +251,13 @@ describe("sticky notes in multi-selection", () => {
     expect(next.marks[2]).toBe(marks[2]);
     expect(resolveNotes(board, new Set())).toBe(board);
     expect(resolveNotes(board, new Set(["m3", "nope"]))).toBe(board);
+  });
+});
+
+describe("agent note badge", () => {
+  it("shows the agent name from its instance, or a generic label", () => {
+    expect(agentBadge("codex@vps-1")).toBe("codex");
+    expect(agentBadge(undefined)).toBe("agent");
+    expect(agentBadge("")).toBe("agent");
   });
 });
