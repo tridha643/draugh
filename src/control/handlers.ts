@@ -29,6 +29,7 @@ import { requireScope } from "./feedback.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
 import { ingestXPosts } from "./ingest.ts";
 import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
+import { readTrace, syncTrace } from "./trace.ts";
 
 export type DeskPorts = GitBoardStore | CaptureService | XHydrator | AuthStore | EventBus;
 
@@ -113,6 +114,8 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       readAnnotations: (query, caller) => run(readAnnotations(query, caller)),
       boardHistory: (query, caller) => run(getBoardHistory(query, caller)),
       restoreBoard: (req, caller) => run(restoreBoard(req, caller)),
+      readTrace: (query, caller) => run(readTrace(query, caller)),
+      syncTrace: (req, caller) => run(syncTrace(req, caller)),
       subscribeEvents: (since, caller, opts) =>
         Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller, opts?.includeSelf), context)),
       registerWebhook: (req, caller) => run(registerWebhook(req, caller)),

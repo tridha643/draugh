@@ -36,6 +36,7 @@ import type {
 } from "../types";
 import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from "../types";
 import { toSnapshots, type BoardSnapshot } from "./activity";
+import { toTraceSteps, type TraceStep } from "./trace";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, noteSizeWire, noteWire, type NoteSize } from "./notes";
@@ -84,7 +85,7 @@ export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): s
 type Loose = Record<string, unknown>;
 const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
 const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image"];
+const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image", "trace"];
 const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 
 const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null;
@@ -498,6 +499,7 @@ export const STREAM_EVENT_TYPES = [
   "board.restored",
   "viewport.focus",
   "workspace.updated",
+  "trace.updated",
 ];
 
 export interface FocusTarget {
@@ -812,6 +814,12 @@ export class DeskClient {
   async boardHistory(limit = 40): Promise<BoardSnapshot[] | null> {
     const out = await this.send(`/v1/board/history?limit=${limit}`, "GET");
     return isObj(out) ? toSnapshots(out.snapshots) : null;
+  }
+
+  /** `GET /v1/trace`: the board's newest agent trace steps, oldest first, or null when offline or rejected. */
+  async trace(limit = 500): Promise<TraceStep[] | null> {
+    const out = await this.send(`/v1/trace?limit=${limit}`, "GET");
+    return isObj(out) ? toTraceSteps(out.steps) : null;
   }
 
   /** Human-only `POST /v1/board/restore`: brings `targetSha` back as a new snapshot; null when offline or rejected. */

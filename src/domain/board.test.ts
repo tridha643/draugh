@@ -40,7 +40,7 @@ import {
 
 describe("domain/board", () => {
   it("locks the v1 vocabularies", () => {
-    expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "x-post", "image"]);
+    expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "x-post", "image", "trace"]);
     expect(HTML_KITS).toEqual(["issues", "slides"]);
     expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
     expect(SCOPES).toEqual(["read", "write", "ingest", "webhooks"]);
@@ -202,7 +202,15 @@ describe("domain/board", () => {
   });
 
   it("maps every card kind to its file extension", () => {
-    expect(CARD_KINDS.map(cardExtensionForKind)).toEqual(["html", "md", "diff", "glsl", "x.json", "image.json"]);
+    expect(CARD_KINDS.map(cardExtensionForKind)).toEqual([
+      "html",
+      "md",
+      "diff",
+      "glsl",
+      "x.json",
+      "image.json",
+      "trace.json",
+    ]);
   });
 
   it("decodes persisted board records and rejects malformed ones", () => {

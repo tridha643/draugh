@@ -58,6 +58,11 @@ describe("domain/limits", () => {
     expect(assetExtensionForMime("video/mp4; codecs=avc1")).toBe("mp4");
     expect(assetExtensionForMime("video/webm")).toBe("webm");
     expect(assetExtensionForMime("video/quicktime")).toBe("mov");
+    expect(assetExtensionForMime("application/json; charset=utf-8")).toBe("json");
+    expect(assetExtensionForMime("application/x-ndjson")).toBe("jsonl");
+    expect(assetExtensionForMime("application/jsonl")).toBe("jsonl");
+    expect(isSafeInlineMime("application/x-ndjson")).toBe(false);
+    expect(isSafeInlineMime("application/jsonl")).toBe(false);
     expect(assetExtensionForMime("image/svg+xml")).toBeNull();
     expect(assetBodyLimit("image/png")).toBe(MAX_BODY_BYTES);
     expect(assetBodyLimit("video/mp4")).toBe(MAX_VIDEO_ASSET_BYTES);

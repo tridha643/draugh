@@ -28,6 +28,7 @@ import {
   type DeskApiHandlers,
   apiError,
   httpStatusForError,
+  isEphemeralEvent,
   openApiDocument,
 } from "./api.ts";
 import { baseVersionOf } from "./board.ts";
@@ -65,6 +66,8 @@ const HANDLER_NAMES = [
   "restoreBoard",
   "mutateCanvas",
   "readAnnotations",
+  "readTrace",
+  "syncTrace",
 ] as const satisfies ReadonlyArray<keyof DeskApiHandlers>;
 const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)[number]> extends never ? true : false =
   true;
@@ -72,7 +75,7 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(31);
+    expect(new Set(HANDLER_NAMES).size).toBe(33);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -264,8 +267,10 @@ describe("domain/api", () => {
       "board.restored",
       "viewport.focus",
       "workspace.updated",
+      "trace.updated",
     ]);
     expect(LIST_MARK_STATUSES).toEqual(["open", "resolved", "all"]);
+    expect(DESK_EVENT_TYPES.filter((type) => isEphemeralEvent({ type }))).toEqual(["viewport.focus", "trace.updated"]);
   });
 
   it("documents every route in the OpenAPI 3.1 contract", () => {
@@ -302,6 +307,8 @@ describe("domain/api", () => {
       "GET /v1/annotations read",
       "GET /v1/board/history read",
       "POST /v1/board/restore human",
+      "GET /v1/trace read",
+      "POST /v1/trace write",
       "GET /v1/cards/{id} read",
       "PUT /v1/cards/{id} write",
       "DELETE /v1/cards/{id} human",
@@ -342,6 +349,9 @@ describe("domain/api", () => {
     expect(LLMS_TXT_CONTENT).toContain("If-Match");
     expect(LLMS_TXT_CONTENT).toContain("userFeedback[]");
     expect(LLMS_TXT_CONTENT).toContain("Only humans resolve marks");
+    expect(LLMS_TXT_CONTENT).toContain("POST /v1/trace {steps, source?}");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("- **`trace`** — an agent run you hand over as _data_");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("draugh install-hook");
   });
 
   it("ships the Sideshow design guide extended with Draugh's spatial and canvas additions", () => {

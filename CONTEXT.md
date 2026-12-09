@@ -1,7 +1,7 @@
 # Domain Glossary
 
 - **Board**: A local git-backed spatial workspace stored in `.board/`, containing cards, lineage edges, human red-pen marks, assets, and a monotonic `seq` event counter.
-- **Card**: A single-kind artifact (`"html" | "md" | "diff" | "shader" | "x-post" | "image"`) mapped 1:1 to `.board/cards/<id>.*`, positioned on the 2D floor by a `Frame` (`x, y, w, h, zIndex`) and versioned by SHA-256 `baseVersion` + git commits.
+- **Card**: A single-kind artifact (`"html" | "md" | "diff" | "shader" | "x-post" | "image" | "trace"`) mapped 1:1 to `.board/cards/<id>.*`, positioned on the 2D floor by a `Frame` (`x, y, w, h, zIndex`) and versioned by SHA-256 `baseVersion` + git commits.
 - **Mark**: A human-authored red-pen Excalidraw annotation (`perfect-freehand` crimson strokes, `roughjs` seeded shapes, and/or an `Instrument Sans` margin note `#m1`) layered above cards; agents acknowledge via `seen_by` (`seen | working | addressed`), while only humans resolve marks.
 - **Instance (`name@label`)**: Authenticated caller identity (`tri@mac` via Tailscale WhoIs for humans, or `codex@vps-1` via device-code bearer grant for agents).
 - **Delivered-Once `userFeedback[]`**: Per-instance watermark draining undelivered human marks once on every agent write/mutation response (`write_card`, `place_card`, `revert_card`, `ack_mark`) so agents see feedback without polling.
@@ -12,3 +12,7 @@
 - **Agent Primitive**: An agent-drawn canvas element from `canvas_draw` (`frame | rect | diamond | ellipse | line | arrow | text`), stored on the board as `agentPrimitives`, rendered in agent cobalt `#2f3cff`; human crimson is reserved for marks.
 - **Viewport Focus**: An ephemeral `viewport.focus` event from `focus_viewport` that glides connected browsers to a card or region; it is fanned out live but never logged, replayed, or counted in `seq`.
 - **Picked Element**: `MarkTarget.element` (`selector`, `tag`, `textSnippet`, `outerHtmlSnippet`) captured by the sandbox bridge's `desk:inspect` picker inside a live `/s/:id` card.
+- **Trace Step**: One unit of agent work (`kind`: `prompt | message | reasoning | tool`) with a one-line `title`, an expandable `detail`, and optional `timestamp`, `status` (`ok | error | running`), `tool`, `durationMs`, and the `cardId` it touched.
+- **Trace Card**: A `trace` card whose content is a `TraceDocument` (`title?`, inline `steps`, and/or an `assetUrl` to the full JSON / JSONL trace), rendered natively as expandable step rows with a Download action.
+- **Timeline**: The board-level feed of agent trace steps (`GET` / `POST /v1/trace`), kept in the uncommitted `trace.json` side file and shown in its own drawer. It is separate from git **Activity** (board snapshots), never moves `seq`, and announces changes with an ephemeral `trace.updated` event.
+- **Trace Sync**: `draugh trace-sync <transcript.jsonl>` parses a Claude Code transcript into trace steps and posts them to the Timeline keyed by `source` (the transcript file name), so a re-sync replaces that source's steps; `draugh install-hook` runs it from a Claude Code `Stop` hook.

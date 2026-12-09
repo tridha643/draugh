@@ -31,18 +31,28 @@ const ASSET_EXTENSION_BY_MIME: ReadonlyMap<string, string> = new Map([
 /** Media types `/a/:id` may serve `Content-Disposition: inline`; everything else is `attachment`. */
 export const SAFE_INLINE_ASSET_MIMES: ReadonlySet<string> = new Set(ASSET_EXTENSION_BY_MIME.keys());
 
-/** File extension (without dot) for a safe inline image or video MIME type, or `null` if unsupported. */
-export const assetExtensionForMime = (mime: string): string | null => {
-  const essence = mime
+/** Trace files a `trace` card's `assetUrl` points at; `/a/:id` only ever serves them as attachments. */
+const TRACE_ASSET_EXTENSION_BY_MIME: ReadonlyMap<string, string> = new Map([
+  ["application/json", "json"],
+  ["application/x-ndjson", "jsonl"],
+  ["application/jsonl", "jsonl"],
+]);
+
+const mimeEssence = (mime: string): string =>
+  mime
     .replace(/;[\s\S]*/, "")
     .trim()
     .toLowerCase();
-  return ASSET_EXTENSION_BY_MIME.get(essence) ?? null;
+
+/** File extension (without dot) for an uploadable image, video, or trace MIME type, or `null` if unsupported. */
+export const assetExtensionForMime = (mime: string): string | null => {
+  const essence = mimeEssence(mime);
+  return ASSET_EXTENSION_BY_MIME.get(essence) ?? TRACE_ASSET_EXTENSION_BY_MIME.get(essence) ?? null;
 };
 
 /** True when `mime` (parameters such as `; charset=` ignored) is a safe inline image or video type. */
-export const isSafeInlineMime = (mime: string): boolean => assetExtensionForMime(mime) !== null;
+export const isSafeInlineMime = (mime: string): boolean => SAFE_INLINE_ASSET_MIMES.has(mimeEssence(mime));
 
-/** Upload body ceiling for `POST /v1/assets`: 64 MiB for videos, 16 MiB for images. */
+/** Upload body ceiling for `POST /v1/assets`: 64 MiB for videos, 16 MiB for images and traces. */
 export const assetBodyLimit = (mime: string): number =>
   mime.startsWith("video/") ? MAX_VIDEO_ASSET_BYTES : MAX_BODY_BYTES;

@@ -35,6 +35,7 @@ import {
   ShapeId,
 } from "./board.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
+import type { ReadTraceQuery, SyncTraceRequest, TraceSyncView, TraceView } from "./trace.ts";
 import type {
   AnnotationsView,
   BoardListView,
@@ -379,10 +380,13 @@ export const DESK_EVENT_TYPES = [
   "board.restored",
   "viewport.focus",
   "workspace.updated",
+  "trace.updated",
 ] as const;
 
+const EPHEMERAL_EVENTS: ReadonlySet<string> = new Set(["viewport.focus", "trace.updated"]);
+
 /** Fanned out live but never logged, replayed, or counted in `seq`. */
-export const isEphemeralEvent = (event: { readonly type: string }): boolean => event.type === "viewport.focus";
+export const isEphemeralEvent = (event: { readonly type: string }): boolean => EPHEMERAL_EVENTS.has(event.type);
 
 /** `viewport.focus` payload: a card to frame, or a world-space region. */
 const FocusTarget = Schema.Struct({ cardId: Schema.NullOr(CardId), bounds: Schema.NullOr(FocusBounds) });
@@ -508,6 +512,9 @@ export interface DeskApiHandlers {
   readonly boardHistory: (query: BoardHistoryQuery, caller: Caller) => Promise<ReadonlyArray<BoardSnapshotSummary>>;
   /** Human-only. */
   readonly restoreBoard: (req: RestoreBoardRequest, caller: Caller) => Promise<BoardRestoreView>;
+  /** The board's agent trace for the Timeline, oldest first. */
+  readonly readTrace: (query: ReadTraceQuery, caller: Caller) => Promise<TraceView>;
+  readonly syncTrace: (req: SyncTraceRequest, caller: Caller) => Promise<TraceSyncView>;
   readonly subscribeEvents: (
     since: number,
     caller: Caller,
@@ -609,6 +616,10 @@ export const openApiDocument = (): OpenApiSpec => ({
     },
     "/v1/board/history": { get: op("read", "Board snapshots (git commits) newest first; ?limit= up to 100") },
     "/v1/board/restore": { post: op("human", "Restore the whole board to a snapshot in a new commit; agents get 403") },
+    "/v1/trace": {
+      get: op("read", "Board agent trace steps for the Timeline, oldest first; ?limit= newest N up to 2000"),
+      post: op("write", "Append agent trace steps; with source, replace the steps synced from that source"),
+    },
     "/v1/cards/{id}": {
       get: op("read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
       put: op("write", "Write a card with If-Match + Idempotency-Key (optional HTML kits: issues, slides)"),
@@ -641,13 +652,13 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/assets": {
       post: op(
         "write",
-        "Upload raw PNG, JPEG, GIF, WebP, AVIF image (<= 16 MiB) or MP4, WebM, MOV video (<= 64 MiB); returns the /a/{id} URL",
+        "Upload raw PNG, JPEG, GIF, WebP, AVIF image or JSON / JSONL trace (<= 16 MiB) or MP4, WebM, MOV video (<= 64 MiB); returns the /a/{id} URL",
       ),
     },
     "/a/{id}": {
       get: op(
         "read",
-        "Uploaded asset with HTTP Range support; images and videos inline, everything else attachment + nosniff",
+        "Uploaded asset with HTTP Range support; images and videos inline, everything else (traces included) attachment + nosniff",
       ),
     },
   },
@@ -678,10 +689,12 @@ ${UNTRUSTED_CONTENT_FENCE}
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards.
   - 409 conflict: re-read the card and retry with the current baseVersion.
-- Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
+- Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px; trace 520px wide, 120-720px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once.
 - POST /v1/assets accepts raw PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB) and MP4, WebM, MOV videos (<= 64 MiB), returning /a/{id}; embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
+- Trace cards: PUT /v1/cards/{id} with kind "trace" and JSON content {title?, steps:[{kind: prompt | message | reasoning | tool, title, detail?, status?: ok | error | running, tool?, timestamp?, durationMs?, cardId?}], assetUrl?} to show a run as expandable steps; assetUrl is an https URL or an uploaded /a/{id} JSON / JSONL trace (POST /v1/assets with Content-Type application/json or application/x-ndjson, <= 16 MiB).
+- POST /v1/trace {steps, source?} appends steps to the board's Timeline (the human's live agent-activity feed; newest 2000 kept); with source, a re-sync replaces that source's steps. GET /v1/trace?limit= reads it back. \`draugh install-hook\` wires a Claude Code Stop hook that syncs each transcript automatically.
 
 ## Boards
 - Every board route takes ?board=<boardId> (or X-Desk-Board); omitted means board "main".
@@ -727,13 +740,19 @@ and human red-pen marks. Each card has one primary \`kind\`:
 - **\`image\`** — an uploaded image (JSON metadata pointing at \`/a/<id>\`), rendered natively on
   the canvas. Reach for it to show a screenshot or a generated picture.
 - **\`x-post\`** — hydrated X posts, X Articles, or threads created by \`ingest_x_posts\`.
+- **\`trace\`** — an agent run you hand over as _data_: JSON \`{ title?, steps, assetUrl? }\`, rendered
+  natively as expandable step rows with status dots, a step count, and a Download action. Each step is
+  \`{ kind: "prompt" | "message" | "reasoning" | "tool", title, detail?, status?: "ok" | "error" |
+  "running", tool?, timestamp?, durationMs?, cardId? }\` (title <= 240 chars, detail <= 4000, at most
+  2000 steps kept inline). \`assetUrl\` points at the full JSON / JSONL trace: an \`https://\` URL or
+  an uploaded \`/a/<id>\` (see Uploads below). Reach for it to show what a run did, not to draw.
 - **\`shader\`** — GLSL shader source.
 
 Place related cards beside each other and link them with \`connect_cards\` (e.g. an \`html\`
 diagram connected to its \`diff\` code review). Omit \`frame.h\` (or pass \`heightMode: "auto"\`) so
 each card sizes its height to its content inside its envelope (defaults: \`md\` 560px wide,
 140–880px tall; \`diff\` 680px wide, 140–760px tall; \`html\` 640px wide, 160–1400px tall;
-\`x-post\` 440px wide; \`image\` longest side <= 560px). Read frames from \`board_snapshot\` before
+\`trace\` 520px wide, 120–720px tall; \`x-post\` 440px wide; \`image\` longest side <= 560px). Read frames from \`board_snapshot\` before
 placing siblings so auto-grown cards never overlap.
 
 ### Mermaid layout tips
@@ -775,13 +794,14 @@ flowchart TD
 Avoid one-screen maps that put every package/service in a single \`flowchart LR\` row; they will
 fit the width by shrinking the text.
 
-## Uploads (images and videos)
+## Uploads (images, videos, and traces)
 
 Push a binary asset once, reference it by its \`/a/<id>\` URL:
 
 \`\`\`
 POST /v1/assets   Content-Type: image/png | image/jpeg | image/gif | image/webp | image/avif   <= 16 MiB
 POST /v1/assets   Content-Type: video/mp4 | video/webm | video/quicktime                       <= 64 MiB
+POST /v1/assets   Content-Type: application/json | application/x-ndjson                         <= 16 MiB
 \`\`\`
 
 The response carries \`{ id, url: "/a/<id>.<ext>", mimeType, bytes }\`. Embed images as an
@@ -789,7 +809,8 @@ The response carries \`{ id, url: "/a/<id>.<ext>", mimeType, bytes }\`. Embed im
 (\`<img src="/a/<id>">\`). Embed recordings inside an \`html\` card with
 \`<video src="/a/<id>" controls playsinline>\` (and optional \`poster="/a/<thumb>"\`). The sandbox
 rewrites root-relative \`/a/\` URLs onto Draugh's main origin automatically, and \`GET /a/:id\`
-serves HTTP byte ranges for scrubbing.
+serves HTTP byte ranges for scrubbing. JSON and JSONL uploads are full trace files for a \`trace\`
+card's \`assetUrl\`; \`GET /a/:id\` only ever serves them as downloads.
 
 ## Publishing
 
@@ -797,7 +818,7 @@ Via MCP tools (preferred): \`board_snapshot\`, \`read_card\`, \`write_card\`, \`
 \`fork_card\`, \`card_history\`, \`revert_card\`, \`connect_cards\`, \`ingest_x_posts\`,
 \`list_projects\`, \`create_project\`, \`create_board\`, \`settle_board\`, \`focus_viewport\`.
 Via CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`,
-\`draugh guide\`. Via raw HTTP:
+\`draugh guide\`, \`draugh trace-sync <transcript.jsonl>\`, \`draugh install-hook\`. Via raw HTTP:
 
 \`\`\`
 GET  /v1/board                                  # metadata, frames, edges, open marks (no bodies)
@@ -806,7 +827,14 @@ PUT  /v1/cards/:id                              # If-Match: <baseVersion> (or If
 PATCH /v1/cards/:id/frame                       # move, resize, change zIndex, or replace edges
 POST /v1/cards/:id/fork                         # sibling variant placed to the right with a lineage edge
 POST /v1/cards/revert                           # restore an earlier git revision as a new commit
+GET  /v1/trace                                  # the board's Timeline steps (?limit= newest N)
+POST /v1/trace                                  # {steps, source?}: append to the Timeline, replacing source's steps
 \`\`\`
+
+The **Timeline** is the human's per-board feed of agent activity: prompts, replies, reasoning, and
+tool calls, with links to the cards each step touched (a step's \`cardId\`). It is separate from git
+activity and never moves \`seq\`. \`draugh install-hook\` adds a Claude Code Stop hook that runs
+\`draugh trace-sync --hook\` after every turn; \`draugh trace-sync <transcript.jsonl>\` syncs one by hand.
 
 Pass \`baseVersion: null\` (\`If-None-Match: *\`) to create a new card, or the \`baseVersion\` from
 \`read_card\` to revise an existing card — git history keeps every version. Always pass a fresh

@@ -340,7 +340,7 @@ const writeCardTool = defineBoardTool({
   name: "write_card",
   title: "Write card",
   description:
-    "Create or replace a card's content. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
+    "Create or replace a card's content. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px; trace 520px, 120-720px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
   hints: LOCAL_UPDATE,
   scope: "write",
   input: Schema.Struct({
@@ -348,7 +348,8 @@ const writeCardTool = defineBoardTool({
     id: CardIdArg,
     kind: PutCardRequest.fields.kind.annotate({ description: "Card kind; one primary artifact per card." }),
     content: PutCardRequest.fields.content.annotate({
-      description: "Full card body: HTML, Markdown, unified diff, GLSL, or JSON for x-post and image cards.",
+      description:
+        "Full card body: HTML, Markdown, unified diff, GLSL, or JSON for x-post, image, and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?}).",
     }),
     baseVersion: PutCardRequest.fields.baseVersion.annotate({
       description: "baseVersion from read_card for an update, or null to create a card that must not exist yet.",

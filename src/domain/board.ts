@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 
-export const CARD_KINDS = ["html", "md", "diff", "shader", "x-post", "image"] as const;
+export const CARD_KINDS = ["html", "md", "diff", "shader", "x-post", "image", "trace"] as const;
 export const CardKind = Schema.Literals(CARD_KINDS);
 export type CardKind = typeof CardKind.Type;
 
@@ -515,6 +515,7 @@ const CARD_EXTENSIONS = {
   shader: "glsl",
   "x-post": "x.json",
   image: "image.json",
+  trace: "trace.json",
 } satisfies Record<CardKind, string>;
 
 const FORK_SUFFIX_CHARS = 6;
@@ -529,5 +530,5 @@ export const forkCardId = (source: CardId, author: InstanceId, idempotencyKey: s
   return Schema.decodeSync(CardId)(`${stem}-${hash}`);
 };
 
-/** File extension for `.board/cards/<id>.<ext>`; image cards store asset metadata, not bytes. */
+/** File extension for `.board/cards/<id>.<ext>`; image cards store asset metadata, and trace cards a `TraceDocument`. */
 export const cardExtensionForKind = (kind: CardKind): string => CARD_EXTENSIONS[kind];

@@ -12,6 +12,7 @@ import {
   type ReactElement,
 } from "react";
 import { ActivityDrawer } from "./components/ActivityDrawer";
+import { TraceTimeline } from "./components/TraceTimeline";
 import { AgentWorkingLayer } from "./components/AgentWorking";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
@@ -187,6 +188,7 @@ import {
 import { ArtifactCard, LOD_ZOOM, contentHeights, currentCardScrollTop, resolveCardAnchor, scrollCard, watchCardAnchors } from "./primitives/ArtifactCard";
 import { CARD_SIZE_POLICY, fitToContent, isAutoFitKind, lockResizedHeights } from "./engine/sizing";
 import { ImageCard } from "./primitives/ImageCard";
+import { TraceCard } from "./primitives/TraceCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
@@ -716,6 +718,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const [editingFrame, setEditingFrame] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogMode | null>(null);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [hoverCardId, setHoverCardId] = useState<string | null>(null);
@@ -866,7 +869,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const chromeInsetsRef = useRef<ViewportInsets>({});
   chromeInsetsRef.current = {
     left: sidebarOpen && viewport.w > 760 ? SIDEBAR_INSET_PX : 0,
-    right: activityOpen && viewport.w > 760 ? ACTIVITY_INSET_PX : 0,
+    right: (activityOpen || timelineOpen) && viewport.w > 760 ? ACTIVITY_INSET_PX : 0,
   };
 
   const fitTo = useCallback(
@@ -1152,7 +1155,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         const el = e.target instanceof Element ? e.target : null;
         const cardEl = el?.closest<HTMLElement>(".card[data-card-id]");
         const cardId = cardEl?.dataset.cardId ?? null;
-        const reader = cardEl?.querySelector<HTMLElement>(".x-reader") ?? null;
+        const reader = cardEl?.querySelector<HTMLElement>(".x-reader, .trace-card__scroll") ?? null;
         const readerScrollable = reader !== null && reader.scrollHeight > reader.clientHeight + 1;
         const scrollable = Boolean(cardEl?.hasAttribute("data-overflow")) || readerScrollable;
         const focused = Boolean(cardEl?.hasAttribute("data-selected") || cardEl?.hasAttribute("data-engaged"));
@@ -1962,7 +1965,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (id && isDoubleTap(id)) {
       // Double-click engages a live artifact so its iframe receives pointer events until Esc / click away.
       const kind = board.cards.find((c) => c.id === id)?.kind;
-      if (kind !== "x-post" && kind !== "image") setEngaged(id);
+      if (kind !== "x-post" && kind !== "image" && kind !== "trace") setEngaged(id);
       return;
     }
     if (id) {
@@ -2914,6 +2917,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     [applyCamera, cancelFocusGlide],
   );
   const closeActivity = useCallback(() => setActivityOpen(false), []);
+  const closeTimeline = useCallback(() => setTimelineOpen(false), []);
+  const cardIdSet = useMemo(() => new Set(board.cards.map((c) => c.id)), [board.cards]);
   /** Restore from the Activity drawer: the board swaps in place, and the restore itself lands on top as a new snapshot. */
   const onRestoreSnapshot = useCallback(
     async (snapshot: BoardSnapshot) => {
@@ -3119,6 +3124,16 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                 />
               ) : card.kind === "image" ? (
                 <ImageCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} dimmed={dimOf(card.id)} />
+              ) : card.kind === "trace" ? (
+                <TraceCard
+                  key={card.id}
+                  card={card}
+                  rank={ranks.get(card.id) ?? 0}
+                  selected={selection.has(card.id)}
+                  dimmed={dimOf(card.id)}
+                  onExpand={setDiveId}
+                  onContentHeight={onContentHeight}
+                />
               ) : (
                 <ArtifactCard
                   key={card.id}
@@ -3248,10 +3263,29 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         aria-label="Activity"
         aria-expanded={activityOpen}
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => setActivityOpen((open) => !open)}
+        onClick={() => {
+          setTimelineOpen(false);
+          setActivityOpen((open) => !open);
+        }}
       >
         <Icon name="history" size={16} />
       </button>
+      <button
+        type="button"
+        className="activity-toggle timeline-toggle"
+        data-timeline-toggle=""
+        title="Agent timeline"
+        aria-label="Agent timeline"
+        aria-expanded={timelineOpen}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => {
+          setActivityOpen(false);
+          setTimelineOpen((open) => !open);
+        }}
+      >
+        <Icon name="timeline" size={16} />
+      </button>
+      {timelineOpen && <TraceTimeline client={state.client} rev={state.traceRev} cardIds={cardIdSet} onFocusCard={focusCard} onClose={closeTimeline} />}
       {activityOpen && <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} />}
       <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />
       {dialog && (

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { parseCliArgs, start } from "./main.ts";
@@ -40,6 +40,33 @@ const makeCli = (extraEnv: Record<string, string> = {}) => {
   return { root, env, run, file };
 };
 
+const transcriptLine = (role: string, content: unknown): string =>
+  JSON.stringify({ type: role, timestamp: "2026-01-01T00:00:00.000Z", message: { role, content } });
+
+const TRANSCRIPT = `${transcriptLine("user", "plan it")}\n${transcriptLine("assistant", "Done.")}\n`;
+
+interface Sent {
+  readonly url: string;
+  readonly method: string | undefined;
+  readonly headers: HeadersInit | undefined;
+  readonly body: { readonly steps: ReadonlyArray<{ readonly title: string }>; readonly source: string };
+}
+
+/** A fetch that records each request and answers every one with `reply`. */
+const recordingFetch = (reply: () => Response = () => Response.json({ added: 2, count: 2 })) => {
+  const sent: Array<Sent> = [];
+  const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    sent.push({
+      url: String(input),
+      method: init?.method,
+      headers: init?.headers,
+      body: JSON.parse(String(init?.body)),
+    });
+    return reply();
+  };
+  return { sent, fetchImpl };
+};
+
 const freePort = (): Promise<number> =>
   new Promise((done) => {
     const probe = createServer();
@@ -59,6 +86,14 @@ describe("main parseCliArgs", () => {
 
   it("records a trailing value flag with an empty value", () => {
     expect(parseCliArgs(["--since"]).values.get("since")).toBe("");
+  });
+
+  it("treats every boolean flag as valueless", () => {
+    const flags = ["json", "open", "raw", "threads", "hook", "user", "shared", "dry-run"];
+    const cli = parseCliArgs(flags.flatMap((flag) => [`--${flag}`, `after-${flag}`]));
+    expect([...cli.booleans]).toEqual(flags);
+    expect(cli.pos).toEqual(flags.map((flag) => `after-${flag}`));
+    expect(cli.values.size).toBe(0);
   });
 });
 
@@ -300,6 +335,15 @@ describe("main serve, enroll, auth, ack, watch", () => {
         });
         seen["approve"] = await approve;
         seen["enrolled"] = enrolled;
+        const transcript = cli.file("session-1.jsonl", TRANSCRIPT);
+        seen["traceSync"] = await cli.run(["trace-sync", transcript, "--board", "side"]);
+        seen["traceToken"] = await cli.run(["trace-sync", transcript, "--url", `${api}/`, "--token", enrolled.out]);
+        seen["traceBadToken"] = await cli.run(["trace-sync", transcript, "--token", "nope"]);
+        seen["traceHook"] = await cli.run(["trace-sync", "--hook", "--board", "side"], {
+          stdin: Readable.from([JSON.stringify({ transcript_path: transcript, cwd: "/elsewhere" })]),
+        });
+        seen["sideTrace"] = await (await fetch(`${api}/v1/trace?board=side`)).json();
+        seen["mainTrace"] = await (await fetch(`${api}/v1/trace`)).json();
         seen["list"] = await cli.run(["auth", "list"]);
         seen["revoke"] = await cli.run(["auth", "revoke", "bot@vps"]);
         seen["badAuth"] = await cli.run(["auth", "approve", "WRONG-CODE"]);
@@ -345,6 +389,17 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect((seen["badAuth"] as Run).code).toBe(1);
     expect((seen["badAuth"] as Run).err).toContain("not_found:");
 
+    expect(JSON.parse((seen["traceSync"] as Run).out)).toEqual({ added: 2, count: 2 });
+    expect(JSON.parse((seen["traceToken"] as Run).out)).toEqual({ added: 2, count: 2 });
+    expect(seen["traceBadToken"]).toMatchObject({ code: 1, err: expect.stringContaining("unauthorized:") });
+    expect(seen["traceHook"]).toEqual({ code: 0, out: "", err: "" });
+    const synced = [
+      { kind: "prompt", title: "plan it", timestamp: "2026-01-01T00:00:00.000Z", source: "session-1.jsonl" },
+      { kind: "message", title: "Done.", timestamp: "2026-01-01T00:00:00.000Z", source: "session-1.jsonl" },
+    ];
+    expect(seen["sideTrace"]).toEqual({ steps: synced, count: 2 });
+    expect(seen["mainTrace"]).toEqual({ steps: synced, count: 2 });
+
     const markId = (seen["mark"] as { id: string }).id;
     const marks = await cli.run(["marks", "--open"]);
     expect(marks.out).toContain(`${markId}  open  welcome  tighten this`);
@@ -376,9 +431,139 @@ describe("main serve, enroll, auth, ack, watch", () => {
 
   it("reports non-JSON HTTP failures by status and rejects unknown auth subcommands", async () => {
     const cli = makeCli();
-    const fetchImpl = async (): Promise<Response> => new Response("boom", { status: 502 });
+    const headers: Array<HeadersInit | undefined> = [];
+    const fetchImpl = async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      headers.push(init?.headers);
+      return new Response("boom", { status: 502 });
+    };
     expect((await cli.run(["auth", "list", "--url", "http://desk.invalid"], { fetchImpl })).err).toBe("HTTP 502");
+    expect(headers).toEqual([{}]);
     expect((await cli.run(["auth", "nuke"])).err).toContain("Usage: draugh auth list|approve <code>|revoke <instance>");
+  });
+});
+
+describe("main trace-sync", () => {
+  it("posts the transcript's newest 2000 steps to the board's trace, keyed by file name", async () => {
+    const cli = makeCli({ DESK_PORT: "4999" });
+    const { sent, fetchImpl } = recordingFetch();
+    const lines = Array.from({ length: 2001 }, (_, i) => transcriptLine("user", `p${i}`));
+    const big = cli.file("big.jsonl", lines.join("\n"));
+    const res = await cli.run(["trace-sync", big, "--url", "http://desk.invalid///", "--board", "a b"], { fetchImpl });
+    expect(res).toEqual({ code: 0, out: JSON.stringify({ added: 2, count: 2 }, null, 2), err: "" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      url: "http://desk.invalid/v1/trace?board=a%20b",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: { source: "big.jsonl" },
+    });
+    expect(sent[0]?.body.steps).toHaveLength(2000);
+    expect(sent[0]?.body.steps[0]?.title).toBe("p1");
+    await cli.run(["trace-sync", cli.file("s.jsonl", TRANSCRIPT), "--token", "tok"], { fetchImpl });
+    expect(sent[1]).toMatchObject({
+      url: "http://127.0.0.1:4999/v1/trace",
+      headers: { "content-type": "application/json", authorization: "Bearer tok" },
+      body: { source: "s.jsonl", steps: [{ title: "plan it" }, { title: "Done." }] },
+    });
+  });
+
+  it("fails loudly without a transcript, on a missing file, and on an HTTP error", async () => {
+    const cli = makeCli();
+    const { sent, fetchImpl } = recordingFetch(() => new Response("boom", { status: 502 }));
+    const usage = await cli.run(["trace-sync"], { fetchImpl });
+    expect(usage.code).toBe(1);
+    expect(usage.err).toContain(
+      "Usage: draugh trace-sync <transcript.jsonl> [--board id] [--url draugh-url] [--token token]",
+    );
+    const missing = await cli.run(["trace-sync", join(cli.root, "nope.jsonl")], { fetchImpl });
+    expect(missing).toMatchObject({ code: 1, err: expect.stringContaining("ENOENT") });
+    expect(sent).toEqual([]);
+    expect(await cli.run(["trace-sync", cli.file("s.jsonl", TRANSCRIPT)], { fetchImpl })).toEqual({
+      code: 1,
+      out: "",
+      err: "HTTP 502",
+    });
+  });
+
+  it("as a Stop hook syncs the transcript named on stdin and never surfaces a failure", async () => {
+    const cli = makeCli();
+    const transcript = cli.file("s.jsonl", TRANSCRIPT);
+    const hook = (stdin: string, fetchImpl: typeof fetch) =>
+      cli.run(["trace-sync", "--hook", "ignored.jsonl"], { stdin: Readable.from([stdin]), fetchImpl });
+    const ok = recordingFetch();
+    const quiet = { code: 0, out: "", err: "" };
+    const input = JSON.stringify({ session_id: "s", transcript_path: transcript, hook_event_name: "Stop" });
+    expect(await hook(input.slice(0, 20), ok.fetchImpl)).toEqual(quiet);
+    expect(ok.sent).toEqual([]);
+    const chunked = await cli.run(["trace-sync", "--hook"], {
+      stdin: Readable.from([input.slice(0, 20), input.slice(20)]),
+      fetchImpl: ok.fetchImpl,
+    });
+    expect(chunked).toEqual(quiet);
+    expect(ok.sent.map((req) => req.body.source)).toEqual(["s.jsonl"]);
+    const down = recordingFetch(() => new Response("boom", { status: 502 }));
+    expect(await hook(input, down.fetchImpl)).toEqual(quiet);
+    expect(down.sent).toHaveLength(1);
+    expect(await hook(JSON.stringify({ transcript_path: join(cli.root, "nope.jsonl") }), ok.fetchImpl)).toEqual(quiet);
+    expect(await hook("{}", ok.fetchImpl)).toEqual(quiet);
+    expect(ok.sent).toHaveLength(1);
+  });
+});
+
+describe("main install-hook", () => {
+  const COMMAND = `"${process.execPath}" "${join(import.meta.dirname, "main.ts")}" trace-sync --hook`;
+  const ENTRY = { hooks: [{ type: "command", command: COMMAND }] };
+
+  it("adds the Stop hook to project-local settings once, creating the file", async () => {
+    const cli = makeCli();
+    const path = join(cli.root, ".claude", "settings.local.json");
+    const settings = { hooks: { Stop: [ENTRY] } };
+    const first = await cli.run(["install-hook"], { cwd: cli.root, home: join(cli.root, "home") });
+    expect(first.code).toBe(0);
+    expect(JSON.parse(first.out)).toEqual({ path, status: "installed", dryRun: false, settings });
+    expect(readFileSync(path, "utf8")).toBe(`${JSON.stringify(settings, null, 2)}\n`);
+    writeFileSync(path, JSON.stringify(settings));
+    const again = await cli.run(["install-hook"], { cwd: cli.root, home: join(cli.root, "home") });
+    expect(JSON.parse(again.out)).toEqual({ path, status: "already-installed", dryRun: false, settings });
+    expect(readFileSync(path, "utf8")).toBe(JSON.stringify(settings));
+    expect(existsSync(join(cli.root, "home"))).toBe(false);
+  });
+
+  it("targets shared or user settings, keeps existing keys, and writes nothing on --dry-run", async () => {
+    const cli = makeCli();
+    const home = join(cli.root, "home", "deep");
+    const io = { cwd: cli.root, home };
+    const shared = join(cli.root, ".claude", "settings.json");
+    const dry = await cli.run(["install-hook", "--shared", "--dry-run"], io);
+    expect(JSON.parse(dry.out)).toMatchObject({ path: shared, status: "installed", dryRun: true });
+    expect(existsSync(shared)).toBe(false);
+    mkdirSync(join(cli.root, ".claude"));
+    writeFileSync(shared, JSON.stringify({ model: "opus", hooks: { PreToolUse: [] } }));
+    const merged = { model: "opus", hooks: { PreToolUse: [], Stop: [ENTRY] } };
+    expect(JSON.parse((await cli.run(["install-hook", "--shared"], io)).out)).toMatchObject({
+      path: shared,
+      settings: merged,
+    });
+    expect(JSON.parse(readFileSync(shared, "utf8"))).toEqual(merged);
+    const user = join(home, ".claude", "settings.json");
+    expect(JSON.parse((await cli.run(["install-hook", "--user", "--shared"], io)).out)).toMatchObject({ path: user });
+    expect(JSON.parse(readFileSync(user, "utf8"))).toEqual({ hooks: { Stop: [ENTRY] } });
+    expect(existsSync(join(cli.root, ".claude", "settings.local.json"))).toBe(false);
+  });
+
+  it("refuses to touch settings it cannot parse or merge into", async () => {
+    const cli = makeCli();
+    const io = { cwd: cli.root, home: cli.root };
+    const path = join(cli.root, ".claude", "settings.local.json");
+    mkdirSync(join(cli.root, ".claude"));
+    writeFileSync(path, "{not json");
+    expect((await cli.run(["install-hook"], io)).code).toBe(1);
+    expect(readFileSync(path, "utf8")).toBe("{not json");
+    writeFileSync(path, "[]");
+    const refused = await cli.run(["install-hook"], io);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain(`${path} is not a Claude Code settings object; fix it, then run install-hook again.`);
+    expect(readFileSync(path, "utf8")).toBe("[]");
   });
 });
 

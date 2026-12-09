@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
-import { hostname } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { homedir, hostname } from "node:os";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
 import { Context, Effect, Layer, ManagedRuntime, Option, Schema } from "effect";
 import { AuthStoreLayer } from "./adapters/auth/store.ts";
 import { CaptureServiceLayer } from "./adapters/chromium/capture.ts";
@@ -26,6 +27,9 @@ import { makeWorkspaceHandlers } from "./control/workspace.ts";
 import { AckMarkRequest, IngestXRequest, PutCardRequest, type Caller, type DeskApiHandlers } from "./domain/api.ts";
 import { InstanceId, SCOPES, Scope, parseCardId, parseMarkId, type CardId, type CardKind } from "./domain/board.ts";
 import { decodeDeskEnv, type DeskEnv } from "./domain/env.ts";
+import { installStopHook } from "./domain/hook.ts";
+import { MAX_TRACE_STEPS } from "./domain/trace.ts";
+import { parseClaudeTranscript } from "./domain/transcript.ts";
 import type { BoardListView, MarkSummaryView } from "./domain/views.ts";
 import type { BoardId, WorkspaceHandlers } from "./domain/workspace.ts";
 import type { AuthStore } from "./ports/auth.ts";
@@ -52,7 +56,10 @@ const USAGE = `Usage: draugh <command>
   put <card-id> <file> [-m msg]           Write a card [--kind] [--base] [--key]
   ingest <x-url-or-id...> [--threads]     Hydrate X posts onto the board
   ack <mark-id> [--commit sha] [msg]      Reply to a mark [--status seen|working|addressed]
-  watch [--since seq]                     Stream board events as NDJSON`;
+  watch [--since seq]                     Stream board events as NDJSON
+  trace-sync <transcript.jsonl>           Sync a Claude Code transcript to the running Draugh's Timeline
+                                          [--board id] [--url] [--token]; --hook reads Stop-hook JSON on stdin
+  install-hook [--user|--shared]          Add the trace-sync Stop hook to Claude Code settings [--dry-run]`;
 
 // ── argv ─────────────────────────────────────────────────────────────────────
 
@@ -62,7 +69,16 @@ interface ParsedCli {
   readonly pos: ReadonlyArray<string>;
 }
 
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["json", "open", "raw", "threads"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
+  "json",
+  "open",
+  "raw",
+  "threads",
+  "hook",
+  "user",
+  "shared",
+  "dry-run",
+]);
 const SHORT_FLAGS: ReadonlyMap<string, string> = new Map([["-m", "message"]]);
 
 const flagKey = (tok: string): string | null =>
@@ -110,6 +126,9 @@ interface CliIo {
   readonly launchd: LaunchdRuntime;
   readonly stdin: NodeJS.ReadableStream;
   readonly stdout: NodeJS.WritableStream;
+  /** `install-hook` writes project settings under `cwd` and user settings under `home`. */
+  readonly cwd: string;
+  readonly home: string;
   /** `watch` stops after the event that sees this aborted. */
   readonly signal: AbortSignal;
   /** `serve` keeps both servers up until this settles. */
@@ -385,10 +404,14 @@ const requestJson = async <S extends Schema.Decoder<unknown>>(
   schema: S,
   url: string,
   body?: unknown,
+  token?: string,
 ): Promise<S["Type"]> => {
   const res = await io.fetchImpl(url, {
     method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? {} : { "content-type": "application/json" },
+    headers: {
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    },
     body: body === undefined ? null : JSON.stringify(body),
   });
   const payload: unknown = await res.json().catch(() => null);
@@ -468,6 +491,62 @@ const auth = async (ctx: LocalCtx): Promise<number> => {
   return run(ctx, ctx.cli.values.get("url") ?? originOf(ctx.env.host, ctx.env.port));
 };
 
+// ── trace ────────────────────────────────────────────────────────────────────
+
+const TraceSynced = Schema.Struct({ added: Schema.Number, count: Schema.Number });
+
+/** The trace lives in the daemon's memory, so a sync goes through `POST /v1/trace`; re-syncs replace by file name. */
+const syncTranscript = ({ cli, io, env }: LocalCtx, path: string): Promise<typeof TraceSynced.Type> => {
+  const steps = parseClaudeTranscript(readFileSync(path, "utf8")).slice(-MAX_TRACE_STEPS);
+  const base = (cli.values.get("url") ?? originOf(env.host, env.port)).replace(/\/+$/, "");
+  const board = cli.values.get("board");
+  const url = `${base}/v1/trace${board === undefined ? "" : `?board=${encodeURIComponent(board)}`}`;
+  return requestJson(io, TraceSynced, url, { steps, source: basename(path) }, cli.values.get("token"));
+};
+
+const StopHookInput = Schema.fromJsonString(Schema.Struct({ transcript_path: Schema.String }));
+
+const syncFromHook = async (ctx: LocalCtx): Promise<void> => {
+  const input = Schema.decodeUnknownSync(StopHookInput)(await text(ctx.io.stdin));
+  await syncTranscript(ctx, input.transcript_path);
+};
+
+/** As a Claude Code Stop hook (`--hook`) a failed sync must never surface: no output, exit 0. */
+const traceSync = async (ctx: LocalCtx): Promise<number> => {
+  if (ctx.cli.booleans.has("hook")) {
+    await syncFromHook(ctx).catch(() => null);
+    return 0;
+  }
+  const path = ctx.cli.pos[0];
+  if (path === undefined) {
+    throw usageError("Usage: draugh trace-sync <transcript.jsonl> [--board id] [--url draugh-url] [--token token]");
+  }
+  return printJson(ctx.io, await syncTranscript(ctx, path));
+};
+
+/** Project-local by default; `--shared` is the committed project file and `--user` every project's. */
+const hookSettingsPath = ({ cli, io }: LocalCtx): string => {
+  if (cli.booleans.has("user")) return join(io.home, ".claude", "settings.json");
+  return join(io.cwd, ".claude", cli.booleans.has("shared") ? "settings.json" : "settings.local.json");
+};
+
+const installHook = async (ctx: LocalCtx): Promise<number> => {
+  const path = hookSettingsPath(ctx);
+  const current = existsSync(path)
+    ? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(path, "utf8"))
+    : {};
+  const command = `"${process.execPath}" "${join(PROJECT_ROOT, "src", "main.ts")}" trace-sync --hook`;
+  const { settings, status } = Option.getOrThrowWith(installStopHook(current, command), () =>
+    usageError(`${path} is not a Claude Code settings object; fix it, then run install-hook again.`),
+  );
+  const dryRun = ctx.cli.booleans.has("dry-run");
+  if (status === "installed" && !dryRun) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+  }
+  return printJson(ctx.io, { path, status, dryRun, settings });
+};
+
 // ── daemon ───────────────────────────────────────────────────────────────────
 
 const DAEMON_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => string> = new Map([
@@ -521,6 +600,8 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
   ["daemon", daemon],
   ["enroll", enroll],
   ["auth", auth],
+  ["trace-sync", traceSync],
+  ["install-hook", installHook],
   ["serve", withRuntime(serve)],
   ["mcp", withRuntime(mcp)],
   ["test", withRuntime(sendTestCard)],
@@ -563,6 +644,8 @@ const processIo = (): CliIo => ({
   launchd: {},
   stdin: process.stdin,
   stdout: process.stdout,
+  cwd: process.cwd(),
+  home: homedir(),
   signal: new AbortController().signal,
   untilShutdown: waitForSignal,
 });

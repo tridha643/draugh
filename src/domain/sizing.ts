@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
 import type { CardKind, Frame, HeightMode } from "./board.ts";
+import { parseTraceContent } from "./trace.ts";
 
 /**
  * Per-kind card size envelope. `w` is the default width; `mode` is the height mode a card gets when its writer
@@ -19,6 +20,7 @@ export const CARD_SIZE_POLICY = {
   html: { w: 640, seedH: 400, minH: 160, maxH: 1400, mode: "auto" },
   "x-post": { w: 440, seedH: 300, minH: 180, maxH: 680, mode: "fixed" },
   image: { w: 560, seedH: 420, minH: 48, maxH: 560, mode: "fixed" },
+  trace: { w: 520, seedH: 320, minH: 120, maxH: 720, mode: "auto" },
   shader: { w: 520, seedH: 360, minH: 360, maxH: 360, mode: "fixed" },
 } as const satisfies Record<CardKind, SizePolicy>;
 
@@ -58,13 +60,17 @@ const estimateDiff = (content: string): number => {
   return lines.length * 21 + files * 40 + 32;
 };
 
+/** Trace cards: 64px of header and padding around one 36px row per inline step. */
+const estimateTrace = (content: string): number => parseTraceContent(content).steps.length * 36 + 64;
+
 /**
  * Deterministic seed height for a card no browser has measured yet, so the first paint and headless PNGs
- * start near the true height. Markdown and diffs estimate from their text; other kinds use the seed.
+ * start near the true height. Markdown, diffs, and traces estimate from their content; other kinds use the seed.
  */
 export const estimateInitialHeight = (kind: CardKind, content: string, w: number): number => {
   if (kind === "md") return clampAutoHeight(kind, estimateMarkdown(content, w));
   if (kind === "diff") return clampAutoHeight(kind, estimateDiff(content));
+  if (kind === "trace") return clampAutoHeight(kind, estimateTrace(content));
   return CARD_SIZE_POLICY[kind].seedH;
 };
 

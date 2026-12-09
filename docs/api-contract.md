@@ -14,7 +14,7 @@ Synthesized from three proven references:
    - **Non-blocking cursor drain (`list_marks?since=<seq>`):** Quick checkpoint check between turns (never blocks inside MCP tool calls).
    - **Optional tailnet HMAC webhooks:** Push `mark.created` to remote tailnet agents.
 4. **Sideshow Design Guide + Kit (no blocking linter):** `GET /guide` and `get_design_guide` serve the Sideshow authoring guide extended with Draugh's spatial canvas, tree layout, and red-pen review additions; the `/s/:id` sandbox and Chromium capture inject Sideshow's semantic `--color-*` tokens, built-in SVG/form kit, and optional opt-in kits (`issues`, `slides`) across all four live palettes without blocking writes.
-5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean).
+5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image" | "trace"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean).
 
 ---
 
@@ -82,9 +82,11 @@ Domain records never serialize raw over HTTP or MCP. Every endpoint projects thr
 | `MAX_TITLE_CHARS` | `500` chars | `400 bad_request` |
 | `PART_TEXT_CAP` | `8_000` chars (default MCP `read_card` view) | Truncates cleanly with `truncated: true` |
 | `MAX_HOLD_CONNECTIONS` | `32` concurrent held SSE + enroll long-polls | `503 unavailable` (`Retry-After: 5`) |
+| `MAX_TRACE_STEPS` | `2000` steps per `POST /v1/trace` and kept per board (`title` ≤ 240 chars, `detail` ≤ 4000) | `400 bad_request`; older steps roll off |
 
 **Asset serving (`/a/:id`):**
 - Only safe raster images (`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`) receive `Content-Disposition: inline`.
+- JSON and JSONL trace uploads (`application/json`, `application/x-ndjson`, `application/jsonl`) are stored for a `trace` card's `assetUrl` and only ever served as downloads.
 - SVGs, HTML, JSON, JS, and all other media types are forced to `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff` so visiting `/a/:id` top-level can never execute uploaded scripts same-origin.
 
 ### D. Sandboxed `/s/:id` Iframe Contract (`src/adapters/http/sandbox.ts`)
@@ -127,6 +129,8 @@ export interface DeskApiHandlers {
   readonly getMarkCropPng: (id: MarkId) => Promise<Uint8Array | null>;
   readonly ackMark: (id: MarkId, req: AckMarkRequest, caller: Caller) => Promise<AckMarkResponse | null>;
   readonly resolveMark: (id: MarkId, caller: Caller) => Promise<MarkSummaryView | null>; // human-only
+  readonly readTrace: (query: ReadTraceQuery, caller: Caller) => Promise<TraceView>;
+  readonly syncTrace: (req: SyncTraceRequest, caller: Caller) => Promise<TraceSyncView>;
   readonly subscribeEvents: (since: number, caller: Caller) => AsyncIterable<DeskEvent>;
   readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookRecord>;
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
@@ -172,6 +176,8 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `PATCH /v1/cards/:id/frame` | `write` | Partial layout update (`x, y, w, h, status, edges`) pushed via SSE + returns `cardWriteView` + `userFeedback[]` |
 | `GET /v1/cards/:id/history` | `read` | Git revisions (`v1`, `v2`, `v3`) with commit SHAs & timestamps |
 | `POST /v1/cards/revert` | `write` | Idempotent revert `{ cardId, targetSha }` with `Idempotency-Key` + piggybacked `userFeedback[]` |
+| `GET /v1/trace?limit=<n>` | `read` | Board agent trace for the Timeline: `{ steps, count }`, newest `limit` steps (default 200, max 2000) oldest first |
+| `POST /v1/trace` | `write` | `{ steps, source? }` appends trace steps (`kind`, `title`, `detail?`, `timestamp?`, `status?`, `tool?`, `durationMs?`, `cardId?`); with `source`, replaces the steps synced from that source. Stored in the uncommitted `trace.json` side file, never moves `seq`, fans out an ephemeral `trace.updated` → `{ added, count }` |
 | `POST /v1/ingest/x` | `ingest` | Hydrate `x.com` status/article/thread via FxTwitter v2 + fallbacks, cache `.board/cards/<id>.x.json`, place card |
 | `GET /v1/marks?status=open&since=<seq>` | `read` | Open red-pen marks, targets, anchors, `seenBy`, `replies`, `nextSeq` |
 | `GET /v1/marks/:id/crop.png` | `read` | Composite 2× PNG of human crimson strokes over target card |
@@ -179,7 +185,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/marks/:id/resolve` | **Human** (WhoIs) | Resolve mark (`403 forbidden` for agent tokens) |
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
 | `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
-| `POST /v1/assets` | `write` | Upload raw raster bytes (`Content-Type` PNG, JPEG, GIF, WebP, or AVIF, ≤ `MAX_BODY_BYTES`); `201 { id, url: "/a/<id>.<ext>", mimeType, bytes }` |
+| `POST /v1/assets` | `write` | Upload raw raster bytes (`Content-Type` PNG, JPEG, GIF, WebP, or AVIF) or a JSON / JSONL trace file (≤ `MAX_BODY_BYTES`); `201 { id, url: "/a/<id>.<ext>", mimeType, bytes }` |
 | `GET /a/:id` | `read` | Uploaded asset serving (raster images `inline`; SVG/HTML/JSON forced `attachment` + `nosniff`) |
 | `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST`, palette CSS, oscillation-guarded bridge) |
 
@@ -230,4 +236,7 @@ desk put <card-id> <file> [-m msg]             # Git commit + prints piggybacked
 desk ingest <x-url-or-id...> [--threads]       # FxTwitter v2 hydrate + place on board
 desk ack <mark-id> [--commit sha] [msg]        # Record seen_by + reply
 desk watch [--since seq] [--exec cmd]          # SSE cursor loop
+desk trace-sync <transcript.jsonl>             # Parse a Claude Code transcript and POST /v1/trace on the running daemon
+                                               #   [--board id] [--url] [--token]; --hook reads Stop-hook JSON on stdin, never fails
+desk install-hook [--user|--shared] [--dry-run] # Merge the trace-sync Stop hook into Claude Code settings (default .claude/settings.local.json)
 ```

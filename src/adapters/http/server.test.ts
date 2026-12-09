@@ -1032,6 +1032,23 @@ describe("adapters/http/server assets and static UI", () => {
     expect(jpeg.url).toMatch(/\.jpeg$/);
   });
 
+  it("stores uploaded JSON and JSONL traces and serves them back as attachments", async () => {
+    const { base } = await harness({ assetsDir: mkdtempSync(join(tmpdir(), "desk-trace-uploads-")) });
+    for (const [mimeType, ext, served] of [
+      ["application/json", "json", "application/json; charset=utf-8"],
+      ["application/x-ndjson", "jsonl", "application/x-ndjson; charset=utf-8"],
+    ] as const) {
+      const res = await call(base, "/v1/assets", { method: "POST", headers: { "content-type": mimeType }, body: "{}" });
+      expect(res.status).toBe(201);
+      const out = await bodyAs<{ id: string; url: string }>(res);
+      expect(out.url).toBe(`/a/${out.id}.${ext}`);
+      const download = await call(base, out.url);
+      expect(download.headers.get("content-type")).toBe(served);
+      expect(download.headers.get("content-disposition")).toBe(`attachment; filename="${out.id}.${ext}"`);
+      expect(await download.text()).toBe("{}");
+    }
+  });
+
   it("stores uploaded MP4, WebM, and MOV videos and serves them inline up to the video ceiling", async () => {
     const uploads = mkdtempSync(join(tmpdir(), "desk-video-uploads-"));
     const { base } = await harness({ assetsDir: uploads });
@@ -1101,7 +1118,7 @@ describe("adapters/http/server assets and static UI", () => {
     expect(await bodyAs<ErrorBody>(svg)).toMatchObject({
       error: {
         code: "bad_request",
-        message: "upload a PNG, JPEG, GIF, WebP, AVIF image or MP4, WebM, MOV video",
+        message: "upload a PNG, JPEG, GIF, WebP, AVIF image, MP4, WebM, MOV video, or JSON / JSONL trace",
         issues: [{ path: "content-type", message: "unsupported asset type 'image/svg+xml'" }],
       },
     });
@@ -1229,6 +1246,36 @@ describe("adapters/http/server workspace and boards", () => {
         { id: "retry-flow", cardCount: 2 },
       ],
     });
+  });
+
+  it("reads and syncs the board trace per board, scoped to read and write", async () => {
+    const { base } = await harness();
+    await createRetryFlow(base);
+    const steps = [
+      { kind: "prompt", title: "plan it" },
+      { kind: "tool", title: "Bash ls", status: "ok" },
+    ];
+    const sync = (path: string, init: CallInit = {}) =>
+      call(base, path, { method: "POST", json: { steps, source: "t1.jsonl" }, ...init });
+    expect(await body(await sync("/v1/trace?board=retry-flow"))).toEqual({ added: 2, count: 2 });
+    expect(await body(await sync("/v1/trace?board=retry-flow"))).toEqual({ added: 2, count: 2 });
+    const stamped = steps.map((step) => ({ ...step, source: "t1.jsonl" }));
+    expect(await body(await call(base, "/v1/trace?board=retry-flow"))).toEqual({ steps: stamped, count: 2 });
+    expect(await body(await call(base, "/v1/trace?board=retry-flow&limit=1"))).toEqual({
+      steps: stamped.slice(1),
+      count: 2,
+    });
+    expect(await body(await call(base, "/v1/trace"))).toEqual({ steps: [], count: 0 });
+    const badLimit = await call(base, "/v1/trace?limit=0");
+    expect(badLimit.status).toBe(400);
+    expect((await bodyAs<ErrorBody>(badLimit)).error.message).toBe("trace query failed validation");
+    expect((await sync("/v1/trace", { json: { steps: [{ kind: "note", title: "x" }] } })).status).toBe(400);
+    const reader = await enrollAgent(base, ["read"]);
+    expect((await call(base, "/v1/trace", { token: reader })).status).toBe(200);
+    expect((await sync("/v1/trace", { token: reader })).status).toBe(403);
+    const writer = await enrollAgent(base, ["write"], "writer");
+    expect((await sync("/v1/trace", { token: writer })).status).toBe(200);
+    expect((await call(base, "/v1/trace", { token: writer })).status).toBe(403);
   });
 
   it("lists board snapshots and restores one per board, human-only", async () => {
