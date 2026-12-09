@@ -3,7 +3,10 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it } from "vitest";
+import { humanCaller, makeCard, makeEvent, makeMark, mid, pid } from "../test/fakes.ts";
+import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { baseVersionOf } from "./domain/board.ts";
 import { parseCliArgs, start } from "./main.ts";
@@ -781,6 +784,105 @@ describe("main env flags", () => {
     mkdirSync(cli.env.DESK_BOARD_DIR, { recursive: true });
     await cli.run(["test"]);
     expect(existsSync(join(cli.env.DESK_BOARD_DIR, "cards"))).toBe(true);
+  });
+});
+
+describe("main channel", () => {
+  const closers: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    for (const close of closers.splice(0)) await close();
+  });
+
+  /** Runs `draugh channel` against a live Draugh, sends `requests`, and collects `expected` output lines. */
+  const runChannel = async (
+    argv: ReadonlyArray<string>,
+    env: Record<string, string>,
+    requests: ReadonlyArray<unknown>,
+    expected: number,
+  ) => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const lines: Array<Record<string, unknown>> = [];
+    const collected = new Promise<void>((done) => {
+      let buffer = "";
+      stdout.on("data", (chunk: Buffer) => {
+        buffer += chunk.toString("utf8");
+        const parts = buffer.split("\n");
+        buffer = parts.pop() ?? "";
+        lines.push(...parts.map((line) => JSON.parse(line)));
+        if (lines.length >= expected) done();
+      });
+    });
+    const running = makeCli(env).run(["channel", ...argv], { stdin, stdout });
+    for (const request of requests) stdin.write(`${JSON.stringify(request)}\n`);
+    await collected;
+    stdin.end();
+    return { run: await running, lines };
+  };
+
+  const draugh = async () => {
+    const mark = makeMark("m1", { seq: 2, text: "fix the hero", target: { cardId: null, x: 0, y: 0, w: 1, h: 1 } });
+    const server = await startDraugh({ cards: [makeCard("hero", { seq: 1 })], marks: [mark] });
+    closers.push(server.close);
+    await Effect.runPromise(
+      server.bus.shape.publish(
+        makeEvent(2, {
+          type: "review.submitted",
+          instance: humanCaller.instance,
+          cardId: null,
+          markId: mark.id,
+          markIds: [mark.id],
+        }),
+      ),
+    );
+    return server;
+  };
+
+  const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: {} };
+  const ping = { jsonrpc: "2.0", id: 2, method: "ping" };
+
+  it("bridges stdio MCP to --url and replays human marks after --since until stdin ends", async () => {
+    const { base } = await draugh();
+    const { run, lines } = await runChannel(["--url", `${base}/`, "--since", "0"], {}, [initialize, ping], 3);
+    expect(run.code).toBe(0);
+    const byId = new Map(lines.map((line) => [line["id"], line]));
+    expect(byId.get(1)).toMatchObject({ result: { capabilities: { experimental: { "claude/channel": {} } } } });
+    expect(byId.get(2)).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+    const notice = lines.find((line) => line["method"] === "notifications/claude/channel");
+    expect(notice).toMatchObject({ params: { meta: { mark_id: "m1", board_id: "main" } } });
+    expect(JSON.stringify(notice)).toContain("fix the hero");
+  });
+
+  it("falls back to DRAUGH_URL, then the local daemon origin, and sends --token or DRAUGH_TOKEN", async () => {
+    const { base } = await draugh();
+    const port = new URL(base).port;
+    const closed = String(await freePort());
+    const viaEnv = await runChannel([], { DRAUGH_URL: base, DRAUGH_TOKEN: "nope", DESK_PORT: closed }, [ping], 1);
+    expect(viaEnv.lines[0]).toMatchObject({ error: { message: expect.stringContaining("invalid or revoked") } });
+    const viaFlag = await runChannel(["--token", "nope"], { DESK_PORT: port }, [ping], 1);
+    expect(viaFlag.lines[0]).toMatchObject({ error: { message: expect.stringContaining("invalid or revoked") } });
+    const local = await runChannel(["--board", "main"], { DESK_PORT: port }, [ping], 1);
+    expect(local.lines[0]).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+  });
+
+  it("follows the --board it is given", async () => {
+    const { base, workspace, workspaceStore } = await draugh();
+    const side = await workspace.createBoard({ projectId: pid("default"), name: "Side" }, humanCaller);
+    const event = makeEvent(1, {
+      type: "review.submitted",
+      instance: humanCaller.instance,
+      cardId: null,
+      markId: mid("m5"),
+      markIds: [mid("m5")],
+    });
+    await Effect.runPromise(workspaceStore.boards.get(side.id)?.bus.publish(event) ?? Effect.void);
+    const { lines } = await runChannel(["--url", base, "--board", "side", "--since", "0"], {}, [], 1);
+    expect(lines[0]).toMatchObject({ params: { meta: { board_id: "side", mark_id: "m5" } } });
+  });
+
+  it("rejects a malformed --board", async () => {
+    const result = await makeCli().run(["channel", "--board", "Not A Board"]);
+    expect(result).toMatchObject({ code: 1, err: expect.stringContaining("Not a valid board id: Not A Board") });
   });
 });
 

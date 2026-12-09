@@ -314,4 +314,11 @@ describe("domain/views", () => {
       expect(annotationsView(board, { cardId: cid("c") }).edges).toEqual(board.edges.slice(1));
     });
   });
+
+  it("includes submittedAt on markSummaryView only when present", () => {
+    expect("submittedAt" in markSummaryView(makeMark("m1"))).toBe(false);
+    expect(markSummaryView(makeMark("m1", { submittedAt: "2026-01-15T12:00:00.000Z" })).submittedAt).toBe(
+      "2026-01-15T12:00:00.000Z",
+    );
+  });
 });

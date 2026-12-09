@@ -24,6 +24,8 @@ interface EventSubject {
   readonly seq: number;
   readonly cardId: CardId | null;
   readonly markId: MarkId | null;
+  readonly markIds?: ReadonlyArray<MarkId>;
+  readonly message?: string;
 }
 
 export const publishEvent = Effect.fn(function* (type: DeskEvent["type"], caller: Caller, subject: EventSubject) {

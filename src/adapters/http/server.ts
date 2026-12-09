@@ -31,6 +31,7 @@ import {
   RevokeRequest,
   SetCanvasRequest,
   SetPaletteRequest,
+  SubmitFeedbackRequest,
   UpdateMarkRequest,
   httpStatusForError,
   openApiDocument,
@@ -867,6 +868,9 @@ const resolveMark = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, orNotFound(await ctx.handlers.resolveMark(id, ctx.caller), `mark ${id} not found`));
 };
 
+const submitFeedback = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.handlers.submitFeedback(await readDecoded(ctx, SubmitFeedbackRequest), ctx.caller));
+
 const setPalette = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.handlers.setPalette(await readDecoded(ctx, SetPaletteRequest), ctx.caller));
 
@@ -1359,6 +1363,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("PATCH", "/v1/marks/:id", "write", updateMark),
   authed("POST", "/v1/marks/:id/resolve", "write", resolveMark),
   authed("POST", "/v1/marks/:id/reply", "write", replyMark),
+  authed("POST", "/v1/feedback/submit", "human", submitFeedback),
   authed("POST", "/v1/ingest/x", "ingest", ingestX),
   authed("POST", "/v1/webhooks", "webhooks", registerWebhook),
   authed("DELETE", "/v1/webhooks/:id", "webhooks", deleteWebhook),

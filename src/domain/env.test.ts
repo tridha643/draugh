@@ -11,6 +11,7 @@ describe("domain/env", () => {
       tailnetOnly: true,
       webDistDir: "/srv/desk/web/dist",
       xProfileDir: null,
+      webhookAllowedHosts: new Set(),
       publicRead: "off",
       basePath: "",
     });
@@ -34,6 +35,7 @@ describe("domain/env", () => {
         DESK_TAILNET_ONLY: "0",
         DESK_WEB_DIST_DIR: "/opt/web",
         DESK_X_PROFILE_DIR: "/opt/x",
+        DESK_WEBHOOK_ALLOWED_HOSTS: " Hooks.Grok.example , ,api.cursor.example",
         DESK_PUBLIC_READ: "board",
         DESK_BASE_PATH: "draugh/",
       },
@@ -47,6 +49,7 @@ describe("domain/env", () => {
       tailnetOnly: false,
       webDistDir: "/opt/web",
       xProfileDir: "/opt/x",
+      webhookAllowedHosts: new Set(["hooks.grok.example", "api.cursor.example"]),
       publicRead: "board",
       basePath: "/draugh",
     });

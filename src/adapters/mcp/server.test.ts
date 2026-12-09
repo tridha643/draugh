@@ -18,6 +18,7 @@ import {
   MCP_PROTOCOL_VERSION,
   TOOL_LIST,
   handleMcpLine,
+  handleMcpLineJson,
   handleMcpPayload,
   localMcpHandler,
   runStdioMcp,
@@ -49,7 +50,11 @@ describe("adapters/mcp/server handleMcpPayload", () => {
     const res = await rpc("initialize", { protocolVersion: "2025-03-26" });
     expect(res?.result).toEqual({
       protocolVersion: "2025-03-26",
-      capabilities: { tools: { listChanged: false } },
+      capabilities: {
+        tools: { listChanged: false },
+        extensions: { "io.modelcontextprotocol/events": {} },
+        experimental: { "io.modelcontextprotocol/events": {} },
+      },
       serverInfo: { name: "desk", title: "Draugh", version: "1.0.0" },
       instructions: SERVER_INSTRUCTIONS,
     });
@@ -124,6 +129,16 @@ describe("adapters/mcp/server handleMcpLine", () => {
       result: {},
     });
   });
+
+  it("reports unknown methods on the pre-serialized path and stays silent for unknown notifications", async () => {
+    const unknown = await handleMcpLineJson('{"jsonrpc":"2.0","id":5,"method":"nope"}', workspace, agentCaller);
+    expect(JSON.parse(unknown ?? "")).toEqual({
+      jsonrpc: "2.0",
+      id: 5,
+      error: { code: -32601, message: "Method not found: nope" },
+    });
+    expect(await handleMcpLineJson('{"jsonrpc":"2.0","method":"nope"}', workspace, agentCaller)).toBeNull();
+  });
 });
 
 describe("adapters/mcp/server runStdioMcp", () => {
@@ -132,9 +147,15 @@ describe("adapters/mcp/server runStdioMcp", () => {
     const output = new PassThrough();
     output.setEncoding("utf8");
     runStdioMcp(localMcpHandler(workspace, agentCaller), input, output);
-    input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":7,');
+    input.write('\n  \n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":7,');
     input.write('"method":"ping"}\n\n');
     const [line] = await once(output, "data");
     expect(JSON.parse(String(line))).toEqual({ jsonrpc: "2.0", id: 7, result: {} });
+    const utf8 = Buffer.from('{"jsonrpc":"2.0","id":"😀","method":"ping"}\n', "utf8");
+    const split = utf8.indexOf(0xf0) + 2;
+    input.write(utf8.subarray(0, split));
+    input.write(utf8.subarray(split));
+    const [emoji] = await once(output, "data");
+    expect(JSON.parse(String(emoji))).toEqual({ jsonrpc: "2.0", id: "😀", result: {} });
   });
 });

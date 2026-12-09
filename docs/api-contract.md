@@ -12,7 +12,8 @@ Synthesized from three proven references:
    - **Piggyback (default, zero extra calls):** Every write/place/revert/ack response includes undelivered human marks (`userFeedback[]`) once per caller `instance`.
    - **SSE push (`/v1/stream` / `desk watch`):** Live invalidation stream for background workers.
    - **Non-blocking cursor drain (`list_marks?since=<seq>`):** Quick checkpoint check between turns (never blocks inside MCP tool calls).
-   - **Optional tailnet HMAC webhooks:** Push `mark.created` to remote tailnet agents.
+   - **Optional HMAC webhooks:** Push `mark.created`, `mark.updated`, `mark.resolved`, `card.written`, and `board.updated` to tailnet agents or allowlisted HTTPS routine endpoints (`DESK_WEBHOOK_ALLOWED_HOSTS`), in `draugh` or `grok-routine` format.
+   - **Agent push and polling:** `draugh channel` pushes human marks into Claude Code sessions; MCP `events/*` (SEP-3415) lets Codex, Cursor, and other MCP clients poll or subscribe. See `docs/agent-events.md`.
 4. **Sideshow Design Guide + Kit (no blocking linter):** `GET /guide` and `get_design_guide` serve the Sideshow authoring guide extended with Draugh's spatial canvas, tree layout, and red-pen review additions; the `/s/:id` sandbox and Chromium capture inject Sideshow's semantic `--color-*` tokens, built-in SVG/form kit, and optional opt-in kits (`issues`, `slides`) across all four live palettes without blocking writes.
 5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json" | "trace"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean). Optional per-kind render hints live in `meta`: `code` `{ language?, filename?, lineStart? }` (highlighted by `@pierre/highlights` with a filename/range/language header and Copy), `terminal` `{ cols? }` (ANSI SGR colors, carriage returns resolved, always-dark chrome), and `diff` `{ diffLayout?: "unified" | "split" }`. `diff` content is a unified/git patch or JSON `{ files: [{ filename, before, after, language? }] }`; `json` content is any JSON value rendered as a collapsible tree; `image` content JSON takes an optional `caption`.
 
@@ -139,7 +140,9 @@ export interface DeskApiHandlers {
   readonly readTrace: (query: ReadTraceQuery, caller: Caller) => Promise<TraceView>;
   readonly syncTrace: (req: SyncTraceRequest, caller: Caller) => Promise<TraceSyncView>;
   readonly subscribeEvents: (since: number, caller: Caller) => AsyncIterable<DeskEvent>;
-  readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookRecord>;
+  readonly replayEvents: (since: number, caller: Caller) => Promise<EventReplay>; // MCP events/poll
+  readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookView>;
+  readonly subscribeWebhook: (reg: WebhookRegistration, caller: Caller) => Promise<WebhookView>; // MCP events/subscribe
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
 }
 ```
@@ -200,7 +203,8 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
 | `GET /v1/ws?since=<seq>` (WebSocket upgrade) | `read` | The `/v1/stream` events as RFC 6455 JSON text frames, ping-frame heartbeat, same auth, `?board=` scope, and `MAX_HOLD_CONNECTIONS` slot |
 | `GET /p/:id` | `read` | Standalone card permalink: HTML shell around the `/s/:id` sandbox iframe with canonical, OpenGraph, and `summary_large_image` Twitter tags (`og:image` = `/v1/cards/:id?png=1`); CSP frames only the sandbox origin |
-| `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
+| `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove an HMAC-SHA256 webhook (`review.submitted` by default, or explicit raw events); optional `format: "grok-routine"` and `bearerToken`; loopback, tailnet, or `DESK_WEBHOOK_ALLOWED_HOSTS` HTTPS hosts |
+| `POST /mcp` `events/list` · `events/poll` · `events/subscribe` · `events/unsubscribe` | `read` / `webhooks` | SEP-3415 events extension (poll + webhook delivery); see `docs/agent-events.md` |
 | `POST /v1/assets` | `write` | Raw bytes with their own `Content-Type`, or `application/json` `{ contentType?, dataBase64, filename? }`; `201 { id, url: "/a/<id>.<ext>", contentType, bytes, sha256 }` (a JSON body without `dataBase64` is stored as a JSON asset) |
 | `GET /a/:id` | `read` | Uploaded asset serving (raster images and videos `inline` with byte ranges; SVG, JSON, NDJSON/JSONL, text, CSV, PDF forced `attachment` + `nosniff` + sandbox CSP) |
 | `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST` + `sandbox allow-scripts`, palette CSS, oscillation-guarded bridge) |

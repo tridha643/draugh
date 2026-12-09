@@ -392,6 +392,7 @@ export const MarkRecord = Schema.Struct({
   shapes: Schema.Array(RoughShape),
   replies: Schema.Array(MarkReply),
   createdAt: Schema.String,
+  submittedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   resolvedAt: Schema.NullOr(Schema.String),
 });
 export type MarkRecord = typeof MarkRecord.Type;

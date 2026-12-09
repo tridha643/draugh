@@ -22,6 +22,7 @@ const RawEnvSchema = Schema.Struct({
   DESK_TAILNET_ONLY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
   DESK_WEB_DIST_DIR: Schema.optional(Schema.String),
   DESK_X_PROFILE_DIR: Schema.optional(Schema.String),
+  DESK_WEBHOOK_ALLOWED_HOSTS: Schema.optional(Schema.String),
   DESK_PUBLIC_READ: Schema.optional(Schema.Literals(["off", "board", "full"])),
   DESK_BASE_PATH: Schema.optional(Schema.String),
 });
@@ -44,10 +45,20 @@ export interface DeskEnv {
   readonly webDistDir: string;
   /** Signed-in Chromium profile for 2x X.com shots; `null` disables them. */
   readonly xProfileDir: string | null;
+  /** External HTTPS webhook hosts (Grok Bot, Cursor routines) from the comma-separated `DESK_WEBHOOK_ALLOWED_HOSTS`. */
+  readonly webhookAllowedHosts: ReadonlySet<string>;
   readonly publicRead: PublicReadMode;
   /** Public path prefix (`/draugh`) for deployments mounted below an origin root; `""` at the root. */
   readonly basePath: string;
 }
+
+const hostList = (raw: string | undefined): ReadonlySet<string> =>
+  new Set(
+    (raw ?? "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter((host) => host !== ""),
+  );
 
 /** `draugh/`, `/draugh/`, and `/draugh` all become `/draugh`; empty and `/` become `""`. */
 export const normalizeBasePath = (raw: string | undefined): string => {
@@ -77,6 +88,7 @@ export const decodeDeskEnv = (
     tailnetOnly: tailnetOnly === "true" || tailnetOnly === "1",
     webDistDir: resolve(projectRoot, parsed.DESK_WEB_DIST_DIR ?? "web/dist"),
     xProfileDir: xProfileDirOf(parsed.DESK_X_PROFILE_DIR, projectRoot, exists),
+    webhookAllowedHosts: hostList(parsed.DESK_WEBHOOK_ALLOWED_HOSTS),
     publicRead: parsed.DESK_PUBLIC_READ ?? "off",
     basePath: normalizeBasePath(parsed.DESK_BASE_PATH),
   };

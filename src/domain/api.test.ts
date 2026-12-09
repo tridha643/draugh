@@ -30,14 +30,17 @@ import {
   isCommitSha,
   RevokeRequest,
   SetPaletteRequest,
+  SubmitFeedbackRequest,
   WEBHOOK_EVENTS,
   type DeskApiHandlers,
   apiError,
+  registrationOf,
   httpStatusForError,
   isEphemeralEvent,
   openApiDocument,
 } from "./api.ts";
 import { baseVersionOf } from "./board.ts";
+import { MAX_MARK_TEXT } from "./limits.ts";
 
 /** Every handler shared by HTTP, MCP, and the CLI; adding one without listing it here fails typecheck. */
 const HANDLER_NAMES = [
@@ -60,10 +63,13 @@ const HANDLER_NAMES = [
   "updateMark",
   "ackMark",
   "resolveMark",
+  "submitFeedback",
   "setPalette",
   "setCanvas",
   "subscribeEvents",
+  "replayEvents",
   "registerWebhook",
+  "subscribeWebhook",
   "deleteWebhook",
   "forkCard",
   "connectCards",
@@ -137,7 +143,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(36);
+    expect(new Set(HANDLER_NAMES).size).toBe(39);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -292,9 +298,44 @@ describe("domain/api", () => {
     expect(() => Schema.decodeUnknownSync(SetPaletteRequest)({ palette: "sepia" })).toThrow();
 
     expect(
-      Schema.decodeUnknownSync(RegisterWebhookRequest)({ url: "http://100.64.0.2/hook", events: ["mark.created"] })
+      Schema.decodeUnknownSync(RegisterWebhookRequest)({ url: "http://100.64.0.2/hook", events: WEBHOOK_EVENTS })
         .events,
-    ).toEqual(WEBHOOK_EVENTS);
+    ).toEqual(["review.submitted", "mark.created", "mark.updated", "mark.resolved", "card.written", "board.updated"]);
+    expect(Schema.decodeUnknownSync(SubmitFeedbackRequest)({})).toEqual({});
+    expect(Schema.decodeUnknownSync(SubmitFeedbackRequest)({ markIds: ["m1"], message: "ready" })).toEqual({
+      markIds: ["m1"],
+      message: "ready",
+    });
+    expect(() => Schema.decodeUnknownSync(SubmitFeedbackRequest)({ markIds: [] })).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(SubmitFeedbackRequest)({ markIds: Array.from({ length: 201 }, (_, i) => `m${i + 1}`) }),
+    ).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(SubmitFeedbackRequest)({ markIds: Array.from({ length: 200 }, (_, i) => `m${i + 1}`) }),
+    ).not.toThrow();
+    expect(() => Schema.decodeUnknownSync(SubmitFeedbackRequest)({ message: "x".repeat(MAX_MARK_TEXT) })).not.toThrow();
+    expect(() => Schema.decodeUnknownSync(SubmitFeedbackRequest)({ message: "x".repeat(MAX_MARK_TEXT + 1) })).toThrow();
+    const routine = { url: "https://h.example/r", events: ["card.written"], format: "grok-routine", bearerToken: "k" };
+    expect(registrationOf(Schema.decodeUnknownSync(RegisterWebhookRequest)(routine))).toEqual({
+      id: null,
+      url: "https://h.example/r",
+      events: ["card.written"],
+      format: "grok-routine",
+      secret: null,
+      bearerToken: "k",
+      cardId: null,
+      expiresAt: null,
+    });
+    expect(registrationOf({ url: "http://127.0.0.1/h", events: ["mark.created"] })).toMatchObject({
+      format: "draugh",
+      bearerToken: null,
+    });
+    for (const bad of [{ format: "slack" }, { bearerToken: "" }, { bearerToken: "k".repeat(4_097) }]) {
+      expect(() => Schema.decodeUnknownSync(RegisterWebhookRequest)({ ...routine, ...bad })).toThrow();
+    }
+    expect(() =>
+      Schema.decodeUnknownSync(RegisterWebhookRequest)({ ...routine, bearerToken: "k".repeat(4_096) }),
+    ).not.toThrow();
     expect(() =>
       Schema.decodeUnknownSync(RegisterWebhookRequest)({ url: "http://100.64.0.2/hook", events: [] }),
     ).toThrow();
@@ -337,6 +378,7 @@ describe("domain/api", () => {
       "mark.updated",
       "mark.acked",
       "mark.resolved",
+      "review.submitted",
       "palette.changed",
       "canvas.updated",
       "board.restored",
@@ -407,6 +449,7 @@ describe("domain/api", () => {
       "GET /v1/marks/{id}/crop.png read",
       "POST /v1/marks/{id}/reply write",
       "POST /v1/marks/{id}/resolve write",
+      "POST /v1/feedback/submit human",
       "GET /v1/stream read",
       "POST /v1/webhooks webhooks",
       "DELETE /v1/webhooks/{id} webhooks",
@@ -429,6 +472,8 @@ describe("domain/api", () => {
     expect(LLMS_TXT_CONTENT).toContain("If-Match");
     expect(LLMS_TXT_CONTENT).toContain("userFeedback[]");
     expect(LLMS_TXT_CONTENT).toContain("Only humans resolve marks");
+    expect(LLMS_TXT_CONTENT).toContain("MCP events/poll");
+    expect(LLMS_TXT_CONTENT).toContain("grok-routine");
     expect(LLMS_TXT_CONTENT).toContain("POST /v1/trace {steps, source?}");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("- **`trace`** — an agent run you hand over as _data_");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("draugh install-hook");

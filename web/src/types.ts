@@ -163,6 +163,8 @@ export interface Mark {
   readonly element?: MarkElement;
   /** `agent` for a cobalt agent sticky note; absent means the human's own mark. */
   readonly authorKind?: "agent";
+  /** ISO timestamp when this human mark was last explicitly sent to an agent (`POST /v1/feedback/submit`). */
+  readonly submittedAt?: string | null;
   /** Instance that wrote an agent note, e.g. `codex@vps-1`. */
   readonly author?: string;
   /** Code or diff review anchor: 1-based inclusive source lines. */

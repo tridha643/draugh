@@ -12,6 +12,31 @@
       "note": "Schema.brand(\"BoardId\") only tags the static type; the brand name never reaches decoding, error messages, or JSON schema."
     },
     {
+      "review_key": "971915eb7c4a7d8b",
+      "verdict": "equivalent",
+      "note": "String.prototype.split always returns at least one element, so frames.pop() is never undefined and the fallback string is unreachable."
+    },
+    {
+      "review_key": "50b310f270267eed",
+      "verdict": "equivalent",
+      "note": "Performance guard: starting listMarks from an earlier seq only returns extra marks, and the result is looked up by mark id, so the poll output is unchanged."
+    },
+    {
+      "review_key": "3b0d737dd17ec66c",
+      "verdict": "equivalent",
+      "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
+    },
+    {
+      "review_key": "1047f7cf4add5289",
+      "verdict": "equivalent",
+      "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
+    },
+    {
+      "review_key": "117a4d5b7d5ed08d",
+      "verdict": "equivalent",
+      "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
+    },
+    {
       "review_key": "c1e91403ae8f09e7",
       "verdict": "equivalent",
       "note": "rejectSocket: an InternalError's message never reaches the wire; toApiErrorEnvelope always answers 'internal error'."

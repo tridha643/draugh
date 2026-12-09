@@ -63,6 +63,10 @@ The Claude Code plugin (`/plugin install draugh --marketplace tridha643/draugh`)
 and `extensions/draugh.js` adds native tools to Pi. See
 [docs/connecting-agents.md](docs/connecting-agents.md) for every client.
 
+To push submitted human reviews into agents, use `draugh channel` for Claude Code channels,
+MCP `events/poll` (SEP-3415) for Codex and Cursor, or webhooks for Grok Bot and Cursor routines.
+See [docs/agent-events.md](docs/agent-events.md).
+
 The 29 tools share one handler contract with the HTTP API:
 
 | Group | Tools |

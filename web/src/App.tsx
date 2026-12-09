@@ -2802,7 +2802,43 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       };
       s.commitBoard({ ...present, marks: [...present.marks, mark] });
       s.persistNoteNow(mark.id);
+      if (s.client.online) {
+        void s.submitFeedback({ markIds: [mark.id], message: text });
+      }
       showToast(s.client.online ? `Sent prompt to the agent as ${mark.label}` : "Offline — prompt kept as a local note");
+    },
+    [showToast],
+  );
+
+  const [sendingReview, setSendingReview] = useState(false);
+
+  const unsubmittedMarks = useMemo(
+    () => board.marks.filter((m) => m.authorKind !== "agent" && m.status === "open" && !m.submittedAt),
+    [board.marks],
+  );
+
+  const onSubmitReview = useCallback(async () => {
+    const s = live.current.state;
+    if (!s.client.online) return showToast("Offline — notes stay local until reconnected");
+    setSendingReview(true);
+    try {
+      const res = await s.submitFeedback();
+      if (!res) showToast("Couldn’t send review to agent");
+      else if (res.count === 0) showToast("No new notes to send");
+      else showToast(`Sent ${res.count} ${res.count === 1 ? "note" : "notes"} to agent`);
+    } finally {
+      setSendingReview(false);
+    }
+  }, [showToast]);
+
+  const onSendMark = useCallback(
+    (id: string) => {
+      const s = live.current.state;
+      if (!s.client.online) return showToast("Offline — note stays local until reconnected");
+      void s.submitFeedback({ markIds: [id] }).then((res) => {
+        if (!res) showToast("Couldn’t send note to agent");
+        else showToast(`Sent ${res.markIds[0] ?? id} to agent`);
+      });
     },
     [showToast],
   );
@@ -3238,6 +3274,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                 onCommit={onNoteCommit}
                 onResolve={onResolve}
                 onCopyForAgent={onCopyForAgent}
+                onSend={state.readonly ? undefined : onSendMark}
                 onHeadPointerDown={onNoteHead}
                 onResizePointerDown={onNoteResize}
               />
@@ -3324,6 +3361,22 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         }}
       />
       {tool === "note" && <NoteToneBar tone={noteTone} onTone={rememberNoteTone} />}
+      {!state.readonly && unsubmittedMarks.length > 0 && (
+        <button
+          type="button"
+          className="send-agent-btn"
+          data-send-agent=""
+          disabled={sendingReview}
+          title="Send open review notes to subscribed agents (Claude Channels, Codex, Grok Bot)"
+          aria-label={`Send ${unsubmittedMarks.length} ${unsubmittedMarks.length === 1 ? "note" : "notes"} to agent`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => void onSubmitReview()}
+        >
+          <Icon name="send" size={14} />
+          <span>Send to agent</span>
+          <span className="send-agent-btn__count">{unsubmittedMarks.length}</span>
+        </button>
+      )}
       <button
         type="button"
         hidden={state.readonly}

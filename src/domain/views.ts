@@ -61,7 +61,17 @@ export interface MarkSummaryView {
   readonly replies?: ReadonlyArray<MarkReplySummary>;
   readonly cropUrl: string;
   readonly createdAt: string;
+  /** When the human last explicitly submitted this mark to an agent (`POST /v1/feedback/submit`). */
+  readonly submittedAt?: string | null;
   readonly resolvedAt: string | null;
+}
+
+/** `POST /v1/feedback/submit`: one explicit human review handoff batch. */
+export interface SubmitFeedbackView {
+  readonly seq: number;
+  readonly submittedAt: string;
+  readonly markIds: ReadonlyArray<MarkId>;
+  readonly count: number;
 }
 
 /**
@@ -271,6 +281,7 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
     ...(latestReply === undefined ? {} : { latestReply, replies }),
     cropUrl: `/v1/marks/${mark.id}/crop.png`,
     createdAt: mark.createdAt,
+    ...(mark.submittedAt === undefined ? {} : { submittedAt: mark.submittedAt }),
     resolvedAt: mark.resolvedAt,
   };
 };

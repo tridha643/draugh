@@ -1,5 +1,5 @@
 import { Context, type Effect, type Stream } from "effect";
-import type { DeskEvent, RegisterWebhookRequest, WebhookRecord } from "../domain/api.ts";
+import type { DeskEvent, EventReplay, WebhookRecord, WebhookRegistration } from "../domain/api.ts";
 import type { InstanceId } from "../domain/board.ts";
 import type { BadRequestError } from "./errors.ts";
 
@@ -8,12 +8,14 @@ export interface EventBusShape {
   readonly publish: (event: DeskEvent) => Effect.Effect<void>;
   /** Backlog after `since`, then live events; skips events authored by `exclude`. */
   readonly subscribe: (since: number, exclude: InstanceId | null) => Stream.Stream<DeskEvent>;
+  /** The retained backlog after `since`, returned at once for cursor polling. */
+  readonly replay: (since: number) => Effect.Effect<EventReplay>;
   /** Highest mark `seq` already piggybacked to `instance` as `userFeedback[]`. */
   readonly feedbackCursor: (instance: InstanceId) => Effect.Effect<number>;
   readonly advanceFeedbackCursor: (instance: InstanceId, seq: number) => Effect.Effect<void>;
-  /** Rejects destinations outside loopback and the tailnet. */
+  /** Rejects destinations outside loopback, the tailnet, and the `DESK_WEBHOOK_ALLOWED_HOSTS` allowlist. */
   readonly registerWebhook: (
-    req: RegisterWebhookRequest,
+    req: WebhookRegistration,
     instance: InstanceId,
   ) => Effect.Effect<WebhookRecord, BadRequestError>;
   readonly deleteWebhook: (id: string, instance: InstanceId) => Effect.Effect<boolean>;

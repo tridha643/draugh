@@ -23,6 +23,7 @@ import { WorkspaceStoreLayer } from "./adapters/git/workspace.ts";
 import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
 import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./adapters/http/client.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
+import { runChannel } from "./adapters/mcp/channel.ts";
 import { localMcpHandler, runStdioMcp } from "./adapters/mcp/server.ts";
 import { isDeskError } from "./adapters/mcp/tools.ts";
 import { localBoardClient } from "./control/client.ts";
@@ -61,6 +62,7 @@ const PROJECT_ROOT = resolve(import.meta.dirname, "..");
 const USAGE = `Usage: draugh <command>
   serve [--host <ip>] [--port 4242]       HTTP API + /mcp + web UI, and the /s/:id sandbox
   mcp                                     Stdio MCP: in-process, or forwarded to --url's /mcp
+  channel [--url] [--token] [--board id]  Claude Code channel: stdio MCP that pushes human marks [--since seq]
   version | --version                     CLI version (and the --url server's health)
   daemon install|status|restart|uninstall macOS launchd daemon
   enroll <name@label> --url <draugh-url>  Device-code enrollment against a running Draugh
@@ -191,9 +193,9 @@ const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) =>
     GitBoardStoreLayer(env.boardDir),
     AuthStoreLayer({ persistPath: join(env.boardDir, "auth.json"), approveBaseUrl: originOf(env.host, env.port) }),
     XHydratorLayer({ fetchImpl }),
-    EventBusLayer({ boardDir: env.boardDir, fetchImpl }),
+    EventBusLayer({ boardDir: env.boardDir, fetchImpl, allowedWebhookHosts: env.webhookAllowedHosts }),
     CaptureServiceLayer({ xProfileDir: env.xProfileDir, assetsDir: join(env.boardDir, "assets") }),
-    WorkspaceStoreLayer({ boardDir: env.boardDir, fetchImpl }),
+    WorkspaceStoreLayer({ boardDir: env.boardDir, fetchImpl, allowedWebhookHosts: env.webhookAllowedHosts }),
     AssetStoreLayer(join(env.boardDir, "assets")),
   );
 
@@ -312,6 +314,29 @@ const serveStdio = async (io: CliIo, handle: Parameters<typeof runStdioMcp>[0]):
   const ended = new Promise<void>((done) => io.stdin.once("end", () => done()));
   runStdioMcp(handle, io.stdin, io.stdout);
   await ended;
+  return 0;
+};
+
+/**
+ * Claude Code channel bridge to a running Draugh (`--url`, `DRAUGH_URL`, or this machine's daemon): relays MCP calls
+ * to its `/mcp` and pushes the board's human marks until stdin closes.
+ */
+const channel = async ({ cli, env, io }: LocalCtx): Promise<number> => {
+  const rawBoard = cli.values.get("board") ?? DEFAULT_BOARD_ID;
+  const boardId = parseBoardId(rawBoard);
+  if (boardId === null) throw usageError(`Not a valid board id: ${rawBoard}`);
+  const stop = new AbortController();
+  io.stdin.once("end", () => stop.abort());
+  await runChannel({
+    baseUrl: (cli.values.get("url") ?? io.env["DRAUGH_URL"] ?? originOf(env.host, env.port)).replace(/\/+$/, ""),
+    token: cli.values.get("token") ?? io.env["DRAUGH_TOKEN"] ?? null,
+    boardId,
+    since: numFlag(cli, "since") ?? null,
+    fetchImpl: io.fetchImpl,
+    input: io.stdin,
+    output: io.stdout,
+    signal: stop.signal,
+  });
   return 0;
 };
 
@@ -790,6 +815,7 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
   ["asset-url", assetUrl],
   ["serve", withRuntime(serve)],
   ["mcp", mcp],
+  ["channel", channel],
   ["test", withRuntime(sendTestCard)],
   ["guide", withRuntime(guide)],
   ["ingest", withRuntime(ingest)],

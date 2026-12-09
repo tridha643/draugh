@@ -18,7 +18,16 @@ import {
 import type { Caller } from "../domain/api.ts";
 import type { AgentPrimitive, CanvasFrame, CanvasShape, CardRecord, Edge, MarkRecord } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
-import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark, waitForFeedback } from "./marks.ts";
+import {
+  ackMark,
+  createMark,
+  getMarkCropPng,
+  listMarks,
+  resolveMark,
+  submitFeedback,
+  updateMark,
+  waitForFeedback,
+} from "./marks.ts";
 
 interface Seed {
   readonly cards?: ReadonlyArray<CardRecord>;
@@ -564,5 +573,93 @@ describe("control/marks waitForFeedback", () => {
   it("times out with no items", async () => {
     const { run } = harness({ marks: [makeMark("m1", { seq: 4, status: "resolved" })] });
     expect(await run(waitForFeedback(0.05, agentCaller))).toEqual({ items: [], nextSeq: 4 });
+  });
+});
+
+describe("control/marks submitFeedback", () => {
+  it("batches only unsubmitted open human marks in seq order and stamps submittedAt", async () => {
+    const { run, bus, git } = harness({
+      marks: [
+        makeMark("m2", { seq: 5, target: { cardId: cid("a"), x: 0, y: 0, w: 1, h: 1 } }),
+        makeMark("m1", { seq: 2, target: { cardId: cid("a"), x: 0, y: 0, w: 1, h: 1 } }),
+        makeMark("m3", { seq: 3, submittedAt: "2026-01-01T00:00:00.000Z" }),
+        makeMark("m4", { seq: 4, status: "resolved" }),
+        makeMark("m5", { seq: 6, author: agentCaller.instance, authorKind: "agent" }),
+      ],
+    });
+    const out = await run(submitFeedback({ message: "  review batch  " }, humanCaller));
+    expect(out).toMatchObject({ count: 2, markIds: ["m1", "m2"] });
+    expect(bus.log).toEqual([
+      expect.objectContaining({
+        seq: out.seq,
+        type: "review.submitted",
+        cardId: "a",
+        markId: "m1",
+        markIds: ["m1", "m2"],
+        message: "review batch",
+        authorKind: "human",
+      }),
+    ]);
+    expect((await run(git.shape.getMark(mid("m1"))))?.submittedAt).toBe(out.submittedAt);
+    expect((await run(git.shape.getMark(mid("m2"))))?.submittedAt).toBe(out.submittedAt);
+
+    // Repeating submit with no new unsubmitted marks and no message is a quiet no-op.
+    const repeat = await run(submitFeedback({ message: "   " }, humanCaller));
+    expect(repeat).toMatchObject({ seq: out.seq, markIds: [], count: 0 });
+    expect(bus.log).toHaveLength(1);
+  });
+
+  it("supports explicit markIds (deduped), cross-card null cardId, and message-only submits", async () => {
+    const { run, bus } = harness({
+      marks: [
+        makeMark("m1", {
+          seq: 1,
+          submittedAt: "2026-01-01T00:00:00.000Z",
+          target: { cardId: cid("a"), x: 0, y: 0, w: 1, h: 1 },
+        }),
+        makeMark("m2", { seq: 2, target: { cardId: cid("b"), x: 0, y: 0, w: 1, h: 1 } }),
+      ],
+    });
+    const out = await run(submitFeedback({ markIds: [mid("m1"), mid("m2"), mid("m1")] }, humanCaller));
+    expect(out).toMatchObject({ count: 2, markIds: ["m1", "m2"] });
+    expect(bus.log[0]).toMatchObject({ type: "review.submitted", cardId: null, markId: "m1", markIds: ["m1", "m2"] });
+    expect("message" in (bus.log[0] ?? {})).toBe(false);
+
+    const msgOnly = await run(submitFeedback({ message: "looks good" }, humanCaller));
+    expect(msgOnly).toMatchObject({ count: 0, markIds: [] });
+    expect(bus.log[1]).toMatchObject({
+      type: "review.submitted",
+      cardId: null,
+      markId: null,
+      markIds: [],
+      message: "looks good",
+    });
+  });
+
+  it("rejects agents, missing marks, resolved marks, and agent notes", async () => {
+    const { fail, bus } = harness({
+      marks: [
+        makeMark("m1", { status: "resolved" }),
+        makeMark("m2", { author: agentCaller.instance, authorKind: "agent" }),
+      ],
+    });
+    expect(await fail(submitFeedback({}, agentCaller))).toMatchObject({
+      _tag: "ForbiddenError",
+      message: "Only humans may submit feedback.",
+    });
+    expect(await fail(submitFeedback({ markIds: [mid("m9")] }, humanCaller))).toMatchObject({
+      _tag: "NotFoundError",
+      message: "Mark m9 not found.",
+    });
+    expect(await fail(submitFeedback({ markIds: [mid("m1")] }, humanCaller))).toMatchObject({
+      _tag: "BadRequestError",
+      message: "Mark m1 cannot be submitted; only open human marks can be sent to an agent.",
+      issues: [{ path: "markIds", message: "mark m1 is not an open human mark" }],
+    });
+    expect(await fail(submitFeedback({ markIds: [mid("m2")] }, humanCaller))).toMatchObject({
+      _tag: "BadRequestError",
+      message: "Mark m2 cannot be submitted; only open human marks can be sent to an agent.",
+    });
+    expect(bus.log).toEqual([]);
   });
 });

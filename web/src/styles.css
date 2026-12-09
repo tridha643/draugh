@@ -1174,9 +1174,14 @@ h4.x-md__heading {
 .mark-note__resolve:focus-visible {
   opacity: 1;
 }
-.mark-note .mark-note__copy {
+.mark-note .mark-note__copy,
+.mark-note .mark-note__send {
   color: var(--faint);
 }
+.mark-note .mark-note__send[data-sent="true"] {
+  color: var(--accent);
+}
+.mark-note__send + .mark-note__copy,
 .mark-note__copy + .mark-note__resolve {
   margin-left: 0;
 }
@@ -3472,6 +3477,49 @@ h4.x-md__heading {
 /* Timeline: the agent-trace drawer shares the Activity shell; its toggle sits to the left of Activity's. */
 .timeline-toggle {
   right: 38px;
+}
+.send-agent-btn {
+  position: fixed;
+  top: 8px;
+  right: 72px;
+  z-index: var(--z-chrome);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--rule));
+  border-radius: var(--overlay-radius);
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent));
+  color: var(--ink);
+  font: 500 12px/1 var(--sans);
+  cursor: pointer;
+  box-shadow: var(--shadow-chrome);
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms var(--ease-out);
+}
+.send-agent-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface) 84%, var(--accent));
+  border-color: var(--accent);
+}
+.send-agent-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.send-agent-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.send-agent-btn__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--surface);
+  font: 600 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
 }
 .timeline {
   width: 320px;

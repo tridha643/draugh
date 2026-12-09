@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 import { Effect, Layer, PubSub, Schema, Scope as EffectScope, Stream } from "effect";
-import type { Caller, CaptureStatus, CardRevision, DeskEvent, WebhookRecord } from "../src/domain/api.ts";
+import {
+  registrationOf,
+  type Caller,
+  type CaptureStatus,
+  type CardRevision,
+  type DeskEvent,
+  type WebhookRecord,
+  type WebhookRegistration,
+} from "../src/domain/api.ts";
 import {
   CardId,
   InstanceId,
@@ -339,6 +347,15 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       state.marks.set(saved.id, saved);
       return saved;
     }),
+  submitMarks: (ids, submittedAt) =>
+    Effect.sync(() => {
+      state.seq += 1;
+      for (const id of ids) {
+        const mark = state.marks.get(id);
+        if (mark !== undefined) state.marks.set(id, { ...mark, submittedAt });
+      }
+      return state.seq;
+    }),
   getMark: (id) => Effect.sync(() => state.marks.get(id) ?? null),
   nextMarkId: () =>
     Effect.sync(() => {
@@ -617,6 +634,44 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
   return { layer: Layer.succeed(AuthStore, shape), shape };
 };
 
+export interface RecordedDelivery {
+  readonly url: string;
+  readonly body: string;
+  readonly headers: Record<string, string>;
+}
+
+/** A `fetch` that records webhook POSTs; `next()` resolves with the next one, `count(n)` once `n` have arrived. */
+export const recordingFetch = (fail = false) => {
+  const deliveries: RecordedDelivery[] = [];
+  const waiters: Array<() => void> = [];
+  const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    deliveries.push({
+      url: String(input),
+      body: String(init?.body),
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+    });
+    for (const wake of waiters.splice(0)) wake();
+    if (fail) throw new TypeError("connection refused");
+    return new Response(null, { status: 204 });
+  };
+  const count = async (n: number): Promise<ReadonlyArray<RecordedDelivery>> => {
+    while (deliveries.length < n) await new Promise<void>((wake) => waiters.push(wake));
+    return deliveries;
+  };
+  const next = async (): Promise<RecordedDelivery> => {
+    const seen = deliveries.length;
+    const all = await count(seen + 1);
+    return all[seen] as RecordedDelivery;
+  };
+  return { fetchImpl, deliveries, next, count };
+};
+
+/** A `draugh`-format `mark.created` webhook registration for `url`, with `overrides` on top. */
+export const webhookReg = (url: string, overrides: Partial<WebhookRegistration> = {}): WebhookRegistration => ({
+  ...registrationOf({ url, events: ["mark.created"] }),
+  ...overrides,
+});
+
 export interface FakeEventBus {
   readonly layer: Layer.Layer<EventBus>;
   readonly shape: EventBusShape;
@@ -645,6 +700,8 @@ export const makeFakeEventBus = (): FakeEventBus => {
       Stream.suspend(() => Stream.concat(Stream.fromIterable([...log]), Stream.fromPubSub(pubsub))).pipe(
         Stream.filter((event) => event.seq > since && event.instance !== exclude),
       ),
+    replay: (since) =>
+      Effect.sync(() => ({ events: log.filter((event) => event.seq > since), head: log.at(-1)?.seq ?? 0, floor: 0 })),
     feedbackCursor: (instance) => Effect.sync(() => cursors.get(instance) ?? 0),
     advanceFeedbackCursor: (instance, seq) =>
       Effect.sync(() => {
@@ -660,8 +717,8 @@ export const makeFakeEventBus = (): FakeEventBus => {
             }),
           );
         }
-        const id = `wh-${webhooks.size + 1}`;
-        const record = { id, url: req.url, events: req.events, instance, createdAt: FIXED_NOW, secret: `whsec-${id}` };
+        const id = req.id ?? `wh-${webhooks.size + 1}`;
+        const record = { ...req, id, instance, createdAt: FIXED_NOW, secret: req.secret ?? `whsec-${id}` };
         webhooks.set(id, record);
         return Effect.succeed(record);
       }),

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
+import { makeMark } from "../../../test/fakes.ts";
 import { CardId, InstanceId, MarkId, baseVersionOf, type MarkRecord } from "../../domain/board.ts";
 import type { CommitCardInput, GitBoardStoreShape } from "../../ports/git-store.ts";
 import { makeGitBoardStore } from "./store.ts";
@@ -641,5 +642,21 @@ describe("adapters/git/store", () => {
     expect(cards.map((c) => c.seq).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(gitLog(dir, "cards")).toHaveLength(6);
     expect((await run(store.snapshot())).seq).toBe(6);
+  });
+
+  it("stamps submittedAt on selected marks in one git commit and reloads cleanly", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const { seq: _s1, ...m1 } = makeMark("m1", { author: human });
+    const { seq: _s2, ...m2 } = makeMark("m2", { author: human });
+    await run(store.saveMark(m1));
+    await run(store.saveMark(m2));
+    const seq = await run(store.submitMarks([mid("m1")], "2026-01-15T12:00:00.000Z", human));
+    expect(seq).toBe(3);
+    expect((await run(store.getMark(mid("m1"))))?.submittedAt).toBe("2026-01-15T12:00:00.000Z");
+    expect((await run(store.getMark(mid("m2"))))?.submittedAt).toBeUndefined();
+    const reloaded = await open(dir);
+    expect((await run(reloaded.getMark(mid("m1"))))?.submittedAt).toBe("2026-01-15T12:00:00.000Z");
+    expect(gitLog(dir, "board.json")[0]).toBe("submit review (1)");
   });
 });

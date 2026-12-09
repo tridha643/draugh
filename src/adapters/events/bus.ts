@@ -1,10 +1,13 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { open, rename, writeFile, type FileHandle } from "node:fs/promises";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { Effect, Layer, Option, PubSub, Schema, type Scope, Stream } from "effect";
-import { DeskEvent, isEphemeralEvent, type WebhookRecord } from "../../domain/api.ts";
+import { DeskEvent, isEphemeralEvent, type WebhookEvent, type WebhookRecord } from "../../domain/api.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
+import { eventData, occurrenceOf, routinePayloadOf, webhookEventOf } from "../../domain/events.ts";
+import { DEFAULT_BOARD_ID } from "../../domain/workspace.ts";
 import { BadRequestError } from "../../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../../ports/events.ts";
 
@@ -21,19 +24,89 @@ export interface EventBusOptions {
   readonly bufferSize?: number;
   /** Injected in tests so webhook delivery never touches the network. */
   readonly fetchImpl?: typeof fetch;
+  /** Names this board in `grok-routine` and `mcp-events` payloads. */
+  readonly boardId?: string;
+  /** `DESK_WEBHOOK_ALLOWED_HOSTS`: external HTTPS hosts trusted as webhook destinations. */
+  readonly allowedWebhookHosts?: ReadonlySet<string>;
+  /** Injected in tests to pin webhook timestamps and expiry. */
+  readonly now?: () => number;
 }
 
-/** Webhook destinations must stay on loopback or the tailnet. */
-export const isAllowedWebhookUrl = (raw: string): boolean => {
+const isLocalHost = (host: string): boolean =>
+  host === "localhost" || host.endsWith(".ts.net") || isTailnetOrLoopbackIp(host);
+
+/**
+ * Loopback and tailnet destinations over http(s), plus HTTPS hosts named in `allowedHosts`. An allowlisted
+ * destination must be a DNS name: IP literals such as `169.254.169.254` never pass, whatever the allowlist says.
+ */
+export const isAllowedWebhookUrl = (raw: string, allowedHosts: ReadonlySet<string> = new Set()): boolean => {
   const url = URL.parse(raw);
   if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) return false;
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return host === "localhost" || host.endsWith(".ts.net") || isTailnetOrLoopbackIp(host);
+  if (isLocalHost(host)) return true;
+  return url.protocol === "https:" && isIP(host) === 0 && allowedHosts.has(host);
 };
 
 /** `sha256=<hex>` HMAC of the exact request body, sent as `X-Desk-Signature-256`. */
 export const signWebhookBody = (secret: string, body: string): string =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+
+/** Standard Webhooks `v1,<base64>` HMAC over `id.timestamp.body`, keyed by the base64 bytes after `whsec_`. */
+export const signStandardWebhook = (secret: string, id: string, timestamp: number, body: string): string => {
+  const key = Buffer.from(secret.slice("whsec_".length), "base64");
+  return `v1,${createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
+};
+
+interface Delivery {
+  readonly body: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+const deskDelivery = (hook: WebhookRecord, event: DeskEvent, body: string): Delivery => ({
+  body,
+  headers: {
+    "X-Desk-Event": event.type,
+    "X-Desk-Delivery": String(event.seq),
+    "X-Desk-Signature-256": signWebhookBody(hook.secret, body),
+  },
+});
+
+/** SEP-3415 webhook delivery: an `EventOccurrence` without replay (`cursor: null`), Standard Webhooks signed. */
+const mcpDelivery = (hook: WebhookRecord, event: DeskEvent, name: WebhookEvent, boardId: string, nowMs: number) => {
+  const body = JSON.stringify({ ...occurrenceOf(event, name, eventData(event, boardId)), cursor: null });
+  const id = `msg_${randomBytes(12).toString("hex")}`;
+  const timestamp = Math.floor(nowMs / 1_000);
+  return {
+    body,
+    headers: {
+      "webhook-id": id,
+      "webhook-timestamp": String(timestamp),
+      "webhook-signature": signStandardWebhook(hook.secret, id, timestamp, body),
+      "X-MCP-Subscription-Id": hook.id,
+    },
+  } satisfies Delivery;
+};
+
+const deliveryFor = (
+  hook: WebhookRecord,
+  event: DeskEvent,
+  name: WebhookEvent,
+  boardId: string,
+  nowMs: number,
+): Delivery => {
+  if (hook.format === "mcp-events") return mcpDelivery(hook, event, name, boardId, nowMs);
+  const payload = hook.format === "grok-routine" ? routinePayloadOf(event, name, boardId) : event;
+  return deskDelivery(hook, event, JSON.stringify(payload));
+};
+
+const authorizationOf = (hook: WebhookRecord): Record<string, string> =>
+  hook.bearerToken === null ? {} : { Authorization: `Bearer ${hook.bearerToken}` };
+
+const isExpired = (hook: WebhookRecord, nowMs: number): boolean =>
+  hook.expiresAt !== null && Date.parse(hook.expiresAt) <= nowMs;
+
+const wantsEvent = (hook: WebhookRecord, name: WebhookEvent, event: DeskEvent): boolean =>
+  hook.events.includes(name) && (hook.cardId === null || hook.cardId === event.cardId);
 
 /**
  * Coalesces concurrent NDJSON appends onto one persistent async `FileHandle` while preserving durability.
@@ -137,8 +210,20 @@ const createRingBuffer = (initial: DeskEvent[], capacity: number) => {
     return out;
   };
 
-  return { push, after };
+  /** Newest retained seq, or 0 when nothing is retained. */
+  const last = (): number => items.at(-1)?.seq ?? 0;
+
+  /** Just below the oldest retained event: anything at or before it may be gone. */
+  const floor = (): number => (items[head]?.seq ?? 1) - 1;
+
+  return { push, after, last, floor };
 };
+
+const webhookSettings = (options: EventBusOptions) => ({
+  boardId: options.boardId ?? DEFAULT_BOARD_ID,
+  allowedHosts: options.allowedWebhookHosts ?? new Set<string>(),
+  now: options.now ?? Date.now,
+});
 
 /** Seq-ordered ring buffer + `PubSub` fan-out, per-instance feedback cursors, and signed tailnet webhooks. */
 /** The NDJSON log appender, released when the surrounding scope (the layer's runtime) closes; `null` in memory. */
@@ -154,6 +239,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
   Effect.gen(function* () {
     const bufferSize = options.bufferSize ?? DEFAULT_BUFFER_SIZE;
     const doFetch = options.fetchImpl ?? fetch;
+    const { boardId, allowedHosts, now } = webhookSettings(options);
     const boardDir = options.boardDir ?? null;
     if (boardDir !== null) mkdirSync(boardDir, { recursive: true });
     const logPath = boardDir === null ? null : join(boardDir, "events.ndjson");
@@ -167,28 +253,31 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
     const pubsub = yield* PubSub.unbounded<DeskEvent>();
     const cursorOf = (instance: string): number => cursors.get(instance) ?? 0;
 
-    const deliver = (hook: WebhookRecord, event: DeskEvent, body: string): Effect.Effect<void> =>
-      Effect.tryPromise(() =>
-        doFetch(hook.url, {
+    const deliver = (hook: WebhookRecord, event: DeskEvent, name: WebhookEvent): Effect.Effect<void> =>
+      Effect.tryPromise(() => {
+        const { body, headers } = deliveryFor(hook, event, name, boardId, now());
+        return doFetch(hook.url, {
           method: "POST",
           body,
-          headers: {
-            "Content-Type": "application/json",
-            "X-Desk-Event": event.type,
-            "X-Desk-Delivery": String(event.seq),
-            "X-Desk-Signature-256": signWebhookBody(hook.secret, body),
-          },
+          headers: { "Content-Type": "application/json", ...authorizationOf(hook), ...headers },
           signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-        }),
-      ).pipe(Effect.ignore);
+        });
+      }).pipe(Effect.ignore);
 
-    /** Only human marks wake webhooks; an agent sticky note must never start another agent's loop. */
+    /** Live hooks; expired ones are dropped on the way. */
+    const liveHooks = (): ReadonlyArray<WebhookRecord> => {
+      const nowMs = now();
+      for (const hook of webhooks.values()) if (isExpired(hook, nowMs)) webhooks.delete(hook.id);
+      return [...webhooks.values()];
+    };
+
+    /** Agent sticky notes must never wake webhooks or start another agent's loop. */
     const dispatch = (event: DeskEvent): Effect.Effect<void> => {
-      if (event.type !== "mark.created" || event.authorKind === "agent") return Effect.void;
-      const targets = [...webhooks.values()].filter((hook) => hook.events.includes("mark.created"));
-      if (targets.length === 0) return Effect.void;
-      const body = JSON.stringify(event);
-      return Effect.forEach(targets, (hook) => Effect.forkDetach(deliver(hook, event, body)), { discard: true });
+      if (event.type === "mark.created" && event.authorKind === "agent") return Effect.void;
+      const name = webhookEventOf(event.type);
+      if (name === null) return Effect.void;
+      const targets = liveHooks().filter((hook) => wantsEvent(hook, name, event));
+      return Effect.asVoid(Effect.forEach(targets, (hook) => Effect.forkDetach(deliver(hook, event, name))));
     };
 
     const persistEvent = (event: DeskEvent): Effect.Effect<void> =>
@@ -221,6 +310,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
             ),
       subscribe: (since, exclude) =>
         exclude === null ? subscribe(since) : subscribe(since).pipe(Stream.filter((e) => e.instance !== exclude)),
+      replay: (since) => Effect.sync(() => ({ events: ring.after(since), head: ring.last(), floor: ring.floor() })),
       feedbackCursor: (instance) => Effect.sync(() => cursorOf(instance)),
       advanceFeedbackCursor: (instance, seq) =>
         Effect.suspend(() => {
@@ -231,23 +321,27 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
         }),
       registerWebhook: (req, instance) =>
         Effect.suspend(() => {
-          if (!isAllowedWebhookUrl(req.url)) {
+          if (!isAllowedWebhookUrl(req.url, allowedHosts)) {
             return Effect.fail(
               new BadRequestError({
-                message: "webhook destinations must be loopback or tailnet hosts",
+                message: "webhook destinations must be loopback, tailnet, or DESK_WEBHOOK_ALLOWED_HOSTS hosts",
                 issues: [
-                  { path: "url", message: "host is not loopback, 100.64.0.0/10, fd7a:115c:a1e0::/48, or *.ts.net" },
+                  {
+                    path: "url",
+                    message:
+                      "host is not loopback, 100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net, or an allowlisted https host",
+                  },
                 ],
               }),
             );
           }
           const hook: WebhookRecord = {
-            id: `wh_${randomBytes(8).toString("hex")}`,
-            url: req.url,
+            ...req,
+            id: req.id ?? `wh_${randomBytes(8).toString("hex")}`,
             events: [...new Set(req.events)],
             instance,
-            createdAt: new Date().toISOString(),
-            secret: `whsec_${randomBytes(32).toString("hex")}`,
+            createdAt: new Date(now()).toISOString(),
+            secret: req.secret ?? `whsec_${randomBytes(32).toString("hex")}`,
           };
           webhooks.set(hook.id, hook);
           return Effect.succeed(hook);
