@@ -88,8 +88,10 @@ const failure = (code: number, message: string, data?: Readonly<Record<string, s
 });
 
 class EventsFailure extends Error {
-  constructor(readonly outcome: EventsOutcome) {
+  readonly outcome: EventsOutcome;
+  constructor(outcome: EventsOutcome) {
     super();
+    this.outcome = outcome;
   }
 }
 
