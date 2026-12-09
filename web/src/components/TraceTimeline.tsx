@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactElement } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { relativeTime } from "../engine/activity";
 import type { DeskClient } from "../engine/boardSync";
 import { groupTurns, tallyLabel, tallyTrace, type TraceStep } from "../engine/trace";
@@ -55,6 +55,9 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
   }, [onClose]);
 
   const steps = feed.status === "ready" ? feed.steps : [];
+  const tally = useMemo(() => (steps.length > 0 ? tallyLabel(tallyTrace(steps)) : ""), [steps]);
+  const turns = useMemo(() => (steps.length > 0 ? groupTurns(steps) : []), [steps]);
+  const indexOf = useMemo(() => new Map(steps.map((step, i) => [step, i])), [steps]);
   useEffect(() => {
     const list = listRef.current;
     if (list && pinnedRef.current) list.scrollTop = list.scrollHeight;
@@ -65,11 +68,10 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
     if (list) pinnedRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < PIN_SLACK_PX;
   };
 
-  const indexOf = new Map(steps.map((step, i) => [step, i]));
   const row = (step: TraceStep): ReactElement => {
     const i = indexOf.get(step) ?? 0;
     const linked = step.cardId !== undefined && cardIds.has(step.cardId);
-    return <TraceStepRow key={i} step={step} open={open.has(i)} interactive onToggle={() => toggle(i)} onFocusCard={linked ? onFocusCard : undefined} />;
+    return <TraceStepRow key={i} index={i} step={step} open={open.has(i)} interactive onToggle={toggle} onFocusCard={linked ? onFocusCard : undefined} />;
   };
 
   return (
@@ -77,7 +79,7 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
       <header className="activity__head">
         <span className="activity__title">
           Timeline
-          {steps.length > 0 && <span className="timeline__tally">{tallyLabel(tallyTrace(steps))}</span>}
+          {tally && <span className="timeline__tally">{tally}</span>}
         </span>
         <button type="button" className="activity__close" aria-label="Close timeline" title="Close (Esc)" onClick={onClose}>
           <Icon name="close" size={14} />
@@ -92,7 +94,7 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
       )}
       {steps.length > 0 && (
         <div ref={listRef} className="timeline__list" onScroll={onScroll}>
-          {groupTurns(steps).map((turn, t, turns) => (
+          {turns.map((turn, t) => (
             // Pinned to the newest turn at the bottom, so the stagger runs upward from it.
             <section key={t} className="timeline__turn" style={stagger(turns.length - 1 - t)}>
               {turn.prompt && (

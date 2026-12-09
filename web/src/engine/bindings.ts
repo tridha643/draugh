@@ -175,14 +175,33 @@ function elbowEdge(from: Frame, to: Frame, bend: Point): EdgeGeometry {
   return { d: pathThrough(pts), start, end, tangentFrom, mid, samples: pts };
 }
 
-/** Quadratic through `straight midpoint + bend` at t = 0.5, so its control point is `midpoint + 2·bend`. */
-function bentEdge(from: Frame, to: Frame, bend: Point): EdgeGeometry {
+function bentEdgeCore(from: Frame, to: Frame, bend: Point): {
+  readonly d: string;
+  readonly start: Point;
+  readonly end: Point;
+  readonly tangentFrom: Point;
+  readonly mid: Point;
+  readonly control: Point;
+} {
   const { start, end } = facingAnchors(from, to);
   const m = midpoint(start, end);
   const c = { x: m.x + 2 * bend.x, y: m.y + 2 * bend.y };
   const d = `M ${fmt(start.x)} ${fmt(start.y)} Q ${fmt(c.x)} ${fmt(c.y)} ${fmt(end.x)} ${fmt(end.y)}`;
   const tangentFrom = samePoint(c, end) ? start : c;
-  return { d, start, end, tangentFrom, mid: { x: m.x + bend.x, y: m.y + bend.y }, samples: sampleCurve((t) => quadAt(start, c, end, t)) };
+  return { d, start, end, tangentFrom, mid: { x: m.x + bend.x, y: m.y + bend.y }, control: c };
+}
+
+/** Quadratic through `straight midpoint + bend` at t = 0.5, so its control point is `midpoint + 2·bend`. */
+function bentEdge(from: Frame, to: Frame, bend: Point): EdgeGeometry {
+  const core = bentEdgeCore(from, to, bend);
+  return {
+    d: core.d,
+    start: core.start,
+    end: core.end,
+    tangentFrom: core.tangentFrom,
+    mid: core.mid,
+    samples: sampleCurve((t) => quadAt(core.start, core.control, core.end, t)),
+  };
 }
 
 function autoCurveEdge(from: Frame, to: Frame): EdgeGeometry {
@@ -259,35 +278,125 @@ function roughD(g: RoughGenerator, drawables: readonly ReturnType<RoughGenerator
   return drawables.flatMap((dr) => dr.sets.map((set) => g.opsToPath(set, 2))).join(" ");
 }
 
-/** Knots a sketchy curve is drawn through: every quarter of the sampled curve, as Excalidraw does for curved arrows. */
-const CURVE_KNOT_STRIDE = EDGE_SAMPLES / 4;
-
-/** Hand-drawn shaft: `curve` through a few knots for curved routes, `linearPath` for straight and elbow polylines. */
-function roughShaft(g: RoughGenerator, samples: readonly Point[], opts: Options) {
-  const sampled = samples.length > EDGE_SAMPLES;
-  const knots = sampled ? samples.filter((_, i) => i % CURVE_KNOT_STRIDE === 0) : samples;
-  const pts = knots.map((p): [number, number] => [p.x, p.y]);
-  return sampled ? g.curve(pts, opts) : g.linearPath(pts, opts);
-}
+/** Knots a sketchy curve is drawn through: every quarter of the curve (t = 0, 0.25, 0.5, 0.75, 1), as Excalidraw does. */
+const CURVE_KNOTS: readonly number[] = [0, 0.25, 0.5, 0.75, 1];
 
 /** Rough barbs read smaller than a crisp chevron of the same length, so sketchy heads draw larger. */
 const SKETCHY_HEAD_SCALE = 1.6;
 
-function sketchyPaths(geo: EdgeGeometry, seed: number, chevron: number): EdgePaths {
+function sketchyPathsFromKnots(
+  pts: [number, number][],
+  curved: boolean,
+  end: Point,
+  tangentFrom: Point,
+  mid: Point,
+  seed: number,
+  chevron: number,
+): EdgePaths {
   const g = roughGen();
   const headSize = chevron * SKETCHY_HEAD_SCALE;
   const opts: Options = { seed, roughness: 1.1, bowing: 1.2, stroke: "currentColor" };
-  const angle = Math.atan2(geo.end.y - geo.tangentFrom.y, geo.end.x - geo.tangentFrom.x);
+  const angle = Math.atan2(end.y - tangentFrom.y, end.x - tangentFrom.x);
   const barbs = [-1, 1].map((sign) => {
     const a = angle + Math.PI - (sign * Math.PI) / 7;
-    return g.line(geo.end.x, geo.end.y, geo.end.x + Math.cos(a) * headSize, geo.end.y + Math.sin(a) * headSize, opts);
+    return g.line(end.x, end.y, end.x + Math.cos(a) * headSize, end.y + Math.sin(a) * headSize, opts);
   });
-  return { shaft: roughD(g, [roughShaft(g, geo.samples, opts)]), head: roughD(g, barbs), mid: geo.mid };
+  const shaft = curved ? g.curve(pts, opts) : g.linearPath(pts, opts);
+  return { shaft: roughD(g, [shaft]), head: roughD(g, barbs), mid };
 }
 
-/** Shaft + arrowhead path data of a card-bound edge in its routing and style. */
+const EDGE_PATH_CACHE_CAPACITY = 512;
+const edgePathCache = new Map<string, EdgePaths>();
+let edgeCacheHits = 0;
+let edgeCacheMisses = 0;
+
+export function edgePathCacheStats(): { readonly hits: number; readonly misses: number; readonly size: number } {
+  return { hits: edgeCacheHits, misses: edgeCacheMisses, size: edgePathCache.size };
+}
+
+export function clearEdgePathCache(): void {
+  edgePathCache.clear();
+  edgeCacheHits = 0;
+  edgeCacheMisses = 0;
+}
+
+function edgeCacheKey(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook, headSize: number): string {
+  const routing = edge.routing ?? "curved";
+  const style = edge.style ?? "smooth";
+  const bend = edge.bend ? `${edge.bend.x},${edge.bend.y}` : "";
+  return `${style}|${style === "sketchy" ? edge.id : ""}|${routing}|${from.x},${from.y},${from.w},${from.h}|${to.x},${to.y},${to.w},${to.h}|${bend}|${Math.round(headSize * 1000)}`;
+}
+
+function computeEdgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook, headSize: number): EdgePaths {
+  const routing = edge.routing ?? "curved";
+  const sketchy = edge.style === "sketchy";
+  if (routing === "straight") {
+    const geo = straightEdge(from, to);
+    if (!sketchy) return { shaft: geo.d, head: arrowHead(geo.end, geo.tangentFrom, headSize), mid: geo.mid };
+    return sketchyPathsFromKnots(
+      [
+        [geo.start.x, geo.start.y],
+        [geo.end.x, geo.end.y],
+      ],
+      false,
+      geo.end,
+      geo.tangentFrom,
+      geo.mid,
+      edgeSeed(edge.id),
+      headSize,
+    );
+  }
+  if (routing === "elbow") {
+    const geo = elbowEdge(from, to, edge.bend ?? { x: 0, y: 0 });
+    if (!sketchy) return { shaft: geo.d, head: arrowHead(geo.end, geo.tangentFrom, headSize), mid: geo.mid };
+    return sketchyPathsFromKnots(
+      geo.samples.map((p): [number, number] => [p.x, p.y]),
+      false,
+      geo.end,
+      geo.tangentFrom,
+      geo.mid,
+      edgeSeed(edge.id),
+      headSize,
+    );
+  }
+  if (edge.bend) {
+    const core = bentEdgeCore(from, to, edge.bend);
+    if (!sketchy) return { shaft: core.d, head: arrowHead(core.end, core.tangentFrom, headSize), mid: core.mid };
+    const knots = CURVE_KNOTS.map((t): [number, number] => {
+      const p = quadAt(core.start, core.control, core.end, t);
+      return [p.x, p.y];
+    });
+    return sketchyPathsFromKnots(knots, true, core.end, core.tangentFrom, core.mid, edgeSeed(edge.id), headSize);
+  }
+  const c = lineagePath(from, to);
+  const mid = cubicAt(c, 0.5);
+  if (!sketchy) return { shaft: c.d, head: arrowHead(c.end, c.c2, headSize), mid };
+  const knots = CURVE_KNOTS.map((t): [number, number] => {
+    const p = cubicAt(c, t);
+    return [p.x, p.y];
+  });
+  return sketchyPathsFromKnots(knots, true, c.end, c.c2, mid, edgeSeed(edge.id), headSize);
+}
+
+/**
+ * Shaft + arrowhead path data of a card-bound edge in its routing and style.
+ * Skips 25-point curve sampling for smooth/straight edges and caches generated paths (especially roughjs) in a bounded LRU.
+ */
 export function edgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook, headSize: number): EdgePaths {
-  const geo = edgeGeometry(from, to, edge);
-  if (edge.style === "sketchy") return sketchyPaths(geo, edgeSeed(edge.id), headSize);
-  return { shaft: geo.d, head: arrowHead(geo.end, geo.tangentFrom, headSize), mid: geo.mid };
+  const key = edgeCacheKey(from, to, edge, headSize);
+  const cached = edgePathCache.get(key);
+  if (cached !== undefined) {
+    edgeCacheHits++;
+    edgePathCache.delete(key);
+    edgePathCache.set(key, cached);
+    return cached;
+  }
+  edgeCacheMisses++;
+  const value = computeEdgePaths(from, to, edge, headSize);
+  edgePathCache.set(key, value);
+  if (edgePathCache.size > EDGE_PATH_CACHE_CAPACITY) {
+    const oldest = edgePathCache.keys().next();
+    if (!oldest.done) edgePathCache.delete(oldest.value);
+  }
+  return value;
 }

@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { Board, Card, InkShape } from "../types";
 import {
   boundFollowers,
+  createSnapTargetIndex,
   findSnap,
+  findSnapIndexed,
   followBindings,
+  followLinesShifted,
   placeEndpoint,
   portPoint,
   rebindMovedLines,
@@ -196,5 +199,29 @@ describe("live bindings", () => {
     const { line } = snapLineEnds(short, snapTargets(board({ ink: [rect] })), 28, new Set());
     expect(line.startBinding?.targetId).toBe("r");
     expect(line).not.toHaveProperty("endBinding");
+  });
+
+  it("findSnapIndexed and followLinesShifted match their unindexed counterparts", () => {
+    const targets: SnapTarget[] = [
+      box({ kind: "card", id: "c1", bounds: { x: 0, y: 0, w: 200, h: 100 } }),
+      box({ kind: "shape", id: "rot", bounds: { x: 260, y: 20, w: 100, h: 50 }, rotation: Math.PI / 4, outline: "ellipse" }),
+      box({ kind: "frame", id: "f1", bounds: { x: -40, y: -40, w: 500, h: 300 } }),
+    ];
+    const index = createSnapTargetIndex(targets);
+    for (const p of [
+      { x: 210, y: 45 },
+      { x: 310, y: 45 },
+      { x: -35, y: 50 },
+      { x: 900, y: 900 },
+    ]) {
+      expect(findSnapIndexed(p, index, 28)).toEqual(findSnap(p, targets, 28));
+      expect(findSnapIndexed(p, index, 28, "card:c1")).toEqual(findSnap(p, targets, 28, "card:c1"));
+    }
+
+    const baseIndex = createSnapTargetIndex(snapTargets(b));
+    const carried = new Set([targetKey("card", "c")]);
+    const shifted = followLinesShifted([bound], baseIndex.byKey, carried, 25, -15);
+    const expected = followBindings(b.ink, targetMap(shiftTargets(snapTargets(b), carried, 25, -15)))[1];
+    expect(shifted[0]).toEqual(expected);
   });
 });

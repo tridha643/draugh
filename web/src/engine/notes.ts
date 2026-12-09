@@ -246,6 +246,7 @@ export function notesInLasso(marks: readonly Mark[], targets: TargetLookup, poly
  * position, so deleting a card, shape, frame, edge, or primitive never strands or loses a note; `next` itself when none.
  */
 export function detachOrphanNotes<B extends TargetBoard & { readonly marks: readonly Mark[] }>(prev: TargetBoard, next: B): B {
+  if (prev === next || next.marks.length === 0) return next;
   const before = targetLookup(prev);
   const after = targetLookup(next);
   let changed = false;
@@ -342,8 +343,15 @@ export function adoptServerMark(board: Board, localId: string | null, shapeIds: 
     : localId
       ? board.marks.map((m) => (m.id === localId ? adopted(mark, m) : m))
       : [...board.marks, mark];
-  const ink = board.ink.map((s) => (shapeIds.has(s.id) || (localId && s.markId === localId) ? { ...s, markId: mark.id } : s));
-  return { ...board, marks, ink };
+  let inkChanged = false;
+  const ink = board.ink.map((s) => {
+    if ((shapeIds.has(s.id) || (localId && s.markId === localId)) && s.markId !== mark.id) {
+      inkChanged = true;
+      return { ...s, markId: mark.id };
+    }
+    return s;
+  });
+  return { ...board, marks, ink: inkChanged ? ink : board.ink };
 }
 
 /**

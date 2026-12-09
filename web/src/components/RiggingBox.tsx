@@ -1,4 +1,4 @@
-import { forwardRef, memo, useImperativeHandle, useRef, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react";
+import { forwardRef, memo, useImperativeHandle, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react";
 import type { LiveZoom } from "../engine/liveZoom";
 import {
   CORNER_HANDLES,
@@ -41,9 +41,17 @@ export interface RiggingBoxProps {
   readonly onHandlePointerDown?: (handle: RigHandle, e: ReactPointerEvent<SVGGElement>) => void;
 }
 
+export interface LiveRigState {
+  readonly cards: readonly RigItem[];
+  readonly shapes: readonly RigShape[];
+  readonly readout: RigReadout | null;
+}
+
 export interface RiggingBoxHandle {
   /** Carries the box with a card/group drag on rAF (DOM-only); `active: false` snaps it back for the commit render. */
   setDragOffset(dx: number, dy: number, active: boolean): void;
+  /** Mid-rig live geometry + readout isolated inside RiggingBox so App and the board perform 0 renders per frame. */
+  setLive(next: LiveRigState | null): void;
 }
 
 export const formatReadout = (r: RigReadout): string => (r.kind === "size" ? `${Math.round(r.w)} × ${Math.round(r.h)}` : `${normalizeDegrees(r.rad)}°`);
@@ -115,6 +123,7 @@ export const RiggingBox = memo(
   forwardRef<RiggingBoxHandle, RiggingBoxProps>(function RiggingBox({ cards, shapes, zoom, activeReadout = null, onHandlePointerDown }, ref): ReactElement | null {
   const z = useSyncExternalStore(zoom.subscribe, zoom.get);
   const svgRef = useRef<SVGSVGElement>(null);
+  const [live, setLive] = useState<LiveRigState | null>(null);
   useImperativeHandle(
     ref,
     () => ({
@@ -125,15 +134,21 @@ export const RiggingBox = memo(
         if (active) svg.dataset.dragging = "";
         else delete svg.dataset.dragging;
       },
+      setLive(next: LiveRigState | null) {
+        setLive(next);
+      },
     }),
     [],
   );
-  const frame = rigFrame(cards, shapes);
-  const outer = selectionBounds(cards, shapes);
+  const shownCards = live ? live.cards : cards;
+  const shownShapes = live ? live.shapes : shapes;
+  const shownReadout = live ? live.readout : activeReadout;
+  const frame = rigFrame(shownCards, shownShapes);
+  const outer = selectionBounds(shownCards, shownShapes);
   if (!frame || !outer) return null;
 
-  const lone = cards.length === 0 && shapes.length === 1 ? shapes[0] : undefined;
-  const readoutText = activeReadout ? formatReadout(activeReadout) : null;
+  const lone = shownCards.length === 0 && shownShapes.length === 1 ? shownShapes[0] : undefined;
+  const readoutText = shownReadout ? formatReadout(shownReadout) : null;
   const style = (
     <style href="desk-rigging-box" precedence="default">
       {CSS}
@@ -168,7 +183,7 @@ export const RiggingBox = memo(
   const showNS = b.w * z >= EDGE_MIN_PX;
   const showEW = b.h * z >= EDGE_MIN_PX;
   const edges = EDGE_HANDLES.filter((h) => (h === "n" || h === "s" ? showNS : showEW));
-  const rotatable = shapes.length > 0;
+  const rotatable = shownShapes.length > 0;
   const stemTop = b.y - STEM_PX / z;
   const deg = (rotation * 180) / Math.PI;
   // Handle positions are computed in the unrotated frame; the group transform turns them with the box.
@@ -177,7 +192,7 @@ export const RiggingBox = memo(
     const p = rigHandlePoint(flat, h);
     return <Handle key={h} handle={h} x={p.x} y={p.y} z={z} round={false} rotation={rotation} onPointerDown={onHandlePointerDown} />;
   };
-  const rotating = activeReadout?.kind === "angle";
+  const rotating = shownReadout?.kind === "angle";
 
   return wrap(
     "box",
