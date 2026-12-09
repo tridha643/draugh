@@ -19,6 +19,7 @@
     "fmt:check": "oxfmt --check src test",
     "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && fallow && fallow architecture && pnpm test && git diff HEAD --check",
     "mutate": "fallow mutation --changed-since origin/main --allow-side-effects --typecheck --verdicts mutation-verdicts.json",
+    "bench": "node scripts/bench.mjs",
     "mutate:all": "fallow mutation src --allow-side-effects --typecheck --verdicts mutation-verdicts.json",
     "postinstall": "effect-tsgo patch",
     "web:install": "pnpm --dir web install",
