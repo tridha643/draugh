@@ -95,6 +95,7 @@ export function useBoardState(
   const draftRef = useRef<Board | null>(null);
   const [palette, setPaletteState] = useState<Palette>(() => workspacePalette ?? storedPalette());
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [traceRev, setTraceRev] = useState(0);
   const draggingRef = useRef<ReadonlySet<string>>(new Set());
   const loadedRef = useRef(onLoaded);
   loadedRef.current = onLoaded;
@@ -457,6 +458,10 @@ export function useBoardState(
       workspaceRef.current?.();
       return;
     }
+    if (ev.type === "trace.updated") {
+      setTraceRev((n) => n + 1);
+      return;
+    }
     if (ev.type === "viewport.focus") {
       const target = focusTargetOf(ev);
       if (target) focusRef.current?.(target);
@@ -593,6 +598,8 @@ export function useBoardState(
     palette,
     choosePalette,
     status,
+    /** Bumps on every `trace.updated` event so an open Timeline refetches. */
+    traceRev,
     agentWrites,
     syncNote,
     /** POST a local note immediately, even before it has text. */

@@ -39,6 +39,7 @@ const ATTACHMENT_ASSET_EXTENSIONS: ReadonlyMap<string, string> = new Map([
   ["image/svg+xml", "svg"],
   ["application/json", "json"],
   ["application/x-ndjson", "ndjson"],
+  ["application/jsonl", "jsonl"],
   ["text/plain", "txt"],
   ["text/csv", "csv"],
   ["application/pdf", "pdf"],

@@ -256,7 +256,7 @@ export function fitSectionShapes(ink: readonly InkShape[], cards: readonly Card[
 
 /** True when a card supports live DOM section anchoring (sandboxed HTML, Markdown, Diff, Shader iframes). */
 export function supportsSectionAnchor(card: Pick<Card, "kind">): boolean {
-  return card.kind !== "x-post" && card.kind !== "image";
+  return card.kind !== "x-post" && card.kind !== "image" && card.kind !== "trace";
 }
 
 /**

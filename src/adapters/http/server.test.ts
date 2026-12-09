@@ -1283,11 +1283,12 @@ describe("adapters/http/server assets and static UI", () => {
     });
   });
 
-  it("serves CSV and NDJSON uploads as sandboxed attachments", async () => {
+  it("serves CSV, JSONL, and NDJSON uploads as sandboxed attachments", async () => {
     const { base } = await harness();
     for (const [contentType, ext, served] of [
       ["text/csv", "csv", "text/csv; charset=utf-8"],
       ["application/x-ndjson", "ndjson", "application/x-ndjson"],
+      ["application/jsonl", "jsonl", "application/x-ndjson; charset=utf-8"],
     ] as const) {
       const out = await bodyAs<{ url: string }>(
         await call(base, "/v1/assets", { method: "POST", headers: { "content-type": contentType }, body: "{}\n" }),
@@ -1531,6 +1532,36 @@ describe("adapters/http/server workspace and boards", () => {
         { id: "retry-flow", cardCount: 3 },
       ],
     });
+  });
+
+  it("reads and syncs the board trace per board, scoped to read and write", async () => {
+    const { base } = await harness();
+    await createRetryFlow(base);
+    const steps = [
+      { kind: "prompt", title: "plan it" },
+      { kind: "tool", title: "Bash ls", status: "ok" },
+    ];
+    const sync = (path: string, init: CallInit = {}) =>
+      call(base, path, { method: "POST", json: { steps, source: "t1.jsonl" }, ...init });
+    expect(await body(await sync("/v1/trace?board=retry-flow"))).toEqual({ added: 2, count: 2 });
+    expect(await body(await sync("/v1/trace?board=retry-flow"))).toEqual({ added: 2, count: 2 });
+    const stamped = steps.map((step) => ({ ...step, source: "t1.jsonl" }));
+    expect(await body(await call(base, "/v1/trace?board=retry-flow"))).toEqual({ steps: stamped, count: 2 });
+    expect(await body(await call(base, "/v1/trace?board=retry-flow&limit=1"))).toEqual({
+      steps: stamped.slice(1),
+      count: 2,
+    });
+    expect(await body(await call(base, "/v1/trace"))).toEqual({ steps: [], count: 0 });
+    const badLimit = await call(base, "/v1/trace?limit=0");
+    expect(badLimit.status).toBe(400);
+    expect((await bodyAs<ErrorBody>(badLimit)).error.message).toBe("trace query failed validation");
+    expect((await sync("/v1/trace", { json: { steps: [{ kind: "note", title: "x" }] } })).status).toBe(400);
+    const reader = await enrollAgent(base, ["read"]);
+    expect((await call(base, "/v1/trace", { token: reader })).status).toBe(200);
+    expect((await sync("/v1/trace", { token: reader })).status).toBe(403);
+    const writer = await enrollAgent(base, ["write"], "writer");
+    expect((await sync("/v1/trace", { token: writer })).status).toBe(200);
+    expect((await call(base, "/v1/trace", { token: writer })).status).toBe(403);
   });
 
   it("lists board snapshots and restores one per board, human-only", async () => {

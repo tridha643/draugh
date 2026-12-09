@@ -3468,3 +3468,227 @@ h4.x-md__heading {
     transition: none;
   }
 }
+
+/* Timeline: the agent-trace drawer shares the Activity shell; its toggle sits to the left of Activity's. */
+.timeline-toggle {
+  right: 38px;
+}
+.timeline {
+  width: 320px;
+}
+.timeline__tally {
+  margin-left: 8px;
+  color: var(--faint);
+  font-weight: 400;
+  font-size: 11px;
+}
+.timeline__list {
+  flex: 1;
+  padding: 0 8px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.timeline__turn + .timeline__turn {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+.timeline__prompt {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 6px 2px;
+  color: var(--faint);
+  font-size: 11px;
+}
+.timeline__who {
+  font-weight: 500;
+  color: var(--soft);
+}
+
+/* ── trace card and shared step rows ─────────────────────────────────────── */
+
+.trace-card__scroll {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.trace-card {
+  padding: 12px 14px 14px;
+  color: var(--ink);
+  font: 400 13px/1.4 var(--sans);
+}
+.trace-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.trace-card__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-card__tally {
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.trace-card__downloads {
+  display: flex;
+  gap: 4px;
+}
+.trace-card__download {
+  padding: 3px 6px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  font: 500 10px/1 var(--mono);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.trace-card__download:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.trace-card__empty {
+  margin: 0;
+  color: var(--faint);
+}
+.trace-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trace-card .trace-steps {
+  border-top: 1px solid var(--rule);
+}
+.trace-step {
+  --trace-status: var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+}
+.trace-card .trace-step {
+  border-bottom: 1px solid var(--rule);
+}
+.trace-step[data-status="ok"] {
+  --trace-status: #1f9d63;
+}
+.trace-step[data-status="error"] {
+  --trace-status: var(--mark-human);
+}
+.trace-step[data-status="running"] {
+  --trace-status: #c27c0e;
+}
+.trace-step__row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.trace-step__row {
+  cursor: pointer;
+}
+button.trace-step__row:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.trace-step__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--trace-status);
+}
+.trace-step[data-status="running"] .trace-step__dot {
+  animation: trace-pulse 1.2s ease-in-out infinite;
+}
+.trace-step__kind {
+  flex: none;
+  width: 52px;
+  color: var(--faint);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.trace-step__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-step[data-kind="prompt"] .trace-step__title {
+  font-weight: 500;
+}
+.trace-step[data-status="error"] .trace-step__title {
+  color: var(--mark-human);
+}
+.trace-step[data-open] .trace-step__title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trace-step__time {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.trace-step__card {
+  flex: none;
+  max-width: 96px;
+  padding: 3px 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font: 500 10px/1 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.trace-step__card:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.trace-step__detail {
+  flex-basis: 100%;
+  max-height: 260px;
+  margin: 2px 0 8px 21px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--soft);
+  font: 400 11px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@keyframes trace-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-step[data-status="running"] .trace-step__dot {
+    animation: none;
+  }
+}

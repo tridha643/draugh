@@ -86,6 +86,9 @@ describe("domain/limits", () => {
     expect(assetExtensionForMime("image/svg+xml")).toBe("svg");
     expect(assetExtensionForMime("Application/JSON; charset=utf-8")).toBe("json");
     expect(assetExtensionForMime("application/x-ndjson")).toBe("ndjson");
+    expect(assetExtensionForMime("application/jsonl")).toBe("jsonl");
+    expect(isSafeInlineMime("application/x-ndjson")).toBe(false);
+    expect(isSafeInlineMime("application/jsonl")).toBe(false);
     expect(assetExtensionForMime("text/plain")).toBe("txt");
     expect(assetExtensionForMime("text/csv")).toBe("csv");
     expect(assetExtensionForMime("application/pdf")).toBe("pdf");

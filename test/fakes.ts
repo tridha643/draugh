@@ -24,6 +24,7 @@ import {
 import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
 import { detachRemovedTargets, type TargetScene } from "../src/domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../src/domain/sizing.ts";
+import type { TraceStep } from "../src/domain/trace.ts";
 import { AssetStore, type AssetStoreShape } from "../src/ports/assets.ts";
 import { AuthStore, type AgentGrant, type AuthStoreShape, type EnrollmentStatus } from "../src/ports/auth.ts";
 import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
@@ -111,6 +112,7 @@ interface GitState {
   agentPrimitives: ReadonlyArray<AgentPrimitive>;
   canvasShapes: ReadonlyArray<CanvasShape>;
   canvasFrames: ReadonlyArray<CanvasFrame>;
+  trace: ReadonlyArray<TraceStep>;
   readonly cards: Map<string, CardRecord>;
   readonly revisions: Map<string, StoredRevision[]>;
   readonly marks: Map<string, MarkRecord>;
@@ -377,6 +379,12 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
         return state.seq;
       }),
     ),
+  readTrace: () => Effect.sync(() => state.trace),
+  updateTrace: (update) =>
+    Effect.sync(() => {
+      state.trace = update(state.trace);
+      return state.trace;
+    }),
 });
 
 /** In-memory git board: sha256 baseVersion preconditions, per-author idempotency, revisions, and seq. */
@@ -389,6 +397,7 @@ export const makeFakeGitStore = (
     readonly canvasFrames?: ReadonlyArray<CanvasFrame>;
     readonly agentPrimitives?: ReadonlyArray<AgentPrimitive>;
     readonly palette?: Palette;
+    readonly trace?: ReadonlyArray<TraceStep>;
   } = {},
 ): FakeGitStore => {
   const cards = seed.cards ?? [];
@@ -402,6 +411,7 @@ export const makeFakeGitStore = (
     agentPrimitives: seed.agentPrimitives ?? [],
     canvasShapes: seed.canvasShapes ?? [],
     canvasFrames: seed.canvasFrames ?? [],
+    trace: seed.trace ?? [],
     cards: new Map(),
     revisions: new Map(),
     marks: new Map(marks.map((m) => [m.id, m])),

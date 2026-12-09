@@ -64,6 +64,7 @@ import {
   isSafeInlineMime,
   mimeEssence,
 } from "../../domain/limits.ts";
+import { ReadTraceQuery, SyncTraceRequest } from "../../domain/trace.ts";
 import type { BoardListView, CardDetailView } from "../../domain/views.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
 import {
@@ -630,6 +631,14 @@ const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
 const restoreBoard = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.handlers.restoreBoard(await readDecoded(ctx, RestoreBoardRequest), ctx.caller));
 
+const readTrace = async (ctx: AuthedCtx): Promise<void> => {
+  const query = decodeOrThrow(ReadTraceQuery, queryRecord(ctx.url, ["limit"]), "trace query");
+  sendJson(ctx.res, 200, await ctx.handlers.readTrace(query, ctx.caller));
+};
+
+const syncTrace = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.handlers.syncTrace(await readDecoded(ctx, SyncTraceRequest), ctx.caller));
+
 const ingestX = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
   sendJson(ctx.res, 200, await ctx.handlers.ingestX(req, ctx.caller));
@@ -961,6 +970,7 @@ const MIME_BY_EXT = new Map([
   [".css", "text/css; charset=utf-8"],
   [".js", "text/javascript; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
+  [".jsonl", "application/x-ndjson; charset=utf-8"],
   [".map", "application/json; charset=utf-8"],
   [".txt", "text/plain; charset=utf-8"],
   [".csv", "text/csv; charset=utf-8"],
@@ -1153,6 +1163,8 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("POST", "/mcp", "read", mcp),
   authed("GET", "/v1/board", "read", board),
   authed("GET", "/v1/board/history", "read", boardHistory),
+  authed("GET", "/v1/trace", "read", readTrace),
+  authed("POST", "/v1/trace", "write", syncTrace),
   authed("GET", "/v1/annotations", "read", annotations),
   authed("GET", "/v1/workspace", "read", workspace),
   authed("GET", "/v1/cards/:id", "read", getCard),

@@ -23,6 +23,7 @@ import {
   sandboxCsp,
   type SandboxCard,
 } from "./sandbox.ts";
+import { TRACE_CARD_CSS } from "./trace-card.ts";
 
 const MAIN_ORIGIN = "http://desk.tail1234.ts.net:4242";
 
@@ -252,6 +253,18 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
     expect(json).toContain('<style id="desk-rich">');
   });
 
+  it("renders trace cards as step rows with the trace sheet and a main-origin download", async () => {
+    const content = JSON.stringify({ steps: [{ kind: "tool", title: "Bash ls" }], assetUrl: "/a/t.jsonl" });
+    const doc = await renderSandboxDocument(htmlCard(content, "trace"), "night", MAIN);
+    expect(doc).toContain(`<body>${ARROW_DEFS}<section class="desk-trace">`);
+    expect(doc).toContain('<span class="desk-trace__label">Bash ls</span>');
+    expect(doc).toContain(`href="${MAIN}/a/t.jsonl"`);
+    expect(doc).toContain(`Instrument+Sans`);
+    expect(doc).toContain(`<style id="desk-trace">${TRACE_CARD_CSS}</style><script>`);
+    expect(doc).not.toContain("desk-rich");
+    expect(doc).not.toContain("desk-text");
+  });
+
   it("renders other non-HTML kinds as escaped text", async () => {
     const doc = await renderSandboxDocument(htmlCard("<script>alert('x')</script> & \"q\"", "shader"), "light", MAIN);
     expect(doc).toContain(
@@ -259,6 +272,7 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
     );
     expect(doc).toContain(`<style id="desk-palette">${paletteCss("light")}</style><script>`);
     expect(doc).not.toContain("desk-rich");
+    expect(doc).not.toContain("desk-trace");
   });
 });
 

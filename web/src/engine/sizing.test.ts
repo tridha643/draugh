@@ -21,6 +21,7 @@ describe("sizing envelopes", () => {
     expect(CARD_SIZE_POLICY.code).toEqual({ w: 640, minH: 96, maxH: 900 });
     expect(CARD_SIZE_POLICY.terminal).toEqual({ w: 680, minH: 96, maxH: 760 });
     expect(CARD_SIZE_POLICY.json).toEqual({ w: 560, minH: 96, maxH: 880 });
+    expect(CARD_SIZE_POLICY.trace).toEqual({ w: 520, minH: 120, maxH: 720 });
     expect(AUTOFIT_HYSTERESIS_PX).toBe(4);
     expect(AUTOFIT_SYNC_MS).toBe(500);
   });
@@ -34,7 +35,7 @@ describe("sizing envelopes", () => {
   });
 
   it("auto-fits only auto cards of content kinds; an absent mode is fixed", () => {
-    expect(["md", "diff", "html", "x-post", "image", "shader", "code", "terminal", "json"].map((k) => isAutoFitKind(k as Card["kind"]))).toEqual([true, true, true, true, false, false, true, true, true]);
+    expect(["md", "diff", "html", "x-post", "trace", "image", "shader", "code", "terminal", "json"].map((k) => isAutoFitKind(k as Card["kind"]))).toEqual([true, true, true, true, true, false, false, true, true, true]);
     expect(isAutoHeight(card("a"))).toBe(true);
     expect(isAutoHeight(card("a", { heightMode: undefined }))).toBe(false);
     expect(isAutoHeight(card("a", { heightMode: "fixed" }))).toBe(false);

@@ -21,6 +21,7 @@ export const CARD_SIZE_POLICY: Readonly<Record<CardKind, SizePolicy>> = {
   code: { w: 640, minH: 96, maxH: 900 },
   terminal: { w: 680, minH: 96, maxH: 760 },
   json: { w: 560, minH: 96, maxH: 880 },
+  trace: { w: 520, minH: 120, maxH: 720 },
 };
 
 /** Height changes smaller than this are noise (1-2px font reflow); auto-fit and the server both ignore them. */
@@ -38,7 +39,7 @@ export const clampAutoHeight = (kind: CardKind, h: number): number => {
 };
 
 /** Card kinds whose height can follow their content. */
-const AUTO_FIT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(["md", "diff", "html", "x-post", "code", "terminal", "json"]);
+const AUTO_FIT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(["md", "diff", "html", "x-post", "code", "terminal", "json", "trace"]);
 export const isAutoFitKind = (kind: CardKind): boolean => AUTO_FIT_KINDS.has(kind);
 
 /** Absent `heightMode` is `fixed`, so boards written before auto-fit never reflow. */

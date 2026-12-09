@@ -14,7 +14,7 @@ Synthesized from three proven references:
    - **Non-blocking cursor drain (`list_marks?since=<seq>`):** Quick checkpoint check between turns (never blocks inside MCP tool calls).
    - **Optional tailnet HMAC webhooks:** Push `mark.created` to remote tailnet agents.
 4. **Sideshow Design Guide + Kit (no blocking linter):** `GET /guide` and `get_design_guide` serve the Sideshow authoring guide extended with Draugh's spatial canvas, tree layout, and red-pen review additions; the `/s/:id` sandbox and Chromium capture inject Sideshow's semantic `--color-*` tokens, built-in SVG/form kit, and optional opt-in kits (`issues`, `slides`) across all four live palettes without blocking writes.
-5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean). Optional per-kind render hints live in `meta`: `code` `{ language?, filename?, lineStart? }` (highlighted by `@pierre/highlights` with a filename/range/language header and Copy), `terminal` `{ cols? }` (ANSI SGR colors, carriage returns resolved, always-dark chrome), and `diff` `{ diffLayout?: "unified" | "split" }`. `diff` content is a unified/git patch or JSON `{ files: [{ filename, before, after, language? }] }`; `json` content is any JSON value rendered as a collapsible tree; `image` content JSON takes an optional `caption`.
+5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json" | "trace"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean). Optional per-kind render hints live in `meta`: `code` `{ language?, filename?, lineStart? }` (highlighted by `@pierre/highlights` with a filename/range/language header and Copy), `terminal` `{ cols? }` (ANSI SGR colors, carriage returns resolved, always-dark chrome), and `diff` `{ diffLayout?: "unified" | "split" }`. `diff` content is a unified/git patch or JSON `{ files: [{ filename, before, after, language? }] }`; `json` content is any JSON value rendered as a collapsible tree; `image` content JSON takes an optional `caption`.
 
 ---
 
@@ -82,12 +82,13 @@ Domain records never serialize raw over HTTP or MCP. Every endpoint projects thr
 | `MAX_TITLE_CHARS` | `500` chars | `400 bad_request` |
 | `PART_TEXT_CAP` | `8_000` chars (default MCP `read_card` view) | Truncates cleanly with `truncated: true` |
 | `MAX_HOLD_CONNECTIONS` | `32` concurrent held SSE + enroll long-polls | `503 unavailable` (`Retry-After: 5`) |
+| `MAX_TRACE_STEPS` | `2000` steps per `POST /v1/trace` and kept per board (`title` ≤ 240 chars, `detail` ≤ 4000) | `400 bad_request`; older steps roll off |
 
 | `DEFAULT_ASSET_BUDGET_BYTES` | `512 MiB` (workspace-wide uploaded assets) | Evicts unreferenced assets, least recently served first; `413 payload_too_large` when only referenced assets would make room |
 
 **Asset uploads and serving (`POST /v1/assets`, `upload_asset`, `/a/:id`):**
 - Content-addressed: the id is the first 32 hex digits of the bytes' SHA-256, and the file is `<id>.<ext>`. Re-uploading identical bytes only bumps the access time, and `draugh asset-url <file>` precomputes the URL offline. Legacy UUID-named files keep serving unchanged.
-- Accepted types: PNG, JPEG, GIF, WebP, AVIF images and MP4, WebM, MOV videos (`inline`, HTTP byte ranges), plus SVG, JSON, NDJSON, plain text, CSV, and PDF files. Images and files cap at `16 MiB`; videos at `64 MiB`.
+- Accepted types: PNG, JPEG, GIF, WebP, AVIF images and MP4, WebM, MOV videos (`inline`, HTTP byte ranges), plus SVG, JSON, NDJSON/JSONL traces, plain text, CSV, and PDF files. Images and files cap at `16 MiB`; videos at `64 MiB`.
 - Everything that is not a raster image or video is served `Content-Disposition: attachment`; every asset carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so nothing uploaded can run on the main origin.
 - File mtimes are the LRU clock: `GET /a/:id` bumps them. When an upload would exceed the budget, Draugh scans every card body on every board for `/a/<name>` references and evicts only unreferenced assets.
 
@@ -135,6 +136,8 @@ export interface DeskApiHandlers {
   readonly getMarkCropPng: (id: MarkId) => Promise<Uint8Array | null>;
   readonly ackMark: (id: MarkId, req: AckMarkRequest, caller: Caller) => Promise<AckMarkResponse | null>;
   readonly resolveMark: (id: MarkId, caller: Caller) => Promise<MarkSummaryView | null>; // human-only
+  readonly readTrace: (query: ReadTraceQuery, caller: Caller) => Promise<TraceView>;
+  readonly syncTrace: (req: SyncTraceRequest, caller: Caller) => Promise<TraceSyncView>;
   readonly subscribeEvents: (since: number, caller: Caller) => AsyncIterable<DeskEvent>;
   readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookRecord>;
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
@@ -183,6 +186,8 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `GET /v1/cards/:id/history` | `read` | Git revisions (`v1`, `v2`, `v3`) with commit SHAs & timestamps |
 | `GET /v1/cards/:id/markdown` | `read` | The full card as portable Markdown (`text/markdown; charset=utf-8`): `md` as written, `diff` and `shader` fenced, `image` as `![alt](/a/...)`, `x-post` as byline, text, quote, article, thread, and media, `html` as a link to its live `/s/:id` render plus a text summary |
 | `POST /v1/cards/revert` | `write` | Idempotent revert `{ cardId, targetSha }` with `Idempotency-Key` + piggybacked `userFeedback[]` |
+| `GET /v1/trace?limit=<n>` | `read` | Board agent trace for the Timeline: `{ steps, count }`, newest `limit` steps (default 200, max 2000) oldest first |
+| `POST /v1/trace` | `write` | `{ steps, source? }` appends trace steps (`kind`, `title`, `detail?`, `timestamp?`, `status?`, `tool?`, `durationMs?`, `cardId?`); with `source`, replaces the steps synced from that source. Stored in the uncommitted `trace.json` side file, never moves `seq`, fans out an ephemeral `trace.updated` → `{ added, count }` |
 | `POST /v1/ingest/x` | `ingest` | Hydrate `x.com` status/article/thread via FxTwitter v2 + fallbacks, cache `.board/cards/<id>.x.json`, place card |
 | `GET /v1/marks?status=open&since=<seq>&authorKind=` | `read` | Open marks (`authorKind: human` red pen, `agent` cobalt notes), targets, anchors, `seenBy`, `replies`, `nextSeq` |
 | `GET /v1/marks?wait=<0..60>` | `read` | Long-poll: undelivered human marks (the delivered-once `userFeedback[]` cursor) at once, else the first to arrive within `wait` seconds; `{ items: [], nextSeq }` on timeout. Holds a `MAX_HOLD_CONNECTIONS` slot until it settles or the client disconnects; other query keys are ignored |
@@ -195,7 +200,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
 | `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
 | `POST /v1/assets` | `write` | Raw bytes with their own `Content-Type`, or `application/json` `{ contentType?, dataBase64, filename? }`; `201 { id, url: "/a/<id>.<ext>", contentType, bytes, sha256 }` (a JSON body without `dataBase64` is stored as a JSON asset) |
-| `GET /a/:id` | `read` | Uploaded asset serving (raster images and videos `inline` with byte ranges; SVG, JSON, NDJSON, text, CSV, PDF forced `attachment` + `nosniff` + sandbox CSP) |
+| `GET /a/:id` | `read` | Uploaded asset serving (raster images and videos `inline` with byte ranges; SVG, JSON, NDJSON/JSONL, text, CSV, PDF forced `attachment` + `nosniff` + sandbox CSP) |
 | `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST` + `sandbox allow-scripts`, palette CSS, oscillation-guarded bridge) |
 | `GET /` · `GET /assets/*` | Tailnet | Built web UI, sent with `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` so another origin cannot frame it |
 
@@ -277,6 +282,9 @@ desk watch [--since seq] [--compact|--marks]   # SSE cursor loop; --compact or -
 desk wait [--timeout 30] [--json]              # Block until undelivered human marks arrive
 desk upload <file> [--type mime]               # Upload an asset; prints its /a/<id> URL
 desk asset-url <file> [--type mime]            # The /a/<id> URL a file will get, without uploading
+desk trace-sync <transcript.jsonl>             # Parse a Claude Code transcript and POST /v1/trace on the running daemon
+                                               #   [--board id] [--url] [--token]; --hook reads Stop-hook JSON on stdin, never fails
+desk install-hook [--user|--shared] [--dry-run] # Merge the trace-sync Stop hook into Claude Code settings (default .claude/settings.local.json)
 ```
 
 Board commands (`board`, `ls`, `marks`, `read`, `put`, `ack`, `watch`, `wait`, `upload`) talk to a running Draugh when `--url` / `DRAUGH_URL` is set (bearer `--token` / `DRAUGH_TOKEN`), so their writes reach the daemon's live event bus; otherwise they open the board directly. `--board` / `DRAUGH_BOARD` picks the board (default `main`). `draugh mcp --url` forwards each stdio JSON-RPC line to `<url>/mcp`, so stdio clients share the daemon's SSE stream and `focus_viewport`.

@@ -43,7 +43,18 @@ import {
 
 describe("domain/board", () => {
   it("locks the v1 vocabularies", () => {
-    expect(CARD_KINDS).toEqual(["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json"]);
+    expect(CARD_KINDS).toEqual([
+      "html",
+      "md",
+      "diff",
+      "shader",
+      "x-post",
+      "image",
+      "code",
+      "terminal",
+      "json",
+      "trace",
+    ]);
     expect(DIFF_LAYOUTS).toEqual(["unified", "split"]);
     expect(HTML_KITS).toEqual(["issues", "slides"]);
     expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
@@ -216,6 +227,7 @@ describe("domain/board", () => {
       "code.txt",
       "term.txt",
       "json",
+      "trace.json",
     ]);
   });
 

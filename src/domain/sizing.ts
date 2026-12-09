@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
 import type { CardKind, Frame, HeightMode } from "./board.ts";
+import { parseTraceContent } from "./trace.ts";
 
 /**
  * Per-kind card size envelope. `w` is the default width; `mode` is the height mode a card gets when its writer
@@ -19,6 +20,7 @@ export const CARD_SIZE_POLICY = {
   html: { w: 640, seedH: 400, minH: 160, maxH: 1400, mode: "auto" },
   "x-post": { w: 440, seedH: 300, minH: 180, maxH: 680, mode: "fixed" },
   image: { w: 560, seedH: 420, minH: 48, maxH: 560, mode: "fixed" },
+  trace: { w: 520, seedH: 320, minH: 120, maxH: 720, mode: "auto" },
   shader: { w: 520, seedH: 360, minH: 360, maxH: 360, mode: "fixed" },
   code: { w: 640, seedH: 240, minH: 96, maxH: 900, mode: "auto" },
   terminal: { w: 680, seedH: 240, minH: 96, maxH: 760, mode: "auto" },
@@ -64,6 +66,8 @@ const estimateDiff = (content: string): number => {
 /** Code rows are 20px under a 36px header, padded 24px; terminal rows are 19px under a 32px title bar. */
 const estimateCode = (content: string): number => content.split("\n").length * 20 + 60;
 const estimateTerminal = (content: string): number => content.split("\n").length * 19 + 56;
+/** Trace cards: 64px of header and padding around one 36px row per inline step. */
+const estimateTrace = (content: string): number => parseTraceContent(content).steps.length * 36 + 64;
 
 const ESTIMATORS: ReadonlyMap<CardKind, (content: string, w: number) => number> = new Map<
   CardKind,
@@ -73,11 +77,12 @@ const ESTIMATORS: ReadonlyMap<CardKind, (content: string, w: number) => number> 
   ["diff", estimateDiff],
   ["code", estimateCode],
   ["terminal", estimateTerminal],
+  ["trace", estimateTrace],
 ]);
 
 /**
  * Deterministic seed height for a card no browser has measured yet, so the first paint and headless PNGs
- * start near the true height. Markdown, diffs, code, and terminal output estimate from their text; other
+ * start near the true height. Markdown, diffs, code, terminal, and traces estimate from content; other
  * kinds use the seed.
  */
 export const estimateInitialHeight = (kind: CardKind, content: string, w: number): number => {

@@ -21,6 +21,7 @@ import {
   renderTerminalCard,
 } from "./rich-card.ts";
 import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
+import { TRACE_CARD_CSS, renderTraceCard } from "./trace-card.ts";
 
 export { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss };
 
@@ -390,7 +391,17 @@ const injectIntoDocument = (html: string, head: string, body: string): string =>
   return insertAfter(doc, BODY_OPEN_RE, body) ?? `${doc}${body}`;
 };
 
-const RICH_KINDS: ReadonlySet<CardKind> = new Set(["md", "diff", "code", "terminal", "json"]);
+const RICH_HEAD = `${CARD_FONT_LINK}<style id="desk-rich">${RICH_CARD_CSS}</style>`;
+
+/** Instrument Sans and the sheet for each kind Draugh renders itself: editorial rich cards, or trace rows. */
+const HEAD_BY_KIND: ReadonlyMap<CardKind, string> = new Map([
+  ["md", RICH_HEAD],
+  ["diff", RICH_HEAD],
+  ["code", RICH_HEAD],
+  ["terminal", RICH_HEAD],
+  ["json", RICH_HEAD],
+  ["trace", `${CARD_FONT_LINK}<style id="desk-trace">${TRACE_CARD_CSS}</style>`],
+]);
 
 const HTML_ASSET_ATTR_RE = /\b(src|poster)\s*=\s*(["'])(\/a\/[a-z0-9][a-z0-9_.-]{0,136})\2/gi;
 
@@ -411,14 +422,13 @@ const BODY_RENDERERS: ReadonlyMap<CardKind, BodyRenderer> = new Map<CardKind, Bo
   ["code", (card) => renderCodeCard(card.content, card.meta)],
   ["terminal", (card) => renderTerminalCard(card.content, card.meta, card.title ?? "terminal")],
   ["json", (card) => renderJsonCard(card.content)],
+  ["trace", (card, mainOrigin) => renderTraceCard(card.content, mainOrigin)],
 ]);
 
 const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<string> =>
   BODY_RENDERERS.get(card.kind)?.(card, mainOrigin) ?? `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
 
-/** Instrument Sans and the editorial Markdown / diff sheet, only for the kinds Draugh renders itself. */
-const richHead = (kind: CardKind): string =>
-  RICH_KINDS.has(kind) ? `${CARD_FONT_LINK}<style id="desk-rich">${RICH_CARD_CSS}</style>` : "";
+const richHead = (kind: CardKind): string => HEAD_BY_KIND.get(kind) ?? "";
 
 /** Built-in Sideshow kit plus any requested opt-in kits, injected for HTML cards only. */
 const htmlKitHead = (card: SandboxCard): string => {
@@ -431,7 +441,8 @@ const htmlKitHead = (card: SandboxCard): string => {
 
 /**
  * Full `/s/:id` document: palette variables, Sideshow HTML kit, `#arrow` defs, and the parent bridge around
- * the card. `mainOrigin` rewrites HTML and Markdown `/a/:id` images and videos onto Draugh's main origin.
+ * the card. `mainOrigin` rewrites HTML and Markdown `/a/:id` images and videos, and a trace's `/a/:id`
+ * download, onto Draugh's main origin.
  */
 export const renderSandboxDocument = async (
   card: SandboxCard,

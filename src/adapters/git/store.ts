@@ -35,6 +35,7 @@ import {
 } from "../../domain/board.ts";
 import { detachRemovedTargets } from "../../domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
+import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
 import { ConflictError, InternalError } from "../../ports/errors.ts";
 import {
@@ -84,6 +85,10 @@ type IdempotencyEntry = typeof IdempotencyEntry.Type;
 const IdempotencyFile = Schema.Record(Schema.String, IdempotencyEntry);
 type IdempotencyFile = typeof IdempotencyFile.Type;
 
+/** `trace.json` is a disposable side file: steps that no longer fit `TraceStep` are dropped, never fatal. */
+const loadTrace = async (path: string): Promise<ReadonlyArray<TraceStep>> =>
+  existsSync(path) ? parseTraceContent(await readFile(path, "utf8")).steps : [];
+
 const EMPTY_BOARD: BoardFile = { seq: 0, palette: "night", markCounter: 0, cards: [], edges: [], marks: [] };
 /** Side files and other boards' storage that never belong in board history. */
 const IGNORED = [
@@ -92,6 +97,7 @@ const IGNORED = [
   "cursors.json",
   "events.ndjson",
   "workspace.json",
+  "trace.json",
   "boards/",
   "*.tmp",
 ];
@@ -311,6 +317,7 @@ export const makeGitBoardStore = (
   Effect.gen(function* () {
     const boardPath = join(boardDir, "board.json");
     const idempotencyPath = join(boardDir, "idempotency.json");
+    const tracePath = join(boardDir, "trace.json");
 
     const git = (...args: ReadonlyArray<string>): Effect.Effect<string, InternalError> =>
       Effect.tryPromise({
@@ -358,6 +365,10 @@ export const makeGitBoardStore = (
     let state: StoreState = yield* Effect.tryPromise({
       try: () => loadInitialState(boardDir, boardPath, idempotencyPath, head, defaultPalette),
       catch: internal("cannot load board state"),
+    });
+    let trace: ReadonlyArray<TraceStep> = yield* Effect.tryPromise({
+      try: () => loadTrace(tracePath),
+      catch: internal("cannot load trace.json"),
     });
     let cachedSnapshot: BoardState | null = null;
     const historyCache = new Map<CardId, HistoryCacheEntry>();
@@ -801,6 +812,19 @@ export const makeGitBoardStore = (
         return { sha, seq: delta.board.seq, restoredFrom: from };
       });
 
+    const updateTraceLocked = (update: (current: ReadonlyArray<TraceStep>) => ReadonlyArray<TraceStep>) => {
+      const next = update(trace);
+      return Effect.tryPromise({
+        try: () => writeJsonCompact(tracePath, next),
+        catch: internal("cannot write trace.json"),
+      }).pipe(
+        Effect.map(() => {
+          trace = next;
+          return next;
+        }),
+      );
+    };
+
     const snapshot = (): BoardState => {
       if (cachedSnapshot !== null) return cachedSnapshot;
       cachedSnapshot = {
@@ -839,6 +863,8 @@ export const makeGitBoardStore = (
         serialized(Effect.suspend(() => setAgentPrimitivesLocked(primitives, author))),
       setHumanCanvas: (ink, frames, author) =>
         serialized(Effect.suspend(() => setHumanCanvasLocked(ink, frames, author))),
+      readTrace: () => Effect.sync(() => trace),
+      updateTrace: (update) => serialized(Effect.suspend(() => updateTraceLocked(update))),
     } satisfies GitBoardStoreShape;
   });
 

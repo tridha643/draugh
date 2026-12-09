@@ -1,7 +1,7 @@
 # Domain Glossary
 
 - **Board**: A local git-backed spatial workspace stored in `.board/`, containing cards, lineage edges, human red-pen marks, assets, and a monotonic `seq` event counter.
-- **Card**: A single-kind artifact (`"html" | "md" | "diff" | "shader" | "x-post" | "image"`) mapped 1:1 to `.board/cards/<id>.*`, positioned on the 2D floor by a `Frame` (`x, y, w, h, zIndex`) and versioned by SHA-256 `baseVersion` + git commits.
+- **Card**: A single-kind artifact (`"html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json" | "trace"`) mapped 1:1 to `.board/cards/<id>.*`, positioned on the 2D floor by a `Frame` (`x, y, w, h, zIndex`) and versioned by SHA-256 `baseVersion` + git commits.
 - **Mark**: A red-pen Excalidraw annotation (`perfect-freehand` crimson strokes, `roughjs` seeded shapes, and/or an `Instrument Sans` margin note `#m1`) layered above cards, with `authorKind` `human` (absent on older marks) or `agent`; agents acknowledge human marks via `seen_by` (`seen | working | addressed`), while only humans resolve them.
 - **Agent Note**: A mark with `authorKind: "agent"`: a cobalt sticky note (`create_note`) with no strokes or shapes, auto-placed beside the object it pins to. Its author agent may edit and resolve it; it never enters `userFeedback[]` or `mark.created` webhooks.
 - **Annotation**: A server-laid-out canvas edit from `add_callout` / `add_highlight` (`POST /v1/canvas/annotate`): a callout label with a bound sketchy arrow, or a padded box, ellipse, or titled frame around targets, computed from board bounds.
@@ -15,3 +15,7 @@
 - **Agent Primitive**: An agent-drawn canvas element from `canvas_draw` (`frame | rect | diamond | ellipse | line | arrow | text`), stored on the board as `agentPrimitives`, rendered in agent cobalt `#2f3cff`; human crimson is reserved for marks.
 - **Viewport Focus**: An ephemeral `viewport.focus` event from `focus_viewport` that glides connected browsers to a card or region; it is fanned out live but never logged, replayed, or counted in `seq`.
 - **Picked Element**: `MarkTarget.element` (`selector`, `tag`, `textSnippet`, `outerHtmlSnippet`) captured by the sandbox bridge's `desk:inspect` picker inside a live `/s/:id` card.
+- **Trace Step**: One unit of agent work (`kind`: `prompt | message | reasoning | tool`) with a one-line `title`, an expandable `detail`, and optional `timestamp`, `status` (`ok | error | running`), `tool`, `durationMs`, and the `cardId` it touched.
+- **Trace Card**: A `trace` card whose content is a `TraceDocument` (`title?`, inline `steps`, and/or an `assetUrl` to the full JSON / JSONL trace), rendered natively as expandable step rows with a Download action.
+- **Timeline**: The board-level feed of agent trace steps (`GET` / `POST /v1/trace`), kept in the uncommitted `trace.json` side file and shown in its own drawer. It is separate from git **Activity** (board snapshots), never moves `seq`, and announces changes with an ephemeral `trace.updated` event.
+- **Trace Sync**: `draugh trace-sync <transcript.jsonl>` parses a Claude Code transcript into trace steps and posts them to the Timeline keyed by `source` (the transcript file name), so a re-sync replaces that source's steps; `draugh install-hook` runs it from a Claude Code `Stop` hook.

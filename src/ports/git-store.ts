@@ -1,5 +1,6 @@
 import { Context, type Effect } from "effect";
 import type { CardRevision, PatchFrameRequest } from "../domain/api.ts";
+import type { TraceStep } from "../domain/trace.ts";
 import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
 import type {
   AgentPrimitive,
@@ -107,6 +108,12 @@ export interface GitBoardStoreShape {
     frames: ReadonlyArray<CanvasFrame>,
     author: InstanceId,
   ) => Effect.Effect<number, InternalError>;
+  /** The board's agent trace, oldest first: a `trace.json` side file that is never committed and never moves `seq`. */
+  readonly readTrace: () => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
+  /** Replaces the stored trace with `update(current)` atomically and returns the new steps. */
+  readonly updateTrace: (
+    update: (current: ReadonlyArray<TraceStep>) => ReadonlyArray<TraceStep>,
+  ) => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
 }
 
 export class GitBoardStore extends Context.Service<GitBoardStore, GitBoardStoreShape>()(

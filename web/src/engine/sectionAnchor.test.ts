@@ -210,6 +210,7 @@ describe("sectionAnchor", () => {
     expect(supportsSectionAnchor(makeCard("d", frame, "diff"))).toBe(true);
     expect(supportsSectionAnchor(makeCard("x", frame, "x-post"))).toBe(false);
     expect(supportsSectionAnchor(makeCard("i", frame, "image"))).toBe(false);
+    expect(supportsSectionAnchor(makeCard("t", frame, "trace"))).toBe(false);
   });
 
   it("never clips cross-boundary callout arrows and keeps bound arrows glued as anchored shapes scroll", () => {

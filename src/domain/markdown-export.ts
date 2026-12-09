@@ -108,6 +108,7 @@ const FLATTEN = {
   code: (card) => [heading(card), fence(card.content, "")],
   terminal: (card) => [heading(card), fence(card.content, "text")],
   json: (card) => [heading(card), fence(card.content, "json")],
+  trace: (card) => [heading(card), fence(card.content, "json")],
   shader: (card) => [heading(card), fence(card.content, "glsl")],
   html: (card, opts) => [heading(card), `[Open live card](${opts.liveUrl})`, htmlNote(card.content)],
   image: (card) => [heading(card), imageBlock(card)],
