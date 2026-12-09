@@ -17,6 +17,7 @@ import {
   oldestFirst,
   parseStreamMessage,
   removeCards,
+  sandboxUrl,
   toInkShape,
   toCard,
   toImage,
@@ -300,6 +301,23 @@ describe("image content and new card kinds over the wire", () => {
     expect(toImage({ ...base, caption: "   " })).toEqual(base);
     expect(toImage({ ...base, caption: 3 })).toEqual(base);
     expect(toImage({ url: "" })).toBeUndefined();
+    expect(toImage({ url: "javascript:alert(1)" })).toBeUndefined();
+    expect(toImage({ url: "data:text/html,<script>alert(1)</script>" })).toBeUndefined();
+    expect(toImage({ url: "file:///etc/passwd" })).toBeUndefined();
+    expect(toImage({ url: "//evil.example/x.png" })).toBeUndefined();
+    expect(toImage({ url: "https://cdn.example/pic.png" })).toEqual({ url: "https://cdn.example/pic.png", alt: "" });
+    expect(toXPost({ author: { handle: "a", avatarUrl: "javascript:alert(1)" } })?.author.avatarUrl).toBeUndefined();
+    expect(toXPost({ author: { handle: "a", avatarUrl: "https://pbs.twimg.com/a.jpg" } })?.author.avatarUrl).toBe("https://pbs.twimg.com/a.jpg");
+  });
+
+  it("preserves signed ?rt= render tokens in sandboxUrl across remote-origin rewrites", () => {
+    vi.stubGlobal("location", { protocol: "https:", hostname: "desk.tail.ts.net", href: "https://desk.tail.ts.net/" });
+    try {
+      const url = sandboxUrl({ id: "hero", rev: 2, url: "http://127.0.0.1:4243/s/hero?board=side&rt=tok.sig" }, "night", "sha1");
+      expect(url).toBe("https://desk.tail.ts.net:4243/s/hero?board=side&palette=night&rev=sha1&rt=tok.sig");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("accepts code, terminal, and json card kinds", () => {

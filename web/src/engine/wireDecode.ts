@@ -1,4 +1,4 @@
-import { cappedStyles, toRect } from "./bridge";
+import { cappedStyles, isSafeMediaUrl, toRect } from "./bridge";
 import { isObj, type Loose } from "./loose";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, type NoteSize } from "./notes";
 import type {
@@ -222,9 +222,12 @@ export function toXPost(value: unknown): XPost | undefined {
   const quoteText = quoteObj ? readString(quoteObj.text, "") : optionalString(value.quoteText);
   const rawText = readString(value.text, "");
 
+  const rawAvatar = optionalString(authorObj.avatarUrl ?? authorObj.avatar_url);
+  const avatarUrl = rawAvatar !== undefined && isSafeMediaUrl(rawAvatar) ? rawAvatar : undefined;
+
   return {
     url: readString(value.url, ""),
-    author: { name, handle, avatarUrl: optionalString(authorObj.avatarUrl ?? authorObj.avatar_url) },
+    author: { name, handle, avatarUrl },
     text: articleTitle ? withoutArticleLink(rawText) : rawText,
     createdAt: optionalString(value.createdAt ?? value.created_at),
     quote: quoteText ? buildQuote(quoteAuthor, quoteText) : undefined,
@@ -237,7 +240,7 @@ export function toXPost(value: unknown): XPost | undefined {
 
 /** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
 export function toImage(value: unknown): ImageContent | undefined {
-  if (!isObj(value) || typeof value.url !== "string" || !value.url) return undefined;
+  if (!isObj(value) || typeof value.url !== "string" || !isSafeMediaUrl(value.url)) return undefined;
   const naturalWidth = readNumber(value.naturalWidth, 0);
   const naturalHeight = readNumber(value.naturalHeight, 0);
   const caption = readString(value.caption, "").trim();
@@ -440,7 +443,7 @@ function pickFrom<T extends string>(value: unknown, allowed: readonly T[], fallb
 }
 
 function isHttpUrl(value: unknown): value is string {
-  return typeof value === "string" && /^(?:https?:\/\/|\/a\/)/.test(value);
+  return typeof value === "string" && isSafeMediaUrl(value);
 }
 
 function isHttpsUrl(value: unknown): value is string {

@@ -2,10 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_BODY_BYTES,
   MAX_CARD_BYTES,
+  MAX_FEEDBACK_CURSORS,
   MAX_HOLD_CONNECTIONS,
+  MAX_IDEMPOTENCY_ENTRIES,
   MAX_MARK_TEXT,
+  MAX_SSE_FRAME_BYTES,
+  MAX_STDIO_LINE_BYTES,
   MAX_TITLE_CHARS,
   MAX_VIDEO_ASSET_BYTES,
+  MAX_WEBHOOKS_PER_BOARD,
+  MAX_WEBHOOK_RESPONSE_BYTES,
+  MAX_X_RESPONSE_BYTES,
   ASSET_ENVELOPE_BODY_LIMIT,
   PART_TEXT_CAP,
   SAFE_INLINE_ASSET_MIMES,
@@ -27,6 +34,13 @@ describe("domain/limits", () => {
     expect(MAX_TITLE_CHARS).toBe(500);
     expect(PART_TEXT_CAP).toBe(8_000);
     expect(MAX_HOLD_CONNECTIONS).toBe(32);
+    expect(MAX_WEBHOOKS_PER_BOARD).toBe(32);
+    expect(MAX_FEEDBACK_CURSORS).toBe(256);
+    expect(MAX_IDEMPOTENCY_ENTRIES).toBe(1_000);
+    expect(MAX_STDIO_LINE_BYTES).toBe(4_194_304);
+    expect(MAX_SSE_FRAME_BYTES).toBe(4_194_304);
+    expect(MAX_WEBHOOK_RESPONSE_BYTES).toBe(65_536);
+    expect(MAX_X_RESPONSE_BYTES).toBe(5_242_880);
     expect([...SAFE_INLINE_ASSET_MIMES]).toEqual([
       "image/png",
       "image/jpeg",

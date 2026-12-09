@@ -1,6 +1,7 @@
 import { Effect, Layer, Option, Schema } from "effect";
 import { renderArticleMarkdown } from "../../domain/article.ts";
-import { TweetId, type TweetRef } from "../../domain/board.ts";
+import { TweetId, isAllowedXUrl, type TweetRef } from "../../domain/board.ts";
+import { MAX_X_RESPONSE_BYTES } from "../../domain/limits.ts";
 import { NotFoundError, UnavailableError } from "../../ports/errors.ts";
 import {
   XHydrator,
@@ -15,6 +16,7 @@ const FX_STATUS_BASE = "https://api.fxtwitter.com/2/status";
 const FX_THREAD_BASE = "https://api.fxtwitter.com/2/thread";
 const VX_STATUS_BASE = "https://api.vxtwitter.com/Twitter/status";
 const SYNDICATION_BASE = "https://cdn.syndication.twimg.com/tweet-result";
+const X_FETCH_TIMEOUT_MS = 10_000;
 const RETRY_AFTER_SECONDS = 30;
 
 const OptionalText = Schema.optional(Schema.NullOr(Schema.String));
@@ -96,11 +98,60 @@ const text = (value: string | null | undefined): string | null => {
   return trimmed === "" ? null : trimmed;
 };
 
+const safePostUrl = (raw: string | null | undefined, fallback: string): string => {
+  const candidate = text(raw);
+  return candidate !== null && isAllowedXUrl(candidate) ? candidate : fallback;
+};
+
+const declaredLengthExceeds = (res: Response, maxBytes: number): boolean =>
+  Number(res.headers.get("content-length")) > maxBytes;
+
+const parseOutcome = (status: number, chunks: ReadonlyArray<Uint8Array>, total: number): HttpOutcome => {
+  try {
+    return { status, payload: JSON.parse(Buffer.concat(chunks, total).toString("utf8")) };
+  } catch {
+    return { status, payload: null };
+  }
+};
+
+/** Reads up to `maxBytes` from `res.body`, cancelling the stream and yielding `null` payload past the cap. */
+const readBoundedOutcome = async (res: Response, maxBytes: number): Promise<HttpOutcome> => {
+  if (declaredLengthExceeds(res, maxBytes)) {
+    await res.body?.cancel();
+    return { status: res.status, payload: null };
+  }
+  const reader = res.body?.getReader();
+  if (reader === undefined) return { status: res.status, payload: null };
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return parseOutcome(res.status, chunks, total);
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { status: res.status, payload: null };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+};
+
 const fetchJson = async (doFetch: typeof fetch, url: string): Promise<HttpOutcome> => {
   try {
-    const res = await doFetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
-    const payload: unknown = res.ok ? await res.json().catch(() => null) : null;
-    return { status: res.status, payload };
+    const res = await doFetch(url, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(X_FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      return { status: res.status, payload: null };
+    }
+    return await readBoundedOutcome(res, MAX_X_RESPONSE_BYTES);
   } catch {
     return NETWORK_FAILURE;
   }
@@ -136,7 +187,7 @@ const tweetOf = (envelope: FxEnvelope): FxTweet | null => {
 const parseFxTweet = (tweet: FxTweet, ref: TweetRef): Parsed => {
   const article = renderArticleMarkdown(tweet.article);
   return {
-    url: text(tweet.url) ?? ref.url,
+    url: safePostUrl(tweet.url, ref.url),
     authorHandle: text(tweet.author?.screen_name) ?? ref.authorHandle,
     authorName: text(tweet.author?.name),
     createdAt: text(tweet.created_at),
@@ -159,7 +210,7 @@ const parseVx = (payload: unknown, ref: TweetRef): Parsed | null =>
   Option.match(decodeVx(payload), {
     onNone: () => null,
     onSome: (d) => ({
-      url: text(d.tweetURL) ?? ref.url,
+      url: safePostUrl(d.tweetURL, ref.url),
       authorHandle: text(d.user_screen_name) ?? ref.authorHandle,
       authorName: text(d.user_name),
       createdAt: text(d.date),

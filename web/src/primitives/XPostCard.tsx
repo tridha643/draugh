@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { cardRawUrl, toXPost } from "../engine/boardSync";
-import { isSafeHref } from "../engine/bridge";
+import { isSafeHref, isSafeMediaUrl } from "../engine/bridge";
 import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
 import { isAutoHeight } from "../engine/sizing";
 import type { Card, XAuthor, XMedia, XPost } from "../types";
@@ -29,10 +29,11 @@ export function useXPost(card: Card): XPost | undefined {
 }
 
 function Byline({ author, small = false }: { author: XAuthor; small?: boolean }): ReactElement {
+  const safeAvatar = author.avatarUrl && isSafeMediaUrl(author.avatarUrl) ? author.avatarUrl : undefined;
   return (
     <div className={`x-byline${small ? " x-byline--small" : ""}`}>
-      {author.avatarUrl ? (
-        <img className="x-avatar" src={author.avatarUrl} alt="" draggable={false} />
+      {safeAvatar ? (
+        <img className="x-avatar" src={safeAvatar} alt="" draggable={false} referrerPolicy="no-referrer" />
       ) : (
         <span className="x-avatar x-avatar--blank" aria-hidden="true">
           {(author.name || author.handle || "x").slice(0, 1).toUpperCase()}
@@ -103,7 +104,11 @@ function MarkdownBlock({ block }: { readonly block: Block }): ReactElement {
     case "code":
       return <pre className="x-md__code">{block.text}</pre>;
     case "image":
-      return <img className="x-md__image" src={block.src} alt={block.alt} loading="lazy" draggable={false} />;
+      return isSafeMediaUrl(block.src) ? (
+        <img className="x-md__image" src={block.src} alt={block.alt} loading="lazy" draggable={false} referrerPolicy="no-referrer" />
+      ) : (
+        <span />
+      );
     case "rule":
       return <hr className="x-md__rule" />;
     default:
@@ -281,7 +286,7 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
       </div>
       <article ref={bodyRef} className="card-body x-post">
         {showVideo && <XVideo media={video} interactive={selected} />}
-        {showShot && <img className="x-shot" src={shot.url} alt={`X post by @${post?.author.handle ?? "x"}`} draggable={false} onError={() => setShotFailed(true)} />}
+        {showShot && <img className="x-shot" src={shot.url} alt={`X post by @${post?.author.handle ?? "x"}`} draggable={false} referrerPolicy="no-referrer" onError={() => setShotFailed(true)} />}
         {mode === "reader" && post && !pending && <XReader post={post} />}
         {mode === "reader" && (pending || !post) && <p className="x-pending">{pendingLabel(card, post)}</p>}
       </article>

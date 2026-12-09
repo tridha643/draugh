@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -513,6 +513,43 @@ describe("extensions/draugh HTTP wiring", () => {
     await run("upload_asset", { path: "clip.bin", contentType: "video/mp4" });
     expect(readdirSync(assetsDir).filter((file) => file.endsWith(".mp4"))).toHaveLength(1);
     await expect(run("upload_asset", { path: "clip.bin" })).rejects.toThrow("Draugh assets must be");
+
+    // Security guards: path traversal, symlink escape, directories, empty files, and oversized files are rejected.
+    const outside = tempDir();
+    const secret = join(outside, "secret.png");
+    writeFileSync(secret, bytes);
+    symlinkSync(secret, join(cwd, "escape.png"));
+    mkdirSync(join(cwd, "folder.png"));
+    writeFileSync(join(cwd, "empty.png"), "");
+    writeFileSync(join(cwd, "huge.png"), "");
+    truncateSync(join(cwd, "huge.png"), 16 * 1024 * 1024 + 1);
+    await expect(run("upload_asset", { path: "../secret.png" })).rejects.toThrow(
+      "Asset path must stay inside the working directory",
+    );
+    await expect(run("upload_asset", { path: ".", contentType: "image/png" })).rejects.toThrow(
+      "Asset path must stay inside the working directory",
+    );
+    await expect(run("upload_asset", { path: secret })).rejects.toThrow(
+      "Asset path must stay inside the working directory",
+    );
+    await expect(run("upload_asset", { path: "escape.png" })).rejects.toThrow(
+      "Asset path escapes the working directory via symlink",
+    );
+    await expect(run("upload_asset", { path: "folder.png" })).rejects.toThrow("Asset path must be a regular file");
+    await expect(run("upload_asset", { path: "empty.png" })).rejects.toThrow("Asset file is empty");
+    await expect(run("upload_asset", { path: "huge.png" })).rejects.toThrow("Asset file exceeds");
+    writeFileSync(join(cwd, "huge.mp4"), "");
+    truncateSync(join(cwd, "huge.mp4"), 64 * 1024 * 1024 + 1);
+    await expect(run("upload_asset", { path: "huge.mp4" })).rejects.toThrow("Asset file exceeds");
+
+    // Exact 16 MiB image boundary and >16 MiB video pass the size check against an echo server.
+    const { sent, ctx } = await startEcho();
+    writeFileSync(join(ctx.cwd, "exact.png"), "");
+    truncateSync(join(ctx.cwd, "exact.png"), 16 * 1024 * 1024);
+    expect((await sent({}, "upload_asset", { path: "exact.png" })).body.byteLength).toBe(16 * 1024 * 1024);
+    writeFileSync(join(ctx.cwd, "big.mp4"), "");
+    truncateSync(join(ctx.cwd, "big.mp4"), 16 * 1024 * 1024 + 1);
+    expect((await sent({}, "upload_asset", { path: "big.mp4" })).body.byteLength).toBe(16 * 1024 * 1024 + 1);
   });
 
   it("creates a board, makes it active, and scopes later calls to it unless boardId says otherwise", async () => {

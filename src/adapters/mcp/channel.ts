@@ -5,6 +5,7 @@ import {
   channelNotice,
   isChannelEvent,
   markDigest,
+  splitSseChunk,
   type ChannelMarkItem,
   type ChannelNotice,
 } from "../../domain/events.ts";
@@ -176,10 +177,9 @@ const readStream = async (opts: ChannelOptions, since: number, onEvent: (event: 
   if (!res.ok || res.body === null) throw new Error(`stream: HTTP ${res.status}`);
   let buffer = "";
   for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
-    buffer += chunk;
-    const frames = buffer.split("\n\n");
-    buffer = frames.pop() ?? "";
-    for (const event of frames.flatMap((frame) => Option.toArray(parseFrame(frame)))) await onEvent(event);
+    const split = splitSseChunk(buffer, chunk);
+    buffer = split.pending;
+    for (const event of split.frames.flatMap((frame) => Option.toArray(parseFrame(frame)))) await onEvent(event);
   }
 };
 

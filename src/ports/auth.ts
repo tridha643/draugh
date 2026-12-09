@@ -1,7 +1,7 @@
 import { Context, type Effect } from "effect";
 import type { ApproveRequest, Caller, EnrollRequest, RevokeRequest } from "../domain/api.ts";
 import type { InstanceId, Scope } from "../domain/board.ts";
-import type { ConflictError, NotFoundError } from "./errors.ts";
+import type { ConflictError, NotFoundError, UnavailableError } from "./errors.ts";
 
 export interface EnrollmentTicket {
   readonly enrollmentId: string;
@@ -28,7 +28,7 @@ export interface AgentGrant {
 
 /** Device-code enrollment, Tailscale WhoIs humans, and `timingSafeEqual` scoped bearer tokens. */
 export interface AuthStoreShape {
-  readonly enroll: (req: EnrollRequest) => Effect.Effect<EnrollmentTicket, ConflictError>;
+  readonly enroll: (req: EnrollRequest) => Effect.Effect<EnrollmentTicket, ConflictError | UnavailableError>;
   /** Returns the bearer token exactly once; later polls report `claimed`. */
   readonly pollEnrollment: (enrollmentId: string) => Effect.Effect<EnrollmentStatus, NotFoundError>;
   readonly approve: (
@@ -49,7 +49,11 @@ export class AuthStore extends Context.Service<AuthStore, AuthStoreShape>()("dra
 export interface AuthHandlers {
   readonly enroll: (req: EnrollRequest) => Promise<EnrollmentTicket>;
   /** Resolves once approved, expired, or claimed, or after `waitSeconds`; returns the token exactly once. */
-  readonly pollEnrollment: (enrollmentId: string, waitSeconds?: number) => Promise<EnrollmentStatus>;
+  readonly pollEnrollment: (
+    enrollmentId: string,
+    waitSeconds?: number,
+    signal?: AbortSignal,
+  ) => Promise<EnrollmentStatus>;
   readonly approve: (req: typeof ApproveRequest.Type, caller: Caller) => Promise<AgentGrant>;
   readonly revoke: (req: typeof RevokeRequest.Type, caller: Caller) => Promise<{ readonly revoked: boolean }>;
   readonly listGrants: (caller: Caller) => Promise<ReadonlyArray<AgentGrant>>;

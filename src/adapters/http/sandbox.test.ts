@@ -12,18 +12,20 @@ import {
   HTML_KIT_CSS,
   MAX_PROMPT_CHARS,
   OSCILLATION_WINDOW_MS,
-  PALETTE_SWITCH_JS,
   PALETTE_TOKENS,
   TRAILING_MEASURE_MS,
   WHEEL_LOCK_MS,
+  allowedParentOrigins,
   bridgeJs,
   createSandboxServer,
   kitAssets,
   paletteCss,
+  paletteSwitchJs,
   renderSandboxDocument,
   sandboxCsp,
   type SandboxCard,
 } from "./sandbox.ts";
+import { createRenderTokenCodec } from "./render-token.ts";
 import { TRACE_CARD_CSS } from "./trace-card.ts";
 
 const MAIN_ORIGIN = "http://desk.tail1234.ts.net:4242";
@@ -44,7 +46,17 @@ describe("adapters/http/sandbox sandboxCsp", () => {
     expect(directives.get("media-src")).toBe(`https: ${MAIN_ORIGIN} data: blob:`);
     expect(directives.get("connect-src")).toBe("'none'");
     expect(directives.get("frame-src")).toBe("https: http:");
+    expect(directives.get("frame-ancestors")).toBe(MAIN_ORIGIN);
+    expect(directives.get("base-uri")).toBe("'none'");
+    expect(directives.get("form-action")).toBe("'none'");
     expect(directives.get("sandbox")).toBe("allow-scripts");
+    expect(sandboxCsp(MAIN_ORIGIN, ["https://embed.example", MAIN_ORIGIN])).toContain(
+      `frame-ancestors ${MAIN_ORIGIN} https://embed.example`,
+    );
+    expect(allowedParentOrigins(MAIN_ORIGIN, ["https://embed.example", MAIN_ORIGIN])).toEqual([
+      MAIN_ORIGIN,
+      "https://embed.example",
+    ]);
     expect(CDN_ALLOWLIST).toEqual([
       "https://cdnjs.cloudflare.com",
       "https://esm.sh",
@@ -292,6 +304,7 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
 interface BridgeHarness {
   readonly heights: () => ReadonlyArray<number>;
   readonly messages: Array<Record<string, unknown>>;
+  readonly targetOrigins: Array<string>;
   /** Changes the document height and fires the ResizeObserver callback. */
   readonly resize: (height: number) => void;
   /** Changes the height without a ResizeObserver callback (e.g. a late font swap). */
@@ -301,7 +314,7 @@ interface BridgeHarness {
   /** Dispatches to the bridge's capture-phase document listeners. */
   readonly fire: (type: string, event: Record<string, unknown>) => void;
   /** Delivers a `message` event to the bridge's window listener. */
-  readonly message: (source: unknown, data: unknown) => void;
+  readonly message: (source: unknown, data: unknown, origin?: string) => void;
   readonly root: FakeElement;
 }
 
@@ -363,8 +376,13 @@ interface FakeBody {
   boxHeight: number;
 }
 
-const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness => {
+const runBridge = (
+  cardId: CardId,
+  body: FakeBody | null = null,
+  extraParentOrigins: ReadonlyArray<string> = [],
+): BridgeHarness => {
   const messages: Array<Record<string, unknown>> = [];
+  const targetOrigins: Array<string> = [];
   let height = 100;
   let onResize = (): void => undefined;
   const window: Record<string, unknown> = {
@@ -375,7 +393,12 @@ const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness 
       window["scrollY"] = Math.max(0, Math.min(max, Number(window["scrollY"]) + dy));
     },
   };
-  const parent = { postMessage: (msg: Record<string, unknown>) => messages.push(msg) };
+  const parent = {
+    postMessage: (msg: Record<string, unknown>, targetOrigin: string) => {
+      messages.push(msg);
+      targetOrigins.push(targetOrigin);
+    },
+  };
   const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
   let onMessage = (_event: Record<string, unknown>): void => undefined;
   const root = new FakeElement("HTML");
@@ -390,7 +413,7 @@ const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness 
           getBoundingClientRect: () => ({ height: body.boxHeight }),
         };
   observed.length = 0;
-  runInNewContext(bridgeJs(cardId), {
+  runInNewContext(bridgeJs(cardId, MAIN_ORIGIN, extraParentOrigins), {
     parent,
     document: {
       documentElement: root,
@@ -427,6 +450,7 @@ const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness 
   });
   return {
     messages,
+    targetOrigins,
     parent,
     root,
     fire: (type, event) => {
@@ -435,7 +459,7 @@ const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness 
         if (event["stopped"] === true) return;
       }
     },
-    message: (source, data) => onMessage({ source, data }),
+    message: (source, data, origin = MAIN_ORIGIN) => onMessage({ source, data, origin }),
     heights: () => messages.filter((m) => m["type"] === "desk:height").map((m) => Number(m["height"])),
     resize: (next) => {
       height = next;
@@ -448,12 +472,12 @@ const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness 
   };
 };
 
-describe("adapters/http/sandbox PALETTE_SWITCH_JS", () => {
-  it("swaps the #desk-palette sheet on desk:palette from the parent only", () => {
+describe("adapters/http/sandbox paletteSwitchJs", () => {
+  it("swaps the #desk-palette sheet only when both source === parent and origin is allowed", () => {
     const parent = {};
     const sheet = { textContent: paletteCss("night") };
-    let onMessage = (_event: { source: unknown; data: unknown }): void => undefined;
-    runInNewContext(PALETTE_SWITCH_JS, {
+    let onMessage = (_event: { source: unknown; origin: string; data: unknown }): void => undefined;
+    runInNewContext(paletteSwitchJs(MAIN_ORIGIN, ["https://embed.example"]), {
       parent,
       Object,
       addEventListener: (_type: string, fn: typeof onMessage) => {
@@ -461,12 +485,16 @@ describe("adapters/http/sandbox PALETTE_SWITCH_JS", () => {
       },
       document: { getElementById: (id: string) => (id === "desk-palette" ? sheet : null) },
     });
-    onMessage({ source: {}, data: { type: "desk:palette", palette: "light" } });
+    onMessage({ source: {}, origin: MAIN_ORIGIN, data: { type: "desk:palette", palette: "light" } });
     expect(sheet.textContent).toBe(paletteCss("night"));
-    onMessage({ source: parent, data: { type: "desk:palette", palette: "toString" } });
+    onMessage({ source: parent, origin: "https://evil.example", data: { type: "desk:palette", palette: "light" } });
     expect(sheet.textContent).toBe(paletteCss("night"));
-    onMessage({ source: parent, data: { type: "desk:palette", palette: "light" } });
+    onMessage({ source: parent, origin: MAIN_ORIGIN, data: { type: "desk:palette", palette: "toString" } });
+    expect(sheet.textContent).toBe(paletteCss("night"));
+    onMessage({ source: parent, origin: MAIN_ORIGIN, data: { type: "desk:palette", palette: "light" } });
     expect(sheet.textContent).toBe(paletteCss("light"));
+    onMessage({ source: parent, origin: "https://embed.example", data: { type: "desk:palette", palette: "peach" } });
+    expect(sheet.textContent).toBe(paletteCss("peach"));
   });
 });
 
@@ -943,6 +971,24 @@ describe("adapters/http/sandbox bridge", () => {
     sendPrompt("");
     expect(sent()).toHaveLength(before);
   });
+
+  it("posts with explicit targetOrigin (never '*') and ignores parent messages from disallowed origins", () => {
+    const bridge = runBridge(cid("hero"));
+    expect(bridge.targetOrigins.length).toBeGreaterThan(0);
+    expect(bridge.targetOrigins.every((origin) => origin === MAIN_ORIGIN)).toBe(true);
+    expect(bridge.targetOrigins).not.toContain("*");
+    bridge.message(bridge.parent, { type: "desk:inspect", enabled: true }, "https://evil.example");
+    expect(bridge.root.style["cursor"]).toBeUndefined();
+    bridge.message(bridge.parent, { type: "desk:inspect", enabled: true }, MAIN_ORIGIN);
+    expect(bridge.root.style["cursor"]).toBe("crosshair");
+
+    // Multi-origin embed mode targets only the explicitly allowlisted parent origins, then locks on verified origin.
+    const multi = runBridge(cid("hero"), null, ["https://embed.example"]);
+    expect(multi.targetOrigins).toEqual([MAIN_ORIGIN, "https://embed.example"]);
+    multi.targetOrigins.length = 0;
+    multi.message(multi.parent, { type: "desk:scroll", dy: 10 }, "https://embed.example");
+    expect(multi.targetOrigins).toEqual(["https://embed.example"]);
+  });
 });
 
 const listening: Array<Server> = [];
@@ -963,6 +1009,7 @@ describe("adapters/http/sandbox createSandboxServer", () => {
   const deps = {
     mainOrigin: MAIN_ORIGIN,
     tailnetOnly: true,
+    publicRead: "board" as const,
     loadCard: async (id: CardId, rev: string | null, board: BoardId) => {
       loads.push([id, rev, board]);
       if (id === "boom") throw new Error("disk on fire");
@@ -1016,13 +1063,75 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     for await (const chunk of client) raw += String(chunk);
     expect(raw).toMatch(/^HTTP\/1\.1 401 /);
   });
+
+  it("enforces signed render tokens on /s/:id when publicRead is off while keeping /health public", async () => {
+    let nowMs = 10_000;
+    const codec = createRenderTokenCodec({ ttlMs: 60_000, now: () => nowMs });
+    const base = await serve(
+      createSandboxServer({
+        mainOrigin: MAIN_ORIGIN,
+        tailnetOnly: false,
+        allowedParentOrigins: ["https://embed.example"],
+        verifyRenderToken: codec.verify,
+        loadCard: async (id) => cards.get(id) ?? null,
+      }),
+    );
+
+    // /health stays public even when publicRead is off.
+    const health = await fetch(`${base}/health`);
+    expect([health.status, await health.text()]).toEqual([200, "ok"]);
+    expect(health.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(health.headers.get("x-frame-options")).toBe("DENY");
+
+    // Direct unauthenticated, forged, wrong-scope, and expired requests are rejected with 401.
+    const unauth = await fetch(`${base}/s/hero`);
+    expect([unauth.status, await unauth.text(), unauth.headers.get("cache-control")]).toEqual([
+      401,
+      "unauthorized",
+      "no-store",
+    ]);
+    expect(bridgeJs(cid("hero"), "http://a</script>")).toContain("\\u003c/script>");
+    expect(paletteSwitchJs("http://a</script>")).toContain("\\u003c/script>");
+    expect((await fetch(`${base}/s/hero?rt=forged.token`)).status).toBe(401);
+
+    const otherBoardToken = codec.sign({ boardId: "side" as BoardId, cardId: cid("hero") });
+    expect((await fetch(`${base}/s/hero?rt=${otherBoardToken}`)).status).toBe(401);
+
+    const revScopedToken = codec.sign({ boardId: "main" as BoardId, cardId: cid("hero"), rev: "sha1" });
+    expect((await fetch(`${base}/s/hero?rev=sha2&rt=${revScopedToken}`)).status).toBe(401);
+    expect((await fetch(`${base}/s/hero?rev=sha1&rt=${revScopedToken}`)).status).toBe(200);
+
+    const validToken = codec.sign({ boardId: "main" as BoardId, cardId: cid("hero") });
+    const ok = await fetch(`${base}/s/hero?rt=${validToken}`);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("private, no-cache");
+    expect(ok.headers.get("content-security-policy")).toContain(`frame-ancestors ${MAIN_ORIGIN} https://embed.example`);
+    const html = await ok.text();
+    expect(html).toContain(JSON.stringify([MAIN_ORIGIN, "https://embed.example"]));
+    expect(html).not.toContain('parent.postMessage(Object.assign({ cardId }, msg), "*")');
+
+    // Expired token is rejected with 401.
+    nowMs += 60_000;
+    expect((await fetch(`${base}/s/hero?rt=${validToken}`)).status).toBe(401);
+
+    // Without a verifier when publicRead is off, fails closed with 401.
+    const noVerifier = await serve(
+      createSandboxServer({ mainOrigin: MAIN_ORIGIN, tailnetOnly: false, loadCard: async () => htmlCard("x") }),
+    );
+    expect((await fetch(`${noVerifier}/s/hero?rt=${validToken}`)).status).toBe(401);
+  });
 });
 
 describe("adapters/http/sandbox rendered-document cache", () => {
   const cacheServer = async (initial: SandboxCard) => {
     const state = { card: initial };
     const base = await serve(
-      createSandboxServer({ mainOrigin: MAIN_ORIGIN, tailnetOnly: false, loadCard: async () => state.card }),
+      createSandboxServer({
+        mainOrigin: MAIN_ORIGIN,
+        tailnetOnly: false,
+        publicRead: "board",
+        loadCard: async () => state.card,
+      }),
     );
     const get = async (query = "", headers: Record<string, string> = {}) => {
       const res = await fetch(`${base}/s/hero${query}`, { headers });

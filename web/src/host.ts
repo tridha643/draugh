@@ -26,6 +26,8 @@ export type ThemeTokens = Readonly<Record<ThemeTokenName, string>>;
 export interface DraughHost {
   /** API origin plus base path (`https://desk.example/u/tri`); `""` means same origin. */
   readonly baseUrl?: string;
+  /** Origin of the `/s/:id` sandbox server (`https://sandbox.example`); verified on incoming `desk:*` messages. */
+  readonly sandboxOrigin?: string;
   readonly router?: HostRouter;
   /** Hide every write affordance (dock, toolbars, sidebar edits) and drop writes client-side. */
   readonly readonly?: boolean;
@@ -86,6 +88,18 @@ export function applyPalette(palette: Palette): void {
 }
 
 export const activeHost = (): DraughHost => engine.host;
+
+/** Normalized `http:`/`https:` sandbox origin configured by the embed host, or `undefined`. */
+export function hostSandboxOrigin(): string | undefined {
+  const raw = engine.host.sandboxOrigin?.trim();
+  if (!raw) return undefined;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** The element whose `data-palette` drives the theme: the shadow host in an embed, else `<html>`. */
 export const paletteTarget = (): HTMLElement => engine.root ?? document.documentElement;

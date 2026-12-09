@@ -25,6 +25,8 @@ const RawEnvSchema = Schema.Struct({
   DESK_WEBHOOK_ALLOWED_HOSTS: Schema.optional(Schema.String),
   DESK_PUBLIC_READ: Schema.optional(Schema.Literals(["off", "board", "full"])),
   DESK_BASE_PATH: Schema.optional(Schema.String),
+  DESK_TRUST_PROXY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
+  DESK_ALLOWED_ORIGINS: Schema.optional(Schema.String),
 });
 
 /**
@@ -50,6 +52,10 @@ export interface DeskEnv {
   readonly publicRead: PublicReadMode;
   /** Public path prefix (`/draugh`) for deployments mounted below an origin root; `""` at the root. */
   readonly basePath: string;
+  /** Whether to trust `X-Forwarded-Proto` / `X-Forwarded-Host` from a reverse proxy (default `false`). */
+  readonly trustProxy: boolean;
+  /** Additional origins allowed to embed `/s/:id` cards and open cross-origin streams/WebSockets. */
+  readonly allowedOrigins: ReadonlyArray<string>;
 }
 
 const hostList = (raw: string | undefined): ReadonlySet<string> =>
@@ -59,6 +65,19 @@ const hostList = (raw: string | undefined): ReadonlySet<string> =>
       .map((host) => host.trim().toLowerCase())
       .filter((host) => host !== ""),
   );
+
+const originList = (raw: string | undefined): ReadonlyArray<string> => {
+  if (raw === undefined) return [];
+  return [
+    ...new Set(
+      raw
+        .split(",")
+        .map((entry) => URL.parse(entry.trim()))
+        .filter((url): url is URL => url !== null && (url.protocol === "http:" || url.protocol === "https:"))
+        .map((url) => url.origin),
+    ),
+  ];
+};
 
 /** `draugh/`, `/draugh/`, and `/draugh` all become `/draugh`; empty and `/` become `""`. */
 export const normalizeBasePath = (raw: string | undefined): string => {
@@ -73,24 +92,28 @@ const xProfileDirOf = (raw: string | undefined, projectRoot: string, exists: (pa
   return raw.trim() === "" ? null : resolve(projectRoot, raw);
 };
 
+const boolFlag = (raw: string | undefined, fallback: boolean): boolean =>
+  raw === undefined ? fallback : raw === "true" || raw === "1";
+
 export const decodeDeskEnv = (
   raw: Record<string, string | undefined>,
   projectRoot: string,
   exists: (path: string) => boolean = () => false,
 ): DeskEnv => {
   const parsed = Schema.decodeUnknownSync(RawEnvSchema)(raw);
-  const tailnetOnly = parsed.DESK_TAILNET_ONLY ?? "true";
   return {
     host: parsed.DESK_HOST?.trim() ?? "127.0.0.1",
     port: parsed.DESK_PORT ?? 4242,
     sandboxPort: parsed.DESK_SANDBOX_PORT ?? 4243,
     boardDir: resolve(projectRoot, parsed.DESK_BOARD_DIR ?? ".board"),
-    tailnetOnly: tailnetOnly === "true" || tailnetOnly === "1",
+    tailnetOnly: boolFlag(parsed.DESK_TAILNET_ONLY, true),
     webDistDir: resolve(projectRoot, parsed.DESK_WEB_DIST_DIR ?? "web/dist"),
     xProfileDir: xProfileDirOf(parsed.DESK_X_PROFILE_DIR, projectRoot, exists),
     webhookAllowedHosts: hostList(parsed.DESK_WEBHOOK_ALLOWED_HOSTS),
     publicRead: parsed.DESK_PUBLIC_READ ?? "off",
     basePath: normalizeBasePath(parsed.DESK_BASE_PATH),
+    trustProxy: boolFlag(parsed.DESK_TRUST_PROXY, false),
+    allowedOrigins: originList(parsed.DESK_ALLOWED_ORIGINS),
   };
 };
 

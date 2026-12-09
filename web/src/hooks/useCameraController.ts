@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MinimapHandle } from "../components/Minimap";
-import { findSourceFrame, parseBridgeMessage } from "../engine/bridge";
+import { cardSandboxOrigin, sandboxOrigin } from "../engine/boardSync";
+import { findTrustedSourceFrame, parseBridgeMessage } from "../engine/bridge";
 import {
   applyWheel,
   cameraTransform,
@@ -613,7 +614,9 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       if (message?.kind !== "wheel" && message?.kind !== "gesture" && message?.kind !== "key") {
         return;
       }
-      const iframe = findSourceFrame(event.source, root.querySelectorAll("iframe"));
+      const firstCard = getPresentBoard().cards[0];
+      const expectedOrigin = firstCard ? cardSandboxOrigin(firstCard) : sandboxOrigin();
+      const iframe = findTrustedSourceFrame(event, root.querySelectorAll("iframe"), expectedOrigin);
       if (!iframe) return;
       if (message.kind === "key") {
         const { phase, key, code, metaKey, ctrlKey, shiftKey, altKey } = message;

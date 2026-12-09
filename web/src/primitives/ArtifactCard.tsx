@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { paletteTarget } from "../host";
-import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
-import { cardPngUrl, sandboxUrl, type DeskClient } from "../engine/boardSync";
+import { isTrustedBridgeEvent, moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
+import { cardPngUrl, cardSandboxOrigin, sandboxUrl, type DeskClient } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
 import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
 import { isOverflowing } from "../engine/sizing";
@@ -118,6 +118,8 @@ interface FrameHandlers {
 function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, handlers: FrameHandlers) {
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const expectedOriginRef = useRef(cardSandboxOrigin(card));
+  expectedOriginRef.current = cardSandboxOrigin(card);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
@@ -148,7 +150,7 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     frameRef.current = frame;
     liveFrames.set(card.id, frame);
     const onMessage = (e: MessageEvent): void => {
-      if (e.source !== frame.contentWindow) return;
+      if (!isTrustedBridgeEvent(e, frame, expectedOriginRef.current)) return;
       const msg = parseBridgeMessage(e.data);
       if (msg?.kind === "scroll-state") handlersRef.current.onScrollState(msg.top, msg.max);
       else if (msg?.kind === "anchor-resolved") {

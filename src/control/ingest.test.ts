@@ -14,6 +14,7 @@ import {
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
 import { baseVersionOf, type CardRecord } from "../domain/board.ts";
+import { CaptureService } from "../ports/capture.ts";
 import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
 import type { XPostSnapshot } from "../ports/hydrator.ts";
 import { ingestXPosts, placeNewCard } from "./ingest.ts";
@@ -52,7 +53,14 @@ describe("control/ingest ingestXPosts", () => {
     const result = await run(
       ingestXPosts(
         {
-          refs: ["https://x.com/alice/status/111", "nope", "222", "twitter.com/alice/status/111"],
+          refs: [
+            "https://x.com/alice/status/111",
+            "nope",
+            "222",
+            "https://twitter.com/alice/status/111",
+            "http://twitter.com/alice/status/111",
+            "https://evil.com/x.com/alice/status/111",
+          ],
           idempotencyKey: "in1",
         },
         ingester,
@@ -63,7 +71,11 @@ describe("control/ingest ingestXPosts", () => {
       ["x-222", "x-post", "@alice · 222", 1],
     ]);
     expect(result.cards[0]).not.toHaveProperty("userFeedback");
-    expect(result.skippedInvalid).toEqual(["nope"]);
+    expect(result.skippedInvalid).toEqual([
+      "nope",
+      "http://twitter.com/alice/status/111",
+      "https://evil.com/x.com/alice/status/111",
+    ]);
     expect(result.userFeedback.map((m) => m.id)).toEqual(["m1"]);
     expect(hydrator.calls).toEqual([
       { id: "111", includeThread: false },
@@ -164,6 +176,29 @@ describe("control/ingest ingestXPosts", () => {
     expect((await fail(ingestXPosts({ refs: ["1"], idempotencyKey: "k" }, agentCaller)))._tag).toBe("ForbiddenError");
     const human = harness([makeXPostSnapshot("1")]);
     expect((await human.run(ingestXPosts({ refs: ["1"], idempotencyKey: "k" }, humanCaller))).cards).toHaveLength(1);
+  });
+
+  it("never passes an untrusted hydrated URL to browser capture and preserves valid X URLs", async () => {
+    const captureUrls: string[] = [];
+    const base = harness(
+      [
+        makeXPostSnapshot("111", { url: "http://127.0.0.1:4242/auth/approve" }),
+        makeXPostSnapshot("222", { url: "https://x.com/alice/status/222" }),
+      ],
+      { xShot: { width: 598, height: 860 } },
+    );
+    const spyCapture = Layer.succeed(CaptureService, {
+      ...base.capture.shape,
+      captureXPost: (id, url, palette) => {
+        captureUrls.push(url);
+        return base.capture.shape.captureXPost(id, url, palette);
+      },
+    });
+    const layer = Layer.mergeAll(base.git.layer, base.bus.layer, base.hydrator.layer, spyCapture);
+    await Effect.runPromise(
+      Effect.provide(ingestXPosts({ refs: ["111", "222"], idempotencyKey: "safe" }, ingester), layer),
+    );
+    expect(captureUrls).toEqual(["https://x.com/i/status/111", "https://x.com/alice/status/222"]);
   });
 });
 

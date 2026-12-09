@@ -1,4 +1,4 @@
-import { apiBase, websocketUrl, type LiveTransport } from "../host";
+import { apiBase, hostSandboxOrigin, websocketUrl, type LiveTransport } from "../host";
 import type {
   Board,
   Bounds,
@@ -46,9 +46,11 @@ const REPLAY_RETRY_MS = 2000;
 const OUTBOX_MAX = 200;
 const JSON_HEADERS = { "content-type": "application/json" };
 
-/** Sandboxed artifact origin (`:4243`). Overridable with VITE_DESK_SANDBOX for tailscale-serve setups. */
+/** Sandboxed artifact origin (`:4243`). Overridable with `DraughHost.sandboxOrigin` or `VITE_DESK_SANDBOX`. */
 export function sandboxOrigin(): string {
-  if (env.VITE_DESK_SANDBOX) return env.VITE_DESK_SANDBOX;
+  const hostOrigin = hostSandboxOrigin();
+  if (hostOrigin) return hostOrigin;
+  if (env.VITE_DESK_SANDBOX) return env.VITE_DESK_SANDBOX.replace(/\/+$/, "");
   if (typeof location === "undefined") return "";
   return `${location.protocol}//${location.hostname}:4243`;
 }
@@ -66,6 +68,35 @@ export function cardBoard(card: Pick<Card, "url">): string {
   return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") || DEFAULT_BOARD_ID;
 }
 
+/** The signed `?rt=` render token the server placed on a card's render URL when `publicRead === "off"`, if any. */
+function cardRenderToken(card: Pick<Card, "url">): string | null {
+  if (!card.url) return null;
+  return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("rt") || null;
+}
+
+function isLoopbackCardUrl(url: string): boolean {
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(url);
+}
+
+function shouldUseBrowserOrigin(cardUrl: string | undefined): boolean {
+  const isRemoteBrowser =
+    typeof location !== "undefined" &&
+    location.hostname !== "127.0.0.1" &&
+    location.hostname !== "localhost";
+  return isRemoteBrowser && (!cardUrl || isLoopbackCardUrl(cardUrl));
+}
+
+/** Configured sandbox origin expected for a card's iframe. */
+export function cardSandboxOrigin(card: Pick<Card, "url">): string {
+  const hostOrigin = hostSandboxOrigin();
+  if (hostOrigin) return hostOrigin;
+  if (!shouldUseBrowserOrigin(card.url) && card.url) {
+    const parsed = URL.parse(card.url);
+    if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) return parsed.origin;
+  }
+  return sandboxOrigin();
+}
+
 /** `GET /v1/cards/:id?raw=1` on the card's own board. */
 export function cardRawUrl(card: Pick<Card, "id" | "url">): string {
   const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, cardBoard(card));
@@ -77,19 +108,17 @@ export function sandboxUrl(
   palette: Palette,
   revSha?: string,
 ): string {
-  const isRemoteBrowser =
-    typeof location !== "undefined" &&
-    location.hostname !== "127.0.0.1" &&
-    location.hostname !== "localhost";
-  const pointsAtLoopback =
-    !card.url || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(card.url);
-  const useBrowserOrigin = isRemoteBrowser && pointsAtLoopback;
+  const useBrowserOrigin = shouldUseBrowserOrigin(card.url);
   const fallbackBase = boardPath(
     `${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`,
     cardBoard(card),
   );
   const base = !useBrowserOrigin && card.url ? card.url : fallbackBase;
   const params = new URLSearchParams({ palette, rev: revSha ?? String(card.rev) });
+  if (useBrowserOrigin) {
+    const rt = cardRenderToken(card);
+    if (rt) params.set("rt", rt);
+  }
   const separator = base.includes("?") ? "&" : "?";
   return `${base}${separator}${params.toString()}`;
 }

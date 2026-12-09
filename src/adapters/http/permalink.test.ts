@@ -42,13 +42,19 @@ describe("adapters/http/permalink", () => {
     expect(html).not.toContain("<script");
   });
 
-  it("carries a non-main board on the canonical, image, and frame URLs", () => {
+  it("carries a non-main board and optional signed render token on the frame URL", () => {
     const html = permalinkHtml({ ...BASE, boardQuery: "?board=side" });
     expect(html).toContain('<link rel="canonical" href="https://desk.example/u/tri/p/plan?board=side">');
     expect(html).toContain(
       '<meta property="og:image" content="https://desk.example/u/tri/v1/cards/plan?png=1&amp;board=side">',
     );
     expect(html).toContain('<iframe src="https://sandbox.example/s/plan?board=side"');
+    expect(permalinkHtml({ ...BASE, renderToken: "tok.sig" })).toContain(
+      '<iframe src="https://sandbox.example/s/plan?rt=tok.sig"',
+    );
+    expect(permalinkHtml({ ...BASE, boardQuery: "?board=side", renderToken: "tok.sig" })).toContain(
+      '<iframe src="https://sandbox.example/s/plan?board=side&amp;rt=tok.sig"',
+    );
   });
 
   it("only allows inline styles and frames from the sandbox origin", () => {

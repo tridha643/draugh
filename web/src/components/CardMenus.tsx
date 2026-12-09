@@ -88,7 +88,7 @@ export const ShareMenu = memo(function ShareMenu({ card, client, getShareUrl, ur
               <MenuItem icon="image" onPick={() => openTab(cardPngUrl(card))}>
                 Open 2× PNG
               </MenuItem>
-              <a role="menuitem" className="card-menu__item" href={cardPngUrl(card)} download={`${card.id}-v${card.rev}.png`} onClick={close}>
+              <a role="menuitem" className="card-menu__item" href={cardPngUrl(card)} download={`${card.id}-v${card.rev}.png`} rel="noopener noreferrer" onClick={close}>
                 <Icon name="download" size={14} />
                 <span>Download 2× PNG</span>
               </a>

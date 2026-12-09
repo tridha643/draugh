@@ -34,6 +34,7 @@ export {
   cardMarkdownUrl,
   cardPngUrl,
   cardRawUrl,
+  cardSandboxOrigin,
   DEFAULT_BOARD_ID,
   DeskClient,
   isCommitSha,

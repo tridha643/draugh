@@ -31,6 +31,7 @@ import {
   baseVersionOf,
   cardExtensionForKind,
   forkCardId,
+  isAllowedXUrl,
   parseCardId,
   parseInstanceId,
   parseMarkId,
@@ -118,7 +119,7 @@ describe("domain/board", () => {
     expect(parseInstanceId("tri bot@mac")).toBeNull();
   });
 
-  it("parses x.com / twitter.com status URLs and bare snowflakes", () => {
+  it("parses allowlisted https X/Twitter status URLs and bare snowflakes, rejecting arbitrary hosts and schemes", () => {
     expect(parseTweetRef("https://x.com/alice/status/123?s=20")).toEqual({
       id: "123",
       url: "https://x.com/alice/status/123",
@@ -129,11 +130,49 @@ describe("domain/board", () => {
       url: "https://x.com/Bob/status/456",
       authorHandle: "Bob",
     });
+    for (const host of [
+      "mobile.twitter.com",
+      "mobile.x.com",
+      "fxtwitter.com",
+      "api.fxtwitter.com",
+      "publish.twitter.com",
+    ]) {
+      expect(isAllowedXUrl(`https://${host}/alice/status/123`), host).toBe(true);
+      expect(parseTweetRef(`https://${host}/alice/status/123/photo/1`), host).toEqual({
+        id: "123",
+        url: "https://x.com/alice/status/123",
+        authorHandle: "alice",
+      });
+    }
     expect(parseTweetRef(" 789 ")).toEqual({ id: "789", url: "https://x.com/i/status/789", authorHandle: null });
-    expect(parseTweetRef(`https://x.com/a/status/${"1".repeat(26)}`)).toBeNull();
-    expect(parseTweetRef("https://example.com/post/1")).toBeNull();
-    expect(parseTweetRef("12a")).toBeNull();
-    expect(parseTweetRef("")).toBeNull();
+    for (const bad of [
+      `https://x.com/a/status/${"1".repeat(26)}`,
+      "https://example.com/post/1",
+      "https://evil.com/x.com/alice/status/123",
+      "https://evil-x.com/alice/status/123",
+      "https://x.com.evil.com/alice/status/123",
+      "http://x.com/alice/status/123",
+      "http://twitter.com/alice/status/123",
+      "file:///x.com/alice/status/123",
+      "javascript:x.com/alice/status/123",
+      "https://user@x.com/alice/status/123",
+      "https://user:pass@x.com/alice/status/123",
+      "https://x.com:8443/alice/status/123",
+      "twitter.com/alice/status/123",
+      "https://x.com/alice/likes/123",
+      "https://x.com/prefix/alice/status/123",
+      "https://x.com/alice/status/123abc",
+      "https://x.com/bad-handle!/status/123",
+      "12a",
+      "",
+    ]) {
+      expect(parseTweetRef(bad), bad).toBeNull();
+    }
+    expect(isAllowedXUrl("http://x.com/a/status/1")).toBe(false);
+    expect(isAllowedXUrl("https://127.0.0.1:4242/auth/approve")).toBe(false);
+    expect(isAllowedXUrl("https://user@x.com/a")).toBe(false);
+    expect(isAllowedXUrl("https://:pass@x.com/a")).toBe(false);
+    expect(isAllowedXUrl("https://x.com:8443/a")).toBe(false);
   });
 
   it("brands every identifier schema", () => {

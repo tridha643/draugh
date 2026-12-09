@@ -14,8 +14,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { portalTarget } from "../host";
-import { parseBridgeMessage, runBridgeMessage, type ResolvedAnchor } from "../engine/bridge";
-import { isCommitSha, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
+import { findTrustedSourceFrame, isTrustedBridgeEvent, parseBridgeMessage, runBridgeMessage, type ResolvedAnchor } from "../engine/bridge";
+import { cardSandboxOrigin, isCommitSha, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
 import { boxTransform, canDiveInk, containBox, diveImageStroke, diveKeyAction, diveStroke } from "../engine/diveInk";
 import { withPalette } from "../engine/fallbackBoard";
@@ -156,6 +156,7 @@ function ImageStage({
             src={image.url}
             alt={image.alt || image.caption || card.title}
             draggable={false}
+            referrerPolicy="no-referrer"
             onLoad={onLayout}
             onError={() => setFailedUrl(image.url)}
           />
@@ -210,6 +211,8 @@ function Stage({
   onOwnAnchorLayoutRef.current = onOwnAnchorLayout;
   const onPromptRef = useRef(onPrompt);
   onPromptRef.current = onPrompt;
+  const expectedOriginRef = useRef(cardSandboxOrigin(card));
+  expectedOriginRef.current = cardSandboxOrigin(card);
   const pendingAnchorsRef = useRef(new Map<string, (res: ResolvedAnchor | null) => void>());
 
   useEffect(() => {
@@ -263,8 +266,7 @@ function Stage({
 
   useEffect(() => {
     const onMessage = (e: MessageEvent): void => {
-      const own = ownRef.current?.contentWindow;
-      const fromOwn = own !== undefined && own !== null && e.source === own;
+      const fromOwn = isTrustedBridgeEvent(e, ownRef.current, expectedOriginRef.current);
       const msg = fromOwn ? parseBridgeMessage(e.data) : null;
       if (!msg) return;
       if (msg.kind === "anchor-rects") {
@@ -582,6 +584,9 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     return () => window.removeEventListener("pointerdown", onPointer, true);
   }, [pickerOpen]);
 
+  const diveExpectedOriginRef = useRef(cardSandboxOrigin(card));
+  diveExpectedOriginRef.current = cardSandboxOrigin(card);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const a = actionsRef.current;
@@ -612,7 +617,9 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     // Escape pressed inside the artifact never reaches this window; its bridge forwards it as `desk:escape`.
     const onMessage = (e: MessageEvent): void => {
       const frames = [...(rootRef.current?.querySelectorAll("iframe") ?? [])];
-      if (frames.some((f) => f.contentWindow === e.source) && parseBridgeMessage(e.data)?.kind === "escape") actionsRef.current.close();
+      if (findTrustedSourceFrame(e, frames, diveExpectedOriginRef.current) !== null && parseBridgeMessage(e.data)?.kind === "escape") {
+        actionsRef.current.close();
+      }
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("message", onMessage);

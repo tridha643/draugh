@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { cid } from "../../../test/fakes.ts";
 import { agent, human, withTempBoard, run, open, gitLog, input, errorOf, gitConfig } from "../../../test/git-store.ts";
 import { baseVersionOf } from "../../domain/board.ts";
-import { makeGitBoardStore } from "./store.ts";
+import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
+import { isValidGitSha, makeGitBoardStore, putIdempotencyEntry } from "./store.ts";
 
 describe("adapters/git/store", () => {
   it("keeps side files and other boards out of history, adding missing entries to an older .gitignore without re-initializing its repo", () =>
@@ -264,4 +265,109 @@ describe("adapters/git/store", () => {
       });
       expect((await run(store.getCard(cid("welcome"))))?.frame.h).toBe(200);
     }));
+
+  it("validates git SHA revspecs and caps idempotency entries", () => {
+    expect(isValidGitSha("abcdef1")).toBe(true);
+    expect(isValidGitSha("0123456789abcdef0123456789abcdef01234567")).toBe(true);
+    for (const bad of [
+      "abcdef",
+      "0123456789abcdef0123456789abcdef012345678",
+      "--format=%H",
+      "-n1",
+      "HEAD",
+      "ABCDEF1",
+      "abcdef1:board.json",
+    ]) {
+      expect(isValidGitSha(bad), bad).toBe(false);
+    }
+
+    const sampleCard = {
+      id: cid("welcome"),
+      kind: "md" as const,
+      title: "W",
+      frame: { x: 0, y: 0, w: 100, h: 100, zIndex: 0 },
+      baseVersion: baseVersionOf("x"),
+      rev: 1,
+      seq: 1,
+      author: agent,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const seeded = Object.fromEntries(
+      Array.from({ length: MAX_IDEMPOTENCY_ENTRIES }, (_, i) => [
+        `slot_${i}`,
+        { fingerprint: `fp_${i}`, sha: "abcdef1", card: sampleCard },
+      ]),
+    );
+    const overflowed = putIdempotencyEntry(seeded, `slot_${MAX_IDEMPOTENCY_ENTRIES}`, {
+      fingerprint: "overflow",
+      sha: "abcdef1",
+      card: sampleCard,
+    });
+    expect(Object.keys(overflowed)).toHaveLength(MAX_IDEMPOTENCY_ENTRIES);
+    expect("slot_0" in overflowed).toBe(false);
+    expect(`slot_${MAX_IDEMPOTENCY_ENTRIES}` in overflowed).toBe(true);
+    const updated = putIdempotencyEntry(overflowed, "slot_5", {
+      fingerprint: "updated",
+      sha: "abcdef1",
+      card: sampleCard,
+    });
+    expect(Object.keys(updated)).toHaveLength(MAX_IDEMPOTENCY_ENTRIES);
+    expect("slot_1" in updated).toBe(true);
+    expect(Object.keys(updated).at(-1)).toBe("slot_5");
+  });
+
+  it("persists the mark counter across reloads and tolerates an already-missing card file on delete", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      expect(await run(store.nextMarkId())).toBe("m1");
+      expect(await run((await open(dir)).nextMarkId())).toBe("m2");
+      await run(store.commitCard(input()));
+      rmSync(join(dir, "cards", "welcome.html"));
+      expect(await run(store.deleteCard(cid("welcome"), human))).toMatchObject({ deleted: true });
+    }));
+
+  it("blocks symlink escapes when loading board card files", () =>
+    withTempBoard((outside) =>
+      withTempBoard(async (dir) => {
+        const store = await open(dir);
+        await run(store.commitCard(input()));
+
+        rmSync(join(dir, "cards", "welcome.html"));
+        symlinkSync(join(dir, "board.json"), join(dir, "cards", "welcome.html"));
+        expect(await errorOf(makeGitBoardStore(dir))).toMatchObject({
+          _tag: "InternalError",
+          message: "cannot load board state",
+        });
+
+        rmSync(join(dir, "cards"), { recursive: true, force: true });
+        writeFileSync(join(outside, "welcome.html"), "escaped");
+        symlinkSync(outside, join(dir, "cards"));
+        expect(await errorOf(makeGitBoardStore(dir))).toMatchObject({
+          _tag: "InternalError",
+          message: "cannot load board state",
+        });
+      }),
+    ));
+
+  it("blocks symlink escapes when writing board card files", () =>
+    withTempBoard((outside) =>
+      withTempBoard(async (dir) => {
+        const store = await open(dir);
+        symlinkSync(join(dir, ".gitignore"), join(dir, "cards", "sym.html"));
+        expect(
+          await errorOf(
+            store.commitCard(input({ id: cid("sym"), idempotencyKey: "sym-write", content: "<main>x</main>" })),
+          ),
+        ).toMatchObject({ _tag: "InternalError", message: "cannot write board files" });
+
+        rmSync(join(dir, "cards"), { recursive: true, force: true });
+        symlinkSync(outside, join(dir, "cards"));
+        expect(
+          await errorOf(
+            store.commitCard(input({ id: cid("second"), idempotencyKey: "escape-write", content: "<main>x</main>" })),
+          ),
+        ).toMatchObject({ _tag: "InternalError", message: "cannot write board files" });
+        expect(existsSync(join(outside, "second.html"))).toBe(false);
+      }),
+    ));
 });
