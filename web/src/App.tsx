@@ -3832,8 +3832,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         >
           <MorphIcon name={sendingReview ? "spinner" : "send"} names={["send", "spinner"]} size={14} />
           <span>{sendingReview ? "Sending…" : "Send to agent"}</span>
-          {/* Keyed by the count so each new note replays the badge bump. */}
-          <span key={unsubmittedMarks.length} className="send-agent-btn__count">
+          <span className="send-agent-btn__count">
             {unsubmittedMarks.length}
           </span>
         </button>

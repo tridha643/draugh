@@ -5,6 +5,7 @@ import { DEFAULT_PINS, loadPins, MAX_PINS, savePins, togglePin, type PinId } fro
 import { ALL_PINS, CORE_PINS, OverflowMenu, PIN_IDS, type OverflowAction, type PinSpec } from "./OverflowMenu";
 import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
 import { prefersReducedMotion } from "./motion";
+import { TooltipBubble, useTooltipGroup, type TooltipGroup } from "./Tooltip";
 
 interface ToolSpec {
   readonly tool: Tool;
@@ -61,96 +62,6 @@ function useDockPins() {
   return { pins, toggle, reset };
 }
 
-const TOOLTIP_DELAY_MS = 350;
-const TOOLTIP_GRACE_MS = 300;
-
-interface TooltipItem {
-  readonly id: string;
-  readonly text: string;
-  readonly shortcut?: string;
-  readonly instant: boolean;
-}
-
-/**
- * Shared hover-group tooltip state: initial hover waits ~350ms and animates in cleanly;
- * gliding to adjacent buttons while active (or within grace window) snaps instantaneously with data-instant.
- */
-function useTooltipGroup() {
-  const [active, setActive] = useState<TooltipItem | null>(null);
-  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const warmRef = useRef(false);
-
-  const clearTimers = useCallback(() => {
-    if (openTimerRef.current !== null) {
-      clearTimeout(openTimerRef.current);
-      openTimerRef.current = null;
-    }
-    if (graceTimerRef.current !== null) {
-      clearTimeout(graceTimerRef.current);
-      graceTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearTimers, [clearTimers]);
-
-  const enter = useCallback(
-    (id: string, text: string, shortcut?: string) => {
-      if (openTimerRef.current !== null) {
-        clearTimeout(openTimerRef.current);
-        openTimerRef.current = null;
-      }
-      if (graceTimerRef.current !== null) {
-        clearTimeout(graceTimerRef.current);
-        graceTimerRef.current = null;
-      }
-      if (warmRef.current) {
-        setActive({ id, text, shortcut, instant: true });
-        return;
-      }
-      openTimerRef.current = setTimeout(() => {
-        openTimerRef.current = null;
-        warmRef.current = true;
-        setActive({ id, text, shortcut, instant: false });
-      }, TOOLTIP_DELAY_MS);
-    },
-    [],
-  );
-
-  const leave = useCallback((id?: string) => {
-    if (openTimerRef.current !== null) {
-      clearTimeout(openTimerRef.current);
-      openTimerRef.current = null;
-    }
-    setActive((prev) => (id && prev && prev.id !== id ? prev : null));
-    if (warmRef.current) {
-      if (graceTimerRef.current !== null) clearTimeout(graceTimerRef.current);
-      graceTimerRef.current = setTimeout(() => {
-        graceTimerRef.current = null;
-        warmRef.current = false;
-      }, TOOLTIP_GRACE_MS);
-    }
-  }, []);
-
-  const dismiss = useCallback(() => {
-    clearTimers();
-    warmRef.current = false;
-    setActive(null);
-  }, [clearTimers]);
-
-  return { active, enter, leave, dismiss };
-}
-
-function TooltipBubble({ item }: { readonly item: TooltipItem | null }): ReactElement | null {
-  if (!item) return null;
-  return (
-    <span className="dock-tooltip" role="tooltip" data-instant={item.instant || undefined}>
-      <span>{item.text}</span>
-      {item.shortcut && <kbd className="dock-tooltip__kbd">{item.shortcut}</kbd>}
-    </span>
-  );
-}
-
 interface ToolButtonProps {
   readonly spec: ToolSpec;
   readonly active: boolean;
@@ -158,7 +69,7 @@ interface ToolButtonProps {
   readonly locked: boolean;
   readonly instant: boolean;
   readonly onTool: (t: Tool) => void;
-  readonly tip: ReturnType<typeof useTooltipGroup>;
+  readonly tip: TooltipGroup;
 }
 
 const LockBadge = (): ReactElement => (
@@ -199,7 +110,7 @@ const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onT
 });
 
 /** Pinned one-shot action (insert image, embed, generate) on the hotpath. */
-const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { readonly spec: PinSpec; readonly onAction: (a: OverflowAction) => void; readonly tip: ReturnType<typeof useTooltipGroup> }): ReactElement {
+const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { readonly spec: PinSpec; readonly onAction: (a: OverflowAction) => void; readonly tip: TooltipGroup }): ReactElement {
   return (
     <span className="dock-slot" data-pinned-action={spec.id}>
       <IconButton

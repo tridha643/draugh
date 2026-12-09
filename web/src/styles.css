@@ -127,16 +127,22 @@
   --glass-filter: blur(16px) saturate(140%);
   --video-letterbox: #000;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  /* Ambient loops only (status pulses): symmetric so a breath never snaps at either end. */
+  --ease-pulse: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-breathe: cubic-bezier(0.42, 0, 0.58, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  /* Exits accelerate away: short, quiet, and never a spring. */
-  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* Exits respond at once and settle: the same strong ease-out, shorter. Nothing accelerates away on UI, and never a spring. */
+  --ease-exit: var(--ease-out);
   /* A real spring (stiffness 400, damping 30) sampled with engine/spring.ts: ~3% overshoot, settled at --dur-spring. */
   --ease-spring: linear(0, 0.071, 0.229, 0.412, 0.586, 0.732, 0.844, 0.924, 0.976, 1.007, 1.023, 1.028, 1.027, 1.023, 1.018, 1.013, 1.009, 1.005, 1);
   --dur-micro: 140ms;
   --dur-panel: 240ms;
   --dur-spring: 380ms;
-  --dur-exit: 160ms;
+  /* ~20% under the popover entrances (150–160ms) they reverse. */
+  --dur-exit: 130ms;
+  /* Tactile press: every pressable chrome control compresses to 0.96 on the same quick curve. */
+  --press-scale: 0.96;
+  --dur-press: 120ms;
   --stagger: 24ms;
 }
 
@@ -368,7 +374,7 @@ button {
   cursor: pointer;
   pointer-events: auto;
   opacity: 0;
-  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
 }
 .canvas-frame__title:hover .canvas-frame__delete,
 .canvas-frame[data-selected] .canvas-frame__delete,
@@ -909,7 +915,7 @@ button {
 }
 .card--x[data-pending] .x-pending {
   margin: 0;
-  animation: x-pulse 1.4s ease-in-out infinite;
+  animation: x-pulse 1.4s var(--ease-breathe) infinite;
 }
 @keyframes x-pulse {
   50% {
@@ -1173,7 +1179,7 @@ h4.x-md__heading {
   border-radius: 99px;
   background: var(--swatch);
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), border-color 120ms ease;
+  transition: transform var(--dur-press) var(--ease-out), border-color 120ms ease;
 }
 .tone-swatch[data-tone="butter"] {
   --swatch: color-mix(in srgb, var(--tone-butter) 75%, var(--surface));
@@ -1190,9 +1196,6 @@ h4.x-md__heading {
 .tone-swatch[aria-checked="true"] {
   border-color: var(--ink);
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px color-mix(in srgb, var(--ink) 55%, transparent);
-}
-.tone-swatch:active {
-  transform: scale(0.9);
 }
 .mark-note__text {
   display: block;
@@ -1283,7 +1286,7 @@ h4.x-md__heading {
   color: var(--mark-human);
   cursor: pointer;
   opacity: 0;
-  transform: scale(0.86);
+  transform: scale(0.94);
   transition: transform var(--dur-spring) var(--ease-spring), opacity var(--dur-micro) var(--ease-out), background-color 120ms ease;
 }
 /* Actions reveal on hover, focus, or selection, left to right a beat apart (the delay applies only on the way in). */
@@ -1354,10 +1357,11 @@ h4.x-md__heading {
   border-radius: 99px;
   background: var(--accent);
   box-shadow: 0 0 0 1.5px var(--note-paper);
-  transition: transform var(--dur-spring) var(--ease-spring);
+  transition: transform var(--dur-spring) var(--ease-spring), opacity var(--dur-micro) var(--ease-out);
 
   @starting-style {
-    transform: scale(0);
+    opacity: 0;
+    transform: scale(0.92);
   }
 }
 .mark-note__send + .mark-note__copy,
@@ -1390,11 +1394,6 @@ h4.x-md__heading {
   border-top-color: currentColor;
   border-radius: 99px;
   animation: send-spin 700ms linear infinite;
-}
-.mark-note .mark-note__resolve:active {
-  transform: scale(0.9);
-  transition-duration: 100ms;
-  transition-timing-function: ease-out;
 }
 .mark-dot {
   width: 8px;
@@ -1560,7 +1559,7 @@ h4.x-md__heading {
   opacity: 1;
   transform: translateY(0) scale(1);
   transform-origin: center bottom;
-  /* Expanding springs up from the bottom edge; tucking (below) drops away on a short ease-in. */
+  /* Expanding springs up from the bottom edge; tucking (below) settles away on a short ease-out. */
   transition: opacity var(--dur-panel) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
 }
 .dock--hidden {
@@ -1568,7 +1567,7 @@ h4.x-md__heading {
   transform: translateY(8px) scale(0.96);
   pointer-events: none;
   transition-duration: var(--dur-exit);
-  transition-timing-function: var(--ease-in);
+  transition-timing-function: var(--ease-exit);
 }
 /* Active-tool pill: one shared highlight the dock glides between slots on a JS spring (useToolGlide). */
 .dock-indicator {
@@ -1656,7 +1655,7 @@ h4.x-md__heading {
   background: transparent;
   color: var(--faint);
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), color 120ms ease;
+  transition: transform var(--dur-press) var(--ease-out), color 120ms ease;
 }
 .dock-rule {
   width: 1px;
@@ -1696,6 +1695,7 @@ h4.x-md__heading {
   display: grid;
   width: var(--menu-w);
   max-height: calc(100vh - 104px - var(--hud-lift) - var(--hud-top));
+  max-height: calc(100dvh - 104px - var(--hud-lift) - var(--hud-top));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;
@@ -1778,7 +1778,7 @@ h4.x-md__heading {
   color: var(--soft);
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, transform 140ms var(--ease-out);
+  transition: background-color 120ms ease, color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
 .overflow-item[data-active] {
   background: color-mix(in srgb, var(--blue) 18%, transparent);
@@ -1823,6 +1823,7 @@ h4.x-md__heading {
   gap: 8px;
   width: var(--pop-w);
   max-height: calc(100vh - 88px - var(--hud-lift) - var(--hud-top));
+  max-height: calc(100dvh - 88px - var(--hud-lift) - var(--hud-top));
   overflow-y: auto;
   padding: 12px;
   translate: -50% 0;
@@ -1926,7 +1927,7 @@ h4.x-md__heading {
   color: var(--soft);
   font: 400 12px/1 var(--sans);
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
+  transition: transform var(--dur-press) var(--ease-out), background-color 120ms ease, color 120ms ease;
 }
 .gen-btn--primary {
   border-color: var(--blue);
@@ -1989,7 +1990,7 @@ h4.x-md__heading {
   scale: 0.96;
   pointer-events: none;
   transition-duration: var(--dur-exit);
-  transition-timing-function: var(--ease-in);
+  transition-timing-function: var(--ease-exit);
 }
 .toast__text {
   min-width: 0;
@@ -2007,10 +2008,7 @@ h4.x-md__heading {
   font: 500 11px/1 var(--mono);
   letter-spacing: 0.02em;
   cursor: pointer;
-  transition: background-color 120ms ease, transform 140ms var(--ease-out);
-}
-.toast__action:active {
-  transform: scale(0.96);
+  transition: background-color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
 .toast__action:focus-visible {
   outline: 2px solid var(--accent);
@@ -2047,7 +2045,7 @@ h4.x-md__heading {
   background: transparent;
   color: var(--soft);
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
+  transition: transform var(--dur-press) var(--ease-out), background-color 120ms ease, color 120ms ease;
 }
 .icon-btn[data-active] {
   background: color-mix(in srgb, var(--blue) 18%, transparent);
@@ -2090,10 +2088,7 @@ h4.x-md__heading {
   font-variant-numeric: lining-nums tabular-nums;
   text-align: center;
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), color 120ms ease;
-}
-.zoom-readout:active {
-  transform: scale(0.97);
+  transition: transform var(--dur-press) var(--ease-out), color 120ms ease;
 }
 
 .palette-dots {
@@ -2110,16 +2105,13 @@ h4.x-md__heading {
   border-radius: 99px;
   border: 1px solid color-mix(in srgb, var(--ink) 22%, var(--rule));
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), border-color 120ms ease, box-shadow 120ms ease;
+  transition: transform var(--dur-press) var(--ease-out), border-color 120ms ease, box-shadow 120ms ease;
 }
-/* 12px to look at, 28px to hit. */
+/* 12px to look at, 40px tall to hit; sideways it only spans half the 8px gap, so neighbours never overlap. */
 .palette-dot::after {
   content: "";
   position: absolute;
-  inset: -8px -4px;
-}
-.palette-dot:active {
-  transform: scale(0.97);
+  inset: -14px -4px;
 }
 .palette-dot--light {
   background: var(--swatch-light);
@@ -2141,7 +2133,7 @@ h4.x-md__heading {
   border: 1px solid var(--ink);
   border-radius: inherit;
   opacity: 0;
-  transform: scale(0.6);
+  transform: scale(0.92);
   pointer-events: none;
   transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
 }
@@ -2179,7 +2171,7 @@ h4.x-md__heading {
 .status-dot--connecting,
 .status-dot--reconnecting {
   background: var(--soft);
-  animation: pulse 1.6s var(--ease-in-out) infinite;
+  animation: pulse 1.6s var(--ease-pulse) infinite;
 }
 @keyframes pulse {
   50% {
@@ -2237,12 +2229,13 @@ h4.x-md__heading {
 .dive[data-leaving] .dive-backdrop {
   opacity: 0;
   transition-duration: var(--dur-exit);
+  transition-timing-function: var(--ease-exit);
 }
 .dive[data-leaving] .dive-panel {
   opacity: 0;
   transform: scale(0.98);
   transition-duration: var(--dur-exit);
-  transition-timing-function: var(--ease-in);
+  transition-timing-function: var(--ease-exit);
 }
 .dive-head {
   position: relative;
@@ -2343,6 +2336,8 @@ h4.x-md__heading {
   bottom: calc(72px + env(safe-area-inset-bottom) + var(--hud-lift));
   z-index: 24;
   transform: translateX(-50%);
+  /* ⌘F opens it many times a day, so it appears instantly; the origin still points at the dock it rises from. */
+  transform-origin: 50% bottom;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2384,6 +2379,7 @@ h4.x-md__heading {
   min-width: 300px;
   max-width: min(440px, 86vw);
   max-height: min(420px, 64vh);
+  max-height: min(420px, 64dvh);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--rule);
@@ -2524,15 +2520,12 @@ h4.x-md__heading {
   font: 400 11px/1 var(--mono);
   white-space: nowrap;
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), border-color 120ms ease, color 120ms ease;
+  transition: transform var(--dur-press) var(--ease-out), border-color 120ms ease, color 120ms ease;
 }
 .dive-revert:hover,
 .dive-revert:focus-visible {
   border-color: var(--accent);
   color: var(--ink);
-}
-.dive-revert:active {
-  transform: scale(0.97);
 }
 .dive-revert:disabled {
   opacity: 0.5;
@@ -2548,7 +2541,7 @@ h4.x-md__heading {
   color: var(--faint);
   font: 400 11px/1 var(--mono);
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), border-color 120ms ease, color 120ms ease;
+  transition: transform var(--dur-press) var(--ease-out), border-color 120ms ease, color 120ms ease;
 }
 .rev-pill[data-active] {
   border-color: var(--rule);
@@ -2636,10 +2629,7 @@ h4.x-md__heading {
   font: 500 12px/1 var(--sans);
   white-space: nowrap;
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), border-color 120ms ease, color 120ms ease;
-}
-.dive-image__open:active {
-  transform: scale(0.97);
+  transition: transform var(--dur-press) var(--ease-out), border-color 120ms ease, color 120ms ease;
 }
 .dive-image__open:focus-visible {
   outline: 2px solid var(--accent);
@@ -2765,10 +2755,7 @@ h4.x-md__heading {
   background: var(--chrome);
   color: var(--soft);
   cursor: pointer;
-  transition: color 120ms ease, transform 140ms var(--ease-out);
-}
-.minimap__toggle:active {
-  transform: scale(0.97);
+  transition: color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
 /* Open: a small glass chip in the corner, kept clear of content by the minimap's padded world. */
 .minimap[data-open] .minimap__toggle {
@@ -2965,6 +2952,9 @@ h4.x-md__heading {
   .dock-hint {
     opacity: 0;
   }
+}
+.dock-anchor[data-instant] .dock-hint {
+  transition: none;
 }
 .dock-anchor:has(.overflow-menu, .dock-tooltip) .dock-hint {
   opacity: 0;
@@ -3188,15 +3178,31 @@ h4.x-md__heading {
   box-shadow: var(--overlay-shadow);
 }
 
-/* Press feedback: a quick 0.96 squeeze, released on the same 100ms ease-out. */
+/* Press feedback: every pressable chrome control squeezes to 0.96 on one quick ease-out (never below 0.95). */
 .icon-btn:active:not(:disabled),
 .dock-pill:active,
 .overflow-item:active,
 .gen-btn:active:not(:disabled),
-.rev-pill:active {
-  transform: scale(0.96);
-  transition-duration: 100ms;
-  transition-timing-function: ease-out;
+.rev-pill:active,
+.tone-swatch:active,
+.toast__action:active,
+.zoom-readout:active,
+.palette-dot:active,
+.dive-revert:active,
+.dive-image__open:active,
+.minimap__toggle:active,
+.ws-toggle:active,
+.activity-toggle:active,
+.activity__close:active,
+.activity__restore:active:not(:disabled),
+.board-welcome__starter:active,
+.board-welcome__hint:active,
+.shortcuts__close:active,
+.mark-note .mark-note__resolve:active,
+.send-agent-btn:active:not(:disabled) {
+  transform: scale(var(--press-scale));
+  transition-duration: var(--dur-press);
+  transition-timing-function: var(--ease-out);
 }
 
 /* Neutral inset outlines keep images crisp against any palette. */
@@ -3219,7 +3225,23 @@ h4.x-md__heading {
   .dock-pill:active,
   .overflow-item:active,
   .gen-btn:active:not(:disabled),
-  .rev-pill:active {
+  .rev-pill:active,
+  .tone-swatch:active,
+  .toast__action:active,
+  .zoom-readout:active,
+  .palette-dot:active,
+  .dive-revert:active,
+  .dive-image__open:active,
+  .minimap__toggle:active,
+  .ws-toggle:active,
+  .activity-toggle:active,
+  .activity__close:active,
+  .activity__restore:active:not(:disabled),
+  .board-welcome__starter:active,
+  .board-welcome__hint:active,
+  .shortcuts__close:active,
+  .mark-note .mark-note__resolve:active,
+  .send-agent-btn:active:not(:disabled) {
     transform: none;
   }
 }
@@ -3240,14 +3262,11 @@ h4.x-md__heading {
   background: transparent;
   color: var(--soft);
   cursor: pointer;
-  transition: color 120ms ease, background 120ms ease, transform 140ms var(--ease-out);
+  transition: color 120ms ease, background-color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
 .ws-toggle:hover {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 7%, transparent);
-}
-.ws-toggle:active {
-  transform: scale(0.96);
 }
 .ws-rail {
   position: fixed;
@@ -3280,7 +3299,7 @@ h4.x-md__heading {
   opacity: 0;
   transform: translate3d(-8px, 0, 0);
   transition-duration: var(--dur-exit);
-  transition-timing-function: var(--ease-in);
+  transition-timing-function: var(--ease-exit);
 }
 /* A touch swipe drives the transform directly; nothing may lag the finger. */
 .ws-rail[data-swiping] {
@@ -3735,15 +3754,12 @@ h4.x-md__heading {
   background: transparent;
   color: var(--soft);
   cursor: pointer;
-  transition: color 120ms ease, background 120ms ease, transform 140ms var(--ease-out);
+  transition: color 120ms ease, background-color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
 .activity-toggle:hover,
 .activity-toggle[aria-expanded="true"] {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 7%, transparent);
-}
-.activity-toggle:active {
-  transform: scale(0.96);
 }
 .activity {
   position: fixed;
@@ -3777,7 +3793,7 @@ h4.x-md__heading {
   transform: translate3d(12px, 0, 0) scale(0.985);
   pointer-events: none;
   transition-duration: var(--dur-exit);
-  transition-timing-function: var(--ease-in);
+  transition-timing-function: var(--ease-exit);
 }
 .activity__item,
 .timeline__turn,
@@ -3816,10 +3832,6 @@ h4.x-md__heading {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
-.activity__close:active,
-.activity__restore:active:not(:disabled) {
-  transform: scale(0.96);
-}
 .activity__empty {
   margin: 0;
   padding: 8px 14px;
@@ -3828,7 +3840,8 @@ h4.x-md__heading {
 .activity__list {
   flex: 1;
   margin: 0;
-  padding: 0 6px 8px;
+  /* Concentric with the drawer: 2px rows + 4px inset = the drawer's 6px corner. */
+  padding: 0 var(--overlay-pad) var(--overlay-pad);
   list-style: none;
   overflow-y: auto;
 }
@@ -3886,7 +3899,7 @@ h4.x-md__heading {
   color: var(--ink);
   cursor: pointer;
   opacity: 0.72;
-  transition: opacity 120ms ease, background 120ms ease, transform var(--dur-micro) var(--ease-out);
+  transition: opacity 120ms ease, background-color 120ms ease, transform var(--dur-micro) var(--ease-out);
 }
 .activity__item:hover .activity__restore,
 .activity__restore:focus-visible {
@@ -3929,7 +3942,7 @@ h4.x-md__heading {
   box-shadow: var(--overlay-shadow);
   transform-origin: top right;
   /* Pops in when the first unsent note appears. */
-  transition: background 120ms ease, border-color 120ms ease, opacity var(--dur-micro) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
+  transition: background-color 120ms ease, border-color 120ms ease, opacity var(--dur-micro) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
 
   @starting-style {
     opacity: 0;
@@ -3939,11 +3952,6 @@ h4.x-md__heading {
 .send-agent-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--surface) 84%, var(--accent));
   border-color: var(--accent);
-}
-.send-agent-btn:active:not(:disabled) {
-  transform: scale(0.97);
-  transition-duration: 100ms;
-  transition-timing-function: ease-out;
 }
 .send-agent-btn:disabled {
   opacity: 0.6;
@@ -3973,12 +3981,12 @@ h4.x-md__heading {
   color: var(--surface);
   font: 500 11px/1 var(--sans);
   font-variant-numeric: tabular-nums;
-  /* Keyed by the count, so every new note replays this bump. */
-  animation: send-count-bump var(--dur-spring) var(--ease-spring);
-}
-@keyframes send-count-bump {
-  from {
-    transform: scale(0.6);
+  /* The count updates in place (tabular, no replayed keyframe); the badge only springs in when it first appears. */
+  transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.92);
   }
 }
 .timeline {
@@ -4126,7 +4134,7 @@ button.trace-step__row:hover {
   background: var(--trace-status);
 }
 .trace-step[data-status="running"] .trace-step__dot {
-  animation: trace-pulse 1.2s ease-in-out infinite;
+  animation: trace-pulse 1.2s var(--ease-breathe) infinite;
 }
 .trace-step__kind {
   flex: none;
@@ -4256,12 +4264,13 @@ button.trace-step__row:hover {
 .feed[data-leaving] .feed__scrim {
   opacity: 0;
   transition-duration: var(--dur-exit);
+  transition-timing-function: var(--ease-exit);
 }
 .feed[data-leaving] .feed__panel {
   opacity: 0;
   transform: translate3d(0, -4px, 0) scale(0.985);
   transition-duration: var(--dur-exit);
-  transition-timing-function: var(--ease-in);
+  transition-timing-function: var(--ease-exit);
 }
 .feed__panel {
   position: relative;
@@ -4269,6 +4278,7 @@ button.trace-step__row:hover {
   flex-direction: column;
   width: min(440px, 100%);
   max-height: min(70vh, 640px);
+  max-height: min(70dvh, 640px);
   padding: var(--overlay-pad);
   border-radius: var(--overlay-radius);
   background: var(--glass-strong);
@@ -4423,7 +4433,8 @@ button.trace-step__row:hover {
     z-index: 30;
     display: block;
     background: color-mix(in srgb, #000 32%, transparent);
-    transition: opacity var(--dur-panel) var(--ease-out);
+    /* Paired with the drawer it dims: same 280ms drawer curve in, same 200ms out. */
+    transition: opacity 280ms var(--ease-drawer);
 
     @starting-style {
       opacity: 0;
@@ -4450,6 +4461,10 @@ button.trace-step__row:hover {
     opacity: 1;
     transform: translate3d(-100%, 0, 0);
     transition-duration: 200ms;
+  }
+  .ws-scrim[data-leaving] {
+    transition-duration: 200ms;
+    transition-timing-function: var(--ease-exit);
   }
   .ws-toggle {
     top: calc(10px + env(safe-area-inset-top));
@@ -4559,9 +4574,12 @@ button.trace-step__row:hover {
   .activity__item,
   .timeline__turn,
   .feed__list > li,
-  .send-agent-btn__count,
   .icon-morph__spinner {
     animation: none;
+  }
+  .send-agent-btn__count {
+    transition-property: opacity;
+    transform: none;
   }
   /* A still arc keeps the busy state legible without a spinner. */
   .icon-morph__spinner {
@@ -4627,7 +4645,7 @@ button.trace-step__row:hover {
   height: 6px;
   border-radius: 2px;
   background: var(--soft);
-  animation: pulse 1.6s var(--ease-in-out) infinite;
+  animation: pulse 1.6s var(--ease-pulse) infinite;
 }
 .conn-pill[data-tone="offline"] .conn-pill__dot {
   background: var(--faint);
@@ -4692,15 +4710,11 @@ button.trace-step__row:hover {
   font: 400 13px/1 var(--sans);
   cursor: pointer;
   pointer-events: auto;
-  transition: color 120ms ease, background-color 120ms ease, transform 140ms var(--ease-out);
+  transition: color 120ms ease, background-color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
 .board-welcome__starter > span {
   flex: 1;
   text-align: left;
-}
-.board-welcome__starter:active,
-.board-welcome__hint:active {
-  transform: scale(0.97);
 }
 .board-welcome__hints {
   display: flex;
@@ -4722,7 +4736,7 @@ button.trace-step__row:hover {
   letter-spacing: 0.02em;
   cursor: pointer;
   pointer-events: auto;
-  transition: color 120ms ease, transform 140ms var(--ease-out);
+  transition: color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
 .board-welcome__hint > span {
   margin-left: 2px;
@@ -4799,6 +4813,7 @@ button.trace-step__row:hover {
   align-items: start;
   justify-items: center;
   padding: min(18vh, 140px) 16px 16px;
+  padding: min(18dvh, 140px) 16px 16px;
 }
 .cmdk__scrim {
   position: absolute;
@@ -4811,6 +4826,7 @@ button.trace-step__row:hover {
   flex-direction: column;
   width: min(560px, 100%);
   max-height: min(62vh, 460px);
+  max-height: min(62dvh, 460px);
   border-radius: var(--overlay-radius);
   background: var(--glass-strong);
   backdrop-filter: var(--glass-filter);
@@ -4916,7 +4932,8 @@ button.trace-step__row:hover {
   position: absolute;
   inset: 0;
   background: color-mix(in srgb, #000 32%, transparent);
-  transition: opacity var(--dur-micro) var(--ease-out);
+  /* Paired with the panel: same 150ms ease-out in, same exit out. */
+  transition: opacity 150ms var(--ease-out);
 
   @starting-style {
     opacity: 0;
@@ -4944,12 +4961,14 @@ button.trace-step__row:hover {
 }
 .shortcuts[data-leaving] .shortcuts__scrim {
   opacity: 0;
+  transition-duration: var(--dur-exit);
+  transition-timing-function: var(--ease-exit);
 }
 .shortcuts[data-leaving] .shortcuts__panel {
   opacity: 0;
   transform: scale(0.98);
   transition-duration: var(--dur-exit);
-  transition-timing-function: var(--ease-in);
+  transition-timing-function: var(--ease-exit);
 }
 .shortcuts__head {
   display: flex;
@@ -4973,14 +4992,11 @@ button.trace-step__row:hover {
   background: transparent;
   color: var(--soft);
   cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease, transform 140ms var(--ease-out);
+  transition: color 120ms ease, background-color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
 .shortcuts__close:hover {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);
-}
-.shortcuts__close:active {
-  transform: scale(0.96);
 }
 .shortcuts__body {
   padding: 4px 16px 4px;
@@ -5048,5 +5064,143 @@ button.trace-step__row:hover {
   .conn-pill__dot,
   .board-loading::after {
     animation: none;
+  }
+}
+
+/* ── hit areas: compact chrome answers a 40px-tall target and only reaches into the gap beside it ───────── */
+
+.card-tools .icon-btn,
+.dock .icon-btn,
+.view-controls .icon-btn,
+.view-controls .zoom-readout,
+.minimap__toggle,
+.tone-swatch,
+.mark-note__resolve {
+  position: relative;
+}
+/* Card header tools: 24px buttons, 2px apart. */
+.card-tools .icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -8px -1px;
+}
+/* Dock and view controls: 32px buttons in a 4px-padded bar, 2px apart. */
+.dock .icon-btn::after,
+.view-controls .icon-btn::after,
+.view-controls .zoom-readout::after {
+  content: "";
+  position: absolute;
+  inset: -4px -1px;
+}
+.minimap__toggle::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+/* Paper-tone swatches: 18px, 6px apart. */
+.tone-swatch::after {
+  content: "";
+  position: absolute;
+  inset: -11px -3px;
+}
+/* Note actions (Send, Copy, Resolve): 24px, 6px apart. The target only takes the pointer while the actions show,
+   so an invisible button never steals a click meant for the note text. */
+.mark-note__resolve::before {
+  content: "";
+  position: absolute;
+  inset: -8px -3px;
+  pointer-events: none;
+}
+.mark-note:is(:hover, :focus-within, [data-selected]) .mark-note__resolve::before,
+.mark-note .mark-note__send[data-sent="true"]::before {
+  pointer-events: auto;
+}
+
+/* ── typography: tabular figures on every live readout, balanced headings, no orphans in body copy ─────── */
+
+.card-rev,
+.card-menu__meta,
+.rev-pill,
+.ws-board__marks,
+.activity__meta,
+.timeline__tally,
+.timeline__when,
+.conn-pill {
+  font-variant-numeric: tabular-nums;
+}
+.activity__title,
+.gen-dialog__title,
+.dive-title,
+.feed__title,
+.shortcuts__title,
+.shortcuts__heading,
+.board-welcome__title {
+  text-wrap: balance;
+}
+.activity__empty,
+.feed__empty,
+.cmdk__empty,
+.timeline__prompt,
+.gen-dialog__preview {
+  text-wrap: pretty;
+}
+
+/* ── card iframe reveal: a cold frame waits invisibly on the card's own palette surface, then fades in ─── */
+
+.artifact-frame {
+  transition: opacity 180ms var(--ease-out);
+}
+.artifact-frame[data-loading] {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The cold-load reveal stays (it is a fade, not movement); it just takes less time. */
+  .artifact-frame {
+    transition-duration: 120ms;
+  }
+}
+
+/* ── reduced transparency: frosted chrome turns solid, with no blur behind it ─────────────────────────── */
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-palette] {
+    --chrome: var(--surface);
+    --glass: var(--surface);
+    --glass-strong: var(--surface);
+    --glass-filter: none;
+  }
+  .note-tone-bar,
+  .dock,
+  .view-controls,
+  .palette-switcher,
+  .minimap__map,
+  .dock-tooltip,
+  .overflow-menu,
+  .gen-dialog,
+  .toast,
+  .dive-backdrop,
+  .search-bar,
+  .ws-rail,
+  .agent-working__pill,
+  .activity,
+  .feed__panel,
+  .conn-pill,
+  .cmdk__panel,
+  .shortcuts__panel,
+  .rig-tb {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* ── more contrast: every floating surface gets a crisp ink hairline, and faint text steps up to soft ──── */
+
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-palette] {
+    --faint: var(--soft);
+    --rule: color-mix(in srgb, var(--ink) 40%, var(--surface));
+    --overlay-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 70%, transparent), 0 4px 14px rgba(0, 0, 0, 0.16);
   }
 }
