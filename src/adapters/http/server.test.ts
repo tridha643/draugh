@@ -25,6 +25,7 @@ import {
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
 import { SUPPORTED_ASSET_TYPES_MESSAGE } from "../../control/assets.ts";
+import { API_ROUTES, openApiDocument } from "../../domain/api.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
 import { AssetStoreLayer } from "../fs/assets.ts";
 import { kitSummaries } from "./surface-kit.ts";
@@ -277,6 +278,22 @@ describe("adapters/http/server public routes", () => {
     const res = await call(base, "/v2/nope");
     expect(res.status).toBe(404);
     expect(await body(res)).toEqual({ error: { code: "not_found", message: "route not found: GET /v2/nope" } });
+  });
+
+  it("serves the OpenAPI contract derived from API_ROUTES and routes every entry in it", async () => {
+    const { base } = await harness();
+    expect(await body(await call(base, "/v1/openapi.json"))).toEqual(openApiDocument());
+    const routed = async (res: Response, key: string): Promise<boolean> => {
+      if (key !== "GET /v1/stream") return !(await res.text()).includes("route not found");
+      await res.body?.cancel();
+      return res.status === 200;
+    };
+    const unrouted: Array<string> = [];
+    for (const route of API_ROUTES) {
+      const res = await call(base, route.template.replaceAll(/:\w+/g, "x"), { method: route.method });
+      if (!(await routed(res, route.key))) unrouted.push(route.key);
+    }
+    expect(unrouted).toEqual([]);
   });
 });
 
@@ -531,9 +548,12 @@ describe("adapters/http/server cards", () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const moved = await call(base, "/v1/cards/hero/frame", {
       method: "PATCH",
-      json: { x: 12, y: 34, w: 640, h: 480, zIndex: "a0" },
+      json: { x: 12, y: 34, w: 640, h: 480, zIndex: 3 },
     });
-    expect(await body(moved)).toMatchObject({ frame: { x: 12, y: 34, zIndex: 0 } });
+    expect(await body(moved)).toMatchObject({ frame: { x: 12, y: 34, zIndex: 3 } });
+    const keyed = await call(base, "/v1/cards/hero/frame", { method: "PATCH", json: { zIndex: "a0" } });
+    expect(keyed.status).toBe(400);
+    expect(await body(keyed)).toMatchObject({ error: { message: "frame patch failed validation" } });
     expect((await call(base, "/v1/cards/ghost/frame", { method: "PATCH", json: { x: 1 } })).status).toBe(404);
     const [first] = (
       await bodyAs<{ readonly revisions: ReadonlyArray<{ readonly sha: string }> }>(
@@ -684,29 +704,26 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect((await call(base, "/v1/board/canvas", { method: "PATCH", token: reader, json: {} })).status).toBe(403);
   });
 
-  it("adapts the web canvas MarkDraft onto CreateMarkRequest", async () => {
+  it("creates a mark from the web pen's CreateMarkRequest and rejects the retired MarkDraft body", async () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const res = await call(base, "/v1/marks", {
       method: "POST",
       headers: { "idempotency-key": "draft-1" },
       json: {
-        cardId: "hero",
-        surface: "board",
-        shapes: [
+        text: "tighten\ntoo loud",
+        target: { cardId: "hero", x: 5, y: 10, w: 65, h: 50 },
+        anchor: { x: 70, y: 10 },
+        strokes: [
           {
             id: "s1",
-            kind: "stroke",
-            seed: 1,
-            points: [
-              [10, 20, 0.5],
-              [30, 60, 1.4],
-            ],
             size: 4,
+            points: [
+              { x: 10, y: 20, pressure: 0.5 },
+              { x: 30, y: 60, pressure: 1 },
+            ],
           },
-          { id: "r1", kind: "ellipse", seed: 7.6, x1: 5, y1: 15, x2: 50, y2: 40, fill: true },
-          { id: "t1", kind: "text", seed: 2, x: 70, y: 10, text: "too loud", size: 16 },
         ],
-        note: { text: "tighten", dx: 32, dy: 0 },
+        shapes: [{ id: "r1", shape: "ellipse", x: 5, y: 15, w: 45, h: 25, seed: 8, hachure: true }],
       },
     });
     expect(res.status).toBe(201);
@@ -717,9 +734,12 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
       strokeCount: 1,
       shapeCount: 1,
     });
-    const bad = await call(base, "/v1/marks", { method: "POST", json: { cardId: "hero", shapes: [{ kind: "blob" }] } });
-    expect(bad.status).toBe(400);
-    expect(await body(bad)).toMatchObject({ error: { message: "mark draft failed validation" } });
+    const draft = await call(base, "/v1/marks", {
+      method: "POST",
+      json: { cardId: "hero", shapes: [{ id: "s1", kind: "stroke", seed: 1, points: [[10, 20, 0.5]], size: 4 }] },
+    });
+    expect(draft.status).toBe(400);
+    expect(await body(draft)).toMatchObject({ error: { message: "mark failed validation" } });
     const pinned = await call(base, "/v1/marks", {
       method: "POST",
       json: { cardId: "hero", text: "pinned wins", target: { ref: { kind: "card", id: "hero" } } },
