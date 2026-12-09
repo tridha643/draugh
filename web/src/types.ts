@@ -317,4 +317,8 @@ export type Tool =
   | "bucket"
   | "lasso";
 
-export type ConnectionStatus = "connecting" | "live" | "offline";
+/**
+ * `connecting` is the first attempt; `reconnecting` is a link that worked (or a board that loaded) and dropped;
+ * `offline` is a board that never loaded and cannot reach the server.
+ */
+export type ConnectionStatus = "connecting" | "live" | "reconnecting" | "offline";

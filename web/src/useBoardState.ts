@@ -46,7 +46,7 @@ const PENDING_CARD_PREFIX = "x-pending-";
 const AGENT_WRITE_EVENTS: ReadonlySet<string> = new Set(["card.created", "card.updated", "card.written", "card.reverted"]);
 /** Minimum interval between focus/visibility catch-up refreshes. */
 const FOCUS_REFRESH_MS = 1000;
-/** How long a deleted card can be brought back before its `DELETE /v1/cards/:id` goes out. */
+/** How long a card delete's Undo toast lasts; when it times out, `flushCardDeletes` sends the `DELETE /v1/cards/:id`. */
 export const CARD_UNDO_MS = 5000;
 
 const canvasBody = (b: Pick<Board, "ink" | "frames">): string => JSON.stringify({ ink: b.ink, frames: b.frames });
@@ -103,6 +103,10 @@ export function useBoardState(
   const draftRef = useRef<Board | null>(null);
   const [palette, setPaletteState] = useState<Palette>(() => workspacePalette ?? storedPalette());
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  /** False until the first `GET /v1/board` settles, so an unloaded board is never mistaken for an empty one. */
+  const [loaded, setLoaded] = useState(false);
+  /** Writes waiting in the client's outbox for the server to come back. */
+  const [pendingWrites, setPendingWrites] = useState(0);
   const [traceRev, setTraceRev] = useState(0);
   const draggingRef = useRef<ReadonlySet<string>>(new Set());
   const loadedRef = useRef(onLoaded);
@@ -323,10 +327,10 @@ export function useBoardState(
   }, [client, setHistory, syncFrames]);
 
   /** Cards deleted moments ago: off every snapshot and hidden from server merges until the undo window closes. */
-  const stashRef = useRef<{ readonly stash: CardStash; readonly timer: ReturnType<typeof setTimeout> } | null>(null);
+  const stashRef = useRef<CardStash | null>(null);
 
   const applyRemote = useCallback((fn: (b: Board) => Board) => {
-    const settle = (b: Board): Board => resolveBindings(detachOrphanNotes(b, hideStash(fn(b), stashRef.current?.stash ?? null)));
+    const settle = (b: Board): Board => resolveBindings(detachOrphanNotes(b, hideStash(fn(b), stashRef.current)));
     setHistory(rebase(historyRef.current, settle));
     if (draftRef.current) setDraft(settle(draftRef.current));
   }, [setDraft, setHistory]);
@@ -377,22 +381,21 @@ export function useBoardState(
 
   /** Sends the held `DELETE /v1/cards/:id` calls now; after this the delete can no longer be undone. */
   const flushCardDeletes = useCallback(() => {
-    const held = stashRef.current;
-    if (!held) return;
-    clearTimeout(held.timer);
+    const stash = stashRef.current;
+    if (!stash) return;
     stashRef.current = null;
-    for (const id of held.stash.ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
+    for (const id of stash.ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
   }, [client]);
 
   /**
-   * Undoable card delete: the cards (as they stood on `from`) leave every snapshot at once, and the server
-   * only hears about it after `CARD_UNDO_MS`. A second delete settles the first.
+   * Undoable card delete: the cards (as they stood on `from`) leave every snapshot at once, and the server only
+   * hears about it on `flushCardDeletes` (the Undo toast timing out, a second delete, or leaving the board).
    */
   const deleteCardsLater = useCallback((from: Board, ids: ReadonlySet<string>) => {
     flushCardDeletes();
     const stash = stashCards(from, ids);
     if (!stash) return;
-    stashRef.current = { stash, timer: setTimeout(flushCardDeletes, CARD_UNDO_MS) };
+    stashRef.current = stash;
     const before = historyRef.current.present;
     applyRemote((b) => b);
     // Notes on the deleted cards are now free-floating; tell the server so an undo or reload agrees.
@@ -401,12 +404,11 @@ export function useBoardState(
 
   /** Puts the just-deleted cards, their edges and arrow bindings back with no server delete; false when nothing is pending. */
   const restoreCards = useCallback((): boolean => {
-    const held = stashRef.current;
-    if (!held) return false;
-    clearTimeout(held.timer);
+    const stash = stashRef.current;
+    if (!stash) return false;
     stashRef.current = null;
-    applyRemote((b) => restoreStash(b, held.stash));
-    if (held.stash.bindings.size > 0) scheduleCanvas(historyRef.current.present);
+    applyRemote((b) => restoreStash(b, stash));
+    if (stash.bindings.size > 0) scheduleCanvas(historyRef.current.present);
     return true;
   }, [applyRemote, scheduleCanvas]);
 
@@ -525,15 +527,25 @@ export function useBoardState(
   }, [applyRemote, glow, pendingNoteIds, refreshRemote]);
 
   const onReconnect = useCallback(() => {
+    // A note whose create failed while the link was down is still local; creates are never replayed, so send it now.
+    for (const m of historyRef.current.present.marks) if (isLocalId(m.id)) persistNoteRef.current(m.id);
     void refreshRemote();
     workspaceRef.current?.(null);
   }, [refreshRemote]);
+
+  useEffect(() => {
+    client.onPending = setPendingWrites;
+    return () => {
+      client.onPending = null;
+    };
+  }, [client]);
 
   useEffect(() => {
     let alive = true;
     let stop = (): void => undefined;
     void reload().then(({ board }) => {
       if (!alive) return;
+      setLoaded(true);
       loadedRef.current(board);
       stop = client.subscribe(board.seq, onEvent, setStatus, onReconnect, liveTransport);
     });
@@ -709,6 +721,8 @@ export function useBoardState(
     palette,
     choosePalette,
     status,
+    loaded,
+    pendingWrites,
     /** Public-read visitors and read-only embeds: no edit chrome, and the client drops every write. */
     readonly,
     /** Bumps on every `trace.updated` event so an open Timeline refetches. */
@@ -724,6 +738,7 @@ export function useBoardState(
     applyAutoFitHeight,
     deleteCards,
     deleteCardsLater,
+    flushCardDeletes,
     restoreCards,
     addTransientCard,
     reload,

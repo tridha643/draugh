@@ -15,7 +15,9 @@ import {
   type ReactElement,
 } from "react";
 import { AgentWorkingLayer } from "./components/AgentWorking";
-import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
+import { BoardWelcome, type WelcomeAction } from "./components/BoardWelcome";
+import { CommandPalette } from "./components/CommandPalette";
+import { CollapsibleDock, PALETTE_LABELS, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { Presence } from "./components/motion";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
 import { SearchBar } from "./components/SearchBar";
@@ -30,8 +32,12 @@ import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandl
 import { Icon, MorphIcon } from "./components/icons";
 import type { BoardSnapshot } from "./engine/activity";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
-import { branchCardIds, filterCardIds, findDirectionalCard, orderCards, type NavDirection } from "./engine/cardOrder";
+import { branchCardIds, filterCardIds, findDirectionalCard, orderCards } from "./engine/cardOrder";
+import { bottomRowStacks, connectionNotice, isBoardEmpty, stageCramped } from "./engine/chrome";
+import { boardCommands, type CommandAction } from "./engine/commands";
 import { liveDiveId } from "./engine/diveInk";
+import { isApplePlatform, navShortcut, type NavShortcut } from "./engine/shortcuts";
+import type { ToastStore } from "./engine/toasts";
 import { computeTreeLayout } from "./engine/treeLayout";
 import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
@@ -217,6 +223,7 @@ import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle 
 import { autoGrow, MarkNote } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
 import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, LineRouting, Mark, MarkTone, Palette, Point, RoughKind, SectionAnchor, TextFontFamily, Tool } from "./types";
+import { PALETTES } from "./types";
 import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -382,6 +389,7 @@ const ActivityDrawer = lazy(() => import("./components/ActivityDrawer").then((m)
 const DeepDiveModal = lazy(() => import("./components/DeepDiveModal").then((m) => ({ default: m.DeepDiveModal })));
 const GenerateDialog = lazy(() => import("./components/GenerateDialog").then((m) => ({ default: m.GenerateDialog })));
 const TraceTimeline = lazy(() => import("./components/TraceTimeline").then((m) => ({ default: m.TraceTimeline })));
+const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
 
 const ANIMATION_FRAMES: FrameClock = {
   request: (run) => requestAnimationFrame(run),
@@ -415,7 +423,9 @@ const SHAPE_TOOLS: Partial<Record<Tool, RoughKind>> = { rect: "rect", diamond: "
 const AUTO_SELECT: ReadonlySet<Tool> = new Set(["rect", "diamond", "oval", "line", "arrow", "text", "note", "frame", "autoshape"]);
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov";
 const IMAGE_MAX_PX = 480;
-const TOAST_MS = 2600;
+/** The connection pill waits this long, so a blip that heals at once never flashes it. */
+const CONNECTION_GRACE_MS = 600;
+const MOD_KEY = isApplePlatform(navigator.platform) ? "⌘" : "Ctrl";
 /** World height of a card's title row and tools (24px tools over a 10px gap); the selection toolbar sits above it. */
 const CARD_CHROME_PX = 34;
 /** Wait after Deep Dive hands a card its document back before reading where its ink sits on the board. */
@@ -483,9 +493,17 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-interface ToastAction {
-  readonly label: string;
-  readonly onClick: () => void;
+/** The right-edge drawers share one slot, so opening one closes the other. */
+type Drawer = "activity" | "timeline";
+/** Everything that opens above the dock shares one slot too. */
+type Popover = "search" | "overflow" | DialogMode;
+
+/** What the Quick Switcher reaches outside this board: the sidebar's boards, the feed, and the sidebar itself. */
+export interface WorkspaceNav {
+  readonly boards: readonly { readonly id: string; readonly name: string; readonly project: string }[];
+  readonly onSelectBoard: (id: string) => void;
+  readonly onOpenFeed: () => void;
+  readonly onToggleSidebar: () => void;
 }
 
 /** Footprints a fresh sticky note should not land on: every card and every open note. */
@@ -709,20 +727,17 @@ interface AppProps {
   readonly onWorkspaceChange?: (activity: BoardActivity | null) => void;
   /** The board turned out read-only (public-read visitor or read-only embed). */
   readonly onReadonlyChange?: (readonly: boolean) => void;
+  /** The workspace's one toast stack, shared with the sidebar so toasts queue instead of overlapping. */
+  readonly toasts: ToastStore;
+  /** Absent for read-only viewers, who have no sidebar. */
+  readonly nav?: WorkspaceNav;
 }
 
 const SIDEBAR_INSET_PX = 260;
 const ACTIVITY_INSET_PX = 320;
 const HOVER_INTENT_MS = 180;
 const TIDY_SPRING_MS = 420;
-const NAV_KEYS: Readonly<Record<string, NavDirection>> = {
-  arrowup: "up",
-  arrowdown: "down",
-  arrowleft: "left",
-  arrowright: "right",
-};
-
-export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteChange, onWorkspaceChange, onReadonlyChange }: AppProps): ReactElement {
+export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteChange, onWorkspaceChange, onReadonlyChange, toasts, nav }: AppProps): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
   const rootRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
     left: 0,
@@ -766,16 +781,20 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const [inkSelection, setInkSelection] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedFrame, setSelectedFrame] = useState<string | null>(null);
   const [editingFrame, setEditingFrame] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<DialogMode | null>(null);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [timelineOpen, setTimelineOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [drawer, setDrawer] = useState<Drawer | null>(null);
+  const [popover, setPopover] = useState<Popover | null>(null);
+  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | null>(null);
+  const activityOpen = drawer === "activity";
+  const timelineOpen = drawer === "timeline";
+  const searchOpen = popover === "search";
+  const menuOpen = popover === "overflow";
+  const dialog = popover === "search" || popover === "overflow" ? null : popover;
+  /** The dock is wider than the gap between the side controls: they move up a row (`data-stacked`). */
+  const [stacked, setStacked] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [hoverCardId, setHoverCardId] = useState<string | null>(null);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverPendingRef = useRef<string | null>(null);
-  const [toast, setToast] = useState<{ readonly id: number; readonly text: string; readonly action?: ToastAction } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   /** Last-picked arrow style and routing; new free arrows and card connections inherit them. */
@@ -1125,22 +1144,14 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes, editingNote });
   live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes, editingNote };
 
-  const showToast = useCallback((text: string, action?: ToastAction, ms = TOAST_MS) => {
-    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
-    setToast({ id: Date.now(), text, action });
-    toastTimerRef.current = setTimeout(() => setToast(null), ms);
-  }, []);
-  const hideToast = useCallback(() => {
-    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = null;
-    setToast(null);
-  }, []);
-
+  const showToast = useCallback((text: string) => void toasts.show({ text }), [toasts]);
+  /** The card-delete Undo toast, while it is offered. */
+  const cardToastRef = useRef<number | null>(null);
   useEffect(
     () => () => {
-      if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+      if (cardToastRef.current !== null) toasts.dismiss(cardToastRef.current);
     },
-    [],
+    [toasts],
   );
 
   // A card deleted while its Deep Dive is open (here, or by an agent over live sync) closes the Deep Dive in the same
@@ -1182,9 +1193,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const alone = made !== null && made.committed && s.present() === made.present;
     if (!s.restoreCards()) return false;
     if (alone) s.undo();
-    hideToast();
+    if (cardToastRef.current !== null) toasts.dismiss(cardToastRef.current);
+    cardToastRef.current = null;
     return true;
-  }, [hideToast]);
+  }, [toasts]);
 
   /**
    * Deletes everything selected at once: ink, frames and edges are undoable (⌘Z); sticky notes resolve on the
@@ -1215,7 +1227,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       s.deleteCardsLater(present, cards);
       cardDeleteRef.current = { present: s.present(), committed: next !== present };
       setEngaged((id) => (id !== null && cards.has(id) ? null : id));
-      showToast(cards.size === 1 ? "Deleted 1 card" : `Deleted ${cards.size} cards`, { label: "Undo", onClick: undoCardDelete }, CARD_UNDO_MS);
+      cardToastRef.current = toasts.show({
+        text: cards.size === 1 ? "Deleted 1 card" : `Deleted ${cards.size} cards`,
+        key: "card-delete",
+        ms: CARD_UNDO_MS,
+        action: { label: "Undo", run: undoCardDelete },
+        onExpire: s.flushCardDeletes,
+      });
     }
     selectAllRef.current = null;
     setSelection(new Set());
@@ -1224,7 +1242,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     setInkSelection(new Set());
     setSelectedEdge(null);
     return true;
-  }, [showToast, undoCardDelete]);
+  }, [toasts, undoCardDelete]);
 
   /** Applies a rig transform to the present board over the current selection and commits it. */
   const commitRig = useCallback((fn: (b: Board, cardIds: ReadonlySet<string>, inkIds: ReadonlySet<string>) => Board) => {
@@ -1310,6 +1328,9 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   }, []);
 
   const openImagePicker = useCallback(() => imageInputRef.current?.click(), []);
+
+  const minimapWheelRef = useRef<(e: WheelEvent) => void>(() => undefined);
+  const onMinimapWheel = useCallback((e: WheelEvent) => minimapWheelRef.current(e), []);
 
   // ── viewport, wheel, keyboard ─────────────────────────────────────────────
   useEffect(() => {
@@ -1399,6 +1420,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       if ((msg.ctrlKey || msg.metaKey) && safariPinch) return;
       wheelCamera({ deltaX: msg.deltaX, deltaY: msg.deltaY, deltaMode: msg.deltaMode, ctrlKey: msg.ctrlKey, metaKey: msg.metaKey, ...at }, wheelFrame.schedule);
     };
+    // Over the minimap every wheel zooms the canvas about its center.
+    minimapWheelRef.current = (e) => {
+      const r = rootRectRef.current;
+      wheelCamera({ deltaX: 0, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: true, metaKey: false, x: r.width / 2, y: r.height / 2 }, wheelFrame.schedule);
+    };
     root.addEventListener("wheel", onWheel, { passive: false });
     for (const [type, fn] of gestureListeners) root.addEventListener(type, fn, { passive: false });
     window.addEventListener("message", onFrameMessage);
@@ -1424,13 +1450,49 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const setLock = useCallback(
     (on: boolean) => {
       setToolLocked(on);
-      showToast(on ? "Tool lock on" : "Tool lock off");
+      toasts.show({ text: on ? "Tool lock on" : "Tool lock off", key: "tool-lock" });
     },
-    [showToast],
+    [toasts],
   );
 
   useEffect(() => {
     if (diveId) return;
+    /** Runs a navigation shortcut; false when it had nothing to act on, so the key falls through. */
+    const runNav = (nav: NavShortcut, e: KeyboardEvent): boolean => {
+      const { selection: cardIds, inkSelection: inkIds, engaged: engagedId, state: s } = live.current;
+      if (nav === "escape") {
+        setPopover(null);
+        setSearchQuery("");
+        setHoverCardId(null);
+        setEngaged(null);
+        setInspectId(null);
+        setSelectedNotes(NO_NOTES);
+        setSelection(new Set());
+        setInkSelection(new Set());
+        setSelectedFrame(null);
+        setSelectedEdge(null);
+        if (!readonlyRef.current) setToolFromKeyboard("select");
+        return true;
+      }
+      if (nav === "palette") setOverlay((o) => (o === "palette" ? null : "palette"));
+      else if (nav === "shortcuts") setOverlay("shortcuts");
+      else if (nav === "search") setPopover("search");
+      else if (nav === "fit") fit();
+      else if (nav === "open") {
+        const only = cardIds.size === 1 && inkIds.size === 0 ? [...cardIds][0] : undefined;
+        if (only === undefined) return false;
+        setDiveId(only);
+      } else {
+        if (inkIds.size > 0) return false;
+        const present = s.present();
+        const activeId = engagedId ?? (cardIds.size === 1 ? ([...cardIds][0] ?? null) : null);
+        const target = findDirectionalCard(present.cards, present.edges, activeId, nav);
+        if (!target) return false;
+        focusCardRef.current(target.id);
+      }
+      e.preventDefault();
+      return true;
+    };
     const onKeyDown = (e: KeyboardEvent): void => {
       // ⌘+ / ⌘- / ⌘0 zoom the canvas from anywhere on the board (even mid-typing) instead of the browser page.
       const zoom = zoomShortcut(e);
@@ -1440,7 +1502,18 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         glideCamera(zoom === 0 ? resetZoom(flightBase(), vp) : zoomStep(flightBase(), vp, zoom));
         return;
       }
-      if (isEditableTarget(e.target) || readonlyRef.current) return;
+      const nav = navShortcut(e);
+      // ⌘K answers from anywhere on the board, even mid-typing.
+      if (nav === "palette") {
+        runNav(nav, e);
+        return;
+      }
+      if (isEditableTarget(e.target)) return;
+      // Read-only viewers keep every shortcut that only looks around.
+      if (readonlyRef.current) {
+        if (nav !== null) runNav(nav, e);
+        return;
+      }
       const h = historyShortcut(e);
       if (h) {
         e.preventDefault();
@@ -1457,7 +1530,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         }
         if (lower === "h" && e.shiftKey && !e.altKey) {
           e.preventDefault();
-          setActivityOpen((open) => !open);
+          setDrawer((d) => (d === "activity" ? null : "activity"));
           return;
         }
         if (lower === "d" && !e.shiftKey && !e.altKey) {
@@ -1471,28 +1544,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         setSpaceHeld(true);
         return;
       }
-      if (e.shiftKey && e.code === "Digit1") return fit();
-      if (e.key === "Escape") {
-        setSearchOpen(false);
-        setSearchQuery("");
-        setHoverCardId(null);
-        setEngaged(null);
-        setInspectId(null);
-        setSelectedNotes(NO_NOTES);
-        setSelection(new Set());
-        setInkSelection(new Set());
-        setSelectedFrame(null);
-        setSelectedEdge(null);
-        setToolFromKeyboard("select");
+      if (nav === "fit" || nav === "escape" || nav === "search" || nav === "shortcuts") {
+        runNav(nav, e);
         return;
       }
       if ((e.key === "Backspace" || e.key === "Delete") && deleteSelection()) {
         e.preventDefault();
-        return;
-      }
-      if (e.key === "/" && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        setSearchOpen(true);
         return;
       }
       const { selection: cardIds, inkSelection: inkIds } = live.current;
@@ -1504,31 +1561,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         nudge(arrow.x * step, arrow.y * step);
         return;
       }
-      if (!e.altKey && !e.shiftKey) {
-        const navDir = NAV_KEYS[e.key.toLowerCase()];
-        if (navDir && inkIds.size === 0) {
-          const present = live.current.state.present();
-          const activeId = live.current.engaged ?? (cardIds.size === 1 ? ([...cardIds][0] ?? null) : null);
-          const target = findDirectionalCard(present.cards, present.edges, activeId, navDir);
-          if (target) {
-            e.preventDefault();
-            focusCardRef.current(target.id);
-            return;
-          }
-        }
-      }
+      // Card stepping, and Enter to open the selected card.
+      if (nav !== null && runNav(nav, e)) return;
       if ((e.key === "[" || e.key === "]") && inkIds.size > 0) {
         e.preventDefault();
         onReorder(e.key === "]" ? "forward" : "backward");
         return;
-      }
-      if (e.key === "Enter" && !e.shiftKey && !e.altKey && cardIds.size === 1 && inkIds.size === 0) {
-        const only = [...cardIds][0];
-        if (only) {
-          e.preventDefault();
-          setDiveId(only);
-          return;
-        }
       }
       if (e.altKey) return;
       if (e.shiftKey) {
@@ -1842,7 +1880,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         case "embed":
         case "mermaid":
         case "text-to-diagram":
-          return setDialog(action);
+          return setPopover(action);
         case "wireframe":
           return void sendWireframe();
         case "tidy-tree":
@@ -3296,8 +3334,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     },
     [applyCamera, stopCameraMotion],
   );
-  const closeActivity = useCallback(() => setActivityOpen(false), []);
-  const closeTimeline = useCallback(() => setTimelineOpen(false), []);
+  const closeActivity = useCallback(() => setDrawer((d) => (d === "activity" ? null : d)), []);
+  const closeTimeline = useCallback(() => setDrawer((d) => (d === "timeline" ? null : d)), []);
   const cardIdSet = useMemo(() => new Set(board.cards.map((c) => c.id)), [board.cards]);
   /** Restore from the Activity drawer: the board swaps in place, and the restore itself lands on top as a new snapshot. */
   const onRestoreSnapshot = useCallback(
@@ -3327,6 +3365,99 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     },
     [applyCamera, stopCameraMotion],
   );
+
+  // Where a drawer leaves no room beside it, the drawer and the popovers above the dock take turns: the newer one stays.
+  const cramped = stageCramped(viewport.w, sidebarOpen && viewport.w > DRAWER_MAX_PX, drawer);
+  const drawerRef = useRef(drawer);
+  useLayoutEffect(() => {
+    const drawerOpened = drawer !== drawerRef.current;
+    drawerRef.current = drawer;
+    if (!cramped || popover === null) return;
+    if (drawerOpened) setPopover(null);
+    else setDrawer(null);
+  }, [cramped, drawer, popover]);
+  /** The strip above the dock is free for the note tones, the hint and the welcome card. */
+  const stageFree = popover === null && !cramped;
+
+  const closeOverlay = useCallback(() => setOverlay(null), []);
+  const onWelcome = useCallback(
+    (action: WelcomeAction) => {
+      if (action === "palette" || action === "shortcuts") setOverlay(action);
+      else if (action === "note" || action === "pen") setToolFromPointer(action);
+      else onAction(action);
+    },
+    [onAction, setToolFromPointer],
+  );
+
+  const runCommand = useCallback(
+    (action: CommandAction) => {
+      switch (action.kind) {
+        case "fit":
+          return fit();
+        case "zoom-reset":
+          return onZoomReset();
+        case "search":
+          return setPopover("search");
+        case "shortcuts":
+          return setOverlay("shortcuts");
+        case "activity":
+        case "timeline":
+          return setDrawer(action.kind);
+        case "tidy":
+          return tidyTreeRef.current();
+        case "feed":
+          return nav?.onOpenFeed();
+        case "sidebar":
+          return nav?.onToggleSidebar();
+        case "card":
+          return focusCard(action.id);
+        case "board":
+          return nav?.onSelectBoard(action.id);
+        case "palette": {
+          const palette = PALETTES.find((p) => p === action.id);
+          return palette && state.choosePalette(palette);
+        }
+      }
+    },
+    [fit, focusCard, nav, onZoomReset, state.choosePalette],
+  );
+
+  /** The connection pill: shown once trouble outlasts the grace, and a toast marks the recovery. */
+  const link = connectionNotice(state.status, state.pendingWrites);
+  const [linkShown, setLinkShown] = useState(false);
+  const linkShownRef = useRef(false);
+  const linkDown = link !== null;
+  useEffect(() => {
+    if (!linkDown) {
+      if (linkShownRef.current) toasts.show({ text: "Back online", key: "connection" });
+      linkShownRef.current = false;
+      setLinkShown(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      linkShownRef.current = true;
+      setLinkShown(true);
+    }, CONNECTION_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [linkDown, toasts]);
+  const notice = linkShown ? link : null;
+
+  // The dock grows as tools are pinned, so whether the bottom row fits is measured, not guessed from the viewport.
+  const appRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const app = appRef.current;
+    if (!app) return;
+    const parts = [".dock:not(.dock--tucked)", ".view-controls", ".palette-switcher"].map((sel) => app.querySelector<HTMLElement>(sel));
+    const measure = (): void => {
+      const [dock = 0, left = 0, right = 0] = parts.map((el) => el?.offsetWidth ?? 0);
+      setStacked(bottomRowStacks(app.clientWidth, dock, left, right));
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(app);
+    for (const el of parts) if (el) ro.observe(el);
+    measure();
+    return () => ro.disconnect();
+  }, [state.readonly]);
 
   // ── memoized derived render data ──────────────────────────────────────────
   const ranks = useMemo(() => stackRanks(board.cards), [board.cards]);
@@ -3371,12 +3502,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const present = live.current.state.present();
     const hits = filterCardIds(present.cards, searchQuery);
     const first = hits ? orderedCards.find((o) => hits.has(o.card.id))?.card : orderedCards[0]?.card;
-    setSearchOpen(false);
+    setPopover(null);
     setSearchQuery("");
     if (first) focusCard(first.id);
   }, [focusCard, orderedCards, searchQuery]);
   const onSearchClose = useCallback(() => {
-    setSearchOpen(false);
+    setPopover((p) => (p === "search" ? null : p));
     setSearchQuery("");
   }, []);
   const agentStates = useMemo(
@@ -3388,7 +3519,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const diveCard = useMemo(() => (diveId ? board.cards.find((c) => c.id === diveId) : undefined), [board.cards, diveId]);
   const selectedShapes = useMemo(() => anchored.ink.filter((s) => inkSelection.has(s.id) && !anchored.hiddenIds.has(s.id)), [anchored, inkSelection]);
   const hoverTargets = useMemo(() => (tool === "arrow" || tool === "line" ? snapTargets(resolvedBoard) : []), [resolvedBoard, tool]);
-  const closeDialog = useCallback(() => setDialog(null), []);
+  const closeDialog = useCallback(() => setPopover((p) => (p === "search" || p === "overflow" ? p : null)), []);
+  const onMenuOpenChange = useCallback((open: boolean) => {
+    setPopover((p) => {
+      if (open) return "overflow";
+      return p === "overflow" ? null : p;
+    });
+  }, []);
 
   /** Right-drag pans, so the native menu only opens inside text fields. */
   const onContextMenu = (e: ReactMouseEvent<HTMLDivElement>): void => {
@@ -3481,9 +3618,28 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const modeHint = inspectId !== null ? INSPECT_HINT : engaged !== null ? ENGAGED_HINT : null;
   const dockHint = modeHint ?? (rigActive ? (RIG_HINTS[rigActive] ?? RESIZE_HINT) : (TOOL_HINTS[tool] ?? null));
   const liveSnap = tool === "arrow" || tool === "line" || rigActive === "start" || rigActive === "end" || interacting ? snapHits : NO_HITS;
+  const commands = useMemo(
+    () =>
+      overlay === "palette"
+        ? boardCommands({
+            readonly: state.readonly,
+            mod: MOD_KEY,
+            cards: orderedCards.map((o) => o.card),
+            boards: nav?.boards ?? null,
+            boardId,
+            palettes: PALETTES.map((id) => ({ id, label: PALETTE_LABELS[id] })),
+            palette: state.palette,
+            run: runCommand,
+          })
+        : [],
+    [boardId, nav, orderedCards, overlay, runCommand, state.palette, state.readonly],
+  );
+  /** Something sits in the strip above the dock (a popover, the note tones, or the hint). */
+  const aboveDock = popover !== null || (stageFree && (tool === "note" || dockHint !== null));
+  const welcome = state.loaded && overlay === null && stageFree && diveId === null && textDraft === null && (tool === "select" || tool === "hand") && isBoardEmpty(board);
 
   return (
-    <div className="app" data-readonly={state.readonly || undefined}>
+    <div ref={appRef} className="app" data-readonly={state.readonly || undefined} data-stacked={stacked || undefined} data-popover={aboveDock || undefined}>
       <div
         ref={rootRef}
         className="canvas"
@@ -3660,7 +3816,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           for (const v of videos) void insertVideo(v.file, v.mimeType);
         }}
       />
-      {tool === "note" && <NoteToneBar tone={noteTone} onTone={onNoteBarTone} />}
+      {tool === "note" && stageFree && <NoteToneBar tone={noteTone} onTone={onNoteBarTone} />}
       {!state.readonly && unsubmittedMarks.length > 0 && (
         <button
           type="button"
@@ -3691,10 +3847,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         aria-label="Activity"
         aria-expanded={activityOpen}
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => {
-          setTimelineOpen(false);
-          setActivityOpen((open) => !open);
-        }}
+        onClick={() => setDrawer((d) => (d === "activity" ? null : "activity"))}
       >
         <Icon name="history" size={16} />
       </button>
@@ -3707,10 +3860,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           aria-label="Agent timeline"
           aria-expanded={timelineOpen}
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => {
-            setActivityOpen(false);
-            setTimelineOpen((open) => !open);
-          }}
+          onClick={() => setDrawer((d) => (d === "timeline" ? null : "timeline"))}
         >
           <Icon name="timeline" size={16} />
         </button>
@@ -3723,22 +3873,20 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           {(leaving) => <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} leaving={leaving} />}
         </Presence>
       </Suspense>
-      {!state.readonly && <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />}
+      {!state.readonly && <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={stageFree ? dockHint : null} menuOpen={menuOpen} onMenuOpenChange={onMenuOpenChange} />}
       {dialog && !state.readonly && (
         <Suspense fallback={null}>
           <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onMermaidCard={placeMermaidCard} onSend={onDialogSend} onEmbed={onDialogEmbed} />
         </Suspense>
       )}
-      {toast && (
-        <div key={toast.id} className="toast" role="status">
-          <span>{toast.text}</span>
-          {toast.action && (
-            <button type="button" className="toast__action" onClick={toast.action.onClick}>
-              {toast.action.label}
-            </button>
-          )}
+      {notice && (
+        <div className="conn-pill" role="status" data-tone={notice.tone} data-conn-pill="">
+          <span className="conn-pill__dot" aria-hidden="true" />
+          {notice.text}
         </div>
       )}
+      {!state.loaded && <div className="board-loading" role="status" aria-label="Loading board" />}
+      {welcome && <BoardWelcome readonly={state.readonly} mod={MOD_KEY} onAction={onWelcome} />}
       <ViewControls
         zoom={zoomLabel(camera)}
         zoomRef={zoomTextRef}
@@ -3764,6 +3912,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         viewport={viewport}
         onCamera={onMinimapCamera}
         onGlide={glideCamera}
+        onWheel={onMinimapWheel}
       />
       <PaletteSwitcher palette={state.palette} onPalette={state.choosePalette} status={state.status} />
       {searchOpen && (
@@ -3776,6 +3925,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           onClose={onSearchClose}
         />
       )}
+      {overlay === "palette" && <CommandPalette commands={commands} onClose={closeOverlay} />}
+      <Suspense fallback={null}>
+        <Presence show={overlay === "shortcuts"}>{(leaving) => <ShortcutsModal onClose={closeOverlay} leaving={leaving} />}</Presence>
+      </Suspense>
       {diveCard && (
         <Suspense fallback={null}>
           <DeepDiveModal

@@ -3,6 +3,7 @@ import { normalizeEmbedUrl } from "../engine/generate";
 import { parseDiagram, parseMermaid, type DiagramGraph } from "../engine/mermaid";
 import { renderMermaidSvg } from "../engine/peleMermaid";
 import { parseXUrl } from "../primitives/XPostCard";
+import { useOriginToward } from "./motion";
 
 export type DialogMode = "mermaid" | "text-to-diagram" | "embed";
 
@@ -97,6 +98,9 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
     action.run();
     onClose();
   };
+
+  // Out of its pinned dock button when it has one, else out of ⋮.
+  useOriginToward(rootRef, `[data-pinned-action="${mode}"], [data-overflow-toggle]`, true);
 
   const onKeyDown = (e: ReactKeyboardEvent): void => {
     e.stopPropagation();

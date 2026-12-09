@@ -1,5 +1,6 @@
-import { memo, type ReactElement } from "react";
+import { memo, useRef, type ReactElement } from "react";
 import { MARK_TONES, type MarkTone } from "../types";
+import { useOriginToward } from "./motion";
 
 const TONE_LABELS: Record<MarkTone, string> = { default: "Paper", butter: "Butter", rose: "Rose", mist: "Mist", sage: "Sage" };
 
@@ -28,8 +29,10 @@ export function NoteToneGroup({ value, onPick }: { readonly value: MarkTone | un
 
 /** Note tool armed: a calm glass sub-bar above the dock picks the paper tone new sticky notes use. */
 export const NoteToneBar = memo(function NoteToneBar({ tone, onTone }: { readonly tone: MarkTone; readonly onTone: (tone: MarkTone) => void }): ReactElement {
+  const ref = useRef<HTMLDivElement>(null);
+  useOriginToward(ref, '[data-dock-tool="note"]', true);
   return (
-    <div className="note-tone-bar" data-note-tone-bar="" role="toolbar" aria-label="Sticky note color">
+    <div ref={ref} className="note-tone-bar" data-note-tone-bar="" role="toolbar" aria-label="Sticky note color">
       <NoteToneGroup value={tone} onPick={onTone} />
     </div>
   );

@@ -1,4 +1,4 @@
-import type { Bounds, Point } from "../types";
+import type { Bounds, InkShape, Point } from "../types";
 import { screenToWorld, type Camera, type Viewport } from "./camera";
 
 export const MINIMAP_SIZE: Viewport = { w: 164, h: 104 };
@@ -62,16 +62,6 @@ export function boundsToMinimap(t: MinimapTransform, b: Bounds): Bounds {
   return { x: p.x, y: p.y, w: b.w * t.scale, h: b.h * t.scale };
 }
 
-/**
- * Where inside the viewport rect a press landed, as a minimap-px offset from its center: a press inside the rect grabs it
- * there and drags it 1:1; a press outside returns zero, so the view centers on the pressed point.
- */
-export function minimapGrabOffset(t: MinimapTransform, p: Point, cam: Camera, viewport: Viewport): Point {
-  const r = boundsToMinimap(t, viewportWorldRect(cam, viewport));
-  const inside = p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
-  return inside ? { x: p.x - (r.x + r.w / 2), y: p.y - (r.y + r.h / 2) } : NO_GRAB;
-}
-
 const VIEW_INSET = 0.5;
 const MIN_VIEW = 2;
 
@@ -85,6 +75,61 @@ export function clampViewRect(r: Bounds, size: Viewport = MINIMAP_SIZE): Bounds 
   const [x, w] = axis(r.x, r.w, size.w);
   const [y, h] = axis(r.y, r.h, size.h);
   return { x, y, w, h };
+}
+
+/** Minimap-px offset of `p` from the center of the camera's true (unclamped) viewport rect. */
+export function viewCenterOffset(t: MinimapTransform, p: Point, cam: Camera, viewport: Viewport): Point {
+  const r = boundsToMinimap(t, viewportWorldRect(cam, viewport));
+  return { x: p.x - (r.x + r.w / 2), y: p.y - (r.y + r.h / 2) };
+}
+
+/**
+ * Where a press grabbed the viewport rect, as an offset from its true center, so dragging moves it 1:1 with no
+ * jump. The hit test uses the rect as drawn (`clampViewRect`), so a view pinned to the minimap's edge can still
+ * be grabbed. `null` means the press missed the rect: the view glides to center on the pressed point instead.
+ */
+export function minimapGrabOffset(t: MinimapTransform, p: Point, cam: Camera, viewport: Viewport): Point | null {
+  const drawn = clampViewRect(boundsToMinimap(t, viewportWorldRect(cam, viewport)));
+  const inside = p.x >= drawn.x && p.x <= drawn.x + drawn.w && p.y >= drawn.y && p.y <= drawn.y + drawn.h;
+  return inside ? viewCenterOffset(t, p, cam, viewport) : null;
+}
+
+/** Minimap px a press must travel before it stops being a click and starts dragging the view. */
+export const DRAG_SLOP_PX = 3;
+
+/** True once the pointer has moved far enough from its press point to count as a drag, not a click with jitter. */
+export const exceedsSlop = (from: Point, to: Point, slop = DRAG_SLOP_PX): boolean => Math.hypot(to.x - from.x, to.y - from.y) > slop;
+
+/** A pen stroke keeps at most this many points on the minimap; more would be sub-pixel detail. */
+const STROKE_POINTS = 12;
+
+/** How an ink shape reads at minimap scale, in minimap px. */
+export type MinimapInk =
+  | { readonly kind: "segment"; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }
+  | { readonly kind: "path"; readonly points: string }
+  | { readonly kind: "ellipse"; readonly cx: number; readonly cy: number; readonly rx: number; readonly ry: number }
+  | { readonly kind: "box"; readonly x: number; readonly y: number; readonly w: number; readonly h: number };
+
+/**
+ * An ink shape drawn lightly on the minimap: lines and arrows as their chord, pen strokes as a thinned polyline,
+ * ovals as an ellipse, and every other shape as its bounds (`bounds` is the shape's world bounds).
+ */
+export function minimapInk(t: MinimapTransform, shape: InkShape, bounds: Bounds): MinimapInk {
+  if (shape.kind === "line" || shape.kind === "arrow") {
+    const a = worldToMinimap(t, { x: shape.x1, y: shape.y1 });
+    const b = worldToMinimap(t, { x: shape.x2, y: shape.y2 });
+    return { kind: "segment", x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+  }
+  if (shape.kind === "stroke" && shape.points.length > 1) {
+    const last = shape.points.length - 1;
+    const count = Math.min(shape.points.length, STROKE_POINTS);
+    const kept = Array.from({ length: count }, (_, i) => shape.points[Math.round((i * last) / (count - 1))]).filter((pt) => pt !== undefined);
+    const points = kept.map(([x, y]) => worldToMinimap(t, { x, y })).map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+    return { kind: "path", points: points.join(" ") };
+  }
+  const box = boundsToMinimap(t, bounds);
+  if (shape.kind === "ellipse") return { kind: "ellipse", cx: box.x + box.w / 2, cy: box.y + box.h / 2, rx: box.w / 2, ry: box.h / 2 };
+  return { kind: "box", ...box };
 }
 
 /** Camera (same zoom) that centers the world point under minimap point `p` minus the grab offset. */
