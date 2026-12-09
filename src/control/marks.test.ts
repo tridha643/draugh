@@ -12,6 +12,7 @@ import {
   makeFakeGitStore,
   makeMark,
   mid,
+  DEFAULT_FRAME,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
 import type { AgentPrimitive, CanvasFrame, CanvasShape, CardRecord, Edge, MarkRecord } from "../domain/board.ts";
@@ -67,6 +68,21 @@ describe("control/marks listMarks", () => {
     expect(page.nextSeq).toBe(5);
   });
 
+  it("filters by author kind, treating marks without one as human", async () => {
+    const { run } = harness({
+      marks: [
+        makeMark("m1", { seq: 1 }),
+        makeMark("m2", { seq: 2, authorKind: "agent" }),
+        makeMark("m3", { seq: 3, authorKind: "human" }),
+      ],
+    });
+    const ids = async (authorKind?: "human" | "agent") =>
+      (await run(listMarks(authorKind === undefined ? {} : { authorKind }, agentCaller))).items.map((m) => m.id);
+    expect(await ids("human")).toEqual(["m1", "m3"]);
+    expect(await ids("agent")).toEqual(["m2"]);
+    expect(await ids()).toEqual(["m1", "m2", "m3"]);
+  });
+
   it("filters by status, cardId, and since", async () => {
     const { run } = harness(seed);
     const ids = async (query: Parameters<typeof listMarks>[0]) =>
@@ -119,10 +135,10 @@ describe("control/marks createMark", () => {
     ]);
   });
 
-  it("403s for agents and 400s on overlong text", async () => {
+  it("403s without write scope and 400s on overlong text", async () => {
     const { fail, bus } = harness();
-    const forbidden = await fail(createMark(newMark, agentCaller));
-    expect(forbidden).toMatchObject({ _tag: "ForbiddenError", message: "Only humans may create marks." });
+    const forbidden = await fail(createMark(newMark, noScopes));
+    expect(forbidden).toMatchObject({ _tag: "ForbiddenError" });
     const tooLong = await fail(createMark({ ...newMark, text: "x".repeat(MAX_MARK_TEXT + 1) }, humanCaller));
     expect(tooLong).toMatchObject({
       _tag: "BadRequestError",
@@ -182,6 +198,19 @@ describe("control/marks ackMark", () => {
     const { run } = harness({ marks: [makeMark("m1", { seq: 1 }), makeMark("m2", { seq: 2 })] });
     const result = await run(ackMark(mid("m1"), { status: "seen" }, agentCaller));
     expect(result?.userFeedback.map((m) => m.id)).toEqual(["m2"]);
+  });
+
+  it("never drains agent notes, from this agent or any other", async () => {
+    const other = iid("claude@mac");
+    const { run } = harness({
+      marks: [
+        makeMark("m1", { seq: 1 }),
+        makeMark("m2", { seq: 2, authorKind: "agent", author: other }),
+        makeMark("m3", { seq: 3, authorKind: "human" }),
+      ],
+    });
+    const result = await run(ackMark(mid("m1"), { status: "seen" }, agentCaller));
+    expect(result?.userFeedback.map((m) => m.id)).toEqual(["m3"]);
   });
 
   it("returns null for an unknown mark and 403s without write scope", async () => {
@@ -246,10 +275,14 @@ describe("control/marks updateMark", () => {
     ]);
   });
 
-  it("403s for agents, 400s on overlong text, and returns null for unknown marks", async () => {
+  it("403s for agents on human marks, 400s on overlong text, and returns null for unknown marks", async () => {
     const { run, fail, bus } = harness({ marks: [makeMark("m1")] });
     const forbidden = await fail(updateMark(mid("m1"), { text: "x" }, agentCaller));
-    expect(forbidden).toMatchObject({ _tag: "ForbiddenError", message: "Only humans may edit marks." });
+    expect(forbidden).toMatchObject({
+      _tag: "ForbiddenError",
+      message: "Only humans may edit mark m1; agents may edit only their own notes.",
+    });
+    expect((await fail(updateMark(mid("m1"), { text: "x" }, noScopes)))._tag).toBe("ForbiddenError");
     const tooLong = await fail(updateMark(mid("m1"), { text: "x".repeat(MAX_MARK_TEXT + 1) }, humanCaller));
     expect(tooLong).toMatchObject({ _tag: "BadRequestError" });
     expect(await run(updateMark(mid("m9"), { text: "x" }, humanCaller))).toBeNull();
@@ -267,14 +300,124 @@ describe("control/marks resolveMark", () => {
     expect(bus.log).toEqual([expect.objectContaining({ type: "mark.resolved", seq: 2, cardId: "a", markId: "m1" })]);
   });
 
-  it("403s for agent tokens with an ack hint and returns null for unknown marks", async () => {
-    const { run, fail } = harness({ marks: [makeMark("m1")] });
+  it("403s for agent tokens on human marks and returns null for unknown marks", async () => {
+    const { run, fail, bus } = harness({ marks: [makeMark("m1")] });
     const error = await fail(resolveMark(mid("m1"), agentCaller));
     expect(error).toMatchObject({
       _tag: "ForbiddenError",
-      message: "Only humans may resolve marks; agents ack with status='addressed'.",
+      message: "Only humans may resolve mark m1; agents may resolve only their own notes.",
     });
+    expect((await fail(resolveMark(mid("m1"), noScopes)))._tag).toBe("ForbiddenError");
     expect(await run(resolveMark(mid("m9"), humanCaller))).toBeNull();
+    expect(bus.log).toEqual([]);
+  });
+});
+
+describe("control/marks agent notes", () => {
+  const otherAgent: Caller = { ...agentCaller, instance: iid("claude@mac") };
+  const cardA = makeCard("a");
+  const note = (overrides: Partial<Parameters<typeof createMark>[0]> = {}) => ({
+    text: "the legend overlaps the axis",
+    target: { ref: { kind: "card", id: "a" } } as const,
+    ...overrides,
+  });
+
+  it("pins a cobalt note to an object by ref and places it beside the target", async () => {
+    const { run, git, bus } = harness({ cards: [cardA] });
+    const view = await run(createMark(note(), agentCaller));
+    expect(view).toMatchObject({
+      id: "m1",
+      author: "codex@vps-1",
+      authorKind: "agent",
+      strokeCount: 0,
+      shapeCount: 0,
+      target: { cardId: "a", x: 0, y: 0, w: 640, h: 480, ref: { kind: "card", id: "a" } },
+      anchor: { x: 704, y: 204 },
+    });
+    const stored = await run(git.shape.getMark(mid("m1")));
+    expect(stored).toMatchObject({ authorKind: "agent", strokes: [], shapes: [] });
+    expect(Object.hasOwn(stored?.target ?? {}, "element")).toBe(false);
+    expect(bus.log).toEqual([
+      expect.objectContaining({ type: "mark.created", markId: "m1", cardId: "a", authorKind: "agent" }),
+    ]);
+  });
+
+  it("stores human marks as human and keeps a picked element on a ref pin", async () => {
+    const { run, git } = harness({
+      cards: [cardA],
+      canvasShapes: [{ id: "s1", kind: "rect", seed: 1, x1: 0, y1: 600, x2: 10, y2: 610 }],
+    });
+    await run(createMark(newMark, humanCaller));
+    expect((await run(git.shape.getMark(mid("m1"))))?.authorKind).toBe("human");
+    const element = { selector: "#legend", tag: "", textSnippet: "Legend", outerHtmlSnippet: "" };
+    const view = await run(createMark(note({ target: { ref: { kind: "card", id: "a" }, element } }), agentCaller));
+    expect(view.target.element).toEqual(element);
+    const onShape = await run(createMark(note({ target: { ref: { kind: "shape", id: "s1" } } }), agentCaller));
+    expect(onShape.target).toEqual({ cardId: null, x: 0, y: 600, w: 10, h: 10, ref: { kind: "shape", id: "s1" } });
+  });
+
+  it("steps around cards, closed shapes, and open notes, but not lines or resolved notes", async () => {
+    const blocker = makeCard("b", { frame: { ...DEFAULT_FRAME, x: 700, y: 200, w: 100, h: 100 } });
+    const arrow = { id: "l1", kind: "arrow", seed: 1, x1: 700, y1: 700, x2: 900, y2: 900 } as const;
+    const { run } = harness({
+      cards: [cardA, blocker],
+      canvasShapes: [arrow],
+      marks: [makeMark("m1", { status: "resolved", anchor: { x: 216, y: 544 } })],
+    });
+    expect((await run(createMark(note(), agentCaller))).anchor).toEqual({ x: 216, y: 544 });
+    const sized = await run(createMark(note({ noteSize: { w: 300, h: 100 } }), agentCaller));
+    expect(sized.anchor).toEqual({ x: -364, y: 190 });
+  });
+
+  it("uses an explicit anchor, or the floor when there is no target", async () => {
+    const { run, fail } = harness({ cards: [cardA] });
+    expect((await run(createMark(note({ anchor: { x: 5, y: 6 } }), agentCaller))).anchor).toEqual({ x: 5, y: 6 });
+    const floor = await run(createMark({ text: "parking lot", anchor: { x: 900, y: 40 } }, agentCaller));
+    expect(floor.target).toEqual({ cardId: null, x: 900, y: 40, w: 0, h: 0 });
+    expect(floor.anchor).toEqual({ x: 900, y: 40 });
+    expect(await fail(createMark({ text: "nowhere" }, agentCaller))).toMatchObject({
+      _tag: "BadRequestError",
+      message: "pass target (a {ref} pin or a full box) or anchor (a floor position)",
+      issues: [{ path: "target", message: "target or anchor is required" }],
+    });
+    expect(await fail(createMark(note({ target: { ref: { kind: "card", id: "zz" } } }), agentCaller))).toMatchObject({
+      _tag: "NotFoundError",
+      message: "card zz not found on the board.",
+    });
+  });
+
+  it("refuses agent ink so crimson stays the human's pen", async () => {
+    const { fail, bus } = harness({ cards: [cardA] });
+    const stroke = { id: "s1", points: [{ x: 1, y: 1, pressure: 0.5 }], size: 4 };
+    const shape = { id: "r1", shape: "rect", x: 0, y: 0, w: 1, h: 1, seed: 1, hachure: false } as const;
+    for (const ink of [{ strokes: [stroke] }, { shapes: [shape] }]) {
+      expect(await fail(createMark(note(ink), agentCaller))).toMatchObject({
+        _tag: "ForbiddenError",
+        message: "Only humans draw mark strokes and shapes; agents post notes and draw with mutate_canvas.",
+      });
+    }
+    expect(bus.log).toEqual([]);
+  });
+
+  it("lets an agent edit and resolve only its own notes, and humans any note", async () => {
+    const { run, fail } = harness({
+      marks: [
+        makeMark("m1", { authorKind: "agent", author: agentCaller.instance }),
+        makeMark("m2", { authorKind: "agent", author: otherAgent.instance }),
+        makeMark("m3", { author: agentCaller.instance }),
+        makeMark("m4", { authorKind: "agent", author: otherAgent.instance }),
+      ],
+    });
+    expect((await run(updateMark(mid("m1"), { text: "revised" }, agentCaller)))?.text).toBe("revised");
+    expect((await run(resolveMark(mid("m1"), agentCaller)))?.status).toBe("resolved");
+    for (const id of ["m2", "m3"]) {
+      expect((await fail(updateMark(mid(id), { text: "x" }, agentCaller)))._tag).toBe("ForbiddenError");
+      expect((await fail(resolveMark(mid(id), agentCaller)))._tag).toBe("ForbiddenError");
+    }
+    expect((await run(updateMark(mid("m2"), { text: "human edit" }, humanCaller)))?.text).toBe("human edit");
+    expect((await run(resolveMark(mid("m4"), humanCaller)))?.status).toBe("resolved");
+    expect(await run(updateMark(mid("m9"), { text: "x" }, agentCaller))).toBeNull();
+    expect(await run(resolveMark(mid("m9"), agentCaller))).toBeNull();
   });
 });
 

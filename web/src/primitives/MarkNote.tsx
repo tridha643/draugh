@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Mark, MarkStatus, Point } from "../types";
 import { Icon } from "../components/icons";
-import { elementBadge, markRef, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
+import { agentBadge, elementBadge, markRef, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
 
 const STATUS_TEXT: Record<MarkStatus, string> = {
   open: "Open — waiting on an agent",
@@ -83,6 +83,7 @@ export const MarkNote = memo(function MarkNote({
       data-sized={w !== undefined || undefined}
       data-free={markRef(mark) === null || undefined}
       data-target-kind={markRef(mark)?.kind}
+      data-author-kind={mark.authorKind}
       data-selected={selected || undefined}
       tabIndex={-1}
       onPointerDown={(e) => e.stopPropagation()}
@@ -91,6 +92,11 @@ export const MarkNote = memo(function MarkNote({
         <div className="mark-note__head" data-note-handle="" onPointerDown={(e) => onHeadPointerDown(mark.id, e)}>
           <span className={`mark-dot mark-dot--${mark.status}`} title={STATUS_TEXT[mark.status]} aria-label={STATUS_TEXT[mark.status]} role="img" />
           <span className="mark-note__label">{mark.label}</span>
+          {mark.authorKind === "agent" && (
+            <span className="mark-note__agent" title={mark.author ? `Agent note from ${mark.author}` : "Agent note"}>
+              {agentBadge(mark.author)}
+            </span>
+          )}
           {(mark.status === "addressed" || mark.status === "working") && (
             <span className={`mark-note__status mark-note__status--${mark.status}`}>{mark.status}</span>
           )}

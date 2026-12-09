@@ -5,6 +5,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
   AckMarkRequest,
+  AnnotateRequest,
   ApproveRequest,
   BoardHistoryQuery,
   BoardSnapshotQuery,
@@ -609,7 +610,11 @@ const ingestX = async (ctx: AuthedCtx): Promise<void> => {
 };
 
 const listMarks = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
-  const query = decodeOrThrow(ListMarksQuery, queryRecord(url, ["status", "cardId", "since", "limit"]), "marks query");
+  const query = decodeOrThrow(
+    ListMarksQuery,
+    queryRecord(url, ["status", "cardId", "since", "limit", "authorKind"]),
+    "marks query",
+  );
   sendJson(res, 200, await handlers.listMarks(query, caller));
 };
 
@@ -713,8 +718,11 @@ const markDraftToRequest = (draft: MarkDraft) => {
   };
 };
 
+/** The web pen's legacy `MarkDraft` carries a top-level `cardId`; everything else is a `CreateMarkRequest`. */
 const createMarkInput = (record: Readonly<Record<string, unknown>>) =>
-  "target" in record ? record : markDraftToRequest(decodeOrThrow(MarkDraft, record, "mark draft"));
+  "cardId" in record && !("target" in record)
+    ? markDraftToRequest(decodeOrThrow(MarkDraft, record, "mark draft"))
+    : record;
 
 const createMark = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(CreateMarkRequest, createMarkInput(await readJsonRecord(ctx.req)), "mark");
@@ -751,6 +759,9 @@ const setCanvas = async (ctx: AuthedCtx): Promise<void> =>
 
 const mutateCanvas = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.handlers.mutateCanvas(await readDecoded(ctx, MutateCanvasRequest), ctx.caller));
+
+const annotate = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.handlers.annotate(await readDecoded(ctx, AnnotateRequest), ctx.caller));
 
 const annotations = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
   const record = {
@@ -1084,9 +1095,6 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("PUT", "/v1/board/palette", "human", setPalette),
   authed("PUT", "/v1/board/canvas", "human", setCanvas),
   authed("POST", "/v1/board/restore", "human", restoreBoard),
-  authed("POST", "/v1/marks", "human", createMark),
-  authed("PATCH", "/v1/marks/:id", "human", updateMark),
-  authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),
   authed("DELETE", "/v1/cards/:id", "human", deleteCard),
   authed("DELETE", "/v1/projects/:id", "human", deleteProject),
   authed("DELETE", "/v1/boards/:id", "human", deleteBoard),
@@ -1120,6 +1128,10 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("DELETE", "/v1/edges", "write", edgeRoute("disconnect")),
   authed("POST", "/v1/canvas/primitives", "write", drawCanvas),
   authed("PATCH", "/v1/board/canvas", "write", mutateCanvas),
+  authed("POST", "/v1/canvas/annotate", "write", annotate),
+  authed("POST", "/v1/marks", "write", createMark),
+  authed("PATCH", "/v1/marks/:id", "write", updateMark),
+  authed("POST", "/v1/marks/:id/resolve", "write", resolveMark),
   authed("POST", "/v1/marks/:id/reply", "write", replyMark),
   authed("POST", "/v1/ingest/x", "ingest", ingestX),
   authed("POST", "/v1/webhooks", "webhooks", registerWebhook),

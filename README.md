@@ -102,8 +102,8 @@ flowchart TD
 - **HTML runs in an isolated origin.** `/s/:id` on `:4243` serves each card inside
   `sandbox="allow-scripts"` with an explicit CSP and Sideshow's CDN allowlist (`connect-src 'none'`).
   All four live palettes (`light`, `peach`, `black`, `night`) inject Sideshow `--color-*` tokens,
-  built-in SVG/form kit classes, optional `issues` / `slides` kits, `--desk-*` roles, and T3 Code
-  aliases, updating live without reloading.
+  built-in SVG/form kit classes, optional `issues` / `slides` kits, and `--desk-*` roles, updating
+  live without reloading.
 - **One rendering stack, one typeface.** Markdown cards render server-side through
   `@pierre/words`, code through `@pierre/highlights`, Mermaid fences through `pele`, and
   diffs through `@pierre/diffs`, all in Instrument Sans.

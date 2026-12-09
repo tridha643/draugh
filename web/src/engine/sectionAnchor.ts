@@ -212,6 +212,48 @@ export function resolveBoardInk(
   return { ink: finalInk, hiddenIds, clippedIds, clippedCardIds };
 }
 
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+/**
+ * An agent-pinned box (`sectionAnchor.fitPadding`) sized to its element's live rect grown by that padding, with the
+ * measured offsets stored and `fitPadding` dropped. Null until the sandbox reports the element, and for non-box shapes.
+ */
+export function fitSectionShape(shape: InkShape, frame: Frame, layout: CardAnchorLayout | undefined): InkShape | null {
+  const anchor = shape.sectionAnchor;
+  if (!anchor || anchor.fitPadding === undefined) return null;
+  if (shape.kind !== "rect" && shape.kind !== "ellipse" && shape.kind !== "diamond") return null;
+  const rect = layout?.rects[anchorKey(anchor)];
+  if (!rect || !layout) return null;
+  const pad = anchor.fitPadding;
+  const { fitPadding: _fit, ...measured } = anchor;
+  const x = round1(frame.x + rect.x - pad);
+  const y = round1(frame.y + rect.y - pad);
+  return {
+    ...shape,
+    x1: x,
+    y1: y,
+    x2: round1(x + rect.w + pad * 2),
+    y2: round1(y + rect.h + pad * 2),
+    sectionAnchor: {
+      ...measured,
+      offsetX: -pad,
+      offsetY: -pad,
+      fallbackDocX: round1(rect.x - pad),
+      fallbackDocY: round1(rect.y + layout.scrollTop - pad),
+    },
+  };
+}
+
+/** Every agent-pinned box on the board whose element the browser has now measured, fitted to it. */
+export function fitSectionShapes(ink: readonly InkShape[], cards: readonly Card[], layouts: ReadonlyMap<string, CardAnchorLayout>): InkShape[] {
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  return ink.flatMap((s) => {
+    const card = s.cardId && s.sectionAnchor?.fitPadding !== undefined ? byId.get(s.cardId) : undefined;
+    const fitted = card ? fitSectionShape(s, card.frame, layouts.get(card.id)) : null;
+    return fitted ? [fitted] : [];
+  });
+}
+
 /** True when a card supports live DOM section anchoring (sandboxed HTML, Markdown, Diff, Shader iframes). */
 export function supportsSectionAnchor(card: Pick<Card, "kind">): boolean {
   return card.kind !== "x-post" && card.kind !== "image";

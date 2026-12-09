@@ -90,7 +90,12 @@ export const MARK_TONES = ["default", "butter", "rose", "mist", "sage"] as const
 export const MarkTone = Schema.Literals(MARK_TONES);
 export type MarkTone = typeof MarkTone.Type;
 
-/** Agent `seen_by` acknowledgements; agents never resolve. */
+/** Who wrote a mark: the human's red pen, or an agent's cobalt sticky note. Absent on older marks means `human`. */
+const AUTHOR_KINDS = ["human", "agent"] as const;
+export const AuthorKind = Schema.Literals(AUTHOR_KINDS);
+export type AuthorKind = typeof AuthorKind.Type;
+
+/** Agent `seen_by` acknowledgements; agents never resolve human marks. */
 export const ACK_STATUSES = ["seen", "working", "addressed"] as const;
 export const AckStatus = Schema.Literals(ACK_STATUSES);
 export type AckStatus = typeof AckStatus.Type;
@@ -308,7 +313,7 @@ const MAX_ELEMENT_STYLES = 24;
  * DOM element picked inside a live `/s/:id` card with the inspect tool. `styles` holds a few of its live
  * computed CSS properties (`fontFamily`, `padding`, `color`, ...) and `rect` its box in the card's CSS px.
  */
-const MarkElement = Schema.Struct({
+export const MarkElement = Schema.Struct({
   selector: cappedText(240),
   tag: cappedText(40),
   textSnippet: cappedText(240),
@@ -358,6 +363,7 @@ export const MarkRecord = Schema.Struct({
   id: MarkId,
   seq: Seq,
   author: InstanceId,
+  authorKind: Schema.optionalKey(AuthorKind),
   status: MarkStatus,
   text: Schema.String,
   tone: Schema.optionalKey(MarkTone),
@@ -371,6 +377,8 @@ export const MarkRecord = Schema.Struct({
   resolvedAt: Schema.NullOr(Schema.String),
 });
 export type MarkRecord = typeof MarkRecord.Type;
+
+export const markAuthorKind = (mark: Pick<MarkRecord, "authorKind">): AuthorKind => mark.authorKind ?? "human";
 
 export const CardRecord = Schema.Struct({
   id: CardId,
@@ -435,6 +443,11 @@ export const SectionAnchor = Schema.Struct({
   offsetY: Schema.Finite,
   fallbackDocX: Schema.Finite,
   fallbackDocY: Schema.Finite,
+  /**
+   * Set on an anchor whose element has not been measured yet: the browser sizes the closed shape to the
+   * element's live rect grown by this many units on each side, stores the measured offsets, and drops the key.
+   */
+  fitPadding: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 200 })))),
 });
 
 /** Fields every human canvas shape shares (`web/src/types.ts` `InkBase`). */

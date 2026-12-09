@@ -104,24 +104,10 @@ describe("adapters/http/sandbox palettes", () => {
     expect(peach).toContain("color-scheme:light");
   });
 
-  it("aliases Sideshow font/radius tokens and T3 Code theme variables onto the active Draugh roles", () => {
+  it("emits Sideshow font/radius tokens and no foreign theme aliases on every palette", () => {
     for (const palette of ["light", "peach", "black", "night"] as const) {
       const css = paletteCss(palette);
-      expect(css).toContain("--background:var(--desk-ground)");
-      expect(css).toContain("--card:var(--desk-surface)");
-      expect(css).toContain("--card-foreground:var(--desk-ink)");
-      expect(css).toContain("--popover:var(--desk-surface)");
-      expect(css).toContain("--popover-foreground:var(--desk-ink)");
-      expect(css).toContain("--border:var(--desk-rule)");
-      expect(css).toContain("--input:var(--desk-rule)");
-      expect(css).toContain("--ring:var(--desk-accent)");
-      expect(css).toContain("--accent:var(--desk-surface)");
-      expect(css).toContain("--accent-foreground:var(--desk-ink)");
-      expect(css).toContain("--primary-foreground:var(--desk-ground)");
-      expect(css).toContain("--destructive:var(--desk-mark)");
-      expect(css).toContain("--destructive-foreground:var(--desk-ground)");
-      expect(css).toContain("--muted-foreground:var(--desk-soft)");
-      expect(css).toContain("--radius:3px");
+      expect(css).not.toMatch(/[{;]--(?:background|foreground|card|border|radius|primary|muted|accent):/);
       expect(css).toContain("--border-radius-md:8px");
       expect(css).toContain("--border-radius-lg:12px");
       expect(css).toContain("--border-radius-xl:16px");
