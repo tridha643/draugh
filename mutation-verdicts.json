@@ -30,6 +30,11 @@
       "review_key": "4d05a09bf9de4ef3",
       "verdict": "equivalent",
       "note": "The ink count is a sum of two array lengths, so it is never negative and > 0 and != 0 agree for every input."
+    },
+    {
+      "review_key": "287dd40bc47b81c9",
+      "verdict": "equivalent",
+      "note": "requireLoneSection runs only after targets[0] is a section, so targets.length is at least 1 and > 1 and != 1 agree."
     }
   ]
 }
