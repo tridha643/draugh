@@ -1,4 +1,4 @@
-import type { AgentPrimitive, Board, Bounds, Mark, MarkElement, MarkNoteData, MarkTargetRef, MarkTone, Point } from "../types";
+import type { AgentPrimitive, Board, Bounds, LineRange, Mark, MarkElement, MarkNoteData, MarkTargetRef, MarkTone, Point } from "../types";
 import { MARK_TONES } from "../types";
 import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
 import { intersects, pointInPolygon, shapeBounds } from "./interaction";
@@ -388,6 +388,11 @@ export function noteOffsetFromWire(ref: MarkTargetRef | null, anchor: Point, tar
 }
 
 /** `<button.btn-primary>` from a picked selector's last step, without `:nth-of-type` or CSS escapes. */
+/** Compact review-line badge: `L12–L24`, or `L7` for a single line. */
+export function lineRangeLabel({ start, end }: LineRange): string {
+  return start === end ? `L${start}` : `L${start}–L${end}`;
+}
+
 export function elementBadge(selector: string): string {
   const last = selector.split(">").at(-1)?.trim() ?? selector;
   return `<${last.replace(/:nth-of-type\(\d+\)/g, "").replace(/\\(.)/g, "$1")}>`;

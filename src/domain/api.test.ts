@@ -188,6 +188,11 @@ describe("domain/api", () => {
       tone: "butter",
     });
     expect(() => Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, tone: "neon" })).toThrow();
+    const ranged = { ...mark, lineRange: { start: 1, end: 4 } };
+    expect(Schema.decodeUnknownSync(CreateMarkRequest)(ranged)).toEqual(ranged);
+    for (const lineRange of [{ start: 0, end: 4 }, { start: 1, end: 0 }, { start: 1.5, end: 4 }, { start: 1 }]) {
+      expect(() => Schema.decodeUnknownSync(CreateMarkRequest)({ ...mark, lineRange })).toThrow();
+    }
     const sized = { ...mark, noteSize: { w: 340, h: 180 } };
     expect(Schema.decodeUnknownSync(CreateMarkRequest)(sized)).toEqual(sized);
     for (const noteSize of [
@@ -249,6 +254,9 @@ describe("domain/api", () => {
       authorKind: "agent",
     });
     expect(() => Schema.decodeUnknownSync(DeskEvent)({ ...event, authorKind: "bot" })).toThrow();
+    const signal = { ...event, type: "workspace.updated", boardId: "retry-flow" };
+    expect(Schema.decodeUnknownSync(DeskEvent)(signal)).toEqual(signal);
+    expect(() => Schema.decodeUnknownSync(DeskEvent)({ ...signal, boardId: "Not A Board" })).toThrow();
     expect(() => Schema.decodeUnknownSync(DeskEvent)({ ...event, type: "card.archived" })).toThrow();
     expect(DESK_EVENT_TYPES).toEqual([
       "card.written",
@@ -290,6 +298,7 @@ describe("domain/api", () => {
       "POST /v1/test-card write",
       "GET /v1/board read",
       "GET /v1/workspace read",
+      "GET /v1/feed read",
       "POST /v1/projects write",
       "PATCH /v1/projects/{id} write",
       "DELETE /v1/projects/{id} human",

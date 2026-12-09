@@ -139,6 +139,21 @@ describe("adapters/mcp/tools TOOLS", () => {
     await expect(stale).rejects.toThrow(/^conflict: .*Call read_card for the current baseVersion.*currentBaseVersion/);
   });
 
+  it("write_card lands a broken Mermaid fence and reports it as a non-blocking diagnostic", async () => {
+    const out = await harness()("write_card", {
+      id: "flow",
+      kind: "md",
+      content: "```mermaid\nnope\n```\n",
+      baseVersion: null,
+      idempotencyKey: "k1",
+    });
+    expect(out.structured).toMatchObject({
+      id: "flow",
+      rev: 1,
+      diagnostics: [{ kind: "mermaid", message: "No diagram type detected for the given text.", source: "nope\n" }],
+    });
+  });
+
   it("write_card accepts arbitrary HTML and optional Sideshow kits without blocking lint", async () => {
     const call = harness();
     const uploaded = await call("write_card", {

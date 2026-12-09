@@ -44,6 +44,7 @@ import {
   CreateBoardRequest,
   CreateProjectRequest,
   DEFAULT_BOARD_ID,
+  FeedQuery,
   UpdateBoardRequest,
   UpdateProjectRequest,
   parseBoardId,
@@ -73,6 +74,7 @@ import {
   type DeskError,
 } from "../../ports/errors.ts";
 import { handleMcpLineJson } from "../mcp/server.ts";
+import { withCardDiagnostics } from "./rich-card.ts";
 import { isDeskError } from "../mcp/tools.ts";
 
 export interface DeskHttpServerOptions {
@@ -540,7 +542,7 @@ const putCard = async (ctx: AuthedCtx): Promise<void> => {
     });
   }
   const req = decodeOrThrow(PutCardRequest, merged, "card write");
-  sendJson(ctx.res, 200, await ctx.handlers.putCard(id, req, ctx.caller));
+  sendJson(ctx.res, 200, withCardDiagnostics(await ctx.handlers.putCard(id, req, ctx.caller), req));
 };
 
 /** Older web builds sent a fractional-index string `zIndex`; the API's integer `zIndex` ignores it. */
@@ -799,6 +801,11 @@ const boardIdParam = (ctx: RequestCtx): BoardId => {
 
 const workspace = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.opts.workspace.view(ctx.caller));
+
+const feed = async (ctx: AuthedCtx): Promise<void> => {
+  const query = decodeOrThrow(FeedQuery, queryRecord(ctx.url, ["limit"]), "feed query");
+  sendJson(ctx.res, 200, await ctx.opts.workspace.feed(query, ctx.caller));
+};
 
 const createProject = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(
@@ -1094,6 +1101,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("GET", "/v1/board/history", "read", boardHistory),
   authed("GET", "/v1/annotations", "read", annotations),
   authed("GET", "/v1/workspace", "read", workspace),
+  authed("GET", "/v1/feed", "read", feed),
   authed("GET", "/v1/cards/:id", "read", getCard),
   authed("GET", "/v1/cards/:id/history", "read", cardHistory),
   authed("GET", "/v1/marks", "read", listMarks),

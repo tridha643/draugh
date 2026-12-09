@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Mark, MarkStatus, Point } from "../types";
 import { Icon } from "../components/icons";
-import { elementBadge, markRef, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
+import { elementBadge, lineRangeLabel, markRef, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
 
 const STATUS_TEXT: Record<MarkStatus, string> = {
   open: "Open — waiting on an agent",
@@ -93,6 +93,11 @@ export const MarkNote = memo(function MarkNote({
           <span className="mark-note__label">{mark.label}</span>
           {(mark.status === "addressed" || mark.status === "working") && (
             <span className={`mark-note__status mark-note__status--${mark.status}`}>{mark.status}</span>
+          )}
+          {mark.lineRange && (
+            <span className="mark-note__lines" title={`Source lines ${mark.lineRange.start} to ${mark.lineRange.end}`}>
+              {lineRangeLabel(mark.lineRange)}
+            </span>
           )}
           {mark.element && (
             <span className="mark-note__element" title={mark.element.selector}>

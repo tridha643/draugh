@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { CARD_FONT, RICH_CARD_CSS, renderDiffCard, renderMarkdownCard } from "./rich-card.ts";
+import { cardWriteView } from "../../domain/views.ts";
+import { makeCard } from "../../../test/fakes.ts";
+import {
+  CARD_FONT,
+  RICH_CARD_CSS,
+  mermaidDiagnostics,
+  mermaidProblem,
+  renderDiffCard,
+  renderMarkdownCard,
+  withCardDiagnostics,
+} from "./rich-card.ts";
 
 const MAIN = "http://127.0.0.1:4242";
 
@@ -53,10 +63,18 @@ describe("adapters/http/rich-card renderMarkdownCard", () => {
   it("renders mermaid fences as Pele SVG and keeps invalid diagrams as code", () => {
     expect(html).toMatch(/<div data-markdown="mermaid"><svg [^>]*class="pele pele-flowchart"/);
     expect(html).toContain(">Sketch</text>");
-    const broken = renderMarkdownCard("```mermaid\nnot a diagram ((\n```\n", MAIN);
+    const broken = renderMarkdownCard("```mermaid\nflowchart TD\n  A[x] --> B{\n```\n", MAIN);
     expect(broken).not.toContain("<svg");
-    expect(broken).toContain('class="language-mermaid"');
-    expect(broken).toContain("a diagram </span>");
+    expect(broken).toContain(
+      '<div data-markdown="mermaid-error" class="desk-mermaid-error" role="note"><p class="desk-mermaid-error__title">Mermaid diagram did not render · line 2, column 14</p><pre class="desk-mermaid-error__message">Parse error on line 2:',
+    );
+    expect(broken).toContain(
+      '<pre class="desk-mermaid-error__source"><code>flowchart TD\n  A[x] --&gt; B{\n</code></pre></div>',
+    );
+    const unknown = renderMarkdownCard("```mermaid\nnot a diagram ((\n```\n", MAIN);
+    expect(unknown).toContain(
+      '<p class="desk-mermaid-error__title">Mermaid diagram did not render</p><pre class="desk-mermaid-error__message">No diagram type detected for the given text.</pre>',
+    );
   });
 
   it("drops raw HTML and unsafe URLs", () => {
@@ -154,5 +172,53 @@ describe("adapters/http/rich-card RICH_CARD_CSS", () => {
     // The selectors above must hit Pele's real markup: label groups holding a pill rect and its text.
     const html = renderMarkdownCard("```mermaid\nflowchart TD\n  A -->|yes| B\n```\n", "http://main");
     expect(html).toMatch(/<g class="pele-edge-label"[^>]*><rect [^>]*\/><text [^>]*>yes<\/text><\/g>/);
+  });
+});
+
+describe("adapters/http/rich-card mermaid diagnostics", () => {
+  const BROKEN = "flowchart TD\n  A[x] --> B{\n";
+  const doc = `# Plan\n\n\`\`\`mermaid\nflowchart TD\n  A --> B\n\`\`\`\n\n\`\`\`mermaid\n${BROKEN}\`\`\`\n\n\`\`\`mermaid\nnope\n\`\`\`\n`;
+
+  it("lists every fence Pele rejects with its position, message, and source", () => {
+    expect(mermaidDiagnostics(doc)).toEqual([
+      {
+        kind: "mermaid",
+        line: 2,
+        column: 14,
+        message: expect.stringMatching(/^Parse error on line 2:\n {2}A\[x\] --> B\{\n-+\^\nExpecting /),
+        source: BROKEN,
+      },
+      {
+        kind: "mermaid",
+        line: 0,
+        column: 0,
+        message: "No diagram type detected for the given text.",
+        source: "nope\n",
+      },
+    ]);
+    expect(mermaidDiagnostics("# clean\n\n```mermaid\nflowchart TD\n  A --> B\n```\n")).toEqual([]);
+  });
+
+  it("caps the echoed source and describes errors Pele did not raise", () => {
+    const long = `${"x".repeat(300)}\n`;
+    expect(mermaidDiagnostics(`\`\`\`mermaid\n${long}\`\`\`\n`)[0]?.source).toBe("x".repeat(240));
+    expect(mermaidProblem(new TypeError("boom"), "graph")).toEqual({
+      kind: "mermaid",
+      line: 0,
+      column: 0,
+      message: "boom",
+      source: "graph",
+    });
+    expect(mermaidProblem("plain", "graph").message).toBe("plain");
+  });
+
+  it("adds diagnostics to Markdown write views only when a fence failed", () => {
+    const view = cardWriteView(makeCard("plan", { kind: "md" }));
+    expect(withCardDiagnostics(view, { kind: "md", content: doc })).toEqual({
+      ...view,
+      diagnostics: mermaidDiagnostics(doc),
+    });
+    expect(withCardDiagnostics(view, { kind: "md", content: "# fine" })).toBe(view);
+    expect(withCardDiagnostics(view, { kind: "html", content: doc })).toBe(view);
   });
 });

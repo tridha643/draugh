@@ -21,6 +21,7 @@ import {
   HtmlKits,
   InkStroke,
   InstanceId,
+  LineRange,
   MarkId,
   MarkTarget,
   MarkTone,
@@ -34,6 +35,7 @@ import {
   Seq,
   ShapeId,
 } from "./board.ts";
+import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import type {
   AnnotationsView,
@@ -229,6 +231,8 @@ export const CreateMarkRequest = Schema.Struct({
   tone: Schema.optionalKey(MarkTone),
   noteSize: Schema.optionalKey(NoteSize),
   target: MarkTarget,
+  /** Code or diff review anchor; `end` must be at or after `start`. */
+  lineRange: Schema.optionalKey(LineRange),
   anchor: Point,
   strokes: Schema.Array(InkStroke),
   shapes: Schema.Array(RoughShape),
@@ -397,6 +401,8 @@ export const DeskEvent = Schema.Struct({
   cardId: Schema.NullOr(CardId),
   markId: Schema.NullOr(MarkId),
   focus: Schema.optionalKey(FocusTarget),
+  /** `workspace.updated` only: the board whose activity raised it, so other boards can badge it unread. */
+  boardId: Schema.optionalKey(BoardId),
 });
 export type DeskEvent = typeof DeskEvent.Type;
 
@@ -589,6 +595,7 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/test-card": { post: op("write", "Idempotently create or reuse the welcome verification card") },
     "/v1/board": { get: op("read", "Board snapshot without card bodies: cards, edges, open marks, head, seq") },
     "/v1/workspace": { get: op("read", "Projects and boards with settled state, card counts, and open marks") },
+    "/v1/feed": { get: op("read", "Newest cards across every active board, with board and project ids") },
     "/v1/projects": { post: op("write", "Create a project") },
     "/v1/projects/{id}": {
       patch: op("write", "Rename a project"),

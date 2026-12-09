@@ -155,6 +155,13 @@ export interface Mark {
   readonly clientKey?: string;
   readonly reply?: MarkReply;
   readonly element?: MarkElement;
+  /** Code or diff review anchor: 1-based inclusive source lines. */
+  readonly lineRange?: LineRange;
+}
+
+export interface LineRange {
+  readonly start: number;
+  readonly end: number;
 }
 
 export type InkPoint = readonly [number, number, number];

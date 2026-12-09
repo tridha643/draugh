@@ -1,9 +1,10 @@
 import { pierreDark, pierreLight } from "@pierre/highlights";
 import { preloadPatchFile } from "@pierre/diffs/ssr";
 import { createHighlightsPlugin } from "@pierre/words/highlights";
-import { createHtmlRenderer } from "@pierre/words/html";
-import { createMermaidPlugin } from "@pierre/words/mermaid";
-import { render as renderMermaid } from "pele";
+import { createHtmlRenderer, type MermaidPlugin } from "@pierre/words/html";
+import { PeleError, render as renderMermaid } from "pele";
+import type { CardKind } from "../../domain/board.ts";
+import type { CardDiagnostic, CardWriteView } from "../../domain/views.ts";
 import { escapeHtml } from "../../domain/views.ts";
 
 /** Card typography: prose, inline code, fenced code, diagrams, and diff lines all share one sans stack. */
@@ -26,25 +27,89 @@ const imageUrl = (url: string, mainOrigin: string): string | null => {
   return url.startsWith("/a/") ? `${mainOrigin}${url}` : url;
 };
 
+/** Longest fence echoed back in a `CardDiagnostic.source`. */
+const MAX_DIAGNOSTIC_SOURCE = 240;
+
+/** Where and why Pele rejected a fence; errors that are not `PeleError`s cannot be placed, so sit at line 0. */
+export const mermaidProblem = (error: unknown, source: string): CardDiagnostic => ({
+  kind: "mermaid",
+  line: error instanceof PeleError ? error.line : 0,
+  column: error instanceof PeleError ? error.column : 0,
+  message: error instanceof Error ? error.message : String(error),
+  source: source.slice(0, MAX_DIAGNOSTIC_SOURCE),
+});
+
+type MermaidOutcome = { readonly svg: string } | { readonly problem: CardDiagnostic };
+
+const drawMermaid = (code: string): MermaidOutcome => {
+  try {
+    return { svg: renderMermaid(code, { fontFamily: CARD_FONT }).svg };
+  } catch (error) {
+    return { problem: mermaidProblem(error, code) };
+  }
+};
+
+const placeOf = ({ line, column }: CardDiagnostic): string => (line === 0 ? "" : ` · line ${line}, column ${column}`);
+
+/** A fence Pele cannot draw: the parse error and the fence's own source, in place of the diagram. */
+const mermaidErrorHtml = (problem: CardDiagnostic, code: string): string =>
+  `<div data-markdown="mermaid-error" class="desk-mermaid-error" role="note">` +
+  `<p class="desk-mermaid-error__title">Mermaid diagram did not render${placeOf(problem)}</p>` +
+  `<pre class="desk-mermaid-error__message">${escapeHtml(problem.message)}</pre>` +
+  `<pre class="desk-mermaid-error__source"><code>${escapeHtml(code)}</code></pre></div>`;
+
+/** Pele SVG for each ```` ```mermaid ```` fence; a fence Pele rejects shows its error and source inline. */
+const mermaidPlugin: MermaidPlugin = {
+  render: ({ code }) => {
+    const outcome = drawMermaid(code);
+    return "svg" in outcome
+      ? `<div data-markdown="mermaid">${outcome.svg}</div>`
+      : mermaidErrorHtml(outcome.problem, code);
+  },
+};
+
 const markdownRenderer = (mainOrigin: string) =>
   createHtmlRenderer({
     controls: false,
     lineNumbers: false,
     idPrefix: "desk-md-",
-    plugins: {
-      code: createHighlightsPlugin(HIGHLIGHT_THEMES),
-      mermaid: createMermaidPlugin({ render: renderMermaid }, { fontFamily: CARD_FONT }),
-    },
+    plugins: { code: createHighlightsPlugin(HIGHLIGHT_THEMES), mermaid: mermaidPlugin },
     urlTransform: (url, key) => (key === "src" ? imageUrl(url, mainOrigin) : url),
   });
 
 /**
  * GFM Markdown card body via `@pierre/words`: raw HTML is dropped, unsafe link schemes are rejected, fenced
- * code is tokenized by `@pierre/highlights`, and ```` ```mermaid ```` fences become Pele SVG (invalid
- * diagrams fall back to a code block). A complete render releases its live highlighter itself.
+ * code is tokenized by `@pierre/highlights`, and ```` ```mermaid ```` fences become Pele SVG (an invalid
+ * diagram shows its parse error and source instead). A complete render releases its live highlighter itself.
  */
 export const renderMarkdownCard = (markdown: string, mainOrigin: string): string =>
   `<article class="desk-md">${markdownRenderer(mainOrigin).render(markdown, false).html}</article>`;
+
+/** Every distinct ```` ```mermaid ```` fence in `markdown` that Pele cannot draw, in document order. */
+export const mermaidDiagnostics = (markdown: string): ReadonlyArray<CardDiagnostic> => {
+  const problems: CardDiagnostic[] = [];
+  const collect: MermaidPlugin = {
+    render: ({ code }) => {
+      const outcome = drawMermaid(code);
+      if ("problem" in outcome) problems.push(outcome.problem);
+      return null;
+    },
+  };
+  createHtmlRenderer({ plugins: { mermaid: collect } }).render(markdown, false);
+  return problems;
+};
+
+/**
+ * Adds non-blocking `diagnostics` to a Markdown card's write view when a fence failed to render; the write has
+ * already landed, and every other kind (or a clean card) returns `view` untouched.
+ */
+export const withCardDiagnostics = (
+  view: CardWriteView,
+  card: { readonly kind: CardKind; readonly content: string },
+): CardWriteView => {
+  const diagnostics = card.kind === "md" ? mermaidDiagnostics(card.content) : [];
+  return diagnostics.length === 0 ? view : { ...view, diagnostics };
+};
 
 const DIFF_OPTIONS = {
   preferredHighlighter: "highlights",
@@ -118,7 +183,11 @@ body{font-family:var(--desk-font)}
 .desk-md [data-markdown=mermaid]{display:flex;justify-content:center;padding:20px 16px;background:var(--desk-ground)}
 .desk-md [data-markdown=mermaid] svg{display:block;min-width:0;max-width:100%;height:auto}
 ${PELE_EDGE_LABEL_CSS}
-.desk-md [data-language=mermaid]:has(>[data-markdown=mermaid]) [data-markdown=code-header]{display:none}
+.desk-md [data-language=mermaid]:has(>:is([data-markdown=mermaid],[data-markdown=mermaid-error])) [data-markdown=code-header]{display:none}
+.desk-mermaid-error{display:grid;gap:8px;padding:14px 16px;border-left:2px solid var(--desk-mark);background:color-mix(in srgb,var(--desk-mark) 6%,var(--desk-surface))}
+.desk-mermaid-error__title{margin:0;font:500 13px/1.4 var(--desk-font);color:var(--desk-ink)}
+.desk-md .desk-mermaid-error pre{padding:0;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.desk-mermaid-error__message{color:var(--desk-soft)}
 .desk-diff{box-sizing:border-box;display:grid;gap:12px;padding:16px}
 .desk-diff__file{display:block;color-scheme:inherit;border:1px solid var(--desk-rule);border-radius:8px;overflow:hidden;--diffs-font-family:var(--desk-font);--diffs-header-font-family:var(--desk-font);--diffs-font-size:13px;--diffs-line-height:21px;--diffs-font-features:"tnum" 1;--diffs-light-bg:var(--desk-surface);--diffs-dark-bg:var(--desk-surface);--diffs-light:var(--desk-ink);--diffs-dark:var(--desk-ink);--diffs-light-addition-color:#2f8f5b;--diffs-dark-addition-color:#5fc48d;--diffs-light-deletion-color:#c2415a;--diffs-dark-deletion-color:#ef7f94;--diffs-light-modified-color:var(--desk-accent);--diffs-dark-modified-color:var(--desk-accent)}
 .desk-diff__raw{margin:0;padding:14px 16px;font:400 13px/1.6 var(--desk-font);white-space:pre-wrap;border:1px solid var(--desk-rule);border-radius:8px;background:var(--desk-surface)}

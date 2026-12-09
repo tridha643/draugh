@@ -44,6 +44,7 @@ import {
   type WorkspaceView,
 } from "../../domain/workspace.ts";
 import { toApiErrorEnvelope, type DeskError } from "../../ports/errors.ts";
+import { withCardDiagnostics } from "../http/rich-card.ts";
 
 /** A tool failure the calling model can act on; its message is returned verbatim with `isError: true`. */
 export class ToolError extends Error {}
@@ -374,7 +375,7 @@ const writeCardTool = defineBoardTool({
   },
   run: async (a, h, caller) => {
     const { id, ...req } = a;
-    return jsonResult(await h.putCard(id, req, caller));
+    return jsonResult(withCardDiagnostics(await h.putCard(id, req, caller), req));
   },
 });
 

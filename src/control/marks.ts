@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery, UpdateMarkRequest } from "../domain/api.ts";
-import type { MarkId, MarkRecord, MarkTarget } from "../domain/board.ts";
+import type { LineRange, MarkId, MarkRecord, MarkTarget } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { sceneHasTarget } from "../domain/mark-targets.ts";
 import { markSummaryView } from "../domain/views.ts";
@@ -45,6 +45,17 @@ const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
         }),
       );
 
+/** A review `lineRange` runs forward: `end` is at or after `start`. */
+const requireLineRange = (range: LineRange | undefined): Effect.Effect<void, BadRequestError> =>
+  range === undefined || range.end >= range.start
+    ? Effect.void
+    : Effect.fail(
+        new BadRequestError({
+          message: `lineRange ends at line ${range.end}, before it starts at line ${range.start}.`,
+          issues: [{ path: "lineRange.end", message: `must be at least ${range.start}` }],
+        }),
+      );
+
 /** A `ref` must name an object on the board, and `cardId` must be its id for a `card` ref and `null` otherwise. */
 const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
   if (ref === undefined) return;
@@ -65,6 +76,7 @@ const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
 export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "create marks");
   yield* requireMarkText(req.text);
+  yield* requireLineRange(req.lineRange);
   yield* requireTargetRef(req.target);
   const store = yield* GitBoardStore;
   const id = yield* store.nextMarkId();
@@ -77,6 +89,7 @@ export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Typ
     ...(req.tone === undefined ? {} : { tone: req.tone }),
     ...(req.noteSize === undefined ? {} : { noteSize: req.noteSize }),
     target: req.target,
+    ...(req.lineRange === undefined ? {} : { lineRange: req.lineRange }),
     anchor: req.anchor,
     strokes: req.strokes,
     shapes: req.shapes,

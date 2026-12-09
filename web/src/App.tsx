@@ -1,3 +1,4 @@
+import { DRAWER_MAX_PX, type BoardActivity } from "./engine/workspace";
 import {
   useCallback,
   useEffect,
@@ -659,7 +660,7 @@ interface AppProps {
   /** Keeps the workspace shell in sync immediately when the local human picks a palette. */
   readonly onPaletteChange?: (palette: Palette) => void;
   /** A `workspace.updated` event arrived on this board's stream. */
-  readonly onWorkspaceChange?: () => void;
+  readonly onWorkspaceChange?: (activity: BoardActivity | null) => void;
 }
 
 const SIDEBAR_INSET_PX = 260;
@@ -865,7 +866,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
   const chromeInsetsRef = useRef<ViewportInsets>({});
   chromeInsetsRef.current = {
-    left: sidebarOpen && viewport.w > 760 ? SIDEBAR_INSET_PX : 0,
+    left: sidebarOpen && viewport.w > DRAWER_MAX_PX ? SIDEBAR_INSET_PX : 0,
     right: activityOpen && viewport.w > 760 ? ACTIVITY_INSET_PX : 0,
   };
 

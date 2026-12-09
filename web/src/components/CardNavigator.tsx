@@ -1,5 +1,6 @@
-import { memo, type ReactElement } from "react";
+import { memo, useRef, type ReactElement } from "react";
 import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
+import { useRovingMenu } from "./useRovingMenu";
 
 interface CardPickerMenuProps {
   readonly ordered: readonly OrderedCard[];
@@ -17,9 +18,11 @@ export const CardPickerMenu = memo(function CardPickerMenu({ ordered, activeId, 
     onSelect(id);
     onClose();
   };
+  const ref = useRef<HTMLDivElement>(null);
+  const onKeyDown = useRovingMenu(ref, ".card-picker__item[data-active]");
 
   return (
-    <div className="card-picker" role="menu" aria-label="Switch card" onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={ref} className="card-picker" role="menu" aria-label="Switch card" onPointerDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
       {hasLinks && (
         <div className="card-picker__links">
           {nav.parent && (

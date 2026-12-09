@@ -305,6 +305,12 @@ const MarkReply = Schema.Struct({
   at: Schema.String,
 });
 
+const LineNumber = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)));
+
+/** 1-based inclusive source lines a code or diff review mark points at, shown as `L12–L24`. */
+export const LineRange = Schema.Struct({ start: LineNumber, end: LineNumber });
+export type LineRange = typeof LineRange.Type;
+
 export const MarkRecord = Schema.Struct({
   id: MarkId,
   seq: Seq,
@@ -314,6 +320,7 @@ export const MarkRecord = Schema.Struct({
   tone: Schema.optionalKey(MarkTone),
   noteSize: Schema.optionalKey(NoteSize),
   target: MarkTarget,
+  lineRange: Schema.optionalKey(LineRange),
   anchor: Point,
   strokes: Schema.Array(InkStroke),
   shapes: Schema.Array(RoughShape),

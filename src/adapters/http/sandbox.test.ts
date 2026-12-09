@@ -238,8 +238,20 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
     expect(doc).toContain('<style id="desk-rich">');
   });
 
+  it("renders shader cards as a live WebGL canvas without the rich sheet", async () => {
+    const doc = await renderSandboxDocument(
+      htmlCard("void main() { gl_FragColor = vec4(1.0); }", "shader"),
+      "light",
+      MAIN,
+    );
+    expect(doc).toContain('<body><svg width="0" height="0"');
+    expect(doc).toContain('<main id="desk-shader" class="desk-shader" data-state="running"><canvas');
+    expect(doc).not.toContain("desk-rich");
+    expect(doc).not.toContain('class="desk-text"');
+  });
+
   it("renders other non-HTML kinds as escaped text", async () => {
-    const doc = await renderSandboxDocument(htmlCard("<script>alert('x')</script> & \"q\"", "shader"), "light", MAIN);
+    const doc = await renderSandboxDocument(htmlCard("<script>alert('x')</script> & \"q\"", "x-post"), "light", MAIN);
     expect(doc).toContain(
       '<pre class="desk-text">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;q&quot;</pre>',
     );
@@ -544,6 +556,38 @@ describe("adapters/http/sandbox bridge", () => {
     expect(bridge.messages.at(-1)).toEqual({ cardId: "hero", type: "desk:escape" });
     bridge.message(bridge.parent, { type: "desk:other" });
     bridge.message(bridge.parent, null);
+  });
+
+  it("forwards the board-switch shortcut to the board and swallows it", () => {
+    const bridge = runBridge(cid("hero"));
+    const before = bridge.messages.length;
+    const press = (event: Record<string, unknown>) => {
+      let prevented = false;
+      bridge.fire("keydown", { key: "", code: "", ...event, preventDefault: () => (prevented = true) });
+      return prevented;
+    };
+    expect(press({ key: "ArrowUp", metaKey: true, altKey: true })).toBe(true);
+    expect(press({ key: "ArrowDown", metaKey: true, altKey: true })).toBe(true);
+    expect(press({ code: "BracketLeft", altKey: true })).toBe(true);
+    expect(press({ code: "BracketRight", altKey: true })).toBe(true);
+    expect(bridge.messages.slice(before)).toEqual([
+      { cardId: "hero", type: "desk:switch-board", step: -1 },
+      { cardId: "hero", type: "desk:switch-board", step: 1 },
+      { cardId: "hero", type: "desk:switch-board", step: -1 },
+      { cardId: "hero", type: "desk:switch-board", step: 1 },
+    ]);
+    const ignored = [
+      { key: "ArrowUp", metaKey: true },
+      { key: "ArrowUp", altKey: true },
+      { key: "ArrowLeft", metaKey: true, altKey: true },
+      { key: "ArrowUp", metaKey: true, altKey: true, shiftKey: true },
+      { key: "ArrowUp", metaKey: true, altKey: true, ctrlKey: true },
+      { code: "BracketLeft", altKey: true, metaKey: true },
+      { code: "BracketLeft" },
+      { code: "KeyA", altKey: true },
+    ];
+    for (const event of ignored) expect(press(event)).toBe(false);
+    expect(bridge.messages).toHaveLength(before + 4);
   });
 
   it("forwards Escape to the board outside inspect mode, and no other key", () => {

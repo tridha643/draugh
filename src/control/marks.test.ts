@@ -203,6 +203,25 @@ describe("control/marks createMark tone", () => {
   });
 });
 
+describe("control/marks createMark lineRange", () => {
+  it("stores a forward line range only when one is given and rejects a reversed one", async () => {
+    const { run, fail, git } = harness();
+    const ranged = await run(createMark({ ...newMark, lineRange: { start: 12, end: 24 } }, humanCaller));
+    expect(ranged.lineRange).toEqual({ start: 12, end: 24 });
+    expect((await run(git.shape.getMark(ranged.id)))?.lineRange).toEqual({ start: 12, end: 24 });
+    const single = await run(createMark({ ...newMark, lineRange: { start: 7, end: 7 } }, humanCaller));
+    expect(single.lineRange).toEqual({ start: 7, end: 7 });
+    const plain = await run(createMark(newMark, humanCaller));
+    expect(Object.hasOwn((await run(git.shape.getMark(plain.id))) ?? {}, "lineRange")).toBe(false);
+    const reversed = await fail(createMark({ ...newMark, lineRange: { start: 24, end: 12 } }, humanCaller));
+    expect(reversed).toMatchObject({
+      _tag: "BadRequestError",
+      message: "lineRange ends at line 12, before it starts at line 24.",
+      issues: [{ path: "lineRange.end", message: "must be at least 24" }],
+    });
+  });
+});
+
 describe("control/marks noteSize", () => {
   it("stores a manual note size on create only when one is given", async () => {
     const { run, git } = harness();

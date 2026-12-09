@@ -12,6 +12,7 @@ import type {
   Frame,
   HtmlKit,
   InstanceId,
+  LineRange,
   MarkId,
   MarkRecord,
   MarkStatus,
@@ -42,6 +43,7 @@ export interface MarkSummaryView {
   readonly tone?: MarkTone;
   readonly noteSize?: NoteSize;
   readonly target: MarkTarget;
+  readonly lineRange?: LineRange;
   readonly anchor: Point;
   readonly strokeCount: number;
   readonly shapeCount: number;
@@ -52,6 +54,18 @@ export interface MarkSummaryView {
   readonly cropUrl: string;
   readonly createdAt: string;
   readonly resolvedAt: string | null;
+}
+
+/**
+ * Non-blocking authoring problem found while rendering a card, e.g. a ```` ```mermaid ```` fence Pele cannot
+ * parse. `line` / `column` are 1-based inside the fence (0 when Pele cannot place it); `source` echoes the fence.
+ */
+export interface CardDiagnostic {
+  readonly kind: "mermaid";
+  readonly line: number;
+  readonly column: number;
+  readonly message: string;
+  readonly source: string;
 }
 
 /** Returned by every card mutation; never echoes the uploaded body back into agent context. */
@@ -65,6 +79,8 @@ export interface CardWriteView {
   readonly seq: number;
   readonly frame: Frame;
   readonly userFeedback?: ReadonlyArray<MarkSummaryView>;
+  /** Present on `write_card` only when the card rendered with problems; the write itself always lands. */
+  readonly diagnostics?: ReadonlyArray<CardDiagnostic>;
 }
 
 export interface CardListItem {
@@ -220,6 +236,7 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
     ...(mark.tone === undefined ? {} : { tone: mark.tone }),
     ...(mark.noteSize === undefined ? {} : { noteSize: mark.noteSize }),
     target: mark.target,
+    ...(mark.lineRange === undefined ? {} : { lineRange: mark.lineRange }),
     anchor: mark.anchor,
     strokeCount: mark.strokes.length,
     shapeCount: mark.shapes.length,
