@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "./api.ts";
+import type { AssetUpload, AssetView } from "./assets.ts";
 import { Palette, type BoardState } from "./board.ts";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -160,4 +161,8 @@ export interface WorkspaceHandlers {
   readonly updateBoard: (id: BoardId, req: UpdateBoardRequest, caller: Caller) => Promise<BoardSummaryView>;
   /** Human-only. */
   readonly deleteBoard: (id: BoardId, caller: Caller) => Promise<DeletedView>;
+  /** Workspace-wide, content-addressed; evicts unreferenced assets to stay within the asset budget. */
+  readonly uploadAsset: (upload: AssetUpload, caller: Caller) => Promise<AssetView>;
+  /** `/a/:id` bytes by `<id>.<ext>` name, bumping the asset's LRU clock; `null` when absent. */
+  readonly readAsset: (name: string) => Promise<Uint8Array | null>;
 }

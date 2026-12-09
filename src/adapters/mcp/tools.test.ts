@@ -19,6 +19,7 @@ import {
 import type { Caller } from "../../domain/api.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
 import { ConflictError, NotFoundError } from "../../ports/errors.ts";
+import { EventBus } from "../../ports/events.ts";
 import { SERVER_INSTRUCTIONS, TOOLS, ToolError, isDeskError } from "./tools.ts";
 
 const harness = (
@@ -44,7 +45,7 @@ const harness = (
 const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
 
 describe("adapters/mcp/tools TOOLS", () => {
-  it("defines the 27 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 29 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -56,6 +57,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "revert_card",
       "ingest_x_posts",
       "list_marks",
+      "wait_for_feedback",
       "get_mark_crop",
       "ack_mark",
       "create_note",
@@ -69,6 +71,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "add_highlight",
       "canvas_draw",
       "focus_viewport",
+      "upload_asset",
       "list_projects",
       "create_project",
       "create_board",
@@ -509,5 +512,83 @@ describe("adapters/mcp/tools isDeskError", () => {
     expect(isDeskError(new Error("x"))).toBe(false);
     expect(isDeskError({ _tag: "SomethingElse" })).toBe(false);
     expect(isDeskError(null)).toBe(false);
+  });
+});
+
+describe("adapters/mcp/tools assets and feedback waits", () => {
+  it("points agents at wait_for_feedback and upload_asset in the server instructions", () => {
+    expect(SERVER_INSTRUCTIONS).toContain("wait_for_feedback");
+    expect(SERVER_INSTRUCTIONS).toContain("upload_asset");
+  });
+
+  it("upload_asset stores base64 bytes at a content-addressed url and dedupes re-uploads", async () => {
+    const call = harness();
+    const args = { dataBase64: Buffer.from("png!").toString("base64"), filename: "shot.png" };
+    const out = await call("upload_asset", args);
+    expect(out.structured).toMatchObject({
+      url: expect.stringMatching(/^\/a\/[0-9a-f]{32}\.png$/),
+      contentType: "image/png",
+      bytes: 4,
+    });
+    expect((await call("upload_asset", { ...args, contentType: "image/png" })).structured).toEqual(out.structured);
+    expect(TOOLS.find((t) => t.name === "upload_asset")?.annotations).toMatchObject({
+      readOnlyHint: false,
+      idempotentHint: true,
+    });
+  });
+
+  it("upload_asset explains malformed base64, unsupported types, oversized files, and missing scopes", async () => {
+    const call = harness();
+    await expect(call("upload_asset", { dataBase64: "@@", contentType: "image/png" })).rejects.toThrow(
+      "dataBase64 is not valid base64. Encode the file's bytes as standard base64 with padding.",
+    );
+    await expect(call("upload_asset", { dataBase64: "aGk=", contentType: "text/html" })).rejects.toThrow(
+      /^bad_request: upload a PNG.*Fix the arguments named in issues\[\]/,
+    );
+    await expect(
+      call("upload_asset", {
+        dataBase64: Buffer.alloc(16 * 1024 * 1024 + 1).toString("base64"),
+        contentType: "image/png",
+      }),
+    ).rejects.toThrow(/^payload_too_large: asset exceeds 16777216 bytes\. Assets are capped at 16 MiB here/);
+    const reader: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
+    await expect(call("upload_asset", { dataBase64: "aGk=", contentType: "text/plain" }, reader)).rejects.toThrow(
+      "upload_asset needs the 'write' scope",
+    );
+  });
+
+  it("wait_for_feedback returns undelivered marks once, waits 30s by default, and times out empty", async () => {
+    const bus = makeFakeEventBus();
+    const subscriptions = { count: 0 };
+    const layer = Layer.mergeAll(
+      makeFakeGitStore({ marks: [makeMark("m1", { seq: 3 })] }).layer,
+      makeFakeCapture().layer,
+      Layer.succeed(EventBus, {
+        ...bus.shape,
+        subscribe: (since, exclude) => {
+          subscriptions.count += 1;
+          return bus.shape.subscribe(since, exclude);
+        },
+      }),
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer);
+    const tool = TOOLS.find((t) => t.name === "wait_for_feedback");
+    if (tool === undefined) throw new Error("no wait_for_feedback");
+    const wait = (args: unknown) => tool.call(args, workspace, agentCaller);
+    expect((await wait({ timeoutSec: 60 })).structured).toMatchObject({ items: [{ id: "m1" }], nextSeq: 3 });
+    expect((await wait({ timeoutSec: 0.05 })).structured).toEqual({ items: [], nextSeq: 3 });
+    const waiting = wait({});
+    await expect.poll(() => subscriptions.count).toBe(2);
+    const created = await workspace.main.createMark(
+      { text: "n", target: { cardId: null, x: 0, y: 0, w: 1, h: 1 }, anchor: { x: 0, y: 0 }, strokes: [], shapes: [] },
+      humanCaller,
+    );
+    expect((await waiting).structured).toMatchObject({ items: [{ id: created.id }] });
+    await expect(wait({ timeoutSec: 61 })).rejects.toThrow(/Invalid arguments for wait_for_feedback/);
+    await expect(wait({ timeoutSec: -1 })).rejects.toThrow(/Invalid arguments for wait_for_feedback/);
+    expect(tool.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: false });
   });
 });

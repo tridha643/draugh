@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Duration, Effect, Option, Stream } from "effect";
 import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery, UpdateMarkRequest } from "../domain/api.ts";
 import {
   markAuthorKind,
@@ -15,6 +15,7 @@ import { NOTE_BOX, placeBeside, placementObstacles, refBounds } from "../domain/
 import { markSummaryView } from "../domain/views.ts";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
+import { EventBus } from "../ports/events.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
 import { drainUserFeedback, nowIso, publishEvent, requireScope } from "./feedback.ts";
 
@@ -44,6 +45,29 @@ export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) 
   const overflow = matched[limit];
   const nextSeq = overflow === undefined ? board.seq : overflow.seq - 1;
   return { items: page.map(markSummaryView), nextSeq };
+});
+
+/**
+ * Undelivered human marks (the delivered-once `userFeedback[]` cursor) right away, else the first ones any later
+ * board event brings within `waitSeconds`. Times out with `items: []`.
+ */
+export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const store = yield* GitBoardStore;
+  const bus = yield* EventBus;
+  const { seq } = yield* store.snapshot();
+  const ready = yield* drainUserFeedback(caller);
+  const items =
+    ready.length === 0
+      ? yield* bus.subscribe(seq, null).pipe(
+          Stream.mapEffect(() => drainUserFeedback(caller)),
+          Stream.filter((fresh) => fresh.length !== 0),
+          Stream.runHead,
+          Effect.timeoutOption(Duration.seconds(waitSeconds)),
+          Effect.map((found) => Option.getOrElse(Option.flatten(found), () => [])),
+        )
+      : ready;
+  return { items, nextSeq: (yield* store.snapshot()).seq };
 });
 
 const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>

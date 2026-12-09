@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { extname, join, resolve, sep } from "node:path";
-import { Predicate, Result, Schema, SchemaIssue } from "effect";
+import { extname, resolve, sep } from "node:path";
+import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
   AckMarkRequest,
   AnnotateRequest,
@@ -38,6 +37,7 @@ import {
   type DeskEvent,
   type ValidationIssue,
 } from "../../domain/api.ts";
+import { UploadAssetRequest, uploadFromEnvelope, type AssetUpload } from "../../domain/assets.ts";
 import { CardId, parseCardId, parseMarkId, type MarkId, type Scope } from "../../domain/board.ts";
 import { pointsBounds } from "../../domain/canvas.ts";
 import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
@@ -56,9 +56,10 @@ import {
 import {
   MAX_BODY_BYTES,
   MAX_HOLD_CONNECTIONS,
+  ASSET_ENVELOPE_BODY_LIMIT,
   assetBodyLimit,
-  assetExtensionForMime,
   isSafeInlineMime,
+  mimeEssence,
 } from "../../domain/limits.ts";
 import type { BoardListView, CardDetailView } from "../../domain/views.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
@@ -80,8 +81,6 @@ import { kitSummaries } from "./surface-kit.ts";
 export interface DeskHttpServerOptions {
   readonly workspace: WorkspaceHandlers;
   readonly auth: AuthHandlers;
-  /** Directory of uploaded assets served at `/a/:id` (`<id>.<ext>` files). */
-  readonly assetsDir?: string;
   /** Built web UI served at `/` and `/assets/*`. */
   readonly webDistDir?: string;
   readonly tailnetOnly: boolean;
@@ -99,6 +98,7 @@ export interface DeskHttpServer {
 const HOLD_RETRY_AFTER_SECONDS = 5;
 const DEFAULT_HEARTBEAT_MS = 15_000;
 const MAX_ENROLL_WAIT_SECONDS = 60;
+const MAX_MARK_WAIT_SECONDS = 60;
 
 interface HoldGate {
   readonly count: () => number;
@@ -151,7 +151,6 @@ interface ServerCaches {
   readonly board: BoardCache;
   readonly staticFiles: Map<string, StaticCacheEntry>;
   readonly webDistRoot: string | null;
-  readonly assetsRoot: string | null;
 }
 
 interface RequestCtx {
@@ -609,7 +608,29 @@ const ingestX = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, await ctx.handlers.ingestX(req, ctx.caller));
 };
 
-const listMarks = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
+/** Fractional seconds clamped to `0..max`; anything unparseable means no wait. */
+const waitSecondsOf = (raw: string, max: number): number => Math.min(Math.max(Number(raw) || 0, 0), max);
+
+/** `?wait=N` long-polls for undelivered marks, holding a connection slot until it settles or the client leaves. */
+const waitForFeedback = async ({ res, handlers, caller, gate }: AuthedCtx, raw: string): Promise<void> => {
+  const release = gate.acquire();
+  const abandoned = new AbortController();
+  res.on("close", () => abandoned.abort());
+  try {
+    sendJson(
+      res,
+      200,
+      await handlers.waitForFeedback(waitSecondsOf(raw, MAX_MARK_WAIT_SECONDS), caller, abandoned.signal),
+    );
+  } finally {
+    release();
+  }
+};
+
+const listMarks = async (ctx: AuthedCtx): Promise<void> => {
+  const { url, res, handlers, caller } = ctx;
+  const wait = url.searchParams().get("wait");
+  if (wait !== null) return waitForFeedback(ctx, wait);
   const query = decodeOrThrow(
     ListMarksQuery,
     queryRecord(url, ["status", "cardId", "since", "limit", "authorKind"]),
@@ -915,6 +936,8 @@ const MIME_BY_EXT = new Map([
   [".json", "application/json; charset=utf-8"],
   [".map", "application/json; charset=utf-8"],
   [".txt", "text/plain; charset=utf-8"],
+  [".csv", "text/csv; charset=utf-8"],
+  [".ndjson", "application/x-ndjson"],
   [".woff2", "font/woff2"],
   [".mp4", "video/mp4"],
   [".webm", "video/webm"],
@@ -929,12 +952,6 @@ const MAX_STATIC_CACHE_ENTRIES = 64;
 const resolveWithin = (root: string, name: string): string | null => {
   const path = resolve(root, name);
   return path.startsWith(`${root}${sep}`) ? path : null;
-};
-
-/** Reads `name` under `root`; null when missing or when the resolved path escapes `root`. */
-const fileWithin = async (root: string, name: string): Promise<Buffer | null> => {
-  const path = resolveWithin(root, name);
-  return path === null ? null : readFile(path).catch(() => null);
 };
 
 const putStaticCache = (
@@ -972,7 +989,6 @@ const loadStaticCached = async (
   });
 };
 
-const ASSET_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,127}(?:\.[a-z0-9]{1,8})?$/i;
 const BYTE_RANGE_RE = /^bytes=(\d*)-(\d*)$/;
 
 type ByteRange = { readonly start: number; readonly end: number };
@@ -993,9 +1009,7 @@ const parseByteRange = (raw: string, total: number): ByteRange | null => {
 /** Raster images and web videos render inline with byte-range scrubbing; everything else downloads as attachment. */
 const asset = async (ctx: AuthedCtx): Promise<void> => {
   const name = decodeParam(ctx.params["id"]);
-  const root = ctx.caches.assetsRoot;
-  const bytes = root === null || !ASSET_NAME_RE.test(name) ? null : await fileWithin(root, name);
-  const body = orNotFound(bytes, `asset ${name} not found`);
+  const body = orNotFound(await ctx.opts.workspace.readAsset(name), `asset ${name} not found`);
   const mime = mimeOf(name);
   const baseHeaders = {
     "Accept-Ranges": "bytes",
@@ -1021,31 +1035,33 @@ const asset = async (ctx: AuthedCtx): Promise<void> => {
   });
 };
 
-const mimeEssence = (raw: string | null): string =>
-  (raw ?? "")
-    .replace(/;[\s\S]*/, "")
-    .trim()
-    .toLowerCase();
+const decodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(UploadAssetRequest));
 
-/** Raw image or video bytes in, `<assetsDir>/<uuid>.<ext>` out; unsupported types never land on disk. */
-const uploadAsset = async (ctx: AuthedCtx): Promise<void> => {
-  const root = orNotFound(ctx.caches.assetsRoot, "asset uploads are not configured");
-  const mimeType = mimeEssence(headerValue(ctx.req, "content-type"));
-  const ext = assetExtensionForMime(mimeType);
-  if (ext === null) {
+/** A `{ contentType, dataBase64, filename? }` envelope, or `null` when the JSON body is itself the asset. */
+const envelopeUpload = (body: Buffer): AssetUpload | null => {
+  const envelope = decodeEnvelope(body.toString("utf8"));
+  if (Option.isNone(envelope)) return null;
+  const upload = uploadFromEnvelope(envelope.value);
+  if (upload === null) {
     throw new BadRequestError({
-      message: "upload a PNG, JPEG, GIF, WebP, AVIF image or MP4, WebM, MOV video",
-      issues: [{ path: "content-type", message: `unsupported asset type '${mimeType}'` }],
+      message: "dataBase64 is not valid base64",
+      issues: [{ path: "dataBase64", message: "expected base64" }],
     });
   }
-  const bytes = await readBytes(ctx.req, assetBodyLimit(mimeType));
-  if (bytes.byteLength === 0) throw new BadRequestError({ message: "asset upload is empty", issues: [] });
-  const id = randomUUID();
-  const name = `${id}.${ext}`;
-  await mkdir(root, { recursive: true });
-  await writeFile(join(root, name), bytes);
-  sendJson(ctx.res, 201, { id, url: `/a/${name}`, mimeType, bytes: bytes.byteLength });
+  return upload;
 };
+
+const assetUpload = async (req: IncomingMessage): Promise<AssetUpload> => {
+  const contentType = mimeEssence(headerValue(req, "content-type") ?? "");
+  if (contentType !== "application/json")
+    return { contentType, bytes: await readBytes(req, assetBodyLimit(contentType)) };
+  const body = await readBytes(req, ASSET_ENVELOPE_BODY_LIMIT);
+  return envelopeUpload(body) ?? { contentType, bytes: body };
+};
+
+/** Raw bytes (their own `Content-Type`) or a base64 JSON envelope in, content-addressed `/a/<id>.<ext>` out. */
+const uploadAsset = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 201, await ctx.opts.workspace.uploadAsset(await assetUpload(ctx.req), ctx.caller));
 
 const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
   const root = ctx.caches.webDistRoot;
@@ -1233,7 +1249,6 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
     board: { view: null, buf: null },
     staticFiles: new Map(),
     webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
-    assetsRoot: opts.assetsDir === undefined ? null : resolve(opts.assetsDir),
   };
   const server = createServer((req, res) => {
     dispatch({ req, res, url: requestUrl(req), opts, gate, caches }).catch((err: unknown) => sendFailure(res, err));

@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import {
   iid,
   makeCard,
   makeEvent,
+  makeFakeAssetStore,
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
@@ -21,7 +23,9 @@ import {
   cid,
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
+import { SUPPORTED_ASSET_TYPES_MESSAGE } from "../../control/assets.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
+import { AssetStoreLayer } from "../fs/assets.ts";
 import { kitSummaries } from "./surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
@@ -30,7 +34,10 @@ import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions }
 const SANDBOX_ORIGIN = "http://127.0.0.1:4243";
 const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
 
-interface HarnessOptions extends Partial<Pick<DeskHttpServerOptions, "assetsDir" | "webDistDir" | "tailnetOnly">> {
+interface HarnessOptions extends Partial<Pick<DeskHttpServerOptions, "webDistDir" | "tailnetOnly">> {
+  /** Real files under this directory; an in-memory asset store when omitted. */
+  readonly assetsDir?: string;
+  readonly assetBudgetBytes?: number;
   readonly cards?: ReadonlyArray<CardRecord>;
   readonly marks?: ReadonlyArray<MarkRecord>;
   readonly humans?: ReadonlyMap<string, ReturnType<typeof iid>>;
@@ -62,14 +69,17 @@ const harness = async (opts: HarnessOptions = {}) => {
     workspaceStore.layer,
   );
   const held = { count: () => 0 };
-  const { workspace } = runWorkspace(layer, () => held.count());
+  const assetLayer = opts.assetsDir === undefined ? makeFakeAssetStore().layer : AssetStoreLayer(opts.assetsDir);
+  const { workspace } = runWorkspace(layer, () => held.count(), {
+    layer: assetLayer,
+    ...(opts.assetBudgetBytes === undefined ? {} : { budgetBytes: opts.assetBudgetBytes }),
+  });
   const desk: DeskHttpServer = createDeskHttpServer({
     workspace,
     auth: Effect.runSync(Effect.provide(makeAuthHandlers, layer)),
     tailnetOnly: opts.tailnetOnly ?? true,
     sandboxOrigin: SANDBOX_ORIGIN,
     heartbeatMs: 20,
-    ...(opts.assetsDir === undefined ? {} : { assetsDir: opts.assetsDir }),
     ...(opts.webDistDir === undefined ? {} : { webDistDir: opts.webDistDir }),
   });
   held.count = desk.getHeldConnections;
@@ -577,6 +587,42 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect(pinned.status).toBe(201);
   });
 
+  it("long-polls GET /v1/marks?wait for undelivered marks, delivering each once and timing out empty", async () => {
+    const { base, desk } = await harness({ marks: [makeMark("m1", { seq: 1 })] });
+    const token = await enrollAgent(base, ["read"]);
+    expect(await body(await call(base, "/v1/marks?wait=5", { token }))).toMatchObject({
+      items: [{ id: "m1" }],
+      nextSeq: 1,
+    });
+    for (const wait of ["0.05", "abc", "-3", ""]) {
+      expect(await body(await call(base, `/v1/marks?wait=${wait}`, { token }))).toEqual({ items: [], nextSeq: 1 });
+    }
+    const waiting = call(base, "/v1/marks?wait=5", { token });
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
+    await call(base, "/v1/marks", {
+      method: "POST",
+      json: {
+        text: "later",
+        target: { cardId: null, x: 0, y: 0, w: 1, h: 1 },
+        anchor: { x: 0, y: 0 },
+        strokes: [],
+        shapes: [],
+      },
+    });
+    expect(await body(await waiting)).toMatchObject({ items: [{ id: "m2", text: "later" }], nextSeq: 2 });
+    expect(desk.getHeldConnections()).toBe(0);
+  });
+
+  it("releases a GET /v1/marks?wait slot as soon as the client disconnects", async () => {
+    const { base, desk } = await harness();
+    const abandoned = new AbortController();
+    const waiting = call(base, "/v1/marks?wait=30", { signal: abandoned.signal }).catch(() => null);
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
+    abandoned.abort();
+    expect(await waiting).toBeNull();
+    await expect.poll(() => desk.getHeldConnections()).toBe(0);
+  });
+
   it("accepts canonical marks and runs list, crop, reply, and resolve", async () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const created = await call(base, "/v1/marks", {
@@ -957,7 +1003,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(27);
+    expect(listed.result.tools).toHaveLength(29);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",
@@ -1069,37 +1115,42 @@ describe("adapters/http/server assets and static UI", () => {
     }
   });
 
-  it("404s assets when no assets directory is configured", async () => {
+  it("404s missing assets and names that could escape the assets directory", async () => {
     const { base } = await harness();
     expect((await call(base, "/a/shot.png")).status).toBe(404);
-    const upload = await call(base, "/v1/assets", {
-      method: "POST",
-      headers: { "content-type": "image/png" },
-      body: "x",
-    });
-    expect(upload.status).toBe(404);
-    expect(await bodyAs<ErrorBody>(upload)).toEqual({
-      error: { code: "not_found", message: "asset uploads are not configured" },
+    const escape = await call(base, "/a/..%2Fsecret.png");
+    expect(escape.status).toBe(404);
+    expect(await bodyAs<ErrorBody>(escape)).toEqual({
+      error: { code: "not_found", message: "asset ../secret.png not found" },
     });
   });
 
-  it("stores uploaded raster images and serves them back from /a/:id", async () => {
+  it("stores uploaded raster images at content-addressed ids, dedupes identical bytes, and serves them back", async () => {
     const uploads = mkdtempSync(join(tmpdir(), "desk-uploads-"));
     const { base } = await harness({ assetsDir: join(uploads, "nested") });
     const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+    const sha256 = createHash("sha256").update(png).digest("hex");
     const res = await call(base, "/v1/assets", {
       method: "POST",
       headers: { "content-type": "Image/PNG; charset=binary" },
       body: png,
     });
     expect(res.status).toBe(201);
-    const out = await bodyAs<{ id: string; url: string; mimeType: string; bytes: number }>(res);
+    const out = await bodyAs<{ url: string }>(res);
     expect(out).toEqual({
-      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      url: `/a/${out.id}.png`,
-      mimeType: "image/png",
+      id: sha256.slice(0, 32),
+      url: `/a/${sha256.slice(0, 32)}.png`,
+      contentType: "image/png",
       bytes: 11,
+      sha256,
     });
+    const again = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "image/png" },
+      body: png,
+    });
+    expect(await body(again)).toEqual(out);
+    expect(readdirSync(join(uploads, "nested"))).toEqual([`${sha256.slice(0, 32)}.png`]);
     const served = await call(base, out.url);
     expect(served.headers.get("content-type")).toBe("image/png");
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(png);
@@ -1107,6 +1158,74 @@ describe("adapters/http/server assets and static UI", () => {
       await call(base, "/v1/assets", { method: "POST", headers: { "content-type": "image/jpeg" }, body: "jpg" }),
     );
     expect(jpeg.url).toMatch(/\.jpeg$/);
+  });
+
+  it("accepts a base64 JSON envelope and keeps a JSON body without one as a raw JSON asset", async () => {
+    const { base } = await harness();
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg'/>";
+    const envelope = await call(base, "/v1/assets", {
+      method: "POST",
+      json: { dataBase64: Buffer.from(svg).toString("base64"), filename: "Chart.SVG" },
+    });
+    expect(envelope.status).toBe(201);
+    const out = await bodyAs<{ url: string; contentType: string; bytes: number }>(envelope);
+    expect(out).toMatchObject({ url: expect.stringMatching(/^\/a\/[0-9a-f]{32}\.svg$/), contentType: "image/svg+xml" });
+    expect(out.bytes).toBe(svg.length);
+    const served = await call(base, out.url);
+    expect(served.headers.get("content-type")).toBe("image/svg+xml");
+    expect(served.headers.get("content-disposition")).toMatch(/^attachment; filename="[0-9a-f]{32}\.svg"$/);
+    expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(served.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(await served.text()).toBe(svg);
+
+    const typed = await bodyAs<{ contentType: string }>(
+      await call(base, "/v1/assets", {
+        method: "POST",
+        json: { contentType: "text/csv", dataBase64: Buffer.from("a,b\n1,2\n").toString("base64"), filename: "x.png" },
+      }),
+    );
+    expect(typed.contentType).toBe("text/csv");
+
+    const raw = await call(base, "/v1/assets", { method: "POST", json: { rows: [1, 2] } });
+    expect(raw.status).toBe(201);
+    const rawOut = await bodyAs<{ url: string; contentType: string }>(raw);
+    expect(rawOut.contentType).toBe("application/json");
+    const rawServed = await call(base, rawOut.url);
+    expect(rawServed.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(await rawServed.text()).toBe('{"rows":[1,2]}');
+
+    const bad = await call(base, "/v1/assets", {
+      method: "POST",
+      json: { contentType: "image/png", dataBase64: "@@" },
+    });
+    expect(bad.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(bad)).toEqual({
+      error: {
+        code: "bad_request",
+        message: "dataBase64 is not valid base64",
+        issues: [{ path: "dataBase64", message: "expected base64" }],
+      },
+    });
+    const untyped = await call(base, "/v1/assets", { method: "POST", json: { dataBase64: "aGk=" } });
+    expect(await bodyAs<ErrorBody>(untyped)).toMatchObject({
+      error: { issues: [{ path: "contentType", message: "unsupported asset type ''" }] },
+    });
+  });
+
+  it("serves CSV and NDJSON uploads as sandboxed attachments", async () => {
+    const { base } = await harness();
+    for (const [contentType, ext, served] of [
+      ["text/csv", "csv", "text/csv; charset=utf-8"],
+      ["application/x-ndjson", "ndjson", "application/x-ndjson"],
+    ] as const) {
+      const out = await bodyAs<{ url: string }>(
+        await call(base, "/v1/assets", { method: "POST", headers: { "content-type": contentType }, body: "{}\n" }),
+      );
+      expect(out.url.endsWith(`.${ext}`)).toBe(true);
+      const res = await call(base, out.url);
+      expect(res.headers.get("content-type")).toBe(served);
+      expect(res.headers.get("content-disposition")).toMatch(/^attachment/);
+    }
   });
 
   it("stores uploaded MP4, WebM, and MOV videos and serves them inline up to the video ceiling", async () => {
@@ -1123,13 +1242,8 @@ describe("adapters/http/server assets and static UI", () => {
         body: payload,
       });
       expect(res.status).toBe(201);
-      const out = await bodyAs<{ id: string; url: string; mimeType: string; bytes: number }>(res);
-      expect(out).toEqual({
-        id: expect.stringMatching(/^[0-9a-f-]{36}$/),
-        url: `/a/${out.id}.${ext}`,
-        mimeType,
-        bytes: payload.length,
-      });
+      const out = await bodyAs<{ id: string; url: string }>(res);
+      expect(out).toMatchObject({ url: `/a/${out.id}.${ext}`, contentType: mimeType, bytes: payload.length });
       const served = await call(base, out.url);
       expect(served.status).toBe(200);
       expect(served.headers.get("content-type")).toBe(mimeType);
@@ -1168,23 +1282,19 @@ describe("adapters/http/server assets and static UI", () => {
   });
 
   it("rejects unsupported, empty, and oversized uploads", async () => {
-    const { base } = await harness({ assetsDir });
-    const svg = await call(base, "/v1/assets", {
+    const { base } = await harness();
+    const html = await call(base, "/v1/assets", {
       method: "POST",
-      headers: { "content-type": "image/svg+xml" },
-      body: "<svg/>",
+      headers: { "content-type": "text/html" },
+      body: "<p>",
     });
-    expect(svg.status).toBe(400);
-    expect(await bodyAs<ErrorBody>(svg)).toMatchObject({
+    expect(html.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(html)).toEqual({
       error: {
         code: "bad_request",
-        message: "upload a PNG, JPEG, GIF, WebP, AVIF image or MP4, WebM, MOV video",
-        issues: [{ path: "content-type", message: "unsupported asset type 'image/svg+xml'" }],
+        message: SUPPORTED_ASSET_TYPES_MESSAGE,
+        issues: [{ path: "contentType", message: "unsupported asset type 'text/html'" }],
       },
-    });
-    const untyped = await call(base, "/v1/assets", { method: "POST", body: "x" });
-    expect(await bodyAs<ErrorBody>(untyped)).toMatchObject({
-      error: { issues: [{ message: "unsupported asset type 'text/plain'" }] },
     });
     const bare = await call(base, "/v1/assets", { method: "POST", body: Uint8Array.from([1]) });
     expect(await bodyAs<ErrorBody>(bare)).toMatchObject({
@@ -1206,6 +1316,34 @@ describe("adapters/http/server assets and static UI", () => {
       body: new Uint8Array(MAX_BODY_BYTES + 1),
     });
     expect(huge.status).toBe(413);
+    const hugeEnvelope = await call(base, "/v1/assets", {
+      method: "POST",
+      json: { contentType: "image/png", dataBase64: Buffer.alloc(MAX_BODY_BYTES + 3).toString("base64") },
+    });
+    expect(await bodyAs<ErrorBody>(hugeEnvelope)).toEqual({
+      error: { code: "payload_too_large", message: `asset exceeds ${MAX_BODY_BYTES} bytes` },
+    });
+  });
+
+  it("evicts unreferenced assets, least recently served first, to stay within the workspace budget", async () => {
+    const { base } = await harness({ assetBudgetBytes: 10 });
+    const upload = async (text: string) =>
+      bodyAs<{ url: string }>(
+        await call(base, "/v1/assets", { method: "POST", headers: { "content-type": "text/plain" }, body: text }),
+      );
+    const first = await upload("aaaa");
+    const second = await upload("bbbb");
+    expect((await call(base, first.url)).status).toBe(200);
+    const third = await upload("cccc");
+    expect((await call(base, second.url)).status).toBe(404);
+    expect((await call(base, first.url)).status).toBe(200);
+    expect((await call(base, third.url)).status).toBe(200);
+    const tooBig = await call(base, "/v1/assets", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "x".repeat(11),
+    });
+    expect(tooBig.status).toBe(413);
   });
 
   it("requires the write scope to upload", async () => {

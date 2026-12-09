@@ -68,6 +68,7 @@ const HANDLER_NAMES = [
   "mutateCanvas",
   "annotate",
   "readAnnotations",
+  "waitForFeedback",
 ] as const satisfies ReadonlyArray<keyof DeskApiHandlers>;
 const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)[number]> extends never ? true : false =
   true;
@@ -128,7 +129,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(32);
+    expect(new Set(HANDLER_NAMES).size).toBe(33);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {

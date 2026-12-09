@@ -83,9 +83,13 @@ Domain records never serialize raw over HTTP or MCP. Every endpoint projects thr
 | `PART_TEXT_CAP` | `8_000` chars (default MCP `read_card` view) | Truncates cleanly with `truncated: true` |
 | `MAX_HOLD_CONNECTIONS` | `32` concurrent held SSE + enroll long-polls | `503 unavailable` (`Retry-After: 5`) |
 
-**Asset serving (`/a/:id`):**
-- Only safe raster images (`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`) receive `Content-Disposition: inline`.
-- SVGs, HTML, JSON, JS, and all other media types are forced to `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff` so visiting `/a/:id` top-level can never execute uploaded scripts same-origin.
+| `DEFAULT_ASSET_BUDGET_BYTES` | `512 MiB` (workspace-wide uploaded assets) | Evicts unreferenced assets, least recently served first; `413 payload_too_large` when only referenced assets would make room |
+
+**Asset uploads and serving (`POST /v1/assets`, `upload_asset`, `/a/:id`):**
+- Content-addressed: the id is the first 32 hex digits of the bytes' SHA-256, and the file is `<id>.<ext>`. Re-uploading identical bytes only bumps the access time, and `draugh asset-url <file>` precomputes the URL offline. Legacy UUID-named files keep serving unchanged.
+- Accepted types: PNG, JPEG, GIF, WebP, AVIF images and MP4, WebM, MOV videos (`inline`, HTTP byte ranges), plus SVG, JSON, NDJSON, plain text, CSV, and PDF files. Images and files cap at `16 MiB`; videos at `64 MiB`.
+- Everything that is not a raster image or video is served `Content-Disposition: attachment`; every asset carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so nothing uploaded can run on the main origin.
+- File mtimes are the LRU clock: `GET /a/:id` bumps them. When an upload would exceed the budget, Draugh scans every card body on every board for `/a/<name>` references and evicts only unreferenced assets.
 
 ### D. Sandboxed `/s/:id` Iframe Contract (`src/adapters/http/sandbox.ts`)
 - Served on isolated sandbox origin/port (`:4243`) inside `<iframe sandbox="allow-scripts">` (never `allow-same-origin`).
@@ -175,6 +179,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/cards/revert` | `write` | Idempotent revert `{ cardId, targetSha }` with `Idempotency-Key` + piggybacked `userFeedback[]` |
 | `POST /v1/ingest/x` | `ingest` | Hydrate `x.com` status/article/thread via FxTwitter v2 + fallbacks, cache `.board/cards/<id>.x.json`, place card |
 | `GET /v1/marks?status=open&since=<seq>&authorKind=` | `read` | Open marks (`authorKind: human` red pen, `agent` cobalt notes), targets, anchors, `seenBy`, `replies`, `nextSeq` |
+| `GET /v1/marks?wait=<0..60>` | `read` | Long-poll: undelivered human marks (the delivered-once `userFeedback[]` cursor) at once, else the first to arrive within `wait` seconds; `{ items: [], nextSeq }` on timeout. Holds a `MAX_HOLD_CONNECTIONS` slot until it settles or the client disconnects; other query keys are ignored |
 | `POST /v1/marks` | `write` | Humans: red-pen mark (strokes, shapes, margin note). Agents: cobalt sticky note `{ text, tone?, target?: { ref } \| box, anchor? }`; a pinned note without `anchor` is auto-placed beside its target clear of cards, shapes, and notes; agent strokes/shapes are `403` |
 | `PATCH /v1/marks/:id` | `write` | Edit note text, tone, size, anchor, or target. Humans edit any mark; agents only their own agent notes (`403` otherwise) |
 | `GET /v1/marks/:id/crop.png` | `read` | Composite 2× PNG of human crimson strokes over target card |
@@ -183,8 +188,8 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/canvas/annotate` | `write` | High-level annotation laid out by the server and committed as one `mutate_canvas` edit (see below) |
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
 | `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
-| `POST /v1/assets` | `write` | Upload raw raster bytes (`Content-Type` PNG, JPEG, GIF, WebP, or AVIF, ≤ `MAX_BODY_BYTES`); `201 { id, url: "/a/<id>.<ext>", mimeType, bytes }` |
-| `GET /a/:id` | `read` | Uploaded asset serving (raster images `inline`; SVG/HTML/JSON forced `attachment` + `nosniff`) |
+| `POST /v1/assets` | `write` | Raw bytes with their own `Content-Type`, or `application/json` `{ contentType?, dataBase64, filename? }`; `201 { id, url: "/a/<id>.<ext>", contentType, bytes, sha256 }` (a JSON body without `dataBase64` is stored as a JSON asset) |
+| `GET /a/:id` | `read` | Uploaded asset serving (raster images and videos `inline` with byte ranges; SVG, JSON, NDJSON, text, CSV, PDF forced `attachment` + `nosniff` + sandbox CSP) |
 | `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST`, palette CSS, oscillation-guarded bridge) |
 
 ---
@@ -212,6 +217,8 @@ const SERVER_INSTRUCTIONS =
 | `list_marks` | `READ_ONLY` | `status?: "open"\|"resolved"\|"all"`, `cardId?`, `since?: int`, `limit?: 1..50` | `markSummaryView[]` + `nextSeq` |
 | `get_mark_crop` | `READ_ONLY` | `id: MarkId` | **Image** (2× crimson composite PNG) + structured mark metadata |
 | `ack_mark` | `LOCAL_UPDATE` | `id: MarkId`, `status: "seen"\|"working"\|"addressed"`, `body?`, `commitSha?` | Updated mark + piggybacked `userFeedback[]`. On resolve attempt: `"Only humans resolve marks; use status='addressed'."` |
+| `wait_for_feedback` | `READ_ONLY` (not idempotent) | `boardId?`, `timeoutSec?: 0..60` (default 30) | `{ items: markSummaryView[], nextSeq }`: undelivered marks at once, else the first within the timeout; `items: []` on timeout |
+| `upload_asset` | `LOCAL_UPDATE` | `dataBase64`, `contentType?`, `filename?` (type inferred from its extension) | `{ id, url, contentType, bytes, sha256 }`. On `413`: asset caps and the workspace budget |
 | `create_note` | `LOCAL_CREATE` | `text`, `pin?: { kind: card\|shape\|frame\|edge\|primitive, id }`, `section?: { selector, textSnippet? }` (card pins), `at?: { x, y }`, `tone?` | Cobalt agent sticky note (`authorKind: "agent"`), auto-placed beside `pin` unless `at` is given |
 | `update_note` | `LOCAL_UPDATE` | `id`, `text?`, `tone?`, `at?` | Updated note; `forbidden` on human marks and other agents' notes |
 | `resolve_note` | `LOCAL_UPDATE` | `id` | Resolved note; `forbidden` on human marks and other agents' notes |
@@ -246,16 +253,22 @@ Matches `x-bookmarks` command ergonomics verbatim:
 ```bash
 desk daemon install|status|restart|uninstall   # macOS launchd daemon bound to loopback + tailnet
 desk serve [--host <tailnet-ip>] [--port 4242] # Foreground HTTP + /mcp + UI server
-desk mcp                                       # Local stdio MCP bridge (reuses handleMcpPayload)
+desk mcp                                       # Stdio MCP: in-process, or forwarded to <url>/mcp with --url
+desk version | --version                       # CLI version (plus the --url server's health)
 desk enroll <name@label> --url <tailnet-url>   # Device-code enrollment from any remote machine/VPS
 desk auth list|approve <code>|revoke <inst>    # Manage enrolled agent grants
 desk test                                      # Idempotent welcome card smoke check (POST /v1/test-card)
 desk guide                                     # Print on-demand Sideshow + Draugh design guide
-desk board [--json]                            # Snapshot summary + open marks (no HTML bodies)
+desk board | ls [--json]                       # Snapshot summary + open marks (no HTML bodies)
 desk marks [--open] [--json]                   # List human red-pen marks
 desk read <card-id> [--raw]                    # Print card (8 KB capped unless --raw) + X-Desk-Base-Version
-desk put <card-id> <file> [-m msg]             # Git commit + prints piggybacked userFeedback
+desk put <card-id> <file|-> [-m msg]           # Git commit (--kind, --title, --kits a,b; '-' reads stdin)
 desk ingest <x-url-or-id...> [--threads]       # FxTwitter v2 hydrate + place on board
 desk ack <mark-id> [--commit sha] [msg]        # Record seen_by + reply
-desk watch [--since seq] [--exec cmd]          # SSE cursor loop
+desk watch [--since seq] [--compact]           # SSE cursor loop; --compact prints one line per mark
+desk wait [--timeout 30] [--json]              # Block until undelivered human marks arrive
+desk upload <file> [--type mime]               # Upload an asset; prints its /a/<id> URL
+desk asset-url <file> [--type mime]            # The /a/<id> URL a file will get, without uploading
 ```
+
+Board commands (`board`, `ls`, `marks`, `read`, `put`, `ack`, `watch`, `wait`, `upload`) talk to a running Draugh when `--url` / `DRAUGH_URL` is set (bearer `--token` / `DRAUGH_TOKEN`), so their writes reach the daemon's live event bus; otherwise they open the board directly. `--board` / `DRAUGH_BOARD` picks the board (default `main`). `draugh mcp --url` forwards each stdio JSON-RPC line to `<url>/mcp`, so stdio clients share the daemon's SSE stream and `focus_viewport`.

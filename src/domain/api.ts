@@ -561,6 +561,8 @@ export interface DeskApiHandlers {
   readonly focusViewport: (req: FocusViewportRequest, caller: Caller) => Promise<FocusView>;
   readonly ingestX: (req: IngestXRequest, caller: Caller) => Promise<IngestXResponse>;
   readonly listMarks: (query: ListMarksQuery, caller: Caller) => Promise<MarkPage>;
+  /** Undelivered human marks now, or the first to arrive within `waitSeconds`; `signal` abandons the wait. */
+  readonly waitForFeedback: (waitSeconds: number, caller: Caller, signal?: AbortSignal) => Promise<MarkPage>;
   readonly getMarkCropPng: (id: MarkId) => Promise<Uint8Array | null>;
   /** Humans mark anything; `write` agents post cobalt sticky notes. */
   readonly createMark: (req: CreateMarkRequest, caller: Caller) => Promise<MarkSummaryView>;
@@ -703,7 +705,10 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/viewport/focus": { post: op("read", "Ask connected browsers to focus the camera on a card or region") },
     "/v1/ingest/x": { post: op("ingest", "Hydrate x.com posts, articles, or threads into x-post cards") },
     "/v1/marks": {
-      get: op("read", "Marks filtered by status, card, author kind, and since cursor"),
+      get: op(
+        "read",
+        "Marks filtered by status, card, author kind, and since cursor; ?wait=<0..60> long-polls for undelivered human marks",
+      ),
       post: op("write", "Create a red-pen mark (human) or an auto-placed cobalt sticky note (agent)"),
     },
     "/v1/marks/{id}": {
@@ -720,7 +725,7 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/assets": {
       post: op(
         "write",
-        "Upload raw PNG, JPEG, GIF, WebP, AVIF image (<= 16 MiB) or MP4, WebM, MOV video (<= 64 MiB); returns the /a/{id} URL",
+        "Upload raw bytes or a JSON { contentType, dataBase64, filename } envelope: images, videos, or SVG, JSON, NDJSON, text, CSV, PDF files; returns the content-addressed /a/{id} URL",
       ),
     },
     "/a/{id}": {
@@ -752,7 +757,7 @@ ${UNTRUSTED_CONTENT_FENCE}
 
 ## Work loop
 - GET /v1/board for card metadata, edges, and open marks. Bodies are omitted.
-- GET /v1/marks?status=open&since=<seq> between turns; GET /v1/marks/{id}/crop.png to see the markup.
+- GET /v1/marks?status=open&since=<seq> between turns, or GET /v1/marks?wait=30 to block until new human marks arrive; GET /v1/marks/{id}/crop.png to see the markup.
 - GET /guide before you author any card or lay out a board. Card budget: open with 1-3 cards, keep a board <= 6, and condense info with visual aids (canvas diagrams, compact HTML visuals, flowcharts, short tables) rather than prose walls; at 7+ revise or merge an existing card, draw on the canvas, or POST /v1/boards for a separate topic.
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards (GET /v1/kits lists them). Optional meta render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: "unified" | "split"}.
@@ -760,7 +765,7 @@ ${UNTRUSTED_CONTENT_FENCE}
   - 409 conflict: re-read the card and retry with the current baseVersion.
 - Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px; code 640px wide, 96-900px; terminal 680px wide, 96-760px; json 560px wide, 96-880px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once (never agent notes).
-- POST /v1/assets accepts raw PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB) and MP4, WebM, MOV videos (<= 64 MiB), returning /a/{id}; embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
+- POST /v1/assets accepts raw bytes or a JSON { contentType, dataBase64, filename } envelope: PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB), MP4, WebM, MOV videos (<= 64 MiB), and SVG, JSON, NDJSON, text, CSV, PDF files (<= 16 MiB, served as sandboxed attachments). It returns { id, url, contentType, bytes, sha256 }; ids are content-addressed, and a 512 MiB workspace budget evicts unreferenced assets first. Embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
 - POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
 
 ## Agent notes and annotations
@@ -877,16 +882,23 @@ flowchart TD
 Avoid one-screen maps that put every package/service in a single \`flowchart LR\` row; they will
 fit the width by shrinking the text.
 
-## Uploads (images and videos)
+## Uploads (images, videos, and files)
 
-Push a binary asset once, reference it by its \`/a/<id>\` URL:
+Push an asset once with \`upload_asset\` (base64) or HTTP, then reference it by its \`/a/<id>\` URL:
 
 \`\`\`
 POST /v1/assets   Content-Type: image/png | image/jpeg | image/gif | image/webp | image/avif   <= 16 MiB
 POST /v1/assets   Content-Type: video/mp4 | video/webm | video/quicktime                       <= 64 MiB
+POST /v1/assets   Content-Type: image/svg+xml | application/json | application/x-ndjson |
+                  text/plain | text/csv | application/pdf                                  <= 16 MiB
+POST /v1/assets   Content-Type: application/json   { contentType, dataBase64, filename? }
 \`\`\`
 
-The response carries \`{ id, url: "/a/<id>.<ext>", mimeType, bytes }\`. Embed images as an
+The response carries \`{ id, url: "/a/<id>.<ext>", contentType, bytes, sha256 }\`. The id comes
+from the bytes' SHA-256, so re-uploading identical bytes returns the same URL. SVG, JSON,
+NDJSON, text, CSV, and PDF files are served as sandboxed downloads; link to them rather than
+embedding them. The workspace keeps up to 512 MiB of assets and evicts unreferenced ones first.
+Embed images as an
 \`image\` card, inline in a \`md\` card (\`![caption](/a/<id>)\`), or inside an \`html\` card
 (\`<img src="/a/<id>">\`). Embed recordings inside an \`html\` card with
 \`<video src="/a/<id>" controls playsinline>\` (and optional \`poster="/a/<thumb>"\`). The sandbox
@@ -897,9 +909,10 @@ serves HTTP byte ranges for scrubbing.
 
 Via MCP tools (preferred): \`board_snapshot\`, \`read_card\`, \`write_card\`, \`place_card\`,
 \`fork_card\`, \`card_history\`, \`revert_card\`, \`connect_cards\`, \`ingest_x_posts\`,
-\`list_projects\`, \`create_project\`, \`create_board\`, \`settle_board\`, \`focus_viewport\`.
-Via CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`,
-\`draugh guide\`. Via raw HTTP:
+\`list_projects\`, \`create_project\`, \`create_board\`, \`settle_board\`, \`focus_viewport\`,
+\`upload_asset\`, \`wait_for_feedback\`.
+Via CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`
+(\`-\` reads stdin), \`draugh upload <file>\`, \`draugh wait\`, \`draugh guide\`. Via raw HTTP:
 
 \`\`\`
 GET  /v1/board                                  # metadata, frames, edges, open marks (no bodies)

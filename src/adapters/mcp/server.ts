@@ -264,16 +264,24 @@ export const handleMcpLineJson = async (
   return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
 };
 
-/** Newline-delimited JSON-RPC over stdio for a local `desk mcp` bridge. */
+/** One JSON-RPC line in, its serialized response (or `null` for a notification) out. */
+type McpLineHandler = (line: string) => Promise<string | null>;
+
+/** Answers stdio lines in-process against `workspace` as `caller`. */
+export const localMcpHandler =
+  (workspace: WorkspaceHandlers, caller: Caller): McpLineHandler =>
+  (line) =>
+    handleMcpLineJson(line, workspace, caller);
+
+/** Newline-delimited JSON-RPC over stdio for `draugh mcp`, answered in-process or forwarded to a running Draugh. */
 export const runStdioMcp = (
-  workspace: WorkspaceHandlers,
-  caller: Caller,
+  handle: McpLineHandler,
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,
 ): void => {
   let buffer = "";
   const respond = (line: string): void => {
-    void handleMcpLineJson(line, workspace, caller).then((resp) => {
+    void handle(line).then((resp) => {
       if (resp !== null) output.write(`${resp}\n`);
     });
   };

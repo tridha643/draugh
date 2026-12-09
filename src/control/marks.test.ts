@@ -10,6 +10,7 @@ import {
   makeFakeCapture,
   makeFakeEventBus,
   makeFakeGitStore,
+  makeEvent,
   makeMark,
   mid,
   DEFAULT_FRAME,
@@ -17,7 +18,7 @@ import {
 import type { Caller } from "../domain/api.ts";
 import type { AgentPrimitive, CanvasFrame, CanvasShape, CardRecord, Edge, MarkRecord } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
-import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
+import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark, waitForFeedback } from "./marks.ts";
 
 interface Seed {
   readonly cards?: ReadonlyArray<CardRecord>;
@@ -516,5 +517,33 @@ describe("control/marks target refs", () => {
       kind: "frame",
       id: "f1",
     });
+  });
+});
+
+describe("control/marks waitForFeedback", () => {
+  it("returns undelivered marks at once, delivering each once, and needs the read scope", async () => {
+    const { run, fail } = harness({
+      marks: [makeMark("m1", { seq: 4 }), makeMark("m2", { seq: 5, status: "resolved" })],
+    });
+    const first = await run(waitForFeedback(0, agentCaller));
+    expect(first.items.map((mark) => mark.id)).toEqual(["m1"]);
+    expect(first.nextSeq).toBe(5);
+    expect(await run(waitForFeedback(0, agentCaller))).toEqual({ items: [], nextSeq: 5 });
+    expect(await fail(waitForFeedback(0, noScopes))).toMatchObject({ _tag: "ForbiddenError" });
+  });
+
+  it("keeps waiting through events that bring no feedback, then returns the human's new mark", async () => {
+    const { run, bus } = harness({ marks: [makeMark("m1", { seq: 4, author: agentCaller.instance })] });
+    const waiting = run(waitForFeedback(5, agentCaller));
+    await Effect.runPromise(bus.shape.publish(makeEvent(90, { instance: humanCaller.instance })));
+    const created = await run(createMark(newMark, humanCaller));
+    const page = await waiting;
+    expect(page.items.map((mark) => mark.id)).toEqual([created.id]);
+    expect(page.nextSeq).toBe(created.seq);
+  });
+
+  it("times out with no items", async () => {
+    const { run } = harness({ marks: [makeMark("m1", { seq: 4, status: "resolved" })] });
+    expect(await run(waitForFeedback(0.05, agentCaller))).toEqual({ items: [], nextSeq: 4 });
   });
 });
