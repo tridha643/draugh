@@ -576,6 +576,7 @@ export const makeGitBoardStore = (
       readonly title: string;
       readonly content: string;
       readonly frame: Frame | undefined;
+      readonly placement?: Frame | undefined;
       readonly edges: ReadonlyArray<Edge> | undefined;
       readonly kits?: ReadonlyArray<HtmlKit> | undefined;
       readonly meta?: CardMeta | undefined;
@@ -592,7 +593,7 @@ export const makeGitBoardStore = (
         id: input.id,
         kind: input.kind,
         title: input.title,
-        frame: input.frame ?? current?.frame ?? resolveFrame(input.kind, input.content, undefined),
+        frame: input.frame ?? current?.frame ?? input.placement ?? resolveFrame(input.kind, input.content, undefined),
         baseVersion: baseVersionOf(input.content),
         rev: (current?.rev ?? 0) + 1,
         seq,
@@ -635,7 +636,7 @@ export const makeGitBoardStore = (
     };
 
     const commitCardLocked = (input: CommitCardInput): Effect.Effect<CardRecord, ConflictError | InternalError> => {
-      const { author, idempotencyKey, ...payload } = input;
+      const { author, idempotencyKey, placement: _placement, ...payload } = input;
       const fingerprint = fingerprintOf(["commit", payload]);
       return Effect.gen(function* () {
         const prior = yield* replay(author, idempotencyKey, fingerprint);

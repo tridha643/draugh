@@ -1,5 +1,6 @@
 #!/bin/sh
-# Claude Code monitor: prints one line per new human red-pen mark, and each line becomes a notification.
+# Claude Code monitor: prints one line per review the human sends to the agent from any board (or only
+# DRAUGH_BOARD), and each line becomes a notification.
 # Claude Code does not pass plugin options to monitors, so this reads DRAUGH_URL, DRAUGH_TOKEN, and
 # DRAUGH_BOARD from the environment the session started in.
 

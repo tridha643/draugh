@@ -31,6 +31,11 @@ export interface CommitCardInput {
   /** `null` creates; a mismatch with the stored version fails with `ConflictError`. */
   readonly baseVersion: BaseVersion | null;
   readonly frame: Frame | undefined;
+  /**
+   * Where a new card lands when `frame` is omitted. Derived from the board, not the request, so it stays out of the
+   * idempotency fingerprint: a retried create replays the first write instead of conflicting with a fresh spot.
+   */
+  readonly placement?: Frame | undefined;
   readonly edges: ReadonlyArray<Edge> | undefined;
   readonly kits?: ReadonlyArray<HtmlKit> | undefined;
   readonly meta?: CardMeta | undefined;

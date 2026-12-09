@@ -11,16 +11,12 @@ red-pen marks, and you revise the same card until each mark is addressed.
 ## How marks reach you
 
 This plugin connects the Draugh MCP tools to ${user_config.draugh_url} and runs `draugh watch --marks` as a
-background monitor for the whole session, so you never poll. Each new mark arrives as one notification on
-your next turn:
+background monitor, so you never poll. When the human clicks **Send to agent** on any board, the review
+arrives as one notification: `Review submitted by tri@mac on board main (1 mark): ... - m3 (on card
+"Plan" (plan)): "cap retries at 3" ...`.
 
-```
-Draugh mark m3 on card plan (board main) by tri@mac: inspect it with list_marks and get_mark_crop, revise the card, then ack_mark
-```
-
-Treat each line as the user's review note and run step 5 below for that mark. Pass the named board as
-`boardId` when it is not `main`. The same mark can also arrive in a write response's `userFeedback[]`, so
-handle each mark id once. The monitor watches one board: `DRAUGH_BOARD`, or `main`.
+Run step 5 below for each mark, passing the named board as `boardId` (mark ids repeat across boards).
+A mark can also arrive in `userFeedback[]`, so handle each id once.
 
 ## Steps
 
@@ -29,8 +25,8 @@ handle each mark id once. The monitor watches one board: `DRAUGH_BOARD`, or `mai
 2. **Read the guide.** Call `get_design_guide` once per session before the first card, layout, or canvas
    drawing. It is the contract for HTML cards, theme tokens, kits, sizing, and layout.
 3. **Publish.** Call `write_card` with `baseVersion: null` and a fresh `idempotencyKey` to create a card.
-   Give it a `frame` read off the snapshot so it sits beside its neighbours without overlap, and omit
-   `frame.h` so the card fits its content.
+   Omit `frame` and pass `edges: [{ from: "<parent id>", to: "<new id>" }]`: the server places the card
+   in its parent's fan-out column (a root card extends the top row) and fits its height to the content.
 4. **Show it.** Call `focus_viewport` with the card id so the human's camera glides to what changed.
 5. **Answer every mark.** For each open mark: `get_mark_crop` to see the crimson ink, `ack_mark` with
    `working`, `write_card` on the same card with its current `baseVersion`, then `ack_mark` with

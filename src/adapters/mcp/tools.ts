@@ -390,7 +390,7 @@ const writeCardTool = defineBoardTool({
   name: "write_card",
   title: "Write card",
   description:
-    "Create or replace a card's content. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px; code 640px, 96-900px; terminal 680px, 96-760px; json 560px, 96-880px; trace 520px, 120-720px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass meta for render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: 'unified' | 'split'}. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
+    "Create or replace a card's content. On create, omit frame and pass edges [{from: parentId, to: id}]: the server places the card beside its parent (or at the end of the top row) and auto-fits its height (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px; code 640px, 96-900px; terminal 680px, 96-760px; json 560px, 96-880px; trace 520px, 120-720px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass meta for render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: 'unified' | 'split'}. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
   hints: LOCAL_UPDATE,
   scope: "write",
   input: Schema.Struct({
@@ -411,9 +411,12 @@ const writeCardTool = defineBoardTool({
     }),
     frame: PutCardRequest.fields.frame.annotate({
       description:
-        "Position and size in world units. Omit w for the kind's default width and h to auto-fit height to content; heightMode 'fixed' keeps an explicit h.",
+        "Position and size in world units. Omit on create to let the server place the card, and on updates to keep its position. Omit w for the kind's default width and h to auto-fit height to content; heightMode 'fixed' keeps an explicit h.",
     }),
-    edges: PutCardRequest.fields.edges.annotate({ description: "Lineage connectors to draw between cards." }),
+    edges: PutCardRequest.fields.edges.annotate({
+      description:
+        "This card's parent edge {from: parentId, to: id}; at most one parent, and it decides where a new card lands.",
+    }),
     kits: PutCardRequest.fields.kits.annotate({
       description:
         "Opt-in Sideshow HTML component bundles ('issues', 'slides'). Omit on updates to keep existing kits, or pass [] to clear.",
@@ -825,7 +828,8 @@ const forkCardTool = defineBoardTool({
       description: "Replacement body for the variant. Omit to copy the source content.",
     }),
     frame: ForkCardRequest.fields.frame.annotate({
-      description: "Position and size; defaults to the source frame shifted right by its width plus 32.",
+      description:
+        "Position and size; omit to keep the source's size and fan out in a column 120px right of the source, below earlier variants.",
     }),
     commitMessage: ForkCardRequest.fields.commitMessage.annotate({ description: "Git commit message." }),
     idempotencyKey: IdempotencyKeyArg,

@@ -27,8 +27,8 @@ tool below has an HTTP route, authenticated with `Authorization: Bearer $DRAUGH_
 2. **Read the guide.** Call `get_design_guide` once per session before the first card, layout, or canvas
    drawing. It is the contract for HTML cards, theme tokens, kits, sizing, and layout.
 3. **Publish.** Call `write_card` with `baseVersion: null` and a fresh `idempotencyKey` to create a card.
-   Give it a `frame` read off the snapshot so it sits beside its neighbours without overlap, and omit
-   `frame.h` so the card fits its content.
+   Omit `frame` and pass `edges: [{ from: "<parent id>", to: "<new id>" }]`: the server places the card
+   in its parent's fan-out column (a root card extends the top row) and fits its height to the content.
 4. **Show it.** Call `focus_viewport` with the card id so the human's camera glides to what changed.
 5. **Answer every mark.** For each open mark: `get_mark_crop` to see the crimson ink, `ack_mark` with
    `working`, `write_card` on the same card with its current `baseVersion`, then `ack_mark` with

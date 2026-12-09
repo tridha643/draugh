@@ -149,4 +149,116 @@ describe("WorkspaceSidebar", () => {
     });
     expect(callbacks.onCreateProject).toHaveBeenCalledWith("Experiments");
   });
+
+  const press = (target: Element | Window, init: KeyboardEventInit): KeyboardEvent => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    flushSync(() => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+  const rowButton = (el: HTMLElement, boardId: string): HTMLButtonElement => {
+    const button = el.querySelector<HTMLButtonElement>(`[data-board-id="${boardId}"] .ws-board__open`);
+    if (!button) throw new Error(`missing row ${boardId}`);
+    return button;
+  };
+
+  it("walks project headers and boards with Up/Down", () => {
+    const { el } = mount();
+    const first = rowButton(el, "b-active");
+    first.focus();
+    press(first, { key: "ArrowUp" });
+    expect(document.activeElement?.classList.contains("ws-project__toggle")).toBe(true);
+    expect(document.activeElement?.textContent).toContain("Composio");
+    press(document.activeElement ?? el, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("collapses and expands a project with Left/Right and Left from a board jumps to its project", () => {
+    const { el } = mount();
+    const board = rowButton(el, "b-active");
+    board.focus();
+    press(board, { key: "ArrowLeft" });
+    const toggle = document.activeElement ?? el;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    press(toggle, { key: "ArrowLeft" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(el.querySelector('[data-board-id="b-active"]')).toBeNull();
+    press(toggle, { key: "ArrowRight" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(el.querySelector('[data-board-id="b-active"]')).not.toBeNull();
+  });
+
+  it("renames the focused board on F2 and commits through the inline input", () => {
+    const { el, callbacks } = mount();
+    const board = rowButton(el, "b-second");
+    board.focus();
+    press(board, { key: "F2" });
+    const input = el.querySelector<HTMLInputElement>(".ws-input");
+    if (!input) throw new Error("missing rename input");
+    expect(input.value).toBe("Billing Flow");
+    setInput(input, "Invoices");
+    press(input, { key: "Enter" });
+    expect(callbacks.onRenameBoard).toHaveBeenCalledWith("b-second", "Invoices");
+  });
+
+  it("keeps arrows, F2 and Alt+N inside a rename input from acting on the sidebar", () => {
+    const { el } = mount();
+    const board = rowButton(el, "b-second");
+    board.focus();
+    press(board, { key: "F2" });
+    const input = el.querySelector<HTMLInputElement>(".ws-input");
+    if (!input) throw new Error("missing rename input");
+    press(input, { key: "ArrowLeft" });
+    press(input, { key: "F2" });
+    press(input, { key: "n", code: "KeyN", altKey: true });
+    expect(el.querySelectorAll(".ws-input").length).toBe(1);
+    expect(el.querySelector<HTMLInputElement>(".ws-input")?.value).toBe("Billing Flow");
+  });
+
+  it("returns focus to the canvas on Escape without reaching window handlers", () => {
+    const { el } = mount();
+    const board = rowButton(el, "b-active");
+    board.focus();
+    const seen = vi.fn();
+    window.addEventListener("keydown", seen);
+    press(board, { key: "Escape" });
+    window.removeEventListener("keydown", seen);
+    expect(document.activeElement).not.toBe(board);
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("does not swallow arrows when focus is outside the sidebar", () => {
+    mount();
+    const seen = vi.fn();
+    window.addEventListener("keydown", seen);
+    press(document.body, { key: "ArrowLeft" });
+    window.removeEventListener("keydown", seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a new board in the active board's project on Alt+N, even from a collapsed project", () => {
+    const { el, callbacks } = mount();
+    const toggle = el.querySelector<HTMLButtonElement>('[data-project-id="composio"] .ws-project__toggle');
+    if (!toggle) throw new Error("missing project toggle");
+    flushSync(() => toggle.click());
+    expect(el.querySelector('[data-board-id="b-active"]')).toBeNull();
+
+    const event = press(window, { key: "˜", code: "KeyN", altKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    const input = el.querySelector<HTMLInputElement>('[data-project-id="composio"] .ws-input');
+    if (!input) throw new Error("missing new board input");
+    setInput(input, "Roadmap");
+    press(input, { key: "Enter" });
+    expect(callbacks.onCreateBoard).toHaveBeenCalledWith("composio", "Roadmap");
+  });
+
+  it("opens a closed sidebar on Alt+N but ignores it while typing in the filter", () => {
+    const { el, callbacks } = mount();
+    const search = el.querySelector<HTMLInputElement>(".ws-search__input");
+    if (!search) throw new Error("missing filter input");
+    press(search, { key: "˜", code: "KeyN", altKey: true });
+    expect(el.querySelector(".ws-input")).toBeNull();
+    expect(callbacks.onToggle).not.toHaveBeenCalled();
+  });
 });

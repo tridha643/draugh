@@ -1,7 +1,7 @@
 [
   {
     "name": "draugh-marks",
-    "description": "New red-pen marks a human leaves on your Draugh board.",
+    "description": "Reviews a human sends to you with Send to agent on any Draugh board.",
     "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/watch-marks.sh",
     "when": "always"
   }

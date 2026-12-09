@@ -194,6 +194,16 @@ export function boardSwitchStep(e: SwitchKey): -1 | 0 | 1 {
   return e.code === "BracketLeft" ? -1 : e.code === "BracketRight" ? 1 : 0;
 }
 
+/** Alt+1..9 jumps to the board at that sidebar position; matched by physical key because Option rewrites the character on macOS. */
+export function boardJumpIndex(e: SwitchKey): number | null {
+  if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return null;
+  const digit = /^Digit([1-9])$/.exec(e.code);
+  return digit ? Number(digit[1]) - 1 : null;
+}
+
+/** Alt+N starts a new board in the active board's project (plain N is the sticky-note tool). */
+export const isNewBoardKey = (e: SwitchKey): boolean => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === "KeyN";
+
 export const SIDEBAR_KEY = "desk.sidebar.open";
 export const ACTIVE_BOARD_KEY = "desk.board.active";
 const WIDE_VIEWPORT_PX = 1024;

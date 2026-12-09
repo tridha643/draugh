@@ -1071,13 +1071,11 @@ and human red-pen marks. Each card has one primary \`kind\`:
   an uploaded \`/a/<id>\` (see Uploads below). Reach for it to show what a run did, not to draw.
 - **\`shader\`** — GLSL shader source.
 
-Place related cards beside each other and link them with \`connect_cards\` (e.g. an \`html\`
-diagram connected to its \`diff\` code review). Omit \`frame.h\` (or pass \`heightMode: "auto"\`) so
-each card sizes its height to its content inside its envelope (defaults: \`md\` 560px wide,
-140–880px tall; \`diff\` 680px wide, 140–760px tall; \`html\` 640px wide, 160–1400px tall;
-\`code\` 640px wide, 96–900px tall; \`terminal\` 680px wide, 96–760px tall; \`json\` 560px wide,
-96–880px tall; \`trace\` 520px wide, 120–720px tall; \`x-post\` 440px wide; \`image\` longest side <= 560px). Read frames from \`board_snapshot\` before
-placing siblings so auto-grown cards never overlap.
+Omit \`frame\` on a new card: the server places it (see Card layout) and sizes its height to its
+content inside the kind's envelope (\`md\` 560px wide, 140–880px tall; \`diff\` 680px wide,
+140–760px tall; \`html\` 640px wide, 160–1400px tall; \`code\` 640px wide, 96–900px tall;
+\`terminal\` 680px wide, 96–760px tall; \`json\` 560px wide, 96–880px tall; \`trace\` 520px wide,
+120–720px tall; \`x-post\` 440px wide; \`image\` longest side <= 560px).
 
 ### Mermaid layout tips
 
@@ -1376,36 +1374,41 @@ A board is read at a glance. Count the cards in \`board_snapshot\` before every 
      sentences is canvas text.
   4. Fork: the human asked to compare alternatives -> \`fork_card\`, 2–3 variants at most.
   5. New card: a distinct artifact the human reviews on its own (a design, a diff, a spec
-     section), and the board stays <= 6.
+     section), and the board stays <= 6. Give it a parent edge (see Card layout).
   6. New board: a separate topic, or a breakdown past the budget -> \`create_board\` with one
      overview card, plus a one-line canvas text pointer on the original board.
 - Depth on request: appendices, exhaustive option lists, per-file breakdowns, and raw data wait
   until the human asks. Offer them in one closing line on the overview card ("Deeper: rollout
   plan, per-endpoint latency"). When the human asks for a full breakdown, the budget rises to 10
-  on a dedicated board, laid out as one spine.
+  on a dedicated board, laid out as one tree.
 - Before you end a turn, re-count. At 7+ cards, say in your reply which cards you merged and why
   each remaining card stands alone.
 
-## Board layout, ordering, and tree rules
+## Card layout
 
-Boards are ordered trees (forests), never tangled graphs with backlinks or crossing arrows:
+The human reads a board as a tree: card 01 is the overview, and every other card hangs off the
+card it explains. You decide the tree; the server decides the pixels.
 
-- Tree-only lineage (enforced by the API): every card has at most one parent (\`from -> to\`), with
-  no cycles, backlinks, or multi-parent merge diamonds. Violations return \`400 bad_request\`;
-  disconnect the old parent before reparenting.
-- Numbered titles in tree pre-order: prefix titles (\`01 · ...\`, \`02 · ...\`, or \`03a · ...\` for
-  branches) so reading order matches the tree hierarchy.
-- Single primary flow axis with uniform gutters (96–140px):
-  - Horizontal spine (preferred): place the main sequence left-to-right in one row (\`y = 60\`,
-    \`x\` step = \`card.w + 120\`, e.g. 40, 720, 1400, 2080 for 560px \`md\` cards; 40, 800, 1560 for
-    640px \`html\` cards). Hang child branches below their parent (\`y = parent.y + maxRowH + 140\`,
-    starting at \`parent.x\`, spaced by \`w + 120\`).
-  - Vertical spine (alternative): place the main sequence top-to-bottom in one column (\`x = 60\`,
-    \`y\` step = \`card.h + 120\`) and hang child branches to the right of their parent.
-- Never wrap a sequential chain into a zig-zag grid where edges reverse direction or cut across
-  intermediate cards.
-- Prefer \`routing: "straight"\` or \`"elbow"\` between adjacent tree neighbors so connectors stay
-  clean and legible.
+\`\`\`
+01 Overview -+-> 02 Data flow -+-> 03 Rollout     one column per depth, read left to right
+             +-> 02b Options   +-> 03b Ingest     siblings stack in their parent's column
+\`\`\`
+
+1. **Name the parent, omit the frame.** Create a card with no \`frame\` and
+   \`edges: [{ from: "<parent id>", to: "<id>" }]\` (none for 01). It joins its parent's fan-out
+   column, 120px right: level with the parent, else below the earlier children. A card with no
+   parent extends the top row.
+2. **Fan out when one card leads to several.** Options, per-service details, and \`fork_card\`
+   variants are children of one parent. Write them in reading order; keep a fan-out to 2–5.
+3. **Number titles by column**: the column is the number and siblings take letters
+   (\`02 · …\`, \`02b · …\`), so titles read in the same order as the tree.
+4. **Link only real lineage.** At most one parent per card, no cycles (\`400 bad_request\`).
+   Disconnect the old parent before reparenting.
+5. **Leave placed cards alone.** A revision without \`frame\` keeps its position, so the human's
+   drags survive. Move cards only on request, with \`place_card\`.
+
+Pass \`frame: { x, y }\` only for a layout the tree can't express: read \`board_snapshot\` first and
+keep 120px gutters. Connect a fan-out with \`routing: "elbow"\` so its edges share one trunk.
 
 ## Freeform Excalidraw canvas drawing (beyond HTML / Markdown)
 

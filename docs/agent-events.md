@@ -32,9 +32,9 @@ the card's title and kind, so an agent can act without another fetch.
 ## 1. Claude Code channels
 
 `draugh channel` is a stdio MCP server for Claude Code. It declares the `claude/channel` capability,
-relays every tool call to a running Draugh's `/mcp`, and follows the board's `/v1/stream`. Drafting,
-dragging, and editing notes stay silent; each explicit **Send to agent** handoff (`POST /v1/feedback/submit`)
-arrives in the session as one batched `notifications/claude/channel` event:
+relays every tool call to a running Draugh's `/mcp`, and follows every board's `/v1/stream`, including
+boards created mid-session. Drafting stays silent; each **Send to agent** handoff
+(`POST /v1/feedback/submit`) on any board arrives as one `notifications/claude/channel` event:
 
 ```json
 {
@@ -48,7 +48,7 @@ arrives in the session as one batched `notifications/claude/channel` event:
 ```
 
 Agent-authored events never produce a notification. After a dropped connection the bridge reconnects
-with `?since=<last seq>`, so no mark is lost or repeated.
+each board with `?since=<last seq>`, so no review is lost or repeated.
 
 Add it to the project's `.mcp.json`:
 
@@ -77,8 +77,8 @@ Flags:
 |---|---|---|
 | `--url` | `DRAUGH_URL`, then `http://$DESK_HOST:$DESK_PORT` | The Draugh to follow |
 | `--token` | `DRAUGH_TOKEN` | Agent bearer token; omit on loopback or the tailnet to act as the human |
-| `--board` | `main` | Board to follow |
-| `--since` | the board's current `seq` | Replay retained events after this `seq` |
+| `--board` | every board | Follow only this board |
+| `--since` | each board's current `seq` | Replay retained events after this `seq` on the boards found at startup |
 
 ## 2. Codex, Cursor, and other MCP clients (SEP-3415 events)
 
