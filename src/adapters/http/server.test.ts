@@ -153,17 +153,24 @@ const enrollAgent = async (base: string, scopes: ReadonlyArray<Scope>, name = "c
   return claimed.token;
 };
 
-/** Sends one raw HTTP/1.1 request over an in-memory socket that reports `remoteAddress`. */
-const rawFrom = async (server: Server, remoteAddress: string, path: string): Promise<string> => {
+/** Sends raw request bytes over an in-memory socket that reports `remoteAddress`. */
+const rawRequest = async (server: Server, remoteAddress: string, request: string): Promise<string> => {
   const [socket, client] = duplexPair();
   Object.defineProperty(socket, "remoteAddress", { value: remoteAddress });
   server.emit("connection", socket);
   client.setEncoding("utf8");
-  client.write(`GET ${path} HTTP/1.1\r\nHost: desk\r\nConnection: close\r\n\r\n`);
+  client.write(request);
   let raw = "";
   for await (const chunk of client) raw += String(chunk);
   return raw;
 };
+
+const rawFrom = (server: Server, remoteAddress: string, path: string): Promise<string> =>
+  rawRequest(server, remoteAddress, `GET ${path} HTTP/1.1\r\nHost: desk\r\nConnection: close\r\n\r\n`);
+
+/** A loopback `GET` with exactly these header lines, so tests control `Host` and proxy headers. */
+const rawGet = (server: Server, path: string, headers: ReadonlyArray<string>): Promise<string> =>
+  rawRequest(server, "127.0.0.1", [`GET ${path} HTTP/1.0`, ...headers, "", ""].join("\r\n"));
 
 const readUntil = async (res: Response, needle: string): Promise<string> => {
   const reader = res.body?.getReader();
@@ -193,6 +200,47 @@ describe("adapters/http/server public routes", () => {
     const kits = await call(base, "/v1/kits");
     expect(kits.headers.get("content-type")).toContain("application/json");
     expect(await body(kits)).toEqual(kitSummaries());
+  });
+
+  it("serves the agent setup snippet written against the request origin", async () => {
+    const { base } = await harness();
+    const setup = await call(base, "/setup");
+    expect(setup.status).toBe(200);
+    expect(setup.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    const text = await setup.text();
+    expect(text).toContain("## Visual review board (Draugh)");
+    expect(text).toContain(`claude mcp add --transport http draugh ${base}/mcp`);
+    expect(text).toContain(`draugh enroll <agent>@<machine> --url $DRAUGH_URL`);
+    expect(text).toContain(`export DRAUGH_URL=${base}\n`);
+    expect(text).toContain(`curl -s ${base}/guide`);
+    expect(text).not.toContain("127.0.0.1:4242");
+  });
+
+  it("rewrites llms.txt and the guide onto the request origin", async () => {
+    const { base } = await harness();
+    const llms = await (await call(base, "/llms.txt")).text();
+    expect(llms).toContain(`Paths below are relative to ${base}. MCP clients use Streamable HTTP at ${base}/mcp`);
+    expect(llms).not.toContain("127.0.0.1:4242");
+    const guide = await (await call(base, "/guide")).text();
+    expect(guide).toContain(`relative to this Draugh's origin (\`${base}\``);
+    expect(guide).not.toContain("127.0.0.1:4242");
+  });
+
+  it("derives the origin from Host and X-Forwarded-Proto, and falls back to the default when Host is unusable", async () => {
+    const { desk } = await harness();
+    const mcpUrl = async (headers: ReadonlyArray<string>): Promise<string | undefined> =>
+      /draugh (\S+)\/mcp --header/.exec(await rawGet(desk.server, "/setup", headers))?.[1];
+
+    expect(await mcpUrl([])).toBe("http://127.0.0.1:4242");
+    expect(await mcpUrl(["Host: Desk.Tail-Net.ts.net", "X-Forwarded-Proto: HTTPS"])).toBe(
+      "https://desk.tail-net.ts.net",
+    );
+    expect(await mcpUrl(["Host: [::1]:9000"])).toBe("http://[::1]:9000");
+    expect(await mcpUrl(["Host: desk.ts.net:8443", "X-Forwarded-Proto: ftp"])).toBe("http://desk.ts.net:8443");
+    expect(await mcpUrl(["Host: evil.example/path"])).toBe("http://127.0.0.1:4242");
+    expect(await mcpUrl(["Host: user@evil.example"])).toBe("http://127.0.0.1:4242");
+    expect(await mcpUrl(["Host: evil.example?<script>"])).toBe("http://127.0.0.1:4242");
+    expect(await mcpUrl(["Host: bad host"])).toBe("http://127.0.0.1:4242");
   });
 
   it("returns a not_found envelope for unknown routes", async () => {

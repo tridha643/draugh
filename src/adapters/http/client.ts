@@ -55,14 +55,14 @@ const makeSend = (opts: HttpClientOptions): Send => {
   return (path, init = {}) => opts.fetchImpl(`${base}${path}`, { ...init, headers: { ...init.headers, ...auth } });
 };
 
-const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DeskEvent));
+const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
 
-/** The event in one SSE frame's `data:` line; comments and heartbeats carry none. */
+/** The event in one SSE frame's `data:` line; comments, heartbeats, and unparseable frames carry none. */
 const frameEvent = (frame: string): ReadonlyArray<DeskEvent> =>
   frame
     .split("\n")
     .filter((line) => line.startsWith("data: "))
-    .map((line) => decodeEvent(line.slice(6)));
+    .flatMap((line) => Option.match(decodeEvent(line.slice(6)), { onNone: () => [], onSome: (e) => [e] }));
 
 /** Ends quietly once `signal` aborts, whether before the response arrives or mid-stream. */
 async function* sseEvents(response: Promise<Response>, signal: AbortSignal): AsyncGenerator<DeskEvent> {
@@ -70,7 +70,8 @@ async function* sseEvents(response: Promise<Response>, signal: AbortSignal): Asy
   let buffer = "";
   try {
     const res = await response;
-    if (!res.ok || res.body === null) throw await failure(res);
+    if (!res.ok) throw await failure(res);
+    if (res.body === null) return;
     for await (const chunk of res.body) {
       const frames = (buffer + decoder.decode(chunk, { stream: true })).split("\n\n");
       buffer = String(frames.pop());
