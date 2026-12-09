@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Draugh embed host</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0b0b14;
+        color: #e8e8f0;
+        font: 400 14px/1.5 system-ui, sans-serif;
+      }
+      body {
+        display: grid;
+        grid-template-rows: auto 1fr;
+      }
+      header {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding: 10px 16px;
+        border-bottom: 1px solid #23233a;
+      }
+      header strong {
+        font-weight: 500;
+      }
+      header label {
+        margin-left: auto;
+        color: #a0a0c0;
+      }
+      #mount {
+        position: relative;
+        min-height: 0;
+      }
+      #loading {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: #a0a0c0;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>My host shell</strong>
+      <span id="board">board: main</span>
+      <label><input id="readonly" type="checkbox" /> read-only</label>
+    </header>
+    <main id="mount"><div id="loading">Loading board…</div></main>
+    <script type="module">
+      import { mountViewer } from "/engine/draugh-embed.js";
+
+      const mountEl = document.getElementById("mount");
+      const boardLabel = document.getElementById("board");
+      const readonlyBox = document.getElementById("readonly");
+      const params = new URLSearchParams(location.search);
+      readonlyBox.checked = params.has("readonly");
+
+      // The host owns the URL: `?board=` here, but it could be a path segment or app state.
+      const listeners = new Set();
+      const router = {
+        get: () => ({ boardId: new URLSearchParams(location.search).get("board") }),
+        navigate: ({ boardId }) => {
+          const next = new URLSearchParams(location.search);
+          if (boardId && boardId !== "main") next.set("board", boardId);
+          else next.delete("board");
+          history.replaceState(null, "", `?${next}`);
+          boardLabel.textContent = `board: ${boardId ?? "main"}`;
+        },
+        subscribe: (cb) => {
+          listeners.add(cb);
+          return () => listeners.delete(cb);
+        },
+      };
+      addEventListener("popstate", () => listeners.forEach((cb) => cb(router.get())));
+
+      const handle = mountViewer(mountEl, {
+        baseUrl: "", // same origin: serve.mjs proxies /v1, /a, /p to Draugh
+        router,
+        readonly: readonlyBox.checked,
+        hideBrand: true,
+        liveTransport: params.get("transport") === "ws" ? "ws" : "sse",
+        onReady: () => document.getElementById("loading")?.remove(),
+        onThemeChange: (tokens) => {
+          document.body.style.background = tokens["--ground"];
+          document.body.style.color = tokens["--ink"];
+        },
+      });
+
+      readonlyBox.addEventListener("change", () => {
+        const next = new URLSearchParams(location.search);
+        if (readonlyBox.checked) next.set("readonly", "1");
+        else next.delete("readonly");
+        handle.unmount();
+        location.search = next.toString();
+      });
+    </script>
+  </body>
+</html>

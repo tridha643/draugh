@@ -166,7 +166,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /auth/approve` | **Human** (WhoIs) | Approve `userCode` with granted scopes |
 | `POST /auth/revoke` | **Human** (WhoIs) | Revoke an agent `instance` token |
 | `POST /v1/test-card` | `write` | Idempotent connection check — creates/reuses a stable `welcome` verification card |
-| `GET /v1/board?since=<seq>` | `read` | `boardListView` snapshot (`cards` metadata without HTML bodies, `marks`, `links`, `head`, `seq`, `palette`) |
+| `GET /v1/board?since=<seq>` | `read` | `boardListView` snapshot (`cards` metadata without HTML bodies, `marks`, `links`, `head`, `seq`, `palette`); adds `readonly: true` for callers without the `write` scope |
 | `GET /v1/cards/:id` | `read` | Card detail + `X-Desk-Base-Version: sha256:<hex>` (`?raw=1` full bytes, `?png=1` 2× PNG) |
 | `PUT /v1/cards/:id` | `write` | Requires `If-Match` (or `If-None-Match: *`) + `Idempotency-Key` (optional HTML `kits: ["issues" \| "slides"]`) → git commit → returns `cardWriteView` + piggybacked `userFeedback[]` |
 | `PATCH /v1/cards/:id/frame` | `write` | Partial layout update (`x, y, w, h, status, edges`) pushed via SSE + returns `cardWriteView` + `userFeedback[]` |
@@ -178,10 +178,26 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/marks/:id/reply` | `write` | Record `seen_by` (`seen` / `working` / `addressed`) + commit SHA + optional echo + piggybacked `userFeedback[]` |
 | `POST /v1/marks/:id/resolve` | **Human** (WhoIs) | Resolve mark (`403 forbidden` for agent tokens) |
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
+| `GET /v1/ws?since=<seq>` (WebSocket upgrade) | `read` | The `/v1/stream` events as RFC 6455 JSON text frames, ping-frame heartbeat, same auth, `?board=` scope, and `MAX_HOLD_CONNECTIONS` slot |
+| `GET /p/:id` | `read` | Standalone card permalink: HTML shell around the `/s/:id` sandbox iframe with canonical, OpenGraph, and `summary_large_image` Twitter tags (`og:image` = `/v1/cards/:id?png=1`); CSP frames only the sandbox origin |
 | `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
 | `POST /v1/assets` | `write` | Upload raw raster bytes (`Content-Type` PNG, JPEG, GIF, WebP, or AVIF, ≤ `MAX_BODY_BYTES`); `201 { id, url: "/a/<id>.<ext>", mimeType, bytes }` |
 | `GET /a/:id` | `read` | Uploaded asset serving (raster images `inline`; SVG/HTML/JSON forced `attachment` + `nosniff`) |
 | `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST`, palette CSS, oscillation-guarded bridge) |
+
+### Public read, `?key=` cookies, and hosted-wrapper hooks
+
+All of these are opt-in; with none set, every route keeps the tailnet gate and bearer / WhoIs auth above.
+
+- **Caller resolution order:** `authenticate(req)` hook (a `Caller` wins, `null` falls through) → `Authorization: Bearer` → WhoIs human → `draugh_key` cookie → `PUBLIC_READER` when `publicRead` allows the route → `401`. WhoIs and cookie callers both get the cross-site write check.
+- **`publicRead` (`DESK_PUBLIC_READ`):** `off` (default); `board` lets anonymous `GET`s reach `/v1/board`, `/v1/cards/:id`, `/a/:id`, `/p/:id`, `/v1/stream`, and `/v1/ws`; `full` lets them reach every `GET` route. The anonymous caller is `public@web`, an agent with only `read`, so writes, `ingest`, `webhooks`, and human-only routes stay `401`/`403`.
+- **`?key=<token>`:** any `GET` carrying a valid enrolled bearer token answers `303` to the same URL without `key`, setting `draugh_key=<token>; Path=<basePath or />; Max-Age=7776000; HttpOnly; SameSite=Lax` (`Secure` when `X-Forwarded-Proto: https`), `Cache-Control: no-store`, and `Referrer-Policy: no-referrer`. An invalid key is `401`.
+- **`basePath` (`DESK_BASE_PATH`):** incoming paths drop the prefix when present; `index.html` gets `/assets/*` rewritten plus `window.__DRAUGH_BASE_PATH__`; permalinks, redirects, and the cookie `Path` use it.
+- **`onEvent(event, boardId)`:** a `makeWorkspaceHandlers` option that sees every published board event after it is logged; a throwing tap never fails the write.
+
+### Embeddable viewer (`web/src/embed.tsx`)
+
+`mountViewer(el, host?)` renders the canvas into a shadow root on `el` and returns `{ unmount() }`. `host` (`web/src/host.ts`) carries `baseUrl`, a `HostRouter` (`get` / `navigate` / `subscribe` over `{ boardId }`), `readonly`, `hideBrand`, `liveTransport: "sse" | "ws"`, `onThemeChange(tokens, { palette })`, and `onReady()`. `pnpm --dir web build` also emits `web/dist-embed/draugh-embed.js`; `examples/embed-host/` mounts it.
 
 ---
 

@@ -48,12 +48,27 @@ const workspaceEvent = (instance: InstanceId, at: string): DeskEvent => ({
   markId: null,
 });
 
+/** Live-feed tap for hosts with their own transport (for example a hibernatable WebSocket Durable Object). */
+export type BoardEventTap = (event: DeskEvent, boardId: BoardId) => void;
+
+export interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
+  /** Sees every published board event after it is logged; a throwing tap never fails the write. */
+  readonly onEvent?: BoardEventTap;
+}
+
+const tapEvent = (tap: BoardEventTap | undefined, event: DeskEvent, boardId: BoardId): Effect.Effect<void> =>
+  tap === undefined ? Effect.void : Effect.ignore(Effect.try(() => tap(event, boardId)));
+
 /** The board's own bus, plus `workspace.updated` on its stream and after every count-changing event. */
-const linkBus = (bus: EventBusShape, signals: PubSub.PubSub<InstanceId>): EventBusShape => ({
+const linkBus = (
+  bus: EventBusShape,
+  signals: PubSub.PubSub<InstanceId>,
+  tap: (event: DeskEvent) => Effect.Effect<void>,
+): EventBusShape => ({
   ...bus,
   publish: (event) =>
     Effect.andThen(
-      bus.publish(event),
+      Effect.tap(bus.publish(event), () => tap(event)),
       COUNT_EVENTS.has(event.type) ? PubSub.publish(signals, event.instance) : Effect.void,
     ),
   subscribe: (since, exclude) =>
@@ -87,7 +102,7 @@ const idsOf = (items: ReadonlyArray<{ readonly id: string }>): ReadonlySet<strin
  * every other board opens its own on first use and closes when deleted or when the caller's scope closes.
  */
 export const makeWorkspaceHandlers = (
-  opts: DeskApiHandlerOptions,
+  opts: WorkspaceHandlerOptions,
 ): Effect.Effect<WorkspaceHandlers, InternalError, DeskPorts | WorkspaceStore | Scope.Scope> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<DeskPorts | WorkspaceStore>();
@@ -111,7 +126,7 @@ export const makeWorkspaceHandlers = (
     const runPromise = Effect.runPromiseWith(context);
     const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(lock.withPermits(1)(effect));
 
-    const bind = (ports: BoardPorts, scope: Scope.Closeable | null): Effect.Effect<OpenBoard> => {
+    const bind = (ports: BoardPorts, scope: Scope.Closeable | null, id: BoardId): Effect.Effect<OpenBoard> => {
       const store: GitBoardStoreShape = {
         ...ports.store,
         snapshot: () =>
@@ -122,7 +137,7 @@ export const makeWorkspaceHandlers = (
       const boardContext = Context.add(
         Context.add(context, GitBoardStore, store),
         EventBus,
-        linkBus(ports.bus, signals),
+        linkBus(ports.bus, signals, (event) => tapEvent(opts.onEvent, event, id)),
       );
       return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts), boardContext), (handlers) => ({
         handlers: {
@@ -138,7 +153,11 @@ export const makeWorkspaceHandlers = (
       }));
     };
 
-    const main = yield* bind({ store: Context.get(context, GitBoardStore), bus: Context.get(context, EventBus) }, null);
+    const main = yield* bind(
+      { store: Context.get(context, GitBoardStore), bus: Context.get(context, EventBus) },
+      null,
+      DEFAULT_BOARD_ID,
+    );
     boards.set(DEFAULT_BOARD_ID, main);
 
     const currentPalette = (): Effect.Effect<Palette, InternalError> =>
@@ -153,7 +172,7 @@ export const makeWorkspaceHandlers = (
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
-      const open = yield* bind(ports, scope);
+      const open = yield* bind(ports, scope, id);
       boards.set(id, open);
       return open;
     });

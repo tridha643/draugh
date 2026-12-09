@@ -82,6 +82,31 @@ curl -sN -H "$H" http://127.0.0.1:4242/v1/stream    # SSE
 `GET /llms.txt` is the agent quickstart, and `GET /guide` is the HTML design guide. The full
 contract is in [docs/api-contract.md](docs/api-contract.md).
 
+## Sharing, embedding & hosting
+
+Draugh stays loopback/tailnet-only and fully authenticated by default. Three opt-in seams let you
+share a board or run it behind a hosted shell:
+
+| Setting | Env / option | Effect |
+|---|---|---|
+| Public read | `DESK_PUBLIC_READ=board\|full` · `publicRead` | Anonymous `GET`s become a read-only viewer. `board` opens `/v1/board`, `/v1/cards/:id`, `/a/:id`, `/p/:id`, `/v1/stream`, and `/v1/ws`; `full` opens every `read` route. Writes, admin, and human-only routes stay `401`/`403`. |
+| Base path | `DESK_BASE_PATH=/u/tri` · `basePath` | Mounts Draugh below an origin root: incoming paths drop the prefix, and `index.html`, permalinks, redirects, and cookies use it. |
+| Auth hook | `authenticate(req) => Caller \| null` | A hosted wrapper resolves its own sessions first; `null` falls through to bearer, `draugh_key` cookie, then WhoIs. |
+| Event tap | `onEvent(event, boardId)` on `makeWorkspaceHandlers` | Every board event, for hosts that run their own live transport. |
+
+Public read only helps clients that can reach the server, so pair it with `DESK_TAILNET_ONLY=false`
+behind a proxy (keep `DESK_HOST` on loopback). Anyone holding an enrolled token can open
+`https://host/?key=<token>` once: Draugh swaps the key for an `HttpOnly; SameSite=Lax` `draugh_key`
+cookie and redirects to the same URL without it. The sandbox port (`:4243`) renders any card id it is
+asked for, so expose it only when its cards may be public too.
+
+- **Permalinks.** `GET /p/:id` is a standalone page around one card's sandboxed render, with
+  OpenGraph and Twitter card tags whose image is `/v1/cards/:id?png=1`.
+- **Embedding.** `web/src/embed.tsx` exports `mountViewer(el, host)`, which renders the canvas
+  inside a shadow root. See [examples/embed-host](examples/embed-host/).
+- **WebSocket feed.** `GET /v1/ws` carries the `/v1/stream` events as JSON text frames, for
+  hosts whose edge prefers WebSockets. The web client picks it with `liveTransport: "ws"`.
+
 ## Architecture
 
 ```mermaid
@@ -90,7 +115,7 @@ flowchart TD
   human["you, in the browser"] -->|"marks, frames, canvas"| server
   server -->|"git commit"| store[".board/ git store"]
   server -->|"card bytes"| sandbox["CSP sandbox :4243 /s/:id"]
-  server -->|"SSE /v1/stream"| canvas["browser canvas"]
+  server -->|"SSE /v1/stream · WS /v1/ws"| canvas["browser canvas"]
   sandbox -->|"iframe, allow-scripts only"| canvas
   canvas --> human
 ```
@@ -119,7 +144,8 @@ flowchart TD
 | `src/ports` | interfaces for the git store, events, auth, capture, hydrator, workspace |
 | `src/control` | card, mark, canvas, ingest and auth use cases |
 | `src/adapters` | `node:http` server and sandbox, MCP, git, events, Chromium capture, FxTwitter |
-| `web/src` | React canvas: engine, primitives, dock, Deep Dive |
+| `web/src` | React canvas: engine, primitives, dock, Deep Dive, `embed.tsx` (`mountViewer`) |
+| `examples/embed-host` | minimal host page that mounts the canvas with `mountViewer` |
 | `docs/` | API contract, implementation plan, README media |
 
 ## Develop
@@ -127,7 +153,7 @@ flowchart TD
 ```sh
 pnpm check            # tsgo, oxlint, oxfmt, fallow + architecture, vitest
 pnpm --dir web test   # canvas engine tests
-pnpm web:check        # web typecheck + production build
+pnpm web:check        # web typecheck + production build (web/dist + web/dist-embed)
 pnpm mutate           # 100% mutation score on changed src/
 ```
 

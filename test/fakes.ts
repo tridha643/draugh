@@ -38,7 +38,7 @@ import {
   type WorkspaceRegistry,
 } from "../src/domain/workspace.ts";
 import type { DeskPorts } from "../src/control/handlers.ts";
-import { makeWorkspaceHandlers } from "../src/control/workspace.ts";
+import { makeWorkspaceHandlers, type BoardEventTap } from "../src/control/workspace.ts";
 
 export const FIXED_NOW = "2026-01-15T10:00:00.000Z";
 
@@ -714,10 +714,14 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
 export const runWorkspace = (
   layer: Layer.Layer<DeskPorts | WorkspaceStore>,
   getHeldConnections: () => number = () => 0,
+  onEvent?: BoardEventTap,
 ): { readonly workspace: WorkspaceHandlers; readonly scope: EffectScope.Closeable } => {
   const scope = Effect.runSync(EffectScope.make());
   const workspace = Effect.runSync(
-    makeWorkspaceHandlers({ getHeldConnections }).pipe(EffectScope.provide(scope), Effect.provide(layer)),
+    makeWorkspaceHandlers({ getHeldConnections, ...(onEvent === undefined ? {} : { onEvent }) }).pipe(
+      EffectScope.provide(scope),
+      Effect.provide(layer),
+    ),
   );
   return { workspace, scope };
 };

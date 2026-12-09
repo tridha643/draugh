@@ -1,22 +1,37 @@
-import { pierreDark, pierreLight } from "@pierre/highlights";
-import { preloadPatchFile } from "@pierre/diffs/ssr";
-import { createHighlightsPlugin } from "@pierre/words/highlights";
-import { createHtmlRenderer } from "@pierre/words/html";
-import { createMermaidPlugin } from "@pierre/words/mermaid";
-import { render as renderMermaid } from "pele";
 import { escapeHtml } from "../../domain/views.ts";
+
+/** Runs `load` on first call and hands every later caller the same promise. */
+export const lazy = <A>(load: () => Promise<A>): (() => Promise<A>) => {
+  let pending: Promise<A> | null = null;
+  return () => {
+    pending ??= load();
+    return pending;
+  };
+};
+
+/**
+ * The Markdown stack (`@pierre/words`, `@pierre/highlights`, Pele) loads on the first `md` card render, so a
+ * board that only serves HTML, image, and X-post cards never pays its boot memory or startup time.
+ */
+const loadMarkdownStack = lazy(async () => {
+  const [highlights, wordsHighlights, wordsHtml, wordsMermaid, pele] = await Promise.all([
+    import("@pierre/highlights"),
+    import("@pierre/words/highlights"),
+    import("@pierre/words/html"),
+    import("@pierre/words/mermaid"),
+    import("pele"),
+  ]);
+  return { highlights, wordsHighlights, wordsHtml, wordsMermaid, pele };
+});
+
+/** `@pierre/diffs` server rendering loads on the first `diff` card render. */
+const loadDiffStack = lazy(() => import("@pierre/diffs/ssr"));
 
 /** Card typography: prose, inline code, fenced code, diagrams, and diff lines all share one sans stack. */
 export const CARD_FONT = '"Instrument Sans", "Geist", system-ui, sans-serif';
 
 export const CARD_FONT_LINK =
   '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap">';
-
-/**
- * `@pierre/highlights` token colors as `--hls-light` / `--hls-dark` per span; CSS picks one with `light-dark()`,
- * so the live `desk:palette` swap (which flips `color-scheme`) recolors code without a re-render.
- */
-const HIGHLIGHT_THEMES = { themes: { light: pierreLight, dark: pierreDark }, defaultColor: false } as const;
 
 const SAFE_IMAGE_RE = /^(?:https:\/\/|\/a\/)/i;
 
@@ -26,14 +41,26 @@ const imageUrl = (url: string, mainOrigin: string): string | null => {
   return url.startsWith("/a/") ? `${mainOrigin}${url}` : url;
 };
 
-const markdownRenderer = (mainOrigin: string) =>
-  createHtmlRenderer({
+type MarkdownStack = Awaited<ReturnType<typeof loadMarkdownStack>>;
+
+/**
+ * `@pierre/highlights` token colors as `--hls-light` / `--hls-dark` per span; CSS picks one with `light-dark()`,
+ * so the live `desk:palette` swap (which flips `color-scheme`) recolors code without a re-render.
+ */
+const markdownRenderer = (
+  { highlights, wordsHighlights, wordsHtml, wordsMermaid, pele }: MarkdownStack,
+  mainOrigin: string,
+) =>
+  wordsHtml.createHtmlRenderer({
     controls: false,
     lineNumbers: false,
     idPrefix: "desk-md-",
     plugins: {
-      code: createHighlightsPlugin(HIGHLIGHT_THEMES),
-      mermaid: createMermaidPlugin({ render: renderMermaid }, { fontFamily: CARD_FONT }),
+      code: wordsHighlights.createHighlightsPlugin({
+        themes: { light: highlights.pierreLight, dark: highlights.pierreDark },
+        defaultColor: false,
+      }),
+      mermaid: wordsMermaid.createMermaidPlugin({ render: pele.render }, { fontFamily: CARD_FONT }),
     },
     urlTransform: (url, key) => (key === "src" ? imageUrl(url, mainOrigin) : url),
   });
@@ -43,8 +70,8 @@ const markdownRenderer = (mainOrigin: string) =>
  * code is tokenized by `@pierre/highlights`, and ```` ```mermaid ```` fences become Pele SVG (invalid
  * diagrams fall back to a code block). A complete render releases its live highlighter itself.
  */
-export const renderMarkdownCard = (markdown: string, mainOrigin: string): string =>
-  `<article class="desk-md">${markdownRenderer(mainOrigin).render(markdown, false).html}</article>`;
+export const renderMarkdownCard = async (markdown: string, mainOrigin: string): Promise<string> =>
+  `<article class="desk-md">${markdownRenderer(await loadMarkdownStack(), mainOrigin).render(markdown, false).html}</article>`;
 
 const DIFF_OPTIONS = {
   preferredHighlighter: "highlights",
@@ -65,6 +92,7 @@ const plainDiff = (patch: string): string => `<pre class="desk-text desk-diff__r
  * that parses to no files, or fails to render, shows as escaped text.
  */
 export const renderDiffCard = async (patch: string): Promise<string> => {
+  const { preloadPatchFile } = await loadDiffStack();
   const files = await preloadPatchFile({ patch, options: DIFF_OPTIONS }).catch(() => []);
   const body = files.length === 0 ? plainDiff(patch) : files.map((file) => diffFile(file.prerenderedHTML)).join("");
   return `<section class="desk-diff">${body}</section>`;

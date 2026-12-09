@@ -17,6 +17,7 @@ import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, u
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
+import { activeHost, applyPalette, notifyReady, type LiveTransport } from "./host";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type Mark, type Palette, type SectionAnchor } from "./types";
 
@@ -87,8 +88,14 @@ export function useBoardState(
   onWorkspaceChange?: () => void,
   workspacePalette?: Palette | null,
   onPaletteChange?: (palette: Palette) => void,
+  liveTransport: LiveTransport = activeHost().liveTransport ?? "sse",
 ) {
-  const client = useMemo(() => new DeskClient(undefined, boardId), [boardId]);
+  const client = useMemo(() => {
+    const next = new DeskClient(undefined, boardId);
+    next.readonly = activeHost().readonly === true;
+    return next;
+  }, [boardId]);
+  const [readonly, setReadonly] = useState(() => activeHost().readonly === true);
   const [history, setHistoryState] = useState<History<Board>>(() => createHistory(EMPTY));
   const historyRef = useRef(history);
   const [draft, setDraftState] = useState<Board | null>(null);
@@ -365,6 +372,8 @@ export function useBoardState(
     setHistory(createHistory(resolveBindings(result.board)));
     syncedCanvasRef.current = canvasKey(result.board);
     if (result.palette) setPaletteState(result.palette);
+    setReadonly(result.readonly);
+    notifyReady();
     return result;
   }, [client, setHistory]);
 
@@ -473,20 +482,20 @@ export function useBoardState(
     void reload().then(({ board }) => {
       if (!alive) return;
       loadedRef.current(board);
-      stop = client.subscribe(board.seq, onEvent, setStatus, onReconnect);
+      stop = client.subscribe(board.seq, onEvent, setStatus, onReconnect, liveTransport);
     });
     return () => {
       alive = false;
       stop();
     };
-  }, [client, onEvent, onReconnect, reload]);
+  }, [client, onEvent, onReconnect, reload, liveTransport]);
 
   useEffect(() => {
     if (workspacePalette) setPaletteState(workspacePalette);
   }, [workspacePalette]);
 
   useEffect(() => {
-    document.documentElement.dataset.palette = palette;
+    applyPalette(palette);
     postPalette(palette);
     try {
       localStorage.setItem(PALETTE_KEY, palette);
@@ -579,6 +588,8 @@ export function useBoardState(
     palette,
     choosePalette,
     status,
+    /** Public-read visitors and read-only embeds: no edit chrome, and the client drops every write. */
+    readonly,
     agentWrites,
     syncNote,
     /** POST a local note immediately, even before it has text. */

@@ -1,6 +1,7 @@
 node_modules/
 web/node_modules/
 web/dist/
+web/dist-embed/
 .fallow/
 .board/
 data/

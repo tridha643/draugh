@@ -232,6 +232,8 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
     webDistDir: env.webDistDir,
     tailnetOnly: env.tailnetOnly,
     sandboxOrigin: urls.sandbox,
+    publicRead: env.publicRead,
+    basePath: env.basePath,
   });
   held.count = desk.getHeldConnections;
   const sandbox = createSandboxServer({

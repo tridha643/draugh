@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
+import { paletteTarget } from "../host";
 import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
 import { cardPngUrl, sandboxUrl } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
@@ -157,7 +158,7 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    const domPalette = (typeof document !== "undefined" ? (document.documentElement.dataset.palette as Palette | undefined) : undefined) ?? currentPalette;
+    const domPalette = (typeof document !== "undefined" ? (paletteTarget().dataset.palette as Palette | undefined) : undefined) ?? currentPalette;
     const source = frameSource(card, domPalette);
     if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
     else if (source.src) frame.src = source.src;

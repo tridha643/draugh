@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_X_PROFILE_DIR, decodeDeskEnv, isTailnetOrLoopbackIp } from "./env.ts";
+import { DEFAULT_X_PROFILE_DIR, decodeDeskEnv, isTailnetOrLoopbackIp, normalizeBasePath } from "./env.ts";
 
 describe("domain/env", () => {
   it("defaults to loopback on 4242 with the sandbox on 4243 and tailnet-only access", () => {
@@ -11,6 +11,8 @@ describe("domain/env", () => {
       tailnetOnly: true,
       webDistDir: "/srv/desk/web/dist",
       xProfileDir: null,
+      publicRead: "off",
+      basePath: "",
     });
   });
 
@@ -32,6 +34,8 @@ describe("domain/env", () => {
         DESK_TAILNET_ONLY: "0",
         DESK_WEB_DIST_DIR: "/opt/web",
         DESK_X_PROFILE_DIR: "/opt/x",
+        DESK_PUBLIC_READ: "board",
+        DESK_BASE_PATH: "draugh/",
       },
       "/srv/desk",
     );
@@ -43,7 +47,10 @@ describe("domain/env", () => {
       tailnetOnly: false,
       webDistDir: "/opt/web",
       xProfileDir: "/opt/x",
+      publicRead: "board",
+      basePath: "/draugh",
     });
+    expect(decodeDeskEnv({ DESK_PUBLIC_READ: "full" }, "/").publicRead).toBe("full");
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "1" }, "/").tailnetOnly).toBe(true);
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "true" }, "/").tailnetOnly).toBe(true);
     expect(decodeDeskEnv({ DESK_TAILNET_ONLY: "false" }, "/").tailnetOnly).toBe(false);
@@ -58,6 +65,7 @@ describe("domain/env", () => {
     expect(() => decodeDeskEnv({ DESK_PORT: "42.5" }, "/")).toThrow();
     expect(() => decodeDeskEnv({ DESK_SANDBOX_PORT: "http" }, "/")).toThrow();
     expect(() => decodeDeskEnv({ DESK_TAILNET_ONLY: "yes" }, "/")).toThrow();
+    expect(() => decodeDeskEnv({ DESK_PUBLIC_READ: "all" }, "/")).toThrow();
     expect(decodeDeskEnv({ DESK_PORT: "65535" }, "/").port).toBe(65_535);
     expect(decodeDeskEnv({ DESK_PORT: "1" }, "/").port).toBe(1);
   });
@@ -87,5 +95,14 @@ describe("domain/env", () => {
     ]) {
       expect(isTailnetOrLoopbackIp(ip)).toBe(false);
     }
+  });
+
+  it("normalizes a public base path to one leading slash and no trailing slash", () => {
+    expect(normalizeBasePath(undefined)).toBe("");
+    expect(normalizeBasePath("")).toBe("");
+    expect(normalizeBasePath("/")).toBe("");
+    expect(normalizeBasePath(" // ")).toBe("");
+    expect(normalizeBasePath("/u/tri")).toBe("/u/tri");
+    expect(normalizeBasePath(" u/tri// ")).toBe("/u/tri");
   });
 });

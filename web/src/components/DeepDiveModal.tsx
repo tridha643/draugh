@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
 import { createPortal } from "react-dom";
+import { portalTarget } from "../host";
 import { parseBridgeMessage, runBridgeMessage } from "../engine/bridge";
 import { sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
@@ -527,5 +528,5 @@ export const DeepDiveModal = memo(function DeepDiveModal({
       </div>
     </div>
   );
-  return typeof document === "undefined" ? modal : createPortal(modal, document.body);
+  return typeof document === "undefined" ? modal : createPortal(modal, portalTarget());
 });

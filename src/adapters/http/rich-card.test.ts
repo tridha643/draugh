@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { CARD_FONT, RICH_CARD_CSS, renderDiffCard, renderMarkdownCard } from "./rich-card.ts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { CARD_FONT, RICH_CARD_CSS, lazy, renderDiffCard, renderMarkdownCard } from "./rich-card.ts";
 
 const MAIN = "http://127.0.0.1:4242";
 
@@ -29,7 +29,10 @@ flowchart TD
 `;
 
 describe("adapters/http/rich-card renderMarkdownCard", () => {
-  const html = renderMarkdownCard(DOC, MAIN);
+  let html = "";
+  beforeAll(async () => {
+    html = await renderMarkdownCard(DOC, MAIN);
+  });
 
   it("renders GFM structure inside the desk-md article", () => {
     expect(html.startsWith('<article class="desk-md">')).toBe(true);
@@ -50,38 +53,38 @@ describe("adapters/http/rich-card renderMarkdownCard", () => {
     expect(html).not.toContain('data-markdown="line-numbers"');
   });
 
-  it("renders mermaid fences as Pele SVG and keeps invalid diagrams as code", () => {
+  it("renders mermaid fences as Pele SVG and keeps invalid diagrams as code", async () => {
     expect(html).toMatch(/<div data-markdown="mermaid"><svg [^>]*class="pele pele-flowchart"/);
     expect(html).toContain(">Sketch</text>");
-    const broken = renderMarkdownCard("```mermaid\nnot a diagram ((\n```\n", MAIN);
+    const broken = await renderMarkdownCard("```mermaid\nnot a diagram ((\n```\n", MAIN);
     expect(broken).not.toContain("<svg");
     expect(broken).toContain('class="language-mermaid"');
     expect(broken).toContain("a diagram </span>");
   });
 
-  it("drops raw HTML and unsafe URLs", () => {
-    const evil = renderMarkdownCard(
+  it("drops raw HTML and unsafe URLs", async () => {
+    const evil = await renderMarkdownCard(
       '<script>alert(1)</script>\n\n<img src=x onerror="alert(2)">\n\n[x](javascript:alert(3)) ![i](http://plain.example/a.png)',
       MAIN,
     );
     expect(evil).not.toMatch(/<script|onerror|javascript:|<img src="x"|http:\/\/plain/);
   });
 
-  it("serves /a/ images from the main origin and keeps https images", () => {
-    const imgs = renderMarkdownCard("![a](/a/abc123) ![b](https://cdn.example/b.png)", MAIN);
+  it("serves /a/ images from the main origin and keeps https images", async () => {
+    const imgs = await renderMarkdownCard("![a](/a/abc123) ![b](https://cdn.example/b.png)", MAIN);
     expect(imgs).toContain(`src="${MAIN}/a/abc123"`);
     expect(imgs).toContain('src="https://cdn.example/b.png"');
-    const sneaky = renderMarkdownCard(
+    const sneaky = await renderMarkdownCard(
       "![c](http://plain.example/a/b.png) ![d](http://plain.example/https://x.png)",
       MAIN,
     );
     expect(sneaky).not.toContain("plain.example");
   });
 
-  it("renders finished Markdown literally and prefixes footnote ids", () => {
-    const html = renderMarkdownCard("a **b\n\nNote[^1]\n\n[^1]: foot", MAIN);
+  it("renders finished Markdown literally and prefixes footnote ids", async () => {
+    const html = await renderMarkdownCard("a **b\n\nNote[^1]\n\n[^1]: foot", MAIN);
     expect(html).toContain("a **b</p>");
-    expect(renderMarkdownCard("trailing **open", MAIN)).toContain("trailing **open</p>");
+    expect(await renderMarkdownCard("trailing **open", MAIN)).toContain("trailing **open</p>");
     expect(html).toContain('href="#desk-md-fn-1"');
     expect(html).toContain('id="desk-md-fn-1"');
   });
@@ -143,7 +146,7 @@ describe("adapters/http/rich-card RICH_CARD_CSS", () => {
     expect(RICH_CARD_CSS).toContain("color:light-dark(var(--hls-light,inherit),var(--hls-dark,inherit))");
   });
 
-  it("scales Mermaid SVGs into the card and knocks edge strokes out behind edge labels", () => {
+  it("scales Mermaid SVGs into the card and knocks edge strokes out behind edge labels", async () => {
     expect(RICH_CARD_CSS).toContain(
       ".desk-md [data-markdown=mermaid] svg{display:block;min-width:0;max-width:100%;height:auto}",
     );
@@ -152,7 +155,23 @@ describe("adapters/http/rich-card RICH_CARD_CSS", () => {
       ".pele-edge-label text{paint-order:stroke;stroke:var(--desk-ground);stroke-width:6px;stroke-linejoin:round}",
     );
     // The selectors above must hit Pele's real markup: label groups holding a pill rect and its text.
-    const html = renderMarkdownCard("```mermaid\nflowchart TD\n  A -->|yes| B\n```\n", "http://main");
+    const html = await renderMarkdownCard("```mermaid\nflowchart TD\n  A -->|yes| B\n```\n", "http://main");
     expect(html).toMatch(/<g class="pele-edge-label"[^>]*><rect [^>]*\/><text [^>]*>yes<\/text><\/g>/);
+  });
+});
+
+describe("adapters/http/rich-card lazy", () => {
+  it("runs the loader once, on first use, and shares its promise", async () => {
+    let calls = 0;
+    const load = lazy(async () => {
+      calls += 1;
+      return calls;
+    });
+    expect(calls).toBe(0);
+    const first = load();
+    expect(load()).toBe(first);
+    expect(await first).toBe(1);
+    expect(await load()).toBe(1);
+    expect(calls).toBe(1);
   });
 });

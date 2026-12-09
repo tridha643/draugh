@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
 import { Effect, Layer } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   iid,
   makeCard,
@@ -29,7 +29,9 @@ import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions }
 const SANDBOX_ORIGIN = "http://127.0.0.1:4243";
 const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
 
-interface HarnessOptions extends Partial<Pick<DeskHttpServerOptions, "assetsDir" | "webDistDir" | "tailnetOnly">> {
+interface HarnessOptions extends Partial<
+  Pick<DeskHttpServerOptions, "assetsDir" | "webDistDir" | "tailnetOnly" | "publicRead" | "basePath" | "authenticate">
+> {
   readonly cards?: ReadonlyArray<CardRecord>;
   readonly marks?: ReadonlyArray<MarkRecord>;
   readonly humans?: ReadonlyMap<string, ReturnType<typeof iid>>;
@@ -49,33 +51,33 @@ afterEach(async () => {
   );
 });
 
-const harness = async (opts: HarnessOptions = {}) => {
+const harness = async ({ cards = [], marks = [], humans = LOOPBACK_HUMAN, ...serverOpts }: HarnessOptions = {}) => {
   const bus = makeFakeEventBus();
   const workspaceStore = makeFakeWorkspaceStore();
   const layer = Layer.mergeAll(
-    makeFakeGitStore({ cards: opts.cards ?? [], marks: opts.marks ?? [] }).layer,
+    makeFakeGitStore({ cards, marks }).layer,
     makeFakeCapture().layer,
     bus.layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
-    makeFakeAuthStore(opts.humans ?? LOOPBACK_HUMAN).layer,
+    makeFakeAuthStore(humans).layer,
     workspaceStore.layer,
   );
   const held = { count: () => 0 };
   const { workspace } = runWorkspace(layer, () => held.count());
+  const auth = Effect.runSync(Effect.provide(makeAuthHandlers, layer));
   const desk: DeskHttpServer = createDeskHttpServer({
     workspace,
-    auth: Effect.runSync(Effect.provide(makeAuthHandlers, layer)),
-    tailnetOnly: opts.tailnetOnly ?? true,
+    auth,
+    tailnetOnly: true,
     sandboxOrigin: SANDBOX_ORIGIN,
     heartbeatMs: 20,
-    ...(opts.assetsDir === undefined ? {} : { assetsDir: opts.assetsDir }),
-    ...(opts.webDistDir === undefined ? {} : { webDistDir: opts.webDistDir }),
+    ...serverOpts,
   });
   held.count = desk.getHeldConnections;
   listening.push(desk.server);
   await new Promise<void>((done) => desk.server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(desk.server.address() as AddressInfo).port}`;
-  return { base, desk, bus, workspaceStore };
+  return { base, desk, bus, workspaceStore, workspace, auth };
 };
 
 interface CallInit extends RequestInit {
@@ -149,6 +151,27 @@ const rawFrom = async (server: Server, remoteAddress: string, path: string): Pro
   server.emit("connection", socket);
   client.setEncoding("utf8");
   client.write(`GET ${path} HTTP/1.1\r\nHost: desk\r\nConnection: close\r\n\r\n`);
+  let raw = "";
+  for await (const chunk of client) raw += String(chunk);
+  return raw;
+};
+
+/** Raw request with any method and headers over an in-memory socket that reports `remoteAddress`. */
+const rawRequest = async (
+  server: Server,
+  remoteAddress: string,
+  method: string,
+  path: string,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<string> => {
+  const [socket, client] = duplexPair();
+  Object.defineProperty(socket, "remoteAddress", { value: remoteAddress });
+  server.emit("connection", socket);
+  client.setEncoding("utf8");
+  const lines = Object.entries(headers)
+    .map(([name, value]) => `${name}: ${value}\r\n`)
+    .join("");
+  client.write(`${method} ${path} HTTP/1.1\r\nHost: desk\r\n${lines}Content-Length: 0\r\nConnection: close\r\n\r\n`);
   let raw = "";
   for await (const chunk of client) raw += String(chunk);
   return raw;
@@ -1294,5 +1317,425 @@ describe("adapters/http/server workspace and boards", () => {
     await reader?.cancel();
     expect(text).toContain("\n\nevent: workspace.updated\ndata: ");
     expect(text).not.toContain("id: 0");
+  });
+});
+
+// ── public read, ?key= cookies, auth hook, base path, permalinks ────────────
+
+const KEY_COOKIE_ATTRS = "Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax";
+
+describe("adapters/http/server publicRead", () => {
+  const cards = [makeCard("plan", { title: "Plan" })];
+
+  it("keeps every route behind auth by default", async () => {
+    const { base } = await harness({ humans: new Map(), cards });
+    expect((await call(base, "/v1/board")).status).toBe(401);
+    expect((await call(base, "/p/plan")).status).toBe(401);
+  });
+
+  it("serves board, card, asset, permalink, and stream reads anonymously in board mode, read-only", async () => {
+    const { base } = await harness({ humans: new Map(), cards, publicRead: "board" });
+    const board = await bodyAs<BoardBody & { readonly readonly?: boolean }>(await call(base, "/v1/board"));
+    expect(board.readonly).toBe(true);
+    expect(board.cards).toHaveLength(1);
+    expect((await call(base, "/v1/cards/plan")).status).toBe(200);
+    expect((await call(base, "/p/plan")).status).toBe(200);
+    expect((await call(base, "/a/missing.png")).status).toBe(404);
+    expect(await readUntil(await call(base, "/v1/stream?since=0"), ": connected")).toContain("retry: 3000");
+    expect((await call(base, "/v1/workspace")).status).toBe(401);
+    expect((await call(base, "/v1/marks")).status).toBe(401);
+    expect((await call(base, "/v1/test-card", { method: "POST" })).status).toBe(401);
+    expect((await call(base, "/v1/viewport/focus", { method: "POST", json: { cardId: "plan" } })).status).toBe(401);
+    expect((await call(base, "/v1/board/palette", { method: "PUT", json: { palette: "light" } })).status).toBe(401);
+  });
+
+  it("serves every read GET in full mode but keeps human-only and write routes closed", async () => {
+    const { base } = await harness({ humans: new Map(), cards, publicRead: "full" });
+    expect((await call(base, "/v1/workspace")).status).toBe(200);
+    expect((await call(base, "/v1/marks")).status).toBe(200);
+    expect((await call(base, "/auth/grants")).status).toBe(403);
+    expect((await call(base, "/v1/test-card", { method: "POST" })).status).toBe(401);
+    expect((await call(base, "/v1/cards/plan", { token: "forged" })).status).toBe(401);
+  });
+
+  it("flags read-only callers on GET /v1/board and leaves writers unflagged", async () => {
+    const { base } = await harness({ cards });
+    const reader = await enrollAgent(base, ["read"]);
+    expect(await body(await call(base, "/v1/board?since=0", { token: reader }))).toMatchObject({ readonly: true });
+    expect(await body(await call(base, "/v1/board", { token: reader }))).toMatchObject({ readonly: true });
+    expect(await body(await call(base, "/v1/board"))).not.toHaveProperty("readonly");
+  });
+});
+
+describe("adapters/http/server ?key= cookie sessions", () => {
+  it("trades a valid ?key= token for an HttpOnly cookie and redirects without the key", async () => {
+    const { base } = await harness();
+    const token = await enrollAgent(base, ["read", "write"]);
+    const res = await call(base, `/v1/board?x=1&key=${token}`, { redirect: "manual" });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/v1/board?x=1");
+    expect(res.headers.get("set-cookie")).toBe(`draugh_key=${token}; ${KEY_COOKIE_ATTRS}`);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    const secure = await call(base, `/?key=${token}`, {
+      redirect: "manual",
+      headers: { "x-forwarded-proto": "https" },
+    });
+    expect(secure.headers.get("location")).toBe("/");
+    expect(secure.headers.get("set-cookie")).toBe(`draugh_key=${token}; ${KEY_COOKIE_ATTRS}; Secure`);
+  });
+
+  it("rejects a bad ?key= and leaves non-GET requests to normal auth", async () => {
+    const { base } = await harness({ humans: new Map() });
+    const bad = await call(base, "/v1/board?key=forged", { redirect: "manual" });
+    expect(bad.status).toBe(401);
+    expect((await bodyAs<ErrorBody>(bad)).error.message).toBe("invalid or revoked ?key= token");
+    const post = await call(base, "/v1/test-card?key=forged", { method: "POST" });
+    expect(post.status).toBe(401);
+    expect((await bodyAs<ErrorBody>(post)).error.message).toContain("missing bearer token");
+    expect((await call(base, "/v1/board?x=1", { redirect: "manual" })).status).toBe(401);
+    const crossSite = await call(base, "/v1/test-card", {
+      method: "POST",
+      headers: { origin: "https://evil.example" },
+    });
+    expect(crossSite.status).toBe(401);
+  });
+
+  it("stops at the redirect instead of also authenticating and running the route", async () => {
+    const consulted: Array<string | undefined> = [];
+    const { base } = await harness({
+      authenticate: async (req) => {
+        consulted.push(req.url);
+        return null;
+      },
+    });
+    const token = await enrollAgent(base, ["read"]);
+    consulted.length = 0;
+    expect((await call(base, `/v1/board?key=${token}`, { redirect: "manual" })).status).toBe(303);
+    expect(consulted).toEqual([]);
+  });
+
+  it("prefers a WhoIs human over a cookie token", async () => {
+    const { base } = await harness();
+    const reader = await enrollAgent(base, ["read"]);
+    const palette = await call(base, "/v1/palette", {
+      method: "PUT",
+      json: { palette: "black" },
+      headers: { cookie: `draugh_key=${reader}` },
+    });
+    expect(palette.status).toBe(200);
+  });
+
+  it("uses a valid cookie token as the caller and applies the cross-site check to it", async () => {
+    const { base, desk } = await harness({ humans: new Map([["127.0.0.1", iid("tri@mac")]]) });
+    const token = await enrollAgent(base, ["read", "write"]);
+    const outsider = await rawRequest(desk.server, "203.0.113.9", "GET", "/v1/board", {
+      cookie: `draugh_key=${token}`,
+    });
+    expect(outsider).toMatch(/^HTTP\/1\.1 401 /);
+    const cookie = { cookie: `draugh_key=${token}` };
+    const fromTailnet = await rawRequest(desk.server, "100.101.102.103", "GET", "/v1/board", cookie);
+    expect(fromTailnet).toMatch(/^HTTP\/1\.1 200 /);
+    const crossSite = await rawRequest(desk.server, "100.101.102.103", "POST", "/v1/test-card", {
+      ...cookie,
+      origin: "https://evil.example",
+    });
+    expect(crossSite).toMatch(/^HTTP\/1\.1 403 /);
+    const sameSite = await rawRequest(desk.server, "100.101.102.103", "POST", "/v1/test-card", {
+      ...cookie,
+      origin: "http://desk",
+    });
+    expect(sameSite).toMatch(/^HTTP\/1\.1 200 /);
+    const forged = await rawRequest(desk.server, "100.101.102.103", "GET", "/v1/board", {
+      cookie: "draugh_key=forged",
+    });
+    expect(forged).toMatch(/^HTTP\/1\.1 401 /);
+  });
+});
+
+describe("adapters/http/server authenticate hook", () => {
+  const edgeUser = { kind: "human", instance: iid("edge@cloud"), scopes: new Set<Scope>(["read", "write"]) } as const;
+
+  it("lets the hook's caller win and falls through to built-in auth on null", async () => {
+    const { base } = await harness({
+      humans: new Map(),
+      authenticate: async (req) => (req.headers["x-edge-user"] === "tri" ? edgeUser : null),
+    });
+    expect((await call(base, "/v1/board", { headers: { "x-edge-user": "tri" } })).status).toBe(200);
+    expect((await call(base, "/v1/board", { headers: { "x-edge-user": "tri" }, token: "forged" })).status).toBe(200);
+    expect((await call(base, "/v1/board")).status).toBe(401);
+    const forged = await call(base, "/v1/board", { token: "forged" });
+    expect(forged.status).toBe(401);
+    expect((await bodyAs<ErrorBody>(forged)).error.message).toBe("invalid or revoked bearer token; enroll again");
+    const human = await harness({ authenticate: async () => null });
+    expect((await call(human.base, "/v1/board")).status).toBe(200);
+  });
+});
+
+describe("adapters/http/server basePath", () => {
+  const webDistDir = mkdtempSync(join(tmpdir(), "desk-web-base-"));
+  mkdirSync(join(webDistDir, "assets"));
+  writeFileSync(join(webDistDir, "index.html"), '<head><script src="/assets/app.js"></script></head>');
+  writeFileSync(join(webDistDir, "assets", "app.js"), 'x="/assets/y"</head>');
+
+  it("routes with or without the prefix and points index.html at it", async () => {
+    const { base } = await harness({ basePath: "u/tri/", webDistDir });
+    expect((await call(base, "/u/tri/health")).status).toBe(200);
+    expect((await call(base, "/health")).status).toBe(200);
+    expect(await (await call(base, "/u/tri")).text()).toBe(
+      '<head><script src="/u/tri/assets/app.js"></script>' +
+        '<script>window.__DRAUGH_BASE_PATH__="/u/tri";</script></head>',
+    );
+    expect(await (await call(base, "/u/tri/assets/app.js")).text()).toBe('x="/assets/y"</head>');
+    const token = await enrollAgent(base, ["read"]);
+    const res = await call(base, `/u/tri/v1/board?key=${token}`, { redirect: "manual" });
+    expect(res.headers.get("location")).toBe("/u/tri/v1/board");
+    expect(res.headers.get("set-cookie")).toContain("; Path=/u/tri;");
+  });
+
+  it("leaves index.html untouched at the origin root", async () => {
+    const { base } = await harness({ webDistDir });
+    expect(await (await call(base, "/")).text()).toBe('<head><script src="/assets/app.js"></script></head>');
+  });
+
+  it("strips the prefix from absolute-form request targets", async () => {
+    const { desk } = await harness({ basePath: "/u/tri" });
+    expect(await rawRequest(desk.server, "127.0.0.1", "GET", "http://desk/u/tri/health")).toMatch(/^HTTP\/1\.1 200 /);
+  });
+});
+
+describe("adapters/http/server /p/:id permalinks", () => {
+  const cards = [makeCard("plan", { title: "Plan <v2>" })];
+
+  it("renders a standalone page with OpenGraph and Twitter tags around the sandboxed card", async () => {
+    const { base } = await harness({ cards });
+    const res = await call(base, "/p/plan");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(res.headers.get("content-security-policy")).toBe(
+      `default-src 'none'; style-src 'unsafe-inline'; frame-src ${SANDBOX_ORIGIN}; base-uri 'none'; form-action 'none'`,
+    );
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    const html = await res.text();
+    expect(html).toContain("<title>Plan &lt;v2&gt; · Draugh</title>");
+    expect(html).toContain(`<meta property="og:image" content="${base}/v1/cards/plan?png=1">`);
+    expect(html).toContain('<meta property="og:description" content="Draugh html card">');
+    expect(html).toContain(`<iframe src="${SANDBOX_ORIGIN}/s/plan"`);
+    expect((await call(base, "/p/missing")).status).toBe(404);
+    expect((await call(base, "/p/Bad%20Id")).status).toBe(400);
+  });
+
+  it("uses the forwarded origin, the base path, and the board scope", async () => {
+    const { base } = await harness({ cards, basePath: "/u/tri" });
+    await call(base, "/v1/boards", { method: "POST", json: { projectId: "default", name: "Side" } });
+    await call(base, "/v1/cards/note?board=side", {
+      method: "PUT",
+      headers: { "if-none-match": "*", "idempotency-key": "side-note" },
+      json: { kind: "md", content: "# side" },
+    });
+    const html = await (
+      await call(base, "/u/tri/p/note?board=side", {
+        headers: { "x-forwarded-proto": "https", "x-forwarded-host": "desk.example" },
+      })
+    ).text();
+    expect(html).toContain('<link rel="canonical" href="https://desk.example/u/tri/p/note?board=side">');
+    expect(html).toContain(`<iframe src="${SANDBOX_ORIGIN}/s/note?board=side"`);
+  });
+});
+
+// ── WebSocket live transport ────────────────────────────────────────────────
+
+const WS_KEY = "dGhlIHNhbXBsZSBub25jZQ==";
+const WS_HEADERS: Readonly<Record<string, string>> = {
+  upgrade: "websocket",
+  connection: "Upgrade",
+  "sec-websocket-key": WS_KEY,
+  "sec-websocket-version": "13",
+};
+
+/** Opens a raw upgrade over an in-memory socket; reads until `done` says enough or the server hangs up. */
+const rawUpgrade = async (
+  server: Server,
+  path: string,
+  opts: {
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly remoteAddress?: string;
+    readonly done?: (raw: Buffer, client: ReturnType<typeof duplexPair>[1]) => boolean;
+    readonly onSocket?: (socket: ReturnType<typeof duplexPair>[0]) => void;
+  } = {},
+): Promise<string> => {
+  const [socket, client] = duplexPair();
+  Object.defineProperty(socket, "remoteAddress", { value: opts.remoteAddress ?? "127.0.0.1" });
+  server.emit("connection", socket);
+  opts.onSocket?.(socket);
+  const headers = Object.entries(opts.headers ?? WS_HEADERS)
+    .map(([name, value]) => `${name}: ${value}\r\n`)
+    .join("");
+  client.write(`GET ${path} HTTP/1.1\r\nHost: desk\r\n${headers}\r\n`);
+  let raw = Buffer.alloc(0);
+  for await (const chunk of client) {
+    raw = Buffer.concat([raw, Buffer.from(chunk as Uint8Array)]);
+    if (opts.done?.(raw, client) === true) break;
+  }
+  return raw.toString("latin1");
+};
+
+const openWs = async (url: string) => {
+  const ws = new WebSocket(url);
+  const messages: Array<unknown> = [];
+  const waiters: Array<() => void> = [];
+  ws.addEventListener("message", (event) => {
+    messages.push(JSON.parse(String(event.data)));
+    for (const wake of waiters.splice(0)) wake();
+  });
+  await new Promise<void>((done, fail) => {
+    ws.addEventListener("open", () => done());
+    ws.addEventListener("error", () => fail(new Error("websocket failed")));
+  });
+  const closed = new Promise<void>((done) => ws.addEventListener("close", () => done()));
+  const waitFor = async (count: number): Promise<ReadonlyArray<unknown>> => {
+    while (messages.length < count) await new Promise<void>((wake) => waiters.push(wake));
+    return messages;
+  };
+  return { ws, waitFor, closed };
+};
+
+describe("adapters/http/server /v1/ws", () => {
+  it("replays the backlog and streams live events as JSON text frames, holding one slot until close", async () => {
+    const { base, bus, desk } = await harness();
+    Effect.runSync(bus.shape.publish(makeEvent(5)));
+    const { ws, waitFor, closed } = await openWs(`${base.replace("http", "ws")}/v1/ws?since=0`);
+    expect(await waitFor(1)).toEqual([makeEvent(5)]);
+    expect(desk.getHeldConnections()).toBe(1);
+    Effect.runSync(bus.shape.publish(makeEvent(9, { type: "card.placed" })));
+    expect((await waitFor(2))[1]).toEqual(makeEvent(9, { type: "card.placed" }));
+    ws.close();
+    await closed;
+    await vi.waitFor(() => expect(desk.getHeldConnections()).toBe(0));
+  });
+
+  it("answers the handshake, pings as a heartbeat, and resumes from ?since=", async () => {
+    const { desk, bus } = await harness();
+    Effect.runSync(bus.shape.publish(makeEvent(5)));
+    Effect.runSync(bus.shape.publish(makeEvent(6)));
+    const raw = await rawUpgrade(desk.server, "/v1/ws?since=5", {
+      done: (bytes) => bytes.includes(Buffer.from([0x89, 0])),
+    });
+    expect(raw.startsWith("HTTP/1.1 101 Switching Protocols\r\n")).toBe(true);
+    expect(raw).toContain("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n");
+    expect(raw).toContain(JSON.stringify(makeEvent(6)));
+    expect(raw).not.toContain(JSON.stringify(makeEvent(5)));
+  });
+
+  it("rejects unknown paths, non-websocket upgrades, missing keys, strangers, and unknown boards", async () => {
+    const { desk } = await harness({ humans: new Map() });
+    expect(await rawUpgrade(desk.server, "/v1/nope")).toMatch(/^HTTP\/1\.1 404 Not Found\r\n/);
+    const h2c = await rawUpgrade(desk.server, "/v1/ws", { headers: { ...WS_HEADERS, upgrade: "h2c" } });
+    expect(h2c).toContain("route not found: upgrade /v1/ws");
+    const { "sec-websocket-key": _key, ...keyless } = WS_HEADERS;
+    const missingKey = await rawUpgrade(desk.server, "/v1/ws", { headers: keyless });
+    expect(missingKey).toMatch(/^HTTP\/1\.1 400 /);
+    expect(missingKey).toContain("missing Sec-WebSocket-Key");
+    const anonymous = await rawUpgrade(desk.server, "/v1/ws");
+    expect(anonymous).toMatch(/^HTTP\/1\.1 401 Unauthorized\r\n/);
+    expect(anonymous).toContain("WWW-Authenticate: Bearer\r\n");
+    const outside = await rawUpgrade(desk.server, "/v1/ws", { remoteAddress: "203.0.113.9" });
+    expect(outside).toContain("Draugh accepts only tailnet and loopback clients");
+    const human = await harness();
+    expect(await rawUpgrade(human.desk.server, "/v1/ws?board=nope")).toMatch(/^HTTP\/1\.1 404 /);
+    const token = await enrollAgent(human.base, ["write"]);
+    const scopeless = await rawUpgrade(human.desk.server, "/v1/ws", {
+      headers: { ...WS_HEADERS, authorization: `Bearer ${token}` },
+    });
+    expect(scopeless).toMatch(/^HTTP\/1\.1 403 /);
+  });
+
+  it("opens anonymously in publicRead board mode and maps unexpected hook failures to 500", async () => {
+    const open = await harness({ humans: new Map(), publicRead: "board" });
+    const raw = await rawUpgrade(open.desk.server, "/v1/ws", { done: (bytes) => bytes.includes("\r\n\r\n") });
+    expect(raw).toMatch(/^HTTP\/1\.1 101 /);
+    const broken = await harness({
+      authenticate: async () => {
+        throw new Error("edge down");
+      },
+    });
+    expect(await rawUpgrade(broken.desk.server, "/v1/ws")).toMatch(/^HTTP\/1\.1 500 /);
+  });
+
+  it("ends live sockets on closeAllConnections and drops a socket that errors", async () => {
+    const { base, desk } = await harness();
+    const { closed } = await openWs(`${base.replace("http", "ws")}/v1/ws`);
+    desk.server.closeAllConnections();
+    await closed;
+    await vi.waitFor(() => expect(desk.getHeldConnections()).toBe(0));
+
+    let socket: ReturnType<typeof duplexPair>[0] | null = null;
+    const raw = await rawUpgrade(desk.server, "/v1/ws", {
+      onSocket: (s) => {
+        socket = s;
+      },
+      done: (bytes) => bytes.includes("\r\n\r\n"),
+    });
+    expect(raw).toMatch(/^HTTP\/1\.1 101 /);
+    const live = socket as ReturnType<typeof duplexPair>[0] | null;
+    live?.emit("error", new Error("reset"));
+    expect(live?.destroyed).toBe(true);
+  });
+
+  it("ignores non-close client frames and stops the heartbeat once the socket closes", async () => {
+    const { base, desk, bus } = await harness();
+    let sent = false;
+    const raw = await rawUpgrade(desk.server, "/v1/ws?since=0", {
+      done: (bytes, client) => {
+        if (!sent && bytes.includes("\r\n\r\n")) {
+          sent = true;
+          client.write(Buffer.from([0x81, 0x80, 1, 2, 3, 4]));
+          setTimeout(() => Effect.runSync(bus.shape.publish(makeEvent(7))), 30);
+        }
+        return bytes.includes('"seq":7');
+      },
+    });
+    expect(raw).toContain('"seq":7');
+
+    const started = vi.spyOn(globalThis, "setInterval");
+    const cleared = vi.spyOn(globalThis, "clearInterval");
+    const { ws, closed } = await openWs(`${base.replace("http", "ws")}/v1/ws`);
+    const heartbeats = started.mock.results.map((result) => result.value as unknown);
+    ws.close();
+    await closed;
+    await vi.waitFor(() => expect(desk.getHeldConnections()).toBe(0));
+    await vi.waitFor(() => expect(cleared.mock.calls.some(([handle]) => heartbeats.includes(handle))).toBe(true));
+    started.mockRestore();
+    cleared.mockRestore();
+  });
+
+  it("ends the socket when the event feed ends, and closeAllConnections still ends plain HTTP streams", async () => {
+    const { base, desk, workspace, auth } = await harness();
+    const finite = createDeskHttpServer({
+      workspace: {
+        ...workspace,
+        main: {
+          ...workspace.main,
+          subscribeEvents: () => ({
+            async *[Symbol.asyncIterator]() {
+              yield makeEvent(1);
+            },
+          }),
+        },
+      },
+      auth,
+      tailnetOnly: true,
+      sandboxOrigin: SANDBOX_ORIGIN,
+    });
+    const raw = await rawUpgrade(finite.server, "/v1/ws");
+    expect(raw).toMatch(/^HTTP\/1\.1 101 /);
+    expect(raw).toContain('"seq":1');
+    expect(finite.getHeldConnections()).toBe(0);
+
+    const sse = await call(base, "/v1/stream?since=0");
+    const reading = readUntil(sse, "never sent").catch(() => "terminated");
+    await vi.waitFor(() => expect(desk.getHeldConnections()).toBe(1));
+    desk.server.closeAllConnections();
+    expect(await reading).toBeTypeOf("string");
   });
 });
