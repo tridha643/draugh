@@ -1,6 +1,6 @@
-import { Context, Effect, Exit, PubSub, Scope, Semaphore, Stream } from "effect";
+import { Context, Effect, Exit, PubSub, Scope, Semaphore, Stream, Struct } from "effect";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
-import type { InstanceId, Palette } from "../domain/board.ts";
+import type { Palette } from "../domain/board.ts";
 import {
   DEFAULT_BOARD_ID,
   DEFAULT_PROJECT_ID,
@@ -8,8 +8,10 @@ import {
   boardSummaryView,
   newBoardId,
   newProjectId,
+  recentFeed,
   type BoardId,
   type BoardRecord,
+  type FeedQuery,
   type ProjectId,
   type ProjectRecord,
   type WorkspaceHandlers,
@@ -41,30 +43,33 @@ interface OpenBoard {
   readonly scope: Scope.Closeable | null;
 }
 
+/** Who changed the workspace and, for board activity, which board and whether a human or an agent did it. */
+type WorkspaceSignal = Pick<DeskEvent, "instance" | "authorKind" | "boardId">;
+
 /** Ephemeral and board-independent: `seq: 0` keeps it out of every board's SSE `id:` cursor. */
-const workspaceEvent = (instance: InstanceId, at: string): DeskEvent => ({
+const workspaceEvent = (signal: WorkspaceSignal, at: string): DeskEvent => ({
+  ...signal,
   seq: 0,
   type: "workspace.updated",
-  instance,
   at,
   cardId: null,
   markId: null,
 });
 
 /** The board's own bus, plus `workspace.updated` on its stream and after every count-changing event. */
-const linkBus = (bus: EventBusShape, signals: PubSub.PubSub<InstanceId>): EventBusShape => ({
+const linkBus = (bus: EventBusShape, signals: PubSub.PubSub<WorkspaceSignal>, boardId: BoardId): EventBusShape => ({
   ...bus,
   publish: (event) =>
     Effect.andThen(
       bus.publish(event),
-      COUNT_EVENTS.has(event.type) ? PubSub.publish(signals, event.instance) : Effect.void,
+      COUNT_EVENTS.has(event.type)
+        ? PubSub.publish(signals, { ...Struct.pick(event, ["instance", "authorKind"]), boardId })
+        : Effect.void,
     ),
   subscribe: (since, exclude) =>
     Stream.merge(
       bus.subscribe(since, exclude),
-      Stream.mapEffect(Stream.fromPubSub(signals), (instance) =>
-        Effect.map(nowIso, (at) => workspaceEvent(instance, at)),
-      ),
+      Stream.mapEffect(Stream.fromPubSub(signals), (signal) => Effect.map(nowIso, (at) => workspaceEvent(signal, at))),
       { haltStrategy: "left" },
     ),
 });
@@ -100,7 +105,7 @@ export const makeWorkspaceHandlers = (
   Effect.gen(function* () {
     const context = yield* Effect.context<DeskPorts | WorkspaceStore | AssetStore>();
     const storage = Context.get(context, WorkspaceStore);
-    const signals = yield* PubSub.unbounded<InstanceId>();
+    const signals = yield* PubSub.unbounded<WorkspaceSignal>();
     const root = yield* Scope.Scope;
     const lock = yield* Semaphore.make(1);
     const boards = new Map<BoardId, OpenBoard>();
@@ -113,13 +118,13 @@ export const makeWorkspaceHandlers = (
             registry = next;
           }),
         ),
-        PubSub.publish(signals, caller.instance),
+        PubSub.publish(signals, { instance: caller.instance }),
       );
 
     const runPromise = Effect.runPromiseWith(context);
     const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(lock.withPermits(1)(effect));
 
-    const bind = (ports: BoardPorts, scope: Scope.Closeable | null): Effect.Effect<OpenBoard> => {
+    const bind = (id: BoardId, ports: BoardPorts, scope: Scope.Closeable | null): Effect.Effect<OpenBoard> => {
       const store: GitBoardStoreShape = {
         ...ports.store,
         snapshot: () =>
@@ -130,7 +135,7 @@ export const makeWorkspaceHandlers = (
       const boardContext = Context.add(
         Context.add(context, GitBoardStore, store),
         EventBus,
-        linkBus(ports.bus, signals),
+        linkBus(ports.bus, signals, id),
       );
       return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts), boardContext), (handlers) => ({
         handlers: {
@@ -146,7 +151,11 @@ export const makeWorkspaceHandlers = (
       }));
     };
 
-    const main = yield* bind({ store: Context.get(context, GitBoardStore), bus: Context.get(context, EventBus) }, null);
+    const main = yield* bind(
+      DEFAULT_BOARD_ID,
+      { store: Context.get(context, GitBoardStore), bus: Context.get(context, EventBus) },
+      null,
+    );
     boards.set(DEFAULT_BOARD_ID, main);
 
     const currentPalette = (): Effect.Effect<Palette, InternalError> =>
@@ -161,7 +170,7 @@ export const makeWorkspaceHandlers = (
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
-      const open = yield* bind(ports, scope);
+      const open = yield* bind(id, ports, scope);
       boards.set(id, open);
       return open;
     });
@@ -277,6 +286,17 @@ export const makeWorkspaceHandlers = (
       };
     });
 
+    const feed = Effect.fn(function* (query: FeedQuery, caller: Caller) {
+      yield* requireScope(caller, "read");
+      const active = registry.boards.filter((board) => !board.settled);
+      const sources = yield* Effect.forEach(active, (board) =>
+        Effect.flatMap(ensureOpen(board.id), (open) =>
+          Effect.map(open.store.snapshot(), (state) => ({ board, state })),
+        ),
+      );
+      return recentFeed(sources, query);
+    });
+
     const assetPolicy = {
       store: Context.get(context, AssetStore),
       budgetBytes: opts.assetBudgetBytes ?? DEFAULT_ASSET_BUDGET_BYTES,
@@ -293,6 +313,7 @@ export const makeWorkspaceHandlers = (
       main: main.handlers,
       board: (id) => run(Effect.map(ensureOpen(id), (open) => open.handlers)),
       view: (caller) => run(view(caller)),
+      feed: (query, caller) => run(feed(query, caller)),
       createProject: (req, caller) => run(createProject(req, caller)),
       updateProject: (id, req, caller) => run(updateProject(id, req, caller)),
       deleteProject: (id, caller) => run(deleteProject(id, caller)),

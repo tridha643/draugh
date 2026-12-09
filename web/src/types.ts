@@ -165,6 +165,13 @@ export interface Mark {
   readonly authorKind?: "agent";
   /** Instance that wrote an agent note, e.g. `codex@vps-1`. */
   readonly author?: string;
+  /** Code or diff review anchor: 1-based inclusive source lines. */
+  readonly lineRange?: LineRange;
+}
+
+export interface LineRange {
+  readonly start: number;
+  readonly end: number;
 }
 
 export type InkPoint = readonly [number, number, number];

@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { App } from "./App";
+import { FeedPanel } from "./components/FeedPanel";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { DEFAULT_BOARD_ID } from "./engine/boardSync";
+import { isOwnFrameSource, parseBridgeMessage } from "./engine/bridge";
 import type { Palette } from "./types";
 import {
   ACTIVE_BOARD_KEY,
+  DRAWER_MAX_PX,
   SEED_WORKSPACE,
   SIDEBAR_KEY,
   WorkspaceClient,
+  adjacentBoardId,
+  boardSwitchStep,
   initialBoardId,
+  markSeen,
+  nextUnread,
   patchBoard,
   projectGroups,
   searchWithBoard,
   sidebarOpenDefault,
+  unreadTitle,
+  type BoardActivity,
   type Workspace,
 } from "./engine/workspace";
 
@@ -36,6 +45,22 @@ const writeStored = (key: string, value: string): void => {
     // Private mode or blocked storage: the choice lasts only this page load.
   }
 };
+
+/** Tab title without the unread counter. */
+const BASE_TITLE = "Draugh";
+const DRAWER_QUERY = `(max-width: ${DRAWER_MAX_PX}px)`;
+
+/** True while the viewport is drawer-width, following resizes and rotation. */
+function useDrawerViewport(): boolean {
+  const [narrow, setNarrow] = useState(() => matchMedia(DRAWER_QUERY).matches);
+  useEffect(() => {
+    const query = matchMedia(DRAWER_QUERY);
+    const onChange = (): void => setNarrow(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
 
 const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -62,6 +87,10 @@ export function Desk(): ReactElement {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const [toast, setToast] = useState<Toast | null>(null);
   const [workspacePalette, setWorkspacePalette] = useState<Palette | null>(null);
+  const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
+  const [feedOpen, setFeedOpen] = useState(false);
+  const [activityTick, setActivityTick] = useState(0);
+  const narrow = useDrawerViewport();
   const pendingRef = useRef(new Map<string, PendingDelete>());
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -82,10 +111,29 @@ export function Desk(): ReactElement {
     void refresh();
   }, [refresh]);
 
-  const onWorkspaceChange = useCallback(() => {
-    if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current);
-    refreshTimerRef.current = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
-  }, [refresh]);
+  const boardIdRef = useRef(boardId);
+  boardIdRef.current = boardId;
+
+  const onWorkspaceChange = useCallback(
+    (activity: BoardActivity | null) => {
+      if (activity !== null) {
+        setUnread((was) => nextUnread(was, activity, boardIdRef.current));
+        setActivityTick((n) => n + 1);
+      }
+      if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
+    },
+    [refresh],
+  );
+
+  // Opening a board is seeing it; the tab title counts the boards still waiting.
+  useEffect(() => {
+    setUnread((was) => markSeen(was, boardId));
+  }, [boardId]);
+
+  useEffect(() => {
+    document.title = unreadTitle(BASE_TITLE, unread.size);
+  }, [unread]);
 
   useEffect(() => {
     writeStored(ACTIVE_BOARD_KEY, boardId);
@@ -108,6 +156,47 @@ export function Desk(): ReactElement {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleSidebar]);
+
+  /** On drawer-width viewports picking a board also closes the drawer, without changing the saved desktop choice. */
+  const selectBoard = useCallback(
+    (id: string) => {
+      setChosenBoard(id);
+      if (narrow) setOpen(false);
+    },
+    [narrow],
+  );
+
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const switchBoard = useCallback((step: -1 | 1) => {
+    const next = adjacentBoardId(groupsRef.current, boardIdRef.current, step);
+    if (next !== null) setChosenBoard(next);
+  }, []);
+
+  // Cmd+Option+Up/Down (or Alt+[ / Alt+]) walks the sidebar's boards; capture runs it before board-level arrow nudges.
+  // A focused card iframe never lets the key reach this window, so its bridge forwards it as `desk:switch-board`.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const step = boardSwitchStep(e);
+      if (step === 0 || isTyping(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      switchBoard(step);
+    };
+    const onMessage = (e: MessageEvent): void => {
+      const msg = parseBridgeMessage(e.data);
+      if (msg?.kind === "switch-board" && isOwnFrameSource(e.source, document.querySelectorAll("iframe"))) switchBoard(msg.step);
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("message", onMessage);
+    };
+  }, [switchBoard]);
+
+  const openFeed = useCallback(() => setFeedOpen(true), []);
+  const closeFeed = useCallback(() => setFeedOpen(false), []);
 
   const showToast = useCallback((text: string, undo: () => void) => {
     if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
@@ -240,9 +329,10 @@ export function Desk(): ReactElement {
       <WorkspaceSidebar
         groups={groups}
         activeBoardId={boardId}
+        unread={unread}
         open={open}
         onToggle={toggleSidebar}
-        onSelect={setChosenBoard}
+        onSelect={selectBoard}
         onCreateProject={createProject}
         onRenameProject={renameProject}
         onDeleteProject={deleteProject}
@@ -250,7 +340,9 @@ export function Desk(): ReactElement {
         onRenameBoard={renameBoard}
         onSettle={settle}
         onDeleteBoard={deleteBoard}
+        onOpenFeed={openFeed}
       />
+      {feedOpen && <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} />}
       {toast && (
         <div key={toast.id} className="toast ws-toast" role="status">
           <span>{toast.text}</span>

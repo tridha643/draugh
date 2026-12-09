@@ -20,6 +20,7 @@ import {
   renderMarkdownCard,
   renderTerminalCard,
 } from "./rich-card.ts";
+import { renderShaderCard } from "./shader-card.ts";
 import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
 import { TRACE_CARD_CSS, renderTraceCard } from "./trace-card.ts";
 
@@ -98,8 +99,9 @@ const STYLE_NOISE = ["", "none", "normal", "0px"];
 /**
  * Parent bridge: oscillation-guarded height reports measured from `<body>` (never the viewport-sized
  * `<html>`, so a card can shrink), `openLink` / `copyToClipboard` / `sendPrompt`, the
- * `desk:inspect` element picker that answers with `desk:element-picked`, and `desk:escape` so
- * Escape pressed inside an engaged card hands the keyboard back to the board.
+ * `desk:inspect` element picker that answers with `desk:element-picked`, `desk:escape` so
+ * Escape pressed inside an engaged card hands the keyboard back to the board, and `desk:switch-board` so the
+ * board-switch shortcut (Cmd+Option+Up/Down, or Alt+[ / Alt+]) works while focus is inside the card.
  * `__CARD_ID__` is replaced with the JSON-encoded card id.
  */
 const BRIDGE_TEMPLATE = `(() => {
@@ -284,7 +286,14 @@ const BRIDGE_TEMPLATE = `(() => {
       rect: { x: r.left, y: r.top, w: r.width, h: r.height },
     });
   }, true);
+  const boardStep = (event) => {
+    if (!event.altKey || event.ctrlKey || event.shiftKey) return 0;
+    if (event.metaKey) return event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    return event.code === "BracketLeft" ? -1 : event.code === "BracketRight" ? 1 : 0;
+  };
   document.addEventListener("keydown", (event) => {
+    const step = boardStep(event);
+    if (step !== 0) { event.preventDefault(); post({ type: "desk:switch-board", step }); return; }
     if (event.key !== "Escape") return;
     if (!inspecting) { post({ type: "desk:escape" }); return; }
     setInspect(false);
@@ -422,6 +431,7 @@ const BODY_RENDERERS: ReadonlyMap<CardKind, BodyRenderer> = new Map<CardKind, Bo
   ["code", (card) => renderCodeCard(card.content, card.meta)],
   ["terminal", (card) => renderTerminalCard(card.content, card.meta, card.title ?? "terminal")],
   ["json", (card) => renderJsonCard(card.content)],
+  ["shader", (card) => renderShaderCard(card.content)],
   ["trace", (card, mainOrigin) => renderTraceCard(card.content, mainOrigin)],
 ]);
 

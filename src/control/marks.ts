@@ -3,6 +3,7 @@ import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery, UpdateM
 import {
   markAuthorKind,
   parseCardId,
+  type LineRange,
   type MarkId,
   type MarkRecord,
   type MarkTarget,
@@ -77,6 +78,17 @@ const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
         new BadRequestError({
           message: `Mark text is ${text.length} chars; the limit is ${MAX_MARK_TEXT}.`,
           issues: [{ path: "text", message: `at most ${MAX_MARK_TEXT} chars` }],
+        }),
+      );
+
+/** A review `lineRange` runs forward: `end` is at or after `start`. */
+const requireLineRange = (range: LineRange | undefined): Effect.Effect<void, BadRequestError> =>
+  range === undefined || range.end >= range.start
+    ? Effect.void
+    : Effect.fail(
+        new BadRequestError({
+          message: `lineRange ends at line ${range.end}, before it starts at line ${range.start}.`,
+          issues: [{ path: "lineRange.end", message: `must be at least ${range.start}` }],
         }),
       );
 
@@ -155,6 +167,7 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
   yield* requireScope(caller, "write");
   yield* requireNoAgentInk(req, caller);
   yield* requireMarkText(req.text);
+  yield* requireLineRange(req.lineRange);
   const target = yield* resolveTarget(req.target, req.anchor);
   const anchor = yield* resolveAnchor(target, req);
   const store = yield* GitBoardStore;
@@ -169,6 +182,7 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
     ...(req.tone === undefined ? {} : { tone: req.tone }),
     ...(req.noteSize === undefined ? {} : { noteSize: req.noteSize }),
     target,
+    ...(req.lineRange === undefined ? {} : { lineRange: req.lineRange }),
     anchor,
     strokes: req.strokes ?? [],
     shapes: req.shapes ?? [],

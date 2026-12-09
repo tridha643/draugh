@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { FIXED_NOW, makeCard, makeMark } from "../../test/fakes.ts";
 import type { BoardState } from "./board.ts";
@@ -7,6 +7,7 @@ import {
   CreateProjectRequest,
   DEFAULT_BOARD_ID,
   DEFAULT_PROJECT_ID,
+  FeedQuery,
   UpdateBoardRequest,
   WorkspaceRegistry,
   applyBoardPatch,
@@ -15,6 +16,7 @@ import {
   newProjectId,
   parseBoardId,
   parseProjectId,
+  recentFeed,
   seedRegistry,
   type BoardRecord,
 } from "./workspace.ts";
@@ -119,5 +121,54 @@ describe("domain/workspace", () => {
       openMarks: 2,
       updatedAt: FIXED_NOW,
     });
+  });
+
+  it("feeds cards from every source board, newest first, capped at the limit", () => {
+    const other = {
+      ...board,
+      id: Schema.decodeSync(BoardId)("retry"),
+      name: "Retry",
+      projectId: parseProjectId("auth") ?? DEFAULT_PROJECT_ID,
+    };
+    const at = (minute: number) => `2026-01-15T10:${String(minute).padStart(2, "0")}:00.000Z`;
+    const sources = [
+      {
+        board,
+        state: stateWith({
+          cards: [makeCard("a", { updatedAt: at(1) }), makeCard("c", { updatedAt: at(3), kind: "md", title: "C" })],
+        }),
+      },
+      { board: other, state: stateWith({ cards: [makeCard("b", { updatedAt: at(2) })] }) },
+    ];
+    expect(recentFeed(sources, {}).items).toEqual([
+      {
+        boardId: "main",
+        boardName: "Main",
+        projectId: "default",
+        cardId: "c",
+        title: "C",
+        kind: "md",
+        author: "codex@vps-1",
+        updatedAt: at(3),
+      },
+      expect.objectContaining({ boardId: "retry", boardName: "Retry", projectId: "auth", cardId: "b" }),
+      expect.objectContaining({ boardId: "main", cardId: "a", kind: "html", title: "a" }),
+    ]);
+    expect(recentFeed(sources, { limit: 2 }).items.map((item) => item.cardId)).toEqual(["c", "b"]);
+    const many = Array.from({ length: 31 }, (_, n) => makeCard(`k${n}`, { updatedAt: at(n) }));
+    const fed = recentFeed([{ board, state: stateWith({ cards: many }) }], {}).items;
+    expect(fed).toHaveLength(30);
+    expect(fed[0]?.cardId).toBe("k30");
+    expect(recentFeed([], {}).items).toEqual([]);
+  });
+
+  it("bounds the feed limit between 1 and 100", () => {
+    const decode = (raw: unknown) => Option.getOrUndefined(Schema.decodeUnknownOption(FeedQuery)(raw));
+    expect(decode({})).toEqual({});
+    expect(decode({ limit: 1 })).toEqual({ limit: 1 });
+    expect(decode({ limit: 100 })).toEqual({ limit: 100 });
+    expect(decode({ limit: 0 })).toBeUndefined();
+    expect(decode({ limit: 101 })).toBeUndefined();
+    expect(decode({ limit: 2.5 })).toBeUndefined();
   });
 });

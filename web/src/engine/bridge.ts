@@ -35,7 +35,9 @@ export type BridgeMessage =
   | { readonly kind: "anchor-rects"; readonly scrollTop: number; readonly rects: Readonly<Record<string, AnchorRect | null>> }
   | { readonly kind: "inspect-cancel" }
   /** Escape pressed inside the card's document while it is not inspecting. */
-  | { readonly kind: "escape" };
+  | { readonly kind: "escape" }
+  /** The board-switch shortcut pressed while focus was inside the card: previous (-1) or next (1) board. */
+  | { readonly kind: "switch-board"; readonly step: -1 | 1 };
 
 const HEIGHT_TYPES = new Set(["desk:height", "resize", "height"]);
 const OPEN_TYPES = new Set(["desk:open", "openLink"]);
@@ -161,7 +163,15 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   if (type === "desk:anchor-rects") return parseAnchorRects(d);
   if (type === "desk:inspect-cancel") return { kind: "inspect-cancel" };
   if (type === "desk:escape") return { kind: "escape" };
+  if (type === "desk:switch-board" && (d.step === -1 || d.step === 1)) return { kind: "switch-board", step: d.step };
   return null;
+}
+
+/** True when `source` is the window of an iframe on this page (a live card or a Deep Dive stage). */
+export function isOwnFrameSource(source: MessageEventSource | null, frames: Iterable<HTMLIFrameElement>): boolean {
+  if (source === null) return false;
+  for (const frame of frames) if (frame.contentWindow === source) return true;
+  return false;
 }
 
 /** The normalized `http(s)` URL, or null for any other scheme or a malformed string. */

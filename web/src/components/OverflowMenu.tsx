@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "
 import type { PinId } from "../engine/dockPins";
 import type { Tool } from "../types";
 import { Icon, type IconName } from "./icons";
+import { useRovingMenu } from "./useRovingMenu";
 
 export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree";
 
@@ -124,6 +125,7 @@ function MenuRow({ spec, tool, pinned, canPin, onPick, onTogglePin }: MenuRowPro
 /** ⋮ popover above the dock: every tool and action the dock does not already show, two per line, each with a pin toggle. */
 export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, customized, locked, right, onPick, onTogglePin, onToggleLock, onReset, onClose }: OverflowMenuProps): ReactElement {
   const ref = useRef<HTMLDivElement>(null);
+  const onMenuKey = useRovingMenu(ref, '[role="menuitemradio"][aria-checked="true"]');
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") {
@@ -149,7 +151,7 @@ export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, cus
   };
 
   return (
-    <div ref={ref} className="overflow-menu" role="menu" aria-label="All tools" style={{ "--menu-right": `${right}px` } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={ref} className="overflow-menu" role="menu" aria-label="All tools" style={{ "--menu-right": `${right}px` } as CSSProperties} onPointerDown={(e) => e.stopPropagation()} onKeyDown={onMenuKey}>
       {SECTIONS.map((section) => (
         <div key={section.title} className="overflow-group" role="group" aria-label={section.title}>
           <div className="overflow-section" role="presentation">

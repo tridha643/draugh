@@ -1,6 +1,7 @@
 import { generateNKeysBetween } from "fractional-indexing";
 import { cappedStyles, toRect } from "./bridge";
 import type {
+  LineRange,
   AgentPrimitive,
   AgentPrimitiveKind,
   ArrowBinding,
@@ -233,6 +234,14 @@ function toNote(v: Loose, ref: MarkTargetRef | null): MarkNoteData | undefined {
   return { text, ...offset, ...(tone ? { tone } : {}), ...noteSizeField(toNoteSize(v, note)) };
 }
 
+/** A wire `lineRange` with positive integer bounds in order, else undefined. */
+export function toLineRange(v: unknown): LineRange | undefined {
+  if (!isObj(v)) return undefined;
+  const { start, end } = v;
+  if (typeof start !== "number" || typeof end !== "number" || !Number.isInteger(start) || !Number.isInteger(end)) return undefined;
+  return start >= 1 && end >= start ? { start, end } : undefined;
+}
+
 function toElement(v: unknown): MarkElement | undefined {
   if (!isObj(v) || typeof v.selector !== "string" || !v.selector) return undefined;
   const styles = cappedStyles(v.styles);
@@ -293,6 +302,7 @@ export function toMark(v: unknown): Mark | null {
   const ref = toTargetRef(target.ref ?? v.targetRef, cardId);
   const element = toElement(target.element ?? v.element);
   const replies = toReplies(v);
+  const lineRange = toLineRange(v.lineRange);
   return {
     id: v.id,
     label: str(v.label, `#${v.id}`),
@@ -303,6 +313,7 @@ export function toMark(v: unknown): Mark | null {
     targetRef: ref ?? undefined,
     ...(replies.length > 0 ? { replies } : {}),
     ...(element ? { element } : {}),
+    ...(lineRange ? { lineRange } : {}),
     ...agentAuthor(v),
   };
 }

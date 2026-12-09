@@ -17,6 +17,7 @@ import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, u
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
+import { boardActivityOf, type BoardActivity } from "./engine/workspace";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette, type SectionAnchor } from "./types";
 
@@ -84,7 +85,7 @@ export function useBoardState(
   boardId: string,
   onLoaded: (board: Board) => void,
   onFocus?: (target: FocusTarget) => void,
-  onWorkspaceChange?: () => void,
+  onWorkspaceChange?: (activity: BoardActivity | null) => void,
   workspacePalette?: Palette | null,
   onPaletteChange?: (palette: Palette) => void,
 ) {
@@ -455,7 +456,7 @@ export function useBoardState(
       }
     }
     if (ev.type === "workspace.updated") {
-      workspaceRef.current?.();
+      workspaceRef.current?.(boardActivityOf(ev));
       return;
     }
     if (ev.type === "trace.updated") {
@@ -482,7 +483,7 @@ export function useBoardState(
 
   const onReconnect = useCallback(() => {
     void refreshRemote();
-    workspaceRef.current?.();
+    workspaceRef.current?.(null);
   }, [refreshRemote]);
 
   useEffect(() => {
@@ -560,7 +561,7 @@ export function useBoardState(
       if (now - lastFocusRefreshRef.current < FOCUS_REFRESH_MS) return;
       lastFocusRefreshRef.current = now;
       void refreshRemoteRef.current();
-      workspaceRef.current?.();
+      workspaceRef.current?.(null);
     };
     const onHide = (): void => {
       flushRef.current(true);

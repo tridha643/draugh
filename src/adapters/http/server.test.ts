@@ -350,7 +350,19 @@ describe("adapters/http/server cards", () => {
       json: { kind: "md", content: "# a" },
       headers: { "if-none-match": "*", "idempotency-key": "k1" },
     });
-    expect(await body(create)).toMatchObject({ id: "doc", rev: 1, url: "/v1/cards/doc" });
+    const created = await bodyAs<Record<string, unknown>>(create);
+    expect(created).toMatchObject({ id: "doc", rev: 1, url: "/v1/cards/doc" });
+    expect("diagnostics" in created).toBe(false);
+    const diagram = await call(base, "/v1/cards/diagram", {
+      method: "PUT",
+      json: { kind: "md", content: "```mermaid\nnope\n```\n" },
+      headers: { "if-none-match": "*", "idempotency-key": "k-diagram" },
+    });
+    expect(diagram.status).toBe(200);
+    expect(await body(diagram)).toMatchObject({
+      id: "diagram",
+      diagnostics: [{ kind: "mermaid", line: 0, column: 0, source: "nope\n" }],
+    });
 
     const read = await call(base, "/v1/cards/doc");
     const baseVersion = read.headers.get("x-desk-base-version");
@@ -1526,6 +1538,21 @@ describe("adapters/http/server workspace and boards", () => {
     expect((await call(base, "/v1/cards/plan")).status).toBe(404);
     expect((await call(base, "/v1/board?board=nope")).status).toBe(404);
     expect((await call(base, "/v1/board", { headers: { "x-desk-board": "Bad Id" } })).status).toBe(404);
+    const feed = await bodyAs<{ items: ReadonlyArray<{ boardId: string; cardId: string; kind: string }> }>(
+      await call(base, "/v1/feed"),
+    );
+    expect(feed.items.map((item) => `${item.boardId}/${item.cardId}`).toSorted()).toEqual([
+      "main/home",
+      "retry-flow/plan",
+      "retry-flow/sketch",
+      "retry-flow/spec",
+    ]);
+    expect((await bodyAs<{ items: ReadonlyArray<unknown> }>(await call(base, "/v1/feed?limit=1"))).items).toHaveLength(
+      1,
+    );
+    const badLimit = await call(base, "/v1/feed?limit=0");
+    expect(badLimit.status).toBe(400);
+    expect((await bodyAs<ErrorBody>(badLimit)).error.message).toBe("feed query failed validation");
     expect(await body(await call(base, "/v1/workspace"))).toMatchObject({
       boards: [
         { id: "main", cardCount: 1 },
