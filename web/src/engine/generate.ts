@@ -181,22 +181,4 @@ export function videoCardHtml(src: string, title: string): string {
 `;
 }
 
-const SNIPPET_TAGS = /<(?:style|div|svg|table|section|main|!doctype)\b/i;
-
-/** True when pasted `text/plain` reads as an HTML or SVG snippet. */
-export function looksLikeHtmlSnippet(text: string): boolean {
-  const t = text.trim();
-  if (t.length < 3) return false;
-  return (t.startsWith("<") && /<\/?[a-z!][^>]*>/i.test(t)) || SNIPPET_TAGS.test(t);
-}
-
-/** Card title for a pasted snippet: its `<title>`, then its first heading, then "Snippet". */
-export function snippetTitle(html: string): string {
-  const pick = (re: RegExp): string => (re.exec(html)?.[1] ?? "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
-  const title = pick(/<title[^>]*>([\s\S]*?)<\/title>/i) || pick(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/i);
-  return (title || "Snippet").slice(0, 80);
-}
-
-/** `snippet-<8 base36 chars>`, valid as a Desk card id. */
-export const snippetId = (rand: () => number = Math.random): string =>
-  `snippet-${Array.from({ length: 8 }, () => Math.floor(rand() * 36).toString(36)).join("")}`;
+export { looksLikeHtmlSnippet, snippetId, snippetTitle } from "./snippet";

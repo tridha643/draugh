@@ -1,0 +1,315 @@
+import { edgeId } from "../engine/boardSync";
+import {
+  addFrame,
+  cardAt,
+  containsPoint,
+  lassoSelect,
+  MIN_FRAME_SIZE,
+  normalizeRect,
+} from "../engine/interaction";
+import { noteKey, noteOffsetAt, notesInLasso, targetLookup } from "../engine/notes";
+import {
+  clampTextSize,
+  intersects,
+  isLineShape,
+  nudgeSelection,
+  setLineRouting,
+  shapeBounds,
+  type RigHandle,
+} from "../engine/rigging";
+import {
+  buildDocumentAnchor,
+  reconcileMovedAnchors,
+  resolveBoardInk,
+  shapeLivesInsideCard,
+  supportsSectionAnchor,
+} from "../engine/sectionAnchor";
+import { fitToContent, isAutoFitKind } from "../engine/sizing";
+import { rebindMovedLines, SNAP_RADIUS_PX } from "../engine/snap";
+import { contentHeights, currentCardScrollTop } from "../primitives/ArtifactCard";
+import type { Board, InkShape, Point } from "../types";
+import {
+  carriedKeys,
+  isShapeBigEnough,
+  lineIdsIn,
+  newId,
+  newSeed,
+  NO_NOTES,
+  TEXT_PX,
+  withRig,
+  type TextDraft,
+} from "./canvasHelpers";
+import { materializeDraw, type Gesture, type GestureContext } from "./gestureTypes";
+
+export function commitFinishedShape(ctx: GestureContext, shape: InkShape): void {
+  const { state, camera, selection, activeInk, afterCreate, resolveAndPatchAnchor } = ctx;
+  activeInk?.setDraft(null);
+  if (!isShapeBigEnough(shape, camera.z)) return;
+  const present = state.present();
+  const bounds = shapeBounds(shape);
+  const hitCard = cardAt(present.cards, {
+    x: bounds.x + bounds.w / 2,
+    y: bounds.y + bounds.h / 2,
+  });
+  const hostCard = hitCard && shapeLivesInsideCard(shape, hitCard.frame) ? hitCard : null;
+  let placed: InkShape = shape;
+  if (hostCard) {
+    placed = supportsSectionAnchor(hostCard)
+      ? {
+          ...shape,
+          cardId: hostCard.id,
+          sectionAnchor: buildDocumentAnchor(
+            shape,
+            hostCard.frame,
+            currentCardScrollTop(hostCard.id),
+          ),
+        }
+      : { ...shape, cardId: hostCard.id };
+  }
+  state.commitBoard({ ...present, ink: [...present.ink, placed] });
+  if (hostCard && supportsSectionAnchor(hostCard)) resolveAndPatchAnchor(placed, hostCard);
+  if (afterCreate() && placed.kind !== "text") {
+    selection.setSelection(new Set());
+    selection.setInkSelection(new Set([placed.id]));
+  }
+}
+
+export function commitMoveGesture(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "move" }>,
+): void {
+  const base = gesture.session?.base;
+  if (!gesture.moved || !base) return;
+  const nudged = nudgeSelection(
+    base.cards,
+    base.ink,
+    gesture.ids,
+    gesture.inkIds,
+    gesture.lastDx,
+    gesture.lastDy,
+  );
+  const reconciled = reconcileMovedAnchors(
+    nudged.shapes,
+    base.ink,
+    nudged.cards,
+    gesture.ids,
+    gesture.inkIds,
+    gesture.lastDx,
+    gesture.lastDy,
+    ctx.anchorLayouts,
+    cardAt,
+  );
+  ctx.state.commitBoard(
+    rebindMovedLines(
+      withRig(base, { cards: nudged.cards, shapes: reconciled.shapes }),
+      lineIdsIn(base.ink, gesture.inkIds),
+      carriedKeys(gesture.ids, gesture.inkIds),
+      SNAP_RADIUS_PX / ctx.camera.z,
+    ),
+  );
+  for (const item of reconciled.reanchor) ctx.resolveAndPatchAnchor(item.shape, item.card);
+}
+
+export function commitFrameDrawGesture(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "frame-draw" }>,
+  worldEnd: Point,
+): void {
+  ctx.selectionOverlay?.setFramePreview(null);
+  const rect = normalizeRect(gesture.origin, worldEnd);
+  if (rect.w * ctx.camera.z < MIN_FRAME_SIZE || rect.h * ctx.camera.z < MIN_FRAME_SIZE) return;
+  const id = newId("frame");
+  ctx.state.commitBoard(addFrame(ctx.state.present(), id, rect));
+  ctx.selection.setSelectedFrame(id);
+  ctx.afterCreate();
+}
+
+export function commitLassoGesture(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "lasso" }>,
+): void {
+  ctx.selectionOverlay?.setLasso(null);
+  const present = ctx.state.present();
+  const resolved = resolveBoardInk(
+    present.ink,
+    present.cards,
+    ctx.anchorLayouts,
+    present.frames,
+  );
+  const visible: Board = {
+    ...present,
+    ink: resolved.ink.filter((shape) => !resolved.hiddenIds.has(shape.id)),
+  };
+  const hit = lassoSelect(visible, gesture.points);
+  ctx.selection.setSelection(new Set(hit.cards));
+  ctx.selection.setInkSelection(new Set(hit.ink));
+  ctx.selection.setSelectedNotes(
+    new Set(notesInLasso(present.marks, targetLookup(visible), gesture.points)),
+  );
+}
+
+export function commitMarqueeGesture(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "marquee" }>,
+): void {
+  ctx.selectionOverlay?.setMarquee(null);
+  const present = ctx.state.present();
+  const { selection: sel } = ctx;
+  if (!gesture.moved) {
+    const frame = present.frames.findLast((candidate) => containsPoint(candidate, gesture.origin));
+    if (frame) {
+      sel.setSelectedFrame(frame.id);
+      sel.setSelectedNotes(NO_NOTES);
+      sel.setSelectedEdge(null);
+    }
+    return;
+  }
+  const current = sel.selectionRef.current;
+  if (current.selection.size > 0 || current.inkSelection.size > 0 || current.selectedNotes.size > 0) {
+    return;
+  }
+  const rect = normalizeRect(gesture.origin, gesture.last);
+  const touchedFrame = present.frames.findLast((candidate) => intersects(candidate, rect));
+  if (touchedFrame) {
+    sel.setSelectedFrame(touchedFrame.id);
+    sel.setSelectedNotes(NO_NOTES);
+    sel.setSelectedEdge(null);
+  }
+}
+
+export function commitDrawGesture(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "draw" }>,
+): void {
+  const endTarget = gesture.endHit?.target;
+  if (gesture.fromCard && endTarget?.kind === "card" && endTarget.id !== gesture.fromCard) {
+    ctx.activeInk?.setDraft(null);
+    ctx.connectCards(gesture.fromCard, endTarget.id);
+    if (ctx.afterCreate()) {
+      ctx.selection.setSelection(new Set());
+      ctx.selection.setInkSelection(new Set());
+      ctx.selection.setSelectedEdge(edgeId(gesture.fromCard, endTarget.id));
+    }
+    return;
+  }
+  const finalized: InkShape =
+    gesture.drawKind === "stroke"
+      ? {
+          id: gesture.id,
+          seed: gesture.seed,
+          kind: "stroke",
+          size: gesture.size,
+          points: gesture.points.slice(),
+        }
+      : materializeDraw(gesture, ctx.arrowPrefs);
+  if (gesture.recognize) {
+    const points = gesture.points.slice();
+    void import("../engine/shapeRecognizer").then(({ recognizeShape }) => {
+      const recognized = recognizeShape(points);
+      commitFinishedShape(
+        ctx,
+        recognized ? { id: gesture.id, seed: gesture.seed, ...recognized } : finalized,
+      );
+    });
+    return;
+  }
+  commitFinishedShape(ctx, finalized);
+}
+
+export function commitNoteMoveGesture(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "note-move" }>,
+): void {
+  ctx.selectionOverlay?.setGuides([]);
+  if (!gesture.moved) {
+    const mark = ctx.state.present().marks.find((candidate) => candidate.id === gesture.id);
+    const key = mark ? noteKey(mark) : gesture.id;
+    if (gesture.shift) {
+      const next = new Set(ctx.selection.selectionRef.current.selectedNotes);
+      if (!next.delete(key)) next.add(key);
+      ctx.selection.setSelectedNotes(next);
+      return;
+    }
+    ctx.selection.selectOnlyNote(key);
+    gesture.el?.focus({ preventScroll: true });
+    return;
+  }
+  const present = ctx.state.present();
+  const offset = noteOffsetAt(gesture.frame, gesture.at);
+  ctx.state.commitBoard({
+    ...present,
+    marks: present.marks.map((mark) =>
+      mark.id === gesture.id && mark.note
+        ? { ...mark, note: { ...mark.note, ...offset } }
+        : mark,
+    ),
+  });
+}
+
+export function commitTextDraft(
+  ctx: GestureContext,
+  draft: TextDraft | null,
+  raw: string | null,
+): void {
+  if (!draft || raw === null) return;
+  const text = raw.trimEnd();
+  if (draft.editId) {
+    const present = ctx.state.present();
+    const current = present.ink.find((shape) => shape.id === draft.editId);
+    if (!current || current.kind !== "text" || current.text === text) return;
+    const ink = text.trim()
+      ? present.ink.map((shape) => (shape.id === draft.editId ? { ...current, text } : shape))
+      : present.ink.filter((shape) => shape.id !== draft.editId);
+    if (!text.trim()) ctx.selection.setInkSelection(new Set());
+    ctx.state.commitBoard({ ...present, ink });
+    return;
+  }
+  if (!text.trim()) return;
+  const size = clampTextSize(TEXT_PX / ctx.camera.z);
+  commitFinishedShape(ctx, {
+    id: newId("ink"),
+    seed: newSeed(),
+    kind: "text",
+    x: draft.x,
+    y: draft.y + size,
+    text,
+    size,
+  });
+}
+
+export function tryDoubleTapRigHandle(
+  handle: RigHandle,
+  present: Board,
+  selection: ReadonlySet<string>,
+  inkSelection: ReadonlySet<string>,
+  isDoubleTap: (key: string) => boolean,
+  commitBoard: (board: Board) => void,
+): boolean {
+  if ((handle === "s" || handle === "n") && selection.size === 1 && inkSelection.size === 0) {
+    const card = present.cards.find((candidate) => selection.has(candidate.id));
+    if (card && isAutoFitKind(card.kind) && isDoubleTap(`fit:${card.id}`)) {
+      commitBoard({
+        ...present,
+        cards: present.cards.map((candidate) =>
+          candidate.id === card.id
+            ? fitToContent(candidate, contentHeights.get(card.id))
+            : candidate,
+        ),
+      });
+      return true;
+    }
+  }
+  if (handle === "mid" && inkSelection.size === 1 && selection.size === 0) {
+    const loneShape = present.ink.find((shape) => inkSelection.has(shape.id));
+    if (loneShape && isLineShape(loneShape) && isDoubleTap(`mid:${loneShape.id}`)) {
+      commitBoard({
+        ...present,
+        ink: present.ink.map((shape) =>
+          shape.id === loneShape.id ? setLineRouting(loneShape, "straight") : shape,
+        ),
+      });
+      return true;
+    }
+  }
+  return false;
+}
