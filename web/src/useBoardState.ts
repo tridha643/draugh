@@ -129,6 +129,8 @@ export function useBoardState(
   const noteDraftsRef = useRef(new Map<string, string>());
   const noteTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const creatingRef = useRef(new Set<string>());
+  const notePromisesRef = useRef(new Map<string, Promise<void>>());
+  const localToServerIdRef = useRef(new Map<string, string>());
 
   /** Human canvas save state: the newest ink/frames, whether they still need a PUT, and how many PUTs are in flight. */
   const canvasLatestRef = useRef<Pick<Board, "ink" | "frames">>(EMPTY);
@@ -179,14 +181,19 @@ export function useBoardState(
     const ref = markRef(mark);
     const frame = ref ? targetLookup(present)(ref) : null;
     if (!isLocalId(id)) {
-      void client.updateNote(mark, frame, keepalive);
+      const save = client.updateNote(mark, frame, keepalive).then(() => undefined);
+      notePromisesRef.current.set(id, save);
+      void save.finally(() => {
+        if (notePromisesRef.current.get(id) === save) notePromisesRef.current.delete(id);
+      });
       return;
     }
     if ((!force && !mark.note?.text.trim()) || creatingRef.current.has(id)) return;
     creatingRef.current.add(id);
-    void client.postNote(mark, frame, keepalive).then((saved) => {
+    const create = client.postNote(mark, frame, keepalive).then((saved) => {
       creatingRef.current.delete(id);
       if (!saved) return;
+      localToServerIdRef.current.set(id, saved.id);
       const before = historyRef.current.present.marks.find((m) => m.id === id);
       const lateDraft = noteDraftsRef.current.get(id);
       noteDraftsRef.current.delete(id);
@@ -195,6 +202,10 @@ export function useBoardState(
       // Edits made while the POST was in flight land as one PATCH on the new id.
       if (lateDraft !== undefined && lateDraft !== draft) noteDraftsRef.current.set(saved.id, lateDraft);
       if (before?.note !== found.note || (lateDraft !== undefined && lateDraft !== draft)) persistNoteRef.current(saved.id);
+    });
+    notePromisesRef.current.set(id, create);
+    void create.finally(() => {
+      if (notePromisesRef.current.get(id) === create) notePromisesRef.current.delete(id);
     });
   }, [client, flushCanvas, setDraft, setHistory]);
   const persistNoteRef = useRef(persistNote);
@@ -591,6 +602,33 @@ export function useBoardState(
     };
   }, []);
 
+  /** Flushes pending note saves, posts one `POST /v1/feedback/submit` batch, and stamps `submittedAt` locally. */
+  const submitFeedback = useCallback(
+    async (req: { readonly markIds?: readonly string[]; readonly message?: string } = {}) => {
+      if (!client.online) return null;
+      flushRef.current(false);
+      await canvasChainRef.current;
+      await Promise.all([...notePromisesRef.current.values()]);
+      const resolvedIds = req.markIds?.map((id) => localToServerIdRef.current.get(id) ?? id).filter((id) => !isLocalId(id));
+      const payload = {
+        ...(resolvedIds !== undefined && resolvedIds.length > 0 ? { markIds: resolvedIds } : {}),
+        ...(req.message !== undefined ? { message: req.message } : {}),
+      };
+      const result = await client.submitFeedback(payload);
+      if (!result) return null;
+      const submitted = new Set(result.markIds);
+      const stamp = (b: Board): Board => ({
+        ...b,
+        seq: Math.max(b.seq, result.seq),
+        marks: b.marks.map((m) => (submitted.has(m.id) ? { ...m, submittedAt: result.submittedAt } : m)),
+      });
+      setHistory(rebase(historyRef.current, stamp));
+      if (draftRef.current) setDraft(stamp(draftRef.current));
+      return result;
+    },
+    [client, setDraft, setHistory],
+  );
+
   return {
     client,
     board: draft ?? history.present,
@@ -616,6 +654,7 @@ export function useBoardState(
     syncNote,
     /** POST a local note immediately, even before it has text. */
     persistNoteNow: (id: string) => persistNoteRef.current(id, true),
+    submitFeedback,
     applyAutoFitHeight,
     deleteCards,
     deleteCardsLater,

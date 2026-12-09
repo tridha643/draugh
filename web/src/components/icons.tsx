@@ -56,6 +56,7 @@ const PATHS = {
   search: "M9 4.5 a4.5 4.5 0 1 0 0 9 a4.5 4.5 0 1 0 0 -9 M12.4 12.4 L16 16",
   share: "M10 12.5 V3.8 M6.8 7 L10 3.8 L13.2 7 M5 10.5 v5.5 h10 v-5.5",
   download: "M10 3.8 v8.6 M6.8 9.2 L10 12.4 L13.2 9.2 M4.5 15.8 h11",
+  send: "M3.5 9.8 L16.5 4.2 L12.2 16.5 L9.8 11.4 Z M16.5 4.2 L9.8 11.4",
 } as const;
 
 export type IconName = keyof typeof PATHS;

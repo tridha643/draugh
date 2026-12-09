@@ -56,6 +56,7 @@ import type {
   EdgesView,
   FocusView,
   MarkSummaryView,
+  SubmitFeedbackView,
 } from "./views.ts";
 
 const Title = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_TITLE_CHARS)));
@@ -420,8 +421,13 @@ export const AnnotateRequest = Schema.Union([
 ]);
 export type AnnotateRequest = typeof AnnotateRequest.Type;
 
-/** Public event types an agent can subscribe to; `board.updated` folds placement, edge, canvas, and palette changes. */
+/**
+ * Public event types an agent can subscribe to. `review.submitted` fires only on an explicit human handoff
+ * (`POST /v1/feedback/submit`, board Send to agent, or a confirmed card prompt); raw mark/card/board events
+ * remain available for explicit opt-in.
+ */
 export const WEBHOOK_EVENTS = [
+  "review.submitted",
   "mark.created",
   "mark.updated",
   "mark.resolved",
@@ -429,6 +435,15 @@ export const WEBHOOK_EVENTS = [
   "board.updated",
 ] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
+
+/** `POST /v1/feedback/submit`: send unsubmitted open human marks (or explicit `markIds`) to subscribed agents. */
+export const SubmitFeedbackRequest = Schema.Struct({
+  markIds: Schema.optionalKey(
+    Schema.Array(MarkId).pipe(Schema.check(Schema.isMinLength(1)), Schema.check(Schema.isMaxLength(200))),
+  ),
+  message: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEXT)))),
+});
+export type SubmitFeedbackRequest = typeof SubmitFeedbackRequest.Type;
 
 /** `draugh` posts the raw `DeskEvent`; `grok-routine` posts `{ event, boardId, cardId, markId, summary, payload }`. */
 const WEBHOOK_FORMATS = ["draugh", "grok-routine"] as const;
@@ -467,6 +482,7 @@ export const DESK_EVENT_TYPES = [
   "mark.updated",
   "mark.acked",
   "mark.resolved",
+  "review.submitted",
   "palette.changed",
   "canvas.updated",
   "board.restored",
@@ -492,6 +508,10 @@ export const DeskEvent = Schema.Struct({
   at: Schema.String,
   cardId: Schema.NullOr(CardId),
   markId: Schema.NullOr(MarkId),
+  /** `review.submitted` only: every mark included in this human review batch. */
+  markIds: Schema.optionalKey(Schema.Array(MarkId)),
+  /** `review.submitted` only: optional cover note or confirmed card prompt text. */
+  message: Schema.optionalKey(Schema.String),
   focus: Schema.optionalKey(FocusTarget),
   /** `workspace.updated` only: the board whose activity raised it, so other boards can badge it unread. */
   boardId: Schema.optionalKey(BoardId),
@@ -639,6 +659,8 @@ export interface DeskApiHandlers {
   readonly ackMark: (id: MarkId, req: AckMarkRequest, caller: Caller) => Promise<AckMarkResponse | null>;
   /** Humans resolve any mark; agents only their own notes. */
   readonly resolveMark: (id: MarkId, caller: Caller) => Promise<MarkSummaryView | null>;
+  /** Human-only: batches unsubmitted open marks (or explicit `markIds`) into one `review.submitted` event. */
+  readonly submitFeedback: (req: SubmitFeedbackRequest, caller: Caller) => Promise<SubmitFeedbackView>;
   /** Human-only. */
   readonly setPalette: (req: SetPaletteRequest, caller: Caller) => Promise<PaletteView>;
   /** Human-only. */
@@ -803,6 +825,9 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/marks/{id}/resolve": {
       post: op("write", "Resolve a mark; agents only their own notes, human marks return 403"),
     },
+    "/v1/feedback/submit": {
+      post: op("human", "Submit unsubmitted open human marks (or explicit markIds) as one review.submitted event"),
+    },
     "/v1/stream": { get: op("read", "SSE event stream resumable with since or Last-Event-ID") },
     "/v1/webhooks": {
       post: op("webhooks", "Register an HMAC-SHA256 webhook (draugh or grok-routine format) for board events"),
@@ -917,8 +942,8 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 
 ## Events
 - GET /v1/stream?since=<seq> streams board events as SSE.
-- MCP events/poll {name:"draugh.mark.created", cursor} polls one event type; cursor null starts from now. events/list lists draugh.mark.created, draugh.mark.updated, draugh.mark.resolved, draugh.card.written, draugh.board.updated.
-- POST /v1/webhooks {url,events,format?:"draugh"|"grok-routine",bearerToken?} posts HMAC-signed events (mark.created, mark.updated, mark.resolved, card.written, board.updated) to loopback, tailnet, or DESK_WEBHOOK_ALLOWED_HOSTS https hosts.
+- MCP events/poll {name:"draugh.review.submitted", cursor} polls explicit human review handoffs (recommended default; cursor null starts from now). events/list lists draugh.review.submitted, draugh.mark.created, draugh.mark.updated, draugh.mark.resolved, draugh.card.written, draugh.board.updated.
+- POST /v1/webhooks {url,events,format?:"draugh"|"grok-routine",bearerToken?} posts HMAC-signed events (review.submitted recommended; mark.created, mark.updated, mark.resolved, card.written, board.updated opt-in) to loopback, tailnet, or DESK_WEBHOOK_ALLOWED_HOSTS https hosts.
 `;
 
 export const DESIGN_GUIDE_MARKDOWN = `# draugh — design guide for agents

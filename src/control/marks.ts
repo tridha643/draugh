@@ -1,5 +1,12 @@
 import { Duration, Effect, Option, Stream } from "effect";
-import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery, UpdateMarkRequest } from "../domain/api.ts";
+import type {
+  AckMarkRequest,
+  Caller,
+  CreateMarkRequest,
+  ListMarksQuery,
+  SubmitFeedbackRequest,
+  UpdateMarkRequest,
+} from "../domain/api.ts";
 import {
   markAuthorKind,
   parseCardId,
@@ -13,12 +20,12 @@ import {
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { sceneHasTarget } from "../domain/mark-targets.ts";
 import { NOTE_BOX, placeBeside, placementObstacles, refBounds } from "../domain/placement.ts";
-import { markSummaryView } from "../domain/views.ts";
+import { markSummaryView, type SubmitFeedbackView } from "../domain/views.ts";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
-import { drainUserFeedback, nowIso, publishEvent, requireScope } from "./feedback.ts";
+import { drainUserFeedback, nowIso, publishEvent, requireHuman, requireScope } from "./feedback.ts";
 
 const DEFAULT_MARK_LIMIT = 50;
 
@@ -283,4 +290,68 @@ export const getMarkCropPng = Effect.fn(function* (id: MarkId) {
   const { palette } = yield* store.snapshot();
   const capture = yield* CaptureService;
   return yield* capture.renderMarkCrop(mark, card, palette);
+});
+
+const isSubmittableHumanMark = (mark: MarkRecord): boolean =>
+  markAuthorKind(mark) === "human" && mark.status === "open";
+
+const resolveSubmittedMarks = (
+  marks: ReadonlyArray<MarkRecord>,
+  ids: ReadonlyArray<MarkId> | undefined,
+): Effect.Effect<ReadonlyArray<MarkRecord>, BadRequestError | NotFoundError> => {
+  if (ids === undefined) {
+    return Effect.succeed(
+      marks
+        .filter((m) => isSubmittableHumanMark(m) && (m.submittedAt ?? null) === null)
+        .toSorted((a, b) => a.seq - b.seq),
+    );
+  }
+  const byId = new Map(marks.map((mark) => [mark.id, mark]));
+  const picked: MarkRecord[] = [];
+  for (const id of new Set(ids)) {
+    const mark = byId.get(id);
+    if (mark === undefined) return Effect.fail(new NotFoundError({ message: `Mark ${id} not found.` }));
+    if (!isSubmittableHumanMark(mark)) {
+      return Effect.fail(
+        new BadRequestError({
+          message: `Mark ${id} cannot be submitted; only open human marks can be sent to an agent.`,
+          issues: [{ path: "markIds", message: `mark ${id} is not an open human mark` }],
+        }),
+      );
+    }
+    picked.push(mark);
+  }
+  return Effect.succeed(picked);
+};
+
+const commonCardId = (marks: ReadonlyArray<MarkRecord>) => {
+  const cards = new Set(marks.map((mark) => mark.target.cardId));
+  return cards.size === 1 ? (marks[0]?.target.cardId ?? null) : null;
+};
+
+/**
+ * Human-only explicit handoff: batches unsubmitted open human marks (or explicit `markIds`) and an optional cover
+ * message into one `review.submitted` event so channels, SEP-3415, and routine webhooks fire once per review pass.
+ */
+export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller) {
+  yield* requireHuman(caller, "submit feedback");
+  const store = yield* GitBoardStore;
+  const board = yield* store.snapshot();
+  const selected = yield* resolveSubmittedMarks(board.marks, req.markIds);
+  const trimmed = req.message?.trim();
+  const message = trimmed === undefined || trimmed === "" ? undefined : trimmed;
+  const submittedAt = yield* nowIso;
+  if (selected.length === 0 && message === undefined) {
+    return { seq: board.seq, submittedAt, markIds: [], count: 0 } satisfies SubmitFeedbackView;
+  }
+  const markIds = selected.map((mark) => mark.id);
+  const seq = yield* store.submitMarks(markIds, submittedAt, caller.instance);
+  yield* publishEvent("review.submitted", caller, {
+    seq,
+    cardId: commonCardId(selected),
+    markId: markIds[0] ?? null,
+    markIds,
+    ...(message === undefined ? {} : { message }),
+  });
+  return { seq, submittedAt, markIds, count: markIds.length } satisfies SubmitFeedbackView;
 });

@@ -670,6 +670,22 @@ export const makeGitBoardStore = (
       ).pipe(Effect.as(saved));
     };
 
+    const submitMarksLocked = (
+      ids: ReadonlyArray<MarkId>,
+      submittedAt: string,
+      author: InstanceId,
+    ): Effect.Effect<number, InternalError> => {
+      const seq = state.board.seq + 1;
+      const target = new Set(ids);
+      const marks = state.board.marks.map((mark) => (target.has(mark.id) ? { ...mark, submittedAt } : mark));
+      const board: BoardFile = { ...state.board, seq, marks };
+      return commit(
+        { board, contents: state.contents, cardsById: state.cardsById, marksById: buildMarksIndex(marks) },
+        `submit review (${ids.length})`,
+        author,
+      ).pipe(Effect.as(seq));
+    };
+
     const nextMarkIdLocked = Effect.suspend(() => {
       const markCounter = state.board.markCounter + 1;
       const board: BoardFile = { ...state.board, markCounter };
@@ -855,6 +871,8 @@ export const makeGitBoardStore = (
       boardHistory: (limit) => serialized(Effect.suspend(() => boardHistory(limit))),
       restoreBoard: (targetSha, author) => serialized(Effect.suspend(() => restoreLocked(targetSha, author))),
       saveMark: (mark) => serialized(Effect.suspend(() => saveMarkLocked(mark))),
+      submitMarks: (ids, submittedAt, author) =>
+        serialized(Effect.suspend(() => submitMarksLocked(ids, submittedAt, author))),
       getMark: (id: MarkId) => Effect.sync(() => state.marksById.get(id) ?? null),
       nextMarkId: () => serialized(nextMarkIdLocked),
       setPalette: (palette, author) => serialized(Effect.suspend(() => setPaletteLocked(palette, author))),

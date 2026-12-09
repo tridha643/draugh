@@ -826,7 +826,13 @@ describe("main channel", () => {
     closers.push(server.close);
     await Effect.runPromise(
       server.bus.shape.publish(
-        makeEvent(2, { type: "mark.created", instance: humanCaller.instance, cardId: null, markId: mark.id }),
+        makeEvent(2, {
+          type: "review.submitted",
+          instance: humanCaller.instance,
+          cardId: null,
+          markId: mark.id,
+          markIds: [mark.id],
+        }),
       ),
     );
     return server;
@@ -863,10 +869,11 @@ describe("main channel", () => {
     const { base, workspace, workspaceStore } = await draugh();
     const side = await workspace.createBoard({ projectId: pid("default"), name: "Side" }, humanCaller);
     const event = makeEvent(1, {
-      type: "mark.created",
+      type: "review.submitted",
       instance: humanCaller.instance,
       cardId: null,
       markId: mid("m5"),
+      markIds: [mid("m5")],
     });
     await Effect.runPromise(workspaceStore.boards.get(side.id)?.bus.publish(event) ?? Effect.void);
     const { lines } = await runChannel(["--url", base, "--board", "side", "--since", "0"], {}, [], 1);

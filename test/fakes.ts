@@ -347,6 +347,15 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       state.marks.set(saved.id, saved);
       return saved;
     }),
+  submitMarks: (ids, submittedAt) =>
+    Effect.sync(() => {
+      state.seq += 1;
+      for (const id of ids) {
+        const mark = state.marks.get(id);
+        if (mark !== undefined) state.marks.set(id, { ...mark, submittedAt });
+      }
+      return state.seq;
+    }),
   getMark: (id) => Effect.sync(() => state.marks.get(id) ?? null),
   nextMarkId: () =>
     Effect.sync(() => {

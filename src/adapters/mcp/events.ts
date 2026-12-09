@@ -11,6 +11,7 @@ import {
   webhookEventOf,
   type CardDigest,
   type MarkDigest,
+  type ReviewMarkDigest,
 } from "../../domain/events.ts";
 import { BoardId, DEFAULT_BOARD_ID, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { toApiErrorEnvelope } from "../../ports/errors.ts";
@@ -133,18 +134,38 @@ const matches = (event: DeskEvent, name: WebhookEvent, args: EventArgs): boolean
 
 /** Marks and cards named by `batch`, read once each so a poll answers without follow-up fetches. */
 const lookups = async (handlers: DeskApiHandlers, batch: ReadonlyArray<DeskEvent>, caller: Caller) => {
+  const hasBatchMarks = batch.some((event) => (event.markIds?.length ?? 0) > 0);
   const first = batch.find((event) => event.markId !== null);
-  const marks =
-    first === undefined ? [] : (await handlers.listMarks({ status: "all", since: first.seq - 1 }, caller)).items;
+  const marks = hasBatchMarks
+    ? (await handlers.listMarks({ status: "all" }, caller)).items
+    : first === undefined
+      ? []
+      : (await handlers.listMarks({ status: "all", since: first.seq - 1 }, caller)).items;
   const cards = batch.some((event) => event.cardId !== null) ? (await handlers.snapshot({}, caller)).cards : [];
   return {
-    marks: new Map<string | null, MarkDigest>(marks.map((mark) => [mark.id, markDigest(mark)])),
+    marks: new Map<string | null, ReviewMarkDigest>(
+      marks.map((mark) => [mark.id, { id: mark.id, cardId: mark.target.cardId, ...markDigest(mark) }]),
+    ),
     cards: new Map<string | null, CardDigest>(cards.map((card) => [card.id, { title: card.title, kind: card.kind }])),
   };
 };
 
-const enriched = <V>(key: "mark" | "card", value: V | undefined): Record<string, V> =>
+const enriched = <V>(key: "mark" | "marks" | "card", value: V | undefined): Record<string, V> =>
   value === undefined ? {} : { [key]: value };
+
+const plainDigest = ({ id: _id, cardId: _cardId, ...digest }: ReviewMarkDigest): MarkDigest => digest;
+
+const reviewMarksOf = (
+  event: DeskEvent,
+  byId: ReadonlyMap<string | null, ReviewMarkDigest>,
+): ReadonlyArray<ReviewMarkDigest> | undefined => {
+  if (event.markIds === undefined || event.markIds.length === 0) return undefined;
+  const found = event.markIds.flatMap((id) => {
+    const item = byId.get(id);
+    return item === undefined ? [] : [item];
+  });
+  return found.length === 0 ? undefined : found;
+};
 
 interface PollWindow {
   readonly since: number;
@@ -179,13 +200,15 @@ const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Calle
   const batch = window.matched.slice(0, limit);
   const hasMore = window.matched.length > limit;
   const found = await lookups(handlers, batch, caller);
-  const events = batch.map((event) =>
-    occurrenceOf(event, name, {
+  const events = batch.map((event) => {
+    const single = found.marks.get(event.markId);
+    return occurrenceOf(event, name, {
       ...eventData(event, boardId),
-      ...enriched("mark", found.marks.get(event.markId)),
+      ...enriched("mark", single === undefined ? undefined : plainDigest(single)),
+      ...enriched("marks", reviewMarksOf(event, found.marks)),
       ...enriched("card", found.cards.get(event.cardId)),
-    }),
-  );
+    });
+  });
   const cursor = hasMore ? (batch.at(-1)?.seq ?? window.since) : Math.max(window.since, window.head);
   return {
     resultType: "complete",

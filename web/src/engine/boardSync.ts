@@ -314,6 +314,7 @@ export function toMark(v: unknown): Mark | null {
     ...(replies.length > 0 ? { replies } : {}),
     ...(element ? { element } : {}),
     ...(lineRange ? { lineRange } : {}),
+    ...(typeof v.submittedAt === "string" || v.submittedAt === null ? { submittedAt: v.submittedAt } : {}),
     ...agentAuthor(v),
   };
 }
@@ -874,6 +875,19 @@ export class DeskClient {
 
   async resolveMark(id: string): Promise<boolean> {
     return (await this.send(`/v1/marks/${encodeURIComponent(id)}/resolve`, "POST", undefined, undefined, true)) !== null;
+  }
+
+  /** Human-only `POST /v1/feedback/submit`: sends unsubmitted open marks (or explicit `markIds`) as one review batch. */
+  async submitFeedback(req: { readonly markIds?: readonly string[]; readonly message?: string } = {}): Promise<{
+    readonly seq: number;
+    readonly submittedAt: string;
+    readonly markIds: readonly string[];
+    readonly count: number;
+  } | null> {
+    const out = await this.send("/v1/feedback/submit", "POST", req);
+    if (!isObj(out) || typeof out.submittedAt !== "string") return null;
+    const markIds = arr(out.markIds).filter((id): id is string => typeof id === "string");
+    return { seq: num(out.seq, 0), submittedAt: out.submittedAt, markIds, count: num(out.count, markIds.length) };
   }
 
   /** Resolves to the ingested card ids (`x-<tweetId>`), or null when offline or rejected. */

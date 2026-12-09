@@ -168,6 +168,55 @@ describe("adapters/mcp/events events/poll", () => {
     expect(board?.result).toMatchObject({
       events: [{ eventId: "main:6", data: expect.not.objectContaining({ card: expect.anything() }) }],
     });
+
+    await h.publish([
+      makeEvent(7, {
+        type: "review.submitted",
+        instance: humanCaller.instance,
+        authorKind: "human",
+        cardId: hero.id,
+        markId: mark.id,
+        markIds: [mark.id, mid("m99")],
+        message: "ready for v2",
+      }),
+      makeEvent(8, {
+        type: "review.submitted",
+        instance: humanCaller.instance,
+        authorKind: "human",
+        cardId: null,
+        markId: null,
+        markIds: [mid("m99")],
+      }),
+    ]);
+    const submitted = await rpc(h, "events/poll", { name: "draugh.review.submitted", cursor: "0" });
+    expect(submitted?.result).toMatchObject({
+      events: [
+        {
+          eventId: "main:7",
+          name: "draugh.review.submitted",
+          data: {
+            markIds: ["m1", "m99"],
+            message: "ready for v2",
+            marks: [
+              {
+                id: "m1",
+                cardId: "hero",
+                text: "tighten this headline",
+                status: "open",
+                author: "tri@mac",
+                selector: "h1.title",
+                snippet: "Old",
+              },
+            ],
+            card: { title: "Hero", kind: "md" },
+          },
+        },
+        {
+          eventId: "main:8",
+          data: expect.not.objectContaining({ marks: expect.anything() }),
+        },
+      ],
+    });
   });
 
   it("pages with maxEvents, keeps a cursor ahead of the head, and flags truncation", async () => {

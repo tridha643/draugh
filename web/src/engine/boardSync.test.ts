@@ -335,6 +335,10 @@ describe("sticky-note size over the wire", () => {
       dx: 0,
       dy: 0,
     });
+    expect(toMark({ id: "m10", text: "sent", submittedAt: "2026-01-15T12:00:00.000Z" })?.submittedAt).toBe(
+      "2026-01-15T12:00:00.000Z",
+    );
+    expect(toMark({ id: "m11", text: "draft" })?.submittedAt).toBeUndefined();
   });
 
   it("fetches a card's Markdown from its own board and rejects on a failed export", async () => {

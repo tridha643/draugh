@@ -88,6 +88,12 @@ export interface GitBoardStoreShape {
   ) => Effect.Effect<BoardRestoreView | null, InternalError>;
   /** Inserts or replaces a mark and assigns it the next `seq`. */
   readonly saveMark: (mark: Omit<MarkRecord, "seq">) => Effect.Effect<MarkRecord, InternalError>;
+  /** Stamps `submittedAt` on `ids` in one commit and returns the new `seq`. */
+  readonly submitMarks: (
+    ids: ReadonlyArray<MarkId>,
+    submittedAt: string,
+    author: InstanceId,
+  ) => Effect.Effect<number, InternalError>;
   readonly getMark: (id: MarkId) => Effect.Effect<MarkRecord | null, InternalError>;
   readonly nextMarkId: () => Effect.Effect<MarkId, InternalError>;
   readonly setPalette: (palette: Palette, author: InstanceId) => Effect.Effect<number, InternalError>;

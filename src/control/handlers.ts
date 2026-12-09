@@ -34,7 +34,16 @@ import {
 import { requireScope } from "./feedback.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
 import { ingestXPosts } from "./ingest.ts";
-import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark, waitForFeedback } from "./marks.ts";
+import {
+  ackMark,
+  createMark,
+  getMarkCropPng,
+  listMarks,
+  resolveMark,
+  submitFeedback,
+  updateMark,
+  waitForFeedback,
+} from "./marks.ts";
 import { readTrace, syncTrace } from "./trace.ts";
 
 export type DeskPorts = GitBoardStore | CaptureService | XHydrator | AuthStore | EventBus;
@@ -128,6 +137,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       updateMark: (id, req, caller) => run(updateMark(id, req, caller)),
       ackMark: (id, req, caller) => run(ackMark(id, req, caller)),
       resolveMark: (id, caller) => run(resolveMark(id, caller)),
+      submitFeedback: (req, caller) => run(submitFeedback(req, caller)),
       setPalette: (req, caller) => run(setPalette(req, caller)),
       setCanvas: (req, caller) => run(setHumanCanvas(req, caller)),
       mutateCanvas: (req, caller) => run(mutateCanvas(req, caller)),

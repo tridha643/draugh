@@ -2103,4 +2103,19 @@ describe("adapters/http/server /v1/ws", () => {
     desk.server.closeAllConnections();
     expect(await reading).toBeTypeOf("string");
   });
+
+  it("POST /v1/feedback/submit batches open human marks and refuses agents", async () => {
+    const { base } = await harness({
+      marks: [makeMark("m1", { seq: 1 }), makeMark("m2", { seq: 2 })],
+    });
+    const token = await enrollAgent(base, ["read", "write"]);
+    expect((await call(base, "/v1/feedback/submit", { method: "POST", token, json: {} })).status).toBe(403);
+    const ok = await call(base, "/v1/feedback/submit", { method: "POST", json: { message: "batch 1" } });
+    expect(ok.status).toBe(200);
+    expect(await body(ok)).toMatchObject({ count: 2, markIds: ["m1", "m2"] });
+    const list = await bodyAs<{ items: ReadonlyArray<{ id: string; submittedAt?: string }> }>(
+      await call(base, "/v1/marks?status=open"),
+    );
+    expect(list.items.every((item) => typeof item.submittedAt === "string")).toBe(true);
+  });
 });

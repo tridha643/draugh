@@ -26,6 +26,8 @@ interface MarkNoteProps {
   readonly onResolve: (id: string) => void;
   /** Copies a paste block (mark, card, element, note text) the human can hand straight to an agent. */
   readonly onCopyForAgent: (id: string) => void;
+  /** Sends just this open human note to subscribed agents (`POST /v1/feedback/submit`). */
+  readonly onSend?: (id: string) => void;
   /** Header press: drag to move, release in place to select. */
   readonly onHeadPointerDown: (id: string, e: ReactPointerEvent<HTMLDivElement>) => void;
   /** Edge or corner handle press: drag resizes the note in world units. */
@@ -54,6 +56,7 @@ export const MarkNote = memo(function MarkNote({
   onCommit,
   onResolve,
   onCopyForAgent,
+  onSend,
   onHeadPointerDown,
   onResizePointerDown,
 }: MarkNoteProps): ReactElement | null {
@@ -112,6 +115,20 @@ export const MarkNote = memo(function MarkNote({
             <span className="mark-note__element" title={mark.element.selector}>
               {elementBadge(mark.element.selector)}
             </span>
+          )}
+          {mark.authorKind !== "agent" && onSend && (
+            <button
+              type="button"
+              className="mark-note__resolve mark-note__send"
+              data-mark-send=""
+              data-sent={mark.submittedAt ? "true" : undefined}
+              title={mark.submittedAt ? "Sent to agent · click to send again" : "Send note to agent"}
+              aria-label={mark.submittedAt ? `Re-send ${mark.label} to agent` : `Send ${mark.label} to agent`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onSend(mark.id)}
+            >
+              <Icon name="send" size={14} />
+            </button>
           )}
           <button
             type="button"

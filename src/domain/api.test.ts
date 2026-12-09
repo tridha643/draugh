@@ -30,6 +30,7 @@ import {
   isCommitSha,
   RevokeRequest,
   SetPaletteRequest,
+  SubmitFeedbackRequest,
   WEBHOOK_EVENTS,
   type DeskApiHandlers,
   apiError,
@@ -39,6 +40,7 @@ import {
   openApiDocument,
 } from "./api.ts";
 import { baseVersionOf } from "./board.ts";
+import { MAX_MARK_TEXT } from "./limits.ts";
 
 /** Every handler shared by HTTP, MCP, and the CLI; adding one without listing it here fails typecheck. */
 const HANDLER_NAMES = [
@@ -61,6 +63,7 @@ const HANDLER_NAMES = [
   "updateMark",
   "ackMark",
   "resolveMark",
+  "submitFeedback",
   "setPalette",
   "setCanvas",
   "subscribeEvents",
@@ -140,7 +143,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(38);
+    expect(new Set(HANDLER_NAMES).size).toBe(39);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -297,7 +300,21 @@ describe("domain/api", () => {
     expect(
       Schema.decodeUnknownSync(RegisterWebhookRequest)({ url: "http://100.64.0.2/hook", events: WEBHOOK_EVENTS })
         .events,
-    ).toEqual(["mark.created", "mark.updated", "mark.resolved", "card.written", "board.updated"]);
+    ).toEqual(["review.submitted", "mark.created", "mark.updated", "mark.resolved", "card.written", "board.updated"]);
+    expect(Schema.decodeUnknownSync(SubmitFeedbackRequest)({})).toEqual({});
+    expect(Schema.decodeUnknownSync(SubmitFeedbackRequest)({ markIds: ["m1"], message: "ready" })).toEqual({
+      markIds: ["m1"],
+      message: "ready",
+    });
+    expect(() => Schema.decodeUnknownSync(SubmitFeedbackRequest)({ markIds: [] })).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(SubmitFeedbackRequest)({ markIds: Array.from({ length: 201 }, (_, i) => `m${i + 1}`) }),
+    ).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(SubmitFeedbackRequest)({ markIds: Array.from({ length: 200 }, (_, i) => `m${i + 1}`) }),
+    ).not.toThrow();
+    expect(() => Schema.decodeUnknownSync(SubmitFeedbackRequest)({ message: "x".repeat(MAX_MARK_TEXT) })).not.toThrow();
+    expect(() => Schema.decodeUnknownSync(SubmitFeedbackRequest)({ message: "x".repeat(MAX_MARK_TEXT + 1) })).toThrow();
     const routine = { url: "https://h.example/r", events: ["card.written"], format: "grok-routine", bearerToken: "k" };
     expect(registrationOf(Schema.decodeUnknownSync(RegisterWebhookRequest)(routine))).toEqual({
       id: null,
@@ -361,6 +378,7 @@ describe("domain/api", () => {
       "mark.updated",
       "mark.acked",
       "mark.resolved",
+      "review.submitted",
       "palette.changed",
       "canvas.updated",
       "board.restored",
@@ -431,6 +449,7 @@ describe("domain/api", () => {
       "GET /v1/marks/{id}/crop.png read",
       "POST /v1/marks/{id}/reply write",
       "POST /v1/marks/{id}/resolve write",
+      "POST /v1/feedback/submit human",
       "GET /v1/stream read",
       "POST /v1/webhooks webhooks",
       "DELETE /v1/webhooks/{id} webhooks",
