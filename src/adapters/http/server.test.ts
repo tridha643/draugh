@@ -365,6 +365,34 @@ describe("adapters/http/server auth", () => {
 });
 
 describe("adapters/http/server cards", () => {
+  it("never blocks a card write on style: arbitrary HTML and CSS is stored verbatim, never answered with 422", async () => {
+    const { base } = await harness();
+    const offGuide = [
+      "<!doctype html><html><head><style>",
+      "body{background:linear-gradient(#ff00ff,#00ff00)!important;color:#333;font-weight:900;height:100vh}",
+      ".x{position:fixed;box-shadow:0 0 40px red;font-family:Comic Sans MS}",
+      "</style></head><body><marquee>LOUD TITLE CASE 🎉</marquee><table><tr><td bgcolor=red></table></body></html>",
+    ].join("");
+    const put = (content: string, headers: Record<string, string>) =>
+      call(base, "/v1/cards/loud", { method: "PUT", json: { kind: "html", content }, headers });
+
+    const created = await put(offGuide, { "if-none-match": "*", "idempotency-key": "loud-1" });
+    expect(created.status).toBe(200);
+    const { baseVersion } = await bodyAs<{ readonly baseVersion: string }>(created);
+    const revised = await put(`${offGuide}<style>*{color:red}</style>`, {
+      "if-match": baseVersion,
+      "idempotency-key": "loud-2",
+    });
+    expect(revised.status).toBe(200);
+    expect(await body(await call(base, "/v1/cards/loud?raw=1"))).toMatchObject({
+      content: `${offGuide}<style>*{color:red}</style>`,
+      rev: 2,
+    });
+
+    const rejected = await call(base, "/v1/cards/loud", { method: "PUT", json: { kind: "poem", content: offGuide } });
+    expect(rejected.status).toBe(400);
+  });
+
   it("requires a precondition on PUT and honors If-None-Match, If-Match, and Idempotency-Key headers", async () => {
     const { base } = await harness();
     const missing = await call(base, "/v1/cards/doc", { method: "PUT", json: { kind: "md", content: "# a" } });

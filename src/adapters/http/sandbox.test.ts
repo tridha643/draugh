@@ -311,11 +311,14 @@ class FakeElement {
   readonly attributes = new Set<string>();
   parentElement: FakeElement | null = null;
   textContent = "";
-  constructor(
-    readonly tagName: string,
-    readonly classList: ReadonlyArray<string> = [],
-    readonly id = "",
-  ) {}
+  readonly tagName: string;
+  readonly classList: ReadonlyArray<string>;
+  readonly id: string;
+  constructor(tagName: string, classList: ReadonlyArray<string> = [], id = "") {
+    this.tagName = tagName;
+    this.classList = classList;
+    this.id = id;
+  }
   get outerHTML(): string {
     return `<${this.tagName.toLowerCase()}>${this.textContent}</${this.tagName.toLowerCase()}>`;
   }

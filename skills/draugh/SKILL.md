@@ -43,7 +43,12 @@ One card holds one artifact. Pick the kind by what you are showing:
 | `md` | Plans, explanations, tables, fenced code, and `mermaid` fences. Raw HTML is dropped. |
 | `html` | Diagrams, UI sketches, data views, anything interactive. A body fragment in a sandboxed iframe. |
 | `diff` | A unified or git patch, rendered as a code review. |
+| `code` | A source file or excerpt, highlighted. `meta: { language, filename, lineStart }` labels it. |
+| `terminal` | Raw command output, ANSI colors included. |
+| `json` | Any JSON value, as a collapsible tree. |
+| `trace` | An agent run as expandable steps: JSON `{"title":"...","steps":[...]}`. |
 | `image` | An uploaded asset: JSON `{"url":"/a/<id>.<ext>","alt":"..."}`. |
+| `shader` | GLSL shader source. |
 | `x-post` | Created by `ingest_x_posts` from X URLs or ids. |
 
 HTML cards get a built-in SVG and form kit plus semantic `--color-*` tokens that re-theme across all four
@@ -80,7 +85,7 @@ picked DOM element. `read_annotations` returns every mark, edge, shape, and fram
 
 - Ack states are `seen`, `working`, and `addressed`. Resolving a mark is the human's call.
 - Every write, placement, fork, edge, canvas, and ack response carries `userFeedback[]`: marks left since
-  your last call, delivered once. Between writes, call `list_marks` with `status: "open"` and pass
+  your last call, delivered once. `list_marks` with `status: "open"` shows what is still waiting; pass
   `nextSeq` back as `since`.
 - `settle_board` marks a board done once its marks are answered and the human has what they asked for.
 

@@ -164,7 +164,7 @@ const TOOLS = [
     label: "Draugh Write",
     description:
       "Create or replace a card on the user's Draugh board. Pass the body as content, or as path to send a local file without pasting it. Pass baseVersion from draugh_read_card to update a card; omit it to create one that must not exist yet. Returns the card write view (never the body) plus userFeedback[].",
-    promptSnippet: "Create or revise a Draugh card: html, md, diff, shader, or image.",
+    promptSnippet: "Create or revise a Draugh card: html, md, diff, code, terminal, json, trace, shader, or image.",
     promptGuidelines: [
       "Use draugh_write_card to show the user a plan, diagram, UI sketch, diff, or image on their Draugh board. Revise an existing card with its baseVersion rather than creating a near-duplicate.",
       "Give draugh_write_card a local file as path (for example @plan.md) instead of repeating a large body in content.",
@@ -174,11 +174,11 @@ const TOOLS = [
       id: string("Card id: a short lowercase slug such as retry-plan."),
       kind: {
         type: "string",
-        enum: ["html", "md", "diff", "shader", "x-post", "image"],
+        enum: ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json", "trace"],
         description: "Card kind; one primary artifact per card.",
       },
       content: string(
-        'Full card body: an HTML fragment, Markdown, a unified diff, GLSL, or JSON for image cards ({"url":"/a/<id>.<ext>","alt":"..."}).',
+        'Full card body: an HTML fragment, Markdown, a unified diff, source code, raw terminal output, any JSON value, GLSL, or JSON for image ({"url":"/a/<id>.<ext>","alt":"..."}) and trace ({"title","steps":[...]}) cards.',
       ),
       path: string("Local file to read the body from instead of content; a leading @ is allowed."),
       baseVersion: string("baseVersion from draugh_read_card for an update. Omit to create a new card."),
@@ -187,6 +187,9 @@ const TOOLS = [
       frame,
       edges: list("Lineage edges to draw between cards."),
       kits,
+      meta: object(
+        "Render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: 'unified' | 'split'}.",
+      ),
       idempotencyKey,
     },
     required: ["id", "kind"],
