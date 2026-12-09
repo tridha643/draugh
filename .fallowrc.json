@@ -29,6 +29,10 @@
       {
         "name": "config",
         "patterns": ["oxlint.config.ts", "vitest.config.ts"]
+      },
+      {
+        "name": "extensions",
+        "patterns": ["extensions/**"]
       }
     ],
     "rules": [
@@ -37,8 +41,9 @@
       { "from": "control", "allow": ["domain", "ports"] },
       { "from": "adapters", "allow": ["domain", "ports"] },
       { "from": "main", "allow": ["adapters", "control", "domain", "ports"] },
-      { "from": "testing", "allow": ["adapters", "control", "domain", "main", "ports"] },
-      { "from": "config", "allow": [] }
+      { "from": "testing", "allow": ["adapters", "control", "domain", "extensions", "main", "ports"] },
+      { "from": "config", "allow": [] },
+      { "from": "extensions", "allow": [] }
     ],
     "coverage": {
       "requireAllFiles": true

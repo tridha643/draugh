@@ -64,7 +64,8 @@ const gitConfig = (dir: string, key: string): string =>
 
 describe("adapters/git/store", () => {
   it("keeps side files and other boards out of history, adding missing entries to an older .gitignore", async () => {
-    const IGNORED = "idempotency.json\nauth.json\ncursors.json\nevents.ndjson\nworkspace.json\nboards/\n*.tmp\n";
+    const IGNORED =
+      "idempotency.json\nauth.json\ncursors.json\nevents.ndjson\nworkspace.json\ntrace.json\nboards/\n*.tmp\n";
     const fresh = tempBoard();
     await open(fresh);
     expect(readFileSync(join(fresh, ".gitignore"), "utf8")).toBe(IGNORED);
@@ -78,13 +79,49 @@ describe("adapters/git/store", () => {
     await open(old);
     expect(gitConfig(old, "user.name")).toBe("someone");
     expect(readFileSync(join(old, ".gitignore"), "utf8")).toBe(
-      "auth.json\ncustom\nidempotency.json\ncursors.json\nevents.ndjson\nworkspace.json\nboards/\n*.tmp\n",
+      "auth.json\ncustom\nidempotency.json\ncursors.json\nevents.ndjson\nworkspace.json\ntrace.json\nboards/\n*.tmp\n",
     );
     const terminated = tempBoard();
     execFileSync("git", ["-C", terminated, "init", "-q"]);
     writeFileSync(join(terminated, ".gitignore"), "custom\n");
     await open(terminated);
     expect(readFileSync(join(terminated, ".gitignore"), "utf8")).toBe(`custom\n${IGNORED}`);
+  });
+
+  it("keeps the agent trace in an uncommitted trace.json that survives reload and never moves seq", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    await run(store.commitCard(input()));
+    expect(await run(store.readTrace())).toEqual([]);
+    const first = { kind: "prompt", title: "plan it" } as const;
+    const second = { kind: "tool", title: "Bash ls", status: "ok" } as const;
+    expect(await run(store.updateTrace((current) => [...current, first]))).toEqual([first]);
+    expect(await run(store.updateTrace((current) => [...current, second]))).toEqual([first, second]);
+    expect(await run(store.readTrace())).toEqual([first, second]);
+    expect(readFileSync(join(dir, "trace.json"), "utf8")).toBe(`${JSON.stringify([first, second])}\n`);
+    expect((await run(store.snapshot())).seq).toBe(1);
+    expect(execFileSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" })).toBe("");
+    expect(await run((await open(dir)).readTrace())).toEqual([first, second]);
+    writeFileSync(join(dir, "trace.json"), JSON.stringify([first, { kind: "gone", title: "x" }]));
+    expect(await run((await open(dir)).readTrace())).toEqual([first]);
+  });
+
+  it("fails with an InternalError when trace.json cannot be read or written, keeping the prior trace", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const step = { kind: "prompt", title: "plan it" } as const;
+    await run(store.updateTrace(() => [step]));
+    rmSync(join(dir, "trace.json"));
+    mkdirSync(join(dir, "trace.json", "blocked"), { recursive: true });
+    expect(await errorOf(store.updateTrace(() => []))).toMatchObject({
+      _tag: "InternalError",
+      message: "cannot write trace.json",
+    });
+    expect(await run(store.readTrace())).toEqual([step]);
+    expect(await errorOf(makeGitBoardStore(dir))).toMatchObject({
+      _tag: "InternalError",
+      message: "cannot load trace.json",
+    });
   });
 
   it("creates a card as a 1:1 file, commits it, and reloads state from disk", async () => {
@@ -116,6 +153,26 @@ describe("adapters/git/store", () => {
     );
     expect(kitted.kits).toEqual(["issues"]);
     expect((await run((await open(dir)).getCard(cid("welcome"))))?.kits).toEqual(["issues"]);
+  });
+
+  it("persists a kind's render hints, keeps them on updates that omit them, and stores code under .code.txt", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const meta = { language: "ts", lineStart: 7, cols: 80 } as const;
+    const v1 = await run(store.commitCard(input({ kind: "code", content: "const a = 1;", meta })));
+    expect(v1.meta).toEqual({ language: "ts", lineStart: 7 });
+    expect(readFileSync(join(dir, "cards/welcome.code.txt"), "utf8")).toBe("const a = 1;");
+    const v2 = await run(
+      store.commitCard(
+        input({ kind: "code", content: "const a = 2;", baseVersion: v1.baseVersion, idempotencyKey: "k2" }),
+      ),
+    );
+    expect(v2.meta).toEqual({ language: "ts", lineStart: 7 });
+    expect((await run((await open(dir)).getCard(cid("welcome"))))?.meta).toEqual({ language: "ts", lineStart: 7 });
+    const plain = await run(
+      store.commitCard(input({ kind: "md", content: "# x", baseVersion: v2.baseVersion, idempotencyKey: "k3" })),
+    );
+    expect("meta" in plain).toBe(false);
   });
 
   it("updates on a matching baseVersion and rejects stale or create-only writes with the current version", async () => {
@@ -321,6 +378,10 @@ describe("adapters/git/store", () => {
     expect(reverted).toMatchObject({ rev: 3, seq: 3, content: "<main>v1</main>", baseVersion: v1.baseVersion });
     expect(await run(store.revertCard(revertInput))).toEqual(reverted);
     expect((await run(store.history(cid("welcome"), 10)))?.[0]?.message).toBe(`revert welcome to ${v1Sha}`);
+
+    expect(await run(store.contentAt(cid("welcome"), v1Sha))).toBe("<main>v1</main>");
+    expect(await run(store.contentAt(cid("welcome"), "deadbeef"))).toBeNull();
+    expect(await run(store.contentAt(cid("ghost"), v1Sha))).toBeNull();
 
     const reused = await errorOf(store.revertCard({ ...revertInput, targetSha: "abcdef1" }));
     expect(reused._tag).toBe("ConflictError");

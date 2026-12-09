@@ -91,6 +91,7 @@ const SHARED_PATCH_KEYS: ReadonlySet<string> = new Set([
   "opacity",
   "rotation",
   "sectionAnchor",
+  "cardId",
 ]);
 const FAMILY_PATCH_KEYS = {
   stroke: new Set(["size"]),

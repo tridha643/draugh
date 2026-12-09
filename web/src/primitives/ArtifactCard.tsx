@@ -1,11 +1,12 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { paletteTarget } from "../host";
 import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
-import { cardPngUrl, sandboxUrl } from "../engine/boardSync";
+import { cardPngUrl, sandboxUrl, type DeskClient } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
 import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
 import { isOverflowing } from "../engine/sizing";
 import type { Card, Palette, Point } from "../types";
+import { RevisionMenu, ShareMenu } from "../components/CardMenus";
 import { IconButton } from "../components/icons";
 
 /**
@@ -19,6 +20,8 @@ const scrollStates = new Map<string, { top: number; max: number }>();
 const anchorRectsByCard = new Map<string, Readonly<Record<string, AnchorRect | null>>>();
 const watchedAnchorsByCard = new Map<string, readonly WatchedAnchor[]>();
 const pendingAnchorResolvers = new Map<string, (res: ResolvedAnchor | null) => void>();
+/** Cards whose live iframe shows an earlier revision; the Deep Dive must not borrow those as "latest". */
+const previewingCards = new Set<string>();
 let nextAnchorReqId = 1;
 
 let currentPalette: Palette = "night";
@@ -74,7 +77,7 @@ export function postPalette(palette: Palette): void {
 export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void) | null {
   const frame = liveFrames.get(cardId);
   const home = frame?.parentElement;
-  if (!frame || !home || !supportsMoveBefore()) return null;
+  if (!frame || !home || !supportsMoveBefore() || previewingCards.has(cardId)) return null;
   const pointer = frame.style.pointerEvents;
   moveNodePreserving(host, frame, null);
   frame.style.pointerEvents = "auto";
@@ -84,8 +87,11 @@ export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void)
   };
 }
 
-function frameSource(card: Card, palette: Palette): { src?: string; srcdoc?: string } {
-  return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette) };
+const livePalette = (): Palette =>
+  (typeof document !== "undefined" ? (paletteTarget().dataset.palette as Palette | undefined) : undefined) ?? currentPalette;
+
+function frameSource(card: Card, palette: Palette, previewSha: string | null): { src?: string; srcdoc?: string } {
+  return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette, previewSha ?? undefined) };
 }
 
 interface FrameHandlers {
@@ -96,9 +102,11 @@ interface FrameHandlers {
   readonly onInspectCancel: () => void;
   /** Escape pressed inside the live document. */
   readonly onEscape: () => void;
+  /** `sendPrompt(text)` called by the card's script. */
+  readonly onPrompt: (text: string) => void;
 }
 
-function useLiveFrame(card: Card, handlers: FrameHandlers) {
+function useLiveFrame(card: Card, previewSha: string | null, handlers: FrameHandlers) {
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const handlersRef = useRef(handlers);
@@ -137,6 +145,7 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
       else if (msg?.kind === "picked") handlersRef.current.onPicked(msg);
       else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
       else if (msg?.kind === "escape") handlersRef.current.onEscape();
+      else if (msg?.kind === "prompt") handlersRef.current.onPrompt(msg.text);
       else if (msg) runBridgeMessage(msg, (h) => handlersRef.current.onHeight(h));
     };
     window.addEventListener("message", onMessage);
@@ -145,6 +154,7 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
       liveFrames.delete(card.id);
       scrollStates.delete(card.id);
       anchorRectsByCard.delete(card.id);
+      previewingCards.delete(card.id);
       frame.remove();
       frameRef.current = null;
     };
@@ -154,15 +164,16 @@ function useLiveFrame(card: Card, handlers: FrameHandlers) {
     if (frameRef.current) frameRef.current.title = card.title;
   }, [card.title]);
 
-  // Only content revisions reload; palette changes are pushed over postMessage instead.
+  // Only content revisions (or a revision preview) reload; palette changes are pushed over postMessage instead.
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    const domPalette = (typeof document !== "undefined" ? (paletteTarget().dataset.palette as Palette | undefined) : undefined) ?? currentPalette;
-    const source = frameSource(card, domPalette);
+    if (previewSha === null) previewingCards.delete(card.id);
+    else previewingCards.add(card.id);
+    const source = frameSource(card, livePalette(), previewSha);
     if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
     else if (source.src) frame.src = source.src;
-  }, [card.id, card.rev, card.url, card.srcdoc]);
+  }, [card.id, card.rev, card.url, card.srcdoc, previewSha]);
 
   return { hostRef, frameRef };
 }
@@ -174,12 +185,17 @@ interface ArtifactCardProps {
   readonly engaged: boolean;
   /** The live iframe takes pointer input and answers clicks with `desk:element-picked`. */
   readonly inspecting: boolean;
+  readonly client: DeskClient;
   readonly onExpand: (id: string) => void;
   readonly onInspect: (id: string | null) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
   readonly onFork: (id: string) => void;
   /** Escape came from inside the card's iframe, where the board's own key handler never hears it. */
   readonly onEscape: (id: string) => void;
+  /** The card's script called `sendPrompt(text)`; untrusted until the human confirms it. */
+  readonly onPrompt: (id: string, text: string) => void;
+  /** One-line outcome of a share or export action. */
+  readonly onNotify: (text: string) => void;
   /** The live document's content height (`desk:height`), re-sent whenever the card's frame changes. */
   readonly onContentHeight: (id: string, h: number) => void;
   /** Live scroll position and watched DOM section rects for section-anchored ink. */
@@ -190,18 +206,21 @@ interface ArtifactCardProps {
 
 export const LOD_ZOOM = 0.3;
 
-/** Bare floating mono label + sandboxed live artifact; hover reveals Live↔PNG and Deep Dive toggles. */
+/** Bare floating mono label + sandboxed live artifact; hover reveals Live↔PNG, share, and Deep Dive tools. */
 export const ArtifactCard = memo(function ArtifactCard({
   card,
   rank,
   selected,
   engaged,
   inspecting,
+  client,
   onExpand,
   onInspect,
   onPicked,
   onFork,
   onEscape,
+  onPrompt,
+  onNotify,
   onContentHeight,
   onAnchorLayout,
   dimmed,
@@ -211,10 +230,15 @@ export const ArtifactCard = memo(function ArtifactCard({
   const [pngLoaded, setPngLoaded] = useState(false);
   const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(card.id));
   const [atBottom, setAtBottom] = useState(false);
-  const { hostRef, frameRef } = useLiveFrame(card, {
+  // Keyed by `rev`, so a new revision arriving mid-preview shows the latest again without an effect.
+  const [preview, setPreview] = useState<{ readonly rev: number; readonly sha: string } | null>(null);
+  const previewSha = preview?.rev === card.rev ? preview.sha : null;
+  const { hostRef, frameRef } = useLiveFrame(card, previewSha, {
     onHeight: (h) => {
-      contentHeights.set(card.id, h);
       setMeasuredH(h);
+      // An earlier revision's height must never auto-fit the card's stored frame.
+      if (previewSha !== null) return;
+      contentHeights.set(card.id, h);
       onContentHeight(card.id, h);
     },
     onScrollState: (top, max) => {
@@ -231,10 +255,11 @@ export const ArtifactCard = memo(function ArtifactCard({
     onPicked: (picked) => onPicked(card.id, picked),
     onInspectCancel: () => onInspect(null),
     onEscape: () => onEscape(card.id),
+    onPrompt: (text) => onPrompt(card.id, text),
   });
   const hasPng = !card.srcdoc && !pngFailed;
   // Keep the live renderer active at every zoom level; PNG mode is explicit opt-in and waits until loaded.
-  const showPng = hasPng && !inspecting && forcePng;
+  const showPng = hasPng && !inspecting && forcePng && previewSha === null;
   const hideLive = showPng && pngLoaded;
   const canInspect = card.kind === "html";
   const { x, y, w, h } = card.frame;
@@ -277,9 +302,14 @@ export const ArtifactCard = memo(function ArtifactCard({
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
-        <span className="card-label">
-          <span className="card-title">{card.title}</span>
-          <span className="card-rev">v{card.rev}</span>
+        <span className="card-ident">
+          <span className="card-label">
+            <span className="card-title">{card.title}</span>
+            {card.rev <= 1 && <span className="card-rev">v{card.rev}</span>}
+          </span>
+          {card.rev > 1 && (
+            <RevisionMenu card={card} client={client} previewSha={previewSha} onPreview={(sha) => setPreview(sha === null ? null : { rev: card.rev, sha })} />
+          )}
         </span>
         <span className="card-tools">
           {hasPng && (
@@ -297,6 +327,7 @@ export const ArtifactCard = memo(function ArtifactCard({
               onClick={() => onInspect(inspecting ? null : card.id)}
             />
           )}
+          <ShareMenu card={card} client={client} getShareUrl={() => sandboxUrl(card, livePalette(), previewSha ?? undefined)} png={hasPng} onNotify={onNotify} />
           <IconButton icon="fork" label="Fork variant" onClick={() => onFork(card.id)} />
           <IconButton icon="expand" label="Deep dive" onClick={() => onExpand(card.id)} />
         </span>

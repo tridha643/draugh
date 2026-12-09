@@ -1,26 +1,39 @@
-import { Effect } from "effect";
+import { Duration, Effect, Option, Stream } from "effect";
 import type { AckMarkRequest, Caller, CreateMarkRequest, ListMarksQuery, UpdateMarkRequest } from "../domain/api.ts";
-import type { MarkId, MarkRecord, MarkTarget } from "../domain/board.ts";
+import {
+  markAuthorKind,
+  parseCardId,
+  type LineRange,
+  type MarkId,
+  type MarkRecord,
+  type MarkTarget,
+  type MarkTargetRef,
+  type Point,
+} from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { sceneHasTarget } from "../domain/mark-targets.ts";
+import { NOTE_BOX, placeBeside, placementObstacles, refBounds } from "../domain/placement.ts";
 import { markSummaryView } from "../domain/views.ts";
-import { BadRequestError, NotFoundError } from "../ports/errors.ts";
+import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
+import { EventBus } from "../ports/events.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
-import { drainUserFeedback, nowIso, publishEvent, requireHuman, requireScope } from "./feedback.ts";
+import { drainUserFeedback, nowIso, publishEvent, requireScope } from "./feedback.ts";
 
 const DEFAULT_MARK_LIMIT = 50;
 
 type MarkQuery = typeof ListMarksQuery.Type;
 
-const matchesQuery = (mark: MarkRecord, query: MarkQuery): boolean => {
+const matchesStatus = (mark: MarkRecord, query: MarkQuery): boolean => {
   const status = query.status ?? "open";
-  return (
-    (status === "all" || mark.status === status) &&
-    (query.cardId === undefined || mark.target.cardId === query.cardId) &&
-    mark.seq > (query.since ?? 0)
-  );
+  return status === "all" || mark.status === status;
 };
+
+const matchesQuery = (mark: MarkRecord, query: MarkQuery): boolean =>
+  matchesStatus(mark, query) &&
+  (query.cardId === undefined || mark.target.cardId === query.cardId) &&
+  (query.authorKind === undefined || markAuthorKind(mark) === query.authorKind) &&
+  mark.seq > (query.since ?? 0);
 
 /** `nextSeq` sits just below the first mark left off a truncated page (else the board seq), so `since=nextSeq` never skips one. */
 export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) {
@@ -35,6 +48,29 @@ export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) 
   return { items: page.map(markSummaryView), nextSeq };
 });
 
+/**
+ * Undelivered human marks (the delivered-once `userFeedback[]` cursor) right away, else the first ones any later
+ * board event brings within `waitSeconds`. Times out with `items: []`.
+ */
+export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const store = yield* GitBoardStore;
+  const bus = yield* EventBus;
+  const { seq } = yield* store.snapshot();
+  const ready = yield* drainUserFeedback(caller);
+  const items =
+    ready.length === 0
+      ? yield* bus.subscribe(seq, null).pipe(
+          Stream.mapEffect(() => drainUserFeedback(caller)),
+          Stream.filter((fresh) => fresh.length !== 0),
+          Stream.runHead,
+          Effect.timeoutOption(Duration.seconds(waitSeconds)),
+          Effect.map((found) => Option.getOrElse(Option.flatten(found), () => [])),
+        )
+      : ready;
+  return { items, nextSeq: (yield* store.snapshot()).seq };
+});
+
 const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
   text.length <= MAX_MARK_TEXT
     ? Effect.void
@@ -42,6 +78,17 @@ const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
         new BadRequestError({
           message: `Mark text is ${text.length} chars; the limit is ${MAX_MARK_TEXT}.`,
           issues: [{ path: "text", message: `at most ${MAX_MARK_TEXT} chars` }],
+        }),
+      );
+
+/** A review `lineRange` runs forward: `end` is at or after `start`. */
+const requireLineRange = (range: LineRange | undefined): Effect.Effect<void, BadRequestError> =>
+  range === undefined || range.end >= range.start
+    ? Effect.void
+    : Effect.fail(
+        new BadRequestError({
+          message: `lineRange ends at line ${range.end}, before it starts at line ${range.start}.`,
+          issues: [{ path: "lineRange.end", message: `must be at least ${range.start}` }],
         }),
       );
 
@@ -62,24 +109,83 @@ const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
   }
 });
 
-export const createMark = Effect.fn(function* (req: typeof CreateMarkRequest.Type, caller: Caller) {
-  yield* requireHuman(caller, "create marks");
+type CreateRequest = typeof CreateMarkRequest.Type;
+type TargetInput = NonNullable<CreateRequest["target"]>;
+
+/** Mark ink renders in the human's reserved crimson, so agents write notes and draw with `mutate_canvas`. */
+const requireNoAgentInk = (req: CreateRequest, caller: Caller): Effect.Effect<void, ForbiddenError> =>
+  caller.kind === "agent" && (req.strokes ?? []).length + (req.shapes ?? []).length > 0
+    ? Effect.fail(
+        new ForbiddenError({
+          message: "Only humans draw mark strokes and shapes; agents post notes and draw with mutate_canvas.",
+        }),
+      )
+    : Effect.void;
+
+/** A `{ ref }` pin filled in with its object's `cardId` and current world bounds. */
+const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarget["element"]) {
+  const store = yield* GitBoardStore;
+  const box = refBounds(yield* store.snapshot(), ref);
+  if (box === null) return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
+  const target: MarkTarget = {
+    cardId: ref.kind === "card" ? parseCardId(ref.id) : null,
+    ...box,
+    ...(element === undefined ? {} : { element }),
+    ref,
+  };
+  return target;
+});
+
+/** The stored target: a full box as sent, a `{ ref }` pin filled in from the board, or the floor at `anchor`. */
+const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anchor: Point | undefined) {
+  if (target !== undefined && "cardId" in target) {
+    yield* requireTargetRef(target);
+    return target;
+  }
+  if (target !== undefined) return yield* pinnedTarget(target.ref, target.element);
+  if (anchor === undefined) {
+    return yield* new BadRequestError({
+      message: "pass target (a {ref} pin or a full box) or anchor (a floor position)",
+      issues: [{ path: "target", message: "target or anchor is required" }],
+    });
+  }
+  const floor: MarkTarget = { cardId: null, ...anchor, w: 0, h: 0 };
+  return floor;
+});
+
+/** The note's world top-left: as sent, or beside its target clear of cards, shapes, and open notes. */
+const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateRequest) {
+  if (req.anchor !== undefined) return req.anchor;
+  const store = yield* GitBoardStore;
+  const { box } = placeBeside(target, req.noteSize ?? NOTE_BOX, placementObstacles(yield* store.snapshot()));
+  const anchor: Point = { x: box.x, y: box.y };
+  return anchor;
+});
+
+/** Humans post red-pen marks; `write` agents post cobalt sticky notes that never come back as `userFeedback[]`. */
+export const createMark = Effect.fn(function* (req: CreateRequest, caller: Caller) {
+  yield* requireScope(caller, "write");
+  yield* requireNoAgentInk(req, caller);
   yield* requireMarkText(req.text);
-  yield* requireTargetRef(req.target);
+  yield* requireLineRange(req.lineRange);
+  const target = yield* resolveTarget(req.target, req.anchor);
+  const anchor = yield* resolveAnchor(target, req);
   const store = yield* GitBoardStore;
   const id = yield* store.nextMarkId();
   const createdAt = yield* nowIso;
   const saved = yield* store.saveMark({
     id,
     author: caller.instance,
+    authorKind: caller.kind,
     status: "open",
     text: req.text,
     ...(req.tone === undefined ? {} : { tone: req.tone }),
     ...(req.noteSize === undefined ? {} : { noteSize: req.noteSize }),
-    target: req.target,
-    anchor: req.anchor,
-    strokes: req.strokes,
-    shapes: req.shapes,
+    target,
+    ...(req.lineRange === undefined ? {} : { lineRange: req.lineRange }),
+    anchor,
+    strokes: req.strokes ?? [],
+    shapes: req.shapes ?? [],
     replies: [],
     createdAt,
     resolvedAt: null,
@@ -97,14 +203,25 @@ const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkUpdate): O
   return size == null ? base : { ...base, noteSize: size };
 };
 
+/** Humans edit and resolve any mark; an agent only the sticky notes it wrote itself. */
+const requireEditor = (mark: MarkRecord, caller: Caller, action: string): Effect.Effect<void, ForbiddenError> =>
+  caller.kind === "human" || (markAuthorKind(mark) === "agent" && mark.author === caller.instance)
+    ? Effect.void
+    : Effect.fail(
+        new ForbiddenError({
+          message: `Only humans may ${action} mark ${mark.id}; agents may ${action} only their own notes.`,
+        }),
+      );
+
 /** Merges a sticky-note edit onto the stored mark; omitted keys keep their current value. */
 export const updateMark = Effect.fn(function* (id: MarkId, req: MarkUpdate, caller: Caller) {
-  yield* requireHuman(caller, "edit marks");
+  yield* requireScope(caller, "write");
   if (req.text !== undefined) yield* requireMarkText(req.text);
-  if (req.target !== undefined) yield* requireTargetRef(req.target);
   const store = yield* GitBoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
+  yield* requireEditor(mark, caller, "edit");
+  if (req.target !== undefined) yield* requireTargetRef(req.target);
   const saved = yield* store.saveMark(mergeMarkUpdate(mark, req));
   yield* publishEvent("mark.updated", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
   return markSummaryView(saved);
@@ -143,11 +260,13 @@ export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller:
   return { mark: markSummaryView(saved), userFeedback: yield* drainUserFeedback(caller) };
 });
 
+/** Humans resolve any mark; agents resolve only their own notes and ack human marks with `addressed`. */
 export const resolveMark = Effect.fn(function* (id: MarkId, caller: Caller) {
-  yield* requireHuman(caller, "resolve marks; agents ack with status='addressed'");
+  yield* requireScope(caller, "write");
   const store = yield* GitBoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
+  yield* requireEditor(mark, caller, "resolve");
   if (mark.status === "resolved") return markSummaryView(mark);
   const resolvedAt = yield* nowIso;
   const saved = yield* store.saveMark({ ...mark, status: "resolved", resolvedAt });

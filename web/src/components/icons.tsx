@@ -27,6 +27,7 @@ const PATHS = {
   external: "M11 4.5 h4.5 V9 M15.5 4.5 L9 11 M13.5 12 v3.5 h-9 v-9 H8",
   close: "M5.5 5.5 L14.5 14.5 M14.5 5.5 L5.5 14.5",
   history: "M4.6 10 a5.4 5.4 0 1 0 1.6 -3.8 M4.6 4.4 v2.6 h2.6 M10 7.2 v3.1 l2.1 1.3",
+  timeline: "M5.5 3.5 v13 M4 6 h3 M4 10 h3 M4 14 h3 M9.5 6 h6.5 M9.5 10 h4.5 M9.5 14 h6.5",
   check: "M4.5 10.5 L8.2 14 L15.5 6",
   redpen: "M4 16 L4.6 12.8 L13 4.4 a1.6 1.6 0 0 1 2.3 0 l0.3 0.3 a1.6 1.6 0 0 1 0 2.3 L7.2 15.4 Z M3.5 17.5 h6",
   lock: "M6.5 9 V7 a3.5 3.5 0 0 1 7 0 V9 M5 9 h10 v7.5 h-10 Z M10 12 v2",
@@ -53,6 +54,8 @@ const PATHS = {
   back: "M9 6 L5 10 L9 14 M5 10 h10",
   tree: "M3.5 5 h4 v3.5 h-4 Z M12.5 5 h4 v3.5 h-4 Z M12.5 12 h4 v3.5 h-4 Z M7.5 6.75 h5 M10 6.75 v7 h2.5",
   search: "M9 4.5 a4.5 4.5 0 1 0 0 9 a4.5 4.5 0 1 0 0 -9 M12.4 12.4 L16 16",
+  share: "M10 12.5 V3.8 M6.8 7 L10 3.8 L13.2 7 M5 10.5 v5.5 h10 v-5.5",
+  download: "M10 3.8 v8.6 M6.8 9.2 L10 12.4 L13.2 9.2 M4.5 15.8 h11",
 } as const;
 
 export type IconName = keyof typeof PATHS;

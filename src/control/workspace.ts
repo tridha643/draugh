@@ -1,6 +1,6 @@
-import { Context, Effect, Exit, PubSub, Scope, Semaphore, Stream } from "effect";
+import { Context, Effect, Exit, PubSub, Scope, Semaphore, Stream, Struct } from "effect";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
-import type { InstanceId, Palette } from "../domain/board.ts";
+import type { Palette } from "../domain/board.ts";
 import {
   DEFAULT_BOARD_ID,
   DEFAULT_PROJECT_ID,
@@ -8,17 +8,22 @@ import {
   boardSummaryView,
   newBoardId,
   newProjectId,
+  recentFeed,
   type BoardId,
   type BoardRecord,
+  type FeedQuery,
   type ProjectId,
   type ProjectRecord,
   type WorkspaceHandlers,
   type WorkspaceRegistry,
 } from "../domain/workspace.ts";
+import { DEFAULT_ASSET_BUDGET_BYTES } from "../domain/limits.ts";
+import { AssetStore } from "../ports/assets.ts";
 import { BadRequestError, ConflictError, NotFoundError, type InternalError } from "../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { GitBoardStore, type GitBoardStoreShape } from "../ports/git-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
+import { readAsset, uploadAsset } from "./assets.ts";
 import { nowIso, requireHuman, requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 
@@ -38,11 +43,14 @@ interface OpenBoard {
   readonly scope: Scope.Closeable | null;
 }
 
+/** Who changed the workspace and, for board activity, which board and whether a human or an agent did it. */
+type WorkspaceSignal = Pick<DeskEvent, "instance" | "authorKind" | "boardId">;
+
 /** Ephemeral and board-independent: `seq: 0` keeps it out of every board's SSE `id:` cursor. */
-const workspaceEvent = (instance: InstanceId, at: string): DeskEvent => ({
+const workspaceEvent = (signal: WorkspaceSignal, at: string): DeskEvent => ({
+  ...signal,
   seq: 0,
   type: "workspace.updated",
-  instance,
   at,
   cardId: null,
   markId: null,
@@ -52,6 +60,8 @@ const workspaceEvent = (instance: InstanceId, at: string): DeskEvent => ({
 export type BoardEventTap = (event: DeskEvent, boardId: BoardId) => void;
 
 export interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
+  /** Workspace-wide asset byte budget; defaults to `DEFAULT_ASSET_BUDGET_BYTES`. */
+  readonly assetBudgetBytes?: number;
   /** Sees every published board event after it is logged; a throwing tap never fails the write. */
   readonly onEvent?: BoardEventTap;
 }
@@ -62,21 +72,22 @@ const tapEvent = (tap: BoardEventTap | undefined, event: DeskEvent, boardId: Boa
 /** The board's own bus, plus `workspace.updated` on its stream and after every count-changing event. */
 const linkBus = (
   bus: EventBusShape,
-  signals: PubSub.PubSub<InstanceId>,
+  signals: PubSub.PubSub<WorkspaceSignal>,
+  boardId: BoardId,
   tap: (event: DeskEvent) => Effect.Effect<void>,
 ): EventBusShape => ({
   ...bus,
   publish: (event) =>
     Effect.andThen(
       Effect.tap(bus.publish(event), () => tap(event)),
-      COUNT_EVENTS.has(event.type) ? PubSub.publish(signals, event.instance) : Effect.void,
+      COUNT_EVENTS.has(event.type)
+        ? PubSub.publish(signals, { ...Struct.pick(event, ["instance", "authorKind"]), boardId })
+        : Effect.void,
     ),
   subscribe: (since, exclude) =>
     Stream.merge(
       bus.subscribe(since, exclude),
-      Stream.mapEffect(Stream.fromPubSub(signals), (instance) =>
-        Effect.map(nowIso, (at) => workspaceEvent(instance, at)),
-      ),
+      Stream.mapEffect(Stream.fromPubSub(signals), (signal) => Effect.map(nowIso, (at) => workspaceEvent(signal, at))),
       { haltStrategy: "left" },
     ),
 });
@@ -103,11 +114,11 @@ const idsOf = (items: ReadonlyArray<{ readonly id: string }>): ReadonlySet<strin
  */
 export const makeWorkspaceHandlers = (
   opts: WorkspaceHandlerOptions,
-): Effect.Effect<WorkspaceHandlers, InternalError, DeskPorts | WorkspaceStore | Scope.Scope> =>
+): Effect.Effect<WorkspaceHandlers, InternalError, DeskPorts | WorkspaceStore | AssetStore | Scope.Scope> =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<DeskPorts | WorkspaceStore>();
+    const context = yield* Effect.context<DeskPorts | WorkspaceStore | AssetStore>();
     const storage = Context.get(context, WorkspaceStore);
-    const signals = yield* PubSub.unbounded<InstanceId>();
+    const signals = yield* PubSub.unbounded<WorkspaceSignal>();
     const root = yield* Scope.Scope;
     const lock = yield* Semaphore.make(1);
     const boards = new Map<BoardId, OpenBoard>();
@@ -120,13 +131,13 @@ export const makeWorkspaceHandlers = (
             registry = next;
           }),
         ),
-        PubSub.publish(signals, caller.instance),
+        PubSub.publish(signals, { instance: caller.instance }),
       );
 
     const runPromise = Effect.runPromiseWith(context);
     const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(lock.withPermits(1)(effect));
 
-    const bind = (ports: BoardPorts, scope: Scope.Closeable | null, id: BoardId): Effect.Effect<OpenBoard> => {
+    const bind = (id: BoardId, ports: BoardPorts, scope: Scope.Closeable | null): Effect.Effect<OpenBoard> => {
       const store: GitBoardStoreShape = {
         ...ports.store,
         snapshot: () =>
@@ -137,7 +148,7 @@ export const makeWorkspaceHandlers = (
       const boardContext = Context.add(
         Context.add(context, GitBoardStore, store),
         EventBus,
-        linkBus(ports.bus, signals, (event) => tapEvent(opts.onEvent, event, id)),
+        linkBus(ports.bus, signals, id, (event) => tapEvent(opts.onEvent, event, id)),
       );
       return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts), boardContext), (handlers) => ({
         handlers: {
@@ -154,9 +165,9 @@ export const makeWorkspaceHandlers = (
     };
 
     const main = yield* bind(
+      DEFAULT_BOARD_ID,
       { store: Context.get(context, GitBoardStore), bus: Context.get(context, EventBus) },
       null,
-      DEFAULT_BOARD_ID,
     );
     boards.set(DEFAULT_BOARD_ID, main);
 
@@ -172,7 +183,7 @@ export const makeWorkspaceHandlers = (
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
-      const open = yield* bind(ports, scope, id);
+      const open = yield* bind(id, ports, scope);
       boards.set(id, open);
       return open;
     });
@@ -288,15 +299,41 @@ export const makeWorkspaceHandlers = (
       };
     });
 
+    const feed = Effect.fn(function* (query: FeedQuery, caller: Caller) {
+      yield* requireScope(caller, "read");
+      const active = registry.boards.filter((board) => !board.settled);
+      const sources = yield* Effect.forEach(active, (board) =>
+        Effect.flatMap(ensureOpen(board.id), (open) =>
+          Effect.map(open.store.snapshot(), (state) => ({ board, state })),
+        ),
+      );
+      return recentFeed(sources, query);
+    });
+
+    const assetPolicy = {
+      store: Context.get(context, AssetStore),
+      budgetBytes: opts.assetBudgetBytes ?? DEFAULT_ASSET_BUDGET_BYTES,
+      cardContents: () =>
+        Effect.map(
+          Effect.forEach(registry.boards, (record) =>
+            Effect.flatMap(ensureOpen(record.id), (open) => open.store.snapshot()),
+          ),
+          (states) => states.flatMap((state) => state.cards.map((card) => card.content)),
+        ),
+    };
+
     return {
       main: main.handlers,
       board: (id) => run(Effect.map(ensureOpen(id), (open) => open.handlers)),
       view: (caller) => run(view(caller)),
+      feed: (query, caller) => run(feed(query, caller)),
       createProject: (req, caller) => run(createProject(req, caller)),
       updateProject: (id, req, caller) => run(updateProject(id, req, caller)),
       deleteProject: (id, caller) => run(deleteProject(id, caller)),
       createBoard: (req, caller) => run(createBoard(req, caller)),
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
+      uploadAsset: (upload, caller) => run(uploadAsset(upload, caller, assetPolicy)),
+      readAsset: (name) => runPromise(readAsset(assetPolicy.store, name)),
     } satisfies WorkspaceHandlers;
   });

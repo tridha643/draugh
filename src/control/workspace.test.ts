@@ -7,6 +7,7 @@ import {
   humanCaller,
   iid,
   makeEvent,
+  makeFakeAssetStore,
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
@@ -218,9 +219,19 @@ describe("control/workspace", () => {
       markId: null,
     });
     await write(board, "a");
-    expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "codex@vps-1" });
+    expect(await nextEvent(events)).toMatchObject({
+      type: "workspace.updated",
+      instance: "codex@vps-1",
+      authorKind: "agent",
+      boardId: "retry-flow",
+    });
     const mark = await note(board);
-    expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
+    expect(await nextEvent(events)).toMatchObject({
+      type: "workspace.updated",
+      instance: "tri@mac",
+      authorKind: "human",
+      boardId: "retry-flow",
+    });
     await board.patchCardFrame(cid("a"), { x: 5 }, agentCaller);
     await board.updateMark(mark.id, { text: "edited" }, humanCaller);
     await sentinel();
@@ -231,7 +242,42 @@ describe("control/workspace", () => {
     expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
     await board.deleteCard(cid("a"), humanCaller);
     expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
+    await write(workspace.main, "later");
+    expect([await nextEvent(events), await nextEvent(events)]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "card.written", cardId: "later" }),
+        expect.objectContaining({ type: "workspace.updated", authorKind: "agent", boardId: "main" }),
+      ]),
+    );
     await events.return?.();
+  });
+
+  it("feeds the newest cards across active boards only, for readers", async () => {
+    const { workspace } = harness();
+    const created = await retryFlow(workspace);
+    const board = await workspace.board(created.id);
+    await write(workspace.main, "home");
+    await write(board, "plan");
+    const settledBoard = await workspace.createBoard({ projectId: pid("auth"), name: "Old" }, humanCaller);
+    await write(await workspace.board(settledBoard.id), "stale");
+    await workspace.updateBoard(settledBoard.id, { settled: true }, humanCaller);
+    const feed = await workspace.feed({}, reader);
+    expect(feed.items.map((item) => [item.boardId, item.cardId])).toEqual(
+      expect.arrayContaining([
+        ["main", "home"],
+        ["retry-flow", "plan"],
+      ]),
+    );
+    expect(feed.items).toHaveLength(2);
+    expect(feed.items.find((item) => item.cardId === "plan")).toMatchObject({
+      projectId: "auth",
+      boardName: "Retry flow",
+      kind: "md",
+      title: "plan",
+    });
+    expect((await workspace.feed({ limit: 1 }, reader)).items).toHaveLength(1);
+    const blind: Caller = { ...reader, scopes: new Set() };
+    await expect(workspace.feed({}, blind)).rejects.toMatchObject({ _tag: "ForbiddenError" });
   });
 
   it("ends a board's stream when its own event stream ends", async () => {
@@ -327,14 +373,12 @@ describe("control/workspace", () => {
       makeFakeAuthStore().layer,
       makeFakeWorkspaceStore().layer,
     );
-    const { workspace } = runWorkspace(
-      layer,
-      () => 0,
-      (event, boardId) => {
+    const { workspace } = runWorkspace(layer, () => 0, {
+      onEvent: (event, boardId) => {
         seen.push([event.type, boardId]);
         if (event.cardId === cid("boom")) throw new Error("tap failed");
       },
-    );
+    });
     await write(workspace.main, "a");
     const board = await retryFlow(workspace);
     await write(await workspace.board(board.id), "b");
@@ -345,5 +389,53 @@ describe("control/workspace", () => {
       ["card.written", "main"],
     ]);
     expect(await workspace.main.getCard(cid("boom"), {}, humanCaller)).not.toBeNull();
+  });
+});
+
+describe("control/workspace assets", () => {
+  const upload = (workspace: WorkspaceHandlers, text: string) =>
+    workspace.uploadAsset({ contentType: "text/plain", bytes: Buffer.from(text) }, agentCaller);
+
+  it("keeps assets that a card on any board references when an upload has to evict", async () => {
+    const assets = makeFakeAssetStore();
+    const layer = Layer.mergeAll(
+      makeFakeGitStore().layer,
+      makeFakeCapture().layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer, () => 0, { layer: assets.layer, budgetBytes: 8 });
+    const kept = await upload(workspace, "keep");
+    const board = await workspace.board((await retryFlow(workspace)).id);
+    await board.putCard(
+      cid("shot"),
+      { kind: "md", content: `![shot](${kept.url})`, baseVersion: null, idempotencyKey: "k-shot" },
+      agentCaller,
+    );
+    const dropped = await upload(workspace, "drop");
+    expect(await workspace.readAsset(dropped.url.slice(3))).toEqual(Buffer.from("drop"));
+    await upload(workspace, "next");
+    expect([...assets.files.keys()].toSorted()).toEqual([kept.url.slice(3), expect.any(String)].toSorted());
+    expect(await workspace.readAsset(dropped.url.slice(3))).toBeNull();
+    expect(await workspace.readAsset(kept.url.slice(3))).toEqual(Buffer.from("keep"));
+  });
+
+  it("defaults to the 512 MiB workspace budget", async () => {
+    const assets = makeFakeAssetStore([["big.png", Buffer.from("big"), 1, 512 * 1024 * 1024 - 4]]);
+    const layer = Layer.mergeAll(
+      makeFakeGitStore().layer,
+      makeFakeCapture().layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer, () => 0, { layer: assets.layer });
+    await upload(workspace, "fits");
+    expect(assets.files.has("big.png")).toBe(true);
+    await upload(workspace, "over");
+    expect(assets.files.has("big.png")).toBe(false);
   });
 });

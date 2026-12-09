@@ -18,7 +18,11 @@ describe("domain/sizing policy", () => {
       html: { w: 640, seedH: 400, minH: 160, maxH: 1400, mode: "auto" },
       "x-post": { w: 440, seedH: 300, minH: 180, maxH: 680, mode: "fixed" },
       image: { w: 560, seedH: 420, minH: 48, maxH: 560, mode: "fixed" },
+      trace: { w: 520, seedH: 320, minH: 120, maxH: 720, mode: "auto" },
       shader: { w: 520, seedH: 360, minH: 360, maxH: 360, mode: "fixed" },
+      code: { w: 640, seedH: 240, minH: 96, maxH: 900, mode: "auto" },
+      terminal: { w: 680, seedH: 240, minH: 96, maxH: 760, mode: "auto" },
+      json: { w: 560, seedH: 320, minH: 96, maxH: 880, mode: "auto" },
     });
     expect(AUTOFIT_HYSTERESIS_PX).toBe(4);
   });
@@ -37,6 +41,22 @@ describe("domain/sizing policy", () => {
 });
 
 describe("domain/sizing estimateInitialHeight", () => {
+  it("estimates code from 20px rows plus a 60px header and padding", () => {
+    expect(estimateInitialHeight("code", lines(10), 640)).toBe(260);
+    expect(estimateInitialHeight("code", "x", 640)).toBe(96);
+    expect(estimateInitialHeight("code", lines(100), 640)).toBe(900);
+  });
+
+  it("estimates terminal output from 19px rows plus a 56px title bar and padding", () => {
+    expect(estimateInitialHeight("terminal", lines(10), 680)).toBe(248);
+    expect(estimateInitialHeight("terminal", lines(100), 680)).toBe(760);
+  });
+
+  it("seeds json and other unestimated kinds at their policy height", () => {
+    expect(estimateInitialHeight("json", lines(100), 560)).toBe(320);
+    expect(estimateInitialHeight("html", lines(100), 640)).toBe(400);
+  });
+
   it("estimates Markdown from wrapped 25px lines plus 64px of padding", () => {
     expect(estimateInitialHeight("md", lines(10), 560)).toBe(316);
     // 560px fits 60 characters a line, so 61 characters wrap to two lines.
@@ -68,6 +88,16 @@ describe("domain/sizing estimateInitialHeight", () => {
     expect(estimateInitialHeight("diff", `--- a/x\n+++ b/x\n${lines(8, "+x")}`, 680)).toBe(284);
     expect(estimateInitialHeight("diff", lines(10, "+x"), 680)).toBe(244);
     expect(estimateInitialHeight("diff", lines(1, "+x"), 680)).toBe(140);
+  });
+
+  it("estimates traces from 64px of header and padding plus 36px per inline step", () => {
+    const trace = (count: number) =>
+      JSON.stringify({ steps: Array.from({ length: count }, () => ({ kind: "tool", title: "Bash ls" })) });
+    expect(estimateInitialHeight("trace", trace(5), 520)).toBe(244);
+    expect(estimateInitialHeight("trace", trace(2), 520)).toBe(136);
+    expect(estimateInitialHeight("trace", trace(1), 520)).toBe(120);
+    expect(estimateInitialHeight("trace", "not json", 520)).toBe(120);
+    expect(estimateInitialHeight("trace", trace(40), 520)).toBe(720);
   });
 
   it("uses the seed height for kinds a server cannot lay out", () => {
@@ -103,6 +133,8 @@ describe("domain/sizing resolveFrame", () => {
       heightMode: "fixed",
     });
     expect(resolveFrame("x-post", "{}", undefined)).toMatchObject({ w: 440, h: 300, heightMode: "fixed" });
+    expect(resolveFrame("trace", "{}", undefined)).toMatchObject({ w: 520, h: 120, heightMode: "auto" });
+    expect(resolveFrame("trace", "{}", { x: 0, y: 0, h: 400 })).toMatchObject({ h: 400, heightMode: "fixed" });
   });
 
   it("seeds h from the content at the requested width when only the position is given", () => {
@@ -135,6 +167,19 @@ describe("domain/sizing resolveFrame", () => {
     expect(image(100, 50)).toMatchObject({ w: 100, h: 50 });
     expect(image(10, 5)).toMatchObject({ w: 64, h: 48 });
     expect(image(1121, 561)).toMatchObject({ w: 560, h: 280 });
+  });
+
+  it("adds a 32px caption row under captioned images", () => {
+    const image = (extra: Record<string, unknown>) =>
+      resolveFrame(
+        "image",
+        JSON.stringify({ url: "/a/i.png", naturalWidth: 100, naturalHeight: 50, ...extra }),
+        undefined,
+      );
+    expect(image({ caption: "Login screen" })).toMatchObject({ w: 100, h: 82 });
+    expect(image({ caption: "" })).toMatchObject({ w: 100, h: 50 });
+    expect(image({ caption: 3 })).toMatchObject({ w: 100, h: 50 });
+    expect(resolveFrame("image", JSON.stringify({ caption: "x" }), undefined)).toMatchObject({ w: 560, h: 452 });
   });
 
   it("falls back to the image default for content without a usable natural size", () => {

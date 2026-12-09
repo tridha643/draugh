@@ -1,3 +1,4 @@
+import { DRAWER_MAX_PX, type BoardActivity } from "./engine/workspace";
 import {
   useCallback,
   useEffect,
@@ -12,6 +13,7 @@ import {
   type ReactElement,
 } from "react";
 import { ActivityDrawer } from "./components/ActivityDrawer";
+import { TraceTimeline } from "./components/TraceTimeline";
 import { AgentWorkingLayer } from "./components/AgentWorking";
 import { CollapsibleDock, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
@@ -33,6 +35,7 @@ import { computeTreeLayout } from "./engine/treeLayout";
 import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import {
+  agentPasteBlock,
   arrowNoteSpot,
   clearNoteSpot,
   findNote,
@@ -64,7 +67,8 @@ import {
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
 import { agentCardStates } from "./engine/agentWorking";
-import type { PickedElement } from "./engine/bridge";
+import { PROMPT_MUTE_MS, isPromptMuted, mutePrompts, promptConfirmText, promptNoteText, type PickedElement, type PromptMutes } from "./engine/bridge";
+import { writeClipboard } from "./engine/clipboard";
 import {
   applyWheel,
   cameraTransform,
@@ -181,12 +185,14 @@ import {
   resolveBoardInk,
   shapeLivesInsideCard,
   supportsSectionAnchor,
+  fitSectionShapes,
   watchListForCard,
   type CardAnchorLayout,
 } from "./engine/sectionAnchor";
 import { ArtifactCard, LOD_ZOOM, contentHeights, currentCardScrollTop, resolveCardAnchor, scrollCard, watchCardAnchors } from "./primitives/ArtifactCard";
 import { CARD_SIZE_POLICY, fitToContent, isAutoFitKind, lockResizedHeights } from "./engine/sizing";
 import { ImageCard } from "./primitives/ImageCard";
+import { TraceCard } from "./primitives/TraceCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
@@ -659,7 +665,7 @@ interface AppProps {
   /** Keeps the workspace shell in sync immediately when the local human picks a palette. */
   readonly onPaletteChange?: (palette: Palette) => void;
   /** A `workspace.updated` event arrived on this board's stream. */
-  readonly onWorkspaceChange?: () => void;
+  readonly onWorkspaceChange?: (activity: BoardActivity | null) => void;
   /** The board turned out read-only (public-read visitor or read-only embed). */
   readonly onReadonlyChange?: (readonly: boolean) => void;
 }
@@ -718,6 +724,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const [editingFrame, setEditingFrame] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogMode | null>(null);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [hoverCardId, setHoverCardId] = useState<string | null>(null);
@@ -867,8 +874,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
   const chromeInsetsRef = useRef<ViewportInsets>({});
   chromeInsetsRef.current = {
-    left: sidebarOpen && viewport.w > 760 ? SIDEBAR_INSET_PX : 0,
-    right: activityOpen && viewport.w > 760 ? ACTIVITY_INSET_PX : 0,
+    left: sidebarOpen && viewport.w > DRAWER_MAX_PX ? SIDEBAR_INSET_PX : 0,
+    right: (activityOpen || timelineOpen) && viewport.w > 760 ? ACTIVITY_INSET_PX : 0,
   };
 
   const fitTo = useCallback(
@@ -937,6 +944,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       }
     }
   }, [board.cards, board.ink]);
+  // Agent-pinned section boxes carry `fitPadding` until this browser measures their element; fit and persist them once.
+  useEffect(() => {
+    const fitted = fitSectionShapes(board.ink, board.cards, anchorLayouts);
+    if (fitted.length > 0) state.fitShapes(fitted);
+  }, [board.ink, board.cards, anchorLayouts, state]);
   const anchored = useMemo(() => resolveBoardInk(board.ink, board.cards, anchorLayouts, board.frames), [board.ink, board.cards, anchorLayouts, board.frames]);
   const resolvedBoard = useMemo(() => (anchored.ink === board.ink ? board : { ...board, ink: anchored.ink }), [board, anchored.ink]);
   const resolveAndPatchAnchor = useCallback(
@@ -1161,7 +1173,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         const el = e.target instanceof Element ? e.target : null;
         const cardEl = el?.closest<HTMLElement>(".card[data-card-id]");
         const cardId = cardEl?.dataset.cardId ?? null;
-        const reader = cardEl?.querySelector<HTMLElement>(".x-reader") ?? null;
+        const reader = cardEl?.querySelector<HTMLElement>(".x-reader, .trace-card__scroll") ?? null;
         const readerScrollable = reader !== null && reader.scrollHeight > reader.clientHeight + 1;
         const scrollable = Boolean(cardEl?.hasAttribute("data-overflow")) || readerScrollable;
         const focused = Boolean(cardEl?.hasAttribute("data-selected") || cardEl?.hasAttribute("data-engaged"));
@@ -1971,7 +1983,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (id && isDoubleTap(id)) {
       // Double-click engages a live artifact so its iframe receives pointer events until Esc / click away.
       const kind = board.cards.find((c) => c.id === id)?.kind;
-      if (kind !== "x-post" && kind !== "image") setEngaged(id);
+      if (kind !== "x-post" && kind !== "image" && kind !== "trace") setEngaged(id);
       return;
     }
     if (id) {
@@ -2763,6 +2775,52 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     s.persistNoteNow(mark.id);
   }, []);
 
+  const promptMutesRef = useRef<PromptMutes>(new Map());
+
+  /**
+   * A card script called `sendPrompt(text)`. Card content is untrusted, so nothing reaches the agent until the
+   * human confirms the exact text; a decline mutes that card's prompts so a script cannot nag with dialogs.
+   */
+  const onCardPrompt = useCallback(
+    (cardId: string, text: string) => {
+      const s = live.current.state;
+      const present = s.present();
+      const card = present.cards.find((c) => c.id === cardId);
+      const mutes = promptMutesRef.current;
+      if (!card || isPromptMuted(mutes, cardId, Date.now())) return;
+      if (!window.confirm(promptConfirmText(card.title, text))) {
+        mutePrompts(mutes, cardId, Date.now());
+        return showToast(`Prompt dismissed · muted “${card.title}” for ${PROMPT_MUTE_MS / 1000}s`);
+      }
+      const spot = clearNoteSpot({ x: card.frame.x + card.frame.w + PICKED_NOTE_DX, y: card.frame.y }, noteObstacles(present));
+      const mark: Mark = {
+        id: newId("local"),
+        label: nextMarkLabel(present.marks),
+        cardId,
+        status: "open",
+        note: { text: promptNoteText(card.title, text), ...noteOffsetAt(card.frame, spot) },
+      };
+      s.commitBoard({ ...present, marks: [...present.marks, mark] });
+      s.persistNoteNow(mark.id);
+      showToast(s.client.online ? `Sent prompt to the agent as ${mark.label}` : "Offline — prompt kept as a local note");
+    },
+    [showToast],
+  );
+
+  const onCopyForAgent = useCallback(
+    (id: string) => {
+      const present = live.current.state.present();
+      const mark = findNote(present.marks, id);
+      if (!mark) return;
+      const title = present.cards.find((c) => c.id === mark.cardId)?.title ?? null;
+      void writeClipboard(agentPasteBlock(mark, title)).then((ok) => showToast(ok ? "Copied — paste it to your agent" : "Couldn’t copy to clipboard"));
+    },
+    [showToast],
+  );
+
+  const onNotify = useCallback((text: string) => showToast(text), [showToast]);
+  const onReverted = useCallback(() => void live.current.state.refresh(), []);
+
   /** Human 1-click fork: the server places the variant and its lineage edge; SSE skips our own write, so refresh. */
   const onFork = useCallback(
     (cardId: string) => {
@@ -2923,6 +2981,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     [applyCamera, cancelFocusGlide],
   );
   const closeActivity = useCallback(() => setActivityOpen(false), []);
+  const closeTimeline = useCallback(() => setTimelineOpen(false), []);
+  const cardIdSet = useMemo(() => new Set(board.cards.map((c) => c.id)), [board.cards]);
   /** Restore from the Activity drawer: the board swaps in place, and the restore itself lands on top as a new snapshot. */
   const onRestoreSnapshot = useCallback(
     async (snapshot: BoardSnapshot) => {
@@ -3129,6 +3189,16 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                 />
               ) : card.kind === "image" ? (
                 <ImageCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} dimmed={dimOf(card.id)} />
+              ) : card.kind === "trace" ? (
+                <TraceCard
+                  key={card.id}
+                  card={card}
+                  rank={ranks.get(card.id) ?? 0}
+                  selected={selection.has(card.id)}
+                  dimmed={dimOf(card.id)}
+                  onExpand={setDiveId}
+                  onContentHeight={onContentHeight}
+                />
               ) : (
                 <ArtifactCard
                   key={card.id}
@@ -3138,11 +3208,14 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                   engaged={engaged === card.id}
                   inspecting={inspectId === card.id}
                   dimmed={dimOf(card.id)}
+                  client={client}
                   onExpand={setDiveId}
                   onInspect={setInspectId}
                   onPicked={onPicked}
                   onFork={onFork}
                   onEscape={onCardEscape}
+                  onPrompt={onCardPrompt}
+                  onNotify={onNotify}
                   onContentHeight={onContentHeight}
                   onAnchorLayout={onAnchorLayout}
                 />
@@ -3164,6 +3237,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                 onInput={onNoteInput}
                 onCommit={onNoteCommit}
                 onResolve={onResolve}
+                onCopyForAgent={onCopyForAgent}
                 onHeadPointerDown={onNoteHead}
                 onResizePointerDown={onNoteResize}
               />
@@ -3259,10 +3333,31 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         aria-label="Activity"
         aria-expanded={activityOpen}
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => setActivityOpen((open) => !open)}
+        onClick={() => {
+          setTimelineOpen(false);
+          setActivityOpen((open) => !open);
+        }}
       >
         <Icon name="history" size={16} />
       </button>
+      {!state.readonly && (
+        <button
+          type="button"
+          className="activity-toggle timeline-toggle"
+          data-timeline-toggle=""
+          title="Agent timeline"
+          aria-label="Agent timeline"
+          aria-expanded={timelineOpen}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            setActivityOpen(false);
+            setTimelineOpen((open) => !open);
+          }}
+        >
+          <Icon name="timeline" size={16} />
+        </button>
+      )}
+      {timelineOpen && !state.readonly && <TraceTimeline client={state.client} rev={state.traceRev} cardIds={cardIdSet} onFocusCard={focusCard} onClose={closeTimeline} />}
       {activityOpen && !state.readonly && <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} />}
       {!state.readonly && <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />}
       {dialog && !state.readonly && (
@@ -3326,6 +3421,9 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           onNavigate={onNavigateDive}
           onClose={onCloseDive}
           onMark={onDiveMark}
+          onPrompt={onCardPrompt}
+          onNotify={onNotify}
+          onReverted={onReverted}
         />
       )}
     </div>

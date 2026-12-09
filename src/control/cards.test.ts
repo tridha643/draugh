@@ -16,11 +16,13 @@ import type { Caller } from "../domain/api.ts";
 import { baseVersionOf, forkCardId, type CardRecord, type MarkRecord } from "../domain/board.ts";
 import { MAX_CARD_BYTES, PART_TEXT_CAP } from "../domain/limits.ts";
 import { toApiErrorEnvelope } from "../ports/errors.ts";
+import { GitBoardStore } from "../ports/git-store.ts";
 import {
   WELCOME_CARD_HTML,
   deleteCard,
   forkCard,
   getBoardSnapshot,
+  getCardContentAt,
   getCardHistory,
   getCardPng,
   placeCard,
@@ -247,6 +249,16 @@ describe("control/cards writeCard", () => {
     expect((await run(git.shape.getCard(cid("a"))))?.kits).toBeUndefined();
   });
 
+  it("commits render hints for the card's kind and keeps them when an update omits them", async () => {
+    const { run, git } = harness();
+    const first = await run(
+      writeCard(cid("t"), put("ok", { kind: "terminal", meta: { cols: 90, language: "ts" } }), agentCaller),
+    );
+    expect((await run(git.shape.getCard(cid("t"))))?.meta).toEqual({ cols: 90 });
+    await run(writeCard(cid("t"), put("ok 2", { kind: "terminal", baseVersion: first.baseVersion }), agentCaller));
+    expect((await run(git.shape.getCard(cid("t"))))?.meta).toEqual({ cols: 90 });
+  });
+
   it("403s without write scope", async () => {
     const { fail } = harness();
     expect((await fail(writeCard(cid("a"), put("x"), readOnly))).message).toContain(`"write" scope`);
@@ -390,6 +402,29 @@ describe("control/cards getCardHistory", () => {
   });
 });
 
+describe("control/cards getCardContentAt", () => {
+  it("reads a card's content at an older commit and null for an unknown card or commit", async () => {
+    const { run } = harness();
+    const v1 = await run(writeCard(cid("a"), put("first"), agentCaller));
+    await run(writeCard(cid("a"), put("second", { baseVersion: v1.baseVersion }), agentCaller));
+    const [head, first] = (await run(getCardHistory(cid("a"), {}))) ?? [];
+    expect(await run(getCardContentAt(cid("a"), first?.sha ?? ""))).toBe("first");
+    expect(await run(getCardContentAt(cid("a"), head?.sha ?? ""))).toBe("second");
+    expect(await run(getCardContentAt(cid("a"), "deadbeef"))).toBeNull();
+    expect(await run(getCardContentAt(cid("nope"), first?.sha ?? ""))).toBeNull();
+  });
+
+  it("never hands the store a rev that is not a commit SHA", async () => {
+    const store = { ...makeFakeGitStore().shape, contentAt: () => Effect.succeed("from git") };
+    const read = (sha: string) =>
+      Effect.runPromise(Effect.provide(getCardContentAt(cid("a"), sha), Layer.succeed(GitBoardStore, store)));
+    expect(await read("abcdef1")).toBe("from git");
+    expect(await read("HEAD")).toBeNull();
+    expect(await read("--output=x")).toBeNull();
+    expect(await read("99")).toBeNull();
+  });
+});
+
 describe("control/cards revertCard", () => {
   it("reverts to a prior commit, publishes card.reverted, and drains feedback", async () => {
     const { run, bus } = harness({ marks: [makeMark("m1", { seq: 1 })] });
@@ -485,6 +520,20 @@ describe("control/cards forkCard", () => {
     content: DIRTY_HTML,
     kits: ["issues"],
     frame: { x: 10, y: 20, w: 300, h: 200, zIndex: 2 },
+  });
+  const code = makeCard("snippet", { kind: "code", content: "x", meta: { language: "ts", lineStart: 4 } });
+
+  it("inherits the source's render hints unless the fork overrides them", async () => {
+    const { run, git } = harness({ cards: [code] });
+    await run(forkCard({ sourceId: cid("snippet"), id: cid("snippet-a"), idempotencyKey: "m1" }, agentCaller));
+    expect((await run(git.shape.getCard(cid("snippet-a"))))?.meta).toEqual({ language: "ts", lineStart: 4 });
+    await run(
+      forkCard(
+        { sourceId: cid("snippet"), id: cid("snippet-b"), meta: { language: "py" }, idempotencyKey: "m2" },
+        agentCaller,
+      ),
+    );
+    expect((await run(git.shape.getCard(cid("snippet-b"))))?.meta).toEqual({ language: "py" });
   });
 
   it("copies the source beside it with a lineage edge, publishes card.written, and replays the key", async () => {

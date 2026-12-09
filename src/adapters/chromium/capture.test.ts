@@ -22,6 +22,7 @@ import {
   type PageRenderer,
   type RenderJob,
 } from "./capture.ts";
+import { TRACE_CARD_CSS } from "../http/trace-card.ts";
 import { X_PROFILE_FILES, copyXProfile, type XShot } from "./x-snapshot.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
@@ -187,6 +188,19 @@ describe("adapters/chromium/capture", () => {
     expect(md).toContain("# &lt;script&gt;x&lt;/script&gt; &amp; &#39;q&#39;");
     expect(md).not.toContain("<script>");
     expect(md).not.toContain('id="desk-kit"');
+    expect(md).not.toContain("desk-trace");
+    const steps = [{ kind: "tool", title: "Bash <ls>", status: "ok" }];
+    const trace = cardMarkup(
+      card({ kind: "trace", content: JSON.stringify({ steps, assetUrl: "/a/t.json" }) }),
+      "black",
+    );
+    expect(trace).toMatch(
+      /^<!doctype html><html><head><meta charset="utf-8"><style id="desk-palette">.*<\/style><style id="desk-trace">.*<\/style><\/head><body><section class="desk-trace">.*<\/section><\/body><\/html>$/s,
+    );
+    expect(trace).toContain(TRACE_CARD_CSS);
+    expect(trace).toContain('<span class="desk-trace__label">Bash &lt;ls&gt;</span>');
+    expect(trace).toContain('href="/a/t.json"');
+    expect(trace).not.toContain("<pre");
   });
 
   it("composites crimson strokes and shapes over the target card in crop space", () => {

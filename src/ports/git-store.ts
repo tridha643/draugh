@@ -1,5 +1,6 @@
 import { Context, type Effect } from "effect";
 import type { CardRevision, PatchFrameRequest } from "../domain/api.ts";
+import type { TraceStep } from "../domain/trace.ts";
 import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
 import type {
   AgentPrimitive,
@@ -9,6 +10,7 @@ import type {
   CanvasShape,
   CardId,
   CardKind,
+  CardMeta,
   CardRecord,
   Edge,
   EdgeChange,
@@ -31,6 +33,7 @@ export interface CommitCardInput {
   readonly frame: Frame | undefined;
   readonly edges: ReadonlyArray<Edge> | undefined;
   readonly kits?: ReadonlyArray<HtmlKit> | undefined;
+  readonly meta?: CardMeta | undefined;
   readonly message: string;
   readonly author: InstanceId;
   readonly idempotencyKey: string;
@@ -70,6 +73,8 @@ export interface GitBoardStoreShape {
     author: InstanceId,
   ) => Effect.Effect<{ readonly deleted: boolean; readonly seq: number }, InternalError>;
   readonly history: (id: CardId, limit: number) => Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError>;
+  /** The card file's content as of commit `sha`; `null` when the card is unknown or `sha` does not hold it. */
+  readonly contentAt: (id: CardId, sha: string) => Effect.Effect<string | null, InternalError>;
   readonly revertCard: (input: RevertCardInput) => Effect.Effect<CardRecord | null, ConflictError | InternalError>;
   /** Board-level commits, newest first, at most `limit`; empty before the first commit. */
   readonly boardHistory: (limit: number) => Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError>;
@@ -103,6 +108,12 @@ export interface GitBoardStoreShape {
     frames: ReadonlyArray<CanvasFrame>,
     author: InstanceId,
   ) => Effect.Effect<number, InternalError>;
+  /** The board's agent trace, oldest first: a `trace.json` side file that is never committed and never moves `seq`. */
+  readonly readTrace: () => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
+  /** Replaces the stored trace with `update(current)` atomically and returns the new steps. */
+  readonly updateTrace: (
+    update: (current: ReadonlyArray<TraceStep>) => ReadonlyArray<TraceStep>,
+  ) => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
 }
 
 export class GitBoardStore extends Context.Service<GitBoardStore, GitBoardStoreShape>()(

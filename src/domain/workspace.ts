@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "./api.ts";
-import { Palette, type BoardState } from "./board.ts";
+import type { AssetUpload, AssetView } from "./assets.ts";
+import { Palette, type BoardState, type CardId, type CardKind, type InstanceId } from "./board.ts";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MAX_NAME_CHARS = 80;
@@ -142,6 +143,56 @@ export const boardSummaryView = (board: BoardRecord, state: BoardState): BoardSu
   updatedAt: board.updatedAt,
 });
 
+const FEED_LIMIT_BOUNDS = { minimum: 1, maximum: 100 } as const;
+const DEFAULT_FEED_LIMIT = 30;
+
+/** `GET /v1/feed`: newest cards across every active board (default 30, max 100). */
+export const FeedQuery = Schema.Struct({
+  limit: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween(FEED_LIMIT_BOUNDS)))),
+});
+export type FeedQuery = typeof FeedQuery.Type;
+
+/** One recently written card and the board it lives on. */
+export interface FeedItem {
+  readonly boardId: BoardId;
+  readonly boardName: string;
+  readonly projectId: ProjectId;
+  readonly cardId: CardId;
+  readonly title: string;
+  readonly kind: CardKind;
+  readonly author: InstanceId;
+  readonly updatedAt: string;
+}
+
+export interface FeedView {
+  readonly items: ReadonlyArray<FeedItem>;
+}
+
+/** A board and its current state, as the feed reads them. */
+export interface FeedSource {
+  readonly board: BoardRecord;
+  readonly state: BoardState;
+}
+
+/** Cards from every source board, newest `updatedAt` first, capped at `limit` (default 30). */
+export const recentFeed = (sources: ReadonlyArray<FeedSource>, query: FeedQuery): FeedView => ({
+  items: sources
+    .flatMap(({ board, state }) =>
+      state.cards.map((card) => ({
+        boardId: board.id,
+        boardName: board.name,
+        projectId: board.projectId,
+        cardId: card.id,
+        title: card.title,
+        kind: card.kind,
+        author: card.author,
+        updatedAt: card.updatedAt,
+      })),
+    )
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, query.limit ?? DEFAULT_FEED_LIMIT),
+});
+
 interface DeletedView {
   readonly deleted: true;
 }
@@ -152,6 +203,8 @@ export interface WorkspaceHandlers {
   /** Rejects with `NotFoundError` for a board the registry does not list. */
   readonly board: (id: BoardId) => Promise<DeskApiHandlers>;
   readonly view: (caller: Caller) => Promise<WorkspaceView>;
+  /** Newest cards across every active board. */
+  readonly feed: (query: FeedQuery, caller: Caller) => Promise<FeedView>;
   readonly createProject: (req: CreateProjectRequest, caller: Caller) => Promise<ProjectRecord>;
   readonly updateProject: (id: ProjectId, req: UpdateProjectRequest, caller: Caller) => Promise<ProjectRecord>;
   /** Human-only; also deletes the project's boards. */
@@ -160,4 +213,8 @@ export interface WorkspaceHandlers {
   readonly updateBoard: (id: BoardId, req: UpdateBoardRequest, caller: Caller) => Promise<BoardSummaryView>;
   /** Human-only. */
   readonly deleteBoard: (id: BoardId, caller: Caller) => Promise<DeletedView>;
+  /** Workspace-wide, content-addressed; evicts unreferenced assets to stay within the asset budget. */
+  readonly uploadAsset: (upload: AssetUpload, caller: Caller) => Promise<AssetView>;
+  /** `/a/:id` bytes by `<id>.<ext>` name, bumping the asset's LRU clock; `null` when absent. */
+  readonly readAsset: (name: string) => Promise<Uint8Array | null>;
 }

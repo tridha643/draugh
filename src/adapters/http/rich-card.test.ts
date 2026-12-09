@@ -1,5 +1,21 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { CARD_FONT, RICH_CARD_CSS, lazy, renderDiffCard, renderMarkdownCard } from "./rich-card.ts";
+import { cardWriteView } from "../../domain/views.ts";
+import { makeCard } from "../../../test/fakes.ts";
+import {
+  CARD_FONT,
+  RICH_CARD_CSS,
+  codeLanguage,
+  lazy,
+  mermaidDiagnostics,
+  mermaidProblem,
+  renderCodeCard,
+  renderDiffCard,
+  renderJsonCard,
+  renderMarkdownCard,
+  renderTerminalCard,
+  resolveCarriageReturns,
+  withCardDiagnostics,
+} from "./rich-card.ts";
 
 const MAIN = "http://127.0.0.1:4242";
 
@@ -56,10 +72,18 @@ describe("adapters/http/rich-card renderMarkdownCard", () => {
   it("renders mermaid fences as Pele SVG and keeps invalid diagrams as code", async () => {
     expect(html).toMatch(/<div data-markdown="mermaid"><svg [^>]*class="pele pele-flowchart"/);
     expect(html).toContain(">Sketch</text>");
-    const broken = await renderMarkdownCard("```mermaid\nnot a diagram ((\n```\n", MAIN);
+    const broken = await renderMarkdownCard("```mermaid\nflowchart TD\n  A[x] --> B{\n```\n", MAIN);
     expect(broken).not.toContain("<svg");
-    expect(broken).toContain('class="language-mermaid"');
-    expect(broken).toContain("a diagram </span>");
+    expect(broken).toContain(
+      '<div data-markdown="mermaid-error" class="desk-mermaid-error" role="note"><p class="desk-mermaid-error__title">Mermaid diagram did not render · line 2, column 14</p><pre class="desk-mermaid-error__message">Parse error on line 2:',
+    );
+    expect(broken).toContain(
+      '<pre class="desk-mermaid-error__source"><code>flowchart TD\n  A[x] --&gt; B{\n</code></pre></div>',
+    );
+    const unknown = await renderMarkdownCard("```mermaid\nnot a diagram ((\n```\n", MAIN);
+    expect(unknown).toContain(
+      '<p class="desk-mermaid-error__title">Mermaid diagram did not render</p><pre class="desk-mermaid-error__message">No diagram type detected for the given text.</pre>',
+    );
   });
 
   it("drops raw HTML and unsafe URLs", async () => {
@@ -104,7 +128,9 @@ index 1111111..2222222 100644
 describe("adapters/http/rich-card renderDiffCard", () => {
   it("renders each file as a declarative shadow root with highlighted unified lines", async () => {
     const html = await renderDiffCard(PATCH);
-    expect(html.startsWith('<section class="desk-diff"><diffs-container class="desk-diff__file">')).toBe(true);
+    expect(
+      html.startsWith('<section class="desk-diff" data-layout="unified"><diffs-container class="desk-diff__file">'),
+    ).toBe(true);
     expect(html).toContain('<template shadowrootmode="open">');
     expect(html).toContain('data-diff-type="single"');
     expect(html).toContain("<bdi>src/a.ts</bdi>");
@@ -122,7 +148,202 @@ describe("adapters/http/rich-card renderDiffCard", () => {
   it("shows text that is not a patch as escaped plain text", async () => {
     const html = await renderDiffCard("just <b>words</b>");
     expect(html).toBe(
-      '<section class="desk-diff"><pre class="desk-text desk-diff__raw">just &lt;b&gt;words&lt;/b&gt;</pre></section>',
+      '<section class="desk-diff" data-layout="unified"><pre class="desk-text desk-diff__raw">just &lt;b&gt;words&lt;/b&gt;</pre></section>',
+    );
+  });
+
+  it("renders the split layout side by side", async () => {
+    const unified = await renderDiffCard(PATCH, "unified");
+    const split = await renderDiffCard(PATCH, "split");
+    expect(unified).toContain('data-layout="unified"');
+    expect(unified).toContain('<code data-code="" data-unified="">');
+    expect(split).toContain('data-layout="split"');
+    expect(split).toContain('data-diff-type="split"');
+    expect(split).toContain('<code data-code="" data-deletions="">');
+    expect(split).toContain('<code data-code="" data-additions="">');
+  });
+
+  it("diffs structured before/after files, one shadow root each", async () => {
+    const files = [
+      { filename: "src/a.ts", before: "const a = 1;\n", after: "const a = 2;\n" },
+      { filename: "notes.txt", before: "x\n", after: "y\n", language: "md" },
+    ];
+    const html = await renderDiffCard(JSON.stringify({ files }));
+    expect(html.startsWith('<section class="desk-diff" data-layout="unified"><diffs-container')).toBe(true);
+    expect(html).toContain("<bdi>src/a.ts</bdi>");
+    expect(html).toContain("<bdi>notes.txt</bdi>");
+    expect(html.match(/<diffs-container /g)).toHaveLength(2);
+    expect(html).toContain('data-line-type="change-addition"');
+    expect(html).toMatch(/--diffs-token-light:#[0-9a-f]{6}/);
+  });
+
+  it("keeps JSON that is not a files list on the patch path", async () => {
+    for (const content of ['{"files":[]}', '{"files":[{"filename":"a"}]}', '{"patch":"x"}']) {
+      const html = await renderDiffCard(content);
+      expect(html).toContain('<pre class="desk-text desk-diff__raw">');
+    }
+  });
+
+  it("renders a before/after pair whose language @pierre/highlights does not know as plain lines", async () => {
+    const files = [{ filename: "a.ts", before: "a", after: "b", language: "not-a-language" }];
+    const html = await renderDiffCard(JSON.stringify({ files }));
+    expect(html).toContain("<bdi>a.ts</bdi>");
+    expect(html).not.toContain("desk-diff__raw");
+  });
+});
+
+describe("adapters/http/rich-card codeLanguage", () => {
+  it("uses meta.language, else the filename extension, when @pierre/highlights knows it", async () => {
+    expect(await codeLanguage(undefined)).toBeNull();
+    expect(await codeLanguage({})).toBeNull();
+    expect(await codeLanguage({ language: "TS" })).toBe("ts");
+    expect(await codeLanguage({ language: "python", filename: "a.ts" })).toBe("python");
+    expect(await codeLanguage({ language: "nope", filename: "a.ts" })).toBeNull();
+    expect(await codeLanguage({ filename: "src/A.PY" })).toBe("py");
+    expect(await codeLanguage({ filename: "Makefile" })).toBeNull();
+    expect(await codeLanguage({ filename: "notes.ts.bak" })).toBeNull();
+    expect(await codeLanguage({ filename: "a.ts" })).toBe("ts");
+  });
+});
+
+describe("adapters/http/rich-card renderCodeCard", () => {
+  it("numbers highlighted rows from lineStart under a filename:range and language header", async () => {
+    const html = await renderCodeCard("const a = 1;\nconst b = 2;\n", { filename: "src/a.ts", lineStart: 9 });
+    expect(html).toContain('<section class="desk-code" style="--desk-code-gutter:2ch">');
+    expect(html).toContain(
+      '<header class="desk-code__head"><span class="desk-code__file">src/a.ts<span class="desk-code__range">:9-10</span></span><span class="desk-code__lang">ts</span><button class="desk-code__copy" type="button">Copy</button></header>',
+    );
+    expect(html).toContain(
+      '<span class="desk-code__row"><span class="desk-code__num">9</span><span class="desk-code__text"><span style="--hls-dark:',
+    );
+    expect(html).toContain('<span class="desk-code__num">10</span>');
+    expect(html).not.toContain('<span class="desk-code__num">11</span>');
+    expect(html).toMatch(
+      /<span style="--hls-dark:#[0-9a-f]{6};--hls-light:#[0-9a-f]{6}">const <\/span><span style="--hls-dark:#[0-9a-f]{6};--hls-light:#[0-9a-f]{6}">a <\/span>/,
+    );
+  });
+
+  it("shows plain escaped rows and a line range when there is no known language or filename", async () => {
+    const html = await renderCodeCard("x <y>\r\ny", undefined);
+    expect(html).toContain('<header class="desk-code__head"><span class="desk-code__range">lines 1-2</span><button');
+    expect(html).not.toContain("desk-code__lang");
+    expect(html).toContain(
+      '<span class="desk-code__num">1</span><span class="desk-code__text">x &lt;y&gt;</span></span><span class="desk-code__row"><span class="desk-code__num">2</span><span class="desk-code__text">y</span>',
+    );
+  });
+
+  it("escapes filenames and keeps exactly the source rows", async () => {
+    const html = await renderCodeCard("a\nb\n\n", { filename: "<x>.txt" });
+    expect(html).toContain('<span class="desk-code__file">&lt;x&gt;.txt<span class="desk-code__range">:1-3</span>');
+    expect(html.match(/desk-code__row/g)).toHaveLength(3);
+  });
+
+  it("wires Copy to the host clipboard with the exact, script-safe source", async () => {
+    const html = await renderCodeCard("if (a < b) {}\n</script>\n", { language: "ts" });
+    expect(html).toContain('const code = "if (a \\u003c b) {}\\n\\u003c/script>";');
+    expect(html).toContain('document.querySelector(".desk-code__copy")');
+    expect(html).toContain("window.desk.copyToClipboard(code)");
+    expect(html).toContain('button.textContent = "Copied"');
+    expect(html.match(/<\/script>/g)).toHaveLength(1);
+  });
+});
+
+describe("adapters/http/rich-card renderTerminalCard", () => {
+  it("resolves carriage returns: the last non-empty segment of a line wins", () => {
+    expect(resolveCarriageReturns("a\r\nb")).toBe("a\nb");
+    expect(resolveCarriageReturns("10%\r50%\r100%\ndone")).toBe("100%\ndone");
+    expect(resolveCarriageReturns("spinner done\r")).toBe("spinner done");
+    expect(resolveCarriageReturns("\r\r")).toBe("");
+    expect(resolveCarriageReturns("plain")).toBe("plain");
+  });
+
+  it("renders ANSI SGR colors and styles as escaped spans in titled terminal chrome", async () => {
+    const html = await renderTerminalCard(
+      "\u001b[31mred\u001b[0m <b>\n\u001b[1;4;32mok\u001b[0m\n",
+      undefined,
+      "npm <test>",
+    );
+    expect(html).toContain(
+      '<section class="desk-term"><header class="desk-term__bar"><span class="desk-term__dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="desk-term__title">npm &lt;test&gt;</span></header>',
+    );
+    expect(html).toContain('<div class="desk-term__scroll"><pre class="desk-term__body"><span style="color:#');
+    expect(html).toContain(" &lt;b&gt;</span>\n<span ");
+    expect(html).toMatch(/font-weight:bold;text-decoration:underline">ok<\/span><\/pre>/);
+    expect(html).not.toContain("\u001b");
+  });
+
+  it("drops overwritten progress output and applies the cols width hint", async () => {
+    const html = await renderTerminalCard("10%\r100%", { cols: 80 }, "t");
+    expect(html).toContain('<pre class="desk-term__body" style="width:80ch">');
+    expect(html).toContain(">100%</span>");
+    expect(html).not.toContain("10%<");
+  });
+});
+
+describe("adapters/http/rich-card renderJsonCard", () => {
+  const value = { name: "a<b", n: 1.5, ok: false, none: null, tags: ["x"], deep: { more: { most: [1] } }, empty: [] };
+  const html = renderJsonCard(JSON.stringify(value));
+
+  it("summarizes the root and offers expand and collapse all", () => {
+    expect(html).toContain(
+      '<header class="desk-json__bar"><span class="desk-json__summary">object · 7 keys</span><span class="desk-json__actions"><button type="button" data-json-toggle="expand">Expand all</button><button type="button" data-json-toggle="collapse">Collapse all</button></span></header>',
+    );
+    expect(html).toContain('const open = button.dataset.jsonToggle === "expand"');
+    expect(html).toContain('document.querySelectorAll("details.desk-json__node")) node.open = open;');
+    expect(renderJsonCard("[1]")).toContain('<span class="desk-json__summary">array · 1 item</span>');
+    expect(renderJsonCard('"s"')).toContain('<span class="desk-json__summary">string</span>');
+    expect(renderJsonCard("7")).toContain('<span class="desk-json__summary">number</span>');
+    expect(renderJsonCard("true")).toContain('<span class="desk-json__summary">boolean</span>');
+    expect(renderJsonCard("null")).toContain('<span class="desk-json__summary">null</span>');
+  });
+
+  it("types and escapes every value", () => {
+    expect(html).toContain(
+      '<div class="desk-json__row"><span class="desk-json__k">&quot;name&quot;</span><span class="desk-json__p">: </span><span class="desk-json__v desk-json__v--string">&quot;a&lt;b&quot;</span></div>',
+    );
+    expect(html).toContain(
+      '&quot;a&lt;b&quot;</span></div><div class="desk-json__row"><span class="desk-json__k">&quot;n&quot;</span>',
+    );
+    expect(html).toContain('<span class="desk-json__v desk-json__v--number">1.5</span>');
+    expect(html).toContain('<span class="desk-json__v desk-json__v--boolean">false</span>');
+    expect(html).toContain('<span class="desk-json__v desk-json__v--null">null</span>');
+    expect(html).toContain(
+      '<div class="desk-json__row"><span class="desk-json__i">0</span><span class="desk-json__v desk-json__v--string">&quot;x&quot;</span></div>',
+    );
+    expect(html).toContain(
+      '<div class="desk-json__row"><span class="desk-json__k">&quot;empty&quot;</span><span class="desk-json__p">: </span><span class="desk-json__p">[]</span></div>',
+    );
+    expect(renderJsonCard("{}")).toContain(
+      '<div class="desk-json__tree"><div class="desk-json__row"><span class="desk-json__p">{}</span></div></div>',
+    );
+  });
+
+  it("nests containers as collapsible details, open for the first two levels, with counts", () => {
+    expect(html).toContain(
+      '<div class="desk-json__tree"><details class="desk-json__node" open><summary><span class="desk-json__p">{</span><span class="desk-json__count">7 keys</span><span class="desk-json__p desk-json__shut">}</span></summary><div class="desk-json__children">',
+    );
+    expect(html).toContain(
+      '<details class="desk-json__node" open><summary><span class="desk-json__k">&quot;tags&quot;</span><span class="desk-json__p">: </span><span class="desk-json__p">[</span><span class="desk-json__count">1 item</span><span class="desk-json__p desk-json__shut">]</span></summary>',
+    );
+    expect(html).toContain(
+      '<details class="desk-json__node"><summary><span class="desk-json__k">&quot;more&quot;</span><span class="desk-json__p">: </span><span class="desk-json__p">{</span><span class="desk-json__count">1 key</span>',
+    );
+    expect(html).toContain('</div><span class="desk-json__p">]</span></details>');
+    expect(html).toContain(
+      '<details class="desk-json__node"><summary><span class="desk-json__k">&quot;most&quot;</span>',
+    );
+  });
+
+  it("renders containers past the depth cap as one compact leaf", () => {
+    const nested = `${"[".repeat(60)}1${"]".repeat(60)}`;
+    const deep = renderJsonCard(nested);
+    expect(deep.match(/<details /g)).toHaveLength(48);
+    expect(deep).toContain(`<span class="desk-json__v desk-json__v--deep">${"[".repeat(12)}1${"]".repeat(12)}</span>`);
+  });
+
+  it("shows invalid JSON as escaped raw text under a notice", () => {
+    expect(renderJsonCard("{nope <b>")).toBe(
+      '<section class="desk-json"><p class="desk-json__invalid">Not valid JSON; showing the raw text.</p><pre class="desk-json__raw">{nope &lt;b&gt;</pre></section>',
     );
   });
 });
@@ -144,6 +365,26 @@ describe("adapters/http/rich-card RICH_CARD_CSS", () => {
     expect(RICH_CARD_CSS).toContain("--pele-accent:var(--desk-accent)");
     expect(RICH_CARD_CSS).toContain("--diffs-light-bg:var(--desk-surface)");
     expect(RICH_CARD_CSS).toContain("color:light-dark(var(--hls-light,inherit),var(--hls-dark,inherit))");
+  });
+
+  it("styles code, terminal, and JSON surfaces on the palette roles", () => {
+    const mono = "var(--font-mono,ui-monospace,SFMono-Regular,Menlo,monospace)";
+    expect(RICH_CARD_CSS).toContain(
+      `.desk-code__body{margin:0;padding:12px 0;overflow-x:auto;font:400 13px/20px ${mono}`,
+    );
+    expect(RICH_CARD_CSS).toContain(
+      ".desk-code__text span[style]{color:light-dark(var(--hls-light,inherit),var(--hls-dark,inherit))}",
+    );
+    expect(RICH_CARD_CSS).toContain(
+      ".desk-code__num{padding-right:14px;text-align:right;color:var(--desk-soft);opacity:0.7;user-select:none",
+    );
+    expect(RICH_CARD_CSS).toContain("--desk-term-bg:color-mix(in srgb,#0b0b0f 92%,var(--desk-accent))");
+    expect(RICH_CARD_CSS).toContain("html:has(.desk-term),html:has(.desk-term) body{background:var(--desk-term-bg)}");
+    expect(RICH_CARD_CSS).toContain(";color-scheme:dark}");
+    expect(RICH_CARD_CSS).toContain(
+      ".desk-json__node[open]>summary>:is(.desk-json__count,.desk-json__shut){display:none}",
+    );
+    expect(RICH_CARD_CSS).toContain(".desk-json__v--string{color:var(--color-text-success,var(--desk-ink))}");
   });
 
   it("scales Mermaid SVGs into the card and knocks edge strokes out behind edge labels", async () => {
@@ -173,5 +414,53 @@ describe("adapters/http/rich-card lazy", () => {
     expect(await first).toBe(1);
     expect(await load()).toBe(1);
     expect(calls).toBe(1);
+  });
+});
+
+describe("adapters/http/rich-card mermaid diagnostics", () => {
+  const BROKEN = "flowchart TD\n  A[x] --> B{\n";
+  const doc = `# Plan\n\n\`\`\`mermaid\nflowchart TD\n  A --> B\n\`\`\`\n\n\`\`\`mermaid\n${BROKEN}\`\`\`\n\n\`\`\`mermaid\nnope\n\`\`\`\n`;
+
+  it("lists every fence Pele rejects with its position, message, and source", async () => {
+    expect(await mermaidDiagnostics(doc)).toEqual([
+      {
+        kind: "mermaid",
+        line: 2,
+        column: 14,
+        message: expect.stringMatching(/^Parse error on line 2:\n {2}A\[x\] --> B\{\n-+\^\nExpecting /),
+        source: BROKEN,
+      },
+      {
+        kind: "mermaid",
+        line: 0,
+        column: 0,
+        message: "No diagram type detected for the given text.",
+        source: "nope\n",
+      },
+    ]);
+    expect(await mermaidDiagnostics("# clean\n\n```mermaid\nflowchart TD\n  A --> B\n```\n")).toEqual([]);
+  });
+
+  it("caps the echoed source and describes errors Pele did not raise", async () => {
+    const long = `${"x".repeat(300)}\n`;
+    expect((await mermaidDiagnostics(`\`\`\`mermaid\n${long}\`\`\`\n`))[0]?.source).toBe("x".repeat(240));
+    expect(mermaidProblem(new TypeError("boom"), "graph")).toEqual({
+      kind: "mermaid",
+      line: 0,
+      column: 0,
+      message: "boom",
+      source: "graph",
+    });
+    expect(mermaidProblem("plain", "graph").message).toBe("plain");
+  });
+
+  it("adds diagnostics to Markdown write views only when a fence failed", async () => {
+    const view = cardWriteView(makeCard("plan", { kind: "md" }));
+    expect(await withCardDiagnostics(view, { kind: "md", content: doc })).toEqual({
+      ...view,
+      diagnostics: await mermaidDiagnostics(doc),
+    });
+    expect(await withCardDiagnostics(view, { kind: "md", content: "# fine" })).toBe(view);
+    expect(await withCardDiagnostics(view, { kind: "html", content: doc })).toBe(view);
   });
 });

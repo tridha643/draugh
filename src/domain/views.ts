@@ -1,29 +1,34 @@
-import type {
-  AckStatus,
-  AgentPrimitive,
-  BaseVersion,
-  BoardState,
-  CanvasFrame,
-  CanvasShape,
-  CardId,
-  CardKind,
-  CardRecord,
-  Edge,
-  Frame,
-  HtmlKit,
-  InstanceId,
-  MarkId,
-  MarkRecord,
-  MarkStatus,
-  MarkTarget,
-  MarkTone,
-  NoteSize,
-  Palette,
-  Point,
+import {
+  markAuthorKind,
+  type AckStatus,
+  type AgentPrimitive,
+  type AuthorKind,
+  type BaseVersion,
+  type BoardState,
+  type CanvasFrame,
+  type CanvasShape,
+  type CardId,
+  type CardKind,
+  type CardMeta,
+  type CardRecord,
+  type Edge,
+  type Frame,
+  type HtmlKit,
+  type InstanceId,
+  type LineRange,
+  type MarkId,
+  type MarkRecord,
+  type MarkStatus,
+  type MarkTarget,
+  type MarkTone,
+  type NoteSize,
+  type Palette,
+  type Point,
 } from "./board.ts";
 import { frameContents, shapeBounds, type Bounds } from "./canvas.ts";
 import { edgeTargetId, markTargetRef } from "./mark-targets.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
+import type { Side } from "./placement.ts";
 
 export interface MarkReplySummary {
   readonly instance: InstanceId;
@@ -37,21 +42,38 @@ export interface MarkSummaryView {
   readonly seq: number;
   readonly status: MarkStatus;
   readonly author: InstanceId;
+  /** `agent` for a cobalt agent sticky note, which never lands in any agent's `userFeedback[]`. */
+  readonly authorKind: AuthorKind;
   readonly text: string;
   readonly textTruncated: boolean;
   readonly tone?: MarkTone;
   readonly noteSize?: NoteSize;
   readonly target: MarkTarget;
+  readonly lineRange?: LineRange;
   readonly anchor: Point;
   readonly strokeCount: number;
   readonly shapeCount: number;
   readonly seenBy: Readonly<Record<string, AckStatus>>;
   readonly replyCount: number;
-  /** Most recent agent reply carrying non-empty body text, shown next to the sticky note in the UI. */
+  /** Most recent reply carrying non-empty body text. */
   readonly latestReply?: MarkReplySummary;
+  /** Every reply carrying non-empty body text, oldest first: the conversation thread under the sticky note. */
+  readonly replies?: ReadonlyArray<MarkReplySummary>;
   readonly cropUrl: string;
   readonly createdAt: string;
   readonly resolvedAt: string | null;
+}
+
+/**
+ * Non-blocking authoring problem found while rendering a card, e.g. a ```` ```mermaid ```` fence Pele cannot
+ * parse. `line` / `column` are 1-based inside the fence (0 when Pele cannot place it); `source` echoes the fence.
+ */
+export interface CardDiagnostic {
+  readonly kind: "mermaid";
+  readonly line: number;
+  readonly column: number;
+  readonly message: string;
+  readonly source: string;
 }
 
 /** Returned by every card mutation; never echoes the uploaded body back into agent context. */
@@ -65,6 +87,8 @@ export interface CardWriteView {
   readonly seq: number;
   readonly frame: Frame;
   readonly userFeedback?: ReadonlyArray<MarkSummaryView>;
+  /** Present on `write_card` only when the card rendered with problems; the write itself always lands. */
+  readonly diagnostics?: ReadonlyArray<CardDiagnostic>;
 }
 
 export interface CardListItem {
@@ -123,6 +147,18 @@ export interface CanvasMutationView {
   readonly userFeedback: ReadonlyArray<MarkSummaryView>;
 }
 
+/** `add_callout` / `add_highlight` result: the whole canvas plus the ids of the parts this annotation laid out. */
+export interface AnnotationView extends CanvasMutationView {
+  readonly annotation: {
+    readonly id: string;
+    readonly kind: "callout" | "highlight";
+    /** Side of the target a callout landed on. */
+    readonly side?: Side;
+    readonly shapeIds: ReadonlyArray<string>;
+    readonly frameIds: ReadonlyArray<string>;
+  };
+}
+
 /** A canvas shape plus its unrotated world `bounds`. */
 export type AnnotatedShape = CanvasShape & { readonly bounds: Bounds };
 
@@ -155,6 +191,7 @@ export interface CardDetailView {
   readonly totalBytes: number;
   readonly rawUrl: string;
   readonly kits?: ReadonlyArray<HtmlKit>;
+  readonly meta?: CardMeta;
 }
 
 /** One board-level git commit in the Activity drawer (`GET /v1/board/history`), newest first. */
@@ -196,36 +233,42 @@ const latestAckByInstance = (mark: MarkRecord): Readonly<Record<string, AckStatu
     ? EMPTY_SEEN_BY
     : Object.fromEntries(mark.replies.map((reply) => [reply.instance, reply.status]));
 
-const latestReplyOf = (mark: MarkRecord): MarkReplySummary | undefined => {
-  const found = mark.replies.findLast((reply) => reply.body !== null && reply.body.trim() !== "");
-  if (found === undefined || found.body === null) return undefined;
-  return {
-    instance: found.instance,
-    status: found.status,
-    body: truncateText(found.body, MAX_MARK_TEXT),
-    at: found.at,
-  };
-};
+const repliesOf = (mark: MarkRecord): ReadonlyArray<MarkReplySummary> =>
+  mark.replies.flatMap((reply) =>
+    reply.body === null || reply.body.trim() === ""
+      ? []
+      : [
+          {
+            instance: reply.instance,
+            status: reply.status,
+            body: truncateText(reply.body, MAX_MARK_TEXT),
+            at: reply.at,
+          },
+        ],
+  );
 
 export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
   const textTruncated = mark.text.length > MAX_MARK_TEXT;
-  const latestReply = latestReplyOf(mark);
+  const replies = repliesOf(mark);
+  const latestReply = replies.at(-1);
   return {
     id: mark.id,
     seq: mark.seq,
     status: mark.status,
     author: mark.author,
+    authorKind: markAuthorKind(mark),
     text: truncateText(mark.text, MAX_MARK_TEXT),
     textTruncated,
     ...(mark.tone === undefined ? {} : { tone: mark.tone }),
     ...(mark.noteSize === undefined ? {} : { noteSize: mark.noteSize }),
     target: mark.target,
+    ...(mark.lineRange === undefined ? {} : { lineRange: mark.lineRange }),
     anchor: mark.anchor,
     strokeCount: mark.strokes.length,
     shapeCount: mark.shapes.length,
     seenBy: latestAckByInstance(mark),
     replyCount: mark.replies.length,
-    ...(latestReply === undefined ? {} : { latestReply }),
+    ...(latestReply === undefined ? {} : { latestReply, replies }),
     cropUrl: `/v1/marks/${mark.id}/crop.png`,
     createdAt: mark.createdAt,
     resolvedAt: mark.resolvedAt,
@@ -355,6 +398,7 @@ export const mcpCardDetailView = (card: CardRecord, opts: CardDetailOpts): CardD
     totalBytes: Buffer.byteLength(card.content, "utf8"),
     rawUrl: `${cardUrl(card.id)}?raw=1`,
     ...(card.kits === undefined ? {} : { kits: card.kits }),
+    ...(card.meta === undefined ? {} : { meta: card.meta }),
   };
   cache.set(card, view);
   return view;
