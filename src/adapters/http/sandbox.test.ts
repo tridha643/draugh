@@ -12,13 +12,13 @@ import {
   HTML_KIT_CSS,
   MAX_PROMPT_CHARS,
   OSCILLATION_WINDOW_MS,
+  PALETTE_SWITCH_JS,
   PALETTE_TOKENS,
   TRAILING_MEASURE_MS,
   bridgeJs,
   createSandboxServer,
   kitAssets,
   paletteCss,
-  paletteSwitchJs,
   renderSandboxDocument,
   sandboxCsp,
   type SandboxCard,
@@ -444,12 +444,12 @@ const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness 
   };
 };
 
-describe("adapters/http/sandbox paletteSwitchJs", () => {
+describe("adapters/http/sandbox PALETTE_SWITCH_JS", () => {
   it("swaps the #desk-palette sheet on desk:palette from the parent only", () => {
     const parent = {};
     const sheet = { textContent: paletteCss("night") };
     let onMessage = (_event: { source: unknown; data: unknown }): void => undefined;
-    runInNewContext(paletteSwitchJs(), {
+    runInNewContext(PALETTE_SWITCH_JS, {
       parent,
       Object,
       addEventListener: (_type: string, fn: typeof onMessage) => {
@@ -817,5 +817,82 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     let raw = "";
     for await (const chunk of client) raw += String(chunk);
     expect(raw).toMatch(/^HTTP\/1\.1 401 /);
+  });
+});
+
+describe("adapters/http/sandbox rendered-document cache", () => {
+  const cacheServer = async (initial: SandboxCard) => {
+    const state = { card: initial };
+    const base = await serve(
+      createSandboxServer({ mainOrigin: MAIN_ORIGIN, tailnetOnly: false, loadCard: async () => state.card }),
+    );
+    const get = async (query = "", headers: Record<string, string> = {}) => {
+      const res = await fetch(`${base}/s/hero${query}`, { headers });
+      return { res, text: await res.text(), cache: res.headers.get("x-desk-cache"), etag: res.headers.get("etag") };
+    };
+    return { state, get };
+  };
+
+  it("sends a strong ETag with no-cache, reuses the render, and answers 304 for a matching If-None-Match", async () => {
+    const { get } = await cacheServer(htmlCard("<main>hero</main>"));
+    const first = await get();
+    expect([first.res.status, first.cache]).toEqual([200, "miss"]);
+    expect(first.etag).toMatch(/^"[\w-]{22}"$/);
+    expect(first.res.headers.get("cache-control")).toBe("no-cache");
+    const again = await get();
+    expect([again.cache, again.etag, again.text]).toEqual(["hit", first.etag, first.text]);
+    const notModified = await get("", { "if-none-match": `"stale", W/${String(first.etag)}` });
+    expect([notModified.res.status, notModified.text, notModified.etag]).toEqual([304, "", first.etag]);
+    expect(notModified.res.headers.get("content-security-policy")).toBe(sandboxCsp(MAIN_ORIGIN));
+    expect(notModified.res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(notModified.res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(notModified.res.headers.get("cache-control")).toBe("no-cache");
+    expect(notModified.res.headers.get("content-type")).toBeNull();
+    const changed = await get("", { "if-none-match": '"stale"' });
+    expect([changed.res.status, changed.text]).toEqual([200, first.text]);
+  });
+
+  it("renders afresh whenever the palette or any card input changes, and never serves a stale document", async () => {
+    const original = htmlCard("<main>hero</main>");
+    const { state, get } = await cacheServer(original);
+    const seen = new Set([(await get()).etag]);
+    /** `title` and `meta` do not change an HTML card's bytes, so only its cache key moves, not its ETag. */
+    const variants: ReadonlyArray<readonly [string, SandboxCard, boolean]> = [
+      ["?palette=black", original, true],
+      ["", { ...original, content: "<main>edited</main>" }, true],
+      ["", { ...original, title: "Hero" }, false],
+      ["", { ...original, kits: ["issues"] }, true],
+      ["", { ...original, meta: { language: "ts" } }, false],
+      ["", { ...original, kind: "md" }, true],
+    ];
+    for (const [query, card, newBytes] of variants) {
+      state.card = card;
+      const res = await get(query);
+      expect(res.cache).toBe("miss");
+      expect(seen.has(res.etag)).toBe(!newBytes);
+      seen.add(res.etag);
+    }
+    state.card = { ...original, content: "<main>edited</main>" };
+    expect((await get()).text).toContain("<main>edited</main>");
+    state.card = original;
+    expect((await get()).cache).toBe("hit");
+  });
+
+  it("keeps the 128 most recent documents and skips documents over 16 MiB", async () => {
+    const { state, get } = await cacheServer(htmlCard("doc-0"));
+    for (let i = 0; i <= 128; i += 1) {
+      state.card = htmlCard(`doc-${i}`);
+      await get();
+    }
+    state.card = htmlCard("doc-1");
+    expect((await get()).cache).toBe("hit");
+    state.card = htmlCard("doc-0");
+    expect((await get()).cache).toBe("miss");
+    state.card = htmlCard("x".repeat(2 * 1024 * 1024));
+    await get();
+    expect((await get()).cache).toBe("hit");
+    state.card = htmlCard("x".repeat(16 * 1024 * 1024));
+    await get();
+    expect((await get()).cache).toBe("miss");
   });
 });
