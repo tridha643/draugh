@@ -195,6 +195,27 @@ describe("adapters/events/bus", () => {
     expect(recorder.deliveries).toHaveLength(1);
   });
 
+  it("never wakes webhooks for an agent's sticky-note edits or resolves", async () => {
+    const recorder = recordingFetch();
+    const bus = await open({ fetchImpl: recorder.fetchImpl });
+    const events = ["mark.created", "mark.updated", "mark.resolved"] as const;
+    await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/hook", { events: [...events] }), agent));
+    const arrived = recorder.next();
+    const note = (seq: number, type: DeskEvent["type"]) => ({
+      ...markEvent(seq),
+      type,
+      instance: agent,
+      authorKind: "agent" as const,
+    });
+    await publishAll(bus, [
+      note(1, "mark.updated"),
+      note(2, "mark.resolved"),
+      { ...markEvent(3), type: "mark.resolved" },
+    ]);
+    expect(JSON.parse((await arrived).body)).toMatchObject({ seq: 3, type: "mark.resolved" });
+    expect(recorder.deliveries).toHaveLength(1);
+  });
+
   it("only lets the owner delete a webhook, and stops delivering once deleted", async () => {
     const recorder = recordingFetch();
     const bus = await open({ fetchImpl: recorder.fetchImpl });

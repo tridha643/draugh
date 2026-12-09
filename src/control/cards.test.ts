@@ -217,7 +217,7 @@ describe("control/cards writeCard", () => {
     expect(replay).toMatchObject({ rev: 1, seq: first.seq, baseVersion: first.baseVersion });
     const error = await fail(writeCard(cid("doc"), put("b", { idempotencyKey: "k1" }), agentCaller));
     expect(error._tag).toBe("ConflictError");
-    expect(bus.log.map((e) => e.seq)).toEqual([1, 1]);
+    expect(bus.log.map((e) => e.seq)).toEqual([1]);
   });
 
   it("413s when UTF-8 bytes exceed MAX_CARD_BYTES, before commit", async () => {
@@ -444,6 +444,19 @@ describe("control/cards revertCard", () => {
     expect(view).toMatchObject({ id: "a", rev: 3, baseVersion: baseVersionOf("one") });
     expect(view.userFeedback?.map((m) => m.id)).toEqual(["m1"]);
     expect(bus.log.at(-1)).toMatchObject({ type: "card.reverted", cardId: "a", seq: view.seq });
+  });
+
+  it("replays a revert's Idempotency-Key without publishing card.reverted again", async () => {
+    const { run, bus } = harness();
+    await run(writeCard(cid("a"), put("one", { idempotencyKey: "r1" }), agentCaller));
+    const [first] = (await run(getCardHistory(cid("a"), {}))) ?? [];
+    const req = { cardId: cid("a"), targetSha: first?.sha ?? "", idempotencyKey: "rv" };
+    const view = await run(revertCard(req, agentCaller));
+    expect(await run(revertCard(req, agentCaller))).toMatchObject({ seq: view.seq, rev: view.rev });
+    expect(bus.log.map((e) => [e.type, e.seq])).toEqual([
+      ["card.written", 1],
+      ["card.reverted", 2],
+    ]);
   });
 
   it("404s for an unknown revision with a card_history hint, and 403s without write", async () => {

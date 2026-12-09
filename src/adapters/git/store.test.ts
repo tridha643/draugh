@@ -235,6 +235,16 @@ describe("adapters/git/store", () => {
     expect(await run(store.placeCard(cid("ghost"), { x: 1 }, human))).toBeNull();
   });
 
+  it("restyles an already-listed edge sent with another card's write instead of duplicating it", async () => {
+    const store = await open();
+    const edge = { from: cid("welcome"), to: cid("notes") };
+    await run(store.commitCard(input()));
+    await run(store.commitCard(input({ id: cid("notes"), idempotencyKey: "k2", edges: [edge] })));
+    await run(store.commitCard(input({ id: cid("third"), idempotencyKey: "k3", edges: [edge, edge] })));
+    await run(store.placeCard(cid("welcome"), { edges: [{ ...edge, style: "sketchy" }] }, human));
+    expect((await run(store.snapshot())).edges).toEqual([{ ...edge, style: "sketchy" }]);
+  });
+
   it("locks the height when a place patches h without a heightMode", async () => {
     const store = await open();
     await run(store.commitCard(input()));

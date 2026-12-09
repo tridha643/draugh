@@ -15,7 +15,7 @@ import { AGENT_WRITE_GLOW_MS } from "./engine/agentWorking";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
-import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
+import { adoptServerMark, detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
 import { boardActivityOf, type BoardActivity } from "./engine/workspace";
 import { activeHost, applyPalette, notifyReady, type LiveTransport } from "./host";
@@ -55,26 +55,6 @@ function storedPalette(): Palette {
   } catch {
     return "night";
   }
-}
-
-/** Replace a locally-created mark with the server's record (new id/label), re-pointing its ink. */
-function adoptServerMark(board: Board, localId: string | null, shapeIds: ReadonlySet<string>, mark: Mark): Board {
-  const known = board.marks.some((m) => m.id === mark.id);
-  const localMark = localId ? board.marks.find((m) => m.id === localId) : undefined;
-  // The local note is fresher than the server echo (the human may still be typing), and keeps its React key.
-  const marks = known
-    ? board.marks
-        .filter((m) => m.id !== localId)
-        .map((m) =>
-          m.id === mark.id && localMark
-            ? { ...m, note: localMark.note ?? m.note, clientKey: localMark.clientKey ?? localMark.id }
-            : m,
-        )
-    : localId
-      ? board.marks.map((m) => (m.id === localId ? { ...mark, note: m.note ?? mark.note, clientKey: m.clientKey ?? m.id } : m))
-      : [...board.marks, mark];
-  const ink = board.ink.map((s) => (shapeIds.has(s.id) || (localId && s.markId === localId) ? { ...s, markId: mark.id } : s));
-  return { ...board, marks, ink };
 }
 
 /**
