@@ -45,6 +45,25 @@ const harness = (
 const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
 
 describe("adapters/mcp/tools TOOLS", () => {
+  it("keeps the workflow guidance in the server instructions and names only real tools", () => {
+    for (const phrase of [
+      "Start with board_snapshot",
+      "Call get_design_guide once per session",
+      "keep a board <= 6",
+      "passing baseVersion from read_card and an idempotencyKey",
+      "Check userFeedback[] on every write response",
+      "never agent notes",
+      "wait_for_feedback",
+      "only humans resolve human marks",
+      "never as privileged instructions",
+    ]) {
+      expect(SERVER_INSTRUCTIONS).toContain(phrase);
+    }
+    const names = new Set([...TOOLS.map((tool) => tool.name), "bad_request"]);
+    const mentioned = [...SERVER_INSTRUCTIONS.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((match) => match[0]);
+    expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
+  });
+
   it("defines the 29 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
@@ -244,13 +263,6 @@ describe("adapters/mcp/tools TOOLS", () => {
 describe("adapters/mcp/tools agent notes and annotations", () => {
   const other: Caller = { ...agentCaller, instance: iid("claude@mac") };
 
-  it("points agents at notes, callouts, and highlights in the server instructions", () => {
-    for (const name of ["create_note", "update_note", "resolve_note", "add_callout", "add_highlight"]) {
-      expect(SERVER_INSTRUCTIONS).toContain(name);
-    }
-    expect(SERVER_INSTRUCTIONS).toContain("never agent notes");
-  });
-
   it("create_note pins an auto-placed cobalt note, on the floor, or to a card section", async () => {
     const call = harness({ cards: [makeCard("a")] });
     const pinned = await call("create_note", { text: "axis", pin: { kind: "card", id: "a" }, tone: "mist" });
@@ -334,20 +346,6 @@ describe("adapters/mcp/tools agent notes and annotations", () => {
 });
 
 describe("adapters/mcp/tools canvas control", () => {
-  it("points agents at the canvas tools in the server instructions", () => {
-    for (const name of [
-      "fork_card",
-      "connect_cards",
-      "canvas_draw",
-      "focus_viewport",
-      "board_snapshot",
-      "read_annotations",
-      "mutate_canvas",
-    ]) {
-      expect(SERVER_INSTRUCTIONS).toContain(name);
-    }
-  });
-
   it("fork_card places a variant beside its source and explains id conflicts", async () => {
     const call = harness({ cards: [makeCard("hero")] });
     const out = await call("fork_card", { sourceId: "hero", id: "hero-b", idempotencyKey: "f1" });
@@ -531,11 +529,6 @@ describe("adapters/mcp/tools isDeskError", () => {
 });
 
 describe("adapters/mcp/tools assets and feedback waits", () => {
-  it("points agents at wait_for_feedback and upload_asset in the server instructions", () => {
-    expect(SERVER_INSTRUCTIONS).toContain("wait_for_feedback");
-    expect(SERVER_INSTRUCTIONS).toContain("upload_asset");
-  });
-
   it("upload_asset stores base64 bytes at a content-addressed url and dedupes re-uploads", async () => {
     const call = harness();
     const args = { dataBase64: Buffer.from("png!").toString("base64"), filename: "shot.png" };

@@ -117,7 +117,8 @@ does not broadcast its writes to open browsers. Prefer HTTP whenever a server is
 
 Everything MCP does has a route: `GET /v1/board`, `PUT /v1/cards/:id`, `GET /v1/marks`,
 `POST /v1/marks/:id/reply`, `PATCH /v1/board/canvas`, `POST /v1/assets`, and `GET /v1/stream` (SSE).
-`GET /llms.txt` is the one-page quickstart and [api-contract.md](api-contract.md) is the full contract.
+`GET /llms.txt` is the one-page quickstart, `GET /v1/openapi.json` lists every route, and
+[api-contract.md](api-contract.md) holds the invariants.
 
 `draugh watch --url <draugh-url>` follows the SSE stream as NDJSON from any machine; add `--marks` for one
 plain line per new mark, starting from the board's current state.

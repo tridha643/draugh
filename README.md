@@ -73,6 +73,7 @@ The 29 tools share one handler contract with the HTTP API:
 |---|---|
 | Board and cards | `board_snapshot`, `read_card`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide` |
 | Marks and crops | `list_marks`, `wait_for_feedback`, `get_mark_crop`, `ack_mark`, `read_annotations` |
+| Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
 | Canvas, edges, forks and viewport | `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `focus_viewport` |
 | Assets | `upload_asset` |
 | Projects and boards | `list_projects`, `create_project`, `create_board`, `settle_board` |
@@ -112,8 +113,9 @@ draugh watch --compact                         # one line per mark
 draugh upload shot.png                         # prints the asset URL
 ```
 
-`GET /llms.txt` is the agent quickstart, and `GET /guide` is the HTML design guide. The full
-contract is in [docs/api-contract.md](docs/api-contract.md).
+`GET /llms.txt` is the agent quickstart, `GET /guide` is the design guide, and
+`GET /v1/openapi.json` lists every route. [docs/api-contract.md](docs/api-contract.md) holds the
+invariants a schema cannot show.
 
 ## Sharing, embedding & hosting
 
@@ -180,7 +182,7 @@ flowchart TD
 | `web/src` | React canvas: engine, primitives, dock, Deep Dive, `embed.tsx` (`mountViewer`) |
 | `examples/embed-host` | minimal host page that mounts the canvas with `mountViewer` |
 | `skills/`, `plugin/`, `extensions/` | agent skill, Claude Code plugin, Pi extension |
-| `docs/` | API contract, connecting agents, implementation plan, README media |
+| `docs/` | API contract, connecting agents, agent events, README media |
 
 ## Develop
 

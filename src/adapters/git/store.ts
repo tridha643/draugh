@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Effect, Layer, Option, Schema, Semaphore } from "effect";
@@ -27,6 +27,7 @@ import {
   parseInstanceId,
   resolveCardKits,
   resolveCardMeta,
+  replaceIncomingEdges,
   toggledEdges,
   type BoardState,
   type CardRecord,
@@ -103,6 +104,8 @@ const IGNORED = [
 ];
 
 const SHA_HEX_RE = /^[0-9a-f]{40}$/;
+/** Committer identity appended to a fresh repo's `.git/config`; same result as two `git config` spawns. */
+const DESK_IDENTITY = "[user]\n\tname = desk\n\temail = desk@localhost\n";
 
 interface HistoryCacheEntry {
   readonly key: string;
@@ -157,6 +160,12 @@ const ensureGitignore = async (path: string): Promise<void> => {
   await writeAtomicAsync(path, `${lead}${missing.join("\n")}\n`);
 };
 
+/** Gives a repo `git init` just created the `desk` committer identity, then tops up `.gitignore`. */
+const writeRepoFiles = async (boardDir: string, fresh: boolean): Promise<void> => {
+  if (fresh) await appendFile(join(boardDir, ".git", "config"), DESK_IDENTITY);
+  await ensureGitignore(join(boardDir, ".gitignore"));
+};
+
 const readJsonFileAsync = async <S extends Schema.Top & { readonly DecodingServices: never }>(
   path: string,
   schema: S,
@@ -196,12 +205,6 @@ const buildMarksIndex = (marks: ReadonlyArray<MarkRecord>): Map<MarkId, MarkReco
 const nowIso = (): string => new Date().toISOString();
 
 const singleLine = (text: string): string => text.replace(/\s+/g, " ").trim() || "update";
-
-const replaceEdges = (
-  edges: ReadonlyArray<Edge>,
-  id: CardId,
-  next: ReadonlyArray<Edge> | undefined,
-): ReadonlyArray<Edge> => (next === undefined ? edges : [...edges.filter((e) => e.to !== id), ...next]);
 
 const upsertCard = (cards: ReadonlyArray<StoredCard>, card: StoredCard): ReadonlyArray<StoredCard> => [
   ...cards.filter((c) => c.id !== card.id),
@@ -332,24 +335,22 @@ export const makeGitBoardStore = (
         catch: internal(`git ${args[0] ?? ""} failed`),
       });
 
+    /** Creates the board directory and repo; yields `true` when it ran `git init` on a fresh one. */
     const initRepo = Effect.gen(function* () {
       yield* Effect.tryPromise({
         try: () => mkdir(join(boardDir, "cards"), { recursive: true }),
         catch: internal("cannot create board directory"),
       });
-      if (!existsSync(join(boardDir, ".git"))) {
-        yield* git("init", "-q");
-        yield* git("config", "user.name", "desk");
-        yield* git("config", "user.email", "desk@localhost");
-      }
+      const fresh = !existsSync(join(boardDir, ".git"));
+      if (fresh) yield* git("init", "-q");
       yield* Effect.tryPromise({
-        try: () => ensureGitignore(join(boardDir, ".gitignore")),
-        catch: internal("cannot write .gitignore"),
+        try: () => writeRepoFiles(boardDir, fresh),
+        catch: internal("cannot write .git/config or .gitignore"),
       });
+      return fresh;
     });
-    yield* initRepo;
 
-    const head = yield* Effect.tryPromise({
+    const readExistingHead = Effect.tryPromise({
       try: () => readHeadShaFast(boardDir),
       catch: internal("cannot read HEAD"),
     }).pipe(
@@ -362,6 +363,9 @@ export const makeGitBoardStore = (
             ),
       ),
     );
+    const fresh = yield* initRepo;
+    // A repo `git init` just created has no commits, so skip both HEAD lookups.
+    const head = fresh ? null : yield* readExistingHead;
     let state: StoreState = yield* Effect.tryPromise({
       try: () => loadInitialState(boardDir, boardPath, idempotencyPath, head, defaultPalette),
       catch: internal("cannot load board state"),
@@ -507,7 +511,7 @@ export const makeGitBoardStore = (
         ...state.board,
         seq,
         cards: upsertCard(state.board.cards, card),
-        edges: replaceEdges(state.board.edges, card.id, input.edges),
+        edges: replaceIncomingEdges(state.board.edges, card.id, input.edges),
       };
       const delta: CommitDelta = {
         board,
@@ -588,7 +592,7 @@ export const makeGitBoardStore = (
         ...state.board,
         seq,
         cards: upsertCard(state.board.cards, card),
-        edges: replaceEdges(state.board.edges, id, edges),
+        edges: replaceIncomingEdges(state.board.edges, id, edges),
       };
       return commit(
         { board, contents: state.contents, cardsById, marksById: state.marksById },

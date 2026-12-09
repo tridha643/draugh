@@ -1,0 +1,176 @@
+import { Effect } from "effect";
+import { describe, expect, it } from "vitest";
+import { cid, mid, makeMark } from "../../../test/fakes.ts";
+import { agent, human, withTempBoard, run, open, gitLog, input, markDraft } from "../../../test/git-store.ts";
+import { makeGitBoardStore } from "./store.ts";
+
+describe("adapters/git/store marks and canvas", () => {
+  it("assigns monotonic mark ids and saves marks with the next seq", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      expect(await run(store.nextMarkId())).toBe("m1");
+      expect(await run(store.nextMarkId())).toBe("m2");
+      const saved = await run(store.saveMark(markDraft("m1")));
+      expect(saved.seq).toBe(1);
+      const resolved = await run(store.saveMark({ ...markDraft("m1"), status: "resolved" }));
+      expect(resolved.seq).toBe(2);
+      expect(await run(store.getMark(mid("m1")))).toEqual(resolved);
+      expect(await run(store.getMark(mid("m9")))).toBeNull();
+      expect((await run(store.snapshot())).marks).toEqual([resolved]);
+
+      const reopened = await open(dir);
+      expect(await run(reopened.nextMarkId())).toBe("m3");
+      expect(await run(reopened.getMark(mid("m1")))).toEqual(resolved);
+    }));
+  it("frees marks pinned to a removed object at their anchor in the removing commit, and survives reload", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      await run(store.commitCard(input()));
+      const ink = [{ id: "s1", kind: "rect", seed: 1, x1: 0, y1: 0, x2: 10, y2: 10 } as const];
+      const frames = [{ id: "f1", name: "Group", x: 0, y: 0, w: 100, h: 80 }];
+      await run(store.setHumanCanvas(ink, frames, human));
+      const pinned = (id: string, kind: "shape" | "frame", refId: string) => ({
+        ...markDraft(id),
+        target: { cardId: null, x: 0, y: 0, w: 10, h: 10, ref: { kind, id: refId } },
+        anchor: { x: 40, y: 5 },
+      });
+      await run(store.saveMark(pinned("m1", "shape", "s1")));
+      const onFrame = await run(store.saveMark(pinned("m2", "frame", "f1")));
+      const ghost = await run(store.saveMark(pinned("m3", "shape", "ghost")));
+      await run(store.saveMark({ ...markDraft("m4"), anchor: { x: 70, y: 9 } }));
+
+      expect(await run(store.setHumanCanvas([], frames, human))).toBe(7);
+      const freed = { cardId: null, x: 40, y: 5, w: 0, h: 0 };
+      expect(await run(store.getMark(mid("m1")))).toMatchObject({ seq: 7, target: freed });
+      expect(await run(store.getMark(mid("m2")))).toEqual(onFrame);
+      expect(await run(store.getMark(mid("m3")))).toEqual(ghost);
+
+      expect(await run(store.deleteCard(cid("welcome"), human))).toEqual({ deleted: true, seq: 8 });
+      const cardFreed = { cardId: null, x: 70, y: 9, w: 0, h: 0 };
+      expect(await run(store.getMark(mid("m4")))).toMatchObject({ seq: 8, target: cardFreed });
+      const marks = (await run((await open(dir)).snapshot())).marks;
+      expect(marks.map((m) => [m.id, m.target])).toEqual([
+        ["m1", freed],
+        ["m2", onFrame.target],
+        ["m3", ghost.target],
+        ["m4", cardFreed],
+      ]);
+    }));
+  it("keeps a sticky note's manual size across a reopen", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const saved = await run(store.saveMark({ ...markDraft("m1"), noteSize: { w: 340, h: 180 } }));
+      const reopened = await open(dir);
+      expect(await run(reopened.getMark(mid("m1")))).toEqual(saved);
+      expect((await run(reopened.getMark(mid("m1"))))?.noteSize).toEqual({ w: 340, h: 180 });
+    }));
+  it("sets the palette and returns the new seq", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      expect((await run(store.snapshot())).palette).toBe("night");
+      expect(await run(store.setPalette("light", human))).toBe(1);
+      expect(await run(store.snapshot())).toMatchObject({ palette: "light", seq: 1 });
+    }));
+  it("seeds a fresh board with defaultPalette without overriding an existing board.json palette", () =>
+    withTempBoard(async (dir) => {
+      const fresh = await run(makeGitBoardStore(dir, "peach"));
+      expect((await run(fresh.snapshot())).palette).toBe("peach");
+      await run(fresh.commitCard(input()));
+      const reopened = await run(makeGitBoardStore(dir, "light"));
+      expect((await run(reopened.snapshot())).palette).toBe("peach");
+    }));
+  it("connects and disconnects one edge per commit, skipping no-ops, and survives reload", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const edge = { from: cid("a"), to: cid("b") };
+      expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 1 });
+      expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 1 });
+      expect(await run(store.setEdge({ from: cid("a"), to: cid("c") }, false, agent))).toEqual({
+        edges: [edge],
+        seq: 1,
+      });
+      expect((await run((await open(dir)).snapshot())).edges).toEqual([edge]);
+      expect(await run(store.setEdge(edge, false, agent))).toEqual({ edges: [], seq: 2 });
+      expect(gitLog(dir, "board.json")).toEqual(["disconnect a -> b", "connect a -> b"]);
+    }));
+  it("restyles an edge in one commit and persists style, routing, color, and bend", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const edge = { from: cid("a"), to: cid("b") };
+      await run(store.setEdge(edge, true, agent));
+      const styled = { ...edge, style: "sketchy", routing: "elbow", color: "#2f3cff" } as const;
+      expect(await run(store.setEdge(styled, true, agent))).toEqual({ edges: [styled], seq: 2 });
+      const bent = { ...styled, routing: "curved", bend: { dx: 12, dy: -30 } } as const;
+      expect(await run(store.setEdge(bent, true, human))).toEqual({ edges: [bent], seq: 3 });
+      expect((await run((await open(dir)).snapshot())).edges).toEqual([bent]);
+      expect(gitLog(dir, "board.json")).toEqual(["connect a -> b", "connect a -> b", "connect a -> b"]);
+    }));
+  it("stores agent primitives in board.json and defaults to none for older boards", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      expect((await run(store.snapshot())).agentPrimitives).toEqual([]);
+      const rect = {
+        id: "p1",
+        kind: "rect",
+        x: 0,
+        y: 0,
+        w: 10,
+        h: 10,
+        color: "#2f3cff",
+        author: agent,
+      } as const;
+      expect(await run(store.setAgentPrimitives([rect], agent))).toBe(1);
+      expect((await run(store.snapshot())).agentPrimitives).toEqual([rect]);
+      expect((await run((await open(dir)).snapshot())).agentPrimitives).toEqual([rect]);
+      expect(gitLog(dir, "board.json")).toEqual(["canvas draw"]);
+    }));
+  it("stores human canvas shapes and frames in board.json and defaults to none for older boards", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      expect(await run(store.snapshot())).toMatchObject({ canvasShapes: [], canvasFrames: [] });
+      const ink = [{ id: "t1", kind: "text", seed: 1, x: 0, y: 0, text: "Persist me", size: 20 } as const];
+      const frames = [{ id: "f1", name: "Sprint 1", x: 0, y: 0, w: 100, h: 80 }];
+      expect(await run(store.setHumanCanvas(ink, frames, human))).toBe(1);
+      expect(await run(store.snapshot())).toMatchObject({ seq: 1, canvasShapes: ink, canvasFrames: frames });
+      expect(await run((await open(dir)).snapshot())).toMatchObject({ canvasShapes: ink, canvasFrames: frames });
+      expect(gitLog(dir, "board.json")).toEqual(["canvas"]);
+    }));
+  it("reads a snapshot only after writes already queued, so a reload sees the last save", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const ink = [{ id: "t1", kind: "text", seed: 1, x: 0, y: 0, text: "late", size: 20 } as const];
+      const [seq, snap] = await run(
+        Effect.all([store.setHumanCanvas(ink, [], human), store.snapshot()], { concurrency: "unbounded" }),
+      );
+      expect(snap).toMatchObject({ seq, canvasShapes: ink });
+    }));
+  it("serializes concurrent writes into distinct seqs and commits", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const ids = ["a", "b", "c", "d", "e", "f"];
+      const cards = await run(
+        Effect.all(
+          ids.map((id) => store.commitCard(input({ id: cid(id), idempotencyKey: id }))),
+          { concurrency: "unbounded" },
+        ),
+      );
+      expect(cards.map((c) => c.seq).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(gitLog(dir, "cards")).toHaveLength(6);
+      expect((await run(store.snapshot())).seq).toBe(6);
+    }));
+  it("stamps submittedAt on selected marks in one git commit and reloads cleanly", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const { seq: _s1, ...m1 } = makeMark("m1", { author: human });
+      const { seq: _s2, ...m2 } = makeMark("m2", { author: human });
+      await run(store.saveMark(m1));
+      await run(store.saveMark(m2));
+      const seq = await run(store.submitMarks([mid("m1")], "2026-01-15T12:00:00.000Z", human));
+      expect(seq).toBe(3);
+      expect((await run(store.getMark(mid("m1"))))?.submittedAt).toBe("2026-01-15T12:00:00.000Z");
+      expect((await run(store.getMark(mid("m2"))))?.submittedAt).toBeUndefined();
+      const reloaded = await open(dir);
+      expect((await run(reloaded.getMark(mid("m1"))))?.submittedAt).toBe("2026-01-15T12:00:00.000Z");
+      expect(gitLog(dir, "board.json")[0]).toBe("submit review (1)");
+    }));
+});

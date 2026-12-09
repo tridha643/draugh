@@ -230,6 +230,31 @@ export function movedTargetNotes(prev: TargetBoard, next: TargetBoard & { readon
   });
 }
 
+/** A server copy of a local mark: the reply brings the id and label, the local note keeps its text, pin, and React key. */
+const adopted = (server: Mark, local: Mark): Mark => ({
+  ...server,
+  note: local.note ?? server.note,
+  cardId: local.cardId,
+  targetRef: local.targetRef,
+  clientKey: local.clientKey ?? local.id,
+});
+
+/**
+ * Replace a locally-created mark with the server's record (new id/label), re-pointing its ink. The local mark is
+ * fresher than the reply: the human may still be typing, or its card may have been deleted (detaching it) meanwhile.
+ */
+export function adoptServerMark(board: Board, localId: string | null, shapeIds: ReadonlySet<string>, mark: Mark): Board {
+  const known = board.marks.some((m) => m.id === mark.id);
+  const localMark = localId ? board.marks.find((m) => m.id === localId) : undefined;
+  const marks = known
+    ? board.marks.filter((m) => m.id !== localId).map((m) => (m.id === mark.id && localMark ? adopted(m, localMark) : m))
+    : localId
+      ? board.marks.map((m) => (m.id === localId ? adopted(mark, m) : m))
+      : [...board.marks, mark];
+  const ink = board.ink.map((s) => (shapeIds.has(s.id) || (localId && s.markId === localId) ? { ...s, markId: mark.id } : s));
+  return { ...board, marks, ink };
+}
+
 /** Marks a set of notes resolved, so batch delete is one undoable commit; `board` itself when none match. */
 export function resolveNotes<B extends { readonly marks: readonly Mark[] }>(board: B, keys: ReadonlySet<string>): B {
   if (keys.size === 0) return board;

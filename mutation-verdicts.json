@@ -80,6 +80,11 @@
       "review_key": "287dd40bc47b81c9",
       "verdict": "equivalent",
       "note": "requireLoneSection runs only after targets[0] is a section, so targets.length is at least 1 and > 1 and != 1 agree."
+    },
+    {
+      "review_key": "9fa4735187fee048",
+      "verdict": "equivalent",
+      "note": "Performance guard: a repo `git init` just created has no HEAD, so looking it up anyway also yields null and loads the same empty board."
     }
   ]
 }

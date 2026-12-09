@@ -1072,10 +1072,12 @@ card's \`assetUrl\`; \`GET /a/:id\` only ever serves them as downloads.
 
 ## Publishing
 
-Via MCP tools (preferred): \`board_snapshot\`, \`read_card\`, \`write_card\`, \`place_card\`,
-\`fork_card\`, \`card_history\`, \`revert_card\`, \`connect_cards\`, \`ingest_x_posts\`,
-\`list_projects\`, \`create_project\`, \`create_board\`, \`settle_board\`, \`focus_viewport\`,
-\`upload_asset\`, \`wait_for_feedback\`.
+Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_snapshot\`, \`read_card\`,
+\`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`ingest_x_posts\`, \`list_marks\`,
+\`wait_for_feedback\`, \`get_mark_crop\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
+\`fork_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
+\`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`list_projects\`,
+\`create_project\`, \`create_board\`, \`settle_board\`.
 Via CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`
 (\`-\` reads stdin), \`draugh upload <file>\`, \`draugh wait\`, \`draugh guide\`,
 \`draugh trace-sync <transcript.jsonl>\`, \`draugh install-hook\`. Via raw HTTP,

@@ -5,6 +5,7 @@ import {
   bid,
   cid,
   humanCaller,
+  iid,
   makeCard,
   makeEvent,
   makeFakeAuthStore,
@@ -134,6 +135,20 @@ describe("adapters/mcp/events events/poll", () => {
     });
     expect(listMarks).toHaveBeenCalledTimes(1);
     expect(snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("never polls an agent's own sticky-note edits or resolves", async () => {
+    const h = harness();
+    const note = { instance: iid("claude@mac"), authorKind: "agent" as const };
+    await h.publish([
+      humanMark(1, { type: "mark.updated", ...note }),
+      humanMark(2, { type: "mark.resolved", ...note }),
+      humanMark(3, { type: "mark.updated" }),
+    ]);
+    const updated = await rpc(h, "events/poll", { name: "draugh.mark.updated", cursor: "0" });
+    expect(updated?.result).toMatchObject({ events: [{ eventId: "main:3" }], cursor: "3" });
+    const resolved = await rpc(h, "events/poll", { name: "draugh.mark.resolved", cursor: "0" });
+    expect(resolved?.result).toMatchObject({ events: [], cursor: "3" });
   });
 
   it("returns matching events after the cursor, enriched with the mark and card, skipping the caller's own", async () => {
