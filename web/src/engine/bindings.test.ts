@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchorOnBoundary, arrowHead, edgeAt, edgeBendAt, edgeGeometry, edgePaths, edgeSeed, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset, polylineDistance } from "./bindings";
+import { anchorOnBoundary, arrowHead, clearEdgePathCache, edgeAt, edgeBendAt, edgeGeometry, edgePathCacheStats, edgePaths, edgeSeed, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset, polylineDistance } from "./bindings";
 
 const a = { x: 0, y: 0, w: 200, h: 100 };
 const right = { x: 400, y: 20, w: 100, h: 100 };
@@ -275,5 +275,28 @@ describe("edge hit-testing follows the routing", () => {
     expect(polylineDistance(pts, { x: 5, y: 3 })).toBe(3);
     expect(polylineDistance(pts, { x: 14, y: 5 })).toBe(4);
     expect(polylineDistance([{ x: 1, y: 1 }], { x: 0, y: 0 })).toBe(Infinity);
+  });
+});
+
+describe("edgePaths LRU cache", () => {
+  it("caches sketchy and smooth edge paths by geometry and invalidates on frame, bend, or headSize changes", () => {
+    clearEdgePathCache();
+    const edge = { id: "a->b", style: "sketchy" as const, routing: "curved" as const };
+    const first = edgePaths(a, right, edge, 7);
+    const second = edgePaths(a, right, edge, 7);
+    expect(second).toBe(first);
+    expect(edgePathCacheStats()).toEqual({ hits: 1, misses: 1, size: 1 });
+
+    const moved = edgePaths(moveCard(a, 10, 0), right, edge, 7);
+    expect(moved).not.toBe(first);
+    expect(edgePathCacheStats()).toEqual({ hits: 1, misses: 2, size: 2 });
+
+    const zoomed = edgePaths(a, right, edge, 14);
+    expect(zoomed).not.toBe(first);
+    expect(edgePathCacheStats().misses).toBe(3);
+
+    const smooth1 = edgePaths(a, right, { id: "s1", routing: "curved" }, 7);
+    const smooth2 = edgePaths(a, right, { id: "s2", routing: "curved" }, 7);
+    expect(smooth2).toBe(smooth1);
   });
 });

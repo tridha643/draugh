@@ -1,10 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
-import { filterCommands, stepIndex, type Command } from "../engine/commands";
+import { boardCommands, filterCommands, stepIndex, type Command, type CommandContext } from "../engine/commands";
 import { Icon } from "./icons";
 
 interface CommandPaletteProps {
   readonly commands: readonly Command[];
   readonly onClose: () => void;
+}
+
+/** Lazy-chunk wrapper that builds board commands only when the switcher opens, keeping `engine/commands` off initial JS. */
+export function BoardCommandPalette({ context, onClose }: { readonly context: CommandContext; readonly onClose: () => void }): ReactElement {
+  const commands = useMemo(() => boardCommands(context), [context]);
+  return <CommandPalette commands={commands} onClose={onClose} />;
 }
 
 /**

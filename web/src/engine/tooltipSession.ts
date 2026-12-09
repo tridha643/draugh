@@ -24,6 +24,10 @@ export interface TooltipTimers {
 export interface TooltipSession {
   readonly current: () => ShownTooltip | null;
   readonly subscribe: (listener: () => void) => () => void;
+  /** Snapshot for one button id: the shown tooltip when it belongs to `id`, else null. */
+  readonly currentFor: (id: string) => ShownTooltip | null;
+  /** Narrow subscription: fires only when `id` becomes active, updates, or stops being active. */
+  readonly subscribeFor: (id: string, listener: () => void) => () => void;
   /** Pointer or focus arrived on the button that owns `tip`. */
   readonly enter: (tip: TooltipTip) => void;
   /** Pointer or focus left the button with this id; a stale leave for another id changes nothing. */
@@ -46,10 +50,23 @@ export function createTooltipSession(timers: TooltipTimers = browserTimers, dela
   let cooling: unknown = null;
   let warm = false;
   const listeners = new Set<() => void>();
+  const byId = new Map<string, Set<() => void>>();
+
+  const notifyId = (id: string | null): void => {
+    if (id === null) return;
+    const set = byId.get(id);
+    if (!set) return;
+    for (const listener of set) listener();
+  };
 
   const show = (next: ShownTooltip | null): void => {
+    if (shown === null && next === null) return;
+    const prevId = shown?.id ?? null;
+    const nextId = next?.id ?? null;
     shown = next;
     for (const listener of listeners) listener();
+    if (prevId !== nextId) notifyId(prevId);
+    notifyId(nextId);
   };
   const cancelPending = (): void => {
     if (pending) timers.clear(pending.handle);
@@ -65,6 +82,19 @@ export function createTooltipSession(timers: TooltipTimers = browserTimers, dela
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    currentFor: (id) => (shown?.id === id ? shown : null),
+    subscribeFor: (id, listener) => {
+      let set = byId.get(id);
+      if (!set) {
+        set = new Set();
+        byId.set(id, set);
+      }
+      set.add(listener);
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) byId.delete(id);
+      };
     },
     enter: (tip) => {
       cancelPending();

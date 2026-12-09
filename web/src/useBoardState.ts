@@ -122,10 +122,12 @@ export function useBoardState(
   const glowTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const setHistory = useCallback((next: History<Board>) => {
+    if (next === historyRef.current) return;
     historyRef.current = next;
     setHistoryState(next);
   }, []);
   const setDraft = useCallback((next: Board | null) => {
+    if (next === draftRef.current) return;
     draftRef.current = next;
     setDraftState(next);
   }, []);
@@ -704,17 +706,23 @@ export function useBoardState(
     [scheduleCanvas, setDraft, setHistory],
   );
 
+  const present = useCallback(() => historyRef.current.present, []);
+  const draftNow = useCallback(() => draftRef.current, []);
+  const undoStep = useCallback(() => step("undo"), [step]);
+  const redoStep = useCallback(() => step("redo"), [step]);
+  const persistNoteNow = useCallback((id: string) => void persistNoteRef.current(id, true), []);
+
   return {
     client,
     board: draft ?? history.present,
-    present: () => historyRef.current.present,
-    draft: () => draftRef.current,
+    present,
+    draft: draftNow,
     setDraft,
     commitBoard,
     patchShapeAnchor,
     fitShapes,
-    undo: () => step("undo"),
-    redo: () => step("redo"),
+    undo: undoStep,
+    redo: redoStep,
     canUndo: canUndo(history),
     canRedo: canRedo(history),
     draggingRef,
@@ -731,7 +739,7 @@ export function useBoardState(
     syncNote,
     endNoteEdit,
     /** POST a local note immediately, even before it has text. */
-    persistNoteNow: (id: string) => void persistNoteRef.current(id, true),
+    persistNoteNow,
     submitFeedback,
     sentTexts,
     tagMarkInk,

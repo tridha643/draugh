@@ -14,31 +14,26 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
-import { AgentWorkingLayer } from "./components/AgentWorking";
-import { BoardWelcome, type WelcomeAction } from "./components/BoardWelcome";
-import { CommandPalette } from "./components/CommandPalette";
+import type { WelcomeAction } from "./components/BoardWelcome";
 import { CollapsibleDock, PALETTE_LABELS, PaletteSwitcher, TOOL_KEYS, ViewControls } from "./components/CollapsibleDock";
 import { Presence } from "./components/motion";
 import { RiggingBox, type RiggingBoxHandle, type RigReadout } from "./components/RiggingBox";
-import { SearchBar } from "./components/SearchBar";
-import { SelectionToolbar } from "./components/SelectionToolbar";
 import { FrameLayer } from "./components/FrameLayer";
 import type { DialogMode } from "./components/GenerateDialog";
 import { LaserOverlay, type LaserOverlayHandle } from "./components/LaserOverlay";
 import { Minimap, type MinimapHandle } from "./components/Minimap";
 import { NoteToneBar } from "./components/NoteTones";
-import type { OverflowAction } from "./components/OverflowMenu";
+import type { OverflowAction } from "./engine/dockPins";
 import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
 import { Icon, MorphIcon } from "./components/icons";
 import type { BoardSnapshot } from "./engine/activity";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
 import { branchCardIds, filterCardIds, findDirectionalCard, orderCards } from "./engine/cardOrder";
 import { bottomRowStacks, connectionNotice, isBoardEmpty, stageCramped } from "./engine/chrome";
-import { boardCommands, type CommandAction } from "./engine/commands";
+import type { CommandAction, CommandContext } from "./engine/commands";
 import { liveDiveId } from "./engine/diveInk";
 import { isApplePlatform, navShortcut, type NavShortcut } from "./engine/shortcuts";
 import type { ToastStore } from "./engine/toasts";
-import { computeTreeLayout } from "./engine/treeLayout";
 import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import {
@@ -181,29 +176,29 @@ import {
   type RigHandle,
   type RigStylePatch,
 } from "./engine/rigging";
-import { diagramToInk, mermaidCardMarkdown, type DiagramGraph } from "./engine/mermaid";
-import { recognizeShape } from "./engine/shapeRecognizer";
+import type { DiagramGraph } from "./engine/mermaid";
 import {
   bindingFor,
   boundFollowers,
-  findSnap,
-  followBindings,
+  createSnapTargetIndex,
+  findSnapIndexed,
+  followLinesShifted,
+  followLinesWithOverrides,
   isLineInk,
   lineEnd,
   otherEndKey,
   placeEndpoint,
   rebindMovedLines,
   resolveBindings,
-  shiftTargets,
   snapLineEnds,
   snapTargets,
   SNAP_RADIUS_PX,
   targetKey,
-  targetMap,
   type LineEnd,
   type LineInk,
   type SnapHit,
   type SnapTarget,
+  type SnapTargetIndex,
 } from "./engine/snap";
 import {
   anchorSamplePoint,
@@ -220,10 +215,9 @@ import {
 import { ArtifactCard, LOD_ZOOM, cardScrollState, contentHeights, currentCardScrollTop, resolveCardAnchor, scrollCard, watchCardAnchors } from "./primitives/ArtifactCard";
 import { CARD_SIZE_POLICY, fitToContent, isAutoFitKind, lockResizedHeights } from "./engine/sizing";
 import { ImageCard } from "./primitives/ImageCard";
-import { TraceCard } from "./primitives/TraceCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
 import { autoGrow, MarkNote } from "./primitives/MarkNote";
-import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
+import { parseXUrl, xUrlParts } from "./engine/xUrl";
 import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, LineRouting, Mark, MarkTone, Palette, Point, RoughKind, SectionAnchor, TextFontFamily, Tool } from "./types";
 import { PALETTES } from "./types";
 import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
@@ -253,15 +247,35 @@ interface DragEdgeBinding {
   readonly midEl: SVGCircleElement | null;
 }
 
-/** Bound arrows that ride along with a drag, previewed as a draft board (cards and moved ink stay on the DOM fast path). */
+interface PinnedShapeNote {
+  readonly shapeId: string;
+  readonly mark: Mark;
+  readonly el: HTMLElement | null;
+  readonly leaderEl: SVGPathElement | null;
+}
+
+/** Bound arrows that ride along with a drag, previewed imperatively in ActiveInkOverlay (zero React renders). */
 interface FollowPlan {
-  readonly targets: readonly SnapTarget[];
+  readonly targetIndex: SnapTargetIndex;
   /** Target keys (`card:id`, `shape:id`, `frame:id`) that move with the drag. */
   readonly carried: ReadonlySet<string>;
-  /** Ink moved by CSS transform: never re-laid out mid-drag. */
-  readonly skip: ReadonlySet<string>;
-  /** A lone selected line being moved: previewed through the draft so its ends can magnet-snap. */
-  readonly lone: string | null;
+  /** Bound line shapes following this drag. */
+  readonly followers: readonly LineInk[];
+  /** A lone selected line being moved: previewed imperatively so its ends can magnet-snap. */
+  readonly loneLine: LineInk | null;
+  /** Original `<g data-ink-id>` elements hidden via journal while the imperative preview renders them. */
+  readonly hiddenEls: readonly SVGElement[];
+  /** Open notes pinned to a follower or lone line so they travel smoothly too. */
+  readonly pinnedNotes: readonly PinnedShapeNote[];
+}
+
+interface RigDomBindings {
+  readonly targetIndex: SnapTargetIndex;
+  readonly cardEls: ReadonlyMap<string, HTMLElement>;
+  readonly edgeBindings: readonly DragEdgeBinding[];
+  readonly followers: readonly LineInk[];
+  readonly hiddenInkEls: readonly SVGElement[];
+  readonly pinnedNotes: readonly { readonly mark: Mark; readonly ref: NonNullable<ReturnType<typeof markRef>>; readonly el: HTMLElement | null; readonly leaderEl: SVGPathElement | null }[];
 }
 
 interface MoveSession {
@@ -301,8 +315,8 @@ type Gesture =
       cardIds: ReadonlySet<string>;
       inkIds: ReadonlySet<string>;
       result: Board | null;
-      /** Endpoint drags: where the dragged end can magnet-snap. */
-      targets: readonly SnapTarget[];
+      /** Pre-indexed snap targets and DOM bindings built once at drag start for 0-setDraft rig frames. */
+      dom: RigDomBindings;
     }
   | {
       kind: "marquee";
@@ -331,8 +345,8 @@ type Gesture =
       recognize: boolean;
       /** Arrow tool: card the drag started on; releasing on another card connects them. */
       fromCard: string | null;
-      /** Line / arrow: magnetic targets and the ports each end is snapped to. */
-      targets: readonly SnapTarget[];
+      /** Line / arrow: pre-indexed magnetic targets and the ports each end is snapped to. */
+      targetIndex: SnapTargetIndex | null;
       startHit: SnapHit | null;
       endHit: SnapHit | null;
     }
@@ -365,8 +379,19 @@ type Gesture =
     }
   | { kind: "lasso"; points: Point[] }
   | { kind: "laser" }
-  /** Dragging a selected edge's midpoint handle: bends the card-bound curve (or slides the elbow). */
-  | { kind: "edge-bend"; id: string; base: Board; result: Board | null }
+  /** Dragging a selected edge's midpoint handle: bends the card-bound curve (or slides the elbow) via DOM journal. */
+  | {
+      kind: "edge-bend";
+      id: string;
+      base: Board;
+      edge: Edge;
+      from: Frame;
+      to: Frame;
+      shaftEl: SVGPathElement | null;
+      arrowEl: SVGPathElement | null;
+      midEl: SVGCircleElement | null;
+      result: Board | null;
+    }
   | {
       kind: "note-move";
       id: string;
@@ -421,12 +446,26 @@ interface TextDraft {
   readonly fontFamily?: TextFontFamily;
 }
 
-// Panels and dialogs open on demand, so each loads as its own chunk (GenerateDialog's carries Pele) off the first paint.
+// Panels, dialogs, and rarely-needed card renderers open on demand, so each loads as its own chunk off first paint.
+const loadCommandPalette = () => import("./components/CommandPalette").then((m) => ({ default: m.BoardCommandPalette }));
+const loadSelectionToolbar = () => import("./components/SelectionToolbar").then((m) => ({ default: m.SelectionToolbar }));
+const loadSearchBar = () => import("./components/SearchBar").then((m) => ({ default: m.SearchBar }));
 const ActivityDrawer = lazy(() => import("./components/ActivityDrawer").then((m) => ({ default: m.ActivityDrawer })));
+const AgentWorkingLayer = lazy(() => import("./components/AgentWorking").then((m) => ({ default: m.AgentWorkingLayer })));
+const BoardCommandPalette = lazy(loadCommandPalette);
+const BoardWelcome = lazy(() => import("./components/BoardWelcome").then((m) => ({ default: m.BoardWelcome })));
 const DeepDiveModal = lazy(() => import("./components/DeepDiveModal").then((m) => ({ default: m.DeepDiveModal })));
 const GenerateDialog = lazy(() => import("./components/GenerateDialog").then((m) => ({ default: m.GenerateDialog })));
+const SearchBar = lazy(loadSearchBar);
+const SelectionToolbar = lazy(loadSelectionToolbar);
+const TraceCard = lazy(() => import("./primitives/TraceCard").then((m) => ({ default: m.TraceCard })));
 const TraceTimeline = lazy(() => import("./components/TraceTimeline").then((m) => ({ default: m.TraceTimeline })));
 const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
+const XPostCard = lazy(() => import("./primitives/XPostCard").then((m) => ({ default: m.XPostCard })));
+
+/** Boards at or above this card count defer far-offscreen iframe hydration with generous viewport overscan. */
+const LARGE_BOARD_CARDS = 20;
+const HYDRATE_OVERSCAN_RATIO = 1.5;
 
 const ANIMATION_FRAMES: FrameClock = {
   request: (run) => requestAnimationFrame(run),
@@ -743,10 +782,40 @@ function carriedKeys(cardIds: Iterable<string>, inkIds: Iterable<string>, frameI
   return keys;
 }
 
-/** A follow plan when the drag carries a bound arrow's target (or moves a lone line), else null: no draft re-renders. */
-function planFollow(base: Board, carried: ReadonlySet<string>, skip: ReadonlySet<string>, lone: string | null): FollowPlan | null {
-  if (lone === null && boundFollowers(base.ink, carried, skip).length === 0) return null;
-  return { targets: snapTargets(base), carried, skip, lone };
+/** A follow plan when the drag carries a bound arrow's target (or moves a lone line), else null: zero setDraft renders. */
+function planFollow(
+  world: HTMLElement | null,
+  base: Board,
+  carried: ReadonlySet<string>,
+  skip: ReadonlySet<string>,
+  lone: string | null,
+): FollowPlan | null {
+  const followerIds = new Set(boundFollowers(base.ink, carried, skip));
+  const loneLine = lone === null ? null : (base.ink.find((sh) => sh.id === lone && isLineInk(sh)) as LineInk | undefined) ?? null;
+  if (loneLine === null && followerIds.size === 0) return null;
+  const followers = base.ink.filter((sh): sh is LineInk => followerIds.has(sh.id) && isLineInk(sh));
+  const hiddenIds = new Set(followerIds);
+  if (loneLine) hiddenIds.add(loneLine.id);
+  const hiddenEls: SVGElement[] = [];
+  if (world) {
+    for (const id of hiddenIds) {
+      const el = world.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
+      if (el) hiddenEls.push(el);
+    }
+  }
+  const pinnedNotes: PinnedShapeNote[] = [];
+  for (const m of base.marks) {
+    if (!m.note || m.status === "resolved") continue;
+    const ref = markRef(m);
+    if (!ref || ref.kind !== "shape" || !hiddenIds.has(ref.id)) continue;
+    pinnedNotes.push({
+      shapeId: ref.id,
+      mark: m,
+      el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(m.id)}"]`) ?? null,
+      leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(m.id)}"]`) ?? null,
+    });
+  }
+  return { targetIndex: createSnapTargetIndex(snapTargets(base)), carried, followers, loneLine, hiddenEls, pinnedNotes };
 }
 
 const lineIdsIn = (ink: readonly InkShape[], ids: ReadonlySet<string>): Set<string> => new Set(ink.filter((s) => ids.has(s.id) && isLineInk(s)).map((s) => s.id));
@@ -858,7 +927,6 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     saveNoteTone(tone);
   }, []);
   const [rigActive, setRigActive] = useState<RigHandle | null>(null);
-  const [rigReadout, setRigReadout] = useState<RigReadout | null>(null);
   /** Magnetic snap preview: targets and ports a line / arrow end is about to glue to. */
   const [snapHits, setSnapHits] = useState<readonly SnapHit[]>(NO_HITS);
   const snapKeyRef = useRef("");
@@ -1144,6 +1212,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const watchedAnchorSigRef = useRef(new Map<string, string>());
   useEffect(() => {
     const prevSigs = watchedAnchorSigRef.current;
+    return () => {
+      for (const id of prevSigs.keys()) watchCardAnchors(id, []);
+      prevSigs.clear();
+    };
+  }, []);
+  useEffect(() => {
+    const prevSigs = watchedAnchorSigRef.current;
     const seenCards = new Set<string>();
     for (const card of board.cards) {
       if (!supportsSectionAnchor(card)) continue;
@@ -1163,11 +1238,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       }
     }
   }, [board.cards, board.ink]);
+  const fitShapes = state.fitShapes;
+  const patchShapeAnchor = state.patchShapeAnchor;
   // Agent-pinned section boxes carry `fitPadding` until this browser measures their element; fit and persist them once.
   useEffect(() => {
     const fitted = fitSectionShapes(board.ink, board.cards, anchorLayouts);
-    if (fitted.length > 0) state.fitShapes(fitted);
-  }, [board.ink, board.cards, anchorLayouts, state]);
+    if (fitted.length > 0) fitShapes(fitted);
+  }, [board.ink, board.cards, anchorLayouts, fitShapes]);
   const anchored = useMemo(() => resolveBoardInk(board.ink, board.cards, anchorLayouts, board.frames), [board.ink, board.cards, anchorLayouts, board.frames]);
   const resolvedBoard = useMemo(() => (anchored.ink === board.ink ? board : { ...board, ink: anchored.ink }), [board, anchored.ink]);
   const resolveAndPatchAnchor = useCallback(
@@ -1182,10 +1259,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           rect: res.rect,
           scrollTop: res.scrollTop,
         });
-        state.patchShapeAnchor(shape.id, card.id, anchor);
+        patchShapeAnchor(shape.id, card.id, anchor);
       });
     },
-    [state],
+    [patchShapeAnchor],
   );
   const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes, editingNote });
   live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes, editingNote };
@@ -1523,7 +1600,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         if (!readonlyRef.current) setToolFromKeyboard("select");
         return true;
       }
-      if (nav === "palette") setOverlay((o) => (o === "palette" ? null : "palette"));
+      if (nav === "palette") {
+        void loadCommandPalette();
+        setOverlay((o) => (o === "palette" ? null : "palette"));
+      }
       else if (nav === "shortcuts") setOverlay("shortcuts");
       else if (nav === "search") setPopover("search");
       else if (nav === "fit") fit();
@@ -1892,17 +1972,23 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
   const placeDiagram = useCallback(
     (graph: DiagramGraph) => {
-      const s = live.current.state;
-      const present = s.present();
-      const ink = diagramToInk(graph, viewCenter(), { id: () => newId("ink"), seed: newSeed }, 1 / cameraRef.current.z);
-      s.commitBoard({ ...present, ink: [...present.ink, ...ink] });
-      showToast(`Placed ${graph.nodes.length} nodes · ${graph.edges.length} edges`);
+      void import("./engine/mermaid").then(({ diagramToInk }) => {
+        const s = live.current.state;
+        const present = s.present();
+        const ink = diagramToInk(graph, viewCenter(), { id: () => newId("ink"), seed: newSeed }, 1 / cameraRef.current.z);
+        s.commitBoard({ ...present, ink: [...present.ink, ...ink] });
+        showToast(`Placed ${graph.nodes.length} nodes · ${graph.edges.length} edges`);
+      });
     },
     [showToast, viewCenter],
   );
 
   const placeMermaidCard = useCallback(
-    (source: string) => void placeTextCard({ id: docCardId("md"), kind: "md", title: "Mermaid diagram", content: mermaidCardMarkdown(source) }),
+    (source: string) => {
+      void import("./engine/mermaid").then(({ mermaidCardMarkdown }) => {
+        void placeTextCard({ id: docCardId("md"), kind: "md", title: "Mermaid diagram", content: mermaidCardMarkdown(source) });
+      });
+    },
     [placeTextCard],
   );
 
@@ -2132,21 +2218,34 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       notes: noteBindings,
       edges: edgeBindings,
       ink: inkEls,
-      carryRig: carryRig && lone === null,
-      follow: follow ? planFollow(base, carriedKeys(ids, inkIds), lone === null ? inkIds : new Set(), lone) : null,
+      carryRig,
+      follow: follow ? planFollow(world, base, carriedKeys(ids, inkIds), lone === null ? inkIds : new Set(), lone) : null,
     };
   };
 
-  /** Draft preview of bound arrows following a drag (and of a lone line's magnet-snapped ends). */
-  const previewFollow = (base: Board, plan: FollowPlan, dx: number, dy: number): void => {
-    let ink = followBindings(base.ink, targetMap(shiftTargets(plan.targets, plan.carried, dx, dy)), plan.skip);
-    const loneLine = plan.lone === null ? undefined : base.ink.find((sh) => sh.id === plan.lone);
-    if (loneLine && isLineInk(loneLine)) {
-      const snapped = snapLineEnds(translateShape(loneLine, dx, dy), plan.targets, SNAP_RADIUS_PX / cameraRef.current.z, plan.carried);
-      ink = ink.map((sh) => (sh.id === loneLine.id ? snapped.line : sh));
+  /** Imperative preview of bound arrows following a drag (and of a lone line's magnet-snapped ends): 0 setDraft renders. */
+  const previewFollow = (plan: FollowPlan, dx: number, dy: number): void => {
+    for (let i = 0; i < plan.hiddenEls.length; i++) journal.style(plan.hiddenEls[i]!, "display", "none");
+    const preview: InkShape[] =
+      plan.followers.length > 0 ? followLinesShifted(plan.followers, plan.targetIndex.byKey, plan.carried, dx, dy) : [];
+    if (plan.loneLine) {
+      const snapped = snapLineEnds(translateShape(plan.loneLine, dx, dy), plan.targetIndex, SNAP_RADIUS_PX / cameraRef.current.z, plan.carried);
+      preview.push(snapped.line);
       showSnap(snapped.hits);
     }
-    state.setDraft({ ...base, ink });
+    activeInkRef.current?.setPreviewShapes(preview);
+    if (plan.pinnedNotes.length > 0) {
+      const byId = new Map(preview.map((s) => [s.id, s]));
+      for (const n of plan.pinnedNotes) {
+        if (!n.mark.note) continue;
+        const sh = byId.get(n.shapeId);
+        if (!sh) continue;
+        const box = shapeBounds(sh);
+        const at = noteAnchor(box, n.mark.note);
+        if (n.el) journal.style(n.el, "transform", `translate3d(${at.x}px, ${at.y}px, 0)`);
+        if (n.leaderEl) journal.attr(n.leaderEl, "d", leaderPath(box, n.mark.note));
+      }
+    }
   };
 
   const flushDragDom = (session: MoveSession, dx: number, dy: number, guides: readonly Guide[]): void => {
@@ -2177,11 +2276,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     for (let i = 0; i < session.ink.length; i++) journal.style(session.ink[i]!, "transform", shift);
     if (session.carryRig) rigRef.current?.setDragOffset(dx, dy, true);
     selectionRef.current?.setGuides(guides);
-    if (session.follow) previewFollow(session.base, session.follow, dx, dy);
+    if (session.follow) previewFollow(session.follow, dx, dy);
   };
 
   const endMoveDom = (session: MoveSession | null): void => {
     journal.rewind();
+    activeInkRef.current?.setPreviewShapes(null);
     if (session?.carryRig) rigRef.current?.setDragOffset(0, 0, false);
   };
 
@@ -2205,7 +2305,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       const ids = new Set(inside.cards);
       const worldEl = worldRef.current;
       g.session = ids.size > 0 ? createMoveSession(ids, new Set(), false, false) : null;
-      g.follow = planFollow(g.session?.base ?? g.base, carriedKeys(ids, inside.ink, g.id), new Set(inside.ink), null);
+      g.follow = planFollow(worldEl, g.session?.base ?? g.base, carriedKeys(ids, inside.ink, g.id), new Set(inside.ink), null);
       g.frameEl = worldEl?.querySelector<HTMLElement>(`.canvas-frame[data-frame-id="${CSS.escape(g.id)}"]`) ?? null;
       // Card-anchored ink already rides its card's group transform; translating it again would double the move.
       const inkEls = inside.ink.flatMap((id) => {
@@ -2222,7 +2322,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (g.frameEl) journal.style(g.frameEl, "transform", `translate3d(${g.frameBase.x + dx}px, ${g.frameBase.y + dy}px, 0)`);
     for (const el of g.inkEls) journal.style(el, "transform", `translate(${dx}px, ${dy}px)`);
     if (g.session) flushDragDom(g.session, dx, dy, []);
-    if (g.follow) previewFollow(g.session?.base ?? g.base, g.follow, dx, dy);
+    if (g.follow) previewFollow(g.follow, dx, dy);
   };
 
   const startFrameDrag = (e: ReactPointerEvent, id: string, world: Point): void => {
@@ -2246,13 +2346,30 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const beginMove = (ids: ReadonlySet<string>, inkIds: ReadonlySet<string>, origin: Point): void =>
     begin({ kind: "move", ids, inkIds, origin, moved: false, session: null, lastDx: 0, lastDy: 0, lastGuides: [] });
 
-  /** Selected edge's midpoint handle: drag bends it, double-click clears the bend back to the auto shape. */
+  /** Selected edge's midpoint handle: drag bends it via DOM journal, double-click clears the bend back to the auto shape. */
   const startEdgeBend = (id: string): void => {
     if (isDoubleTap(`edge-mid:${id}`)) {
       setEdgeBend(id, undefined);
       return;
     }
-    begin({ kind: "edge-bend", id, base: state.present(), result: null });
+    const base = state.present();
+    const edge = base.edges.find((x) => x.id === id);
+    const from = edge && frames.get(edge.from);
+    const to = edge && frames.get(edge.to);
+    if (!edge || !from || !to) return;
+    const gEl = worldRef.current?.querySelector<SVGGElement>(`g[data-edge-id="${CSS.escape(id)}"]`) ?? null;
+    begin({
+      kind: "edge-bend",
+      id,
+      base,
+      edge,
+      from,
+      to,
+      shaftEl: gEl?.querySelector<SVGPathElement>("path[data-edge-shaft]") ?? null,
+      arrowEl: gEl?.querySelector<SVGPathElement>("path[data-edge-arrow]") ?? null,
+      midEl: gEl?.querySelector<SVGCircleElement>("circle[data-edge-mid]") ?? null,
+      result: null,
+    });
   };
 
   const setEdgeBend = (id: string, bend: Point | undefined): void => {
@@ -2261,23 +2378,26 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   };
 
   const dragEdgeBend = (g: Extract<Gesture, { kind: "edge-bend" }>, world: Point): void => {
-    const edge = g.base.edges.find((x) => x.id === g.id);
-    const a = edge && frames.get(edge.from);
-    const b = edge && frames.get(edge.to);
-    if (!edge || !a || !b) return;
-    const bend = edgeBendAt(a, b, world);
+    const bend = edgeBendAt(g.from, g.to, world);
     // A straight edge has no curve to bend, so grabbing its midpoint turns it into a bent curve.
-    const next = patchEdge(g.base, g.id, edge.routing === "straight" ? { bend, routing: "curved" } : { bend });
+    const patch = g.edge.routing === "straight" ? { bend, routing: "curved" as const } : { bend };
+    const next = patchEdge(g.base, g.id, patch);
     if (!next) return;
     markDragging();
     g.result = next;
-    state.setDraft(next);
+    const paths = edgePaths(g.from, g.to, { ...g.edge, ...patch }, 7 / cameraRef.current.z);
+    if (g.shaftEl) journal.attr(g.shaftEl, "d", paths.shaft);
+    if (g.arrowEl) journal.attr(g.arrowEl, "d", paths.head);
+    if (g.midEl) {
+      journal.attr(g.midEl, "cx", String(paths.mid.x));
+      journal.attr(g.midEl, "cy", String(paths.mid.y));
+    }
   };
 
   const finishEdgeBend = (g: Extract<Gesture, { kind: "edge-bend" }>): void => {
+    journal.rewind();
     if (!g.result) return;
     commitEdge(g.result, g.id);
-    state.setDraft(null);
   };
 
   const startSelect = (e: ReactPointerEvent, world: Point): void => {
@@ -2387,8 +2507,71 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       }
     }
     const world = screenToWorld(cameraRef.current, localPoint(e));
-    const targets = handle === "start" || handle === "end" ? snapTargets(present) : [];
-    begin({ kind: "rig", handle, origin: world, base: present, cardIds: selection, inkIds: inkSelection, result: null, targets });
+    const worldEl = worldRef.current;
+    const targetIndex = createSnapTargetIndex(snapTargets(present));
+    const cardEls = new Map<string, HTMLElement>();
+    const baseFrameMap = new Map<string, Frame>();
+    for (const c of present.cards) {
+      baseFrameMap.set(c.id, c.frame);
+      if (selection.has(c.id)) {
+        const el = worldEl?.querySelector<HTMLElement>(`.card[data-card-id="${CSS.escape(c.id)}"]`);
+        if (el) cardEls.set(c.id, el);
+      }
+    }
+    const edgeBindings: DragEdgeBinding[] = [];
+    if (selection.size > 0 && worldEl) {
+      for (const edge of present.edges) {
+        const fromMoved = selection.has(edge.from);
+        const toMoved = selection.has(edge.to);
+        if (!fromMoved && !toMoved) continue;
+        const fromBase = baseFrameMap.get(edge.from);
+        const toBase = baseFrameMap.get(edge.to);
+        if (!fromBase || !toBase) continue;
+        const gEl = worldEl.querySelector<SVGGElement>(`g[data-edge-id="${CSS.escape(edge.id)}"]`);
+        if (!gEl) continue;
+        edgeBindings.push({
+          edge,
+          fromMoved,
+          toMoved,
+          fromBase,
+          toBase,
+          shaftEl: gEl.querySelector<SVGPathElement>("path[data-edge-shaft]"),
+          arrowEl: gEl.querySelector<SVGPathElement>("path[data-edge-arrow]"),
+          midEl: gEl.querySelector<SVGCircleElement>("circle[data-edge-mid]"),
+        });
+      }
+    }
+    const carried = carriedKeys(selection, inkSelection);
+    const followerIds = new Set(boundFollowers(present.ink, carried, inkSelection));
+    const followers = present.ink.filter((sh): sh is LineInk => followerIds.has(sh.id) && isLineInk(sh));
+    const previewIds = new Set([...inkSelection, ...followerIds]);
+    const hiddenInkEls: SVGElement[] = [];
+    if (worldEl) {
+      for (const id of previewIds) {
+        const el = worldEl.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
+        if (el) hiddenInkEls.push(el);
+      }
+    }
+    const affectedEdgeIds = new Set(edgeBindings.map((eb) => eb.edge.id));
+    const pinnedNotes: RigDomBindings["pinnedNotes"][number][] = [];
+    for (const m of present.marks) {
+      if (!m.note || m.status === "resolved") continue;
+      const ref = markRef(m);
+      if (!ref) continue;
+      const hit =
+        (ref.kind === "card" && selection.has(ref.id)) ||
+        (ref.kind === "shape" && previewIds.has(ref.id)) ||
+        (ref.kind === "edge" && affectedEdgeIds.has(ref.id));
+      if (!hit) continue;
+      pinnedNotes.push({
+        mark: m,
+        ref,
+        el: worldEl?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(m.id)}"]`) ?? null,
+        leaderEl: worldEl?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(m.id)}"]`) ?? null,
+      });
+    }
+    const dom: RigDomBindings = { targetIndex, cardEls, edgeBindings, followers, hiddenInkEls, pinnedNotes };
+    begin({ kind: "rig", handle, origin: world, base: present, cardIds: selection, inkIds: inkSelection, result: null, dom });
     setRigActive(handle);
   };
   const rigHandleRef = useRef(rigHandleDown);
@@ -2407,7 +2590,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     } else if (g.handle === "start" || g.handle === "end" || g.handle === "mid") {
       const line = b.ink.find((sh) => g.inkIds.has(sh.id));
       if (!line || !isLineInk(line)) return;
-      const moved = g.handle === "mid" ? moveEndpoint(line, "mid", world, e.shiftKey) : dragLineEnd(line, g.handle, world, e.shiftKey, g.targets);
+      const moved = g.handle === "mid" ? moveEndpoint(line, "mid", world, e.shiftKey) : dragLineEnd(line, g.handle, world, e.shiftKey, g.dom.targetIndex);
       next = { ...b, ink: b.ink.map((sh) => (sh.id === line.id ? moved : sh)) };
       // Endpoints show the segment angle; bending the curve shows nothing.
       readout = g.handle === "mid" ? null : { kind: "angle", rad: Math.atan2(moved.y2 - moved.y1, moved.x2 - moved.x1) };
@@ -2416,15 +2599,101 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       next = lockResizedHeights(b, withRig(b, r), g.handle);
       readout = { kind: "size", w: r.bounds.w, h: r.bounds.h };
     }
-    g.result = resolveBindings(next);
-    state.setDraft(g.result);
-    setRigReadout(readout);
+
+    const nextSelectedCards: Card[] = [];
+    const movedCardFrames = new Map<string, Frame>();
+    for (const c of next.cards) {
+      if (!g.cardIds.has(c.id)) continue;
+      nextSelectedCards.push(c);
+      movedCardFrames.set(c.id, c.frame);
+      const el = g.dom.cardEls.get(c.id);
+      if (el) {
+        journal.style(el, "transform", `translate3d(${c.frame.x}px, ${c.frame.y}px, 0)`);
+        journal.style(el, "width", `${c.frame.w}px`);
+        journal.style(el, "height", `${c.frame.h}px`);
+      }
+    }
+
+    const nextSelectedShapes: InkShape[] = [];
+    for (const sh of next.ink) {
+      if (g.inkIds.has(sh.id)) nextSelectedShapes.push(sh);
+    }
+
+    let updatedFollowers: LineInk[] = [];
+    if (g.dom.followers.length > 0) {
+      const overrides = new Map<string, SnapTarget>();
+      for (const c of nextSelectedCards) overrides.set(targetKey("card", c.id), { kind: "card", id: c.id, bounds: c.frame, rotation: 0, outline: "rect" });
+      for (const sh of nextSelectedShapes) {
+        if (isClosedShape(sh)) overrides.set(targetKey("shape", sh.id), { kind: "shape", id: sh.id, bounds: shapeBounds(sh), rotation: sh.rotation ?? 0, outline: sh.kind });
+        else if (sh.kind === "text" && sh.text.trim().length > 0) {
+          overrides.set(targetKey("shape", sh.id), { kind: "shape", id: sh.id, bounds: shapeBounds(sh), rotation: sh.rotation ?? 0, outline: "rect" });
+        }
+      }
+      updatedFollowers = followLinesWithOverrides(g.dom.followers, g.dom.targetIndex.byKey, overrides);
+    }
+
+    const z = cameraRef.current.z;
+    if (g.dom.edgeBindings.length > 0) {
+      const headSize = 7 / z;
+      for (const eb of g.dom.edgeBindings) {
+        const a = eb.fromMoved ? (movedCardFrames.get(eb.edge.from) ?? eb.fromBase) : eb.fromBase;
+        const bFrame = eb.toMoved ? (movedCardFrames.get(eb.edge.to) ?? eb.toBase) : eb.toBase;
+        const paths = edgePaths(a, bFrame, eb.edge, headSize);
+        if (eb.shaftEl) journal.attr(eb.shaftEl, "d", paths.shaft);
+        if (eb.arrowEl) journal.attr(eb.arrowEl, "d", paths.head);
+        if (eb.midEl) {
+          journal.attr(eb.midEl, "cx", String(paths.mid.x));
+          journal.attr(eb.midEl, "cy", String(paths.mid.y));
+        }
+      }
+    }
+
+    if (g.dom.hiddenInkEls.length > 0) {
+      for (let i = 0; i < g.dom.hiddenInkEls.length; i++) journal.style(g.dom.hiddenInkEls[i]!, "display", "none");
+      activeInkRef.current?.setPreviewShapes([...nextSelectedShapes, ...updatedFollowers]);
+    }
+
+    if (g.dom.pinnedNotes.length > 0) {
+      const shapeById = new Map<string, InkShape>();
+      for (const sh of nextSelectedShapes) shapeById.set(sh.id, sh);
+      for (const sh of updatedFollowers) shapeById.set(sh.id, sh);
+      for (const n of g.dom.pinnedNotes) {
+        if (!n.mark.note) continue;
+        let box: Bounds | null = null;
+        if (n.ref.kind === "card") box = movedCardFrames.get(n.ref.id) ?? null;
+        else if (n.ref.kind === "shape") {
+          const sh = shapeById.get(n.ref.id);
+          if (sh) box = shapeBounds(sh);
+        } else if (n.ref.kind === "edge") {
+          const eb = g.dom.edgeBindings.find((x) => x.edge.id === n.ref.id);
+          if (eb) {
+            const a = eb.fromMoved ? (movedCardFrames.get(eb.edge.from) ?? eb.fromBase) : eb.fromBase;
+            const bFrame = eb.toMoved ? (movedCardFrames.get(eb.edge.to) ?? eb.toBase) : eb.toBase;
+            const mid = edgeGeometry(a, bFrame, eb.edge).mid;
+            box = { x: mid.x, y: mid.y, w: 0, h: 0 };
+          }
+        }
+        if (!box) continue;
+        const at = noteAnchor(box, n.mark.note);
+        if (n.el) journal.style(n.el, "transform", `translate3d(${at.x}px, ${at.y}px, 0)`);
+        if (n.leaderEl) journal.attr(n.leaderEl, "d", leaderPath(box, n.mark.note));
+      }
+    }
+
+    // Store result for pointerup commit; update only RiggingBox so App and the rest of the board perform 0 renders.
+    if (updatedFollowers.length > 0) {
+      const fMap = new Map(updatedFollowers.map((f) => [f.id, f]));
+      g.result = { ...next, ink: next.ink.map((sh) => fMap.get(sh.id) ?? sh) };
+    } else {
+      g.result = next;
+    }
+    rigRef.current?.setLive({ cards: nextSelectedCards, shapes: nextSelectedShapes, readout });
   };
 
   /** Endpoint handle drag: Shift snaps the angle; otherwise the end magnet-snaps to a port in range, or comes loose. */
-  const dragLineEnd = (line: LineInk, end: LineEnd, world: Point, shift: boolean, targets: readonly SnapTarget[]): LineInk => {
+  const dragLineEnd = (line: LineInk, end: LineEnd, world: Point, shift: boolean, targetIndex: SnapTargetIndex): LineInk => {
     const p = shift ? lineEnd(moveEndpoint(line, end, world, true), end) : world;
-    const hit = shift ? null : findSnap(p, targets, SNAP_RADIUS_PX / cameraRef.current.z, otherEndKey(line, end));
+    const hit = shift ? null : findSnapIndexed(p, targetIndex, SNAP_RADIUS_PX / cameraRef.current.z, otherEndKey(line, end));
     showSnap(hit ? [hit] : NO_HITS);
     return placeEndpoint(line, end, p, hit);
   };
@@ -2457,8 +2726,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const startDraw = (e: ReactPointerEvent, world: Point): void => {
     const rough = SHAPE_TOOLS[tool];
     const linear = rough === "line" || rough === "arrow";
-    const targets = linear ? snapTargets(state.present()) : [];
-    const startHit = linear ? findSnap(world, targets, SNAP_RADIUS_PX / cameraRef.current.z) : null;
+    const targetIndex = linear ? createSnapTargetIndex(snapTargets(state.present())) : null;
+    const startHit = targetIndex ? findSnapIndexed(world, targetIndex, SNAP_RADIUS_PX / cameraRef.current.z) : null;
     const start = startHit?.point ?? world;
     const g: Extract<Gesture, { kind: "draw" }> = {
       kind: "draw",
@@ -2474,7 +2743,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       y2: start.y,
       fill: Boolean(rough && e.altKey && (rough === "rect" || rough === "ellipse" || rough === "diamond")),
       fromCard: rough === "arrow" && startHit?.target.kind === "card" ? startHit.target.id : null,
-      targets,
+      targetIndex,
       startHit,
       endHit: null,
     };
@@ -2589,7 +2858,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
   /** Line / arrow tool at rest: preview the port a new stroke would start from. */
   const trackSnap = (world: Point): void => {
-    const hit = findSnap(world, hoverTargets, SNAP_RADIUS_PX / cameraRef.current.z);
+    const hit = hoverTargetIndex ? findSnapIndexed(world, hoverTargetIndex, SNAP_RADIUS_PX / cameraRef.current.z) : null;
     showSnap(hit ? [hit] : NO_HITS);
   };
 
@@ -2697,11 +2966,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       case "draw": {
         if (g.drawKind !== "stroke") {
           const from = g.startHit && targetKey(g.startHit.target.kind, g.startHit.target.id);
-          g.endHit = g.targets.length > 0 ? findSnap(world, g.targets, SNAP_RADIUS_PX / cameraRef.current.z, from) : null;
+          g.endHit = g.targetIndex ? findSnapIndexed(world, g.targetIndex, SNAP_RADIUS_PX / cameraRef.current.z, from) : null;
           const end = g.endHit?.point ?? world;
           g.x2 = end.x;
           g.y2 = end.y;
-          if (g.targets.length > 0) showSnap([g.startHit, g.endHit].filter((h): h is SnapHit => h !== null));
+          if (g.targetIndex) showSnap([g.startHit, g.endHit].filter((h): h is SnapHit => h !== null));
         }
         activeInkRef.current?.setDraft(materializeDraw(g, arrowPrefsRef.current));
         return;
@@ -2740,8 +3009,14 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         panFrame.cancel();
         applyCamera(cameraRef.current, true);
       },
-      clearDraft: () => state.setDraft(null),
-      clearInkDraft: () => activeInkRef.current?.setDraft(null),
+      clearDraft: () => {
+        state.setDraft(null);
+        activeInkRef.current?.setPreviewShapes(null);
+      },
+      clearInkDraft: () => {
+        activeInkRef.current?.setDraft(null);
+        activeInkRef.current?.setPreviewShapes(null);
+      },
       clearOverlays: () => {
         const overlay = selectionRef.current;
         overlay?.setMarquee(null);
@@ -2752,8 +3027,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       },
       endRig: () => {
         rigRef.current?.setDragOffset(0, 0, false);
+        rigRef.current?.setLive(null);
         setRigActive(null);
-        setRigReadout(null);
       },
       restoreSelection: () => {
         if (g.kind !== "marquee") return;
@@ -2808,7 +3083,6 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     endMoveDom(g.session);
     if (!g.moved) return;
     state.commitBoard(moveFrame(g.session?.base ?? g.base, g.id, g.dx, g.dy));
-    if (g.follow) state.setDraft(null);
   };
 
   const finishFrameDraw = (g: Extract<Gesture, { kind: "frame-draw" }>, world: Point): void => {
@@ -2834,8 +3108,6 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   };
 
   const finalizeDraw = (g: Extract<Gesture, { kind: "draw" }>): InkShape => {
-    const recognized = g.recognize ? recognizeShape(g.points) : null;
-    if (recognized) return { id: g.id, seed: g.seed, ...recognized };
     if (g.drawKind === "stroke") return { id: g.id, seed: g.seed, kind: "stroke", size: g.size, points: g.points.slice() };
     return materializeDraw(g, arrowPrefsRef.current);
   };
@@ -2901,14 +3173,14 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         );
         for (const item of reconciled.reanchor) resolveAndPatchAnchor(item.shape, item.card);
       }
-      if (g.session?.follow) state.setDraft(null);
     }
     if (g.kind === "rig") {
+      journal.rewind();
+      activeInkRef.current?.setPreviewShapes(null);
+      rigRef.current?.setLive(null);
       showSnap(NO_HITS);
       setRigActive(null);
-      setRigReadout(null);
-      if (g.result) state.commitBoard(g.result);
-      state.setDraft(null);
+      if (g.result) state.commitBoard(resolveBindings(g.result));
       // Heights measured mid-gesture were held back; an `e` / `w` drag settles to the reflowed content now.
       for (const id of g.cardIds) {
         const measured = contentHeights.get(id);
@@ -2951,6 +3223,15 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           setInkSelection(new Set());
           setSelectedEdge(edgeId(g.fromCard, to.id));
         }
+        return;
+      }
+      if (g.recognize) {
+        const pts = g.points.slice();
+        const fallback = finalizeDraw(g);
+        void import("./engine/shapeRecognizer").then(({ recognizeShape }) => {
+          const recognized = recognizeShape(pts);
+          finishDraw(recognized ? { id: g.id, seed: g.seed, ...recognized } : fallback);
+        });
         return;
       }
       finishDraw(finalizeDraw(g));
@@ -3356,13 +3637,24 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (present.ink.some((sh) => sh.id === shapeId)) s.commitBoard({ ...present, ink: present.ink.filter((sh) => sh.id !== shapeId) });
   }, []);
 
+  const diveMarkTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = diveMarkTimersRef.current;
+    return () => {
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
+
   /**
    * Leaving a card in Deep Dive: the strokes drawn on it go to the agent as one red-pen mark. The mark waits
    * `DIVE_MARK_SETTLE_MS` so the card's document is back at its board width and each stroke sits where the board shows it.
    */
   const onDiveMark = useCallback((cardId: string, shapeIds: readonly string[]) => {
     const ids = new Set(shapeIds);
-    setTimeout(() => {
+    const timers = diveMarkTimersRef.current;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
       const s = live.current.state;
       const present = s.present();
       if (!present.cards.some((c) => c.id === cardId)) return;
@@ -3374,6 +3666,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         void s.refresh();
       });
     }, DIVE_MARK_SETTLE_MS);
+    timers.add(timer);
   }, []);
 
   const onZoomIn = useCallback(() => {
@@ -3423,59 +3716,61 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
   /** Smoothly animate all cards into a clean horizontal tree layout with a critically damped spring, then commit once. */
   const tidyTree = useCallback(() => {
-    const s = live.current.state;
-    const present = s.present();
-    if (present.cards.length < 2) return;
-    const targets = computeTreeLayout(present.cards, present.edges);
-    const moved = present.cards.filter((c) => {
-      const next = targets.get(c.id);
-      return next !== undefined && (Math.abs(next.x - c.frame.x) > 1 || Math.abs(next.y - c.frame.y) > 1);
-    });
-    if (moved.length === 0) {
-      showToast("Tree already tidy");
-      return;
-    }
-    const nextCards = present.cards.map((c) => {
-      const frame = targets.get(c.id);
-      return frame ? { ...c, frame } : c;
-    });
-    const finish = (): void => {
-      tidyAnimRef.current = null;
-      s.commitBoard({ ...s.present(), cards: nextCards });
-      const b = unionBounds(nextCards.map((c) => c.frame));
-      const r = rootRectRef.current;
-      if (b && r.width > 0 && r.height > 0) glideCamera(fitBounds(b, { w: r.width, h: r.height }, 80, 1, chromeInsetsRef.current), GLIDE_OMEGA_AUTO);
-      showToast("Tidied into tree");
-    };
-    if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
-    const reduced = prefersReducedMotion();
-    if (reduced) {
-      finish();
-      return;
-    }
-    const entries = moved
-      .map((c) => {
-        const el = worldRef.current?.querySelector<HTMLElement>(`.card[data-card-id="${CSS.escape(c.id)}"]`) ?? null;
-        const to = targets.get(c.id);
-        return el && to ? { el, fx: c.frame.x, fy: c.frame.y, tx: to.x, ty: to.y } : null;
-      })
-      .filter((e): e is NonNullable<typeof e> => e !== null);
-    const start = performance.now();
-    const tick = (now: number): void => {
-      const t = Math.min(1, (now - start) / TIDY_SPRING_MS);
-      const k = criticallyDampedGlide(t);
-      for (const e of entries) {
-        const x = e.fx + (e.tx - e.fx) * k;
-        const y = e.fy + (e.ty - e.fy) * k;
-        e.el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    void import("./engine/treeLayout").then(({ computeTreeLayout }) => {
+      const s = live.current.state;
+      const present = s.present();
+      if (present.cards.length < 2) return;
+      const targets = computeTreeLayout(present.cards, present.edges);
+      const moved = present.cards.filter((c) => {
+        const next = targets.get(c.id);
+        return next !== undefined && (Math.abs(next.x - c.frame.x) > 1 || Math.abs(next.y - c.frame.y) > 1);
+      });
+      if (moved.length === 0) {
+        showToast("Tree already tidy");
+        return;
       }
-      if (t >= 1) {
+      const nextCards = present.cards.map((c) => {
+        const frame = targets.get(c.id);
+        return frame ? { ...c, frame } : c;
+      });
+      const finish = (): void => {
+        tidyAnimRef.current = null;
+        s.commitBoard({ ...s.present(), cards: nextCards });
+        const b = unionBounds(nextCards.map((c) => c.frame));
+        const r = rootRectRef.current;
+        if (b && r.width > 0 && r.height > 0) glideCamera(fitBounds(b, { w: r.width, h: r.height }, 80, 1, chromeInsetsRef.current), GLIDE_OMEGA_AUTO);
+        showToast("Tidied into tree");
+      };
+      if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
+      const reduced = prefersReducedMotion();
+      if (reduced) {
         finish();
         return;
       }
+      const entries = moved
+        .map((c) => {
+          const el = worldRef.current?.querySelector<HTMLElement>(`.card[data-card-id="${CSS.escape(c.id)}"]`) ?? null;
+          const to = targets.get(c.id);
+          return el && to ? { el, fx: c.frame.x, fy: c.frame.y, tx: to.x, ty: to.y } : null;
+        })
+        .filter((e): e is NonNullable<typeof e> => e !== null);
+      const start = performance.now();
+      const tick = (now: number): void => {
+        const t = Math.min(1, (now - start) / TIDY_SPRING_MS);
+        const k = criticallyDampedGlide(t);
+        for (const e of entries) {
+          const x = e.fx + (e.tx - e.fx) * k;
+          const y = e.fy + (e.ty - e.fy) * k;
+          e.el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        }
+        if (t >= 1) {
+          finish();
+          return;
+        }
+        tidyAnimRef.current = requestAnimationFrame(tick);
+      };
       tidyAnimRef.current = requestAnimationFrame(tick);
-    };
-    tidyAnimRef.current = requestAnimationFrame(tick);
+    });
   }, [glideCamera, showToast]);
   tidyTreeRef.current = tidyTree;
   /** While Deep Dive is open, jump the hidden canvas camera immediately so the modal backdrop never re-blurs per frame. */
@@ -3683,7 +3978,44 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const selectedCards = useMemo(() => board.cards.filter((c) => selection.has(c.id)), [board.cards, selection]);
   const diveCard = useMemo(() => (diveId ? board.cards.find((c) => c.id === diveId) : undefined), [board.cards, diveId]);
   const selectedShapes = useMemo(() => anchored.ink.filter((s) => inkSelection.has(s.id) && !anchored.hiddenIds.has(s.id)), [anchored, inkSelection]);
-  const hoverTargets = useMemo(() => (tool === "arrow" || tool === "line" ? snapTargets(resolvedBoard) : []), [resolvedBoard, tool]);
+  const hoverTargetIndex = useMemo(
+    () => (tool === "arrow" || tool === "line" ? createSnapTargetIndex(snapTargets(resolvedBoard)) : null),
+    [resolvedBoard, tool],
+  );
+  // Preload interactive on-demand chunks while idle so ⌘K, `/` search, and selection toolbar open instantaneously.
+  useEffect(() => {
+    if (!state.loaded) return;
+    const warm = (): void => {
+      void loadCommandPalette();
+      void loadSelectionToolbar();
+      void loadSearchBar();
+    };
+    const ric = typeof window.requestIdleCallback === "function" ? window.requestIdleCallback : null;
+    if (ric) {
+      const handle = ric(warm, { timeout: 1500 });
+      return () => window.cancelIdleCallback?.(handle);
+    }
+    const timer = setTimeout(warm, 600);
+    return () => clearTimeout(timer);
+  }, [state.loaded]);
+  // Large boards (20+ cards) hydrate offscreen iframes lazily with generous overscan (1.5× viewport on every side)
+  // and keep them sticky once mounted so panning back and forth never flashes blank cards.
+  const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
+  const hydratedIdsRef = useRef<Set<string>>(new Set());
+  const hydratedCards = useMemo(() => {
+    if (!largeBoard) return null;
+    const sticky = hydratedIdsRef.current;
+    const padX = viewport.w * HYDRATE_OVERSCAN_RATIO;
+    const padY = viewport.h * HYDRATE_OVERSCAN_RATIO;
+    const view = normalizeRect(screenToWorld(camera, { x: -padX, y: -padY }), screenToWorld(camera, { x: viewport.w + padX, y: viewport.h + padY }));
+    for (const c of board.cards) {
+      if (sticky.has(c.id)) continue;
+      if (c.id === diveId || c.id === engaged || c.id === inspectId || selection.has(c.id) || intersects(c.frame, view)) {
+        sticky.add(c.id);
+      }
+    }
+    return sticky;
+  }, [largeBoard, board.cards, camera, viewport, diveId, engaged, inspectId, selection]);
   const closeDialog = useCallback(() => setPopover((p) => (p === "search" || p === "overflow" ? p : null)), []);
   const onMenuOpenChange = useCallback((open: boolean) => {
     setPopover((p) => {
@@ -3783,10 +4115,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const modeHint = inspectId !== null ? INSPECT_HINT : engaged !== null ? ENGAGED_HINT : null;
   const dockHint = modeHint ?? (rigActive ? (RIG_HINTS[rigActive] ?? RESIZE_HINT) : (TOOL_HINTS[tool] ?? null));
   const liveSnap = tool === "arrow" || tool === "line" || rigActive === "start" || rigActive === "end" || interacting ? snapHits : NO_HITS;
-  const commands = useMemo(
+  const commandContext = useMemo<CommandContext | null>(
     () =>
       overlay === "palette"
-        ? boardCommands({
+        ? {
             readonly: state.readonly,
             mod: MOD_KEY,
             cards: orderedCards.map((o) => o.card),
@@ -3795,8 +4127,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
             palettes: PALETTES.map((id) => ({ id, label: PALETTE_LABELS[id] })),
             palette: state.palette,
             run: runCommand,
-          })
-        : [],
+          }
+        : null,
     [boardId, nav, orderedCards, overlay, runCommand, state.palette, state.readonly],
   );
   /** Something sits in the strip above the dock (a popover, the note tones, or the hint). */
@@ -3822,30 +4154,32 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           <FrameLayer frames={board.frames} selected={selectedFrame} editing={editingFrame} z={camera.z} onRename={onRenameFrame} onDelete={onDeleteFrame} />
           <FrameLayer frames={agentFrames} selected={null} editing={null} z={camera.z} onRename={onRenameFrame} agent />
           <LineageLayer cards={board.cards} edges={board.edges} z={camera.z} selectedId={selectedEdge} focusCardId={edgeFocusId} />
-          <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined}>
+          <div className="cards-layer" data-zoom-far={camera.z < ZOOM_FAR || undefined} data-large-board={largeBoard || undefined}>
             {board.cards.map((card) =>
               card.kind === "x-post" ? (
-                <XPostCard
-                  key={card.id}
-                  card={card}
-                  rank={ranks.get(card.id) ?? 0}
-                  selected={selection.has(card.id)}
-                  dimmed={dimOf(card.id)}
-                  onExpand={setDiveId}
-                  onContentHeight={onContentHeight}
-                />
+                <Suspense key={card.id} fallback={null}>
+                  <XPostCard
+                    card={card}
+                    rank={ranks.get(card.id) ?? 0}
+                    selected={selection.has(card.id)}
+                    dimmed={dimOf(card.id)}
+                    onExpand={setDiveId}
+                    onContentHeight={onContentHeight}
+                  />
+                </Suspense>
               ) : card.kind === "image" ? (
                 <ImageCard key={card.id} card={card} rank={ranks.get(card.id) ?? 0} selected={selection.has(card.id)} dimmed={dimOf(card.id)} />
               ) : card.kind === "trace" ? (
-                <TraceCard
-                  key={card.id}
-                  card={card}
-                  rank={ranks.get(card.id) ?? 0}
-                  selected={selection.has(card.id)}
-                  dimmed={dimOf(card.id)}
-                  onExpand={setDiveId}
-                  onContentHeight={onContentHeight}
-                />
+                <Suspense key={card.id} fallback={null}>
+                  <TraceCard
+                    card={card}
+                    rank={ranks.get(card.id) ?? 0}
+                    selected={selection.has(card.id)}
+                    dimmed={dimOf(card.id)}
+                    onExpand={setDiveId}
+                    onContentHeight={onContentHeight}
+                  />
+                </Suspense>
               ) : (
                 <ArtifactCard
                   key={card.id}
@@ -3855,6 +4189,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                   engaged={engaged === card.id}
                   inspecting={inspectId === card.id}
                   dimmed={dimOf(card.id)}
+                  hydrated={hydratedCards === null || hydratedCards.has(card.id)}
                   client={client}
                   onExpand={setDiveId}
                   onInspect={setInspectId}
@@ -3868,7 +4203,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                 />
               ),
             )}
-            <AgentWorkingLayer cards={board.cards} states={agentStates} ranks={ranks} palette={state.palette} />
+            {agentStates.size > 0 && (
+              <Suspense fallback={null}>
+                <AgentWorkingLayer cards={board.cards} states={agentStates} ranks={ranks} palette={state.palette} />
+              </Suspense>
+            )}
           </div>
           <InkLayer ink={anchored.ink} marks={board.marks} targets={targets} cardFrames={frames} clippedIds={anchored.clippedIds} />
           <AgentInkLayer primitives={primitives} />
@@ -3898,71 +4237,73 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           <SnapOverlay hits={liveSnap} zoom={liveZoom} />
           <div className="rig-wrap">
             {rigging && (
-              <RiggingBox ref={rigRef} cards={selectedCards} shapes={selectedShapes} zoom={liveZoom} activeReadout={rigReadout} onHandlePointerDown={onRigHandle} />
+              <RiggingBox ref={rigRef} cards={selectedCards} shapes={selectedShapes} zoom={liveZoom} onHandlePointerDown={onRigHandle} />
             )}
           </div>
         </div>
         <LaserOverlay ref={laserRef} />
       </div>
       <div className="rig-tb-host" hidden={state.readonly}>
-        {toolbarAnchor && !editingMark && (
-          <SelectionToolbar
-            anchor={toolbarAnchor}
-            viewport={viewport}
-            interacting={interacting || rigActive !== null}
-            cardCount={selectedCards.length}
-            chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
-            shapes={selectedShapes}
-            onStyle={onStyle}
-            onAlign={onAlign}
-            onDistribute={onDistribute}
-            onReorder={onReorder}
-            onDuplicate={duplicateSelection}
-            onDelete={deleteSelection}
-            onRouting={onRouting}
-            onArrowStyle={onArrowStyle}
-          />
-        )}
-        {(!toolbarAnchor || editingMark) && noteToolbarAnchor && noteSel && (
-          <SelectionToolbar
-            anchor={noteToolbarAnchor}
-            viewport={viewport}
-            interacting={interacting}
-            cardCount={0}
-            shapes={NO_SHAPES}
-            note={{ tone: noteSel.note?.tone ?? "default" }}
-            onNoteTone={onNoteTonePick}
-            onResolve={noteActions ? onResolveSelectedNote : undefined}
-            onDelete={noteActions ? deleteSelection : undefined}
-          />
-        )}
-        {!toolbarAnchor && !noteToolbarAnchor && notesToolbarAnchor && (
-          <SelectionToolbar
-            anchor={notesToolbarAnchor}
-            viewport={viewport}
-            interacting={interacting}
-            cardCount={0}
-            shapes={NO_SHAPES}
-            note={{ tone: sharedNoteTone(board.marks, selectedNotes) }}
-            onNoteTone={onNoteTonePick}
-            onDelete={deleteSelection}
-          />
-        )}
-        {!toolbarAnchor && !noteToolbarAnchor && !notesToolbarAnchor && edgeToolbarAnchor && edgeSel && (
-          <SelectionToolbar
-            anchor={edgeToolbarAnchor}
-            viewport={viewport}
-            interacting={interacting}
-            cardCount={0}
-            shapes={NO_SHAPES}
-            edge={edgeSel}
-            onEdgeLook={onEdgeLook}
-            onDelete={deleteSelection}
-          />
-        )}
-        {!toolbarAnchor && !noteToolbarAnchor && !notesToolbarAnchor && !edgeToolbarAnchor && frameToolbarAnchor && (
-          <SelectionToolbar anchor={frameToolbarAnchor} viewport={viewport} interacting={interacting} cardCount={0} shapes={NO_SHAPES} frame onDelete={deleteSelection} />
-        )}
+        <Suspense fallback={null}>
+          {toolbarAnchor && !editingMark && (
+            <SelectionToolbar
+              anchor={toolbarAnchor}
+              viewport={viewport}
+              interacting={interacting || rigActive !== null}
+              cardCount={selectedCards.length}
+              chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
+              shapes={selectedShapes}
+              onStyle={onStyle}
+              onAlign={onAlign}
+              onDistribute={onDistribute}
+              onReorder={onReorder}
+              onDuplicate={duplicateSelection}
+              onDelete={deleteSelection}
+              onRouting={onRouting}
+              onArrowStyle={onArrowStyle}
+            />
+          )}
+          {(!toolbarAnchor || editingMark) && noteToolbarAnchor && noteSel && (
+            <SelectionToolbar
+              anchor={noteToolbarAnchor}
+              viewport={viewport}
+              interacting={interacting}
+              cardCount={0}
+              shapes={NO_SHAPES}
+              note={{ tone: noteSel.note?.tone ?? "default" }}
+              onNoteTone={onNoteTonePick}
+              onResolve={noteActions ? onResolveSelectedNote : undefined}
+              onDelete={noteActions ? deleteSelection : undefined}
+            />
+          )}
+          {!toolbarAnchor && !noteToolbarAnchor && notesToolbarAnchor && (
+            <SelectionToolbar
+              anchor={notesToolbarAnchor}
+              viewport={viewport}
+              interacting={interacting}
+              cardCount={0}
+              shapes={NO_SHAPES}
+              note={{ tone: sharedNoteTone(board.marks, selectedNotes) }}
+              onNoteTone={onNoteTonePick}
+              onDelete={deleteSelection}
+            />
+          )}
+          {!toolbarAnchor && !noteToolbarAnchor && !notesToolbarAnchor && edgeToolbarAnchor && edgeSel && (
+            <SelectionToolbar
+              anchor={edgeToolbarAnchor}
+              viewport={viewport}
+              interacting={interacting}
+              cardCount={0}
+              shapes={NO_SHAPES}
+              edge={edgeSel}
+              onEdgeLook={onEdgeLook}
+              onDelete={deleteSelection}
+            />
+          )}
+          {!toolbarAnchor && !noteToolbarAnchor && !notesToolbarAnchor && !edgeToolbarAnchor && frameToolbarAnchor && (
+            <SelectionToolbar anchor={frameToolbarAnchor} viewport={viewport} interacting={interacting} cardCount={0} shapes={NO_SHAPES} frame onDelete={deleteSelection} />
+          )}
+        </Suspense>
       </div>
 
       <input
@@ -4050,7 +4391,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         </div>
       )}
       {!state.loaded && <div className="board-loading" role="status" aria-label="Loading board" />}
-      {welcome && <BoardWelcome readonly={state.readonly} mod={MOD_KEY} onAction={onWelcome} />}
+      {welcome && (
+        <Suspense fallback={null}>
+          <BoardWelcome readonly={state.readonly} mod={MOD_KEY} onAction={onWelcome} />
+        </Suspense>
+      )}
       <ViewControls
         zoom={zoomLabel(camera)}
         zoomRef={zoomTextRef}
@@ -4080,16 +4425,22 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       />
       <PaletteSwitcher palette={state.palette} onPalette={state.choosePalette} status={state.status} />
       {searchOpen && (
-        <SearchBar
-          query={searchQuery}
-          matchCount={searchMatches ? searchMatches.size : board.cards.length}
-          totalCount={board.cards.length}
-          onChange={onSearchChange}
-          onSubmit={onSearchSubmit}
-          onClose={onSearchClose}
-        />
+        <Suspense fallback={null}>
+          <SearchBar
+            query={searchQuery}
+            matchCount={searchMatches ? searchMatches.size : board.cards.length}
+            totalCount={board.cards.length}
+            onChange={onSearchChange}
+            onSubmit={onSearchSubmit}
+            onClose={onSearchClose}
+          />
+        </Suspense>
       )}
-      {overlay === "palette" && <CommandPalette commands={commands} onClose={closeOverlay} />}
+      {commandContext && (
+        <Suspense fallback={null}>
+          <BoardCommandPalette context={commandContext} onClose={closeOverlay} />
+        </Suspense>
+      )}
       <Suspense fallback={null}>
         <Presence show={overlay === "shortcuts"}>{(leaving) => <ShortcutsModal onClose={closeOverlay} leaving={leaving} />}</Presence>
       </Suspense>
