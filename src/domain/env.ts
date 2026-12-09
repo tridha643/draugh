@@ -22,6 +22,7 @@ const RawEnvSchema = Schema.Struct({
   DESK_TAILNET_ONLY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
   DESK_WEB_DIST_DIR: Schema.optional(Schema.String),
   DESK_X_PROFILE_DIR: Schema.optional(Schema.String),
+  DESK_WEBHOOK_ALLOWED_HOSTS: Schema.optional(Schema.String),
 });
 
 /** The x-bookmarks signed-in Chromium profile, used when `DESK_X_PROFILE_DIR` is unset and it exists. */
@@ -36,7 +37,17 @@ export interface DeskEnv {
   readonly webDistDir: string;
   /** Signed-in Chromium profile for 2x X.com shots; `null` disables them. */
   readonly xProfileDir: string | null;
+  /** External HTTPS webhook hosts (Grok Bot, Cursor routines) from the comma-separated `DESK_WEBHOOK_ALLOWED_HOSTS`. */
+  readonly webhookAllowedHosts: ReadonlySet<string>;
 }
+
+const hostList = (raw: string | undefined): ReadonlySet<string> =>
+  new Set(
+    (raw ?? "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter((host) => host !== ""),
+  );
 
 /** An empty `DESK_X_PROFILE_DIR` opts out; unset falls back to the x-bookmarks profile when it exists. */
 const xProfileDirOf = (raw: string | undefined, projectRoot: string, exists: (path: string) => boolean) => {
@@ -59,6 +70,7 @@ export const decodeDeskEnv = (
     tailnetOnly: tailnetOnly === "true" || tailnetOnly === "1",
     webDistDir: resolve(projectRoot, parsed.DESK_WEB_DIST_DIR ?? "web/dist"),
     xProfileDir: xProfileDirOf(parsed.DESK_X_PROFILE_DIR, projectRoot, exists),
+    webhookAllowedHosts: hostList(parsed.DESK_WEBHOOK_ALLOWED_HOSTS),
   };
 };
 

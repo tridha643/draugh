@@ -56,6 +56,10 @@ claude mcp add --transport http draugh http://127.0.0.1:4242/mcp \
 
 For a local agent, `pnpm mcp` runs the same tools over stdio.
 
+To push human marks into agents as they happen, use `draugh channel` for Claude Code channels,
+MCP `events/poll` (SEP-3415) for Codex and Cursor, or webhooks for Grok Bot and Cursor routines.
+See [docs/agent-events.md](docs/agent-events.md).
+
 The 16 tools share one handler contract with the HTTP API:
 
 | Group | Tools |

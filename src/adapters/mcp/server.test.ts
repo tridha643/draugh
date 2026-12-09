@@ -14,7 +14,14 @@ import {
   runWorkspace,
   makeMark,
 } from "../../../test/fakes.ts";
-import { MCP_PROTOCOL_VERSION, TOOL_LIST, handleMcpLine, handleMcpPayload, runStdioMcp } from "./server.ts";
+import {
+  MCP_PROTOCOL_VERSION,
+  TOOL_LIST,
+  handleMcpLine,
+  handleMcpLineJson,
+  handleMcpPayload,
+  runStdioMcp,
+} from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
 const card = makeCard("hero");
@@ -42,7 +49,11 @@ describe("adapters/mcp/server handleMcpPayload", () => {
     const res = await rpc("initialize", { protocolVersion: "2025-03-26" });
     expect(res?.result).toEqual({
       protocolVersion: "2025-03-26",
-      capabilities: { tools: { listChanged: false } },
+      capabilities: {
+        tools: { listChanged: false },
+        extensions: { "io.modelcontextprotocol/events": {} },
+        experimental: { "io.modelcontextprotocol/events": {} },
+      },
       serverInfo: { name: "desk", title: "Draugh", version: "1.0.0" },
       instructions: SERVER_INSTRUCTIONS,
     });
@@ -117,6 +128,16 @@ describe("adapters/mcp/server handleMcpLine", () => {
       result: {},
     });
   });
+
+  it("reports unknown methods on the pre-serialized path and stays silent for unknown notifications", async () => {
+    const unknown = await handleMcpLineJson('{"jsonrpc":"2.0","id":5,"method":"nope"}', workspace, agentCaller);
+    expect(JSON.parse(unknown ?? "")).toEqual({
+      jsonrpc: "2.0",
+      id: 5,
+      error: { code: -32601, message: "Method not found: nope" },
+    });
+    expect(await handleMcpLineJson('{"jsonrpc":"2.0","method":"nope"}', workspace, agentCaller)).toBeNull();
+  });
 });
 
 describe("adapters/mcp/server runStdioMcp", () => {
@@ -125,7 +146,7 @@ describe("adapters/mcp/server runStdioMcp", () => {
     const output = new PassThrough();
     output.setEncoding("utf8");
     runStdioMcp(workspace, agentCaller, input, output);
-    input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":7,');
+    input.write('\n  \n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":7,');
     input.write('"method":"ping"}\n\n');
     const [line] = await once(output, "data");
     expect(JSON.parse(String(line))).toEqual({ jsonrpc: "2.0", id: 7, result: {} });

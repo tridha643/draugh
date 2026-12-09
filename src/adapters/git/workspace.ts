@@ -14,6 +14,8 @@ interface WorkspaceStoreOptions {
   /** The main board's directory (`.board/`); other boards live under `<boardDir>/boards/<id>/`. */
   readonly boardDir: string;
   readonly fetchImpl: typeof fetch;
+  /** `DESK_WEBHOOK_ALLOWED_HOSTS`, shared by every board's event bus. */
+  readonly allowedWebhookHosts: ReadonlySet<string>;
 }
 
 const writeRegistry = async (path: string, registry: WorkspaceRegistry): Promise<void> => {
@@ -46,7 +48,12 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
     openBoard: (id, defaultPalette) =>
       Effect.all({
         store: makeGitBoardStore(dirOf(id), defaultPalette),
-        bus: makeEventBus({ boardDir: dirOf(id), fetchImpl: opts.fetchImpl }),
+        bus: makeEventBus({
+          boardDir: dirOf(id),
+          fetchImpl: opts.fetchImpl,
+          boardId: id,
+          allowedWebhookHosts: opts.allowedWebhookHosts,
+        }),
       }),
     dropBoard: (id) =>
       Effect.tryPromise({

@@ -6,7 +6,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { DeskEvent } from "../../domain/api.ts";
 import { CardId, InstanceId, MarkId } from "../../domain/board.ts";
 import type { EventBusShape } from "../../ports/events.ts";
-import { isAllowedWebhookUrl, makeEventBus, signWebhookBody, type EventBusOptions } from "./bus.ts";
+import { recordingFetch, webhookReg } from "../../../test/fakes.ts";
+import { createHmac } from "node:crypto";
+import {
+  isAllowedWebhookUrl,
+  makeEventBus,
+  signStandardWebhook,
+  signWebhookBody,
+  type EventBusOptions,
+} from "./bus.ts";
 
 const iid = Schema.decodeSync(InstanceId);
 const agent = iid("codex@vps-1");
@@ -50,31 +58,6 @@ const tempDir = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "desk-events-"));
   dirs.push(dir);
   return dir;
-};
-
-interface Delivery {
-  readonly url: string;
-  readonly body: string;
-  readonly headers: Record<string, string>;
-}
-
-/** Records webhook POSTs and resolves `next()` as each arrives. */
-const recordingFetch = (fail = false) => {
-  const deliveries: Delivery[] = [];
-  const waiters: Array<(d: Delivery) => void> = [];
-  const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const delivery = {
-      url: String(input),
-      body: String(init?.body),
-      headers: Object.fromEntries(new Headers(init?.headers).entries()),
-    };
-    deliveries.push(delivery);
-    waiters.shift()?.(delivery);
-    if (fail) throw new TypeError("connection refused");
-    return new Response(null, { status: 204 });
-  };
-  const next = () => new Promise<Delivery>((resolve) => waiters.push(resolve));
-  return { fetchImpl, deliveries, next };
 };
 
 describe("adapters/events/bus", () => {
@@ -174,20 +157,26 @@ describe("adapters/events/bus", () => {
       "ftp://127.0.0.1/",
       "nope",
     ];
-    expect(allowed.filter(isAllowedWebhookUrl)).toEqual(allowed);
-    expect(rejected.filter(isAllowedWebhookUrl)).toEqual([]);
+    expect(allowed.filter((url) => isAllowedWebhookUrl(url))).toEqual(allowed);
+    expect(rejected.filter((url) => isAllowedWebhookUrl(url))).toEqual([]);
 
     const bus = await open();
-    const error = await run(
-      Effect.flip(bus.registerWebhook({ url: "https://example.com/x", events: ["mark.created"] }, agent)),
-    );
-    expect(error).toMatchObject({ _tag: "BadRequestError", issues: [{ path: "url" }] });
+    const error = await run(Effect.flip(bus.registerWebhook(webhookReg("https://example.com/x"), agent)));
+    expect(error).toMatchObject({
+      _tag: "BadRequestError",
+      issues: [
+        {
+          path: "url",
+          message: "host is not loopback, 100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net, or an allowlisted https host",
+        },
+      ],
+    });
   });
 
   it("posts HMAC-signed mark.created payloads to registered webhooks only", async () => {
     const recorder = recordingFetch();
     const bus = await open({ fetchImpl: recorder.fetchImpl });
-    const hook = await run(bus.registerWebhook({ url: "http://100.101.1.2/hook", events: ["mark.created"] }, agent));
+    const hook = await run(bus.registerWebhook(webhookReg("http://100.101.1.2/hook"), agent));
     expect(hook).toMatchObject({ url: "http://100.101.1.2/hook", events: ["mark.created"], instance: agent });
     expect(hook.id).toMatch(/^wh_[0-9a-f]{16}$/);
     expect(hook.secret).toMatch(/^whsec_[0-9a-f]{64}$/);
@@ -208,12 +197,12 @@ describe("adapters/events/bus", () => {
   it("only lets the owner delete a webhook, and stops delivering once deleted", async () => {
     const recorder = recordingFetch();
     const bus = await open({ fetchImpl: recorder.fetchImpl });
-    const first = await run(bus.registerWebhook({ url: "http://127.0.0.1:1/a", events: ["mark.created"] }, agent));
+    const first = await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/a"), agent));
     expect(await run(bus.deleteWebhook(first.id, human))).toBe(false);
     expect(await run(bus.deleteWebhook(first.id, agent))).toBe(true);
     expect(await run(bus.deleteWebhook(first.id, agent))).toBe(false);
 
-    await run(bus.registerWebhook({ url: "http://127.0.0.1:1/b", events: ["mark.created"] }, agent));
+    await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/b"), agent));
     const arrived = recorder.next();
     await publishAll(bus, [markEvent(1)]);
     expect((await arrived).url).toBe("http://127.0.0.1:1/b");
@@ -223,10 +212,172 @@ describe("adapters/events/bus", () => {
   it("swallows webhook delivery failures without failing publish", async () => {
     const recorder = recordingFetch(true);
     const bus = await open({ fetchImpl: recorder.fetchImpl });
-    await run(bus.registerWebhook({ url: "http://127.0.0.1:1/down", events: ["mark.created"] }, agent));
+    await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/down"), agent));
     const arrived = recorder.next();
     await expect(publishAll(bus, [markEvent(1)])).resolves.toBeUndefined();
     await arrived;
     expect(seqs(await take(bus.subscribe(0, null), 1))).toEqual([1]);
+  });
+
+  it("admits allowlisted HTTPS hosts by DNS name only, never plain http or IP literals", async () => {
+    const hosts = new Set(["hooks.grok.example", "169.254.169.254", "fe80::1"]);
+    expect(isAllowedWebhookUrl("https://hooks.grok.example/r", hosts)).toBe(true);
+    expect(isAllowedWebhookUrl("https://HOOKS.grok.example/r", hosts)).toBe(true);
+    expect(isAllowedWebhookUrl("https://hooks.grok.example/r")).toBe(false);
+    expect(isAllowedWebhookUrl("http://hooks.grok.example/r", hosts)).toBe(false);
+    expect(isAllowedWebhookUrl("https://other.example/r", hosts)).toBe(false);
+    expect(isAllowedWebhookUrl("https://169.254.169.254/latest", hosts)).toBe(false);
+    expect(isAllowedWebhookUrl("https://[fe80::1]/r", hosts)).toBe(false);
+    expect(isAllowedWebhookUrl("http://127.0.0.1/r", hosts)).toBe(true);
+
+    const bus = await open({ allowedWebhookHosts: new Set(["hooks.grok.example"]) });
+    const hook = await run(bus.registerWebhook(webhookReg("https://hooks.grok.example/r"), agent));
+    expect(hook.url).toBe("https://hooks.grok.example/r");
+    const error = await run(Effect.flip(bus.registerWebhook(webhookReg("https://evil.example/r"), agent)));
+    expect(error.message).toContain("DESK_WEBHOOK_ALLOWED_HOSTS");
+  });
+
+  it("maps board events onto the five webhook events and filters by card", async () => {
+    const recorder = recordingFetch();
+    const bus = await open({ fetchImpl: recorder.fetchImpl });
+    const all = await run(
+      bus.registerWebhook(
+        webhookReg("http://127.0.0.1:1/all", {
+          events: ["card.written", "board.updated", "mark.updated", "mark.resolved"],
+        }),
+        agent,
+      ),
+    );
+    expect(all.events).toEqual(["card.written", "board.updated", "mark.updated", "mark.resolved"]);
+    const welcome = Schema.decodeSync(CardId)("welcome");
+    await run(
+      bus.registerWebhook(webhookReg("http://127.0.0.1:1/card", { events: ["card.written"], cardId: welcome }), agent),
+    );
+    const types = [
+      "card.reverted",
+      "card.placed",
+      "card.deleted",
+      "palette.changed",
+      "canvas.updated",
+      "board.restored",
+      "mark.updated",
+      "mark.resolved",
+      "mark.acked",
+      "workspace.updated",
+    ] as const;
+    await publishAll(bus, [
+      ...types.map((type, i) => event(i + 1, { type })),
+      event(11, { cardId: Schema.decodeSync(CardId)("other") }),
+    ]);
+    await recorder.count(10);
+    const typesAt = (url: string) =>
+      recorder.deliveries.filter((d) => d.url === url).map((d) => d.headers["x-desk-event"]);
+    expect(typesAt("http://127.0.0.1:1/all")).toEqual([...types.slice(0, 8), "card.written"]);
+    expect(typesAt("http://127.0.0.1:1/card")).toEqual(["card.reverted"]);
+  });
+
+  it("posts grok-routine trigger bodies with the routine's bearer token", async () => {
+    const recorder = recordingFetch();
+    const bus = await open({ fetchImpl: recorder.fetchImpl, boardId: "retry-flow" });
+    const hook = await run(
+      bus.registerWebhook(
+        webhookReg("http://127.0.0.1:1/routine", { format: "grok-routine", bearerToken: "routine-key" }),
+        agent,
+      ),
+    );
+    const arrived = recorder.next();
+    await publishAll(bus, [markEvent(3)]);
+    const delivery = await arrived;
+    expect(JSON.parse(delivery.body)).toEqual({
+      event: "mark.created",
+      boardId: "retry-flow",
+      cardId: null,
+      markId: "m3",
+      summary: "tri@mac mark.created mark m3 (board retry-flow)",
+      payload: markEvent(3),
+    });
+    expect(delivery.headers).toMatchObject({
+      authorization: "Bearer routine-key",
+      "x-desk-signature-256": signWebhookBody(hook.secret, delivery.body),
+    });
+    expect(delivery.headers["content-type"]).toBe("application/json");
+  });
+
+  it("signs SEP-3415 deliveries with Standard Webhooks headers and the board's main id by default", async () => {
+    const recorder = recordingFetch();
+    const secret = `whsec_${Buffer.alloc(24, 7).toString("base64")}`;
+    const bus = await open({ fetchImpl: recorder.fetchImpl, now: () => 1_739_980_800_999 });
+    await run(
+      bus.registerWebhook(webhookReg("http://127.0.0.1:1/mcp", { id: "sub_1", format: "mcp-events", secret }), agent),
+    );
+    const arrived = recorder.next();
+    await publishAll(bus, [markEvent(4)]);
+    const delivery = await arrived;
+    expect(JSON.parse(delivery.body)).toEqual({
+      eventId: "main:4",
+      name: "draugh.mark.created",
+      timestamp: "2026-01-15T10:00:00.000Z",
+      data: {
+        boardId: "main",
+        seq: 4,
+        type: "mark.created",
+        instance: "tri@mac",
+        authorKind: null,
+        cardId: null,
+        markId: "m4",
+        summary: "tri@mac mark.created mark m4 (board main)",
+      },
+      cursor: null,
+    });
+    const id = delivery.headers["webhook-id"] ?? "";
+    expect(id).toMatch(/^msg_[0-9a-f]{24}$/);
+    expect(delivery.headers["webhook-timestamp"]).toBe("1739980800");
+    const expected = createHmac("sha256", Buffer.alloc(24, 7))
+      .update(`${id}.1739980800.${delivery.body}`)
+      .digest("base64");
+    expect(delivery.headers["webhook-signature"]).toBe(`v1,${expected}`);
+    expect(signStandardWebhook(secret, id, 1_739_980_800, delivery.body)).toBe(`v1,${expected}`);
+    expect(delivery.headers["x-mcp-subscription-id"]).toBe("sub_1");
+    expect(delivery.headers).not.toHaveProperty("authorization");
+    expect(delivery.headers).not.toHaveProperty("x-desk-signature-256");
+  });
+
+  it("upserts by id and drops hooks once they expire", async () => {
+    const recorder = recordingFetch();
+    let clock = 1_000_000;
+    const bus = await open({ fetchImpl: recorder.fetchImpl, now: () => clock });
+    const first = await run(bus.registerWebhook(webhookReg("http://127.0.0.1:1/old", { id: "sub_x" }), agent));
+    expect(first.createdAt).toBe(new Date(1_000_000).toISOString());
+    const expiresAt = new Date(1_000_500).toISOString();
+    const second = await run(
+      bus.registerWebhook(webhookReg("http://127.0.0.1:1/new", { id: "sub_x", secret: "s3cret", expiresAt }), agent),
+    );
+    expect(second).toMatchObject({ id: "sub_x", secret: "s3cret", expiresAt });
+    clock = 1_000_499;
+    const arrived = recorder.next();
+    await publishAll(bus, [markEvent(1)]);
+    expect((await arrived).url).toBe("http://127.0.0.1:1/new");
+    clock = 1_000_500;
+    await publishAll(bus, [markEvent(2)]);
+    expect(await run(bus.deleteWebhook("sub_x", agent))).toBe(false);
+    const stale = webhookReg("http://127.0.0.1:1/stale", { id: "sub_y", expiresAt: new Date(1_000_000).toISOString() });
+    await run(bus.registerWebhook(stale, agent));
+    await publishAll(bus, [markEvent(3)]);
+    expect(await run(bus.deleteWebhook("sub_y", agent))).toBe(false);
+  });
+
+  it("replays the retained backlog with its head and eviction floor", async () => {
+    const bus = await open({ bufferSize: 2 });
+    expect(await run(bus.replay(0))).toEqual({ events: [], head: 0, floor: 0 });
+    await publishAll(bus, [event(1), event(2)]);
+    expect(await run(bus.replay(0))).toEqual({ events: [event(1), event(2)], head: 2, floor: 0 });
+    await publishAll(bus, [event(3)]);
+    expect(await run(bus.replay(2))).toEqual({ events: [event(3)], head: 3, floor: 1 });
+    const resumed = await open({ bufferSize: 5 });
+    await publishAll(resumed, [event(4)]);
+    expect(await run(resumed.replay(0))).toEqual({ events: [event(4)], head: 4, floor: 3 });
+    const empty = await open({ bufferSize: 0 });
+    await publishAll(empty, [event(5)]);
+    expect(await run(empty.replay(0))).toEqual({ events: [], head: 0, floor: 0 });
   });
 });

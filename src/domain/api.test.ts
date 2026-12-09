@@ -27,6 +27,7 @@ import {
   WEBHOOK_EVENTS,
   type DeskApiHandlers,
   apiError,
+  registrationOf,
   httpStatusForError,
   openApiDocument,
 } from "./api.ts";
@@ -55,7 +56,9 @@ const HANDLER_NAMES = [
   "setPalette",
   "setCanvas",
   "subscribeEvents",
+  "replayEvents",
   "registerWebhook",
+  "subscribeWebhook",
   "deleteWebhook",
   "forkCard",
   "connectCards",
@@ -72,7 +75,7 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(31);
+    expect(new Set(HANDLER_NAMES).size).toBe(33);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -217,9 +220,30 @@ describe("domain/api", () => {
     expect(() => Schema.decodeUnknownSync(SetPaletteRequest)({ palette: "sepia" })).toThrow();
 
     expect(
-      Schema.decodeUnknownSync(RegisterWebhookRequest)({ url: "http://100.64.0.2/hook", events: ["mark.created"] })
+      Schema.decodeUnknownSync(RegisterWebhookRequest)({ url: "http://100.64.0.2/hook", events: WEBHOOK_EVENTS })
         .events,
-    ).toEqual(WEBHOOK_EVENTS);
+    ).toEqual(["mark.created", "mark.updated", "mark.resolved", "card.written", "board.updated"]);
+    const routine = { url: "https://h.example/r", events: ["card.written"], format: "grok-routine", bearerToken: "k" };
+    expect(registrationOf(Schema.decodeUnknownSync(RegisterWebhookRequest)(routine))).toEqual({
+      id: null,
+      url: "https://h.example/r",
+      events: ["card.written"],
+      format: "grok-routine",
+      secret: null,
+      bearerToken: "k",
+      cardId: null,
+      expiresAt: null,
+    });
+    expect(registrationOf({ url: "http://127.0.0.1/h", events: ["mark.created"] })).toMatchObject({
+      format: "draugh",
+      bearerToken: null,
+    });
+    for (const bad of [{ format: "slack" }, { bearerToken: "" }, { bearerToken: "k".repeat(4_097) }]) {
+      expect(() => Schema.decodeUnknownSync(RegisterWebhookRequest)({ ...routine, ...bad })).toThrow();
+    }
+    expect(() =>
+      Schema.decodeUnknownSync(RegisterWebhookRequest)({ ...routine, bearerToken: "k".repeat(4_096) }),
+    ).not.toThrow();
     expect(() =>
       Schema.decodeUnknownSync(RegisterWebhookRequest)({ url: "http://100.64.0.2/hook", events: [] }),
     ).toThrow();
@@ -342,6 +366,8 @@ describe("domain/api", () => {
     expect(LLMS_TXT_CONTENT).toContain("If-Match");
     expect(LLMS_TXT_CONTENT).toContain("userFeedback[]");
     expect(LLMS_TXT_CONTENT).toContain("Only humans resolve marks");
+    expect(LLMS_TXT_CONTENT).toContain("MCP events/poll");
+    expect(LLMS_TXT_CONTENT).toContain("grok-routine");
   });
 
   it("ships the Sideshow design guide extended with Draugh's spatial and canvas additions", () => {

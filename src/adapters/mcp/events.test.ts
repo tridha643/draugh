@@ -1,0 +1,386 @@
+import { Effect, Exit, Layer, Scope } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  agentCaller,
+  bid,
+  cid,
+  humanCaller,
+  makeCard,
+  makeEvent,
+  makeFakeAuthStore,
+  makeFakeCapture,
+  makeFakeGitStore,
+  makeFakeHydrator,
+  makeFakeWorkspaceStore,
+  makeMark,
+  mid,
+  pid,
+  recordingFetch,
+  runWorkspace,
+} from "../../../test/fakes.ts";
+import type { Caller, DeskEvent } from "../../domain/api.ts";
+import { EVENT_CATALOG } from "../../domain/events.ts";
+import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from "../../ports/errors.ts";
+import { EventBus } from "../../ports/events.ts";
+import { makeEventBus } from "../events/bus.ts";
+import { outcomeOf } from "./events.ts";
+import { handleMcpLineJson, handleMcpPayload, type JsonRpcResponse } from "./server.ts";
+
+const NOW = Date.parse("2026-01-15T12:00:00.000Z");
+const SECRET = `whsec_${Buffer.alloc(32, 1).toString("base64")}`;
+const element = { selector: "h1.title", tag: "h1", textSnippet: "Old", outerHtmlSnippet: "<h1>Old</h1>" };
+
+const hero = makeCard("hero", { title: "Hero", kind: "md" });
+const mark = makeMark("m1", { seq: 3, target: { cardId: hero.id, x: 0, y: 0, w: 1, h: 1, element } });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const scopes: Scope.Closeable[] = [];
+afterEach(async () => {
+  for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void));
+});
+
+const harness = (bufferSize = 100) => {
+  const recorder = recordingFetch();
+  const workspaceStore = makeFakeWorkspaceStore();
+  const scope = Effect.runSync(Scope.make());
+  scopes.push(scope);
+  const bus = Effect.runSync(makeEventBus({ bufferSize, fetchImpl: recorder.fetchImpl }).pipe(Scope.provide(scope)));
+  const layer = Layer.mergeAll(
+    makeFakeGitStore({ cards: [hero], marks: [mark] }).layer,
+    makeFakeCapture().layer,
+    Layer.succeed(EventBus, bus),
+    makeFakeHydrator([]).layer,
+    makeFakeAuthStore().layer,
+    workspaceStore.layer,
+  );
+  const { workspace } = runWorkspace(layer);
+  const publish = (events: ReadonlyArray<DeskEvent>) =>
+    Effect.runPromise(Effect.forEach(events, bus.publish, { discard: true }));
+  return { workspace, workspaceStore, recorder, publish };
+};
+
+type Harness = ReturnType<typeof harness>;
+
+/** The JSON-RPC error code of a response, or `undefined` when it succeeded. */
+const code = (res: JsonRpcResponse | null): number | undefined => res?.error?.code;
+
+/** A string field of a JSON-RPC result. */
+const field = (res: JsonRpcResponse | null, key: string): string =>
+  String((res?.result as Record<string, unknown> | undefined)?.[key]);
+
+const rpc = (h: Harness, method: string, params: unknown, caller: Caller = agentCaller) =>
+  handleMcpPayload({ jsonrpc: "2.0", id: 9, method, params }, h.workspace, caller);
+
+const humanMark = (seq: number, overrides: Partial<DeskEvent> = {}): DeskEvent =>
+  makeEvent(seq, {
+    type: "mark.created",
+    instance: humanCaller.instance,
+    authorKind: "human",
+    markId: mark.id,
+    cardId: hero.id,
+    ...overrides,
+  });
+
+describe("adapters/mcp/events events/list", () => {
+  it("advertises the catalog on both the object and pre-serialized paths", async () => {
+    const h = harness();
+    expect((await rpc(h, "events/list", {}))?.result).toEqual({ resultType: "complete", events: EVENT_CATALOG });
+    const line = await handleMcpLineJson('{"jsonrpc":"2.0","id":2,"method":"events/list"}', h.workspace, agentCaller);
+    expect(JSON.parse(line ?? "")).toEqual({
+      jsonrpc: "2.0",
+      id: 2,
+      result: { resultType: "complete", events: EVENT_CATALOG },
+    });
+  });
+});
+
+describe("adapters/mcp/events events/poll", () => {
+  it("starts from now on a null cursor", async () => {
+    const h = harness();
+    await h.publish([humanMark(1), humanMark(2)]);
+    for (const params of [{ name: "draugh.mark.created" }, { name: "draugh.mark.created", cursor: null }]) {
+      expect((await rpc(h, "events/poll", params))?.result).toEqual({
+        resultType: "complete",
+        events: [],
+        cursor: "2",
+        truncated: false,
+        hasMore: false,
+        nextPollMs: 5_000,
+      });
+    }
+  });
+
+  it("returns matching events after the cursor, enriched with the mark and card, skipping the caller's own", async () => {
+    const h = harness();
+    await h.publish([
+      makeEvent(1, { cardId: hero.id }),
+      humanMark(3),
+      makeEvent(4, { instance: humanCaller.instance, cardId: hero.id }),
+      humanMark(5, { cardId: cid("other"), markId: mid("m9") }),
+      makeEvent(6, { instance: humanCaller.instance, cardId: null, type: "card.placed" }),
+    ]);
+    const marks = await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "0" });
+    expect(marks?.result).toEqual({
+      resultType: "complete",
+      events: [
+        {
+          eventId: "main:3",
+          name: "draugh.mark.created",
+          timestamp: "2026-01-15T10:00:00.000Z",
+          data: {
+            boardId: "main",
+            seq: 3,
+            type: "mark.created",
+            instance: "tri@mac",
+            authorKind: "human",
+            cardId: "hero",
+            markId: "m1",
+            summary: "tri@mac mark.created mark m1 on card hero (board main)",
+            mark: {
+              text: "tighten this headline",
+              status: "open",
+              author: "tri@mac",
+              selector: "h1.title",
+              snippet: "Old",
+            },
+            card: { title: "Hero", kind: "md" },
+          },
+        },
+        expect.objectContaining({ eventId: "main:5", data: expect.not.objectContaining({ mark: expect.anything() }) }),
+      ],
+      cursor: "6",
+      truncated: false,
+      hasMore: false,
+      nextPollMs: 5_000,
+    });
+    const written = await rpc(h, "events/poll", {
+      name: "draugh.card.written",
+      cursor: "0",
+      arguments: { cardId: "hero" },
+    });
+    expect(written?.result).toMatchObject({ events: [{ eventId: "main:4", data: { card: { title: "Hero" } } }] });
+    const mine = await rpc(h, "events/poll", { name: "draugh.card.written", cursor: "0" }, humanCaller);
+    expect(mine?.result).toMatchObject({ events: [{ eventId: "main:1" }, { eventId: "main:4" }] });
+    const board = await rpc(h, "events/poll", { name: "draugh.board.updated", cursor: "0" });
+    expect(board?.result).toMatchObject({
+      events: [{ eventId: "main:6", data: expect.not.objectContaining({ card: expect.anything() }) }],
+    });
+  });
+
+  it("pages with maxEvents, keeps a cursor ahead of the head, and flags truncation", async () => {
+    const h = harness(2);
+    await h.publish([humanMark(1), humanMark(2), humanMark(3), humanMark(4)]);
+    expect(
+      (await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "2", maxEvents: 1 }))?.result,
+    ).toMatchObject({
+      events: [{ eventId: "main:3" }],
+      cursor: "3",
+      hasMore: true,
+      truncated: false,
+    });
+    expect(
+      (await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "3", maxEvents: 1 }))?.result,
+    ).toMatchObject({
+      events: [{ eventId: "main:4" }],
+      cursor: "4",
+      hasMore: false,
+    });
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "9" }))?.result).toMatchObject({
+      events: [],
+      cursor: "9",
+    });
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "1" }))?.result).toMatchObject({
+      events: [{ eventId: "main:3" }, { eventId: "main:4" }],
+      truncated: true,
+    });
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "2" }))?.result).toMatchObject({
+      truncated: false,
+    });
+  });
+
+  it("skips events older than maxAgeMs and reports them as truncated", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const h = harness();
+    await h.publish([humanMark(1), humanMark(2, { at: "2026-01-15T11:59:00.000Z" })]);
+    const poll = (maxAgeMs: number) => rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "0", maxAgeMs });
+    expect((await poll(60_000))?.result).toMatchObject({ events: [{ eventId: "main:2" }], truncated: true });
+    expect((await poll(59_999))?.result).toMatchObject({ events: [], truncated: true });
+    expect((await poll(7_200_000))?.result).toMatchObject({ events: [{}, {}], truncated: false });
+  });
+
+  it("polls another board by boardId", async () => {
+    const h = harness();
+    const created = await h.workspace.createBoard({ projectId: pid("default"), name: "Retry flow" }, humanCaller);
+    const ports = h.workspaceStore.boards.get(created.id);
+    await Effect.runPromise(ports?.bus.publish(humanMark(1, { markId: null, cardId: null })) ?? Effect.void);
+    const res = await rpc(h, "events/poll", {
+      name: "draugh.mark.created",
+      cursor: "0",
+      arguments: { boardId: created.id },
+    });
+    expect(res?.result).toMatchObject({ events: [{ eventId: "retry-flow:1", data: { boardId: "retry-flow" } }] });
+  });
+
+  it("rejects unknown events, bad params and cursors, unknown boards, and missing scopes", async () => {
+    const h = harness();
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.acked" }))?.error).toEqual({
+      code: -32023,
+      message: 'Unknown event "draugh.mark.acked"; call events/list.',
+      data: { kind: "event" },
+    });
+    expect((await rpc(h, "events/poll", undefined))?.error).toMatchObject({
+      code: -32602,
+      message: expect.stringContaining("Invalid events/poll params: "),
+    });
+    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", maxEvents: 51 }))).toBe(-32602);
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", maxEvents: 50 }))?.result).toBeDefined();
+    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", maxAgeMs: -1 }))).toBe(-32602);
+    expect((await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "x1" }))?.error).toEqual({
+      code: -32602,
+      message: 'Unknown cursor "x1"; poll with cursor null to start from now.',
+    });
+    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created", cursor: "1x" }))).toBe(-32602);
+    expect(
+      code(await rpc(h, "events/poll", { name: "draugh.mark.created", arguments: { boardId: bid("ghost") } })),
+    ).toBe(-32023);
+    const blind = { ...agentCaller, scopes: new Set<never>() };
+    expect(code(await rpc(h, "events/poll", { name: "draugh.mark.created" }, blind))).toBe(-32024);
+    const line = await handleMcpLineJson(
+      '{"jsonrpc":"2.0","id":3,"method":"events/poll","params":{"name":"nope"}}',
+      h.workspace,
+      agentCaller,
+    );
+    expect(JSON.parse(line ?? "")).toMatchObject({ id: 3, error: { code: -32023 } });
+  });
+});
+
+describe("adapters/mcp/events events/subscribe", () => {
+  const subscribe = (h: Harness, overrides: Record<string, unknown> = {}, caller: Caller = humanCaller) =>
+    rpc(
+      h,
+      "events/subscribe",
+      {
+        name: "draugh.mark.created",
+        arguments: { cardId: "hero" },
+        delivery: { mode: "webhook", url: "https://127.0.0.1:8443/hook", secret: SECRET },
+        ...overrides,
+      },
+      caller,
+    );
+
+  it("registers an idempotent, card-filtered webhook and delivers SEP-3415 occurrences to it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const h = harness();
+    const first = await subscribe(h);
+    expect(first?.result).toEqual({
+      resultType: "complete",
+      id: expect.stringMatching(/^sub_[0-9a-f]{16}$/),
+      refreshBefore: "2026-01-15T13:00:00.000Z",
+      cursor: null,
+      truncated: false,
+    });
+    const again = await subscribe(h);
+    expect(again?.result).toMatchObject({ id: field(first, "id") });
+    const elsewhere = await subscribe(h, { arguments: {} });
+    expect(field(elsewhere, "id")).not.toBe(field(first, "id"));
+    await rpc(
+      h,
+      "events/unsubscribe",
+      { name: "draugh.mark.created", delivery: { url: "https://127.0.0.1:8443/hook" } },
+      humanCaller,
+    );
+
+    const delivered = h.recorder.next();
+    await h.publish([humanMark(1, { cardId: cid("other") }), humanMark(2)]);
+    const delivery = await delivered;
+    expect(delivery.headers["x-mcp-subscription-id"]).toBe(field(first, "id"));
+    expect(JSON.parse(delivery.body)).toMatchObject({ eventId: "main:2", name: "draugh.mark.created", cursor: null });
+    expect(h.recorder.deliveries).toHaveLength(1);
+  });
+
+  it("grants TTLs between one minute and one day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const h = harness();
+    const granted = async (ttlMs: number | null) => field(await subscribe(h, { ttlMs }), "refreshBefore");
+    expect(await granted(null)).toBe("2026-01-16T12:00:00.000Z");
+    expect(await granted(1_000)).toBe("2026-01-15T12:01:00.000Z");
+    expect(await granted(120_000)).toBe("2026-01-15T12:02:00.000Z");
+    expect(await granted(1e12)).toBe("2026-01-16T12:00:00.000Z");
+  });
+
+  it("rejects plain http, malformed secrets, unknown events, disallowed hosts, and missing scopes", async () => {
+    const h = harness();
+    const delivery = (patch: Record<string, string>) => ({
+      delivery: { url: "https://127.0.0.1/hook", secret: SECRET, ...patch },
+    });
+    expect((await subscribe(h, delivery({ url: "http://127.0.0.1/hook" })))?.error).toEqual({
+      code: -32602,
+      message: "delivery.url must be an https URL.",
+    });
+    expect(code(await subscribe(h, delivery({ url: "nope" })))).toBe(-32602);
+    const oversized = `whsec_${Buffer.alloc(65).toString("base64")}`;
+    for (const secret of ["whsec_short", oversized, "nope", `${SECRET}!`, `x${SECRET}`]) {
+      expect((await subscribe(h, delivery({ secret })))?.error?.message).toContain("whsec_ + base64 of 24-64 bytes");
+    }
+    for (const bytes of [24, 64]) {
+      expect(
+        (await subscribe(h, delivery({ secret: `whsec_${Buffer.alloc(bytes).toString("base64")}` })))?.result,
+      ).toBeDefined();
+    }
+    expect(code(await subscribe(h, { name: "draugh.nope" }))).toBe(-32023);
+    expect((await subscribe(h, { delivery: {} }))?.error?.message).toContain("Invalid events/subscribe params: ");
+    expect((await subscribe(h, delivery({ url: "https://example.com/hook" })))?.error).toMatchObject({
+      code: -32602,
+      message: expect.stringContaining("DESK_WEBHOOK_ALLOWED_HOSTS"),
+    });
+    expect(code(await subscribe(h, {}, agentCaller))).toBe(-32024);
+  });
+});
+
+describe("adapters/mcp/events events/unsubscribe", () => {
+  it("removes the subscription with the same key, then reports it missing", async () => {
+    const h = harness();
+    const key = {
+      name: "draugh.card.written",
+      arguments: { boardId: "main" },
+      delivery: { url: "https://127.0.0.1/h" },
+    };
+    await rpc(h, "events/subscribe", { ...key, delivery: { ...key.delivery, secret: SECRET } }, humanCaller);
+    expect((await rpc(h, "events/unsubscribe", { ...key, arguments: {} }, humanCaller))?.result).toEqual({});
+    expect((await rpc(h, "events/unsubscribe", key, humanCaller))?.error).toEqual({
+      code: -32023,
+      message: "No subscription matches that key.",
+      data: { kind: "subscription" },
+    });
+    expect((await rpc(h, "events/unsubscribe", { ...key, name: "draugh.x" }, humanCaller))?.error).toEqual({
+      code: -32023,
+      message: 'Unknown event "draugh.x"; call events/list.',
+      data: { kind: "event" },
+    });
+    expect((await rpc(h, "events/unsubscribe", {}, humanCaller))?.error).toMatchObject({
+      code: -32602,
+      message: expect.stringContaining("Invalid events/unsubscribe params: "),
+    });
+  });
+});
+
+describe("adapters/mcp/events outcomeOf", () => {
+  it("maps desk errors to SEP-3415 codes and anything else to an internal error", () => {
+    expect(outcomeOf(new BadRequestError({ message: "bad", issues: [] }))).toEqual({
+      error: { code: -32602, message: "bad" },
+    });
+    expect(outcomeOf(new NotFoundError({ message: "gone" }))).toEqual({ error: { code: -32023, message: "gone" } });
+    expect(outcomeOf(new UnauthorizedError({ message: "who" }))).toEqual({ error: { code: -32024, message: "who" } });
+    expect(outcomeOf(new ConflictError({ message: "stale", currentBaseVersion: null }))).toEqual({
+      error: { code: -32603, message: "stale" },
+    });
+    expect(outcomeOf(new Error("disk"))).toEqual({ error: { code: -32603, message: "disk" } });
+    expect(outcomeOf("boom")).toEqual({ error: { code: -32603, message: "boom" } });
+  });
+});

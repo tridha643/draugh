@@ -11,9 +11,11 @@ import {
   makeFakeEventBus,
   makeFakeGitStore,
   makeFakeHydrator,
+  makeEvent,
   makeXPostSnapshot,
   mid,
   iid,
+  webhookReg,
 } from "../../test/fakes.ts";
 import { DESIGN_GUIDE_MARKDOWN, httpStatusForError, type Caller, type DeskApiHandlers } from "../domain/api.ts";
 import { baseVersionOf, type CardRecord } from "../domain/board.ts";
@@ -185,6 +187,41 @@ describe("control/handlers makeDeskApiHandlers", () => {
     expect(await wireError(handlers.deleteWebhook(hook.id, agentCaller))).toMatchObject({ status: 403 });
     expect(await handlers.deleteWebhook(hook.id, humanCaller)).toEqual({ deleted: true });
     expect(await handlers.deleteWebhook(hook.id, humanCaller)).toEqual({ deleted: false });
+  });
+
+  it("never echoes a webhook's bearer token, and subscribes registrations as given", async () => {
+    const { handlers, bus } = harness();
+    const routine = { url: "http://100.64.0.9/r", events: ["card.written" as const], bearerToken: "routine-key" };
+    const hook = await handlers.registerWebhook({ ...routine, format: "grok-routine" }, humanCaller);
+    expect(hook).not.toHaveProperty("bearerToken");
+    expect(hook).toMatchObject({ format: "grok-routine", events: ["card.written"] });
+    expect(bus.webhooks.get(hook.id)?.bearerToken).toBe("routine-key");
+
+    const reg = { ...webhookReg("http://100.64.0.9/s"), id: "sub_1", format: "mcp-events" as const, secret: "whsec_x" };
+    expect(await wireError(handlers.subscribeWebhook(reg, agentCaller))).toMatchObject({ status: 403 });
+    expect(await handlers.subscribeWebhook(reg, humanCaller)).toEqual({
+      id: "sub_1",
+      url: "http://100.64.0.9/s",
+      events: ["mark.created"],
+      format: "mcp-events",
+      secret: "whsec_x",
+      cardId: null,
+      expiresAt: null,
+      instance: "tri@mac",
+      createdAt: "2026-01-15T10:00:00.000Z",
+    });
+  });
+
+  it("replays retained events behind the read scope, skipping an agent's own", async () => {
+    const { handlers, bus } = harness();
+    const mine = makeEvent(1);
+    const theirs = makeEvent(2, { instance: humanCaller.instance, type: "mark.created" });
+    await Effect.runPromise(Effect.forEach([mine, theirs], bus.shape.publish, { discard: true }));
+    expect(await handlers.replayEvents(0, agentCaller)).toEqual({ events: [theirs], head: 2, floor: 0 });
+    expect(await handlers.replayEvents(0, humanCaller)).toEqual({ events: [mine, theirs], head: 2, floor: 0 });
+    expect(await handlers.replayEvents(1, humanCaller)).toMatchObject({ events: [theirs] });
+    const blind = { ...agentCaller, scopes: new Set<never>() };
+    expect(await wireError(handlers.replayEvents(0, blind))).toMatchObject({ status: 403 });
   });
 });
 

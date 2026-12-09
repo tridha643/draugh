@@ -1,9 +1,13 @@
 import { Context, Effect, Stream } from "effect";
 import {
   DESIGN_GUIDE_MARKDOWN,
+  registrationOf,
   type Caller,
   type DeskApiHandlers,
-  type RegisterWebhookRequest,
+  type EventReplay,
+  type WebhookRecord,
+  type WebhookRegistration,
+  type WebhookView,
 } from "../domain/api.ts";
 import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
 import { CaptureService } from "../ports/capture.ts";
@@ -65,10 +69,22 @@ const subscribeEvents = (since: number, caller: Caller, includeSelf = false) =>
     ),
   );
 
-const registerWebhook = Effect.fn(function* (req: RegisterWebhookRequest, caller: Caller) {
+/** Retained events after `since`; humans see their own events too, as on the SSE stream. */
+const replayEvents = Effect.fn(function* (since: number, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const bus = yield* EventBus;
+  const replay = yield* bus.replay(since);
+  if (caller.kind === "human") return replay;
+  const events = replay.events.filter((event) => event.instance !== caller.instance);
+  return { ...replay, events } satisfies EventReplay;
+});
+
+const webhookView = ({ bearerToken: _token, ...view }: WebhookRecord): WebhookView => view;
+
+const registerWebhook = Effect.fn(function* (reg: WebhookRegistration, caller: Caller) {
   yield* requireScope(caller, "webhooks");
   const bus = yield* EventBus;
-  return yield* bus.registerWebhook(req, caller.instance);
+  return webhookView(yield* bus.registerWebhook(reg, caller.instance));
 });
 
 const deleteWebhook = Effect.fn(function* (id: string, caller: Caller) {
@@ -115,7 +131,9 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       restoreBoard: (req, caller) => run(restoreBoard(req, caller)),
       subscribeEvents: (since, caller, opts) =>
         Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller, opts?.includeSelf), context)),
-      registerWebhook: (req, caller) => run(registerWebhook(req, caller)),
+      replayEvents: (since, caller) => run(replayEvents(since, caller)),
+      registerWebhook: (req, caller) => run(registerWebhook(registrationOf(req), caller)),
+      subscribeWebhook: (reg, caller) => run(registerWebhook(reg, caller)),
       deleteWebhook: (id, caller) => run(deleteWebhook(id, caller)),
     };
   });

@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
 import type { WorkspaceHandlers } from "../../domain/workspace.ts";
+import { EVENTS_EXTENSION, EVENTS_LIST_RESULT, EVENTS_METHODS, type EventsOutcome } from "./events.ts";
 import { SERVER_INSTRUCTIONS, TOOLS, ToolError, type McpTool, type ToolOutput } from "./tools.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -18,13 +19,14 @@ const JsonRpcRequestSchema = Schema.Struct({
 const InitializeParamsSchema = Schema.Struct({ protocolVersion: Schema.optional(Schema.String) });
 const ToolCallParamsSchema = Schema.Struct({ name: Schema.String, arguments: Schema.optional(Schema.Unknown) });
 
-const decodeJsonRpcRequest = Schema.decodeUnknownOption(JsonRpcRequestSchema);
+export const decodeJsonRpcRequest = Schema.decodeUnknownOption(JsonRpcRequestSchema);
 const decodeInitParams = Schema.decodeUnknownOption(InitializeParamsSchema);
 const decodeToolCallParams = Schema.decodeUnknownOption(ToolCallParamsSchema);
 
 interface JsonRpcError {
   readonly code: number;
   readonly message: string;
+  readonly data?: Readonly<Record<string, string>>;
 }
 
 /** One JSON-RPC 2.0 response; `result` and `error` are mutually exclusive. */
@@ -53,15 +55,24 @@ interface ToolListEntry {
   readonly annotations: McpTool["annotations"];
 }
 
+type ExtensionSettings = Readonly<Record<string, Readonly<Record<string, never>>>>;
+
 interface InitializeResult {
   readonly protocolVersion: string;
-  readonly capabilities: { readonly tools: { readonly listChanged: false } };
+  readonly capabilities: {
+    readonly tools: { readonly listChanged: false };
+    /** SEP-3415 extension negotiation. */
+    readonly extensions: ExtensionSettings;
+    /** The same flags for clients that predate `extensions`, plus `claude/channel` on the channel bridge. */
+    readonly experimental: ExtensionSettings;
+  };
   readonly serverInfo: { readonly name: string; readonly title: string; readonly version: string };
   readonly instructions: string;
 }
 
 type McpResult =
   | InitializeResult
+  | Readonly<Record<string, unknown>>
   | ToolCallResult
   | { readonly tools: ReadonlyArray<ToolListEntry> }
   | Readonly<Record<string, never>>;
@@ -78,9 +89,11 @@ const TOOL_LIST_RESULT_JSON = JSON.stringify(TOOL_LIST_RESULT);
 const PING_RESULT: Readonly<Record<string, never>> = {};
 const PING_RESULT_JSON = "{}";
 
+const EVENTS_SETTINGS = { [EVENTS_EXTENSION]: {} } satisfies ExtensionSettings;
+
 const makeInitResult = (protocolVersion: string): InitializeResult => ({
   protocolVersion,
-  capabilities: { tools: { listChanged: false } },
+  capabilities: { tools: { listChanged: false }, extensions: EVENTS_SETTINGS, experimental: EVENTS_SETTINGS },
   serverInfo: { name: "desk", title: "Draugh", version: "1.0.0" },
   instructions: SERVER_INSTRUCTIONS,
 });
@@ -101,13 +114,16 @@ const negotiateVersion = (params: unknown): string => {
   return requested !== undefined && INIT_RESULTS.has(requested) ? requested : MCP_PROTOCOL_VERSION;
 };
 
-const ok = (id: JsonRpcId, result: McpResult): JsonRpcResponse => ({ jsonrpc: "2.0", id, result });
+export const ok = (id: JsonRpcId, result: McpResult): JsonRpcResponse => ({ jsonrpc: "2.0", id, result });
 
-const rpcError = (id: JsonRpcId, code: number, message: string): JsonRpcResponse => ({
+export const rpcError = (id: JsonRpcId, code: number, message: string): JsonRpcResponse => ({
   jsonrpc: "2.0",
   id,
   error: { code, message },
 });
+
+const fromOutcome = (id: JsonRpcId, outcome: EventsOutcome): JsonRpcResponse =>
+  "result" in outcome ? ok(id, outcome.result) : { jsonrpc: "2.0", id, error: outcome.error };
 
 const wrapOkJson = (id: JsonRpcId, resultJson: string): string =>
   id === undefined
@@ -194,23 +210,40 @@ const handleToolCallJson = async (
   return wrapOkJson(id, await runToolJson(resolved.tool, resolved.args, workspace, caller));
 };
 
-const initializeResult = (params: unknown): InitializeResult =>
+export const initializeResult = (params: unknown): InitializeResult =>
   INIT_RESULTS.get(negotiateVersion(params)) ?? DEFAULT_INIT_RESULT;
 
 const initializeResultJson = (params: unknown): string =>
   INIT_RESULTS_JSON.get(negotiateVersion(params)) ?? DEFAULT_INIT_RESULT_JSON;
 
+const EVENTS_LIST_RESULT_JSON = JSON.stringify(EVENTS_LIST_RESULT);
+
 const SIMPLE_METHODS = new Map<string, (params: unknown) => McpResult>([
   ["initialize", initializeResult],
   ["ping", () => PING_RESULT],
   ["tools/list", () => TOOL_LIST_RESULT],
+  ["events/list", () => EVENTS_LIST_RESULT],
 ]);
 
 const SIMPLE_METHODS_JSON = new Map<string, (params: unknown) => string>([
   ["initialize", initializeResultJson],
   ["ping", () => PING_RESULT_JSON],
   ["tools/list", () => TOOL_LIST_RESULT_JSON],
+  ["events/list", () => EVENTS_LIST_RESULT_JSON],
 ]);
+
+/** `tools/call` and the workspace-backed `events/*` methods; `null` for an unknown method. */
+const dispatchCall = async (
+  id: JsonRpcId,
+  method: string,
+  params: unknown,
+  workspace: WorkspaceHandlers,
+  caller: Caller,
+): Promise<JsonRpcResponse | null> => {
+  if (method === "tools/call") return handleToolCall(id, params, workspace, caller);
+  const events = EVENTS_METHODS.get(method);
+  return events === undefined ? null : fromOutcome(id, await events(params, workspace, caller));
+};
 
 /** One JSON-RPC message for Streamable HTTP `POST /mcp` and stdio alike; `null` means no response (notification). */
 export const handleMcpPayload = async (
@@ -224,7 +257,8 @@ export const handleMcpPayload = async (
   if (method.startsWith("notifications/")) return null;
   const simple = SIMPLE_METHODS.get(method);
   if (simple !== undefined) return ok(id, simple(params));
-  if (method === "tools/call") return handleToolCall(id, params, workspace, caller);
+  const called = await dispatchCall(id, method, params, workspace, caller);
+  if (called !== null) return called;
   return id === undefined ? null : rpcError(id, -32601, `Method not found: ${method}`);
 };
 
@@ -261,7 +295,29 @@ export const handleMcpLineJson = async (
   const simple = SIMPLE_METHODS_JSON.get(method);
   if (simple !== undefined) return wrapOkJson(id, simple(params));
   if (method === "tools/call") return handleToolCallJson(id, params, workspace, caller);
+  const called = await dispatchCall(id, method, params, workspace, caller);
+  if (called !== null) return JSON.stringify(called);
   return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
+};
+
+/** Calls `respond` with each non-empty newline-delimited line of `input`, writing any non-null answer to `output`. */
+export const serveLines = (
+  input: NodeJS.ReadableStream,
+  output: NodeJS.WritableStream,
+  respond: (line: string) => Promise<string | null>,
+): void => {
+  let buffer = "";
+  input.setEncoding("utf8");
+  input.on("data", (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines.map((l) => l.trim()).filter((l) => l !== "")) {
+      void respond(line).then((resp) => {
+        if (resp !== null) output.write(`${resp}\n`);
+      });
+    }
+  });
 };
 
 /** Newline-delimited JSON-RPC over stdio for a local `desk mcp` bridge. */
@@ -270,18 +326,4 @@ export const runStdioMcp = (
   caller: Caller,
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,
-): void => {
-  let buffer = "";
-  const respond = (line: string): void => {
-    void handleMcpLineJson(line, workspace, caller).then((resp) => {
-      if (resp !== null) output.write(`${resp}\n`);
-    });
-  };
-  input.setEncoding("utf8");
-  input.on("data", (chunk: string) => {
-    buffer += chunk;
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines.map((l) => l.trim()).filter((l) => l !== "")) respond(line);
-  });
-};
+): void => serveLines(input, output, (line) => handleMcpLineJson(line, workspace, caller));

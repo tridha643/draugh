@@ -343,11 +343,27 @@ export const MutateCanvasRequest = Schema.Struct({
 });
 export type MutateCanvasRequest = typeof MutateCanvasRequest.Type;
 
-export const WEBHOOK_EVENTS = ["mark.created"] as const;
+/** Public event types an agent can subscribe to; `board.updated` folds placement, edge, canvas, and palette changes. */
+export const WEBHOOK_EVENTS = [
+  "mark.created",
+  "mark.updated",
+  "mark.resolved",
+  "card.written",
+  "board.updated",
+] as const;
+export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
+
+/** `draugh` posts the raw `DeskEvent`; `grok-routine` posts `{ event, boardId, cardId, markId, summary, payload }`. */
+const WEBHOOK_FORMATS = ["draugh", "grok-routine"] as const;
 
 export const RegisterWebhookRequest = Schema.Struct({
   url: Schema.String,
   events: Schema.Array(Schema.Literals(WEBHOOK_EVENTS)).pipe(Schema.check(Schema.isMinLength(1))),
+  format: Schema.optionalKey(Schema.Literals(WEBHOOK_FORMATS)),
+  /** Sent as `Authorization: Bearer <token>` for routine endpoints that authenticate before routing. */
+  bearerToken: Schema.optionalKey(
+    Schema.String.pipe(Schema.check(Schema.isMinLength(1)), Schema.check(Schema.isMaxLength(4_096))),
+  ),
 });
 export type RegisterWebhookRequest = typeof RegisterWebhookRequest.Type;
 
@@ -447,14 +463,52 @@ interface AckMarkResponse {
   readonly userFeedback: ReadonlyArray<MarkSummaryView>;
 }
 
-export interface WebhookRecord {
-  readonly id: string;
+/** `mcp-events` posts SEP-3415 `EventOccurrence` bodies signed with Standard Webhooks headers. */
+export type WebhookFormat = (typeof WEBHOOK_FORMATS)[number] | "mcp-events";
+
+/** What a caller asks the event bus to deliver, from `POST /v1/webhooks` or MCP `events/subscribe`. */
+export interface WebhookRegistration {
+  /** Upserts the hook with this id; `null` mints a fresh one. */
+  readonly id: string | null;
   readonly url: string;
-  readonly events: ReadonlyArray<(typeof WEBHOOK_EVENTS)[number]>;
+  readonly events: ReadonlyArray<WebhookEvent>;
+  readonly format: WebhookFormat;
+  /** `null` mints a `whsec_` secret. */
+  readonly secret: string | null;
+  readonly bearerToken: string | null;
+  /** Delivers only events about this card when set. */
+  readonly cardId: CardId | null;
+  /** ISO time after which the hook is dropped; `null` never expires. */
+  readonly expiresAt: string | null;
+}
+
+export const registrationOf = (req: RegisterWebhookRequest): WebhookRegistration => ({
+  id: null,
+  url: req.url,
+  events: req.events,
+  format: req.format ?? "draugh",
+  secret: null,
+  bearerToken: req.bearerToken ?? null,
+  cardId: null,
+  expiresAt: null,
+});
+
+export interface WebhookRecord extends Omit<WebhookRegistration, "id" | "secret"> {
+  readonly id: string;
   readonly instance: InstanceId;
   readonly createdAt: string;
   /** HMAC-SHA256 signing secret; returned only on registration. */
   readonly secret: string;
+}
+
+/** A webhook as returned to its caller: the bearer token it supplied is never echoed back. */
+export type WebhookView = Omit<WebhookRecord, "bearerToken">;
+
+/** The bus's retained backlog after a cursor: `head` is the newest retained seq; events at or before `floor` may be gone. */
+export interface EventReplay {
+  readonly events: ReadonlyArray<DeskEvent>;
+  readonly head: number;
+  readonly floor: number;
 }
 
 interface DeleteCardResponse {
@@ -513,7 +567,11 @@ export interface DeskApiHandlers {
     caller: Caller,
     opts?: { readonly includeSelf?: boolean },
   ) => AsyncIterable<DeskEvent>;
-  readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookRecord>;
+  /** Retained events after `since`, without waiting; skips the caller's own unless it is human. */
+  readonly replayEvents: (since: number, caller: Caller) => Promise<EventReplay>;
+  readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookView>;
+  /** MCP `events/subscribe`: the same webhook store with an explicit id, secret, TTL, and card filter. */
+  readonly subscribeWebhook: (reg: WebhookRegistration, caller: Caller) => Promise<WebhookView>;
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
 }
 
@@ -636,7 +694,9 @@ export const openApiDocument = (): OpenApiSpec => ({
     "/v1/marks/{id}/reply": { post: op("write", "Record seen_by (seen, working, addressed) with an optional reply") },
     "/v1/marks/{id}/resolve": { post: op("human", "Resolve a mark; agent tokens receive 403") },
     "/v1/stream": { get: op("read", "SSE event stream resumable with since or Last-Event-ID") },
-    "/v1/webhooks": { post: op("webhooks", "Register a tailnet-only HMAC-SHA256 webhook for mark.created") },
+    "/v1/webhooks": {
+      post: op("webhooks", "Register an HMAC-SHA256 webhook (draugh or grok-routine format) for board events"),
+    },
     "/v1/webhooks/{id}": { delete: op("webhooks", "Remove a registered webhook") },
     "/v1/assets": {
       post: op(
@@ -694,6 +754,11 @@ ${UNTRUSTED_CONTENT_FENCE}
 - PATCH /v1/board/canvas {upsertShapes?,patchShapes?,deleteShapeIds?,upsertFrames?,patchFrames?,deleteFrameIds?} edits canvas shapes, arrows (startBinding/endBinding snap to card, shape, or frame ports), text, and frames in one commit.
 - POST /v1/canvas/primitives {primitives:[{kind,x,y,w,h,text?}]} draws cobalt frames, shapes, arrows, and labels.
 - POST /v1/viewport/focus {cardId} or {bounds} pans the human's camera to what you want them to see.
+
+## Events
+- GET /v1/stream?since=<seq> streams board events as SSE.
+- MCP events/poll {name:"draugh.mark.created", cursor} polls one event type; cursor null starts from now. events/list lists draugh.mark.created, draugh.mark.updated, draugh.mark.resolved, draugh.card.written, draugh.board.updated.
+- POST /v1/webhooks {url,events,format?:"draugh"|"grok-routine",bearerToken?} posts HMAC-signed events (mark.created, mark.updated, mark.resolved, card.written, board.updated) to loopback, tailnet, or DESK_WEBHOOK_ALLOWED_HOSTS https hosts.
 `;
 
 export const DESIGN_GUIDE_MARKDOWN = `# draugh — design guide for agents

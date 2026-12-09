@@ -12,7 +12,8 @@ Synthesized from three proven references:
    - **Piggyback (default, zero extra calls):** Every write/place/revert/ack response includes undelivered human marks (`userFeedback[]`) once per caller `instance`.
    - **SSE push (`/v1/stream` / `desk watch`):** Live invalidation stream for background workers.
    - **Non-blocking cursor drain (`list_marks?since=<seq>`):** Quick checkpoint check between turns (never blocks inside MCP tool calls).
-   - **Optional tailnet HMAC webhooks:** Push `mark.created` to remote tailnet agents.
+   - **Optional HMAC webhooks:** Push `mark.created`, `mark.updated`, `mark.resolved`, `card.written`, and `board.updated` to tailnet agents or allowlisted HTTPS routine endpoints (`DESK_WEBHOOK_ALLOWED_HOSTS`), in `draugh` or `grok-routine` format.
+   - **Agent push and polling:** `draugh channel` pushes human marks into Claude Code sessions; MCP `events/*` (SEP-3415) lets Codex, Cursor, and other MCP clients poll or subscribe. See `docs/agent-events.md`.
 4. **Sideshow Design Guide + Kit (no blocking linter):** `GET /guide` and `get_design_guide` serve the Sideshow authoring guide extended with Draugh's spatial canvas, tree layout, and red-pen review additions; the `/s/:id` sandbox and Chromium capture inject Sideshow's semantic `--color-*` tokens, built-in SVG/form kit, and optional opt-in kits (`issues`, `slides`) across all four live palettes without blocking writes.
 5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean).
 
@@ -128,7 +129,9 @@ export interface DeskApiHandlers {
   readonly ackMark: (id: MarkId, req: AckMarkRequest, caller: Caller) => Promise<AckMarkResponse | null>;
   readonly resolveMark: (id: MarkId, caller: Caller) => Promise<MarkSummaryView | null>; // human-only
   readonly subscribeEvents: (since: number, caller: Caller) => AsyncIterable<DeskEvent>;
-  readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookRecord>;
+  readonly replayEvents: (since: number, caller: Caller) => Promise<EventReplay>; // MCP events/poll
+  readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookView>;
+  readonly subscribeWebhook: (reg: WebhookRegistration, caller: Caller) => Promise<WebhookView>; // MCP events/subscribe
   readonly deleteWebhook: (id: string, caller: Caller) => Promise<{ readonly deleted: boolean }>;
 }
 ```
@@ -178,7 +181,8 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/marks/:id/reply` | `write` | Record `seen_by` (`seen` / `working` / `addressed`) + commit SHA + optional echo + piggybacked `userFeedback[]` |
 | `POST /v1/marks/:id/resolve` | **Human** (WhoIs) | Resolve mark (`403 forbidden` for agent tokens) |
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
-| `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
+| `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove an HMAC-SHA256 webhook for `mark.created` / `mark.updated` / `mark.resolved` / `card.written` / `board.updated`; optional `format: "grok-routine"` and `bearerToken`; loopback, tailnet, or `DESK_WEBHOOK_ALLOWED_HOSTS` HTTPS hosts |
+| `POST /mcp` `events/list` · `events/poll` · `events/subscribe` · `events/unsubscribe` | `read` / `webhooks` | SEP-3415 events extension (poll + webhook delivery); see `docs/agent-events.md` |
 | `POST /v1/assets` | `write` | Upload raw raster bytes (`Content-Type` PNG, JPEG, GIF, WebP, or AVIF, ≤ `MAX_BODY_BYTES`); `201 { id, url: "/a/<id>.<ext>", mimeType, bytes }` |
 | `GET /a/:id` | `read` | Uploaded asset serving (raster images `inline`; SVG/HTML/JSON forced `attachment` + `nosniff`) |
 | `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST`, palette CSS, oscillation-guarded bridge) |

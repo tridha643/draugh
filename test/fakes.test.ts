@@ -24,6 +24,7 @@ import {
   makeXPostSnapshot,
   mid,
   tid,
+  webhookReg,
 } from "./fakes.ts";
 
 const commitInput = (overrides: Partial<CommitCardInput> = {}): CommitCardInput => ({
@@ -246,12 +247,10 @@ describe("test/fakes", () => {
       "http://localhost/h",
       "https://box.tail1.ts.net/h",
     ]) {
-      expect((await run(bus.shape.registerWebhook({ url, events: ["mark.created"] }, me))).url).toBe(url);
+      expect((await run(bus.shape.registerWebhook(webhookReg(url), me))).url).toBe(url);
     }
     for (const url of ["https://example.com/h", "http://10.0.0.1/h", "not a url"]) {
-      expect(
-        Exit.isFailure(await Effect.runPromiseExit(bus.shape.registerWebhook({ url, events: ["mark.created"] }, me))),
-      ).toBe(true);
+      expect(Exit.isFailure(await Effect.runPromiseExit(bus.shape.registerWebhook(webhookReg(url), me)))).toBe(true);
     }
     expect(bus.webhooks.get("wh-1")).toMatchObject({ instance: "codex@vps-1", secret: "whsec-wh-1" });
     expect(await run(bus.shape.deleteWebhook("wh-1", humanCaller.instance))).toBe(false);
