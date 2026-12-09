@@ -91,3 +91,29 @@ describe("createFrameBatch", () => {
     expect(published[1]).toEqual(sequential);
   });
 });
+
+describe("drag pointermove batching", () => {
+  it("a 240 Hz pointer paints a drag once per 60 Hz frame, at the newest sample", () => {
+    const clock = manualClock();
+    const painted: number[] = [];
+    let latest = 0;
+    const batch = createFrameBatch(clock, () => painted.push(latest));
+    for (let sample = 1; sample <= 12; sample++) {
+      latest = sample;
+      batch.schedule();
+      if (sample % 4 === 0) clock.frame();
+    }
+    expect(painted).toEqual([4, 8, 12]);
+  });
+
+  it("Escape mid-drag drops the queued paint so nothing lands after the revert", () => {
+    const clock = manualClock();
+    const painted: number[] = [];
+    const batch = createFrameBatch(clock, () => painted.push(1));
+    batch.schedule();
+    batch.cancel();
+    clock.frame();
+    expect(painted).toEqual([]);
+    expect(clock.pending()).toBe(0);
+  });
+});

@@ -253,8 +253,13 @@ button {
   cursor: grab;
 }
 .canvas[data-gesture="pan"],
-.canvas[data-dragging] {
+.canvas[data-dragging],
+.canvas[data-dragging] .card,
+.canvas[data-dragging] .canvas-frame__label {
   cursor: grabbing;
+}
+.canvas[data-tool="select"] .card:not([data-engaged]) {
+  cursor: grab;
 }
 .canvas[data-tool="pen"],
 .canvas[data-tool="arrow"],
@@ -351,7 +356,7 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: auto;
-  cursor: move;
+  cursor: grab;
 }
 .canvas-frame__delete {
   display: inline-flex;

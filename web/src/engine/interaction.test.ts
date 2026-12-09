@@ -406,3 +406,62 @@ describe("canvas frames", () => {
     expect(b.ink[0]).toEqual({ ...curved, x1: 110, y1: 60, x2: 190, y2: 60, curve: { x: 150, y: 110 } });
   });
 });
+
+describe("eraser and bucket hit-testing as drawn", () => {
+  const line = (id: string, x1: number, y1: number, x2: number, y2: number, extra: Partial<Rough> = {}): InkShape => ({ id, seed: 1, kind: "line", x1, y1, x2, y2, ...extra }) as InkShape;
+  const thinStroke: InkShape = { id: "s", seed: 1, kind: "stroke", size: 1, points: [[0, 100, 0.5], [400, 100, 0.5]] };
+
+  it("a fast swipe erases the thin line between two pointer samples", () => {
+    const b = board([], [thinStroke]);
+    expect(eraseAt(b, { x: 200, y: 160 }, 4)).toBe(b);
+    expect(eraseAt(b, { x: 200, y: 160 }, 4, { from: { x: 200, y: 40 } }).ink).toEqual([]);
+  });
+
+  it("a swipe across a frame outline erases the frame", () => {
+    const framed = addFrame(board([]), "f", { x: 100, y: 100, w: 200, h: 100 });
+    expect(eraseAt(framed, { x: 320, y: 150 }, 4)).toBe(framed);
+    expect(eraseAt(framed, { x: 320, y: 150 }, 4, { from: { x: 280, y: 150 } }).frames).toEqual([]);
+  });
+
+  it("erases a rotated shape where it is drawn, not where its unrotated box was", () => {
+    const bar: InkShape = { ...rough("r", "rect", 0, 0, 200, 20), rotation: Math.PI / 2 };
+    const b = board([], [bar]);
+    expect(eraseAt(b, { x: 20, y: 0 }, 2)).toBe(b);
+    expect(eraseAt(b, { x: 90, y: -50 }, 2).ink).toEqual([]);
+  });
+
+  it("erases a curved arrow on its bow and an elbow on its legs, never the empty box corner", () => {
+    const curved = line("c", 0, 0, 200, 0, { kind: "arrow", curve: { x: 100, y: 100 }, routing: "curved" });
+    const elbow = line("e", 0, 300, 200, 400, { kind: "arrow", routing: "elbow" });
+    const b = board([], [curved, elbow]);
+    expect(eraseAt(b, { x: 100, y: 0 }, 3)).toBe(b);
+    expect(eraseAt(b, { x: 40, y: 320 }, 2)).toBe(b);
+    expect(eraseAt(b, { x: 100, y: 50 }, 3).ink.map((s) => s.id)).toEqual(["e"]);
+    expect(eraseAt(b, { x: 100, y: 350 }, 2).ink.map((s) => s.id)).toEqual(["c"]);
+  });
+
+  it("erases card-anchored ink at its scrolled spot, matched back to the stored shape by id", () => {
+    const stored: InkShape = { ...rough("a", "rect", 0, 0, 100, 50), cardId: "card" };
+    // The card scrolled 300 units: the shape is drawn 300 higher than its stored coordinates.
+    const drawn: InkShape = { ...stored, y1: -300, y2: -250 };
+    const b = board([], [stored]);
+    expect(eraseAt(b, { x: 50, y: 0 }, 2, { visual: [drawn] })).toBe(b);
+    expect(eraseAt(b, { x: 50, y: -300 }, 2, { visual: [drawn] }).ink).toEqual([]);
+    // Scrolled out of the card's viewport: hidden, so not in the drawn pool, so not erasable.
+    expect(eraseAt(b, { x: 50, y: 0 }, 2, { visual: [] })).toBe(b);
+  });
+
+  it("bucket fill un-rotates the point and fills the stored shape behind the drawn one", () => {
+    const slab: InkShape = { ...rough("r", "rect", 0, 0, 200, 20), rotation: Math.PI / 2 };
+    expect(insideClosedShape(slab, { x: 100, y: -60 })).toBe(true);
+    expect(insideClosedShape(slab, { x: 20, y: 10 })).toBe(false);
+    const b = board([], [slab]);
+    expect(bucketFill(b, { x: 20, y: 10 })).toBe(b);
+    expect(bucketFill(b, { x: 100, y: -60 }).ink[0]).toMatchObject({ id: "r", fillStyle: "hachure" });
+    const stored = rough("s", "rect", 0, 0, 100, 100);
+    const drawn = { ...stored, y1: -300, y2: -200 };
+    const anchored = board([], [stored]);
+    expect(bucketFill(anchored, { x: 50, y: 50 }, [drawn])).toBe(anchored);
+    expect(bucketFill(anchored, { x: 50, y: -250 }, [drawn]).ink[0]).toMatchObject({ id: "s", fillStyle: "hachure" });
+  });
+});

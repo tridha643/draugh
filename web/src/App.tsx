@@ -83,6 +83,8 @@ import { agentCardStates } from "./engine/agentWorking";
 import { PROMPT_MUTE_MS, findSourceFrame, isPromptMuted, parseBridgeMessage, mutePrompts, promptConfirmText, promptNoteText, type PickedElement, type PromptMutes } from "./engine/bridge";
 import { writeClipboard } from "./engine/clipboard";
 import { createFrameBatch, type FrameClock } from "./engine/frameBatch";
+import { cancelGesture, createDomJournal, withoutCarried } from "./engine/gesture";
+import { createLiveZoom } from "./engine/liveZoom";
 import {
   applyWheel,
   cameraTransform,
@@ -302,7 +304,17 @@ type Gesture =
       /** Endpoint drags: where the dragged end can magnet-snap. */
       targets: readonly SnapTarget[];
     }
-  | { kind: "marquee"; origin: Point; last: Point; moved: boolean; base: ReadonlySet<string>; baseInk: ReadonlySet<string>; baseNotes: ReadonlySet<string> }
+  | {
+      kind: "marquee";
+      origin: Point;
+      last: Point;
+      moved: boolean;
+      base: ReadonlySet<string>;
+      baseInk: ReadonlySet<string>;
+      baseNotes: ReadonlySet<string>;
+      /** Selection before the press, put back when Escape cancels the marquee. */
+      prev: SelectionSnapshot;
+    }
   | {
       kind: "draw";
       id: string;
@@ -324,7 +336,16 @@ type Gesture =
       startHit: SnapHit | null;
       endHit: SnapHit | null;
     }
-  | { kind: "erase"; result: Board }
+  | {
+      kind: "erase";
+      result: Board;
+      /** Last pointer sample already erased along; the next segment starts here. */
+      last: Point;
+      /** Pointer samples since the last frame, erased segment by segment so a fast swipe skips nothing. */
+      trail: Point[];
+      /** Ink as drawn at press time: anchored shapes at their scrolled spot, hidden ones left out. */
+      visual: readonly InkShape[];
+    }
   | { kind: "frame-draw"; origin: Point }
   | {
       kind: "frame-move";
@@ -372,6 +393,22 @@ type Gesture =
       el: HTMLElement | null;
       size: NoteSize;
     };
+
+/** What a marquee press cleared, so Escape can put it back. */
+interface SelectionSnapshot {
+  readonly cards: ReadonlySet<string>;
+  readonly ink: ReadonlySet<string>;
+  readonly notes: ReadonlySet<string>;
+  readonly frame: string | null;
+  readonly edge: string | null;
+}
+
+/** Latest pointer sample of a drag, painted on the next animation frame. */
+interface PendingMove {
+  readonly world: Point;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+}
 
 /** Open text input: a fresh draft at a world point, or an in-place edit of the `editId` text shape. */
 interface TextDraft {
@@ -796,6 +833,14 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverPendingRef = useRef<string | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  /** Every DOM write a drag makes, rewound when it ends so React's next render (or nothing, on cancel) owns the DOM. */
+  const [journal] = useState(createDomJournal);
+  /** Escape's way into the pointer-gesture code: aborts the active gesture, false when there is none. */
+  const abortGestureRef = useRef<() => boolean>(() => false);
+  /** Pointer the active gesture captured on the canvas root; Escape releases it. */
+  const capturedPointerRef = useRef<number | null>(null);
+  /** Zoom as painted this frame, for screen-constant selection chrome. */
+  const [liveZoom] = useState(() => createLiveZoom(IDENTITY.z));
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   /** Last-picked arrow style and routing; new free arrows and card connections inherit them. */
   const [initialArrowPrefs] = useState(loadArrowPrefs);
@@ -870,6 +915,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         lastWrittenZRef.current = cam.z;
       }
     }
+    liveZoom.set(cam.z);
     minimapRef.current?.syncCamera(cam);
     const zBtn = zoomTextRef.current;
     if (zBtn) {
@@ -879,7 +925,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         zBtn.textContent = `${pct}%`;
       }
     }
-  }, []);
+  }, [liveZoom]);
 
   /**
    * Zero-React-re-render camera fast path for pan & zoom:
@@ -1298,6 +1344,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     },
     [commitEdge, rememberArrow],
   );
+  /** Arrow-key nudge: one undoable commit per press, painted instantly (keyboard-driven moves never animate). */
   const nudge = useCallback((dx: number, dy: number) => commitRig((b, c, i) => withRig(b, nudgeSelection(b.cards, b.ink, c, i, dx, dy))), [commitRig]);
 
   const duplicateSelection = useCallback((): boolean => {
@@ -1494,6 +1541,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       return true;
     };
     const onKeyDown = (e: KeyboardEvent): void => {
+      // Escape mid-drag puts everything back where it was and swallows the key (no deselect, no dialog close).
+      if (e.key === "Escape" && abortGestureRef.current()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       // ⌘+ / ⌘- / ⌘0 zoom the canvas from anywhere on the board (even mid-typing) instead of the browser page.
       const zoom = zoomShortcut(e);
       if (zoom !== null) {
@@ -1556,7 +1609,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       const step = e.shiftKey ? NUDGE_STEP_SHIFT : NUDGE_STEP;
       const arrow = ARROW_KEYS[e.key];
       // Arrow keys nudge selected ink shapes (or Shift+Arrow nudges selected cards/ink).
-      if (arrow && !e.altKey && (inkIds.size > 0 || (e.shiftKey && cardIds.size > 0))) {
+      if (arrow && !e.altKey && gestureRef.current === null && (inkIds.size > 0 || (e.shiftKey && cardIds.size > 0))) {
         e.preventDefault();
         nudge(arrow.x * step, arrow.y * step);
         return;
@@ -1914,11 +1967,27 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   /** Pointer-pan and touch-pinch moves fold into `cameraRef`; the DOM write runs once per frame. */
   const panFrame = useMemo(() => createFrameBatch(ANIMATION_FRAMES, () => applyCamera(cameraRef.current, false)), [applyCamera]);
   useEffect(() => panFrame.cancel, [panFrame]);
+  /** Drag pointermoves fold into `pendingMoveRef`; `flushGestureMove` paints the latest once per frame. */
+  const pendingMoveRef = useRef<PendingMove | null>(null);
+  const flushMoveRef = useRef<() => void>(() => {});
+  const [gestureFrame] = useState(() => createFrameBatch(ANIMATION_FRAMES, () => flushMoveRef.current()));
+  useEffect(() => gestureFrame.cancel, [gestureFrame]);
   /** Live touch points (screen px) by pointer id, for two-finger pinch. */
   const touchesRef = useRef(new Map<number, Point>());
   const localPoint = (e: { clientX: number; clientY: number }): Point => {
     const r = rootRectRef.current;
     return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  /** Ink as the eraser and bucket see it: anchored shapes at their scrolled spot inside the card, hidden ones left out. */
+  const drawnInk = (b: Board): InkShape[] => {
+    const resolved = resolveBoardInk(b.ink, b.cards, anchorLayoutsRef.current, b.frames);
+    return visibleInk({ ...b, ink: resolved.ink }).filter((sh) => !resolved.hiddenIds.has(sh.id));
+  };
+
+  const capturePointer = (pointerId: number): void => {
+    rootRef.current?.setPointerCapture(pointerId);
+    capturedPointerRef.current = pointerId;
   };
 
   const begin = (g: Gesture | null): void => {
@@ -1968,8 +2037,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       if (!n.mark.note) continue;
       const box = n.boundsAt(dx, dy);
       const at = noteAnchor(box, n.mark.note);
-      if (n.el) n.el.style.transform = `translate3d(${at.x}px, ${at.y}px, 0)`;
-      n.leaderEl?.setAttribute("d", leaderPath(box, n.mark.note));
+      if (n.el) journal.style(n.el, "transform", `translate3d(${at.x}px, ${at.y}px, 0)`);
+      if (n.leaderEl) journal.attr(n.leaderEl, "d", leaderPath(box, n.mark.note));
     }
   };
 
@@ -2022,8 +2091,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       const el = world.querySelector<HTMLElement>(`.card[data-card-id="${CSS.escape(c.id)}"]`);
       if (!el) continue;
       const r = raisedRanks.get(c.id);
-      if (r !== undefined) el.style.zIndex = String(r);
-      el.style.willChange = "transform";
+      if (r !== undefined) journal.style(el, "z-index", String(r));
+      journal.style(el, "will-change", "transform");
       cardBindings.push({ id: c.id, el, base: c.frame });
     }
 
@@ -2083,7 +2152,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
     for (let i = 0; i < session.cards.length; i++) {
       const c = session.cards[i];
-      if (c) c.el.style.transform = `translate3d(${c.base.x + dx}px, ${c.base.y + dy}px, 0)`;
+      if (c) journal.style(c.el, "transform", `translate3d(${c.base.x + dx}px, ${c.base.y + dy}px, 0)`);
     }
     flushNoteDom(session.notes, dx, dy);
     if (session.edges.length > 0) {
@@ -2094,23 +2163,24 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         const a: Frame = e.fromMoved ? { x: e.fromBase.x + dx, y: e.fromBase.y + dy, w: e.fromBase.w, h: e.fromBase.h } : e.fromBase;
         const b: Frame = e.toMoved ? { x: e.toBase.x + dx, y: e.toBase.y + dy, w: e.toBase.w, h: e.toBase.h } : e.toBase;
         const paths = edgePaths(a, b, e.edge, headSize);
-        e.shaftEl?.setAttribute("d", paths.shaft);
-        e.arrowEl?.setAttribute("d", paths.head);
-        e.midEl?.setAttribute("cx", String(paths.mid.x));
-        e.midEl?.setAttribute("cy", String(paths.mid.y));
+        if (e.shaftEl) journal.attr(e.shaftEl, "d", paths.shaft);
+        if (e.arrowEl) journal.attr(e.arrowEl, "d", paths.head);
+        if (e.midEl) {
+          journal.attr(e.midEl, "cx", String(paths.mid.x));
+          journal.attr(e.midEl, "cy", String(paths.mid.y));
+        }
       }
     }
     const shift = `translate(${dx}px, ${dy}px)`;
-    for (let i = 0; i < session.ink.length; i++) session.ink[i]!.style.transform = shift;
+    for (let i = 0; i < session.ink.length; i++) journal.style(session.ink[i]!, "transform", shift);
     if (session.carryRig) rigRef.current?.setDragOffset(dx, dy, true);
     selectionRef.current?.setGuides(guides);
     if (session.follow) previewFollow(session.base, session.follow, dx, dy);
   };
 
-  const endMoveDom = (session: MoveSession): void => {
-    for (const c of session.cards) c.el.style.willChange = "";
-    for (const el of session.ink) el.style.transform = "";
-    if (session.carryRig) rigRef.current?.setDragOffset(0, 0, false);
+  const endMoveDom = (session: MoveSession | null): void => {
+    journal.rewind();
+    if (session?.carryRig) rigRef.current?.setDragOffset(0, 0, false);
   };
 
   /** Drags that only count once they move past the slop mark the gesture as interacting on that first move. */
@@ -2135,18 +2205,20 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       g.session = ids.size > 0 ? createMoveSession(ids, new Set(), false, false) : null;
       g.follow = planFollow(g.session?.base ?? g.base, carriedKeys(ids, inside.ink, g.id), new Set(inside.ink), null);
       g.frameEl = worldEl?.querySelector<HTMLElement>(`.canvas-frame[data-frame-id="${CSS.escape(g.id)}"]`) ?? null;
-      g.inkEls = inside.ink.flatMap((id) => {
+      // Card-anchored ink already rides its card's group transform; translating it again would double the move.
+      const inkEls = inside.ink.flatMap((id) => {
         const el = worldEl?.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
         return el ? [el] : [];
       });
+      g.inkEls = withoutCarried(inkEls, g.session?.ink ?? []);
       g.notes = noteBindingsFor(g.session?.base ?? g.base, { cards: new Set(), ink: new Set(inside.ink), frames: new Set([g.id]) });
       state.draggingRef.current = ids;
     }
     g.dx = dx;
     g.dy = dy;
     flushNoteDom(g.notes, dx, dy);
-    if (g.frameEl) g.frameEl.style.transform = `translate3d(${g.frameBase.x + dx}px, ${g.frameBase.y + dy}px, 0)`;
-    for (const el of g.inkEls) el.style.transform = `translate(${dx}px, ${dy}px)`;
+    if (g.frameEl) journal.style(g.frameEl, "transform", `translate3d(${g.frameBase.x + dx}px, ${g.frameBase.y + dy}px, 0)`);
+    for (const el of g.inkEls) journal.style(el, "transform", `translate(${dx}px, ${dy}px)`);
     if (g.session) flushDragDom(g.session, dx, dy, []);
     if (g.follow) previewFollow(g.session?.base ?? g.base, g.follow, dx, dy);
   };
@@ -2286,7 +2358,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const baseNotes = e.shiftKey ? selectedNotes : NO_NOTES;
     if (!sameSet(selection, base)) setSelection(base);
     if (!sameSet(inkSelection, baseInk)) setInkSelection(baseInk);
-    begin({ kind: "marquee", origin: world, last: world, moved: false, base, baseInk, baseNotes });
+    const prev: SelectionSnapshot = { cards: selection, ink: inkSelection, notes: selectedNotes, frame: selectedFrame, edge: selectedEdge };
+    begin({ kind: "marquee", origin: world, last: world, moved: false, base, baseInk, baseNotes, prev });
   };
 
   /** Rigging box handle press: resize, rotate, endpoint drag, or curve bend from a pointerdown snapshot. */
@@ -2294,7 +2367,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (e.button !== 0 || tool !== "select" || spaceHeld) return;
     e.stopPropagation();
     e.preventDefault();
-    rootRef.current?.setPointerCapture(e.pointerId);
+    capturePointer(e.pointerId);
     const present = state.present();
     if ((handle === "s" || handle === "n") && selection.size === 1 && inkSelection.size === 0) {
       const card = present.cards.find((c) => selection.has(c.id));
@@ -2320,7 +2393,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   rigHandleRef.current = rigHandleDown;
   const onRigHandle = useCallback((handle: RigHandle, e: ReactPointerEvent<SVGGElement>) => rigHandleRef.current(handle, e), []);
 
-  const dragRig = (g: Extract<Gesture, { kind: "rig" }>, world: Point, e: ReactPointerEvent): void => {
+  const dragRig = (g: Extract<Gesture, { kind: "rig" }>, world: Point, e: PendingMove): void => {
     const b = g.base;
     const sel = { cards: b.cards, shapes: b.ink, selectedCardIds: g.cardIds, selectedInkIds: g.inkIds, startPointer: g.origin, pointer: world };
     let next: Board;
@@ -2414,7 +2487,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const touches = [...touchesRef.current];
     const [a, b] = touches;
     if (touches.length !== 2 || !a || !b || (g && !PINCH_PREEMPTS.has(g.kind) && !(g.kind === "move" && !g.moved))) return false;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    capturePointer(e.pointerId);
     e.preventDefault();
     panFrame.cancel();
     activeInkRef.current?.setDraft(null);
@@ -2440,7 +2513,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const world = screenToWorld(cameraRef.current, screen);
     const panning = e.button === 1 || e.button === 2 || spaceHeld || tool === "hand";
     // A text press never captures: the fresh textarea must keep focus through pointerup.
-    if (panning || tool !== "text") e.currentTarget.setPointerCapture(e.pointerId);
+    if (panning || tool !== "text") capturePointer(e.pointerId);
     // Middle-drag, right-drag, Space+drag and the Hand tool all share the imperative camera fast path.
     if (panning) {
       e.preventDefault();
@@ -2461,14 +2534,16 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       return;
     }
     if (tool === "erase") {
-      const result = eraseAt(state.present(), world, ERASE_PX / cameraRef.current.z);
+      const present = state.present();
+      const visual = drawnInk(present);
+      const result = eraseAt(present, world, ERASE_PX / cameraRef.current.z, { visual });
       state.setDraft(result);
-      begin({ kind: "erase", result });
+      begin({ kind: "erase", result, last: world, trail: [], visual });
       return;
     }
     if (tool === "bucket") {
       const present = state.present();
-      state.commitBoard(bucketFill(present, world));
+      state.commitBoard(bucketFill(present, world, drawnInk(present)));
       return;
     }
     if (tool === "laser") {
@@ -2567,26 +2642,41 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       return;
     }
     const world = screenToWorld(cameraRef.current, screen);
+    // Path-shaped gestures keep every sample; anything that paints waits for the next frame, so a 120-240 Hz
+    // pointer never renders (or reads layout) more than once per frame.
+    if (g.kind === "draw" && g.drawKind === "stroke") g.points.push([world.x, world.y, e.pointerType === "pen" ? e.pressure : 0.5]);
+    else if (g.kind === "lasso") g.points.push(world);
+    else if (g.kind === "erase") g.trail.push(world);
+    pendingMoveRef.current = { world, altKey: e.altKey, shiftKey: e.shiftKey };
+    gestureFrame.schedule();
+  };
+
+  /** Paint the latest pointer sample of the active drag: one DOM / draft update per animation frame. */
+  const flushGestureMove = (): void => {
+    const g = gestureRef.current;
+    const m = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (!g || !m) return;
+    const world = m.world;
     switch (g.kind) {
       case "note-move":
-        return dragNote(g, world, e.altKey);
+        return dragNote(g, world, m.altKey);
       case "note-resize":
         return dragNoteResize(g, world);
       case "edge-bend":
         return dragEdgeBend(g, world);
       case "move":
-        return dragMove(g, world, e.altKey);
+        return dragMove(g, world, m.altKey);
       case "frame-move":
         return dragFrame(g, world);
       case "frame-draw":
         selectionRef.current?.setFramePreview(normalizeRect(g.origin, world));
         return;
       case "lasso":
-        g.points.push(world);
         selectionRef.current?.setLasso(g.points);
         return;
       case "rig":
-        return dragRig(g, world, e);
+        return dragRig(g, world, m);
       case "marquee": {
         g.last = world;
         if (!g.moved && Math.hypot(world.x - g.origin.x, world.y - g.origin.y) * cameraRef.current.z >= DRAG_SLOP_PX) g.moved = true;
@@ -2603,9 +2693,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         return;
       }
       case "draw": {
-        if (g.drawKind === "stroke") {
-          g.points.push([world.x, world.y, e.pointerType === "pen" ? e.pressure : 0.5]);
-        } else {
+        if (g.drawKind !== "stroke") {
           const from = g.startHit && targetKey(g.startHit.target.kind, g.startHit.target.id);
           g.endHit = g.targets.length > 0 ? findSnap(world, g.targets, SNAP_RADIUS_PX / cameraRef.current.z, from) : null;
           const end = g.endHit?.point ?? world;
@@ -2616,11 +2704,81 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         activeInkRef.current?.setDraft(materializeDraw(g, arrowPrefsRef.current));
         return;
       }
-      case "erase":
-        g.result = eraseAt(g.result, world, ERASE_PX / cameraRef.current.z);
-        state.setDraft(g.result);
+      case "erase": {
+        const radius = ERASE_PX / cameraRef.current.z;
+        let result = g.result;
+        for (const p of g.trail) {
+          result = eraseAt(result, p, radius, { from: g.last, visual: g.visual });
+          g.last = p;
+        }
+        g.trail.length = 0;
+        if (result === g.result) return;
+        g.result = result;
+        state.setDraft(result);
         return;
+      }
     }
+  };
+
+  flushMoveRef.current = flushGestureMove;
+
+  /**
+   * Escape or `pointercancel` mid-gesture: drop the queued frame, rewind every DOM write and live preview to the
+   * pre-gesture picture, and release the pointer. Nothing reaches the board, the server, or undo.
+   */
+  const abortGesture = (): boolean => {
+    const g = gestureRef.current;
+    if (!g) return false;
+    pendingMoveRef.current = null;
+    gestureFrame.cancel();
+    begin(null);
+    cancelGesture(g.kind, {
+      journal,
+      settleCamera: () => {
+        panFrame.cancel();
+        applyCamera(cameraRef.current, true);
+      },
+      clearDraft: () => state.setDraft(null),
+      clearInkDraft: () => activeInkRef.current?.setDraft(null),
+      clearOverlays: () => {
+        const overlay = selectionRef.current;
+        overlay?.setMarquee(null);
+        overlay?.setLasso(null);
+        overlay?.setFramePreview(null);
+        overlay?.setGuides([]);
+        showSnap(NO_HITS);
+      },
+      endRig: () => {
+        rigRef.current?.setDragOffset(0, 0, false);
+        setRigActive(null);
+        setRigReadout(null);
+      },
+      restoreSelection: () => {
+        if (g.kind !== "marquee") return;
+        setSelection(g.prev.cards);
+        setInkSelection(g.prev.ink);
+        setSelectedNotes(g.prev.notes);
+        setSelectedFrame(g.prev.frame);
+        setSelectedEdge(g.prev.edge);
+      },
+    });
+    if (g.kind === "note-resize") {
+      const text = g.el?.querySelector("textarea");
+      if (text) autoGrow(text);
+    }
+    const pointer = capturedPointerRef.current;
+    capturedPointerRef.current = null;
+    if (pointer !== null && rootRef.current?.hasPointerCapture(pointer)) rootRef.current.releasePointerCapture(pointer);
+    return true;
+  };
+  abortGestureRef.current = abortGesture;
+
+  /** The OS or browser took the pointer (palm rejection, a system gesture): abort, never commit a half-finished drag. */
+  const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    touchesRef.current.delete(e.pointerId);
+    const g = gestureRef.current;
+    if (!g || (g.kind === "pinch" && !g.ids.includes(e.pointerId))) return;
+    abortGesture();
   };
 
   const finishDraw = (shape: InkShape): void => {
@@ -2645,9 +2803,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   };
 
   const finishFrameMove = (g: Extract<Gesture, { kind: "frame-move" }>): void => {
+    endMoveDom(g.session);
     if (!g.moved) return;
-    for (const el of g.inkEls) el.style.transform = "";
-    if (g.session) for (const c of g.session.cards) c.el.style.willChange = "";
     state.commitBoard(moveFrame(g.session?.base ?? g.base, g.id, g.dx, g.dy));
     if (g.follow) state.setDraft(null);
   };
@@ -2687,6 +2844,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (!g) return;
     // Lifting a finger other than the pinch's two (a third touch) leaves the pinch running.
     if (g.kind === "pinch" && !g.ids.includes(e.pointerId)) return;
+    // The release lands exactly where the last sample put it, even if that sample's frame has not painted yet.
+    if (pendingMoveRef.current) flushGestureMove();
+    gestureFrame.cancel();
+    capturedPointerRef.current = null;
     begin(null);
     if (g.kind === "pinch") {
       panFrame.cancel();
@@ -2710,7 +2871,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       return;
     }
     if (g.kind === "move") {
-      if (g.session) endMoveDom(g.session);
+      endMoveDom(g.session);
       selectionRef.current?.setGuides([]);
       showSnap(NO_HITS);
       const base = g.session?.base;
@@ -2803,7 +2964,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const at = mark ? notePosition(mark, targets) : null;
     if (!mark || !at) return;
     e.preventDefault();
-    rootRef.current?.setPointerCapture(e.pointerId);
+    capturePointer(e.pointerId);
     const world = worldRef.current;
     const presentTargets = targetLookup(present);
     const snapBoxes: Bounds[] = [
@@ -2842,12 +3003,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const rawY = g.start.y + dy;
     const snap = altKey ? { dx: 0, dy: 0, guides: [] } : snapMoveIndexed({ x: rawX, y: rawY, w: g.size.w, h: g.size.h }, g.snapIndex, SNAP_THRESHOLD_PX / z);
     g.at = { x: rawX + snap.dx, y: rawY + snap.dy };
-    if (g.el) g.el.style.transform = `translate3d(${g.at.x}px, ${g.at.y}px, 0)`;
-    if (g.frame && g.leaderEl) g.leaderEl.setAttribute("d", leaderPath(g.frame, { ...noteOffsetAt(g.frame, g.at), ...g.size }));
+    if (g.el) journal.style(g.el, "transform", `translate3d(${g.at.x}px, ${g.at.y}px, 0)`);
+    if (g.frame && g.leaderEl) journal.attr(g.leaderEl, "d", leaderPath(g.frame, { ...noteOffsetAt(g.frame, g.at), ...g.size }));
     selectionRef.current?.setGuides(snap.guides);
   };
 
   const finishNoteMove = (g: Extract<Gesture, { kind: "note-move" }>): void => {
+    journal.rewind();
     selectionRef.current?.setGuides([]);
     if (!g.moved) {
       const mark = state.present().marks.find((m) => m.id === g.id);
@@ -2879,7 +3041,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (!mark?.note || !el) return;
     e.preventDefault();
     e.stopPropagation();
-    rootRef.current?.setPointerCapture(e.pointerId);
+    capturePointer(e.pointerId);
     const start = { w: mark.note.w ?? el.offsetWidth, h: mark.note.h ?? el.offsetHeight };
     begin({ kind: "note-resize", id, edge, origin: screenToWorld(cameraRef.current, localPoint(e)), start, el, size: start });
   };
@@ -2890,15 +3052,16 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const dragNoteResize = (g: Extract<Gesture, { kind: "note-resize" }>, world: Point): void => {
     g.size = resizeNote(g.start, g.edge, { x: world.x - g.origin.x, y: world.y - g.origin.y });
     if (!g.el) return;
-    g.el.style.width = `${g.size.w}px`;
-    g.el.style.minHeight = `${g.size.h}px`;
-    g.el.dataset.sized = "";
+    journal.style(g.el, "width", `${g.size.w}px`);
+    journal.style(g.el, "min-height", `${g.size.h}px`);
+    journal.attr(g.el, "data-sized", "");
     const text = g.el.querySelector("textarea");
     if (text) autoGrow(text);
   };
 
   /** One undoable commit per drag; the changed note PATCHes `noteSize` through the usual note sync (flushed with `keepalive` on reload). */
   const finishNoteResize = (g: Extract<Gesture, { kind: "note-resize" }>): void => {
+    journal.rewind();
     const present = state.present();
     const mark = present.marks.find((m) => m.id === g.id);
     // `size` is only replaced by a pointermove, so a press without a drag leaves the note untouched.
@@ -3648,7 +3811,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onContextMenu={onContextMenu}
         onDragOver={onDragOver}
         onDrop={onDrop}
@@ -3729,11 +3892,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
             ))}
             {textDraft && <TextDraftInput key={textDraft.key} at={textDraft} z={camera.z} onDone={onTextDone} />}
           </div>
-          <SelectionOverlay ref={selectionRef} z={camera.z} />
-          <SnapOverlay hits={liveSnap} z={camera.z} />
+          <SelectionOverlay ref={selectionRef} zoom={liveZoom} />
+          <SnapOverlay hits={liveSnap} zoom={liveZoom} />
           <div className="rig-wrap">
             {rigging && (
-              <RiggingBox ref={rigRef} cards={selectedCards} shapes={selectedShapes} z={camera.z} activeReadout={rigReadout} onHandlePointerDown={onRigHandle} />
+              <RiggingBox ref={rigRef} cards={selectedCards} shapes={selectedShapes} zoom={liveZoom} activeReadout={rigReadout} onHandlePointerDown={onRigHandle} />
             )}
           </div>
         </div>

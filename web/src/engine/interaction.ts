@@ -1,5 +1,5 @@
 import type { Board, Bounds, CanvasFrame, Card, FillStyle, Frame, InkShape, Point } from "../types";
-import { hitEllipse, intersects, isClosedShape, shapeBounds, translateShape } from "./rigging";
+import { boundsCenter, hitTestInkSegment, intersects, isClosedShape, rotatePoint, segmentToSegmentDistance, shapeBounds, translateShape } from "./rigging";
 
 export const SNAP_THRESHOLD_PX = 6;
 export const MIN_CARD_SIZE = 48;
@@ -15,14 +15,6 @@ export function normalizeRect(a: Point, b: Point): Bounds {
 
 export function containsPoint(b: Bounds, p: Point): boolean {
   return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
-}
-
-export function distanceToSegment(p: Point, a: Point, b: Point): number {
-  const vx = b.x - a.x;
-  const vy = b.y - a.y;
-  const len2 = vx * vx + vy * vy;
-  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / len2));
-  return Math.hypot(p.x - (a.x + t * vx), p.y - (a.y + t * vy));
 }
 
 // ── selection & move ────────────────────────────────────────────────────────
@@ -245,16 +237,6 @@ export function snapMove(moving: Bounds, targets: readonly Bounds[], threshold: 
 
 // ── ink hit-testing & scrub eraser ──────────────────────────────────────────
 
-function hitPolyline(points: readonly Point[], p: Point, radius: number): boolean {
-  if (points.length === 1 && points[0]) return Math.hypot(p.x - points[0].x, p.y - points[0].y) <= radius;
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1];
-    const b = points[i];
-    if (a && b && distanceToSegment(p, a, b) <= radius) return true;
-  }
-  return false;
-}
-
 /** Diamond vertices (top, right, bottom, left) inscribed in the bounds. */
 export function diamondPoints(b: Bounds): [Point, Point, Point, Point] {
   const cx = b.x + b.w / 2;
@@ -271,49 +253,22 @@ type RoughShape = Extract<InkShape, { x1: number }>;
 
 export const fillStyleOf = (shape: RoughShape): FillStyle => shape.fillStyle ?? "none";
 
-/** Point strictly inside the closed outline (rect, diamond via L1, ellipse via L2). */
+/** Point inside the closed outline (rect, diamond via L1, ellipse via L2), in the shape's own unrotated frame. */
 export function insideClosedShape(shape: InkShape, p: Point): boolean {
   if (!isClosedShape(shape)) return false;
   const b = shapeBounds(shape);
-  const nx = Math.abs(p.x - (b.x + b.w / 2)) / Math.max(1e-6, b.w / 2);
-  const ny = Math.abs(p.y - (b.y + b.h / 2)) / Math.max(1e-6, b.h / 2);
+  const c = boundsCenter(b);
+  const local = shape.rotation ? rotatePoint(p, c, -shape.rotation) : p;
+  const nx = Math.abs(local.x - c.x) / Math.max(1e-6, b.w / 2);
+  const ny = Math.abs(local.y - c.y) / Math.max(1e-6, b.h / 2);
   if (shape.kind === "diamond") return nx + ny <= 1;
   if (shape.kind === "ellipse") return Math.hypot(nx, ny) <= 1;
   return nx <= 1 && ny <= 1;
 }
 
-function rectOutline(b: Bounds): Point[] {
-  return [
-    { x: b.x, y: b.y },
-    { x: b.x + b.w, y: b.y },
-    { x: b.x + b.w, y: b.y + b.h },
-    { x: b.x, y: b.y + b.h },
-    { x: b.x, y: b.y },
-  ];
-}
+/** Point hit on the drawn shape (rotation, curves and elbows included); text only counts inside its box. */
+export const hitTestShape = (shape: InkShape, p: Point, radius: number): boolean => hitTestInkSegment(shape, p, p, shape.kind === "text" ? 0 : radius);
 
-export function hitTestShape(shape: InkShape, p: Point, radius: number): boolean {
-  switch (shape.kind) {
-    case "stroke":
-      return hitPolyline(shape.points.map(([x, y]) => ({ x, y })), p, radius + shape.size / 2);
-    case "text":
-      return containsPoint(shapeBounds(shape), p);
-    case "rect": {
-      const b = shapeBounds(shape);
-      return (fillStyleOf(shape) !== "none" && containsPoint(b, p)) || hitPolyline(rectOutline(b), p, radius);
-    }
-    case "diamond": {
-      const pts = diamondPoints(shapeBounds(shape));
-      return (fillStyleOf(shape) !== "none" && insideClosedShape(shape, p)) || hitPolyline([...pts, pts[0]], p, radius);
-    }
-    case "ellipse":
-      return hitEllipse(shapeBounds(shape), p, radius, fillStyleOf(shape) !== "none");
-    default:
-      return distanceToSegment(p, { x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 }) <= radius;
-  }
-}
-
-/** Scrub eraser: drop every ink shape within `radius` of the point. Returns the same board when nothing was hit. */
 /** World-space title band above a frame's top edge: one 11px mono line, a 6px gap, ~7px per character. */
 export const FRAME_LABEL_H = 17;
 const FRAME_LABEL_CHAR_W = 7;
@@ -334,10 +289,36 @@ export function frameEdgeAt(frames: readonly CanvasFrame[], p: Point, tolerance:
   return frames.findLast((f) => onFrameEdge(f, p, tolerance))?.id ?? null;
 }
 
-/** Erases every ink shape under `p`, and the topmost frame whose outline or title is under it. */
-export function eraseAt(board: Board, p: Point, radius: number): Board {
-  const ink = board.ink.filter((s) => !hitTestShape(s, p, radius));
-  const frame = frameEdgeAt(board.frames, p, radius);
+/** The topmost frame whose outline the pointer path `from` → `to` crosses, or whose title is under `to`. */
+function frameEdgeAlong(frames: readonly CanvasFrame[], from: Point, to: Point, tolerance: number): string | null {
+  if (from.x === to.x && from.y === to.y) return frameEdgeAt(frames, to, tolerance);
+  return (
+    frames.findLast((f) => {
+      const xs = [f.x, f.x + f.w, f.x + f.w, f.x];
+      const ys = [f.y, f.y, f.y + f.h, f.y + f.h];
+      for (let i = 0, j = 3; i < 4; j = i++) if (segmentToSegmentDistance(from, to, xs[j]!, ys[j]!, xs[i]!, ys[i]!) <= tolerance) return true;
+      return onFrameEdge(f, to, tolerance);
+    })?.id ?? null
+  );
+}
+
+/**
+ * Where an eraser or bucket press tests ink. `from` is the previous pointer sample, so a fast swipe erases everything
+ * the segment between samples crosses. `visual` is the ink as drawn (card-anchored shapes resolved to their scrolled
+ * spot, hidden ones left out); hits are matched back to `board.ink` by id.
+ */
+export interface InkProbe {
+  readonly from?: Point;
+  readonly visual?: readonly InkShape[];
+}
+
+/** Erases every ink shape the pointer path touches, and the topmost frame whose outline or title it touches. */
+export function eraseAt(board: Board, p: Point, radius: number, probe: InkProbe = {}): Board {
+  const from = probe.from ?? p;
+  const hit = new Set<string>();
+  for (const s of probe.visual ?? board.ink) if (hitTestInkSegment(s, from, p, s.kind === "text" ? 0 : radius)) hit.add(s.id);
+  const ink = hit.size === 0 ? board.ink : board.ink.filter((s) => !hit.has(s.id));
+  const frame = frameEdgeAlong(board.frames, from, p, radius);
   if (ink.length === board.ink.length && frame === null) return board;
   return { ...board, ink, frames: frame === null ? board.frames : board.frames.filter((f) => f.id !== frame) };
 }
@@ -348,15 +329,14 @@ export const FILL_CYCLE: readonly FillStyle[] = ["none", "hachure", "cross-hatch
 
 export const nextFillStyle = (s: FillStyle): FillStyle => FILL_CYCLE[(FILL_CYCLE.indexOf(s) + 1) % FILL_CYCLE.length] ?? "none";
 
-/** Bucket fill: cycle none → hachure → cross-hatch → solid on the topmost closed shape under the point. */
-export function bucketFill(board: Board, p: Point): Board {
-  for (let i = board.ink.length - 1; i >= 0; i--) {
-    const shape = board.ink[i];
-    if (!shape || !isClosedShape(shape) || !insideClosedShape(shape, p)) continue;
-    const filled: InkShape = { ...shape, fillStyle: nextFillStyle(fillStyleOf(shape)) };
-    return { ...board, ink: board.ink.map((s, j) => (j === i ? filled : s)) };
-  }
-  return board;
+/** Bucket fill: cycle none → hachure → cross-hatch → solid on the topmost closed shape under the point, as drawn. */
+export function bucketFill(board: Board, p: Point, visual: readonly InkShape[] = board.ink): Board {
+  const target = visual.findLast((s) => isClosedShape(s) && insideClosedShape(s, p));
+  const i = target ? board.ink.findIndex((s) => s.id === target.id) : -1;
+  const shape = board.ink[i];
+  if (!shape || !isClosedShape(shape)) return board;
+  const filled: InkShape = { ...shape, fillStyle: nextFillStyle(fillStyleOf(shape)) };
+  return { ...board, ink: board.ink.map((s, j) => (j === i ? filled : s)) };
 }
 
 // ── lasso ───────────────────────────────────────────────────────────────────

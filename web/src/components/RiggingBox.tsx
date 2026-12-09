@@ -1,4 +1,5 @@
-import { forwardRef, memo, useImperativeHandle, useRef, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react";
+import { forwardRef, memo, useImperativeHandle, useRef, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react";
+import type { LiveZoom } from "../engine/liveZoom";
 import {
   CORNER_HANDLES,
   cursorForRigHandle,
@@ -32,8 +33,8 @@ export interface RiggingBoxProps {
   readonly cards: readonly RigItem[];
   /** Selected ink shapes. */
   readonly shapes: readonly RigShape[];
-  /** Camera zoom; every stroke and handle is divided by it to stay screen-crisp. */
-  readonly z: number;
+  /** Painted camera zoom; every stroke and handle is divided by it, live through a pinch or wheel zoom, to stay screen-crisp. */
+  readonly zoom: LiveZoom;
   /** Live dimension/angle pill, shown only while a transform gesture is active. */
   readonly activeReadout?: RigReadout | null;
   /** Fires on pointerdown on any handle. Propagation is left to the caller. */
@@ -111,7 +112,8 @@ function Readout({ text, x, y, z }: { readonly text: string; readonly x: number;
  * endpoints + curve midpoint, and a live readout pill. Moves imperatively with drags via `setDragOffset`.
  */
 export const RiggingBox = memo(
-  forwardRef<RiggingBoxHandle, RiggingBoxProps>(function RiggingBox({ cards, shapes, z, activeReadout = null, onHandlePointerDown }, ref): ReactElement | null {
+  forwardRef<RiggingBoxHandle, RiggingBoxProps>(function RiggingBox({ cards, shapes, zoom, activeReadout = null, onHandlePointerDown }, ref): ReactElement | null {
+  const z = useSyncExternalStore(zoom.subscribe, zoom.get);
   const svgRef = useRef<SVGSVGElement>(null);
   useImperativeHandle(
     ref,
