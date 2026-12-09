@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
+import type { Board, Mark, MarkTone } from "../types";
 import {
+  adoptServerMark,
   agentBadge,
   agentPasteBlock,
   arrowNoteSpot,
   clampNoteSize,
   clearNoteSpot,
   findNote,
+  isLocalNoteId,
   isTone,
+  keepLocalNotes,
+  loadSentTexts,
+  noteEditOutcome,
   noteKey,
+  noteSendState,
   leaderPath,
   loadNoteTone,
   nextNotePosition,
@@ -31,8 +38,13 @@ import {
   resizeNote,
   resolveNotes,
   saveNoteTone,
+  saveSentTexts,
+  sentTextsKey,
+  sharedNoteTone,
+  submitScope,
   tabNoteSpot,
   toneField,
+  toneNotes,
   type TargetLookup,
 } from "./notes";
 
@@ -84,14 +96,170 @@ describe("sticky note tone + keys", () => {
     expect(toneField("mist")).toEqual({ tone: "mist" });
   });
 
-  it("commits on Enter and Escape, spawns on Tab, and leaves Shift+Enter as a newline", () => {
-    expect(noteKeyAction({ key: "Enter", shiftKey: false })).toBe("commit");
-    expect(noteKeyAction({ key: "Escape", shiftKey: false })).toBe("commit");
+  it("saves on Enter and Cmd/Ctrl+Enter, cancels on Escape, spawns on Tab, and leaves Shift+Enter as a newline", () => {
+    expect(noteKeyAction({ key: "Enter", shiftKey: false })).toBe("save");
+    expect(noteKeyAction({ key: "Enter", shiftKey: false, metaKey: true })).toBe("save");
+    expect(noteKeyAction({ key: "Enter", shiftKey: false, ctrlKey: true })).toBe("save");
+    expect(noteKeyAction({ key: "Enter", shiftKey: true, metaKey: true })).toBe("save");
+    expect(noteKeyAction({ key: "Escape", shiftKey: false })).toBe("cancel");
     expect(noteKeyAction({ key: "Enter", shiftKey: true })).toBeNull();
     expect(noteKeyAction({ key: "Enter", shiftKey: false, isComposing: true })).toBeNull();
+    expect(noteKeyAction({ key: "Escape", shiftKey: false, isComposing: true })).toBeNull();
     expect(noteKeyAction({ key: "Tab", shiftKey: false })).toBe("tab");
     expect(noteKeyAction({ key: "Tab", shiftKey: true })).toBeNull();
     expect(noteKeyAction({ key: "a", shiftKey: false })).toBeNull();
+  });
+});
+
+describe("ending a sticky-note edit", () => {
+  const edit = { text: "new text", committed: "old text", saved: true, fresh: false, touched: true } as const;
+
+  it("Escape puts the committed text back and Cmd+Enter keeps what was typed", () => {
+    expect(noteEditOutcome({ ...edit, via: "cancel" })).toEqual({ kind: "keep", text: "old text" });
+    expect(noteEditOutcome({ ...edit, via: "save" })).toEqual({ kind: "keep", text: "new text" });
+  });
+
+  it("Escape discards a brand-new note that never had text, saved or not", () => {
+    expect(noteEditOutcome({ via: "cancel", text: "half a thought", committed: "", saved: false, fresh: true, touched: true })).toEqual({ kind: "discard" });
+    expect(noteEditOutcome({ via: "cancel", text: "half a thought", committed: "", saved: true, fresh: true, touched: true })).toEqual({ kind: "discard" });
+  });
+
+  it("Escape never discards a note the server held before this session, such as a red-pen mark's empty margin note", () => {
+    expect(noteEditOutcome({ via: "cancel", text: "x", committed: "", saved: true, fresh: false, touched: true })).toEqual({ kind: "keep", text: "" });
+  });
+
+  it("a blur keeps a note that was typed into, even emptied, and drops only one nobody touched", () => {
+    const blank = { via: "blur", text: "", committed: "", saved: false, fresh: true } as const;
+    expect(noteEditOutcome({ ...blank, touched: true })).toEqual({ kind: "keep", text: "" });
+    expect(noteEditOutcome({ ...blank, touched: false })).toEqual({ kind: "discard" });
+    expect(noteEditOutcome({ ...blank, text: "draft", touched: true })).toEqual({ kind: "keep", text: "draft" });
+  });
+
+  it("an explicit save or Tab on an empty unsaved note removes it; a saved note just goes empty", () => {
+    const blank = { text: "", committed: "", fresh: true, touched: true } as const;
+    expect(noteEditOutcome({ ...blank, via: "save", saved: false })).toEqual({ kind: "discard" });
+    expect(noteEditOutcome({ ...blank, via: "tab", saved: false })).toEqual({ kind: "discard" });
+    expect(noteEditOutcome({ ...blank, via: "save", saved: true })).toEqual({ kind: "keep", text: "" });
+    expect(noteEditOutcome({ ...blank, via: "blur", saved: true, touched: false })).toEqual({ kind: "keep", text: "" });
+  });
+});
+
+describe("what a Send submits", () => {
+  const serverIds = new Map([["local-a", "m7"]]);
+  const serverIdOf = (id: string): string | undefined => serverIds.get(id);
+
+  it("sends the whole board only when no marks were named", () => {
+    expect(submitScope(undefined, serverIdOf)).toEqual({ kind: "all" });
+  });
+
+  it("never widens a per-note send on an unsaved note to the whole board", () => {
+    expect(submitScope(["local-unsaved"], serverIdOf)).toEqual({ kind: "none" });
+    expect(submitScope([], serverIdOf)).toEqual({ kind: "none" });
+  });
+
+  it("sends a note under its server id once it has one, and drops the ones that do not", () => {
+    expect(submitScope(["local-a"], serverIdOf)).toEqual({ kind: "marks", ids: ["m7"] });
+    expect(submitScope(["m3", "local-a", "local-unsaved", "m3"], serverIdOf)).toEqual({ kind: "marks", ids: ["m3", "m7"] });
+    expect(isLocalNoteId("local-a")).toBe(true);
+    expect(isLocalNoteId("m7")).toBe(false);
+  });
+});
+
+describe("draft, sent, edited", () => {
+  const note = { text: "tighten the hero", dx: 0, dy: 0 };
+
+  it("reads a note with no submittedAt as a draft whatever was remembered", () => {
+    expect(noteSendState({ note }, undefined)).toBe("draft");
+    expect(noteSendState({ note, submittedAt: null }, "tighten the hero")).toBe("draft");
+  });
+
+  it("reads a submitted note as sent until its text differs from what was sent", () => {
+    const sent = { note, submittedAt: "2026-12-09T10:00:00.000Z" };
+    expect(noteSendState(sent, undefined)).toBe("sent");
+    expect(noteSendState(sent, "tighten the hero ")).toBe("sent");
+    expect(noteSendState(sent, "tighten the header")).toBe("edited");
+    expect(noteSendState({ submittedAt: sent.submittedAt }, "had text")).toBe("edited");
+  });
+
+  it("remembers sent texts per board and survives malformed or blocked storage", () => {
+    const storage = memoryStorage();
+    saveSentTexts("main", new Map([["m1", "first"]]), storage);
+    expect(storage.data.get(sentTextsKey("main"))).toBe('{"m1":"first"}');
+    expect([...loadSentTexts("main", storage)]).toEqual([["m1", "first"]]);
+    expect(loadSentTexts("other", storage).size).toBe(0);
+    storage.setItem(sentTextsKey("main"), '{"m1":"kept","m2":7}');
+    expect([...loadSentTexts("main", storage)]).toEqual([["m1", "kept"]]);
+    for (const bad of ["not json", "null", "[1]"]) {
+      storage.setItem(sentTextsKey("main"), bad);
+      expect(loadSentTexts("main", storage).size).toBe(0);
+    }
+    expect(loadSentTexts("main", null).size).toBe(0);
+    expect(loadSentTexts("main", throwing).size).toBe(0);
+    expect(() => saveSentTexts("main", new Map(), throwing)).not.toThrow();
+  });
+});
+
+describe("server confirmations and active edits", () => {
+  const local: Mark = { id: "local-1", label: "#m4", cardId: "hero", status: "open", note: { text: "typed here", dx: 40, dy: 12, tone: "rose" } };
+  const server: Mark = { id: "m4", label: "#m4", cardId: "hero", status: "open", note: { text: "typ", dx: 32, dy: 0 }, targetRef: { kind: "card", id: "hero" } };
+  const board = (marks: readonly Mark[]): Board => ({ cards: [], frames: [], edges: [], marks, ink: [], seq: 1 });
+
+  it("adopting the server mark keeps the text, tone and spot the human has locally, under the new id", () => {
+    const [adopted] = adoptServerMark(board([local]), "local-1", new Set(), server).marks;
+    expect(adopted).toMatchObject({ id: "m4", clientKey: "local-1", note: local.note, cardId: "hero" });
+  });
+
+  it("adopting keeps the local note when a refresh already delivered the server copy", () => {
+    const next = adoptServerMark(board([server, local]), "local-1", new Set(), server);
+    expect(next.marks).toHaveLength(1);
+    expect(next.marks[0]).toMatchObject({ id: "m4", clientKey: "local-1", note: local.note });
+  });
+
+  it("a note resolved while its POST was in flight stays resolved, and a discarded one is not brought back", () => {
+    const resolved = adoptServerMark(board([{ ...local, status: "resolved" }]), "local-1", new Set(), server);
+    expect(resolved.marks[0]).toMatchObject({ id: "m4", status: "resolved" });
+    expect(adoptServerMark(board([]), "local-1", new Set(), server).marks).toEqual([]);
+  });
+
+  it("a server event never replaces the note of a mark with an unsaved or in-flight edit", () => {
+    const mine: Mark = { ...server, note: { text: "typed here", dx: 40, dy: 12 }, clientKey: "local-1" };
+    const other: Mark = { id: "m5", label: "#m5", cardId: null, status: "open", note: { text: "theirs", dx: 0, dy: 0 } };
+    const before = board([mine, other]);
+    const after = board([{ ...server, status: "seen" }, { ...other, note: { text: "theirs, edited", dx: 0, dy: 0 } }]);
+    const kept = keepLocalNotes(before, after, new Set(["m4"]));
+    expect(kept.marks[0]).toMatchObject({ id: "m4", status: "seen", note: mine.note });
+    expect(kept.marks[1]?.note?.text).toBe("theirs, edited");
+    expect(keepLocalNotes(before, after, new Set())).toBe(after);
+    expect(keepLocalNotes(before, before, new Set(["m4"]))).toBe(before);
+    expect(keepLocalNotes(before, board([mine, other]), new Set(["m4"])).marks[0]).toBe(mine);
+  });
+});
+
+describe("recoloring sticky notes", () => {
+  const mark = (id: string, tone?: MarkTone, status: Mark["status"] = "open"): Mark => ({
+    id,
+    label: `#${id}`,
+    cardId: null,
+    status,
+    note: { text: id, dx: 0, dy: 0, ...(tone ? { tone } : {}) },
+  });
+  const marks = [mark("m1"), mark("m2", "rose"), mark("m3", "sage", "resolved"), { ...mark("m4"), clientKey: "local-4" }];
+
+  it("tones every selected open note in one update, by stable key, and skips resolved ones", () => {
+    const board = { marks };
+    const next = toneNotes(board, new Set(["m1", "m2", "m3", "local-4"]), "mist");
+    expect(next.marks.map((m) => m.note?.tone)).toEqual(["mist", "mist", "sage", "mist"]);
+    expect(toneNotes(next, new Set(["m1", "m2"]), "mist")).toBe(next);
+    expect(toneNotes(board, new Set(), "mist")).toBe(board);
+    expect(toneNotes(board, new Set(["m1"]), "default")).toBe(board);
+  });
+
+  it("reports the tone a selection shares, or none when it is mixed or empty", () => {
+    expect(sharedNoteTone(marks, new Set(["m1", "local-4"]))).toBe("default");
+    expect(sharedNoteTone(marks, new Set(["m2"]))).toBe("rose");
+    expect(sharedNoteTone(marks, new Set(["m1", "m2"]))).toBeUndefined();
+    expect(sharedNoteTone(marks, new Set(["m3"]))).toBeUndefined();
+    expect(sharedNoteTone(marks, new Set())).toBeUndefined();
   });
 });
 

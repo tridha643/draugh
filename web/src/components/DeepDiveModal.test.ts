@@ -32,6 +32,62 @@ const fakeClient = (): DeskClient =>
     revertCard: vi.fn(async () => true),
   }) as unknown as DeskClient;
 
+const noop = (): undefined => undefined;
+
+/** Every DeepDiveModal prop with inert callbacks; a test overrides the ones it watches. */
+const diveProps = (over: Partial<Parameters<typeof DeepDiveModal>[0]> = {}): Parameters<typeof DeepDiveModal>[0] => ({
+  card: CARD,
+  ordered: ORDERED,
+  palette: "night",
+  client: fakeClient(),
+  onNavigate: noop,
+  onClose: noop,
+  onStroke: noop,
+  onStrokeAnchor: noop,
+  onUndoStroke: noop,
+  onMark: noop,
+  onPrompt: noop,
+  onNotify: noop,
+  onReverted: noop,
+  ...over,
+});
+
+const quietIframes = (): void => {
+  const happyWindow = window as unknown as { happyDOM?: { settings?: { disableIframePageLoading?: boolean } } };
+  if (happyWindow.happyDOM?.settings) happyWindow.happyDOM.settings.disableIframePageLoading = true;
+};
+
+function openDive(over: Partial<Parameters<typeof DeepDiveModal>[0]> = {}): { root: Root; el: HTMLElement } {
+  quietIframes();
+  const host = mountEl();
+  flushSync(() => host.root.render(createElement(DeepDiveModal, diveProps(over))));
+  return host;
+}
+
+const key = (init: KeyboardEventInit, target: EventTarget = window): KeyboardEvent => {
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  flushSync(() => target.dispatchEvent(event));
+  return event;
+};
+
+const pointer = (el: Element, type: string, x: number, y: number): void => {
+  flushSync(() => el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })));
+};
+
+/** Draws one red-pen stroke across the Deep Dive artifact. */
+const drawStroke = (): void => {
+  const ink = document.querySelector(".dive-ink");
+  if (!ink) throw new Error("no pen surface");
+  // happy-dom has no pointer capture; the pen only needs the call to exist.
+  Object.assign(ink, { setPointerCapture: noop });
+  pointer(ink, "pointerdown", 100, 240);
+  pointer(ink, "pointermove", 140, 270);
+  pointer(ink, "pointermove", 180, 300);
+  pointer(ink, "pointerup", 180, 300);
+};
+
+const button = (label: string): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
+
 const roots: Array<{ root: Root; el: HTMLElement }> = [];
 
 function mountEl(): { root: Root; el: HTMLElement } {
@@ -117,6 +173,9 @@ describe("DeepDiveModal", () => {
           client,
           onNavigate: () => undefined,
           onClose: () => undefined,
+          onStroke: () => undefined,
+          onStrokeAnchor: () => undefined,
+          onUndoStroke: () => undefined,
           onMark: () => undefined,
           onPrompt: () => undefined,
           onNotify: () => undefined,
@@ -159,6 +218,9 @@ describe("DeepDiveModal", () => {
           client,
           onNavigate: () => undefined,
           onClose: () => undefined,
+          onStroke: () => undefined,
+          onStrokeAnchor: () => undefined,
+          onUndoStroke: () => undefined,
           onMark: () => undefined,
           onPrompt: () => undefined,
           onNotify: () => undefined,
@@ -169,5 +231,141 @@ describe("DeepDiveModal", () => {
     const ownFrame = document.querySelector<HTMLIFrameElement>(".dive-frame-host iframe");
     expect(ownFrame).not.toBeNull();
     expect(ownFrame?.src).toContain("/s/hero");
+  });
+
+  it("renders an image card as the picture with its caption and a way to the full asset, not raw JSON", () => {
+    const image: Card = {
+      ...CARD,
+      id: "shot",
+      kind: "image",
+      title: "Checkout screenshot",
+      image: { url: "/a/shot.png", alt: "Checkout page", caption: "Step 2 of checkout" },
+    };
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    openDive({ card: image, ordered: [{ ...ORDERED[0], card: image }] });
+
+    const img = document.querySelector<HTMLImageElement>(".dive-image__img");
+    expect(img?.getAttribute("src")).toBe("/a/shot.png");
+    expect(img?.alt).toBe("Checkout page");
+    expect(document.querySelector(".dive-image__caption")?.textContent).toBe("Step 2 of checkout");
+    expect(document.querySelector(".dive-artifact")?.getAttribute("data-kind")).toBe("image");
+    expect(document.querySelector(".dive iframe")).toBeNull();
+    expect(document.querySelector(".dive-stage")?.textContent).not.toContain('"url"');
+    expect(document.querySelector(".dive-revs")).toBeNull();
+
+    const openFull = [...document.querySelectorAll<HTMLButtonElement>(".dive-image__open")].find((b) => b.textContent?.includes("Open full image"));
+    flushSync(() => openFull?.click());
+    expect(open).toHaveBeenCalledWith("/a/shot.png", "_blank", "noopener,noreferrer");
+  });
+
+  it("never offers to open an image URL that is not a web or asset URL", () => {
+    const image: Card = { ...CARD, id: "shot", kind: "image", image: { url: "javascript:alert(1)", alt: "" } };
+    openDive({ card: image, ordered: [{ ...ORDERED[0], card: image }] });
+    expect(document.querySelector(".dive-image__img")).not.toBeNull();
+    expect(document.querySelector(".dive-image__open")).toBeNull();
+  });
+
+  it("keeps a long revision strip in its own scroller beside the tools, which stay outside it", async () => {
+    const many: Revision[] = Array.from({ length: 40 }, (_, i) => ({ sha: `${i}`.padStart(40, "a"), label: `v${i + 1}` }));
+    const client = { ...fakeClient(), cardHistory: vi.fn(async () => many) } as unknown as DeskClient;
+    openDive({ client });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const strip = document.querySelector(".dive-revs");
+    expect(strip?.querySelectorAll(".rev-pill")).toHaveLength(40);
+    const tools = document.querySelector(".dive-tools");
+    expect(tools?.querySelector("[data-dive-close] button")).not.toBeNull();
+    expect(strip?.contains(tools)).toBe(false);
+    expect(strip?.querySelector("[data-dive-close]")).toBeNull();
+    expect(document.querySelector(".dive-head")?.lastElementChild).toBe(tools);
+  });
+
+  it("commits a red-pen stroke to the board as ink pinned to the card's document, and sends the visit's strokes when the card goes away", () => {
+    const onStroke = vi.fn();
+    const onMark = vi.fn();
+    const onUndoStroke = vi.fn();
+    const host = openDive({ onStroke, onMark, onUndoStroke });
+    flushSync(() => button("Red pen")?.click());
+
+    drawStroke();
+    drawStroke();
+    expect(onStroke).toHaveBeenCalledTimes(2);
+    const first = onStroke.mock.calls[0]?.[0];
+    expect(first).toMatchObject({ kind: "stroke", cardId: "hero", sectionAnchor: { selector: "body", fallbackDocX: 100, fallbackDocY: 240 } });
+    expect(first.points[0]).toEqual([100, 240, 0.5]);
+
+    // Undo takes back the newest stroke only; the mark carries what is left.
+    flushSync(() => button("Undo stroke")?.click());
+    expect(onUndoStroke).toHaveBeenCalledTimes(1);
+    expect(onUndoStroke).toHaveBeenCalledWith(onStroke.mock.calls[1]?.[0].id);
+    expect(onMark).not.toHaveBeenCalled();
+
+    // The card is deleted while Deep Dive is open: the modal unmounts and the stroke still reaches the agent.
+    flushSync(() => host.root.unmount());
+    expect(onMark).toHaveBeenCalledTimes(1);
+    expect(onMark).toHaveBeenCalledWith("hero", [first.id]);
+  });
+
+  it("undoes a stroke on Cmd+Z and leaves the chord alone when there is nothing to undo", () => {
+    const onUndoStroke = vi.fn();
+    openDive({ onUndoStroke });
+    expect(key({ key: "z", metaKey: true }).defaultPrevented).toBe(false);
+    flushSync(() => button("Red pen")?.click());
+    drawStroke();
+    expect(key({ key: "z", metaKey: true }).defaultPrevented).toBe(true);
+    expect(onUndoStroke).toHaveBeenCalledTimes(1);
+    expect(button("Undo stroke")?.disabled).toBe(true);
+  });
+
+  it("offers no pen to a read-only viewer", () => {
+    openDive({ client: { ...fakeClient(), readonly: true } as unknown as DeskClient });
+    expect(button("Red pen")).toBeNull();
+    expect(document.querySelector(".dive-ink")).toBeNull();
+  });
+
+  it("steps between cards on Left / Right and the brackets, and never while a field has the keys", () => {
+    const next: Card = { ...CARD, id: "pricing", title: "Pricing" };
+    const prev: Card = { ...CARD, id: "intro", title: "Intro" };
+    const ordered = [prev, CARD, next].map((card, index) => ({ card, index, depth: 0, parentId: null, childIds: [] }));
+    const onNavigate = vi.fn();
+    openDive({ ordered, onNavigate });
+
+    expect(key({ key: "ArrowRight" }).defaultPrevented).toBe(true);
+    key({ key: "]" });
+    key({ key: "ArrowLeft" });
+    key({ key: "[" });
+    expect(onNavigate.mock.calls.map(([id]) => id)).toEqual(["pricing", "pricing", "intro", "intro"]);
+
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    expect(key({ key: "ArrowRight" }, field).defaultPrevented).toBe(false);
+    key({ key: "[" }, field);
+    field.remove();
+    expect(onNavigate).toHaveBeenCalledTimes(4);
+  });
+
+  it("scrolls the artifact on Up / Down instead of jumping to another card", () => {
+    const child: Card = { ...CARD, id: "child", title: "Child" };
+    const ordered = [
+      { card: CARD, index: 0, depth: 0, parentId: null, childIds: ["child"] },
+      { card: child, index: 1, depth: 1, parentId: "hero", childIds: [] },
+    ];
+    const onNavigate = vi.fn();
+    openDive({ ordered, onNavigate });
+    const frame = document.querySelector<HTMLIFrameElement>(".dive-frame-host iframe");
+    if (!frame) throw new Error("no artifact frame");
+    const posted = vi.fn();
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage: posted } });
+
+    expect(key({ key: "ArrowDown" }).defaultPrevented).toBe(true);
+    key({ key: "ArrowUp" });
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(posted.mock.calls.map(([msg]) => msg)).toEqual([
+      { type: "desk:scroll", dy: 80 },
+      { type: "desk:scroll", dy: -80 },
+    ]);
+
+    key({ key: "ArrowDown", altKey: true });
+    expect(onNavigate).toHaveBeenCalledWith("child");
   });
 });

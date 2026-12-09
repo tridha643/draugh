@@ -69,6 +69,25 @@ export const Icon = memo(function Icon({ name, size = 20, filled = false }: { re
   );
 });
 
+/** Icon names a `MorphIcon` can show: any glyph, or the indeterminate `spinner`. */
+export type MorphName = IconName | "spinner";
+
+/**
+ * One slot that swaps between a few contextual icons (Copy → Check, Send → Spinner → Sent). Every icon stays mounted
+ * and stacked, so the outgoing one blurs and shrinks away while the incoming one scales up into the same spot.
+ */
+export const MorphIcon = memo(function MorphIcon({ name, names, size = 20 }: { readonly name: MorphName; readonly names: readonly MorphName[]; readonly size?: number }): ReactElement {
+  return (
+    <span className="icon-morph" style={{ width: size, height: size }} aria-hidden="true">
+      {names.map((n) => (
+        <span key={n} className="icon-morph__item" data-on={n === name || undefined}>
+          {n === "spinner" ? <span className="icon-morph__spinner" /> : <Icon name={n} size={size} />}
+        </span>
+      ))}
+    </span>
+  );
+});
+
 export interface IconButtonProps {
   readonly icon: IconName;
   readonly label: string;

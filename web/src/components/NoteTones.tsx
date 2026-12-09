@@ -17,6 +17,8 @@ export function NoteToneGroup({ value, onPick }: { readonly value: MarkTone | un
           title={TONE_LABELS[t]}
           className="tone-swatch"
           data-tone={t}
+          // Keeps the caret in a note being edited, so its tone changes without ending the edit.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(t)}
         />
       ))}

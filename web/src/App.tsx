@@ -27,10 +27,11 @@ import { Minimap, type MinimapHandle } from "./components/Minimap";
 import { NoteToneBar } from "./components/NoteTones";
 import type { OverflowAction } from "./components/OverflowMenu";
 import { LineageLayer, SelectionOverlay, SnapOverlay, type SelectionOverlayHandle } from "./components/WorldOverlays";
-import { Icon } from "./components/icons";
+import { Icon, MorphIcon } from "./components/icons";
 import type { BoardSnapshot } from "./engine/activity";
 import { edgeAt, edgeBendAt, edgeGeometry, edgePaths, noteAnchor } from "./engine/bindings";
 import { branchCardIds, filterCardIds, findDirectionalCard, orderCards, type NavDirection } from "./engine/cardOrder";
+import { liveDiveId } from "./engine/diveInk";
 import { computeTreeLayout } from "./engine/treeLayout";
 import { noteTargetAt } from "./engine/noteTargets";
 import { applyArrowPrefs, edgeLookFromPrefs, loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
@@ -41,9 +42,12 @@ import {
   findNote,
   leaderPath,
   loadNoteTone,
+  isLocalNoteId,
   markRef,
+  noteEditOutcome,
   noteFollower,
   noteKey,
+  noteSendState,
   noteTargetBounds,
   targetLookup,
   notesInLasso,
@@ -56,9 +60,12 @@ import {
   resolveNotes,
   resizeNote,
   saveNoteTone,
+  sharedNoteTone,
   tabNoteSpot,
   toneField,
+  toneNotes,
   type DragCarry,
+  type NoteCommitVia,
   type NoteResizeEdge,
   type NoteSize,
   type TargetBoard,
@@ -207,9 +214,9 @@ import { CARD_SIZE_POLICY, fitToContent, isAutoFitKind, lockResizedHeights } fro
 import { ImageCard } from "./primitives/ImageCard";
 import { TraceCard } from "./primitives/TraceCard";
 import { ActiveInkOverlay, AgentInkLayer, InkLayer, type ActiveInkOverlayHandle } from "./primitives/InkLayer";
-import { autoGrow, MarkNote, type NoteCommitVia } from "./primitives/MarkNote";
+import { autoGrow, MarkNote } from "./primitives/MarkNote";
 import { parseXUrl, xUrlParts, XPostCard } from "./primitives/XPostCard";
-import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, LineRouting, Mark, MarkTone, Palette, Point, RoughKind, TextFontFamily, Tool } from "./types";
+import type { AgentPrimitive, ArrowStyle, Board, Bounds, Card, CardKind, Edge, Frame, ImageContent, InkPoint, InkShape, LineRouting, Mark, MarkTone, Palette, Point, RoughKind, SectionAnchor, TextFontFamily, Tool } from "./types";
 import { CARD_UNDO_MS, useBoardState } from "./useBoardState";
 
 interface DragCardBinding {
@@ -411,6 +418,8 @@ const IMAGE_MAX_PX = 480;
 const TOAST_MS = 2600;
 /** World height of a card's title row and tools (24px tools over a 10px gap); the selection toolbar sits above it. */
 const CARD_CHROME_PX = 34;
+/** Wait after Deep Dive hands a card its document back before reading where its ink sits on the board. */
+const DIVE_MARK_SETTLE_MS = 320;
 const ENGAGED_HINT = "Interacting with the card · Esc to exit";
 const INSPECT_HINT = "Click an element to pin a note · Esc to cancel";
 const INK_HIT_PX = 6;
@@ -743,10 +752,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
   const [engaged, setEngaged] = useState<string | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
-  const [diveId, setDiveId] = useState<string | null>(null);
+  /** The card Deep Dive was opened on; `diveId` below is this while that card is still on the board. */
+  const [diveTarget, setDiveId] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [focusMark, setFocusMark] = useState<string | null>(null);
+  /** Stable `noteKey` of the sticky note whose text has the caret, so it can be recolored without ending the edit. */
+  const [editingNote, setEditingNote] = useState<string | null>(null);
   /** Stable `noteKey`s of the selected sticky notes, so the selection survives each note's local → server id swap. */
   const [selectedNotes, setSelectedNotes] = useState<ReadonlySet<string>>(NO_NOTES);
   const selectAllRef = useRef<SelectAllSnapshot | null>(null);
@@ -1110,8 +1122,8 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     },
     [state],
   );
-  const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes });
-  live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes };
+  const live = useRef({ tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes, editingNote });
+  live.current = { tool, spaceHeld, selection, engaged, state, viewport, toolLocked, inkSelection, selectedFrame, selectedEdge, selectedNotes, editingNote };
 
   const showToast = useCallback((text: string, action?: ToastAction, ms = TOAST_MS) => {
     if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
@@ -1130,6 +1142,15 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     },
     [],
   );
+
+  // A card deleted while its Deep Dive is open (here, or by an agent over live sync) closes the Deep Dive in the same
+  // render, so the board's keyboard and focus are never left locked behind a modal that has nothing to show.
+  const diveId = liveDiveId(diveTarget, board.cards);
+  useEffect(() => {
+    if (diveTarget === null || diveId !== null) return;
+    setDiveId(null);
+    showToast("That card was deleted — Deep Dive closed");
+  }, [diveTarget, diveId, showToast]);
 
   /** Hand the tool back to Select after a one-shot creation unless tool lock (Q) is on; true when it did. */
   const afterCreate = useCallback((): boolean => {
@@ -2851,16 +2872,21 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     live.current.state.syncNote(id, text);
   }, []);
 
-  /** Blur / Enter / Escape commit; Tab also spawns the next sticky note beside this one (or below when that spot is taken), same tone, focused. */
-  const onNoteCommit = useCallback((id: string, raw: string, via: NoteCommitVia) => {
+  /**
+   * An edit ended. Save, Tab and blur keep the text (an empty unsaved note goes, except on a blur after typing);
+   * Escape puts the last committed text back, or discards a note that never had any. Tab also spawns the next sticky
+   * note beside this one (or below when that spot is taken), same tone, focused.
+   */
+  const onNoteCommit = useCallback((id: string, raw: string, via: NoteCommitVia, touched: boolean) => {
     const s = live.current.state;
     const present = s.present();
     const mark = present.marks.find((m) => m.id === id);
     if (!mark?.note) return;
-    const text = raw.trim();
+    const saved = !isLocalNoteId(id);
+    const outcome = noteEditOutcome({ via, text: raw.trim(), committed: mark.note.text, saved, fresh: !saved || mark.clientKey !== undefined, touched });
     let marks = present.marks;
-    if (!text && id.startsWith("local-")) marks = marks.filter((m) => m.id !== id);
-    else if (text !== mark.note.text) marks = marks.map((m) => (m.id === id && m.note ? { ...m, note: { ...m.note, text } } : m));
+    if (outcome.kind === "discard") marks = saved ? marks.map((m) => (m.id === id ? { ...m, status: "resolved" as const } : m)) : marks.filter((m) => m.id !== id);
+    else if (outcome.text !== mark.note.text) marks = marks.map((m) => (m.id === id && m.note ? { ...m, note: { ...m.note, text: outcome.text } } : m));
     if (via === "tab") {
       const presentTargets = targetLookup(present);
       const at = notePosition(mark, presentTargets);
@@ -2884,18 +2910,34 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       setFocusMark((f) => (f === id ? null : f));
     }
     if (marks !== present.marks) s.commitBoard({ ...present, marks });
+    s.endNoteEdit(id);
+    if (outcome.kind === "discard" && saved) void s.client.resolveMark(id);
   }, []);
 
-  /** Toolbar tone pick on the selected note; it also becomes the default for the next note. */
-  const onSelectedNoteTone = useCallback(
+  const onNoteEditing = useCallback((key: string, editing: boolean) => {
+    setEditingNote((was) => (editing ? key : was === key ? null : was));
+  }, []);
+
+  /** Recolors the note being edited (its caret stays put), else every selected note; the tone also becomes the default for the next note. */
+  const onNoteTonePick = useCallback(
     (tone: MarkTone) => {
       rememberNoteTone(tone);
-      const { selectedNotes: keys, state: s } = live.current;
+      const { selectedNotes: keys, editingNote: editing, state: s } = live.current;
       const present = s.present();
-      const [key] = keys;
-      const id = key === undefined ? undefined : findNote(present.marks, key)?.id;
-      const marks = present.marks.map((m) => (m.id === id && m.note && (m.note.tone ?? "default") !== tone ? { ...m, note: { ...m.note, tone } } : m));
-      if (marks.some((m, i) => m !== present.marks[i])) s.commitBoard({ ...present, marks });
+      const next = toneNotes(present, editing === null ? keys : new Set([editing]), tone);
+      if (next !== present) s.commitBoard(next);
+    },
+    [rememberNoteTone],
+  );
+
+  /** The Note tool's sub-bar sets the tone for new notes, and recolors a note while it is being written. */
+  const onNoteBarTone = useCallback(
+    (tone: MarkTone) => {
+      rememberNoteTone(tone);
+      const { editingNote: editing, state: s } = live.current;
+      const present = s.present();
+      const next = editing === null ? present : toneNotes(present, new Set([editing]), tone);
+      if (next !== present) s.commitBoard(next);
     },
     [rememberNoteTone],
   );
@@ -3029,25 +3071,32 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     }
   }, [showToast]);
 
+  /** Per-note Send: waits for the note's own save, then sends that one mark. An unsaved note sends nothing, never the board. */
   const onSendMark = useCallback(
-    (id: string) => {
+    async (id: string): Promise<boolean> => {
       const s = live.current.state;
-      if (!s.client.online) return showToast("Offline — note stays local until reconnected");
-      void s.submitFeedback({ markIds: [id] }).then((res) => {
-        if (!res) showToast("Couldn’t send note to agent");
-        else showToast(`Sent ${res.markIds[0] ?? id} to agent`);
-      });
+      if (!s.client.online) {
+        showToast("Offline — note stays local until reconnected");
+        return false;
+      }
+      const res = await s.submitFeedback({ markIds: [id] });
+      if (!res) showToast("Couldn’t send note to agent");
+      else if (res.count === 0) showToast("Nothing sent — this note isn’t saved yet");
+      else showToast(`Sent ${res.markIds[0] ?? id} to agent`);
+      return res !== null && res.count > 0;
     },
     [showToast],
   );
 
   const onCopyForAgent = useCallback(
-    (id: string) => {
+    async (id: string): Promise<boolean> => {
       const present = live.current.state.present();
       const mark = findNote(present.marks, id);
-      if (!mark) return;
+      if (!mark) return false;
       const title = present.cards.find((c) => c.id === mark.cardId)?.title ?? null;
-      void writeClipboard(agentPasteBlock(mark, title)).then((ok) => showToast(ok ? "Copied — paste it to your agent" : "Couldn’t copy to clipboard"));
+      const ok = await writeClipboard(agentPasteBlock(mark, title));
+      showToast(ok ? "Copied — paste it to your agent" : "Couldn’t copy to clipboard");
+      return ok;
     },
     [showToast],
   );
@@ -3087,8 +3136,41 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     window.focus();
   }, []);
 
-  const onDiveMark = useCallback((cardId: string, shapes: InkShape[]) => {
-    void live.current.state.client.postRegionMark(penMark(cardId, shapes));
+  /** A Deep Dive pen stroke lands on the board as ink: one undoable step, saved with the canvas. */
+  const onDiveStroke = useCallback((shape: InkShape) => {
+    const s = live.current.state;
+    const present = s.present();
+    s.commitBoard({ ...present, ink: [...present.ink, shape] });
+  }, []);
+
+  const onDiveStrokeAnchor = useCallback((shapeId: string, cardId: string, anchor: SectionAnchor) => {
+    live.current.state.patchShapeAnchor(shapeId, cardId, anchor);
+  }, []);
+
+  const onDiveUndoStroke = useCallback((shapeId: string) => {
+    const s = live.current.state;
+    const present = s.present();
+    if (present.ink.some((sh) => sh.id === shapeId)) s.commitBoard({ ...present, ink: present.ink.filter((sh) => sh.id !== shapeId) });
+  }, []);
+
+  /**
+   * Leaving a card in Deep Dive: the strokes drawn on it go to the agent as one red-pen mark. The mark waits
+   * `DIVE_MARK_SETTLE_MS` so the card's document is back at its board width and each stroke sits where the board shows it.
+   */
+  const onDiveMark = useCallback((cardId: string, shapeIds: readonly string[]) => {
+    const ids = new Set(shapeIds);
+    setTimeout(() => {
+      const s = live.current.state;
+      const present = s.present();
+      if (!present.cards.some((c) => c.id === cardId)) return;
+      const drawn = resolveBoardInk(present.ink, present.cards, anchorLayoutsRef.current, present.frames).ink.filter((sh) => ids.has(sh.id));
+      if (drawn.length === 0) return;
+      void s.client.postRegionMark(penMark(cardId, drawn)).then((markId) => {
+        if (!markId) return;
+        s.tagMarkInk(ids, markId);
+        void s.refresh();
+      });
+    }, DIVE_MARK_SETTLE_MS);
   }, []);
 
   const onZoomIn = useCallback(() => {
@@ -3361,9 +3443,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     w: EDGE_TOOLBAR_GAP_PX * 2,
     h: EDGE_TOOLBAR_GAP_PX * 2,
   };
-  // One note alone gets its own tone / resolve toolbar; several (or notes in a mixed selection) get Delete.
+  // The note being edited, or one note selected alone, gets the tone / resolve toolbar; several get tone and Delete.
   const loneNote = selection.size === 0 && inkSelection.size === 0 && selectedNotes.size === 1 ? [...selectedNotes][0] : undefined;
-  const noteFound = tool === "select" && loneNote !== undefined ? findNote(board.marks, loneNote) : undefined;
+  const editingMark = editingNote === null ? undefined : findNote(board.marks, editingNote);
+  const noteFound = editingMark ?? (tool === "select" && loneNote !== undefined ? findNote(board.marks, loneNote) : undefined);
+  // Resolve and Delete act on the selection, so a note that is only being edited shows its tones alone.
+  const noteActions = editingMark === undefined || loneNote === editingNote;
   const notesOnly = tool === "select" && selection.size === 0 && inkSelection.size === 0 && selectedNotes.size > 1;
   const notesBounds = notesOnly ? unionBounds(openNoteBoxes(board.marks, targets).flatMap((n) => (selectedNotes.has(n.key) ? [n.box] : []))) : null;
   const notesToolbarAnchor = notesBounds && {
@@ -3475,8 +3560,10 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
                 at={at}
                 autoFocus={focusMark === m.id}
                 selected={selectedNotes.has(noteKey(m))}
+                sendState={noteSendState(m, state.sentTexts.get(m.id))}
                 onInput={onNoteInput}
                 onCommit={onNoteCommit}
+                onEditing={onNoteEditing}
                 onResolve={onResolve}
                 onCopyForAgent={onCopyForAgent}
                 onSend={state.readonly ? undefined : onSendMark}
@@ -3497,7 +3584,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         <LaserOverlay ref={laserRef} />
       </div>
       <div className="rig-tb-host" hidden={state.readonly}>
-        {toolbarAnchor && (
+        {toolbarAnchor && !editingMark && (
           <SelectionToolbar
             anchor={toolbarAnchor}
             viewport={viewport}
@@ -3515,7 +3602,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
             onArrowStyle={onArrowStyle}
           />
         )}
-        {!toolbarAnchor && noteToolbarAnchor && noteSel && (
+        {(!toolbarAnchor || editingMark) && noteToolbarAnchor && noteSel && (
           <SelectionToolbar
             anchor={noteToolbarAnchor}
             viewport={viewport}
@@ -3523,14 +3610,22 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
             cardCount={0}
             shapes={NO_SHAPES}
             note={{ tone: noteSel.note?.tone ?? "default" }}
-            onNoteTone={onSelectedNoteTone}
-            onResolve={onResolveSelectedNote}
-            onDelete={deleteSelection}
+            onNoteTone={onNoteTonePick}
+            onResolve={noteActions ? onResolveSelectedNote : undefined}
+            onDelete={noteActions ? deleteSelection : undefined}
           />
         )}
         {!toolbarAnchor && !noteToolbarAnchor && notesToolbarAnchor && (
-          // Delete-only toolbar for several selected notes (the `frame` mode shows just Delete).
-          <SelectionToolbar anchor={notesToolbarAnchor} viewport={viewport} interacting={interacting} cardCount={0} shapes={NO_SHAPES} frame onDelete={deleteSelection} />
+          <SelectionToolbar
+            anchor={notesToolbarAnchor}
+            viewport={viewport}
+            interacting={interacting}
+            cardCount={0}
+            shapes={NO_SHAPES}
+            note={{ tone: sharedNoteTone(board.marks, selectedNotes) }}
+            onNoteTone={onNoteTonePick}
+            onDelete={deleteSelection}
+          />
         )}
         {!toolbarAnchor && !noteToolbarAnchor && !notesToolbarAnchor && edgeToolbarAnchor && edgeSel && (
           <SelectionToolbar
@@ -3565,7 +3660,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           for (const v of videos) void insertVideo(v.file, v.mimeType);
         }}
       />
-      {tool === "note" && <NoteToneBar tone={noteTone} onTone={rememberNoteTone} />}
+      {tool === "note" && <NoteToneBar tone={noteTone} onTone={onNoteBarTone} />}
       {!state.readonly && unsubmittedMarks.length > 0 && (
         <button
           type="button"
@@ -3579,7 +3674,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => void onSubmitReview()}
         >
-          {sendingReview ? <span className="send-agent-btn__spinner" aria-hidden="true" /> : <Icon name="send" size={14} />}
+          <MorphIcon name={sendingReview ? "spinner" : "send"} names={["send", "spinner"]} size={14} />
           <span>{sendingReview ? "Sending…" : "Send to agent"}</span>
           {/* Keyed by the count so each new note replays the badge bump. */}
           <span key={unsubmittedMarks.length} className="send-agent-btn__count">
@@ -3693,6 +3788,9 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
             client={client}
             onNavigate={onNavigateDive}
             onClose={onCloseDive}
+            onStroke={onDiveStroke}
+            onStrokeAnchor={onDiveStrokeAnchor}
+            onUndoStroke={onDiveUndoStroke}
             onMark={onDiveMark}
             onPrompt={onCardPrompt}
             onNotify={onNotify}
