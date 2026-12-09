@@ -178,10 +178,8 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
   const target = yield* resolveTarget(req.target, req.anchor);
   const anchor = yield* resolveAnchor(target, req);
   const store = yield* GitBoardStore;
-  const id = yield* store.nextMarkId();
   const createdAt = yield* nowIso;
-  const saved = yield* store.saveMark({
-    id,
+  const saved = yield* store.createMark({
     author: caller.instance,
     authorKind: caller.kind,
     status: "open",

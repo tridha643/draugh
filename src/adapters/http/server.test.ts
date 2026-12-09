@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -32,7 +32,14 @@ import { kitSummaries } from "./surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
-import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions } from "./server.ts";
+import {
+  createDeskHttpServer,
+  formatSseFrame,
+  formatWsFrame,
+  pumpEvents,
+  type DeskHttpServer,
+  type DeskHttpServerOptions,
+} from "./server.ts";
 
 const SANDBOX_ORIGIN = "http://127.0.0.1:4243";
 const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
@@ -1565,6 +1572,7 @@ describe("adapters/http/server assets and static UI", () => {
     expect((await call(base, "/assets/missing.js")).status).toBe(404);
     expect((await call(base, "/", { method: "POST" })).status).toBe(404);
     expect(await rawFrom(desk.server, "127.0.0.1", "/assets/..%2F..%2Fetc%2Fpasswd")).toMatch(/^HTTP\/1\.1 404 /);
+    expect(await rawFrom(desk.server, "127.0.0.1", "/../etc/passwd")).toMatch(/^HTTP\/1\.1 404 /);
   });
 
   it("serves brotli/gzip static assets with Vary: Accept-Encoding and skips binary files", async () => {
@@ -2576,5 +2584,185 @@ describe("adapters/http/server security hardening", () => {
     expect(capped.status).toBe(503);
     expect(capped.headers.get("retry-after")).toBe("60");
     expect(capped.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("streams /a/:id with immutable ETag and 304 Not Modified, and caches immutable /assets/* without re-statting", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-perf-http-"));
+    const webDir = join(dir, "web");
+    const assetsDir = join(dir, "assets");
+    mkdirSync(join(webDir, "assets"), { recursive: true });
+    mkdirSync(assetsDir, { recursive: true });
+    writeFileSync(join(webDir, "index.html"), "<title>v1</title>");
+    writeFileSync(join(webDir, "assets", "bundle-abc123.js"), "export const v = 1;\n".repeat(30));
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9, 8, 7, 6]);
+    writeFileSync(join(assetsDir, "shot.png"), pngBytes);
+
+    const { base } = await harness({ webDistDir: webDir, assetsDir });
+
+    // /a/:id returns ETag, private immutable Cache-Control, streams bytes, and answers 304 on weak/listed If-None-Match.
+    const first = await call(base, "/a/shot.png");
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    const assetEtag = first.headers.get("etag");
+    expect(assetEtag).toBe('"shot.png-12"');
+    expect(Buffer.from(await first.arrayBuffer()).equals(pngBytes)).toBe(true);
+
+    const notModAsset = await call(base, "/a/shot.png", {
+      headers: { "if-none-match": `"other", W/${String(assetEtag)}` },
+    });
+    expect(notModAsset.status).toBe(304);
+    expect(notModAsset.headers.get("etag")).toBe(assetEtag);
+    expect(notModAsset.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    expect(await notModAsset.text()).toBe("");
+
+    // /assets/* sets public immutable Cache-Control, handles weak comma-separated If-None-Match, and skips stat() on hits.
+    const bundle = await call(base, "/assets/bundle-abc123.js");
+    expect(bundle.status).toBe(200);
+    expect(bundle.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    const bundleEtag = bundle.headers.get("etag") ?? "";
+    expect(bundleEtag).toMatch(/^W\/"/);
+    const strongForm = bundleEtag.slice(2);
+    const notModBundle = await call(base, "/assets/bundle-abc123.js", {
+      headers: { "if-none-match": `"miss", ${strongForm}` },
+    });
+    expect(notModBundle.status).toBe(304);
+    expect(notModBundle.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+
+    // Removing the hashed asset on disk still serves the cached immutable entry without statting disk.
+    rmSync(join(webDir, "assets", "bundle-abc123.js"));
+    const cachedBundle = await call(base, "/assets/bundle-abc123.js");
+    expect(cachedBundle.status).toBe(200);
+    expect(await cachedBundle.text()).toContain("export const v = 1;");
+
+    // index.html is NOT immutable and does not set public immutable Cache-Control.
+    const index = await call(base, "/");
+    expect(index.headers.get("cache-control")).toBeNull();
+    expect(await index.text()).toBe("<title>v1</title>");
+    writeFileSync(join(webDir, "index.html"), "<title>v2-updated</title>");
+    expect(await (await call(base, "/")).text()).toBe("<title>v2-updated</title>");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("negotiates br and gzip on GET /v1/board and shares serialized SSE and WS frames per event", async () => {
+    const { base } = await harness({ cards: [makeCard("hero", { title: "Hero ".repeat(40) })] });
+    const rawGet = (path: string, headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>(
+        (done, fail) => {
+          const req = httpRequest(`${base}${path}`, { method: "GET", headers }, (res) => {
+            const chunks: Array<Buffer> = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () =>
+              done({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }),
+            );
+          });
+          req.on("error", fail);
+          req.end();
+        },
+      );
+
+    const br = await rawGet("/v1/board", { "accept-encoding": "gzip, br" });
+    expect(br.status).toBe(200);
+    expect(br.headers["content-encoding"]).toBe("br");
+    expect(br.headers["vary"]).toBe("Accept-Encoding");
+    expect(JSON.parse(brotliDecompressSync(br.body).toString("utf8"))).toMatchObject({ seq: 1 });
+
+    const gz = await rawGet("/v1/board", { "accept-encoding": "gzip" });
+    expect(gz.status).toBe(200);
+    expect(gz.headers["content-encoding"]).toBe("gzip");
+    expect(JSON.parse(gunzipSync(gz.body).toString("utf8"))).toMatchObject({ seq: 1 });
+
+    const notMod = await rawGet("/v1/board", {
+      "accept-encoding": "br",
+      "if-none-match": String(br.headers["etag"]),
+    });
+    expect(notMod.status).toBe(304);
+    expect(notMod.headers["content-encoding"]).toBeUndefined();
+    expect(notMod.headers["vary"]).toBe("Accept-Encoding");
+
+    const ev = makeEvent(7);
+    const sse1 = formatSseFrame(ev);
+    const sse2 = formatSseFrame(ev);
+    expect(sse1).toBe(sse2);
+    expect(sse1.toString("utf8")).toContain("id: 7\nevent: card.written\n");
+    const ws1 = formatWsFrame(ev);
+    const ws2 = formatWsFrame(ev);
+    expect(ws1).toBe(ws2);
+    expect(ws1.toString("utf8")).toContain('"seq":7');
+
+    const ephemeral = makeEvent(0, { type: "workspace.updated" });
+    expect(formatSseFrame(ephemeral).toString("utf8")).not.toContain("id: ");
+  });
+
+  it("stops pumping immediately on close without writing late events or calling return twice", async () => {
+    let closeListener!: () => void;
+    let resolvePending!: (result: IteratorResult<ReturnType<typeof makeEvent>>) => void;
+    let returnCalls = 0;
+    const written: Array<number> = [];
+    const caller = { kind: "human" as const, instance: iid("tri@mac"), scopes: new Set<Scope>(["read"]) };
+    const pumping = pumpEvents({
+      handlers: {
+        subscribeEvents: () => ({
+          [Symbol.asyncIterator]: () => {
+            let calls = 0;
+            return {
+              next: () => {
+                calls += 1;
+                if (calls === 1) return Promise.resolve({ done: false, value: makeEvent(1) });
+                return new Promise((resolve) => {
+                  resolvePending = resolve;
+                });
+              },
+              return: () => {
+                returnCalls += 1;
+                return Promise.resolve({ done: true, value: undefined });
+              },
+            };
+          },
+        }),
+      },
+      caller,
+      since: 0,
+      write: (event) => written.push(event.seq),
+      onClose: (listener) => {
+        closeListener = listener;
+      },
+    });
+
+    await expect.poll(() => written).toEqual([1]);
+    closeListener();
+    await pumping;
+    expect(returnCalls).toBe(1);
+
+    // Late event arriving after close is ignored and never calls return() a second time.
+    resolvePending({ done: false, value: makeEvent(2) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(written).toEqual([1]);
+    expect(returnCalls).toBe(1);
+
+    // A finite stream stops on { done: true } without invoking write(undefined).
+    const finiteWritten: Array<unknown> = [];
+    await pumpEvents({
+      handlers: {
+        subscribeEvents: () => ({
+          [Symbol.asyncIterator]: () => {
+            let step = 0;
+            return {
+              next: () => {
+                step += 1;
+                return Promise.resolve(
+                  step === 1 ? { done: false, value: makeEvent(9) } : { done: true, value: undefined },
+                );
+              },
+            };
+          },
+        }),
+      },
+      caller,
+      since: 0,
+      write: (event) => finiteWritten.push(event),
+      onClose: () => undefined,
+    });
+    expect(finiteWritten).toEqual([makeEvent(9)]);
   });
 });

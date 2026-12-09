@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
@@ -139,6 +139,52 @@ interface StoreState {
   readonly marksById: ReadonlyMap<MarkId, MarkRecord>;
   readonly idempotency: IdempotencyFile;
 }
+
+const GIT_ARGS_PREFIX = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] as const;
+
+const parseBatchBlob = (
+  raw: Buffer,
+  offset: number,
+): { readonly content: string; readonly nextOffset: number } | null => {
+  const nl = raw.indexOf(0x0a, offset);
+  if (nl < offset) return null;
+  const parts = raw.subarray(offset, nl).toString("utf8").split(" ");
+  if (parts.length !== 3 || parts[1] !== "blob") return null;
+  const size = Number(parts[2]);
+  const start = nl + 1;
+  const end = start + size;
+  if (!Number.isSafeInteger(size) || size < 0 || end + 1 > raw.length) return null;
+  return { content: raw.subarray(start, end).toString("utf8"), nextOffset: end + 1 };
+};
+
+/** Parses `git cat-file --batch` stdout for `count` expected blob entries. */
+export const parseCatFileBatch = (raw: Buffer, count: number): ReadonlyArray<string> | null => {
+  const out: Array<string> = [];
+  let offset = 0;
+  while (offset < raw.length) {
+    const entry = parseBatchBlob(raw, offset);
+    if (entry === null) return null;
+    out.push(entry.content);
+    offset = entry.nextOffset;
+  }
+  return out.length === count ? out : null;
+};
+
+/** Reads all requested `<sha>:<path>` blobs in one `git cat-file --batch` subprocess. */
+const readGitBlobsBatch = (boardDir: string, specs: ReadonlyArray<string>): Promise<ReadonlyArray<string>> =>
+  new Promise((resolveBatch, rejectBatch) => {
+    const child = spawn("git", ["-C", boardDir, ...GIT_ARGS_PREFIX, "cat-file", "--batch"], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    const chunks: Array<Buffer> = [];
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.once("close", (code) => {
+      const parsed = code === 0 ? parseCatFileBatch(Buffer.concat(chunks), specs.length) : null;
+      if (parsed === null) rejectBatch(new Error());
+      else resolveBatch(parsed);
+    });
+    child.stdin.end(`${specs.join("\n")}\n`);
+  });
 
 const internal = (message: string) => (cause: unknown) => new InternalError({ message, cause });
 
@@ -372,11 +418,9 @@ export const makeGitBoardStore = (
       Effect.tryPromise({
         try: async () =>
           (
-            await execFileAsync(
-              "git",
-              ["-C", boardDir, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args],
-              { maxBuffer: 64 * 1024 * 1024 },
-            )
+            await execFileAsync("git", ["-C", boardDir, ...GIT_ARGS_PREFIX, ...args], {
+              maxBuffer: 64 * 1024 * 1024,
+            })
           ).stdout,
         catch: internal(`git ${args[0] ?? ""} failed`),
       });
@@ -436,13 +480,13 @@ export const makeGitBoardStore = (
       );
 
     const writeDeltaFiles = async (delta: CommitDelta): Promise<void> => {
-      for (const file of delta.writtenCards ?? []) {
-        await writeAtomicAsync(boardDir, join(boardDir, file.path), file.content);
-      }
-      await writeJsonPretty(boardDir, boardPath, delta.board);
-      for (const path of delta.removedPaths ?? []) {
-        await rm(join(boardDir, path), { force: true });
-      }
+      await Promise.all(
+        (delta.writtenCards ?? []).map((file) => writeAtomicAsync(boardDir, join(boardDir, file.path), file.content)),
+      );
+      await Promise.all([
+        writeJsonPretty(boardDir, boardPath, delta.board),
+        ...(delta.removedPaths ?? []).map((path) => rm(join(boardDir, path), { force: true })),
+      ]);
     };
 
     const runGitCommit = (
@@ -460,10 +504,11 @@ export const makeGitBoardStore = (
         "-m",
         message,
       ];
-      if (state.head !== null && removedPaths.length === 0 && changedPaths.every((p) => trackedPaths.has(p))) {
-        return git(...commitArgs, "--", ...changedPaths).pipe(Effect.asVoid);
+      const allPaths = [...changedPaths, ...removedPaths];
+      if (allPaths.every((p) => trackedPaths.has(p))) {
+        return git(...commitArgs, "--", ...allPaths).pipe(Effect.asVoid);
       }
-      const addArgs = state.head === null ? ["add", "-A"] : ["add", "-A", "--", ...changedPaths, ...removedPaths];
+      const addArgs = state.head === null ? ["add", "-A"] : ["add", "-A", "--", ...allPaths];
       return git(...addArgs).pipe(Effect.andThen(git(...commitArgs)), Effect.asVoid);
     };
 
@@ -515,6 +560,10 @@ export const makeGitBoardStore = (
             currentBaseVersion: state.cardsById.get(prior.card.id)?.baseVersion ?? null,
           }),
         );
+      }
+      const current = state.cardsById.get(prior.card.id);
+      if (current !== undefined && current.baseVersion === prior.card.baseVersion) {
+        return Effect.succeed(toRecord(prior.card, current.content));
       }
       return git("show", "--end-of-options", `${prior.sha}:${cardPath(prior.card)}`).pipe(
         Effect.map((content) => toRecord(prior.card, content)),
@@ -709,6 +758,24 @@ export const makeGitBoardStore = (
       );
     };
 
+    const createMarkLocked = (mark: Omit<MarkRecord, "id" | "seq">): Effect.Effect<MarkRecord, InternalError> => {
+      const markCounter = state.board.markCounter + 1;
+      const seq = state.board.seq + 1;
+      const saved: MarkRecord = { ...mark, id: decodeMarkId(`m${markCounter}`), seq };
+      const marksById = new Map(state.marksById).set(saved.id, saved);
+      const board: BoardFile = {
+        ...state.board,
+        seq,
+        markCounter,
+        marks: [...state.board.marks, saved],
+      };
+      return commit(
+        { board, contents: state.contents, cardsById: state.cardsById, marksById },
+        `mark ${saved.id}`,
+        mark.author,
+      ).pipe(Effect.as(saved));
+    };
+
     const saveMarkLocked = (mark: Omit<MarkRecord, "seq">): Effect.Effect<MarkRecord, InternalError> => {
       const seq = state.board.seq + 1;
       const saved: MarkRecord = { ...mark, seq };
@@ -838,7 +905,7 @@ export const makeGitBoardStore = (
       );
     };
 
-    /** `board.json` and every card file it lists, as committed at `sha`. */
+    /** `board.json` and every card file it lists, as committed at `sha`, batched into one `cat-file` spawn. */
     const readSnapshotAt = (sha: string) =>
       Effect.gen(function* () {
         const text = yield* git("show", "--end-of-options", `${sha}:board.json`);
@@ -846,9 +913,17 @@ export const makeGitBoardStore = (
           try: () => decodeBoardFile(text),
           catch: internal("cannot decode board.json"),
         });
-        const files = yield* Effect.forEach(board.cards, (card) =>
-          Effect.map(git("show", "--end-of-options", `${sha}:${cardPath(card)}`), (content) => ({ card, content })),
-        );
+        if (board.cards.length === 0) return { board, files: [] as const };
+        const specs = board.cards.map((card) => `${sha}:${cardPath(card)}`);
+        const bodies = yield* Effect.tryPromise({
+          try: () => readGitBlobsBatch(boardDir, specs),
+          catch: internal("git cat-file failed"),
+        });
+        const files: Array<{ readonly card: StoredCard; readonly content: string }> = [];
+        for (const [i, card] of board.cards.entries()) {
+          const content = bodies[i];
+          if (content !== undefined) files.push({ card, content });
+        }
         return { board, files };
       });
 
@@ -864,12 +939,18 @@ export const makeGitBoardStore = (
       };
       const contents = new Map(files.map(({ card, content }) => [card.id, content]));
       const kept = new Set(board.cards.map(cardPath));
+      const writtenCards = files.flatMap(({ card, content }) => {
+        const current = state.cardsById.get(card.id);
+        return current !== undefined && current.kind === card.kind && current.content === content
+          ? []
+          : [{ path: cardPath(card), content }];
+      });
       return {
         board,
         contents,
         cardsById: buildCardsIndex(board.cards, contents),
         marksById: buildMarksIndex(board.marks),
-        writtenCards: files.map(({ card, content }) => ({ path: cardPath(card), content })),
+        writtenCards,
         removedPaths: state.board.cards.map(cardPath).filter((path) => !kept.has(path)),
       };
     };
@@ -915,8 +996,8 @@ export const makeGitBoardStore = (
     };
 
     return {
-      /** Queued behind in-flight writes, so a reload right after a save (a `keepalive` flush) reads that save. */
-      snapshot: () => serialized(Effect.sync(snapshot)),
+      /** Lock-free read of the latest committed state; never blocks behind an in-flight git commit. */
+      snapshot: () => Effect.sync(snapshot),
       getCard: (id) => Effect.sync(() => state.cardsById.get(id) ?? null),
       commitCard: (input) => serialized(Effect.suspend(() => commitCardLocked(input))),
       placeCard: (id, patch, author) => serialized(Effect.suspend(() => placeLocked(id, patch, author))),
@@ -927,6 +1008,7 @@ export const makeGitBoardStore = (
       revertCard: (input) => serialized(Effect.suspend(() => revertLocked(input))),
       boardHistory: (limit) => serialized(Effect.suspend(() => boardHistory(limit))),
       restoreBoard: (targetSha, author) => serialized(Effect.suspend(() => restoreLocked(targetSha, author))),
+      createMark: (mark) => serialized(Effect.suspend(() => createMarkLocked(mark))),
       saveMark: (mark) => serialized(Effect.suspend(() => saveMarkLocked(mark))),
       submitMarks: (ids, submittedAt, author) =>
         serialized(Effect.suspend(() => submitMarksLocked(ids, submittedAt, author))),

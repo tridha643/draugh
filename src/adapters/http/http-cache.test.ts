@@ -8,7 +8,7 @@ import {
   isCompressibleExt,
   preferredEncoding,
   strongEtag,
-  type ContentEncoding,
+  type EncodedCache,
 } from "./http-cache.ts";
 
 const sized = (maxEntries: number, maxBytes: number) =>
@@ -73,7 +73,7 @@ describe("adapters/http/http-cache strongEtag", () => {
 });
 
 describe("adapters/http/http-cache etagMatches", () => {
-  it("matches any listed tag with weak comparison, or *", () => {
+  it("matches any listed tag with weak comparison (including weak target ETags), or *", () => {
     const etag = '"abc"';
     expect(etagMatches(null, etag)).toBe(false);
     expect(etagMatches('"abc"', etag)).toBe(true);
@@ -82,6 +82,12 @@ describe("adapters/http/http-cache etagMatches", () => {
     expect(etagMatches("*", etag)).toBe(true);
     expect(etagMatches('"abd"', etag)).toBe(false);
     expect(etagMatches('X/"abc"', etag)).toBe(false);
+    const weak = 'W/"100-12345"';
+    expect(etagMatches('W/"100-12345"', weak)).toBe(true);
+    expect(etagMatches('"100-12345"', weak)).toBe(true);
+    expect(etagMatches('"other", W/"100-12345"', weak)).toBe(true);
+    expect(etagMatches('"other", "100-12345"', weak)).toBe(true);
+    expect(etagMatches('W/"100-99999"', weak)).toBe(false);
   });
 });
 
@@ -107,13 +113,11 @@ describe("adapters/http/http-cache static compression", () => {
     expect(preferredEncoding("identity, deflate, x-gzip")).toBeNull();
   });
 
-  it("compresses and memoizes buffers independently per encoding", () => {
+  it("compresses asynchronously and memoizes buffers independently per encoding", async () => {
     const raw = Buffer.from("export const desk = 'draugh';\n".repeat(40), "utf8");
-    const encoded: Partial<Record<ContentEncoding, Buffer>> = {};
-    const br1 = compressCached(raw, "br", encoded);
-    const br2 = compressCached(raw, "br", encoded);
-    const gz1 = compressCached(raw, "gzip", encoded);
-    const gz2 = compressCached(raw, "gzip", encoded);
+    const encoded: EncodedCache = {};
+    const [br1, br2] = await Promise.all([compressCached(raw, "br", encoded), compressCached(raw, "br", encoded)]);
+    const [gz1, gz2] = await Promise.all([compressCached(raw, "gzip", encoded), compressCached(raw, "gzip", encoded)]);
     expect(br1).toBe(br2);
     expect(gz1).toBe(gz2);
     expect(br1.byteLength).toBeLessThan(raw.byteLength);

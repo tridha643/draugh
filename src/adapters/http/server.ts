@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
   AGENT_SETUP_MARKDOWN,
@@ -109,6 +110,7 @@ import {
   strongEtag,
   type CacheStatus,
   type ContentEncoding,
+  type EncodedCache,
   type LruCache,
   type LruLimits,
 } from "./http-cache.ts";
@@ -204,7 +206,8 @@ interface StaticCacheEntry {
   readonly etag: string;
   readonly mime: string;
   readonly compressible: boolean;
-  readonly encoded: Partial<Record<ContentEncoding, Buffer>>;
+  readonly immutable: boolean;
+  readonly encoded: EncodedCache;
 }
 
 /** One board's serialized `GET /v1/board` body, valid while the store hands back the same `view` and tokens stay fresh. */
@@ -213,6 +216,7 @@ interface BoardSnapshotEntry {
   readonly body: Buffer;
   readonly etag: string;
   readonly expiresAt: number;
+  readonly encoded: EncodedCache;
 }
 
 /** Write and read-only variants of up to 32 boards, capped at 32 MiB of JSON. */
@@ -666,7 +670,7 @@ const boardSnapshot = (
     activeRenderSigner(opts) === undefined
       ? Number.POSITIVE_INFINITY
       : now + Math.floor((opts.renderTokenTtlMs ?? DEFAULT_RENDER_TOKEN_TTL_MS) / 2);
-  const entry: BoardSnapshotEntry = { view, body, etag: strongEtag(body), expiresAt };
+  const entry: BoardSnapshotEntry = { view, body, etag: strongEtag(body), expiresAt, encoded: {} };
   caches.boards.set(key, entry);
   return [entry, "miss"];
 };
@@ -684,13 +688,20 @@ const board = async (ctx: AuthedCtx): Promise<void> => {
   const readonly = !caller.scopes.has("write");
   if (query.since !== undefined) return sendJson(res, 200, webBoard(view, opts, boardId, readonly));
   const [snapshot, status] = boardSnapshot(ctx, view, readonly);
-  const headers = { ETag: snapshot.etag, "Cache-Control": BOARD_CACHE_CONTROL, "X-Desk-Cache": status };
+  const headers = {
+    ETag: snapshot.etag,
+    "Cache-Control": BOARD_CACHE_CONTROL,
+    "X-Desk-Cache": status,
+    Vary: "Accept-Encoding",
+  };
   if (etagMatches(headerValue(req, "if-none-match"), snapshot.etag)) {
     res.writeHead(304, { ...DEFAULT_SECURITY_HEADERS, ...headers });
     res.end();
     return;
   }
-  sendJsonRaw(res, 200, snapshot.body, headers);
+  const encoding = preferredEncoding(headerValue(req, "accept-encoding"));
+  const body = encoding === null ? snapshot.body : await compressCached(snapshot.body, encoding, snapshot.encoded);
+  sendJsonRaw(res, 200, body, encoding === null ? headers : { ...headers, "Content-Encoding": encoding });
 };
 
 const cardDetailJsonCache = new WeakMap<CardDetailView, Buffer>();
@@ -920,9 +931,29 @@ const deleteBoard = async (ctx: AuthedCtx): Promise<void> =>
 
 // ── SSE ─────────────────────────────────────────────────────────────────────
 
+const sseFrameCache = new WeakMap<DeskEvent, Buffer>();
+const wsFrameCache = new WeakMap<DeskEvent, Buffer>();
+
 /** `seq: 0` events (`workspace.updated`) carry no `id:` so they never rewind the board's `Last-Event-ID`. */
-const formatSse = (event: DeskEvent): string =>
-  `${event.seq === 0 ? "" : `id: ${event.seq}\n`}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+export const formatSseFrame = (event: DeskEvent): Buffer => {
+  const cached = sseFrameCache.get(event);
+  if (cached !== undefined) return cached;
+  const frame = Buffer.from(
+    `${event.seq === 0 ? "" : `id: ${event.seq}\n`}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+    "utf8",
+  );
+  sseFrameCache.set(event, frame);
+  return frame;
+};
+
+/** Shared RFC 6455 text frame for one broadcast event, serialized once across every WS subscriber. */
+export const formatWsFrame = (event: DeskEvent): Buffer => {
+  const cached = wsFrameCache.get(event);
+  if (cached !== undefined) return cached;
+  const frame = textFrame(JSON.stringify(event));
+  wsFrameCache.set(event, frame);
+  return frame;
+};
 
 /** `Last-Event-ID` (set by EventSource on reconnect) wins over a stale `?since=` when it is newer. */
 const streamSince = (ctx: Pick<RequestCtx, "url" | "req">): number => {
@@ -930,36 +961,46 @@ const streamSince = (ctx: Pick<RequestCtx, "url" | "req">): number => {
   return Math.max(nonNegativeInt(querySince), nonNegativeInt(headerValue(ctx.req, "last-event-id")));
 };
 
-const STREAM_DONE: IteratorReturnResult<undefined> = { done: true, value: undefined };
-
 /** One live feed (SSE or WebSocket): what it subscribes to and how it writes each event. */
-interface LiveFeed {
-  readonly handlers: DeskApiHandlers;
+export interface LiveFeed {
+  readonly handlers: Pick<DeskApiHandlers, "subscribeEvents">;
   readonly caller: Caller;
   readonly since: number;
   readonly write: (event: DeskEvent) => void;
-  readonly closed: Promise<IteratorReturnResult<undefined>>;
+  readonly onClose: (listener: () => void) => void;
 }
 
-const pumpEvents = async (feed: LiveFeed): Promise<void> => {
-  const events = feed.handlers
-    .subscribeEvents(feed.since, feed.caller, { includeSelf: feed.caller.kind === "human" })
-    [Symbol.asyncIterator]();
-  try {
-    for (;;) {
-      const next = await Promise.race([events.next().catch(() => STREAM_DONE), feed.closed]);
-      if (next.done === true) return;
-      feed.write(next.value);
-    }
-  } finally {
-    Promise.resolve(events.return?.()).catch(() => undefined);
-  }
-};
+export const pumpEvents = (feed: LiveFeed): Promise<void> =>
+  new Promise((done) => {
+    const events = feed.handlers
+      .subscribeEvents(feed.since, feed.caller, { includeSelf: feed.caller.kind === "human" })
+      [Symbol.asyncIterator]();
+    let stopped = false;
+    const stop = (): void => {
+      if (stopped) return;
+      stopped = true;
+      Promise.resolve(events.return?.()).catch(() => undefined);
+      done();
+    };
+    feed.onClose(stop);
+    void (async () => {
+      try {
+        for (;;) {
+          const next = await events.next();
+          if (stopped || next.done === true) break;
+          feed.write(next.value);
+        }
+      } catch {
+        // Stream errored; finally closes the subscription.
+      } finally {
+        stop();
+      }
+    })();
+  });
 
 const stream = async (ctx: AuthedCtx): Promise<void> => {
   rejectCrossOriginStream(ctx.req, ctx.opts.allowedOrigins, "cross-origin event streams are not accepted");
   const release = ctx.gate.acquire();
-  const closed = new Promise<IteratorReturnResult<undefined>>((done) => ctx.res.on("close", () => done(STREAM_DONE)));
   ctx.res.writeHead(200, {
     ...DEFAULT_SECURITY_HEADERS,
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -974,8 +1015,10 @@ const stream = async (ctx: AuthedCtx): Promise<void> => {
       handlers: ctx.handlers,
       caller: ctx.caller,
       since: streamSince(ctx),
-      write: (event) => ctx.res.write(formatSse(event)),
-      closed,
+      write: (event) => ctx.res.write(formatSseFrame(event)),
+      onClose: (listener) => {
+        ctx.res.once("close", listener);
+      },
     });
   } finally {
     clearInterval(heartbeat);
@@ -996,7 +1039,6 @@ interface UpgradeCtx extends Pick<RequestCtx, "req" | "url" | "opts" | "gate"> {
 /** Same JSON events as `/v1/stream`, one text frame each, with ping frames as the heartbeat. */
 const pumpSocket = async (ctx: UpgradeCtx, handlers: DeskApiHandlers, caller: Caller): Promise<void> => {
   const { socket } = ctx;
-  const closed = new Promise<IteratorReturnResult<undefined>>((done) => socket.once("close", () => done(STREAM_DONE)));
   socket.on("data", (chunk: Buffer) => {
     if (isCloseFrame(chunk)) socket.end(CLOSE_FRAME);
   });
@@ -1006,8 +1048,10 @@ const pumpSocket = async (ctx: UpgradeCtx, handlers: DeskApiHandlers, caller: Ca
       handlers,
       caller,
       since: streamSince(ctx),
-      write: (event) => socket.write(textFrame(JSON.stringify(event))),
-      closed,
+      write: (event) => socket.write(formatWsFrame(event)),
+      onClose: (listener) => {
+        socket.once("close", listener);
+      },
     });
   } finally {
     clearInterval(heartbeat);
@@ -1110,6 +1154,30 @@ const putStaticCache = (
 const staticFileBytes = (raw: Buffer, name: string, basePath: string): Buffer =>
   name === "index.html" && basePath !== "" ? Buffer.from(withBasePath(raw.toString("utf8"), basePath), "utf8") : raw;
 
+const readStaticEntry = async (
+  path: string,
+  name: string,
+  basePath: string,
+  immutable: boolean,
+  existing: StaticCacheEntry | undefined,
+): Promise<StaticCacheEntry | null> => {
+  const info = await stat(path).catch(() => null);
+  if (info === null || !info.isFile()) return null;
+  if (existing !== undefined && existing.mtimeMs === info.mtimeMs && existing.size === info.size) return existing;
+  const bytes = await readFile(path).catch(() => null);
+  if (bytes === null) return null;
+  return {
+    bytes: staticFileBytes(bytes, name, basePath),
+    mtimeMs: info.mtimeMs,
+    size: info.size,
+    etag: `W/"${info.size}-${Math.trunc(info.mtimeMs)}"`,
+    mime: mimeOf(name),
+    compressible: isCompressibleExt(extname(name)),
+    immutable,
+    encoded: {},
+  };
+};
+
 const loadStaticCached = async (
   root: string,
   name: string,
@@ -1118,21 +1186,12 @@ const loadStaticCached = async (
 ): Promise<StaticCacheEntry | null> => {
   const path = resolveWithin(root, name);
   if (path === null) return null;
-  const info = await stat(path).catch(() => null);
-  if (info === null || !info.isFile()) return null;
+  const immutable = name.startsWith("assets/");
   const existing = cache.get(path);
-  if (existing !== undefined && existing.mtimeMs === info.mtimeMs && existing.size === info.size) return existing;
-  const bytes = await readFile(path).catch(() => null);
-  if (bytes === null) return null;
-  return putStaticCache(cache, path, {
-    bytes: staticFileBytes(bytes, name, basePath),
-    mtimeMs: info.mtimeMs,
-    size: info.size,
-    etag: `W/"${info.size}-${Math.trunc(info.mtimeMs)}"`,
-    mime: mimeOf(name),
-    compressible: isCompressibleExt(extname(name)),
-    encoded: {},
-  });
+  if (immutable && existing !== undefined) return existing;
+  const loaded = await readStaticEntry(path, name, basePath, immutable, existing);
+  if (loaded === null) return null;
+  return loaded === existing ? existing : putStaticCache(cache, path, loaded);
 };
 
 const BYTE_RANGE_RE = /^bytes=(\d*)-(\d*)$/;
@@ -1152,33 +1211,64 @@ const parseByteRange = (raw: string, total: number): ByteRange | null => {
   return start <= end ? { start, end } : null;
 };
 
+const IMMUTABLE_PRIVATE_CACHE = "private, max-age=31536000, immutable";
+const IMMUTABLE_PUBLIC_CACHE = "public, max-age=31536000, immutable";
+
+const sendStreamed = async (
+  res: ServerResponse,
+  status: number,
+  contentType: string,
+  contentLength: number,
+  headers: Headers,
+  source: NodeJS.ReadableStream,
+): Promise<void> => {
+  res.writeHead(status, {
+    ...DEFAULT_SECURITY_HEADERS,
+    ...headers,
+    "Content-Type": contentType,
+    "Content-Length": contentLength,
+  });
+  await pipeline(source, res).catch(() => undefined);
+};
+
 /** Raster images and web videos render inline with byte-range scrubbing; everything else downloads as attachment. */
 const asset = async (ctx: AuthedCtx): Promise<void> => {
   const name = decodeParam(ctx.params["id"]);
-  const body = orNotFound(await ctx.opts.workspace.readAsset(name), `asset ${name} not found`);
+  const entry = orNotFound(await ctx.opts.workspace.openAsset(name), `asset ${name} not found`);
   const mime = mimeOf(name);
   const baseHeaders = {
     "Accept-Ranges": "bytes",
+    "Cache-Control": IMMUTABLE_PRIVATE_CACHE,
+    ETag: entry.etag,
     "Content-Disposition": isSafeInlineMime(mime) ? "inline" : `attachment; filename="${name}"`,
     "Content-Security-Policy": "default-src 'none'; sandbox",
   };
-  const rangeHeader = headerValue(ctx.req, "range");
-  if (rangeHeader === null) {
-    sendBody(ctx.res, 200, mime, body, baseHeaders);
+  if (etagMatches(headerValue(ctx.req, "if-none-match"), entry.etag)) {
+    ctx.res.writeHead(304, { ...DEFAULT_SECURITY_HEADERS, ...baseHeaders });
+    ctx.res.end();
     return;
   }
-  const range = parseByteRange(rangeHeader, body.byteLength);
+  const rangeHeader = headerValue(ctx.req, "range");
+  if (rangeHeader === null) {
+    await sendStreamed(ctx.res, 200, mime, entry.size, baseHeaders, entry.stream());
+    return;
+  }
+  const range = parseByteRange(rangeHeader, entry.size);
   if (range === null) {
     sendBody(ctx.res, 416, "text/plain; charset=utf-8", "", {
       ...baseHeaders,
-      "Content-Range": `bytes */${body.byteLength}`,
+      "Content-Range": `bytes */${entry.size}`,
     });
     return;
   }
-  sendBody(ctx.res, 206, mime, body.subarray(range.start, range.end + 1), {
-    ...baseHeaders,
-    "Content-Range": `bytes ${range.start}-${range.end}/${body.byteLength}`,
-  });
+  await sendStreamed(
+    ctx.res,
+    206,
+    mime,
+    range.end - range.start + 1,
+    { ...baseHeaders, "Content-Range": `bytes ${range.start}-${range.end}/${entry.size}` },
+    entry.stream(range),
+  );
 };
 
 const decodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(UploadAssetRequest));
@@ -1227,6 +1317,7 @@ const UI_FRAME_HEADERS = {
 const staticHeaders = (entry: StaticCacheEntry, encoding: ContentEncoding | null) => ({
   ...UI_FRAME_HEADERS,
   ETag: entry.etag,
+  ...(entry.immutable ? { "Cache-Control": IMMUTABLE_PUBLIC_CACHE } : {}),
   ...(entry.compressible ? { Vary: "Accept-Encoding" } : {}),
   ...(encoding === null ? {} : { "Content-Encoding": encoding }),
 });
@@ -1251,13 +1342,13 @@ const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
       ? null
       : await loadStaticCached(root, name, ctx.caches.basePath, ctx.caches.staticFiles);
   const found = orNotFound(entry, `route not found: ${method} ${ctx.url.pathname}`);
-  if (headerValue(ctx.req, "if-none-match") === found.etag) {
+  if (etagMatches(headerValue(ctx.req, "if-none-match"), found.etag)) {
     ctx.res.writeHead(304, staticHeaders(found, null));
     ctx.res.end();
     return;
   }
   const encoding = found.compressible ? preferredEncoding(headerValue(ctx.req, "accept-encoding")) : null;
-  const body = encoding === null ? found.bytes : compressCached(found.bytes, encoding, found.encoded);
+  const body = encoding === null ? found.bytes : await compressCached(found.bytes, encoding, found.encoded);
   sendBody(ctx.res, 200, found.mime, body, staticHeaders(found, encoding));
 };
 

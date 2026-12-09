@@ -1,7 +1,8 @@
-import type { Server } from "node:http";
+import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { duplexPair } from "node:stream";
 import { runInNewContext } from "node:vm";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cid } from "../../../test/fakes.ts";
 import type { CardId } from "../../domain/board.ts";
@@ -1201,5 +1202,62 @@ describe("adapters/http/sandbox rendered-document cache", () => {
     state.card = htmlCard("x".repeat(16 * 1024 * 1024));
     await get();
     expect((await get()).cache).toBe("miss");
+  });
+
+  it("uses versioned render keys without rehashing body and negotiates br/gzip on /s/:id", async () => {
+    const versioned: SandboxCard = { ...htmlCard("<main>hero v1</main>"), version: "ver-1" };
+    const { state, get } = await cacheServer(versioned);
+    const first = await get();
+    expect(first.cache).toBe("miss");
+    expect((await get()).cache).toBe("hit");
+
+    // Changing version invalidates cache even when content length is identical.
+    state.card = { ...versioned, content: "<main>hero v2</main>", version: "ver-2" };
+    const v2 = await get();
+    expect(v2.cache).toBe("miss");
+    expect(v2.text).toContain("hero v2");
+
+    // Changing content length invalidates even with the same version string.
+    state.card = { ...versioned, content: "<main>hero v2 extended</main>", version: "ver-2" };
+    expect((await get()).cache).toBe("miss");
+
+    // Negotiates br and gzip with Vary: Accept-Encoding on a fresh sandbox server.
+    const base = await serve(
+      createSandboxServer({
+        mainOrigin: MAIN_ORIGIN,
+        tailnetOnly: false,
+        publicRead: "board",
+        loadCard: async () => versioned,
+      }),
+    );
+    const rawGet = (headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>(
+        (done, fail) => {
+          const req = httpRequest(`${base}/s/hero`, { method: "GET", headers }, (res) => {
+            const chunks: Array<Buffer> = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () =>
+              done({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }),
+            );
+          });
+          req.on("error", fail);
+          req.end();
+        },
+      );
+    const br = await rawGet({ "accept-encoding": "gzip, br" });
+    expect(br.status).toBe(200);
+    expect(br.headers["content-encoding"]).toBe("br");
+    expect(br.headers["vary"]).toBe("Accept-Encoding");
+    expect(brotliDecompressSync(br.body).toString("utf8")).toContain("<main>hero v1</main>");
+
+    const gz = await rawGet({ "accept-encoding": "gzip" });
+    expect(gz.status).toBe(200);
+    expect(gz.headers["content-encoding"]).toBe("gzip");
+    expect(gunzipSync(gz.body).toString("utf8")).toContain("<main>hero v1</main>");
+
+    const notMod = await rawGet({ "accept-encoding": "br", "if-none-match": String(br.headers["etag"]) });
+    expect(notMod.status).toBe(304);
+    expect(notMod.headers["content-encoding"]).toBeUndefined();
+    expect(notMod.headers["vary"]).toBe("Accept-Encoding");
   });
 });

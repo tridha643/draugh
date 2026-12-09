@@ -5,6 +5,7 @@ import {
   CARD_FONT,
   RICH_CARD_CSS,
   codeLanguage,
+  hasMermaidFence,
   lazy,
   mermaidDiagnostics,
   mermaidProblem,
@@ -462,5 +463,31 @@ describe("adapters/http/rich-card mermaid diagnostics", () => {
     });
     expect(await withCardDiagnostics(view, { kind: "md", content: "# fine" })).toBe(view);
     expect(await withCardDiagnostics(view, { kind: "html", content: doc })).toBe(view);
+  });
+
+  it("fast-skips loading the Markdown stack when no mermaid fence is present", async () => {
+    for (const withFence of [
+      "```mermaid\nflowchart TD\nA-->B\n```",
+      "```  mermaid\nflowchart TD\nA-->B\n```",
+      "````MERMAID\nflowchart TD\nA-->B\n````",
+      "~~~mermaid\nflowchart TD\nA-->B\n~~~",
+    ]) {
+      expect(hasMermaidFence(withFence), withFence).toBe(true);
+    }
+    for (const plain of [
+      "# Plain heading",
+      "Mentions mermaid in prose.",
+      "```ts\nconst mermaid = 1;\n```",
+      "```mermaidish\n```",
+    ]) {
+      expect(hasMermaidFence(plain), plain).toBe(false);
+    }
+    let loaded = false;
+    const guard = async () => {
+      loaded = true;
+      throw new Error("should not load markdown stack");
+    };
+    expect(await mermaidDiagnostics("# Plain\n\nNo mermaid fence here.\n", guard)).toEqual([]);
+    expect(loaded).toBe(false);
   });
 });

@@ -273,13 +273,16 @@ const close = (server: Server): Promise<void> =>
     server.close(() => done());
   });
 
-/** The latest bytes when `rev` is omitted or is the current revision number; otherwise the bytes at commit `rev`. */
-const contentAtRev = (
+/** The latest bytes + version when `rev` is omitted or current; otherwise the bytes at commit `rev`. */
+const contentAtRev = async (
   handlers: DeskApiHandlers,
-  card: { readonly id: CardId; readonly rev: number; readonly content: string },
+  card: { readonly id: CardId; readonly rev: number; readonly baseVersion: string; readonly content: string },
   rev: string | null,
-): Promise<string | null> =>
-  rev === null || rev === String(card.rev) ? Promise.resolve(card.content) : handlers.cardContentAt(card.id, rev);
+): Promise<{ readonly content: string; readonly version: string } | null> => {
+  if (rev === null || rev === String(card.rev)) return { content: card.content, version: card.baseVersion };
+  const content = await handlers.cardContentAt(card.id, rev);
+  return content === null ? null : { content, version: rev };
+};
 
 /** A board that is unknown or cannot be opened renders as a missing card. */
 const boardHandlers = (workspace: WorkspaceHandlers, board: BoardId): Promise<DeskApiHandlers | null> =>
@@ -295,10 +298,10 @@ const loadSandboxCard = async (
   if (handlers === null) return null;
   const card = await handlers.getCard(id, { raw: true }, SANDBOX_CALLER);
   if (card === null) return null;
-  const content = await contentAtRev(handlers, card, rev);
-  return content === null
+  const loaded = await contentAtRev(handlers, card, rev);
+  return loaded === null
     ? null
-    : { id: card.id, kind: card.kind, title: card.title, content, kits: card.kits, meta: card.meta };
+    : { id: card.id, kind: card.kind, title: card.title, ...loaded, kits: card.kits, meta: card.meta };
 };
 
 const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {

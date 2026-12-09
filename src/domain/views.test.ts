@@ -313,6 +313,38 @@ describe("domain/views", () => {
       expect(annotationsView(board, { cardId: cid("notes") }).marks.map((m) => m.id)).toEqual(["m3", "m5", "m6", "m8"]);
       expect(annotationsView(board, { cardId: cid("c") }).edges).toEqual(board.edges.slice(1));
     });
+
+    it("matches a naive O(M * (E + S)) reference across every card and resolved filter", () => {
+      const naiveMarksForCard = (targetCardId: ReturnType<typeof cid>, includeResolved: boolean) => {
+        const edges = board.edges.filter((e) => e.from === targetCardId || e.to === targetCardId);
+        const shapes = board.canvasShapes.filter(
+          (s) =>
+            s.cardId === targetCardId ||
+            ("x1" in s &&
+              [s.startBinding, s.endBinding].some((b) => b?.targetKind === "card" && b.targetId === targetCardId)),
+        );
+        const keys = [
+          `card:${targetCardId}`,
+          ...edges.map((e) => `edge:${e.from}->${e.to}`),
+          ...shapes.map((s) => `shape:${s.id}`),
+        ];
+        return board.marks
+          .filter((m) => includeResolved || m.status === "open")
+          .filter((m) => {
+            const ref =
+              m.target.ref ?? (m.target.cardId === null ? null : { kind: "card" as const, id: m.target.cardId });
+            return ref !== null && keys.includes(`${ref.kind}:${ref.id}`);
+          })
+          .map((m) => m.id);
+      };
+      for (const id of [cid("hero"), cid("notes"), cid("c")]) {
+        for (const includeResolved of [false, true]) {
+          expect(annotationsView(board, { cardId: id, includeResolved }).marks.map((m) => m.id)).toEqual(
+            naiveMarksForCard(id, includeResolved),
+          );
+        }
+      }
+    });
   });
 
   it("includes submittedAt on markSummaryView only when present", () => {

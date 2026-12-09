@@ -1,6 +1,6 @@
 import { Option, Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "./api.ts";
-import type { AssetUpload, AssetView } from "./assets.ts";
+import type { AssetContent, AssetUpload, AssetView } from "./assets.ts";
 import { Palette, type BoardState, type CardId, type CardKind, type InstanceId } from "./board.ts";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -217,4 +217,6 @@ export interface WorkspaceHandlers {
   readonly uploadAsset: (upload: AssetUpload, caller: Caller) => Promise<AssetView>;
   /** `/a/:id` bytes by `<id>.<ext>` name, bumping the asset's LRU clock; `null` when absent. */
   readonly readAsset: (name: string) => Promise<Uint8Array | null>;
+  /** Streamable `/a/:id` descriptor by `<id>.<ext>` name; `null` when absent. */
+  readonly openAsset: (name: string) => Promise<AssetContent | null>;
 }

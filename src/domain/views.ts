@@ -353,35 +353,51 @@ const touchesCard = (shape: CanvasShape, cardId: CardId): boolean =>
 
 const touchesEdge = (edge: Edge, cardId: CardId): boolean => edge.from === cardId || edge.to === cardId;
 
-/** A mark is around a card when it pins to the card, to an edge touching it, or to a shape on or bound to it. */
-const markTouchesCard =
-  (board: BoardState) =>
-  (mark: MarkRecord, cardId: CardId): boolean => {
+/** Precomputed target keys around `cardId` (the card itself, touching edges, and touching shapes). */
+const cardAroundTargets = (
+  cardId: CardId,
+  edges: ReadonlyArray<Edge>,
+  shapes: ReadonlyArray<AnnotatedShape>,
+): ReadonlySet<string> => {
+  const targets = new Set<string>([`card:${cardId}`]);
+  for (const edge of edges) targets.add(`edge:${edgeTargetId(edge)}`);
+  for (const shape of shapes) targets.add(`shape:${shape.id}`);
+  return targets;
+};
+
+/** Marks pinned to `cardId`, to an edge touching it, or to a shape on or bound to it, in O(M + E + S). */
+const marksAroundCard = (
+  marks: ReadonlyArray<MarkRecord>,
+  cardId: CardId,
+  edges: ReadonlyArray<Edge>,
+  shapes: ReadonlyArray<AnnotatedShape>,
+): ReadonlyArray<MarkRecord> => {
+  const targets = cardAroundTargets(cardId, edges, shapes);
+  return marks.filter((mark) => {
     const ref = markTargetRef(mark.target);
-    const around = [
-      `card:${cardId}`,
-      ...board.edges.filter((e) => touchesEdge(e, cardId)).map((e) => `edge:${edgeTargetId(e)}`),
-      ...board.canvasShapes.filter((s) => touchesCard(s, cardId)).map((s) => `shape:${s.id}`),
-    ];
-    return ref !== null && around.includes(`${ref.kind}:${ref.id}`);
-  };
+    return ref !== null && targets.has(`${ref.kind}:${ref.id}`);
+  });
+};
 
 /**
  * With `cardId`: marks pinned to it or to an edge or shape around it, edges touching it, shapes on or bound to
  * it, and frames around it. Agent primitives stay unfiltered.
  */
 export const annotationsView = (board: BoardState, { cardId, includeResolved }: AnnotationsFilter): AnnotationsView => {
-  const around = <T>(items: ReadonlyArray<T>, touches: (item: T, id: CardId) => boolean): ReadonlyArray<T> =>
-    cardId === undefined ? items : items.filter((item) => touches(item, cardId));
-  const marks = includeResolved === true ? board.marks : board.marks.filter((m) => m.status === "open");
-  const frames = board.canvasFrames.map((f) => ({ ...f, ...frameContents(f, board.cards, board.canvasShapes) }));
-  const shapes = board.canvasShapes.map((s) => ({ ...s, bounds: shapeBounds(s) }));
+  const scopedMarks = includeResolved === true ? board.marks : board.marks.filter((m) => m.status === "open");
+  const edges = cardId === undefined ? board.edges : board.edges.filter((e) => touchesEdge(e, cardId));
+  const rawShapes =
+    cardId === undefined ? board.canvasShapes : board.canvasShapes.filter((s) => touchesCard(s, cardId));
+  const shapes = rawShapes.map((s) => ({ ...s, bounds: shapeBounds(s) }));
+  const marks = cardId === undefined ? scopedMarks : marksAroundCard(scopedMarks, cardId, edges, shapes);
+  const allFrames = board.canvasFrames.map((f) => ({ ...f, ...frameContents(f, board.cards, board.canvasShapes) }));
+  const frames = cardId === undefined ? allFrames : allFrames.filter((f) => f.cardIds.includes(cardId));
   return {
     seq: board.seq,
-    marks: around(marks, markTouchesCard(board)).map(markSummaryView),
-    edges: around(board.edges, touchesEdge),
-    shapes: around(shapes, touchesCard),
-    frames: around(frames, (f, id) => f.cardIds.includes(id)),
+    marks: marks.map(markSummaryView),
+    edges,
+    shapes,
+    frames,
     primitives: board.agentPrimitives,
   };
 };

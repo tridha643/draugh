@@ -119,4 +119,54 @@ describe("adapters/fs/assets", () => {
     await run(store.write("fresh.png", Buffer.from("data")));
     expect(readdirSync(dir).filter((name) => name.startsWith("fresh.png."))).toEqual([]);
   });
+
+  it("opens streamable assets with stable ETags, byte ranges, and debounced mtime updates", async () => {
+    const dir = tempDir();
+    let nowMs = Date.parse("2026-06-01T12:00:00.000Z");
+    const store = makeAssetStore(dir, { now: () => nowMs, touchDebounceMs: 60_000 });
+    writeFileSync(join(dir, "clip.mp4"), "0123456789");
+    const initialMs = nowMs - 10_000;
+    utimesSync(join(dir, "clip.mp4"), new Date(initialMs), new Date(initialMs));
+
+    const opened = await run(store.open("clip.mp4"));
+    expect(opened).not.toBeNull();
+    expect(opened?.size).toBe(10);
+    expect(opened?.etag).toBe('"clip.mp4-10"');
+    // Within debounce window: neither open nor read bumps mtime.
+    expect(Math.trunc(statSync(join(dir, "clip.mp4")).mtimeMs)).toBe(initialMs);
+    expect(Buffer.from((await run(store.read("clip.mp4"))) ?? []).toString("utf8")).toBe("0123456789");
+    expect(Math.trunc(statSync(join(dir, "clip.mp4")).mtimeMs)).toBe(initialMs);
+
+    const readStream = async (stream: NodeJS.ReadableStream): Promise<string> => {
+      const chunks: Array<Buffer> = [];
+      for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      return Buffer.concat(chunks).toString("utf8");
+    };
+    expect(await readStream(opened!.stream())).toBe("0123456789");
+    expect(await readStream(opened!.stream({ start: 2, end: 5 }))).toBe("2345");
+
+    // At exact debounce boundary: read bumps mtime cleanly.
+    nowMs = initialMs + 60_000;
+    expect(Buffer.from((await run(store.read("clip.mp4"))) ?? []).toString("utf8")).toBe("0123456789");
+    expect(Math.trunc(statSync(join(dir, "clip.mp4")).mtimeMs)).toBe(nowMs);
+
+    // At exact debounce boundary on open: triggers non-blocking mtime bump.
+    nowMs += 60_000;
+    const boundaryOpen = await run(store.open("clip.mp4"));
+    expect(boundaryOpen?.etag).toBe('"clip.mp4-10"');
+    await expect.poll(() => Math.trunc(statSync(join(dir, "clip.mp4")).mtimeMs)).toBe(nowMs);
+
+    // Strictly past debounce boundary on open: triggers non-blocking mtime bump too.
+    nowMs += 65_000;
+    expect((await run(store.open("clip.mp4")))?.etag).toBe('"clip.mp4-10"');
+    await expect.poll(() => Math.trunc(statSync(join(dir, "clip.mp4")).mtimeMs)).toBe(nowMs);
+
+    // Missing, directory, symlink, and traversal checks on open.
+    expect(await run(store.open("missing.mp4"))).toBeNull();
+    mkdirSync(join(dir, "folder.png"));
+    expect((await failure(store.open("folder.png")))._tag).toBe("InternalError");
+    symlinkSync(join(dir, "clip.mp4"), join(dir, "link.mp4"));
+    expect((await failure(store.open("link.mp4")))._tag).toBe("InternalError");
+    expect((await failure(store.open("../clip.mp4")))._tag).toBe("InternalError");
+  });
 });

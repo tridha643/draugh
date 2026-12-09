@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 
 /** Bounds for an {@link LruCache}: whichever limit is hit first evicts the least recently used entries. */
 export interface LruLimits {
@@ -59,12 +60,14 @@ export const strongEtag = (body: Uint8Array): string =>
 const opaqueTag = (tag: string): string => (tag.startsWith("W/") ? tag.slice(2) : tag);
 
 /** `If-None-Match` weak comparison (RFC 9110 §13.1.2): `*` or any listed tag equal to `etag`. */
-export const etagMatches = (header: string | null, etag: string): boolean =>
-  header !== null &&
-  header.split(",").some((raw) => {
+export const etagMatches = (header: string | null, etag: string): boolean => {
+  if (header === null) return false;
+  const target = opaqueTag(etag);
+  return header.split(",").some((raw) => {
     const tag = raw.trim();
-    return tag === "*" || opaqueTag(tag) === etag;
+    return tag === "*" || opaqueTag(tag) === target;
   });
+};
 
 export type ContentEncoding = "br" | "gzip";
 
@@ -93,16 +96,17 @@ export const preferredEncoding = (header: string | null): ContentEncoding | null
 };
 
 const BROTLI_OPTS = { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 6 } };
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 
-/** Compresses `bytes` with brotli or gzip, memoized per encoding on `encoded`. */
-export const compressCached = (
-  bytes: Buffer,
-  encoding: ContentEncoding,
-  encoded: Partial<Record<ContentEncoding, Buffer>>,
-): Buffer => {
+/** Memoized compressed body promises keyed by `Content-Encoding`. */
+export type EncodedCache = Partial<Record<ContentEncoding, Promise<Buffer>>>;
+
+/** Compresses `bytes` asynchronously with brotli or gzip, memoized per encoding on `encoded`. */
+export const compressCached = (bytes: Buffer, encoding: ContentEncoding, encoded: EncodedCache): Promise<Buffer> => {
   const cached = encoded[encoding];
   if (cached !== undefined) return cached;
-  const compressed = encoding === "br" ? brotliCompressSync(bytes, BROTLI_OPTS) : gzipSync(bytes);
-  encoded[encoding] = compressed;
-  return compressed;
+  const pending = encoding === "br" ? brotliCompressAsync(bytes, BROTLI_OPTS) : gzipAsync(bytes);
+  encoded[encoding] = pending;
+  return pending;
 };

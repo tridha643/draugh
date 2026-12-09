@@ -23,10 +23,13 @@ import {
   renderTerminalCard,
 } from "./rich-card.ts";
 import {
+  compressCached,
   createLruCache,
   etagMatches,
+  preferredEncoding,
   strongEtag,
   type CacheStatus,
+  type EncodedCache,
   type LruCache,
   type LruLimits,
 } from "./http-cache.ts";
@@ -477,6 +480,8 @@ export interface SandboxCard {
   readonly id: CardId;
   readonly kind: CardKind;
   readonly content: string;
+  /** Content version (`baseVersion` or commit SHA) for O(1) render-cache keys without hashing `content`. */
+  readonly version?: string | undefined;
   readonly kits?: ReadonlyArray<HtmlKit> | undefined;
   /** Render hints for `code`, `terminal`, and `diff` cards. */
   readonly meta?: CardMeta | undefined;
@@ -576,10 +581,11 @@ export const renderSandboxDocument = async (
   return `<!doctype html><html><head>${head}</head><body>${ARROW_DEFS}${body}</body></html>`;
 };
 
-/** A rendered `/s/:id` document: immutable UTF-8 bytes and their strong `ETag`. */
+/** A rendered `/s/:id` document: immutable UTF-8 bytes, strong `ETag`, and lazy compressed variants. */
 interface RenderedDocument {
   readonly body: Buffer;
   readonly etag: string;
+  readonly encoded: EncodedCache;
 }
 
 /** Rendered-document cache bounds: up to 128 documents and 16 MiB of HTML. */
@@ -588,22 +594,29 @@ const RENDER_CACHE_LIMITS: LruLimits = { maxEntries: 128, maxBytes: 16 * 1024 * 
 type RenderCache = LruCache<string, RenderedDocument>;
 
 /**
- * Every render input, hashed: `id`, `kind`, `title`, `kits`, `meta`, palette, main origin, then the content
- * bytes. The JSON prefix is self-delimiting, so a change to any input, including a new revision's content,
- * yields a new key and never a stale document.
+ * Cache key for a rendered document. Uses `(id, kind, title, kits, meta, palette, origins, version, content.length)`
+ * directly when `card.version` is known (`baseVersion` or git SHA), avoiding a full-body SHA-256 on every hit, and
+ * falls back to hashing `card.content` only when `version` is absent.
  */
 const renderKey = (
   card: SandboxCard,
   palette: Palette,
   mainOrigin: string,
   extraParentOrigins: ReadonlyArray<string>,
-): string =>
-  createHash("sha256")
-    .update(
-      JSON.stringify([card.id, card.kind, card.title, card.kits, card.meta, palette, mainOrigin, extraParentOrigins]),
-    )
-    .update(card.content)
-    .digest("base64url");
+): string => {
+  const prefix = JSON.stringify([
+    card.id,
+    card.kind,
+    card.title,
+    card.kits,
+    card.meta,
+    palette,
+    mainOrigin,
+    extraParentOrigins,
+  ]);
+  if (card.version !== undefined) return `${prefix}:${card.version}:${card.content.length}`;
+  return createHash("sha256").update(prefix).update(card.content).digest("base64url");
+};
 
 /** `renderSandboxDocument` behind the cache; a hit skips Markdown, highlighting, Mermaid, and diff rendering. */
 const renderCachedDocument = async (
@@ -617,7 +630,7 @@ const renderCachedDocument = async (
   const cached = cache.get(key);
   if (cached !== undefined) return [cached, "hit"];
   const body = Buffer.from(await renderSandboxDocument(card, palette, mainOrigin, extraParentOrigins), "utf8");
-  const doc: RenderedDocument = { body, etag: strongEtag(body) };
+  const doc: RenderedDocument = { body, etag: strongEtag(body), encoded: {} };
   cache.set(key, doc);
   return [doc, "miss"];
 };
@@ -672,24 +685,28 @@ const documentHeaders = (deps: SandboxServerDeps, etag: string, status: CacheSta
   "Cache-Control": (deps.publicRead ?? "off") === "off" ? "private, no-cache" : "no-cache",
   ETag: etag,
   "X-Desk-Cache": status,
+  Vary: "Accept-Encoding",
 });
 
-const sendDocument = (
+const sendDocument = async (
   { req, res, deps }: SandboxRequest,
   [doc, status]: readonly [RenderedDocument, CacheStatus],
-): void => {
+): Promise<void> => {
   const headers = documentHeaders(deps, doc.etag, status);
   if (etagMatches(req.headers["if-none-match"] ?? null, doc.etag)) {
     res.writeHead(304, headers);
     res.end();
     return;
   }
+  const encoding = preferredEncoding(req.headers["accept-encoding"] ?? null);
+  const body = encoding === null ? doc.body : await compressCached(doc.body, encoding, doc.encoded);
   res.writeHead(200, {
     ...headers,
     "Content-Type": "text/html; charset=utf-8",
-    "Content-Length": doc.body.byteLength,
+    "Content-Length": body.byteLength,
+    ...(encoding === null ? {} : { "Content-Encoding": encoding }),
   });
-  res.end(doc.body);
+  res.end(body);
 };
 
 const SANDBOX_PATH_RE = /^\/s\/(?<id>[^/]+)$/;
@@ -713,7 +730,7 @@ const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
   const card = await deps.loadCard(id, rev, board);
   if (card === null) return sendPlain(res, 404, "card not found");
   const palette = parsePalette(url.searchParams.get("palette"));
-  sendDocument(
+  await sendDocument(
     request,
     await renderCachedDocument(cache, card, palette, deps.mainOrigin, deps.allowedParentOrigins ?? []),
   );
