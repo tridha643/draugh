@@ -320,10 +320,18 @@ export const serveLines = (
   });
 };
 
-/** Newline-delimited JSON-RPC over stdio for a local `desk mcp` bridge. */
+/** One JSON-RPC line in, its serialized response (or `null` for a notification) out. */
+type McpLineHandler = (line: string) => Promise<string | null>;
+
+/** Answers stdio lines in-process against `workspace` as `caller`. */
+export const localMcpHandler =
+  (workspace: WorkspaceHandlers, caller: Caller): McpLineHandler =>
+  (line) =>
+    handleMcpLineJson(line, workspace, caller);
+
+/** Newline-delimited JSON-RPC over stdio for `draugh mcp`, answered in-process or forwarded to a running Draugh. */
 export const runStdioMcp = (
-  workspace: WorkspaceHandlers,
-  caller: Caller,
+  handle: McpLineHandler,
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,
-): void => serveLines(input, output, (line) => handleMcpLineJson(line, workspace, caller));
+): void => serveLines(input, output, handle);

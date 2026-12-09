@@ -6,10 +6,14 @@ import {
   MAX_MARK_TEXT,
   MAX_TITLE_CHARS,
   MAX_VIDEO_ASSET_BYTES,
+  ASSET_ENVELOPE_BODY_LIMIT,
   PART_TEXT_CAP,
   SAFE_INLINE_ASSET_MIMES,
+  DEFAULT_ASSET_BUDGET_BYTES,
   assetBodyLimit,
   assetExtensionForMime,
+  assetMimeForFilename,
+  mimeEssence,
   isSafeInlineMime,
 } from "./limits.ts";
 
@@ -17,6 +21,7 @@ describe("domain/limits", () => {
   it("pins the edge ceilings from the API contract", () => {
     expect(MAX_BODY_BYTES).toBe(16_777_216);
     expect(MAX_VIDEO_ASSET_BYTES).toBe(67_108_864);
+    expect(ASSET_ENVELOPE_BODY_LIMIT).toBe(90_527_062);
     expect(MAX_CARD_BYTES).toBe(2_097_152);
     expect(MAX_MARK_TEXT).toBe(8_000);
     expect(MAX_TITLE_CHARS).toBe(500);
@@ -49,6 +54,26 @@ describe("domain/limits", () => {
     expect(isSafeInlineMime("text/plain;image/png")).toBe(false);
   });
 
+  it("infers uploadable MIME types from file name extensions", () => {
+    expect(assetMimeForFilename("chart.PNG")).toBe("image/png");
+    expect(assetMimeForFilename("photo.jpg")).toBe("image/jpeg");
+    expect(assetMimeForFilename("photo.jpeg")).toBe("image/jpeg");
+    expect(assetMimeForFilename("trace.jsonl")).toBe("application/x-ndjson");
+    expect(assetMimeForFilename("trace.ndjson")).toBe("application/x-ndjson");
+    expect(assetMimeForFilename("dir.v2/report.pdf")).toBe("application/pdf");
+    expect(assetMimeForFilename("clip.mov")).toBe("video/quicktime");
+    expect(assetMimeForFilename("notes.txt")).toBe("text/plain");
+    expect(assetMimeForFilename("page.html")).toBeNull();
+    expect(assetMimeForFilename("png")).toBeNull();
+    expect(assetMimeForFilename("README")).toBeNull();
+  });
+
+  it("strips parameters and case from media types", () => {
+    expect(mimeEssence(" Text/CSV ;charset=utf-8")).toBe("text/csv");
+    expect(mimeEssence("image/png;\n q=1")).toBe("image/png");
+    expect(DEFAULT_ASSET_BUDGET_BYTES).toBe(536_870_912);
+  });
+
   it("maps supported asset MIME types to extensions and body limits", () => {
     expect(assetExtensionForMime("image/png")).toBe("png");
     expect(assetExtensionForMime("image/jpeg")).toBe("jpeg");
@@ -58,7 +83,18 @@ describe("domain/limits", () => {
     expect(assetExtensionForMime("video/mp4; codecs=avc1")).toBe("mp4");
     expect(assetExtensionForMime("video/webm")).toBe("webm");
     expect(assetExtensionForMime("video/quicktime")).toBe("mov");
-    expect(assetExtensionForMime("image/svg+xml")).toBeNull();
+    expect(assetExtensionForMime("image/svg+xml")).toBe("svg");
+    expect(assetExtensionForMime("Application/JSON; charset=utf-8")).toBe("json");
+    expect(assetExtensionForMime("application/x-ndjson")).toBe("ndjson");
+    expect(assetExtensionForMime("application/jsonl")).toBe("jsonl");
+    expect(isSafeInlineMime("application/x-ndjson")).toBe(false);
+    expect(isSafeInlineMime("application/jsonl")).toBe(false);
+    expect(assetExtensionForMime("text/plain")).toBe("txt");
+    expect(assetExtensionForMime("text/csv")).toBe("csv");
+    expect(assetExtensionForMime("application/pdf")).toBe("pdf");
+    expect(assetExtensionForMime("text/html")).toBeNull();
+    expect(assetExtensionForMime("")).toBeNull();
+    expect(assetBodyLimit("application/pdf")).toBe(MAX_BODY_BYTES);
     expect(assetBodyLimit("image/png")).toBe(MAX_BODY_BYTES);
     expect(assetBodyLimit("video/mp4")).toBe(MAX_VIDEO_ASSET_BYTES);
     expect(assetBodyLimit("video/quicktime")).toBe(MAX_VIDEO_ASSET_BYTES);

@@ -271,7 +271,9 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
       return [...webhooks.values()];
     };
 
+    /** Agent sticky notes must never wake webhooks or start another agent's loop. */
     const dispatch = (event: DeskEvent): Effect.Effect<void> => {
+      if (event.type === "mark.created" && event.authorKind === "agent") return Effect.void;
       const name = webhookEventOf(event.type);
       if (name === null) return Effect.void;
       const targets = liveHooks().filter((hook) => wantsEvent(hook, name, event));

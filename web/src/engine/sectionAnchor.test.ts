@@ -5,6 +5,8 @@ import {
   anchorSamplePoint,
   buildDocumentAnchor,
   buildSectionAnchor,
+  fitSectionShape,
+  fitSectionShapes,
   reconcileMovedAnchors,
   resolveAnchoredShape,
   resolveBoardInk,
@@ -28,6 +30,45 @@ const makeCard = (id: string, frame: Frame, kind: Card["kind"] = "html"): Card =
 
 const rectShape = (id: string, x1: number, y1: number, x2: number, y2: number, extra: Partial<InkShape> = {}): InkShape =>
   ({ id, seed: 1, kind: "rect", x1, y1, x2, y2, ...extra }) as InkShape;
+
+describe("agent section fitting", () => {
+  const frame: Frame = { x: 100, y: 100, w: 600, h: 400 };
+  const pinned = { selector: "#chart", textSnippet: "Revenue", offsetX: -8, offsetY: -8, fallbackDocX: 0, fallbackDocY: 0, fitPadding: 8 };
+  const shape = rectShape("an-1", 100, 100, 260, 148, { cardId: "a", sectionAnchor: pinned });
+  const key = anchorKey(pinned);
+  const layout: CardAnchorLayout = { scrollTop: 30, rects: { [key]: { x: 24, y: 80, w: 200, h: 40 } } };
+
+  it("fits a pinned box to its element's live rect plus padding and drops fitPadding", () => {
+    expect(fitSectionShape(shape, frame, layout)).toEqual({
+      ...shape,
+      x1: 116,
+      y1: 172,
+      x2: 332,
+      y2: 228,
+      sectionAnchor: { selector: "#chart", textSnippet: "Revenue", offsetX: -8, offsetY: -8, fallbackDocX: 16, fallbackDocY: 102 },
+    });
+  });
+
+  it("waits for a measured element and skips non-box or already measured shapes", () => {
+    expect(fitSectionShape(shape, frame, undefined)).toBeNull();
+    expect(fitSectionShape(shape, frame, { scrollTop: 0, rects: { [key]: null } })).toBeNull();
+    const { fitPadding: _fit, ...measured } = pinned;
+    expect(fitSectionShape({ ...shape, sectionAnchor: measured }, frame, layout)).toBeNull();
+    const text = { id: "t", seed: 1, kind: "text", x: 0, y: 0, text: "x", size: 16, sectionAnchor: pinned } as InkShape;
+    expect(fitSectionShape(text, frame, layout)).toBeNull();
+    expect(fitSectionShape({ ...shape, kind: "ellipse" } as InkShape, frame, layout)).toMatchObject({ kind: "ellipse", x1: 116 });
+  });
+
+  it("fits every measured pinned box on its own card only", () => {
+    const cards = [makeCard("a", frame)];
+    const layouts = new Map([["a", layout]]);
+    const loose = rectShape("free", 0, 0, 1, 1, { sectionAnchor: pinned });
+    const orphan = rectShape("orphan", 0, 0, 1, 1, { cardId: "gone", sectionAnchor: pinned });
+    const plain = rectShape("plain", 0, 0, 1, 1, { cardId: "a" });
+    const fitted = fitSectionShapes([shape, loose, orphan, plain], cards, layouts);
+    expect(fitted.map((s) => s.id)).toEqual(["an-1"]);
+  });
+});
 
 describe("sectionAnchor", () => {
   const frame: Frame = { x: 100, y: 100, w: 600, h: 400 };
@@ -169,6 +210,7 @@ describe("sectionAnchor", () => {
     expect(supportsSectionAnchor(makeCard("d", frame, "diff"))).toBe(true);
     expect(supportsSectionAnchor(makeCard("x", frame, "x-post"))).toBe(false);
     expect(supportsSectionAnchor(makeCard("i", frame, "image"))).toBe(false);
+    expect(supportsSectionAnchor(makeCard("t", frame, "trace"))).toBe(false);
   });
 
   it("never clips cross-boundary callout arrows and keeps bound arrows glued as anchored shapes scroll", () => {

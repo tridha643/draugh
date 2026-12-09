@@ -17,8 +17,10 @@ import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, u
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import { detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
+import { boardActivityOf, type BoardActivity } from "./engine/workspace";
+import { activeHost, applyPalette, notifyReady, type LiveTransport } from "./host";
 import { postPalette } from "./primitives/ArtifactCard";
-import { PALETTES, type Board, type Card, type ConnectionStatus, type Mark, type Palette, type SectionAnchor } from "./types";
+import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette, type SectionAnchor } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const PALETTE_KEY = "desk.palette";
@@ -84,17 +86,24 @@ export function useBoardState(
   boardId: string,
   onLoaded: (board: Board) => void,
   onFocus?: (target: FocusTarget) => void,
-  onWorkspaceChange?: () => void,
+  onWorkspaceChange?: (activity: BoardActivity | null) => void,
   workspacePalette?: Palette | null,
   onPaletteChange?: (palette: Palette) => void,
+  liveTransport: LiveTransport = activeHost().liveTransport ?? "sse",
 ) {
-  const client = useMemo(() => new DeskClient(undefined, boardId), [boardId]);
+  const client = useMemo(() => {
+    const next = new DeskClient(undefined, boardId);
+    next.readonly = activeHost().readonly === true;
+    return next;
+  }, [boardId]);
+  const [readonly, setReadonly] = useState(() => activeHost().readonly === true);
   const [history, setHistoryState] = useState<History<Board>>(() => createHistory(EMPTY));
   const historyRef = useRef(history);
   const [draft, setDraftState] = useState<Board | null>(null);
   const draftRef = useRef<Board | null>(null);
   const [palette, setPaletteState] = useState<Palette>(() => workspacePalette ?? storedPalette());
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [traceRev, setTraceRev] = useState(0);
   const draggingRef = useRef<ReadonlySet<string>>(new Set());
   const loadedRef = useRef(onLoaded);
   loadedRef.current = onLoaded;
@@ -257,6 +266,19 @@ export function useBoardState(
     [scheduleCanvas, setHistory],
   );
 
+  /** Swaps in browser-fitted agent section boxes (and re-glues arrows bound to them) without an undo step. */
+  const fitShapes = useCallback(
+    (fitted: readonly InkShape[]) => {
+      const h = historyRef.current;
+      const byId = new Map(fitted.map((s) => [s.id, s]));
+      if (!h.present.ink.some((s) => byId.has(s.id))) return;
+      const nextPresent = resolveBindings({ ...h.present, ink: h.present.ink.map((s) => byId.get(s.id) ?? s) });
+      setHistory({ ...h, present: nextPresent });
+      scheduleCanvas(nextPresent);
+    },
+    [scheduleCanvas, setHistory],
+  );
+
   const step = useCallback((dir: "undo" | "redo") => {
     const h = historyRef.current;
     const n = dir === "undo" ? undo(h) : redo(h);
@@ -365,6 +387,8 @@ export function useBoardState(
     setHistory(createHistory(resolveBindings(result.board)));
     syncedCanvasRef.current = canvasKey(result.board);
     if (result.palette) setPaletteState(result.palette);
+    setReadonly(result.readonly);
+    notifyReady();
     return result;
   }, [client, setHistory]);
 
@@ -441,7 +465,11 @@ export function useBoardState(
       }
     }
     if (ev.type === "workspace.updated") {
-      workspaceRef.current?.();
+      workspaceRef.current?.(boardActivityOf(ev));
+      return;
+    }
+    if (ev.type === "trace.updated") {
+      setTraceRev((n) => n + 1);
       return;
     }
     if (ev.type === "viewport.focus") {
@@ -464,7 +492,7 @@ export function useBoardState(
 
   const onReconnect = useCallback(() => {
     void refreshRemote();
-    workspaceRef.current?.();
+    workspaceRef.current?.(null);
   }, [refreshRemote]);
 
   useEffect(() => {
@@ -473,20 +501,20 @@ export function useBoardState(
     void reload().then(({ board }) => {
       if (!alive) return;
       loadedRef.current(board);
-      stop = client.subscribe(board.seq, onEvent, setStatus, onReconnect);
+      stop = client.subscribe(board.seq, onEvent, setStatus, onReconnect, liveTransport);
     });
     return () => {
       alive = false;
       stop();
     };
-  }, [client, onEvent, onReconnect, reload]);
+  }, [client, onEvent, onReconnect, reload, liveTransport]);
 
   useEffect(() => {
     if (workspacePalette) setPaletteState(workspacePalette);
   }, [workspacePalette]);
 
   useEffect(() => {
-    document.documentElement.dataset.palette = palette;
+    applyPalette(palette);
     postPalette(palette);
     try {
       localStorage.setItem(PALETTE_KEY, palette);
@@ -542,7 +570,7 @@ export function useBoardState(
       if (now - lastFocusRefreshRef.current < FOCUS_REFRESH_MS) return;
       lastFocusRefreshRef.current = now;
       void refreshRemoteRef.current();
-      workspaceRef.current?.();
+      workspaceRef.current?.(null);
     };
     const onHide = (): void => {
       flushRef.current(true);
@@ -571,6 +599,7 @@ export function useBoardState(
     setDraft,
     commitBoard,
     patchShapeAnchor,
+    fitShapes,
     undo: () => step("undo"),
     redo: () => step("redo"),
     canUndo: canUndo(history),
@@ -579,6 +608,10 @@ export function useBoardState(
     palette,
     choosePalette,
     status,
+    /** Public-read visitors and read-only embeds: no edit chrome, and the client drops every write. */
+    readonly,
+    /** Bumps on every `trace.updated` event so an open Timeline refetches. */
+    traceRev,
     agentWrites,
     syncNote,
     /** POST a local note immediately, even before it has text. */

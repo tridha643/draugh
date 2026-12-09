@@ -28,17 +28,46 @@ export type BridgeMessage =
   | { readonly kind: "scroll-state"; readonly top: number; readonly max: number }
   | { readonly kind: "open"; readonly href: string }
   | { readonly kind: "copy"; readonly text: string }
+  /** `sendPrompt(text)`: a card script asking to hand `text` to the agent. Untrusted until the human confirms. */
+  | { readonly kind: "prompt"; readonly text: string }
   | ({ readonly kind: "picked" } & PickedElement)
   | ({ readonly kind: "anchor-resolved" } & ResolvedAnchor)
   | { readonly kind: "anchor-rects"; readonly scrollTop: number; readonly rects: Readonly<Record<string, AnchorRect | null>> }
   | { readonly kind: "inspect-cancel" }
   /** Escape pressed inside the card's document while it is not inspecting. */
-  | { readonly kind: "escape" };
+  | { readonly kind: "escape" }
+  /** The board-switch shortcut pressed while focus was inside the card: previous (-1) or next (1) board. */
+  | { readonly kind: "switch-board"; readonly step: -1 | 1 };
 
 const HEIGHT_TYPES = new Set(["desk:height", "resize", "height"]);
 const OPEN_TYPES = new Set(["desk:open", "openLink"]);
 const COPY_TYPES = new Set(["desk:copy", "copyToClipboard"]);
 const MAX_HEIGHT = 20_000;
+/** Mirrors the sandbox bridge's `MAX_PROMPT_CHARS`; re-applied here because a card can post raw messages. */
+export const MAX_PROMPT_CHARS = 4000;
+/** How long a card's prompts stay muted after the human declines one. */
+export const PROMPT_MUTE_MS = 30_000;
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+/** A `sendPrompt` text with control characters dropped, trimmed, and capped at `MAX_PROMPT_CHARS`. */
+export const cleanPrompt = (text: string): string => text.replace(CONTROL_CHARS, "").trim().slice(0, MAX_PROMPT_CHARS);
+
+/** Sticky-note text of a confirmed prompt; the prefix tells the agent a card script wrote it, not the human. */
+export const promptNoteText = (cardTitle: string, text: string): string => `Prompt from card “${cardTitle}” (sendPrompt, confirmed by the human):\n${text}`;
+
+export const promptConfirmText = (cardTitle: string, text: string): string =>
+  `Card “${cardTitle}” wants to send this prompt to the agent:\n\n${text}\n\nSend it? Cancel mutes this card's prompts for ${PROMPT_MUTE_MS / 1000}s.`;
+
+export const openLinkConfirmText = (href: string): string => `Open external link in a new tab?\n\n${href}`;
+
+/** Cards whose prompts are muted, mapped to the time the mute lifts. */
+export type PromptMutes = Map<string, number>;
+
+export const isPromptMuted = (mutes: PromptMutes, cardId: string, now: number): boolean => (mutes.get(cardId) ?? 0) > now;
+
+export const mutePrompts = (mutes: PromptMutes, cardId: string, now: number): void => {
+  mutes.set(cardId, now + PROMPT_MUTE_MS);
+};
 
 /** Mirrors the server's `MarkTarget.element` caps so a picked element always passes `POST /v1/marks`. */
 const ELEMENT_CAPS = { selector: 240, tag: 40, textSnippet: 240, outerHtmlSnippet: 600 } as const;
@@ -107,6 +136,17 @@ function parseAnchorRects(d: Record<string, unknown>): BridgeMessage | null {
   return { kind: "anchor-rects", scrollTop: Math.max(0, finite(d.scrollTop)), rects: out };
 }
 
+/** Opens only the href the URL parser normalized, so the checked link and the opened link cannot differ. */
+function parseOpen(raw: unknown): BridgeMessage | null {
+  const href = typeof raw === "string" ? externalHref(raw) : null;
+  return href === null ? null : { kind: "open", href };
+}
+
+function parsePrompt(raw: unknown): BridgeMessage | null {
+  const text = typeof raw === "string" ? cleanPrompt(raw) : "";
+  return text ? { kind: "prompt", text } : null;
+}
+
 export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   if (typeof data !== "object" || data === null) return null;
   const d = data as Record<string, unknown>;
@@ -115,29 +155,45 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   if (type === "desk:scroll-state" && typeof d.top === "number" && Number.isFinite(d.top) && typeof d.max === "number" && Number.isFinite(d.max)) {
     return { kind: "scroll-state", top: Math.max(0, d.top), max: Math.max(0, d.max) };
   }
-  const href = d.href ?? d.url;
-  if (OPEN_TYPES.has(type) && typeof href === "string" && isSafeHref(href)) return { kind: "open", href };
+  if (OPEN_TYPES.has(type)) return parseOpen(d.href ?? d.url);
   if (COPY_TYPES.has(type) && typeof d.text === "string") return { kind: "copy", text: d.text };
+  if (type === "desk:send-prompt") return parsePrompt(d.text);
   if (type === "desk:element-picked") return parsePicked(d);
   if (type === "desk:anchor-resolved") return parseAnchorResolved(d);
   if (type === "desk:anchor-rects") return parseAnchorRects(d);
   if (type === "desk:inspect-cancel") return { kind: "inspect-cancel" };
   if (type === "desk:escape") return { kind: "escape" };
+  if (type === "desk:switch-board" && (d.step === -1 || d.step === 1)) return { kind: "switch-board", step: d.step };
   return null;
 }
 
-export function isSafeHref(href: string): boolean {
+/** True when `source` is the window of an iframe on this page (a live card or a Deep Dive stage). */
+export function isOwnFrameSource(source: MessageEventSource | null, frames: Iterable<HTMLIFrameElement>): boolean {
+  if (source === null) return false;
+  for (const frame of frames) if (frame.contentWindow === source) return true;
+  return false;
+}
+
+/** The normalized `http(s)` URL, or null for any other scheme or a malformed string. */
+export function externalHref(href: string): string | null {
   try {
     const u = new URL(href);
-    return u.protocol === "https:" || u.protocol === "http:";
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export const isSafeHref = (href: string): boolean => externalHref(href) !== null;
+
+/** A card can call `openLink` with no click behind it, so the human sees the destination before a tab opens. */
+export function openExternalLink(href: string): void {
+  if (window.confirm(openLinkConfirmText(href))) window.open(href, "_blank", "noopener,noreferrer");
 }
 
 export function runBridgeMessage(msg: BridgeMessage, onHeight: (h: number) => void): void {
   if (msg.kind === "height") onHeight(msg.height);
-  else if (msg.kind === "open") window.open(msg.href, "_blank", "noopener,noreferrer");
+  else if (msg.kind === "open") openExternalLink(msg.href);
   else if (msg.kind === "copy") void navigator.clipboard?.writeText(msg.text).catch(() => undefined);
 }
 

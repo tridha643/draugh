@@ -30,6 +30,51 @@
       "review_key": "117a4d5b7d5ed08d",
       "verdict": "equivalent",
       "note": "Performance guard: snapshotting the board when no event names a card yields a card map nothing looks up, so the poll output is unchanged."
+    },
+    {
+      "review_key": "c1e91403ae8f09e7",
+      "verdict": "equivalent",
+      "note": "rejectSocket: an InternalError's message never reaches the wire; toApiErrorEnvelope always answers 'internal error'."
+    },
+    {
+      "review_key": "806fa64ddaf565cd",
+      "verdict": "equivalent",
+      "note": "trackLiveSockets: dropping the close-time Set.delete only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
+    },
+    {
+      "review_key": "8bfb205114ec74ff",
+      "verdict": "equivalent",
+      "note": "trackLiveSockets: removing the close listener only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
+    },
+    {
+      "review_key": "3600bba97c27e2bb",
+      "verdict": "equivalent",
+      "note": "mermaidDiagnostics renders the whole markdown once; @pierre/words' incomplete flag only affects streaming tails, so every closed mermaid fence reaches the collecting plugin either way."
+    },
+    {
+      "review_key": "e40b8a6e25c6bc37",
+      "verdict": "equivalent",
+      "note": "noteTarget's result is only spread into the create_note request; spreading {} and spreading undefined add the same (no) keys."
+    },
+    {
+      "review_key": "f08c223f8e6dfbb9",
+      "verdict": "equivalent",
+      "note": "create_note passes tone to createMark, which stores it only when req.tone !== undefined, so an explicit undefined tone and a missing tone store the same note."
+    },
+    {
+      "review_key": "18f718acda000983",
+      "verdict": "equivalent",
+      "note": "create_note passes anchor to createMark, which reads it only through req.anchor === undefined checks, so an explicit undefined anchor and a missing anchor place the note the same way."
+    },
+    {
+      "review_key": "4d05a09bf9de4ef3",
+      "verdict": "equivalent",
+      "note": "The ink count is a sum of two array lengths, so it is never negative and > 0 and != 0 agree for every input."
+    },
+    {
+      "review_key": "287dd40bc47b81c9",
+      "verdict": "equivalent",
+      "note": "requireLoneSection runs only after targets[0] is a section, so targets.length is at least 1 and > 1 and != 1 agree."
     }
   ]
 }

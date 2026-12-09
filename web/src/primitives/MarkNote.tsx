@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Mark, MarkStatus, Point } from "../types";
 import { Icon } from "../components/icons";
-import { elementBadge, markRef, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
+import { agentBadge, elementBadge, lineRangeLabel, markRef, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
 
 const STATUS_TEXT: Record<MarkStatus, string> = {
   open: "Open — waiting on an agent",
@@ -24,6 +24,8 @@ interface MarkNoteProps {
   readonly onInput: (id: string, text: string) => void;
   readonly onCommit: (id: string, text: string, via: NoteCommitVia) => void;
   readonly onResolve: (id: string) => void;
+  /** Copies a paste block (mark, card, element, note text) the human can hand straight to an agent. */
+  readonly onCopyForAgent: (id: string) => void;
   /** Header press: drag to move, release in place to select. */
   readonly onHeadPointerDown: (id: string, e: ReactPointerEvent<HTMLDivElement>) => void;
   /** Edge or corner handle press: drag resizes the note in world units. */
@@ -51,6 +53,7 @@ export const MarkNote = memo(function MarkNote({
   onInput,
   onCommit,
   onResolve,
+  onCopyForAgent,
   onHeadPointerDown,
   onResizePointerDown,
 }: MarkNoteProps): ReactElement | null {
@@ -83,6 +86,7 @@ export const MarkNote = memo(function MarkNote({
       data-sized={w !== undefined || undefined}
       data-free={markRef(mark) === null || undefined}
       data-target-kind={markRef(mark)?.kind}
+      data-author-kind={mark.authorKind}
       data-selected={selected || undefined}
       tabIndex={-1}
       onPointerDown={(e) => e.stopPropagation()}
@@ -91,14 +95,34 @@ export const MarkNote = memo(function MarkNote({
         <div className="mark-note__head" data-note-handle="" onPointerDown={(e) => onHeadPointerDown(mark.id, e)}>
           <span className={`mark-dot mark-dot--${mark.status}`} title={STATUS_TEXT[mark.status]} aria-label={STATUS_TEXT[mark.status]} role="img" />
           <span className="mark-note__label">{mark.label}</span>
+          {mark.authorKind === "agent" && (
+            <span className="mark-note__agent" title={mark.author ? `Agent note from ${mark.author}` : "Agent note"}>
+              {agentBadge(mark.author)}
+            </span>
+          )}
           {(mark.status === "addressed" || mark.status === "working") && (
             <span className={`mark-note__status mark-note__status--${mark.status}`}>{mark.status}</span>
+          )}
+          {mark.lineRange && (
+            <span className="mark-note__lines" title={`Source lines ${mark.lineRange.start} to ${mark.lineRange.end}`}>
+              {lineRangeLabel(mark.lineRange)}
+            </span>
           )}
           {mark.element && (
             <span className="mark-note__element" title={mark.element.selector}>
               {elementBadge(mark.element.selector)}
             </span>
           )}
+          <button
+            type="button"
+            className="mark-note__resolve mark-note__copy"
+            title="Copy for agent"
+            aria-label={`Copy ${mark.label} for agent`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => onCopyForAgent(mark.id)}
+          >
+            <Icon name="copy" size={14} />
+          </button>
           <button
             type="button"
             className="mark-note__resolve"
@@ -132,10 +156,17 @@ export const MarkNote = memo(function MarkNote({
             else e.currentTarget.blur();
           }}
         />
-        {mark.reply && (
-          <div className="mark-note__reply">
-            <span className="mark-note__reply-by">{mark.reply.instance}</span>
-            <p className="mark-note__reply-body">{mark.reply.body}</p>
+        {mark.replies && (
+          <div className="mark-note__thread" role="log" aria-label={`${mark.label} replies`}>
+            {mark.replies.map((reply, i) => (
+              <div key={`${reply.at ?? ""}:${i}`} className="mark-note__reply">
+                <span className="mark-note__reply-by">
+                  {reply.instance}
+                  {reply.status && <span className="mark-note__reply-status"> · {reply.status}</span>}
+                </span>
+                <p className="mark-note__reply-body">{reply.body}</p>
+              </div>
+            ))}
           </div>
         )}
       </div>

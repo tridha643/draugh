@@ -20,6 +20,7 @@ import {
   handleMcpLine,
   handleMcpLineJson,
   handleMcpPayload,
+  localMcpHandler,
   runStdioMcp,
 } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
@@ -145,7 +146,7 @@ describe("adapters/mcp/server runStdioMcp", () => {
     const input = new PassThrough();
     const output = new PassThrough();
     output.setEncoding("utf8");
-    runStdioMcp(workspace, agentCaller, input, output);
+    runStdioMcp(localMcpHandler(workspace, agentCaller), input, output);
     input.write('\n  \n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":7,');
     input.write('"method":"ping"}\n\n');
     const [line] = await once(output, "data");

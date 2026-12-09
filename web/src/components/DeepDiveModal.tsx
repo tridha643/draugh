@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
 import { createPortal } from "react-dom";
+import { portalTarget } from "../host";
 import { parseBridgeMessage, runBridgeMessage } from "../engine/bridge";
-import { sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
+import { isCommitSha, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
 import { withPalette } from "../engine/fallbackBoard";
 import { resolveShapeForDeepDive, watchListForCard, type CardAnchorLayout, type WatchedAnchor } from "../engine/sectionAnchor";
@@ -9,42 +10,13 @@ import type { Card, InkPoint, InkShape, Palette } from "../types";
 import { borrowLiveFrame } from "../primitives/ArtifactCard";
 import { useXPost, XReader } from "../primitives/XPostCard";
 import { InkShapeView, strokePath } from "../primitives/InkLayer";
+import { ShareMenu } from "./CardMenus";
 import { CardPickerMenu } from "./CardNavigator";
 import { Icon, IconButton } from "./icons";
 
 type ViewportMode = "desktop" | "mobile";
 const PEN_SIZE = 5;
-/** How long the copy button reads "Copied" (or "Copy failed"). */
-const COPY_FEEDBACK_MS = 1400;
 const FOCUSABLE = "button:not([disabled]), a[href], video[controls]";
-
-type CopyState = "idle" | "copied" | "failed";
-const COPY_TEXT: Record<Exclude<CopyState, "idle">, string> = { copied: "Copied", failed: "Copy failed" };
-
-/** Copies `text` and reports the outcome for `COPY_FEEDBACK_MS`. */
-function useCopy(text: string) {
-  const [state, setState] = useState<CopyState>("idle");
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    },
-    [],
-  );
-  const copy = (): void => {
-    const done = (next: CopyState): void => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-      setState(next);
-      timerRef.current = setTimeout(() => setState("idle"), COPY_FEEDBACK_MS);
-    };
-    const write = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"));
-    write.then(
-      () => done("copied"),
-      () => done("failed"),
-    );
-  };
-  return { state, copy };
-}
 
 /**
  * Modal focus: moves to Close on open, Tab cycles through the dialog's own controls (never the page behind,
@@ -86,6 +58,12 @@ interface DeepDiveModalProps {
   readonly onNavigate: (cardId: string) => void;
   readonly onClose: () => void;
   readonly onMark: (cardId: string, shapes: InkShape[], viewport: ViewportMode) => void;
+  /** An earlier revision shown in its own iframe called `sendPrompt(text)`. */
+  readonly onPrompt: (cardId: string, text: string) => void;
+  /** One-line outcome of a share, export, or revert. */
+  readonly onNotify: (text: string) => void;
+  /** A revert landed; our own write is not echoed over SSE, so the board must refetch. */
+  readonly onReverted: () => void;
 }
 
 /** Revisions oldest → newest (`v1 … vN`), keyed by `card.id:card.rev` so switching cards never flashes stale pills. */
@@ -119,6 +97,7 @@ function Stage({
   watchedAnchors,
   onOwnAnchorLayout,
   onBorrowedChange,
+  onPrompt,
 }: {
   card: Card;
   palette: Palette;
@@ -127,6 +106,7 @@ function Stage({
   watchedAnchors: readonly WatchedAnchor[];
   onOwnAnchorLayout: (layout: CardAnchorLayout) => void;
   onBorrowedChange: (borrowed: boolean) => void;
+  onPrompt: (text: string) => void;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const [borrowed, setBorrowed] = useState(false);
@@ -136,6 +116,8 @@ function Stage({
   const ownRectsRef = useRef<CardAnchorLayout["rects"]>({});
   const onOwnAnchorLayoutRef = useRef(onOwnAnchorLayout);
   onOwnAnchorLayoutRef.current = onOwnAnchorLayout;
+  const onPromptRef = useRef(onPrompt);
+  onPromptRef.current = onPrompt;
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -170,6 +152,8 @@ function Stage({
         onOwnAnchorLayoutRef.current({ scrollTop: msg.scrollTop, rects: msg.rects });
       } else if (msg.kind === "scroll-state") {
         onOwnAnchorLayoutRef.current({ scrollTop: msg.top, rects: ownRectsRef.current });
+      } else if (msg.kind === "prompt") {
+        onPromptRef.current(msg.text);
       } else {
         runBridgeMessage(msg, () => undefined);
       }
@@ -293,9 +277,16 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   onNavigate,
   onClose,
   onMark,
+  onPrompt,
+  onNotify,
+  onReverted,
 }: DeepDiveModalProps): ReactElement {
   const revisions = useRevisions(client, card);
-  const [revIndex, setRevIndex] = useState<number | null>(null);
+  // Keyed by card and `rev`, so a revert (a new revision) or another card lands back on the latest.
+  const [revPick, setRevPick] = useState<{ readonly key: string; readonly index: number } | null>(null);
+  const revKey = `${card.id}:${card.rev}`;
+  const revIndex = revPick?.key === revKey ? revPick.index : null;
+  const [reverting, setReverting] = useState(false);
   const [viewport, setViewport] = useState<ViewportMode>("desktop");
   const [penOn, setPenOn] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -343,7 +334,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     if (nextId === card.id) return;
     flushMarks();
     if (pushHistory) setHistory((h) => (h.at(-1) === card.id ? h : [...h.slice(-24), card.id]));
-    setRevIndex(null);
+    setRevPick(null);
     setPickerOpen(false);
     if (stageRef.current) stageRef.current.scrollTop = 0;
     onNavigate(nextId);
@@ -365,7 +356,18 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   actionsRef.current = { close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null };
 
   useFocusTrap(rootRef);
-  const copy = useCopy(shareUrl);
+
+  const viewingOlder = revisions.length > 0 && current !== latestIndex;
+  const canRevert = !isX && viewingOlder && rev !== undefined && client.online && isCommitSha(rev.sha);
+  const revert = (target: Revision): void => {
+    if (!window.confirm(`Revert “${card.title}” to ${target.label}?\n\nThis writes ${target.label}'s content as a new version. No history is lost.`)) return;
+    setReverting(true);
+    void client.revertCard(card.id, target.sha).then((ok) => {
+      setReverting(false);
+      onNotify(ok ? `Reverted ${card.title} to ${target.label}` : `Couldn’t revert to ${target.label}`);
+      if (ok) onReverted();
+    });
+  };
 
   /** Forward wheel events that hit the stage margins (mobile viewport) or red-pen overlay into the iframe. */
   const onStageWheel = (e: ReactWheelEvent<HTMLDivElement>): void => {
@@ -470,11 +472,16 @@ export const DeepDiveModal = memo(function DeepDiveModal({
                 data-active={i === current || undefined}
                 title={r.at ? `${r.label} · ${r.at}` : r.label}
                 aria-pressed={i === current}
-                onClick={() => setRevIndex(i)}
+                onClick={() => setRevPick({ key: revKey, index: i })}
               >
                 {r.label}
               </button>
             ))}
+            {canRevert && (
+              <button type="button" className="dive-revert" disabled={reverting} onClick={() => revert(rev)}>
+                Revert to this version
+              </button>
+            )}
           </nav>
           <span className="dive-spacer" />
           {!isX && (
@@ -485,13 +492,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
             </>
           )}
           <IconButton icon="redpen" label={penOn ? "Stop drawing" : "Red pen"} active={penOn} className="icon-btn--pen" onClick={() => setPenOn((v) => !v)} />
-          {copy.state !== "idle" && (
-            <span className="dive-copied" role="status" data-state={copy.state}>
-              {COPY_TEXT[copy.state]}
-            </span>
-          )}
-          <IconButton icon={copy.state === "copied" ? "check" : "copy"} label={isX ? "Copy post URL" : "Copy artifact URL"} onClick={copy.copy} />
-          <IconButton icon="external" label="Open in new tab" onClick={() => window.open(shareUrl, "_blank", "noopener,noreferrer")} />
+          <ShareMenu card={card} client={client} getShareUrl={() => shareUrl} urlNoun={isX ? "post" : "artifact"} png={!isX && !card.srcdoc} onNotify={onNotify} />
           <span data-dive-close="">
             <IconButton icon="close" label="Close (Esc)" onClick={close} />
           </span>
@@ -509,6 +510,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
                 watchedAnchors={watchedAnchors}
                 onOwnAnchorLayout={setOwnAnchorLayout}
                 onBorrowedChange={setBorrowedStage}
+                onPrompt={(text) => onPrompt(card.id, text)}
               />
             )}
             {resolvedDiveInk.length > 0 && (
@@ -527,5 +529,5 @@ export const DeepDiveModal = memo(function DeepDiveModal({
       </div>
     </div>
   );
-  return typeof document === "undefined" ? modal : createPortal(modal, document.body);
+  return typeof document === "undefined" ? modal : createPortal(modal, portalTarget());
 });

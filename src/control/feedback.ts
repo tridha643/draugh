@@ -1,6 +1,6 @@
 import { Clock, Effect } from "effect";
 import type { Caller, DeskEvent } from "../domain/api.ts";
-import type { CardId, MarkId, MarkRecord, Scope } from "../domain/board.ts";
+import { markAuthorKind, type CardId, type MarkId, type MarkRecord, type Scope } from "../domain/board.ts";
 import { markSummaryView } from "../domain/views.ts";
 import { ForbiddenError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
@@ -32,8 +32,12 @@ export const publishEvent = Effect.fn(function* (type: DeskEvent["type"], caller
   yield* bus.publish({ type, instance: caller.instance, authorKind: caller.kind, at, ...subject });
 });
 
-/** A mark this caller has not seen: open, newer than its cursor, and neither authored nor already acked by it. */
+/**
+ * A human mark this caller has not seen: open, newer than its cursor, and neither authored nor already acked by
+ * it. Agent sticky notes never count, so one agent's notes cannot start a feedback loop in any agent.
+ */
 const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolean =>
+  markAuthorKind(mark) === "human" &&
   mark.status === "open" &&
   mark.seq > cursor &&
   mark.author !== caller.instance &&

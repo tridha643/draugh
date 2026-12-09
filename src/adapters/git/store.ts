@@ -13,6 +13,7 @@ import {
   CanvasShape,
   CardId,
   CardKind,
+  CardMeta,
   Edge,
   type EdgeChange,
   Frame,
@@ -25,6 +26,7 @@ import {
   cardExtensionForKind,
   parseInstanceId,
   resolveCardKits,
+  resolveCardMeta,
   toggledEdges,
   type BoardState,
   type CardRecord,
@@ -33,6 +35,7 @@ import {
 } from "../../domain/board.ts";
 import { detachRemovedTargets } from "../../domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
+import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
 import { ConflictError, InternalError } from "../../ports/errors.ts";
 import {
@@ -55,6 +58,7 @@ const StoredCard = Schema.Struct({
   author: InstanceId,
   updatedAt: Schema.String,
   kits: Schema.optionalKey(HtmlKits),
+  meta: Schema.optionalKey(CardMeta),
 });
 type StoredCard = typeof StoredCard.Type;
 
@@ -81,6 +85,10 @@ type IdempotencyEntry = typeof IdempotencyEntry.Type;
 const IdempotencyFile = Schema.Record(Schema.String, IdempotencyEntry);
 type IdempotencyFile = typeof IdempotencyFile.Type;
 
+/** `trace.json` is a disposable side file: steps that no longer fit `TraceStep` are dropped, never fatal. */
+const loadTrace = async (path: string): Promise<ReadonlyArray<TraceStep>> =>
+  existsSync(path) ? parseTraceContent(await readFile(path, "utf8")).steps : [];
+
 const EMPTY_BOARD: BoardFile = { seq: 0, palette: "night", markCounter: 0, cards: [], edges: [], marks: [] };
 /** Side files and other boards' storage that never belong in board history. */
 const IGNORED = [
@@ -89,6 +97,7 @@ const IGNORED = [
   "cursors.json",
   "events.ndjson",
   "workspace.json",
+  "trace.json",
   "boards/",
   "*.tmp",
 ];
@@ -115,6 +124,16 @@ const internal = (message: string) => (cause: unknown) => new InternalError({ me
 
 const cardPath = (card: Pick<StoredCard, "id" | "kind">): string =>
   `cards/${card.id}.${cardExtensionForKind(card.kind)}`;
+
+/** The HTML kits and render hints a write keeps for its kind; each key is absent when empty. */
+const cardExtras = (
+  input: Pick<CommitCardInput, "kind" | "kits" | "meta">,
+  current: Pick<StoredCard, "kits" | "meta"> | undefined,
+): Pick<StoredCard, "kits" | "meta"> => {
+  const kits = resolveCardKits(input.kind, input.kits, current?.kits);
+  const meta = resolveCardMeta(input.kind, input.meta, current?.meta);
+  return { ...(kits === undefined ? {} : { kits }), ...(meta === undefined ? {} : { meta }) };
+};
 
 const writeAtomicAsync = async (path: string, text: string): Promise<void> => {
   const tmp = `${path}.tmp`;
@@ -298,6 +317,7 @@ export const makeGitBoardStore = (
   Effect.gen(function* () {
     const boardPath = join(boardDir, "board.json");
     const idempotencyPath = join(boardDir, "idempotency.json");
+    const tracePath = join(boardDir, "trace.json");
 
     const git = (...args: ReadonlyArray<string>): Effect.Effect<string, InternalError> =>
       Effect.tryPromise({
@@ -345,6 +365,10 @@ export const makeGitBoardStore = (
     let state: StoreState = yield* Effect.tryPromise({
       try: () => loadInitialState(boardDir, boardPath, idempotencyPath, head, defaultPalette),
       catch: internal("cannot load board state"),
+    });
+    let trace: ReadonlyArray<TraceStep> = yield* Effect.tryPromise({
+      try: () => loadTrace(tracePath),
+      catch: internal("cannot load trace.json"),
     });
     let cachedSnapshot: BoardState | null = null;
     const historyCache = new Map<CardId, HistoryCacheEntry>();
@@ -454,6 +478,7 @@ export const makeGitBoardStore = (
       readonly frame: Frame | undefined;
       readonly edges: ReadonlyArray<Edge> | undefined;
       readonly kits?: ReadonlyArray<HtmlKit> | undefined;
+      readonly meta?: CardMeta | undefined;
       readonly message: string;
       readonly author: InstanceId;
       readonly slot: string;
@@ -463,7 +488,6 @@ export const makeGitBoardStore = (
     const writeCard = (input: WriteCard): Effect.Effect<CardRecord, InternalError> => {
       const current = state.cardsById.get(input.id);
       const seq = state.board.seq + 1;
-      const kits = resolveCardKits(input.kind, input.kits, current?.kits);
       const card: StoredCard = {
         id: input.id,
         kind: input.kind,
@@ -474,7 +498,7 @@ export const makeGitBoardStore = (
         seq,
         author: input.author,
         updatedAt: nowIso(),
-        ...(kits === undefined ? {} : { kits }),
+        ...cardExtras(input, current),
       };
       const record = toRecord(card, input.content);
       const contents = new Map(state.contents).set(card.id, input.content);
@@ -720,6 +744,11 @@ export const makeGitBoardStore = (
       );
     };
 
+    const contentAt = (id: CardId, sha: string): Effect.Effect<string | null> => {
+      const card = state.cardsById.get(id);
+      return card === undefined ? Effect.succeed(null) : showFile(sha, cardPath(card));
+    };
+
     const boardHistory = (limit: number): Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError> => {
       const head = state.head;
       if (head === null) return Effect.succeed([]);
@@ -783,6 +812,19 @@ export const makeGitBoardStore = (
         return { sha, seq: delta.board.seq, restoredFrom: from };
       });
 
+    const updateTraceLocked = (update: (current: ReadonlyArray<TraceStep>) => ReadonlyArray<TraceStep>) => {
+      const next = update(trace);
+      return Effect.tryPromise({
+        try: () => writeJsonCompact(tracePath, next),
+        catch: internal("cannot write trace.json"),
+      }).pipe(
+        Effect.map(() => {
+          trace = next;
+          return next;
+        }),
+      );
+    };
+
     const snapshot = (): BoardState => {
       if (cachedSnapshot !== null) return cachedSnapshot;
       cachedSnapshot = {
@@ -808,6 +850,7 @@ export const makeGitBoardStore = (
       syncAutoFitHeight: (id, height) => serialized(Effect.suspend(() => syncAutoFitLocked(id, height))),
       deleteCard: (id, author) => serialized(Effect.suspend(() => deleteLocked(id, author))),
       history: (id, limit) => Effect.suspend(() => history(id, limit)),
+      contentAt: (id, sha) => Effect.suspend(() => contentAt(id, sha)),
       revertCard: (input) => serialized(Effect.suspend(() => revertLocked(input))),
       boardHistory: (limit) => serialized(Effect.suspend(() => boardHistory(limit))),
       restoreBoard: (targetSha, author) => serialized(Effect.suspend(() => restoreLocked(targetSha, author))),
@@ -820,6 +863,8 @@ export const makeGitBoardStore = (
         serialized(Effect.suspend(() => setAgentPrimitivesLocked(primitives, author))),
       setHumanCanvas: (ink, frames, author) =>
         serialized(Effect.suspend(() => setHumanCanvasLocked(ink, frames, author))),
+      readTrace: () => Effect.sync(() => trace),
+      updateTrace: (update) => serialized(Effect.suspend(() => updateTraceLocked(update))),
     } satisfies GitBoardStoreShape;
   });
 

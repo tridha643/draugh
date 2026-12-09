@@ -118,7 +118,7 @@ describe("adapters/mcp/channel answerLine", () => {
   it("relays every other message to the daemon's /mcp and stays silent on notifications", async () => {
     const { base } = await draugh();
     const listed = await answerLine(options(base), '{"jsonrpc":"2.0","id":2,"method":"tools/list"}');
-    expect(JSON.parse(listed ?? "").result.tools).toHaveLength(22);
+    expect(JSON.parse(listed ?? "").result.tools).toHaveLength(29);
     expect(await answerLine(options(base), '{"jsonrpc":"2.0","method":"notifications/initialized"}')).toBeNull();
     expect(JSON.parse((await answerLine(options(base), "{nope")) ?? "")).toMatchObject({ error: { code: -32700 } });
   });

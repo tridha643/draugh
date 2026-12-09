@@ -1,6 +1,8 @@
 import { generateNKeysBetween } from "fractional-indexing";
+import { apiBase, websocketUrl, type LiveTransport } from "../host";
 import { cappedStyles, toRect } from "./bridge";
 import type {
+  LineRange,
   AgentPrimitive,
   AgentPrimitiveKind,
   ArrowBinding,
@@ -20,6 +22,7 @@ import type {
   InkShape,
   LineRouting,
   Mark,
+  MarkReply,
   MarkElement,
   MarkNoteData,
   MarkStatus,
@@ -36,6 +39,7 @@ import type {
 } from "../types";
 import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from "../types";
 import { toSnapshots, type BoardSnapshot } from "./activity";
+import { toTraceSteps, type TraceStep } from "./trace";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import { toWireShapes, type RegionMark } from "./generate";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, noteSizeWire, noteWire, type NoteSize } from "./notes";
@@ -43,7 +47,6 @@ import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, noteSizeWire,
 export { FALLBACK_BOARD };
 
 const env = import.meta.env as Record<string, string | undefined>;
-export const API_BASE = env.VITE_DESK_API ?? "";
 
 /** Sandboxed artifact origin (`:4243`). Overridable with VITE_DESK_SANDBOX for tailscale-serve setups. */
 export function sandboxOrigin(): string {
@@ -66,7 +69,7 @@ export const cardBoard = (card: Pick<Card, "url">): string =>
 
 /** `GET /v1/cards/:id?raw=1` on the card's own board. */
 export const cardRawUrl = (card: Pick<Card, "id" | "url">): string =>
-  `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, cardBoard(card))}`;
+  `${apiBase()}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, cardBoard(card))}`;
 
 export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Palette, revSha?: string): string {
   const isRemoteBrowser = typeof location !== "undefined" && location.hostname !== "127.0.0.1" && location.hostname !== "localhost";
@@ -76,15 +79,19 @@ export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Pale
   return `${base}${base.includes("?") ? "&" : "?"}${params.toString()}`;
 }
 
+/** `GET /v1/cards/:id/markdown` on the card's own board. */
+export const cardMarkdownUrl = (card: Pick<Card, "id" | "url">): string =>
+  `${apiBase()}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}/markdown`, cardBoard(card))}`;
+
 export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string =>
-  card.pngUrl ?? `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`, cardBoard(card))}`;
+  card.pngUrl ?? `${apiBase()}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`, cardBoard(card))}`;
 
 // ── wire normalization (boardListView → local Board) ────────────────────────
 
 type Loose = Record<string, unknown>;
 const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
 const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image"];
+const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json", "trace"];
 const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 
 const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null;
@@ -172,12 +179,18 @@ export function toXPost(v: unknown): XPost | undefined {
   };
 }
 
-/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight }`. */
+/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
 export function toImage(v: unknown): ImageContent | undefined {
   if (!isObj(v) || typeof v.url !== "string" || !v.url) return undefined;
   const w = num(v.naturalWidth, 0);
   const h = num(v.naturalHeight, 0);
-  return { url: v.url, alt: str(v.alt, ""), ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}) };
+  const caption = str(v.caption, "").trim();
+  return {
+    url: v.url,
+    alt: str(v.alt, ""),
+    ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}),
+    ...(caption ? { caption } : {}),
+  };
 }
 
 /** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local key. */
@@ -221,6 +234,14 @@ function toNote(v: Loose, ref: MarkTargetRef | null): MarkNoteData | undefined {
   return { text, ...offset, ...(tone ? { tone } : {}), ...noteSizeField(toNoteSize(v, note)) };
 }
 
+/** A wire `lineRange` with positive integer bounds in order, else undefined. */
+export function toLineRange(v: unknown): LineRange | undefined {
+  if (!isObj(v)) return undefined;
+  const { start, end } = v;
+  if (typeof start !== "number" || typeof end !== "number" || !Number.isInteger(start) || !Number.isInteger(end)) return undefined;
+  return start >= 1 && end >= start ? { start, end } : undefined;
+}
+
 function toElement(v: unknown): MarkElement | undefined {
   if (!isObj(v) || typeof v.selector !== "string" || !v.selector) return undefined;
   const styles = cappedStyles(v.styles);
@@ -254,10 +275,23 @@ function toTargetRef(raw: unknown, cardId: string | null): MarkTargetRef | null 
   return cardId === null ? null : { kind: "card", id: cardId };
 }
 
-function toReply(v: unknown): { readonly instance: string; readonly body: string } | undefined {
+function toReply(v: unknown): MarkReply | undefined {
   if (!isObj(v) || typeof v.instance !== "string" || typeof v.body !== "string") return undefined;
   const body = v.body.trim();
-  return v.instance && body ? { instance: v.instance, body } : undefined;
+  if (!v.instance || !body) return undefined;
+  return { instance: v.instance, body, ...(typeof v.status === "string" ? { status: v.status } : {}), ...(typeof v.at === "string" ? { at: v.at } : {}) };
+}
+
+/** The wire `replies[]` thread; a server that predates it still sends `latestReply`. */
+function toReplies(v: Loose): MarkReply[] {
+  const thread = Array.isArray(v.replies) ? v.replies : [v.latestReply];
+  return thread.flatMap((r) => toReply(r) ?? []);
+}
+
+/** Agent sticky notes carry `authorKind: "agent"` and their author instance; human marks carry neither. */
+function agentAuthor(v: Loose): Pick<Mark, "authorKind" | "author"> {
+  if (v.authorKind !== "agent") return {};
+  return { authorKind: "agent", ...(typeof v.author === "string" && v.author ? { author: v.author } : {}) };
 }
 
 /** `cardId: null` (or `""`) with no `target.ref` is a free-floating sticky note. */
@@ -267,7 +301,8 @@ export function toMark(v: unknown): Mark | null {
   const cardId = str(v.cardId ?? target.cardId, "") || null;
   const ref = toTargetRef(target.ref ?? v.targetRef, cardId);
   const element = toElement(target.element ?? v.element);
-  const reply = toReply(v.latestReply);
+  const replies = toReplies(v);
+  const lineRange = toLineRange(v.lineRange);
   return {
     id: v.id,
     label: str(v.label, `#${v.id}`),
@@ -276,8 +311,10 @@ export function toMark(v: unknown): Mark | null {
     note: toNote(v, ref),
     // Always present, so merging a detached server mark over a pinned local one clears the stale ref.
     targetRef: ref ?? undefined,
-    ...(reply ? { reply } : {}),
+    ...(replies.length > 0 ? { replies } : {}),
     ...(element ? { element } : {}),
+    ...(lineRange ? { lineRange } : {}),
+    ...agentAuthor(v),
   };
 }
 
@@ -336,6 +373,7 @@ function toSectionAnchor(v: unknown): SectionAnchor | null {
     offsetY: v.offsetY as number,
     fallbackDocX: v.fallbackDocX as number,
     fallbackDocY: v.fallbackDocY as number,
+    ...ifNum("fitPadding", v.fitPadding),
   };
 }
 
@@ -498,6 +536,7 @@ export const STREAM_EVENT_TYPES = [
   "board.restored",
   "viewport.focus",
   "workspace.updated",
+  "trace.updated",
 ];
 
 export interface FocusTarget {
@@ -666,6 +705,9 @@ export interface Revision {
 
 const revNumber = (r: Revision): number => Number(/\d+/.exec(r.label)?.[0] ?? Number.NaN);
 
+/** Only a real commit SHA can be reverted to; the offline fallback numbers its revisions `1 … N`. */
+export const isCommitSha = (sha: string): boolean => /^[0-9a-f]{7,64}$/.test(sha);
+
 /** History arrives newest-first; the Deep Dive lists `v1 … vN` so the last pill is the latest revision. */
 export function oldestFirst(revs: readonly Revision[]): Revision[] {
   const reversed = revs.toReversed();
@@ -685,10 +727,12 @@ const newKey = (): string => (typeof crypto !== "undefined" && "randomUUID" in c
 
 export class DeskClient {
   online = false;
+  /** Set by `GET /v1/board` (`readonly: true`) or the host; every write becomes a no-op returning null. */
+  readonly = false;
 
   /** Every board route goes to `board`; assets stay shared across boards. */
   constructor(
-    private readonly base = API_BASE,
+    private readonly base = apiBase(),
     readonly board = DEFAULT_BOARD_ID,
   ) {}
 
@@ -705,7 +749,7 @@ export class DeskClient {
 
   /** `keepalive` lets the request outlive a page reload or close (the browser caps such bodies at 64 KiB). */
   private async sendRaw(path: string, method: string, body: string | undefined, keepalive: boolean, headers?: Record<string, string>): Promise<unknown> {
-    if (!this.online) return null;
+    if (!this.online || (this.readonly && method !== "GET")) return null;
     try {
       return await this.json(path, { method, body, headers, ...(keepalive ? { keepalive } : {}) });
     } catch {
@@ -714,14 +758,16 @@ export class DeskClient {
   }
 
   /** Live board, or the realistic fallback when the Desk daemon is unreachable (standalone dev). */
-  async loadBoard(): Promise<{ board: Board; palette: Palette | null; live: boolean }> {
+  async loadBoard(): Promise<{ board: Board; palette: Palette | null; live: boolean; readonly: boolean }> {
     try {
-      const { board, palette } = normalizeBoard(await this.json("/v1/board"));
+      const raw = await this.json("/v1/board");
+      const { board, palette } = normalizeBoard(raw);
       this.online = true;
-      return { board, palette, live: true };
+      this.readonly = this.readonly || (isObj(raw) && raw.readonly === true);
+      return { board, palette, live: true, readonly: this.readonly };
     } catch {
       this.online = false;
-      return { board: FALLBACK_BOARD, palette: null, live: false };
+      return { board: FALLBACK_BOARD, palette: null, live: false, readonly: this.readonly };
     }
   }
 
@@ -781,7 +827,7 @@ export class DeskClient {
 
   /** Raw image or video upload → `/a/<id>.<ext>`, or null when offline or rejected. */
   async uploadAsset(file: Blob, mimeType?: string): Promise<string | null> {
-    if (!this.online) return null;
+    if (!this.online || this.readonly) return null;
     try {
       const res = await fetch(`${this.base}/v1/assets`, { method: "POST", body: file, headers: { "content-type": mimeType ?? file.type } });
       const out: unknown = res.ok ? await res.json() : null;
@@ -814,6 +860,12 @@ export class DeskClient {
     return isObj(out) ? toSnapshots(out.snapshots) : null;
   }
 
+  /** `GET /v1/trace`: the board's newest agent trace steps, oldest first, or null when offline or rejected. */
+  async trace(limit = 500): Promise<TraceStep[] | null> {
+    const out = await this.send(`/v1/trace?limit=${limit}`, "GET");
+    return isObj(out) ? toTraceSteps(out.steps) : null;
+  }
+
   /** Human-only `POST /v1/board/restore`: brings `targetSha` back as a new snapshot; null when offline or rejected. */
   async restoreBoard(targetSha: string): Promise<{ readonly sha: string; readonly seq: number } | null> {
     const out = await this.send("/v1/board/restore", "POST", { targetSha });
@@ -839,6 +891,18 @@ export class DeskClient {
     return this.send("/v1/board/palette", "PUT", { palette }, undefined, true);
   }
 
+  /** The card as portable Markdown; rejects when offline or missing, so a clipboard write reports the failure. */
+  async cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
+    const res = await fetch(cardMarkdownUrl(card));
+    if (!res.ok) throw new Error(`markdown export → ${res.status}`);
+    return res.text();
+  }
+
+  /** `POST /v1/cards/revert`: writes `targetSha`'s content as a new revision; true on 200. */
+  async revertCard(cardId: string, targetSha: string): Promise<boolean> {
+    return (await this.send("/v1/cards/revert", "POST", { cardId, targetSha, idempotencyKey: newKey() })) !== null;
+  }
+
   async cardHistory(card: Card): Promise<Revision[]> {
     const raw = this.online ? await this.send(`/v1/cards/${encodeURIComponent(card.id)}/history`, "GET") : null;
     const list = isObj(raw) ? arr(raw.revisions ?? raw.history) : arr(raw);
@@ -856,7 +920,9 @@ export class DeskClient {
     onEvent: (ev: DeskEvent) => void,
     onStatus: (s: ConnectionStatus) => void,
     onReconnect?: () => void,
+    transport: LiveTransport = "sse",
   ): () => void {
+    if (transport === "ws") return this.subscribeSocket(since, onEvent, onStatus, onReconnect);
     if (typeof EventSource === "undefined") {
       onStatus(this.online ? "live" : "offline");
       return () => undefined;
@@ -916,6 +982,68 @@ export class DeskClient {
       if (retryTimer !== null) clearTimeout(retryTimer);
       es?.close();
       es = null;
+    };
+  }
+
+  /**
+   * The same live feed over `GET /v1/ws` for hosts whose edge speaks WebSockets (hibernatable Durable Objects):
+   * one JSON event per text frame, `?since=` resume on every reconnect, and the same backoff as SSE.
+   */
+  private subscribeSocket(
+    since: number,
+    onEvent: (ev: DeskEvent) => void,
+    onStatus: (s: ConnectionStatus) => void,
+    onReconnect?: () => void,
+  ): () => void {
+    if (typeof WebSocket === "undefined") {
+      onStatus(this.online ? "live" : "offline");
+      return () => undefined;
+    }
+    let socket: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryMs = 1000;
+    let lastSeq = since;
+    let openedOnce = false;
+    let disposed = false;
+
+    const connect = (): void => {
+      if (disposed) return;
+      onStatus("connecting");
+      const current = new WebSocket(websocketUrl(boardPath(`/v1/ws?since=${lastSeq}`, this.board)));
+      socket = current;
+      current.onopen = () => {
+        if (disposed || socket !== current) return;
+        this.online = true;
+        retryMs = 1000;
+        onStatus("live");
+        if (openedOnce) onReconnect?.();
+        openedOnce = true;
+      };
+      current.onmessage = (e: MessageEvent) => {
+        const ev = parseStreamMessage("message", String(e.data), "");
+        if (!ev) return;
+        if (ev.seq > lastSeq) lastSeq = ev.seq;
+        onEvent(ev);
+      };
+      current.onclose = () => {
+        if (disposed || socket !== current) return;
+        socket = null;
+        onStatus("connecting");
+        const delay = retryMs;
+        retryMs = Math.min(retryMs * 2, 5000);
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          connect();
+        }, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      socket?.close();
+      socket = null;
     };
   }
 }

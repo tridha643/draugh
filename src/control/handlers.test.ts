@@ -132,7 +132,9 @@ describe("control/handlers makeDeskApiHandlers", () => {
     expect((await handlers.snapshot({}, agentCaller)).cards.map((c) => c.id)).toEqual(["a"]);
     expect(await handlers.getCard(cid("missing"), {}, agentCaller)).toBeNull();
     expect((await handlers.getCard(cid("a"), { raw: true }, agentCaller))?.content).toBe("<main>a</main>");
-    expect(await handlers.cardHistory(cid("a"), { limit: 1 })).toHaveLength(1);
+    const [revision] = (await handlers.cardHistory(cid("a"), { limit: 1 })) ?? [];
+    expect(revision).toBeDefined();
+    expect(await handlers.cardContentAt(cid("a"), revision?.sha ?? "")).toBe("<main>a</main>");
     expect((await handlers.sendTestCard(agentCaller)).id).toBe("welcome");
     const ingester = { ...agentCaller, scopes: new Set(["ingest"] as const) };
     expect((await handlers.ingestX({ refs: ["111"], idempotencyKey: "k" }, ingester)).cards[0]?.id).toBe("x-111");

@@ -54,19 +54,28 @@ claude mcp add --transport http draugh http://127.0.0.1:4242/mcp \
   --header "Authorization: Bearer $TOKEN"
 ```
 
-For a local agent, `pnpm mcp` runs the same tools over stdio.
+For a local agent, `pnpm mcp` runs the same tools over stdio. With `--url` (or `DRAUGH_URL`)
+and `--token` (or `DRAUGH_TOKEN`), `draugh mcp` forwards stdio to the running server's `/mcp`
+instead, so stdio agents share its live event stream.
 
-To push human marks into agents as they happen, use `draugh channel` for Claude Code channels,
+`curl -s http://127.0.0.1:4242/setup >> AGENTS.md` gives any agent a setup snippet.
+The Claude Code plugin (`/plugin install draugh --marketplace tridha643/draugh`) adds mark notifications,
+and `extensions/draugh.js` adds native tools to Pi. See
+[docs/connecting-agents.md](docs/connecting-agents.md) for every client.
+
+To push submitted human reviews into agents, use `draugh channel` for Claude Code channels,
 MCP `events/poll` (SEP-3415) for Codex and Cursor, or webhooks for Grok Bot and Cursor routines.
 See [docs/agent-events.md](docs/agent-events.md).
 
-The 16 tools share one handler contract with the HTTP API:
+The 29 tools share one handler contract with the HTTP API:
 
 | Group | Tools |
 |---|---|
 | Board and cards | `board_snapshot`, `read_card`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide` |
-| Marks and crops | `list_marks`, `get_mark_crop`, `ack_mark` |
-| Canvas, edges, forks and viewport | `canvas_draw`, `connect_cards`, `fork_card`, `focus_viewport` |
+| Marks and crops | `list_marks`, `wait_for_feedback`, `get_mark_crop`, `ack_mark`, `read_annotations` |
+| Canvas, edges, forks and viewport | `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `focus_viewport` |
+| Assets | `upload_asset` |
+| Projects and boards | `list_projects`, `create_project`, `create_board`, `settle_board` |
 | X ingest | `ingest_x_posts` |
 
 Every write returns `userFeedback[]`: human marks the agent has not seen yet, delivered once.
@@ -81,10 +90,55 @@ curl -s -X PUT -H "$H" -H "If-None-Match: *" -H "Idempotency-Key: plan-v1" \
 curl -s -X POST -H "$H" -H "content-type: application/json" \
   http://127.0.0.1:4242/v1/marks/m1/reply -d '{"status":"addressed"}'
 curl -sN -H "$H" http://127.0.0.1:4242/v1/stream    # SSE
+curl -s -H "$H" 'http://127.0.0.1:4242/v1/marks?wait=30'   # long-poll for new marks
+curl -s -X POST -H "$H" -H "content-type: image/png" \
+  --data-binary @shot.png http://127.0.0.1:4242/v1/assets  # { id, url, contentType, bytes, sha256 }
+```
+
+Assets are content-addressed by SHA-256, so identical bytes get the same `/a/<id>` URL. Images,
+videos, and SVG, JSON, NDJSON, text, CSV, and PDF files are accepted; non-media files are served
+as sandboxed attachments. The workspace keeps up to 512 MiB of assets and evicts unreferenced
+ones, least recently served first.
+
+The CLI drives the same loop. Board commands talk to the server when `--url` / `DRAUGH_URL` is
+set and open the local board otherwise:
+
+```sh
+export DRAUGH_URL=http://127.0.0.1:4242 DRAUGH_TOKEN=$TOKEN
+draugh ls                                      # board summary (--board / DRAUGH_BOARD)
+generate-plan | draugh put plan - --title Plan # '-' reads stdin
+draugh wait --timeout 30                       # block until new marks arrive
+draugh watch --compact                         # one line per mark
+draugh upload shot.png                         # prints the asset URL
 ```
 
 `GET /llms.txt` is the agent quickstart, and `GET /guide` is the HTML design guide. The full
 contract is in [docs/api-contract.md](docs/api-contract.md).
+
+## Sharing, embedding & hosting
+
+Draugh stays loopback/tailnet-only and fully authenticated by default. Three opt-in seams let you
+share a board or run it behind a hosted shell:
+
+| Setting | Env / option | Effect |
+|---|---|---|
+| Public read | `DESK_PUBLIC_READ=board\|full` · `publicRead` | Anonymous `GET`s become a read-only viewer. `board` opens `/v1/board`, `/v1/cards/:id`, `/a/:id`, `/p/:id`, `/v1/stream`, and `/v1/ws`; `full` opens every `read` route. Writes, admin, and human-only routes stay `401`/`403`. |
+| Base path | `DESK_BASE_PATH=/u/tri` · `basePath` | Mounts Draugh below an origin root: incoming paths drop the prefix, and `index.html`, permalinks, redirects, and cookies use it. |
+| Auth hook | `authenticate(req) => Caller \| null` | A hosted wrapper resolves its own sessions first; `null` falls through to bearer, `draugh_key` cookie, then WhoIs. |
+| Event tap | `onEvent(event, boardId)` on `makeWorkspaceHandlers` | Every board event, for hosts that run their own live transport. |
+
+Public read only helps clients that can reach the server, so pair it with `DESK_TAILNET_ONLY=false`
+behind a proxy (keep `DESK_HOST` on loopback). Anyone holding an enrolled token can open
+`https://host/?key=<token>` once: Draugh swaps the key for an `HttpOnly; SameSite=Lax` `draugh_key`
+cookie and redirects to the same URL without it. The sandbox port (`:4243`) renders any card id it is
+asked for, so expose it only when its cards may be public too.
+
+- **Permalinks.** `GET /p/:id` is a standalone page around one card's sandboxed render, with
+  OpenGraph and Twitter card tags whose image is `/v1/cards/:id?png=1`.
+- **Embedding.** `web/src/embed.tsx` exports `mountViewer(el, host)`, which renders the canvas
+  inside a shadow root. See [examples/embed-host](examples/embed-host/).
+- **WebSocket feed.** `GET /v1/ws` carries the `/v1/stream` events as JSON text frames, for
+  hosts whose edge prefers WebSockets. The web client picks it with `liveTransport: "ws"`.
 
 ## Architecture
 
@@ -94,7 +148,7 @@ flowchart TD
   human["you, in the browser"] -->|"marks, frames, canvas"| server
   server -->|"git commit"| store[".board/ git store"]
   server -->|"card bytes"| sandbox["CSP sandbox :4243 /s/:id"]
-  server -->|"SSE /v1/stream"| canvas["browser canvas"]
+  server -->|"SSE /v1/stream · WS /v1/ws"| canvas["browser canvas"]
   sandbox -->|"iframe, allow-scripts only"| canvas
   canvas --> human
 ```
@@ -106,8 +160,8 @@ flowchart TD
 - **HTML runs in an isolated origin.** `/s/:id` on `:4243` serves each card inside
   `sandbox="allow-scripts"` with an explicit CSP and Sideshow's CDN allowlist (`connect-src 'none'`).
   All four live palettes (`light`, `peach`, `black`, `night`) inject Sideshow `--color-*` tokens,
-  built-in SVG/form kit classes, optional `issues` / `slides` kits, `--desk-*` roles, and T3 Code
-  aliases, updating live without reloading.
+  built-in SVG/form kit classes, optional `issues` / `slides` kits, and `--desk-*` roles, updating
+  live without reloading.
 - **One rendering stack, one typeface.** Markdown cards render server-side through
   `@pierre/words`, code through `@pierre/highlights`, Mermaid fences through `pele`, and
   diffs through `@pierre/diffs`, all in Instrument Sans.
@@ -123,15 +177,17 @@ flowchart TD
 | `src/ports` | interfaces for the git store, events, auth, capture, hydrator, workspace |
 | `src/control` | card, mark, canvas, ingest and auth use cases |
 | `src/adapters` | `node:http` server and sandbox, MCP, git, events, Chromium capture, FxTwitter |
-| `web/src` | React canvas: engine, primitives, dock, Deep Dive |
-| `docs/` | API contract, implementation plan, README media |
+| `web/src` | React canvas: engine, primitives, dock, Deep Dive, `embed.tsx` (`mountViewer`) |
+| `examples/embed-host` | minimal host page that mounts the canvas with `mountViewer` |
+| `skills/`, `plugin/`, `extensions/` | agent skill, Claude Code plugin, Pi extension |
+| `docs/` | API contract, connecting agents, implementation plan, README media |
 
 ## Develop
 
 ```sh
 pnpm check            # tsgo, oxlint, oxfmt, fallow + architecture, vitest
 pnpm --dir web test   # canvas engine tests
-pnpm web:check        # web typecheck + production build
+pnpm web:check        # web typecheck + production build (web/dist + web/dist-embed)
 pnpm mutate           # 100% mutation score on changed src/
 ```
 

@@ -52,6 +52,7 @@ describe("domain/events", () => {
       "palette.changed": "board.updated",
       "canvas.updated": "board.updated",
       "board.restored": "board.updated",
+      "trace.updated": null,
       "viewport.focus": null,
       "workspace.updated": null,
     });

@@ -1,5 +1,6 @@
 import type { Palette } from "../types";
-import { API_BASE, DEFAULT_BOARD_ID, isPalette } from "./boardSync";
+import { apiBase } from "../host";
+import { DEFAULT_BOARD_ID, isAgentEvent, isPalette, type DeskEvent } from "./boardSync";
 
 export interface ProjectRecord {
   readonly id: string;
@@ -105,19 +106,123 @@ export function searchWithBoard(search: string, board: string): string {
   return next ? `?${next}` : "";
 }
 
+/** One card from `GET /v1/feed`: the newest cards across every active board. */
+export interface FeedItem {
+  readonly boardId: string;
+  readonly boardName: string;
+  readonly projectId: string;
+  readonly cardId: string;
+  readonly title: string;
+  readonly kind: string;
+  readonly updatedAt: string;
+}
+
+function toFeedItem(v: unknown): FeedItem[] {
+  if (!isObj(v)) return [];
+  const boardId = str(v.boardId);
+  const cardId = str(v.cardId);
+  if (!boardId || !cardId) return [];
+  return [
+    {
+      boardId,
+      boardName: str(v.boardName) ?? boardId,
+      projectId: str(v.projectId) ?? DEFAULT_PROJECT_ID,
+      cardId,
+      title: str(v.title) ?? cardId,
+      kind: str(v.kind) ?? "html",
+      updatedAt: str(v.updatedAt) ?? "",
+    },
+  ];
+}
+
+/** `GET /v1/feed` body, or null when it is not a feed. */
+export function toFeed(v: unknown): FeedItem[] | null {
+  return isObj(v) && Array.isArray(v.items) ? v.items.flatMap(toFeedItem) : null;
+}
+
+/** Board activity carried by a `workspace.updated` event: which board changed and whether an agent did it. */
+export interface BoardActivity {
+  readonly boardId: string;
+  readonly agent: boolean;
+}
+
+/** The board a `workspace.updated` event reports activity on, or null for registry-only changes. */
+export function boardActivityOf(ev: DeskEvent): BoardActivity | null {
+  if (ev.type !== "workspace.updated" || typeof ev.data.boardId !== "string" || ev.data.boardId === "") return null;
+  return { boardId: ev.data.boardId, agent: isAgentEvent(ev) };
+}
+
+/** Boards with agent activity the human has not looked at: background boards gain a badge, the open board never does. */
+export function nextUnread(unread: ReadonlySet<string>, activity: BoardActivity, activeBoardId: string): ReadonlySet<string> {
+  if (!activity.agent || activity.boardId === activeBoardId || unread.has(activity.boardId)) return unread;
+  return new Set([...unread, activity.boardId]);
+}
+
+/** `unread` without `boardId`, or the same set when it was not there. */
+export function markSeen(unread: ReadonlySet<string>, boardId: string): ReadonlySet<string> {
+  if (!unread.has(boardId)) return unread;
+  return new Set([...unread].filter((id) => id !== boardId));
+}
+
+/** Tab title with Sideshow's unread counter: `(2) Draugh`. */
+export const unreadTitle = (base: string, count: number): string => (count > 0 ? `(${count}) ${base}` : base);
+
+/** Boards in sidebar order: every project's active boards, then the settled section. */
+export function boardOrder(groups: readonly ProjectGroup[]): string[] {
+  return [...groups.flatMap((g) => g.active), ...settledBoards(groups).map(({ board }) => board)].map((b) => b.id);
+}
+
+/** The board `step` places from `activeId` in sidebar order, or null at either end (or with no boards). */
+export function adjacentBoardId(groups: readonly ProjectGroup[], activeId: string, step: -1 | 1): string | null {
+  const order = boardOrder(groups);
+  const at = order.indexOf(activeId);
+  return order[at === -1 ? 0 : at + step] ?? null;
+}
+
+interface SwitchKey {
+  readonly key: string;
+  readonly code: string;
+  readonly metaKey: boolean;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+}
+
+/** Cmd+Option+Up/Down (Sideshow's session switch), or Alt+[ / Alt+] where Cmd is unavailable: -1 or 1, else 0. */
+export function boardSwitchStep(e: SwitchKey): -1 | 0 | 1 {
+  if (!e.altKey || e.ctrlKey || e.shiftKey) return 0;
+  if (e.metaKey) return e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+  return e.code === "BracketLeft" ? -1 : e.code === "BracketRight" ? 1 : 0;
+}
+
 export const SIDEBAR_KEY = "desk.sidebar.open";
 export const ACTIVE_BOARD_KEY = "desk.board.active";
 const WIDE_VIEWPORT_PX = 1024;
+/** At or below this width the sidebar is a slide-out drawer over a scrim, closed after picking a board. */
+export const DRAWER_MAX_PX = 768;
 
-/** Saved choice, else open on desktop-width viewports and collapsed on narrow ones. */
-export const sidebarOpenDefault = (stored: string | null, viewportWidth: number): boolean =>
-  stored === null ? viewportWidth >= WIDE_VIEWPORT_PX : stored === "1";
+/** Closed on drawer-width viewports (the drawer would cover the board), else the saved choice, else open when wide. */
+export const sidebarOpenDefault = (stored: string | null, viewportWidth: number): boolean => {
+  if (viewportWidth <= DRAWER_MAX_PX) return false;
+  return stored === null ? viewportWidth >= WIDE_VIEWPORT_PX : stored === "1";
+};
+
+/** Short age for feed rows: `just now`, `5m ago`, `3h ago`, `2d ago`; empty for an unreadable timestamp. */
+export function relativeAge(iso: string, nowMs: number): string {
+  const ms = nowMs - Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
+}
 
 const JSON_HEADERS = { "content-type": "application/json" };
 
 /** `/v1/workspace`, `/v1/projects`, and `/v1/boards`; every call resolves to null when offline or rejected. `keepalive` lets a delete flushed on `pagehide` finish. */
 export class WorkspaceClient {
-  constructor(private readonly base = API_BASE) {}
+  constructor(private readonly base = apiBase()) {}
 
   private async call(path: string, method = "GET", body?: unknown): Promise<unknown> {
     try {
@@ -130,6 +235,10 @@ export class WorkspaceClient {
 
   async load(): Promise<Workspace | null> {
     return toWorkspace(await this.call("/v1/workspace"));
+  }
+
+  async feed(limit = 40): Promise<FeedItem[] | null> {
+    return toFeed(await this.call(`/v1/feed?limit=${limit}`));
   }
 
   async createProject(name: string): Promise<string | null> {

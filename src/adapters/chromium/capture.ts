@@ -8,6 +8,7 @@ import { escapeHtml } from "../../domain/views.ts";
 import { CaptureService, type CaptureServiceShape, type XSnapshotImage } from "../../ports/capture.ts";
 import { UnavailableError } from "../../ports/errors.ts";
 import { ARROW_DEFS, HTML_KIT_CSS, kitAssets, paletteCss } from "../http/surface-kit.ts";
+import { TRACE_CARD_CSS, renderTraceCard } from "../http/trace-card.ts";
 import { shootXPost, type XShot } from "./x-snapshot.ts";
 
 /** Concurrent Chromium pages. */
@@ -92,6 +93,10 @@ export const cardMarkup = (card: CardRecord, palette: Palette): string => {
     return `${prelude}${ARROW_DEFS}${card.content}`;
   }
   const style = `<style id="desk-palette">${paletteCss(palette)}</style>`;
+  if (card.kind === "trace") {
+    const trace = renderTraceCard(card.content, "");
+    return `<!doctype html><html><head><meta charset="utf-8">${style}<style id="desk-trace">${TRACE_CARD_CSS}</style></head><body>${trace}</body></html>`;
+  }
   const pre = `<pre style="margin:0;padding:16px;font:13px/1.5 'IBM Plex Mono',ui-monospace,monospace;white-space:pre-wrap">${escapeHtml(card.content)}</pre>`;
   return `<!doctype html><html><head><meta charset="utf-8">${style}</head><body>${pre}</body></html>`;
 };

@@ -94,6 +94,9 @@ describe("test/fakes", () => {
     );
     const firstSha = (await run(git.shape.history(cid("notes"), 50)))?.at(-1)?.sha ?? "";
     const revert = { cardId: cid("notes"), targetSha: firstSha, author: agentCaller.instance, idempotencyKey: "r1" };
+    expect(await run(git.shape.contentAt(cid("notes"), firstSha))).toBe(seeded.content);
+    expect(await run(git.shape.contentAt(cid("notes"), "deadbeef"))).toBeNull();
+    expect(await run(git.shape.contentAt(cid("ghost"), firstSha))).toBeNull();
     const reverted = await run(git.shape.revertCard(revert));
     expect(reverted).toMatchObject({ rev: v2.rev + 1, content: seeded.content, frame: placed?.frame });
     expect(await run(git.shape.revertCard(revert))).toEqual(reverted);
