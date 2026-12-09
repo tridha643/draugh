@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { DEFAULT_BOARD_ID } from "../engine/boardSync";
 import { DEFAULT_PROJECT_ID, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
 import { Icon, type IconName } from "./icons";
@@ -9,6 +9,10 @@ type Editing =
   | { readonly kind: "new-board"; readonly projectId: string }
   | { readonly kind: "rename-project"; readonly id: string }
   | { readonly kind: "rename-board"; readonly id: string };
+
+type OpenMenu =
+  | { readonly kind: "board"; readonly id: string }
+  | { readonly kind: "project"; readonly id: string };
 
 export interface WorkspaceSidebarProps {
   readonly groups: readonly ProjectGroup[];
@@ -34,7 +38,17 @@ const TOGGLE_LABEL = "Toggle sidebar (⌘B)";
 const MAX_NAME = 80;
 
 /** One-line name field: Enter (or blur) commits a changed, non-empty name; Escape cancels. */
-function InlineName({ initial = "", label, onCommit, onCancel }: { readonly initial?: string; readonly label: string; readonly onCommit: (name: string) => void; readonly onCancel: () => void }): ReactElement {
+function InlineName({
+  initial = "",
+  label,
+  onCommit,
+  onCancel,
+}: {
+  readonly initial?: string;
+  readonly label: string;
+  readonly onCommit: (name: string) => void;
+  readonly onCancel: () => void;
+}): ReactElement {
   const [value, setValue] = useState(initial);
   const doneRef = useRef(false);
   const finish = (commit: boolean): void => {
@@ -64,11 +78,111 @@ function InlineName({ initial = "", label, onCommit, onCancel }: { readonly init
   );
 }
 
-function RowButton({ icon, label, onClick, disabled = false }: { readonly icon: IconName; readonly label: string; readonly onClick: () => void; readonly disabled?: boolean }): ReactElement {
+function RowButton({
+  icon,
+  label,
+  onClick,
+  disabled = false,
+  expanded,
+  className = "ws-icon-btn",
+}: {
+  readonly icon: IconName;
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly disabled?: boolean;
+  readonly expanded?: boolean;
+  readonly className?: string;
+}): ReactElement {
   return (
-    <button type="button" className="ws-icon-btn" title={label} aria-label={label} disabled={disabled} onClick={onClick}>
+    <button
+      type="button"
+      className={className}
+      title={label}
+      aria-label={label}
+      aria-expanded={expanded}
+      aria-haspopup={expanded !== undefined ? "menu" : undefined}
+      disabled={disabled}
+      onClick={onClick}
+    >
       <Icon name={icon} size={14} />
     </button>
+  );
+}
+
+interface ActionMenuProps {
+  readonly label: string;
+  readonly settleAction?: { readonly settled: boolean; readonly onToggle: () => void };
+  readonly onRename: () => void;
+  readonly onDelete?: () => void;
+  readonly onClose: () => void;
+}
+
+/** Compact floating menu with two-step delete confirmation so a single misclick never removes a board or project. */
+function ActionMenu({ label, settleAction, onRename, onDelete, onClose }: ActionMenuProps): ReactElement {
+  const [armedDelete, setArmedDelete] = useState(false);
+  return (
+    <div
+      className="ws-menu"
+      role="menu"
+      aria-label={label}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      {settleAction && (
+        <button
+          type="button"
+          className="ws-menu__item"
+          role="menuitem"
+          data-action={settleAction.settled ? "reopen" : "settle"}
+          onClick={() => {
+            onClose();
+            settleAction.onToggle();
+          }}
+        >
+          <Icon name={settleAction.settled ? "undo" : "check"} size={13} />
+          <span>{settleAction.settled ? "Reopen board" : "Settle board"}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="ws-menu__item"
+        role="menuitem"
+        onClick={() => {
+          onClose();
+          onRename();
+        }}
+      >
+        <Icon name="pen" size={13} />
+        <span>Rename</span>
+      </button>
+      {onDelete && (
+        <>
+          <div className="ws-menu__sep" role="separator" />
+          <button
+            type="button"
+            className="ws-menu__item ws-menu__item--danger"
+            role="menuitem"
+            data-armed={armedDelete || undefined}
+            onClick={() => {
+              if (!armedDelete) {
+                setArmedDelete(true);
+                return;
+              }
+              onClose();
+              onDelete();
+            }}
+          >
+            <Icon name="close" size={13} />
+            <span>{armedDelete ? "Confirm delete" : "Delete"}</span>
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -78,6 +192,9 @@ interface BoardRowProps {
   readonly active: boolean;
   readonly unread: boolean;
   readonly renaming: boolean;
+  readonly menuOpen: boolean;
+  readonly onToggleMenu: () => void;
+  readonly onCloseMenu: () => void;
   readonly onSelect: (id: string) => void;
   readonly onRename: (id: string | null) => void;
   readonly onCommitRename: (id: string, name: string) => void;
@@ -85,78 +202,154 @@ interface BoardRowProps {
   readonly onDelete: (id: string) => void;
 }
 
-function BoardRow({ board, projectLabel, active, unread, renaming, onSelect, onRename, onCommitRename, onSettle, onDelete }: BoardRowProps): ReactElement {
+function BoardRow({
+  board,
+  projectLabel,
+  active,
+  unread,
+  renaming,
+  menuOpen,
+  onToggleMenu,
+  onCloseMenu,
+  onSelect,
+  onRename,
+  onCommitRename,
+  onSettle,
+  onDelete,
+}: BoardRowProps): ReactElement {
   if (renaming) {
     return (
       <li className="ws-board" data-editing="">
-        <InlineName initial={board.name} label="Board name" onCommit={(name) => onCommitRename(board.id, name)} onCancel={() => onRename(null)} />
+        <InlineName
+          initial={board.name}
+          label="Board name"
+          onCommit={(name) => onCommitRename(board.id, name)}
+          onCancel={() => onRename(null)}
+        />
       </li>
     );
   }
+  const canDelete = board.id !== DEFAULT_BOARD_ID;
   return (
-    <li className="ws-board" data-board-id={board.id} data-active={active || undefined} data-settled={board.settled || undefined}>
-      <button type="button" className="ws-board__open" aria-current={active ? "page" : undefined} onClick={() => onSelect(board.id)} onDoubleClick={() => onRename(board.id)}>
+    <li
+      className="ws-board"
+      data-board-id={board.id}
+      data-active={active || undefined}
+      data-settled={board.settled || undefined}
+      data-menu-open={menuOpen || undefined}
+    >
+      <button
+        type="button"
+        className="ws-board__open"
+        title={board.name}
+        aria-current={active ? "page" : undefined}
+        onClick={() => {
+          onCloseMenu();
+          onSelect(board.id);
+        }}
+        onDoubleClick={() => {
+          onCloseMenu();
+          onRename(board.id);
+        }}
+      >
         <span className="ws-board__label">
-          <span className="ws-board__name">
-            {unread && <span className="ws-unread-dot" role="img" aria-label="New agent activity" />}
-            {board.name}
-          </span>
+          {unread && <span className="ws-unread-dot" role="img" aria-label="New agent activity" />}
+          <span className="ws-board__name">{board.name}</span>
           {projectLabel && <span className="ws-board__project">{projectLabel}</span>}
         </span>
+      </button>
+      <span className="ws-board__tail">
         <span className="ws-board__count" aria-label={`${board.cardCount} cards, ${board.openMarks} open marks`}>
           {board.cardCount}
           {board.openMarks > 0 && <span className="ws-board__marks">{board.openMarks}</span>}
         </span>
-      </button>
-      <span className="ws-board__actions">
-        {board.settled ? (
-          <button type="button" className="ws-text-btn" data-action="reopen" onClick={() => onSettle(board.id, false)}>
-            Reopen
-          </button>
-        ) : (
-          <button type="button" className="ws-text-btn" data-action="settle" onClick={() => onSettle(board.id, true)}>
-            Settle
-          </button>
-        )}
-        <RowButton icon="pen" label={`Rename ${board.name}`} onClick={() => onRename(board.id)} />
-        {board.id !== DEFAULT_BOARD_ID && <RowButton icon="close" label={`Delete ${board.name}`} onClick={() => onDelete(board.id)} />}
+        <RowButton
+          icon="more"
+          label={`Actions for ${board.name}`}
+          expanded={menuOpen}
+          className="ws-icon-btn ws-board__more"
+          onClick={onToggleMenu}
+        />
       </span>
+      {menuOpen && (
+        <ActionMenu
+          label={`Actions for ${board.name}`}
+          settleAction={{ settled: board.settled, onToggle: () => onSettle(board.id, !board.settled) }}
+          onRename={() => onRename(board.id)}
+          onDelete={canDelete ? () => onDelete(board.id) : undefined}
+          onClose={onCloseMenu}
+        />
+      )}
     </li>
   );
 }
 
-interface ProjectSectionProps extends Omit<WorkspaceSidebarProps, "groups" | "open" | "onToggle" | "onCreateProject" | "onOpenFeed"> {
+interface ProjectSectionProps
+  extends Omit<WorkspaceSidebarProps, "groups" | "open" | "onToggle" | "onCreateProject" | "onOpenFeed"> {
   readonly group: ProjectGroup;
+  readonly defaultCollapsed: boolean;
+  readonly filtering: boolean;
   readonly editing: Editing | null;
   readonly setEditing: (next: Editing | null) => void;
+  readonly openMenu: OpenMenu | null;
+  readonly setOpenMenu: (next: OpenMenu | null) => void;
 }
 
-function ProjectSection({ group, editing, setEditing, activeBoardId, unread, onSelect, onRenameProject, onDeleteProject, onCreateBoard, onRenameBoard, onSettle, onDeleteBoard }: ProjectSectionProps): ReactElement {
+function ProjectSection({
+  group,
+  defaultCollapsed,
+  filtering,
+  editing,
+  setEditing,
+  openMenu,
+  setOpenMenu,
+  activeBoardId,
+  unread,
+  onSelect,
+  onRenameProject,
+  onDeleteProject,
+  onCreateBoard,
+  onRenameBoard,
+  onSettle,
+  onDeleteBoard,
+}: ProjectSectionProps): ReactElement {
   const { project, active } = group;
-  const [collapsed, setCollapsed] = useState(false);
+  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null);
+  const collapsed = userCollapsed ?? defaultCollapsed;
+  const effectiveCollapsed = filtering ? false : collapsed;
   const renamingProject = editing?.kind === "rename-project" && editing.id === project.id;
   const addingBoard = editing?.kind === "new-board" && editing.projectId === project.id;
   const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
+  const projectMenuOpen = openMenu?.kind === "project" && openMenu.id === project.id;
   const done = (): void => setEditing(null);
-  const row = (board: BoardSummary): ReactElement => (
-    <BoardRow
-      key={board.id}
-      board={board}
-      active={board.id === activeBoardId}
-      unread={unread.has(board.id)}
-      renaming={renamingBoard === board.id}
-      onSelect={onSelect}
-      onRename={(id) => setEditing(id === null ? null : { kind: "rename-board", id })}
-      onCommitRename={(id, name) => {
-        done();
-        onRenameBoard(id, name);
-      }}
-      onSettle={onSettle}
-      onDelete={onDeleteBoard}
-    />
-  );
+  const closeMenu = (): void => setOpenMenu(null);
+
+  const row = (board: BoardSummary): ReactElement => {
+    const isBoardMenuOpen = openMenu?.kind === "board" && openMenu.id === board.id;
+    return (
+      <BoardRow
+        key={board.id}
+        board={board}
+        active={board.id === activeBoardId}
+        unread={unread.has(board.id)}
+        renaming={renamingBoard === board.id}
+        menuOpen={isBoardMenuOpen}
+        onToggleMenu={() => setOpenMenu(isBoardMenuOpen ? null : { kind: "board", id: board.id })}
+        onCloseMenu={closeMenu}
+        onSelect={onSelect}
+        onRename={(id) => setEditing(id === null ? null : { kind: "rename-board", id })}
+        onCommitRename={(id, name) => {
+          done();
+          onRenameBoard(id, name);
+        }}
+        onSettle={onSettle}
+        onDelete={onDeleteBoard}
+      />
+    );
+  };
+
   return (
-    <section className="ws-project" data-project-id={project.id}>
+    <section className="ws-project" data-project-id={project.id} data-menu-open={projectMenuOpen || undefined}>
       {renamingProject ? (
         <div className="ws-project__row" data-editing="">
           <InlineName
@@ -171,27 +364,47 @@ function ProjectSection({ group, editing, setEditing, activeBoardId, unread, onS
         </div>
       ) : (
         <div className="ws-project__row">
-          <button type="button" className="ws-project__toggle" aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)} onDoubleClick={() => setEditing({ kind: "rename-project", id: project.id })}>
-            <span className="ws-chevron" data-collapsed={collapsed || undefined}>
-              <Icon name="tuck" size={12} />
+          <button
+            type="button"
+            className="ws-project__toggle"
+            aria-expanded={!effectiveCollapsed}
+            onClick={() => setUserCollapsed(!collapsed)}
+            onDoubleClick={() => setEditing({ kind: "rename-project", id: project.id })}
+          >
+            <span className="ws-chevron" data-collapsed={effectiveCollapsed || undefined}>
+              <Icon name="tuck" size={11} />
             </span>
             <span className="ws-project__name">{project.name}</span>
+            {active.length > 0 && <span className="ws-project__count">{active.length}</span>}
           </button>
           <span className="ws-project__actions">
-            <RowButton icon="pen" label={`Rename ${project.name}`} onClick={() => setEditing({ kind: "rename-project", id: project.id })} />
-            <RowButton icon="close" label={`Delete ${project.name}`} disabled={project.id === DEFAULT_PROJECT_ID} onClick={() => onDeleteProject(project.id)} />
+            <RowButton
+              icon="more"
+              label={`Actions for ${project.name}`}
+              expanded={projectMenuOpen}
+              onClick={() => setOpenMenu(projectMenuOpen ? null : { kind: "project", id: project.id })}
+            />
+            <RowButton
+              icon="plus"
+              label={`New board in ${project.name}`}
+              onClick={() => {
+                closeMenu();
+                setUserCollapsed(false);
+                setEditing({ kind: "new-board", projectId: project.id });
+              }}
+            />
           </span>
-          <RowButton
-            icon="plus"
-            label={`New board in ${project.name}`}
-            onClick={() => {
-              setCollapsed(false);
-              setEditing({ kind: "new-board", projectId: project.id });
-            }}
-          />
+          {projectMenuOpen && (
+            <ActionMenu
+              label={`Actions for ${project.name}`}
+              onRename={() => setEditing({ kind: "rename-project", id: project.id })}
+              onDelete={project.id !== DEFAULT_PROJECT_ID ? () => onDeleteProject(project.id) : undefined}
+              onClose={closeMenu}
+            />
+          )}
         </div>
       )}
-      {!collapsed && (
+      {!effectiveCollapsed && (
         <>
           <ul className="ws-boards">{active.map(row)}</ul>
           {addingBoard && (
@@ -213,34 +426,148 @@ function ProjectSection({ group, editing, setEditing, activeBoardId, unread, onS
   );
 }
 
-/** Left rail of projects and boards: active boards by project up top, every settled board across all projects in one `Settled (N)` section below. */
+/** Moves an empty Default project below projects with active boards so real workspaces lead the rail. */
+function orderedGroups(groups: readonly ProjectGroup[]): readonly ProjectGroup[] {
+  const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_ID && g.active.length > 0);
+  if (!hasNonDefaultActive) return groups;
+  const primary: ProjectGroup[] = [];
+  const trailing: ProjectGroup[] = [];
+  for (const g of groups) {
+    if (g.project.id === DEFAULT_PROJECT_ID && g.active.length === 0) trailing.push(g);
+    else primary.push(g);
+  }
+  return [...primary, ...trailing];
+}
+
+function matchesQuery(query: string, boardName: string, projectName: string): boolean {
+  return boardName.toLowerCase().includes(query) || projectName.toLowerCase().includes(query);
+}
+
+/** Left rail of projects and boards: live filter, active workspaces up top, settled archive below, and safe row menus. */
 export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceSidebarProps): ReactElement {
-  const { groups, activeBoardId, unread, open, onToggle, onCreateProject, onSelect, onRenameBoard, onSettle, onDeleteBoard, onOpenFeed } = props;
+  const {
+    groups,
+    activeBoardId,
+    unread,
+    open,
+    onToggle,
+    onCreateProject,
+    onSelect,
+    onRenameBoard,
+    onSettle,
+    onDeleteBoard,
+    onOpenFeed,
+  } = props;
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
+  const [query, setQuery] = useState("");
+  const trimmedQuery = query.trim().toLowerCase();
+  const filtering = trimmedQuery.length > 0;
+
+  const sortedGroups = useMemo(() => orderedGroups(groups), [groups]);
+  const visibleGroups = useMemo(() => {
+    if (!filtering) return sortedGroups;
+    return sortedGroups
+      .map((g) => ({
+        ...g,
+        active: g.active.filter((b) => matchesQuery(trimmedQuery, b.name, g.project.name)),
+      }))
+      .filter((g) => g.active.length > 0 || g.project.name.toLowerCase().includes(trimmedQuery));
+  }, [sortedGroups, filtering, trimmedQuery]);
+
   const allSettled = useMemo(() => settledBoards(groups), [groups]);
+  const visibleSettled = useMemo(
+    () => (filtering ? allSettled.filter(({ board, projectName }) => matchesQuery(trimmedQuery, board.name, projectName)) : allSettled),
+    [allSettled, filtering, trimmedQuery],
+  );
+
   const [settledOpen, setSettledOpen] = useState(false);
   const activeIsSettled = allSettled.some(({ board }) => board.id === activeBoardId);
   useEffect(() => {
     if (activeIsSettled) setSettledOpen(true);
   }, [activeBoardId, activeIsSettled]);
+
+  // Dismiss any open row menu when clicking outside the menu or closing the rail.
+  useEffect(() => {
+    if (!openMenu) return;
+    if (!open) {
+      setOpenMenu(null);
+      return;
+    }
+    const dismiss = (e: PointerEvent): void => {
+      const target = e.target as Element | null;
+      if (!target?.closest(".ws-menu, .ws-board__more, .ws-project__actions")) setOpenMenu(null);
+    };
+    window.addEventListener("pointerdown", dismiss, true);
+    return () => window.removeEventListener("pointerdown", dismiss, true);
+  }, [openMenu, open]);
+
   const showProjectTag = groups.length > 1;
   const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
-  // The rail stays mounted through its exit; a narrow-screen swipe or flick to the left dismisses it.
+  const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_ID && g.active.length > 0);
   const railShown = usePresence(open);
   const railRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const swipe = useSwipeDismiss(railRef, onToggle);
   const leaving = !open;
+
+  const moveFocus = (delta: 1 | -1): void => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>(".ws-board__open")];
+    if (buttons.length === 0) return;
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = current === -1 ? (delta > 0 ? 0 : buttons.length - 1) : (current + delta + buttons.length) % buttons.length;
+    buttons[next]?.focus();
+  };
+
+  const onRailKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
+    if (e.key === "Escape") {
+      if (openMenu) {
+        e.stopPropagation();
+        setOpenMenu(null);
+      } else if (filtering) {
+        e.stopPropagation();
+        setQuery("");
+      }
+      return;
+    }
+    if (editing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      moveFocus(e.key === "ArrowDown" ? 1 : -1);
+    }
+  };
+
   const toggle = (
-    <button type="button" className="ws-toggle" data-sidebar-toggle="" title={TOGGLE_LABEL} aria-label={unread.size > 0 ? `${TOGGLE_LABEL}, ${unread.size} boards with new activity` : TOGGLE_LABEL} aria-expanded={false} onClick={onToggle}>
+    <button
+      type="button"
+      className="ws-toggle"
+      data-sidebar-toggle=""
+      title={TOGGLE_LABEL}
+      aria-label={unread.size > 0 ? `${TOGGLE_LABEL}, ${unread.size} boards with new activity` : TOGGLE_LABEL}
+      aria-expanded={false}
+      onClick={onToggle}
+    >
       <Icon name="sidebar" size={16} />
       {unread.size > 0 && <span className="ws-unread-dot ws-toggle__dot" aria-hidden="true" />}
     </button>
   );
   if (!railShown) return toggle;
+  const effectiveSettledOpen = filtering ? visibleSettled.length > 0 : settledOpen;
+  const noMatches = filtering && visibleGroups.length === 0 && visibleSettled.length === 0;
+
   return (
     <>
       {leaving && toggle}
-      <div className="ws-scrim" aria-hidden="true" data-leaving={leaving || undefined} onPointerDown={(e) => e.stopPropagation()} onClick={onToggle} />
+      <div
+        className="ws-scrim"
+        aria-hidden="true"
+        data-leaving={leaving || undefined}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={onToggle}
+      />
       <nav
         ref={railRef}
         className="ws-rail"
@@ -248,70 +575,145 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
         data-leaving={leaving || undefined}
         inert={leaving}
         aria-label="Projects and boards"
+        onKeyDown={onRailKeyDown}
         {...swipe}
         onPointerDown={(e) => {
           e.stopPropagation();
           swipe.onPointerDown(e);
         }}
       >
-      <header className="ws-head">
-        {!props.hideBrand && <span className="ws-brand">Draugh</span>}
-        <RowButton icon="history" label="Recent across boards" onClick={onOpenFeed} />
-        <RowButton icon="plus" label="New project" onClick={() => setEditing({ kind: "new-project" })} />
-        <button type="button" className="ws-icon-btn" data-sidebar-toggle="" title={TOGGLE_LABEL} aria-label={TOGGLE_LABEL} aria-expanded onClick={onToggle}>
-          <Icon name="sidebar" size={14} />
-        </button>
-      </header>
-      <div className="ws-scroll">
-        {editing?.kind === "new-project" && (
-          <div className="ws-project__row" data-editing="">
-            <InlineName
-              label="Project name"
-              onCommit={(name) => {
-                setEditing(null);
-                onCreateProject(name);
-              }}
-              onCancel={() => setEditing(null)}
-            />
-          </div>
-        )}
-        {groups.map((group) => (
-          <ProjectSection key={group.project.id} {...props} group={group} editing={editing} setEditing={setEditing} />
-        ))}
-        {allSettled.length > 0 && (
-          <section className="ws-settled" data-settled-section="">
-            <button type="button" className="ws-settled__toggle" aria-expanded={settledOpen} onClick={() => setSettledOpen((o) => !o)}>
-              <span className="ws-chevron" data-collapsed={!settledOpen || undefined}>
-                <Icon name="tuck" size={12} />
-              </span>
-              Settled ({allSettled.length})
+        <header className="ws-head">
+          {!props.hideBrand && <span className="ws-brand">Draugh</span>}
+          <RowButton icon="history" label="Recent across boards" onClick={onOpenFeed} />
+          <button
+            type="button"
+            className="ws-icon-btn"
+            data-sidebar-toggle=""
+            title={TOGGLE_LABEL}
+            aria-label={TOGGLE_LABEL}
+            aria-expanded
+            onClick={onToggle}
+          >
+            <Icon name="sidebar" size={14} />
+          </button>
+        </header>
+
+        <div className="ws-search">
+          <span className="ws-search__icon" aria-hidden="true">
+            <Icon name="search" size={13} />
+          </span>
+          <input
+            type="search"
+            className="ws-search__input"
+            value={query}
+            placeholder="Filter boards…"
+            aria-label="Filter boards"
+            spellCheck={false}
+            onChange={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Escape") e.stopPropagation();
+            }}
+          />
+          {filtering && (
+            <button
+              type="button"
+              className="ws-search__clear"
+              aria-label="Clear filter"
+              onClick={() => setQuery("")}
+            >
+              <Icon name="close" size={11} />
             </button>
-            {settledOpen && (
-              <ul className="ws-boards">
-                {allSettled.map(({ board, projectName }) => (
-                  <BoardRow
-                    key={board.id}
-                    board={board}
-                    projectLabel={showProjectTag ? projectName : undefined}
-                    active={board.id === activeBoardId}
-                    unread={unread.has(board.id)}
-                    renaming={renamingBoard === board.id}
-                    onSelect={onSelect}
-                    onRename={(id) => setEditing(id === null ? null : { kind: "rename-board", id })}
-                    onCommitRename={(id, name) => {
-                      setEditing(null);
-                      onRenameBoard(id, name);
-                    }}
-                    onSettle={onSettle}
-                    onDelete={onDeleteBoard}
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-      </div>
-    </nav>
+          )}
+        </div>
+
+        <div ref={scrollRef} className="ws-scroll">
+          {editing?.kind === "new-project" && (
+            <div className="ws-project__row" data-editing="">
+              <InlineName
+                label="Project name"
+                onCommit={(name) => {
+                  setEditing(null);
+                  onCreateProject(name);
+                }}
+                onCancel={() => setEditing(null)}
+              />
+            </div>
+          )}
+          {visibleGroups.map((group) => (
+            <ProjectSection
+              key={group.project.id}
+              {...props}
+              group={group}
+              defaultCollapsed={group.project.id === DEFAULT_PROJECT_ID && group.active.length === 0 && hasNonDefaultActive}
+              filtering={filtering}
+              editing={editing}
+              setEditing={setEditing}
+              openMenu={openMenu}
+              setOpenMenu={setOpenMenu}
+            />
+          ))}
+          {visibleSettled.length > 0 && (
+            <section className="ws-settled" data-settled-section="">
+              <button
+                type="button"
+                className="ws-settled__toggle"
+                aria-expanded={effectiveSettledOpen}
+                onClick={() => setSettledOpen((o) => !o)}
+              >
+                <span className="ws-chevron" data-collapsed={!effectiveSettledOpen || undefined}>
+                  <Icon name="tuck" size={11} />
+                </span>
+                <span className="ws-settled__label">Settled</span>
+                <span className="ws-project__count">{visibleSettled.length}</span>
+              </button>
+              {effectiveSettledOpen && (
+                <ul className="ws-boards">
+                  {visibleSettled.map(({ board, projectName }) => {
+                    const isBoardMenuOpen = openMenu?.kind === "board" && openMenu.id === board.id;
+                    return (
+                      <BoardRow
+                        key={board.id}
+                        board={board}
+                        projectLabel={showProjectTag ? projectName : undefined}
+                        active={board.id === activeBoardId}
+                        unread={unread.has(board.id)}
+                        renaming={renamingBoard === board.id}
+                        menuOpen={isBoardMenuOpen}
+                        onToggleMenu={() => setOpenMenu(isBoardMenuOpen ? null : { kind: "board", id: board.id })}
+                        onCloseMenu={() => setOpenMenu(null)}
+                        onSelect={onSelect}
+                        onRename={(id) => setEditing(id === null ? null : { kind: "rename-board", id })}
+                        onCommitRename={(id, name) => {
+                          setEditing(null);
+                          onRenameBoard(id, name);
+                        }}
+                        onSettle={onSettle}
+                        onDelete={onDeleteBoard}
+                      />
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+          {noMatches && <p className="ws-empty ws-empty--filter">No boards match “{query.trim()}”</p>}
+        </div>
+
+        <footer className="ws-foot">
+          <button
+            type="button"
+            className="ws-foot__new"
+            onClick={() => {
+              setOpenMenu(null);
+              setEditing({ kind: "new-project" });
+            }}
+          >
+            <Icon name="plus" size={13} />
+            <span>New project</span>
+          </button>
+          <kbd className="ws-foot__kbd" aria-hidden="true">⌘B</kbd>
+        </footer>
+      </nav>
     </>
   );
 });

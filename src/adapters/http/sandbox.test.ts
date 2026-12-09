@@ -23,6 +23,7 @@ import {
   paletteCss,
   paletteSwitchJs,
   renderSandboxDocument,
+  requestParentOrigins,
   sandboxCsp,
   type SandboxCard,
 } from "./sandbox.ts";
@@ -1259,5 +1260,149 @@ describe("adapters/http/sandbox rendered-document cache", () => {
     expect(notMod.status).toBe(304);
     expect(notMod.headers["content-encoding"]).toBeUndefined();
     expect(notMod.headers["vary"]).toBe("Accept-Encoding");
+  });
+
+  it("derives loopback and same-host Tailscale/proxy parent origins without trusting Origin/Referer", async () => {
+    const fakeReq = (headers: Record<string, string | Array<string> | undefined>, remoteAddress?: string) => ({
+      headers,
+      socket: { remoteAddress },
+    });
+
+    // Loopback mainOrigin includes localhost sibling on the same port, plus Tailscale HTTPS sibling from loopback proxy.
+    expect(
+      requestParentOrigins(
+        fakeReq({ host: "devhost.tail9e2271.ts.net:4243", "x-forwarded-proto": "https, http" }, "::ffff:127.0.0.1"),
+        { mainOrigin: "http://127.0.0.1:4242" },
+      ),
+    ).toEqual(["http://localhost:4242", "https://devhost.tail9e2271.ts.net:4242"]);
+
+    // IPv6 loopback peer also trusts X-Forwarded-Proto (including array header form).
+    expect(
+      requestParentOrigins(fakeReq({ host: "devhost.tail9e2271.ts.net:4243", "x-forwarded-proto": ["https"] }, "::1"), {
+        mainOrigin: "http://127.0.0.1:4242",
+      }),
+    ).toContain("https://devhost.tail9e2271.ts.net:4242");
+
+    // Non-loopback peer cannot spoof X-Forwarded-Proto or X-Forwarded-Host when trustProxy is false.
+    expect(
+      requestParentOrigins(
+        fakeReq(
+          {
+            host: "100.80.1.2:4243",
+            "x-forwarded-host": "evil.example:4243",
+            "x-forwarded-proto": "https",
+            origin: "https://evil.example",
+            referer: "https://evil.example/page",
+          },
+          "100.80.1.9",
+        ),
+        { mainOrigin: "http://127.0.0.1:4242" },
+      ),
+    ).toEqual(["http://localhost:4242", "http://100.80.1.2:4242"]);
+
+    // Explicit non-loopback mainOrigin stays strictly pinned when trustProxy is false.
+    expect(
+      requestParentOrigins(fakeReq({ host: "100.80.1.2:4243", "x-forwarded-proto": "https" }, "127.0.0.1"), {
+        mainOrigin: "http://desk.tail1234.ts.net:4242",
+        allowedParentOrigins: ["https://embed.example"],
+      }),
+    ).toEqual(["https://embed.example"]);
+
+    // trustProxy: true honors validated X-Forwarded-Host and X-Forwarded-Proto even from a non-loopback proxy IP,
+    // and omits port suffix when mainOrigin uses the default port.
+    expect(
+      requestParentOrigins(
+        fakeReq(
+          { host: "internal:4243", "x-forwarded-host": "proxy.example:4243", "x-forwarded-proto": "https" },
+          "10.0.0.2",
+        ),
+        { mainOrigin: "https://desk.example", trustProxy: true, allowedParentOrigins: ["https://embed.example"] },
+      ),
+    ).toEqual(["https://embed.example", "https://proxy.example"]);
+
+    // Unparseable mainOrigin or invalid/missing Host falls back cleanly.
+    expect(requestParentOrigins(fakeReq({ host: "evil/path" }, "127.0.0.1"), { mainOrigin: "not-a-url" })).toEqual([]);
+    expect(
+      requestParentOrigins(fakeReq({ host: "bad host/path" }, "127.0.0.1"), {
+        mainOrigin: "http://desk.tail1234.ts.net:4242",
+        trustProxy: true,
+      }),
+    ).toEqual([]);
+    expect(
+      requestParentOrigins(fakeReq({ "x-forwarded-proto": "https" }), {
+        mainOrigin: "http://desk.tail1234.ts.net:4242",
+        trustProxy: true,
+      }),
+    ).toEqual([]);
+
+    // End-to-end HTTP check: sandbox server emits the Tailscale HTTPS sibling in CSP and bridgeJs.
+    const base = await serve(
+      createSandboxServer({
+        mainOrigin: "http://127.0.0.1:4242",
+        tailnetOnly: false,
+        publicRead: "board",
+        loadCard: async () => htmlCard("<main>tailscale card</main>"),
+      }),
+    );
+    const res = await new Promise<{ status: number; csp: string; body: string }>((done, fail) => {
+      const req = httpRequest(
+        `${base}/s/hero`,
+        {
+          method: "GET",
+          headers: { host: "devhost.tail9e2271.ts.net:4243", "x-forwarded-proto": "https" },
+        },
+        (reply) => {
+          const chunks: Array<Buffer> = [];
+          reply.on("data", (c: Buffer) => chunks.push(c));
+          reply.on("end", () =>
+            done({
+              status: reply.statusCode ?? 0,
+              csp: String(reply.headers["content-security-policy"] ?? ""),
+              body: Buffer.concat(chunks).toString("utf8"),
+            }),
+          );
+        },
+      );
+      req.on("error", fail);
+      req.end();
+    });
+    expect(res.status).toBe(200);
+    expect(res.csp).toContain(
+      "frame-ancestors http://127.0.0.1:4242 http://localhost:4242 https://devhost.tail9e2271.ts.net:4242",
+    );
+    expect(res.csp).toContain("img-src https: http://127.0.0.1:4242 http://localhost:4242");
+    expect(res.body).toContain("https://devhost.tail9e2271.ts.net:4242");
+  });
+
+  it("picks matching location.ancestorOrigins[0] as initial bridge targetOrigin when multiple origins are allowed", () => {
+    const posted: Array<readonly [unknown, string]> = [];
+    const code = bridgeJs(cid("hero"), "http://127.0.0.1:4242", ["https://devhost.tail9e2271.ts.net:4242"]);
+    const win = {
+      document: {
+        readyState: "complete",
+        body: { scrollHeight: 420, getBoundingClientRect: () => ({ height: 420 }), children: [] },
+        documentElement: { scrollHeight: 420, clientHeight: 420 },
+        addEventListener: () => {},
+        querySelectorAll: () => [],
+      },
+      location: { ancestorOrigins: ["https://devhost.tail9e2271.ts.net:4242"] },
+      parent: { postMessage: (msg: unknown, target: string) => posted.push([msg, target]) },
+      addEventListener: () => {},
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      requestAnimationFrame: (fn: () => void) => {
+        fn();
+        return 0;
+      },
+      ResizeObserver: class {
+        observe() {}
+      },
+      MutationObserver: class {
+        observe() {}
+      },
+    };
+    runInNewContext(code, { ...win, window: win });
+    expect(posted.length).toBeGreaterThan(0);
+    expect(posted.every(([, target]) => target === "https://devhost.tail9e2271.ts.net:4242")).toBe(true);
   });
 });

@@ -12,6 +12,7 @@ import {
 import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
 import { isTailnetOrLoopbackIp, type PublicReadMode } from "../../domain/env.ts";
 import { escapeHtml } from "../../domain/views.ts";
+import { validatedHost } from "./access.ts";
 import type { RenderTokenScope } from "./render-token.ts";
 import {
   CARD_FONT_LINK,
@@ -70,8 +71,8 @@ export const sandboxCsp = (mainOrigin: string, extraParentOrigins: ReadonlyArray
     `script-src 'unsafe-inline' ${cdns}`,
     `style-src 'unsafe-inline' ${cdns}`,
     `font-src ${cdns} data:`,
-    `img-src https: ${mainOrigin} data: blob:`,
-    `media-src https: ${mainOrigin} data: blob:`,
+    `img-src https: ${ancestors} data: blob:`,
+    `media-src https: ${ancestors} data: blob:`,
     "connect-src 'none'",
     "frame-src https: http:",
     `frame-ancestors ${ancestors}`,
@@ -135,7 +136,8 @@ const STYLE_NOISE = ["", "none", "normal", "0px"];
 const BRIDGE_TEMPLATE = `(() => {
   const cardId = __CARD_ID__;
   const allowedOrigins = __ALLOWED_ORIGINS__;
-  let targetOrigin = allowedOrigins.length === 1 ? allowedOrigins[0] : "";
+  const ancestorOrigin = typeof location !== "undefined" && location.ancestorOrigins ? location.ancestorOrigins[0] : "";
+  let targetOrigin = allowedOrigins.length === 1 ? allowedOrigins[0] : (allowedOrigins.includes(ancestorOrigin) ? ancestorOrigin : "");
   const post = (msg) => {
     const payload = Object.assign({ cardId }, msg);
     if (targetOrigin) { parent.postMessage(payload, targetOrigin); return; }
@@ -643,6 +645,8 @@ export interface SandboxServerDeps {
   readonly tailnetOnly: boolean;
   /** Additional origins explicitly allowed to frame `/s/:id` and exchange `postMessage` with it. */
   readonly allowedParentOrigins?: ReadonlyArray<string>;
+  /** Trust `X-Forwarded-Host` / `X-Forwarded-Proto` from a reverse proxy (default `false`). */
+  readonly trustProxy?: boolean;
   /** Anonymous read mode; `"off"` (default) requires a valid signed `?rt=` render token on `/s/:id`. */
   readonly publicRead?: PublicReadMode;
   /** Verifies `?rt=` HMAC-SHA256 render tokens when `publicRead === "off"`. */
@@ -677,9 +681,75 @@ interface SandboxRequest {
   readonly res: ServerResponse;
 }
 
+const LOOPBACK_HOSTS: ReadonlyArray<string> = ["127.0.0.1", "localhost"];
+
+const isLoopbackPeer = (rawIp: string | undefined): boolean => {
+  const ip = (rawIp ?? "").trim().toLowerCase();
+  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+};
+
+export interface SandboxOriginRequest {
+  readonly headers: IncomingMessage["headers"];
+  readonly socket: { readonly remoteAddress?: string | undefined };
+}
+
+const forwardedHttps = (req: SandboxOriginRequest, trustProxy: boolean): boolean => {
+  if (!trustProxy && !isLoopbackPeer(req.socket.remoteAddress)) return false;
+  const raw = req.headers["x-forwarded-proto"];
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  return first !== undefined && first.split(",", 1)[0]?.trim().toLowerCase() === "https";
+};
+
+const loopbackSiblings = (main: URL, portSuffix: string): ReadonlyArray<string> =>
+  LOOPBACK_HOSTS.map((alias) => `${main.protocol}//${alias}${portSuffix}`);
+
+const requestSiblingOrigin = (
+  req: SandboxOriginRequest,
+  main: URL,
+  portSuffix: string,
+  trustProxy: boolean,
+): string | null => {
+  const forwardedHost = trustProxy ? validatedHost(req.headers["x-forwarded-host"]) : null;
+  const host = forwardedHost ?? validatedHost(req.headers.host);
+  const hostUrl = host === null ? null : URL.parse(`http://${host}`);
+  if (hostUrl === null) return null;
+  const scheme = forwardedHttps(req, trustProxy) ? "https:" : main.protocol;
+  return `${scheme}//${hostUrl.hostname}${portSuffix}`;
+};
+
+/**
+ * Extra parent origins allowed for one `/s/:id` request without trusting client `Origin`/`Referer`.
+ * Active when Draugh binds loopback (covering `localhost` and Tailscale Serve `https://<host>:4243` -> `:4242`)
+ * or when `trustProxy` is explicitly enabled; explicit non-loopback `mainOrigin` without `trustProxy` stays pinned.
+ */
+export const requestParentOrigins = (
+  req: SandboxOriginRequest,
+  deps: Pick<SandboxServerDeps, "mainOrigin" | "allowedParentOrigins" | "trustProxy">,
+): ReadonlyArray<string> => {
+  const base = deps.allowedParentOrigins ?? [];
+  const main = URL.parse(deps.mainOrigin);
+  if (main === null) return base;
+  const loopbackMain = LOOPBACK_HOSTS.includes(main.hostname.toLowerCase());
+  const trustProxy = deps.trustProxy === true;
+  if (!loopbackMain && !trustProxy) return base;
+  const portSuffix = main.port === "" ? "" : `:${main.port}`;
+  const sibling = requestSiblingOrigin(req, main, portSuffix, trustProxy);
+  const extra = [
+    ...base,
+    ...(loopbackMain ? loopbackSiblings(main, portSuffix) : []),
+    ...(sibling === null ? [] : [sibling]),
+  ];
+  return allowedParentOrigins(deps.mainOrigin, extra).slice(1);
+};
+
 /** `no-cache` lets the browser keep the bytes but revalidate every load; `private` when auth-gated. */
-const documentHeaders = (deps: SandboxServerDeps, etag: string, status: CacheStatus) => ({
-  "Content-Security-Policy": sandboxCsp(deps.mainOrigin, deps.allowedParentOrigins),
+const documentHeaders = (
+  deps: SandboxServerDeps,
+  extraParentOrigins: ReadonlyArray<string>,
+  etag: string,
+  status: CacheStatus,
+) => ({
+  "Content-Security-Policy": sandboxCsp(deps.mainOrigin, extraParentOrigins),
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "Cache-Control": (deps.publicRead ?? "off") === "off" ? "private, no-cache" : "no-cache",
@@ -690,9 +760,10 @@ const documentHeaders = (deps: SandboxServerDeps, etag: string, status: CacheSta
 
 const sendDocument = async (
   { req, res, deps }: SandboxRequest,
+  extraParentOrigins: ReadonlyArray<string>,
   [doc, status]: readonly [RenderedDocument, CacheStatus],
 ): Promise<void> => {
-  const headers = documentHeaders(deps, doc.etag, status);
+  const headers = documentHeaders(deps, extraParentOrigins, doc.etag, status);
   if (etagMatches(req.headers["if-none-match"] ?? null, doc.etag)) {
     res.writeHead(304, headers);
     res.end();
@@ -718,7 +789,7 @@ const isAuthorizedCardRequest = (deps: SandboxServerDeps, url: URL, scope: Rende
 };
 
 const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
-  const { deps, cache, res } = request;
+  const { deps, cache, req, res } = request;
   const rawId = SANDBOX_PATH_RE.exec(url.pathname)?.groups?.["id"];
   const id = rawId === undefined ? null : parseCardId(rawId);
   const board = parseBoardId(url.searchParams.get("board") ?? DEFAULT_BOARD_ID);
@@ -730,9 +801,11 @@ const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
   const card = await deps.loadCard(id, rev, board);
   if (card === null) return sendPlain(res, 404, "card not found");
   const palette = parsePalette(url.searchParams.get("palette"));
+  const extraParentOrigins = requestParentOrigins(req, deps);
   await sendDocument(
     request,
-    await renderCachedDocument(cache, card, palette, deps.mainOrigin, deps.allowedParentOrigins ?? []),
+    extraParentOrigins,
+    await renderCachedDocument(cache, card, palette, deps.mainOrigin, extraParentOrigins),
   );
 };
 
