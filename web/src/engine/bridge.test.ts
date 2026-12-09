@@ -4,6 +4,9 @@ import {
   PROMPT_MUTE_MS,
   cleanPrompt,
   externalHref,
+  findSourceFrame,
+  isForwardedShortcut,
+  isOwnFrameSource,
   isPromptMuted,
   isSafeHref,
   mutePrompts,
@@ -94,5 +97,71 @@ describe("openLink bridge messages", () => {
     runBridgeMessage({ kind: "height", height: 320 }, (h) => heights.push(h));
     expect(heights).toEqual([320]);
     expect(quiet.confirms).toEqual([]);
+  });
+});
+
+describe("engaged-card gesture forwarding", () => {
+  const wheel = { type: "desk:wheel", deltaX: 0, deltaY: -12.5, deltaMode: 0, ctrlKey: true, metaKey: false, shiftKey: false, clientX: 40, clientY: 30 };
+
+  it("parses desk:wheel with booleans coerced and an unknown deltaMode read as pixels", () => {
+    expect(parseBridgeMessage(wheel)).toEqual({ kind: "wheel", deltaX: 0, deltaY: -12.5, deltaMode: 0, ctrlKey: true, metaKey: false, shiftKey: false, clientX: 40, clientY: 30 });
+    expect(parseBridgeMessage({ ...wheel, deltaMode: 1, ctrlKey: "yes", metaKey: 1 })).toMatchObject({ deltaMode: 1, ctrlKey: false, metaKey: false });
+    expect(parseBridgeMessage({ ...wheel, deltaMode: 2 })).toMatchObject({ deltaMode: 2 });
+    expect(parseBridgeMessage({ ...wheel, deltaMode: 7 })).toMatchObject({ deltaMode: 0 });
+    for (const bad of [{ deltaX: Number.NaN }, { deltaY: "1" }, { clientX: Infinity }, { clientY: undefined }]) expect(parseBridgeMessage({ ...wheel, ...bad })).toBeNull();
+  });
+
+  it("parses Safari desk:gesture phases and rejects a non-positive scale", () => {
+    expect(parseBridgeMessage({ type: "desk:gesture", phase: "change", scale: 1.4, clientX: 1, clientY: 2 })).toEqual({ kind: "gesture", phase: "change", scale: 1.4, clientX: 1, clientY: 2 });
+    for (const phase of ["start", "end"]) expect(parseBridgeMessage({ type: "desk:gesture", phase, scale: 1, clientX: 0, clientY: 0 })).toMatchObject({ phase });
+    expect(parseBridgeMessage({ type: "desk:gesture", phase: "pinch", scale: 1, clientX: 0, clientY: 0 })).toBeNull();
+    expect(parseBridgeMessage({ type: "desk:gesture", phase: "change", scale: 0, clientX: 0, clientY: 0 })).toBeNull();
+    expect(parseBridgeMessage({ type: "desk:gesture", phase: "change", scale: 1, clientX: "0", clientY: 0 })).toBeNull();
+  });
+
+  const key = (k: Partial<Record<string, unknown>>) => ({ type: "desk:key", phase: "down", key: "", code: "", ...k });
+
+  it("forwards only the canvas shortcuts: Space, zoom, fit, ⌘K and ?", () => {
+    const allowed = [
+      key({ key: " ", code: "Space" }),
+      key({ phase: "up", key: " ", code: "Space" }),
+      key({ key: "=", code: "Equal", metaKey: true }),
+      key({ key: "-", code: "Minus", ctrlKey: true }),
+      key({ key: "0", code: "Digit0", metaKey: true }),
+      key({ key: "+", code: "NumpadAdd", ctrlKey: true }),
+      key({ key: "!", code: "Digit1", shiftKey: true }),
+      key({ key: "k", code: "KeyK", metaKey: true }),
+      key({ key: "K", code: "KeyK", ctrlKey: true, shiftKey: true }),
+      key({ key: "?", code: "Slash", shiftKey: true }),
+    ];
+    for (const k of allowed) expect(parseBridgeMessage(k)).toMatchObject({ kind: "key", key: k.key, code: k.code, phase: k.phase });
+    const blocked = [
+      key({ key: " ", code: "Space", metaKey: true }),
+      key({ key: " ", code: "Space", altKey: true }),
+      key({ phase: "up", key: "=", code: "Equal", metaKey: true }),
+      key({ key: "=", code: "Equal" }),
+      key({ key: "=", code: "Equal", metaKey: true, altKey: true }),
+      key({ key: "a", code: "KeyA", metaKey: true }),
+      key({ key: "!", code: "Digit1", shiftKey: true, altKey: true }),
+      key({ key: "!", code: "Digit1", shiftKey: true, metaKey: true }),
+      key({ key: "1", code: "Digit1" }),
+      key({ key: "Backspace", code: "Backspace" }),
+      key({ key: "?", code: "Slash", altKey: true }),
+      key({ phase: "hold", key: " ", code: "Space" }),
+      key({ key: 3, code: "Space" }),
+      key({ key: " ", code: null }),
+    ];
+    for (const k of blocked) expect(parseBridgeMessage(k)).toBeNull();
+    expect(isForwardedShortcut({ phase: "down", key: "k", code: "KeyK", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe(false);
+  });
+
+  it("finds the iframe a message came from", () => {
+    const a = { contentWindow: {} } as unknown as HTMLIFrameElement;
+    const b = { contentWindow: {} } as unknown as HTMLIFrameElement;
+    const source = b.contentWindow as unknown as MessageEventSource;
+    expect(findSourceFrame(source, [a, b])).toBe(b);
+    expect(findSourceFrame(null, [a, b])).toBeNull();
+    expect(findSourceFrame({} as MessageEventSource, [a, b])).toBeNull();
+    expect([isOwnFrameSource(source, [a, b]), isOwnFrameSource(null, [a])]).toEqual([true, false]);
   });
 });

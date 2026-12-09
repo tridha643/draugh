@@ -67,7 +67,7 @@ import {
 import { edgeId, type FocusTarget } from "./engine/boardSync";
 import { primitiveFrames } from "./engine/agentCanvas";
 import { agentCardStates } from "./engine/agentWorking";
-import { PROMPT_MUTE_MS, isPromptMuted, mutePrompts, promptConfirmText, promptNoteText, type PickedElement, type PromptMutes } from "./engine/bridge";
+import { PROMPT_MUTE_MS, findSourceFrame, isPromptMuted, parseBridgeMessage, mutePrompts, promptConfirmText, promptNoteText, type PickedElement, type PromptMutes } from "./engine/bridge";
 import { writeClipboard } from "./engine/clipboard";
 import { createFrameBatch, type FrameClock } from "./engine/frameBatch";
 import {
@@ -75,27 +75,41 @@ import {
   cameraTransform,
   criticallyDampedGlide,
   fitBounds,
+  frameToHostPoint,
+  gestureCamera,
   GLIDE_OMEGA_AUTO,
   GLIDE_OMEGA_KEY,
+  hasScrollRoom,
   IDENTITY,
+  isDiscreteWheel,
   loadSavedCamera,
+  MIN_FLING_SPEED,
   panBy,
+  pinchCamera,
   resetZoom,
   resolveWheelTarget,
+  retargetZoomSpring,
   saveCamera,
   screenToWorld,
   snapCameraToDpr,
+  stepPanInertia,
   stepSpringCamera,
+  stepZoomSpring,
   unionBounds,
+  wheelZoomFactor,
   ZERO_GLIDE_VELOCITY,
   zoomLabel,
   zoomStep,
   type Camera,
   type GlideVelocity,
+  type PanVelocity,
   type Viewport,
   type ViewportInsets,
+  type WheelInput,
   type WheelLockState,
+  type ZoomSpring,
 } from "./engine/camera";
+import { trackVelocity, type PointerSample } from "./engine/spring";
 import { docCardId, docFileKind, docTitle, pastedDocKind, type DocKind } from "./engine/docCards";
 import { embedCardHtml, inkInRegion, looksLikeHtmlSnippet, normalizeEmbedUrl, penMark, regionMark, snippetId, snippetTitle, textToDiagramPrompt, videoCardHtml, wireframePrompt } from "./engine/generate";
 import {
@@ -188,7 +202,7 @@ import {
   watchListForCard,
   type CardAnchorLayout,
 } from "./engine/sectionAnchor";
-import { ArtifactCard, LOD_ZOOM, contentHeights, currentCardScrollTop, resolveCardAnchor, scrollCard, watchCardAnchors } from "./primitives/ArtifactCard";
+import { ArtifactCard, LOD_ZOOM, cardScrollState, contentHeights, currentCardScrollTop, resolveCardAnchor, scrollCard, watchCardAnchors } from "./primitives/ArtifactCard";
 import { CARD_SIZE_POLICY, fitToContent, isAutoFitKind, lockResizedHeights } from "./engine/sizing";
 import { ImageCard } from "./primitives/ImageCard";
 import { TraceCard } from "./primitives/TraceCard";
@@ -249,7 +263,9 @@ interface MoveSession {
 }
 
 type Gesture =
-  | { kind: "pan"; last: Point }
+  | { kind: "pan"; last: Point; xs: readonly PointerSample[]; ys: readonly PointerSample[]; velocity: PanVelocity; at: number }
+  /** Two-finger touch: pinch-zoom around the midpoint and pan with it, from the camera and finger spots at touchdown. */
+  | { kind: "pinch"; start: Camera; ids: readonly [number, number]; from: readonly [Point, Point] }
   | {
       kind: "move";
       ids: ReadonlySet<string>;
@@ -414,7 +430,7 @@ const X_SLOT = { w: 440, h: 300, gap: 32 } as const;
 /** Web embed card size in screen px, shrunk to fit small viewports (80% wide, 70% tall). */
 const EMBED_PX = { w: 640, h: 400 } as const;
 /** Gestures that hide the selection toolbar from pointerdown; drags hide it once they actually move. */
-const INSTANT_GESTURES: ReadonlySet<Gesture["kind"]> = new Set(["pan", "marquee", "lasso", "draw", "erase", "frame-draw", "rig", "laser"]);
+const INSTANT_GESTURES: ReadonlySet<Gesture["kind"]> = new Set(["pan", "pinch", "marquee", "lasso", "draw", "erase", "frame-draw", "rig", "laser"]);
 
 const ARROW_KEYS: Readonly<Record<string, Point>> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } };
 const RESIZE_HINT = "Shift ratio · Alt center";
@@ -438,6 +454,12 @@ const TOOL_HINTS: Partial<Record<Tool, string>> = {
 
 const newId = (prefix: string): string => `${prefix}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 const newSeed = (): number => Math.floor(Math.random() * 2 ** 31);
+
+const prefersReducedMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** A released drag-pan coasts only when the finger was still moving within this window before lift-off. */
+const FLING_STALE_MS = 50;
+/** Single-pointer gestures a second touch turns into a pinch: none has written to the board yet, so dropping them is clean. */
+const PINCH_PREEMPTS: ReadonlySet<Gesture["kind"]> = new Set(["pan", "marquee", "lasso", "laser", "draw"]);
 
 function isEditableTarget(target: EventTarget | null): boolean {
   const el = target instanceof HTMLElement ? target : null;
@@ -792,6 +814,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     (moving: boolean) => {
       if (interactRef.current.camera !== moving) {
         interactRef.current.camera = moving;
+        // `will-change` only while the camera moves: at rest the world re-rasterizes, so text stays sharp at any zoom.
+        const world = worldRef.current;
+        if (world) {
+          if (moving) world.dataset.moving = "true";
+          else delete world.dataset.moving;
+        }
         syncInteracting();
       }
     },
@@ -829,7 +857,9 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
    * - Discrete actions (fit, keyboard/button zoom) update DOM and commit immediately.
    */
   const applyCamera = useCallback(
-    (next: Camera, immediateCommit: boolean | "hold") => {
+    (raw: Camera, immediateCommit: boolean | "hold") => {
+      // A camera at rest sits on the device pixel grid, so text and iframes land crisp instead of half-pixel blurred.
+      const next = immediateCommit === true ? snapCameraToDpr(raw, window.devicePixelRatio || 1) : raw;
       cameraRef.current = next;
       flushCameraDom(next, immediateCommit === true);
       if (cameraRestoredRef.current) {
@@ -860,8 +890,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
       cameraSettleRef.current = setTimeout(() => {
         cameraSettleRef.current = null;
+        const settled = snapCameraToDpr(cameraRef.current, window.devicePixelRatio || 1);
+        cameraRef.current = settled;
+        flushCameraDom(settled, true);
         setCameraMoving(false);
-        setCameraState(cameraRef.current);
+        setCameraState(settled);
       }, CAMERA_SETTLE_MS);
     },
     [boardId, flushCameraDom, setCameraMoving],
@@ -881,6 +914,105 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       if (cameraSettleRef.current !== null) clearTimeout(cameraSettleRef.current);
     };
   }, [boardId]);
+
+  // ── unified camera motion: flights, anchored wheel zoom, pan inertia ───
+  /**
+   * One rAF driver owns every animated camera move, always stepping from the live `cameraRef`: a critically damped
+   * flight to a target camera, an anchored wheel zoom, or drag-pan momentum. Starting a new motion retargets it
+   * without a jump; any wheel, pinch, or pointer gesture stops it on the spot.
+   */
+  type CameraMotion =
+    | { readonly kind: "glide"; readonly target: Camera; readonly velocity: GlideVelocity; readonly omega: number }
+    | { readonly kind: "zoom"; readonly spring: ZoomSpring }
+    | { readonly kind: "inertia"; readonly velocity: PanVelocity };
+  const motionRef = useRef<CameraMotion | null>(null);
+  const motionFrameRef = useRef<number | null>(null);
+  const motionLastRef = useRef<number | null>(null);
+
+  const stopCameraMotion = useCallback(() => {
+    motionRef.current = null;
+    motionLastRef.current = null;
+    if (motionFrameRef.current !== null) {
+      cancelAnimationFrame(motionFrameRef.current);
+      motionFrameRef.current = null;
+    }
+  }, []);
+  useEffect(() => stopCameraMotion, [stopCameraMotion]);
+
+  const stepMotion = useCallback((m: CameraMotion, dtMs: number): { readonly camera: Camera; readonly next: CameraMotion; readonly settled: boolean } => {
+    if (m.kind === "zoom") {
+      const r = stepZoomSpring(m.spring, dtMs / 1000);
+      return { camera: r.camera, next: { kind: "zoom", spring: r.spring }, settled: r.settled };
+    }
+    if (m.kind === "inertia") {
+      const r = stepPanInertia(cameraRef.current, m.velocity, dtMs);
+      return { camera: r.camera, next: { kind: "inertia", velocity: r.velocity }, settled: r.settled };
+    }
+    const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
+    const r = stepSpringCamera(cameraRef.current, m.velocity, m.target, vp, dtMs / 1000, m.omega);
+    return { camera: r.camera, next: { ...m, velocity: r.velocity }, settled: r.settled };
+  }, []);
+
+  const runCameraMotion = useCallback(
+    (motion: CameraMotion): void => {
+      motionRef.current = motion;
+      setCameraMoving(true);
+      if (motionFrameRef.current !== null) return;
+      const tick = (now: number): void => {
+        const m = motionRef.current;
+        if (!m || gestureRef.current) return stopCameraMotion();
+        const dtMs = motionLastRef.current === null ? 1000 / 60 : now - motionLastRef.current;
+        motionLastRef.current = now;
+        const { camera: next, next: rest, settled } = stepMotion(m, dtMs);
+        applyCamera(next, settled ? true : "hold");
+        if (settled) return stopCameraMotion();
+        motionRef.current = rest;
+        motionFrameRef.current = requestAnimationFrame(tick);
+      };
+      motionFrameRef.current = requestAnimationFrame(tick);
+    },
+    [applyCamera, setCameraMoving, stepMotion, stopCameraMotion],
+  );
+
+  /**
+   * Critically damped spring flight in world-center + log-zoom space for Fit, zoom keys and buttons, reveal, card
+   * focus, and minimap jumps. A retarget mid-flight keeps the flight's velocity, so rapid presses stay continuous.
+   * Under reduced motion it lands in one frame.
+   */
+  const glideCamera = useCallback(
+    (rawTarget: Camera, omega = GLIDE_OMEGA_KEY): void => {
+      const target = snapCameraToDpr(rawTarget, window.devicePixelRatio || 1);
+      if (prefersReducedMotion()) {
+        stopCameraMotion();
+        applyCamera(target, true);
+        return;
+      }
+      const prev = motionRef.current;
+      runCameraMotion({ kind: "glide", target, velocity: prev?.kind === "glide" ? prev.velocity : ZERO_GLIDE_VELOCITY, omega });
+    },
+    [applyCamera, runCameraMotion, stopCameraMotion],
+  );
+
+  /** Where the camera is headed: an in-flight glide's target, else the live camera. Zoom steps compound from here. */
+  const flightBase = useCallback((): Camera => {
+    const m = motionRef.current;
+    return m?.kind === "glide" ? m.target : cameraRef.current;
+  }, []);
+
+  /** A stepped mouse-wheel zoom eases to its goal around the cursor; trackpad pinch and scroll track 1:1. */
+  const wheelCamera = useCallback(
+    (input: WheelInput, schedule: () => void): void => {
+      if ((input.ctrlKey || input.metaKey) && isDiscreteWheel(input) && !prefersReducedMotion()) {
+        const m = motionRef.current;
+        runCameraMotion({ kind: "zoom", spring: retargetZoomSpring(cameraRef.current, m?.kind === "zoom" ? m.spring : null, { x: input.x, y: input.y }, wheelZoomFactor(input)) });
+        return;
+      }
+      stopCameraMotion();
+      cameraRef.current = applyWheel(cameraRef.current, input);
+      schedule();
+    },
+    [runCameraMotion, stopCameraMotion],
+  );
 
   const chromeInsetsRef = useRef<ViewportInsets>({});
   chromeInsetsRef.current = {
@@ -1176,49 +1308,96 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     let wheelLock: WheelLockState = { target: null, at: 0 };
     // Each event folds into `cameraRef` right away; the DOM write, minimap sync and settle timer run once per frame.
     const wheelFrame = createFrameBatch(ANIMATION_FRAMES, () => applyCamera(cameraRef.current, false));
+    /** Safari trackpad pinch (`gesture*` events): the camera and anchor at `gesturestart`. */
+    let safariPinch: { readonly start: Camera; readonly anchor: Point } | null = null;
+    const local = (clientX: number, clientY: number): Point => ({ x: clientX - rootRectRef.current.left, y: clientY - rootRectRef.current.top });
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
-      const r = rootRectRef.current;
       const zooming = e.ctrlKey || e.metaKey;
+      // Safari may echo its pinch as ctrl-wheel; the gesture events already drive it.
+      if (zooming && safariPinch) return;
       const z = cameraRef.current.z;
       if (!zooming && z >= LOD_ZOOM) {
-        const el = e.target instanceof Element ? e.target : null;
-        const cardEl = el?.closest<HTMLElement>(".card[data-card-id]");
+        const cardEl = e.target instanceof Element ? e.target.closest<HTMLElement>(".card[data-card-id]") : null;
         const cardId = cardEl?.dataset.cardId ?? null;
-        const reader = cardEl?.querySelector<HTMLElement>(".x-reader, .trace-card__scroll") ?? null;
-        const readerScrollable = reader !== null && reader.scrollHeight > reader.clientHeight + 1;
-        const scrollable = Boolean(cardEl?.hasAttribute("data-overflow")) || readerScrollable;
-        const focused = Boolean(cardEl?.hasAttribute("data-selected") || cardEl?.hasAttribute("data-engaged"));
+        const reader = cardEl?.querySelector<HTMLElement>(".card-body.x-post, .trace-card__scroll") ?? null;
+        const room = reader ? { top: reader.scrollTop, max: reader.scrollHeight - reader.clientHeight } : cardId === null ? undefined : cardScrollState(cardId);
+        const scrollable = room !== undefined && hasScrollRoom(room.top, room.max, e.deltaY);
         const vertical = Math.abs(e.deltaY) >= Math.abs(e.deltaX);
-        const decision = resolveWheelTarget(wheelLock, e.timeStamp, { cardId, focused, scrollable, vertical });
+        const decision = resolveWheelTarget(wheelLock, e.timeStamp, { cardId, scrollable, vertical });
         wheelLock = decision.next;
         if (decision.target !== "canvas") {
           if (e.deltaY !== 0) {
+            const r = rootRectRef.current;
             const dyPx = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * r.height : e.deltaY;
             const dy = dyPx / z;
-            if (reader && readerScrollable) reader.scrollTop = Math.max(0, Math.min(reader.scrollHeight - reader.clientHeight, reader.scrollTop + dy));
+            if (reader) reader.scrollTop = Math.max(0, Math.min(reader.scrollHeight - reader.clientHeight, reader.scrollTop + dy));
             else scrollCard(decision.target, dy);
           }
           return;
         }
       }
-      const input = { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, x: e.clientX - r.left, y: e.clientY - r.top };
-      focusTargetRef.current = null;
-      focusVelRef.current = ZERO_GLIDE_VELOCITY;
-      cameraRef.current = applyWheel(cameraRef.current, input);
-      wheelFrame.schedule();
+      const at = local(e.clientX, e.clientY);
+      wheelCamera({ deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, ...at }, wheelFrame.schedule);
+    };
+    const onGesture = (phase: "start" | "change" | "end", scale: number, at: Point): void => {
+      if (phase === "start") {
+        stopCameraMotion();
+        safariPinch = { start: cameraRef.current, anchor: at };
+        return;
+      }
+      if (!safariPinch) return;
+      cameraRef.current = gestureCamera(safariPinch.start, safariPinch.anchor, scale);
+      if (phase === "end") {
+        safariPinch = null;
+        wheelFrame.cancel();
+        applyCamera(cameraRef.current, true);
+      } else wheelFrame.schedule();
+    };
+    type SafariGestureEvent = UIEvent & { readonly scale: number; readonly clientX: number; readonly clientY: number };
+    const gestureListener = (phase: "start" | "change" | "end") => (e: Event): void => {
+      e.preventDefault();
+      const g = e as SafariGestureEvent;
+      onGesture(phase, g.scale, local(g.clientX, g.clientY));
+    };
+    const gestureListeners = (["start", "change", "end"] as const).map((phase) => [`gesture${phase}`, gestureListener(phase)] as const);
+    // An engaged card's bridge forwards the wheel ticks, Safari pinches, and canvas shortcuts its document did not use.
+    const onFrameMessage = (e: MessageEvent): void => {
+      const msg = parseBridgeMessage(e.data);
+      if (msg?.kind !== "wheel" && msg?.kind !== "gesture" && msg?.kind !== "key") return;
+      const frame = findSourceFrame(e.source, root.querySelectorAll("iframe"));
+      if (!frame) return;
+      if (msg.kind === "key") {
+        const { phase, key, code, metaKey, ctrlKey, shiftKey, altKey } = msg;
+        window.dispatchEvent(new KeyboardEvent(phase === "down" ? "keydown" : "keyup", { key, code, metaKey, ctrlKey, shiftKey, altKey, cancelable: true }));
+        return;
+      }
+      const host = frameToHostPoint(frame.getBoundingClientRect(), { w: frame.clientWidth, h: frame.clientHeight }, { x: msg.clientX, y: msg.clientY });
+      const at = local(host.x, host.y);
+      if (msg.kind === "gesture") return onGesture(msg.phase, msg.scale, at);
+      if ((msg.ctrlKey || msg.metaKey) && safariPinch) return;
+      wheelCamera({ deltaX: msg.deltaX, deltaY: msg.deltaY, deltaMode: msg.deltaMode, ctrlKey: msg.ctrlKey, metaKey: msg.metaKey, ...at }, wheelFrame.schedule);
     };
     root.addEventListener("wheel", onWheel, { passive: false });
+    for (const [type, fn] of gestureListeners) root.addEventListener(type, fn, { passive: false });
+    window.addEventListener("message", onFrameMessage);
     window.addEventListener("resize", syncRect);
     return () => {
       wheelFrame.cancel();
       ro.disconnect();
       root.removeEventListener("wheel", onWheel);
+      for (const [type, fn] of gestureListeners) root.removeEventListener(type, fn);
+      window.removeEventListener("message", onFrameMessage);
       window.removeEventListener("resize", syncRect);
     };
-  }, [applyCamera]);
+  }, [applyCamera, stopCameraMotion, wheelCamera]);
 
-  const fit = useCallback(() => fitTo(live.current.state.present()), [fitTo]);
+  /** Shift+1: fly to frame the whole board. */
+  const fit = useCallback(() => {
+    const bounds = boardBounds(live.current.state.present());
+    const r = rootRectRef.current;
+    if (bounds && r.width > 0 && r.height > 0) glideCamera(fitBounds(bounds, { w: r.width, h: r.height }, undefined, 1, chromeInsetsRef.current));
+  }, [glideCamera]);
 
   /** Tool lock (Q): the armed tool stays armed after each shape. The dock badges it and a toast confirms the change. */
   const setLock = useCallback(
@@ -1237,7 +1416,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       if (zoom !== null) {
         e.preventDefault();
         const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
-        applyCamera(zoom === 0 ? resetZoom(cameraRef.current, vp) : zoomStep(cameraRef.current, vp, zoom), true);
+        glideCamera(zoom === 0 ? resetZoom(flightBase(), vp) : zoomStep(flightBase(), vp, zoom));
         return;
       }
       if (isEditableTarget(e.target) || readonlyRef.current) return;
@@ -1352,13 +1531,17 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     const onKeyUp = (e: KeyboardEvent): void => {
       if (e.code === "Space") setSpaceHeld(false);
     };
+    // A Space released after focus left the window never reaches keyup, so losing focus always ends Space-pan.
+    const onBlur = (): void => setSpaceHeld(false);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
     };
-  }, [applyCamera, deleteSelection, diveId, duplicateSelection, fit, nudge, onReorder, openImagePicker, selectAll, setLock, setToolFromKeyboard, undoCardDelete]);
+  }, [glideCamera, flightBase, deleteSelection, diveId, duplicateSelection, fit, nudge, onReorder, openImagePicker, selectAll, setLock, setToolFromKeyboard, undoCardDelete]);
 
   const addLocalCard = useCallback((card: Card) => {
     const s = live.current.state;
@@ -1374,9 +1557,9 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       if (inView) return;
       const r = rootRectRef.current;
       const z = cameraRef.current.z;
-      applyCamera({ z, x: r.width / 2 - (frame.x + frame.w / 2) * z, y: r.height / 2 - (frame.y + frame.h / 2) * z }, true);
+      glideCamera({ z, x: r.width / 2 - (frame.x + frame.w / 2) * z, y: r.height / 2 - (frame.y + frame.h / 2) * z });
     },
-    [applyCamera, viewportWorld],
+    [glideCamera, viewportWorld],
   );
 
   /**
@@ -1669,6 +1852,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   }, []);
 
   // ── pointer gestures ──────────────────────────────────────────────────────
+  /** Pointer-pan and touch-pinch moves fold into `cameraRef`; the DOM write runs once per frame. */
+  const panFrame = useMemo(() => createFrameBatch(ANIMATION_FRAMES, () => applyCamera(cameraRef.current, false)), [applyCamera]);
+  useEffect(() => panFrame.cancel, [panFrame]);
+  /** Live touch points (screen px) by pointer id, for two-finger pinch. */
+  const touchesRef = useRef(new Map<number, Point>());
   const localPoint = (e: { clientX: number; clientY: number }): Point => {
     const r = rootRectRef.current;
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -2161,10 +2349,35 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     begin(g);
   };
 
+  /** A second touch finger: drop a gesture that has written nothing yet and pinch instead. False keeps the gesture. */
+  const startPinch = (e: ReactPointerEvent<HTMLDivElement>): boolean => {
+    const g = gestureRef.current;
+    const touches = [...touchesRef.current];
+    const [a, b] = touches;
+    if (touches.length !== 2 || !a || !b || (g && !PINCH_PREEMPTS.has(g.kind) && !(g.kind === "move" && !g.moved))) return false;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    panFrame.cancel();
+    activeInkRef.current?.setDraft(null);
+    selectionRef.current?.setMarquee(null);
+    selectionRef.current?.setLasso(null);
+    showSnap(NO_HITS);
+    begin({ kind: "pinch", start: cameraRef.current, ids: [a[0], b[0]], from: [a[1], b[1]] });
+    return true;
+  };
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (diveId) return;
-    if (selectedNotes.size > 0 && !e.shiftKey) setSelectedNotes(NO_NOTES);
+    stopCameraMotion();
     const screen = localPoint(e);
+    if (e.pointerType === "touch") {
+      touchesRef.current.set(e.pointerId, screen);
+      if (touchesRef.current.size > 1) {
+        startPinch(e);
+        return;
+      }
+    }
+    if (selectedNotes.size > 0 && !e.shiftKey) setSelectedNotes(NO_NOTES);
     const world = screenToWorld(cameraRef.current, screen);
     const panning = e.button === 1 || e.button === 2 || spaceHeld || tool === "hand";
     // A text press never captures: the fresh textarea must keep focus through pointerup.
@@ -2172,7 +2385,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     // Middle-drag, right-drag, Space+drag and the Hand tool all share the imperative camera fast path.
     if (panning) {
       e.preventDefault();
-      begin({ kind: "pan", last: screen });
+      begin({ kind: "pan", last: screen, xs: [{ t: e.timeStamp, x: screen.x }], ys: [{ t: e.timeStamp, x: screen.y }], velocity: { x: 0, y: 0 }, at: e.timeStamp });
       return;
     }
     if (tool === "select") return startSelect(e, world);
@@ -2267,9 +2480,27 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       return;
     }
     const screen = localPoint(e);
+    if (e.pointerType === "touch" && touchesRef.current.has(e.pointerId)) touchesRef.current.set(e.pointerId, screen);
+    if (g.kind === "pinch") {
+      const [a, b] = g.ids;
+      const pa = touchesRef.current.get(a);
+      const pb = touchesRef.current.get(b);
+      if (!pa || !pb) return;
+      cameraRef.current = pinchCamera(g.start, g.from, [pa, pb]);
+      panFrame.schedule();
+      return;
+    }
     if (g.kind === "pan") {
-      applyCamera(panBy(cameraRef.current, screen.x - g.last.x, screen.y - g.last.y), false);
+      // Fold every move into the camera now; the DOM write lands once per frame.
+      cameraRef.current = panBy(cameraRef.current, screen.x - g.last.x, screen.y - g.last.y);
+      panFrame.schedule();
       g.last = screen;
+      const vx = trackVelocity(g.xs, { t: e.timeStamp, x: screen.x });
+      const vy = trackVelocity(g.ys, { t: e.timeStamp, x: screen.y });
+      g.xs = vx.samples;
+      g.ys = vy.samples;
+      g.velocity = { x: vx.velocity, y: vy.velocity };
+      g.at = e.timeStamp;
       return;
     }
     if (g.kind === "laser") {
@@ -2392,9 +2623,17 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   };
 
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    touchesRef.current.delete(e.pointerId);
     const g = gestureRef.current;
     if (!g) return;
+    // Lifting a finger other than the pinch's two (a third touch) leaves the pinch running.
+    if (g.kind === "pinch" && !g.ids.includes(e.pointerId)) return;
     begin(null);
+    if (g.kind === "pinch") {
+      panFrame.cancel();
+      applyCamera(cameraRef.current, true);
+      return;
+    }
     if (g.kind === "frame-move") return finishFrameMove(g);
     if (g.kind === "frame-draw") return finishFrameDraw(g, screenToWorld(cameraRef.current, localPoint(e)));
     if (g.kind === "lasso") return finishLasso(g);
@@ -2403,7 +2642,12 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     if (g.kind === "note-resize") return finishNoteResize(g);
     if (g.kind === "edge-bend") return finishEdgeBend(g);
     if (g.kind === "pan") {
-      applyCamera(cameraRef.current, true);
+      panFrame.cancel();
+      // A flick coasts to a stop with Apple's deceleration; a drag that ended at rest (or reduced motion) stops dead.
+      if (e.timeStamp - g.at <= FLING_STALE_MS && Math.hypot(g.velocity.x, g.velocity.y) >= MIN_FLING_SPEED && !prefersReducedMotion()) {
+        applyCamera(cameraRef.current, "hold");
+        runCameraMotion({ kind: "inertia", velocity: g.velocity });
+      } else applyCamera(cameraRef.current, true);
       return;
     }
     if (g.kind === "move") {
@@ -2685,75 +2929,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   };
 
   // ── agent canvas control: focus, inspect, fork ────────────────────────────
-  const focusAnimRef = useRef<number | null>(null);
-  const focusTargetRef = useRef<Camera | null>(null);
-  const focusVelRef = useRef<GlideVelocity>(ZERO_GLIDE_VELOCITY);
-  const focusOmegaRef = useRef<number>(GLIDE_OMEGA_KEY);
-  const focusLastRef = useRef<number>(0);
-  const focusFirstTickRef = useRef<boolean>(false);
   const tidyAnimRef = useRef<number | null>(null);
   useEffect(
     () => () => {
-      if (focusAnimRef.current !== null) cancelAnimationFrame(focusAnimRef.current);
       if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
       if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
     },
     [],
-  );
-
-  const cancelFocusGlide = useCallback(() => {
-    focusTargetRef.current = null;
-    focusVelRef.current = ZERO_GLIDE_VELOCITY;
-    if (focusAnimRef.current !== null) {
-      cancelAnimationFrame(focusAnimRef.current);
-      focusAnimRef.current = null;
-    }
-  }, []);
-
-  /**
-   * Critically damped spring camera glide in world-center + log-zoom space: preserves velocity across
-   * rapid WASD / Arrow retargets, batches `setCameraMoving(true)` with selection to prevent toolbar flash,
-   * and cancels immediately on any pointer gesture or wheel event.
-   */
-  const glideCamera = useCallback(
-    (rawTarget: Camera, omega = GLIDE_OMEGA_KEY): void => {
-      const target = snapCameraToDpr(rawTarget, window.devicePixelRatio || 1);
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (reduced) {
-        cancelFocusGlide();
-        applyCamera(target, true);
-        return;
-      }
-      focusTargetRef.current = target;
-      focusOmegaRef.current = omega;
-      setCameraMoving(true);
-      if (focusAnimRef.current !== null) return;
-      focusFirstTickRef.current = true;
-      const step = (now: number): void => {
-        const goal = focusTargetRef.current;
-        if (gestureRef.current || !goal) {
-          focusAnimRef.current = null;
-          focusTargetRef.current = null;
-          focusVelRef.current = ZERO_GLIDE_VELOCITY;
-          return;
-        }
-        const dt = focusFirstTickRef.current ? 1 / 60 : (now - focusLastRef.current) / 1000;
-        focusFirstTickRef.current = false;
-        focusLastRef.current = now;
-        const vp = { w: rootRectRef.current.width, h: rootRectRef.current.height };
-        const { camera: next, velocity: nextVel, settled } = stepSpringCamera(cameraRef.current, focusVelRef.current, goal, vp, dt, focusOmegaRef.current);
-        focusVelRef.current = nextVel;
-        applyCamera(next, settled ? true : "hold");
-        if (settled) {
-          focusAnimRef.current = null;
-          focusTargetRef.current = null;
-          return;
-        }
-        focusAnimRef.current = requestAnimationFrame(step);
-      };
-      focusAnimRef.current = requestAnimationFrame(step);
-    },
-    [applyCamera, cancelFocusGlide, setCameraMoving],
   );
 
   /** `focus_viewport` from an agent: ignored mid-gesture, while typing text, and in Deep Dive. */
@@ -2911,18 +3093,18 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
   const onZoomIn = useCallback(() => {
     setInstantUi(false);
-    applyCamera(zoomStep(cameraRef.current, live.current.viewport, 1), true);
-  }, [applyCamera]);
+    glideCamera(zoomStep(flightBase(), live.current.viewport, 1));
+  }, [flightBase, glideCamera]);
 
   const onZoomOut = useCallback(() => {
     setInstantUi(false);
-    applyCamera(zoomStep(cameraRef.current, live.current.viewport, -1), true);
-  }, [applyCamera]);
+    glideCamera(zoomStep(flightBase(), live.current.viewport, -1));
+  }, [flightBase, glideCamera]);
 
   const onZoomReset = useCallback(() => {
     setInstantUi(false);
-    applyCamera(resetZoom(cameraRef.current, live.current.viewport), true);
-  }, [applyCamera]);
+    glideCamera(resetZoom(flightBase(), live.current.viewport));
+  }, [flightBase, glideCamera]);
 
   const onUndoBtn = useCallback(() => {
     setInstantUi(false);
@@ -2981,7 +3163,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       showToast("Tidied into tree");
     };
     if (tidyAnimRef.current !== null) cancelAnimationFrame(tidyAnimRef.current);
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion();
     if (reduced) {
       finish();
       return;
@@ -3024,13 +3206,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       setSelectedFrame(null);
       setSelectedEdge(null);
       setSelection(new Set([cardId]));
-      cancelFocusGlide();
+      stopCameraMotion();
       const r = rootRectRef.current;
       if (r.width > 0 && r.height > 0) {
         applyCamera(snapCameraToDpr(fitBounds(card.frame, { w: r.width, h: r.height }, 72, 1, chromeInsetsRef.current), window.devicePixelRatio || 1), true);
       }
     },
-    [applyCamera, cancelFocusGlide],
+    [applyCamera, stopCameraMotion],
   );
   const closeActivity = useCallback(() => setActivityOpen(false), []);
   const closeTimeline = useCallback(() => setTimelineOpen(false), []);
@@ -3056,7 +3238,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
     setSelectedNotes(NO_NOTES);
     if (mark) onResolve(mark.id);
   }, [onResolve]);
-  const onMinimapCamera = useCallback((cam: Camera, commit: boolean) => applyCamera(cam, commit || "hold"), [applyCamera]);
+  const onMinimapCamera = useCallback(
+    (cam: Camera, commit: boolean) => {
+      stopCameraMotion();
+      applyCamera(cam, commit || "hold");
+    },
+    [applyCamera, stopCameraMotion],
+  );
 
   // ── memoized derived render data ──────────────────────────────────────────
   const ranks = useMemo(() => stackRanks(board.cards), [board.cards]);
@@ -3215,6 +3403,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         ref={rootRef}
         className="canvas"
         data-tool={effectiveTool}
+        data-space-pan={spaceHeld ? "true" : undefined}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -3479,6 +3668,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         camera={camera}
         viewport={viewport}
         onCamera={onMinimapCamera}
+        onGlide={glideCamera}
       />
       <PaletteSwitcher palette={state.palette} onPalette={state.choosePalette} status={state.status} />
       {searchOpen && (

@@ -3,6 +3,10 @@ import type { Mark, MarkStatus, Point } from "../types";
 import { Icon } from "../components/icons";
 import { agentBadge, elementBadge, lineRangeLabel, markRef, noteKeyAction, type NoteResizeEdge } from "../engine/notes";
 
+/** Middle / right drags and the Hand tool (Space included) pan the canvas right through a note; other presses stay on it. */
+const panPassesThrough = (e: ReactPointerEvent<HTMLElement>): boolean =>
+  e.button === 1 || e.button === 2 || e.currentTarget.closest('.canvas[data-tool="hand"]') !== null;
+
 const STATUS_TEXT: Record<MarkStatus, string> = {
   open: "Open — waiting on an agent",
   seen: "Seen by an agent",
@@ -92,7 +96,9 @@ export const MarkNote = memo(function MarkNote({
       data-author-kind={mark.authorKind}
       data-selected={selected || undefined}
       tabIndex={-1}
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (!panPassesThrough(e)) e.stopPropagation();
+      }}
     >
       <div className="mark-note__inner">
         <div className="mark-note__head" data-note-handle="" onPointerDown={(e) => onHeadPointerDown(mark.id, e)}>

@@ -31,6 +31,9 @@ export function currentCardScrollTop(cardId: string): number {
   return scrollStates.get(cardId)?.top ?? 0;
 }
 
+/** A live card iframe's last reported scroll offset and range in CSS px, or undefined before it reports. */
+export const cardScrollState = (cardId: string): { readonly top: number; readonly max: number } | undefined => scrollStates.get(cardId);
+
 /** Asks a live card's sandbox iframe which semantic DOM element sits under card-local `(point.x, point.y)`. */
 export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400): Promise<ResolvedAnchor | null> {
   const frame = liveFrames.get(cardId);
