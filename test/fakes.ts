@@ -31,11 +31,18 @@ import {
   type Scope,
 } from "../src/domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
+import { MAX_PENDING_ENROLLMENTS } from "../src/domain/limits.ts";
 import { detachRemovedTargets, type TargetScene } from "../src/domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../src/domain/sizing.ts";
 import type { TraceStep } from "../src/domain/trace.ts";
 import { AssetStore, type AssetStoreShape } from "../src/ports/assets.ts";
-import { AuthStore, type AgentGrant, type AuthStoreShape, type EnrollmentStatus } from "../src/ports/auth.ts";
+import {
+  AuthStore,
+  type AgentGrant,
+  type AuthStoreShape,
+  type EnrollmentStatus,
+  type EnrollmentTicket,
+} from "../src/ports/auth.ts";
 import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../src/ports/errors.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
@@ -621,11 +628,20 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
   };
   const shape: AuthStoreShape = {
     enroll: (req) =>
-      Effect.suspend(() => {
+      Effect.suspend((): Effect.Effect<EnrollmentTicket, ConflictError | UnavailableError> => {
         const instance = iid(`${req.name}@${req.label}`);
         if (state.grants.has(instance)) {
           return Effect.fail(
             new ConflictError({ message: `${instance} is already enrolled`, currentBaseVersion: null }),
+          );
+        }
+        const pending = [...state.enrollments.values()].filter((e) => e.status === "pending").length;
+        if (pending >= MAX_PENDING_ENROLLMENTS) {
+          return Effect.fail(
+            new UnavailableError({
+              message: `pending enrollment cap (${MAX_PENDING_ENROLLMENTS}) reached`,
+              retryAfterSeconds: 60,
+            }),
           );
         }
         state.counter += 1;

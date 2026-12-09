@@ -3,7 +3,7 @@ import type { Caller } from "../../domain/api.ts";
 import { MAX_STDIO_LINE_BYTES } from "../../domain/limits.ts";
 import type { WorkspaceHandlers } from "../../domain/workspace.ts";
 import { EVENTS_EXTENSION, EVENTS_LIST_RESULT, EVENTS_METHODS, type EventsOutcome } from "./events.ts";
-import { SERVER_INSTRUCTIONS, TOOLS, ToolError, type McpTool, type ToolOutput } from "./tools.ts";
+import { SERVER_INSTRUCTIONS, TOOLS, ToolError, type McpCallContext, type McpTool, type ToolOutput } from "./tools.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 const SUPPORTED_PROTOCOL_VERSIONS: ReadonlyArray<string> = [MCP_PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
@@ -157,9 +157,15 @@ const serializeToolOutput = (out: ToolOutput): string => {
   return json;
 };
 
-const runTool = async (tool: McpTool, args: unknown, workspace: WorkspaceHandlers, caller: Caller) => {
+const runTool = async (
+  tool: McpTool,
+  args: unknown,
+  workspace: WorkspaceHandlers,
+  caller: Caller,
+  callCtx?: McpCallContext,
+) => {
   try {
-    const out = await tool.call(args, workspace, caller);
+    const out = await tool.call(args, workspace, caller, callCtx);
     return { content: toContent(out), structuredContent: out.structured } satisfies ToolCallResult;
   } catch (err) {
     return { isError: true, content: [{ type: "text", text: toolFailure(tool.name, err) }] } satisfies ToolCallResult;
@@ -171,9 +177,10 @@ const runToolJson = async (
   args: unknown,
   workspace: WorkspaceHandlers,
   caller: Caller,
+  callCtx?: McpCallContext,
 ): Promise<string> => {
   try {
-    return serializeToolOutput(await tool.call(args, workspace, caller));
+    return serializeToolOutput(await tool.call(args, workspace, caller, callCtx));
   } catch (err) {
     return JSON.stringify({
       isError: true,
@@ -197,10 +204,11 @@ const handleToolCall = async (
   params: unknown,
   workspace: WorkspaceHandlers,
   caller: Caller,
+  callCtx?: McpCallContext,
 ): Promise<JsonRpcResponse> => {
   const resolved = resolveToolCall(params);
   if ("error" in resolved) return rpcError(id, -32602, resolved.error);
-  return ok(id, await runTool(resolved.tool, resolved.args, workspace, caller));
+  return ok(id, await runTool(resolved.tool, resolved.args, workspace, caller, callCtx));
 };
 
 const handleToolCallJson = async (
@@ -208,10 +216,11 @@ const handleToolCallJson = async (
   params: unknown,
   workspace: WorkspaceHandlers,
   caller: Caller,
+  callCtx?: McpCallContext,
 ): Promise<string> => {
   const resolved = resolveToolCall(params);
   if ("error" in resolved) return JSON.stringify(rpcError(id, -32602, resolved.error));
-  return wrapOkJson(id, await runToolJson(resolved.tool, resolved.args, workspace, caller));
+  return wrapOkJson(id, await runToolJson(resolved.tool, resolved.args, workspace, caller, callCtx));
 };
 
 export const initializeResult = (params: unknown): InitializeResult =>
@@ -243,8 +252,9 @@ const dispatchCall = async (
   params: unknown,
   workspace: WorkspaceHandlers,
   caller: Caller,
+  callCtx?: McpCallContext,
 ): Promise<JsonRpcResponse | null> => {
-  if (method === "tools/call") return handleToolCall(id, params, workspace, caller);
+  if (method === "tools/call") return handleToolCall(id, params, workspace, caller, callCtx);
   const events = EVENTS_METHODS.get(method);
   return events === undefined ? null : fromOutcome(id, await events(params, workspace, caller));
 };
@@ -254,6 +264,7 @@ export const handleMcpPayload = async (
   raw: unknown,
   workspace: WorkspaceHandlers,
   caller: Caller,
+  callCtx?: McpCallContext,
 ): Promise<JsonRpcResponse | null> => {
   const request = decodeJsonRpcRequest(raw);
   if (Option.isNone(request)) return rpcError(null, -32600, "Invalid Request");
@@ -261,7 +272,7 @@ export const handleMcpPayload = async (
   if (method.startsWith("notifications/")) return null;
   const simple = SIMPLE_METHODS.get(method);
   if (simple !== undefined) return ok(id, simple(params));
-  const called = await dispatchCall(id, method, params, workspace, caller);
+  const called = await dispatchCall(id, method, params, workspace, caller, callCtx);
   if (called !== null) return called;
   return id === undefined ? null : rpcError(id, -32601, `Method not found: ${method}`);
 };
@@ -289,6 +300,7 @@ export const handleMcpLineJson = async (
   line: string,
   workspace: WorkspaceHandlers,
   caller: Caller,
+  callCtx?: McpCallContext,
 ): Promise<string | null> => {
   const parsed = parseLine(line);
   if (Option.isNone(parsed)) return PARSE_ERROR_JSON;
@@ -298,8 +310,8 @@ export const handleMcpLineJson = async (
   if (method.startsWith("notifications/")) return null;
   const simple = SIMPLE_METHODS_JSON.get(method);
   if (simple !== undefined) return wrapOkJson(id, simple(params));
-  if (method === "tools/call") return handleToolCallJson(id, params, workspace, caller);
-  const called = await dispatchCall(id, method, params, workspace, caller);
+  if (method === "tools/call") return handleToolCallJson(id, params, workspace, caller, callCtx);
+  const called = await dispatchCall(id, method, params, workspace, caller, callCtx);
   if (called !== null) return JSON.stringify(called);
   return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
 };

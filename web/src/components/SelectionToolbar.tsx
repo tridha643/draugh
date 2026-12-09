@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import {
   isClosedShape,
   isLineShape,
@@ -170,7 +170,7 @@ function Btn({ label, tipText = label, pressed, onClick, children, kbd, variant 
       >
         {children}
       </button>
-      <TooltipBubble item={tip.active?.id === id ? tip.active : null} />
+      <TooltipBubble id={id} />
     </span>
   );
 }
@@ -324,6 +324,46 @@ const CSS = `
 }
 `;
 
+function sameBoundsList(a: readonly Bounds[], b: readonly Bounds[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.x !== y.x || x.y !== y.y || x.w !== y.w || x.h !== y.h) return false;
+  }
+  return true;
+}
+
+function selectionToolbarPropsEqual(a: SelectionToolbarProps, b: SelectionToolbarProps): boolean {
+  return (
+    a.anchor.x === b.anchor.x &&
+    a.anchor.y === b.anchor.y &&
+    a.anchor.w === b.anchor.w &&
+    a.anchor.h === b.anchor.h &&
+    a.viewport?.w === b.viewport?.w &&
+    a.viewport?.h === b.viewport?.h &&
+    a.cardCount === b.cardCount &&
+    a.chromePx === b.chromePx &&
+    a.interacting === b.interacting &&
+    a.shapes === b.shapes &&
+    a.onStyle === b.onStyle &&
+    a.onAlign === b.onAlign &&
+    a.onDistribute === b.onDistribute &&
+    a.onReorder === b.onReorder &&
+    a.onDuplicate === b.onDuplicate &&
+    a.onDelete === b.onDelete &&
+    a.onRouting === b.onRouting &&
+    a.onArrowStyle === b.onArrowStyle &&
+    a.edge === b.edge &&
+    a.onEdgeLook === b.onEdgeLook &&
+    a.note?.tone === b.note?.tone &&
+    (a.note === undefined) === (b.note === undefined) &&
+    a.onNoteTone === b.onNoteTone &&
+    a.onResolve === b.onResolve &&
+    a.frame === b.frame
+  );
+}
+
 /** Floating contextual toolbar above the rigging box: ink style, align/distribute, layer order, duplicate (ink only), delete. */
 export const SelectionToolbar = memo(function SelectionToolbar({
   anchor,
@@ -353,22 +393,6 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const inkCount = shapes.length;
   const itemCount = inkCount + cardCount;
 
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
-    // Measure against the anchor's container, not the translated anchor itself: rects relative to a box that
-    // moves with the toolbar would shift on every placement and make the avoid pass oscillate.
-    const host = el.parentElement?.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    const rects = [...document.querySelectorAll(AVOID_SELECTOR)].map((n) => {
-      const r = n.getBoundingClientRect();
-      return { x: r.left - host.left, y: r.top - host.top, w: r.width, h: r.height };
-    });
-    setAvoid((prev) => (JSON.stringify(prev) === JSON.stringify(rects) ? prev : rects));
-  });
-
   const color = shared(shapes, (s) => s.color ?? DEFAULT_COLOR);
   const width = shared(shapes, (s) => s.strokeWidth ?? DEFAULT_WIDTH);
   const opacity = shared(shapes, (s) => s.opacity ?? 1);
@@ -391,10 +415,53 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const showOrder = inkCount > 0 && onReorder !== undefined;
   const showDuplicate = onDuplicate !== undefined && inkCount > 0;
   const showDelete = onDelete !== undefined && (itemCount > 0 || frame);
-  if (!edgeMode && !noteMode && !showStyle && !showAlign && !showOrder && !showDuplicate && !showDelete) return null;
+  const visible = edgeMode || noteMode || showStyle || showAlign || showOrder || showDuplicate || showDelete;
 
   const vw = viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth);
   const vh = viewport?.h ?? (typeof window === "undefined" ? 1e5 : window.innerHeight);
+  const layoutKey = `${+edgeMode}${+noteMode}${+showArrowStyle}${+showRouting}${+showStyle}${+(texts.length > 0)}${+(closed.length > 0)}${+showAlign}${+showDistribute}${+showOrder}${+showDuplicate}${+showDelete}${+(onResolve !== undefined)}`;
+
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+    // Measure against the anchor's container, not the translated anchor itself: rects relative to a box that
+    // moves with the toolbar would shift on every placement and make the avoid pass oscillate.
+    const host = el.parentElement?.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const nodes = document.querySelectorAll(AVOID_SELECTOR);
+    const rects: Bounds[] = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const r = nodes[i]!.getBoundingClientRect();
+      rects.push({ x: r.left - host.left, y: r.top - host.top, w: r.width, h: r.height });
+    }
+    setAvoid((prev) => (sameBoundsList(prev, rects) ? prev : rects));
+  }, []);
+
+  // Measure only when the toolbar's own button set, viewport, or visible state changes — never on every render
+  // or while hidden mid-gesture (`interacting`). Observers catch minimap toggles and drawer mount/unmount.
+  useLayoutEffect(() => {
+    if (!visible || interacting) return;
+    measure();
+    const el = ref.current;
+    if (!el) return;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    if (ro) {
+      ro.observe(el);
+      const nodes = document.querySelectorAll(AVOID_SELECTOR);
+      for (let i = 0; i < nodes.length; i++) ro.observe(nodes[i]!);
+    }
+    const appEl = el.closest(".app");
+    const mo = appEl && typeof MutationObserver === "function" ? new MutationObserver(measure) : null;
+    if (mo && appEl) mo.observe(appEl, { childList: true });
+    return () => {
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }, [visible, interacting, layoutKey, vw, vh, measure]);
+
+  if (!visible) return null;
   const clearance = Math.max(inkCount > 0 ? STEM_CLEARANCE_PX : 0, chromePx);
   const { x, y, below } = placeToolbar({ anchor, size, viewport: { w: vw, h: vh }, clearance, avoid });
 
@@ -515,4 +582,4 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       </div>
     </>
   );
-});
+}, selectionToolbarPropsEqual);

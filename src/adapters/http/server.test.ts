@@ -31,13 +31,26 @@ import { AssetStoreLayer } from "../fs/assets.ts";
 import { kitSummaries } from "./surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
+import { createRenderTokenCodec } from "./render-token.ts";
 import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions } from "./server.ts";
 
 const SANDBOX_ORIGIN = "http://127.0.0.1:4243";
 const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
 
 interface HarnessOptions extends Partial<
-  Pick<DeskHttpServerOptions, "webDistDir" | "tailnetOnly" | "publicRead" | "basePath" | "authenticate">
+  Pick<
+    DeskHttpServerOptions,
+    | "webDistDir"
+    | "tailnetOnly"
+    | "publicRead"
+    | "basePath"
+    | "authenticate"
+    | "trustProxy"
+    | "allowedOrigins"
+    | "signRenderToken"
+    | "renderTokenTtlMs"
+    | "now"
+  >
 > {
   /** Real files under this directory; an in-memory asset store when omitted. */
   readonly assetsDir?: string;
@@ -256,14 +269,27 @@ describe("adapters/http/server public routes", () => {
     expect(guide).not.toContain("127.0.0.1:4242");
   });
 
-  it("derives the origin from Host and X-Forwarded-Proto, and falls back to the default when Host is unusable", async () => {
-    const { desk } = await harness();
+  it("derives the origin from validated Host, honors X-Forwarded-* only when trustProxy is enabled, and falls back to default", async () => {
+    const untrusted = await harness();
+    const untrustedMcpUrl = async (headers: ReadonlyArray<string>): Promise<string | undefined> =>
+      /draugh (\S+)\/mcp --header/.exec(await rawGet(untrusted.desk.server, "/setup", headers))?.[1];
+    expect(await untrustedMcpUrl(["Host: Desk.Tail-Net.ts.net", "X-Forwarded-Proto: HTTPS"])).toBe(
+      "http://desk.tail-net.ts.net",
+    );
+    expect(
+      await untrustedMcpUrl(["Host: 127.0.0.1:4242", "X-Forwarded-Host: evil.example", "X-Forwarded-Proto: https"]),
+    ).toBe("http://127.0.0.1:4242");
+
+    const { desk } = await harness({ trustProxy: true });
     const mcpUrl = async (headers: ReadonlyArray<string>): Promise<string | undefined> =>
       /draugh (\S+)\/mcp --header/.exec(await rawGet(desk.server, "/setup", headers))?.[1];
 
     expect(await mcpUrl([])).toBe("http://127.0.0.1:4242");
     expect(await mcpUrl(["Host: Desk.Tail-Net.ts.net", "X-Forwarded-Proto: HTTPS"])).toBe(
       "https://desk.tail-net.ts.net",
+    );
+    expect(await mcpUrl(["Host: inner:4242", "X-Forwarded-Host: proxy.ts.net", "X-Forwarded-Proto: https"])).toBe(
+      "https://proxy.ts.net",
     );
     expect(await mcpUrl(["Host: [::1]:9000"])).toBe("http://[::1]:9000");
     expect(await mcpUrl(["Host: desk.ts.net:8443", "X-Forwarded-Proto: ftp"])).toBe("http://desk.ts.net:8443");
@@ -1930,7 +1956,30 @@ describe("adapters/http/server ?key= cookie sessions", () => {
       headers: { "x-forwarded-proto": "https" },
     });
     expect(secure.headers.get("location")).toBe("/");
-    expect(secure.headers.get("set-cookie")).toBe(`draugh_key=${token}; ${KEY_COOKIE_ATTRS}; Secure`);
+    // Without trustProxy, spoofed X-Forwarded-Proto is ignored.
+    expect(secure.headers.get("set-cookie")).toBe(`draugh_key=${token}; ${KEY_COOKIE_ATTRS}`);
+
+    const proxied = await harness({ trustProxy: true });
+    const proxyToken = await enrollAgent(proxied.base, ["read"]);
+    const proxiedSecure = await call(proxied.base, `/?key=${proxyToken}`, {
+      redirect: "manual",
+      headers: { "x-forwarded-proto": "https" },
+    });
+    expect(proxiedSecure.headers.get("location")).toBe("/");
+    expect(proxiedSecure.headers.get("set-cookie")).toBe(`draugh_key=${proxyToken}; ${KEY_COOKIE_ATTRS}; Secure`);
+  });
+
+  it("prevents protocol-relative and backslash open redirects on ?key= bootstrap", async () => {
+    const { base, desk } = await harness();
+    const token = await enrollAgent(base, ["read"]);
+    for (const attack of [`//evil.com?key=${token}`, `/\\evil.com?key=${token}`, `///evil.com/path?key=${token}`]) {
+      const raw = await rawRequest(desk.server, "127.0.0.1", "GET", attack);
+      expect(raw).toMatch(/^HTTP\/1\.1 303 /);
+      expect(raw).toContain("Location: /\r\n");
+      expect(raw).not.toContain("evil.com");
+      expect(raw).toContain("X-Frame-Options: DENY\r\n");
+      expect(raw).toContain("Referrer-Policy: no-referrer\r\n");
+    }
   });
 
   it("rejects a bad ?key= and leaves non-GET requests to normal auth", async () => {
@@ -2073,8 +2122,17 @@ describe("adapters/http/server /p/:id permalinks", () => {
     expect((await call(base, "/p/Bad%20Id")).status).toBe(400);
   });
 
-  it("uses the forwarded origin, the base path, and the board scope", async () => {
-    const { base } = await harness({ cards, basePath: "/u/tri" });
+  it("uses the forwarded origin only when trustProxy is enabled, along with base path and board scope", async () => {
+    const untrusted = await harness({ cards, basePath: "/u/tri" });
+    const untrustedHtml = await (
+      await call(untrusted.base, "/u/tri/p/plan", {
+        headers: { "x-forwarded-proto": "https", "x-forwarded-host": "evil.example" },
+      })
+    ).text();
+    expect(untrustedHtml).toContain(`<link rel="canonical" href="${untrusted.base}/u/tri/p/plan">`);
+    expect(untrustedHtml).not.toContain("evil.example");
+
+    const { base } = await harness({ cards, basePath: "/u/tri", trustProxy: true });
     await call(base, "/v1/boards", { method: "POST", json: { projectId: "default", name: "Side" } });
     await call(base, "/v1/cards/note?board=side", {
       method: "PUT",
@@ -2300,5 +2358,223 @@ describe("adapters/http/server /v1/ws", () => {
       await call(base, "/v1/marks?status=open"),
     );
     expect(list.items.every((item) => typeof item.submittedAt === "string")).toBe(true);
+  });
+});
+
+describe("adapters/http/server security hardening", () => {
+  const cards = [makeCard("hero", { title: "Hero" })];
+
+  it("blocks Cross-Site WebSocket Hijacking (CSWSH) on /v1/ws and cross-origin SSE on /v1/stream", async () => {
+    const { base, desk } = await harness({ allowedOrigins: ["https://embed.example"] });
+
+    const evilWs = await rawUpgrade(desk.server, "/v1/ws", {
+      headers: { ...WS_HEADERS, origin: "https://evil.example" },
+    });
+    expect(evilWs).toMatch(/^HTTP\/1\.1 403 Forbidden\r\n/);
+    expect(evilWs).toContain("cross-origin WebSocket upgrades are not accepted");
+
+    const opaqueWs = await rawUpgrade(desk.server, "/v1/ws", {
+      headers: { ...WS_HEADERS, origin: "null" },
+    });
+    expect(opaqueWs).toMatch(/^HTTP\/1\.1 403 Forbidden\r\n/);
+
+    const ftpWs = await rawUpgrade(desk.server, "/v1/ws", {
+      headers: { ...WS_HEADERS, origin: "ftp://desk" },
+    });
+    expect(ftpWs).toMatch(/^HTTP\/1\.1 403 Forbidden\r\n/);
+
+    const sameOriginWs = await rawUpgrade(desk.server, "/v1/ws", {
+      headers: { ...WS_HEADERS, origin: "http://desk" },
+      done: (bytes) => bytes.includes("\r\n\r\n"),
+    });
+    expect(sameOriginWs).toMatch(/^HTTP\/1\.1 101 /);
+
+    const embedOriginWs = await rawUpgrade(desk.server, "/v1/ws", {
+      headers: { ...WS_HEADERS, origin: "https://embed.example" },
+      done: (bytes) => bytes.includes("\r\n\r\n"),
+    });
+    expect(embedOriginWs).toMatch(/^HTTP\/1\.1 101 /);
+
+    const evilSse = await call(base, "/v1/stream", { headers: { origin: "https://evil.example" } });
+    expect(evilSse.status).toBe(403);
+    expect(await evilSse.text()).toContain("cross-origin event streams are not accepted");
+    const okSse = await call(base, "/v1/stream", { headers: { origin: "https://embed.example" } });
+    expect(okSse.status).toBe(200);
+    expect(okSse.headers.get("x-frame-options")).toBe("DENY");
+    expect(okSse.headers.get("referrer-policy")).toBe("no-referrer");
+    await okSse.body?.cancel();
+  });
+
+  it("emits signed render tokens on /v1/board and /p/:id when publicRead is off and refreshes cached snapshots", async () => {
+    let nowMs = 10_000;
+    const now = () => nowMs;
+    const codec = createRenderTokenCodec({ ttlMs: 1_000, now });
+    const { base } = await harness({
+      cards,
+      signRenderToken: codec.sign,
+      renderTokenTtlMs: codec.ttlMs,
+      now,
+    });
+    const boardRes = await call(base, "/v1/board");
+    expect([boardRes.status, boardRes.headers.get("x-desk-cache")]).toEqual([200, "miss"]);
+    const snap = await bodyAs<{ readonly cards: ReadonlyArray<{ readonly url: string }> }>(boardRes);
+    const url = new URL(snap.cards[0]!.url);
+    const rt = url.searchParams.get("rt");
+    expect(rt).not.toBeNull();
+    expect(codec.verify(rt!, { boardId: "main" as never, cardId: "hero" as never, rev: null })).toBe(true);
+
+    // Cached board snapshot stays hot before ttlMs / 2, then refreshes at and past ttlMs / 2.
+    nowMs = 10_499;
+    expect((await call(base, "/v1/board")).headers.get("x-desk-cache")).toBe("hit");
+    nowMs = 10_500;
+    expect((await call(base, "/v1/board")).headers.get("x-desk-cache")).toBe("miss");
+    nowMs = 11_100;
+    expect((await call(base, "/v1/board")).headers.get("x-desk-cache")).toBe("miss");
+
+    const permalinkRes = await call(base, "/p/hero");
+    expect(permalinkRes.status).toBe(200);
+    expect(permalinkRes.headers.get("x-frame-options")).toBe("DENY");
+    expect(permalinkRes.headers.get("referrer-policy")).toBe("no-referrer");
+    const permalinkBody = await permalinkRes.text();
+    const match = /src="http:\/\/127\.0\.0\.1:4243\/s\/hero\?rt=([^"]+)"/.exec(permalinkBody);
+    expect(match?.[1]).toBeTruthy();
+    expect(codec.verify(decodeURIComponent(match![1]!), { boardId: "main" as never, cardId: "hero" as never })).toBe(
+      true,
+    );
+
+    const pub = await harness({
+      cards,
+      publicRead: "board",
+      signRenderToken: codec.sign,
+      renderTokenTtlMs: codec.ttlMs,
+      now,
+    });
+    const pubFirst = await call(pub.base, "/v1/board");
+    const pubBoard = await bodyAs<{ readonly cards: ReadonlyArray<{ readonly url: string }> }>(pubFirst);
+    expect(pubBoard.cards[0]!.url).toBe(`${SANDBOX_ORIGIN}/s/hero`);
+    // Unsigned public board snapshots never expire by token TTL.
+    nowMs += 10_000_000;
+    expect((await call(pub.base, "/v1/board")).headers.get("x-desk-cache")).toBe("hit");
+  });
+
+  it("adds security headers across API, UI, permalink, and no-store on /auth/* routes", async () => {
+    const webDistDir = mkdtempSync(join(tmpdir(), "desk-sec-hdr-"));
+    writeFileSync(join(webDistDir, "index.html"), "<!doctype html><title>UI</title>");
+    const { base } = await harness({ cards, webDistDir });
+
+    const api = await call(base, "/health");
+    expect(api.headers.get("x-frame-options")).toBe("DENY");
+    expect(api.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(api.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const ui = await call(base, "/");
+    expect(ui.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    expect(ui.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(ui.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+
+    const enroll = await call(base, "/auth/enroll", {
+      method: "POST",
+      json: { name: "hdr", label: "bot", host: "bot", requestedScopes: ["read"] },
+    });
+    expect(enroll.status).toBe(201);
+    expect(enroll.headers.get("cache-control")).toBe("no-store");
+    const ticket = await bodyAs<Ticket>(enroll);
+
+    const poll = await call(base, `/auth/enroll/${ticket.enrollmentId}`);
+    expect(poll.headers.get("cache-control")).toBe("no-store");
+
+    const approve = await call(base, "/auth/approve", {
+      method: "POST",
+      json: { userCode: ticket.userCode, scopes: ["read"] },
+    });
+    expect(approve.headers.get("cache-control")).toBe("no-store");
+
+    const grants = await call(base, "/auth/grants");
+    expect(grants.headers.get("cache-control")).toBe("no-store");
+
+    const revoke = await call(base, "/auth/revoke", { method: "POST", json: { instance: "hdr@bot" } });
+    expect(revoke.headers.get("cache-control")).toBe("no-store");
+
+    const authErr = await call(base, "/auth/enroll/does-not-exist");
+    expect(authErr.status).toBe(404);
+    expect(authErr.headers.get("cache-control")).toBe("no-store");
+
+    // Non-/auth errors do not force no-store.
+    const apiErr = await call(base, "/v2/nope");
+    expect(apiErr.status).toBe(404);
+    expect(apiErr.headers.get("cache-control")).toBeNull();
+  });
+
+  it("enforces HoldGate cap on POST /mcp wait_for_feedback and releases slots on client disconnect", async () => {
+    const { base, desk } = await harness();
+    const token = await enrollAgent(base, ["read"]);
+    const mcpWait = (timeoutSec: number, signal?: AbortSignal) =>
+      call(base, "/mcp", {
+        method: "POST",
+        token,
+        ...(signal === undefined ? {} : { signal }),
+        json: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "wait_for_feedback", arguments: { timeoutSec } },
+        },
+      });
+
+    const instant = await bodyAs<{ readonly result: { readonly isError?: boolean } }>(await mcpWait(0));
+    expect(instant.result.isError).toBeUndefined();
+    expect(desk.getHeldConnections()).toBe(0);
+
+    const aborts = Array.from({ length: MAX_HOLD_CONNECTIONS }, () => new AbortController());
+    const waiters = aborts.map((c) => mcpWait(60, c.signal).catch(() => null));
+    await expect.poll(() => desk.getHeldConnections()).toBe(MAX_HOLD_CONNECTIONS);
+
+    // Even when HoldGate is full, timeoutSec: 0 succeeds without acquiring a slot.
+    const instantFull = await bodyAs<{ readonly result: { readonly isError?: boolean } }>(await mcpWait(0));
+    expect(instantFull.result.isError).toBeUndefined();
+
+    const overflow = await bodyAs<RpcBody>(await mcpWait(10));
+    expect(overflow.result).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining(`held-connection cap (${MAX_HOLD_CONNECTIONS}) reached`) }],
+    });
+
+    for (const c of aborts) c.abort();
+    await Promise.all(waiters);
+    await expect.poll(() => desk.getHeldConnections()).toBe(0);
+  });
+
+  it("caps pending /auth/enroll tickets and cleans up disconnected enrollment pollers", async () => {
+    const { base, desk } = await harness();
+    const first = await bodyAs<Ticket>(
+      await call(base, "/auth/enroll", {
+        method: "POST",
+        json: { name: "p", label: "0", host: "h", requestedScopes: ["read"] },
+      }),
+    );
+
+    const abort = new AbortController();
+    const polling = call(base, `/auth/enroll/${first.enrollmentId}?wait=60`, { signal: abort.signal }).catch(
+      () => null,
+    );
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
+    abort.abort();
+    await polling;
+    await expect.poll(() => desk.getHeldConnections()).toBe(0);
+
+    for (let i = 1; i < 64; i += 1) {
+      const res = await call(base, "/auth/enroll", {
+        method: "POST",
+        json: { name: "p", label: String(i), host: "h", requestedScopes: ["read"] },
+      });
+      expect(res.status).toBe(201);
+    }
+    const capped = await call(base, "/auth/enroll", {
+      method: "POST",
+      json: { name: "p", label: "64", host: "h", requestedScopes: ["read"] },
+    });
+    expect(capped.status).toBe(503);
+    expect(capped.headers.get("retry-after")).toBe("60");
+    expect(capped.headers.get("cache-control")).toBe("no-store");
   });
 });

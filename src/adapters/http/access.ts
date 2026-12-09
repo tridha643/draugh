@@ -64,18 +64,55 @@ export const withoutKeyQuery = (rawQuery: string): string => {
   return rest === "" ? "" : `?${rest}`;
 };
 
-/** The request's scheme as the browser saw it: `X-Forwarded-Proto` from a TLS-terminating proxy, else `http`. */
-export const requestScheme = (req: IncomingMessage): "http" | "https" => {
-  const raw = req.headers["x-forwarded-proto"];
-  const first = (Array.isArray(raw) ? raw[0] : raw)?.split(",")[0]?.trim().toLowerCase();
-  return first === "https" ? "https" : "http";
+const hasControlChar = (value: string): boolean =>
+  [...value].some((ch) => {
+    const code = ch.charCodeAt(0);
+    return code <= 0x1f || code === 0x7f;
+  });
+
+/** True only for a strictly origin-relative path starting with a single `/` and never `//`, `/\`, or control chars. */
+export const isSafeRelativePath = (path: string): boolean =>
+  path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\") && !hasControlChar(path);
+
+/**
+ * Same-origin redirect target for `?key=` cookie bootstrap: drops `key` and refuses protocol-relative (`//evil.com`)
+ * or backslash (`/\evil.com`) paths by falling back to `/`.
+ */
+export const safeRedirectLocation = (basePath: string, pathname: string, rawQuery: string): string => {
+  const safePath = isSafeRelativePath(pathname) ? pathname : "/";
+  const combined = `${basePath}${safePath}`;
+  const locationPath = isSafeRelativePath(combined) ? combined : "/";
+  return `${locationPath}${withoutKeyQuery(rawQuery)}`;
 };
 
-/** The public origin a browser used, honoring `X-Forwarded-Proto` / `X-Forwarded-Host` from a proxy. */
-export const publicOrigin = (req: IncomingMessage): string => {
-  const forwarded = req.headers["x-forwarded-host"];
-  const host = (Array.isArray(forwarded) ? forwarded[0] : forwarded) ?? req.headers.host ?? "localhost";
-  return `${requestScheme(req)}://${host.split(",")[0]?.trim()}`;
+const firstToken = (raw: string | ReadonlyArray<string> | undefined): string => {
+  const entry = Array.isArray(raw) ? raw[0] : raw;
+  if (entry === undefined) return "";
+  const comma = entry.indexOf(",");
+  return (comma === -1 ? entry : entry.slice(0, comma)).trim().toLowerCase();
+};
+
+/** Validates a host header value through `URL.parse` so paths, userinfo, and markup cannot slip through. */
+export const validatedHost = (raw: string | ReadonlyArray<string> | undefined): string | null => {
+  const host = firstToken(raw);
+  const parsed = URL.parse(`http://${host}`);
+  return parsed !== null && parsed.host === host ? parsed.host : null;
+};
+
+/**
+ * The request's scheme: honors `X-Forwarded-Proto` only when `trustProxy` is explicitly enabled; otherwise `"http"`.
+ */
+export const requestScheme = (req: IncomingMessage, trustProxy = false): "http" | "https" =>
+  trustProxy && firstToken(req.headers["x-forwarded-proto"]) === "https" ? "https" : "http";
+
+/**
+ * The public origin a browser used: honors validated `X-Forwarded-Host` / `X-Forwarded-Proto` only when
+ * `trustProxy` is explicitly enabled; otherwise uses the validated `Host` header (defaulting to `localhost`).
+ */
+export const publicOrigin = (req: IncomingMessage, trustProxy = false): string => {
+  const forwarded = trustProxy ? validatedHost(req.headers["x-forwarded-host"]) : null;
+  const host = forwarded ?? validatedHost(req.headers.host) ?? "localhost";
+  return `${requestScheme(req, trustProxy)}://${host}`;
 };
 
 /** Strips the public `basePath` prefix so routes match whether or not the proxy already removed it. */

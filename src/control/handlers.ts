@@ -163,7 +163,8 @@ export const makeAuthHandlers: Effect.Effect<AuthHandlers, never, AuthStore> = E
     const auth = Context.get(context, AuthStore);
     return {
       enroll: (req) => run(enrollAgent(req)),
-      pollEnrollment: (enrollmentId, waitSeconds) => run(pollAgentEnrollment(enrollmentId, waitSeconds)),
+      pollEnrollment: (enrollmentId, waitSeconds, signal) =>
+        run(pollAgentEnrollment(enrollmentId, waitSeconds), { signal }),
       approve: (req, caller) => run(approveAgent(req, caller)),
       revoke: (req, caller) => run(revokeAgent(req, caller)),
       listGrants: (caller) => run(listAgentGrants(caller)),

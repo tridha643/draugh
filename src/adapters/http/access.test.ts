@@ -5,10 +5,13 @@ import {
   PUBLIC_READER,
   cookieToken,
   isPublicReadable,
+  isSafeRelativePath,
   keyCookieHeader,
   publicOrigin,
   requestScheme,
+  safeRedirectLocation,
   stripBasePath,
+  validatedHost,
   withBasePath,
   withoutKeyQuery,
 } from "./access.ts";
@@ -56,17 +59,47 @@ describe("adapters/http/access", () => {
     expect(withoutKeyQuery("board=side&key=tok&x=1")).toBe("?board=side&x=1");
   });
 
-  it("reads the scheme and origin a proxy forwarded, defaulting to plain http on the Host", () => {
+  it("ignores forwarded headers by default and honors validated ones only when trustProxy is enabled", () => {
     expect(requestScheme(req({}))).toBe("http");
-    expect(requestScheme(req({ "x-forwarded-proto": " HTTPS , http" }))).toBe("https");
-    expect(requestScheme(req({ "x-forwarded-proto": ["https"] }))).toBe("https");
-    expect(requestScheme(req({ "x-forwarded-proto": "http" }))).toBe("http");
+    expect(requestScheme(req({ "x-forwarded-proto": "https" }))).toBe("http");
+    expect(requestScheme(req({ "x-forwarded-proto": " HTTPS , http" }), true)).toBe("https");
+    expect(requestScheme(req({ "x-forwarded-proto": ["https"] }), true)).toBe("https");
+    expect(requestScheme(req({ "x-forwarded-proto": "http" }), true)).toBe("http");
     expect(publicOrigin(req({ host: "127.0.0.1:4242" }))).toBe("http://127.0.0.1:4242");
     expect(
-      publicOrigin(req({ host: "inner:4242", "x-forwarded-host": "desk.example, edge", "x-forwarded-proto": "https" })),
+      publicOrigin(req({ host: "127.0.0.1:4242", "x-forwarded-host": "evil.example", "x-forwarded-proto": "https" })),
+    ).toBe("http://127.0.0.1:4242");
+    expect(
+      publicOrigin(
+        req({ host: "inner:4242", "x-forwarded-host": "desk.example, edge", "x-forwarded-proto": "https" }),
+        true,
+      ),
     ).toBe("https://desk.example");
-    expect(publicOrigin(req({ "x-forwarded-host": ["a.example"] }))).toBe("http://a.example");
+    expect(publicOrigin(req({ "x-forwarded-host": ["a.example"] }), true)).toBe("http://a.example");
+    expect(publicOrigin(req({ "x-forwarded-host": "evil.example/path", host: "good.example" }), true)).toBe(
+      "http://good.example",
+    );
+    expect(publicOrigin(req({ host: "bad host" }))).toBe("http://localhost");
     expect(publicOrigin(req({}))).toBe("http://localhost");
+    expect(validatedHost("Desk.Example:8443")).toBe("desk.example:8443");
+    expect(validatedHost("user@evil.example")).toBeNull();
+    expect(validatedHost("")).toBeNull();
+  });
+
+  it("blocks protocol-relative, backslash, and control-char redirect locations", () => {
+    expect(isSafeRelativePath("/v1/board")).toBe(true);
+    expect(isSafeRelativePath("//evil.com")).toBe(false);
+    expect(isSafeRelativePath("/\\evil.com")).toBe(false);
+    expect(isSafeRelativePath("https://evil.com")).toBe(false);
+    expect(isSafeRelativePath("/ok\r\nX-Injected: 1")).toBe(false);
+    expect(isSafeRelativePath("/ok\u001f")).toBe(false);
+    expect(isSafeRelativePath("/ok\u007f")).toBe(false);
+    expect(isSafeRelativePath("/ok ")).toBe(true);
+    expect(safeRedirectLocation("", "/v1/board", "key=tok&x=1")).toBe("/v1/board?x=1");
+    expect(safeRedirectLocation("", "//evil.com", "key=tok")).toBe("/");
+    expect(safeRedirectLocation("", "/\\evil.com", "key=tok")).toBe("/");
+    expect(safeRedirectLocation("/u/tri", "//evil.com", "key=tok")).toBe("/u/tri/");
+    expect(safeRedirectLocation("//evil.com", "/ok", "key=tok")).toBe("/");
   });
 
   it("strips the base path only at a segment boundary", () => {

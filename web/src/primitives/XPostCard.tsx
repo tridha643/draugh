@@ -1,25 +1,11 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { cardRawUrl, toXPost } from "../engine/boardSync";
-import { isSafeHref } from "../engine/bridge";
+import { isSafeHref, isSafeMediaUrl } from "../engine/bridge";
 import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
 import { isAutoHeight } from "../engine/sizing";
 import type { Card, XAuthor, XMedia, XPost } from "../types";
 import { IconButton } from "../components/icons";
-
-const X_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}\/(?:status|article)|i\/(?:web\/status|article))\/(\d{5,25})/;
-
-/** Returns a normalized x.com URL when the pasted text is an X post or article link. */
-export function parseXUrl(text: string): string | null {
-  const match = X_URL.exec(text.trim());
-  return match ? match[0].replace(/^http:/, "https:").replace(/twitter\.com|mobile\.x\.com|www\.x\.com/, "x.com") : null;
-}
-
-/** `x.com/<handle>/status/<id>` → `{ handle, id }` for the optimistic paste card. */
-export function xUrlParts(url: string): { readonly handle: string; readonly id: string } | null {
-  const m = /x\.com\/([A-Za-z0-9_]{1,15})\/(?:status|article)\/(\d+)/.exec(url) ?? /x\.com\/i\/(?:web\/status|article)\/(\d+)/.exec(url);
-  if (!m) return null;
-  return m.length === 3 ? { handle: m[1] ?? "x", id: m[2] ?? "" } : { handle: "x", id: m[1] ?? "" };
-}
+export { parseXUrl, xUrlParts } from "../engine/xUrl";
 
 /** The hydrated post: inline on the card when present, else fetched once from `GET /v1/cards/:id?raw=1`. */
 export function useXPost(card: Card): XPost | undefined {
@@ -43,10 +29,11 @@ export function useXPost(card: Card): XPost | undefined {
 }
 
 function Byline({ author, small = false }: { author: XAuthor; small?: boolean }): ReactElement {
+  const safeAvatar = author.avatarUrl && isSafeMediaUrl(author.avatarUrl) ? author.avatarUrl : undefined;
   return (
     <div className={`x-byline${small ? " x-byline--small" : ""}`}>
-      {author.avatarUrl ? (
-        <img className="x-avatar" src={author.avatarUrl} alt="" draggable={false} />
+      {safeAvatar ? (
+        <img className="x-avatar" src={safeAvatar} alt="" draggable={false} referrerPolicy="no-referrer" />
       ) : (
         <span className="x-avatar x-avatar--blank" aria-hidden="true">
           {(author.name || author.handle || "x").slice(0, 1).toUpperCase()}
@@ -117,7 +104,11 @@ function MarkdownBlock({ block }: { readonly block: Block }): ReactElement {
     case "code":
       return <pre className="x-md__code">{block.text}</pre>;
     case "image":
-      return <img className="x-md__image" src={block.src} alt={block.alt} loading="lazy" draggable={false} />;
+      return isSafeMediaUrl(block.src) ? (
+        <img className="x-md__image" src={block.src} alt={block.alt} loading="lazy" draggable={false} referrerPolicy="no-referrer" />
+      ) : (
+        <span />
+      );
     case "rule":
       return <hr className="x-md__rule" />;
     default:
@@ -295,7 +286,7 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
       </div>
       <article ref={bodyRef} className="card-body x-post">
         {showVideo && <XVideo media={video} interactive={selected} />}
-        {showShot && <img className="x-shot" src={shot.url} alt={`X post by @${post?.author.handle ?? "x"}`} draggable={false} onError={() => setShotFailed(true)} />}
+        {showShot && <img className="x-shot" src={shot.url} alt={`X post by @${post?.author.handle ?? "x"}`} draggable={false} referrerPolicy="no-referrer" onError={() => setShotFailed(true)} />}
         {mode === "reader" && post && !pending && <XReader post={post} />}
         {mode === "reader" && (pending || !post) && <p className="x-pending">{pendingLabel(card, post)}</p>}
       </article>

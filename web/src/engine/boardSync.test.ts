@@ -17,6 +17,7 @@ import {
   oldestFirst,
   parseStreamMessage,
   removeCards,
+  sandboxUrl,
   toInkShape,
   toCard,
   toImage,
@@ -300,6 +301,23 @@ describe("image content and new card kinds over the wire", () => {
     expect(toImage({ ...base, caption: "   " })).toEqual(base);
     expect(toImage({ ...base, caption: 3 })).toEqual(base);
     expect(toImage({ url: "" })).toBeUndefined();
+    expect(toImage({ url: "javascript:alert(1)" })).toBeUndefined();
+    expect(toImage({ url: "data:text/html,<script>alert(1)</script>" })).toBeUndefined();
+    expect(toImage({ url: "file:///etc/passwd" })).toBeUndefined();
+    expect(toImage({ url: "//evil.example/x.png" })).toBeUndefined();
+    expect(toImage({ url: "https://cdn.example/pic.png" })).toEqual({ url: "https://cdn.example/pic.png", alt: "" });
+    expect(toXPost({ author: { handle: "a", avatarUrl: "javascript:alert(1)" } })?.author.avatarUrl).toBeUndefined();
+    expect(toXPost({ author: { handle: "a", avatarUrl: "https://pbs.twimg.com/a.jpg" } })?.author.avatarUrl).toBe("https://pbs.twimg.com/a.jpg");
+  });
+
+  it("preserves signed ?rt= render tokens in sandboxUrl across remote-origin rewrites", () => {
+    vi.stubGlobal("location", { protocol: "https:", hostname: "desk.tail.ts.net", href: "https://desk.tail.ts.net/" });
+    try {
+      const url = sandboxUrl({ id: "hero", rev: 2, url: "http://127.0.0.1:4243/s/hero?board=side&rt=tok.sig" }, "night", "sha1");
+      expect(url).toBe("https://desk.tail.ts.net:4243/s/hero?board=side&palette=night&rev=sha1&rt=tok.sig");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("accepts code, terminal, and json card kinds", () => {
@@ -532,5 +550,65 @@ describe("agent notes and fitted anchors over the wire", () => {
     const rect = { id: "r", seed: 1, kind: "rect", x1: 0, y1: 0, x2: 1, y2: 1, cardId: "a" };
     expect(toInkShape({ ...rect, sectionAnchor: { ...anchor, fitPadding: 8 } })).toMatchObject({ sectionAnchor: { fitPadding: 8 } });
     expect(toInkShape({ ...rect, sectionAnchor: { ...anchor, fitPadding: "8" } })?.sectionAnchor).not.toHaveProperty("fitPadding");
+  });
+});
+
+describe("structural sharing across server merges and SSE patches", () => {
+  const sampleWire = (card1Rev = 1, seq = 1) => ({
+    seq,
+    cards: [
+      { id: "c1", kind: "html", title: "One", rev: card1Rev, frame: { x: 0, y: 0, w: 400, h: 300, zIndex: 0 } },
+      { id: "c2", kind: "html", title: "Two", rev: 1, frame: { x: 460, y: 0, w: 400, h: 300, zIndex: 1 } },
+      { id: "c3", kind: "image", title: "Pic", rev: 1, frame: { x: 920, y: 0, w: 400, h: 300, zIndex: 2 }, image: { url: "/a/pic.png", alt: "pic" } },
+    ],
+    links: [{ id: "c1->c2", from: "c1", to: "c2", style: "sketchy", routing: "curved" }],
+    marks: [
+      { id: "m1", cardId: "c1", text: "first", status: "open", anchor: { x: 424, y: 20 }, target: { x: 0, y: 0, w: 400, h: 300 } },
+      { id: "m2", cardId: "c2", text: "second", status: "open", anchor: { x: 884, y: 20 }, target: { x: 460, y: 0, w: 400, h: 300 } },
+    ],
+    ink: [
+      { id: "s1", seed: 7, kind: "rect", x1: 10, y1: 10, x2: 110, y2: 90, fillStyle: "hachure" },
+      { id: "s2", seed: 8, kind: "stroke", size: 4, points: [[0, 0, 0.5], [10, 10, 0.5]] },
+    ],
+    frames: [{ id: "f1", name: "Frame 1", x: -20, y: -20, w: 960, h: 360 }],
+    primitives: [{ id: "p1", kind: "rect", x: 50, y: 50, w: 100, h: 60, color: "#2f3cff" }],
+  });
+
+  it("preserves exact object references for unchanged cards, marks, edges, frames, ink shapes, and primitives on mergeServerBoard", () => {
+    const local = normalizeBoard(sampleWire(1, 5)).board;
+    const sameServer = normalizeBoard(sampleWire(1, 5)).board;
+    expect(mergeServerBoard(local, sameServer, new Set(), "server")).toBe(local);
+
+    const updatedServer = normalizeBoard(sampleWire(2, 6)).board;
+    const merged = mergeServerBoard(local, updatedServer, new Set(), "server");
+    expect(merged).not.toBe(local);
+    expect(merged.cards[0]).not.toBe(local.cards[0]);
+    expect(merged.cards[0]?.rev).toBe(2);
+    expect(merged.cards[0]?.frame).toBe(local.cards[0]?.frame);
+    expect(merged.cards[1]).toBe(local.cards[1]);
+    expect(merged.cards[2]).toBe(local.cards[2]);
+    expect(merged.marks).toBe(local.marks);
+    expect(merged.marks[0]).toBe(local.marks[0]);
+    expect(merged.marks[1]).toBe(local.marks[1]);
+    expect(merged.edges).toBe(local.edges);
+    expect(merged.ink).toBe(local.ink);
+    expect(merged.ink[0]).toBe(local.ink[0]);
+    expect(merged.ink[1]).toBe(local.ink[1]);
+    expect(merged.frames).toBe(local.frames);
+    expect(merged.primitives).toBe(local.primitives);
+  });
+
+  it("preserves unchanged card references and returns the same board on no-op SSE applyEvent", () => {
+    const local = normalizeBoard(sampleWire(1, 5)).board;
+    const noop = applyEvent(local, { seq: 5, type: "card.updated", data: { card: { id: "c1", kind: "html", title: "One", rev: 1, frame: { x: 0, y: 0, w: 400, h: 300 } } } }, new Set());
+    expect(noop).toBe(local);
+
+    const next = applyEvent(local, { seq: 6, type: "card.updated", data: { card: { id: "c1", kind: "html", title: "One", rev: 2, frame: { x: 0, y: 0, w: 400, h: 300 } } } }, new Set());
+    expect(next).not.toBeNull();
+    expect(next!.cards[0]?.rev).toBe(2);
+    expect(next!.cards[1]).toBe(local.cards[1]);
+    expect(next!.cards[2]).toBe(local.cards[2]);
+    expect(next!.marks).toBe(local.marks);
+    expect(next!.ink).toBe(local.ink);
   });
 });

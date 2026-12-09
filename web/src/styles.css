@@ -124,7 +124,7 @@
   --overlay-radius: 6px;
   --overlay-pad: 4px;
   --overlay-inner-radius: 2px;
-  --glass-filter: blur(16px) saturate(140%);
+  --glass-filter: blur(12px) saturate(125%);
   --video-letterbox: #000;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   /* Ambient loops only (status pulses): symmetric so a breath never snaps at either end. */
@@ -464,6 +464,11 @@ button {
     opacity: 0;
     transform: scale(0.985);
   }
+}
+/* On large boards (20+ cards), skip offscreen card paint/layout while preserving explicit card dimensions. */
+.cards-layer[data-large-board] .card:not([data-selected]):not([data-engaged]) .card-body {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px 320px;
 }
 /* Keeps hover alive across the gap between the card and its title row, so the tools stay put on the way up to them. */
 .card::before {
@@ -1546,8 +1551,6 @@ h4.x-md__heading {
   border: 1px solid var(--rule);
   border-radius: 12px;
   background: var(--chrome);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .view-controls,
@@ -1623,9 +1626,7 @@ h4.x-md__heading {
   padding: 6px 8px;
   border: 1px solid var(--rule);
   border-radius: var(--frame-radius);
-  background: var(--chrome);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--glass-strong);
   color: var(--ink);
   font: 400 11px/1 var(--mono);
   letter-spacing: 0.02em;
@@ -1676,8 +1677,6 @@ h4.x-md__heading {
   border: 1px solid var(--rule);
   border-radius: var(--frame-radius);
   background: var(--chrome);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   color: var(--ink);
   pointer-events: auto;
   /* Grows out of the control that opened it (`useOriginToward`). */
@@ -1969,9 +1968,7 @@ h4.x-md__heading {
   padding: 8px 12px;
   border: 1px solid var(--rule);
   border-radius: var(--frame-radius);
-  background: var(--chrome);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--glass-strong);
   color: var(--soft);
   font: 400 11px/1 var(--mono);
   letter-spacing: 0.02em;
@@ -2351,9 +2348,7 @@ h4.x-md__heading {
   padding: 0 12px;
   border: 1px solid var(--rule);
   border-radius: var(--overlay-radius);
-  background: var(--chrome);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--glass-strong);
   box-shadow: var(--overlay-shadow);
   color: var(--soft);
 }
@@ -3142,15 +3137,20 @@ h4.x-md__heading {
 .dock,
 .view-controls,
 .palette-switcher,
-.minimap__map,
 .overflow-menu,
-.gen-dialog,
-.dock-tooltip,
-.toast {
+.gen-dialog {
   border: 0;
   background: var(--glass);
   backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
+}
+/* High-opacity chrome & always-mounted minimap skip redundant backdrop-filter readbacks during pan/zoom. */
+.minimap__map,
+.dock-tooltip,
+.toast {
+  border: 0;
+  background: var(--glass-strong);
   box-shadow: var(--overlay-shadow);
 }
 .dock,
@@ -3286,10 +3286,8 @@ h4.x-md__heading {
   padding: var(--overlay-pad);
   border: 0;
   border-radius: var(--overlay-radius);
-  /* The largest overlay gets the thickest glass: cards passing under it must not smear through the board list. */
+  /* The largest overlay stays high-opacity without full-height backdrop-filter readbacks on every pan frame. */
   background: var(--glass-strong);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
   color: var(--ink);
   font: 400 13px/1.3 var(--sans);
@@ -3632,9 +3630,7 @@ h4.x-md__heading {
   padding: 4px 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--rule));
   border-radius: var(--frame-radius);
-  background: var(--chrome);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: var(--glass-strong);
   color: var(--ink);
   font: 500 10px/1 var(--mono);
   letter-spacing: 0.03em;
@@ -3779,8 +3775,6 @@ h4.x-md__heading {
   border-radius: var(--overlay-radius);
   background: var(--glass-strong);
   box-shadow: var(--overlay-shadow);
-  backdrop-filter: blur(16px) saturate(1.2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
   color: var(--ink);
   font: 400 13px/1.35 var(--sans);
   overflow: hidden;
@@ -4287,8 +4281,6 @@ button.trace-step__row:hover {
   padding: var(--overlay-pad);
   border-radius: var(--overlay-radius);
   background: var(--glass-strong);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
   color: var(--ink);
   font: 400 13px/1.3 var(--sans);
@@ -4626,8 +4618,6 @@ button.trace-step__row:hover {
   padding: 8px 12px;
   border-radius: 99px;
   background: var(--glass-strong);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
   color: var(--soft);
   font: 400 11px/1 var(--mono);
@@ -4834,8 +4824,6 @@ button.trace-step__row:hover {
   max-height: min(62dvh, 460px);
   border-radius: var(--overlay-radius);
   background: var(--glass-strong);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
   color: var(--ink);
   overflow: hidden;
@@ -4952,8 +4940,6 @@ button.trace-step__row:hover {
   max-height: min(640px, 100%);
   border-radius: var(--overlay-radius);
   background: var(--glass-strong);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
   color: var(--ink);
   outline: 0;

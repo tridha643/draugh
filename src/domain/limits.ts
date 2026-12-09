@@ -32,6 +32,8 @@ export const MAX_SSE_FRAME_BYTES = 4 * 1024 * 1024;
 export const MAX_WEBHOOK_RESPONSE_BYTES = 64 * 1024;
 /** Maximum response bytes read from X-post hydration providers. */
 export const MAX_X_RESPONSE_BYTES = 5 * 1024 * 1024;
+/** Concurrent active pending `/auth/enroll` device-code requests (`503 unavailable` beyond). */
+export const MAX_PENDING_ENROLLMENTS = 64;
 
 /** Workspace-wide asset byte budget; uploads evict unreferenced assets, least recently served first, to fit. */
 export const DEFAULT_ASSET_BUDGET_BYTES = 512 * 1024 * 1024;

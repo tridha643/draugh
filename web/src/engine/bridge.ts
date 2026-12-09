@@ -23,7 +23,7 @@ export interface ResolvedAnchor {
   readonly scrollTop: number;
 }
 
-/** postMessage bridge spoken by /s/:id sandbox documents (opaque origin, so `source` identity is the only trust check). */
+/** postMessage bridge spoken by /s/:id sandbox documents; verified by both iframe `source` and `origin`. */
 export type BridgeMessage =
   | { readonly kind: "height"; readonly height: number }
   | { readonly kind: "scroll-state"; readonly top: number; readonly max: number }
@@ -236,6 +236,42 @@ function parseKey(d: Record<string, unknown>): BridgeMessage | null {
   return isForwardedShortcut(key) ? { kind: "key", ...key } : null;
 }
 
+/** True when `frame` is sandboxed to an opaque origin (`sandbox` attribute set without `allow-same-origin`). */
+export function isOpaqueSandboxFrame(frame: HTMLIFrameElement): boolean {
+  const sandbox = frame.getAttribute("sandbox");
+  if (sandbox === null) return false;
+  return !sandbox.toLowerCase().split(/\s+/).includes("allow-same-origin");
+}
+
+/**
+ * Expected origin of a known card iframe: its `src` origin (must match `configuredSandboxOrigin` when set),
+ * or `"null"` for an inline `srcdoc` fallback frame. Returns `null` if the iframe points at an untrusted origin.
+ */
+export function frameExpectedOrigin(frame: HTMLIFrameElement, configuredSandboxOrigin: string): string | null {
+  const src = frame.getAttribute("src");
+  if (src) {
+    try {
+      const origin = new URL(src, typeof location !== "undefined" ? location.href : undefined).origin;
+      if (origin === "null") return null;
+      return configuredSandboxOrigin !== "" && origin !== configuredSandboxOrigin ? null : origin;
+    } catch {
+      return null;
+    }
+  }
+  return frame.hasAttribute("srcdoc") ? "null" : null;
+}
+
+/**
+ * Verifies `event.origin` against the configured sandbox origin.
+ * Accepts `"null"` ONLY when the matched iframe is opaque-sandboxed (`sandbox="allow-scripts"` without `allow-same-origin`),
+ * because browsers always report `"null"` for messages sent from an opaque-origin sandboxed iframe.
+ */
+export function isTrustedBridgeOrigin(origin: string, expectedSandboxOrigin: string, opaqueSandbox = false): boolean {
+  if (origin === "") return false;
+  if (expectedSandboxOrigin !== "" && origin === expectedSandboxOrigin) return true;
+  return opaqueSandbox && origin === "null";
+}
+
 /** True when `source` is the window of an iframe on this page (a live card or a Deep Dive stage). */
 export const isOwnFrameSource = (source: MessageEventSource | null, frames: Iterable<HTMLIFrameElement>): boolean => findSourceFrame(source, frames) !== null;
 
@@ -245,6 +281,28 @@ export function findSourceFrame(source: MessageEventSource | null, frames: Itera
   for (const frame of frames) if (frame.contentWindow === source) return frame;
   return null;
 }
+
+/** Verifies BOTH `event.source` (must match a known card iframe) AND `event.origin` (must match configured sandbox origin). */
+export function findTrustedSourceFrame(
+  event: Pick<MessageEvent, "source" | "origin">,
+  frames: Iterable<HTMLIFrameElement>,
+  configuredSandboxOrigin: string,
+): HTMLIFrameElement | null {
+  const frame = findSourceFrame(event.source, frames);
+  if (frame === null) return null;
+  const expected = frameExpectedOrigin(frame, configuredSandboxOrigin);
+  if (expected === null) return null;
+  return isTrustedBridgeOrigin(event.origin, expected === "null" ? "" : expected, isOpaqueSandboxFrame(frame)) ? frame : null;
+}
+
+/** Verifies a single known card iframe sent `event` with a trusted sandbox origin. */
+export const isTrustedBridgeEvent = (
+  event: Pick<MessageEvent, "source" | "origin">,
+  frame: HTMLIFrameElement | null,
+  configuredSandboxOrigin: string,
+): boolean => (frame === null ? false : findTrustedSourceFrame(event, [frame], configuredSandboxOrigin) !== null);
+
+const SAFE_ASSET_PATH_RE = /^\/a\/[a-z0-9][a-z0-9_.-]{0,136}$/i;
 
 /** The normalized `http(s)` URL, or null for any other scheme or a malformed string. */
 export function externalHref(href: string): string | null {
@@ -257,6 +315,9 @@ export function externalHref(href: string): string | null {
 }
 
 export const isSafeHref = (href: string): boolean => externalHref(href) !== null;
+
+/** True only for an `http(s)` URL or a safe same-origin Draugh `/a/<asset>` path; blocks `javascript:`, `data:`, `file:`, and `//`. */
+export const isSafeMediaUrl = (url: string): boolean => SAFE_ASSET_PATH_RE.test(url) || isSafeHref(url);
 
 /** A card can call `openLink` with no click behind it, so the human sees the destination before a tab opens. */
 export function openExternalLink(href: string): void {

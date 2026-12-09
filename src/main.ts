@@ -20,6 +20,7 @@ import { EventBusLayer } from "./adapters/events/bus.ts";
 import { XHydratorLayer } from "./adapters/fxtwitter/client.ts";
 import { GitBoardStoreLayer } from "./adapters/git/store.ts";
 import { WorkspaceStoreLayer } from "./adapters/git/workspace.ts";
+import { createRenderTokenCodec } from "./adapters/http/render-token.ts";
 import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
 import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./adapters/http/client.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
@@ -190,6 +191,7 @@ const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx[
 
 const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) => {
   const blockedWebhookPorts = new Set([env.port, env.sandboxPort]);
+  const assetsDir = join(env.boardDir, "assets");
   return Layer.mergeAll(
     GitBoardStoreLayer(env.boardDir),
     AuthStoreLayer({ persistPath: join(env.boardDir, "auth.json"), approveBaseUrl: originOf(env.host, env.port) }),
@@ -200,14 +202,18 @@ const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) => {
       allowedWebhookHosts: env.webhookAllowedHosts,
       blockedWebhookPorts,
     }),
-    CaptureServiceLayer({ xProfileDir: env.xProfileDir, assetsDir: join(env.boardDir, "assets") }),
+    CaptureServiceLayer({
+      allowedOrigins: new Set([originOf(env.host, env.port), originOf(env.host, env.sandboxPort)]),
+      xProfileDir: env.xProfileDir,
+      assetsDir,
+    }),
     WorkspaceStoreLayer({
       boardDir: env.boardDir,
       fetchImpl,
       allowedWebhookHosts: env.webhookAllowedHosts,
       blockedWebhookPorts,
     }),
-    AssetStoreLayer(join(env.boardDir, "assets")),
+    AssetStoreLayer(assetsDir),
   );
 };
 
@@ -297,6 +303,7 @@ const loadSandboxCard = async (
 
 const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {
   const urls = { api: originOf(env.host, env.port), sandbox: originOf(env.host, env.sandboxPort) };
+  const renderTokens = createRenderTokenCodec();
   const desk = createDeskHttpServer({
     workspace,
     auth: await runtime.runPromise(makeAuthHandlers),
@@ -305,12 +312,19 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
     sandboxOrigin: urls.sandbox,
     publicRead: env.publicRead,
     basePath: env.basePath,
+    trustProxy: env.trustProxy,
+    allowedOrigins: env.allowedOrigins,
+    signRenderToken: renderTokens.sign,
+    renderTokenTtlMs: renderTokens.ttlMs,
   });
   held.count = desk.getHeldConnections;
   const sandbox = createSandboxServer({
     loadCard: (id, rev, board) => loadSandboxCard(workspace, id, rev, board),
     mainOrigin: urls.api,
     tailnetOnly: env.tailnetOnly,
+    allowedParentOrigins: env.allowedOrigins,
+    publicRead: env.publicRead,
+    verifyRenderToken: renderTokens.verify,
   });
   try {
     await listen(desk.server, env.port, env.host);

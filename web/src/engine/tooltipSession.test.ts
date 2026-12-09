@@ -119,4 +119,36 @@ describe("tooltip hover session", () => {
     custom.leave("pen");
     expect(queue.map((t) => t.ms)).toEqual([10, 20]);
   });
+
+  it("subscribeFor notifies only the affected button ids rather than broadcasting to every subscriber", () => {
+    const counts = new Map<string, number>();
+    const ids = Array.from({ length: 20 }, (_, i) => `btn-${i}`);
+    const unsubs = ids.map((id) =>
+      session.subscribeFor(id, () => {
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }),
+    );
+
+    session.enter({ id: "btn-0", text: "Button 0" });
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+    expect(session.currentFor("btn-0")?.text).toBe("Button 0");
+    expect(session.currentFor("btn-1")).toBeNull();
+    expect(counts.get("btn-0")).toBe(1);
+    expect(counts.size).toBe(1);
+
+    counts.clear();
+    session.enter({ id: "btn-1", text: "Button 1" });
+    expect(session.currentFor("btn-0")).toBeNull();
+    expect(session.currentFor("btn-1")?.text).toBe("Button 1");
+    expect(counts.get("btn-0")).toBe(1);
+    expect(counts.get("btn-1")).toBe(1);
+    expect(counts.size).toBe(2);
+
+    counts.clear();
+    session.leave("btn-1");
+    expect(counts.get("btn-1")).toBe(1);
+    expect(counts.size).toBe(1);
+
+    for (const off of unsubs) off();
+  });
 });

@@ -3,10 +3,10 @@ import { App, type WorkspaceNav } from "./App";
 import { Presence } from "./components/motion";
 import { Toaster } from "./components/Toaster";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { DEFAULT_BOARD_ID } from "./engine/boardSync";
-import { isOwnFrameSource, parseBridgeMessage } from "./engine/bridge";
+import { DEFAULT_BOARD_ID, sandboxOrigin } from "./engine/boardSync";
+import { findTrustedSourceFrame, parseBridgeMessage } from "./engine/bridge";
 import { ToastStore } from "./engine/toasts";
-import { activeHost, createDefaultRouter } from "./host";
+import { activeHost, createDefaultRouter, portalTarget } from "./host";
 import type { Palette } from "./types";
 import {
   ACTIVE_BOARD_KEY,
@@ -186,7 +186,9 @@ export function Desk(): ReactElement {
     };
     const onMessage = (e: MessageEvent): void => {
       const msg = parseBridgeMessage(e.data);
-      if (msg?.kind === "switch-board" && isOwnFrameSource(e.source, document.querySelectorAll("iframe"))) switchBoard(msg.step);
+      if (msg?.kind !== "switch-board") return;
+      const frames = portalTarget().querySelectorAll("iframe");
+      if (findTrustedSourceFrame(e, frames, sandboxOrigin()) !== null) switchBoard(msg.step);
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("message", onMessage);
@@ -239,6 +241,10 @@ export function Desk(): ReactElement {
     window.addEventListener("pagehide", flush);
     return () => {
       window.removeEventListener("pagehide", flush);
+      if (refreshTimerRef.current !== null) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       flush();
     };
   }, []);

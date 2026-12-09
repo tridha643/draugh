@@ -450,7 +450,23 @@ export function redo<T>(h: History<T>): History<T> {
 
 /** Apply a remote (non-undoable) change to every snapshot so undo never reverts someone else's edit. */
 export function rebase<T>(h: History<T>, fn: (t: T) => T): History<T> {
-  return { past: h.past.map(fn), present: fn(h.present), future: h.future.map(fn) };
+  let changed = false;
+  const present = fn(h.present);
+  if (present !== h.present) changed = true;
+  let pastChanged = false;
+  const past = h.past.map((item) => {
+    const next = fn(item);
+    if (next !== item) pastChanged = true;
+    return next;
+  });
+  let futureChanged = false;
+  const future = h.future.map((item) => {
+    const next = fn(item);
+    if (next !== item) futureChanged = true;
+    return next;
+  });
+  if (!changed && !pastChanged && !futureChanged) return h;
+  return { past: pastChanged ? past : h.past, present, future: futureChanged ? future : h.future };
 }
 
 export const canUndo = <T>(h: History<T>): boolean => h.past.length > 0;

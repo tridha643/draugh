@@ -1,11 +1,13 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { PALETTES, type ConnectionStatus, type Palette, type Tool } from "../types";
 import { Icon, IconButton, type IconName } from "./icons";
-import { DEFAULT_PINS, loadPins, MAX_PINS, savePins, togglePin, type PinId } from "../engine/dockPins";
-import { ALL_PINS, CORE_PINS, OverflowMenu, PIN_IDS, type OverflowAction, type PinSpec } from "./OverflowMenu";
+import { ALL_PINS, CORE_PINS, DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
 import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
 import { prefersReducedMotion } from "./motion";
 import { TooltipBubble, useTooltipGroup, type TooltipGroup } from "./Tooltip";
+
+const loadOverflowMenu = () => import("./OverflowMenu").then((m) => ({ default: m.OverflowMenu }));
+const OverflowMenu = lazy(loadOverflowMenu);
 
 interface ToolSpec {
   readonly tool: Tool;
@@ -87,7 +89,6 @@ const KeyHint = ({ shortcut }: { readonly shortcut: string }): ReactElement | nu
   ) : null;
 
 const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onTool, tip }: ToolButtonProps): ReactElement {
-  const showTip = tip.active?.id === spec.tool ? tip.active : null;
   return (
     <span className="dock-slot" data-dock-tool={spec.tool} data-locked={locked || undefined}>
       <IconButton
@@ -104,7 +105,7 @@ const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onT
         onTooltipLeave={() => tip.leave(spec.tool)}
       />
       {locked ? <LockBadge /> : <KeyHint shortcut={spec.key} />}
-      <TooltipBubble item={showTip} />
+      <TooltipBubble id={spec.tool} />
     </span>
   );
 });
@@ -124,7 +125,7 @@ const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { reado
         onTooltipEnter={() => tip.enter(spec.id, spec.label, spec.key)}
         onTooltipLeave={() => tip.leave(spec.id)}
       />
-      <TooltipBubble item={tip.active?.id === spec.id ? tip.active : null} />
+      <TooltipBubble id={spec.id} />
     </span>
   );
 });
@@ -140,7 +141,7 @@ interface Glide {
  * pin shifting the bar) starts from the pill's live position and velocity, so it never snaps or restarts. The first
  * placement, keyboard switches (`instant`), and reduced motion jump straight there.
  */
-function useToolGlide(dockRef: RefObject<HTMLDivElement | null>, pillRef: RefObject<HTMLSpanElement | null>, tool: Tool, instant: boolean): void {
+function useToolGlide(dockRef: RefObject<HTMLDivElement | null>, pillRef: RefObject<HTMLSpanElement | null>, tool: Tool, instant: boolean, layoutKey: string): void {
   const glideRef = useRef<Glide | null>(null);
   useEffect(() => () => glideRef.current?.cancel?.(), []);
   useLayoutEffect(() => {
@@ -164,7 +165,7 @@ function useToolGlide(dockRef: RefObject<HTMLDivElement | null>, pillRef: RefObj
     }
     glideRef.current = { target, state: glide.state, cancel: null };
     glideRef.current.cancel = runSpring(glide.state, target, SPRINGS.snappy, place);
-  });
+  }, [dockRef, pillRef, tool, instant, layoutKey]);
 }
 
 interface CollapsibleDockProps {
@@ -195,22 +196,24 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
   const closeMenu = useCallback(() => onMenuOpenChange(false), [onMenuOpenChange]);
   const tip = useTooltipGroup();
   const { pins, toggle: togglePinned, reset: resetPins } = useDockPins();
-  const extras = pins.flatMap((id) => (CORE_IDS.has(id) ? [] : (PIN_BY_ID.get(id) ?? [])));
+  const extras = useMemo(() => pins.flatMap((id) => (CORE_IDS.has(id) ? [] : (PIN_BY_ID.get(id) ?? []))), [pins]);
   const current = TOOL_SPECS.find((s) => s.tool === tool) ?? SELECT_SPEC;
   const onBar = CORE_TOOLS.some((s) => s.tool === tool) || extras.some((p) => p.tool === tool);
   // Whatever is armed but not on the bar shows in its own slot, so the armed tool is always visible.
   const armed = onBar ? null : current;
+  const layoutKey = `${pins.join(",")}|${armed?.tool ?? ""}|${+tucked}`;
   const onPick = useCallback((spec: PinSpec) => (spec.tool ? onTool(spec.tool) : onAction(spec.id as OverflowAction)), [onAction, onTool]);
-  useToolGlide(dockRef, pillRef, tool, instant);
+  useToolGlide(dockRef, pillRef, tool, instant, layoutKey);
 
-  // The dock grows and shrinks as tools are pinned, so the menu re-anchors to ⋮ on every commit while open.
+  // The dock grows and shrinks as tools are pinned, so the menu re-anchors to ⋮ only while open and its bar layout changes.
   useLayoutEffect(() => {
+    if (!menuOpen || tucked) return;
     const anchor = anchorRef.current?.getBoundingClientRect();
     const more = moreRef.current?.getBoundingClientRect();
-    if (!menuOpen || !anchor || !more) return;
+    if (!anchor || !more) return;
     const next = Math.round(anchor.right - more.right);
     setMenuRight((prev) => (prev === next ? prev : next));
-  });
+  }, [menuOpen, tucked, layoutKey]);
 
   return (
     <div ref={anchorRef} className="dock-anchor" data-instant={instant || undefined}>
@@ -240,7 +243,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
               onTooltipLeave={() => tip.leave("armed")}
             />
             {locked ? <LockBadge /> : <KeyHint shortcut={armed.key} />}
-            <TooltipBubble item={tip.active?.id === "armed" ? tip.active : null} />
+            <TooltipBubble id="armed" />
           </span>
         )}
         <span className="dock-rule" aria-hidden="true" />
@@ -255,10 +258,13 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
               tip.dismiss();
               onMenuOpenChange(!menuOpen);
             }}
-            onTooltipEnter={() => tip.enter("overflow", "All tools")}
+            onTooltipEnter={() => {
+              void loadOverflowMenu();
+              tip.enter("overflow", "All tools");
+            }}
             onTooltipLeave={() => tip.leave("overflow")}
           />
-          {!menuOpen && <TooltipBubble item={tip.active?.id === "overflow" ? tip.active : null} />}
+          {!menuOpen && <TooltipBubble id="overflow" />}
         </span>
         <span className="dock-slot">
           <IconButton
@@ -273,24 +279,26 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
             onTooltipEnter={() => tip.enter("tuck", "Tuck dock")}
             onTooltipLeave={() => tip.leave("tuck")}
           />
-          <TooltipBubble item={tip.active?.id === "tuck" ? tip.active : null} />
+          <TooltipBubble id="tuck" />
         </span>
       </div>
 
       {menuOpen && !tucked && (
-        <OverflowMenu
-          tool={tool}
-          pins={pins}
-          canPin={pins.length < MAX_PINS}
-          customized={extras.length > 0}
-          locked={locked}
-          right={menuRight}
-          onPick={onPick}
-          onTogglePin={togglePinned}
-          onToggleLock={onToggleLock}
-          onReset={resetPins}
-          onClose={closeMenu}
-        />
+        <Suspense fallback={null}>
+          <OverflowMenu
+            tool={tool}
+            pins={pins}
+            canPin={pins.length < MAX_PINS}
+            customized={extras.length > 0}
+            locked={locked}
+            right={menuRight}
+            onPick={onPick}
+            onTogglePin={togglePinned}
+            onToggleLock={onToggleLock}
+            onReset={resetPins}
+            onClose={closeMenu}
+          />
+        </Suspense>
       )}
       {hint && !tucked && (
         <span key={hint} className="dock-hint" role="status">
@@ -321,7 +329,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
             {locked && <Icon name="lock" size={10} />}
             <Icon name="untuck" size={16} />
           </button>
-          <TooltipBubble item={tip.active?.id === "untuck" ? tip.active : null} />
+          <TooltipBubble id="untuck" />
         </span>
       </div>
     </div>
@@ -355,7 +363,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
           onTooltipEnter={() => tip.enter("zoom-out", "Zoom out", "⌘−")}
           onTooltipLeave={() => tip.leave("zoom-out")}
         />
-        <TooltipBubble item={tip.active?.id === "zoom-out" ? tip.active : null} />
+        <TooltipBubble id="zoom-out" />
       </span>
       <span className="dock-slot">
         <button
@@ -375,7 +383,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
         >
           {p.zoom}
         </button>
-        <TooltipBubble item={tip.active?.id === "zoom-reset" ? tip.active : null} />
+        <TooltipBubble id="zoom-reset" />
       </span>
       <span className="dock-slot" data-zoom-step="">
         <IconButton
@@ -386,7 +394,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
           onTooltipEnter={() => tip.enter("zoom-in", "Zoom in", "⌘+")}
           onTooltipLeave={() => tip.leave("zoom-in")}
         />
-        <TooltipBubble item={tip.active?.id === "zoom-in" ? tip.active : null} />
+        <TooltipBubble id="zoom-in" />
       </span>
       <span className="dock-slot">
         <IconButton
@@ -397,7 +405,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
           onTooltipEnter={() => tip.enter("fit", "Fit board", "⇧1")}
           onTooltipLeave={() => tip.leave("fit")}
         />
-        <TooltipBubble item={tip.active?.id === "fit" ? tip.active : null} />
+        <TooltipBubble id="fit" />
       </span>
       <span className="dock-rule" aria-hidden="true" />
       <span className="dock-slot">
@@ -411,7 +419,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
           onTooltipEnter={() => tip.enter("undo", "Undo", "⌘Z")}
           onTooltipLeave={() => tip.leave("undo")}
         />
-        <TooltipBubble item={tip.active?.id === "undo" ? tip.active : null} />
+        <TooltipBubble id="undo" />
       </span>
       <span className="dock-slot">
         <IconButton
@@ -424,7 +432,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
           onTooltipEnter={() => tip.enter("redo", "Redo", "⌘⇧Z")}
           onTooltipLeave={() => tip.leave("redo")}
         />
-        <TooltipBubble item={tip.active?.id === "redo" ? tip.active : null} />
+        <TooltipBubble id="redo" />
       </span>
     </div>
   );
@@ -470,7 +478,7 @@ export const PaletteSwitcher = memo(function PaletteSwitcher({
               onFocus={() => tip.enter(`pal-${p}`, PALETTE_LABELS[p])}
               onBlur={() => tip.leave(`pal-${p}`)}
             />
-            <TooltipBubble item={tip.active?.id === `pal-${p}` ? tip.active : null} />
+            <TooltipBubble id={`pal-${p}`} />
           </span>
         ))}
       </div>

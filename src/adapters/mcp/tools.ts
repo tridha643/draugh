@@ -135,13 +135,24 @@ export interface ToolOutput {
   readonly image?: ToolImage;
 }
 
+/** Optional transport-level controls passed into tool execution (e.g. HTTP HoldGate + disconnect abort). */
+export interface McpCallContext {
+  readonly acquireHold?: () => () => void;
+  readonly signal?: AbortSignal;
+}
+
 export interface McpTool {
   readonly name: string;
   readonly title: string;
   readonly description: string;
   readonly inputSchema: JsonSchema.JsonSchema;
   readonly annotations: ToolAnnotations;
-  readonly call: (rawArgs: unknown, workspace: WorkspaceHandlers, caller: Caller) => Promise<ToolOutput>;
+  readonly call: (
+    rawArgs: unknown,
+    workspace: WorkspaceHandlers,
+    caller: Caller,
+    callCtx?: McpCallContext,
+  ) => Promise<ToolOutput>;
 }
 
 /** `R` is what `run` receives: the decoded input `A`, minus `boardId` for board tools. */
@@ -162,6 +173,7 @@ interface ToolSpec<A, R = A> {
     caller: Caller,
     workspace: WorkspaceHandlers,
     boardId: BoardId,
+    callCtx?: McpCallContext,
   ) => Promise<ToolOutput>;
 }
 
@@ -219,7 +231,7 @@ const buildTool = <A, R>(spec: ToolSpec<A, R>, route: (decoded: A) => RoutedArgs
     description: spec.description,
     inputSchema: Schema.toJsonSchemaDocument(spec.input).schema,
     annotations: { title: spec.title, ...spec.hints },
-    call: async (rawArgs, workspace, caller) => {
+    call: async (rawArgs, workspace, caller, callCtx) => {
       requireScope(spec.name, spec.scope, caller);
       spec.guard?.(rawArgs);
       const decoded = decode(rawArgs, { errors: "all", onExcessProperty: "error" });
@@ -228,7 +240,7 @@ const buildTool = <A, R>(spec: ToolSpec<A, R>, route: (decoded: A) => RoutedArgs
       }
       const { boardId, args } = route(decoded.success);
       try {
-        return await spec.run(args, await workspace.board(boardId), caller, workspace, boardId);
+        return await spec.run(args, await workspace.board(boardId), caller, workspace, boardId, callCtx);
       } catch (err) {
         throw isDeskError(err) ? new ToolError(describeDeskError(err, recover)) : err;
       }
@@ -532,7 +544,15 @@ const waitForFeedbackTool = defineBoardTool({
       }),
     ),
   }),
-  run: async (a, h, caller) => jsonResult(await h.waitForFeedback(a.timeoutSec ?? DEFAULT_WAIT_SECONDS, caller)),
+  run: async (a, h, caller, _workspace, _boardId, callCtx) => {
+    const timeout = a.timeoutSec ?? DEFAULT_WAIT_SECONDS;
+    const release = timeout !== 0 && callCtx?.acquireHold !== undefined ? callCtx.acquireHold() : () => undefined;
+    try {
+      return jsonResult(await h.waitForFeedback(timeout, caller, callCtx?.signal));
+    } finally {
+      release();
+    }
+  },
 });
 
 const MARK_SCAN_PAGE = 50;

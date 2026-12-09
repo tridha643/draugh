@@ -57,6 +57,25 @@ export function autoGrow(el: HTMLTextAreaElement): void {
   el.style.height = `${el.scrollHeight}px`;
 }
 
+function markNotePropsEqual(a: MarkNoteProps, b: MarkNoteProps): boolean {
+  return (
+    a.mark === b.mark &&
+    a.at.x === b.at.x &&
+    a.at.y === b.at.y &&
+    a.autoFocus === b.autoFocus &&
+    a.selected === b.selected &&
+    a.sendState === b.sendState &&
+    a.onInput === b.onInput &&
+    a.onCommit === b.onCommit &&
+    a.onEditing === b.onEditing &&
+    a.onResolve === b.onResolve &&
+    a.onCopyForAgent === b.onCopyForAgent &&
+    a.onSend === b.onSend &&
+    a.onHeadPointerDown === b.onHeadPointerDown &&
+    a.onResizePointerDown === b.onResizePointerDown
+  );
+}
+
 /**
  * Sticky note: card-anchored margin note or free-floating on the floor. Grows with its text, inside any manual
  * size dragged from its right edge, bottom edge, or corner. Enter or Cmd/Ctrl+Enter saves, Shift+Enter adds a line,
@@ -295,4 +314,4 @@ export const MarkNote = memo(function MarkNote({
       ))}
     </div>
   );
-});
+}, markNotePropsEqual);

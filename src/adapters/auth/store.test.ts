@@ -171,4 +171,47 @@ describe("adapters/auth/store", () => {
       run(uncreated.enroll({ name: "codex", label: "vps", host: "vps", requestedScopes: ["read"] })),
     ).rejects.toThrow(/ENOENT.*no-such-dir/);
   });
+
+  it("caps active pending enrollments and prunes expired ones to free capacity", async () => {
+    const { state, now } = clock();
+    const persistPath = tempAuthPath();
+    const store = makeAuthStore({ now, persistPath, maxPendingEnrollments: 2 });
+    const first = await run(store.enroll({ ...request, label: "a" }));
+    const second = await run(store.enroll({ ...request, label: "b" }));
+    const capped = await run(Effect.flip(store.enroll({ ...request, label: "c" })));
+    expect(capped).toMatchObject({
+      _tag: "UnavailableError",
+      message: "pending enrollment cap (2) reached",
+      retryAfterSeconds: 60,
+    });
+
+    // Approving one frees a pending slot immediately.
+    await run(store.approve(first.userCode, ["read"], human));
+    await run(store.enroll({ ...request, label: "c" }));
+    expect((await run(Effect.flip(store.enroll({ ...request, label: "d" }))))._tag).toBe("UnavailableError");
+
+    // Expiring all pending enrollments prunes them from memory and disk, freeing capacity again.
+    state.ms += 10 * 60 * 1000;
+    const fresh = await run(store.enroll({ ...request, label: "d" }));
+    expect(fresh.enrollmentId).toBeDefined();
+    expect((await run(Effect.flip(store.pollEnrollment(second.enrollmentId))))._tag).toBe("NotFoundError");
+    const persisted = JSON.parse(readFileSync(persistPath, "utf8")) as { enrollments: Array<{ enrollmentId: string }> };
+    expect(persisted.enrollments.map((e) => e.enrollmentId)).toEqual([fresh.enrollmentId]);
+
+    // Approving an active enrollment also prunes expired enrollments from auth.json.
+    state.ms += 5 * 60 * 1000;
+    const active = await run(store.enroll({ ...request, label: "e" }));
+    state.ms += 5 * 60 * 1000; // `fresh` is now expired, `active` still has 5 minutes left
+    await run(store.approve(active.userCode, ["read"], human));
+    const afterApprove = JSON.parse(readFileSync(persistPath, "utf8")) as {
+      enrollments: Array<{ enrollmentId: string }>;
+    };
+    expect(afterApprove.enrollments.map((e) => e.enrollmentId)).toEqual([active.enrollmentId]);
+
+    // Reloading with a lower cap than existing active pending enrollments still blocks new enrollments (> maxPending).
+    await run(store.enroll({ ...request, label: "f" }));
+    await run(store.enroll({ ...request, label: "g" }));
+    const tighter = makeAuthStore({ now, persistPath, maxPendingEnrollments: 1 });
+    expect((await run(Effect.flip(tighter.enroll({ ...request, label: "h" }))))._tag).toBe("UnavailableError");
+  });
 });

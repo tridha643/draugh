@@ -49,7 +49,9 @@ export const renderTraceCard = (content: string, mainOrigin: string): string => 
   const { title, steps, assetUrl } = parseTraceContent(content);
   const href = assetUrl?.startsWith("/") === true ? `${mainOrigin}${assetUrl}` : assetUrl;
   const download =
-    href === null ? "" : `<a class="desk-trace__download" href="${escapeHtml(href)}" download>Download trace</a>`;
+    href === null
+      ? ""
+      : `<a class="desk-trace__download" href="${escapeHtml(href)}" download rel="noopener noreferrer">Download trace</a>`;
   const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
   const list =
     steps.length === 0

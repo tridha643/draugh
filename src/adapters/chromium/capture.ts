@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Page as PlaywrightPage } from "playwright";
 import { Duration, Effect, Layer, Semaphore } from "effect";
 import type { CaptureStatus } from "../../domain/api.ts";
 import type { CardRecord, MarkRecord, MarkTarget, Palette, TweetId } from "../../domain/board.ts";
@@ -35,6 +36,8 @@ export interface PageRenderer {
 export interface CaptureServiceOptions {
   /** Starts the renderer on first use; tests inject one so vitest never spawns Chromium. */
   readonly launch?: () => Promise<PageRenderer>;
+  /** Local Draugh origins (main + sandbox) headless Chromium may fetch during card/crop capture; empty blocks all HTTP(S). */
+  readonly allowedOrigins?: ReadonlySet<string>;
   /** Signed-in Chromium profile used (read-only) for X.com shots; `null` disables them. */
   readonly xProfileDir?: string | null;
   /** Where X shots land as `x-<id>.png`, served at `/a/x-<id>.png`. */
@@ -160,15 +163,70 @@ export const markCropMarkup = (mark: MarkRecord, card: CardRecord | null, palett
 
 const viewportSize = (px: number): number => Math.min(MAX_VIEWPORT, Math.max(1, Math.ceil(px)));
 
-/** Lazily launches headless Chromium through Playwright, reusing up to `POOL_SIZE` reset pages across jobs. */
-const launchPlaywright = async (): Promise<PageRenderer> => {
-  const { chromium } = await import("playwright");
-  const browser = await chromium.launch({ headless: true });
-  type BrowserContext = Awaited<ReturnType<typeof browser.newContext>>;
-  type Page = Awaited<ReturnType<BrowserContext["newPage"]>>;
+const ALLOWED_ABOUT_URLS: ReadonlySet<string> = new Set(["about:blank", "about:srcdoc"]);
+
+/**
+ * Capture network allowlist: allows only `about:blank`/`about:srcdoc`, inline `data:`/`blob:` URLs,
+ * and `http:`/`https:` requests to the local Draugh origins in `allowedOrigins`. Every external host,
+ * private/metadata IP, `file:` URI, or other scheme is blocked to prevent headless Chromium SSRF.
+ */
+export const isAllowedCaptureUrl = (rawUrl: string, allowedOrigins: ReadonlySet<string>): boolean => {
+  const parsed = URL.parse(rawUrl);
+  if (parsed === null) return false;
+  if (parsed.protocol === "data:" || parsed.protocol === "blob:") return true;
+  if (parsed.protocol === "about:") return ALLOWED_ABOUT_URLS.has(parsed.href);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  return allowedOrigins.has(parsed.origin);
+};
+
+export interface CaptureRoute {
+  readonly request: () => { readonly url: () => string };
+  readonly continue: () => Promise<void>;
+  readonly abort: (errorCode?: string) => Promise<void>;
+}
+
+export interface CapturePage {
+  readonly route: (
+    pattern: string,
+    handler: (route: CaptureRoute) => Promise<void>,
+  ) => ReturnType<PlaywrightPage["route"]> | Promise<void>;
+  readonly setViewportSize: (size: { readonly width: number; readonly height: number }) => Promise<void>;
+  readonly goto: (url: string) => ReturnType<PlaywrightPage["goto"]> | Promise<void>;
+  readonly setContent: (html: string, options: { readonly waitUntil: "load" }) => Promise<void>;
+  readonly screenshot: (options: { readonly type: "png" }) => Promise<Uint8Array>;
+}
+
+export interface CaptureBrowserContext {
+  readonly newPage: () => Promise<CapturePage>;
+  readonly clearCookies: () => Promise<void>;
+  readonly close: () => Promise<void>;
+}
+
+export interface CaptureBrowser {
+  readonly newContext: (options: {
+    readonly viewport: { readonly width: number; readonly height: number };
+    readonly deviceScaleFactor: number;
+  }) => Promise<CaptureBrowserContext>;
+}
+
+/** Intercepts every Playwright request on a capture page and aborts anything outside `allowedOrigins` / inline data. */
+export const installCaptureRouteGuard = async (
+  page: Pick<CapturePage, "route">,
+  allowedOrigins: ReadonlySet<string>,
+): Promise<void> => {
+  await page.route("**/*", (route) =>
+    isAllowedCaptureUrl(route.request().url(), allowedOrigins) ? route.continue() : route.abort("blockedbyclient"),
+  );
+};
+
+/** Reuses up to `POOL_SIZE` guarded pages from `browser`, installing the SSRF route guard on every new page. */
+export const createPooledPageRenderer = (
+  browser: CaptureBrowser,
+  allowedOrigins: ReadonlySet<string>,
+): PageRenderer => {
   interface PooledPage {
-    readonly context: BrowserContext;
-    readonly page: Page;
+    readonly context: CaptureBrowserContext;
+    readonly page: CapturePage;
     width: number;
     height: number;
   }
@@ -189,6 +247,7 @@ const launchPlaywright = async (): Promise<PageRenderer> => {
       deviceScaleFactor: DEVICE_SCALE_FACTOR,
     });
     const page = await context.newPage();
+    await installCaptureRouteGuard(page, allowedOrigins);
     return { context, page, width: job.width, height: job.height };
   };
 
@@ -222,13 +281,31 @@ const launchPlaywright = async (): Promise<PageRenderer> => {
   };
 };
 
+interface PlaywrightLoader {
+  readonly chromium: {
+    readonly launch: (options: { readonly headless: boolean }) => Promise<CaptureBrowser>;
+  };
+}
+
+/** Lazily launches headless Chromium through Playwright, reusing up to `POOL_SIZE` SSRF-guarded pages across jobs. */
+export const launchPlaywright = async (
+  allowedOrigins: ReadonlySet<string>,
+  loadPlaywright: () => Promise<PlaywrightLoader> = () => import("playwright"),
+): Promise<PageRenderer> => {
+  const { chromium } = await loadPlaywright();
+  return createPooledPageRenderer(await chromium.launch({ headless: true }), allowedOrigins);
+};
+
+const EMPTY_ORIGINS: ReadonlySet<string> = new Set();
+
 const unavailable = (message: string) => () =>
   new UnavailableError({ message, retryAfterSeconds: RETRY_AFTER_SECONDS });
 
 /** `Pool(2)` Chromium capture: 2x card PNGs and crimson mark crops; `offline` until a launch succeeds. */
 export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.Effect<CaptureServiceShape> =>
   Effect.gen(function* () {
-    const launch = options.launch ?? launchPlaywright;
+    const allowedOrigins = options.allowedOrigins ?? EMPTY_ORIGINS;
+    const launch = options.launch ?? (() => launchPlaywright(allowedOrigins));
     const pool = yield* Semaphore.make(POOL_SIZE);
     let renderer: Promise<PageRenderer> | null = null;
     let offline = false;
