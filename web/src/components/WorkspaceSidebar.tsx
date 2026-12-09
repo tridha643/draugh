@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "r
 import { DEFAULT_BOARD_ID } from "../engine/boardSync";
 import { DEFAULT_PROJECT_ID, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
 import { Icon, type IconName } from "./icons";
+import { usePresence, useSwipeDismiss } from "./motion";
 
 type Editing =
   | { readonly kind: "new-project" }
@@ -224,18 +225,35 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
   }, [activeBoardId, activeIsSettled]);
   const showProjectTag = groups.length > 1;
   const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
-  if (!open) {
-    return (
-      <button type="button" className="ws-toggle" data-sidebar-toggle="" title={TOGGLE_LABEL} aria-label={unread.size > 0 ? `${TOGGLE_LABEL}, ${unread.size} boards with new activity` : TOGGLE_LABEL} aria-expanded={false} onClick={onToggle}>
-        <Icon name="sidebar" size={16} />
-        {unread.size > 0 && <span className="ws-unread-dot ws-toggle__dot" aria-hidden="true" />}
-      </button>
-    );
-  }
+  // The rail stays mounted through its exit; a narrow-screen swipe or flick to the left dismisses it.
+  const railShown = usePresence(open);
+  const railRef = useRef<HTMLElement>(null);
+  const swipe = useSwipeDismiss(railRef, onToggle);
+  const leaving = !open;
+  const toggle = (
+    <button type="button" className="ws-toggle" data-sidebar-toggle="" title={TOGGLE_LABEL} aria-label={unread.size > 0 ? `${TOGGLE_LABEL}, ${unread.size} boards with new activity` : TOGGLE_LABEL} aria-expanded={false} onClick={onToggle}>
+      <Icon name="sidebar" size={16} />
+      {unread.size > 0 && <span className="ws-unread-dot ws-toggle__dot" aria-hidden="true" />}
+    </button>
+  );
+  if (!railShown) return toggle;
   return (
     <>
-      <div className="ws-scrim" aria-hidden="true" onPointerDown={(e) => e.stopPropagation()} onClick={onToggle} />
-      <nav className="ws-rail" data-toolbar-avoid="" aria-label="Projects and boards" onPointerDown={(e) => e.stopPropagation()}>
+      {leaving && toggle}
+      <div className="ws-scrim" aria-hidden="true" data-leaving={leaving || undefined} onPointerDown={(e) => e.stopPropagation()} onClick={onToggle} />
+      <nav
+        ref={railRef}
+        className="ws-rail"
+        data-toolbar-avoid=""
+        data-leaving={leaving || undefined}
+        inert={leaving}
+        aria-label="Projects and boards"
+        {...swipe}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          swipe.onPointerDown(e);
+        }}
+      >
       <header className="ws-head">
         {!props.hideBrand && <span className="ws-brand">Draugh</span>}
         <RowButton icon="history" label="Recent across boards" onClick={onOpenFeed} />

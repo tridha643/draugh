@@ -35,7 +35,7 @@ pnpm serve                              # Draugh on :4242 (separate shell)
 node examples/embed-host/serve.mjs      # demo on http://localhost:5180
 ```
 
-`serve.mjs` serves `index.html` and the engine bundle, and proxies everything else (`/v1`, SSE, the
+`serve.mjs` serves `index.html` and the engine bundle (`draugh-embed.js` plus the lazy panels in `chunks/`), and proxies everything else (`/v1`, SSE, the
 `/v1/ws` upgrade, `/a`, `/p`) to Draugh (`ORIGIN`, default `http://127.0.0.1:4242`), so the page is
 same-origin with the API. Add `?readonly=1` or `?transport=ws` to try those modes. It is a dev rig, not
 production code.

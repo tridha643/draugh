@@ -42,13 +42,14 @@ interface Plan {
   readonly secondary: { readonly label: string; readonly run: () => void } | null;
 }
 
-function planFor(mode: DialogMode, text: string, p: GenerateDialogProps): Plan {
+/** `preview` is the Pele SVG for `text` (null when it does not render), computed once per edit by the caller. */
+function planFor(mode: DialogMode, text: string, preview: string | null, p: GenerateDialogProps): Plan {
   const trimmed = text.trim();
   if (mode === "embed") {
     const ok = parseXUrl(trimmed) !== null || normalizeEmbedUrl(trimmed) !== null;
     return { status: embedStatus(text), primary: ok ? { label: "Embed", run: () => p.onEmbed(trimmed) } : null, secondary: null };
   }
-  if (mode === "mermaid") return mermaidPlan(text, p);
+  if (mode === "mermaid") return mermaidPlan(text, preview, p);
   const g = parseDiagram(text);
   const send = trimmed ? { label: "Send to agent", run: () => p.onSend(trimmed) } : null;
   if (g) return { status: `Instant · ${describe(g)}`, primary: { label: "Place on canvas", run: () => p.onPlace(g) }, secondary: send };
@@ -56,11 +57,11 @@ function planFor(mode: DialogMode, text: string, p: GenerateDialogProps): Plan {
 }
 
 /** Any diagram Pele renders becomes a card; a flowchart can also be placed as an editable hand-drawn sketch. */
-function mermaidPlan(text: string, p: GenerateDialogProps): Plan {
+function mermaidPlan(text: string, preview: string | null, p: GenerateDialogProps): Plan {
   const trimmed = text.trim();
   const g = parseMermaid(text);
   const sketch = g ? { label: "Sketch", run: () => p.onPlace(g) } : null;
-  if (renderMermaidSvg(text) === null) {
+  if (preview === null) {
     return { status: trimmed ? "Not a diagram yet" : "Any Mermaid diagram", primary: null, secondary: null };
   }
   return { status: g ? describe(g) : "Rendered with Pele", primary: { label: "Insert card", run: () => p.onMermaidCard(trimmed) }, secondary: sketch };
@@ -88,8 +89,8 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
       window.removeEventListener("pointerdown", onDown, true);
     };
   }, [onClose]);
-  const plan = useMemo(() => planFor(mode, text, props), [mode, text, props]);
   const preview = useMemo(() => (mode === "mermaid" ? renderMermaidSvg(text) : null), [mode, text]);
+  const plan = useMemo(() => planFor(mode, text, preview, props), [mode, text, preview, props]);
 
   const run = (action: Plan["primary"]): void => {
     if (!action) return;

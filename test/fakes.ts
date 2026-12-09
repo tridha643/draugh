@@ -236,9 +236,27 @@ const toCardRevision = (rev: StoredRevision): CardRevision => ({
   at: rev.card.updatedAt,
 });
 
-const makeGitShape = (state: GitState): GitBoardStoreShape => ({
-  snapshot: () =>
-    Effect.sync(() => ({
+type FakeSnapshot = Effect.Success<ReturnType<GitBoardStoreShape["snapshot"]>>;
+
+const sameItems = <T>(a: ReadonlyArray<T>, b: ReadonlyArray<T>): boolean =>
+  a.length === b.length && a.every((item, i) => item === b[i]);
+
+const sameSnapshot = (a: FakeSnapshot, b: FakeSnapshot): boolean =>
+  a.head === b.head &&
+  a.seq === b.seq &&
+  a.palette === b.palette &&
+  sameItems(a.cards, b.cards) &&
+  sameItems(a.marks, b.marks) &&
+  a.edges === b.edges &&
+  a.agentPrimitives === b.agentPrimitives &&
+  a.canvasShapes === b.canvasShapes &&
+  a.canvasFrames === b.canvasFrames;
+
+/** Like the real store, hands back the same snapshot object until something in the board changes. */
+const memoSnapshot = (state: GitState): (() => FakeSnapshot) => {
+  let last: FakeSnapshot | null = null;
+  return () => {
+    const next: FakeSnapshot = {
       head: state.head,
       seq: state.seq,
       palette: state.palette,
@@ -248,7 +266,15 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       agentPrimitives: state.agentPrimitives,
       canvasShapes: state.canvasShapes,
       canvasFrames: state.canvasFrames,
-    })),
+    };
+    if (last !== null && sameSnapshot(last, next)) return last;
+    last = next;
+    return next;
+  };
+};
+
+const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): GitBoardStoreShape => ({
+  snapshot: () => Effect.sync(snapshot),
   getCard: (id) => Effect.sync(() => state.cards.get(id) ?? null),
   commitCard: (input) =>
     Effect.suspend(() => {

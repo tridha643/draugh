@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   PALETTES,
@@ -20,6 +21,14 @@ import {
   renderMarkdownCard,
   renderTerminalCard,
 } from "./rich-card.ts";
+import {
+  createLruCache,
+  etagMatches,
+  strongEtag,
+  type CacheStatus,
+  type LruCache,
+  type LruLimits,
+} from "./http-cache.ts";
 import { renderShaderCard } from "./shader-card.ts";
 import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
 import { TRACE_CARD_CSS, renderTraceCard } from "./trace-card.ts";
@@ -358,7 +367,7 @@ const BRIDGE_TEMPLATE = `(() => {
 export const bridgeJs = (cardId: CardId): string => BRIDGE_TEMPLATE.replace("__CARD_ID__", JSON.stringify(cardId));
 
 /** Live palette switch: the board posts `desk:palette` and the card swaps its `#desk-palette` sheet without reloading. */
-export const paletteSwitchJs = (): string => {
+const buildPaletteSwitchJs = (): string => {
   const sheets = Object.fromEntries(PALETTES.map((palette) => [palette, paletteCss(palette)]));
   return `(() => {
   const sheets = ${JSON.stringify(sheets).replaceAll("<", "\\u003c")};
@@ -370,6 +379,9 @@ export const paletteSwitchJs = (): string => {
   });
 })();`;
 };
+
+/** Built once: every palette sheet is a constant, so each `/s/:id` document shares this script. */
+export const PALETTE_SWITCH_JS = buildPaletteSwitchJs();
 
 export interface SandboxCard {
   readonly id: CardId;
@@ -466,11 +478,49 @@ export const renderSandboxDocument = async (
     htmlKitHead(card),
     richHead(card.kind),
     `<script>${bridgeJs(card.id)}</script>`,
-    `<script>${paletteSwitchJs()}</script>`,
+    `<script>${PALETTE_SWITCH_JS}</script>`,
   ].join("");
   const body = await cardBody(card, mainOrigin);
   if (card.kind === "html" && HTML_OPEN_RE.test(body)) return injectIntoDocument(body, head, ARROW_DEFS);
   return `<!doctype html><html><head>${head}</head><body>${ARROW_DEFS}${body}</body></html>`;
+};
+
+/** A rendered `/s/:id` document: immutable UTF-8 bytes and their strong `ETag`. */
+interface RenderedDocument {
+  readonly body: Buffer;
+  readonly etag: string;
+}
+
+/** Rendered-document cache bounds: up to 128 documents and 16 MiB of HTML. */
+const RENDER_CACHE_LIMITS: LruLimits = { maxEntries: 128, maxBytes: 16 * 1024 * 1024 };
+
+type RenderCache = LruCache<string, RenderedDocument>;
+
+/**
+ * Every render input, hashed: `id`, `kind`, `title`, `kits`, `meta`, palette, main origin, then the content
+ * bytes. The JSON prefix is self-delimiting, so a change to any input, including a new revision's content,
+ * yields a new key and never a stale document.
+ */
+const renderKey = (card: SandboxCard, palette: Palette, mainOrigin: string): string =>
+  createHash("sha256")
+    .update(JSON.stringify([card.id, card.kind, card.title, card.kits, card.meta, palette, mainOrigin]))
+    .update(card.content)
+    .digest("base64url");
+
+/** `renderSandboxDocument` behind the cache; a hit skips Markdown, highlighting, Mermaid, and diff rendering. */
+const renderCachedDocument = async (
+  cache: RenderCache,
+  card: SandboxCard,
+  palette: Palette,
+  mainOrigin: string,
+): Promise<readonly [RenderedDocument, CacheStatus]> => {
+  const key = renderKey(card, palette, mainOrigin);
+  const cached = cache.get(key);
+  if (cached !== undefined) return [cached, "hit"];
+  const body = Buffer.from(await renderSandboxDocument(card, palette, mainOrigin), "utf8");
+  const doc: RenderedDocument = { body, etag: strongEtag(body) };
+  cache.set(key, doc);
+  return [doc, "miss"];
 };
 
 export interface SandboxServerDeps {
@@ -494,39 +544,70 @@ const sendPlain = (res: ServerResponse, status: number, text: string): void => {
   res.end(text);
 };
 
+interface SandboxRequest {
+  readonly deps: SandboxServerDeps;
+  readonly cache: RenderCache;
+  readonly req: IncomingMessage;
+  readonly res: ServerResponse;
+}
+
+/** `no-cache` lets the browser keep the bytes but revalidate every load, so an edit shows up immediately. */
+const documentHeaders = (mainOrigin: string, etag: string, status: CacheStatus) => ({
+  "Content-Security-Policy": sandboxCsp(mainOrigin),
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Cache-Control": "no-cache",
+  ETag: etag,
+  "X-Desk-Cache": status,
+});
+
+const sendDocument = (
+  { req, res, deps }: SandboxRequest,
+  [doc, status]: readonly [RenderedDocument, CacheStatus],
+): void => {
+  const headers = documentHeaders(deps.mainOrigin, doc.etag, status);
+  if (etagMatches(req.headers["if-none-match"] ?? null, doc.etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  res.writeHead(200, {
+    ...headers,
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": doc.body.byteLength,
+  });
+  res.end(doc.body);
+};
+
 const SANDBOX_PATH_RE = /^\/s\/(?<id>[^/]+)$/;
 
-const serveCard = async (deps: SandboxServerDeps, url: URL, res: ServerResponse): Promise<void> => {
+const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
+  const { deps, cache, res } = request;
   const rawId = SANDBOX_PATH_RE.exec(url.pathname)?.groups?.["id"];
   const id = rawId === undefined ? null : parseCardId(rawId);
   const board = parseBoardId(url.searchParams.get("board") ?? DEFAULT_BOARD_ID);
   if (id === null || board === null) return sendPlain(res, 404, "not found");
   const card = await deps.loadCard(id, url.searchParams.get("rev"), board);
   if (card === null) return sendPlain(res, 404, "card not found");
-  const html = await renderSandboxDocument(card, parsePalette(url.searchParams.get("palette")), deps.mainOrigin);
-  res.writeHead(200, {
-    "Content-Type": "text/html; charset=utf-8",
-    "Content-Length": Buffer.byteLength(html),
-    "Content-Security-Policy": sandboxCsp(deps.mainOrigin),
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-  });
-  res.end(html);
+  const palette = parsePalette(url.searchParams.get("palette"));
+  sendDocument(request, await renderCachedDocument(cache, card, palette, deps.mainOrigin));
 };
 
-const routeSandbox = async (deps: SandboxServerDeps, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+const routeSandbox = async (request: SandboxRequest): Promise<void> => {
+  const { deps, req, res } = request;
   if (deps.tailnetOnly && !isTailnetOrLoopbackIp(req.socket.remoteAddress ?? "")) {
     return sendPlain(res, 401, "tailnet or loopback only");
   }
   if (req.method !== "GET") return sendPlain(res, 405, "method not allowed");
   const url = new URL(req.url ?? "/", "http://sandbox.invalid");
   if (url.pathname === "/health") return sendPlain(res, 200, "ok");
-  return serveCard(deps, url, res);
+  return serveCard(request, url);
 };
 
-/** Isolated `/s/:id` server for the sandbox port (`:4243`). */
-export const createSandboxServer = (deps: SandboxServerDeps): Server =>
-  createServer((req, res) => {
-    routeSandbox(deps, req, res).catch(() => sendPlain(res, 500, "internal error"));
+/** Isolated `/s/:id` server for the sandbox port (`:4243`), with its own rendered-document cache. */
+export const createSandboxServer = (deps: SandboxServerDeps): Server => {
+  const cache: RenderCache = createLruCache(RENDER_CACHE_LIMITS, (doc) => doc.body.byteLength);
+  return createServer((req, res) => {
+    routeSandbox({ deps, cache, req, res }).catch(() => sendPlain(res, 500, "internal error"));
   });
+};

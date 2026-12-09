@@ -98,6 +98,14 @@ import {
 import { permalinkCsp, permalinkHtml } from "./permalink.ts";
 import { kitSummaries } from "./surface-kit.ts";
 import {
+  createLruCache,
+  etagMatches,
+  strongEtag,
+  type CacheStatus,
+  type LruCache,
+  type LruLimits,
+} from "./http-cache.ts";
+import {
   CLOSE_FRAME,
   PING_FRAME,
   handshakeResponse,
@@ -180,13 +188,19 @@ interface StaticCacheEntry {
   readonly mime: string;
 }
 
-interface BoardCache {
-  view: BoardListView | null;
-  buf: Buffer | null;
+/** One board's serialized `GET /v1/board` body, valid while the store hands back the same `view`. */
+interface BoardSnapshotEntry {
+  readonly view: BoardListView;
+  readonly body: Buffer;
+  readonly etag: string;
 }
 
+/** Write and read-only variants of up to 32 boards, capped at 32 MiB of JSON. */
+const BOARD_CACHE_LIMITS: LruLimits = { maxEntries: 64, maxBytes: 32 * 1024 * 1024 };
+
 interface ServerCaches {
-  readonly board: BoardCache;
+  /** Keyed by `boardId`, or `read:<boardId>` for read-only callers, so switching boards evicts nothing. */
+  readonly boards: LruCache<string, BoardSnapshotEntry>;
   readonly staticFiles: Map<string, StaticCacheEntry>;
   readonly webDistRoot: string | null;
   /** `normalizeBasePath(opts.basePath)`: `""` at the origin root. */
@@ -554,25 +568,46 @@ const EMPTY_BOARD_QUERY: typeof BoardSnapshotQuery.Type = {};
 const EMPTY_CARD_OPTS = {};
 const RAW_CARD_OPTS = { raw: true };
 
-const board = async ({ url, res, opts, caller, caches, handlers, boardId }: AuthedCtx): Promise<void> => {
+const webBoard = (view: BoardListView, sandboxOrigin: string, boardId: BoardId, readonly: boolean) =>
+  readonly
+    ? { ...boardForWeb(view, sandboxOrigin, boardId), readonly: true }
+    : boardForWeb(view, sandboxOrigin, boardId);
+
+/** The store memoizes `view` per board state, so reference equality is exact invalidation. */
+const boardSnapshot = (
+  { caches, opts, boardId }: AuthedCtx,
+  view: BoardListView,
+  readonly: boolean,
+): readonly [BoardSnapshotEntry, CacheStatus] => {
+  const key = readonly ? `read:${boardId}` : boardId;
+  const cached = caches.boards.get(key);
+  if (cached?.view === view) return [cached, "hit"];
+  const body = Buffer.from(JSON.stringify(webBoard(view, opts.sandboxOrigin, boardId, readonly)), "utf8");
+  const entry: BoardSnapshotEntry = { view, body, etag: strongEtag(body) };
+  caches.boards.set(key, entry);
+  return [entry, "miss"];
+};
+
+/** `private`: the body depends on the caller's scopes; `no-cache`: revalidate with `If-None-Match` every load. */
+const BOARD_CACHE_CONTROL = "private, no-cache";
+
+const board = async (ctx: AuthedCtx): Promise<void> => {
+  const { url, req, res, opts, caller, handlers, boardId } = ctx;
   const query =
     url.rawQuery === ""
       ? EMPTY_BOARD_QUERY
       : decodeOrThrow(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
   const view = await handlers.snapshot(query, caller);
-  if (!caller.scopes.has("write")) {
-    sendJson(res, 200, { ...boardForWeb(view, opts.sandboxOrigin, boardId), readonly: true });
+  const readonly = !caller.scopes.has("write");
+  if (query.since !== undefined) return sendJson(res, 200, webBoard(view, opts.sandboxOrigin, boardId, readonly));
+  const [snapshot, status] = boardSnapshot(ctx, view, readonly);
+  const headers = { ETag: snapshot.etag, "Cache-Control": BOARD_CACHE_CONTROL, "X-Desk-Cache": status };
+  if (etagMatches(headerValue(req, "if-none-match"), snapshot.etag)) {
+    res.writeHead(304, headers);
+    res.end();
     return;
   }
-  if (query.since === undefined) {
-    if (caches.board.view !== view || caches.board.buf === null) {
-      caches.board.view = view;
-      caches.board.buf = Buffer.from(JSON.stringify(boardForWeb(view, opts.sandboxOrigin, boardId)), "utf8");
-    }
-    sendJsonRaw(res, 200, caches.board.buf);
-    return;
-  }
-  sendJson(res, 200, boardForWeb(view, opts.sandboxOrigin, boardId));
+  sendJsonRaw(res, 200, snapshot.body, headers);
 };
 
 const cardDetailJsonCache = new WeakMap<CardDetailView, Buffer>();
@@ -1517,7 +1552,7 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
   const gate = createHoldGate(MAX_HOLD_CONNECTIONS);
   const basePath = normalizeBasePath(opts.basePath);
   const caches: ServerCaches = {
-    board: { view: null, buf: null },
+    boards: createLruCache(BOARD_CACHE_LIMITS, (entry) => entry.body.byteLength),
     staticFiles: new Map(),
     webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
     basePath,

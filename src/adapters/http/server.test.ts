@@ -1589,6 +1589,36 @@ describe("adapters/http/server workspace and boards", () => {
     });
   });
 
+  it("caches GET /v1/board per board with a strong ETag and answers 304 until the board changes", async () => {
+    const { base } = await harness();
+    await createRetryFlow(base);
+    expect((await putMd(base, "/v1/cards/home")).status).toBe(200);
+    expect((await putMd(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
+    const snap = async (path: string, headers: Record<string, string> = {}) => {
+      const res = await call(base, path, { headers });
+      return [res.status, res.headers.get("x-desk-cache"), res.headers.get("etag"), await res.text()] as const;
+    };
+    const [, mainCache, mainEtag, mainText] = await snap("/v1/board");
+    const [, flowCache, flowEtag] = await snap("/v1/board?board=retry-flow");
+    expect([mainCache, flowCache]).toEqual(["miss", "miss"]);
+    expect(mainEtag).toMatch(/^"[\w-]{22}"$/);
+    expect(flowEtag).not.toBe(mainEtag);
+    expect(await snap("/v1/board")).toEqual([200, "hit", mainEtag, mainText]);
+    expect((await snap("/v1/board?board=retry-flow"))[1]).toBe("hit");
+    const notModified = await call(base, "/v1/board", { headers: { "if-none-match": String(mainEtag) } });
+    expect([notModified.status, await notModified.text()]).toEqual([304, ""]);
+    expect(notModified.headers.get("etag")).toBe(mainEtag);
+    expect(notModified.headers.get("cache-control")).toBe("private, no-cache");
+    expect((await call(base, "/v1/board")).headers.get("cache-control")).toBe("private, no-cache");
+    expect((await putMd(base, "/v1/cards/next")).status).toBe(200);
+    const [status, cache, etag] = await snap("/v1/board", { "if-none-match": String(mainEtag) });
+    expect([status, cache]).toEqual([200, "miss"]);
+    expect(etag).not.toBe(mainEtag);
+    expect((await snap("/v1/board?board=retry-flow"))[1]).toBe("hit");
+    const since = await call(base, "/v1/board?since=0", { headers: { "if-none-match": String(etag) } });
+    expect([since.status, since.headers.get("etag"), since.headers.get("x-desk-cache")]).toEqual([200, null, null]);
+  });
+
   it("reads and syncs the board trace per board, scoped to read and write", async () => {
     const { base } = await harness();
     await createRetryFlow(base);
@@ -1727,8 +1757,16 @@ describe("adapters/http/server publicRead", () => {
     const { base } = await harness({ cards });
     const reader = await enrollAgent(base, ["read"]);
     expect(await body(await call(base, "/v1/board?since=0", { token: reader }))).toMatchObject({ readonly: true });
-    expect(await body(await call(base, "/v1/board", { token: reader }))).toMatchObject({ readonly: true });
-    expect(await body(await call(base, "/v1/board"))).not.toHaveProperty("readonly");
+    const readerRes = await call(base, "/v1/board", { token: reader });
+    expect(await body(readerRes)).toMatchObject({ readonly: true });
+    const writerRes = await call(base, "/v1/board");
+    expect(await body(writerRes)).not.toHaveProperty("readonly");
+    const readerEtag = String(readerRes.headers.get("etag"));
+    expect(writerRes.headers.get("etag")).not.toBe(readerEtag);
+    const readerAgain = await call(base, "/v1/board", { token: reader, headers: { "if-none-match": readerEtag } });
+    expect([readerAgain.status, readerAgain.headers.get("x-desk-cache")]).toEqual([304, "hit"]);
+    const writerWithReaderEtag = await call(base, "/v1/board", { headers: { "if-none-match": readerEtag } });
+    expect([writerWithReaderEtag.status, writerWithReaderEtag.headers.get("x-desk-cache")]).toEqual([200, "hit"]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diagramToInk, layoutDiagram, parseArrowShorthand, parseDiagram, parseMermaid, rankNodes, type DiagramGraph } from "./mermaid";
+import { diagramToInk, layoutDiagram, mermaidCardMarkdown, parseArrowShorthand, parseDiagram, parseMermaid, rankNodes, type DiagramGraph } from "./mermaid";
 
 const factory = () => {
   let n = 0;
@@ -126,5 +126,11 @@ describe("layout", () => {
     const small = diagramToInk(g, { x: 0, y: 0 }, factory(), 1).find((s) => s.kind === "rect");
     if (big?.kind !== "rect" || small?.kind !== "rect") throw new Error("missing rect");
     expect(big.x2 - big.x1).toBeCloseTo(2 * (small.x2 - small.x1));
+  });
+});
+
+describe("mermaidCardMarkdown", () => {
+  it("wraps trimmed source as a single mermaid fence", () => {
+    expect(mermaidCardMarkdown("  sequenceDiagram\n  A->>B: hi \n")).toBe("```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n");
   });
 });
