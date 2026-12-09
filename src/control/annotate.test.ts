@@ -169,7 +169,7 @@ describe("control/annotate highlight", () => {
   it("encloses every target in a padded rect, or an ellipse with a title above it", async () => {
     const { run } = harness();
     const view = await run(annotateBoard(highlight({ targets: both }), humanCaller));
-    expect(view.annotation).toEqual({ id: "an-1", kind: "highlight", shapeIds: ["an-1"], frameIds: [] });
+    expect(view.annotation).toStrictEqual({ id: "an-1", kind: "highlight", shapeIds: ["an-1"], frameIds: [] });
     expect(byId(view.ink).get("an-1")).toMatchObject({ kind: "rect", x1: -16, y1: -16, x2: 1216, y2: 496 });
     const titled = await run(
       annotateBoard(highlight({ id: "hl", shape: "ellipse", padding: 0, title: "Scope" }), humanCaller),

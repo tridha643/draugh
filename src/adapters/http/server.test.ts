@@ -565,6 +565,12 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     });
     const bad = await call(base, "/v1/marks", { method: "POST", json: { cardId: "hero", shapes: [{ kind: "blob" }] } });
     expect(bad.status).toBe(400);
+    expect(await body(bad)).toMatchObject({ error: { message: "mark draft failed validation" } });
+    const pinned = await call(base, "/v1/marks", {
+      method: "POST",
+      json: { cardId: "hero", text: "pinned wins", target: { ref: { kind: "card", id: "hero" } } },
+    });
+    expect(pinned.status).toBe(201);
   });
 
   it("accepts canonical marks and runs list, crop, reply, and resolve", async () => {
@@ -582,7 +588,14 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     const { id } = await bodyAs<{ readonly id: string }>(created);
     expect(id).toMatch(/^m\d+$/);
     expect(await body(await call(base, "/v1/marks?status=open&limit=10"))).toMatchObject({ items: [{ id }] });
-    expect((await call(base, "/v1/marks?limit=500")).status).toBe(400);
+    const listed = async (query: string) =>
+      (await bodyAs<{ readonly items: ReadonlyArray<unknown> }>(await call(base, `/v1/marks?${query}`))).items;
+    expect(await listed("status=resolved")).toEqual([]);
+    expect(await listed("cardId=other")).toEqual([]);
+    expect(await listed("since=999999")).toEqual([]);
+    const tooMany = await call(base, "/v1/marks?limit=500");
+    expect(tooMany.status).toBe(400);
+    expect(await body(tooMany)).toMatchObject({ error: { message: "marks query failed validation" } });
     const crop = await call(base, `/v1/marks/${id}/crop.png`);
     expect(crop.headers.get("content-type")).toBe("image/png");
     const reply = await call(base, `/v1/marks/${id}/reply`, { method: "POST", json: { status: "working" } });

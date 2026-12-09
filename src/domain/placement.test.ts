@@ -25,6 +25,7 @@ const primitive: AgentPrimitive = {
 
 const rect: CanvasShape = { id: "s1", kind: "rect", seed: 1, x1: 10, y1: 20, x2: 40, y2: 60 };
 const line: CanvasShape = { id: "l1", kind: "line", seed: 1, x1: 0, y1: 0, x2: 500, y2: 500 };
+const arrow: CanvasShape = { id: "a1", kind: "arrow", seed: 1, x1: 0, y1: 0, x2: 400, y2: 400 };
 const text: CanvasShape = { id: "t1", kind: "text", seed: 1, x: 0, y: 16, text: "ab", size: 16 };
 
 const scene = {
@@ -33,7 +34,7 @@ const scene = {
     { from: cid("a"), to: cid("b") },
     { from: cid("a"), to: cid("gone") },
   ],
-  canvasShapes: [rect, line, text],
+  canvasShapes: [rect, line, arrow, text],
   canvasFrames: [{ id: "f1", name: "Group", x: 5, y: 6, w: 7, h: 8 }],
   agentPrimitives: [primitive],
 };

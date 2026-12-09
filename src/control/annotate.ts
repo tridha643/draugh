@@ -132,8 +132,6 @@ const boxShape = (id: string, kind: "rect" | "ellipse", b: Bounds): PlannedShape
 
 const padded = (size: Size, pad: number): Size => ({ w: size.w + pad * 2, h: size.h + pad * 2 });
 
-const center = (b: Bounds) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
-
 /** Text beside the target (boxed for `style: "box"`) and a sketchy arrow bound from it to the target's facing port. */
 const planCallout = Effect.fn(function* (board: BoardState, req: Callout, base: string) {
   const target = yield* pointee(board, req.target, `${base}-section`);
@@ -142,15 +140,14 @@ const planCallout = Effect.fn(function* (board: BoardState, req: Callout, base: 
   const { side, box } = placeBeside(target.bounds, size, obstaclesFor(board, base), req.side);
   const label = textShape(`${base}-label`, box.x + inset, box.y + inset, req.text);
   const holder = inset === 0 ? [] : [boxShape(`${base}-box`, "rect", box)];
-  const from = center(box);
-  const to = center(target.bounds);
+  /** Both ends are bound, so `followBindings` re-glues these placeholder endpoints to the ports. */
   const arrow: PlannedShape = {
     id: `${base}-arrow`,
     kind: "arrow",
-    x1: from.x,
-    y1: from.y,
-    x2: to.x,
-    y2: to.y,
+    x1: box.x,
+    y1: box.y,
+    x2: target.bounds.x,
+    y2: target.bounds.y,
     strokeStyle: "sketchy",
     routing: "straight",
     startBinding: { targetKind: "shape", targetId: (holder[0] ?? label).id, anchor: SIDE_PORT[OPPOSITE_SIDE[side]] },

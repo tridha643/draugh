@@ -184,7 +184,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
 
     /** Only human marks wake webhooks; an agent sticky note must never start another agent's loop. */
     const dispatch = (event: DeskEvent): Effect.Effect<void> => {
-      if (webhooks.size === 0 || event.type !== "mark.created" || event.authorKind === "agent") return Effect.void;
+      if (event.type !== "mark.created" || event.authorKind === "agent") return Effect.void;
       const targets = [...webhooks.values()].filter((hook) => hook.events.includes("mark.created"));
       if (targets.length === 0) return Effect.void;
       const body = JSON.stringify(event);

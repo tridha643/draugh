@@ -377,6 +377,7 @@ describe("control/marks agent notes", () => {
     expect(floor.anchor).toEqual({ x: 900, y: 40 });
     expect(await fail(createMark({ text: "nowhere" }, agentCaller))).toMatchObject({
       _tag: "BadRequestError",
+      message: "pass target (a {ref} pin or a full box) or anchor (a floor position)",
       issues: [{ path: "target", message: "target or anchor is required" }],
     });
     expect(await fail(createMark(note({ target: { ref: { kind: "card", id: "zz" } } }), agentCaller))).toMatchObject({

@@ -10,6 +10,26 @@
       "review_key": "174b5a7a7d5ae72d",
       "verdict": "equivalent",
       "note": "Schema.brand(\"BoardId\") only tags the static type; the brand name never reaches decoding, error messages, or JSON schema."
+    },
+    {
+      "review_key": "e40b8a6e25c6bc37",
+      "verdict": "equivalent",
+      "note": "noteTarget's result is only spread into the create_note request; spreading {} and spreading undefined add the same (no) keys."
+    },
+    {
+      "review_key": "f08c223f8e6dfbb9",
+      "verdict": "equivalent",
+      "note": "create_note passes tone to createMark, which stores it only when req.tone !== undefined, so an explicit undefined tone and a missing tone store the same note."
+    },
+    {
+      "review_key": "18f718acda000983",
+      "verdict": "equivalent",
+      "note": "create_note passes anchor to createMark, which reads it only through req.anchor === undefined checks, so an explicit undefined anchor and a missing anchor place the note the same way."
+    },
+    {
+      "review_key": "4d05a09bf9de4ef3",
+      "verdict": "equivalent",
+      "note": "The ink count is a sum of two array lengths, so it is never negative and > 0 and != 0 agree for every input."
     }
   ]
 }
