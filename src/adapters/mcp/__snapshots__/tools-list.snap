@@ -107,7 +107,7 @@
   {
     "name": "write_card",
     "title": "Write card",
-    "description": "Create or replace a card's content. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
+    "description": "Create or replace a card's content. Omit frame.h so the card auto-fits its content (md 560px wide, 140-880px tall; diff 680px, 140-760px; html 640px, 160-1400px; code 640px, 96-900px; terminal 680px, 96-760px; json 560px, 96-880px). For HTML cards, pass optional kits (['issues'] or ['slides']) to inject Sideshow's opt-in component bundles alongside the built-in SVG/form kit and semantic theme tokens. Pass meta for render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: 'unified' | 'split'}. Pass baseVersion from read_card (null to create a new card) and a fresh idempotencyKey. Returns the card write view (never the body) plus userFeedback[]: new human marks delivered once.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -135,13 +135,16 @@
             "diff",
             "shader",
             "x-post",
-            "image"
+            "image",
+            "code",
+            "terminal",
+            "json"
           ],
           "description": "Card kind; one primary artifact per card."
         },
         "content": {
           "type": "string",
-          "description": "Full card body: HTML, Markdown, unified diff, GLSL, or JSON for x-post and image cards."
+          "description": "Full card body: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for x-post and image cards ({url, alt, caption?})."
         },
         "baseVersion": {
           "anyOf": [
@@ -286,6 +289,45 @@
             ]
           },
           "description": "Opt-in Sideshow HTML component bundles ('issues', 'slides'). Omit on updates to keep existing kits, or pass [] to clear."
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "language": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9+#._-]{0,39}$"
+            },
+            "filename": {
+              "type": "string",
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 240
+                }
+              ]
+            },
+            "lineStart": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "cols": {
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 400
+            },
+            "diffLayout": {
+              "type": "string",
+              "enum": [
+                "unified",
+                "split"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Render hints: code {language?, filename?, lineStart? (default 1)}, terminal {cols?}, diff {diffLayout?: 'unified' | 'split'}. Other kinds ignore it; omit on updates to keep the current hints."
         }
       },
       "required": [
@@ -658,6 +700,14 @@
           "maximum": 50,
           "description": "Page size.",
           "default": 20
+        },
+        "authorKind": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent"
+          ],
+          "description": "'human' for the human's red-pen marks only, 'agent' for agent sticky notes only; omit for both."
         }
       },
       "additionalProperties": false
@@ -667,6 +717,39 @@
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "wait_for_feedback",
+    "title": "Wait for feedback",
+    "description": "Block until the human leaves new red-pen marks, then return them. Returns at once when undelivered marks already exist; each mark is delivered once, sharing the userFeedback[] cursor. items: [] means the wait timed out; call again to keep listening.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "timeoutSec": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60,
+          "description": "Seconds to wait; 0 only checks.",
+          "default": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Wait for feedback",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
       "openWorldHint": false
     }
   },
@@ -765,9 +848,231 @@
     }
   },
   {
+    "name": "create_note",
+    "title": "Create note",
+    "description": "Leave the human a cobalt agent sticky note, pinned to a card, canvas shape, frame, lineage edge, or agent primitive (pin), or on the floor (at). A pinned note without at is placed beside its target, clear of cards, shapes, and other notes. Agent notes never come back as userFeedback[] to you or any other agent. Returns the note.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 8000,
+          "minLength": 1,
+          "description": "Note text the human reads."
+        },
+        "pin": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "card",
+                "shape",
+                "frame",
+                "edge",
+                "primitive"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 140
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "additionalProperties": false,
+          "description": "Object to pin to: {kind: card | shape | frame | edge | primitive, id}; an edge id is '<from>-><to>'."
+        },
+        "section": {
+          "type": "object",
+          "properties": {
+            "selector": {
+              "type": "string",
+              "maxLength": 240
+            },
+            "textSnippet": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          "required": [
+            "selector"
+          ],
+          "additionalProperties": false,
+          "description": "With a card pin: the DOM element the note is about, by CSS selector (and textSnippet to find it if the markup shifts)."
+        },
+        "at": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false,
+          "description": "World position of the note's top-left. Required without pin; with pin it overrides auto placement."
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "default",
+            "butter",
+            "rose",
+            "mist",
+            "sage"
+          ],
+          "description": "Paper tone.",
+          "default": "default"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Create note",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "update_note",
+    "title": "Update note",
+    "description": "Edit one of your own agent sticky notes: text, tone, or position. Human marks and other agents' notes return forbidden. Returns the note.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^m[1-9]\\d{0,11}$",
+          "description": "Mark id from list_marks or userFeedback[], without the leading '#'.",
+          "examples": [
+            "m12"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 8000,
+          "minLength": 1,
+          "description": "Replacement text."
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "default",
+            "butter",
+            "rose",
+            "mist",
+            "sage"
+          ],
+          "description": "Paper tone."
+        },
+        "at": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false,
+          "description": "New world position of the note's top-left."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Update note",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "resolve_note",
+    "title": "Resolve note",
+    "description": "Resolve one of your own agent sticky notes once it no longer applies. Human marks stay with the human: ack them with ack_mark status 'addressed'. Returns the note.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^m[1-9]\\d{0,11}$",
+          "description": "Mark id from list_marks or userFeedback[], without the leading '#'.",
+          "examples": [
+            "m12"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Resolve note",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "fork_card",
     "title": "Fork card",
-    "description": "Fork a card into a sibling variant placed to its right, linked by a lineage edge. Copies the source content and HTML kits unless you override them. Returns the new card's write view plus userFeedback[].",
+    "description": "Fork a card into a sibling variant placed to its right, linked by a lineage edge. Copies the source content, HTML kits, and render hints unless you override them. Returns the new card's write view plus userFeedback[].",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -873,6 +1178,45 @@
             ]
           },
           "description": "Override opt-in Sideshow HTML kits ('issues', 'slides'); omit to inherit from the source card."
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "language": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9+#._-]{0,39}$"
+            },
+            "filename": {
+              "type": "string",
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 240
+                }
+              ]
+            },
+            "lineStart": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "cols": {
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 400
+            },
+            "diffLayout": {
+              "type": "string",
+              "enum": [
+                "unified",
+                "split"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Override render hints (code, terminal, diff); omit to inherit from the source card."
         }
       },
       "required": [
@@ -1108,6 +1452,11 @@
                       },
                       "fallbackDocY": {
                         "type": "number"
+                      },
+                      "fitPadding": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 200
                       }
                     },
                     "required": [
@@ -1229,6 +1578,11 @@
                       },
                       "fallbackDocY": {
                         "type": "number"
+                      },
+                      "fitPadding": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 200
                       }
                     },
                     "required": [
@@ -1475,6 +1829,11 @@
                       },
                       "fallbackDocY": {
                         "type": "number"
+                      },
+                      "fitPadding": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 200
                       }
                     },
                     "required": [
@@ -1767,6 +2126,11 @@
                       },
                       "fallbackDocY": {
                         "type": "number"
+                      },
+                      "fitPadding": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 200
                       }
                     },
                     "required": [
@@ -1777,6 +2141,24 @@
                       "fallbackDocY"
                     ],
                     "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "cardId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
                   },
                   {
                     "type": "null"
@@ -1934,6 +2316,273 @@
     },
     "annotations": {
       "title": "Mutate canvas",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "add_callout",
+    "title": "Add callout",
+    "description": "Point at a card, shape, frame, or DOM section with a cobalt label and a sketchy arrow bound from the label to the target. The server places the label on the chosen side (or the first clear side) without overlapping cards, shapes, or notes, and the arrow stays glued as things move. Returns the canvas plus the annotation's part ids.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Annotation id; reuse it to re-lay the same parts. Omit for a new an-<n>."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "card",
+                    "shape",
+                    "frame"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "allOf": [
+                    {
+                      "minLength": 1
+                    },
+                    {
+                      "maxLength": 128
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "section"
+                  ]
+                },
+                "cardId": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                },
+                "selector": {
+                  "type": "string",
+                  "maxLength": 240
+                },
+                "textSnippet": {
+                  "type": "string",
+                  "maxLength": 160
+                }
+              },
+              "required": [
+                "kind",
+                "cardId",
+                "selector"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "{kind: card | shape | frame, id} for a board object, or {kind: 'section', cardId, selector, textSnippet?} for a DOM element inside a card, sized to the element's live rect by the browser."
+        },
+        "text": {
+          "type": "string",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 500
+                }
+              ],
+              "description": "Label text, 1-500 chars; keep it to a short phrase."
+            }
+          ]
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "top",
+            "right",
+            "bottom",
+            "left"
+          ],
+          "description": "Side of the target for the label; omit to pick a clear one."
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "label",
+            "box"
+          ],
+          "description": "Plain label or a boxed label.",
+          "default": "label"
+        }
+      },
+      "required": [
+        "target",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Add callout",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "add_highlight",
+    "title": "Add highlight",
+    "description": "Draw a padded cobalt box or ellipse (with an optional title) or a titled grouping frame around cards, shapes, and frames, sized from their current bounds. A single DOM-section target gets a box the browser fits to the element's live rect. Returns the canvas plus the annotation's part ids.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Annotation id; reuse it to re-lay the same parts. Omit for a new an-<n>."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "card",
+                      "shape",
+                      "frame"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "section"
+                    ]
+                  },
+                  "cardId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                  },
+                  "selector": {
+                    "type": "string",
+                    "maxLength": 240
+                  },
+                  "textSnippet": {
+                    "type": "string",
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cardId",
+                  "selector"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minItems": 1
+                },
+                {
+                  "maxItems": 50
+                }
+              ],
+              "description": "1-50 targets to enclose; a section target stands alone."
+            }
+          ]
+        },
+        "shape": {
+          "type": "string",
+          "enum": [
+            "rect",
+            "ellipse",
+            "frame"
+          ],
+          "description": "Outline to draw.",
+          "default": "rect"
+        },
+        "padding": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 200,
+          "description": "World units between targets and outline.",
+          "default": 16
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Frame name, or a label above a box or ellipse."
+        }
+      },
+      "required": [
+        "targets"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Add highlight",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
@@ -2115,6 +2764,39 @@
     "annotations": {
       "title": "Focus viewport",
       "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "upload_asset",
+    "title": "Upload asset",
+    "description": "Store a file on the board and get its url (/a/<id>.<ext>) to reference from image, md, or html cards. Accepts PNG, JPEG, GIF, WebP, AVIF images and MP4, WebM, MOV videos (rendered inline), plus SVG, JSON, NDJSON, text, CSV, and PDF files (served as sandboxed downloads). The id hashes the bytes, so uploading the same file again returns the same url. Returns { id, url, contentType, bytes, sha256 }.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dataBase64": {
+          "type": "string",
+          "description": "The file's bytes as standard base64 (whitespace ignored)."
+        },
+        "contentType": {
+          "type": "string",
+          "description": "MIME type such as image/png; omit to infer it from filename."
+        },
+        "filename": {
+          "type": "string",
+          "description": "Original file name; its extension sets the type when contentType is omitted."
+        }
+      },
+      "required": [
+        "dataBase64"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Upload asset",
+      "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false

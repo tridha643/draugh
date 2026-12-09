@@ -183,6 +183,7 @@ import {
   resolveBoardInk,
   shapeLivesInsideCard,
   supportsSectionAnchor,
+  fitSectionShapes,
   watchListForCard,
   type CardAnchorLayout,
 } from "./engine/sectionAnchor";
@@ -930,6 +931,11 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       }
     }
   }, [board.cards, board.ink]);
+  // Agent-pinned section boxes carry `fitPadding` until this browser measures their element; fit and persist them once.
+  useEffect(() => {
+    const fitted = fitSectionShapes(board.ink, board.cards, anchorLayouts);
+    if (fitted.length > 0) state.fitShapes(fitted);
+  }, [board.ink, board.cards, anchorLayouts, state]);
   const anchored = useMemo(() => resolveBoardInk(board.ink, board.cards, anchorLayouts, board.frames), [board.ink, board.cards, anchorLayouts, board.frames]);
   const resolvedBoard = useMemo(() => (anchored.ink === board.ink ? board : { ...board, ink: anchored.ink }), [board, anchored.ink]);
   const resolveAndPatchAnchor = useCallback(

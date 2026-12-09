@@ -14,7 +14,7 @@ Synthesized from three proven references:
    - **Non-blocking cursor drain (`list_marks?since=<seq>`):** Quick checkpoint check between turns (never blocks inside MCP tool calls).
    - **Optional tailnet HMAC webhooks:** Push `mark.created` to remote tailnet agents.
 4. **Sideshow Design Guide + Kit (no blocking linter):** `GET /guide` and `get_design_guide` serve the Sideshow authoring guide extended with Draugh's spatial canvas, tree layout, and red-pen review additions; the `/s/:id` sandbox and Chromium capture inject Sideshow's semantic `--color-*` tokens, built-in SVG/form kit, and optional opt-in kits (`issues`, `slides`) across all four live palettes without blocking writes.
-5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean).
+5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean). Optional per-kind render hints live in `meta`: `code` `{ language?, filename?, lineStart? }` (highlighted by `@pierre/highlights` with a filename/range/language header and Copy), `terminal` `{ cols? }` (ANSI SGR colors, carriage returns resolved, always-dark chrome), and `diff` `{ diffLayout?: "unified" | "split" }`. `diff` content is a unified/git patch or JSON `{ files: [{ filename, before, after, language? }] }`; `json` content is any JSON value rendered as a collapsible tree; `image` content JSON takes an optional `caption`.
 
 ---
 
@@ -83,9 +83,13 @@ Domain records never serialize raw over HTTP or MCP. Every endpoint projects thr
 | `PART_TEXT_CAP` | `8_000` chars (default MCP `read_card` view) | Truncates cleanly with `truncated: true` |
 | `MAX_HOLD_CONNECTIONS` | `32` concurrent held SSE + enroll long-polls | `503 unavailable` (`Retry-After: 5`) |
 
-**Asset serving (`/a/:id`):**
-- Only safe raster images (`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`) receive `Content-Disposition: inline`.
-- SVGs, HTML, JSON, JS, and all other media types are forced to `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff` so visiting `/a/:id` top-level can never execute uploaded scripts same-origin.
+| `DEFAULT_ASSET_BUDGET_BYTES` | `512 MiB` (workspace-wide uploaded assets) | Evicts unreferenced assets, least recently served first; `413 payload_too_large` when only referenced assets would make room |
+
+**Asset uploads and serving (`POST /v1/assets`, `upload_asset`, `/a/:id`):**
+- Content-addressed: the id is the first 32 hex digits of the bytes' SHA-256, and the file is `<id>.<ext>`. Re-uploading identical bytes only bumps the access time, and `draugh asset-url <file>` precomputes the URL offline. Legacy UUID-named files keep serving unchanged.
+- Accepted types: PNG, JPEG, GIF, WebP, AVIF images and MP4, WebM, MOV videos (`inline`, HTTP byte ranges), plus SVG, JSON, NDJSON, plain text, CSV, and PDF files. Images and files cap at `16 MiB`; videos at `64 MiB`.
+- Everything that is not a raster image or video is served `Content-Disposition: attachment`; every asset carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so nothing uploaded can run on the main origin.
+- File mtimes are the LRU clock: `GET /a/:id` bumps them. When an upload would exceed the budget, Draugh scans every card body on every board for `/a/<name>` references and evicts only unreferenced assets.
 
 ### D. Sandboxed `/s/:id` Iframe Contract (`src/adapters/http/sandbox.ts`)
 - Served on isolated sandbox origin/port (`:4243`) inside `<iframe sandbox="allow-scripts">` (never `allow-same-origin`).
@@ -164,6 +168,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `GET /llms.txt` | Tailnet / loopback | 1-page agent onboarding, enrollment playbook & prompt-injection trust boundary |
 | `GET /guide` | Tailnet / loopback | On-demand authoring guide (Sideshow HTML kit, tokens, board layout, canvas drawing) |
 | `GET /v1/openapi.json` | `read` | OpenAPI 3.1 contract document |
+| `GET /v1/kits` | `read` | HTML kit discovery: `[{ id, label, summary, classes, optIn }]` for the built-in kit plus `issues` and `slides` (no CSS/JS payloads) |
 | `POST /mcp` | `Bearer` (enrolled) | Stateless Streamable HTTP MCP JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`) |
 | `POST /auth/enroll` | Tailnet (unauth) | Device-code request `{ name, label, host, requestedScopes }` → `{ enrollmentId, userCode, approveUrl }` |
 | `GET /auth/enroll/:id?wait=60` | Tailnet (unauth) | Long-poll for human approval (counts toward `MAX_HOLD_CONNECTIONS`); returns `token` **once** |
@@ -172,20 +177,24 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/test-card` | `write` | Idempotent connection check — creates/reuses a stable `welcome` verification card |
 | `GET /v1/board?since=<seq>` | `read` | `boardListView` snapshot (`cards` metadata without HTML bodies, `marks`, `links`, `head`, `seq`, `palette`) |
 | `GET /v1/cards/:id` | `read` | Card detail + `X-Desk-Base-Version: sha256:<hex>` (`?raw=1` full bytes, `?png=1` 2× PNG) |
-| `PUT /v1/cards/:id` | `write` | Requires `If-Match` (or `If-None-Match: *`) + `Idempotency-Key` (optional HTML `kits: ["issues" \| "slides"]`) → git commit → returns `cardWriteView` + piggybacked `userFeedback[]` |
+| `PUT /v1/cards/:id` | `write` | Requires `If-Match` (or `If-None-Match: *`) + `Idempotency-Key` (optional HTML `kits: ["issues" \| "slides"]`, optional render hints `meta`) → git commit → returns `cardWriteView` + piggybacked `userFeedback[]` |
 | `PATCH /v1/cards/:id/frame` | `write` | Partial layout update (`x, y, w, h, status, edges`) pushed via SSE + returns `cardWriteView` + `userFeedback[]` |
 | `GET /v1/cards/:id/history` | `read` | Git revisions (`v1`, `v2`, `v3`) with commit SHAs & timestamps |
 | `GET /v1/cards/:id/markdown` | `read` | The full card as portable Markdown (`text/markdown; charset=utf-8`): `md` as written, `diff` and `shader` fenced, `image` as `![alt](/a/...)`, `x-post` as byline, text, quote, article, thread, and media, `html` as a link to its live `/s/:id` render plus a text summary |
 | `POST /v1/cards/revert` | `write` | Idempotent revert `{ cardId, targetSha }` with `Idempotency-Key` + piggybacked `userFeedback[]` |
 | `POST /v1/ingest/x` | `ingest` | Hydrate `x.com` status/article/thread via FxTwitter v2 + fallbacks, cache `.board/cards/<id>.x.json`, place card |
-| `GET /v1/marks?status=open&since=<seq>` | `read` | Open red-pen marks, targets, anchors, `seenBy`, `replies`, `nextSeq` |
+| `GET /v1/marks?status=open&since=<seq>&authorKind=` | `read` | Open marks (`authorKind: human` red pen, `agent` cobalt notes), targets, anchors, `seenBy`, `replies`, `nextSeq` |
+| `GET /v1/marks?wait=<0..60>` | `read` | Long-poll: undelivered human marks (the delivered-once `userFeedback[]` cursor) at once, else the first to arrive within `wait` seconds; `{ items: [], nextSeq }` on timeout. Holds a `MAX_HOLD_CONNECTIONS` slot until it settles or the client disconnects; other query keys are ignored |
+| `POST /v1/marks` | `write` | Humans: red-pen mark (strokes, shapes, margin note). Agents: cobalt sticky note `{ text, tone?, target?: { ref } \| box, anchor? }`; a pinned note without `anchor` is auto-placed beside its target clear of cards, shapes, and notes; agent strokes/shapes are `403` |
+| `PATCH /v1/marks/:id` | `write` | Edit note text, tone, size, anchor, or target. Humans edit any mark; agents only their own agent notes (`403` otherwise) |
 | `GET /v1/marks/:id/crop.png` | `read` | Composite 2× PNG of human crimson strokes over target card |
 | `POST /v1/marks/:id/reply` | `write` | Record `seen_by` (`seen` / `working` / `addressed`) + commit SHA + optional echo + piggybacked `userFeedback[]` |
-| `POST /v1/marks/:id/resolve` | **Human** (WhoIs) | Resolve mark (`403 forbidden` for agent tokens) |
+| `POST /v1/marks/:id/resolve` | `write` | Resolve a mark. Humans resolve any mark; agents only their own agent notes (`403 forbidden` on human marks) |
+| `POST /v1/canvas/annotate` | `write` | High-level annotation laid out by the server and committed as one `mutate_canvas` edit (see below) |
 | `GET /v1/stream?since=<seq>` | `read` | SSE invalidation stream (`Last-Event-ID` resume; excludes caller's own `instance`; bounded by `MAX_HOLD_CONNECTIONS`) |
 | `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
-| `POST /v1/assets` | `write` | Upload raw raster bytes (`Content-Type` PNG, JPEG, GIF, WebP, or AVIF, ≤ `MAX_BODY_BYTES`); `201 { id, url: "/a/<id>.<ext>", mimeType, bytes }` |
-| `GET /a/:id` | `read` | Uploaded asset serving (raster images `inline`; SVG/HTML/JSON forced `attachment` + `nosniff`) |
+| `POST /v1/assets` | `write` | Raw bytes with their own `Content-Type`, or `application/json` `{ contentType?, dataBase64, filename? }`; `201 { id, url: "/a/<id>.<ext>", contentType, bytes, sha256 }` (a JSON body without `dataBase64` is stored as a JSON asset) |
+| `GET /a/:id` | `read` | Uploaded asset serving (raster images and videos `inline` with byte ranges; SVG, JSON, NDJSON, text, CSV, PDF forced `attachment` + `nosniff` + sandbox CSP) |
 | `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST` + `sandbox allow-scripts`, palette CSS, oscillation-guarded bridge) |
 | `GET /` · `GET /assets/*` | Tailnet | Built web UI, sent with `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` so another origin cannot frame it |
 
@@ -206,7 +215,7 @@ const SERVER_INSTRUCTIONS =
 | `send_test_card` | `LOCAL_UPDATE` | *(none)* | Idempotently creates/reuses `welcome` card to verify connection & returns `cardWriteView` |
 | `board_snapshot` | `READ_ONLY` | `since?: int` | `boardListView` (omits HTML bodies to save context) |
 | `read_card` | `READ_ONLY` | `id: CardId`, `raw?: boolean` | `mcpCardDetailView` (8 KB cap unless `raw: true`). On `404`: `"Call board_snapshot to list valid card ids."` |
-| `write_card` | `LOCAL_UPDATE` | `id`, `kind`, `content`, `baseVersion: string \| null`, `idempotencyKey`, `commitMessage?`, `frame?`, `edges?`, `kits?` | `cardWriteView` + piggybacked `userFeedback[]` (no echoed body). On `409`: current `baseVersion` |
+| `write_card` | `LOCAL_UPDATE` | `id`, `kind`, `content`, `baseVersion: string \| null`, `idempotencyKey`, `commitMessage?`, `frame?`, `edges?`, `kits?`, `meta?` | `cardWriteView` + piggybacked `userFeedback[]` (no echoed body). On `409`: current `baseVersion` |
 | `place_card` | `LOCAL_UPDATE` | `id`, `x?`, `y?`, `w?`, `h?`, `status?`, `edges?` | `cardWriteView` + piggybacked `userFeedback[]` |
 | `card_history` | `READ_ONLY` | `id`, `limit?: 1..50` | Git revisions (`v1`, `v2`, `v3`) |
 | `revert_card` | `LOCAL_UPDATE` | `cardId`, `targetSha`, `idempotencyKey` | `cardWriteView` + piggybacked `userFeedback[]`. On `404`: `"Call card_history first."` |
@@ -214,6 +223,32 @@ const SERVER_INSTRUCTIONS =
 | `list_marks` | `READ_ONLY` | `status?: "open"\|"resolved"\|"all"`, `cardId?`, `since?: int`, `limit?: 1..50` | `markSummaryView[]` + `nextSeq` |
 | `get_mark_crop` | `READ_ONLY` | `id: MarkId` | **Image** (2× crimson composite PNG) + structured mark metadata |
 | `ack_mark` | `LOCAL_UPDATE` | `id: MarkId`, `status: "seen"\|"working"\|"addressed"`, `body?`, `commitSha?` | Updated mark + piggybacked `userFeedback[]`. On resolve attempt: `"Only humans resolve marks; use status='addressed'."` |
+| `wait_for_feedback` | `READ_ONLY` (not idempotent) | `boardId?`, `timeoutSec?: 0..60` (default 30) | `{ items: markSummaryView[], nextSeq }`: undelivered marks at once, else the first within the timeout; `items: []` on timeout |
+| `upload_asset` | `LOCAL_UPDATE` | `dataBase64`, `contentType?`, `filename?` (type inferred from its extension) | `{ id, url, contentType, bytes, sha256 }`. On `413`: asset caps and the workspace budget |
+| `create_note` | `LOCAL_CREATE` | `text`, `pin?: { kind: card\|shape\|frame\|edge\|primitive, id }`, `section?: { selector, textSnippet? }` (card pins), `at?: { x, y }`, `tone?` | Cobalt agent sticky note (`authorKind: "agent"`), auto-placed beside `pin` unless `at` is given |
+| `update_note` | `LOCAL_UPDATE` | `id`, `text?`, `tone?`, `at?` | Updated note; `forbidden` on human marks and other agents' notes |
+| `resolve_note` | `LOCAL_UPDATE` | `id` | Resolved note; `forbidden` on human marks and other agents' notes |
+| `add_callout` | `LOCAL_CREATE` | `target`, `text`, `side?: top\|right\|bottom\|left`, `style?: label\|box`, `id?` | Canvas + `annotation { id, side, shapeIds }` |
+| `add_highlight` | `LOCAL_CREATE` | `targets[]`, `shape?: rect\|ellipse\|frame`, `padding?`, `title?`, `id?` | Canvas + `annotation { id, shapeIds, frameIds }` |
+
+### Agent notes and annotations
+
+- **Agent sticky notes.** Every mark carries `authorKind` (`human` when absent on older marks). Agent notes render with a
+  cobalt accent and an agent badge; human crimson stays reserved for the human's pen. `userFeedback[]`, the
+  delivered-once cursor, and `mark.created` webhooks carry **human marks only**, so an agent note never wakes the
+  agent that wrote it or any other agent.
+- **Targets.** An annotation target is `{ kind: "card" | "shape" | "frame", id }` or a DOM section
+  `{ kind: "section", cardId, selector, textSnippet? }` inside a live card.
+- **Callout** (`add_callout`, `POST /v1/canvas/annotate { kind: "callout", ... }`): a label (or boxed label) placed on
+  `side` of the target, or on the first clear side in reading order (right, bottom, left, top), pushed outward until it
+  overlaps no card, closed shape, or open note; plus a `sketchy` arrow whose `startBinding` / `endBinding` glue it from
+  the label to the target's facing port. Parts are `<id>-label`, `<id>-box`, `<id>-arrow`, and `<id>-section`.
+- **Highlight** (`add_highlight`, `POST /v1/canvas/annotate { kind: "highlight", ... }`): a padded `rect` or `ellipse`
+  (optional `title` above it) or a titled grouping `frame` around the union of the targets' bounds.
+- **DOM section pinning.** A section target becomes a box with `cardId` and a `sectionAnchor` that has a `selector` and
+  `fitPadding` but no measured offsets yet. The browser watches the selector through the sandbox bridge, sizes the box to
+  the element's live rect grown by `fitPadding`, stores the measured offsets, and keeps it glued as the card scrolls and
+  reflows. `mutate_canvas` `patchShapes` also accepts `cardId` (`null` frees a shape onto the floor).
 
 ---
 
@@ -224,16 +259,22 @@ Matches `x-bookmarks` command ergonomics verbatim:
 ```bash
 desk daemon install|status|restart|uninstall   # macOS launchd daemon bound to loopback + tailnet
 desk serve [--host <tailnet-ip>] [--port 4242] # Foreground HTTP + /mcp + UI server
-desk mcp                                       # Local stdio MCP bridge (reuses handleMcpPayload)
+desk mcp                                       # Stdio MCP: in-process, or forwarded to <url>/mcp with --url
+desk version | --version                       # CLI version (plus the --url server's health)
 desk enroll <name@label> --url <tailnet-url>   # Device-code enrollment from any remote machine/VPS
 desk auth list|approve <code>|revoke <inst>    # Manage enrolled agent grants
 desk test                                      # Idempotent welcome card smoke check (POST /v1/test-card)
 desk guide                                     # Print on-demand Sideshow + Draugh design guide
-desk board [--json]                            # Snapshot summary + open marks (no HTML bodies)
+desk board | ls [--json]                       # Snapshot summary + open marks (no HTML bodies)
 desk marks [--open] [--json]                   # List human red-pen marks
 desk read <card-id> [--raw]                    # Print card (8 KB capped unless --raw) + X-Desk-Base-Version
-desk put <card-id> <file> [-m msg]             # Git commit + prints piggybacked userFeedback
+desk put <card-id> <file|-> [-m msg]           # Git commit (--kind, --title, --kits a,b; '-' reads stdin)
 desk ingest <x-url-or-id...> [--threads]       # FxTwitter v2 hydrate + place on board
 desk ack <mark-id> [--commit sha] [msg]        # Record seen_by + reply
-desk watch [--since seq] [--exec cmd]          # SSE cursor loop
+desk watch [--since seq] [--compact]           # SSE cursor loop; --compact prints one line per mark
+desk wait [--timeout 30] [--json]              # Block until undelivered human marks arrive
+desk upload <file> [--type mime]               # Upload an asset; prints its /a/<id> URL
+desk asset-url <file> [--type mime]            # The /a/<id> URL a file will get, without uploading
 ```
+
+Board commands (`board`, `ls`, `marks`, `read`, `put`, `ack`, `watch`, `wait`, `upload`) talk to a running Draugh when `--url` / `DRAUGH_URL` is set (bearer `--token` / `DRAUGH_TOKEN`), so their writes reach the daemon's live event bus; otherwise they open the board directly. `--board` / `DRAUGH_BOARD` picks the board (default `main`). `draugh mcp --url` forwards each stdio JSON-RPC line to `<url>/mcp`, so stdio clients share the daemon's SSE stream and `focus_viewport`.

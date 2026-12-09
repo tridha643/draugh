@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentBadge,
   agentPasteBlock,
   arrowNoteSpot,
   clampNoteSize,
@@ -278,5 +279,13 @@ describe("agentPasteBlock", () => {
       "Draugh mark m3\nTarget: edge a->b\nNote:\nwhy?",
     );
     expect(agentPasteBlock({ id: "m4", cardId: null, note: { text: "loose", dx: 0, dy: 0 } }, null)).toBe("Draugh mark m4\nTarget: free-floating note\nNote:\nloose");
+  });
+});
+
+describe("agent note badge", () => {
+  it("shows the agent name from its instance, or a generic label", () => {
+    expect(agentBadge("codex@vps-1")).toBe("codex");
+    expect(agentBadge(undefined)).toBe("agent");
+    expect(agentBadge("")).toBe("agent");
   });
 });

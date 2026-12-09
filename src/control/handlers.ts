@@ -10,6 +10,7 @@ import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
 import { XHydrator } from "../ports/hydrator.ts";
+import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
 import {
@@ -29,7 +30,7 @@ import {
 import { requireScope } from "./feedback.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
 import { ingestXPosts } from "./ingest.ts";
-import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark } from "./marks.ts";
+import { ackMark, createMark, getMarkCropPng, listMarks, resolveMark, updateMark, waitForFeedback } from "./marks.ts";
 
 export type DeskPorts = GitBoardStore | CaptureService | XHydrator | AuthStore | EventBus;
 
@@ -104,6 +105,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       focusViewport: (req, caller) => run(focusViewport(req, caller)),
       ingestX: (req, caller) => run(ingestXPosts(req, caller)),
       listMarks: (query, caller) => run(listMarks(query, caller)),
+      waitForFeedback: (waitSeconds, caller, signal) => run(waitForFeedback(waitSeconds, caller), { signal }),
       getMarkCropPng: (id) => run(getMarkCropPng(id)),
       createMark: (req, caller) => run(createMark(req, caller)),
       updateMark: (id, req, caller) => run(updateMark(id, req, caller)),
@@ -112,6 +114,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       setPalette: (req, caller) => run(setPalette(req, caller)),
       setCanvas: (req, caller) => run(setHumanCanvas(req, caller)),
       mutateCanvas: (req, caller) => run(mutateCanvas(req, caller)),
+      annotate: (req, caller) => run(annotateBoard(req, caller)),
       readAnnotations: (query, caller) => run(readAnnotations(query, caller)),
       boardHistory: (query, caller) => run(getBoardHistory(query, caller)),
       restoreBoard: (req, caller) => run(restoreBoard(req, caller)),

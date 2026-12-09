@@ -387,6 +387,11 @@ export function noteOffsetFromWire(ref: MarkTargetRef | null, anchor: Point, tar
   return { dx: anchor.x - (target.x + target.w), dy: anchor.y - target.y };
 }
 
+/** Agent-note badge: `codex` from `codex@vps-1`, or `agent` when the author is unknown. */
+export function agentBadge(author: string | undefined): string {
+  return author?.split("@")[0] || "agent";
+}
+
 /** `<button.btn-primary>` from a picked selector's last step, without `:nth-of-type` or CSS escapes. */
 export function elementBadge(selector: string): string {
   const last = selector.split(">").at(-1)?.trim() ?? selector;

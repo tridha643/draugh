@@ -13,6 +13,7 @@ import {
   CanvasShape,
   CardId,
   CardKind,
+  CardMeta,
   Edge,
   type EdgeChange,
   Frame,
@@ -25,6 +26,7 @@ import {
   cardExtensionForKind,
   parseInstanceId,
   resolveCardKits,
+  resolveCardMeta,
   toggledEdges,
   type BoardState,
   type CardRecord,
@@ -55,6 +57,7 @@ const StoredCard = Schema.Struct({
   author: InstanceId,
   updatedAt: Schema.String,
   kits: Schema.optionalKey(HtmlKits),
+  meta: Schema.optionalKey(CardMeta),
 });
 type StoredCard = typeof StoredCard.Type;
 
@@ -115,6 +118,16 @@ const internal = (message: string) => (cause: unknown) => new InternalError({ me
 
 const cardPath = (card: Pick<StoredCard, "id" | "kind">): string =>
   `cards/${card.id}.${cardExtensionForKind(card.kind)}`;
+
+/** The HTML kits and render hints a write keeps for its kind; each key is absent when empty. */
+const cardExtras = (
+  input: Pick<CommitCardInput, "kind" | "kits" | "meta">,
+  current: Pick<StoredCard, "kits" | "meta"> | undefined,
+): Pick<StoredCard, "kits" | "meta"> => {
+  const kits = resolveCardKits(input.kind, input.kits, current?.kits);
+  const meta = resolveCardMeta(input.kind, input.meta, current?.meta);
+  return { ...(kits === undefined ? {} : { kits }), ...(meta === undefined ? {} : { meta }) };
+};
 
 const writeAtomicAsync = async (path: string, text: string): Promise<void> => {
   const tmp = `${path}.tmp`;
@@ -454,6 +467,7 @@ export const makeGitBoardStore = (
       readonly frame: Frame | undefined;
       readonly edges: ReadonlyArray<Edge> | undefined;
       readonly kits?: ReadonlyArray<HtmlKit> | undefined;
+      readonly meta?: CardMeta | undefined;
       readonly message: string;
       readonly author: InstanceId;
       readonly slot: string;
@@ -463,7 +477,6 @@ export const makeGitBoardStore = (
     const writeCard = (input: WriteCard): Effect.Effect<CardRecord, InternalError> => {
       const current = state.cardsById.get(input.id);
       const seq = state.board.seq + 1;
-      const kits = resolveCardKits(input.kind, input.kits, current?.kits);
       const card: StoredCard = {
         id: input.id,
         kind: input.kind,
@@ -474,7 +487,7 @@ export const makeGitBoardStore = (
         seq,
         author: input.author,
         updatedAt: nowIso(),
-        ...(kits === undefined ? {} : { kits }),
+        ...cardExtras(input, current),
       };
       const record = toRecord(card, input.content);
       const contents = new Map(state.contents).set(card.id, input.content);

@@ -54,15 +54,19 @@ claude mcp add --transport http draugh http://127.0.0.1:4242/mcp \
   --header "Authorization: Bearer $TOKEN"
 ```
 
-For a local agent, `pnpm mcp` runs the same tools over stdio.
+For a local agent, `pnpm mcp` runs the same tools over stdio. With `--url` (or `DRAUGH_URL`)
+and `--token` (or `DRAUGH_TOKEN`), `draugh mcp` forwards stdio to the running server's `/mcp`
+instead, so stdio agents share its live event stream.
 
-The 16 tools share one handler contract with the HTTP API:
+The 24 tools share one handler contract with the HTTP API:
 
 | Group | Tools |
 |---|---|
 | Board and cards | `board_snapshot`, `read_card`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide` |
-| Marks and crops | `list_marks`, `get_mark_crop`, `ack_mark` |
-| Canvas, edges, forks and viewport | `canvas_draw`, `connect_cards`, `fork_card`, `focus_viewport` |
+| Marks and crops | `list_marks`, `wait_for_feedback`, `get_mark_crop`, `ack_mark`, `read_annotations` |
+| Canvas, edges, forks and viewport | `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `focus_viewport` |
+| Assets | `upload_asset` |
+| Projects and boards | `list_projects`, `create_project`, `create_board`, `settle_board` |
 | X ingest | `ingest_x_posts` |
 
 Every write returns `userFeedback[]`: human marks the agent has not seen yet, delivered once.
@@ -77,6 +81,26 @@ curl -s -X PUT -H "$H" -H "If-None-Match: *" -H "Idempotency-Key: plan-v1" \
 curl -s -X POST -H "$H" -H "content-type: application/json" \
   http://127.0.0.1:4242/v1/marks/m1/reply -d '{"status":"addressed"}'
 curl -sN -H "$H" http://127.0.0.1:4242/v1/stream    # SSE
+curl -s -H "$H" 'http://127.0.0.1:4242/v1/marks?wait=30'   # long-poll for new marks
+curl -s -X POST -H "$H" -H "content-type: image/png" \
+  --data-binary @shot.png http://127.0.0.1:4242/v1/assets  # { id, url, contentType, bytes, sha256 }
+```
+
+Assets are content-addressed by SHA-256, so identical bytes get the same `/a/<id>` URL. Images,
+videos, and SVG, JSON, NDJSON, text, CSV, and PDF files are accepted; non-media files are served
+as sandboxed attachments. The workspace keeps up to 512 MiB of assets and evicts unreferenced
+ones, least recently served first.
+
+The CLI drives the same loop. Board commands talk to the server when `--url` / `DRAUGH_URL` is
+set and open the local board otherwise:
+
+```sh
+export DRAUGH_URL=http://127.0.0.1:4242 DRAUGH_TOKEN=$TOKEN
+draugh ls                                      # board summary (--board / DRAUGH_BOARD)
+generate-plan | draugh put plan - --title Plan # '-' reads stdin
+draugh wait --timeout 30                       # block until new marks arrive
+draugh watch --compact                         # one line per mark
+draugh upload shot.png                         # prints the asset URL
 ```
 
 `GET /llms.txt` is the agent quickstart, and `GET /guide` is the HTML design guide. The full
@@ -102,8 +126,8 @@ flowchart TD
 - **HTML runs in an isolated origin.** `/s/:id` on `:4243` serves each card inside
   `sandbox="allow-scripts"` with an explicit CSP and Sideshow's CDN allowlist (`connect-src 'none'`).
   All four live palettes (`light`, `peach`, `black`, `night`) inject Sideshow `--color-*` tokens,
-  built-in SVG/form kit classes, optional `issues` / `slides` kits, `--desk-*` roles, and T3 Code
-  aliases, updating live without reloading.
+  built-in SVG/form kit classes, optional `issues` / `slides` kits, and `--desk-*` roles, updating
+  live without reloading.
 - **One rendering stack, one typeface.** Markdown cards render server-side through
   `@pierre/words`, code through `@pierre/highlights`, Mermaid fences through `pele`, and
   diffs through `@pierre/diffs`, all in Instrument Sans.

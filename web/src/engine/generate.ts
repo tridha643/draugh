@@ -178,7 +178,7 @@ export function videoCardHtml(src: string, title: string): string {
 
 const SNIPPET_TAGS = /<(?:style|div|svg|table|section|main|!doctype)\b/i;
 
-/** True when pasted `text/plain` reads as an HTML or SVG snippet (e.g. copied from T3 Code's `html_render`). */
+/** True when pasted `text/plain` reads as an HTML or SVG snippet. */
 export function looksLikeHtmlSnippet(text: string): boolean {
   const t = text.trim();
   if (t.length < 3) return false;
