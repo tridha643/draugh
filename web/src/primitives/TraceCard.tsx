@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type PointerEvent, type ReactElement } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type PointerEvent, type ReactElement } from "react";
 import { cardRawUrl } from "../engine/boardSync";
 import { apiBase } from "../host";
 import { isAutoHeight } from "../engine/sizing";
@@ -39,17 +39,18 @@ const STATUS_LABELS: Readonly<Record<NonNullable<TraceStep["status"]>, string>> 
 const stop = (e: PointerEvent): void => e.stopPropagation();
 
 interface TraceStepRowProps {
+  readonly index: number;
   readonly step: TraceStep;
   readonly open: boolean;
   /** Rows take clicks only when true, so a first press on an unselected card still selects and drags it. */
   readonly interactive: boolean;
-  readonly onToggle: () => void;
+  readonly onToggle: (index: number) => void;
   /** Present when the step's card is on the board: the row gains a link that jumps to it. */
   readonly onFocusCard?: (cardId: string) => void;
 }
 
 /** One trace step: status dot, kind, one-line title, duration, and an expandable detail. */
-export const TraceStepRow = memo(function TraceStepRow({ step, open, interactive, onToggle, onFocusCard }: TraceStepRowProps): ReactElement {
+export const TraceStepRow = memo(function TraceStepRow({ index, step, open, interactive, onToggle, onFocusCard }: TraceStepRowProps): ReactElement {
   const cells = (
     <>
       <span className="trace-step__dot" role="img" aria-label={step.status ? STATUS_LABELS[step.status] : "No status"} />
@@ -64,7 +65,14 @@ export const TraceStepRow = memo(function TraceStepRow({ step, open, interactive
       {step.detail === undefined ? (
         <div className="trace-step__row">{cells}</div>
       ) : (
-        <button type="button" className="trace-step__row" aria-expanded={open} tabIndex={interactive ? 0 : -1} onPointerDown={interactive ? stop : undefined} onClick={interactive ? onToggle : undefined}>
+        <button
+          type="button"
+          className="trace-step__row"
+          aria-expanded={open}
+          tabIndex={interactive ? 0 : -1}
+          onPointerDown={interactive ? stop : undefined}
+          onClick={interactive ? () => onToggle(index) : undefined}
+        >
           {cells}
           <Icon name={open ? "untuck" : "tuck"} size={12} />
         </button>
@@ -83,15 +91,16 @@ export const TraceStepRow = memo(function TraceStepRow({ step, open, interactive
   );
 });
 
-/** Which rows are expanded, by step index. */
+/** Which rows are expanded, by step index. Stable `toggle` preserves `memo(TraceStepRow)` on sibling rows. */
 export function useOpenRows(): readonly [ReadonlySet<number>, (index: number) => void] {
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
-  const toggle = (index: number): void =>
+  const toggle = useCallback((index: number): void => {
     setOpen((prev) => {
       const next = new Set(prev);
       if (!next.delete(index)) next.add(index);
       return next;
     });
+  }, []);
   return [open, toggle];
 }
 
@@ -182,7 +191,7 @@ export const TraceCard = memo(function TraceCard({ card, rank, selected, onExpan
           {steps.length > 0 && (
             <ol className="trace-steps">
               {steps.map((step, i) => (
-                <TraceStepRow key={i} step={step} open={open.has(i)} interactive={selected} onToggle={() => toggle(i)} />
+                <TraceStepRow key={i} index={i} step={step} open={open.has(i)} interactive={selected} onToggle={toggle} />
               ))}
             </ol>
           )}

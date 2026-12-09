@@ -115,13 +115,14 @@ interface FrameHandlers {
   readonly onPrompt: (text: string) => void;
 }
 
-function useLiveFrame(card: Card, previewSha: string | null, handlers: FrameHandlers) {
+function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, handlers: FrameHandlers) {
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
   useEffect(() => {
+    if (!hydrated) return;
     const host = hostRef.current;
     if (!host) return;
     const frame = document.createElement("iframe");
@@ -173,15 +174,16 @@ function useLiveFrame(card: Card, previewSha: string | null, handlers: FrameHand
       liveFrames.delete(card.id);
       scrollStates.delete(card.id);
       anchorRectsByCard.delete(card.id);
+      watchedAnchorsByCard.delete(card.id);
       previewingCards.delete(card.id);
       frame.remove();
       frameRef.current = null;
     };
-  }, [card.id]);
+  }, [card.id, hydrated]);
 
   useEffect(() => {
     if (frameRef.current) frameRef.current.title = card.title;
-  }, [card.title]);
+  }, [card.title, hydrated]);
 
   // Only content revisions (or a revision preview) reload; palette changes are pushed over postMessage instead.
   useEffect(() => {
@@ -192,7 +194,7 @@ function useLiveFrame(card: Card, previewSha: string | null, handlers: FrameHand
     const source = frameSource(card, livePalette(), previewSha);
     if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
     else if (source.src) frame.src = source.src;
-  }, [card.id, card.rev, card.url, card.srcdoc, previewSha]);
+  }, [card.id, card.rev, card.url, card.srcdoc, previewSha, hydrated]);
 
   return { hostRef, frameRef };
 }
@@ -221,6 +223,8 @@ interface ArtifactCardProps {
   readonly onAnchorLayout?: (id: string, layout: CardAnchorLayout) => void;
   /** Softly dim non-matching cards during `/` search or branch focus. */
   readonly dimmed?: "branch" | "search";
+  /** Large boards (20+ cards) defer far-offscreen iframe creation until the card nears the viewport. */
+  readonly hydrated?: boolean;
 }
 
 export const LOD_ZOOM = 0.3;
@@ -243,6 +247,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   onContentHeight,
   onAnchorLayout,
   dimmed,
+  hydrated = true,
 }: ArtifactCardProps): ReactElement {
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
@@ -252,7 +257,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   // Keyed by `rev`, so a new revision arriving mid-preview shows the latest again without an effect.
   const [preview, setPreview] = useState<{ readonly rev: number; readonly sha: string } | null>(null);
   const previewSha = preview?.rev === card.rev ? preview.sha : null;
-  const { hostRef, frameRef } = useLiveFrame(card, previewSha, {
+  const { hostRef, frameRef } = useLiveFrame(card, previewSha, hydrated, {
     onHeight: (h) => {
       setMeasuredH(h);
       // An earlier revision's height must never auto-fit the card's stored frame.

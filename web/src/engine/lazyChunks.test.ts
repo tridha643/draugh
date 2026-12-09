@@ -33,14 +33,41 @@ function staticGraph(entry: string): { readonly files: ReadonlySet<string>; read
 
 describe("first-paint module graph", () => {
   for (const entry of ["main.tsx", "embed.tsx"]) {
-    it(`${entry} never statically reaches Pele or the on-demand panels`, () => {
+    it(`${entry} never statically reaches Pele or the on-demand panels and chrome`, () => {
       const { files, packages } = staticGraph(entry);
       expect(files.has(resolve(SRC, "App.tsx"))).toBe(true);
       expect(packages.has("react-dom")).toBe(true);
       expect(packages.has("pele")).toBe(false);
-      for (const lazy of ["engine/peleMermaid.ts", "components/GenerateDialog.tsx", "components/DeepDiveModal.tsx", "components/ActivityDrawer.tsx", "components/TraceTimeline.tsx", "components/FeedPanel.tsx", "components/ShortcutsModal.tsx", "engine/shortcutSheet.ts"]) {
+      for (const lazy of [
+        "engine/peleMermaid.ts",
+        "engine/mermaid.ts",
+        "engine/shapeRecognizer.ts",
+        "engine/treeLayout.ts",
+        "engine/commands.ts",
+        "engine/shortcutSheet.ts",
+        "components/GenerateDialog.tsx",
+        "components/CommandPalette.tsx",
+        "components/BoardWelcome.tsx",
+        "components/OverflowMenu.tsx",
+        "components/SelectionToolbar.tsx",
+        "components/SearchBar.tsx",
+        "components/AgentWorking.tsx",
+        "components/DeepDiveModal.tsx",
+        "components/ActivityDrawer.tsx",
+        "components/TraceTimeline.tsx",
+        "components/FeedPanel.tsx",
+        "components/ShortcutsModal.tsx",
+        "primitives/TraceCard.tsx",
+        "primitives/XPostCard.tsx",
+      ]) {
         expect(files.has(resolve(SRC, lazy)), lazy).toBe(false);
       }
     });
   }
+
+  it("GenerateDialog never statically reaches Pele so Embed and Text-to-diagram stay tiny", () => {
+    const { files, packages } = staticGraph("components/GenerateDialog.tsx");
+    expect(packages.has("pele")).toBe(false);
+    expect(files.has(resolve(SRC, "engine/peleMermaid.ts"))).toBe(false);
+  });
 });

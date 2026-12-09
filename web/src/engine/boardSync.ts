@@ -551,6 +551,300 @@ export function focusTargetOf(ev: DeskEvent): FocusTarget | null {
   return cardId || bounds ? { cardId, bounds } : null;
 }
 
+// ── structural sharing helpers (preserve referential identity across rebase/merge) ──
+
+function sameFrame(a: Frame, b: Frame): boolean {
+  return a === b || (a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && a.heightMode === b.heightMode);
+}
+
+function sameOptPoint(a: Point | undefined, b: Point | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y;
+}
+
+function sameBounds(a: Bounds | undefined, b: Bounds | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameXMedia(a: readonly XMedia[] | undefined, b: readonly XMedia[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.type !== y.type || x.url !== y.url || x.poster !== y.poster) return false;
+  }
+  return true;
+}
+
+function sameXPost(a: XPost | undefined, b: XPost | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.url !== b.url ||
+    a.text !== b.text ||
+    a.createdAt !== b.createdAt ||
+    a.pending !== b.pending ||
+    a.author.name !== b.author.name ||
+    a.author.handle !== b.author.handle ||
+    a.author.avatarUrl !== b.author.avatarUrl
+  ) {
+    return false;
+  }
+  if (a.quote !== b.quote) {
+    if (
+      !a.quote ||
+      !b.quote ||
+      a.quote.text !== b.quote.text ||
+      a.quote.author.name !== b.quote.author.name ||
+      a.quote.author.handle !== b.quote.author.handle ||
+      a.quote.author.avatarUrl !== b.quote.author.avatarUrl
+    ) {
+      return false;
+    }
+  }
+  if (a.article !== b.article) {
+    if (!a.article || !b.article || a.article.title !== b.article.title || a.article.excerpt !== b.article.excerpt || a.article.markdown !== b.article.markdown) {
+      return false;
+    }
+  }
+  if (a.snapshot !== b.snapshot) {
+    if (!a.snapshot || !b.snapshot || a.snapshot.url !== b.snapshot.url || a.snapshot.width !== b.snapshot.width || a.snapshot.height !== b.snapshot.height) {
+      return false;
+    }
+  }
+  return sameStringArray(a.mediaUrls, b.mediaUrls) && sameXMedia(a.media, b.media);
+}
+
+function sameImage(a: ImageContent | undefined, b: ImageContent | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.url === b.url && a.alt === b.alt && a.naturalWidth === b.naturalWidth && a.naturalHeight === b.naturalHeight && a.caption === b.caption;
+}
+
+function sameCard(a: Card, b: Card): boolean {
+  return (
+    a === b ||
+    (a.id === b.id &&
+      a.kind === b.kind &&
+      a.title === b.title &&
+      a.rev === b.rev &&
+      a.order === b.order &&
+      a.url === b.url &&
+      a.pngUrl === b.pngUrl &&
+      a.srcdoc === b.srcdoc &&
+      sameFrame(a.frame, b.frame) &&
+      sameXPost(a.x, b.x) &&
+      sameImage(a.image, b.image))
+  );
+}
+
+function reuseCard(prev: Card | undefined, next: Card): Card {
+  if (!prev) return next;
+  if (sameCard(prev, next)) return prev;
+  const frame = sameFrame(prev.frame, next.frame) ? prev.frame : next.frame;
+  const x = sameXPost(prev.x, next.x) ? prev.x : next.x;
+  const image = sameImage(prev.image, next.image) ? prev.image : next.image;
+  if (frame === next.frame && x === next.x && image === next.image) return next;
+  return { ...next, frame, x, image };
+}
+
+function sameEdge(a: Edge, b: Edge): boolean {
+  return a === b || (a.id === b.id && a.from === b.from && a.to === b.to && a.style === b.style && a.routing === b.routing && a.color === b.color && sameOptPoint(a.bend, b.bend));
+}
+
+function sameCanvasFrame(a: CanvasFrame, b: CanvasFrame): boolean {
+  return a === b || (a.id === b.id && a.name === b.name && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
+}
+
+function sameNoteData(a: MarkNoteData | undefined, b: MarkNoteData | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.text === b.text && a.dx === b.dx && a.dy === b.dy && a.tone === b.tone && a.w === b.w && a.h === b.h;
+}
+
+function sameTargetRef(a: MarkTargetRef | undefined, b: MarkTargetRef | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.kind === b.kind && a.id === b.id;
+}
+
+function sameLineRange(a: LineRange | undefined, b: LineRange | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.start === b.start && a.end === b.end;
+}
+
+function sameRecord(a: Readonly<Record<string, string>> | undefined, b: Readonly<Record<string, string>> | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const k = ka[i]!;
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function sameElement(a: MarkElement | undefined, b: MarkElement | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.selector === b.selector &&
+    a.tag === b.tag &&
+    a.textSnippet === b.textSnippet &&
+    a.outerHtmlSnippet === b.outerHtmlSnippet &&
+    sameBounds(a.rect, b.rect) &&
+    sameRecord(a.styles, b.styles)
+  );
+}
+
+function sameReplies(a: readonly MarkReply[] | undefined, b: readonly MarkReply[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.instance !== y.instance || x.body !== y.body || x.status !== y.status || x.at !== y.at) return false;
+  }
+  return true;
+}
+
+function sameMark(a: Mark, b: Mark): boolean {
+  return (
+    a === b ||
+    (a.id === b.id &&
+      a.clientKey === b.clientKey &&
+      a.label === b.label &&
+      a.cardId === b.cardId &&
+      a.status === b.status &&
+      a.submittedAt === b.submittedAt &&
+      a.authorKind === b.authorKind &&
+      a.author === b.author &&
+      sameTargetRef(a.targetRef, b.targetRef) &&
+      sameNoteData(a.note, b.note) &&
+      sameLineRange(a.lineRange, b.lineRange) &&
+      sameElement(a.element, b.element) &&
+      sameReplies(a.replies, b.replies))
+  );
+}
+
+function sameBinding(a: ArrowBinding | undefined, b: ArrowBinding | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.targetKind === b.targetKind && a.targetId === b.targetId && a.anchor === b.anchor;
+}
+
+function sameSectionAnchor(a: SectionAnchor | undefined, b: SectionAnchor | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.selector === b.selector &&
+    a.textSnippet === b.textSnippet &&
+    a.offsetX === b.offsetX &&
+    a.offsetY === b.offsetY &&
+    a.fallbackDocX === b.fallbackDocX &&
+    a.fallbackDocY === b.fallbackDocY &&
+    a.fitPadding === b.fitPadding
+  );
+}
+
+function sameInkPoints(a: readonly InkPoint[], b: readonly InkPoint[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i]!;
+    const q = b[i]!;
+    if (p[0] !== q[0] || p[1] !== q[1] || p[2] !== q[2]) return false;
+  }
+  return true;
+}
+
+function sameInkShape(a: InkShape, b: InkShape): boolean {
+  if (a === b) return true;
+  if (
+    a.kind !== b.kind ||
+    a.id !== b.id ||
+    a.seed !== b.seed ||
+    a.markId !== b.markId ||
+    a.cardId !== b.cardId ||
+    a.rotation !== b.rotation ||
+    a.color !== b.color ||
+    a.strokeWidth !== b.strokeWidth ||
+    a.opacity !== b.opacity ||
+    !sameSectionAnchor(a.sectionAnchor, b.sectionAnchor)
+  ) {
+    return false;
+  }
+  if (a.kind === "stroke" && b.kind === "stroke") return a.size === b.size && sameInkPoints(a.points, b.points);
+  if (a.kind === "text" && b.kind === "text") return a.x === b.x && a.y === b.y && a.text === b.text && a.size === b.size && a.fontFamily === b.fontFamily;
+  if ("x1" in a && "x1" in b) {
+    return (
+      a.x1 === b.x1 &&
+      a.y1 === b.y1 &&
+      a.x2 === b.x2 &&
+      a.y2 === b.y2 &&
+      a.fillStyle === b.fillStyle &&
+      a.routing === b.routing &&
+      a.strokeStyle === b.strokeStyle &&
+      sameOptPoint(a.curve, b.curve) &&
+      sameBinding(a.startBinding, b.startBinding) &&
+      sameBinding(a.endBinding, b.endBinding)
+    );
+  }
+  return false;
+}
+
+function samePrimitive(a: AgentPrimitive, b: AgentPrimitive): boolean {
+  return (
+    a === b ||
+    (a.id === b.id &&
+      a.kind === b.kind &&
+      a.x === b.x &&
+      a.y === b.y &&
+      a.w === b.w &&
+      a.h === b.h &&
+      a.color === b.color &&
+      a.text === b.text &&
+      a.routing === b.routing &&
+      a.fillStyle === b.fillStyle &&
+      a.fontFamily === b.fontFamily)
+  );
+}
+
+/** Reuse unchanged item references from `prev` by id, and return `prev` itself when every slot matches. */
+function reuseById<T extends { readonly id: string }>(prev: readonly T[], next: readonly T[], same: (a: T, b: T) => boolean): readonly T[] {
+  if (prev === next) return prev;
+  if (prev.length === 0) return next.length === 0 ? prev : next;
+  const byId = new Map<string, T>();
+  for (let i = 0; i < prev.length; i++) {
+    const item = prev[i]!;
+    byId.set(item.id, item);
+  }
+  let allSame = prev.length === next.length;
+  const out: T[] = new Array(next.length);
+  for (let i = 0; i < next.length; i++) {
+    const item = next[i]!;
+    const old = byId.get(item.id);
+    const kept = old !== undefined && same(old, item) ? old : item;
+    out[i] = kept;
+    if (allSame && kept !== prev[i]) allSame = false;
+  }
+  return allSame ? prev : out;
+}
+
 /** Keep the local x/y of a card the human is dragging right now; everything else follows the server. */
 function guardDrag(next: Card, prev: Card | undefined, dragging: ReadonlySet<string>): Card {
   if (!prev || !dragging.has(next.id)) return next;
@@ -562,8 +856,11 @@ function upsertCard(board: Board, raw: unknown, dragging: ReadonlySet<string>): 
   const prev = board.cards.find((c) => c.id === id);
   const parsed = toCard(raw, prev);
   if (!parsed) return null;
-  const card = guardDrag(parsed, prev, dragging);
-  if (prev) return { ...board, cards: board.cards.map((c) => (c.id === card.id ? card : c)) };
+  const card = reuseCard(prev, guardDrag(parsed, prev, dragging));
+  if (prev) {
+    if (card === prev) return board;
+    return { ...board, cards: board.cards.map((c) => (c.id === card.id ? card : c)) };
+  }
   const top = board.cards.reduce((max, c) => Math.max(max, c.order), -1);
   return { ...board, cards: [...board.cards, { ...card, order: top + 1 }] };
 }
@@ -580,10 +877,13 @@ function patchFrame(board: Board, data: Loose, dragging: ReadonlySet<string>): B
 function upsertMark(board: Board, raw: unknown): Board | null {
   const mark = toMark(raw);
   if (!mark) return null;
-  const exists = board.marks.some((m) => m.id === mark.id);
-  const marks = exists ? board.marks.map((m) => (m.id === mark.id ? { ...m, ...mark, note: mark.note ?? m.note } : m)) : [...board.marks, mark];
+  const prev = board.marks.find((m) => m.id === mark.id);
+  const merged = prev ? { ...prev, ...mark, note: mark.note ?? prev.note } : mark;
+  const nextMark = prev && sameMark(prev, merged) ? prev : merged;
+  const marks = prev ? (nextMark === prev ? board.marks : board.marks.map((m) => (m.id === mark.id ? nextMark : m))) : [...board.marks, nextMark];
   const shapes = markShapes(raw);
-  const ink = shapes.length ? [...board.ink.filter((s) => s.markId !== mark.id), ...shapes] : board.ink;
+  const ink = shapes.length ? reuseById(board.ink, [...board.ink.filter((s) => s.markId !== mark.id), ...shapes], sameInkShape) : board.ink;
+  if (marks === board.marks && ink === board.ink) return board;
   return { ...board, marks, ink };
 }
 
@@ -595,18 +895,19 @@ export function isAgentEvent(ev: DeskEvent): boolean {
 }
 
 /** Server marks win, keeping each note's stable React key, unposted local notes, and active local drafts. */
-function mergeMarks(local: readonly Mark[], server: readonly Mark[], pendingNoteIds?: ReadonlySet<string>): Mark[] {
+function mergeMarks(local: readonly Mark[], server: readonly Mark[], pendingNoteIds?: ReadonlySet<string>): readonly Mark[] {
   const byId = new Map(local.map((m) => [m.id, m]));
   const merged = server.map((m) => {
     const prev = byId.get(m.id);
     if (!prev) return m;
     const base = prev.clientKey ? { ...m, clientKey: prev.clientKey } : m;
-    if (pendingNoteIds?.has(m.id) && prev.note) {
-      return { ...base, note: prev.note, targetRef: prev.targetRef, cardId: prev.cardId };
-    }
-    return base;
+    const next = pendingNoteIds?.has(m.id) && prev.note ? { ...base, note: prev.note, targetRef: prev.targetRef, cardId: prev.cardId } : base;
+    return sameMark(prev, next) ? prev : next;
   });
-  return [...merged, ...local.filter((m) => m.id.startsWith("local-"))];
+  const localOnly = local.filter((m) => m.id.startsWith("local-"));
+  const out = localOnly.length === 0 ? merged : [...merged, ...localOnly];
+  if (out.length === local.length && out.every((m, i) => m === local[i])) return local;
+  return out;
 }
 
 /** Server cards in local array order (so live iframes never remount), then cards new to this browser. */
@@ -619,6 +920,7 @@ function serverCardsInLocalOrder(local: readonly Card[], server: readonly Card[]
  * Merge a freshly fetched server snapshot into local board state. Card stack order follows the server's integer
  * `zIndex`, active drags keep their local x/y, and `canvas: "local"` keeps this browser's ink and frames (an
  * unsaved or in-flight `PUT /v1/board/canvas`, or the echo of our own save) instead of the server's copy.
+ * Unchanged cards, marks, edges, frames, ink shapes, and primitives keep their prior object references.
  */
 export function mergeServerBoard(
   local: Board,
@@ -628,20 +930,36 @@ export function mergeServerBoard(
   pendingNoteIds?: ReadonlySet<string>,
 ): Board {
   const prevById = new Map(local.cards.map((c) => [c.id, c]));
-  const cards = serverCardsInLocalOrder(local.cards, server.cards).map((c) => {
+  const ordered = serverCardsInLocalOrder(local.cards, server.cards);
+  let cardsUnchanged = ordered.length === local.cards.length;
+  const nextCards = ordered.map((c, i) => {
     const prev = prevById.get(c.id);
-    return guardDrag(c.image || !prev?.image ? c : { ...c, image: prev.image }, prev, dragging);
+    const merged = guardDrag(c.image || !prev?.image ? c : { ...c, image: prev.image }, prev, dragging);
+    const kept = reuseCard(prev, merged);
+    if (cardsUnchanged && kept !== local.cards[i]) cardsUnchanged = false;
+    return kept;
   });
-  const canvasSource = canvas === "server" ? server : local;
-  return {
-    cards,
-    frames: canvasSource.frames,
-    edges: server.edges,
-    marks: mergeMarks(local.marks, server.marks, pendingNoteIds),
-    ink: canvasSource.ink,
-    primitives: server.primitives ?? [],
-    seq: Math.max(local.seq, server.seq),
-  };
+  const cards = cardsUnchanged ? local.cards : nextCards;
+  const frames = canvas === "server" ? reuseById(local.frames, server.frames, sameCanvasFrame) : local.frames;
+  const edges = reuseById(local.edges, server.edges, sameEdge);
+  const marks = mergeMarks(local.marks, server.marks, pendingNoteIds);
+  const ink = canvas === "server" ? reuseById(local.ink, server.ink, sameInkShape) : local.ink;
+  const prevPrimitives = local.primitives ?? [];
+  const nextPrimitives = server.primitives ?? [];
+  const primitives = reuseById(prevPrimitives, nextPrimitives, samePrimitive);
+  const seq = Math.max(local.seq, server.seq);
+  if (
+    cards === local.cards &&
+    frames === local.frames &&
+    edges === local.edges &&
+    marks === local.marks &&
+    ink === local.ink &&
+    primitives === local.primitives &&
+    seq === local.seq
+  ) {
+    return local;
+  }
+  return { cards, frames, edges, marks, ink, primitives, seq };
 }
 
 /** Stable fingerprint of human ink and frames, comparable between a local board and a fetched server board. */
@@ -677,7 +995,9 @@ function applyKnown(board: Board, ev: DeskEvent, dragging: ReadonlySet<string>):
 export function applyEvent(board: Board, ev: DeskEvent, dragging: ReadonlySet<string>): Board | null {
   if (ev.seq > 0 && ev.seq <= board.seq) return board;
   const next = applyKnown(board, ev, dragging);
-  return next === null ? null : { ...next, seq: Math.max(board.seq, ev.seq) };
+  if (next === null) return null;
+  const seq = Math.max(board.seq, ev.seq);
+  return next === board && seq === board.seq ? board : { ...next, seq };
 }
 
 export function parseStreamMessage(type: string, data: string, lastEventId: string): DeskEvent | null {

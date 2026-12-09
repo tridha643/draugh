@@ -1,58 +1,11 @@
 import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
-import type { PinId } from "../engine/dockPins";
+import { GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
 import type { Tool } from "../types";
-import { Icon, type IconName } from "./icons";
+import { Icon } from "./icons";
 import { useOriginToward } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
 
-export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree";
-
-/** One dock entry: a canvas tool (armed on pick) or a one-shot action. */
-export interface PinSpec {
-  readonly id: PinId;
-  readonly icon: IconName;
-  readonly label: string;
-  readonly key?: string;
-  /** Present for canvas tools: picking arms the tool and the row shows checked while it is active. */
-  readonly tool?: Exclude<Tool, "select">;
-}
-
-/** Always on the dock beside Select, so the ⋮ menu never repeats them. */
-export const CORE_PINS: readonly PinSpec[] = [
-  { id: "pen", icon: "pen", label: "Pen", key: "P", tool: "pen" },
-  { id: "arrow", icon: "arrow", label: "Arrow", key: "A", tool: "arrow" },
-  { id: "note", icon: "note", label: "Note", key: "N", tool: "note" },
-];
-
-const TOOL_PINS: readonly PinSpec[] = [
-  { id: "hand", icon: "hand", label: "Hand", key: "H", tool: "hand" },
-  { id: "rect", icon: "rect", label: "Rectangle", key: "R", tool: "rect" },
-  { id: "diamond", icon: "diamond", label: "Diamond", key: "D", tool: "diamond" },
-  { id: "oval", icon: "oval", label: "Oval", key: "O", tool: "oval" },
-  { id: "line", icon: "line", label: "Line", key: "L", tool: "line" },
-  { id: "text", icon: "text", label: "Text", key: "T", tool: "text" },
-  { id: "erase", icon: "erase", label: "Erase", key: "E", tool: "erase" },
-  { id: "frame", icon: "frame", label: "Frame", key: "F", tool: "frame" },
-  { id: "autoshape", icon: "autoshape", label: "Draw to shape", key: "⇧X", tool: "autoshape" },
-  { id: "laser", icon: "laser", label: "Laser", key: "K", tool: "laser" },
-  { id: "bucket", icon: "bucket", label: "Bucket fill", key: "B", tool: "bucket" },
-  { id: "lasso", icon: "lasso", label: "Lasso", tool: "lasso" },
-];
-
-const INSERT_PINS: readonly PinSpec[] = [
-  { id: "image", icon: "image", label: "Insert image", key: "9" },
-  { id: "embed", icon: "embed", label: "Web embed" },
-  { id: "tidy-tree", icon: "tree", label: "Tidy tree", key: "⇧L" },
-];
-
-const GENERATE_PINS: readonly PinSpec[] = [
-  { id: "text-to-diagram", icon: "diagram", label: "Text to diagram" },
-  { id: "mermaid", icon: "mermaid", label: "Mermaid" },
-  { id: "wireframe", icon: "wireframe", label: "Wireframe to code" },
-];
-
-export const ALL_PINS: readonly PinSpec[] = [...CORE_PINS, ...TOOL_PINS, ...INSERT_PINS, ...GENERATE_PINS];
-export const PIN_IDS: ReadonlySet<string> = new Set(ALL_PINS.map((p) => p.id));
+export { ALL_PINS, CORE_PINS, PIN_IDS, type OverflowAction, type PinSpec } from "../engine/dockPins";
 
 const SECTIONS: readonly { readonly title: string; readonly pins: readonly PinSpec[] }[] = [
   { title: "Tools", pins: TOOL_PINS },

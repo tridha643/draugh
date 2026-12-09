@@ -318,17 +318,111 @@ export const AgentInkLayer = memo(function AgentInkLayer({ primitives }: { reado
 
 export interface ActiveInkOverlayHandle {
   setDraft(shape: InkShape | null): void;
+  /** Imperative preview for bound follower arrows & mid-rig shapes: updates SVG DOM directly with 0 React renders. */
+  setPreviewShapes(shapes: readonly InkShape[] | null): void;
+}
+
+interface PreviewSlot {
+  readonly outer: SVGGElement;
+  readonly inner: SVGGElement;
+  readonly paths: SVGPathElement[];
+  text: SVGTextElement | null;
+}
+
+function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
+  const color = shape.color && shape.color !== "currentColor" ? shape.color : "";
+  slot.outer.style.display = "";
+  slot.outer.style.color = color;
+  if (shape.opacity === undefined || shape.opacity === 1) slot.outer.removeAttribute("opacity");
+  else slot.outer.setAttribute("opacity", String(shape.opacity));
+  const rot = inkRotateTransform(shape);
+  if (rot) slot.inner.setAttribute("transform", rot);
+  else slot.inner.removeAttribute("transform");
+
+  if (shape.kind === "text") {
+    for (let i = 0; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
+    let textEl = slot.text;
+    if (!textEl) {
+      textEl = document.createElementNS(SVG_NS, "text");
+      textEl.setAttribute("class", "ink-text");
+      textEl.setAttribute("fill", INK);
+      slot.inner.appendChild(textEl);
+      slot.text = textEl;
+    }
+    textEl.style.display = "";
+    textEl.setAttribute("x", String(shape.x));
+    textEl.setAttribute("y", String(shape.y));
+    textEl.setAttribute("font-size", String(shape.size));
+    textEl.setAttribute("data-font", shape.fontFamily ?? "excalidraw");
+    const lines = shape.text.split("\n");
+    while (textEl.childNodes.length > lines.length) textEl.removeChild(textEl.lastChild!);
+    for (let i = 0; i < lines.length; i++) {
+      let tspan = textEl.childNodes[i] as SVGTSpanElement | undefined;
+      if (!tspan) {
+        tspan = document.createElementNS(SVG_NS, "tspan");
+        textEl.appendChild(tspan);
+      }
+      tspan.setAttribute("x", String(shape.x));
+      tspan.setAttribute("dy", i === 0 ? "0" : "1.35em");
+      tspan.textContent = lines[i] ?? "";
+    }
+    return;
+  }
+
+  if (slot.text) slot.text.style.display = "none";
+
+  if (shape.kind === "stroke") {
+    const d = strokePath(shape.points, (shape.size * (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH)) / DEFAULT_STROKE_WIDTH);
+    let el = slot.paths[0];
+    if (!el) {
+      el = document.createElementNS(SVG_NS, "path");
+      slot.inner.appendChild(el);
+      slot.paths.push(el);
+    }
+    el.style.display = "";
+    el.setAttribute("d", d);
+    el.setAttribute("fill", INK);
+    el.setAttribute("stroke", "none");
+    el.removeAttribute("stroke-width");
+    el.removeAttribute("opacity");
+    for (let i = 1; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
+    return;
+  }
+
+  const paths = computeRoughPaths(shape);
+  const strokeW = String(roughStrokeWidth(shape));
+  for (let i = 0; i < paths.length; i++) {
+    const spec = paths[i]!;
+    let el = slot.paths[i];
+    if (!el) {
+      el = document.createElementNS(SVG_NS, "path");
+      el.setAttribute("stroke-linecap", "round");
+      el.setAttribute("stroke-linejoin", "round");
+      slot.inner.appendChild(el);
+      slot.paths.push(el);
+    }
+    const s = ROUGH_STYLE[spec.kind];
+    el.style.display = "";
+    el.setAttribute("d", spec.d);
+    el.setAttribute("fill", s.fill);
+    el.setAttribute("stroke", s.stroke);
+    el.setAttribute("stroke-width", spec.kind === "stroke" ? strokeW : s.width);
+    el.setAttribute("opacity", s.opacity);
+  }
+  for (let i = paths.length; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
 }
 
 /**
- * Zero-React-re-render overlay for the active pen stroke or rough shape being drawn.
- * Mutates a single persistent SVG path/group directly via DOM refs on rAF.
+ * Zero-React-re-render overlay for the active pen stroke, rough shape being drawn, or mid-drag bound arrows.
+ * Mutates persistent pooled SVG elements directly via DOM refs on rAF.
  */
 export const ActiveInkOverlay = memo(
   forwardRef<ActiveInkOverlayHandle>(function ActiveInkOverlay(_props, ref): ReactElement {
     const strokeRef = useRef<SVGPathElement>(null);
     const roughRef = useRef<SVGGElement>(null);
+    const previewRef = useRef<SVGGElement>(null);
     const pathPoolRef = useRef<SVGPathElement[]>([]);
+    const previewPoolRef = useRef<PreviewSlot[]>([]);
 
     useImperativeHandle(
       ref,
@@ -388,12 +482,35 @@ export const ActiveInkOverlay = memo(
             if (p && p.style.display !== "none") p.style.display = "none";
           }
         },
+        setPreviewShapes(shapes: readonly InkShape[] | null) {
+          const root = previewRef.current;
+          if (!root) return;
+          const pool = previewPoolRef.current;
+          const count = shapes?.length ?? 0;
+          for (let i = 0; i < count; i++) {
+            let slot = pool[i];
+            if (!slot) {
+              const outer = document.createElementNS(SVG_NS, "g");
+              const inner = document.createElementNS(SVG_NS, "g");
+              outer.appendChild(inner);
+              root.appendChild(outer);
+              slot = { outer, inner, paths: [], text: null };
+              pool.push(slot);
+            }
+            renderPreviewSlot(slot, shapes![i]!);
+          }
+          for (let i = count; i < pool.length; i++) {
+            const slot = pool[i];
+            if (slot && slot.outer.style.display !== "none") slot.outer.style.display = "none";
+          }
+        },
       }),
       [],
     );
 
     return (
       <svg className="layer layer--ink layer--ink-draft" aria-hidden="true">
+        <g ref={previewRef} />
         <path ref={strokeRef} fill={INK} stroke="none" />
         <g ref={roughRef} />
       </svg>
