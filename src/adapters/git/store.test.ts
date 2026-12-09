@@ -118,6 +118,26 @@ describe("adapters/git/store", () => {
     expect((await run((await open(dir)).getCard(cid("welcome"))))?.kits).toEqual(["issues"]);
   });
 
+  it("persists a kind's render hints, keeps them on updates that omit them, and stores code under .code.txt", async () => {
+    const dir = tempBoard();
+    const store = await open(dir);
+    const meta = { language: "ts", lineStart: 7, cols: 80 } as const;
+    const v1 = await run(store.commitCard(input({ kind: "code", content: "const a = 1;", meta })));
+    expect(v1.meta).toEqual({ language: "ts", lineStart: 7 });
+    expect(readFileSync(join(dir, "cards/welcome.code.txt"), "utf8")).toBe("const a = 1;");
+    const v2 = await run(
+      store.commitCard(
+        input({ kind: "code", content: "const a = 2;", baseVersion: v1.baseVersion, idempotencyKey: "k2" }),
+      ),
+    );
+    expect(v2.meta).toEqual({ language: "ts", lineStart: 7 });
+    expect((await run((await open(dir)).getCard(cid("welcome"))))?.meta).toEqual({ language: "ts", lineStart: 7 });
+    const plain = await run(
+      store.commitCard(input({ kind: "md", content: "# x", baseVersion: v2.baseVersion, idempotencyKey: "k3" })),
+    );
+    expect("meta" in plain).toBe(false);
+  });
+
   it("updates on a matching baseVersion and rejects stale or create-only writes with the current version", async () => {
     const store = await open();
     const v1 = await run(store.commitCard(input()));

@@ -383,6 +383,43 @@ const KIT_BUNDLES = {
 
 const EMPTY_KIT_ASSETS: KitAssets = { css: "", js: "" };
 
+/** Discovery descriptor for one HTML kit (no CSS or JS payload), the shape of Sideshow's `GET /api/kits`. */
+export interface KitSummary {
+  readonly id: "builtin" | HtmlKit;
+  readonly label: string;
+  readonly summary: string;
+  readonly classes: string;
+  /** `false` for the built-in kit every html card gets; `true` for kits a card lists in `kits`. */
+  readonly optIn: boolean;
+}
+
+const KIT_SUMMARIES: ReadonlyArray<KitSummary> = [
+  {
+    id: "builtin",
+    label: "Built-in",
+    summary: "pre-styled form controls and SVG utility classes in every html card",
+    classes: "t · ts · th · box · arr · leader · node · c-{blue,teal,amber,coral,green,red,gray} · #arrow marker",
+    optIn: false,
+  },
+  {
+    id: "issues",
+    label: "Issues",
+    summary: "issue / PR / CI status — trees, badges, chips, rollup bars",
+    classes: "card · tree · badge · chip · dot · bar",
+    optIn: true,
+  },
+  {
+    id: "slides",
+    label: "Slides",
+    summary: "a stepped, cross-fading deck with prev/next controls and a counter",
+    classes: "deck · slide (+ injected controls)",
+    optIn: true,
+  },
+];
+
+/** `GET /v1/kits`: the built-in kit plus each opt-in kit (`issues`, `slides`), without their CSS/JS payloads. */
+export const kitSummaries = (): ReadonlyArray<KitSummary> => KIT_SUMMARIES;
+
 /** Resolves opt-in Sideshow kits (`issues`, `slides`) into combined CSS and inline JS; empty when none requested. */
 export const kitAssets = (kits: ReadonlyArray<HtmlKit> | undefined): KitAssets => {
   if (kits === undefined || kits.length === 0) return EMPTY_KIT_ASSETS;

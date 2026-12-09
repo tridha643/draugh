@@ -286,6 +286,12 @@ describe("main serve, enroll, auth, ack, watch", () => {
           headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-kit" },
           body: JSON.stringify({ kind: "html", content: '<ul class="tree"></ul>', kits: ["issues"] }),
         });
+        await fetch(`${api}/v1/cards/term?board=side`, {
+          method: "PUT",
+          headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-term" },
+          body: JSON.stringify({ kind: "terminal", title: "make all", content: "ok", meta: { cols: 72 } }),
+        });
+        seen["termCard"] = await (await fetch(`${sandbox}/s/term?board=side`)).text();
         seen["sideCard"] = await (await fetch(`${sandbox}/s/note?board=side`)).text();
         seen["kittedCard"] = await (await fetch(`${sandbox}/s/kitted?board=side`)).text();
         seen["sideOnMain"] = (await fetch(`${sandbox}/s/note`)).status;
@@ -331,6 +337,8 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect(seen["staleRev"]).toBe(404);
     expect(seen["sideCard"]).toContain("side note");
     expect(seen["kittedCard"]).toContain('<style id="desk-kits">');
+    expect(seen["termCard"]).toContain('<span class="desk-term__title">make all</span>');
+    expect(seen["termCard"]).toContain('<pre class="desk-term__body" style="width:72ch">');
     expect(seen["sideOnMain"]).toBe(404);
     expect(seen["unknownBoard"]).toBe(404);
 

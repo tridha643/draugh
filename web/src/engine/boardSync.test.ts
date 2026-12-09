@@ -16,6 +16,8 @@ import {
   parseStreamMessage,
   removeCards,
   toInkShape,
+  toCard,
+  toImage,
   toPrimitive,
   toMark,
   toXPost,
@@ -270,6 +272,21 @@ describe("boardSync", () => {
     const article = toXPost({ text: "https://x.com/i/article/123", articleTitle: "T", articleMarkdown: "Intro **bold**\n\n# Head\n\n- [link](https://a.b) item" });
     expect(article?.text).toBe("");
     expect(article?.article?.excerpt).toBe("Intro bold Head link item");
+  });
+});
+
+describe("image content and new card kinds over the wire", () => {
+  it("keeps a trimmed caption and drops empty or non-string ones", () => {
+    const base = { url: "/a/i.png", alt: "shot", naturalWidth: 10, naturalHeight: 5 };
+    expect(toImage({ ...base, caption: "  Login screen " })).toEqual({ ...base, caption: "Login screen" });
+    expect(toImage({ ...base, caption: "   " })).toEqual(base);
+    expect(toImage({ ...base, caption: 3 })).toEqual(base);
+    expect(toImage({ url: "" })).toBeUndefined();
+  });
+
+  it("accepts code, terminal, and json card kinds", () => {
+    for (const kind of ["code", "terminal", "json"] as const) expect(toCard({ id: "c", kind })?.kind).toBe(kind);
+    expect(toCard({ id: "c", kind: "pdf" })?.kind).toBe("html");
   });
 });
 

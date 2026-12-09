@@ -234,8 +234,34 @@ describe("adapters/http/sandbox renderSandboxDocument", () => {
   it("renders diff cards through @pierre/diffs", async () => {
     const patch = "--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-old\n+new\n";
     const doc = await renderSandboxDocument(htmlCard(patch, "diff"), "night", MAIN);
-    expect(doc).toContain('<section class="desk-diff"><diffs-container class="desk-diff__file">');
+    expect(doc).toContain('<section class="desk-diff" data-layout="unified"><diffs-container class="desk-diff__file">');
     expect(doc).toContain('<style id="desk-rich">');
+    const split = await renderSandboxDocument(
+      { ...htmlCard(patch, "diff"), meta: { diffLayout: "split" } },
+      "night",
+      MAIN,
+    );
+    expect(split).toContain('<section class="desk-diff" data-layout="split">');
+  });
+
+  it("renders code, terminal, and json cards natively with the rich sheet", async () => {
+    const code = await renderSandboxDocument(
+      { ...htmlCard("const a = 1;", "code"), meta: { filename: "a.ts", lineStart: 3 } },
+      "light",
+      MAIN,
+    );
+    expect(code).toContain('<span class="desk-code__file">a.ts<span class="desk-code__range">:3-3</span>');
+    expect(code).toContain('<style id="desk-rich">');
+    expect(code).not.toContain('<style id="desk-kit">');
+    const titled = await renderSandboxDocument({ ...htmlCard("ok", "terminal"), title: "make <all>" }, "black", MAIN);
+    expect(titled).toContain('<span class="desk-term__title">make &lt;all&gt;</span>');
+    expect(titled).toContain('<style id="desk-rich">');
+    const untitled = await renderSandboxDocument({ ...htmlCard("ok", "terminal"), meta: { cols: 40 } }, "black", MAIN);
+    expect(untitled).toContain('<span class="desk-term__title">terminal</span>');
+    expect(untitled).toContain('style="width:40ch"');
+    const json = await renderSandboxDocument(htmlCard('{"a":1}', "json"), "peach", MAIN);
+    expect(json).toContain('<span class="desk-json__summary">object · 1 key</span>');
+    expect(json).toContain('<style id="desk-rich">');
   });
 
   it("renders other non-HTML kinds as escaped text", async () => {

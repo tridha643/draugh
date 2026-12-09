@@ -14,7 +14,7 @@ Synthesized from three proven references:
    - **Non-blocking cursor drain (`list_marks?since=<seq>`):** Quick checkpoint check between turns (never blocks inside MCP tool calls).
    - **Optional tailnet HMAC webhooks:** Push `mark.created` to remote tailnet agents.
 4. **Sideshow Design Guide + Kit (no blocking linter):** `GET /guide` and `get_design_guide` serve the Sideshow authoring guide extended with Draugh's spatial canvas, tree layout, and red-pen review additions; the `/s/:id` sandbox and Chromium capture inject Sideshow's semantic `--color-*` tokens, built-in SVG/form kit, and optional opt-in kits (`issues`, `slides`) across all four live palettes without blocking writes.
-5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean).
+5. **Card Model (v1):** One canonical `CARD_KINDS` union (`"html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json"`), one primary artifact per card mapped 1:1 to `.board/cards/<id>.*` (spatial proximity + lineage edges pair related artifacts on the 2D floor, keeping git history clean). Optional per-kind render hints live in `meta`: `code` `{ language?, filename?, lineStart? }` (highlighted by `@pierre/highlights` with a filename/range/language header and Copy), `terminal` `{ cols? }` (ANSI SGR colors, carriage returns resolved, always-dark chrome), and `diff` `{ diffLayout?: "unified" | "split" }`. `diff` content is a unified/git patch or JSON `{ files: [{ filename, before, after, language? }] }`; `json` content is any JSON value rendered as a collapsible tree; `image` content JSON takes an optional `caption`.
 
 ---
 
@@ -160,6 +160,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `GET /llms.txt` | Tailnet / loopback | 1-page agent onboarding, enrollment playbook & prompt-injection trust boundary |
 | `GET /guide` | Tailnet / loopback | On-demand authoring guide (Sideshow HTML kit, tokens, board layout, canvas drawing) |
 | `GET /v1/openapi.json` | `read` | OpenAPI 3.1 contract document |
+| `GET /v1/kits` | `read` | HTML kit discovery: `[{ id, label, summary, classes, optIn }]` for the built-in kit plus `issues` and `slides` (no CSS/JS payloads) |
 | `POST /mcp` | `Bearer` (enrolled) | Stateless Streamable HTTP MCP JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`) |
 | `POST /auth/enroll` | Tailnet (unauth) | Device-code request `{ name, label, host, requestedScopes }` → `{ enrollmentId, userCode, approveUrl }` |
 | `GET /auth/enroll/:id?wait=60` | Tailnet (unauth) | Long-poll for human approval (counts toward `MAX_HOLD_CONNECTIONS`); returns `token` **once** |
@@ -168,7 +169,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/test-card` | `write` | Idempotent connection check — creates/reuses a stable `welcome` verification card |
 | `GET /v1/board?since=<seq>` | `read` | `boardListView` snapshot (`cards` metadata without HTML bodies, `marks`, `links`, `head`, `seq`, `palette`) |
 | `GET /v1/cards/:id` | `read` | Card detail + `X-Desk-Base-Version: sha256:<hex>` (`?raw=1` full bytes, `?png=1` 2× PNG) |
-| `PUT /v1/cards/:id` | `write` | Requires `If-Match` (or `If-None-Match: *`) + `Idempotency-Key` (optional HTML `kits: ["issues" \| "slides"]`) → git commit → returns `cardWriteView` + piggybacked `userFeedback[]` |
+| `PUT /v1/cards/:id` | `write` | Requires `If-Match` (or `If-None-Match: *`) + `Idempotency-Key` (optional HTML `kits: ["issues" \| "slides"]`, optional render hints `meta`) → git commit → returns `cardWriteView` + piggybacked `userFeedback[]` |
 | `PATCH /v1/cards/:id/frame` | `write` | Partial layout update (`x, y, w, h, status, edges`) pushed via SSE + returns `cardWriteView` + `userFeedback[]` |
 | `GET /v1/cards/:id/history` | `read` | Git revisions (`v1`, `v2`, `v3`) with commit SHAs & timestamps |
 | `POST /v1/cards/revert` | `write` | Idempotent revert `{ cardId, targetSha }` with `Idempotency-Key` + piggybacked `userFeedback[]` |
@@ -200,7 +201,7 @@ const SERVER_INSTRUCTIONS =
 | `send_test_card` | `LOCAL_UPDATE` | *(none)* | Idempotently creates/reuses `welcome` card to verify connection & returns `cardWriteView` |
 | `board_snapshot` | `READ_ONLY` | `since?: int` | `boardListView` (omits HTML bodies to save context) |
 | `read_card` | `READ_ONLY` | `id: CardId`, `raw?: boolean` | `mcpCardDetailView` (8 KB cap unless `raw: true`). On `404`: `"Call board_snapshot to list valid card ids."` |
-| `write_card` | `LOCAL_UPDATE` | `id`, `kind`, `content`, `baseVersion: string \| null`, `idempotencyKey`, `commitMessage?`, `frame?`, `edges?`, `kits?` | `cardWriteView` + piggybacked `userFeedback[]` (no echoed body). On `409`: current `baseVersion` |
+| `write_card` | `LOCAL_UPDATE` | `id`, `kind`, `content`, `baseVersion: string \| null`, `idempotencyKey`, `commitMessage?`, `frame?`, `edges?`, `kits?`, `meta?` | `cardWriteView` + piggybacked `userFeedback[]` (no echoed body). On `409`: current `baseVersion` |
 | `place_card` | `LOCAL_UPDATE` | `id`, `x?`, `y?`, `w?`, `h?`, `status?`, `edges?` | `cardWriteView` + piggybacked `userFeedback[]` |
 | `card_history` | `READ_ONLY` | `id`, `limit?: 1..50` | Git revisions (`v1`, `v2`, `v3`) |
 | `revert_card` | `LOCAL_UPDATE` | `cardId`, `targetSha`, `idempotencyKey` | `cardWriteView` + piggybacked `userFeedback[]`. On `404`: `"Call card_history first."` |

@@ -9,6 +9,7 @@ import {
   TweetId,
   baseVersionOf,
   resolveCardKits,
+  resolveCardMeta,
   toggledEdges,
   type CardRecord,
   type Edge,
@@ -162,6 +163,14 @@ const cardKitsField = (
   return kits === undefined ? {} : { kits };
 };
 
+const cardMetaField = (
+  input: Pick<CommitCardInput, "kind" | "meta">,
+  current: CardRecord | undefined,
+): { readonly meta?: NonNullable<CardRecord["meta"]> } => {
+  const meta = resolveCardMeta(input.kind, input.meta, current?.meta);
+  return meta === undefined ? {} : { meta };
+};
+
 const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<CardRecord, ConflictError> => {
   const current = state.cards.get(input.id);
   const currentVersion = current?.baseVersion ?? null;
@@ -182,6 +191,7 @@ const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<Ca
     author: input.author,
     updatedAt: FIXED_NOW,
     ...cardKitsField(input, current),
+    ...cardMetaField(input, current),
   };
   return Effect.succeed(commitRevision(state, card, input.message));
 };

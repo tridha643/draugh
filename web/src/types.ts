@@ -1,7 +1,7 @@
 export type Palette = "light" | "peach" | "black" | "night";
 export const PALETTES: readonly Palette[] = ["light", "peach", "black", "night"];
 
-export type CardKind = "html" | "md" | "diff" | "shader" | "x-post" | "image";
+export type CardKind = "html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json";
 
 export interface Point {
   readonly x: number;
@@ -62,6 +62,8 @@ export interface ImageContent {
   readonly alt: string;
   readonly naturalWidth?: number;
   readonly naturalHeight?: number;
+  /** Shown under the picture. */
+  readonly caption?: string;
 }
 
 export interface Card {

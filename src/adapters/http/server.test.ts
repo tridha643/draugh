@@ -22,6 +22,7 @@ import {
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
+import { kitSummaries } from "./surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
 import { createDeskHttpServer, type DeskHttpServer, type DeskHttpServerOptions } from "./server.ts";
@@ -179,6 +180,9 @@ describe("adapters/http/server public routes", () => {
     expect(guide.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
     expect(await guide.text()).toContain("## Built-in kit");
     expect(await body(await call(base, "/v1/openapi.json"))).toMatchObject({ openapi: "3.1.0" });
+    const kits = await call(base, "/v1/kits");
+    expect(kits.headers.get("content-type")).toContain("application/json");
+    expect(await body(kits)).toEqual(kitSummaries());
   });
 
   it("returns a not_found envelope for unknown routes", async () => {

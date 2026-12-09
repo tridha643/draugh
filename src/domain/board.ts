@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 
-export const CARD_KINDS = ["html", "md", "diff", "shader", "x-post", "image"] as const;
+export const CARD_KINDS = ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json"] as const;
 export const CardKind = Schema.Literals(CARD_KINDS);
 export type CardKind = typeof CardKind.Type;
 
@@ -21,6 +21,55 @@ export const resolveCardKits = (
   const chosen = next ?? current;
   if (chosen === undefined || chosen.length === 0) return undefined;
   return [...new Set(chosen)];
+};
+
+/** `unified` (default) interleaves removals and additions; `split` shows before and after side by side. */
+export const DIFF_LAYOUTS = ["unified", "split"] as const;
+export type DiffLayout = (typeof DIFF_LAYOUTS)[number];
+
+const LANGUAGE_RE = /^[a-z0-9][a-z0-9+#._-]{0,39}$/i;
+const metaFields = {
+  /** `code`: `@pierre/highlights` language id (`ts`, `python`, ...); inferred from `filename` when absent. */
+  language: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isPattern(LANGUAGE_RE)))),
+  /** `code`: path shown in the header, e.g. `src/app.ts`. */
+  filename: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 240)))),
+  /** `code`: 1-based number of the first line, so an excerpt keeps its source line numbers; absent means 1. */
+  lineStart: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 })))),
+  /** `terminal`: render width hint in columns. */
+  cols: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 20, maximum: 400 })))),
+  /** `diff`: `unified` (default) or `split`. */
+  diffLayout: Schema.optionalKey(Schema.Literals(DIFF_LAYOUTS)),
+};
+
+/** Per-kind render hints (`code`: language, filename, lineStart; `terminal`: cols; `diff`: diffLayout). */
+export const CardMeta = Schema.Struct(metaFields);
+export type CardMeta = typeof CardMeta.Type;
+
+/** Decoding through a kind's struct keeps only that kind's fields. */
+const META_BY_KIND: ReadonlyMap<CardKind, (meta: CardMeta) => CardMeta> = new Map<
+  CardKind,
+  (meta: CardMeta) => CardMeta
+>([
+  [
+    "code",
+    Schema.decodeUnknownSync(
+      Schema.Struct({ language: metaFields.language, filename: metaFields.filename, lineStart: metaFields.lineStart }),
+    ),
+  ],
+  ["terminal", Schema.decodeUnknownSync(Schema.Struct({ cols: metaFields.cols }))],
+  ["diff", Schema.decodeUnknownSync(Schema.Struct({ diffLayout: metaFields.diffLayout }))],
+]);
+
+/** Effective render hints on a write: the kind's fields only, preserved when omitted, cleared when empty. */
+export const resolveCardMeta = (
+  kind: CardKind,
+  next: CardMeta | undefined,
+  current: CardMeta | undefined,
+): CardMeta | undefined => {
+  const pick = META_BY_KIND.get(kind);
+  if (pick === undefined) return undefined;
+  const kept = pick(next ?? current ?? {});
+  return Object.keys(kept).length === 0 ? undefined : kept;
 };
 
 export const PALETTES = ["light", "peach", "black", "night"] as const;
@@ -335,6 +384,7 @@ export const CardRecord = Schema.Struct({
   author: InstanceId,
   updatedAt: Schema.String,
   kits: Schema.optionalKey(HtmlKits),
+  meta: Schema.optionalKey(CardMeta),
 });
 export type CardRecord = typeof CardRecord.Type;
 
@@ -515,6 +565,9 @@ const CARD_EXTENSIONS = {
   shader: "glsl",
   "x-post": "x.json",
   image: "image.json",
+  code: "code.txt",
+  terminal: "term.txt",
+  json: "json",
 } satisfies Record<CardKind, string>;
 
 const FORK_SUFFIX_CHARS = 6;
