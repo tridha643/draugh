@@ -2944,5 +2944,419 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "delete_card",
+    "title": "Delete card",
+    "description": "Human-only: delete a card and every lineage edge touching it. Agent tokens get forbidden. Returns { deleted, seq }.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "examples": [
+            "welcome"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Delete card",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "board_feed",
+    "title": "Board feed",
+    "description": "List the newest cards across every active board, newest first, each with its board id and name, project id, kind, author, and update time.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Maximum cards to return, 1-100.",
+          "default": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Board feed",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "board_history",
+    "title": "Board history",
+    "description": "List the board's snapshots (git commits) newest first: sha, shortSha, message, author, time, and which one is head. A human passes a sha to restore_board.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Maximum snapshots to return, 1-100.",
+          "default": 40
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Board history",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "restore_board",
+    "title": "Restore board",
+    "description": "Human-only: restore the whole board to a snapshot from board_history in one new commit, so the restore itself can be undone. Agent tokens get forbidden. Returns { sha, seq, restoredFrom }.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "targetSha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,64}$",
+          "description": "Commit sha of the snapshot to restore, from board_history.",
+          "examples": [
+            "3f2a9c1"
+          ]
+        }
+      },
+      "required": [
+        "targetSha"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Restore board",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_trace",
+    "title": "Read trace",
+    "description": "Read the board's Timeline: agent trace steps oldest first, capped to the newest limit, plus count, the board's total.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "Newest steps to return, 1-2000.",
+          "default": 200
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read trace",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sync_trace",
+    "title": "Sync trace",
+    "description": "Append agent trace steps to the board's Timeline, keeping the newest 2000. With source, the steps synced earlier from that source are replaced first, so re-syncing a growing transcript never duplicates. Returns { added, count }.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "prompt",
+                  "message",
+                  "reasoning",
+                  "tool"
+                ]
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "timestamp": {
+                "type": "string",
+                "maxLength": 40
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "error",
+                  "running"
+                ]
+              },
+              "tool": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "durationMs": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cardId": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              },
+              "source": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "minLength": 1
+                  },
+                  {
+                    "maxLength": 128
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 2000,
+          "description": "Up to 2000 steps {kind, title, detail?, timestamp?, status?, tool?, durationMs?, cardId?}; cardId links the step to a card."
+        },
+        "source": {
+          "type": "string",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 128
+                }
+              ],
+              "description": "Transcript or session id the steps come from; a re-sync replaces that source's steps."
+            }
+          ]
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Sync trace",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_palette",
+    "title": "Set palette",
+    "description": "Human-only: switch the board's surface palette. Agent tokens get forbidden. Returns { palette, seq }.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "palette": {
+          "type": "string",
+          "enum": [
+            "light",
+            "peach",
+            "black",
+            "night"
+          ],
+          "description": "Palette to switch to."
+        }
+      },
+      "required": [
+        "palette"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Set palette",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "register_webhook",
+    "title": "Register webhook",
+    "description": "Register an HMAC-SHA256 signed webhook for this board's events. The url must be a tailnet host (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net) or a DESK_WEBHOOK_ALLOWED_HOSTS host, and a board holds at most 32 webhooks. Returns the webhook and its signing secret, shown only here.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "description": "Destination URL Draugh POSTs events to."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "review.submitted",
+              "mark.created",
+              "mark.updated",
+              "mark.resolved",
+              "card.written",
+              "board.updated"
+            ]
+          },
+          "minItems": 1,
+          "description": "Events to deliver; review.submitted is the recommended one."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "draugh",
+            "grok-routine"
+          ],
+          "description": "'draugh' posts the raw event; 'grok-routine' posts a routine payload.",
+          "default": "draugh"
+        },
+        "bearerToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Sent as Authorization: Bearer <token>; never echoed back."
+        }
+      },
+      "required": [
+        "url",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Register webhook",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_webhook",
+    "title": "Delete webhook",
+    "description": "Remove a webhook you registered on this board. Returns { deleted: true }.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Board to act on, from list_projects. Omit for board 'main'.",
+          "examples": [
+            "main"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "description": "Webhook id from register_webhook."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Delete webhook",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
   }
 ]

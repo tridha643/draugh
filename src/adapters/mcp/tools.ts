@@ -1,6 +1,7 @@
 import { type JsonSchema, Predicate, Result, Schema } from "effect";
 import {
   AckMarkRequest,
+  BoardHistoryQuery,
   BoardSnapshotQuery,
   CalloutFields,
   CreateMarkRequest,
@@ -17,19 +18,27 @@ import {
   PutCardRequest,
   ReadAnnotationsQuery,
   ReadCardOpts,
+  RegisterWebhookRequest,
+  RestoreBoardRequest,
   RevertCardRequest,
+  SetPaletteRequest,
   UpdateMarkRequest,
   type ApiErrorCode,
   type Caller,
   type CardRevision,
   type DeskApiHandlers,
+  type WebhookView,
 } from "../../domain/api.ts";
 import { UploadAssetRequest, uploadFromEnvelope, type AssetView } from "../../domain/assets.ts";
 import { CardId, MarkId, MarkTargetRef, parseTweetRef, SectionAnchor, type Scope } from "../../domain/board.ts";
+import { MAX_WEBHOOKS_PER_BOARD } from "../../domain/limits.ts";
+import { ReadTraceQuery, SyncTraceRequest, type TraceSyncView, type TraceView } from "../../domain/trace.ts";
 import type {
   AnnotationView,
   AnnotationsView,
   BoardListView,
+  BoardRestoreView,
+  BoardSnapshotSummary,
   CanvasMutationView,
   CanvasView,
   CardDetailView,
@@ -43,8 +52,10 @@ import {
   CreateBoardRequest,
   DEFAULT_BOARD_ID,
   CreateProjectRequest,
+  FeedQuery,
   ProjectId,
   type BoardSummaryView,
+  type FeedView,
   type ProjectRecord,
   type WorkspaceHandlers,
   type WorkspaceView,
@@ -82,11 +93,19 @@ const OPEN_WORLD: ToolHints = {
   idempotentHint: true,
   openWorldHint: true,
 };
+const DESTRUCTIVE: ToolHints = { ...LOCAL_UPDATE, destructiveHint: true };
 
 type DesignGuideDoc = Awaited<ReturnType<DeskApiHandlers["designGuide"]>>;
 type IngestXResponse = Awaited<ReturnType<DeskApiHandlers["ingestX"]>>;
 type MarkPage = Awaited<ReturnType<DeskApiHandlers["listMarks"]>>;
 type AckMarkResponse = NonNullable<Awaited<ReturnType<DeskApiHandlers["ackMark"]>>>;
+type DeleteCardResponse = Awaited<ReturnType<DeskApiHandlers["deleteCard"]>>;
+type PaletteView = Awaited<ReturnType<DeskApiHandlers["setPalette"]>>;
+type WebhookDeleteResponse = Awaited<ReturnType<DeskApiHandlers["deleteWebhook"]>>;
+
+interface BoardHistoryResult {
+  readonly snapshots: ReadonlyArray<BoardSnapshotSummary>;
+}
 
 interface CardHistoryResult {
   readonly id: CardId;
@@ -122,7 +141,16 @@ type StructuredResult =
   | WorkspaceView
   | ProjectRecord
   | BoardSummaryView
-  | AssetView;
+  | AssetView
+  | DeleteCardResponse
+  | FeedView
+  | BoardHistoryResult
+  | BoardRestoreView
+  | TraceView
+  | TraceSyncView
+  | PaletteView
+  | WebhookView
+  | WebhookDeleteResponse;
 
 interface ToolImage {
   readonly data: string;
@@ -1021,6 +1049,153 @@ const settleBoardTool = defineBoardTool({
     jsonResult(await workspace.updateBoard(boardId, { settled: a.settled ?? true }, caller)),
 });
 
+const HUMAN_ONLY = { forbidden: "Agent tokens cannot do this; ask the human to do it in the Draugh UI." };
+
+const deleteCardTool = defineBoardTool({
+  name: "delete_card",
+  title: "Delete card",
+  description:
+    "Human-only: delete a card and every lineage edge touching it. Agent tokens get forbidden. Returns { deleted, seq }.",
+  hints: DESTRUCTIVE,
+  scope: "write",
+  input: Schema.Struct({ boardId: OptionalBoardId, id: CardIdArg }),
+  recover: HUMAN_ONLY,
+  run: async ({ id }, h, caller) => jsonResult(await h.deleteCard(id, caller)),
+});
+
+const boardFeedTool = defineTool({
+  name: "board_feed",
+  title: "Board feed",
+  description:
+    "List the newest cards across every active board, newest first, each with its board id and name, project id, kind, author, and update time.",
+  hints: READ_ONLY,
+  scope: "read",
+  input: Schema.Struct({
+    limit: FeedQuery.fields.limit.annotate({ description: "Maximum cards to return, 1-100.", default: 30 }),
+  }),
+  run: async (a, _h, caller, workspace) => jsonResult(await workspace.feed(a, caller)),
+});
+
+const boardHistoryTool = defineBoardTool({
+  name: "board_history",
+  title: "Board history",
+  description:
+    "List the board's snapshots (git commits) newest first: sha, shortSha, message, author, time, and which one is head. A human passes a sha to restore_board.",
+  hints: READ_ONLY,
+  scope: "read",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    limit: BoardHistoryQuery.fields.limit.annotate({ description: "Maximum snapshots to return, 1-100.", default: 40 }),
+  }),
+  run: async (a, h, caller) => jsonResult({ snapshots: await h.boardHistory(a, caller) }),
+});
+
+const restoreBoardTool = defineBoardTool({
+  name: "restore_board",
+  title: "Restore board",
+  description:
+    "Human-only: restore the whole board to a snapshot from board_history in one new commit, so the restore itself can be undone. Agent tokens get forbidden. Returns { sha, seq, restoredFrom }.",
+  hints: DESTRUCTIVE,
+  scope: "write",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    targetSha: RestoreBoardRequest.fields.targetSha.annotate({
+      description: "Commit sha of the snapshot to restore, from board_history.",
+      examples: ["3f2a9c1"],
+    }),
+  }),
+  recover: { ...HUMAN_ONLY, not_found: "Call board_history to pick a valid targetSha." },
+  run: async (a, h, caller) => jsonResult(await h.restoreBoard(a, caller)),
+});
+
+const readTraceTool = defineBoardTool({
+  name: "read_trace",
+  title: "Read trace",
+  description:
+    "Read the board's Timeline: agent trace steps oldest first, capped to the newest limit, plus count, the board's total.",
+  hints: READ_ONLY,
+  scope: "read",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    limit: ReadTraceQuery.fields.limit.annotate({ description: "Newest steps to return, 1-2000.", default: 200 }),
+  }),
+  run: async (a, h, caller) => jsonResult(await h.readTrace(a, caller)),
+});
+
+const syncTraceTool = defineBoardTool({
+  name: "sync_trace",
+  title: "Sync trace",
+  description:
+    "Append agent trace steps to the board's Timeline, keeping the newest 2000. With source, the steps synced earlier from that source are replaced first, so re-syncing a growing transcript never duplicates. Returns { added, count }.",
+  hints: LOCAL_CREATE,
+  scope: "write",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    steps: SyncTraceRequest.fields.steps.annotate({
+      description:
+        "Up to 2000 steps {kind, title, detail?, timestamp?, status?, tool?, durationMs?, cardId?}; cardId links the step to a card.",
+    }),
+    source: SyncTraceRequest.fields.source.annotate({
+      description: "Transcript or session id the steps come from; a re-sync replaces that source's steps.",
+    }),
+  }),
+  run: async (a, h, caller) => jsonResult(await h.syncTrace(a, caller)),
+});
+
+const setPaletteTool = defineBoardTool({
+  name: "set_palette",
+  title: "Set palette",
+  description: "Human-only: switch the board's surface palette. Agent tokens get forbidden. Returns { palette, seq }.",
+  hints: LOCAL_UPDATE,
+  scope: "write",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    palette: SetPaletteRequest.fields.palette.annotate({ description: "Palette to switch to." }),
+  }),
+  recover: HUMAN_ONLY,
+  run: async (a, h, caller) => jsonResult(await h.setPalette(a, caller)),
+});
+
+const registerWebhookTool = defineBoardTool({
+  name: "register_webhook",
+  title: "Register webhook",
+  description: `Register an HMAC-SHA256 signed webhook for this board's events. The url must be a tailnet host (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net) or a DESK_WEBHOOK_ALLOWED_HOSTS host, and a board holds at most ${MAX_WEBHOOKS_PER_BOARD} webhooks. Returns the webhook and its signing secret, shown only here.`,
+  hints: { ...OPEN_WORLD, idempotentHint: false },
+  scope: "webhooks",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    url: RegisterWebhookRequest.fields.url.annotate({ description: "Destination URL Draugh POSTs events to." }),
+    events: RegisterWebhookRequest.fields.events.annotate({
+      description: "Events to deliver; review.submitted is the recommended one.",
+    }),
+    format: RegisterWebhookRequest.fields.format.annotate({
+      description: "'draugh' posts the raw event; 'grok-routine' posts a routine payload.",
+      default: "draugh",
+    }),
+    bearerToken: RegisterWebhookRequest.fields.bearerToken.annotate({
+      description: "Sent as Authorization: Bearer <token>; never echoed back.",
+    }),
+  }),
+  run: async (a, h, caller) => jsonResult(await h.registerWebhook(a, caller)),
+});
+
+const deleteWebhookTool = defineBoardTool({
+  name: "delete_webhook",
+  title: "Delete webhook",
+  description: "Remove a webhook you registered on this board. Returns { deleted: true }.",
+  hints: DESTRUCTIVE,
+  scope: "webhooks",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    id: Schema.String.annotate({ description: "Webhook id from register_webhook." }),
+  }),
+  run: async ({ id }, h, caller) => {
+    const out = await h.deleteWebhook(id, caller);
+    if (!out.deleted) throw new ToolError(`Webhook ${id} not found. Pass an id that register_webhook returned to you.`);
+    return jsonResult(out);
+  },
+});
+
 export const TOOLS: ReadonlyArray<McpTool> = [
   getDesignGuideTool,
   sendTestCardTool,
@@ -1051,4 +1226,13 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   createProjectTool,
   createBoardTool,
   settleBoardTool,
+  deleteCardTool,
+  boardFeedTool,
+  boardHistoryTool,
+  restoreBoardTool,
+  readTraceTool,
+  syncTraceTool,
+  setPaletteTool,
+  registerWebhookTool,
+  deleteWebhookTool,
 ];

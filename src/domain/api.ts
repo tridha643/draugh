@@ -1149,7 +1149,9 @@ Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_sna
 \`wait_for_feedback\`, \`get_mark_crop\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
 \`fork_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
 \`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`list_projects\`,
-\`create_project\`, \`create_board\`, \`settle_board\`.
+\`create_project\`, \`create_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
+\`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,
+\`register_webhook\`, \`delete_webhook\`.
 Via CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`
 (\`-\` reads stdin), \`draugh upload <file>\`, \`draugh wait\`, \`draugh guide\`,
 \`draugh trace-sync <transcript.jsonl>\`, \`draugh install-hook\`. Via raw HTTP,
