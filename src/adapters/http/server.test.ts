@@ -366,6 +366,29 @@ describe("adapters/http/server cards", () => {
     expect(await body(await patch({ x: 3, reason: "manual" }))).toMatchObject({ frame: { x: 3, h: 500 } });
   });
 
+  it("serves a card as portable Markdown, uncapped, linking html cards to their board's live render", async () => {
+    const long = "y".repeat(9_000);
+    const { base } = await harness({
+      cards: [
+        makeCard("notes", { kind: "md", content: `# Notes\n\n${long}` }),
+        makeCard("hero", { title: "Hero", content: "<main>hello</main>" }),
+      ],
+    });
+    const notes = await call(base, "/v1/cards/notes/markdown");
+    expect(notes.status).toBe(200);
+    expect(notes.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    expect(notes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await notes.text()).toBe(`# Notes\n\n${long}\n`);
+    expect(await (await call(base, "/v1/cards/hero/markdown")).text()).toBe(
+      `## Hero\n\n[Open live card](${SANDBOX_ORIGIN}/s/hero)\n\n> hello\n`,
+    );
+    const missing = await call(base, "/v1/cards/nope/markdown");
+    expect(missing.status).toBe(404);
+    expect(await bodyAs<ErrorBody>(missing)).toMatchObject({ error: { message: "card nope not found" } });
+    expect((await call(base, "/v1/cards/Bad%20Id/markdown")).status).toBe(400);
+    expect((await call(base, "/v1/cards/hero/markdown", { method: "POST" })).status).toBe(404);
+  });
+
   it("serves raw content, PNGs, history, and validates ids", async () => {
     const { base } = await harness({ cards: [makeCard("hero", { content: "y".repeat(9_000) })] });
     expect(await body(await call(base, "/v1/cards/hero"))).toMatchObject({ truncated: true });
@@ -1362,10 +1385,18 @@ describe("adapters/http/server assets and static UI", () => {
     const { base, desk } = await harness({ webDistDir });
     const index = await call(base, "/");
     expect(index.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const frameHeaders = (res: Response): ReadonlyArray<string | null> => [
+      res.headers.get("content-security-policy"),
+      res.headers.get("x-frame-options"),
+    ];
+    expect(frameHeaders(index)).toEqual(["frame-ancestors 'self'", "SAMEORIGIN"]);
     expect(await index.text()).toContain("<title>Draugh</title>");
     const etag = index.headers.get("etag");
     expect(etag).toMatch(/^W\/"/);
-    expect((await call(base, "/", { headers: { "if-none-match": etag ?? "" } })).status).toBe(304);
+    const cached = await call(base, "/", { headers: { "if-none-match": etag ?? "" } });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get("etag")).toBe(etag);
+    expect(frameHeaders(cached)).toEqual(["frame-ancestors 'self'", "SAMEORIGIN"]);
     expect(await (await call(base, "/assets/app.js")).text()).toBe("console.log(1)");
     expect((await call(base, "/assets/missing.js")).status).toBe(404);
     expect((await call(base, "/", { method: "POST" })).status).toBe(404);
@@ -1435,13 +1466,21 @@ describe("adapters/http/server workspace and boards", () => {
     const since = await bodyAs<BoardBody>(await call(base, "/v1/board?board=retry-flow&since=0"));
     expect(since.cards).toHaveLength(2);
     expect((await call(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
+    await call(base, "/v1/cards/sketch?board=retry-flow", {
+      method: "PUT",
+      headers: { "if-none-match": "*", "idempotency-key": "k-sketch" },
+      json: { kind: "html", title: "Sketch", content: "<p>draft</p>" },
+    });
+    expect(await (await call(base, "/v1/cards/sketch/markdown?board=retry-flow")).text()).toBe(
+      `## Sketch\n\n[Open live card](${SANDBOX_ORIGIN}/s/sketch?board=retry-flow)\n\n> draft\n`,
+    );
     expect((await call(base, "/v1/cards/plan")).status).toBe(404);
     expect((await call(base, "/v1/board?board=nope")).status).toBe(404);
     expect((await call(base, "/v1/board", { headers: { "x-desk-board": "Bad Id" } })).status).toBe(404);
     expect(await body(await call(base, "/v1/workspace"))).toMatchObject({
       boards: [
         { id: "main", cardCount: 1 },
-        { id: "retry-flow", cardCount: 2 },
+        { id: "retry-flow", cardCount: 3 },
       ],
     });
   });

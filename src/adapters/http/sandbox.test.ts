@@ -10,6 +10,7 @@ import {
   ARROW_DEFS,
   CDN_ALLOWLIST,
   HTML_KIT_CSS,
+  MAX_PROMPT_CHARS,
   OSCILLATION_WINDOW_MS,
   PALETTE_TOKENS,
   TRAILING_MEASURE_MS,
@@ -41,6 +42,7 @@ describe("adapters/http/sandbox sandboxCsp", () => {
     expect(directives.get("media-src")).toBe(`https: ${MAIN_ORIGIN} data: blob:`);
     expect(directives.get("connect-src")).toBe("'none'");
     expect(directives.get("frame-src")).toBe("https: http:");
+    expect(directives.get("sandbox")).toBe("allow-scripts");
     expect(CDN_ALLOWLIST).toEqual([
       "https://cdnjs.cloudflare.com",
       "https://esm.sh",
@@ -656,6 +658,35 @@ describe("adapters/http/sandbox bridge", () => {
       { cardId: "hero", type: "desk:copy", text: "hello" },
     ]);
   });
+
+  it("exposes sendPrompt as a cleaned, bounded desk:send-prompt message and drops empty prompts", () => {
+    vi.useFakeTimers();
+    const bridge = runBridge(cid("hero"));
+    const desk = bridge.window["desk"];
+    const sendPrompt = bridge.window["sendPrompt"];
+    if (typeof sendPrompt !== "function") throw new Error("bridge did not install window.sendPrompt");
+    if (typeof desk !== "object" || desk === null || !("sendPrompt" in desk)) {
+      throw new Error("bridge did not install window.desk.sendPrompt");
+    }
+    expect(desk.sendPrompt).toBe(sendPrompt);
+    const sent = (): ReadonlyArray<unknown> =>
+      bridge.messages.filter((m) => m["type"] === "desk:send-prompt").map((m) => m["text"]);
+    sendPrompt("  Go deeper\u0000 on\u0007 B\u007f\u001f\n\tnext line\r  ");
+    expect(bridge.messages.at(-1)).toEqual({
+      cardId: "hero",
+      type: "desk:send-prompt",
+      text: "Go deeper on B\n\tnext line",
+    });
+    sendPrompt(42);
+    expect(sent().at(-1)).toBe("42");
+    expect(MAX_PROMPT_CHARS).toBe(4000);
+    sendPrompt(`  ${"x".repeat(MAX_PROMPT_CHARS)}y`);
+    expect(sent().at(-1)).toBe("x".repeat(MAX_PROMPT_CHARS));
+    const before = sent().length;
+    sendPrompt(" \n\u0000 ");
+    sendPrompt("");
+    expect(sent()).toHaveLength(before);
+  });
 });
 
 const listening: Array<Server> = [];
@@ -688,6 +719,7 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     const res = await fetch(`${base}/s/hero?palette=black&rev=3`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-security-policy")).toBe(sandboxCsp(MAIN_ORIGIN));
+    expect(res.headers.get("content-security-policy")).toContain("; sandbox allow-scripts");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
     const html = await res.text();

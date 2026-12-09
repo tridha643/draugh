@@ -60,6 +60,8 @@ const MarkText = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEX
 const IdempotencyKey = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
 const PageLimit = Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 50 })));
 const CommitSha = Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{7,64}$/)));
+/** Guards a commit SHA from an untrusted URL before it reaches git. */
+export const isCommitSha = Schema.is(CommitSha);
 const InstancePart = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,31}$/)));
 
 export const BoardSnapshotQuery = Schema.Struct({ since: Schema.optionalKey(Seq) });
@@ -552,6 +554,8 @@ export interface DeskApiHandlers {
   readonly putCard: (id: CardId, req: PutCardRequest, caller: Caller) => Promise<CardWriteView>;
   readonly patchCardFrame: (id: CardId, req: PatchFrameRequest, caller: Caller) => Promise<CardWriteView | null>;
   readonly cardHistory: (id: CardId, query: CardHistoryQuery) => Promise<ReadonlyArray<CardRevision> | null>;
+  /** The card's content as of commit `sha`; `null` when the card or that revision is unknown. */
+  readonly cardContentAt: (id: CardId, sha: string) => Promise<string | null>;
   readonly revertCard: (req: RevertCardRequest, caller: Caller) => Promise<CardWriteView>;
   /** Human-only. */
   readonly deleteCard: (id: CardId, caller: Caller) => Promise<DeleteCardResponse>;
@@ -695,6 +699,9 @@ export const openApiDocument = (): OpenApiSpec => ({
     },
     "/v1/cards/{id}/frame": { patch: op("write", "Partial frame and lineage edge update") },
     "/v1/cards/{id}/history": { get: op("read", "Git revisions with commit SHAs and timestamps") },
+    "/v1/cards/{id}/markdown": {
+      get: op("read", "Card flattened to portable Markdown (text/markdown); html cards link to their live render"),
+    },
     "/v1/cards/revert": { post: op("write", "Idempotent revert of a card to a prior commit") },
     "/v1/cards/{id}/fork": { post: op("write", "Fork a card into a sibling variant with a lineage edge") },
     "/v1/edges": {
@@ -760,13 +767,15 @@ ${UNTRUSTED_CONTENT_FENCE}
 - GET /v1/marks?status=open&since=<seq> between turns, or GET /v1/marks?wait=30 to block until new human marks arrive; GET /v1/marks/{id}/crop.png to see the markup.
 - GET /guide before you author any card or lay out a board. Card budget: open with 1-3 cards, keep a board <= 6, and condense info with visual aids (canvas diagrams, compact HTML visuals, flowcharts, short tables) rather than prose walls; at 7+ revise or merge an existing card, draw on the canvas, or POST /v1/boards for a separate topic.
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
+- GET /v1/cards/{id}/markdown returns the card as portable Markdown (md as written, diff and shader fenced, image and x-post flattened, html as a link to its live render plus a text summary).
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards (GET /v1/kits lists them). Optional meta render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: "unified" | "split"}.
 - Kinds: html, md, diff (unified patch or JSON {files:[{filename,before,after,language?}]}), code (source text), terminal (raw output with ANSI colors), json (any JSON value, shown as a collapsible tree), image (JSON {url, alt, caption?}), x-post, shader.
   - 409 conflict: re-read the card and retry with the current baseVersion.
 - Card sizing (GET /guide has the full guide): omit frame.h to auto-fit height (md 560px wide, 140-880px; diff 680px wide, 140-760px; html 640px wide, 160-1400px; code 640px wide, 96-900px; terminal 680px wide, 96-760px; json 560px wide, 96-880px). Keep HTML in normal flow (no position: fixed, no vh heights on auto-sized cards).
 - Responses to writes, placements, reverts, and acks carry userFeedback[]: new human marks, delivered once (never agent notes).
 - POST /v1/assets accepts raw bytes or a JSON { contentType, dataBase64, filename } envelope: PNG, JPEG, GIF, WebP, AVIF images (<= 16 MiB), MP4, WebM, MOV videos (<= 64 MiB), and SVG, JSON, NDJSON, text, CSV, PDF files (<= 16 MiB, served as sandboxed attachments). It returns { id, url, contentType, bytes, sha256 }; ids are content-addressed, and a 512 MiB workspace budget evicts unreferenced assets first. Embed images in image/md/html cards and videos in html cards with <video src="/a/..." controls playsinline> (sandbox rewrites /a/ URLs and /a/{id} serves HTTP byte ranges).
-- POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks.
+- POST /v1/marks/{id}/reply with status seen | working | addressed. Only humans resolve marks. Marks carry replies[], the whole reply thread.
+- HTML cards can call sendPrompt(text): the human confirms it, and it arrives as a mark on that card whose text starts with "Prompt from card".
 
 ## Agent notes and annotations
 - POST /v1/marks {text, target?:{ref:{kind,id}}, anchor?, tone?} leaves a cobalt agent sticky note (authorKind "agent"); pinned without anchor, the server places it beside the target clear of cards, shapes, and notes. PATCH /v1/marks/{id} and POST /v1/marks/{id}/resolve work only on your own notes; human marks return 403.
@@ -1071,12 +1080,20 @@ an asset you uploaded to this server (\`/a/<id>\`).
 
 ## Interactivity
 
-Two globals are injected into every html card (also available on \`window.desk\`):
+Three globals are injected into every html card (also available on \`window.desk\`):
 
 - \`openLink(url)\` — asks the host to open an external link. Plain \`<a href>\` clicks are routed
   through this automatically.
 - \`copyToClipboard(text)\` — copies \`text\` via the trusted host (since the sandbox iframe has an
   opaque origin).
+- \`sendPrompt(text)\` — hands \`text\` (up to 4000 chars) back to you as feedback. Wire it to a
+  button, e.g. \`<button onclick="sendPrompt('Go deeper on option B')">Go deeper</button>\`. The
+  human sees the text and confirms before anything is sent; a confirmed prompt becomes a mark
+  pinned to the card whose text starts with \`Prompt from card\`, and reaches you through
+  \`userFeedback[]\` and \`list_marks\` like any other mark. Call it only from a user gesture: a
+  declined prompt mutes the card's prompts for a while.
+
+\`openLink\` also asks the human to confirm the destination before a new tab opens.
 
 ## Style
 

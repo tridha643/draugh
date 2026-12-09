@@ -138,10 +138,13 @@ export interface MarkTargetRef {
   readonly id: string;
 }
 
-/** Most recent non-empty agent reply on a mark, shown below the note text. */
+/** One non-empty reply in a mark's thread, shown below the note text. */
 export interface MarkReply {
   readonly instance: string;
   readonly body: string;
+  /** The `seen | working | addressed` ack the reply carried. */
+  readonly status?: string;
+  readonly at?: string;
 }
 
 export interface Mark {
@@ -155,7 +158,8 @@ export interface Mark {
   readonly note?: MarkNoteData;
   /** Stable React key that survives the local → server id swap, so a focused note never remounts. */
   readonly clientKey?: string;
-  readonly reply?: MarkReply;
+  /** Every non-empty reply, oldest first. */
+  readonly replies?: readonly MarkReply[];
   readonly element?: MarkElement;
   /** `agent` for a cobalt agent sticky note; absent means the human's own mark. */
   readonly authorKind?: "agent";

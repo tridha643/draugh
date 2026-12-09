@@ -288,6 +288,7 @@ const makeGitShape = (state: GitState): GitBoardStoreShape => ({
       const revisions = state.revisions.get(id);
       return revisions === undefined ? null : revisions.toReversed().slice(0, limit).map(toCardRevision);
     }),
+  contentAt: (id, sha) => Effect.sync(() => state.revisions.get(id)?.find((r) => r.sha === sha)?.card.content ?? null),
   revertCard: (input) =>
     Effect.suspend(() => {
       const target = state.revisions.get(input.cardId)?.find((r) => r.sha === input.targetSha);

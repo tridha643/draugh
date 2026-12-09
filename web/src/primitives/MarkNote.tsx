@@ -24,6 +24,8 @@ interface MarkNoteProps {
   readonly onInput: (id: string, text: string) => void;
   readonly onCommit: (id: string, text: string, via: NoteCommitVia) => void;
   readonly onResolve: (id: string) => void;
+  /** Copies a paste block (mark, card, element, note text) the human can hand straight to an agent. */
+  readonly onCopyForAgent: (id: string) => void;
   /** Header press: drag to move, release in place to select. */
   readonly onHeadPointerDown: (id: string, e: ReactPointerEvent<HTMLDivElement>) => void;
   /** Edge or corner handle press: drag resizes the note in world units. */
@@ -51,6 +53,7 @@ export const MarkNote = memo(function MarkNote({
   onInput,
   onCommit,
   onResolve,
+  onCopyForAgent,
   onHeadPointerDown,
   onResizePointerDown,
 }: MarkNoteProps): ReactElement | null {
@@ -107,6 +110,16 @@ export const MarkNote = memo(function MarkNote({
           )}
           <button
             type="button"
+            className="mark-note__resolve mark-note__copy"
+            title="Copy for agent"
+            aria-label={`Copy ${mark.label} for agent`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => onCopyForAgent(mark.id)}
+          >
+            <Icon name="copy" size={14} />
+          </button>
+          <button
+            type="button"
             className="mark-note__resolve"
             title={mark.status === "addressed" ? "Accept & resolve mark" : "Resolve mark"}
             aria-label={`Resolve ${mark.label}`}
@@ -138,10 +151,17 @@ export const MarkNote = memo(function MarkNote({
             else e.currentTarget.blur();
           }}
         />
-        {mark.reply && (
-          <div className="mark-note__reply">
-            <span className="mark-note__reply-by">{mark.reply.instance}</span>
-            <p className="mark-note__reply-body">{mark.reply.body}</p>
+        {mark.replies && (
+          <div className="mark-note__thread" role="log" aria-label={`${mark.label} replies`}>
+            {mark.replies.map((reply, i) => (
+              <div key={`${reply.at ?? ""}:${i}`} className="mark-note__reply">
+                <span className="mark-note__reply-by">
+                  {reply.instance}
+                  {reply.status && <span className="mark-note__reply-status"> · {reply.status}</span>}
+                </span>
+                <p className="mark-note__reply-body">{reply.body}</p>
+              </div>
+            ))}
           </div>
         )}
       </div>

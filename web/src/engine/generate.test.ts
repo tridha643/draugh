@@ -85,7 +85,7 @@ describe("web embed", () => {
     expect(html).toContain("<span>example.com</span>");
     expect(html).toContain('<iframe src="https://www.example.com/p?q=%22%3Cx%3E%22" title="example.com"');
     expect(html).toContain("allowfullscreen");
-    expect(html).toContain("data-desk-open>Open ↗</a>");
+    expect(html).toContain('target="_blank" rel="noopener noreferrer" data-desk-open>Open ↗</a>');
     expect(html).toContain("height: 28px");
     expect(html).not.toContain('"<x>"');
     expect(html).not.toMatch(/#[0-9a-f]{3,6}\b/i);

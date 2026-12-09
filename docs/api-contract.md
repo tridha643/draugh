@@ -66,7 +66,7 @@ Domain records never serialize raw over HTTP or MCP. Every endpoint projects thr
 1. **`cardWriteView(card, userFeedback?)`** — returned by `write_card`, `place_card`, `revert_card`, `ingest_x_posts`, `send_test_card`. Includes `{ id, kind, url, baseVersion, rev, seq, frame, userFeedback? }` and **never echoes the uploaded HTML/code body** back into the agent's context.
 2. **`boardListView(board)`** — returned by `GET /v1/board` and `board_snapshot`. Metadata, frames, lineage edges, and open mark counts only; **drops sandboxed HTML bodies** because the browser's `/s/:id` iframe fetches its own bytes.
 3. **`mcpCardDetailView(card, opts)`** — returned by `read_card`. Caps text content at `PART_TEXT_CAP = 8_000` chars (returning `{ truncated: true, totalBytes, rawUrl }` when exceeded) unless the caller explicitly sets `raw: true`, preventing a single large card from blowing out an agent's context window.
-4. **`markSummaryView(mark)`** — used by `list_marks` and piggybacked `userFeedback[]`. Bounds `text` to `MAX_MARK_TEXT` and returns compact target/anchor coordinates + `cropUrl`.
+4. **`markSummaryView(mark)`** — used by `list_marks` and piggybacked `userFeedback[]`. Bounds `text` to `MAX_MARK_TEXT` and returns compact target/anchor coordinates + `cropUrl`. Replies with body text arrive as `replies[]` (oldest first, each `{ instance, status, body, at }`, bodies bounded to `MAX_MARK_TEXT`) and the newest again as `latestReply`; both keys are absent when no reply carries text.
 
 ### B. Delivered-Once Feedback Piggybacking (`userFeedback[]`)
 - Each enrolled agent `instance` (`codex@vps-1`, `claude@mac`, etc.) tracks a `lastDeliveredMarkSeq` watermark.
@@ -93,9 +93,12 @@ Domain records never serialize raw over HTTP or MCP. Every endpoint projects thr
 
 ### D. Sandboxed `/s/:id` Iframe Contract (`src/adapters/http/sandbox.ts`)
 - Served on isolated sandbox origin/port (`:4243`) inside `<iframe sandbox="allow-scripts">` (never `allow-same-origin`).
+- `/s/:id?rev=<commit sha>` serves the card's bytes at that commit (a SHA from `GET /v1/cards/:id/history`), so the board can preview `v1..vN` in place; an unknown or malformed `rev` is a `404`.
+- The `/s/:id` response's own CSP carries `sandbox allow-scripts`, so a card opened directly in a tab is as isolated as it is inside the board's iframe.
 - Explicit `Content-Security-Policy` with a curated `CDN_ALLOWLIST` + Desk's main origin in `img-src` / `media-src` so uploaded `/a/:id` assets load inside opaque-origin iframes while blocking arbitrary exfiltration.
 - Injects active palette CSS variables (`Light` / `Black` / `Night`), shared SVG `<defs>` (`#arrow` marker), and a lightweight `BRIDGE_JS`:
-  - `openLink` / `copyToClipboard` via `postMessage`
+  - `openLink` / `copyToClipboard` via `postMessage`; the web UI accepts only `http(s)` links and asks the human to confirm the destination before a tab opens
+  - `sendPrompt(text)` (also `window.desk.sendPrompt`) posts `{ type: "desk:send-prompt", text }` with control characters dropped and the text capped at 4000 chars. Card scripts are untrusted, so the web UI shows the text in a confirm dialog; a confirmed prompt becomes a human-authored mark pinned to the source card (`POST /v1/marks`) whose text starts with `Prompt from card`, and reaches agents through `userFeedback[]` and `list_marks`. A decline mutes that card's prompts for 30s.
   - **Oscillation-guarded `ResizeObserver`:** detects `A ↔ B` 2-cycle height flips within `250ms` (classic scrollbar reflow thrash), freezes to `max(A, B)` until layout settles, plus a `350ms` trailing measure.
 
 ### E. On-Demand Guide & Prompt-Injection Fence
@@ -125,6 +128,7 @@ export interface DeskApiHandlers {
   readonly putCard: (id: CardId, req: PutCardRequest, caller: Caller) => Promise<CardWriteView>;
   readonly patchCardFrame: (id: CardId, req: PatchFrameRequest, caller: Caller) => Promise<CardWriteView | null>;
   readonly cardHistory: (id: CardId) => Promise<ReadonlyArray<CardRevision> | null>;
+  readonly cardContentAt: (id: CardId, sha: string) => Promise<string | null>;
   readonly revertCard: (req: RevertCardRequest, caller: Caller) => Promise<CardWriteView>;
   readonly ingestX: (req: IngestXRequest, caller: Caller) => Promise<IngestXResponse>;
   readonly listMarks: (query: ListMarksQuery, caller: Caller) => Promise<MarkPage>;
@@ -176,6 +180,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `PUT /v1/cards/:id` | `write` | Requires `If-Match` (or `If-None-Match: *`) + `Idempotency-Key` (optional HTML `kits: ["issues" \| "slides"]`, optional render hints `meta`) → git commit → returns `cardWriteView` + piggybacked `userFeedback[]` |
 | `PATCH /v1/cards/:id/frame` | `write` | Partial layout update (`x, y, w, h, status, edges`) pushed via SSE + returns `cardWriteView` + `userFeedback[]` |
 | `GET /v1/cards/:id/history` | `read` | Git revisions (`v1`, `v2`, `v3`) with commit SHAs & timestamps |
+| `GET /v1/cards/:id/markdown` | `read` | The full card as portable Markdown (`text/markdown; charset=utf-8`): `md` as written, `diff` and `shader` fenced, `image` as `![alt](/a/...)`, `x-post` as byline, text, quote, article, thread, and media, `html` as a link to its live `/s/:id` render plus a text summary |
 | `POST /v1/cards/revert` | `write` | Idempotent revert `{ cardId, targetSha }` with `Idempotency-Key` + piggybacked `userFeedback[]` |
 | `POST /v1/ingest/x` | `ingest` | Hydrate `x.com` status/article/thread via FxTwitter v2 + fallbacks, cache `.board/cards/<id>.x.json`, place card |
 | `GET /v1/marks?status=open&since=<seq>&authorKind=` | `read` | Open marks (`authorKind: human` red pen, `agent` cobalt notes), targets, anchors, `seenBy`, `replies`, `nextSeq` |
@@ -190,7 +195,8 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 | `POST /v1/webhooks` · `DELETE /v1/webhooks/:id` | `webhooks` | Register/remove tailnet-only HMAC-SHA256 webhook for `mark.created` |
 | `POST /v1/assets` | `write` | Raw bytes with their own `Content-Type`, or `application/json` `{ contentType?, dataBase64, filename? }`; `201 { id, url: "/a/<id>.<ext>", contentType, bytes, sha256 }` (a JSON body without `dataBase64` is stored as a JSON asset) |
 | `GET /a/:id` | `read` | Uploaded asset serving (raster images and videos `inline` with byte ranges; SVG, JSON, NDJSON, text, CSV, PDF forced `attachment` + `nosniff` + sandbox CSP) |
-| `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST`, palette CSS, oscillation-guarded bridge) |
+| `GET /s/:id` *(port `:4243` / CSP)* | Sandbox | Isolated artifact iframe (`sandbox="allow-scripts"`, explicit CSP + `CDN_ALLOWLIST` + `sandbox allow-scripts`, palette CSS, oscillation-guarded bridge) |
+| `GET /` · `GET /assets/*` | Tailnet | Built web UI, sent with `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` so another origin cannot frame it |
 
 ---
 

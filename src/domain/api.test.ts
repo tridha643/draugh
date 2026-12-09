@@ -24,6 +24,7 @@ import {
   RegisterWebhookRequest,
   RestoreBoardRequest,
   RevertCardRequest,
+  isCommitSha,
   RevokeRequest,
   SetPaletteRequest,
   WEBHOOK_EVENTS,
@@ -45,6 +46,7 @@ const HANDLER_NAMES = [
   "putCard",
   "patchCardFrame",
   "cardHistory",
+  "cardContentAt",
   "revertCard",
   "deleteCard",
   "ingestX",
@@ -129,7 +131,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(33);
+    expect(new Set(HANDLER_NAMES).size).toBe(34);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -199,6 +201,7 @@ describe("domain/api", () => {
 
     const revert = { cardId: "hero", targetSha: "abc1234", idempotencyKey: "r1" };
     expect(Schema.decodeUnknownSync(RevertCardRequest)(revert)).toEqual(revert);
+    expect([isCommitSha("abc1234"), isCommitSha("abc"), isCommitSha("HEAD~1")]).toEqual([true, false, false]);
     expect(() => Schema.decodeUnknownSync(RevertCardRequest)({ ...revert, targetSha: "abc" })).toThrow();
     expect(() => Schema.decodeUnknownSync(RevertCardRequest)({ ...revert, targetSha: "ABC1234" })).toThrow();
     expect(() => Schema.decodeUnknownSync(RevertCardRequest)({ ...revert, targetSha: "zabc1234" })).toThrow();
@@ -370,6 +373,7 @@ describe("domain/api", () => {
       "DELETE /v1/cards/{id} human",
       "PATCH /v1/cards/{id}/frame write",
       "GET /v1/cards/{id}/history read",
+      "GET /v1/cards/{id}/markdown read",
       "POST /v1/cards/revert write",
       "POST /v1/cards/{id}/fork write",
       "POST /v1/edges write",
@@ -405,6 +409,8 @@ describe("domain/api", () => {
     expect(LLMS_TXT_CONTENT).toContain("If-Match");
     expect(LLMS_TXT_CONTENT).toContain("userFeedback[]");
     expect(LLMS_TXT_CONTENT).toContain("Only humans resolve marks");
+    expect(LLMS_TXT_CONTENT).toContain("GET /v1/cards/{id}/markdown");
+    expect(LLMS_TXT_CONTENT).toContain("sendPrompt(text)");
   });
 
   it("ships the Sideshow design guide extended with Draugh's spatial and canvas additions", () => {
@@ -424,6 +430,8 @@ describe("domain/api", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Freeform Excalidraw canvas drawing");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("mutate_canvas");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("startBinding");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("- `sendPrompt(text)`");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("Prompt from card");
     expect(DESIGN_GUIDE_MARKDOWN).not.toContain("ds:validate");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Agent notes, callouts, and highlights (no pixel math)");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("fitPadding");

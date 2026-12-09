@@ -229,17 +229,13 @@ const close = (server: Server): Promise<void> =>
     server.close(() => done());
   });
 
-/** Serves the latest bytes when `rev` is omitted or matches the current revision number or head commit SHA. */
-const matchesCurrentRev = async (
+/** The latest bytes when `rev` is omitted or is the current revision number; otherwise the bytes at commit `rev`. */
+const contentAtRev = (
   handlers: DeskApiHandlers,
-  id: CardId,
-  cardRev: number,
+  card: { readonly id: CardId; readonly rev: number; readonly content: string },
   rev: string | null,
-): Promise<boolean> => {
-  if (rev === null || rev === String(cardRev)) return true;
-  const history = await handlers.cardHistory(id, { limit: 1 });
-  return history !== null && history[0]?.sha === rev;
-};
+): Promise<string | null> =>
+  rev === null || rev === String(card.rev) ? Promise.resolve(card.content) : handlers.cardContentAt(card.id, rev);
 
 /** A board that is unknown or cannot be opened renders as a missing card. */
 const boardHandlers = (workspace: WorkspaceHandlers, board: BoardId): Promise<DeskApiHandlers | null> =>
@@ -254,8 +250,11 @@ const loadSandboxCard = async (
   const handlers = await boardHandlers(workspace, board);
   if (handlers === null) return null;
   const card = await handlers.getCard(id, { raw: true }, SANDBOX_CALLER);
-  if (card === null || !(await matchesCurrentRev(handlers, id, card.rev, rev))) return null;
-  return { id: card.id, kind: card.kind, title: card.title, content: card.content, kits: card.kits, meta: card.meta };
+  if (card === null) return null;
+  const content = await contentAtRev(handlers, card, rev);
+  return content === null
+    ? null
+    : { id: card.id, kind: card.kind, title: card.title, content, kits: card.kits, meta: card.meta };
 };
 
 const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {
