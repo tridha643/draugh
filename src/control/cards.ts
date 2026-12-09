@@ -10,6 +10,7 @@ import type {
   RevertCardRequest,
   SetPaletteRequest,
 } from "../domain/api.ts";
+import { isCommitSha } from "../domain/api.ts";
 import {
   CardId,
   forkCardId,
@@ -114,6 +115,7 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
       frame,
       edges: req.edges,
       kits: req.kits,
+      meta: req.meta,
       message: req.commitMessage ?? `write ${id}`,
       author: caller.instance,
       idempotencyKey: req.idempotencyKey,
@@ -175,6 +177,7 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
       frame: req.frame ?? forkFrame(source),
       edges: [{ from: source.id, to: id }],
       kits: req.kits ?? source.kits,
+      meta: req.meta ?? source.meta,
       message: req.commitMessage ?? `fork ${source.id} -> ${id}`,
       author: caller.instance,
       idempotencyKey: req.idempotencyKey,
@@ -186,6 +189,13 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
 export const getCardHistory = Effect.fn(function* (id: CardId, query: typeof CardHistoryQuery.Type) {
   const store = yield* GitBoardStore;
   return yield* store.history(id, query.limit ?? DEFAULT_HISTORY_LIMIT);
+});
+
+/** `sha` arrives from a sandbox URL, so it is checked before it reaches git. */
+export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
+  if (!isCommitSha(sha)) return null;
+  const store = yield* GitBoardStore;
+  return yield* store.contentAt(id, sha);
 });
 
 export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Type, caller: Caller) {

@@ -1,7 +1,8 @@
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   AckMarkRequest,
+  AnnotateRequest,
   ApproveRequest,
   BoardSnapshotQuery,
   BoardHistoryQuery,
@@ -19,12 +20,14 @@ import {
   LLMS_TXT_CONTENT,
   withOrigin,
   ListMarksQuery,
+  MutateCanvasRequest,
   PatchFrameRequest,
   PutCardRequest,
   ReadCardOpts,
   RegisterWebhookRequest,
   RestoreBoardRequest,
   RevertCardRequest,
+  isCommitSha,
   RevokeRequest,
   SetPaletteRequest,
   WEBHOOK_EVENTS,
@@ -46,6 +49,7 @@ const HANDLER_NAMES = [
   "putCard",
   "patchCardFrame",
   "cardHistory",
+  "cardContentAt",
   "revertCard",
   "deleteCard",
   "ingestX",
@@ -67,15 +71,70 @@ const HANDLER_NAMES = [
   "boardHistory",
   "restoreBoard",
   "mutateCanvas",
+  "annotate",
   "readAnnotations",
+  "waitForFeedback",
 ] as const satisfies ReadonlyArray<keyof DeskApiHandlers>;
 const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)[number]> extends never ? true : false =
   true;
 
+describe("domain/api agent notes and annotations", () => {
+  const decodes = (schema: Schema.Decoder<unknown>, value: unknown) =>
+    Result.isSuccess(Schema.decodeUnknownResult(schema)(value));
+
+  it("accepts a ref-only pin, a floor anchor, or nothing on CreateMarkRequest", () => {
+    const pin = { text: "n", target: { ref: { kind: "shape", id: "s1" } } };
+    expect(Schema.decodeUnknownSync(CreateMarkRequest)(pin)).toEqual(pin);
+    expect(decodes(CreateMarkRequest, { text: "n", anchor: { x: 1, y: 2 } })).toBe(true);
+    expect(decodes(CreateMarkRequest, { text: "n" })).toBe(true);
+    expect(decodes(CreateMarkRequest, { text: "n", target: { ref: { kind: "nope", id: "x" } } })).toBe(false);
+    expect(decodes(ListMarksQuery, { authorKind: "agent" })).toBe(true);
+    expect(decodes(ListMarksQuery, { authorKind: "robot" })).toBe(false);
+  });
+
+  it("bounds callout text, highlight targets, padding, and annotation ids", () => {
+    const callout = { kind: "callout", target: { kind: "card", id: "a" }, text: "t" };
+    expect(decodes(AnnotateRequest, callout)).toBe(true);
+    expect(decodes(AnnotateRequest, { ...callout, text: "" })).toBe(false);
+    expect(decodes(AnnotateRequest, { ...callout, text: "t".repeat(500) })).toBe(true);
+    expect(decodes(AnnotateRequest, { ...callout, text: "t".repeat(501) })).toBe(false);
+    expect(decodes(AnnotateRequest, { ...callout, side: "left", style: "box" })).toBe(true);
+    expect(decodes(AnnotateRequest, { ...callout, side: "middle" })).toBe(false);
+    expect(decodes(AnnotateRequest, { ...callout, id: `A${"b".repeat(63)}` })).toBe(true);
+    expect(decodes(AnnotateRequest, { ...callout, id: "b".repeat(65) })).toBe(false);
+    expect(decodes(AnnotateRequest, { ...callout, id: "-x" })).toBe(false);
+    const section = { kind: "section", cardId: "a", selector: "#chart" };
+    expect(decodes(AnnotateRequest, { ...callout, target: section })).toBe(true);
+    expect(decodes(AnnotateRequest, { ...callout, target: { ...section, cardId: "Bad Id" } })).toBe(false);
+    const ref = { kind: "frame", id: "f1" };
+    const highlight = { kind: "highlight", targets: [ref] };
+    expect(decodes(AnnotateRequest, highlight)).toBe(true);
+    expect(decodes(AnnotateRequest, { ...highlight, targets: [] })).toBe(false);
+    expect(decodes(AnnotateRequest, { ...highlight, targets: Array.from({ length: 50 }, () => ref) })).toBe(true);
+    expect(decodes(AnnotateRequest, { ...highlight, targets: Array.from({ length: 51 }, () => ref) })).toBe(false);
+    for (const padding of [0, 200]) expect(decodes(AnnotateRequest, { ...highlight, padding })).toBe(true);
+    for (const padding of [-1, 201]) expect(decodes(AnnotateRequest, { ...highlight, padding })).toBe(false);
+    expect(decodes(AnnotateRequest, { ...highlight, shape: "ellipse", title: "Scope" })).toBe(true);
+    expect(decodes(AnnotateRequest, { ...highlight, shape: "star" })).toBe(false);
+  });
+
+  it("bounds fitPadding and accepts a cardId patch", () => {
+    const anchor = { selector: "h1", offsetX: 0, offsetY: 0, fallbackDocX: 0, fallbackDocY: 0 };
+    const shape = { kind: "rect", x1: 0, y1: 0, x2: 1, y2: 1 };
+    const withFit = (fitPadding: number) => ({
+      upsertShapes: [{ ...shape, sectionAnchor: { ...anchor, fitPadding } }],
+    });
+    for (const fit of [0, 200]) expect(decodes(MutateCanvasRequest, withFit(fit))).toBe(true);
+    for (const fit of [-1, 201]) expect(decodes(MutateCanvasRequest, withFit(fit))).toBe(false);
+    expect(decodes(MutateCanvasRequest, { patchShapes: [{ id: "s", cardId: "a" }] })).toBe(true);
+    expect(decodes(MutateCanvasRequest, { patchShapes: [{ id: "s", cardId: null }] })).toBe(true);
+  });
+});
+
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(31);
+    expect(new Set(HANDLER_NAMES).size).toBe(34);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -113,6 +172,10 @@ describe("domain/api", () => {
       "slides",
     ]);
     expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, kits: ["unknown"] })).toThrow();
+    expect(Schema.decodeUnknownSync(PutCardRequest)({ ...put, kind: "code", meta: { language: "ts" } }).meta).toEqual({
+      language: "ts",
+    });
+    expect(() => Schema.decodeUnknownSync(PutCardRequest)({ ...put, meta: { diffLayout: "stacked" } })).toThrow();
     expect(Schema.decodeUnknownSync(PutCardRequest)({ ...put, baseVersion: baseVersionOf("x") }).baseVersion).toBe(
       baseVersionOf("x"),
     );
@@ -141,6 +204,7 @@ describe("domain/api", () => {
 
     const revert = { cardId: "hero", targetSha: "abc1234", idempotencyKey: "r1" };
     expect(Schema.decodeUnknownSync(RevertCardRequest)(revert)).toEqual(revert);
+    expect([isCommitSha("abc1234"), isCommitSha("abc"), isCommitSha("HEAD~1")]).toEqual([true, false, false]);
     expect(() => Schema.decodeUnknownSync(RevertCardRequest)({ ...revert, targetSha: "abc" })).toThrow();
     expect(() => Schema.decodeUnknownSync(RevertCardRequest)({ ...revert, targetSha: "ABC1234" })).toThrow();
     expect(() => Schema.decodeUnknownSync(RevertCardRequest)({ ...revert, targetSha: "zabc1234" })).toThrow();
@@ -291,6 +355,7 @@ describe("domain/api", () => {
       "POST /auth/approve human",
       "POST /auth/revoke human",
       "GET /v1/openapi.json read",
+      "GET /v1/kits read",
       "POST /v1/test-card write",
       "GET /v1/board read",
       "GET /v1/workspace read",
@@ -303,6 +368,7 @@ describe("domain/api", () => {
       "PUT /v1/palette human",
       "PUT /v1/board/canvas human",
       "PATCH /v1/board/canvas write",
+      "POST /v1/canvas/annotate write",
       "GET /v1/annotations read",
       "GET /v1/board/history read",
       "POST /v1/board/restore human",
@@ -311,6 +377,7 @@ describe("domain/api", () => {
       "DELETE /v1/cards/{id} human",
       "PATCH /v1/cards/{id}/frame write",
       "GET /v1/cards/{id}/history read",
+      "GET /v1/cards/{id}/markdown read",
       "POST /v1/cards/revert write",
       "POST /v1/cards/{id}/fork write",
       "POST /v1/edges write",
@@ -319,11 +386,11 @@ describe("domain/api", () => {
       "POST /v1/viewport/focus read",
       "POST /v1/ingest/x ingest",
       "GET /v1/marks read",
-      "POST /v1/marks human",
-      "PATCH /v1/marks/{id} human",
+      "POST /v1/marks write",
+      "PATCH /v1/marks/{id} write",
       "GET /v1/marks/{id}/crop.png read",
       "POST /v1/marks/{id}/reply write",
-      "POST /v1/marks/{id}/resolve human",
+      "POST /v1/marks/{id}/resolve write",
       "GET /v1/stream read",
       "POST /v1/webhooks webhooks",
       "DELETE /v1/webhooks/{id} webhooks",
@@ -346,6 +413,8 @@ describe("domain/api", () => {
     expect(LLMS_TXT_CONTENT).toContain("If-Match");
     expect(LLMS_TXT_CONTENT).toContain("userFeedback[]");
     expect(LLMS_TXT_CONTENT).toContain("Only humans resolve marks");
+    expect(LLMS_TXT_CONTENT).toContain("GET /v1/cards/{id}/markdown");
+    expect(LLMS_TXT_CONTENT).toContain("sendPrompt(text)");
   });
 
   it("writes every agent doc against the default origin and rewrites each occurrence with withOrigin", () => {
@@ -388,7 +457,14 @@ describe("domain/api", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Freeform Excalidraw canvas drawing");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("mutate_canvas");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("startBinding");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("- `sendPrompt(text)`");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("Prompt from card");
     expect(DESIGN_GUIDE_MARKDOWN).not.toContain("ds:validate");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Agent notes, callouts, and highlights (no pixel math)");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("fitPadding");
+    expect(DESIGN_GUIDE_MARKDOWN).not.toContain("T3 Code");
+    expect(LLMS_TXT_CONTENT).toContain("POST /v1/canvas/annotate");
+    expect(LLMS_TXT_CONTENT).toContain("never agent notes");
     expect(LLMS_TXT_CONTENT).toContain("Card budget");
     expect(LLMS_TXT_CONTENT).not.toContain("design_lint_failed");
   });

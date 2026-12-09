@@ -401,7 +401,7 @@ const TOOLS = [
       const asset = await response.json();
       return [
         text(
-          `Uploaded ${asset.mimeType} asset (${asset.bytes} bytes)\nurl: ${asset.url}\nEmbed it as ![alt](${asset.url}) in an md card, <img src="${asset.url}"> or <video src="${asset.url}" controls playsinline> in an html card, or as an image card with content {"url":"${asset.url}","alt":"..."}.`,
+          `Uploaded ${asset.contentType ?? asset.mimeType} asset (${asset.bytes} bytes)\nurl: ${asset.url}\nEmbed it as ![alt](${asset.url}) in an md card, <img src="${asset.url}"> or <video src="${asset.url}" controls playsinline> in an html card, or as an image card with content {"url":"${asset.url}","alt":"..."}.`,
         ),
       ];
     },

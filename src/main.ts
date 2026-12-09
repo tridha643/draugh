@@ -4,8 +4,10 @@ import { existsSync, readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { hostname } from "node:os";
 import { extname, join, resolve } from "node:path";
-import { Context, Effect, Layer, ManagedRuntime, Option, Schema } from "effect";
+import { text } from "node:stream/consumers";
+import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect";
 import { AuthStoreLayer } from "./adapters/auth/store.ts";
+import { AssetStoreLayer } from "./adapters/fs/assets.ts";
 import { CaptureServiceLayer } from "./adapters/chromium/capture.ts";
 import {
   daemonStatus,
@@ -19,27 +21,32 @@ import { XHydratorLayer } from "./adapters/fxtwitter/client.ts";
 import { GitBoardStoreLayer } from "./adapters/git/store.ts";
 import { WorkspaceStoreLayer } from "./adapters/git/workspace.ts";
 import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
+import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./adapters/http/client.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
-import { runStdioMcp } from "./adapters/mcp/server.ts";
+import { localMcpHandler, runStdioMcp } from "./adapters/mcp/server.ts";
 import { isDeskError } from "./adapters/mcp/tools.ts";
+import { localBoardClient } from "./control/client.ts";
 import { makeAuthHandlers } from "./control/handlers.ts";
 import { makeWorkspaceHandlers } from "./control/workspace.ts";
 import {
   AGENT_SETUP_MARKDOWN,
   AckMarkRequest,
-  DeskEvent,
   IngestXRequest,
   PutCardRequest,
   withOrigin,
   type Caller,
   type DeskApiHandlers,
+  type DeskEvent,
 } from "./domain/api.ts";
 import { InstanceId, SCOPES, Scope, parseCardId, parseMarkId, type CardId, type CardKind } from "./domain/board.ts";
+import { assetAddress } from "./domain/assets.ts";
 import { decodeDeskEnv, type DeskEnv } from "./domain/env.ts";
-import type { BoardListView, MarkSummaryView } from "./domain/views.ts";
-import { DEFAULT_BOARD_ID, type BoardId, type WorkspaceHandlers } from "./domain/workspace.ts";
+import { assetExtensionForMime, assetMimeForFilename } from "./domain/limits.ts";
+import { DEFAULT_BOARD_ID, parseBoardId, type BoardId, type WorkspaceHandlers } from "./domain/workspace.ts";
+import type { AssetStore } from "./ports/assets.ts";
 import type { AuthStore } from "./ports/auth.ts";
 import type { CaptureService } from "./ports/capture.ts";
+import type { BoardClient, CliBoard, CliMark, CliMarkPage } from "./ports/client.ts";
 import { BadRequestError, NotFoundError, toApiErrorEnvelope, type InternalError } from "./ports/errors.ts";
 import type { EventBus } from "./ports/events.ts";
 import type { GitBoardStore } from "./ports/git-store.ts";
@@ -50,21 +57,28 @@ const PROJECT_ROOT = resolve(import.meta.dirname, "..");
 
 const USAGE = `Usage: draugh <command>
   serve [--host <ip>] [--port 4242]       HTTP API + /mcp + web UI, and the /s/:id sandbox
-  mcp                                     Local stdio MCP bridge
+  mcp                                     Stdio MCP: in-process, or forwarded to --url's /mcp
+  version | --version                     CLI version (and the --url server's health)
   daemon install|status|restart|uninstall macOS launchd daemon
   enroll <name@label> --url <draugh-url>  Device-code enrollment against a running Draugh
   setup [--url <draugh-url>]              Print the agent setup snippet for AGENTS.md / CLAUDE.md
   auth list|approve <code>|revoke <inst>  Manage agent grants on the running Draugh [--url] [--scopes a,b]
   test                                    Idempotent welcome card connection check
   guide                                   Print the HTML card design guide
-  board [--json]                          Board snapshot without card bodies
+  board | ls [--json]                     Board snapshot without card bodies
   marks [--open] [--json]                 Human red-pen marks
   read <card-id> [--raw]                  Card content + base version
-  put <card-id> <file> [-m msg]           Write a card [--kind] [--base] [--key]
+  put <card-id> <file|-> [-m msg]         Write a card [--kind] [--title] [--kits a,b] [--base] [--key]
   ingest <x-url-or-id...> [--threads]     Hydrate X posts onto the board
   ack <mark-id> [--commit sha] [msg]      Reply to a mark [--status seen|working|addressed]
-  watch [--since seq] [--marks]           Stream board events as NDJSON; --marks prints one line per new mark
-                                          --url / DRAUGH_URL follows a running Draugh (DRAUGH_TOKEN, DRAUGH_BOARD)`;
+  watch [--since seq] [--compact|--marks] Stream board events as NDJSON, or one line per mark
+  wait [--timeout 30] [--json]            Block until undelivered human marks arrive (delivered once)
+  upload <file> [--type mime]             Upload an asset; prints its content-addressed /a/<id> URL
+  asset-url <file> [--type mime]          The /a/<id> URL a file will get, without uploading
+
+Board commands (board, ls, marks, read, put, ack, watch, wait, upload) talk to a running Draugh when
+--url or DRAUGH_URL is set (with --token / DRAUGH_TOKEN), else open the board directly; --board /
+DRAUGH_BOARD picks the board (default main).`;
 
 // ── argv ─────────────────────────────────────────────────────────────────────
 
@@ -74,7 +88,7 @@ interface ParsedCli {
   readonly pos: ReadonlyArray<string>;
 }
 
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["json", "marks", "open", "raw", "threads"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["compact", "json", "marks", "open", "raw", "threads"]);
 const SHORT_FLAGS: ReadonlyMap<string, string> = new Map([["-m", "message"]]);
 
 const flagKey = (tok: string): string | null =>
@@ -136,7 +150,15 @@ interface ServeUrls {
 /** Every board's handlers; runtime disposal closes the non-main boards' stores and event logs. */
 class DeskWorkspace extends Context.Service<DeskWorkspace, WorkspaceHandlers>()("draugh/main/DeskWorkspace") {}
 
-type DeskServices = GitBoardStore | AuthStore | XHydrator | EventBus | CaptureService | WorkspaceStore | DeskWorkspace;
+type DeskServices =
+  | AssetStore
+  | GitBoardStore
+  | AuthStore
+  | XHydrator
+  | EventBus
+  | CaptureService
+  | WorkspaceStore
+  | DeskWorkspace;
 type DeskRuntime = ManagedRuntime.ManagedRuntime<DeskServices, InternalError>;
 
 const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx["held"]) =>
@@ -152,6 +174,7 @@ const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) =>
     EventBusLayer({ boardDir: env.boardDir, fetchImpl }),
     CaptureServiceLayer({ xProfileDir: env.xProfileDir, assetsDir: join(env.boardDir, "assets") }),
     WorkspaceStoreLayer({ boardDir: env.boardDir, fetchImpl }),
+    AssetStoreLayer(join(env.boardDir, "assets")),
   );
 
 const localCaller = (instance: string, kind: Caller["kind"], scopes: ReadonlyArray<Scope>): Caller => ({
@@ -187,6 +210,10 @@ interface LocalCtx {
   readonly io: CliIo;
 }
 
+interface BoardCtx extends LocalCtx {
+  readonly client: BoardClient;
+}
+
 const printJson = (io: CliIo, value: unknown): number => {
   io.log(JSON.stringify(value, null, 2));
   return 0;
@@ -206,17 +233,13 @@ const close = (server: Server): Promise<void> =>
     server.close(() => done());
   });
 
-/** Serves the latest bytes when `rev` is omitted or matches the current revision number or head commit SHA. */
-const matchesCurrentRev = async (
+/** The latest bytes when `rev` is omitted or is the current revision number; otherwise the bytes at commit `rev`. */
+const contentAtRev = (
   handlers: DeskApiHandlers,
-  id: CardId,
-  cardRev: number,
+  card: { readonly id: CardId; readonly rev: number; readonly content: string },
   rev: string | null,
-): Promise<boolean> => {
-  if (rev === null || rev === String(cardRev)) return true;
-  const history = await handlers.cardHistory(id, { limit: 1 });
-  return history !== null && history[0]?.sha === rev;
-};
+): Promise<string | null> =>
+  rev === null || rev === String(card.rev) ? Promise.resolve(card.content) : handlers.cardContentAt(card.id, rev);
 
 /** A board that is unknown or cannot be opened renders as a missing card. */
 const boardHandlers = (workspace: WorkspaceHandlers, board: BoardId): Promise<DeskApiHandlers | null> =>
@@ -231,8 +254,11 @@ const loadSandboxCard = async (
   const handlers = await boardHandlers(workspace, board);
   if (handlers === null) return null;
   const card = await handlers.getCard(id, { raw: true }, SANDBOX_CALLER);
-  if (card === null || !(await matchesCurrentRev(handlers, id, card.rev, rev))) return null;
-  return { id: card.id, kind: card.kind, content: card.content, kits: card.kits };
+  if (card === null) return null;
+  const content = await contentAtRev(handlers, card, rev);
+  return content === null
+    ? null
+    : { id: card.id, kind: card.kind, title: card.title, content, kits: card.kits, meta: card.meta };
 };
 
 const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {
@@ -240,7 +266,6 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
   const desk = createDeskHttpServer({
     workspace,
     auth: await runtime.runPromise(makeAuthHandlers),
-    assetsDir: join(env.boardDir, "assets"),
     webDistDir: env.webDistDir,
     tailnetOnly: env.tailnetOnly,
     sandboxOrigin: urls.sandbox,
@@ -261,19 +286,22 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
   return 0;
 };
 
-const mcp = async ({ io, workspace }: RuntimeCtx): Promise<number> => {
+const serveStdio = async (io: CliIo, handle: Parameters<typeof runStdioMcp>[0]): Promise<number> => {
   const ended = new Promise<void>((done) => io.stdin.once("end", () => done()));
-  runStdioMcp(workspace, MCP_CALLER, io.stdin, io.stdout);
+  runStdioMcp(handle, io.stdin, io.stdout);
   await ended;
   return 0;
 };
 
+const localMcp = async ({ io, workspace }: RuntimeCtx): Promise<number> =>
+  serveStdio(io, localMcpHandler(workspace, MCP_CALLER));
+
 // ── board commands ───────────────────────────────────────────────────────────
 
-const markLine = (mark: MarkSummaryView): string =>
+const markLine = (mark: typeof CliMark.Type): string =>
   `${mark.id}  ${mark.status}  ${mark.target.cardId ?? "-"}  ${mark.text.replace(/\s+/g, " ")}`;
 
-const boardSummary = (view: BoardListView): ReadonlyArray<string> => [
+const boardSummary = (view: typeof CliBoard.Type): ReadonlyArray<string> => [
   `head ${view.head ?? "(none)"} · seq ${view.seq} · palette ${view.palette}`,
   `cards (${view.cards.length})`,
   ...view.cards.map((card) => `  ${card.id}  ${card.kind}  v${card.rev}  ${card.title}`),
@@ -281,19 +309,26 @@ const boardSummary = (view: BoardListView): ReadonlyArray<string> => [
   ...view.openMarks.map((mark) => `  ${markLine(mark)}`),
 ];
 
-const board = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
-  const view = await handlers.snapshot({}, CLI_CALLER);
+const board = async ({ cli, io, client }: BoardCtx): Promise<number> => {
+  const view = await client.snapshot();
   if (cli.booleans.has("json")) return printJson(io, view);
   io.log(boardSummary(view).join("\n"));
   return 0;
 };
 
-const marks = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
-  const page = await handlers.listMarks({ status: cli.booleans.has("open") ? "open" : "all" }, CLI_CALLER);
+const printMarks = ({ cli, io }: LocalCtx, page: typeof CliMarkPage.Type): number => {
   if (cli.booleans.has("json")) return printJson(io, page);
   io.log([...page.items.map(markLine), `nextSeq ${page.nextSeq}`].join("\n"));
   return 0;
 };
+
+const marks = async (ctx: BoardCtx): Promise<number> =>
+  printMarks(ctx, await ctx.client.listMarks({ status: ctx.cli.booleans.has("open") ? "open" : "all" }));
+
+const DEFAULT_WAIT_SECONDS = 30;
+
+const wait = async (ctx: BoardCtx): Promise<number> =>
+  printMarks(ctx, await ctx.client.waitForFeedback(numFlag(ctx.cli, "timeout") ?? DEFAULT_WAIT_SECONDS));
 
 const requireCardId = (raw: string | undefined): CardId => {
   const id = raw === undefined ? null : parseCardId(raw);
@@ -301,9 +336,9 @@ const requireCardId = (raw: string | undefined): CardId => {
   return id;
 };
 
-const read = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
+const read = async ({ cli, io, client }: BoardCtx): Promise<number> => {
   const id = requireCardId(cli.pos[0]);
-  const card = await handlers.getCard(id, { raw: cli.booleans.has("raw") }, CLI_CALLER);
+  const card = await client.getCard(id, cli.booleans.has("raw"));
   if (card === null) throw new NotFoundError({ message: `Card ${id} not found. Run draugh board to list card ids.` });
   io.log(`X-Desk-Base-Version: ${card.baseVersion}`);
   io.log(card.content);
@@ -322,21 +357,27 @@ const KIND_BY_EXT: ReadonlyMap<string, CardKind> = new Map([
 ]);
 
 /** Without `--base`, writes over the card's current version, or creates it when absent. */
-const currentBase = async (handlers: DeskApiHandlers, id: CardId): Promise<string | null> =>
-  (await handlers.getCard(id, {}, CLI_CALLER))?.baseVersion ?? null;
+const currentBase = async (client: BoardClient, id: CardId): Promise<string | null> =>
+  (await client.getCard(id))?.baseVersion ?? null;
 
-const put = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
+/** `-` reads the card body from stdin. */
+const cardContent = (io: CliIo, file: string): Promise<string> =>
+  file === "-" ? text(io.stdin) : Promise.resolve(readFileSync(file, "utf8"));
+
+const put = async ({ cli, io, client }: BoardCtx): Promise<number> => {
   const id = requireCardId(cli.pos[0]);
   const file = cli.pos[1];
-  if (file === undefined) throw usageError("Usage: draugh put <card-id> <file> [-m msg]");
+  if (file === undefined) throw usageError("Usage: draugh put <card-id> <file|-> [-m msg]");
   const req = Schema.decodeUnknownSync(PutCardRequest)({
     kind: cli.values.get("kind") ?? KIND_BY_EXT.get(extname(file).toLowerCase()) ?? "md",
-    content: readFileSync(file, "utf8"),
-    baseVersion: cli.values.get("base") ?? (await currentBase(handlers, id)),
+    content: await cardContent(io, file),
+    baseVersion: cli.values.get("base") ?? (await currentBase(client, id)),
     idempotencyKey: cli.values.get("key") ?? randomUUID(),
     ...optional("commitMessage", cli.values.get("message")),
+    ...optional("title", cli.values.get("title")),
+    ...optional("kits", cli.values.get("kits")?.split(",")),
   });
-  return printJson(io, await handlers.putCard(id, req, CLI_CALLER));
+  return printJson(io, await client.putCard(id, req));
 };
 
 const ingest = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
@@ -348,7 +389,7 @@ const ingest = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
   return printJson(io, await handlers.ingestX(req, CLI_CALLER));
 };
 
-const ack = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
+const ack = async ({ cli, io, client }: BoardCtx): Promise<number> => {
   const [rawId = "", ...words] = cli.pos;
   const id = parseMarkId(rawId);
   if (id === null) throw usageError(`Not a valid mark id: ${rawId || "(missing)"}`);
@@ -359,32 +400,82 @@ const ack = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
     ...optional("commitSha", commitSha),
     ...optional("body", body === "" ? undefined : body),
   });
-  const res = await handlers.ackMark(id, req, CLI_CALLER);
+  const res = await client.ackMark(id, req);
   if (res === null) throw new NotFoundError({ message: `Mark ${id} not found. Run draugh marks to list mark ids.` });
   return printJson(io, res);
 };
 
 const MARK_NEXT_STEPS = "inspect it with list_marks and get_mark_crop, revise the card, then ack_mark";
 
-/** NDJSON by default; `--marks` keeps one plain line per new human mark, sized for a background monitor notification. */
-const watchLine = (cli: ParsedCli, event: DeskEvent, board: string): string | null => {
-  if (!cli.booleans.has("marks")) return JSON.stringify(event);
+/** One plain line per new human mark, sized for a background monitor notification. */
+const markMonitorLine = (event: DeskEvent, board: string): string | null => {
   if (event.type !== "mark.created") return null;
   const target = event.cardId === null ? "the canvas" : `card ${event.cardId}`;
   return `Draugh mark ${event.markId} on ${target} (board ${board}) by ${event.instance}: ${MARK_NEXT_STEPS}`;
 };
 
-const logWatched = ({ cli, io }: LocalCtx, event: DeskEvent, board: string): void => {
-  const line = watchLine(cli, event, board);
-  if (line !== null) io.log(line);
+/** `#m3 mark.created "Hero" tri@mac: tighten this` for a still-open mark; `null` for every non-mark event. */
+const compactLine = async (client: BoardClient, event: DeskEvent): Promise<string | null> => {
+  if (event.markId === null) return null;
+  const view = await client.snapshot();
+  const mark = view.openMarks.find((open) => open.id === event.markId);
+  if (mark === undefined) return `#${event.markId} ${event.type} by ${event.instance}`;
+  const title = view.cards.find((card) => card.id === mark.target.cardId)?.title ?? "-";
+  return `#${mark.id} ${event.type} ${JSON.stringify(title)} ${mark.author}: ${mark.text.replace(/\s+/g, " ")}`;
 };
 
-const watchLocal = async (ctx: RuntimeCtx): Promise<number> => {
-  for await (const event of ctx.handlers.subscribeEvents(numFlag(ctx.cli, "since") ?? 0, CLI_CALLER)) {
-    logWatched(ctx, event, DEFAULT_BOARD_ID);
-    if (ctx.io.signal.aborted) break;
+const watchSince = async (ctx: BoardCtx): Promise<number> => {
+  const since = numFlag(ctx.cli, "since");
+  if (since !== undefined || !ctx.cli.booleans.has("marks") || remoteUrl(ctx) === null) return since ?? 0;
+  return (await ctx.client.snapshot()).seq;
+};
+
+const formatWatchLine = (
+  cli: ParsedCli,
+  client: BoardClient,
+  event: DeskEvent,
+  board: string,
+): Promise<string | null> => {
+  if (cli.booleans.has("marks")) return Promise.resolve(markMonitorLine(event, board));
+  if (cli.booleans.has("compact")) return compactLine(client, event);
+  return Promise.resolve(JSON.stringify(event));
+};
+
+const watch = async (ctx: BoardCtx): Promise<number> => {
+  const { cli, io, client } = ctx;
+  const board = setting({ cli, io }, "board", "DRAUGH_BOARD") ?? DEFAULT_BOARD_ID;
+  const since = await watchSince(ctx);
+  for await (const event of client.events(since, io.signal)) {
+    const line = await formatWatchLine(cli, client, event, board);
+    if (line !== null) io.log(line);
+    if (io.signal.aborted) break;
   }
   return 0;
+};
+
+/** `--type`, else the file extension's MIME type; `""` lets the server name what it cannot accept. */
+const assetTypeOf = (cli: ParsedCli, file: string): string =>
+  cli.values.get("type") ?? assetMimeForFilename(file) ?? "";
+
+const requireFile = (cli: ParsedCli, usage: string): string => {
+  const file = cli.pos[0];
+  if (file === undefined) throw usageError(usage);
+  return file;
+};
+
+const upload = async ({ cli, io, client }: BoardCtx): Promise<number> => {
+  const file = requireFile(cli, "Usage: draugh upload <file> [--type mime]");
+  return printJson(io, await client.uploadAsset({ contentType: assetTypeOf(cli, file), bytes: readFileSync(file) }));
+};
+
+/** Asset ids hash the bytes, so the URL is known before (or without) uploading. */
+const assetUrl = async (ctx: LocalCtx): Promise<number> => {
+  const file = requireFile(ctx.cli, "Usage: draugh asset-url <file> [--type mime]");
+  const contentType = assetTypeOf(ctx.cli, file);
+  const ext = assetExtensionForMime(contentType);
+  if (ext === null) throw usageError(`unsupported asset type '${contentType}'; pass --type <mime>`);
+  const { id, name, sha256 } = assetAddress(readFileSync(file), ext);
+  return printJson(ctx.io, { id, url: `${remoteUrl(ctx) ?? ""}/a/${name}`, sha256 });
 };
 
 const guide = async ({ io, handlers }: RuntimeCtx): Promise<number> => {
@@ -396,16 +487,6 @@ const sendTestCard = async ({ io, handlers }: RuntimeCtx): Promise<number> =>
   printJson(io, await handlers.sendTestCard(CLI_CALLER));
 
 // ── remote: enroll + auth talk to a running Draugh over HTTP ──────────────────
-
-const ErrorEnvelope = Schema.Struct({ error: Schema.Struct({ code: Schema.String, message: Schema.String }) });
-
-const failureMessage = (status: number, payload: unknown): string => {
-  const envelope = Schema.decodeUnknownOption(ErrorEnvelope)(payload);
-  return Option.match(envelope, {
-    onNone: () => `HTTP ${status}`,
-    onSome: ({ error }) => `${error.code}: ${error.message}`,
-  });
-};
 
 const requestJson = async <S extends Schema.Decoder<unknown>>(
   io: CliIo,
@@ -504,58 +585,6 @@ const setup = async (ctx: LocalCtx): Promise<number> => {
   return 0;
 };
 
-// ── remote watch: follows a running Draugh's SSE stream ───────────────────────
-
-const decodeStreamEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
-const SSE_DATA_PREFIX = "data: ";
-const BoardSeq = Schema.Struct({ seq: Schema.Int });
-
-const remoteGet = async (io: CliIo, url: string): Promise<Response> => {
-  const token = envValue(io, "DRAUGH_TOKEN");
-  const res = await io.fetchImpl(url, {
-    headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
-    signal: io.signal,
-  });
-  if (!res.ok) throw new Error(failureMessage(res.status, await res.json().catch(() => null)));
-  return res;
-};
-
-/** `--marks` without `--since` starts at the board's current seq, so a fresh monitor never replays old marks. */
-const remoteSince = async ({ cli, io }: LocalCtx, boardUrl: string): Promise<number> => {
-  const since = numFlag(cli, "since");
-  if (since !== undefined || !cli.booleans.has("marks")) return since ?? 0;
-  return Schema.decodeUnknownSync(BoardSeq)(await (await remoteGet(io, boardUrl)).json()).seq;
-};
-
-/** Complete lines of a text stream whose chunks split anywhere, as SSE frames do. */
-const streamLines = async function* (body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let tail = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    const text = tail + decoder.decode(value, { stream: true });
-    const complete = text.lastIndexOf("\n") + 1;
-    yield* text.slice(0, complete).split("\n");
-    tail = text.slice(complete);
-  }
-};
-
-/** Returns when the server ends the stream; a monitor re-runs the command to reconnect. */
-const watchRemote = async (ctx: LocalCtx, base: string): Promise<number> => {
-  const board = ctx.cli.values.get("board") ?? envValue(ctx.io, "DRAUGH_BOARD") ?? DEFAULT_BOARD_ID;
-  const scope = `board=${encodeURIComponent(board)}`;
-  const since = await remoteSince(ctx, `${base}/v1/board?${scope}`);
-  const res = await remoteGet(ctx.io, `${base}/v1/stream?${scope}&since=${since}`);
-  if (res.body === null) return 0;
-  for await (const line of streamLines(res.body)) {
-    const event = line.startsWith(SSE_DATA_PREFIX) ? decodeStreamEvent(line.slice(SSE_DATA_PREFIX.length)) : null;
-    if (event !== null && Option.isSome(event)) logWatched(ctx, event.value, board);
-  }
-  return 0;
-};
-
 /** Grants live in the daemon's memory, so `auth` goes through its `/auth/*` routes as the loopback human. */
 const auth = async (ctx: LocalCtx): Promise<number> => {
   const run = AUTH_SUBCOMMANDS.get(ctx.cli.pos[0] ?? "");
@@ -612,10 +641,59 @@ const withRuntime =
     }
   };
 
-/** A separate process only sees a running Draugh's live events over HTTP, so a URL switches `watch` to its stream. */
-const watch = async (ctx: LocalCtx): Promise<number> => {
-  const base = remoteBase(ctx);
-  return base === undefined ? withRuntime(watchLocal)(ctx) : watchRemote(ctx, base);
+// ── remote: board commands, mcp, and version against a running Draugh ───────
+
+/** `--<flag>` wins over its `DRAUGH_*` variable; blank env strings count as unset. */
+const setting = ({ cli, io }: Pick<LocalCtx, "cli" | "io">, flag: string, envKey: string): string | null =>
+  cli.values.get(flag) ?? envValue(io, envKey) ?? null;
+
+const remoteUrl = (ctx: LocalCtx): string | null => setting(ctx, "url", "DRAUGH_URL");
+
+const httpOptions = (ctx: LocalCtx, url: string): HttpClientOptions => ({
+  url,
+  token: setting(ctx, "token", "DRAUGH_TOKEN"),
+  board: setting(ctx, "board", "DRAUGH_BOARD"),
+  fetchImpl: ctx.io.fetchImpl,
+});
+
+const localBoardId = (ctx: LocalCtx): BoardId => {
+  const raw = setting(ctx, "board", "DRAUGH_BOARD");
+  const id = raw === null ? DEFAULT_BOARD_ID : parseBoardId(raw);
+  if (id === null) throw usageError(`Not a valid board id: ${raw}`);
+  return id;
+};
+
+/** Over HTTP when a Draugh URL is configured, so writes reach its live event bus; else straight to the board. */
+const withBoard =
+  (command: (ctx: BoardCtx) => Promise<number>) =>
+  async (ctx: LocalCtx): Promise<number> => {
+    const url = remoteUrl(ctx);
+    if (url !== null) return command({ ...ctx, client: httpBoardClient(httpOptions(ctx, url)) });
+    return withRuntime(async (rt) =>
+      command({
+        ...rt,
+        client: localBoardClient(rt.workspace, await rt.workspace.board(localBoardId(ctx)), CLI_CALLER),
+      }),
+    )(ctx);
+  };
+
+/** Forwarded to `<url>/mcp` so stdio clients share the daemon's SSE stream and `focus_viewport`. */
+const mcp = async (ctx: LocalCtx): Promise<number> => {
+  const url = remoteUrl(ctx);
+  return url === null ? withRuntime(localMcp)(ctx) : serveStdio(ctx.io, forwardMcpLine(httpOptions(ctx, url)));
+};
+
+const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
+const Health = Schema.Struct({ status: Schema.String, seq: Schema.Number });
+
+const version = async (ctx: LocalCtx): Promise<number> => {
+  const pkg = Schema.decodeUnknownSync(PackageJson)(readFileSync(join(PROJECT_ROOT, "package.json"), "utf8"));
+  ctx.io.log(`draugh ${pkg.version}`);
+  const url = remoteUrl(ctx);
+  if (url === null) return 0;
+  const health = await requestJson(ctx.io, Health, `${url.replace(/\/+$/, "")}/health`);
+  ctx.io.log(`server ${url} ${health.status} · seq ${health.seq}`);
+  return 0;
 };
 
 const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Map([
@@ -623,17 +701,23 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
   ["enroll", enroll],
   ["setup", setup],
   ["auth", auth],
+  ["version", version],
+  ["--version", version],
+  ["asset-url", assetUrl],
   ["serve", withRuntime(serve)],
-  ["mcp", withRuntime(mcp)],
+  ["mcp", mcp],
   ["test", withRuntime(sendTestCard)],
   ["guide", withRuntime(guide)],
-  ["board", withRuntime(board)],
-  ["marks", withRuntime(marks)],
-  ["read", withRuntime(read)],
-  ["put", withRuntime(put)],
   ["ingest", withRuntime(ingest)],
-  ["ack", withRuntime(ack)],
-  ["watch", watch],
+  ["board", withBoard(board)],
+  ["ls", withBoard(board)],
+  ["marks", withBoard(marks)],
+  ["read", withBoard(read)],
+  ["put", withBoard(put)],
+  ["ack", withBoard(ack)],
+  ["watch", withBoard(watch)],
+  ["wait", withBoard(wait)],
+  ["upload", withBoard(upload)],
 ]);
 
 const dispatch = async (cmd: string, cli: ParsedCli, io: CliIo): Promise<number> => {

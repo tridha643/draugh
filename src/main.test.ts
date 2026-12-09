@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
+import { baseVersionOf } from "./domain/board.ts";
 import { parseCliArgs, start } from "./main.ts";
 
 const LINT_FAILING_HTML = "<style>h1 { font-weight: 700; }</style><h1>Loud</h1>\n";
@@ -73,7 +74,7 @@ describe("main start", () => {
     expect(help.out).toContain("Usage: draugh <command>");
     const unknown = await cli.run(["frobnicate"]);
     expect(unknown.code).toBe(1);
-    expect(unknown.out).toContain("watch [--since seq] [--marks]");
+    expect(unknown.out).toContain("watch [--since seq] [--compact|--marks]");
     expect(unknown.out).toContain("setup [--url <draugh-url>]");
   });
 
@@ -136,7 +137,7 @@ describe("main start", () => {
     }
     expect(results.map((r) => r.code)).toEqual([1, 1, 1, 1, 1]);
     expect(results[0]?.err).toContain("Not a valid card id: (missing)");
-    expect(results[2]?.err).toContain("Usage: draugh put <card-id> <file>");
+    expect(results[2]?.err).toContain("Usage: draugh put <card-id> <file|-> [-m msg]");
     expect(results[4]?.err).toContain("Not a valid mark id: (missing)");
     const missing = await cli.run(["read", "ghost"]);
     expect(JSON.parse(missing.err)).toMatchObject({ error: { code: "not_found" } });
@@ -249,7 +250,7 @@ describe("main mcp", () => {
     stdin.end();
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(22);
+    expect(byId.get(1)?.tools).toHaveLength(29);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 });
@@ -290,6 +291,22 @@ describe("main serve, enroll, auth, ack, watch", () => {
           headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-kit" },
           body: JSON.stringify({ kind: "html", content: '<ul class="tree"></ul>', kits: ["issues"] }),
         });
+        await fetch(`${api}/v1/cards/note?board=side`, {
+          method: "PUT",
+          headers: { "content-type": "application/json", "idempotency-key": "side-2" },
+          body: JSON.stringify({ kind: "md", content: "# side v2", baseVersion: baseVersionOf("# side note") }),
+        });
+        const history = await (await fetch(`${api}/v1/cards/note/history?board=side`)).text();
+        const [headSha, firstSha] = [...history.matchAll(/"sha":"([0-9a-f]{40})"/g)].map((match) => match[1]);
+        seen["oldRev"] = await (await fetch(`${sandbox}/s/note?board=side&rev=${firstSha}`)).text();
+        seen["headRev"] = await (await fetch(`${sandbox}/s/note?board=side&rev=${headSha}`)).text();
+        seen["unknownSha"] = (await fetch(`${sandbox}/s/note?board=side&rev=deadbeef`)).status;
+        await fetch(`${api}/v1/cards/term?board=side`, {
+          method: "PUT",
+          headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "side-term" },
+          body: JSON.stringify({ kind: "terminal", title: "make all", content: "ok", meta: { cols: 72 } }),
+        });
+        seen["termCard"] = await (await fetch(`${sandbox}/s/term?board=side`)).text();
         seen["sideCard"] = await (await fetch(`${sandbox}/s/note?board=side`)).text();
         seen["kittedCard"] = await (await fetch(`${sandbox}/s/kitted?board=side`)).text();
         seen["sideOnMain"] = (await fetch(`${sandbox}/s/note`)).status;
@@ -338,8 +355,14 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect(seen["ui"]).toContain("<title>Draugh UI</title>");
     expect(seen["sandbox"]).toContain("Draugh is connected");
     expect(seen["staleRev"]).toBe(404);
-    expect(seen["sideCard"]).toContain("side note");
+    expect(seen["oldRev"]).toContain("side note");
+    expect(seen["oldRev"]).not.toContain("side v2");
+    expect(seen["headRev"]).toContain("side v2");
+    expect(seen["unknownSha"]).toBe(404);
+    expect(seen["sideCard"]).toContain("side v2");
     expect(seen["kittedCard"]).toContain('<style id="desk-kits">');
+    expect(seen["termCard"]).toContain('<span class="desk-term__title">make all</span>');
+    expect(seen["termCard"]).toContain('<pre class="desk-term__body" style="width:72ch">');
     expect(seen["sideOnMain"]).toBe(404);
     expect(seen["unknownBoard"]).toBe(404);
 
@@ -504,14 +527,14 @@ describe("main watch against a running Draugh", () => {
       expect.objectContaining({ seq: 5, type: "mark.created", markId: "m2" }),
     ]);
     expect(draugh.requests).toEqual([
-      { url: "http://desk.invalid/v1/stream?board=main&since=3", authorization: "Bearer tok_abc" },
+      { url: "http://desk.invalid/v1/stream?since=3", authorization: "Bearer tok_abc" },
     ]);
     expect(existsSync(cli.env.DESK_BOARD_DIR)).toBe(false);
   });
 
   it("with --marks starts at the board's current seq and prints one line per new mark", async () => {
     const draugh = fakeDraugh({
-      "/v1/board": () => Response.json({ seq: 41, cards: [] }),
+      "/v1/board": () => Response.json({ head: null, seq: 41, palette: "night", cards: [], openMarks: [] }),
       "/v1/stream": () =>
         chunked([
           utf8(
@@ -531,8 +554,8 @@ describe("main watch against a running Draugh", () => {
       "Draugh mark m8 on the canvas (board side quest) by tri@mac: inspect it with list_marks and get_mark_crop, revise the card, then ack_mark",
     ]);
     expect(draugh.requests).toEqual([
-      { url: "http://desk.invalid/v1/board?board=side%20quest", authorization: null },
-      { url: "http://desk.invalid/v1/stream?board=side%20quest&since=41", authorization: null },
+      { url: "http://desk.invalid/v1/board", authorization: null },
+      { url: "http://desk.invalid/v1/stream?since=41", authorization: null },
     ]);
   });
 
@@ -543,7 +566,7 @@ describe("main watch against a running Draugh", () => {
       draugh,
     );
     expect(watched).toMatchObject({ code: 0, out: "" });
-    expect(draugh.requests.map((request) => request.url)).toEqual(["http://desk.invalid/v1/stream?board=side&since=9"]);
+    expect(draugh.requests.map((request) => request.url)).toEqual(["http://desk.invalid/v1/stream?since=9"]);
   });
 
   it("reports the server's error envelope when the stream is refused", async () => {
@@ -573,5 +596,174 @@ describe("main env flags", () => {
     mkdirSync(cli.env.DESK_BOARD_DIR, { recursive: true });
     await cli.run(["test"]);
     expect(existsSync(join(cli.env.DESK_BOARD_DIR, "cards"))).toBe(true);
+  });
+});
+
+const MARK_BODY = (text: string, cardId: string | null) =>
+  JSON.stringify({
+    text,
+    target: { cardId, x: 0, y: 0, w: 10, h: 10 },
+    anchor: { x: 0, y: 0 },
+    strokes: [],
+    shapes: [],
+  });
+
+const postJson = (url: string, body: string): Promise<Response> =>
+  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+
+describe("main board commands over --url", () => {
+  it("runs ls, put, read, marks, wait, upload, asset-url, version, compact watch, and mcp against a running Draugh", async () => {
+    const [port, sandboxPort] = [await freePort(), await freePort()];
+    const cli = makeCli({ DESK_PORT: String(port), DESK_SANDBOX_PORT: String(sandboxPort) });
+    await cli.run(["test"]);
+    const png = cli.file("shot.png", "png-bytes");
+    const seen: Record<string, unknown> = {};
+    await cli.run(["serve"], {
+      untilShutdown: async ({ api }) => {
+        const remote = (argv: ReadonlyArray<string>, overrides: Parameters<typeof cli.run>[1] = {}) =>
+          cli.run([...argv, "--url", api], overrides);
+        seen["ls"] = await remote(["ls"]);
+        seen["lsJson"] = JSON.parse((await remote(["board", "--json"])).out);
+        const stdin = new PassThrough();
+        stdin.end('<ul class="tree"></ul>');
+        seen["putStdin"] = JSON.parse(
+          (await remote(["put", "tree", "-", "--kind", "html", "--title", "Tree", "--kits", "issues"], { stdin })).out,
+        );
+        seen["putUpdate"] = JSON.parse((await remote(["put", "tree", cli.file("tree.html", "<p>v2</p>")])).out);
+        seen["treeKits"] = ((await (await fetch(`${api}/v1/cards/tree`)).json()) as { kits: unknown }).kits;
+        seen["read"] = await remote(["read", "tree"]);
+        seen["readMissing"] = await remote(["read", "ghost"]);
+        await postJson(`${api}/v1/marks`, MARK_BODY("first note", "welcome"));
+        await postJson(`${api}/v1/marks/m1/resolve`, "{}");
+        await postJson(`${api}/v1/marks`, MARK_BODY("second  note", "welcome"));
+        await postJson(`${api}/v1/marks`, MARK_BODY("loose note", null));
+        seen["marks"] = await remote(["marks", "--open"]);
+        seen["ackMissing"] = await remote(["ack", "m99"]);
+        seen["marksAll"] = await remote(["marks"]);
+        const remoteEnv = (vars: Record<string, string>) => ({ env: { ...cli.env, DRAUGH_URL: api, ...vars } });
+        seen["tokenFlag"] = await remote(["ls", "--token", "bogus"]);
+        seen["tokenEnv"] = await cli.run(["ls"], remoteEnv({ DRAUGH_TOKEN: "bogus" }));
+        seen["boardFlag"] = await remote(["ls", "--board", "nope"]);
+        seen["boardEnv"] = await cli.run(["ls"], remoteEnv({ DRAUGH_BOARD: "nope" }));
+        seen["wait"] = await cli.run(["wait", "--timeout", "0"], { env: { ...cli.env, DRAUGH_URL: api } });
+        seen["upload"] = JSON.parse((await remote(["upload", png])).out);
+        seen["assetUrl"] = JSON.parse((await remote(["asset-url", png])).out);
+        seen["fetched"] = await (await fetch(`${api}${(seen["upload"] as { url: string }).url}`)).text();
+        seen["version"] = await remote(["version"]);
+        seen["versionTrailing"] = await cli.run(["--version", "--url", `${api}/`]);
+
+        const stop = new AbortController();
+        const compact: Array<string> = [];
+        await remote(["watch", "--compact"], {
+          signal: stop.signal,
+          log: (line) => {
+            compact.push(line);
+            if (compact.length === 4) stop.abort();
+          },
+        });
+        seen["compact"] = compact;
+        const fromSix = new AbortController();
+        const sinceLines: Array<string> = [];
+        await remote(["watch", "--compact", "--since", "6"], {
+          signal: fromSix.signal,
+          log: (line) => {
+            sinceLines.push(line);
+            fromSix.abort();
+          },
+        });
+        seen["since"] = sinceLines;
+
+        const mcpIn = new PassThrough();
+        const mcpOut = new PassThrough();
+        const answered = new Promise<string>((done) => mcpOut.once("data", (chunk: Buffer) => done(chunk.toString())));
+        const bridged = remote(["mcp"], { stdin: mcpIn, stdout: mcpOut });
+        mcpIn.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+        mcpIn.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
+        seen["mcp"] = JSON.parse(await answered);
+        mcpIn.end();
+        seen["mcpExit"] = (await bridged).code;
+      },
+    });
+
+    expect((seen["ls"] as Run).out).toContain("cards (1)\n  welcome  html  v1  Welcome");
+    expect(seen["lsJson"]).toHaveProperty("marks");
+    expect(seen["putStdin"]).toMatchObject({ id: "tree", kind: "html", title: "Tree", rev: 1 });
+    expect(seen["treeKits"]).toEqual(["issues"]);
+    expect(seen["putUpdate"]).toMatchObject({ id: "tree", kind: "html", rev: 2 });
+    expect((seen["read"] as Run).out).toMatch(/^X-Desk-Base-Version: sha256:[0-9a-f]{64}\n<p>v2<\/p>$/);
+    expect((seen["readMissing"] as Run).err).toContain("Card ghost not found");
+    expect((seen["marks"] as Run).out).toBe("m2  open  welcome  second note\nm3  open  -  loose note\nnextSeq 7");
+    expect((seen["ackMissing"] as Run).err).toContain("Mark m99 not found");
+    expect((seen["marksAll"] as Run).out).toContain("m1  resolved  welcome  first note\n");
+    for (const key of ["tokenFlag", "tokenEnv"]) expect((seen[key] as Run).err).toContain("unauthorized: ");
+    for (const key of ["boardFlag", "boardEnv"]) expect((seen[key] as Run).err).toContain("Board nope not found");
+    expect((seen["wait"] as Run).out).toBe("nextSeq 7");
+    const uploaded = seen["upload"] as { id: string; url: string };
+    expect(uploaded).toMatchObject({ url: `/a/${uploaded.id}.png`, contentType: "image/png", bytes: 9 });
+    expect(seen["assetUrl"]).toEqual({
+      id: uploaded.id,
+      url: `${`http://127.0.0.1:${port}`}${uploaded.url}`,
+      sha256: expect.stringMatching(new RegExp(`^${uploaded.id}[0-9a-f]{32}$`)),
+    });
+    expect(seen["fetched"]).toBe("png-bytes");
+    expect((seen["version"] as Run).out).toBe(`draugh 0.1.0\nserver http://127.0.0.1:${port} ok · seq 7`);
+    expect((seen["versionTrailing"] as Run).out).toContain(" ok · seq 7");
+    expect(seen["since"]).toEqual(['#m3 mark.created "-" local@loopback: loose note']);
+    expect(seen["compact"]).toEqual([
+      "#m1 mark.created by local@loopback",
+      "#m1 mark.resolved by local@loopback",
+      '#m2 mark.created "Welcome" local@loopback: second note',
+      '#m3 mark.created "-" local@loopback: loose note',
+    ]);
+    expect(seen["mcp"]).toMatchObject({
+      id: 1,
+      result: { tools: expect.arrayContaining([expect.objectContaining({ name: "wait_for_feedback" })]) },
+    });
+    expect(seen["mcpExit"]).toBe(0);
+  });
+});
+
+describe("main board commands on the local board", () => {
+  it("picks boards with --board, waits for feedback, uploads assets, and prints versions", async () => {
+    const cli = makeCli();
+    await cli.run(["test"]);
+    const bad = await cli.run(["marks", "--board", "Bad Id!"]);
+    expect(bad.err).toContain("Not a valid board id: Bad Id!");
+    expect((await cli.run(["marks", "--board", "nope"])).err).toContain("Board nope not found");
+    expect((await cli.run(["ls"])).out).toContain("welcome");
+    expect((await cli.run(["marks"], { env: { ...cli.env, DRAUGH_BOARD: "nope" } })).err).toContain(
+      "Board nope not found",
+    );
+    expect(JSON.parse((await cli.run(["wait", "--timeout", "0", "--json"])).out)).toEqual({ items: [], nextSeq: 1 });
+
+    const txt = cli.file("notes.txt", "hello");
+    const uploaded = JSON.parse((await cli.run(["upload", txt])).out);
+    expect(uploaded).toMatchObject({ url: `/a/${uploaded.id}.txt`, contentType: "text/plain", bytes: 5 });
+    expect(readFileSync(join(cli.env.DESK_BOARD_DIR, "assets", `${uploaded.id}.txt`), "utf8")).toBe("hello");
+    expect(JSON.parse((await cli.run(["asset-url", txt])).out)).toEqual({
+      id: uploaded.id,
+      url: uploaded.url,
+      sha256: uploaded.sha256,
+    });
+    const typed = JSON.parse((await cli.run(["upload", txt, "--type", "text/csv"])).out);
+    expect(typed.url).toBe(`/a/${uploaded.id}.csv`);
+    expect(JSON.parse((await cli.run(["asset-url", txt, "--type", "text/csv"])).out).url).toBe(typed.url);
+
+    const odd = cli.file("page.html", "<p>");
+    expect((await cli.run(["upload", odd])).err).toContain("unsupported asset type ''");
+    expect((await cli.run(["asset-url", odd])).err).toContain("unsupported asset type ''; pass --type <mime>");
+    expect((await cli.run(["upload"])).err).toContain("Usage: draugh upload <file> [--type mime]");
+    expect((await cli.run(["asset-url"])).err).toContain("Usage: draugh asset-url <file> [--type mime]");
+    expect((await cli.run(["version"])).out).toBe("draugh 0.1.0");
+    expect((await cli.run(["--version"])).out).toBe("draugh 0.1.0");
+  });
+
+  it("put reads stdin for '-' and defaults its kind to md", async () => {
+    const cli = makeCli();
+    const stdin = new PassThrough();
+    stdin.end("# from stdin");
+    const put = JSON.parse((await cli.run(["put", "piped", "-", "-m", "piped in"], { stdin })).out);
+    expect(put).toMatchObject({ id: "piped", kind: "md" });
+    expect((await cli.run(["read", "piped"])).out).toContain("# from stdin");
   });
 });

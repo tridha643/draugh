@@ -130,6 +130,9 @@ describe("domain/views", () => {
     const kitted = makeCard("kitted", { content: "<div class='deck'></div>", kits: ["slides"] });
     expect(mcpCardDetailView(kitted, {}).kits).toEqual(["slides"]);
     expect("kits" in mcpCardDetailView(short, {})).toBe(false);
+    const hinted = makeCard("hinted", { kind: "code", content: "x", meta: { filename: "a.ts" } });
+    expect(mcpCardDetailView(hinted, {}).meta).toEqual({ filename: "a.ts" });
+    expect("meta" in mcpCardDetailView(short, {})).toBe(false);
   });
 
   it("never splits a surrogate pair at the cap", () => {
@@ -175,6 +178,10 @@ describe("domain/views", () => {
       seenBy: { "codex@vps-1": "addressed", "claude@mac": "working" },
       replyCount: 3,
       latestReply: { instance: "codex@vps-1", status: "addressed", body: "done", at: FIXED_NOW },
+      replies: [
+        { instance: "claude@mac", status: "working", body: "on it", at: FIXED_NOW },
+        { instance: "codex@vps-1", status: "addressed", body: "done", at: FIXED_NOW },
+      ],
       cropUrl: "/v1/marks/m7/crop.png",
       createdAt: FIXED_NOW,
       resolvedAt: null,
@@ -189,6 +196,7 @@ describe("domain/views", () => {
       }),
     );
     expect("latestReply" in bare).toBe(false);
+    expect("replies" in bare).toBe(false);
     const longReply = markSummaryView(
       makeMark("m11", {
         replies: [
@@ -203,6 +211,7 @@ describe("domain/views", () => {
       }),
     );
     expect(longReply.latestReply?.body).toHaveLength(MAX_MARK_TEXT);
+    expect(longReply.replies?.map((reply) => reply.body.length)).toEqual([MAX_MARK_TEXT]);
 
     expect(markSummaryView(makeMark("m9")).textTruncated).toBe(false);
     expect("noteSize" in view).toBe(false);

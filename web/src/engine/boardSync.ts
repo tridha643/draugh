@@ -20,6 +20,7 @@ import type {
   InkShape,
   LineRouting,
   Mark,
+  MarkReply,
   MarkElement,
   MarkNoteData,
   MarkStatus,
@@ -76,6 +77,10 @@ export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Pale
   return `${base}${base.includes("?") ? "&" : "?"}${params.toString()}`;
 }
 
+/** `GET /v1/cards/:id/markdown` on the card's own board. */
+export const cardMarkdownUrl = (card: Pick<Card, "id" | "url">): string =>
+  `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}/markdown`, cardBoard(card))}`;
+
 export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string =>
   card.pngUrl ?? `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`, cardBoard(card))}`;
 
@@ -84,7 +89,7 @@ export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): s
 type Loose = Record<string, unknown>;
 const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
 const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image"];
+const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json"];
 const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 
 const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null;
@@ -172,12 +177,18 @@ export function toXPost(v: unknown): XPost | undefined {
   };
 }
 
-/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight }`. */
+/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
 export function toImage(v: unknown): ImageContent | undefined {
   if (!isObj(v) || typeof v.url !== "string" || !v.url) return undefined;
   const w = num(v.naturalWidth, 0);
   const h = num(v.naturalHeight, 0);
-  return { url: v.url, alt: str(v.alt, ""), ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}) };
+  const caption = str(v.caption, "").trim();
+  return {
+    url: v.url,
+    alt: str(v.alt, ""),
+    ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}),
+    ...(caption ? { caption } : {}),
+  };
 }
 
 /** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local key. */
@@ -254,10 +265,23 @@ function toTargetRef(raw: unknown, cardId: string | null): MarkTargetRef | null 
   return cardId === null ? null : { kind: "card", id: cardId };
 }
 
-function toReply(v: unknown): { readonly instance: string; readonly body: string } | undefined {
+function toReply(v: unknown): MarkReply | undefined {
   if (!isObj(v) || typeof v.instance !== "string" || typeof v.body !== "string") return undefined;
   const body = v.body.trim();
-  return v.instance && body ? { instance: v.instance, body } : undefined;
+  if (!v.instance || !body) return undefined;
+  return { instance: v.instance, body, ...(typeof v.status === "string" ? { status: v.status } : {}), ...(typeof v.at === "string" ? { at: v.at } : {}) };
+}
+
+/** The wire `replies[]` thread; a server that predates it still sends `latestReply`. */
+function toReplies(v: Loose): MarkReply[] {
+  const thread = Array.isArray(v.replies) ? v.replies : [v.latestReply];
+  return thread.flatMap((r) => toReply(r) ?? []);
+}
+
+/** Agent sticky notes carry `authorKind: "agent"` and their author instance; human marks carry neither. */
+function agentAuthor(v: Loose): Pick<Mark, "authorKind" | "author"> {
+  if (v.authorKind !== "agent") return {};
+  return { authorKind: "agent", ...(typeof v.author === "string" && v.author ? { author: v.author } : {}) };
 }
 
 /** `cardId: null` (or `""`) with no `target.ref` is a free-floating sticky note. */
@@ -267,7 +291,7 @@ export function toMark(v: unknown): Mark | null {
   const cardId = str(v.cardId ?? target.cardId, "") || null;
   const ref = toTargetRef(target.ref ?? v.targetRef, cardId);
   const element = toElement(target.element ?? v.element);
-  const reply = toReply(v.latestReply);
+  const replies = toReplies(v);
   return {
     id: v.id,
     label: str(v.label, `#${v.id}`),
@@ -276,8 +300,9 @@ export function toMark(v: unknown): Mark | null {
     note: toNote(v, ref),
     // Always present, so merging a detached server mark over a pinned local one clears the stale ref.
     targetRef: ref ?? undefined,
-    ...(reply ? { reply } : {}),
+    ...(replies.length > 0 ? { replies } : {}),
     ...(element ? { element } : {}),
+    ...agentAuthor(v),
   };
 }
 
@@ -336,6 +361,7 @@ function toSectionAnchor(v: unknown): SectionAnchor | null {
     offsetY: v.offsetY as number,
     fallbackDocX: v.fallbackDocX as number,
     fallbackDocY: v.fallbackDocY as number,
+    ...ifNum("fitPadding", v.fitPadding),
   };
 }
 
@@ -666,6 +692,9 @@ export interface Revision {
 
 const revNumber = (r: Revision): number => Number(/\d+/.exec(r.label)?.[0] ?? Number.NaN);
 
+/** Only a real commit SHA can be reverted to; the offline fallback numbers its revisions `1 … N`. */
+export const isCommitSha = (sha: string): boolean => /^[0-9a-f]{7,64}$/.test(sha);
+
 /** History arrives newest-first; the Deep Dive lists `v1 … vN` so the last pill is the latest revision. */
 export function oldestFirst(revs: readonly Revision[]): Revision[] {
   const reversed = revs.toReversed();
@@ -837,6 +866,18 @@ export class DeskClient {
 
   setPalette(palette: Palette): Promise<unknown> {
     return this.send("/v1/board/palette", "PUT", { palette }, undefined, true);
+  }
+
+  /** The card as portable Markdown; rejects when offline or missing, so a clipboard write reports the failure. */
+  async cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
+    const res = await fetch(cardMarkdownUrl(card));
+    if (!res.ok) throw new Error(`markdown export → ${res.status}`);
+    return res.text();
+  }
+
+  /** `POST /v1/cards/revert`: writes `targetSha`'s content as a new revision; true on 200. */
+  async revertCard(cardId: string, targetSha: string): Promise<boolean> {
+    return (await this.send("/v1/cards/revert", "POST", { cardId, targetSha, idempotencyKey: newKey() })) !== null;
   }
 
   async cardHistory(card: Card): Promise<Revision[]> {

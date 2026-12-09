@@ -15,6 +15,7 @@ import draughExtension, {
   type PiTool,
   type PiToolResult,
 } from "../extensions/draugh.js";
+import { AssetStoreLayer } from "../src/adapters/fs/assets.ts";
 import { createDeskHttpServer } from "../src/adapters/http/server.ts";
 import { makeAuthHandlers } from "../src/control/handlers.ts";
 import {
@@ -56,11 +57,10 @@ const startDraugh = async () => {
     makeFakeAuthStore(new Map([["127.0.0.1", iid("tri@mac")]])).layer,
     makeFakeWorkspaceStore().layer,
   );
-  const { workspace } = runWorkspace(layer, () => 0);
+  const { workspace } = runWorkspace(layer, () => 0, { layer: AssetStoreLayer(assetsDir) });
   const desk = createDeskHttpServer({
     workspace,
     auth: Effect.runSync(Effect.provide(makeAuthHandlers, layer)),
-    assetsDir,
     tailnetOnly: true,
     sandboxOrigin: "http://127.0.0.1:4243",
   });

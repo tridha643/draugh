@@ -1,8 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { PALETTES } from "../../domain/board.ts";
-import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
+import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, kitSummaries, paletteCss } from "./surface-kit.ts";
 
 describe("adapters/http/surface-kit", () => {
+  it("summarizes the built-in kit and each opt-in kit for discovery, without payloads", () => {
+    expect(kitSummaries()).toEqual([
+      {
+        id: "builtin",
+        label: "Built-in",
+        summary: "pre-styled form controls and SVG utility classes in every html card",
+        classes: "t · ts · th · box · arr · leader · node · c-{blue,teal,amber,coral,green,red,gray} · #arrow marker",
+        optIn: false,
+      },
+      {
+        id: "issues",
+        label: "Issues",
+        summary: "issue / PR / CI status — trees, badges, chips, rollup bars",
+        classes: "card · tree · badge · chip · dot · bar",
+        optIn: true,
+      },
+      {
+        id: "slides",
+        label: "Slides",
+        summary: "a stepped, cross-fading deck with prev/next controls and a counter",
+        classes: "deck · slide (+ injected controls)",
+        optIn: true,
+      },
+    ]);
+  });
+
   it("locks every raw token and generated CSS custom property across all four palettes", () => {
     expect(PALETTE_TOKENS).toEqual({
       "--void": "#09090b",
@@ -44,26 +70,6 @@ describe("adapters/http/surface-kit", () => {
 
     const shared = {
       ...PALETTE_TOKENS,
-      "--background": "var(--desk-ground)",
-      "--foreground": "var(--desk-ink)",
-      "--card": "var(--desk-surface)",
-      "--card-foreground": "var(--desk-ink)",
-      "--popover": "var(--desk-surface)",
-      "--popover-foreground": "var(--desk-ink)",
-      "--secondary": "var(--desk-surface)",
-      "--secondary-foreground": "var(--desk-soft)",
-      "--border": "var(--desk-rule)",
-      "--input": "var(--desk-rule)",
-      "--ring": "var(--desk-accent)",
-      "--muted": "var(--desk-surface)",
-      "--muted-foreground": "var(--desk-soft)",
-      "--accent": "var(--desk-surface)",
-      "--accent-foreground": "var(--desk-ink)",
-      "--primary": "var(--desk-accent)",
-      "--primary-foreground": "var(--desk-ground)",
-      "--destructive": "var(--desk-mark)",
-      "--destructive-foreground": "var(--desk-ground)",
-      "--radius": "3px",
       "--font-sans": '"Instrument Sans", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       "--font-serif": '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
       "--font-mono": '"IBM Plex Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
