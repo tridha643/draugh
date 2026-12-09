@@ -16,6 +16,8 @@ import {
   parseStreamMessage,
   removeCards,
   toInkShape,
+  toCard,
+  toImage,
   toPrimitive,
   toMark,
   toXPost,
@@ -273,6 +275,21 @@ describe("boardSync", () => {
   });
 });
 
+describe("image content and new card kinds over the wire", () => {
+  it("keeps a trimmed caption and drops empty or non-string ones", () => {
+    const base = { url: "/a/i.png", alt: "shot", naturalWidth: 10, naturalHeight: 5 };
+    expect(toImage({ ...base, caption: "  Login screen " })).toEqual({ ...base, caption: "Login screen" });
+    expect(toImage({ ...base, caption: "   " })).toEqual(base);
+    expect(toImage({ ...base, caption: 3 })).toEqual(base);
+    expect(toImage({ url: "" })).toBeUndefined();
+  });
+
+  it("accepts code, terminal, and json card kinds", () => {
+    for (const kind of ["code", "terminal", "json"] as const) expect(toCard({ id: "c", kind })?.kind).toBe(kind);
+    expect(toCard({ id: "c", kind: "pdf" })?.kind).toBe("html");
+  });
+});
+
 describe("edge look over the wire", () => {
   it("parses style, routing, color, and bend, dropping invalid fields", () => {
     const { board } = normalizeBoard({
@@ -426,5 +443,22 @@ describe("isAgentEvent & pending note merges", () => {
     expect(merged.marks[0]?.note?.text).toBe("typing newer draft");
     expect(merged.marks[0]?.status).toBe("addressed");
     expect(merged.marks[0]?.reply).toEqual({ instance: "t3code@devhost", body: "Done" });
+  });
+});
+
+describe("agent notes and fitted anchors over the wire", () => {
+  it("keeps authorKind and author only for agent notes", () => {
+    const base = { id: "m1", text: "x", target: { cardId: null, x: 0, y: 0, w: 0, h: 0 }, anchor: { x: 0, y: 0 } };
+    expect(toMark({ ...base, authorKind: "agent", author: "codex@vps-1" })).toMatchObject({ authorKind: "agent", author: "codex@vps-1" });
+    expect(toMark({ ...base, authorKind: "agent" })).not.toHaveProperty("author");
+    expect(toMark({ ...base, authorKind: "human", author: "tri@mac" })).not.toHaveProperty("authorKind");
+    expect(toMark({ ...base, authorKind: "human", author: "tri@mac" })).not.toHaveProperty("author");
+  });
+
+  it("carries a section anchor's fitPadding through toInkShape", () => {
+    const anchor = { selector: "#chart", offsetX: -8, offsetY: -8, fallbackDocX: 0, fallbackDocY: 0 };
+    const rect = { id: "r", seed: 1, kind: "rect", x1: 0, y1: 0, x2: 1, y2: 1, cardId: "a" };
+    expect(toInkShape({ ...rect, sectionAnchor: { ...anchor, fitPadding: 8 } })).toMatchObject({ sectionAnchor: { fitPadding: 8 } });
+    expect(toInkShape({ ...rect, sectionAnchor: { ...anchor, fitPadding: "8" } })?.sectionAnchor).not.toHaveProperty("fitPadding");
   });
 });

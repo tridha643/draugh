@@ -130,6 +130,9 @@ describe("domain/views", () => {
     const kitted = makeCard("kitted", { content: "<div class='deck'></div>", kits: ["slides"] });
     expect(mcpCardDetailView(kitted, {}).kits).toEqual(["slides"]);
     expect("kits" in mcpCardDetailView(short, {})).toBe(false);
+    const hinted = makeCard("hinted", { kind: "code", content: "x", meta: { filename: "a.ts" } });
+    expect(mcpCardDetailView(hinted, {}).meta).toEqual({ filename: "a.ts" });
+    expect("meta" in mcpCardDetailView(short, {})).toBe(false);
   });
 
   it("never splits a surrogate pair at the cap", () => {

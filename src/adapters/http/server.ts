@@ -4,6 +4,7 @@ import { extname, resolve, sep } from "node:path";
 import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
   AckMarkRequest,
+  AnnotateRequest,
   ApproveRequest,
   BoardHistoryQuery,
   BoardSnapshotQuery,
@@ -75,6 +76,7 @@ import {
 } from "../../ports/errors.ts";
 import { handleMcpLineJson } from "../mcp/server.ts";
 import { isDeskError } from "../mcp/tools.ts";
+import { kitSummaries } from "./surface-kit.ts";
 
 export interface DeskHttpServerOptions {
   readonly workspace: WorkspaceHandlers;
@@ -194,6 +196,7 @@ const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 const LLMS_TXT_BUF = Buffer.from(LLMS_TXT_CONTENT, "utf8");
 const DESIGN_GUIDE_BUF = Buffer.from(DESIGN_GUIDE_MARKDOWN, "utf8");
 const OPENAPI_JSON_BUF = Buffer.from(JSON.stringify(openApiDocument()), "utf8");
+const KITS_JSON_BUF = Buffer.from(JSON.stringify(kitSummaries()), "utf8");
 const MCP_NO_STREAM_BUF = Buffer.from(
   JSON.stringify({ error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" } }),
   "utf8",
@@ -628,7 +631,11 @@ const listMarks = async (ctx: AuthedCtx): Promise<void> => {
   const { url, res, handlers, caller } = ctx;
   const wait = url.searchParams().get("wait");
   if (wait !== null) return waitForFeedback(ctx, wait);
-  const query = decodeOrThrow(ListMarksQuery, queryRecord(url, ["status", "cardId", "since", "limit"]), "marks query");
+  const query = decodeOrThrow(
+    ListMarksQuery,
+    queryRecord(url, ["status", "cardId", "since", "limit", "authorKind"]),
+    "marks query",
+  );
   sendJson(res, 200, await handlers.listMarks(query, caller));
 };
 
@@ -732,8 +739,11 @@ const markDraftToRequest = (draft: MarkDraft) => {
   };
 };
 
+/** The web pen's legacy `MarkDraft` carries a top-level `cardId`; everything else is a `CreateMarkRequest`. */
 const createMarkInput = (record: Readonly<Record<string, unknown>>) =>
-  "target" in record ? record : markDraftToRequest(decodeOrThrow(MarkDraft, record, "mark draft"));
+  "cardId" in record && !("target" in record)
+    ? markDraftToRequest(decodeOrThrow(MarkDraft, record, "mark draft"))
+    : record;
 
 const createMark = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeOrThrow(CreateMarkRequest, createMarkInput(await readJsonRecord(ctx.req)), "mark");
@@ -770,6 +780,9 @@ const setCanvas = async (ctx: AuthedCtx): Promise<void> =>
 
 const mutateCanvas = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, await ctx.handlers.mutateCanvas(await readDecoded(ctx, MutateCanvasRequest), ctx.caller));
+
+const annotate = async (ctx: AuthedCtx): Promise<void> =>
+  sendJson(ctx.res, 200, await ctx.handlers.annotate(await readDecoded(ctx, AnnotateRequest), ctx.caller));
 
 const annotations = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
   const record = {
@@ -1098,13 +1111,11 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("PUT", "/v1/board/palette", "human", setPalette),
   authed("PUT", "/v1/board/canvas", "human", setCanvas),
   authed("POST", "/v1/board/restore", "human", restoreBoard),
-  authed("POST", "/v1/marks", "human", createMark),
-  authed("PATCH", "/v1/marks/:id", "human", updateMark),
-  authed("POST", "/v1/marks/:id/resolve", "human", resolveMark),
   authed("DELETE", "/v1/cards/:id", "human", deleteCard),
   authed("DELETE", "/v1/projects/:id", "human", deleteProject),
   authed("DELETE", "/v1/boards/:id", "human", deleteBoard),
   authed("GET", "/v1/openapi.json", "read", async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF)),
+  authed("GET", "/v1/kits", "read", async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF)),
   authed("POST", "/mcp", "read", mcp),
   authed("GET", "/v1/board", "read", board),
   authed("GET", "/v1/board/history", "read", boardHistory),
@@ -1133,6 +1144,10 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("DELETE", "/v1/edges", "write", edgeRoute("disconnect")),
   authed("POST", "/v1/canvas/primitives", "write", drawCanvas),
   authed("PATCH", "/v1/board/canvas", "write", mutateCanvas),
+  authed("POST", "/v1/canvas/annotate", "write", annotate),
+  authed("POST", "/v1/marks", "write", createMark),
+  authed("PATCH", "/v1/marks/:id", "write", updateMark),
+  authed("POST", "/v1/marks/:id/resolve", "write", resolveMark),
   authed("POST", "/v1/marks/:id/reply", "write", replyMark),
   authed("POST", "/v1/ingest/x", "ingest", ingestX),
   authed("POST", "/v1/webhooks", "webhooks", registerWebhook),

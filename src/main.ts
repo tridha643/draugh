@@ -255,7 +255,7 @@ const loadSandboxCard = async (
   if (handlers === null) return null;
   const card = await handlers.getCard(id, { raw: true }, SANDBOX_CALLER);
   if (card === null || !(await matchesCurrentRev(handlers, id, card.rev, rev))) return null;
-  return { id: card.id, kind: card.kind, content: card.content, kits: card.kits };
+  return { id: card.id, kind: card.kind, title: card.title, content: card.content, kits: card.kits, meta: card.meta };
 };
 
 const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {

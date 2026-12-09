@@ -1,7 +1,7 @@
 export type Palette = "light" | "peach" | "black" | "night";
 export const PALETTES: readonly Palette[] = ["light", "peach", "black", "night"];
 
-export type CardKind = "html" | "md" | "diff" | "shader" | "x-post" | "image";
+export type CardKind = "html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json";
 
 export interface Point {
   readonly x: number;
@@ -62,6 +62,8 @@ export interface ImageContent {
   readonly alt: string;
   readonly naturalWidth?: number;
   readonly naturalHeight?: number;
+  /** Shown under the picture. */
+  readonly caption?: string;
 }
 
 export interface Card {
@@ -155,6 +157,10 @@ export interface Mark {
   readonly clientKey?: string;
   readonly reply?: MarkReply;
   readonly element?: MarkElement;
+  /** `agent` for a cobalt agent sticky note; absent means the human's own mark. */
+  readonly authorKind?: "agent";
+  /** Instance that wrote an agent note, e.g. `codex@vps-1`. */
+  readonly author?: string;
 }
 
 export type InkPoint = readonly [number, number, number];
@@ -171,6 +177,8 @@ export interface SectionAnchor {
   readonly offsetY: number;
   readonly fallbackDocX: number;
   readonly fallbackDocY: number;
+  /** Agent-pinned anchor not measured yet: fit the box to the element's live rect grown by this many units. */
+  readonly fitPadding?: number;
 }
 
 interface InkBase {

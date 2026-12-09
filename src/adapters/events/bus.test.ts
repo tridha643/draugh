@@ -193,13 +193,14 @@ describe("adapters/events/bus", () => {
     expect(hook.secret).toMatch(/^whsec_[0-9a-f]{64}$/);
 
     const arrived = recorder.next();
-    await publishAll(bus, [event(1), markEvent(2)]);
+    const agentNote = { ...markEvent(2), instance: agent, authorKind: "agent" as const };
+    await publishAll(bus, [event(1), agentNote, markEvent(3)]);
     const delivery = await arrived;
-    expect(JSON.parse(delivery.body)).toEqual(markEvent(2));
+    expect(JSON.parse(delivery.body)).toEqual(markEvent(3));
     expect(delivery.headers).toMatchObject({
       "content-type": "application/json",
       "x-desk-event": "mark.created",
-      "x-desk-delivery": "2",
+      "x-desk-delivery": "3",
       "x-desk-signature-256": signWebhookBody(hook.secret, delivery.body),
     });
     expect(recorder.deliveries).toHaveLength(1);

@@ -247,6 +247,16 @@ describe("control/cards writeCard", () => {
     expect((await run(git.shape.getCard(cid("a"))))?.kits).toBeUndefined();
   });
 
+  it("commits render hints for the card's kind and keeps them when an update omits them", async () => {
+    const { run, git } = harness();
+    const first = await run(
+      writeCard(cid("t"), put("ok", { kind: "terminal", meta: { cols: 90, language: "ts" } }), agentCaller),
+    );
+    expect((await run(git.shape.getCard(cid("t"))))?.meta).toEqual({ cols: 90 });
+    await run(writeCard(cid("t"), put("ok 2", { kind: "terminal", baseVersion: first.baseVersion }), agentCaller));
+    expect((await run(git.shape.getCard(cid("t"))))?.meta).toEqual({ cols: 90 });
+  });
+
   it("403s without write scope", async () => {
     const { fail } = harness();
     expect((await fail(writeCard(cid("a"), put("x"), readOnly))).message).toContain(`"write" scope`);
@@ -485,6 +495,20 @@ describe("control/cards forkCard", () => {
     content: DIRTY_HTML,
     kits: ["issues"],
     frame: { x: 10, y: 20, w: 300, h: 200, zIndex: 2 },
+  });
+  const code = makeCard("snippet", { kind: "code", content: "x", meta: { language: "ts", lineStart: 4 } });
+
+  it("inherits the source's render hints unless the fork overrides them", async () => {
+    const { run, git } = harness({ cards: [code] });
+    await run(forkCard({ sourceId: cid("snippet"), id: cid("snippet-a"), idempotencyKey: "m1" }, agentCaller));
+    expect((await run(git.shape.getCard(cid("snippet-a"))))?.meta).toEqual({ language: "ts", lineStart: 4 });
+    await run(
+      forkCard(
+        { sourceId: cid("snippet"), id: cid("snippet-b"), meta: { language: "py" }, idempotencyKey: "m2" },
+        agentCaller,
+      ),
+    );
+    expect((await run(git.shape.getCard(cid("snippet-b"))))?.meta).toEqual({ language: "py" });
   });
 
   it("copies the source beside it with a lineage edge, publishes card.written, and replays the key", async () => {

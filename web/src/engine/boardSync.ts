@@ -84,7 +84,7 @@ export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): s
 type Loose = Record<string, unknown>;
 const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
 const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image"];
+const CARD_KINDS: readonly CardKind[] = ["html", "md", "diff", "shader", "x-post", "image", "code", "terminal", "json"];
 const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 
 const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null;
@@ -172,12 +172,18 @@ export function toXPost(v: unknown): XPost | undefined {
   };
 }
 
-/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight }`. */
+/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
 export function toImage(v: unknown): ImageContent | undefined {
   if (!isObj(v) || typeof v.url !== "string" || !v.url) return undefined;
   const w = num(v.naturalWidth, 0);
   const h = num(v.naturalHeight, 0);
-  return { url: v.url, alt: str(v.alt, ""), ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}) };
+  const caption = str(v.caption, "").trim();
+  return {
+    url: v.url,
+    alt: str(v.alt, ""),
+    ...(w > 0 && h > 0 ? { naturalWidth: w, naturalHeight: h } : {}),
+    ...(caption ? { caption } : {}),
+  };
 }
 
 /** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local key. */
@@ -260,6 +266,12 @@ function toReply(v: unknown): { readonly instance: string; readonly body: string
   return v.instance && body ? { instance: v.instance, body } : undefined;
 }
 
+/** Agent sticky notes carry `authorKind: "agent"` and their author instance; human marks carry neither. */
+function agentAuthor(v: Loose): Pick<Mark, "authorKind" | "author"> {
+  if (v.authorKind !== "agent") return {};
+  return { authorKind: "agent", ...(typeof v.author === "string" && v.author ? { author: v.author } : {}) };
+}
+
 /** `cardId: null` (or `""`) with no `target.ref` is a free-floating sticky note. */
 export function toMark(v: unknown): Mark | null {
   if (!isObj(v) || typeof v.id !== "string") return null;
@@ -278,6 +290,7 @@ export function toMark(v: unknown): Mark | null {
     targetRef: ref ?? undefined,
     ...(reply ? { reply } : {}),
     ...(element ? { element } : {}),
+    ...agentAuthor(v),
   };
 }
 
@@ -336,6 +349,7 @@ function toSectionAnchor(v: unknown): SectionAnchor | null {
     offsetY: v.offsetY as number,
     fallbackDocX: v.fallbackDocX as number,
     fallbackDocY: v.fallbackDocY as number,
+    ...ifNum("fitPadding", v.fitPadding),
   };
 }
 

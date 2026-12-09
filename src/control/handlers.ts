@@ -10,6 +10,7 @@ import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
 import { XHydrator } from "../ports/hydrator.ts";
+import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
 import {
@@ -111,6 +112,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       setPalette: (req, caller) => run(setPalette(req, caller)),
       setCanvas: (req, caller) => run(setHumanCanvas(req, caller)),
       mutateCanvas: (req, caller) => run(mutateCanvas(req, caller)),
+      annotate: (req, caller) => run(annotateBoard(req, caller)),
       readAnnotations: (query, caller) => run(readAnnotations(query, caller)),
       boardHistory: (query, caller) => run(getBoardHistory(query, caller)),
       restoreBoard: (req, caller) => run(restoreBoard(req, caller)),
