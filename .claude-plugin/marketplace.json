@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace-manifest.json",
+  "name": "draugh",
+  "owner": {
+    "name": "tridha643"
+  },
+  "description": "The Draugh Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "draugh",
+      "source": "./plugin",
+      "description": "Draugh MCP tools, the Draugh skill, and red-pen marks streamed to Claude Code as notifications.",
+      "category": "Integrations",
+      "keywords": [
+        "draugh",
+        "canvas",
+        "review",
+        "feedback",
+        "mcp"
+      ]
+    }
+  ]
+}

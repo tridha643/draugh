@@ -56,6 +56,11 @@ claude mcp add --transport http draugh http://127.0.0.1:4242/mcp \
 
 For a local agent, `pnpm mcp` runs the same tools over stdio.
 
+`curl -s http://127.0.0.1:4242/setup >> AGENTS.md` gives any agent a setup snippet.
+The Claude Code plugin (`/plugin install draugh --marketplace tridha643/draugh`) adds mark notifications,
+and `extensions/draugh.js` adds native tools to Pi. See
+[docs/connecting-agents.md](docs/connecting-agents.md) for every client.
+
 The 16 tools share one handler contract with the HTTP API:
 
 | Group | Tools |
@@ -120,7 +125,8 @@ flowchart TD
 | `src/control` | card, mark, canvas, ingest and auth use cases |
 | `src/adapters` | `node:http` server and sandbox, MCP, git, events, Chromium capture, FxTwitter |
 | `web/src` | React canvas: engine, primitives, dock, Deep Dive |
-| `docs/` | API contract, implementation plan, README media |
+| `skills/`, `plugin/`, `extensions/` | agent skill, Claude Code plugin, Pi extension |
+| `docs/` | API contract, connecting agents, implementation plan, README media |
 
 ## Develop
 

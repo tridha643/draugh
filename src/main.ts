@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { Server } from "node:http";
@@ -23,11 +24,20 @@ import { runStdioMcp } from "./adapters/mcp/server.ts";
 import { isDeskError } from "./adapters/mcp/tools.ts";
 import { makeAuthHandlers } from "./control/handlers.ts";
 import { makeWorkspaceHandlers } from "./control/workspace.ts";
-import { AckMarkRequest, IngestXRequest, PutCardRequest, type Caller, type DeskApiHandlers } from "./domain/api.ts";
+import {
+  AGENT_SETUP_MARKDOWN,
+  AckMarkRequest,
+  DeskEvent,
+  IngestXRequest,
+  PutCardRequest,
+  withOrigin,
+  type Caller,
+  type DeskApiHandlers,
+} from "./domain/api.ts";
 import { InstanceId, SCOPES, Scope, parseCardId, parseMarkId, type CardId, type CardKind } from "./domain/board.ts";
 import { decodeDeskEnv, type DeskEnv } from "./domain/env.ts";
 import type { BoardListView, MarkSummaryView } from "./domain/views.ts";
-import type { BoardId, WorkspaceHandlers } from "./domain/workspace.ts";
+import { DEFAULT_BOARD_ID, type BoardId, type WorkspaceHandlers } from "./domain/workspace.ts";
 import type { AuthStore } from "./ports/auth.ts";
 import type { CaptureService } from "./ports/capture.ts";
 import { BadRequestError, NotFoundError, toApiErrorEnvelope, type InternalError } from "./ports/errors.ts";
@@ -43,6 +53,7 @@ const USAGE = `Usage: draugh <command>
   mcp                                     Local stdio MCP bridge
   daemon install|status|restart|uninstall macOS launchd daemon
   enroll <name@label> --url <draugh-url>  Device-code enrollment against a running Draugh
+  setup [--url <draugh-url>]              Print the agent setup snippet for AGENTS.md / CLAUDE.md
   auth list|approve <code>|revoke <inst>  Manage agent grants on the running Draugh [--url] [--scopes a,b]
   test                                    Idempotent welcome card connection check
   guide                                   Print the HTML card design guide
@@ -52,7 +63,8 @@ const USAGE = `Usage: draugh <command>
   put <card-id> <file> [-m msg]           Write a card [--kind] [--base] [--key]
   ingest <x-url-or-id...> [--threads]     Hydrate X posts onto the board
   ack <mark-id> [--commit sha] [msg]      Reply to a mark [--status seen|working|addressed]
-  watch [--since seq]                     Stream board events as NDJSON`;
+  watch [--since seq] [--marks]           Stream board events as NDJSON; --marks prints one line per new mark
+                                          --url / DRAUGH_URL follows a running Draugh (DRAUGH_TOKEN, DRAUGH_BOARD)`;
 
 // ── argv ─────────────────────────────────────────────────────────────────────
 
@@ -62,7 +74,7 @@ interface ParsedCli {
   readonly pos: ReadonlyArray<string>;
 }
 
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["json", "open", "raw", "threads"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["json", "marks", "open", "raw", "threads"]);
 const SHORT_FLAGS: ReadonlyMap<string, string> = new Map([["-m", "message"]]);
 
 const flagKey = (tok: string): string | null =>
@@ -352,10 +364,25 @@ const ack = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
   return printJson(io, res);
 };
 
-const watch = async ({ cli, io, handlers }: RuntimeCtx): Promise<number> => {
-  for await (const event of handlers.subscribeEvents(numFlag(cli, "since") ?? 0, CLI_CALLER)) {
-    io.log(JSON.stringify(event));
-    if (io.signal.aborted) break;
+const MARK_NEXT_STEPS = "inspect it with list_marks and get_mark_crop, revise the card, then ack_mark";
+
+/** NDJSON by default; `--marks` keeps one plain line per new human mark, sized for a background monitor notification. */
+const watchLine = (cli: ParsedCli, event: DeskEvent, board: string): string | null => {
+  if (!cli.booleans.has("marks")) return JSON.stringify(event);
+  if (event.type !== "mark.created") return null;
+  const target = event.cardId === null ? "the canvas" : `card ${event.cardId}`;
+  return `Draugh mark ${event.markId} on ${target} (board ${board}) by ${event.instance}: ${MARK_NEXT_STEPS}`;
+};
+
+const logWatched = ({ cli, io }: LocalCtx, event: DeskEvent, board: string): void => {
+  const line = watchLine(cli, event, board);
+  if (line !== null) io.log(line);
+};
+
+const watchLocal = async (ctx: RuntimeCtx): Promise<number> => {
+  for await (const event of ctx.handlers.subscribeEvents(numFlag(ctx.cli, "since") ?? 0, CLI_CALLER)) {
+    logWatched(ctx, event, DEFAULT_BOARD_ID);
+    if (ctx.io.signal.aborted) break;
   }
   return 0;
 };
@@ -409,9 +436,20 @@ const pollUntilSettled = async (io: CliIo, url: string): Promise<typeof PollStat
   return status.status === "pending" ? pollUntilSettled(io, url) : status;
 };
 
-const enroll = async ({ cli, io }: LocalCtx): Promise<number> => {
+/** Plugin and shell configs export unset options as empty strings, so blank means unset. */
+const envValue = (io: CliIo, key: string): string | undefined => {
+  const value = io.env[key]?.trim() ?? "";
+  return value === "" ? undefined : value;
+};
+
+/** `--url`, else `DRAUGH_URL`: the running Draugh a remote command talks to. */
+const remoteBase = ({ cli, io }: LocalCtx): string | undefined =>
+  (cli.values.get("url") ?? envValue(io, "DRAUGH_URL"))?.replace(/\/+$/, "");
+
+const enroll = async (ctx: LocalCtx): Promise<number> => {
+  const { cli, io } = ctx;
   const [name, label] = (cli.pos[0] ?? "").split("@");
-  const base = cli.values.get("url")?.replace(/\/+$/, "");
+  const base = remoteBase(ctx);
   if (name === undefined || label === undefined || base === undefined) {
     throw usageError("Usage: draugh enroll <name@label> --url <draugh-url>");
   }
@@ -460,6 +498,63 @@ const AUTH_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx, base: string) => Pro
       printJson(io, await requestJson(io, Revoked, `${base}/auth/revoke`, { instance: cli.pos[1] ?? "" })),
   ],
 ]);
+
+const setup = async (ctx: LocalCtx): Promise<number> => {
+  ctx.io.log(withOrigin(AGENT_SETUP_MARKDOWN, remoteBase(ctx) ?? originOf(ctx.env.host, ctx.env.port)));
+  return 0;
+};
+
+// ── remote watch: follows a running Draugh's SSE stream ───────────────────────
+
+const decodeStreamEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
+const SSE_DATA_PREFIX = "data: ";
+const BoardSeq = Schema.Struct({ seq: Schema.Int });
+
+const remoteGet = async (io: CliIo, url: string): Promise<Response> => {
+  const token = envValue(io, "DRAUGH_TOKEN");
+  const res = await io.fetchImpl(url, {
+    headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+    signal: io.signal,
+  });
+  if (!res.ok) throw new Error(failureMessage(res.status, await res.json().catch(() => null)));
+  return res;
+};
+
+/** `--marks` without `--since` starts at the board's current seq, so a fresh monitor never replays old marks. */
+const remoteSince = async ({ cli, io }: LocalCtx, boardUrl: string): Promise<number> => {
+  const since = numFlag(cli, "since");
+  if (since !== undefined || !cli.booleans.has("marks")) return since ?? 0;
+  return Schema.decodeUnknownSync(BoardSeq)(await (await remoteGet(io, boardUrl)).json()).seq;
+};
+
+/** Complete lines of a text stream whose chunks split anywhere, as SSE frames do. */
+const streamLines = async function* (body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let tail = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    const text = tail + decoder.decode(value, { stream: true });
+    const complete = text.lastIndexOf("\n") + 1;
+    yield* text.slice(0, complete).split("\n");
+    tail = text.slice(complete);
+  }
+};
+
+/** Returns when the server ends the stream; a monitor re-runs the command to reconnect. */
+const watchRemote = async (ctx: LocalCtx, base: string): Promise<number> => {
+  const board = ctx.cli.values.get("board") ?? envValue(ctx.io, "DRAUGH_BOARD") ?? DEFAULT_BOARD_ID;
+  const scope = `board=${encodeURIComponent(board)}`;
+  const since = await remoteSince(ctx, `${base}/v1/board?${scope}`);
+  const res = await remoteGet(ctx.io, `${base}/v1/stream?${scope}&since=${since}`);
+  if (res.body === null) return 0;
+  for await (const line of streamLines(res.body)) {
+    const event = line.startsWith(SSE_DATA_PREFIX) ? decodeStreamEvent(line.slice(SSE_DATA_PREFIX.length)) : null;
+    if (event !== null && Option.isSome(event)) logWatched(ctx, event.value, board);
+  }
+  return 0;
+};
 
 /** Grants live in the daemon's memory, so `auth` goes through its `/auth/*` routes as the loopback human. */
 const auth = async (ctx: LocalCtx): Promise<number> => {
@@ -517,9 +612,16 @@ const withRuntime =
     }
   };
 
+/** A separate process only sees a running Draugh's live events over HTTP, so a URL switches `watch` to its stream. */
+const watch = async (ctx: LocalCtx): Promise<number> => {
+  const base = remoteBase(ctx);
+  return base === undefined ? withRuntime(watchLocal)(ctx) : watchRemote(ctx, base);
+};
+
 const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Map([
   ["daemon", daemon],
   ["enroll", enroll],
+  ["setup", setup],
   ["auth", auth],
   ["serve", withRuntime(serve)],
   ["mcp", withRuntime(mcp)],
@@ -531,7 +633,7 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
   ["put", withRuntime(put)],
   ["ingest", withRuntime(ingest)],
   ["ack", withRuntime(ack)],
-  ["watch", withRuntime(watch)],
+  ["watch", watch],
 ]);
 
 const dispatch = async (cmd: string, cli: ParsedCli, io: CliIo): Promise<number> => {

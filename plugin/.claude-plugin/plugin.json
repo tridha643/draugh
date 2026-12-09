@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "draugh",
+  "displayName": "Draugh",
+  "version": "0.1.0",
+  "description": "Connect Claude Code to a Draugh board: MCP tools for cards and canvas, the Draugh skill, and red-pen marks streamed as notifications.",
+  "author": {
+    "name": "tridha643"
+  },
+  "homepage": "https://github.com/tridha643/draugh",
+  "repository": "https://github.com/tridha643/draugh",
+  "keywords": [
+    "draugh",
+    "canvas",
+    "review",
+    "feedback",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "mcpServers": {
+    "draugh": {
+      "type": "http",
+      "url": "${user_config.draugh_url}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.api_token}"
+      }
+    }
+  },
+  "experimental": {
+    "monitors": "./monitors.json"
+  },
+  "userConfig": {
+    "draugh_url": {
+      "type": "string",
+      "title": "Draugh URL",
+      "description": "Origin of your running Draugh, without a trailing slash. Local default is http://127.0.0.1:4242; use your tailnet HTTPS origin otherwise.",
+      "default": "http://127.0.0.1:4242",
+      "required": true
+    },
+    "api_token": {
+      "type": "string",
+      "title": "Draugh token",
+      "description": "Bearer token printed by `draugh enroll <name@label> --url <draugh-url>`. Leave blank only for a Draugh on this machine's loopback.",
+      "sensitive": true
+    }
+  }
+}

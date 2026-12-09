@@ -43,7 +43,7 @@ src/
 │   ├── ingest.ts       # X post / X Article / thread ingestion into .board/cards/*.x.json
 │   └── auth.ts         # Enroll, long-poll, human approve/revoke
 ├── adapters/
-│   ├── http/server.ts  # Pure node:http: /health, /llms.txt, /guide, /mcp, /v1/*, /auth/*, /a/:id
+│   ├── http/server.ts  # Pure node:http: /health, /llms.txt, /setup, /guide, /mcp, /v1/*, /auth/*, /a/:id
 │   ├── http/sandbox.ts # Isolated /s/:id HTML wrapper: explicit CSP + CDN_ALLOWLIST, palette CSS, oscillation-guarded bridge
 │   ├── mcp/tools.ts    # Single canonical TOOL_SPECS + defineTool<A>() via Schema.toJsonSchemaDocument + structuredContent
 │   ├── mcp/server.ts   # Shared handleMcpPayload (Streamable HTTP /mcp + stdio MCP)
@@ -158,6 +158,7 @@ Static map + minimal dynamic matchers (exact `x-bookmarks` style, pure `node:htt
 |---|---|---|
 | `GET /health` | Tailnet / loopback | Service health, git `HEAD`, `seq`, Chromium pool status, active palette, held connections |
 | `GET /llms.txt` | Tailnet / loopback | 1-page agent onboarding, enrollment playbook & prompt-injection trust boundary |
+| `GET /setup` | Tailnet / loopback | Copy-pasteable `AGENTS.md` setup snippet (MCP URL, `draugh enroll`, `/guide` pointer) written against the request origin |
 | `GET /guide` | Tailnet / loopback | On-demand authoring guide (Sideshow HTML kit, tokens, board layout, canvas drawing) |
 | `GET /v1/openapi.json` | `read` | OpenAPI 3.1 contract document |
 | `POST /mcp` | `Bearer` (enrolled) | Stateless Streamable HTTP MCP JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`) |
@@ -221,6 +222,7 @@ desk serve [--host <tailnet-ip>] [--port 4242] # Foreground HTTP + /mcp + UI ser
 desk mcp                                       # Local stdio MCP bridge (reuses handleMcpPayload)
 desk enroll <name@label> --url <tailnet-url>   # Device-code enrollment from any remote machine/VPS
 desk auth list|approve <code>|revoke <inst>    # Manage enrolled agent grants
+desk setup [--url <draugh-url>]                # Print the AGENTS.md agent setup snippet (GET /setup)
 desk test                                      # Idempotent welcome card smoke check (POST /v1/test-card)
 desk guide                                     # Print on-demand Sideshow + Draugh design guide
 desk board [--json]                            # Snapshot summary + open marks (no HTML bodies)
@@ -229,5 +231,5 @@ desk read <card-id> [--raw]                    # Print card (8 KB capped unless 
 desk put <card-id> <file> [-m msg]             # Git commit + prints piggybacked userFeedback
 desk ingest <x-url-or-id...> [--threads]       # FxTwitter v2 hydrate + place on board
 desk ack <mark-id> [--commit sha] [msg]        # Record seen_by + reply
-desk watch [--since seq] [--exec cmd]          # SSE cursor loop
+desk watch [--since seq] [--marks] [--url u]   # Board events as NDJSON; --marks = one line per new mark; --url follows a running Draugh's SSE
 ```

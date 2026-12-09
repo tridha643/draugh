@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, resolve, sep } from "node:path";
 import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
+  AGENT_SETUP_MARKDOWN,
   AckMarkRequest,
   ApproveRequest,
   BoardHistoryQuery,
@@ -12,7 +13,7 @@ import {
   CardHistoryQuery,
   ConnectCardsRequest,
   CreateMarkRequest,
-  DESIGN_GUIDE_MARKDOWN,
+  DEFAULT_DRAUGH_ORIGIN,
   EnrollRequest,
   FocusViewportRequest,
   ForkCardRequest,
@@ -32,6 +33,7 @@ import {
   UpdateMarkRequest,
   httpStatusForError,
   openApiDocument,
+  withOrigin,
   type Caller,
   type DeskApiHandlers,
   type DeskEvent,
@@ -192,8 +194,7 @@ type Route =
 type Headers = Readonly<Record<string, string>>;
 
 const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
-const LLMS_TXT_BUF = Buffer.from(LLMS_TXT_CONTENT, "utf8");
-const DESIGN_GUIDE_BUF = Buffer.from(DESIGN_GUIDE_MARKDOWN, "utf8");
+const MARKDOWN_CONTENT_TYPE = "text/markdown; charset=utf-8";
 const OPENAPI_JSON_BUF = Buffer.from(JSON.stringify(openApiDocument()), "utf8");
 const MCP_NO_STREAM_BUF = Buffer.from(
   JSON.stringify({ error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" } }),
@@ -435,9 +436,26 @@ const authorize = (auth: RouteAuth, caller: Caller): void => {
 const health = async ({ res, handlers, gate }: RequestCtx): Promise<void> =>
   sendJson(res, 200, { ...(await handlers.health()), heldConnections: gate.count() });
 
-const guide = async ({ res, handlers }: RequestCtx): Promise<void> => {
+/**
+ * Origin the client reached Draugh at: `Host` plus `X-Forwarded-Proto` (Tailscale Serve sets `https`).
+ * `Host` must survive URL parsing unchanged, so a crafted header cannot put a path, userinfo, or markup into served docs.
+ */
+const requestOrigin = (req: IncomingMessage): string => {
+  const host = headerValue(req, "host")?.toLowerCase() ?? "";
+  const scheme = headerValue(req, "x-forwarded-proto")?.toLowerCase() === "https" ? "https" : "http";
+  const url = URL.parse(`${scheme}://${host}`);
+  return url !== null && url.host === host ? url.origin : DEFAULT_DRAUGH_ORIGIN;
+};
+
+/** Agent docs are written against `DEFAULT_DRAUGH_ORIGIN`; serve them with the origin this request used. */
+const agentDoc =
+  (contentType: string, text: string) =>
+  async ({ req, res }: RequestCtx): Promise<void> =>
+    sendBody(res, 200, contentType, withOrigin(text, requestOrigin(req)));
+
+const guide = async ({ req, res, handlers }: RequestCtx): Promise<void> => {
   const { markdown } = await handlers.designGuide();
-  sendBody(res, 200, "text/markdown; charset=utf-8", markdown === DESIGN_GUIDE_MARKDOWN ? DESIGN_GUIDE_BUF : markdown);
+  sendBody(res, 200, MARKDOWN_CONTENT_TYPE, withOrigin(markdown, requestOrigin(req)));
 };
 
 const enroll = async (ctx: RequestCtx): Promise<void> =>
@@ -1070,7 +1088,8 @@ const authed = (method: string, template: string, auth: RouteAuth, run: (ctx: Au
 
 const ROUTES: ReadonlyArray<Route> = [
   open("GET", "/health", health),
-  open("GET", "/llms.txt", async ({ res }) => sendBody(res, 200, "text/plain; charset=utf-8", LLMS_TXT_BUF)),
+  open("GET", "/llms.txt", agentDoc("text/plain; charset=utf-8", LLMS_TXT_CONTENT)),
+  open("GET", "/setup", agentDoc(MARKDOWN_CONTENT_TYPE, AGENT_SETUP_MARKDOWN)),
   open("GET", "/guide", guide),
   open("POST", "/auth/enroll", enroll),
   open("GET", "/auth/enroll/:id", pollEnrollment),
@@ -1211,7 +1230,7 @@ const requestUrl = (req: IncomingMessage): ParsedUrl => {
   return makeParsedUrl(url.pathname, url.search.startsWith("?") ? url.search.slice(1) : "");
 };
 
-/** Pure `node:http` Draugh API: `/health`, `/llms.txt`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`, and the web UI. */
+/** Pure `node:http` Draugh API: `/health`, `/llms.txt`, `/setup`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`, and the web UI. */
 export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServer => {
   const gate = createHoldGate(MAX_HOLD_CONNECTIONS);
   const caches: ServerCaches = {
