@@ -265,21 +265,23 @@ interface CollapsibleDockProps {
   readonly instant?: boolean;
   /** Quiet mono pill above the dock while transforming, armed with a special tool, or inside a card mode; hidden at rest. */
   readonly hint?: string | null;
+  /** The ⋮ menu is one of the board's above-dock popovers, so the board owns whether it is open. */
+  readonly menuOpen: boolean;
+  readonly onMenuOpenChange: (open: boolean) => void;
 }
 
 /**
  * One calm bar: the core tools, whatever the human pinned, the armed tool when it is neither, then ⋮ and tuck.
  * Tool lock (Q) shows as a badge on the tool it holds.
  */
-export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, locked, onToggleLock, onAction, instant = false, hint = null }: CollapsibleDockProps): ReactElement {
+export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, locked, onToggleLock, onAction, instant = false, hint = null, menuOpen, onMenuOpenChange }: CollapsibleDockProps): ReactElement {
   const [tucked, setTucked] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [menuRight, setMenuRight] = useState(0);
   const anchorRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLSpanElement>(null);
   const moreRef = useRef<HTMLSpanElement>(null);
-  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const closeMenu = useCallback(() => onMenuOpenChange(false), [onMenuOpenChange]);
   const tip = useTooltipGroup();
   const { pins, toggle: togglePinned, reset: resetPins } = useDockPins();
   const extras = pins.flatMap((id) => (CORE_IDS.has(id) ? [] : (PIN_BY_ID.get(id) ?? [])));
@@ -321,7 +323,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
               suppressTitle
               onClick={() => {
                 tip.dismiss();
-                setMenuOpen(true);
+                onMenuOpenChange(true);
               }}
               onTooltipEnter={() => (locked ? tip.enter("armed", `${armed.label} · locked`, "Q unlocks") : tip.enter("armed", armed.label, armed.key || undefined))}
               onTooltipLeave={() => tip.leave("armed")}
@@ -340,7 +342,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
             suppressTitle
             onClick={() => {
               tip.dismiss();
-              setMenuOpen((v) => !v);
+              onMenuOpenChange(!menuOpen);
             }}
             onTooltipEnter={() => tip.enter("overflow", "All tools")}
             onTooltipLeave={() => tip.leave("overflow")}
@@ -354,7 +356,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
             suppressTitle
             onClick={() => {
               tip.dismiss();
-              setMenuOpen(false);
+              onMenuOpenChange(false);
               setTucked(true);
             }}
             onTooltipEnter={() => tip.enter("tuck", "Tuck dock")}
@@ -433,7 +435,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
   const tip = useTooltipGroup();
   return (
     <div className="view-controls" role="toolbar" aria-label="View">
-      <span className="dock-slot">
+      <span className="dock-slot" data-zoom-step="">
         <IconButton
           icon="minus"
           label="Zoom out (⌘−)"
@@ -464,7 +466,7 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
         </button>
         <TooltipBubble item={tip.active?.id === "zoom-reset" ? tip.active : null} />
       </span>
-      <span className="dock-slot">
+      <span className="dock-slot" data-zoom-step="">
         <IconButton
           icon="plus"
           label="Zoom in (⌘=)"
@@ -517,9 +519,14 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
   );
 });
 
-const PALETTE_LABELS: Record<Palette, string> = { light: "Light", peach: "Cream Peach", black: "Pure Black", night: "Night Indigo" };
-const STATUS_LABELS: Record<ConnectionStatus, string> = { live: "Live — synced with Draugh", connecting: "Connecting to Draugh…", offline: "Offline — local sample board" };
-const STATUS_WORDS: Record<ConnectionStatus, string> = { live: "Live", connecting: "Connecting", offline: "Offline" };
+export const PALETTE_LABELS: Record<Palette, string> = { light: "Light", peach: "Cream Peach", black: "Pure Black", night: "Night Indigo" };
+const STATUS_LABELS: Record<ConnectionStatus, string> = {
+  live: "Live — synced with Draugh",
+  connecting: "Connecting to Draugh…",
+  reconnecting: "Reconnecting to Draugh…",
+  offline: "Offline — local sample board",
+};
+const STATUS_WORDS: Record<ConnectionStatus, string> = { live: "Live", connecting: "Connecting", reconnecting: "Retrying", offline: "Offline" };
 
 export const PaletteSwitcher = memo(function PaletteSwitcher({
   palette,

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetEngine, setEngine } from "../host";
-import { DeskClient, type DeskEvent } from "./boardSync";
+import { DeskClient, linkStatus, type DeskEvent } from "./boardSync";
 
 class FakeSocket {
   static opened: FakeSocket[] = [];
@@ -127,7 +127,7 @@ describe("DeskClient live transport over /v1/stream", () => {
     expect(events).toEqual([{ seq: 7, type: "card.written", data: { cardId: "a" } }]);
 
     first.onerror?.();
-    expect(statuses).toEqual(["connecting", "live", "connecting"]);
+    expect(statuses).toEqual(["connecting", "live", "reconnecting"]);
     vi.advanceTimersByTime(10_000);
     expect(FakeEventSource.opened).toHaveLength(1);
     first.onopen?.();
@@ -174,5 +174,253 @@ describe("DeskClient live transport over /v1/stream", () => {
     const client = new DeskClient("https://desk.example");
     client.online = true;
     expect(subscribe(client).statuses).toEqual(["live"]);
+  });
+});
+
+describe("connection status", () => {
+  const dial = (client: DeskClient) => {
+    const statuses: string[] = [];
+    const stop = client.subscribe(0, () => undefined, (s) => statuses.push(s));
+    return { statuses, stop };
+  };
+
+  it("names each transition: open is live, a drop after live or a loaded board is reconnecting, never reached is offline", () => {
+    expect(linkStatus("connecting", "open", false)).toBe("live");
+    expect(linkStatus("reconnecting", "open", true)).toBe("live");
+    expect(linkStatus("offline", "open", false)).toBe("live");
+    expect(linkStatus("live", "drop", false)).toBe("reconnecting");
+    expect(linkStatus("reconnecting", "drop", false)).toBe("reconnecting");
+    expect(linkStatus("connecting", "drop", true)).toBe("reconnecting");
+    expect(linkStatus("connecting", "drop", false)).toBe("offline");
+    expect(linkStatus("offline", "drop", false)).toBe("offline");
+    expect(linkStatus("offline", "drop", true)).toBe("reconnecting");
+  });
+
+  it("stays reconnecting across every failed retry, then returns to live", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const client = new DeskClient("https://desk.example");
+    client.online = true;
+    const { statuses, stop } = dial(client);
+    FakeEventSource.opened[0]!.onopen?.();
+    for (const wait of [1000, 2000, 4000]) {
+      const es = FakeEventSource.opened.at(-1)!;
+      es.readyState = FakeEventSource.CLOSED;
+      es.onerror?.();
+      vi.advanceTimersByTime(wait);
+    }
+    expect(new Set(statuses.slice(2))).toEqual(new Set(["reconnecting"]));
+    FakeEventSource.opened.at(-1)!.onopen?.();
+    expect(statuses.at(-1)).toBe("live");
+    stop();
+  });
+
+  it("reports offline when the board never loaded and the stream cannot open, and live once it does", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const { statuses, stop } = dial(new DeskClient("https://desk.example"));
+    const first = FakeEventSource.opened[0]!;
+    first.readyState = FakeEventSource.CLOSED;
+    first.onerror?.();
+    expect(statuses).toEqual(["connecting", "offline"]);
+    vi.advanceTimersByTime(1000);
+    FakeEventSource.opened[1]!.onopen?.();
+    expect(statuses.at(-1)).toBe("live");
+    stop();
+  });
+
+  it("treats a loaded board whose stream fails on the first try as reconnecting, not offline", () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const client = new DeskClient("https://desk.example");
+    client.online = true;
+    const { statuses, stop } = dial(client);
+    FakeEventSource.opened[0]!.onerror?.();
+    expect(statuses).toEqual(["connecting", "reconnecting"]);
+    stop();
+  });
+
+  it("drops to reconnecting the moment the browser goes offline and redials at once when it is back", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const client = new DeskClient("https://desk.example");
+    client.online = true;
+    const { statuses, stop } = dial(client);
+    const first = FakeEventSource.opened[0]!;
+    first.onopen?.();
+    window.dispatchEvent(new Event("offline"));
+    expect(statuses.at(-1)).toBe("reconnecting");
+    first.readyState = FakeEventSource.CLOSED;
+    first.onerror?.();
+    vi.advanceTimersByTime(200);
+    expect(FakeEventSource.opened).toHaveLength(1);
+    window.dispatchEvent(new Event("online"));
+    expect(FakeEventSource.opened).toHaveLength(2);
+    vi.advanceTimersByTime(10_000);
+    expect(FakeEventSource.opened).toHaveLength(2);
+    stop();
+    window.dispatchEvent(new Event("online"));
+    expect(FakeEventSource.opened).toHaveLength(2);
+  });
+});
+
+describe("writes made while the server is unreachable", () => {
+  interface Call {
+    readonly method: string;
+    readonly path: string;
+    readonly body: unknown;
+  }
+
+  /** A fake server: `down` rejects every request like a dead network; `status` answers with that HTTP status. */
+  const server = () => {
+    const state = { down: false, status: 200, calls: [] as Call[] };
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      if (state.down) throw new TypeError("Failed to fetch");
+      state.calls.push({ method: init.method ?? "GET", path: url.replace("https://desk.example", ""), body: init.body ? JSON.parse(String(init.body)) : null });
+      return new Response("{}", { status: state.status });
+    });
+    return state;
+  };
+
+  const card = (x: number) => ({ id: "hero", kind: "html", title: "Hero", order: 0, url: "/s/hero", rev: 1, frame: { x, y: 0, w: 100, h: 100 } }) as const;
+
+  const liveClient = () => {
+    const client = new DeskClient("https://desk.example");
+    client.online = true;
+    const pending: number[] = [];
+    client.onPending = (n) => pending.push(n);
+    return { client, pending };
+  };
+
+  it("holds edits made during an outage and delivers them, in order, once the server answers again", async () => {
+    vi.useFakeTimers();
+    const net = server();
+    const { client, pending } = liveClient();
+    net.down = true;
+    const first = client.patchFrame(card(10), 0);
+    await vi.advanceTimersByTimeAsync(0);
+    const second = client.patchFrame(card(20), 0);
+    const saved = client.saveCanvas(JSON.stringify({ ink: [], frames: [] }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pending).toEqual([1, 2, 3]);
+    expect(net.calls).toEqual([]);
+
+    net.down = false;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await first).toEqual({});
+    expect(await second).toEqual({});
+    expect(await saved).toBe(true);
+    expect(net.calls.map((c) => [c.method, c.path, (c.body as { x?: number }).x])).toEqual([
+      ["PATCH", "/v1/cards/hero/frame", 10],
+      ["PATCH", "/v1/cards/hero/frame", 20],
+      ["PUT", "/v1/board/canvas", undefined],
+    ]);
+    expect(pending.at(-1)).toBe(0);
+  });
+
+  it("keeps retrying by itself while the outage lasts", async () => {
+    vi.useFakeTimers();
+    const net = server();
+    const { client, pending } = liveClient();
+    net.down = true;
+    const moved = client.patchFrame(card(10), 0);
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(pending.at(-1)).toBe(1);
+    net.down = false;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await moved).toEqual({});
+    expect(net.calls).toHaveLength(1);
+  });
+
+  it("queues a write behind the outbox even when the network is back, so the newer edit lands last", async () => {
+    vi.useFakeTimers();
+    const net = server();
+    const { client } = liveClient();
+    net.down = true;
+    void client.patchFrame(card(10), 0);
+    await vi.advanceTimersByTimeAsync(0);
+    net.down = false;
+    const newer = client.patchFrame(card(99), 0);
+    await vi.advanceTimersByTimeAsync(2000);
+    await newer;
+    expect(net.calls.map((c) => (c.body as { x: number }).x)).toEqual([10, 99]);
+  });
+
+  it("replays the outbox when the stream reopens, before the reconnect catch-up runs", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const net = server();
+    const { client } = liveClient();
+    const order: string[] = [];
+    const stop = client.subscribe(0, () => undefined, () => undefined, () => order.push(`reconnect after ${net.calls.length} writes`));
+    const es = FakeEventSource.opened[0]!;
+    es.onopen?.();
+    net.down = true;
+    es.onerror?.();
+    void client.patchFrame(card(10), 0);
+    void client.deleteCard("old");
+    await vi.advanceTimersByTimeAsync(0);
+    net.down = false;
+    es.onopen?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(["reconnect after 2 writes"]);
+    expect(net.calls.map((c) => c.method)).toEqual(["PATCH", "DELETE"]);
+    stop();
+  });
+
+  it("treats a gateway error as unreachable but drops a write the server itself refuses", async () => {
+    vi.useFakeTimers();
+    const net = server();
+    const { client, pending } = liveClient();
+    net.status = 503;
+    const held = client.patchFrame(card(10), 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pending).toEqual([1]);
+    net.status = 409;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await held).toBeNull();
+    expect(pending.at(-1)).toBe(0);
+    expect(await client.patchFrame(card(11), 0)).toBeNull();
+    expect(pending.at(-1)).toBe(0);
+  });
+
+  it("never replays creates or other keyed writes: they fail at once and report it", async () => {
+    const net = server();
+    const { client, pending } = liveClient();
+    net.down = true;
+    expect(await client.createCard("new", { kind: "md", title: "New", content: "", frame: { x: 0, y: 0, w: 1, h: 1 } }, 0)).toBe(false);
+    expect(await client.forkCard("hero")).toBeNull();
+    expect(pending).toEqual([]);
+  });
+
+  it("does not replay a stale failure over a later write to the same resource", async () => {
+    vi.useFakeTimers();
+    const calls: number[] = [];
+    const hung: Array<() => void> = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      const x = (JSON.parse(String(init.body)) as { x: number }).x;
+      if (x === 10) return new Promise((_resolve, reject) => hung.push(() => reject(new TypeError("Failed to fetch"))));
+      calls.push(x);
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    const { client, pending } = liveClient();
+    const slow = client.patchFrame(card(10), 0);
+    expect(await client.patchFrame(card(20), 0)).toEqual({});
+    for (const fail of hung) fail();
+    expect(await slow).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toEqual([20]);
+    expect(pending).toEqual([]);
+  });
+
+  it("stops accepting writes once the outbox is full, so an endless outage cannot grow it forever", async () => {
+    vi.useFakeTimers();
+    const net = server();
+    const { client, pending } = liveClient();
+    net.down = true;
+    for (let i = 0; i < 200; i++) void client.patchAutoFitHeight(`c${i}`, i);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pending.at(-1)).toBe(200);
+    expect(await client.patchAutoFitHeight("one-too-many", 1)).toBeNull();
+    expect(pending.at(-1)).toBe(200);
   });
 });

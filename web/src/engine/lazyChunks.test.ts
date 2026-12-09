@@ -38,7 +38,7 @@ describe("first-paint module graph", () => {
       expect(files.has(resolve(SRC, "App.tsx"))).toBe(true);
       expect(packages.has("react-dom")).toBe(true);
       expect(packages.has("pele")).toBe(false);
-      for (const lazy of ["engine/peleMermaid.ts", "components/GenerateDialog.tsx", "components/DeepDiveModal.tsx", "components/ActivityDrawer.tsx", "components/TraceTimeline.tsx", "components/FeedPanel.tsx"]) {
+      for (const lazy of ["engine/peleMermaid.ts", "components/GenerateDialog.tsx", "components/DeepDiveModal.tsx", "components/ActivityDrawer.tsx", "components/TraceTimeline.tsx", "components/FeedPanel.tsx", "components/ShortcutsModal.tsx", "engine/shortcutSheet.ts"]) {
         expect(files.has(resolve(SRC, lazy)), lazy).toBe(false);
       }
     });

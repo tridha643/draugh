@@ -172,6 +172,71 @@ button {
   inset: 0;
 }
 
+/* ── chrome layout contract ───────────────────────────────────────────────
+   Every fixed control reads its place from these properties, so no two rules can disagree about where the chrome
+   sits. The stage is the canvas between the side panels: popovers, toasts and the welcome card stay inside it.
+   The numbers mirror the panels: sidebar 16 + 237 + 8, drawers 10 + 280 (or 320) + 8, minimap 16 + 164 + 8. */
+.desk {
+  display: contents;
+  --stage-left: 8px;
+  --stage-right: 8px;
+  --minimap-h: 24px;
+  --minimap-inset: 48px;
+  /* Bottom edge of the view controls and the palette switcher; the minimap, sidebar and drawers stack on top. */
+  --hud-side-bottom: calc(16px + env(safe-area-inset-bottom));
+  /* How far the popovers above the dock rise to clear the side controls once those sit on their own row. */
+  --hud-lift: 0px;
+  --hud-top: 16px;
+  --pop-right: max(var(--stage-right), var(--minimap-inset));
+}
+.desk:has(> .app > .minimap[data-open]) {
+  --minimap-h: 104px;
+  --minimap-inset: 188px;
+}
+.desk:has(> .app > .activity:not([data-leaving])) {
+  --stage-right: 298px;
+}
+.desk:has(> .app > .timeline:not([data-leaving])) {
+  --stage-right: 338px;
+}
+@media (min-width: 769px) {
+  .desk:has(> .ws-rail:not([data-leaving])) {
+    --stage-left: 261px;
+  }
+}
+/* The dock would touch the side controls (measured in App, `bottomRowStacks`): they move up one row. */
+.desk:has(> .app[data-stacked]) {
+  --hud-side-bottom: calc(64px + env(safe-area-inset-bottom));
+  --hud-lift: 48px;
+}
+/* The top row of toggles and Send to agent needs the full width here, so toasts drop below it. */
+@media (max-width: 1000px) {
+  .desk {
+    --hud-top: 44px;
+  }
+}
+@media (max-width: 640px) {
+  .desk {
+    --hud-side-bottom: calc(64px + env(safe-area-inset-bottom));
+    --hud-lift: 48px;
+  }
+  /* No room beside the minimap on a phone: it steps out while something is open above the dock. */
+  .desk:has(> .app[data-popover] > .minimap) {
+    --minimap-inset: 8px;
+  }
+  .app[data-popover] > .minimap {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+/* Popovers above the dock: centered on the board, pushed inside the stage when a panel would cover them. */
+.note-tone-bar,
+.search-bar,
+.gen-dialog {
+  --pop-w: min(var(--pop-max), calc(100% - var(--stage-left) - var(--pop-right)));
+  left: clamp(calc(var(--stage-left) + var(--pop-w) / 2), 50%, calc(100% - var(--pop-right) - var(--pop-w) / 2));
+}
+
 /* ── canvas & world ───────────────────────────────────────────────────────── */
 
 .canvas {
@@ -1077,9 +1142,9 @@ h4.x-md__heading {
   gap: 6px;
 }
 .note-tone-bar {
+  --pop-max: 150px;
   position: fixed;
-  left: 50%;
-  bottom: 68px;
+  bottom: calc(68px + env(safe-area-inset-bottom) + var(--hud-lift));
   z-index: 12;
   display: flex;
   align-items: center;
@@ -1090,11 +1155,12 @@ h4.x-md__heading {
   -webkit-backdrop-filter: var(--glass-filter);
   box-shadow: var(--overlay-shadow);
   transform: translateX(-50%);
+  transform-origin: var(--origin-x, 50%) bottom;
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
 
   @starting-style {
     opacity: 0;
-    transform: translateX(-50%) translateY(4px);
+    transform: translateX(-50%) translateY(4px) scale(0.96);
   }
 }
 .tone-swatch {
@@ -1454,12 +1520,13 @@ h4.x-md__heading {
 
 /* ── fixed chrome: dock, view controls, palette switcher ─────────────────── */
 
+/* Spans the board so the ⋮ menu and the hint can be placed against the stage; only the dock takes the pointer. */
 .dock-anchor {
   position: fixed;
-  left: 50%;
-  bottom: 16px;
+  left: 0;
+  right: 0;
+  bottom: calc(16px + env(safe-area-inset-bottom));
   z-index: 12;
-  transform: translateX(-50%);
   display: grid;
   place-items: end center;
   pointer-events: none;
@@ -1482,7 +1549,7 @@ h4.x-md__heading {
 .view-controls,
 .palette-switcher {
   position: fixed;
-  bottom: 16px;
+  bottom: var(--hud-side-bottom);
   z-index: 12;
 }
 
@@ -1609,7 +1676,8 @@ h4.x-md__heading {
   -webkit-backdrop-filter: blur(12px);
   color: var(--ink);
   pointer-events: auto;
-  transform-origin: bottom center;
+  /* Grows out of the control that opened it (`useOriginToward`). */
+  transform-origin: var(--origin-x, 50%) bottom;
   transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
 
   @starting-style {
@@ -1618,38 +1686,24 @@ h4.x-md__heading {
   }
 }
 
-/* Grows from ⋮: its right edge sits on the trigger's, tools run two per line, and nothing scrolls on a desktop. */
+/* Grows from ⋮: its right edge sits on the trigger's unless a panel is in the way, tools run two per line where the stage is wide enough. */
 .overflow-menu {
+  --menu-w: min(428px, calc(100% - var(--stage-left) - var(--pop-right)));
   position: absolute;
-  bottom: calc(100% + 8px);
-  right: var(--menu-right, 0px);
+  bottom: calc(100% + 8px + var(--hud-lift));
+  right: clamp(var(--pop-right), var(--menu-right, 0px), calc(100% - var(--stage-left) - var(--menu-w)));
   z-index: 25;
   display: grid;
-  width: 428px;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 88px);
+  width: var(--menu-w);
+  max-height: calc(100vh - 104px - var(--hud-lift) - var(--hud-top));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;
-  transform-origin: bottom right;
 }
 .overflow-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 0 4px;
-}
-@media (max-width: 720px) {
-  .overflow-menu {
-    right: auto;
-    left: 50%;
-    translate: -50% 0;
-    width: 264px;
-    max-height: min(68vh, 560px);
-    transform-origin: bottom center;
-  }
-  .overflow-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .overflow-row {
   display: grid;
@@ -1761,13 +1815,15 @@ h4.x-md__heading {
 }
 
 .gen-dialog {
+  --pop-max: 440px;
   position: fixed;
-  left: 50%;
-  bottom: 72px;
+  bottom: calc(72px + env(safe-area-inset-bottom) + var(--hud-lift));
   z-index: 25;
   display: grid;
   gap: 8px;
-  width: min(440px, calc(100vw - 32px));
+  width: var(--pop-w);
+  max-height: calc(100vh - 88px - var(--hud-lift) - var(--hud-top));
+  overflow-y: auto;
   padding: 12px;
   translate: -50% 0;
 }
@@ -1882,12 +1938,28 @@ h4.x-md__heading {
   cursor: default;
 }
 
-/* Above the Deep Dive (z-index 40), so share, revert, and prompt outcomes stay visible there. */
-.toast {
+/* The toast stack: above the Deep Dive (z-index 40), so share, revert, and prompt outcomes stay visible there. */
+.toaster {
+  --toaster-w: min(420px, calc(100% - var(--stage-left) - var(--stage-right)));
   position: fixed;
-  left: 50%;
-  top: 16px;
+  top: calc(var(--hud-top) + env(safe-area-inset-top));
+  left: clamp(calc(var(--stage-left) + var(--toaster-w) / 2), 50%, calc(100% - var(--stage-right) - var(--toaster-w) / 2));
   z-index: 45;
+  width: var(--toaster-w);
+  height: 0;
+  translate: -50% 0;
+  pointer-events: none;
+}
+/* The connection pill takes the first row while it shows. */
+.desk:has(> .app > .conn-pill) > .toaster {
+  top: calc(var(--hud-top) + env(safe-area-inset-top) + 36px);
+}
+/* Each toast is placed by its row, so a toast leaving lets the ones below slide up from wherever they are. */
+.toast {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  max-width: 100%;
   padding: 8px 12px;
   border: 1px solid var(--rule);
   border-radius: var(--frame-radius);
@@ -1898,19 +1970,31 @@ h4.x-md__heading {
   font: 400 11px/1 var(--mono);
   letter-spacing: 0.02em;
   white-space: nowrap;
-  pointer-events: none;
-  translate: -50% 0;
+  pointer-events: auto;
+  translate: -50% calc(var(--row, 0) * 36px);
   display: flex;
   align-items: center;
   gap: 12px;
   transform-origin: top center;
-  /* Drops in from the top edge and lands on the spring. */
-  transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
+  transition: opacity var(--dur-micro) var(--ease-out), translate var(--dur-panel) var(--ease-out), scale var(--dur-panel) var(--ease-out);
 
   @starting-style {
     opacity: 0;
-    transform: translate3d(0, -12px, 0) scale(0.96);
+    translate: -50% calc(var(--row, 0) * 36px - 12px);
+    scale: 0.96;
   }
+}
+.toast[data-leaving] {
+  opacity: 0;
+  scale: 0.96;
+  pointer-events: none;
+  transition-duration: var(--dur-exit);
+  transition-timing-function: var(--ease-in);
+}
+.toast__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* A toast that offers a way back (Undo) is the one toast you can click. */
 .toast__action {
@@ -1923,7 +2007,6 @@ h4.x-md__heading {
   font: 500 11px/1 var(--mono);
   letter-spacing: 0.02em;
   cursor: pointer;
-  pointer-events: auto;
   transition: background-color 120ms ease, transform 140ms var(--ease-out);
 }
 .toast__action:active {
@@ -1945,10 +2028,10 @@ h4.x-md__heading {
 }
 
 .view-controls {
-  left: 16px;
+  left: calc(16px + env(safe-area-inset-left));
 }
 .palette-switcher {
-  right: 16px;
+  right: calc(16px + env(safe-area-inset-right));
   gap: 8px;
   padding: 10px 12px;
 }
@@ -2093,7 +2176,8 @@ h4.x-md__heading {
 .status-dot--live {
   background: var(--blue-soft);
 }
-.status-dot--connecting {
+.status-dot--connecting,
+.status-dot--reconnecting {
   background: var(--soft);
   animation: pulse 1.6s var(--ease-in-out) infinite;
 }
@@ -2254,15 +2338,15 @@ h4.x-md__heading {
 }
 
 .search-bar {
+  --pop-max: 340px;
   position: fixed;
-  left: 50%;
-  bottom: 72px;
+  bottom: calc(72px + env(safe-area-inset-bottom) + var(--hud-lift));
   z-index: 24;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 8px;
-  width: min(340px, calc(100vw - 48px));
+  width: var(--pop-w);
   height: 36px;
   padding: 0 12px;
   border: 1px solid var(--rule);
@@ -2600,11 +2684,12 @@ h4.x-md__heading {
 
 .minimap {
   position: fixed;
-  right: 16px;
-  bottom: 56px;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(var(--hud-side-bottom) + 40px);
   z-index: 12;
   display: grid;
   justify-items: end;
+  transition: opacity var(--dur-micro) var(--ease-out), visibility 0s linear var(--dur-micro);
 }
 .minimap__map {
   position: relative;
@@ -2623,6 +2708,15 @@ h4.x-md__heading {
   stroke-width: 1;
   stroke-dasharray: 2 2;
   opacity: 0.7;
+}
+/* Drawings read as a light trace under the cards: enough to find them, never louder than a card. */
+.minimap__ink {
+  fill: none;
+  stroke: color-mix(in srgb, var(--soft) 46%, transparent);
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
 }
 .minimap__card {
   fill: color-mix(in srgb, var(--soft) 38%, transparent);
@@ -2789,18 +2883,6 @@ h4.x-md__heading {
 }
 
 @media (max-width: 640px) {
-  .view-controls {
-    bottom: 64px;
-  }
-  .palette-switcher {
-    bottom: 64px;
-  }
-  .minimap {
-    bottom: 104px;
-  }
-  .note-tone-bar {
-    bottom: 112px;
-  }
   .dive {
     padding: 0;
   }
@@ -2859,9 +2941,13 @@ h4.x-md__heading {
 }
 /* Mode and tool hints: a small pill above the dock that steps aside for the dock's own tooltips and menu. */
 .dock-hint {
+  --hint-w: min(360px, calc(100% - var(--stage-left) - var(--pop-right)));
   position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
+  bottom: calc(100% + 8px + var(--hud-lift));
+  left: clamp(calc(var(--stage-left) + var(--hint-w) / 2), 50%, calc(100% - var(--pop-right) - var(--hint-w) / 2));
+  max-width: var(--hint-w);
+  overflow: hidden;
+  text-overflow: ellipsis;
   translate: -50% 0;
   padding: 6px 10px;
   border-radius: 99px;
@@ -3167,7 +3253,7 @@ h4.x-md__heading {
   position: fixed;
   top: 16px;
   left: 16px;
-  bottom: 64px;
+  bottom: calc(var(--hud-side-bottom) + 48px);
   z-index: 14;
   /* Same 16px inset and width as the view controls below it, so the left column shares both edges. */
   width: 237px;
@@ -3432,9 +3518,6 @@ h4.x-md__heading {
   padding-top: 8px;
   border-top: 1px solid var(--rule);
 }
-.ws-toast {
-  top: 52px;
-}
 @media (hover: hover) {
   .ws-icon-btn:hover:not(:disabled),
   .ws-text-btn:hover {
@@ -3448,11 +3531,6 @@ h4.x-md__heading {
   .ws-project__toggle:hover,
   .ws-settled__toggle:hover {
     background: color-mix(in srgb, var(--ink) 6%, transparent);
-  }
-}
-@media (max-width: 640px) {
-  .ws-rail {
-    bottom: 112px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -3671,7 +3749,8 @@ h4.x-md__heading {
   position: fixed;
   top: 40px;
   right: 10px;
-  bottom: 64px;
+  /* Ends above the minimap, open or closed, instead of covering it. */
+  bottom: calc(var(--hud-side-bottom) + 48px + var(--minimap-h));
   z-index: 14;
   display: flex;
   flex-direction: column;
@@ -4376,17 +4455,6 @@ button.trace-step__row:hover {
     top: calc(10px + env(safe-area-inset-top));
     left: calc(10px + env(safe-area-inset-left));
   }
-  .dock-anchor,
-  .view-controls,
-  .palette-switcher {
-    bottom: calc(16px + env(safe-area-inset-bottom));
-  }
-  .view-controls {
-    left: calc(16px + env(safe-area-inset-left));
-  }
-  .palette-switcher {
-    right: calc(16px + env(safe-area-inset-right));
-  }
   .feed {
     padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom))
       calc(12px + env(safe-area-inset-left));
@@ -4505,5 +4573,480 @@ button.trace-step__row:hover {
     transform: none;
     filter: none;
     transition: opacity 120ms linear;
+  }
+}
+
+/* ── phone widths: the view controls and the palette switcher share one row above the dock ── */
+
+@media (max-width: 480px) {
+  .view-controls > [data-zoom-step] {
+    display: none;
+  }
+  /* The dot still tells the connection state; its word comes back with the room. */
+  .palette-switcher .status {
+    font-size: 0;
+  }
+}
+
+/* ── connection pill: reconnecting or offline, said once, never in the way ── */
+
+.conn-pill {
+  --pill-w: min(340px, calc(100% - var(--stage-left) - var(--stage-right)));
+  position: fixed;
+  top: calc(var(--hud-top) + env(safe-area-inset-top));
+  left: clamp(calc(var(--stage-left) + var(--pill-w) / 2), 50%, calc(100% - var(--stage-right) - var(--pill-w) / 2));
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: var(--pill-w);
+  padding: 8px 12px;
+  border-radius: 99px;
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
+  color: var(--soft);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  translate: -50% 0;
+  transition: opacity var(--dur-micro) var(--ease-out), translate var(--dur-panel) var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    translate: -50% -8px;
+  }
+}
+.conn-pill__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--soft);
+  animation: pulse 1.6s var(--ease-in-out) infinite;
+}
+.conn-pill[data-tone="offline"] .conn-pill__dot {
+  background: var(--faint);
+  animation: none;
+}
+
+/* ── empty board and loading board ───────────────────────────────────────── */
+
+/* Fills the free stage and centers its card there, so no panel, minimap, or dock ever sits on it. */
+.board-welcome {
+  position: fixed;
+  top: calc(var(--hud-top) + env(safe-area-inset-top) + 36px);
+  left: var(--stage-left);
+  right: var(--pop-right);
+  bottom: calc(var(--hud-side-bottom) + 56px);
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  padding: 0 8px;
+  pointer-events: none;
+}
+.board-welcome__panel {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(360px, 100%);
+  text-align: center;
+  transition: opacity var(--dur-panel) var(--ease-out), transform var(--dur-panel) var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.board-welcome__title {
+  margin: 0;
+  color: var(--ink);
+  font: 500 16px/1.3 var(--sans);
+}
+.board-welcome__body {
+  margin: -6px 0 4px;
+  color: var(--soft);
+  font-size: 13px;
+  text-wrap: balance;
+}
+.board-welcome__starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+.board-welcome__starter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-radius);
+  background: var(--chrome);
+  color: var(--soft);
+  font: 400 13px/1 var(--sans);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 120ms ease, background-color 120ms ease, transform 140ms var(--ease-out);
+}
+.board-welcome__starter > span {
+  flex: 1;
+  text-align: left;
+}
+.board-welcome__starter:active,
+.board-welcome__hint:active {
+  transform: scale(0.97);
+}
+.board-welcome__hints {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 12px;
+}
+.board-welcome__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--faint);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 120ms ease, transform 140ms var(--ease-out);
+}
+.board-welcome__hint > span {
+  margin-left: 2px;
+}
+.board-welcome__starter:focus-visible,
+.board-welcome__hint:focus-visible,
+.shortcuts__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .board-welcome__starter:hover {
+    background: color-mix(in srgb, var(--ink) 6%, var(--chrome));
+    color: var(--ink);
+  }
+  .board-welcome__hint:hover {
+    color: var(--soft);
+  }
+}
+@media (max-width: 640px) {
+  /* A phone has no room beside the minimap, so the welcome card ends above it. */
+  .board-welcome {
+    right: var(--stage-right);
+    bottom: calc(var(--hud-side-bottom) + 56px + var(--minimap-h));
+  }
+}
+/* Waits a beat before showing, so a board that loads at once never flashes a spinner. */
+.board-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.board-loading::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--rule);
+  border-top-color: var(--soft);
+  border-radius: 50%;
+  animation: send-spin 800ms linear infinite, board-loading-in 200ms var(--ease-out) 320ms backwards;
+}
+@keyframes board-loading-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ── key caps shared by the Quick Switcher, the shortcut sheet and the welcome card ── */
+
+.cmdk kbd,
+.shortcuts kbd,
+.board-welcome kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--overlay-inner-radius);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--soft);
+  font: 400 11px/1 var(--mono);
+}
+
+/* ── ⌘K Quick Switcher: no transition anywhere, it is simply there and then gone ── */
+
+.cmdk {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  align-items: start;
+  justify-items: center;
+  padding: min(18vh, 140px) 16px 16px;
+}
+.cmdk__scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--ground) 36%, transparent);
+}
+.cmdk__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(62vh, 460px);
+  border-radius: var(--overlay-radius);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
+  color: var(--ink);
+  overflow: hidden;
+}
+.cmdk__field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--soft);
+}
+.cmdk__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 400 14px/1.2 var(--sans);
+}
+.cmdk__input::placeholder {
+  color: var(--faint);
+}
+.cmdk__list {
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.cmdk__group {
+  padding: 10px 8px 4px;
+  color: var(--faint);
+  font: 400 10px/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.cmdk__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--overlay-inner-radius);
+  color: var(--soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+.cmdk__item[aria-selected="true"] {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.cmdk__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmdk__current {
+  color: var(--accent);
+  font: 400 10px/1 var(--mono);
+  letter-spacing: 0.04em;
+}
+.cmdk__hint {
+  color: var(--faint);
+  font: 400 11px/1 var(--mono);
+  white-space: nowrap;
+}
+.cmdk__empty {
+  padding: 24px 12px;
+  color: var(--faint);
+  font-size: 13px;
+  text-align: center;
+}
+@media (pointer: coarse) {
+  /* 16px keeps iOS from zooming the page when the field takes focus. */
+  .cmdk__input {
+    font-size: 16px;
+  }
+  .cmdk__item {
+    height: 40px;
+  }
+}
+
+/* ── ? keyboard shortcuts: opened now and then, so it may take a short fade ── */
+
+.shortcuts {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.shortcuts__scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, #000 32%, transparent);
+  transition: opacity var(--dur-micro) var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+.shortcuts__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  max-height: min(640px, 100%);
+  border-radius: var(--overlay-radius);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--overlay-shadow);
+  color: var(--ink);
+  outline: 0;
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+.shortcuts[data-leaving] .shortcuts__scrim {
+  opacity: 0;
+}
+.shortcuts[data-leaving] .shortcuts__panel {
+  opacity: 0;
+  transform: scale(0.98);
+  transition-duration: var(--dur-exit);
+  transition-timing-function: var(--ease-in);
+}
+.shortcuts__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 8px 16px;
+}
+.shortcuts__title {
+  margin: 0;
+  font: 500 14px/1.2 var(--sans);
+}
+.shortcuts__close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, transform 140ms var(--ease-out);
+}
+.shortcuts__close:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+.shortcuts__close:active {
+  transform: scale(0.96);
+}
+.shortcuts__body {
+  padding: 4px 16px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  columns: 2;
+  column-gap: 32px;
+}
+.shortcuts__section {
+  margin: 0 0 16px;
+  break-inside: avoid;
+}
+.shortcuts__heading {
+  margin: 0 0 4px;
+  color: var(--faint);
+  font: 400 10px/1.6 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.shortcuts__rows {
+  margin: 0;
+}
+.shortcuts__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+.shortcuts__row dt {
+  color: var(--soft);
+  font-size: 13px;
+}
+.shortcuts__row dd {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin: 0;
+}
+.shortcuts__combo {
+  display: inline-flex;
+  gap: 3px;
+}
+@media (max-width: 640px) {
+  .shortcuts__body {
+    columns: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .conn-pill,
+  .note-tone-bar,
+  .board-welcome__panel,
+  .shortcuts__panel {
+    transition-property: opacity;
+  }
+  .shortcuts[data-leaving] .shortcuts__panel,
+  .board-welcome__starter:active,
+  .board-welcome__hint:active,
+  .shortcuts__close:active {
+    transform: none;
+  }
+  .conn-pill__dot,
+  .board-loading::after {
+    animation: none;
   }
 }

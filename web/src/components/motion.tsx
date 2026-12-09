@@ -1,5 +1,26 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject } from "react";
+import { originTowardTrigger } from "../engine/chrome";
 import { runSpring, SPRINGS, trackVelocity, type PointerSample } from "../engine/spring";
+
+/**
+ * Points a popover's `transform-origin` (`--origin-x`) at the control that opened it, so it scales out of its
+ * trigger. `trigger` is a selector within the board; `centered` says the popover is placed by its center
+ * (`left` plus a -50% shift) rather than by its edge. A change of `placement` means the popover moved.
+ */
+export function useOriginToward(ref: RefObject<HTMLElement | null>, trigger: string, centered: boolean, placement?: number): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const app = el?.closest(".app");
+    const target = app?.querySelector(trigger);
+    if (!el || !app || !target) return;
+    // Layout offsets, not the live rect: the popover is mid-scale on its first frame.
+    const base = (el.offsetParent ?? app).getBoundingClientRect().left;
+    const width = el.offsetWidth;
+    const center = base + el.offsetLeft + (centered ? 0 : width / 2);
+    const to = target.getBoundingClientRect();
+    el.style.setProperty("--origin-x", `${originTowardTrigger(width, center, to.left + to.width / 2)}px`);
+  }, [ref, trigger, centered, placement]);
+}
 
 /** Exit choreography length; matches `--dur-exit` in styles.css. */
 export const EXIT_MS = 160;

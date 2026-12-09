@@ -1,9 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { App } from "./App";
+import { App, type WorkspaceNav } from "./App";
 import { Presence } from "./components/motion";
+import { Toaster } from "./components/Toaster";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { DEFAULT_BOARD_ID } from "./engine/boardSync";
 import { isOwnFrameSource, parseBridgeMessage } from "./engine/bridge";
+import { ToastStore } from "./engine/toasts";
 import { activeHost, createDefaultRouter } from "./host";
 import type { Palette } from "./types";
 import {
@@ -27,7 +29,7 @@ import {
 /** The feed opens on demand, so it loads as its own chunk. */
 const FeedPanel = lazy(() => import("./components/FeedPanel").then((m) => ({ default: m.FeedPanel })));
 
-/** How long Settle and Delete stay undoable from their toast. */
+/** How long Settle and Delete stay undoable from their toast (longer while it is hovered or the page is hidden). */
 const UNDO_MS = 5000;
 /** Coalesces a burst of `workspace.updated` events (one per card write) into one `GET /v1/workspace`. */
 const REFRESH_DEBOUNCE_MS = 150;
@@ -67,17 +69,7 @@ function useDrawerViewport(): boolean {
 const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
-interface Toast {
-  readonly id: number;
-  readonly text: string;
-  readonly undo: () => void;
-}
-
-/** A delete waiting out its undo window, keyed by board id or `project:<id>`. */
-interface PendingDelete {
-  readonly timer: ReturnType<typeof setTimeout>;
-  readonly commit: () => Promise<boolean>;
-}
+const UNDO = "Undo";
 
 /** The sidebar of projects and boards around one `App` per active board; switching boards remounts `App`. */
 export function Desk(): ReactElement {
@@ -92,14 +84,14 @@ export function Desk(): ReactElement {
   );
   const [open, setOpen] = useState(() => sidebarOpenDefault(readStored(SIDEBAR_KEY), innerWidth));
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  const [toast, setToast] = useState<Toast | null>(null);
+  const toasts = useMemo(() => new ToastStore(), []);
   const [workspacePalette, setWorkspacePalette] = useState<Palette | null>(null);
   const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const [feedOpen, setFeedOpen] = useState(false);
   const [activityTick, setActivityTick] = useState(0);
   const narrow = useDrawerViewport();
-  const pendingRef = useRef(new Map<string, PendingDelete>());
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Deletes waiting out their Undo toast, keyed by board id or `project:<id>`; each value sends the delete. */
+  const pendingRef = useRef(new Map<string, () => Promise<void>>());
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const groups = useMemo(() => projectGroups(workspace, hidden), [workspace, hidden]);
@@ -207,51 +199,42 @@ export function Desk(): ReactElement {
   const openFeed = useCallback(() => setFeedOpen(true), []);
   const closeFeed = useCallback(() => setFeedOpen(false), []);
 
-  const showToast = useCallback((text: string, undo: () => void) => {
-    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
-    setToast({ id: Date.now(), text, undo });
-    toastTimerRef.current = setTimeout(() => setToast(null), UNDO_MS);
-  }, []);
-
-  const dismissToast = useCallback(() => {
-    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
-    setToast(null);
-  }, []);
-
   const unhide = useCallback((key: string) => {
     setHidden((was) => new Set([...was].filter((k) => k !== key)));
   }, []);
 
-  /** Hides the row now and deletes it once the undo window passes (or the page hides first). */
+  /** Hides the row now and deletes it when its Undo toast times out (or the page hides first). */
   const deleteLater = useCallback(
     (key: string, label: string, commit: () => Promise<boolean>) => {
       setHidden((was) => new Set([...was, key]));
-      const run = async (): Promise<boolean> => {
+      const run = async (): Promise<void> => {
         pendingRef.current.delete(key);
-        const ok = await commit();
+        await commit();
         await refresh();
         unhide(key);
-        return ok;
       };
-      pendingRef.current.set(key, { timer: setTimeout(() => void run(), UNDO_MS), commit: run });
-      showToast(`Deleted “${label}”`, () => {
-        const pending = pendingRef.current.get(key);
-        if (pending !== undefined) clearTimeout(pending.timer);
-        pendingRef.current.delete(key);
-        unhide(key);
-        dismissToast();
+      pendingRef.current.set(key, run);
+      toasts.show({
+        text: `Deleted “${label}”`,
+        key: `delete:${key}`,
+        ms: UNDO_MS,
+        action: {
+          label: UNDO,
+          run: () => {
+            pendingRef.current.delete(key);
+            unhide(key);
+          },
+        },
+        onExpire: () => void run(),
       });
     },
-    [dismissToast, refresh, showToast, unhide],
+    [refresh, toasts, unhide],
   );
 
   useEffect(() => {
     const pending = pendingRef.current;
     const flush = (): void => {
-      for (const { timer, commit } of [...pending.values()]) {
-        clearTimeout(timer);
-        void commit();
-      }
+      for (const commit of [...pending.values()]) void commit();
     };
     window.addEventListener("pagehide", flush);
     return () => {
@@ -269,14 +252,10 @@ export function Desk(): ReactElement {
         void client.updateBoard(id, { settled: value }).then((ok) => (ok ? undefined : refresh()));
       };
       apply(settled);
-      if (settled) {
-        showToast(`Settled “${nameOf(id)}”`, () => {
-          apply(false);
-          dismissToast();
-        });
-      }
+      if (!settled) return;
+      toasts.show({ text: `Settled “${nameOf(id)}”`, key: `settle:${id}`, ms: UNDO_MS, action: { label: UNDO, run: () => apply(false) } });
     },
-    [client, dismissToast, nameOf, refresh, showToast],
+    [client, nameOf, refresh, toasts],
   );
 
   const renameBoard = useCallback(
@@ -325,8 +304,18 @@ export function Desk(): ReactElement {
     [client, deleteLater, workspace],
   );
 
+  const nav = useMemo<WorkspaceNav>(
+    () => ({
+      boards: groups.flatMap((g) => [...g.active, ...g.settled].map((b) => ({ id: b.id, name: b.name, project: g.project.name }))),
+      onSelectBoard: selectBoard,
+      onOpenFeed: openFeed,
+      onToggleSidebar: toggleSidebar,
+    }),
+    [groups, openFeed, selectBoard, toggleSidebar],
+  );
+
   return (
-    <>
+    <div className="desk">
       <App
         key={boardId}
         boardId={boardId}
@@ -335,6 +324,8 @@ export function Desk(): ReactElement {
         onPaletteChange={setWorkspacePalette}
         onWorkspaceChange={onWorkspaceChange}
         onReadonlyChange={setReadonly}
+        toasts={toasts}
+        nav={readonly ? undefined : nav}
       />
       {!readonly && (
       <WorkspaceSidebar
@@ -360,14 +351,7 @@ export function Desk(): ReactElement {
           {(leaving) => <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} leaving={leaving} />}
         </Presence>
       </Suspense>
-      {toast && (
-        <div key={toast.id} className="toast ws-toast" role="status">
-          <span>{toast.text}</span>
-          <button type="button" className="toast__action" onClick={toast.undo}>
-            Undo
-          </button>
-        </div>
-      )}
-    </>
+      <Toaster store={toasts} />
+    </div>
   );
 }

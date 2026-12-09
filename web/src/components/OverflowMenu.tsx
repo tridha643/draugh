@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "
 import type { PinId } from "../engine/dockPins";
 import type { Tool } from "../types";
 import { Icon, type IconName } from "./icons";
+import { useOriginToward } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
 
 export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree";
@@ -126,6 +127,7 @@ function MenuRow({ spec, tool, pinned, canPin, onPick, onTogglePin }: MenuRowPro
 export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, customized, locked, right, onPick, onTogglePin, onToggleLock, onReset, onClose }: OverflowMenuProps): ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   const onMenuKey = useRovingMenu(ref, '[role="menuitemradio"][aria-checked="true"]');
+  useOriginToward(ref, "[data-overflow-toggle]", false, right);
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") {

@@ -726,6 +726,33 @@ interface LiveLink {
   readonly lost: (closed: boolean) => void;
 }
 
+/**
+ * The status after the live link opens or drops. A link that was live, or whose board loaded over HTTP, is
+ * `reconnecting` while it retries; one that never reached the server at all is `offline`.
+ */
+export function linkStatus(prev: ConnectionStatus, signal: "open" | "drop", boardLoaded: boolean): ConnectionStatus {
+  if (signal === "open") return "live";
+  return prev === "live" || prev === "reconnecting" || boardLoaded ? "reconnecting" : "offline";
+}
+
+/** The request never reached Draugh: the network failed, or a gateway in front of it answered for it. */
+class Unreachable extends Error {}
+const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+/** Replaying one of these twice leaves the same state, so a write that could not be sent is safe to send later. */
+const REPLAYABLE_METHODS: ReadonlySet<string> = new Set(["PUT", "PATCH", "DELETE"]);
+/** How long the outbox waits before trying the server again by itself. */
+const REPLAY_RETRY_MS = 2000;
+/** Past this many waiting writes a new one fails like any rejected write, so an endless outage cannot grow the outbox forever. */
+const OUTBOX_MAX = 200;
+
+/** A write that could not reach the server; `settle` resolves the caller's promise once it is sent or refused. */
+interface OwedWrite {
+  readonly path: string;
+  readonly method: string;
+  readonly body: string | undefined;
+  readonly settle: (out: unknown) => void;
+}
+
 const JSON_HEADERS = { "content-type": "application/json" };
 const newKey = (): string => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random()}`);
 
@@ -733,6 +760,15 @@ export class DeskClient {
   online = false;
   /** Set by `GET /v1/board` (`readonly: true`) or the host; every write becomes a no-op returning null. */
   readonly = false;
+  /** Called with the number of writes waiting in the outbox whenever it changes. */
+  onPending: ((count: number) => void) | null = null;
+  /** Writes made while the server was unreachable, oldest first. */
+  private readonly owed: OwedWrite[] = [];
+  private replaying = false;
+  private replayTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Newest write sent per `METHOD path`, so a stale failure never replays over a later write to the same resource. */
+  private readonly sent = new Map<string, number>();
+  private writeSeq = 0;
 
   /** Every board route goes to `board`; assets stay shared across boards. */
   constructor(
@@ -741,7 +777,10 @@ export class DeskClient {
   ) {}
 
   private async json(path: string, init?: RequestInit): Promise<unknown> {
-    const res = await fetch(`${this.base}${boardPath(path, this.board)}`, { ...init, headers: { ...JSON_HEADERS, ...init?.headers } });
+    const res = await fetch(`${this.base}${boardPath(path, this.board)}`, { ...init, headers: { ...JSON_HEADERS, ...init?.headers } }).catch(() => {
+      throw new Unreachable(`${init?.method ?? "GET"} ${path}`);
+    });
+    if (GATEWAY_STATUSES.has(res.status)) throw new Unreachable(`${init?.method ?? "GET"} ${path} → ${res.status}`);
     if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path} → ${res.status}`);
     const text = await res.text();
     return text ? (JSON.parse(text) as unknown) : null;
@@ -751,13 +790,74 @@ export class DeskClient {
     return this.sendRaw(path, method, body === undefined ? undefined : JSON.stringify(body), keepalive, headers);
   }
 
-  /** `keepalive` lets the request outlive a page reload or close (the browser caps such bodies at 64 KiB). */
+  /**
+   * `keepalive` lets the request outlive a page reload or close (the browser caps such bodies at 64 KiB). A plain
+   * `PUT` / `PATCH` / `DELETE` that cannot reach the server waits in the outbox and resolves once it is replayed, so
+   * an edit made during an outage is a slow write, not a lost one.
+   */
   private async sendRaw(path: string, method: string, body: string | undefined, keepalive: boolean, headers?: Record<string, string>): Promise<unknown> {
     if (!this.online || (this.readonly && method !== "GET")) return null;
+    // Conditional and idempotency-keyed writes report their own failure; replaying them later could contradict it.
+    if (headers !== undefined || !REPLAYABLE_METHODS.has(method)) {
+      try {
+        return await this.json(path, { method, body, headers, ...(keepalive ? { keepalive } : {}) });
+      } catch {
+        return null;
+      }
+    }
+    const key = `${method} ${path}`;
+    const seq = ++this.writeSeq;
+    this.sent.set(key, seq);
+    // Whatever already waits must land first, or the replay would overwrite this newer edit.
+    if (this.owed.length > 0) return this.owe(path, method, body);
     try {
-      return await this.json(path, { method, body, headers, ...(keepalive ? { keepalive } : {}) });
-    } catch {
-      return null;
+      return await this.json(path, { method, body, ...(keepalive ? { keepalive } : {}) });
+    } catch (err) {
+      return err instanceof Unreachable && this.sent.get(key) === seq ? this.owe(path, method, body) : null;
+    }
+  }
+
+  private owe(path: string, method: string, body: string | undefined): Promise<unknown> {
+    if (this.owed.length >= OUTBOX_MAX) return Promise.resolve(null);
+    return new Promise((settle) => {
+      this.owed.push({ path, method, body, settle });
+      this.onPending?.(this.owed.length);
+      this.scheduleReplay();
+    });
+  }
+
+  private scheduleReplay(): void {
+    if (this.replaying || this.replayTimer !== null) return;
+    this.replayTimer = setTimeout(() => {
+      this.replayTimer = null;
+      void this.replay();
+    }, REPLAY_RETRY_MS);
+  }
+
+  /**
+   * Sends the outbox oldest first. A write the server refuses is dropped like any rejected write; the first one
+   * that still cannot reach it stops the run, and the outbox tries again after `REPLAY_RETRY_MS`.
+   */
+  async replay(): Promise<void> {
+    if (this.replaying) return;
+    this.replaying = true;
+    if (this.replayTimer !== null) clearTimeout(this.replayTimer);
+    this.replayTimer = null;
+    try {
+      for (let next = this.owed[0]; next !== undefined; next = this.owed[0]) {
+        let out: unknown = null;
+        try {
+          out = await this.json(next.path, { method: next.method, body: next.body });
+        } catch (err) {
+          if (err instanceof Unreachable) return;
+        }
+        this.owed.shift();
+        this.onPending?.(this.owed.length);
+        next.settle(out);
+      }
+    } finally {
+      this.replaying = false;
+      if (this.owed.length > 0) this.scheduleReplay();
     }
   }
 
@@ -972,7 +1072,8 @@ export class DeskClient {
 
   /**
    * The reconnect loop both transports share: resume after the last seen `seq`, back off 1s doubling to 5s once
-   * a connection is gone, and ignore every callback from a replaced connection or after dispose.
+   * a connection is gone (retrying at once when the browser comes back online), replay the outbox on every open,
+   * and ignore every callback from a replaced connection or after dispose.
    */
   private liveFeed(feed: LiveFeed & { readonly syncFirstOpen: boolean }, open: (since: number, link: LiveLink) => { close(): void }): () => void {
     let source: { close(): void } | null = null;
@@ -982,20 +1083,32 @@ export class DeskClient {
     let openedOnce = false;
     let needsSync = feed.syncFirstOpen && !this.online;
     let disposed = false;
+    let status: ConnectionStatus = "connecting";
+
+    const report = (signal: "open" | "drop"): void => {
+      status = linkStatus(status, signal, this.online);
+      feed.onStatus(status);
+    };
 
     const connect = (): void => {
       if (disposed) return;
-      feed.onStatus("connecting");
+      retryTimer = null;
       const stale = (): boolean => disposed || source !== current;
       const current = open(lastSeq, {
         opened: () => {
           if (stale()) return;
           this.online = true;
           retryMs = 1000;
-          feed.onStatus("live");
-          if (openedOnce || needsSync) feed.onReconnect?.();
+          report("open");
+          const resync = openedOnce || needsSync;
           openedOnce = true;
           needsSync = false;
+          const sync = (): void => {
+            if (resync && !stale()) feed.onReconnect?.();
+          };
+          // Edits made while the link was down go out first, so the catch-up read already includes them.
+          if (this.owed.length === 0) sync();
+          else void this.replay().then(sync);
         },
         message: (type, data, lastEventId) => {
           const ev = parseStreamMessage(type, data, lastEventId);
@@ -1006,7 +1119,7 @@ export class DeskClient {
         lost: (closed) => {
           if (stale()) return;
           needsSync = feed.syncFirstOpen;
-          feed.onStatus("connecting");
+          report("drop");
           if (!closed) return;
           current.close();
           source = null;
@@ -1018,9 +1131,25 @@ export class DeskClient {
       source = current;
     };
 
+    // The browser knows the network is gone before the stream times out, and knows it is back before the backoff ends.
+    const onOffline = (): void => {
+      if (status === "live") report("drop");
+    };
+    const onOnline = (): void => {
+      if (retryTimer === null) return;
+      clearTimeout(retryTimer);
+      connect();
+    };
+    const page = typeof window === "undefined" ? null : window;
+    page?.addEventListener("offline", onOffline);
+    page?.addEventListener("online", onOnline);
+
+    feed.onStatus(status);
     connect();
     return () => {
       disposed = true;
+      page?.removeEventListener("offline", onOffline);
+      page?.removeEventListener("online", onOnline);
       if (retryTimer !== null) clearTimeout(retryTimer);
       source?.close();
       source = null;
