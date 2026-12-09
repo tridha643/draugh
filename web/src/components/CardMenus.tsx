@@ -50,7 +50,7 @@ interface ShareMenuProps {
   readonly client: DeskClient;
   /** What "Copy URL" and "Open in new tab" act on, read at click time: the live render, or an X post's link. */
   readonly getShareUrl: () => string;
-  readonly urlNoun?: "artifact" | "post";
+  readonly urlNoun?: "artifact" | "post" | "image";
   /** X posts and local-only cards have no 2× PNG render. */
   readonly png: boolean;
   /** One-line outcome ("Copied as Markdown") for the host's toast. */

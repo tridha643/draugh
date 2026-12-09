@@ -1235,6 +1235,42 @@ h4.x-md__heading {
 .mark-note .mark-note__send {
   color: var(--faint);
 }
+.mark-note .mark-note__resolve:disabled {
+  cursor: default;
+}
+.mark-note:hover .mark-note__resolve:disabled,
+.mark-note:focus-within .mark-note__resolve:disabled {
+  opacity: 0.35;
+}
+/* While it sends, and while it confirms, the button stays in view even if the pointer has left the note. */
+.mark-note .mark-note__send[data-busy],
+.mark-note .mark-note__copy[data-copied] {
+  color: var(--accent);
+  opacity: 1;
+  transform: none;
+}
+/* Draft, Sent, Edited: spelled out beside the label, because a tinted icon alone is easy to miss. */
+.mark-note__sendstate {
+  flex: none;
+  padding: 2px 5px;
+  border: 1px dashed color-mix(in srgb, var(--faint) 70%, transparent);
+  border-radius: 3px;
+  color: var(--faint);
+  font: 500 9.5px/1 var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease;
+}
+.mark-note[data-send-state="sent"] .mark-note__sendstate {
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.mark-note[data-send-state="edited"] .mark-note__sendstate {
+  border: 1px solid color-mix(in srgb, var(--mark-human) 45%, transparent);
+  color: var(--mark-human);
+  background: color-mix(in srgb, var(--mark-human) 8%, transparent);
+}
 /* Sent vs draft: a sent note keeps its Send icon in view, tinted, with an accent dot; a draft's appears on hover. */
 .mark-note .mark-note__send[data-sent="true"] {
   position: relative;
@@ -1261,6 +1297,33 @@ h4.x-md__heading {
 .mark-note__send + .mark-note__copy,
 .mark-note__copy + .mark-note__resolve {
   margin-left: 0;
+}
+/* Contextual icon swap (Copy → Check, Send → Spinner → Sent): both icons share one cell and trade places. */
+.icon-morph {
+  display: inline-grid;
+  place-items: center;
+}
+.icon-morph__item {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: scale(0.25);
+  filter: blur(4px);
+  transition: opacity 200ms cubic-bezier(0.2, 0, 0, 1), transform 200ms cubic-bezier(0.2, 0, 0, 1), filter 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+.icon-morph__item[data-on] {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}
+.icon-morph__spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  border-radius: 99px;
+  animation: send-spin 700ms linear infinite;
 }
 .mark-note .mark-note__resolve:active {
   transform: scale(0.9);
@@ -2113,7 +2176,9 @@ h4.x-md__heading {
   display: flex;
   align-items: center;
   gap: 2px;
-  min-width: 0;
+  /* Gives way before the tools do, but never below a readable title. */
+  flex: 0 1 auto;
+  min-width: 112px;
   max-width: min(520px, 56vw);
 }
 .dive-title-btn {
@@ -2341,15 +2406,32 @@ h4.x-md__heading {
   font-variant-numeric: lining-nums tabular-nums;
   text-align: center;
 }
+/* However many revisions a card has, the strip scrolls inside its own slot; the tools beside it never clip. */
 .dive-revs {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 12px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+}
+.dive-revs::-webkit-scrollbar {
+  display: none;
+}
+.dive-tools {
   display: flex;
   flex: none;
+  align-items: center;
   gap: 2px;
 }
 .dive-revert {
   flex: none;
   height: 24px;
-  margin-left: 6px;
+  margin-left: 2px;
   padding: 0 10px;
   border: 1px solid var(--rule);
   border-radius: 99px;
@@ -2373,6 +2455,7 @@ h4.x-md__heading {
   cursor: default;
 }
 .rev-pill {
+  flex: none;
   height: 24px;
   padding: 0 10px;
   border: 1px solid transparent;
@@ -2388,7 +2471,8 @@ h4.x-md__heading {
   color: var(--ink);
 }
 .dive-spacer {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
 }
 .dive-stage {
   flex: 1;
@@ -2403,9 +2487,79 @@ h4.x-md__heading {
   width: 100%;
   min-height: 100%;
 }
-.dive-artifact[data-kind="frame"] {
+.dive-artifact[data-kind="frame"],
+.dive-artifact[data-kind="image"] {
   height: 100%;
   overflow: hidden;
+}
+/* Image card: the picture at its own size (never upscaled), its caption and the way to the full asset underneath. */
+.dive-artifact[data-kind="image"] {
+  display: flex;
+  flex-direction: column;
+}
+.dive-image {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.dive-image__frame {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.dive-image__img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: var(--frame-radius);
+  user-select: none;
+  /* A 1px neutral edge at 10% (white on dark palettes, black on light) keeps the picture crisp on any ground. */
+  outline: 1px solid var(--image-outline);
+  outline-offset: -1px;
+}
+.dive-image__foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--rule);
+}
+.dive-image__caption {
+  flex: 1;
+  min-width: 0;
+  color: var(--soft);
+  font: 400 13px/1.4 var(--sans);
+  text-wrap: pretty;
+}
+.dive-image__open {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-inner-radius);
+  background: transparent;
+  color: var(--soft);
+  font: 500 12px/1 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), border-color 120ms ease, color 120ms ease;
+}
+.dive-image__open:active {
+  transform: scale(0.97);
+}
+.dive-image__open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .dive-panel[data-viewport="mobile"] .dive-artifact {
   width: 390px;
@@ -2555,6 +2709,9 @@ h4.x-md__heading {
   .mark-note:hover .mark-note__copy + .mark-note__resolve {
     transition-delay: 50ms, 50ms, 0ms;
   }
+  .mark-note:hover .mark-note__resolve:disabled {
+    opacity: 0.35;
+  }
   .tone-swatch:hover {
     border-color: var(--soft);
   }
@@ -2579,8 +2736,22 @@ h4.x-md__heading {
   .toast__action:hover {
     background: color-mix(in srgb, var(--ink) 16%, transparent);
   }
-  .mark-note__resolve:hover {
+  /* Crimson belongs to Resolve alone; Send and Copy lift on a neutral wash. */
+  .mark-note__done:hover {
     background: color-mix(in srgb, var(--mark-human) 14%, transparent);
+  }
+  .mark-note .mark-note__send:hover:not(:disabled),
+  .mark-note .mark-note__copy:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+    color: var(--ink);
+  }
+  .mark-note .mark-note__send[data-sent="true"]:hover:not(:disabled) {
+    color: var(--accent);
+    opacity: 1;
+  }
+  .dive-image__open:hover {
+    border-color: var(--accent);
+    color: var(--ink);
   }
   .dock-pill:hover {
     color: var(--ink);
@@ -3703,14 +3874,8 @@ h4.x-md__heading {
   opacity: 0.9;
   cursor: progress;
 }
-.send-agent-btn__spinner {
-  width: 12px;
-  height: 12px;
-  margin: 1px;
-  border: 1.5px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  border-top-color: var(--accent);
-  border-radius: 99px;
-  animation: send-spin 700ms linear infinite;
+.send-agent-btn[data-sending] .icon-morph {
+  color: var(--accent);
 }
 @keyframes send-spin {
   to {
@@ -4327,12 +4492,18 @@ button.trace-step__row:hover {
   .timeline__turn,
   .feed__list > li,
   .send-agent-btn__count,
-  .send-agent-btn__spinner {
+  .icon-morph__spinner {
     animation: none;
   }
-  /* A still arc plus the "Sending…" label keeps the busy state legible without a spinner. */
-  .send-agent-btn__spinner {
-    border-color: var(--accent);
+  /* A still arc keeps the busy state legible without a spinner. */
+  .icon-morph__spinner {
+    border-color: currentColor;
     border-right-color: transparent;
+  }
+  /* Icons still trade places, by a plain fade: no scale or blur. */
+  .icon-morph__item {
+    transform: none;
+    filter: none;
+    transition: opacity 120ms linear;
   }
 }

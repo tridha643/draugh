@@ -41,6 +41,30 @@ export function saveNoteTone(tone: MarkTone, storage: Pick<Storage, "setItem"> |
   }
 }
 
+/** `localStorage` key of the note texts this browser last sent to an agent on `boardId`. */
+export const sentTextsKey = (boardId: string): string => `desk.sent.${boardId}`;
+
+/** Mark id → the note text last sent; empty when unset, malformed, or storage is blocked. */
+export function loadSentTexts(boardId: string, storage: Pick<Storage, "getItem"> | null = safeStorage()): ReadonlyMap<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(storage?.getItem(sentTextsKey(boardId)) ?? "{}");
+    const entries = parsed !== null && !Array.isArray(parsed) ? Object.entries(parsed ?? {}) : [];
+    return new Map(entries.flatMap(([id, text]) => (isText(text) ? [[id, text] as const] : [])));
+  } catch {
+    return new Map();
+  }
+}
+
+export function saveSentTexts(boardId: string, sent: ReadonlyMap<string, string>, storage: Pick<Storage, "setItem"> | null = safeStorage()): void {
+  try {
+    storage?.setItem(sentTextsKey(boardId), JSON.stringify(Object.fromEntries(sent)));
+  } catch {
+    /* private mode: the edited-since-sent hint just won't survive a reload */
+  }
+}
+
+const isText = (v: unknown): v is string => typeof v === "string";
+
 function safeStorage(): Storage | null {
   try {
     return typeof localStorage === "undefined" ? null : localStorage;
@@ -49,12 +73,78 @@ function safeStorage(): Storage | null {
   }
 }
 
-/** What a key does inside a sticky note: Enter commits (Shift+Enter is a newline), Tab commits and spawns the next note, Escape leaves. */
-export function noteKeyAction(e: { readonly key: string; readonly shiftKey: boolean; readonly isComposing?: boolean }): "commit" | "tab" | null {
+/** How an edit ended: focus left (`blur`), Tab (save and spawn the next note), an explicit save, or Escape (`cancel`). */
+export type NoteCommitVia = "blur" | "tab" | "save" | "cancel";
+
+interface NoteKey {
+  readonly key: string;
+  readonly shiftKey: boolean;
+  readonly metaKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly isComposing?: boolean;
+}
+
+/**
+ * What a key does inside a sticky note: Enter and Cmd/Ctrl+Enter save (Shift+Enter is a newline), Tab saves and
+ * spawns the next note, Escape cancels the edit.
+ */
+export function noteKeyAction(e: NoteKey): Exclude<NoteCommitVia, "blur"> | null {
   if (e.isComposing) return null;
+  if (e.key === "Escape") return "cancel";
   if (e.key === "Tab" && !e.shiftKey) return "tab";
-  if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) return "commit";
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) return "save";
   return null;
+}
+
+/** What ending an edit leaves behind: the note with `text`, or no note at all. */
+export type NoteEditOutcome = { readonly kind: "keep"; readonly text: string } | { readonly kind: "discard" };
+
+/**
+ * Escape restores the last committed text, and discards a note born in this session that never had any. An empty
+ * unsaved note goes on an explicit save or Tab; on blur it goes only if nothing was ever typed into it, so a stray
+ * click never eats a draft. A note the server held before this session (a red-pen mark's margin note) is never discarded.
+ */
+export function noteEditOutcome(e: {
+  readonly via: NoteCommitVia;
+  /** Trimmed textarea value. */
+  readonly text: string;
+  /** Text of the last commit. */
+  readonly committed: string;
+  /** The server already holds this note. */
+  readonly saved: boolean;
+  /** Created as a sticky note in this browser session. */
+  readonly fresh: boolean;
+  /** The human typed into the note at some point. */
+  readonly touched: boolean;
+}): NoteEditOutcome {
+  if (e.via === "cancel") return e.committed || !e.fresh ? { kind: "keep", text: e.committed } : { kind: "discard" };
+  if (e.text || e.saved) return { kind: "keep", text: e.text };
+  return e.via === "blur" && e.touched ? { kind: "keep", text: "" } : { kind: "discard" };
+}
+
+/** Where a human note stands with the agent: never sent, sent as it reads now, or changed since it was sent. */
+export type NoteSendState = "draft" | "sent" | "edited";
+
+/** `sentText` is the text this browser last sent; without it a submitted note reads as `sent`. */
+export function noteSendState(mark: Pick<Mark, "submittedAt" | "note">, sentText: string | undefined): NoteSendState {
+  if (!mark.submittedAt) return "draft";
+  return sentText !== undefined && sentText.trim() !== (mark.note?.text ?? "").trim() ? "edited" : "sent";
+}
+
+/** A note id minted in the browser; the server has not confirmed the note yet. */
+export const isLocalNoteId = (id: string): boolean => id.startsWith("local-");
+
+/** What one Send submits: every unsent draft on the board, the named server marks, or nothing. */
+export type SubmitScope = { readonly kind: "all" } | { readonly kind: "marks"; readonly ids: readonly string[] } | { readonly kind: "none" };
+
+/**
+ * A per-note send names its marks, and names that have no server id yet are dropped. A request left with no ids is
+ * `none`: it must never widen to the whole board, which is what an absent `markIds` means on the wire.
+ */
+export function submitScope(requested: readonly string[] | undefined, serverIdOf: (id: string) => string | undefined): SubmitScope {
+  if (requested === undefined) return { kind: "all" };
+  const ids = [...new Set(requested.flatMap((id) => serverIdOf(id) ?? (isLocalNoteId(id) ? [] : [id])))];
+  return ids.length > 0 ? { kind: "marks", ids } : { kind: "none" };
 }
 
 /** `tone` field for a fresh note: absent for the default paper, so old boards and new ones read the same. */
@@ -230,9 +320,10 @@ export function movedTargetNotes(prev: TargetBoard, next: TargetBoard & { readon
   });
 }
 
-/** A server copy of a local mark: the reply brings the id and label, the local note keeps its text, pin, and React key. */
+/** A server copy of a local mark: the reply brings the id and label; the local note keeps its text, pin, React key, and a resolve made meanwhile. */
 const adopted = (server: Mark, local: Mark): Mark => ({
   ...server,
+  status: local.status === "resolved" ? "resolved" : server.status,
   note: local.note ?? server.note,
   cardId: local.cardId,
   targetRef: local.targetRef,
@@ -253,6 +344,40 @@ export function adoptServerMark(board: Board, localId: string | null, shapeIds: 
       : [...board.marks, mark];
   const ink = board.ink.map((s) => (shapeIds.has(s.id) || (localId && s.markId === localId) ? { ...s, markId: mark.id } : s));
   return { ...board, marks, ink };
+}
+
+/**
+ * `after` with the note, pin, and React key of every mark in `pending` taken from `before`. A server event or snapshot
+ * that lands while an edit is unsaved or in flight carries the older note, and must not replace the newer local one.
+ */
+export function keepLocalNotes<B extends { readonly marks: readonly Mark[] }>(before: B, after: B, pending: ReadonlySet<string>): B {
+  if (pending.size === 0 || before.marks === after.marks) return after;
+  const local = new Map(before.marks.flatMap((m) => (pending.has(m.id) && m.note ? [[m.id, m] as const] : [])));
+  let changed = false;
+  const marks = after.marks.map((m) => {
+    const mine = local.get(m.id);
+    if (!mine || m.note === mine.note) return m;
+    changed = true;
+    return { ...m, note: mine.note, cardId: mine.cardId, targetRef: mine.targetRef };
+  });
+  return changed ? { ...after, marks } : after;
+}
+
+/** `tone` on every open note in `keys`, as one undoable commit; `board` itself when nothing changes. */
+export function toneNotes<B extends { readonly marks: readonly Mark[] }>(board: B, keys: ReadonlySet<string>, tone: MarkTone): B {
+  let changed = false;
+  const marks = board.marks.map((m) => {
+    if (!m.note || m.status === "resolved" || !keys.has(noteKey(m)) || (m.note.tone ?? "default") === tone) return m;
+    changed = true;
+    return { ...m, note: { ...m.note, tone } };
+  });
+  return changed ? { ...board, marks } : board;
+}
+
+/** The tone every open note in `keys` shares, or `undefined` when they differ or none match. */
+export function sharedNoteTone(marks: readonly Mark[], keys: ReadonlySet<string>): MarkTone | undefined {
+  const tones = new Set(marks.flatMap((m) => (m.note && m.status !== "resolved" && keys.has(noteKey(m)) ? [m.note.tone ?? "default"] : [])));
+  return tones.size === 1 ? [...tones][0] : undefined;
 }
 
 /** Marks a set of notes resolved, so batch delete is one undoable commit; `board` itself when none match. */

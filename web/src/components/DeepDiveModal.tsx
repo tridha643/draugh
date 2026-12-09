@@ -1,13 +1,35 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+  type RefObject,
+  type WheelEvent as ReactWheelEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { portalTarget } from "../host";
-import { parseBridgeMessage, runBridgeMessage } from "../engine/bridge";
+import { parseBridgeMessage, runBridgeMessage, type ResolvedAnchor } from "../engine/bridge";
 import { isCommitSha, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
+import { boxTransform, canDiveInk, containBox, diveImageStroke, diveKeyAction, diveStroke } from "../engine/diveInk";
 import { withPalette } from "../engine/fallbackBoard";
-import { resolveShapeForDeepDive, watchListForCard, type CardAnchorLayout, type WatchedAnchor } from "../engine/sectionAnchor";
-import type { Card, InkPoint, InkShape, Palette } from "../types";
-import { borrowLiveFrame, canBorrowLiveFrame } from "../primitives/ArtifactCard";
+import {
+  anchorSamplePoint,
+  buildSectionAnchor,
+  resolveShapeForDeepDive,
+  watchListForCard,
+  type CardAnchorLayout,
+  type WatchedAnchor,
+} from "../engine/sectionAnchor";
+import type { Bounds, Card, ImageContent, InkPoint, InkShape, Palette, Point, SectionAnchor } from "../types";
+import { borrowLiveFrame, canBorrowLiveFrame, currentCardScrollTop, resolveCardAnchor } from "../primitives/ArtifactCard";
+import { cardImageWorldBox, isOpenableImage, useImageContent } from "../primitives/ImageCard";
 import { useXPost, XReader } from "../primitives/XPostCard";
 import { InkShapeView, strokePath } from "../primitives/InkLayer";
 import { ShareMenu } from "./CardMenus";
@@ -18,6 +40,16 @@ import { useDeferredClose } from "./motion";
 type ViewportMode = "desktop" | "mobile";
 const PEN_SIZE = 5;
 const FOCUSABLE = "button:not([disabled]), a[href], video[controls]";
+/** How far ArrowUp / ArrowDown scroll the artifact. */
+const KEY_SCROLL_PX = 80;
+const ANCHOR_TIMEOUT_MS = 400;
+
+type AnchorResolver = (point: Point) => Promise<ResolvedAnchor | null>;
+
+const isTextEntry = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
+
+const newStrokeId = (): string => `ink-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 
 /**
  * Modal focus: moves to Close on open, Tab cycles through the dialog's own controls (never the page behind,
@@ -58,7 +90,14 @@ interface DeepDiveModalProps {
   readonly client: DeskClient;
   readonly onNavigate: (cardId: string) => void;
   readonly onClose: () => void;
-  readonly onMark: (cardId: string, shapes: InkShape[]) => void;
+  /** A red-pen stroke finished: board ink in world coordinates, to commit as one undoable step. */
+  readonly onStroke: (shape: InkShape) => void;
+  /** The DOM section under a stroke resolved, upgrading its document anchor in place. */
+  readonly onStrokeAnchor: (shapeId: string, cardId: string, anchor: SectionAnchor) => void;
+  /** Undo in Deep Dive: one stroke of this visit comes back off the board. */
+  readonly onUndoStroke: (shapeId: string) => void;
+  /** Leaving a card: the strokes drawn on it this visit go to the agent as one red-pen mark. */
+  readonly onMark: (cardId: string, shapeIds: readonly string[]) => void;
   /** An earlier revision shown in its own iframe called `sendPrompt(text)`. */
   readonly onPrompt: (cardId: string, text: string) => void;
   /** One-line outcome of a share, export, or revert. */
@@ -89,6 +128,54 @@ function XStage({ card }: { readonly card: Card }): ReactElement {
   return <div className="dive-x">{post ? <XReader post={post} full /> : <p className="x-pending">Loading {card.title}…</p>}</div>;
 }
 
+/** Full-stage image: the picture at its own size inside the stage, its caption, and a way to the full asset. */
+function ImageStage({
+  card,
+  image,
+  imgRef,
+  onLayout,
+}: {
+  readonly card: Card;
+  readonly image: ImageContent | undefined;
+  readonly imgRef: RefObject<HTMLImageElement | null>;
+  readonly onLayout: () => void;
+}): ReactElement {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (!image) return <p className="x-pending">Loading {card.title}…</p>;
+  const broken = failedUrl === image.url;
+  const openable = !broken && isOpenableImage(image.url);
+  return (
+    <figure className="dive-image">
+      <div className="dive-image__frame">
+        {broken ? (
+          <p className="image-card__missing">Image unavailable — the asset may have been removed.</p>
+        ) : (
+          <img
+            ref={imgRef}
+            className="dive-image__img"
+            src={image.url}
+            alt={image.alt || image.caption || card.title}
+            draggable={false}
+            onLoad={onLayout}
+            onError={() => setFailedUrl(image.url)}
+          />
+        )}
+      </div>
+      {(image.caption || openable) && (
+        <figcaption className="dive-image__foot">
+          <span className="dive-image__caption">{image.caption}</span>
+          {openable && (
+            <button type="button" className="dive-image__open" onClick={() => window.open(image.url, "_blank", "noopener,noreferrer")}>
+              <Icon name="external" size={14} />
+              Open full image
+            </button>
+          )}
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
 /** Latest revision borrows the board's live iframe (state intact); older revisions or no moveBefore get their own. */
 function Stage({
   card,
@@ -99,6 +186,7 @@ function Stage({
   onOwnAnchorLayout,
   onBorrowedChange,
   onPrompt,
+  resolverRef,
 }: {
   card: Card;
   palette: Palette;
@@ -108,6 +196,8 @@ function Stage({
   onOwnAnchorLayout: (layout: CardAnchorLayout) => void;
   onBorrowedChange: (borrowed: boolean) => void;
   onPrompt: (text: string) => void;
+  /** Asks this Stage's own iframe which DOM section sits under a point; unset while the board's live iframe is borrowed. */
+  resolverRef: MutableRefObject<AnchorResolver | null>;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const stageKey = `${card.id}:${latest ? "live" : "rev"}`;
@@ -120,6 +210,31 @@ function Stage({
   onOwnAnchorLayoutRef.current = onOwnAnchorLayout;
   const onPromptRef = useRef(onPrompt);
   onPromptRef.current = onPrompt;
+  const pendingAnchorsRef = useRef(new Map<string, (res: ResolvedAnchor | null) => void>());
+
+  useEffect(() => {
+    const pending = pendingAnchorsRef.current;
+    let nextRequest = 1;
+    resolverRef.current = (point) => {
+      const win = ownRef.current?.contentWindow;
+      if (!win) return Promise.resolve(null);
+      const requestId = `dive-anc-${nextRequest++}`;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pending.delete(requestId);
+          resolve(null);
+        }, ANCHOR_TIMEOUT_MS);
+        pending.set(requestId, (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        });
+        win.postMessage({ type: "desk:resolve-anchor", requestId, x: point.x, y: point.y }, "*");
+      });
+    };
+    return () => {
+      resolverRef.current = null;
+    };
+  }, [resolverRef]);
 
   // Check synchronously before mount so borrowing a live iframe never mounts and aborts a throwaway fallback iframe.
   const borrowed = latest && (outcome?.key === stageKey ? outcome.borrowed : canBorrowLiveFrame(card.id));
@@ -157,6 +272,10 @@ function Stage({
         onOwnAnchorLayoutRef.current({ scrollTop: msg.scrollTop, rects: msg.rects });
       } else if (msg.kind === "scroll-state") {
         onOwnAnchorLayoutRef.current({ scrollTop: msg.top, rects: ownRectsRef.current });
+      } else if (msg.kind === "anchor-resolved") {
+        const done = pendingAnchorsRef.current.get(msg.requestId);
+        pendingAnchorsRef.current.delete(msg.requestId);
+        done?.(msg);
       } else if (msg.kind === "prompt") {
         onPromptRef.current(msg.text);
       } else {
@@ -192,16 +311,8 @@ function Stage({
   );
 }
 
-const CommittedDiveStrokes = memo(function CommittedDiveStrokes({ strokes }: { readonly strokes: readonly InkShape[] }): ReactElement {
-  return (
-    <>
-      {strokes.map((s) => (s.kind === "stroke" ? <path key={s.id} d={strokePath(s.points, s.size)} /> : null))}
-    </>
-  );
-});
-
-function useRedPen(active: boolean) {
-  const [strokes, setStrokes] = useState<InkShape[]>([]);
+/** The live stroke under the pen: drawn straight into one `<path>`, handed to `onStroke` on release. */
+function useRedPen(active: boolean, onStroke: (points: InkPoint[]) => void) {
   const draftPathRef = useRef<SVGPathElement>(null);
   const draftPointsRef = useRef<InkPoint[] | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -231,6 +342,17 @@ function useRedPen(active: boolean) {
     return [e.clientX - r.left, e.clientY - r.top, e.pressure || 0.5];
   };
 
+  const end = (): InkPoint[] | null => {
+    const pts = draftPointsRef.current;
+    draftPointsRef.current = null;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    draftPathRef.current?.removeAttribute("d");
+    return pts;
+  };
+
   const handlers = active
     ? {
         onPointerDown: (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -245,29 +367,13 @@ function useRedPen(active: boolean) {
           if (rafRef.current === null) rafRef.current = requestAnimationFrame(flushDraft);
         },
         onPointerUp: () => {
-          const pts = draftPointsRef.current;
-          draftPointsRef.current = null;
-          if (rafRef.current !== null) {
-            cancelAnimationFrame(rafRef.current);
-            rafRef.current = null;
-          }
-          draftPathRef.current?.removeAttribute("d");
-          if (pts && pts.length > 1) {
-            setStrokes((s) => [...s, { id: `dive-${Date.now()}-${s.length}`, kind: "stroke", seed: s.length + 1, size: PEN_SIZE, points: pts }]);
-          }
+          const pts = end();
+          if (pts && pts.length > 1) onStroke(pts);
         },
+        onPointerCancel: () => void end(),
       }
     : {};
-  const clear = (): void => {
-    draftPointsRef.current = null;
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    draftPathRef.current?.removeAttribute("d");
-    setStrokes([]);
-  };
-  return { strokes, draftPathRef, handlers, clear };
+  return { draftPathRef, handlers };
 }
 
 /** Pure human Artifact Deep Dive: one 44px header (switcher, revisions, tools) over the live artifact and a red pen. */
@@ -281,6 +387,9 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   client,
   onNavigate,
   onClose,
+  onStroke,
+  onStrokeAnchor,
+  onUndoStroke,
   onMark,
   onPrompt,
   onNotify,
@@ -298,12 +407,58 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   const [history, setHistory] = useState<string[]>([]);
   const [borrowedStage, setBorrowedStage] = useState(false);
   const [ownAnchorLayout, setOwnAnchorLayout] = useState<CardAnchorLayout | undefined>(undefined);
-  const pen = useRedPen(penOn);
-  const strokesRef = useRef(pen.strokes);
-  strokesRef.current = pen.strokes;
+
+  const isX = card.kind === "x-post";
+  const isImage = card.kind === "image";
+  const isFrame = !isX && !isImage;
+  const image = useImageContent(card);
+  const canPen = canDiveInk(card) && !client.readonly;
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const artifactRef = useRef<HTMLDivElement>(null);
+  const switcherRef = useRef<HTMLDivElement>(null);
+  const revsRef = useRef<HTMLElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const ownResolverRef = useRef<AnchorResolver | null>(null);
+
+  /** Strokes drawn on this card during this visit and still on the board: what Undo takes back and the mark carries. */
+  const sessionRef = useRef<string[]>([]);
+  const [undoable, setUndoable] = useState(0);
+  const onMarkRef = useRef(onMark);
+  onMarkRef.current = onMark;
+  // Leaving the card by any road (another card, Close, Escape, the card being deleted) sends this visit's strokes once.
+  useEffect(() => {
+    const drawn: string[] = [];
+    sessionRef.current = drawn;
+    setUndoable(0);
+    return () => {
+      if (drawn.length > 0) onMarkRef.current(card.id, drawn);
+    };
+  }, [card.id]);
+
+  /** The picture as painted in Deep Dive (px inside the artifact) and on the board card (world units). */
+  const [imageLayout, setImageLayout] = useState<{ readonly from: Bounds; readonly to: Bounds } | null>(null);
+  const measureImage = useCallback((): { readonly from: Bounds; readonly to: Bounds } | null => {
+    const img = imgRef.current;
+    const to = img && img.naturalWidth > 0 ? cardImageWorldBox(card) : null;
+    // Offsets, not client rects: they ignore the panel's opening scale, so a picture that loads mid-animation still measures true.
+    const next = img && to ? { from: containBox({ x: img.offsetLeft, y: img.offsetTop, w: img.offsetWidth, h: img.offsetHeight }, { w: img.naturalWidth, h: img.naturalHeight }), to } : null;
+    setImageLayout(next);
+    return next;
+  }, [card]);
+  const measureImageRef = useRef(measureImage);
+  measureImageRef.current = measureImage;
+  useEffect(() => {
+    if (!isImage) return;
+    const onResize = (): void => void measureImageRef.current();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [isImage]);
 
   const watchedAnchors = useMemo(() => (anchoredInk ? watchListForCard(anchoredInk, card.id) : []), [anchoredInk, card.id]);
-  const activeAnchorLayout = borrowedStage ? anchorLayout : ownAnchorLayout;
+  // Until the borrowed document reports its first layout, its scroll offset alone keeps fresh strokes where they were drawn.
+  const activeAnchorLayout = borrowedStage ? (anchorLayout ?? { scrollTop: currentCardScrollTop(card.id), rects: {} }) : ownAnchorLayout;
   const resolvedDiveInk = useMemo(() => {
     if (!anchoredInk || anchoredInk.length === 0) return [];
     const out: InkShape[] = [];
@@ -314,30 +469,59 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     }
     return out;
   }, [anchoredInk, card.id, activeAnchorLayout]);
+  const imageInk = useMemo(() => (isImage && anchoredInk ? anchoredInk.filter((s) => s.cardId === card.id) : []), [anchoredInk, card.id, isImage]);
 
-  const isX = card.kind === "x-post";
+  /** One stroke off the pen: board ink right away, then pinned to the DOM section under it once the document answers. */
+  const addStroke = (points: InkPoint[]): void => {
+    const id = newStrokeId();
+    const seed = Math.floor(Math.random() * 2 ** 31);
+    const onImage = isImage ? measureImage() : null;
+    if (isImage && !onImage) return;
+    const scrollTop = borrowedStage ? currentCardScrollTop(card.id) : (ownAnchorLayout?.scrollTop ?? 0);
+    const shape = onImage ? diveImageStroke(card.id, points, onImage.from, onImage.to, id, seed, PEN_SIZE) : diveStroke(card, points, scrollTop, id, seed, PEN_SIZE);
+    onStroke(shape);
+    sessionRef.current.push(id);
+    setUndoable(sessionRef.current.length);
+    if (!shape.sectionAnchor) return;
+    const host = artifactRef.current;
+    const sample = anchorSamplePoint(shape, { ...card.frame, w: host?.clientWidth || card.frame.w, h: host?.clientHeight || card.frame.h });
+    const resolving = borrowedStage ? resolveCardAnchor(card.id, sample) : (ownResolverRef.current?.(sample) ?? Promise.resolve(null));
+    void resolving.then((res) => {
+      if (!res?.selector || !res.rect) return;
+      onStrokeAnchor(id, card.id, buildSectionAnchor(shape, card.frame, { selector: res.selector, textSnippet: res.textSnippet, rect: res.rect, scrollTop: res.scrollTop }));
+    });
+  };
+  const pen = useRedPen(penOn && canPen, addStroke);
+
+  const undoStroke = (): boolean => {
+    const id = sessionRef.current.pop();
+    if (id === undefined) return false;
+    setUndoable(sessionRef.current.length);
+    onUndoStroke(id);
+    return true;
+  };
+
   const nav = cardNeighborhood(ordered, card.id);
   const multiCard = nav.total > 1;
   const latestIndex = revisions.length - 1;
   const current = revIndex ?? latestIndex;
   const rev = revisions[current];
   const xUrl = isX ? (card.x?.url ?? `https://x.com/i/status/${card.id.replace(/^x-/, "")}`) : undefined;
-  const shareUrl = xUrl ?? sandboxUrl(card, palette, rev?.sha);
+  const imageUrl = isImage && image && isOpenableImage(image.url) ? image.url : undefined;
+  const shareUrl = xUrl ?? imageUrl ?? sandboxUrl(card, palette, rev?.sha);
 
-  const rootRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const switcherRef = useRef<HTMLDivElement>(null);
-
-  const flushMarks = (): void => {
-    if (strokesRef.current.length) {
-      onMark(card.id, strokesRef.current);
-      pen.clear();
-    }
-  };
+  // The picked revision stays in view however long the strip is.
+  useLayoutEffect(() => {
+    const strip = revsRef.current;
+    const pill = strip?.querySelector<HTMLElement>("[data-active]");
+    if (!strip || !pill) return;
+    const pad = 12;
+    if (pill.offsetLeft - pad < strip.scrollLeft) strip.scrollLeft = pill.offsetLeft - pad;
+    else if (pill.offsetLeft + pill.offsetWidth + pad > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = pill.offsetLeft + pill.offsetWidth + pad - strip.clientWidth;
+  }, [current, revisions.length]);
 
   const navigateTo = (nextId: string, pushHistory = true): void => {
     if (nextId === card.id) return;
-    flushMarks();
     if (pushHistory) setHistory((h) => (h.at(-1) === card.id ? h : [...h.slice(-24), card.id]));
     setRevPick(null);
     setPickerOpen(false);
@@ -353,18 +537,22 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   };
 
   const [leaving, deferClose] = useDeferredClose();
-  const close = (): void => {
-    flushMarks();
-    deferClose(onClose);
+  const close = (): void => deferClose(onClose);
+
+  /** Scrolls the artifact: a live document scrolls itself over the bridge, the X reader and images scroll the stage. */
+  const scrollArtifact = (dy: number): void => {
+    const frame = isFrame ? stageRef.current?.querySelector("iframe") : null;
+    if (frame?.contentWindow) frame.contentWindow.postMessage({ type: "desk:scroll", dy }, "*");
+    else stageRef.current?.scrollBy({ top: dy });
   };
 
-  const actionsRef = useRef({ close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null });
-  actionsRef.current = { close, navigateTo, goBack, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null };
+  const actionsRef = useRef({ close, navigateTo, goBack, undoStroke, scrollArtifact, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null });
+  actionsRef.current = { close, navigateTo, goBack, undoStroke, scrollArtifact, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null };
 
   useFocusTrap(rootRef);
 
   const viewingOlder = revisions.length > 0 && current !== latestIndex;
-  const canRevert = !isX && viewingOlder && rev !== undefined && client.online && isCommitSha(rev.sha);
+  const canRevert = isFrame && viewingOlder && rev !== undefined && client.online && isCommitSha(rev.sha);
   const revert = (target: Revision): void => {
     if (!window.confirm(`Revert “${card.title}” to ${target.label}?\n\nThis writes ${target.label}'s content as a new version. No history is lost.`)) return;
     setReverting(true);
@@ -377,7 +565,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
 
   /** Forward wheel events that hit the stage margins (mobile viewport) or red-pen overlay into the iframe. */
   const onStageWheel = (e: ReactWheelEvent<HTMLDivElement>): void => {
-    if (isX || e.deltaY === 0) return;
+    if (!isFrame || e.deltaY === 0) return;
     const frame = stageRef.current?.querySelector("iframe");
     if (!frame?.contentWindow) return;
     const pageH = stageRef.current?.clientHeight || window.innerHeight;
@@ -396,32 +584,29 @@ export const DeepDiveModal = memo(function DeepDiveModal({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      const a = actionsRef.current;
       if (e.key === "Escape") {
-        if (actionsRef.current.pickerOpen) {
+        if (a.pickerOpen) {
           setPickerOpen(false);
           return;
         }
-        actionsRef.current.close();
+        a.close();
         return;
       }
-      if (e.altKey && e.key === "ArrowLeft") {
-        e.preventDefault();
-        actionsRef.current.goBack();
+      // A text field or the open card menu owns its own arrows and brackets.
+      const action = diveKeyAction(e, isTextEntry(e.target) || a.pickerOpen);
+      if (action === null) return;
+      const step = { prev: a.prev, next: a.next, parent: a.parent, child: a.firstChild };
+      if (action === "undo") {
+        if (a.undoStroke()) e.preventDefault();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if ((e.key === "[" || e.key === "ArrowLeft") && actionsRef.current.prev) {
-        e.preventDefault();
-        actionsRef.current.navigateTo(actionsRef.current.prev.card.id);
-      } else if ((e.key === "]" || e.key === "ArrowRight") && actionsRef.current.next) {
-        e.preventDefault();
-        actionsRef.current.navigateTo(actionsRef.current.next.card.id);
-      } else if (e.key === "ArrowUp" && actionsRef.current.parent) {
-        e.preventDefault();
-        actionsRef.current.navigateTo(actionsRef.current.parent.card.id);
-      } else if (e.key === "ArrowDown" && actionsRef.current.firstChild) {
-        e.preventDefault();
-        actionsRef.current.navigateTo(actionsRef.current.firstChild.card.id);
+      e.preventDefault();
+      if (action === "back") a.goBack();
+      else if (action === "scroll-up" || action === "scroll-down") a.scrollArtifact(action === "scroll-up" ? -KEY_SCROLL_PX : KEY_SCROLL_PX);
+      else {
+        const target = step[action];
+        if (target) a.navigateTo(target.card.id);
       }
     };
     // Escape pressed inside the artifact never reaches this window; its bridge forwards it as `desk:escape`.
@@ -445,7 +630,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
           {history.length > 0 && <IconButton icon="back" label="Back to previous card (Alt+←)" onClick={goBack} />}
           {multiCard && (
             <div ref={switcherRef} className="dive-switcher">
-              <IconButton icon="prev" label="Previous card ([)" disabled={!nav.prev} onClick={() => nav.prev && navigateTo(nav.prev.card.id)} />
+              <IconButton icon="prev" label="Previous card (← or [)" disabled={!nav.prev} onClick={() => nav.prev && navigateTo(nav.prev.card.id)} />
               <button
                 type="button"
                 className="dive-title-btn"
@@ -460,7 +645,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
                 </span>
                 <Icon name="tuck" size={14} />
               </button>
-              <IconButton icon="next" label="Next card (])" disabled={!nav.next} onClick={() => nav.next && navigateTo(nav.next.card.id)} />
+              <IconButton icon="next" label="Next card (→ or ])" disabled={!nav.next} onClick={() => nav.next && navigateTo(nav.next.card.id)} />
               {pickerOpen && <CardPickerMenu ordered={ordered} activeId={card.id} openMarks={openMarks} onSelect={(id) => navigateTo(id)} onClose={() => setPickerOpen(false)} />}
             </div>
           )}
@@ -469,45 +654,58 @@ export const DeepDiveModal = memo(function DeepDiveModal({
               {card.title}
             </h2>
           )}
-          <nav className="dive-revs" aria-label="Revisions">
-            {!isX && revisions.map((r, i) => (
-              <button
-                key={r.sha}
-                type="button"
-                className="rev-pill"
-                data-active={i === current || undefined}
-                title={r.at ? `${r.label} · ${r.at}` : r.label}
-                aria-pressed={i === current}
-                onClick={() => setRevPick({ key: revKey, index: i })}
-              >
-                {r.label}
-              </button>
-            ))}
-            {canRevert && (
-              <button type="button" className="dive-revert" disabled={reverting} onClick={() => revert(rev)}>
-                Revert to this version
-              </button>
-            )}
-          </nav>
-          <span className="dive-spacer" />
-          {!isX && (
-            <>
-              <IconButton icon="desktop" label="Desktop viewport" active={viewport === "desktop"} onClick={() => setViewport("desktop")} />
-              <IconButton icon="mobile" label="Mobile viewport" active={viewport === "mobile"} onClick={() => setViewport("mobile")} />
-              <span className="dock-rule" aria-hidden="true" />
-            </>
+          {isFrame && revisions.length > 0 && (
+            <nav
+              ref={revsRef}
+              className="dive-revs"
+              aria-label="Revisions"
+              onWheel={(e) => {
+                // A plain mouse wheel walks the strip sideways; a trackpad's own sideways swipe is left alone.
+                if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
+              }}
+            >
+              {revisions.map((r, i) => (
+                <button
+                  key={r.sha}
+                  type="button"
+                  className="rev-pill"
+                  data-active={i === current || undefined}
+                  title={r.at ? `${r.label} · ${r.at}` : r.label}
+                  aria-pressed={i === current}
+                  onClick={() => setRevPick({ key: revKey, index: i })}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </nav>
           )}
-          <IconButton icon="redpen" label={penOn ? "Stop drawing" : "Red pen"} active={penOn} className="icon-btn--pen" onClick={() => setPenOn((v) => !v)} />
-          <ShareMenu card={card} client={client} getShareUrl={() => shareUrl} urlNoun={isX ? "post" : "artifact"} png={!isX && !card.srcdoc} onNotify={onNotify} />
-          <span data-dive-close="">
-            <IconButton icon="close" label="Close (Esc)" onClick={close} />
-          </span>
+          {canRevert && (
+            <button type="button" className="dive-revert" disabled={reverting} onClick={() => revert(rev)}>
+              Revert to this version
+            </button>
+          )}
+          <span className="dive-spacer" />
+          <div className="dive-tools">
+            {isFrame && (
+              <>
+                <IconButton icon="desktop" label="Desktop viewport" active={viewport === "desktop"} onClick={() => setViewport("desktop")} />
+                <IconButton icon="mobile" label="Mobile viewport" active={viewport === "mobile"} onClick={() => setViewport("mobile")} />
+                <span className="dock-rule" aria-hidden="true" />
+              </>
+            )}
+            {canPen && (penOn || undoable > 0) && <IconButton icon="undo" label="Undo stroke (⌘Z)" disabled={undoable === 0} onClick={() => void undoStroke()} />}
+            {canPen && <IconButton icon="redpen" label={penOn ? "Stop drawing" : "Red pen"} active={penOn} className="icon-btn--pen" onClick={() => setPenOn((v) => !v)} />}
+            <ShareMenu card={card} client={client} getShareUrl={() => shareUrl} urlNoun={isX ? "post" : isImage ? "image" : "artifact"} png={isFrame && !card.srcdoc} onNotify={onNotify} />
+            <span data-dive-close="">
+              <IconButton icon="close" label="Close (Esc)" onClick={close} />
+            </span>
+          </div>
         </header>
         <div ref={stageRef} className="dive-stage" onWheel={onStageWheel}>
-          <div className="dive-artifact" data-kind={isX ? "x-post" : "frame"}>
-            {isX ? (
-              <XStage card={card} />
-            ) : (
+          <div ref={artifactRef} className="dive-artifact" data-kind={isX ? "x-post" : isImage ? "image" : "frame"}>
+            {isX && <XStage card={card} />}
+            {isImage && <ImageStage card={card} image={image} imgRef={imgRef} onLayout={() => void measureImage()} />}
+            {isFrame && (
               <Stage
                 card={card}
                 palette={palette}
@@ -517,6 +715,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
                 onOwnAnchorLayout={setOwnAnchorLayout}
                 onBorrowedChange={setBorrowedStage}
                 onPrompt={(text) => onPrompt(card.id, text)}
+                resolverRef={ownResolverRef}
               />
             )}
             {resolvedDiveInk.length > 0 && (
@@ -526,10 +725,20 @@ export const DeepDiveModal = memo(function DeepDiveModal({
                 ))}
               </svg>
             )}
-            <svg className="dive-ink" data-pen={penOn || undefined} aria-hidden={!penOn} {...pen.handlers}>
-              <CommittedDiveStrokes strokes={pen.strokes} />
-              <path ref={pen.draftPathRef} />
-            </svg>
+            {imageLayout && imageInk.length > 0 && (
+              <svg className="dive-anchored-ink" aria-hidden="true">
+                <g transform={boxTransform(imageLayout.to, imageLayout.from)}>
+                  {imageInk.map((s) => (
+                    <InkShapeView key={s.id} shape={s} />
+                  ))}
+                </g>
+              </svg>
+            )}
+            {canPen && (
+              <svg className="dive-ink" data-pen={penOn || undefined} aria-hidden={!penOn} {...pen.handlers}>
+                <path ref={pen.draftPathRef} />
+              </svg>
+            )}
           </div>
         </div>
       </div>

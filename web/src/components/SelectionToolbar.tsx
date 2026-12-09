@@ -70,8 +70,8 @@ export interface SelectionToolbarProps {
   /** A selected card-to-card edge: the toolbar shows only its style, routing, color and delete. */
   readonly edge?: Pick<Edge, "style" | "routing" | "color">;
   readonly onEdgeLook?: (patch: Partial<Pick<Edge, "style" | "routing" | "color">>) => void;
-  /** A selected sticky note: the toolbar shows only its paper tone, Resolve and Delete. */
-  readonly note?: { readonly tone: MarkTone };
+  /** Selected sticky notes (or the one being edited): the toolbar shows only paper tone, Resolve and Delete. `tone` is absent when they differ. */
+  readonly note?: { readonly tone: MarkTone | undefined };
   readonly onNoteTone?: (tone: MarkTone) => void;
   readonly onResolve?: () => void;
   /** A selected frame: the toolbar shows only Delete. */
@@ -222,7 +222,7 @@ function edgeGroups(edge: NonNullable<SelectionToolbarProps["edge"]>, onLook: No
 }
 
 /** Sticky-note controls: paper tone, Resolve, Delete. */
-function noteGroups(tone: MarkTone, onTone: (tone: MarkTone) => void, onResolve: (() => void) | undefined, onDelete: (() => void) | undefined): ReactNode[] {
+function noteGroups(tone: MarkTone | undefined, onTone: (tone: MarkTone) => void, onResolve: (() => void) | undefined, onDelete: (() => void) | undefined): ReactNode[] {
   const groups: ReactNode[] = [<NoteToneGroup key="tone" value={tone} onPick={onTone} />];
   if (!onResolve && !onDelete) return groups;
   groups.push(

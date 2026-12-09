@@ -1,10 +1,49 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
 import { IconButton } from "../components/icons";
 import { cardRawUrl, toImage } from "../engine/boardSync";
-import type { Card, ImageContent } from "../types";
+import { containBox } from "../engine/diveInk";
+import type { Bounds, Card, ImageContent } from "../types";
 
 /** Only web and Draugh asset URLs open in a new tab, so card content can never launch a `javascript:` URL. */
 const OPENABLE_RE = /^(?:https?:\/\/|\/a\/)/;
+
+/** An image card's `{ url, alt, caption? }`: inline when the board carries it, else hydrated from /v1/cards/:id. */
+export function useImageContent(card: Card): ImageContent | undefined {
+  const [loaded, setLoaded] = useState<{ readonly key: string; readonly image: ImageContent | undefined } | null>(null);
+  const key = `${card.id}:${card.rev}`;
+  useEffect(() => {
+    if (card.kind !== "image" || card.image) return;
+    let alive = true;
+    fetch(cardRawUrl(card))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((detail: { readonly content?: string } | null) => {
+        if (alive && detail?.content) setLoaded({ key, image: toImage(JSON.parse(detail.content) as unknown) });
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [card.id, card.url, card.rev, card.image, card.kind, key]);
+  return card.image ?? (loaded?.key === key ? loaded.image : undefined);
+}
+
+/** True when `url` is a web or Draugh asset URL that is safe to open in a new tab. */
+export const isOpenableImage = (url: string): boolean => OPENABLE_RE.test(url);
+
+/**
+ * World box of the picture a card paints right now (its `object-fit: contain` area), read from the live card so the
+ * chrome and caption heights never have to be guessed; `null` while the card or its image is not on screen.
+ */
+export function cardImageWorldBox(card: Pick<Card, "id" | "frame">): Bounds | null {
+  const el = document.querySelector<HTMLElement>(`.card[data-card-id="${CSS.escape(card.id)}"]`);
+  const img = el?.querySelector<HTMLImageElement>(".image-card__img");
+  const outer = el?.getBoundingClientRect();
+  const inner = img?.getBoundingClientRect();
+  if (!img || !outer || !inner || outer.width <= 0 || inner.width <= 0) return null;
+  const z = outer.width / card.frame.w;
+  const box = { x: card.frame.x + (inner.left - outer.left) / z, y: card.frame.y + (inner.top - outer.top) / z, w: inner.width / z, h: inner.height / z };
+  return containBox(box, { w: img.naturalWidth, h: img.naturalHeight });
+}
 
 interface ImageCardProps {
   readonly card: Card;
@@ -19,23 +58,8 @@ interface ImageCardProps {
  * fallback notice instead of a blank frame, and the chrome opens the full asset in a new tab.
  */
 export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed }: ImageCardProps): ReactElement {
-  const [loaded, setLoaded] = useState<ImageContent | undefined>(undefined);
+  const image = useImageContent(card);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (card.image) return;
-    let alive = true;
-    fetch(cardRawUrl(card))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((detail: { readonly content?: string } | null) => {
-        if (alive && detail?.content) setLoaded(toImage(JSON.parse(detail.content) as unknown));
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [card.id, card.url, card.rev, card.image]);
-
-  const image = card.image ?? loaded;
   const broken = image !== undefined && failedUrl === image.url;
   const { x, y, w, h } = card.frame;
   return (
@@ -52,7 +76,7 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed 
         <span className="card-label">
           <span className="card-title">{card.title}</span>
         </span>
-        {image && !broken && OPENABLE_RE.test(image.url) && (
+        {image && !broken && isOpenableImage(image.url) && (
           <span className="card-tools">
             <IconButton icon="external" label="Open full image" onClick={() => window.open(image.url, "_blank", "noopener,noreferrer")} />
           </span>

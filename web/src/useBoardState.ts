@@ -15,7 +15,18 @@ import { AGENT_WRITE_GLOW_MS } from "./engine/agentWorking";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
-import { adoptServerMark, detachOrphanNotes, markRef, movedTargetNotes, targetLookup } from "./engine/notes";
+import {
+  adoptServerMark,
+  detachOrphanNotes,
+  isLocalNoteId as isLocalId,
+  keepLocalNotes,
+  loadSentTexts,
+  markRef,
+  movedTargetNotes,
+  saveSentTexts,
+  submitScope,
+  targetLookup,
+} from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
 import { boardActivityOf, type BoardActivity } from "./engine/workspace";
 import { activeHost, applyPalette, notifyReady, type LiveTransport } from "./host";
@@ -46,7 +57,16 @@ const pinsToCanvas = (mark: Mark): boolean => {
   const kind = markRef(mark)?.kind;
   return kind === "shape" || kind === "frame";
 };
-const isLocalId = (id: string): boolean => id.startsWith("local-");
+/** Rounds of flush-and-wait a submit gives note saves that queue further saves (a canvas PUT, then a POST, then a PATCH). */
+const SETTLE_ROUNDS = 6;
+
+/** What one Send did: the batch the server stamped, with `count: 0` when there was nothing it could send. */
+export interface SubmitResult {
+  readonly seq: number;
+  readonly submittedAt: string;
+  readonly markIds: readonly string[];
+  readonly count: number;
+}
 
 function storedPalette(): Palette {
   try {
@@ -146,48 +166,57 @@ export function useBoardState(
     canvasTimerRef.current = setTimeout(() => flushCanvas(false), CANVAS_SYNC_MS);
   }, [client, flushCanvas]);
 
-  /** POST a local note once it has text (or right away when `force`, e.g. a picked element), else PATCH the server mark. */
-  const persistNote = useCallback((id: string, force = false, keepalive = false) => {
+  /** Registers a note save so a submit can wait for it; the entry clears itself unless a newer save replaced it. */
+  const trackSave = useCallback((id: string, save: Promise<void>): Promise<void> => {
+    const saves = notePromisesRef.current;
+    saves.set(id, save);
+    void save.finally(() => {
+      if (saves.get(id) === save) saves.delete(id);
+    });
+    return save;
+  }, []);
+
+  /**
+   * POST a local note once it has text (or right away when `force`, e.g. a picked element), else PATCH the server mark.
+   * Resolves once this note is fully saved, including the canvas PUT it waits for and any follow-up PATCH.
+   */
+  const persistNote = useCallback((id: string, force = false, keepalive = false): Promise<void> => {
     const present = historyRef.current.present;
     const found = present.marks.find((m) => m.id === id);
-    if (!client.online || !found?.note || found.status === "resolved") return;
+    if (!client.online || !found?.note || found.status === "resolved") return Promise.resolve();
     if (!keepalive && pinsToCanvas(found) && (canvasDirtyRef.current || canvasInflightRef.current > 0)) {
       flushCanvas(false);
-      void canvasChainRef.current.then(() => persistNoteRef.current(id, force));
-      return;
+      return trackSave(id, canvasChainRef.current.then(() => persistNoteRef.current(id, force)));
     }
     const draft = noteDraftsRef.current.get(id);
     const mark: Mark = draft === undefined ? found : { ...found, note: { ...found.note, text: draft } };
     const ref = markRef(mark);
     const frame = ref ? targetLookup(present)(ref) : null;
-    if (!isLocalId(id)) {
-      const save = client.updateNote(mark, frame, keepalive).then(() => undefined);
-      notePromisesRef.current.set(id, save);
-      void save.finally(() => {
-        if (notePromisesRef.current.get(id) === save) notePromisesRef.current.delete(id);
-      });
-      return;
-    }
-    if ((!force && !mark.note?.text.trim()) || creatingRef.current.has(id)) return;
+    if (!isLocalId(id)) return trackSave(id, client.updateNote(mark, frame, keepalive).then(() => undefined));
+    if (creatingRef.current.has(id)) return notePromisesRef.current.get(id) ?? Promise.resolve();
+    if (!force && !mark.note?.text.trim()) return Promise.resolve();
     creatingRef.current.add(id);
     const create = client.postNote(mark, frame, keepalive).then((saved) => {
       creatingRef.current.delete(id);
-      if (!saved) return;
+      if (!saved) return undefined;
       localToServerIdRef.current.set(id, saved.id);
       const before = historyRef.current.present.marks.find((m) => m.id === id);
       const lateDraft = noteDraftsRef.current.get(id);
       noteDraftsRef.current.delete(id);
+      clearTimeout(noteTimersRef.current.get(id));
+      noteTimersRef.current.delete(id);
+      // Discarded or resolved while its POST was in flight: the server copy must not come back open on the next refresh.
+      if (!before || before.status === "resolved") void client.resolveMark(saved.id);
+      if (!before) return undefined;
       setHistory(rebase(historyRef.current, (b) => adoptServerMark(b, id, new Set(), saved)));
       if (draftRef.current) setDraft(adoptServerMark(draftRef.current, id, new Set(), saved));
-      // Edits made while the POST was in flight land as one PATCH on the new id.
-      if (lateDraft !== undefined && lateDraft !== draft) noteDraftsRef.current.set(saved.id, lateDraft);
-      if (before?.note !== found.note || (lateDraft !== undefined && lateDraft !== draft)) persistNoteRef.current(saved.id);
+      // The open edit keeps its draft under the new id, so no server snapshot replaces what the human is typing.
+      if (lateDraft !== undefined) noteDraftsRef.current.set(saved.id, lateDraft);
+      const stale = before.note !== found.note || (lateDraft !== undefined && lateDraft !== draft);
+      return stale ? persistNoteRef.current(saved.id) : undefined;
     });
-    notePromisesRef.current.set(id, create);
-    void create.finally(() => {
-      if (notePromisesRef.current.get(id) === create) notePromisesRef.current.delete(id);
-    });
-  }, [client, flushCanvas, setDraft, setHistory]);
+    return trackSave(id, create);
+  }, [client, flushCanvas, setDraft, setHistory, trackSave]);
   const persistNoteRef = useRef(persistNote);
   persistNoteRef.current = persistNote;
 
@@ -201,18 +230,31 @@ export function useBoardState(
       id,
       setTimeout(() => {
         timers.delete(id);
-        persistNoteRef.current(id);
+        void persistNoteRef.current(id);
       }, NOTE_SYNC_MS),
     );
   }, []);
+
+  /** An edit on `id` ended: its live draft goes, and the note as committed is what the server gets. */
+  const endNoteEdit = useCallback((id: string) => {
+    if (noteDraftsRef.current.delete(id)) syncNote(id);
+  }, [syncNote]);
+
+  /** Notes whose local copy is newer than anything the server can send: debounced, drafted, or mid-save. */
+  const pendingNoteIds = useCallback(
+    (): ReadonlySet<string> => new Set([...noteTimersRef.current.keys(), ...noteDraftsRef.current.keys(), ...notePromisesRef.current.keys()]),
+    [],
+  );
 
   /** Changed sticky notes (text, tone, position, re-anchoring) PATCH after a short debounce. */
   const syncChangedNotes = useCallback((prev: Board, next: Board) => {
     if (prev.marks === next.marks) return;
     const before = new Map(prev.marks.map((m) => [m.id, m.note]));
     for (const m of next.marks) {
-      if (!m.note || !before.has(m.id) || before.get(m.id) === m.note) continue;
-      noteDraftsRef.current.delete(m.id);
+      const was = before.get(m.id);
+      if (!m.note || !before.has(m.id) || was === m.note) continue;
+      // A committed text change supersedes the live draft; a tone, size or position change keeps what is being typed.
+      if (was?.text !== m.note.text) noteDraftsRef.current.delete(m.id);
       syncNote(m.id);
     }
   }, [syncNote]);
@@ -422,7 +464,7 @@ export function useBoardState(
         const busy = canvasDirtyRef.current || canvasInflightRef.current > 0;
         const canvas = busy || key === syncedCanvasRef.current ? "local" : "server";
         if (canvas === "server") syncedCanvasRef.current = key;
-        const pendingNotes = new Set([...noteTimersRef.current.keys(), ...noteDraftsRef.current.keys()]);
+        const pendingNotes = pendingNoteIds();
         applyRemote((b) => mergeServerBoard(b, result.board, draggingRef.current, canvas, pendingNotes));
         if (result.palette) {
           setPaletteState(result.palette);
@@ -437,7 +479,7 @@ export function useBoardState(
     } finally {
       refreshInflightRef.current = false;
     }
-  }, [applyRemote, client, glow]);
+  }, [applyRemote, client, glow, pendingNoteIds]);
 
   useEffect(() => {
     const timers = glowTimersRef.current;
@@ -478,8 +520,9 @@ export function useBoardState(
       void refreshRemote();
       return;
     }
-    applyRemote((b) => applyEvent(b, ev, draggingRef.current) ?? b);
-  }, [applyRemote, glow, refreshRemote]);
+    const pendingNotes = pendingNoteIds();
+    applyRemote((b) => keepLocalNotes(b, applyEvent(b, ev, draggingRef.current) ?? b, pendingNotes));
+  }, [applyRemote, glow, pendingNoteIds, refreshRemote]);
 
   const onReconnect = useCallback(() => {
     void refreshRemote();
@@ -532,7 +575,7 @@ export function useBoardState(
     for (const [id, timer] of timers) {
       clearTimeout(timer);
       timers.delete(id);
-      persistNoteRef.current(id, false, keepalive);
+      void persistNoteRef.current(id, false, keepalive);
     }
     for (const id of [...autoFitOwedRef.current.keys()]) sendAutoFit(id, keepalive);
   }, [flushCanvas, sendAutoFit]);
@@ -582,16 +625,37 @@ export function useBoardState(
     };
   }, []);
 
-  /** Flushes pending note saves, posts one `POST /v1/feedback/submit` batch, and stamps `submittedAt` locally. */
-  const submitFeedback = useCallback(
-    async (req: { readonly markIds?: readonly string[]; readonly message?: string } = {}) => {
-      if (!client.online) return null;
+  /**
+   * Sends every queued note edit and every unsaved local note, then waits until no note save is queued or in flight.
+   * A save can queue another (canvas PUT, then the note's POST, then a PATCH for text typed meanwhile), hence the rounds.
+   */
+  const settleNotes = useCallback(async () => {
+    for (let round = 0; round < SETTLE_ROUNDS; round++) {
       flushRef.current(false);
-      await canvasChainRef.current;
-      await Promise.all([...notePromisesRef.current.values()]);
-      const resolvedIds = req.markIds?.map((id) => localToServerIdRef.current.get(id) ?? id).filter((id) => !isLocalId(id));
+      for (const m of historyRef.current.present.marks) if (isLocalId(m.id)) void persistNoteRef.current(m.id);
+      await Promise.all([canvasChainRef.current, ...notePromisesRef.current.values()]);
+      if (noteTimersRef.current.size === 0 && notePromisesRef.current.size === 0) return;
+    }
+  }, []);
+
+  /** Text of each note as this browser last sent it, so a note edited after sending can say so. */
+  const [sentTexts, setSentTexts] = useState<ReadonlyMap<string, string>>(() => loadSentTexts(boardId));
+  const sentTextsRef = useRef(sentTexts);
+  sentTextsRef.current = sentTexts;
+  useEffect(() => setSentTexts(loadSentTexts(boardId)), [boardId]);
+
+  /**
+   * Waits for every note save, posts one `POST /v1/feedback/submit` batch, and stamps `submittedAt` locally. A
+   * per-note send whose notes are all unsaved sends nothing (`count: 0`) rather than the whole board.
+   */
+  const submitFeedback = useCallback(
+    async (req: { readonly markIds?: readonly string[]; readonly message?: string } = {}): Promise<SubmitResult | null> => {
+      if (!client.online) return null;
+      await settleNotes();
+      const scope = submitScope(req.markIds, (id) => localToServerIdRef.current.get(id));
+      if (scope.kind === "none") return { seq: historyRef.current.present.seq, submittedAt: "", markIds: [], count: 0 };
       const payload = {
-        ...(resolvedIds !== undefined && resolvedIds.length > 0 ? { markIds: resolvedIds } : {}),
+        ...(scope.kind === "marks" ? { markIds: scope.ids } : {}),
         ...(req.message !== undefined ? { message: req.message } : {}),
       };
       const result = await client.submitFeedback(payload);
@@ -604,9 +668,28 @@ export function useBoardState(
       });
       setHistory(rebase(historyRef.current, stamp));
       if (draftRef.current) setDraft(stamp(draftRef.current));
+      const marks = historyRef.current.present.marks;
+      const sent = marks.flatMap((m) => (submitted.has(m.id) ? [[m.id, noteDraftsRef.current.get(m.id) ?? m.note?.text ?? ""] as const] : []));
+      // Texts of marks that left the board go, so the remembered set never outgrows the board.
+      const remembered = new Map([...sentTextsRef.current, ...sent].filter(([id]) => marks.some((m) => m.id === id)));
+      sentTextsRef.current = remembered;
+      setSentTexts(remembered);
+      saveSentTexts(boardId, remembered);
       return result;
     },
-    [client, setDraft, setHistory],
+    [boardId, client, setDraft, setHistory, settleNotes],
+  );
+
+  /** Links ink to the mark that carries it to the agent, outside undo history; resolving the mark then hides the ink. */
+  const tagMarkInk = useCallback(
+    (shapeIds: ReadonlySet<string>, markId: string) => {
+      const tag = (b: Board): Board =>
+        b.ink.some((s) => shapeIds.has(s.id) && s.markId !== markId) ? { ...b, ink: b.ink.map((s) => (shapeIds.has(s.id) ? { ...s, markId } : s)) } : b;
+      setHistory(rebase(historyRef.current, tag));
+      if (draftRef.current) setDraft(tag(draftRef.current));
+      scheduleCanvas(historyRef.current.present);
+    },
+    [scheduleCanvas, setDraft, setHistory],
   );
 
   return {
@@ -632,9 +715,12 @@ export function useBoardState(
     traceRev,
     agentWrites,
     syncNote,
+    endNoteEdit,
     /** POST a local note immediately, even before it has text. */
-    persistNoteNow: (id: string) => persistNoteRef.current(id, true),
+    persistNoteNow: (id: string) => void persistNoteRef.current(id, true),
     submitFeedback,
+    sentTexts,
+    tagMarkInk,
     applyAutoFitHeight,
     deleteCards,
     deleteCardsLater,
