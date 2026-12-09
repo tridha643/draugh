@@ -56,12 +56,30 @@ const workspaceEvent = (signal: WorkspaceSignal, at: string): DeskEvent => ({
   markId: null,
 });
 
+/** Live-feed tap for hosts with their own transport (for example a hibernatable WebSocket Durable Object). */
+export type BoardEventTap = (event: DeskEvent, boardId: BoardId) => void;
+
+export interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
+  /** Workspace-wide asset byte budget; defaults to `DEFAULT_ASSET_BUDGET_BYTES`. */
+  readonly assetBudgetBytes?: number;
+  /** Sees every published board event after it is logged; a throwing tap never fails the write. */
+  readonly onEvent?: BoardEventTap;
+}
+
+const tapEvent = (tap: BoardEventTap | undefined, event: DeskEvent, boardId: BoardId): Effect.Effect<void> =>
+  tap === undefined ? Effect.void : Effect.ignore(Effect.try(() => tap(event, boardId)));
+
 /** The board's own bus, plus `workspace.updated` on its stream and after every count-changing event. */
-const linkBus = (bus: EventBusShape, signals: PubSub.PubSub<WorkspaceSignal>, boardId: BoardId): EventBusShape => ({
+const linkBus = (
+  bus: EventBusShape,
+  signals: PubSub.PubSub<WorkspaceSignal>,
+  boardId: BoardId,
+  tap: (event: DeskEvent) => Effect.Effect<void>,
+): EventBusShape => ({
   ...bus,
   publish: (event) =>
     Effect.andThen(
-      bus.publish(event),
+      Effect.tap(bus.publish(event), () => tap(event)),
       COUNT_EVENTS.has(event.type)
         ? PubSub.publish(signals, { ...Struct.pick(event, ["instance", "authorKind"]), boardId })
         : Effect.void,
@@ -94,11 +112,6 @@ const idsOf = (items: ReadonlyArray<{ readonly id: string }>): ReadonlySet<strin
  * Binds one `DeskApiHandlers` per board over the shared ports. Board `main` keeps the runtime's store and bus;
  * every other board opens its own on first use and closes when deleted or when the caller's scope closes.
  */
-interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
-  /** Workspace-wide asset byte budget; defaults to `DEFAULT_ASSET_BUDGET_BYTES`. */
-  readonly assetBudgetBytes?: number;
-}
-
 export const makeWorkspaceHandlers = (
   opts: WorkspaceHandlerOptions,
 ): Effect.Effect<WorkspaceHandlers, InternalError, DeskPorts | WorkspaceStore | AssetStore | Scope.Scope> =>
@@ -135,7 +148,7 @@ export const makeWorkspaceHandlers = (
       const boardContext = Context.add(
         Context.add(context, GitBoardStore, store),
         EventBus,
-        linkBus(ports.bus, signals, id),
+        linkBus(ports.bus, signals, id, (event) => tapEvent(opts.onEvent, event, id)),
       );
       return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts), boardContext), (handlers) => ({
         handlers: {

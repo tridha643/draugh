@@ -362,6 +362,34 @@ describe("control/workspace", () => {
     expect((await (await restarted.board(second.id)).snapshot({}, reader)).palette).toBe("black");
     expect((await restarted.view(reader)).palette).toBe("black");
   });
+
+  it("taps every published board event with its board id, and a throwing tap never fails the write", async () => {
+    const seen: Array<readonly [string, string]> = [];
+    const layer = Layer.mergeAll(
+      makeFakeGitStore().layer,
+      makeFakeCapture().layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer, () => 0, {
+      onEvent: (event, boardId) => {
+        seen.push([event.type, boardId]);
+        if (event.cardId === cid("boom")) throw new Error("tap failed");
+      },
+    });
+    await write(workspace.main, "a");
+    const board = await retryFlow(workspace);
+    await write(await workspace.board(board.id), "b");
+    await write(workspace.main, "boom");
+    expect(seen).toEqual([
+      ["card.written", "main"],
+      ["card.written", "retry-flow"],
+      ["card.written", "main"],
+    ]);
+    expect(await workspace.main.getCard(cid("boom"), {}, humanCaller)).not.toBeNull();
+  });
 });
 
 describe("control/workspace assets", () => {

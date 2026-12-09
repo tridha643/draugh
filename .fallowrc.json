@@ -58,6 +58,6 @@
     "minScore": 100,
     "concurrency": 8
   },
-  "ignorePatterns": ["tools/oxlint/anti-slop/**", "web/**", "docs/**", "rules/**"],
+  "ignorePatterns": ["tools/oxlint/anti-slop/**", "web/**", "docs/**", "rules/**", "examples/**"],
   "ignoreDependencies": ["@oxlint/plugins", "@gdp-ts/core", "playwright"]
 }

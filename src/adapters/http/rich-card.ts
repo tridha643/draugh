@@ -1,24 +1,44 @@
-import { codeToTokens, isSupportedLanguage, pierreDark, pierreLight, type ThemedToken } from "@pierre/highlights";
-import { preloadMultiFileDiff, preloadPatchFile } from "@pierre/diffs/ssr";
-import { createHighlightsPlugin } from "@pierre/words/highlights";
-import { createHtmlRenderer, type MermaidPlugin } from "@pierre/words/html";
+import type { ThemedToken } from "@pierre/highlights";
+import type { MermaidPlugin } from "@pierre/words/html";
 import { Option, Schema } from "effect";
-import { PeleError, render as renderMermaid } from "pele";
 import type { CardKind, CardMeta, DiffLayout } from "../../domain/board.ts";
 import type { CardDiagnostic, CardWriteView } from "../../domain/views.ts";
 import { escapeHtml } from "../../domain/views.ts";
+
+/** Runs `load` on first call and hands every later caller the same promise. */
+export const lazy = <A>(load: () => Promise<A>): (() => Promise<A>) => {
+  let pending: Promise<A> | null = null;
+  return () => {
+    pending ??= load();
+    return pending;
+  };
+};
+
+/** `@pierre/highlights` loads on the first `md`, `code`, or `terminal` card render. */
+const loadHighlights = lazy(() => import("@pierre/highlights"));
+
+/**
+ * The Markdown stack (`@pierre/words`, `@pierre/highlights`, Pele) loads on the first `md` card render, so a
+ * board that only serves HTML, image, and X-post cards never pays its boot memory or startup time.
+ */
+const loadMarkdownStack = lazy(async () => {
+  const [highlights, wordsHighlights, wordsHtml, pele] = await Promise.all([
+    loadHighlights(),
+    import("@pierre/words/highlights"),
+    import("@pierre/words/html"),
+    import("pele"),
+  ]);
+  return { highlights, wordsHighlights, wordsHtml, pele };
+});
+
+/** `@pierre/diffs` server rendering loads on the first `diff` card render. */
+const loadDiffStack = lazy(() => import("@pierre/diffs/ssr"));
 
 /** Card typography: prose, inline code, fenced code, diagrams, and diff lines all share one sans stack. */
 export const CARD_FONT = '"Instrument Sans", "Geist", system-ui, sans-serif';
 
 export const CARD_FONT_LINK =
   '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap">';
-
-/**
- * `@pierre/highlights` token colors as `--hls-light` / `--hls-dark` per span; CSS picks one with `light-dark()`,
- * so the live `desk:palette` swap (which flips `color-scheme`) recolors code without a re-render.
- */
-const HIGHLIGHT_THEMES = { themes: { light: pierreLight, dark: pierreDark }, defaultColor: false } as const;
 
 const SAFE_IMAGE_RE = /^(?:https:\/\/|\/a\/)/i;
 
@@ -28,23 +48,32 @@ const imageUrl = (url: string, mainOrigin: string): string | null => {
   return url.startsWith("/a/") ? `${mainOrigin}${url}` : url;
 };
 
+type MarkdownStack = Awaited<ReturnType<typeof loadMarkdownStack>>;
+type HighlightsModule = Awaited<ReturnType<typeof loadHighlights>>;
+type DiffStack = Awaited<ReturnType<typeof loadDiffStack>>;
+
 /** Longest fence echoed back in a `CardDiagnostic.source`. */
 const MAX_DIAGNOSTIC_SOURCE = 240;
 
-/** Where and why Pele rejected a fence; errors that are not `PeleError`s cannot be placed, so sit at line 0. */
-export const mermaidProblem = (error: unknown, source: string): CardDiagnostic => ({
-  kind: "mermaid",
-  line: error instanceof PeleError ? error.line : 0,
-  column: error instanceof PeleError ? error.column : 0,
-  message: error instanceof Error ? error.message : String(error),
-  source: source.slice(0, MAX_DIAGNOSTIC_SOURCE),
-});
+const PelePosition = Schema.decodeUnknownOption(Schema.Struct({ line: Schema.Number, column: Schema.Number }));
+
+/** Where and why Pele rejected a fence; errors without line/column sit at line 0. */
+export const mermaidProblem = (error: unknown, source: string): CardDiagnostic => {
+  const pos = Option.getOrUndefined(PelePosition(error));
+  return {
+    kind: "mermaid",
+    line: pos?.line ?? 0,
+    column: pos?.column ?? 0,
+    message: error instanceof Error ? error.message : String(error),
+    source: source.slice(0, MAX_DIAGNOSTIC_SOURCE),
+  };
+};
 
 type MermaidOutcome = { readonly svg: string } | { readonly problem: CardDiagnostic };
 
-const drawMermaid = (code: string): MermaidOutcome => {
+const drawMermaid = (pele: MarkdownStack["pele"], code: string): MermaidOutcome => {
   try {
-    return { svg: renderMermaid(code, { fontFamily: CARD_FONT }).svg };
+    return { svg: pele.render(code, { fontFamily: CARD_FONT }).svg };
   } catch (error) {
     return { problem: mermaidProblem(error, code) };
   }
@@ -60,21 +89,31 @@ const mermaidErrorHtml = (problem: CardDiagnostic, code: string): string =>
   `<pre class="desk-mermaid-error__source"><code>${escapeHtml(code)}</code></pre></div>`;
 
 /** Pele SVG for each ```` ```mermaid ```` fence; a fence Pele rejects shows its error and source inline. */
-const mermaidPlugin: MermaidPlugin = {
+const mermaidPlugin = (pele: MarkdownStack["pele"]): MermaidPlugin => ({
   render: ({ code }) => {
-    const outcome = drawMermaid(code);
+    const outcome = drawMermaid(pele, code);
     return "svg" in outcome
       ? `<div data-markdown="mermaid">${outcome.svg}</div>`
       : mermaidErrorHtml(outcome.problem, code);
   },
-};
+});
 
-const markdownRenderer = (mainOrigin: string) =>
-  createHtmlRenderer({
+const highlightThemes = (highlights: HighlightsModule) =>
+  ({ themes: { light: highlights.pierreLight, dark: highlights.pierreDark }, defaultColor: false }) as const;
+
+/**
+ * `@pierre/highlights` token colors as `--hls-light` / `--hls-dark` per span; CSS picks one with `light-dark()`,
+ * so the live `desk:palette` swap (which flips `color-scheme`) recolors code without a re-render.
+ */
+const markdownRenderer = ({ highlights, wordsHighlights, wordsHtml, pele }: MarkdownStack, mainOrigin: string) =>
+  wordsHtml.createHtmlRenderer({
     controls: false,
     lineNumbers: false,
     idPrefix: "desk-md-",
-    plugins: { code: createHighlightsPlugin(HIGHLIGHT_THEMES), mermaid: mermaidPlugin },
+    plugins: {
+      code: wordsHighlights.createHighlightsPlugin(highlightThemes(highlights)),
+      mermaid: mermaidPlugin(pele),
+    },
     urlTransform: (url, key) => (key === "src" ? imageUrl(url, mainOrigin) : url),
   });
 
@@ -83,20 +122,21 @@ const markdownRenderer = (mainOrigin: string) =>
  * code is tokenized by `@pierre/highlights`, and ```` ```mermaid ```` fences become Pele SVG (an invalid
  * diagram shows its parse error and source instead). A complete render releases its live highlighter itself.
  */
-export const renderMarkdownCard = (markdown: string, mainOrigin: string): string =>
-  `<article class="desk-md">${markdownRenderer(mainOrigin).render(markdown, false).html}</article>`;
+export const renderMarkdownCard = async (markdown: string, mainOrigin: string): Promise<string> =>
+  `<article class="desk-md">${markdownRenderer(await loadMarkdownStack(), mainOrigin).render(markdown, false).html}</article>`;
 
 /** Every distinct ```` ```mermaid ```` fence in `markdown` that Pele cannot draw, in document order. */
-export const mermaidDiagnostics = (markdown: string): ReadonlyArray<CardDiagnostic> => {
+export const mermaidDiagnostics = async (markdown: string): Promise<ReadonlyArray<CardDiagnostic>> => {
+  const { wordsHtml, pele } = await loadMarkdownStack();
   const problems: CardDiagnostic[] = [];
   const collect: MermaidPlugin = {
     render: ({ code }) => {
-      const outcome = drawMermaid(code);
+      const outcome = drawMermaid(pele, code);
       if ("problem" in outcome) problems.push(outcome.problem);
       return null;
     },
   };
-  createHtmlRenderer({ plugins: { mermaid: collect } }).render(markdown, false);
+  wordsHtml.createHtmlRenderer({ plugins: { mermaid: collect } }).render(markdown, false);
   return problems;
 };
 
@@ -104,11 +144,11 @@ export const mermaidDiagnostics = (markdown: string): ReadonlyArray<CardDiagnost
  * Adds non-blocking `diagnostics` to a Markdown card's write view when a fence failed to render; the write has
  * already landed, and every other kind (or a clean card) returns `view` untouched.
  */
-export const withCardDiagnostics = (
+export const withCardDiagnostics = async (
   view: CardWriteView,
   card: { readonly kind: CardKind; readonly content: string },
-): CardWriteView => {
-  const diagnostics = card.kind === "md" ? mermaidDiagnostics(card.content) : [];
+): Promise<CardWriteView> => {
+  const diagnostics = card.kind === "md" ? await mermaidDiagnostics(card.content) : [];
   return diagnostics.length === 0 ? view : { ...view, diagnostics };
 };
 
@@ -147,20 +187,22 @@ const fileContents = (file: DiffFile, contents: string) =>
     ? { name: file.filename, contents }
     : { name: file.filename, contents, lang: file.language };
 
-const beforeAfterHtml = (file: DiffFile, options: DiffOptions): Promise<string> =>
-  preloadMultiFileDiff({
-    oldFile: fileContents(file, file.before),
-    newFile: fileContents(file, file.after),
-    options,
-  }).then((result) => result.prerenderedHTML);
+const beforeAfterHtml = (stack: DiffStack, file: DiffFile, options: DiffOptions): Promise<string> =>
+  stack
+    .preloadMultiFileDiff({
+      oldFile: fileContents(file, file.before),
+      newFile: fileContents(file, file.after),
+      options,
+    })
+    .then((result) => result.prerenderedHTML);
 
-const patchHtml = (patch: string, options: DiffOptions): Promise<ReadonlyArray<string>> =>
-  preloadPatchFile({ patch, options }).then((files) => files.map((file) => file.prerenderedHTML));
+const patchHtml = (stack: DiffStack, patch: string, options: DiffOptions): Promise<ReadonlyArray<string>> =>
+  stack.preloadPatchFile({ patch, options }).then((files) => files.map((file) => file.prerenderedHTML));
 
-const diffHtml = (content: string, options: DiffOptions): Promise<ReadonlyArray<string>> =>
+const diffHtml = (stack: DiffStack, content: string, options: DiffOptions): Promise<ReadonlyArray<string>> =>
   Option.match(decodeDiffFiles(content), {
-    onNone: () => patchHtml(content, options),
-    onSome: ({ files }) => Promise.all(files.map((file) => beforeAfterHtml(file, options))),
+    onNone: () => patchHtml(stack, content, options),
+    onSome: ({ files }) => Promise.all(files.map((file) => beforeAfterHtml(stack, file, options))),
   });
 
 /**
@@ -169,7 +211,8 @@ const diffHtml = (content: string, options: DiffOptions): Promise<ReadonlyArray<
  * layout. A body that renders to no files, or fails to render, shows as escaped text.
  */
 export const renderDiffCard = async (content: string, layout: DiffLayout = "unified"): Promise<string> => {
-  const files = await diffHtml(content, diffOptions(layout)).catch(() => []);
+  const stack = await loadDiffStack();
+  const files = await diffHtml(stack, content, diffOptions(layout)).catch(() => []);
   const body = files.length === 0 ? plainDiff(content) : files.map(diffFile).join("");
   return `<section class="desk-diff" data-layout="${layout}">${body}</section>`;
 };
@@ -192,15 +235,18 @@ const FILE_EXT_RE = /\.([a-z0-9+#_-]+)$/i;
 const extensionOf = (filename: string | undefined): string | undefined =>
   filename === undefined ? undefined : FILE_EXT_RE.exec(filename)?.[1];
 
-export const codeLanguage = (meta: CardMeta | undefined): string | null => {
+const pickCodeLanguage = (highlights: HighlightsModule, meta: CardMeta | undefined): string | null => {
   const lang = (meta?.language ?? extensionOf(meta?.filename))?.toLowerCase();
-  return lang !== undefined && isSupportedLanguage(lang) ? lang : null;
+  return lang !== undefined && highlights.isSupportedLanguage(lang) ? lang : null;
 };
 
-const codeLineHtml = (code: string, lang: string | null): ReadonlyArray<string> =>
+export const codeLanguage = async (meta: CardMeta | undefined): Promise<string | null> =>
+  pickCodeLanguage(await loadHighlights(), meta);
+
+const codeLineHtml = (highlights: HighlightsModule, code: string, lang: string | null): ReadonlyArray<string> =>
   lang === null
     ? code.split("\n").map(escapeHtml)
-    : codeToTokens(code, { lang, ...HIGHLIGHT_THEMES }).tokens.map(tokenLine);
+    : highlights.codeToTokens(code, { lang, ...highlightThemes(highlights) }).tokens.map(tokenLine);
 
 /** `src/app.ts:12-40`, or `lines 12-40` without a filename. */
 const codeRange = (filename: string | undefined, start: number, end: number): string =>
@@ -219,11 +265,12 @@ const copyScript = (code: string): string =>
  * `@pierre/highlights` tokens on numbered rows starting at `meta.lineStart`. Token colors carry
  * `--hls-light` / `--hls-dark`, so the live `desk:palette` swap recolors them without a re-render.
  */
-export const renderCodeCard = (content: string, meta: CardMeta | undefined): string => {
+export const renderCodeCard = async (content: string, meta: CardMeta | undefined): Promise<string> => {
+  const highlights = await loadHighlights();
   const code = textLines(content);
-  const lang = codeLanguage(meta);
+  const lang = pickCodeLanguage(highlights, meta);
   const start = meta?.lineStart ?? 1;
-  const lines = codeLineHtml(code, lang);
+  const lines = codeLineHtml(highlights, code, lang);
   const end = start + lines.length - 1;
   const gutter = String(end).length;
   const rows = lines
@@ -248,16 +295,21 @@ export const resolveCarriageReturns = (text: string): string =>
     .map((line) => line.split("\r").findLast((segment) => segment !== "") ?? "")
     .join("\n");
 
-const ANSI_THEMES = { themes: { dark: pierreDark }, defaultColor: "dark" } as const;
-
 /**
  * Terminal card body: ANSI SGR colors and styles via `@pierre/highlights`' `ansi` language (other escape
  * sequences are dropped), carriage returns resolved, inside always-dark window chrome tinted by the palette
  * accent. `meta.cols` wraps output at that many columns.
  */
-export const renderTerminalCard = (content: string, meta: CardMeta | undefined, title: string): string => {
+export const renderTerminalCard = async (
+  content: string,
+  meta: CardMeta | undefined,
+  title: string,
+): Promise<string> => {
+  const highlights = await loadHighlights();
   const text = textLines(resolveCarriageReturns(content));
-  const lines = codeToTokens(text, { lang: "ansi", ...ANSI_THEMES }).tokens.map(tokenLine);
+  const lines = highlights
+    .codeToTokens(text, { lang: "ansi", themes: { dark: highlights.pierreDark }, defaultColor: "dark" })
+    .tokens.map(tokenLine);
   const width = meta?.cols === undefined ? "" : ` style="width:${meta.cols}ch"`;
   const bar = `<header class="desk-term__bar"><span class="desk-term__dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="desk-term__title">${escapeHtml(title)}</span></header>`;
   return `<section class="desk-term">${bar}<div class="desk-term__scroll"><pre class="desk-term__body"${width}>${lines.join("\n")}</pre></div></section>`;

@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
+import type { Duplex } from "node:stream";
 import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
   AGENT_SETUP_MARKDOWN,
@@ -42,7 +43,7 @@ import {
 import { UploadAssetRequest, uploadFromEnvelope, type AssetUpload } from "../../domain/assets.ts";
 import { CardId, parseCardId, parseMarkId, type MarkId, type Scope } from "../../domain/board.ts";
 import { pointsBounds } from "../../domain/canvas.ts";
-import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
+import { isTailnetOrLoopbackIp, normalizeBasePath, type PublicReadMode } from "../../domain/env.ts";
 import { cardMarkdown } from "../../domain/markdown-export.ts";
 import {
   CreateBoardRequest,
@@ -82,7 +83,28 @@ import {
 import { handleMcpLineJson } from "../mcp/server.ts";
 import { withCardDiagnostics } from "./rich-card.ts";
 import { isDeskError } from "../mcp/tools.ts";
+import {
+  PUBLIC_READER,
+  cookieToken,
+  isPublicReadable,
+  keyCookieHeader,
+  publicOrigin,
+  requestScheme,
+  stripBasePath,
+  withBasePath,
+  withoutKeyQuery,
+} from "./access.ts";
+import { permalinkCsp, permalinkHtml } from "./permalink.ts";
 import { kitSummaries } from "./surface-kit.ts";
+import {
+  CLOSE_FRAME,
+  PING_FRAME,
+  handshakeResponse,
+  isCloseFrame,
+  isWebSocketUpgrade,
+  rejectResponse,
+  textFrame,
+} from "./ws.ts";
 
 export interface DeskHttpServerOptions {
   readonly workspace: WorkspaceHandlers;
@@ -93,6 +115,15 @@ export interface DeskHttpServerOptions {
   /** Origin of the `/s/:id` sandbox server, used for card render URLs in `GET /v1/board`. */
   readonly sandboxOrigin: string;
   readonly heartbeatMs?: number;
+  /** Anonymous `GET` access; `"off"` (default) keeps every route behind bearer / cookie / WhoIs auth. */
+  readonly publicRead?: PublicReadMode;
+  /**
+   * Hosted-wrapper auth seam, consulted before the built-in bearer / `draugh_key` cookie / WhoIs chain: a
+   * `Caller` wins, `null` falls through. The hook owns any cross-site checks for credentials it accepts.
+   */
+  readonly authenticate?: (req: IncomingMessage) => Promise<Caller | null>;
+  /** Public path prefix (`/u/tri`) when mounted below an origin root; stripped from incoming paths. */
+  readonly basePath?: string;
 }
 
 export interface DeskHttpServer {
@@ -157,6 +188,8 @@ interface ServerCaches {
   readonly board: BoardCache;
   readonly staticFiles: Map<string, StaticCacheEntry>;
   readonly webDistRoot: string | null;
+  /** `normalizeBasePath(opts.basePath)`: `""` at the origin root. */
+  readonly basePath: string;
 }
 
 interface RequestCtx {
@@ -415,17 +448,37 @@ const rejectCrossSite = (req: IncomingMessage): void => {
   throw new ForbiddenError({ message: "cross-origin writes are not accepted without a bearer token" });
 };
 
-const authenticate = async (ctx: RequestCtx): Promise<Caller> => {
-  const token = bearerToken(ctx.req);
-  if (token !== null) {
-    const agent = await ctx.opts.auth.verifyBearer(token);
-    if (agent === null) throw new UnauthorizedError({ message: "invalid or revoked bearer token; enroll again" });
-    return agent;
-  }
+/** What caller resolution reads: the request and the server options. */
+type CallerCtx = Pick<RequestCtx, "req" | "opts">;
+
+const bearerCaller = async (ctx: CallerCtx, token: string): Promise<Caller> => {
+  const agent = await ctx.opts.auth.verifyBearer(token);
+  if (agent === null) throw new UnauthorizedError({ message: "invalid or revoked bearer token; enroll again" });
+  return agent;
+};
+
+/** WhoIs and the `draugh_key` cookie both ride along on any browser request, so both get the cross-site check. */
+const ambientCaller = async (ctx: CallerCtx): Promise<Caller | null> => {
   const human = await ctx.opts.auth.whois(ctx.req.socket.remoteAddress ?? "");
-  if (human === null) throw new UnauthorizedError({ message: "missing bearer token; enroll with POST /auth/enroll" });
-  rejectCrossSite(ctx.req);
-  return human;
+  const cookie = human === null ? cookieToken(ctx.req) : null;
+  const caller = cookie === null ? human : await ctx.opts.auth.verifyBearer(cookie);
+  if (caller !== null) rejectCrossSite(ctx.req);
+  return caller;
+};
+
+const hookCaller = (ctx: CallerCtx): Promise<Caller | null> =>
+  ctx.opts.authenticate === undefined ? Promise.resolve(null) : ctx.opts.authenticate(ctx.req);
+
+/** Hook, then bearer, then WhoIs / cookie; an anonymous `publicRead` GET falls back to `PUBLIC_READER`. */
+const authenticate = async (ctx: CallerCtx, method: string, template: string): Promise<Caller> => {
+  const hooked = await hookCaller(ctx);
+  if (hooked !== null) return hooked;
+  const token = bearerToken(ctx.req);
+  if (token !== null) return bearerCaller(ctx, token);
+  const ambient = await ambientCaller(ctx);
+  if (ambient !== null) return ambient;
+  if (isPublicReadable(ctx.opts.publicRead ?? "off", method, template)) return PUBLIC_READER;
+  throw new UnauthorizedError({ message: "missing bearer token; enroll with POST /auth/enroll" });
 };
 
 const authorize = (auth: RouteAuth, caller: Caller): void => {
@@ -506,6 +559,10 @@ const board = async ({ url, res, opts, caller, caches, handlers, boardId }: Auth
       ? EMPTY_BOARD_QUERY
       : decodeOrThrow(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
   const view = await handlers.snapshot(query, caller);
+  if (!caller.scopes.has("write")) {
+    sendJson(res, 200, { ...boardForWeb(view, opts.sandboxOrigin, boardId), readonly: true });
+    return;
+  }
   if (query.since === undefined) {
     if (caches.board.view !== view || caches.board.buf === null) {
       caches.board.view = view;
@@ -572,7 +629,7 @@ const putCard = async (ctx: AuthedCtx): Promise<void> => {
     });
   }
   const req = decodeOrThrow(PutCardRequest, merged, "card write");
-  sendJson(ctx.res, 200, withCardDiagnostics(await ctx.handlers.putCard(id, req, ctx.caller), req));
+  sendJson(ctx.res, 200, await withCardDiagnostics(await ctx.handlers.putCard(id, req, ctx.caller), req));
 };
 
 /** Older web builds sent a fractional-index string `zIndex`; the API's integer `zIndex` ignores it. */
@@ -910,22 +967,31 @@ const formatSse = (event: DeskEvent): string =>
   `${event.seq === 0 ? "" : `id: ${event.seq}\n`}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
 /** `Last-Event-ID` (set by EventSource on reconnect) wins over a stale `?since=` when it is newer. */
-const streamSince = (ctx: RequestCtx): number => {
+const streamSince = (ctx: Pick<RequestCtx, "url" | "req">): number => {
   const querySince = ctx.url.rawQuery === "" ? null : ctx.url.searchParams().get("since");
   return Math.max(nonNegativeInt(querySince), nonNegativeInt(headerValue(ctx.req, "last-event-id")));
 };
 
 const STREAM_DONE: IteratorReturnResult<undefined> = { done: true, value: undefined };
 
-const pumpEvents = async (ctx: AuthedCtx, closed: Promise<IteratorReturnResult<undefined>>): Promise<void> => {
-  const events = ctx.handlers
-    .subscribeEvents(streamSince(ctx), ctx.caller, { includeSelf: ctx.caller.kind === "human" })
+/** One live feed (SSE or WebSocket): what it subscribes to and how it writes each event. */
+interface LiveFeed {
+  readonly handlers: DeskApiHandlers;
+  readonly caller: Caller;
+  readonly since: number;
+  readonly write: (event: DeskEvent) => void;
+  readonly closed: Promise<IteratorReturnResult<undefined>>;
+}
+
+const pumpEvents = async (feed: LiveFeed): Promise<void> => {
+  const events = feed.handlers
+    .subscribeEvents(feed.since, feed.caller, { includeSelf: feed.caller.kind === "human" })
     [Symbol.asyncIterator]();
   try {
     for (;;) {
-      const next = await Promise.race([events.next().catch(() => STREAM_DONE), closed]);
+      const next = await Promise.race([events.next().catch(() => STREAM_DONE), feed.closed]);
       if (next.done === true) return;
-      ctx.res.write(formatSse(next.value));
+      feed.write(next.value);
     }
   } finally {
     Promise.resolve(events.return?.()).catch(() => undefined);
@@ -944,12 +1010,75 @@ const stream = async (ctx: AuthedCtx): Promise<void> => {
   ctx.res.write("retry: 3000\n: connected\n\n");
   const heartbeat = setInterval(() => ctx.res.write(": heartbeat\n\n"), ctx.opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
   try {
-    await pumpEvents(ctx, closed);
+    await pumpEvents({
+      handlers: ctx.handlers,
+      caller: ctx.caller,
+      since: streamSince(ctx),
+      write: (event) => ctx.res.write(formatSse(event)),
+      closed,
+    });
   } finally {
     clearInterval(heartbeat);
     release();
     ctx.res.end();
   }
+};
+
+// ── WebSocket ───────────────────────────────────────────────────────────────
+
+const WS_TEMPLATE = "/v1/ws";
+
+/** Everything an upgrade needs: the raw socket replaces `ServerResponse`. */
+interface UpgradeCtx extends Pick<RequestCtx, "req" | "url" | "opts" | "gate"> {
+  readonly socket: Duplex;
+}
+
+/** Same JSON events as `/v1/stream`, one text frame each, with ping frames as the heartbeat. */
+const pumpSocket = async (ctx: UpgradeCtx, handlers: DeskApiHandlers, caller: Caller): Promise<void> => {
+  const { socket } = ctx;
+  const closed = new Promise<IteratorReturnResult<undefined>>((done) => socket.once("close", () => done(STREAM_DONE)));
+  socket.on("data", (chunk: Buffer) => {
+    if (isCloseFrame(chunk)) socket.end(CLOSE_FRAME);
+  });
+  const heartbeat = setInterval(() => socket.write(PING_FRAME), ctx.opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
+  try {
+    await pumpEvents({
+      handlers,
+      caller,
+      since: streamSince(ctx),
+      write: (event) => socket.write(textFrame(JSON.stringify(event))),
+      closed,
+    });
+  } finally {
+    clearInterval(heartbeat);
+    socket.end();
+  }
+};
+
+/** `GET /v1/ws` upgrade: the `/v1/stream` auth, board scope, and hold-slot rules over RFC 6455 frames. */
+const openLiveSocket = async (ctx: UpgradeCtx): Promise<void> => {
+  rejectForeignClient(ctx);
+  if (ctx.url.pathname !== WS_TEMPLATE || !isWebSocketUpgrade(ctx.req))
+    throw new NotFoundError({ message: `route not found: upgrade ${ctx.url.pathname}` });
+  const key = headerValue(ctx.req, "sec-websocket-key");
+  if (key === null) throw new BadRequestError({ message: "missing Sec-WebSocket-Key", issues: [] });
+  const caller = await authenticate(ctx, "GET", WS_TEMPLATE);
+  authorize("read", caller);
+  const { handlers } = await boardScope(ctx);
+  const release = ctx.gate.acquire();
+  ctx.socket.write(handshakeResponse(key));
+  try {
+    await pumpSocket(ctx, handlers, caller);
+  } finally {
+    release();
+  }
+};
+
+const rejectSocket = (socket: Duplex, err: unknown): void => {
+  const deskError = isDeskError(err) ? err : new InternalError({ message: "unhandled upgrade error", cause: err });
+  const envelope = toApiErrorEnvelope(deskError);
+  const status = httpStatusForError(envelope.error.code);
+  socket.end(rejectResponse(status, JSON.stringify(envelope), errorHeaders(deskError)));
 };
 
 // ── MCP, assets, static UI ──────────────────────────────────────────────────
@@ -1095,6 +1224,28 @@ const envelopeUpload = (body: Buffer): AssetUpload | null => {
   return upload;
 };
 
+/** `GET /p/:id`: standalone, link-preview-ready page around one card's sandboxed render. */
+const permalink = async (ctx: AuthedCtx): Promise<void> => {
+  const id = cardIdParam(ctx);
+  const card = orNotFound(await ctx.handlers.getCard(id, EMPTY_CARD_OPTS, ctx.caller), `card ${id} not found`);
+  const html = permalinkHtml({
+    id,
+    title: card.title,
+    kind: card.kind,
+    publicBase: `${publicOrigin(ctx.req)}${ctx.caches.basePath}`,
+    sandboxOrigin: ctx.opts.sandboxOrigin,
+    boardQuery: boardQuery(ctx.boardId),
+  });
+  sendBody(ctx.res, 200, "text/html; charset=utf-8", html, {
+    "Content-Security-Policy": permalinkCsp(ctx.opts.sandboxOrigin),
+    "Referrer-Policy": "no-referrer",
+  });
+};
+
+/** `index.html` learns its public prefix when Draugh is mounted below the origin root. */
+const staticBytes = (entry: StaticCacheEntry, name: string, basePath: string): Uint8Array | string =>
+  name === "index.html" && basePath !== "" ? withBasePath(entry.bytes.toString("utf8"), basePath) : entry.bytes;
+
 /** The trusted web UI never renders inside another origin's frame, so a hostile page cannot clickjack it. */
 const UI_FRAME_HEADERS = {
   "Content-Security-Policy": "frame-ancestors 'self'",
@@ -1123,7 +1274,10 @@ const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
     ctx.res.end();
     return;
   }
-  sendBody(ctx.res, 200, found.mime, found.bytes, { ...UI_FRAME_HEADERS, ETag: found.etag });
+  sendBody(ctx.res, 200, found.mime, staticBytes(found, name, ctx.caches.basePath), {
+    ...UI_FRAME_HEADERS,
+    ETag: found.etag,
+  });
 };
 
 // ── routing ─────────────────────────────────────────────────────────────────
@@ -1181,6 +1335,7 @@ const ROUTES: ReadonlyArray<Route> = [
   authed("GET", "/v1/marks", "read", listMarks),
   authed("GET", "/v1/marks/:id/crop.png", "read", markCrop),
   authed("GET", "/v1/stream", "read", stream),
+  authed("GET", "/p/:id", "read", permalink),
   authed("GET", "/a/:id", "read", asset),
   authed("POST", "/v1/viewport/focus", "read", focusViewport),
   authed("POST", "/v1/test-card", "write", async (ctx) =>
@@ -1244,25 +1399,53 @@ const matchRoute = (method: string, pathname: string) => {
 };
 
 /** `?board=<id>` wins over `X-Desk-Board`; neither means board `main`. An unknown board is a 404. */
-const boardScope = async (ctx: RequestCtx): Promise<Pick<RequestCtx, "handlers" | "boardId">> => {
+const boardScope = async (
+  ctx: Pick<RequestCtx, "url" | "req" | "opts">,
+): Promise<Pick<RequestCtx, "handlers" | "boardId">> => {
   const raw = ctx.url.searchParams().get("board") ?? headerValue(ctx.req, "x-desk-board");
   if (raw === null) return { handlers: ctx.opts.workspace.main, boardId: DEFAULT_BOARD_ID };
   const id = orNotFound(parseBoardId(raw), `board ${raw} not found`);
   return { handlers: await ctx.opts.workspace.board(id), boardId: id };
 };
 
-const dispatch = async (base: Omit<RequestCtx, "params" | "handlers" | "boardId">): Promise<void> => {
-  if (base.opts.tailnetOnly && !isTailnetOrLoopbackIp(base.req.socket.remoteAddress ?? "")) {
+const rejectForeignClient = ({ opts, req }: CallerCtx): void => {
+  if (opts.tailnetOnly && !isTailnetOrLoopbackIp(String(req.socket.remoteAddress))) {
     throw new UnauthorizedError({ message: "Draugh accepts only tailnet and loopback clients" });
   }
+};
+
+type BaseCtx = Omit<RequestCtx, "params" | "handlers" | "boardId">;
+
+/**
+ * `GET ...?key=<token>` trades a valid bearer token for an `HttpOnly; SameSite=Lax` `draugh_key` cookie, then
+ * redirects to the same URL without `key` so the token never lingers in history or a `Referer`.
+ */
+const keyBootstrap = async ({ req, res, url, opts, caches }: BaseCtx, method: string): Promise<boolean> => {
+  const key = method === "GET" ? url.searchParams().get("key") : null;
+  if (key === null) return false;
+  if ((await opts.auth.verifyBearer(key)) === null)
+    throw new UnauthorizedError({ message: "invalid or revoked ?key= token" });
+  res.writeHead(303, {
+    Location: `${caches.basePath}${url.pathname}${withoutKeyQuery(url.rawQuery)}`,
+    "Set-Cookie": keyCookieHeader(key, requestScheme(req) === "https", caches.basePath),
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+  });
+  res.end();
+  return true;
+};
+
+const dispatch = async (base: BaseCtx): Promise<void> => {
+  rejectForeignClient(base);
   const method = (base.req.method ?? "GET").toUpperCase();
+  if (await keyBootstrap(base, method)) return;
   const found = matchRoute(method, base.url.pathname);
   const main = { handlers: base.opts.workspace.main, boardId: DEFAULT_BOARD_ID };
   if (found === null) return serveStatic({ ...base, ...main, params: EMPTY_PARAMS }, method);
   const ctx: RequestCtx = { ...base, ...main, params: found.params };
   const { route } = found;
   if (route.auth === "tailnet") return route.run(ctx);
-  const caller = await authenticate(ctx);
+  const caller = await authenticate(ctx, method, route.template);
   authorize(route.auth, caller);
   return route.run({ ...ctx, ...(await boardScope(ctx)), caller });
 };
@@ -1297,16 +1480,54 @@ const requestUrl = (req: IncomingMessage): ParsedUrl => {
   return makeParsedUrl(url.pathname, url.search.startsWith("?") ? url.search.slice(1) : "");
 };
 
-/** Pure `node:http` Draugh API: `/health`, `/llms.txt`, `/setup`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`, and the web UI. */
+/** The request URL with the public `basePath` prefix removed, so routes match below a mount point. */
+const routedUrl = (req: IncomingMessage, basePath: string): ParsedUrl => {
+  const url = requestUrl(req);
+  return { ...url, pathname: stripBasePath(url.pathname, basePath) };
+};
+
+/**
+ * Upgraded sockets leave the HTTP server's connection list, so `closeAllConnections()` (what shutdown calls before
+ * `close()`) is extended to end live WebSockets too; a socket error just drops its socket.
+ */
+const trackLiveSockets = (server: Server): ((socket: Duplex) => void) => {
+  const live = new Set<Duplex>();
+  const closeHttp = server.closeAllConnections.bind(server);
+  server.closeAllConnections = () => {
+    closeHttp();
+    for (const socket of live) socket.destroy();
+  };
+  return (socket) => {
+    live.add(socket);
+    socket.once("close", () => live.delete(socket));
+    socket.on("error", () => socket.destroy());
+  };
+};
+
+/**
+ * Pure `node:http` Draugh API: `/health`, `/llms.txt`, `/setup`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`,
+ * `/p/:id`, the `/v1/ws` WebSocket upgrade, and the web UI.
+ */
 export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServer => {
   const gate = createHoldGate(MAX_HOLD_CONNECTIONS);
+  const basePath = normalizeBasePath(opts.basePath);
   const caches: ServerCaches = {
     board: { view: null, buf: null },
     staticFiles: new Map(),
     webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
+    basePath,
   };
   const server = createServer((req, res) => {
-    dispatch({ req, res, url: requestUrl(req), opts, gate, caches }).catch((err: unknown) => sendFailure(res, err));
+    dispatch({ req, res, url: routedUrl(req, basePath), opts, gate, caches }).catch((err: unknown) =>
+      sendFailure(res, err),
+    );
+  });
+  const track = trackLiveSockets(server);
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
+    track(socket);
+    openLiveSocket({ req, socket, url: routedUrl(req, basePath), opts, gate }).catch((err: unknown) =>
+      rejectSocket(socket, err),
+    );
   });
   return { server, getHeldConnections: gate.count };
 };

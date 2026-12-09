@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
+import { paletteTarget } from "../host";
 import { moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
 import { cardPngUrl, sandboxUrl, type DeskClient } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
@@ -87,7 +88,7 @@ export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void)
 }
 
 const livePalette = (): Palette =>
-  (typeof document !== "undefined" ? (document.documentElement.dataset.palette as Palette | undefined) : undefined) ?? currentPalette;
+  (typeof document !== "undefined" ? (paletteTarget().dataset.palette as Palette | undefined) : undefined) ?? currentPalette;
 
 function frameSource(card: Card, palette: Palette, previewSha: string | null): { src?: string; srcdoc?: string } {
   return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette, previewSha ?? undefined) };

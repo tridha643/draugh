@@ -1,11 +1,12 @@
 import { memo, useEffect, useRef, useState, type PointerEvent, type ReactElement } from "react";
-import { API_BASE, cardRawUrl } from "../engine/boardSync";
+import { cardRawUrl } from "../engine/boardSync";
+import { apiBase } from "../host";
 import { isAutoHeight } from "../engine/sizing";
 import { formatDuration, parseTraceContent, tallyLabel, tallyTrace, traceFile, type TraceContent, type TraceStep } from "../engine/trace";
 import type { Card } from "../types";
 import { Icon, IconButton } from "../components/icons";
 
-const assetHref = (url: string): string => (url.startsWith("/") ? `${API_BASE}${url}` : url);
+const assetHref = (url: string): string => (url.startsWith("/") ? `${apiBase()}${url}` : url);
 
 /** The card's trace from `GET /v1/cards/:id?raw=1`; with no inline steps, an uploaded `/a/` trace file fills them in. */
 function useTraceContent(card: Card): TraceContent | undefined {

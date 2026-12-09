@@ -1,5 +1,6 @@
 import type { Palette } from "../types";
-import { API_BASE, DEFAULT_BOARD_ID, isAgentEvent, isPalette, type DeskEvent } from "./boardSync";
+import { apiBase } from "../host";
+import { DEFAULT_BOARD_ID, isAgentEvent, isPalette, type DeskEvent } from "./boardSync";
 
 export interface ProjectRecord {
   readonly id: string;
@@ -221,7 +222,7 @@ const JSON_HEADERS = { "content-type": "application/json" };
 
 /** `/v1/workspace`, `/v1/projects`, and `/v1/boards`; every call resolves to null when offline or rejected. `keepalive` lets a delete flushed on `pagehide` finish. */
 export class WorkspaceClient {
-  constructor(private readonly base = API_BASE) {}
+  constructor(private readonly base = apiBase()) {}
 
   private async call(path: string, method = "GET", body?: unknown): Promise<unknown> {
     try {

@@ -10,7 +10,8 @@ export default defineConfig({
     port: 5174,
     proxy: {
       // Keys are prefix matches; "^/a/" is a regex so it never captures Vite's own /assets.
-      "/v1": { target: DESK_API, changeOrigin: true },
+      "/v1": { target: DESK_API, changeOrigin: true, ws: true },
+      "^/p/": { target: DESK_API, changeOrigin: true },
       "^/a/": { target: DESK_API, changeOrigin: true },
       "/health": { target: DESK_API, changeOrigin: true },
     },

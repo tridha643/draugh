@@ -12,6 +12,21 @@
       "note": "Schema.brand(\"BoardId\") only tags the static type; the brand name never reaches decoding, error messages, or JSON schema."
     },
     {
+      "review_key": "c1e91403ae8f09e7",
+      "verdict": "equivalent",
+      "note": "rejectSocket: an InternalError's message never reaches the wire; toApiErrorEnvelope always answers 'internal error'."
+    },
+    {
+      "review_key": "806fa64ddaf565cd",
+      "verdict": "equivalent",
+      "note": "trackLiveSockets: dropping the close-time Set.delete only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
+    },
+    {
+      "review_key": "8bfb205114ec74ff",
+      "verdict": "equivalent",
+      "note": "trackLiveSockets: removing the close listener only keeps closed sockets in the set; destroy() on a closed socket is a no-op, so behavior is identical (memory only)."
+    },
+    {
       "review_key": "3600bba97c27e2bb",
       "verdict": "equivalent",
       "note": "mermaidDiagnostics renders the whole markdown once; @pierre/words' incomplete flag only affects streaming tails, so every closed mermaid fence reaches the collecting plugin either way."

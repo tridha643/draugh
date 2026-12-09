@@ -24,6 +24,8 @@ export interface WorkspaceSidebarProps {
   readonly onRenameBoard: (id: string, name: string) => void;
   readonly onSettle: (id: string, settled: boolean) => void;
   readonly onDeleteBoard: (id: string) => void;
+  /** Omit the Draugh wordmark when an embedding host brands the chrome. */
+  readonly hideBrand?: boolean;
   readonly onOpenFeed: () => void;
 }
 
@@ -235,7 +237,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
       <div className="ws-scrim" aria-hidden="true" onPointerDown={(e) => e.stopPropagation()} onClick={onToggle} />
       <nav className="ws-rail" data-toolbar-avoid="" aria-label="Projects and boards" onPointerDown={(e) => e.stopPropagation()}>
       <header className="ws-head">
-        <span className="ws-brand">Draugh</span>
+        {!props.hideBrand && <span className="ws-brand">Draugh</span>}
         <RowButton icon="history" label="Recent across boards" onClick={onOpenFeed} />
         <RowButton icon="plus" label="New project" onClick={() => setEditing({ kind: "new-project" })} />
         <button type="button" className="ws-icon-btn" data-sidebar-toggle="" title={TOGGLE_LABEL} aria-label={TOGGLE_LABEL} aria-expanded onClick={onToggle}>

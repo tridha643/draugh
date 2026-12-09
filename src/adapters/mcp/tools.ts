@@ -389,7 +389,7 @@ const writeCardTool = defineBoardTool({
   },
   run: async (a, h, caller) => {
     const { id, ...req } = a;
-    return jsonResult(withCardDiagnostics(await h.putCard(id, req, caller), req));
+    return jsonResult(await withCardDiagnostics(await h.putCard(id, req, caller), req));
   },
 });
 

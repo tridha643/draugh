@@ -41,7 +41,7 @@ import {
   type WorkspaceRegistry,
 } from "../src/domain/workspace.ts";
 import type { DeskPorts } from "../src/control/handlers.ts";
-import { makeWorkspaceHandlers } from "../src/control/workspace.ts";
+import { makeWorkspaceHandlers, type BoardEventTap } from "../src/control/workspace.ts";
 
 export const FIXED_NOW = "2026-01-15T10:00:00.000Z";
 
@@ -785,14 +785,20 @@ export const makeFakeAssetStore = (
 export const runWorkspace = (
   layer: Layer.Layer<DeskPorts | WorkspaceStore>,
   getHeldConnections: () => number = () => 0,
-  assets: { readonly layer: Layer.Layer<AssetStore>; readonly budgetBytes?: number } = makeFakeAssetStore(),
+  opts: {
+    readonly layer?: Layer.Layer<AssetStore>;
+    readonly budgetBytes?: number;
+    readonly onEvent?: BoardEventTap;
+  } = {},
 ): { readonly workspace: WorkspaceHandlers; readonly scope: EffectScope.Closeable } => {
   const scope = Effect.runSync(EffectScope.make());
+  const assetLayer = opts.layer ?? makeFakeAssetStore().layer;
   const workspace = Effect.runSync(
     makeWorkspaceHandlers({
       getHeldConnections,
-      ...(assets.budgetBytes === undefined ? {} : { assetBudgetBytes: assets.budgetBytes }),
-    }).pipe(EffectScope.provide(scope), Effect.provide(Layer.merge(layer, assets.layer))),
+      ...(opts.budgetBytes === undefined ? {} : { assetBudgetBytes: opts.budgetBytes }),
+      ...(opts.onEvent === undefined ? {} : { onEvent: opts.onEvent }),
+    }).pipe(EffectScope.provide(scope), Effect.provide(Layer.merge(layer, assetLayer))),
   );
   return { workspace, scope };
 };

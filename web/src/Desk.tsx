@@ -4,6 +4,7 @@ import { FeedPanel } from "./components/FeedPanel";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { DEFAULT_BOARD_ID } from "./engine/boardSync";
 import { isOwnFrameSource, parseBridgeMessage } from "./engine/bridge";
+import { activeHost, createDefaultRouter } from "./host";
 import type { Palette } from "./types";
 import {
   ACTIVE_BOARD_KEY,
@@ -13,12 +14,10 @@ import {
   WorkspaceClient,
   adjacentBoardId,
   boardSwitchStep,
-  initialBoardId,
   markSeen,
   nextUnread,
   patchBoard,
   projectGroups,
-  searchWithBoard,
   sidebarOpenDefault,
   unreadTitle,
   type BoardActivity,
@@ -79,10 +78,15 @@ interface PendingDelete {
 
 /** The sidebar of projects and boards around one `App` per active board; switching boards remounts `App`. */
 export function Desk(): ReactElement {
+  const host = useMemo(activeHost, []);
+  const router = useMemo(() => host.router ?? createDefaultRouter(), [host]);
   const client = useMemo(() => new WorkspaceClient(), []);
+  const [readonly, setReadonly] = useState(host.readonly === true);
   const [workspace, setWorkspace] = useState<Workspace>(SEED_WORKSPACE);
   const [loaded, setLoaded] = useState(false);
-  const [chosenBoard, setChosenBoard] = useState(() => initialBoardId(location.search, readStored(ACTIVE_BOARD_KEY)));
+  const [chosenBoard, setChosenBoard] = useState(
+    () => router.get().boardId || readStored(ACTIVE_BOARD_KEY) || DEFAULT_BOARD_ID,
+  );
   const [open, setOpen] = useState(() => sidebarOpenDefault(readStored(SIDEBAR_KEY), innerWidth));
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const [toast, setToast] = useState<Toast | null>(null);
@@ -137,8 +141,10 @@ export function Desk(): ReactElement {
 
   useEffect(() => {
     writeStored(ACTIVE_BOARD_KEY, boardId);
-    history.replaceState(history.state, "", `${location.pathname}${searchWithBoard(location.search, boardId)}${location.hash}`);
-  }, [boardId]);
+    router.navigate({ boardId }, { replace: true });
+  }, [boardId, router]);
+
+  useEffect(() => router.subscribe((route) => setChosenBoard(route.boardId || DEFAULT_BOARD_ID)), [router]);
 
   const toggleSidebar = useCallback(() => {
     setOpen((was) => {
@@ -325,8 +331,11 @@ export function Desk(): ReactElement {
         workspacePalette={workspacePalette}
         onPaletteChange={setWorkspacePalette}
         onWorkspaceChange={onWorkspaceChange}
+        onReadonlyChange={setReadonly}
       />
+      {!readonly && (
       <WorkspaceSidebar
+        hideBrand={host.hideBrand === true}
         groups={groups}
         activeBoardId={boardId}
         unread={unread}
@@ -342,7 +351,8 @@ export function Desk(): ReactElement {
         onDeleteBoard={deleteBoard}
         onOpenFeed={openFeed}
       />
-      {feedOpen && <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} />}
+      )}
+      {!readonly && feedOpen && <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} />}
       {toast && (
         <div key={toast.id} className="toast ws-toast" role="status">
           <span>{toast.text}</span>

@@ -666,6 +666,8 @@ interface AppProps {
   readonly onPaletteChange?: (palette: Palette) => void;
   /** A `workspace.updated` event arrived on this board's stream. */
   readonly onWorkspaceChange?: (activity: BoardActivity | null) => void;
+  /** The board turned out read-only (public-read visitor or read-only embed). */
+  readonly onReadonlyChange?: (readonly: boolean) => void;
 }
 
 const SIDEBAR_INSET_PX = 260;
@@ -679,7 +681,7 @@ const NAV_KEYS: Readonly<Record<string, NavDirection>> = {
   arrowright: "right",
 };
 
-export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteChange, onWorkspaceChange }: AppProps): ReactElement {
+export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteChange, onWorkspaceChange, onReadonlyChange }: AppProps): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
   const rootRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
     left: 0,
@@ -902,6 +904,13 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
 
   const state = useBoardState(boardId, restoreCamera, onFocusEvent, onWorkspaceChange, workspacePalette, onPaletteChange);
   const { board, client } = state;
+  const readonlyRef = useRef(state.readonly);
+  readonlyRef.current = state.readonly;
+  useEffect(() => {
+    // Read-only viewers only pan, zoom, and open cards: the Hand tool is the whole toolbox.
+    if (state.readonly) setToolState("hand");
+    onReadonlyChange?.(state.readonly);
+  }, [state.readonly, onReadonlyChange]);
   const [anchorLayouts, setAnchorLayouts] = useState<ReadonlyMap<string, CardAnchorLayout>>(() => new Map());
   const anchorLayoutsRef = useRef<ReadonlyMap<string, CardAnchorLayout>>(anchorLayouts);
   anchorLayoutsRef.current = anchorLayouts;
@@ -1217,7 +1226,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         applyCamera(zoom === 0 ? resetZoom(cameraRef.current, vp) : zoomStep(cameraRef.current, vp, zoom), true);
         return;
       }
-      if (isEditableTarget(e.target)) return;
+      if (isEditableTarget(e.target) || readonlyRef.current) return;
       const h = historyShortcut(e);
       if (h) {
         e.preventDefault();
@@ -1489,7 +1498,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   // Global ⌘V: image file → x.com link → HTML/SVG snippet → diff → Markdown.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent): void => {
-      if (isEditableTarget(e.target)) return;
+      if (isEditableTarget(e.target) || readonlyRef.current) return;
       const files = imageFiles(e.clipboardData?.files);
       const videos = videoFiles(e.clipboardData?.files);
       if (files.length > 0 || videos.length > 0) {
@@ -3069,6 +3078,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   };
   /** Images become image cards; MP4/WebM/MOV become video cards; `.md` / `.markdown` become Markdown cards and `.diff` / `.patch` diff cards. */
   const onDrop = (e: ReactDragEvent<HTMLDivElement>): void => {
+    if (state.readonly) return;
     const files = imageFiles(e.dataTransfer.files);
     const videos = videoFiles(e.dataTransfer.files);
     const docs = [...e.dataTransfer.files].flatMap((file) => {
@@ -3148,7 +3158,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
   const liveSnap = tool === "arrow" || tool === "line" || rigActive === "start" || rigActive === "end" || interacting ? snapHits : NO_HITS;
 
   return (
-    <div className="app">
+    <div className="app" data-readonly={state.readonly || undefined}>
       <div
         ref={rootRef}
         className="canvas"
@@ -3244,7 +3254,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
         </div>
         <LaserOverlay ref={laserRef} />
       </div>
-      <div className="rig-tb-host">
+      <div className="rig-tb-host" hidden={state.readonly}>
         {toolbarAnchor && (
           <SelectionToolbar
             anchor={toolbarAnchor}
@@ -3316,6 +3326,7 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       {tool === "note" && <NoteToneBar tone={noteTone} onTone={rememberNoteTone} />}
       <button
         type="button"
+        hidden={state.readonly}
         className="activity-toggle"
         data-activity-toggle=""
         title="Activity (⌘⇧H)"
@@ -3329,25 +3340,27 @@ export function App({ boardId, sidebarOpen = false, workspacePalette, onPaletteC
       >
         <Icon name="history" size={16} />
       </button>
-      <button
-        type="button"
-        className="activity-toggle timeline-toggle"
-        data-timeline-toggle=""
-        title="Agent timeline"
-        aria-label="Agent timeline"
-        aria-expanded={timelineOpen}
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => {
-          setActivityOpen(false);
-          setTimelineOpen((open) => !open);
-        }}
-      >
-        <Icon name="timeline" size={16} />
-      </button>
-      {timelineOpen && <TraceTimeline client={state.client} rev={state.traceRev} cardIds={cardIdSet} onFocusCard={focusCard} onClose={closeTimeline} />}
-      {activityOpen && <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} />}
-      <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />
-      {dialog && (
+      {!state.readonly && (
+        <button
+          type="button"
+          className="activity-toggle timeline-toggle"
+          data-timeline-toggle=""
+          title="Agent timeline"
+          aria-label="Agent timeline"
+          aria-expanded={timelineOpen}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            setActivityOpen(false);
+            setTimelineOpen((open) => !open);
+          }}
+        >
+          <Icon name="timeline" size={16} />
+        </button>
+      )}
+      {timelineOpen && !state.readonly && <TraceTimeline client={state.client} rev={state.traceRev} cardIds={cardIdSet} onFocusCard={focusCard} onClose={closeTimeline} />}
+      {activityOpen && !state.readonly && <ActivityDrawer client={state.client} seq={board.seq} revision={state.present()} onClose={closeActivity} onRestore={onRestoreSnapshot} />}
+      {!state.readonly && <CollapsibleDock tool={tool} onTool={setToolFromPointer} locked={toolLocked} onToggleLock={toggleLock} onAction={onAction} instant={instantUi} hint={dockHint} />}
+      {dialog && !state.readonly && (
         <GenerateDialog key={dialog} mode={dialog} onClose={closeDialog} onPlace={placeDiagram} onMermaidCard={placeMermaidCard} onSend={(p) => void sendTextToDiagram(p)} onEmbed={(u) => void embedUrl(u)} />
       )}
       {toast && (

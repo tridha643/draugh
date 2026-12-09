@@ -1,4 +1,5 @@
 import { generateNKeysBetween } from "fractional-indexing";
+import { apiBase, websocketUrl, type LiveTransport } from "../host";
 import { cappedStyles, toRect } from "./bridge";
 import type {
   LineRange,
@@ -46,7 +47,6 @@ import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, noteSizeWire,
 export { FALLBACK_BOARD };
 
 const env = import.meta.env as Record<string, string | undefined>;
-export const API_BASE = env.VITE_DESK_API ?? "";
 
 /** Sandboxed artifact origin (`:4243`). Overridable with VITE_DESK_SANDBOX for tailscale-serve setups. */
 export function sandboxOrigin(): string {
@@ -69,7 +69,7 @@ export const cardBoard = (card: Pick<Card, "url">): string =>
 
 /** `GET /v1/cards/:id?raw=1` on the card's own board. */
 export const cardRawUrl = (card: Pick<Card, "id" | "url">): string =>
-  `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, cardBoard(card))}`;
+  `${apiBase()}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, cardBoard(card))}`;
 
 export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Palette, revSha?: string): string {
   const isRemoteBrowser = typeof location !== "undefined" && location.hostname !== "127.0.0.1" && location.hostname !== "localhost";
@@ -81,10 +81,10 @@ export function sandboxUrl(card: Pick<Card, "id" | "rev" | "url">, palette: Pale
 
 /** `GET /v1/cards/:id/markdown` on the card's own board. */
 export const cardMarkdownUrl = (card: Pick<Card, "id" | "url">): string =>
-  `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}/markdown`, cardBoard(card))}`;
+  `${apiBase()}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}/markdown`, cardBoard(card))}`;
 
 export const cardPngUrl = (card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string =>
-  card.pngUrl ?? `${API_BASE}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`, cardBoard(card))}`;
+  card.pngUrl ?? `${apiBase()}${boardPath(`/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`, cardBoard(card))}`;
 
 // ── wire normalization (boardListView → local Board) ────────────────────────
 
@@ -727,10 +727,12 @@ const newKey = (): string => (typeof crypto !== "undefined" && "randomUUID" in c
 
 export class DeskClient {
   online = false;
+  /** Set by `GET /v1/board` (`readonly: true`) or the host; every write becomes a no-op returning null. */
+  readonly = false;
 
   /** Every board route goes to `board`; assets stay shared across boards. */
   constructor(
-    private readonly base = API_BASE,
+    private readonly base = apiBase(),
     readonly board = DEFAULT_BOARD_ID,
   ) {}
 
@@ -747,7 +749,7 @@ export class DeskClient {
 
   /** `keepalive` lets the request outlive a page reload or close (the browser caps such bodies at 64 KiB). */
   private async sendRaw(path: string, method: string, body: string | undefined, keepalive: boolean, headers?: Record<string, string>): Promise<unknown> {
-    if (!this.online) return null;
+    if (!this.online || (this.readonly && method !== "GET")) return null;
     try {
       return await this.json(path, { method, body, headers, ...(keepalive ? { keepalive } : {}) });
     } catch {
@@ -756,14 +758,16 @@ export class DeskClient {
   }
 
   /** Live board, or the realistic fallback when the Desk daemon is unreachable (standalone dev). */
-  async loadBoard(): Promise<{ board: Board; palette: Palette | null; live: boolean }> {
+  async loadBoard(): Promise<{ board: Board; palette: Palette | null; live: boolean; readonly: boolean }> {
     try {
-      const { board, palette } = normalizeBoard(await this.json("/v1/board"));
+      const raw = await this.json("/v1/board");
+      const { board, palette } = normalizeBoard(raw);
       this.online = true;
-      return { board, palette, live: true };
+      this.readonly = this.readonly || (isObj(raw) && raw.readonly === true);
+      return { board, palette, live: true, readonly: this.readonly };
     } catch {
       this.online = false;
-      return { board: FALLBACK_BOARD, palette: null, live: false };
+      return { board: FALLBACK_BOARD, palette: null, live: false, readonly: this.readonly };
     }
   }
 
@@ -823,7 +827,7 @@ export class DeskClient {
 
   /** Raw image or video upload → `/a/<id>.<ext>`, or null when offline or rejected. */
   async uploadAsset(file: Blob, mimeType?: string): Promise<string | null> {
-    if (!this.online) return null;
+    if (!this.online || this.readonly) return null;
     try {
       const res = await fetch(`${this.base}/v1/assets`, { method: "POST", body: file, headers: { "content-type": mimeType ?? file.type } });
       const out: unknown = res.ok ? await res.json() : null;
@@ -916,7 +920,9 @@ export class DeskClient {
     onEvent: (ev: DeskEvent) => void,
     onStatus: (s: ConnectionStatus) => void,
     onReconnect?: () => void,
+    transport: LiveTransport = "sse",
   ): () => void {
+    if (transport === "ws") return this.subscribeSocket(since, onEvent, onStatus, onReconnect);
     if (typeof EventSource === "undefined") {
       onStatus(this.online ? "live" : "offline");
       return () => undefined;
@@ -976,6 +982,68 @@ export class DeskClient {
       if (retryTimer !== null) clearTimeout(retryTimer);
       es?.close();
       es = null;
+    };
+  }
+
+  /**
+   * The same live feed over `GET /v1/ws` for hosts whose edge speaks WebSockets (hibernatable Durable Objects):
+   * one JSON event per text frame, `?since=` resume on every reconnect, and the same backoff as SSE.
+   */
+  private subscribeSocket(
+    since: number,
+    onEvent: (ev: DeskEvent) => void,
+    onStatus: (s: ConnectionStatus) => void,
+    onReconnect?: () => void,
+  ): () => void {
+    if (typeof WebSocket === "undefined") {
+      onStatus(this.online ? "live" : "offline");
+      return () => undefined;
+    }
+    let socket: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryMs = 1000;
+    let lastSeq = since;
+    let openedOnce = false;
+    let disposed = false;
+
+    const connect = (): void => {
+      if (disposed) return;
+      onStatus("connecting");
+      const current = new WebSocket(websocketUrl(boardPath(`/v1/ws?since=${lastSeq}`, this.board)));
+      socket = current;
+      current.onopen = () => {
+        if (disposed || socket !== current) return;
+        this.online = true;
+        retryMs = 1000;
+        onStatus("live");
+        if (openedOnce) onReconnect?.();
+        openedOnce = true;
+      };
+      current.onmessage = (e: MessageEvent) => {
+        const ev = parseStreamMessage("message", String(e.data), "");
+        if (!ev) return;
+        if (ev.seq > lastSeq) lastSeq = ev.seq;
+        onEvent(ev);
+      };
+      current.onclose = () => {
+        if (disposed || socket !== current) return;
+        socket = null;
+        onStatus("connecting");
+        const delay = retryMs;
+        retryMs = Math.min(retryMs * 2, 5000);
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          connect();
+        }, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      socket?.close();
+      socket = null;
     };
   }
 }

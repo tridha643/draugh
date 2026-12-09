@@ -22,7 +22,15 @@ const RawEnvSchema = Schema.Struct({
   DESK_TAILNET_ONLY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
   DESK_WEB_DIST_DIR: Schema.optional(Schema.String),
   DESK_X_PROFILE_DIR: Schema.optional(Schema.String),
+  DESK_PUBLIC_READ: Schema.optional(Schema.Literals(["off", "board", "full"])),
+  DESK_BASE_PATH: Schema.optional(Schema.String),
 });
+
+/**
+ * Unauthenticated `GET` access: `off` (default) answers `401`; `board` serves board, card, asset, permalink,
+ * and live-stream reads; `full` serves every `read`-scope `GET`. Writes stay gated in every mode.
+ */
+export type PublicReadMode = "off" | "board" | "full";
 
 /** The x-bookmarks signed-in Chromium profile, used when `DESK_X_PROFILE_DIR` is unset and it exists. */
 export const DEFAULT_X_PROFILE_DIR = "/Users/composio/x-bookmarks/data/browser-profile";
@@ -36,7 +44,17 @@ export interface DeskEnv {
   readonly webDistDir: string;
   /** Signed-in Chromium profile for 2x X.com shots; `null` disables them. */
   readonly xProfileDir: string | null;
+  readonly publicRead: PublicReadMode;
+  /** Public path prefix (`/draugh`) for deployments mounted below an origin root; `""` at the root. */
+  readonly basePath: string;
 }
+
+/** `draugh/`, `/draugh/`, and `/draugh` all become `/draugh`; empty and `/` become `""`. */
+export const normalizeBasePath = (raw: string | undefined): string => {
+  const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
+  if (trimmed === "") return "";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+};
 
 /** An empty `DESK_X_PROFILE_DIR` opts out; unset falls back to the x-bookmarks profile when it exists. */
 const xProfileDirOf = (raw: string | undefined, projectRoot: string, exists: (path: string) => boolean) => {
@@ -59,6 +77,8 @@ export const decodeDeskEnv = (
     tailnetOnly: tailnetOnly === "true" || tailnetOnly === "1",
     webDistDir: resolve(projectRoot, parsed.DESK_WEB_DIST_DIR ?? "web/dist"),
     xProfileDir: xProfileDirOf(parsed.DESK_X_PROFILE_DIR, projectRoot, exists),
+    publicRead: parsed.DESK_PUBLIC_READ ?? "off",
+    basePath: normalizeBasePath(parsed.DESK_BASE_PATH),
   };
 };
 
