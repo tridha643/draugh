@@ -223,6 +223,10 @@ button {
   width: 0;
   height: 0;
   transform-origin: 0 0;
+}
+/* Promote the world to its own layer only while the camera moves; at rest it re-rasterizes at the real zoom, so
+   text and card iframes stay sharp at 150–250% instead of showing a scaled bitmap. */
+.world[data-moving="true"] {
   will-change: transform;
 }
 
@@ -589,6 +593,16 @@ button {
 }
 .card[data-engaged] .artifact-frame {
   cursor: auto;
+}
+/* Hand tool, Space-pan, and live pan / pinch gestures belong to the canvas: an engaged card's iframe never captures them. */
+.canvas[data-tool="hand"] .artifact-frame,
+.canvas[data-gesture="pan"] .artifact-frame,
+.canvas[data-gesture="pinch"] .artifact-frame,
+.canvas[data-space-pan="true"] .artifact-frame {
+  pointer-events: none;
+}
+.canvas[data-tool="hand"] .mark-note {
+  cursor: grab;
 }
 .card[data-inspecting] .card-body {
   outline-color: var(--blue);

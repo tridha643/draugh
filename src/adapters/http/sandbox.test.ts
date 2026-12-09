@@ -15,6 +15,7 @@ import {
   PALETTE_SWITCH_JS,
   PALETTE_TOKENS,
   TRAILING_MEASURE_MS,
+  WHEEL_LOCK_MS,
   bridgeJs,
   createSandboxServer,
   kitAssets,
@@ -354,7 +355,7 @@ const NOISY_STYLE: Record<string, string> = {
 let computedStyle: Record<string, string> = NOISY_STYLE;
 /** Elements the bridge's ResizeObserver watches, and its window-level (non-message) listeners. */
 const observed: unknown[] = [];
-const windowEvents = new Map<string, (event: { source: unknown; data: unknown }) => void>();
+const windowEvents = new Map<string, (event: Record<string, unknown>) => void>();
 
 /** A `<body>` whose scroll and box heights the test drives separately from the viewport-sized `<html>`. */
 interface FakeBody {
@@ -376,7 +377,7 @@ const runBridge = (cardId: CardId, body: FakeBody | null = null): BridgeHarness 
   };
   const parent = { postMessage: (msg: Record<string, unknown>) => messages.push(msg) };
   const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
-  let onMessage = (_event: { source: unknown; data: unknown }): void => undefined;
+  let onMessage = (_event: Record<string, unknown>): void => undefined;
   const root = new FakeElement("HTML");
   Object.defineProperty(root, "scrollHeight", { get: () => height });
   const bodyEl =
@@ -628,6 +629,200 @@ describe("adapters/http/sandbox bridge", () => {
     expect(bridge.messages).toHaveLength(before);
     bridge.fire("keydown", { key: "Escape" });
     expect(bridge.messages.slice(before)).toEqual([{ cardId: "hero", type: "desk:escape" }]);
+  });
+
+  describe("board gestures from an engaged card", () => {
+    const windowListener = (type: string): ((event: Record<string, unknown>) => void) => {
+      const fn = windowEvents.get(type);
+      if (!fn) throw new Error(`no ${type} listener`);
+      return fn;
+    };
+    /** Dispatches a wheel tick; returns whether the bridge called preventDefault. */
+    const wheel = (event: Record<string, unknown>): boolean => {
+      let prevented = false;
+      windowListener("wheel")({
+        deltaX: 0,
+        deltaY: 0,
+        deltaMode: 0,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        clientX: 12,
+        clientY: 34,
+        timeStamp: 0,
+        ...event,
+        preventDefault: () => (prevented = true),
+      });
+      return prevented;
+    };
+    const wheelPosts = (bridge: BridgeHarness) => bridge.messages.filter((m) => m["type"] === "desk:wheel");
+    afterEach(() => {
+      computedStyle = NOISY_STYLE;
+    });
+
+    it("forwards pinch-zoom with every field and swallows the browser zoom", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      expect(wheel({ deltaY: -6.5, ctrlKey: true, timeStamp: 10 })).toBe(true);
+      expect(wheel({ deltaY: 3, deltaMode: 1, metaKey: true, shiftKey: true, timeStamp: 20 })).toBe(true);
+      expect(wheelPosts(bridge)).toEqual([
+        {
+          cardId: "hero",
+          type: "desk:wheel",
+          deltaX: 0,
+          deltaY: -6.5,
+          deltaMode: 0,
+          ctrlKey: true,
+          metaKey: false,
+          shiftKey: false,
+          clientX: 12,
+          clientY: 34,
+        },
+        {
+          cardId: "hero",
+          type: "desk:wheel",
+          deltaX: 0,
+          deltaY: 3,
+          deltaMode: 1,
+          ctrlKey: false,
+          metaKey: true,
+          shiftKey: true,
+          clientX: 12,
+          clientY: 34,
+        },
+      ]);
+    });
+
+    it("lets the card scroll while it has room, then hands a fresh gesture past the edge to the board", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300); // max scroll 240 with a 60px viewport
+      expect(wheel({ deltaY: 30, timeStamp: 1000 })).toBe(false);
+      bridge.window["scrollY"] = 240;
+      // Inertia within the lock stays with the card even at its bottom edge.
+      expect(wheel({ deltaY: 30, timeStamp: 1000 + WHEEL_LOCK_MS })).toBe(false);
+      expect(wheelPosts(bridge)).toEqual([]);
+      // A new gesture after the lock lapses goes to the board, and its own inertia stays there.
+      expect(wheel({ deltaY: 30, timeStamp: 1001 + 2 * WHEEL_LOCK_MS })).toBe(true);
+      expect(wheel({ deltaY: -30, timeStamp: 1001 + 3 * WHEEL_LOCK_MS })).toBe(true);
+      expect(wheelPosts(bridge)).toHaveLength(2);
+      // Scrolling back up from the bottom is the card's again once the board lock lapses.
+      expect(wheel({ deltaY: -30, timeStamp: 1002 + 4 * WHEEL_LOCK_MS })).toBe(false);
+      bridge.window["scrollY"] = 0;
+      expect(wheel({ deltaY: -30, timeStamp: 1003 + 5 * WHEEL_LOCK_MS })).toBe(true);
+      expect(wheel({ deltaY: 0, timeStamp: 1004 + 6 * WHEEL_LOCK_MS })).toBe(false);
+    });
+
+    it("hands a horizontal swipe to the board unless the card overflows sideways", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.resize(300);
+      expect(wheel({ deltaX: 40, deltaY: 2, timeStamp: 1000 })).toBe(true);
+      bridge.window["innerWidth"] = 300;
+      Object.defineProperty(bridge.root, "scrollWidth", { value: 500 });
+      expect(wheel({ deltaX: 40, deltaY: 2, timeStamp: 2000 })).toBe(false);
+      expect(wheel({ deltaX: -40, timeStamp: 3000 })).toBe(true);
+      bridge.window["scrollX"] = 200;
+      expect(wheel({ deltaX: -40, timeStamp: 4000 })).toBe(false);
+      expect(wheel({ deltaX: 40, timeStamp: 5000 })).toBe(true);
+    });
+
+    it("lets an inner scroll pane with room keep the wheel", () => {
+      const bridge = runBridge(cid("hero"));
+      bridge.window["innerHeight"] = 100; // the document itself fits: only the pane can scroll
+      const pane = Object.assign(new FakeElement("DIV"), {
+        scrollTop: 0,
+        scrollHeight: 400,
+        clientHeight: 100,
+        scrollLeft: 0,
+        scrollWidth: 100,
+        clientWidth: 100,
+      });
+      const leaf = new FakeElement("P");
+      bridge.root.append(pane);
+      pane.append(leaf);
+      computedStyle = { overflowY: "auto", overflowX: "hidden" };
+      expect(wheel({ deltaY: 20, target: leaf, timeStamp: 1000 })).toBe(false);
+      pane.scrollTop = 300;
+      expect(wheel({ deltaY: 20, target: leaf, timeStamp: 2000 })).toBe(true);
+      expect(wheel({ deltaY: -20, target: leaf, timeStamp: 3000 })).toBe(false);
+      computedStyle = { overflowY: "scroll", overflowX: "scroll" };
+      expect(wheel({ deltaY: -20, target: leaf, timeStamp: 4000 })).toBe(false);
+      expect(wheel({ deltaX: 20, target: leaf, timeStamp: 5000 })).toBe(true);
+      pane.scrollWidth = 300;
+      expect(wheel({ deltaX: 20, target: leaf, timeStamp: 6000 })).toBe(false);
+      computedStyle = { overflowY: "hidden", overflowX: "visible" };
+      expect(wheel({ deltaY: -20, target: leaf, timeStamp: 7000 })).toBe(true);
+      expect(wheel({ deltaX: 20, target: leaf, timeStamp: 8000 })).toBe(true);
+      expect(wheel({ deltaY: -20, target: { tagName: "P" }, timeStamp: 9000 })).toBe(true);
+    });
+
+    it("forwards Safari pinch gestures and blocks page zoom", () => {
+      const bridge = runBridge(cid("hero"));
+      const calls: string[] = [];
+      for (const [phase, scale] of [
+        ["start", 1],
+        ["change", 1.6],
+        ["end", 1.8],
+      ] as const) {
+        windowListener(`gesture${phase}`)({ scale, clientX: 5, clientY: 6, preventDefault: () => calls.push(phase) });
+      }
+      expect(calls).toEqual(["start", "change", "end"]);
+      expect(bridge.messages.filter((m) => m["type"] === "desk:gesture")).toEqual([
+        { cardId: "hero", type: "desk:gesture", phase: "start", scale: 1, clientX: 5, clientY: 6 },
+        { cardId: "hero", type: "desk:gesture", phase: "change", scale: 1.6, clientX: 5, clientY: 6 },
+        { cardId: "hero", type: "desk:gesture", phase: "end", scale: 1.8, clientX: 5, clientY: 6 },
+      ]);
+    });
+
+    it("forwards Space and the canvas shortcuts, but never steals a key from a text field", () => {
+      const bridge = runBridge(cid("hero"));
+      const before = bridge.messages.length;
+      const press = (type: string, event: Record<string, unknown>) => {
+        let prevented = false;
+        bridge.fire(type, { key: "", code: "", ...event, preventDefault: () => (prevented = true) });
+        return prevented;
+      };
+      const input = new FakeElement("INPUT");
+      const editable = Object.assign(new FakeElement("DIV"), { isContentEditable: true });
+      expect(press("keydown", { key: " ", code: "Space" })).toBe(true);
+      expect(press("keyup", { key: " ", code: "Space", target: input })).toBe(false);
+      expect(press("keydown", { key: "=", code: "Equal", metaKey: true, target: input })).toBe(true);
+      expect(press("keydown", { key: "K", code: "KeyK", ctrlKey: true })).toBe(true);
+      expect(press("keydown", { key: "!", code: "Digit1", shiftKey: true })).toBe(true);
+      expect(press("keydown", { key: "?", code: "Slash", shiftKey: true })).toBe(true);
+      const ignored = [
+        { key: " ", code: "Space", target: input },
+        { key: " ", code: "Space", target: editable },
+        { key: " ", code: "Space", target: new FakeElement("BUTTON") },
+        { key: "?", code: "Slash", target: new FakeElement("TEXTAREA") },
+        { key: " ", code: "Space", altKey: true },
+        { key: "=", code: "Equal", metaKey: true, altKey: true },
+        { key: "a", code: "KeyA", metaKey: true },
+        { key: "a", code: "KeyA" },
+        { key: "1", code: "Digit1" },
+      ];
+      for (const event of ignored) expect(press("keydown", event)).toBe(false);
+      expect(press("keyup", { key: "a", code: "KeyA" })).toBe(false);
+      const key = (phase: string, k: string, code: string, mods: Record<string, boolean> = {}) => ({
+        cardId: "hero",
+        type: "desk:key",
+        phase,
+        key: k,
+        code,
+        metaKey: false,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        ...mods,
+      });
+      expect(bridge.messages.slice(before)).toEqual([
+        key("down", " ", "Space"),
+        key("up", " ", "Space"),
+        key("down", "=", "Equal", { metaKey: true }),
+        key("down", "K", "KeyK", { ctrlKey: true }),
+        key("down", "!", "Digit1", { shiftKey: true }),
+        key("down", "?", "Slash", { shiftKey: true }),
+      ]);
+    });
   });
 
   it("scrolls on desk:scroll from the parent only and reports desk:scroll-state", () => {

@@ -38,7 +38,50 @@ export type BridgeMessage =
   /** Escape pressed inside the card's document while it is not inspecting. */
   | { readonly kind: "escape" }
   /** The board-switch shortcut pressed while focus was inside the card: previous (-1) or next (1) board. */
-  | { readonly kind: "switch-board"; readonly step: -1 | 1 };
+  | { readonly kind: "switch-board"; readonly step: -1 | 1 }
+  /** A wheel tick an engaged card did not consume (pinch, horizontal pan, or vertical overscroll), in the iframe's client px. */
+  | ({ readonly kind: "wheel" } & ForwardedWheel)
+  /** Safari trackpad pinch inside the card: `scale` is relative to `gesturestart`. */
+  | { readonly kind: "gesture"; readonly phase: "start" | "change" | "end"; readonly scale: number; readonly clientX: number; readonly clientY: number }
+  /** A canvas shortcut (Space, zoom, fit, ⌘K, ?) pressed while focus was inside the card. */
+  | ({ readonly kind: "key" } & ForwardedKey);
+
+export interface ForwardedWheel {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly deltaMode: number;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
+export interface ForwardedKey {
+  readonly phase: "down" | "up";
+  readonly key: string;
+  readonly code: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+}
+
+const ZOOM_KEYS = new Set(["+", "=", "-", "_", "0"]);
+const ZOOM_CODES = new Set(["Equal", "Minus", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"]);
+
+/**
+ * The canvas shortcuts a card's bridge may forward, mirrored from the sandbox bridge: Space (down and up), ⌘/Ctrl
+ * + − 0 zoom, Shift+1 fit, ⌘/Ctrl+K, and `?`. Re-checked here because a card script can post any message.
+ */
+export function isForwardedShortcut(k: ForwardedKey): boolean {
+  const mod = k.metaKey || k.ctrlKey;
+  if (k.code === "Space") return !mod && !k.altKey;
+  if (k.phase === "up") return false;
+  if (mod && !k.altKey) return ZOOM_KEYS.has(k.key) || ZOOM_CODES.has(k.code) || k.key.toLowerCase() === "k";
+  if (mod || k.altKey) return false;
+  return (k.shiftKey && k.code === "Digit1") || k.key === "?";
+}
 
 const HEIGHT_TYPES = new Set(["desk:height", "resize", "height"]);
 const OPEN_TYPES = new Set(["desk:open", "openLink"]);
@@ -165,14 +208,42 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   if (type === "desk:inspect-cancel") return { kind: "inspect-cancel" };
   if (type === "desk:escape") return { kind: "escape" };
   if (type === "desk:switch-board" && (d.step === -1 || d.step === 1)) return { kind: "switch-board", step: d.step };
+  if (type === "desk:wheel") return parseWheel(d);
+  if (type === "desk:gesture") return parseGesture(d);
+  if (type === "desk:key") return parseKey(d);
   return null;
 }
 
+const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+function parseWheel(d: Record<string, unknown>): BridgeMessage | null {
+  const { deltaX, deltaY, deltaMode, clientX, clientY } = d;
+  if (!isFiniteNum(deltaX) || !isFiniteNum(deltaY) || !isFiniteNum(clientX) || !isFiniteNum(clientY)) return null;
+  const mode = deltaMode === 1 || deltaMode === 2 ? deltaMode : 0;
+  return { kind: "wheel", deltaX, deltaY, deltaMode: mode, ctrlKey: d.ctrlKey === true, metaKey: d.metaKey === true, shiftKey: d.shiftKey === true, clientX, clientY };
+}
+
+function parseGesture(d: Record<string, unknown>): BridgeMessage | null {
+  const { phase, scale, clientX, clientY } = d;
+  if (phase !== "start" && phase !== "change" && phase !== "end") return null;
+  if (!isFiniteNum(scale) || scale <= 0 || !isFiniteNum(clientX) || !isFiniteNum(clientY)) return null;
+  return { kind: "gesture", phase, scale, clientX, clientY };
+}
+
+function parseKey(d: Record<string, unknown>): BridgeMessage | null {
+  if ((d.phase !== "down" && d.phase !== "up") || typeof d.key !== "string" || typeof d.code !== "string") return null;
+  const key: ForwardedKey = { phase: d.phase, key: d.key, code: d.code, metaKey: d.metaKey === true, ctrlKey: d.ctrlKey === true, shiftKey: d.shiftKey === true, altKey: d.altKey === true };
+  return isForwardedShortcut(key) ? { kind: "key", ...key } : null;
+}
+
 /** True when `source` is the window of an iframe on this page (a live card or a Deep Dive stage). */
-export function isOwnFrameSource(source: MessageEventSource | null, frames: Iterable<HTMLIFrameElement>): boolean {
-  if (source === null) return false;
-  for (const frame of frames) if (frame.contentWindow === source) return true;
-  return false;
+export const isOwnFrameSource = (source: MessageEventSource | null, frames: Iterable<HTMLIFrameElement>): boolean => findSourceFrame(source, frames) !== null;
+
+/** The iframe among `frames` whose window posted a message, or null. */
+export function findSourceFrame(source: MessageEventSource | null, frames: Iterable<HTMLIFrameElement>): HTMLIFrameElement | null {
+  if (source === null) return null;
+  for (const frame of frames) if (frame.contentWindow === source) return frame;
+  return null;
 }
 
 /** The normalized `http(s)` URL, or null for any other scheme or a malformed string. */

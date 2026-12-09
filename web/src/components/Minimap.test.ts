@@ -46,6 +46,7 @@ describe("Minimap", () => {
           camera: { x: 0, y: 0, z: 1 },
           viewport: { w: 1200, h: 800 },
           onCamera: () => undefined,
+          onGlide: () => undefined,
         }),
       );
     });

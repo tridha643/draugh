@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, cameraKey, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBounds, WHEEL_LOCK_MS, worldToScreen, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, flingDistance, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_SPEED, PAN_DECELERATION, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBounds, WHEEL_LOCK_MS, worldToScreen, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
 const close = (a: { x: number; y: number }, b: { x: number; y: number }) => {
@@ -106,33 +106,208 @@ describe("cameraKey", () => {
 describe("resolveWheelTarget", () => {
   const idle = { target: null, at: 0 } as const;
 
-  it("always locks scroll to a focused (selected or engaged) card under the pointer, ignoring diagonal drift", () => {
-    const first = resolveWheelTarget(idle, 1000, { cardId: "c1", focused: true, scrollable: true, vertical: false });
-    expect(first.target).toBe("c1");
-    // Even if a focused card does not overflow, scrolling on it does not move the screen.
-    const fit = resolveWheelTarget(idle, 1000, { cardId: "c2", focused: true, scrollable: false, vertical: true });
-    expect(fit.target).toBe("c2");
-    // Moving the pointer off the focused card onto empty canvas pans again immediately.
-    const off = resolveWheelTarget(first.next, 1050, { cardId: null, focused: false, scrollable: false, vertical: true });
-    expect(off.target).toBe("canvas");
+  it("pans the canvas over a selected card that cannot scroll (short card, image)", () => {
+    expect(resolveWheelTarget(idle, 1000, { cardId: "img", scrollable: false, vertical: true }).target).toBe("canvas");
   });
 
-  it("locks a vertical scroll started on an overflowing card through inertia and diagonal wobble", () => {
-    const start = resolveWheelTarget(idle, 1000, { cardId: "c1", focused: false, scrollable: true, vertical: true });
+  it("pans the canvas on a horizontal two-finger swipe over a vertically scrollable card", () => {
+    const swipe = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: false });
+    expect(swipe.target).toBe("canvas");
+    // The swipe's inertia stays on the canvas even as later ticks turn vertical over the same card.
+    expect(resolveWheelTarget(swipe.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe("canvas");
+  });
+
+  it("scrolls a card only while it has room in the wheel direction, then lets a fresh gesture pan", () => {
+    const start = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: true });
     expect(start.target).toBe("c1");
-    // Subsequent horizontal jitter or overscroll ticks within WHEEL_LOCK_MS stay locked to c1.
-    const wobble = resolveWheelTarget(start.next, 1000 + WHEEL_LOCK_MS - 10, { cardId: "c1", focused: false, scrollable: true, vertical: false });
-    expect(wobble.target).toBe("c1");
-    // After the gesture settles past WHEEL_LOCK_MS, a horizontal swipe pans the canvas again.
-    const after = resolveWheelTarget(wobble.next, wobble.next.at + WHEEL_LOCK_MS + 1, { cardId: "c1", focused: false, scrollable: true, vertical: false });
-    expect(after.target).toBe("canvas");
+    // Inertia that runs the card into its bottom edge, or wobbles sideways, stays locked to it: no canvas leak.
+    const edge = resolveWheelTarget(start.next, 1000 + WHEEL_LOCK_MS, { cardId: "c1", scrollable: false, vertical: false });
+    expect(edge.target).toBe("c1");
+    // A new gesture after the lock lapses, still pushing past the edge, pans the canvas.
+    const fresh = resolveWheelTarget(edge.next, edge.next.at + WHEEL_LOCK_MS + 1, { cardId: "c1", scrollable: false, vertical: true });
+    expect(fresh.target).toBe("canvas");
+    expect(fresh.next).toEqual({ target: "canvas", at: edge.next.at + WHEEL_LOCK_MS + 1 });
   });
 
-  it("keeps a canvas pan locked to the canvas when the cursor sweeps over an unselected overflowing card", () => {
-    const pan = resolveWheelTarget(idle, 1000, { cardId: null, focused: false, scrollable: false, vertical: true });
+  it("keeps a canvas pan on the canvas when the cursor sweeps over a scrollable card", () => {
+    const pan = resolveWheelTarget(idle, 1000, { cardId: null, scrollable: false, vertical: true });
     expect(pan.target).toBe("canvas");
-    const sweep = resolveWheelTarget(pan.next, 1100, { cardId: "c1", focused: false, scrollable: true, vertical: true });
-    expect(sweep.target).toBe("canvas");
+    expect(resolveWheelTarget(pan.next, 1100, { cardId: "c1", scrollable: true, vertical: true }).target).toBe("canvas");
+  });
+
+  it("drops a card lock when the pointer moves onto another surface", () => {
+    const start = resolveWheelTarget(idle, 1000, { cardId: "c1", scrollable: true, vertical: true });
+    expect(resolveWheelTarget(start.next, 1050, { cardId: "c2", scrollable: true, vertical: true }).target).toBe("c2");
+    expect(resolveWheelTarget(start.next, 1050, { cardId: null, scrollable: false, vertical: true }).target).toBe("canvas");
+  });
+});
+
+describe("hasScrollRoom", () => {
+  it("checks the edge the wheel pushes toward", () => {
+    expect(hasScrollRoom(0, 300, 10)).toBe(true);
+    expect(hasScrollRoom(0, 300, -10)).toBe(false);
+    expect(hasScrollRoom(300, 300, 10)).toBe(false);
+    expect(hasScrollRoom(300, 300, -10)).toBe(true);
+    expect(hasScrollRoom(120, 300, 0)).toBe(false);
+    expect(hasScrollRoom(0, 0, 10)).toBe(false);
+  });
+});
+
+describe("discrete wheel zoom", () => {
+  it("tells stepped mouse wheels from trackpad pinch", () => {
+    expect(isDiscreteWheel({ deltaMode: 1, deltaX: 0, deltaY: 3 })).toBe(true);
+    expect(isDiscreteWheel({ deltaMode: 0, deltaX: 0, deltaY: -100 })).toBe(true);
+    expect(isDiscreteWheel({ deltaMode: 0, deltaX: 0, deltaY: 120 })).toBe(true);
+    expect(isDiscreteWheel({ deltaMode: 0, deltaX: 0, deltaY: 2.75 })).toBe(false);
+    expect(isDiscreteWheel({ deltaMode: 0, deltaX: 0, deltaY: 12 })).toBe(false);
+    expect(isDiscreteWheel({ deltaMode: 0, deltaX: 4, deltaY: 100 })).toBe(false);
+  });
+
+  it("zooms one ZOOM_STEP per detent, capped at two", () => {
+    expect(wheelZoomFactor({ deltaMode: 0, deltaY: -100 })).toBeCloseTo(ZOOM_STEP, 9);
+    expect(wheelZoomFactor({ deltaMode: 0, deltaY: 100 })).toBeCloseTo(1 / ZOOM_STEP, 9);
+    expect(wheelZoomFactor({ deltaMode: 1, deltaY: -3 })).toBeCloseTo(ZOOM_STEP, 9);
+    expect(wheelZoomFactor({ deltaMode: 2, deltaY: 1 })).toBeCloseTo(1 / ZOOM_STEP, 9);
+    expect(wheelZoomFactor({ deltaMode: 0, deltaY: -1000 })).toBeCloseTo(ZOOM_STEP ** 2, 9);
+  });
+
+  const run = (spring: ZoomSpring, frames: number) => {
+    let s = spring;
+    let cam: Camera = cam0;
+    for (let i = 0; i < frames; i++) {
+      const r = stepZoomSpring(s, 1 / 60);
+      s = r.spring;
+      cam = r.camera;
+      if (r.settled) return { cam, s, frames: i + 1, settled: true };
+    }
+    return { cam, s, frames, settled: false };
+  };
+  const cam0: Camera = { x: 100, y: 50, z: 1 };
+  const cursor = { x: 640, y: 360 };
+
+  it("springs to the goal over ~180ms with the cursor's world point pinned and no overshoot", () => {
+    const spring = retargetZoomSpring(cam0, null, cursor, ZOOM_STEP);
+    const pinned = screenToWorld(cam0, cursor);
+    const first = stepZoomSpring(spring, 1 / 60);
+    // Eased start: frame 1 covers a small slice of the step, not the whole jump.
+    expect(first.camera.z).toBeGreaterThan(1);
+    expect(first.camera.z).toBeLessThan(1.1);
+    close(screenToWorld(first.camera, cursor), pinned);
+    let s = first.spring;
+    let lastZ = first.camera.z;
+    for (let i = 0; i < 30; i++) {
+      const r = stepZoomSpring(s, 1 / 60);
+      expect(r.camera.z).toBeGreaterThanOrEqual(lastZ - 1e-12);
+      expect(r.camera.z).toBeLessThanOrEqual(ZOOM_STEP + 1e-9);
+      close(screenToWorld(r.camera, cursor), pinned);
+      lastZ = r.camera.z;
+      s = r.spring;
+    }
+    const done = run(spring, 60);
+    expect(done.settled).toBe(true);
+    expect(done.frames).toBeLessThanOrEqual(16);
+    expect(done.cam.z).toBe(Math.exp(Math.log(ZOOM_STEP)));
+    expect(done.s.velocity).toBe(0);
+  });
+
+  it("retargets rapid ticks from the live zoom, keeping velocity and compounding the goal", () => {
+    const a = retargetZoomSpring(cam0, null, cursor, ZOOM_STEP);
+    const mid = stepZoomSpring(a, 1 / 60);
+    const b = retargetZoomSpring(mid.camera, mid.spring, { x: 200, y: 100 }, ZOOM_STEP);
+    expect(b.velocity).toBe(mid.spring.velocity);
+    expect(b.velocity).toBeGreaterThan(0);
+    expect(b.goal).toBeCloseTo(2 * Math.log(ZOOM_STEP), 12);
+    expect(b.lnZ).toBeCloseTo(Math.log(mid.camera.z), 12);
+    // No jump on retarget: the new anchor's world point is read from the live camera.
+    const next = stepZoomSpring(b, 0);
+    close(next.camera, mid.camera);
+  });
+
+  it("clamps the goal to the zoom range", () => {
+    expect(retargetZoomSpring({ x: 0, y: 0, z: MAX_ZOOM }, null, cursor, 4).goal).toBeCloseTo(Math.log(MAX_ZOOM), 12);
+    expect(retargetZoomSpring({ x: 0, y: 0, z: MIN_ZOOM }, null, cursor, 0.25).goal).toBeCloseTo(Math.log(MIN_ZOOM), 12);
+  });
+});
+
+describe("pan inertia", () => {
+  it("decays exponentially at Apple's 0.994/ms and coasts the analytic fling distance", () => {
+    let cam: Camera = { x: 0, y: 0, z: 1 };
+    let v = { x: 1200, y: -600 };
+    const first = stepPanInertia(cam, v, 16);
+    expect(first.velocity.x).toBeCloseTo(1200 * PAN_DECELERATION ** 16, 6);
+    expect(first.camera.x).toBeGreaterThan(0);
+    expect(first.camera.y).toBeLessThan(0);
+    let frames = 0;
+    let settled = false;
+    while (!settled && frames < 600) {
+      const r = stepPanInertia(cam, v, 16);
+      cam = r.camera;
+      v = r.velocity;
+      settled = r.settled;
+      frames++;
+    }
+    expect(settled).toBe(true);
+    expect(v).toEqual({ x: 0, y: 0 });
+    expect(cam.x).toBeGreaterThan(flingDistance(1200) * 0.97);
+    expect(cam.x).toBeLessThan(flingDistance(1200));
+    expect(cam.z).toBe(1);
+  });
+
+  it("is frame-rate independent", () => {
+    const one = stepPanInertia({ x: 0, y: 0, z: 1 }, { x: 900, y: 0 }, 32);
+    const half = stepPanInertia({ x: 0, y: 0, z: 1 }, { x: 900, y: 0 }, 16);
+    const two = stepPanInertia(half.camera, half.velocity, 16);
+    expect(two.camera.x).toBeCloseTo(one.camera.x, 9);
+    expect(two.velocity.x).toBeCloseTo(one.velocity.x, 9);
+  });
+
+  it("settles a slow release immediately", () => {
+    const r = stepPanInertia({ x: 5, y: 5, z: 2 }, { x: MIN_FLING_SPEED / 8, y: 0 }, 16);
+    expect(r.settled).toBe(true);
+    expect(r.velocity).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("two-finger touch pinch and Safari gesture", () => {
+  const start: Camera = { x: 40, y: -20, z: 1 };
+
+  it("zooms around the pinch midpoint by the change in finger spread", () => {
+    const from = [{ x: 400, y: 300 }, { x: 600, y: 300 }] as const;
+    const to = [{ x: 300, y: 300 }, { x: 700, y: 300 }] as const;
+    const next = pinchCamera(start, from, to);
+    expect(next.z).toBeCloseTo(2, 9);
+    close(screenToWorld(next, { x: 500, y: 300 }), screenToWorld(start, { x: 500, y: 300 }));
+  });
+
+  it("pans with the midpoint when the spread holds", () => {
+    const from = [{ x: 400, y: 300 }, { x: 600, y: 300 }] as const;
+    const to = [{ x: 450, y: 380 }, { x: 650, y: 380 }] as const;
+    expect(pinchCamera(start, from, to)).toEqual({ x: 90, y: 60, z: 1 });
+  });
+
+  it("clamps zoom and survives coincident fingers", () => {
+    const from = [{ x: 0, y: 0 }, { x: 10, y: 0 }] as const;
+    expect(pinchCamera(start, from, [{ x: 0, y: 0 }, { x: 100000, y: 0 }]).z).toBe(MAX_ZOOM);
+    expect(Number.isFinite(pinchCamera(start, [{ x: 5, y: 5 }, { x: 5, y: 5 }], from).z)).toBe(true);
+  });
+
+  it("scales a Safari gesture from its start camera around the anchor", () => {
+    const anchor = { x: 320, y: 200 };
+    const next = gestureCamera(start, anchor, 1.5);
+    expect(next.z).toBeCloseTo(1.5, 9);
+    close(screenToWorld(next, anchor), screenToWorld(start, anchor));
+    expect(gestureCamera(start, anchor, Number.NaN)).toEqual(start);
+    expect(gestureCamera(start, anchor, 0)).toEqual(start);
+  });
+});
+
+describe("frameToHostPoint", () => {
+  it("maps iframe client px through the frame's scaled box onto host client px", () => {
+    // A 400x300 iframe drawn at 1.5x zoom with its top-left at (100, 60).
+    const rect = { left: 100, top: 60, width: 600, height: 450 };
+    expect(frameToHostPoint(rect, { w: 400, h: 300 }, { x: 0, y: 0 })).toEqual({ x: 100, y: 60 });
+    expect(frameToHostPoint(rect, { w: 400, h: 300 }, { x: 200, y: 100 })).toEqual({ x: 400, y: 210 });
+    expect(frameToHostPoint(rect, { w: 0, h: 0 }, { x: 10, y: 10 })).toEqual({ x: 110, y: 70 });
   });
 });
 

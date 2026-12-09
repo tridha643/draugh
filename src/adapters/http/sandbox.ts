@@ -73,6 +73,9 @@ export const OSCILLATION_WINDOW_MS = 250;
 /** Quiet period after the last resize before a settled re-measure. */
 export const TRAILING_MEASURE_MS = 350;
 
+/** How long one wheel gesture stays with the surface it started on (card scroll vs board); mirrors the board's lock. */
+export const WHEEL_LOCK_MS = 350;
+
 /** Hairline inspect overlay: agent cobalt (`--blue`). */
 const INSPECT_COLOR = "#2f3cff";
 const MAX_SELECTOR_CHARS = 240;
@@ -111,6 +114,9 @@ const STYLE_NOISE = ["", "none", "normal", "0px"];
  * `desk:inspect` element picker that answers with `desk:element-picked`, `desk:escape` so
  * Escape pressed inside an engaged card hands the keyboard back to the board, and `desk:switch-board` so the
  * board-switch shortcut (Cmd+Option+Up/Down, or Alt+[ / Alt+]) works while focus is inside the card.
+ * Board gestures never die inside an engaged card: `desk:wheel` forwards pinch-zoom and any wheel tick the card
+ * cannot scroll (horizontal without overflow, or vertical past an edge), `desk:gesture` forwards Safari pinch, and
+ * `desk:key` forwards Space and the canvas shortcuts (⌘/Ctrl + − 0 K anywhere; Space, Shift+1, ? outside text fields).
  * `__CARD_ID__` is replaced with the JSON-encoded card id.
  */
 const BRIDGE_TEMPLATE = `(() => {
@@ -300,9 +306,26 @@ const BRIDGE_TEMPLATE = `(() => {
     if (event.metaKey) return event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
     return event.code === "BracketLeft" ? -1 : event.code === "BracketRight" ? 1 : 0;
   };
+  const isEditable = (el) => el instanceof Element && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName));
+  const ZOOM_KEYS = new Set(["+", "=", "-", "_", "0"]);
+  const ZOOM_CODES = new Set(["Equal", "Minus", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"]);
+  const boardShortcut = (event) => {
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod) return !event.altKey && (ZOOM_KEYS.has(event.key) || ZOOM_CODES.has(event.code) || String(event.key).toLowerCase() === "k");
+    if (event.altKey || isEditable(event.target)) return false;
+    return event.code === "Space" || (event.shiftKey && event.code === "Digit1") || event.key === "?";
+  };
+  const forwardKey = (event, phase) => post({
+    type: "desk:key", phase, key: String(event.key), code: String(event.code),
+    metaKey: Boolean(event.metaKey), ctrlKey: Boolean(event.ctrlKey), shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey),
+  });
+  document.addEventListener("keyup", (event) => {
+    if (event.code === "Space") forwardKey(event, "up");
+  }, true);
   document.addEventListener("keydown", (event) => {
     const step = boardStep(event);
     if (step !== 0) { event.preventDefault(); post({ type: "desk:switch-board", step }); return; }
+    if (boardShortcut(event)) { event.preventDefault(); forwardKey(event, "down"); return; }
     if (event.key !== "Escape") return;
     if (!inspecting) { post({ type: "desk:escape" }); return; }
     setInspect(false);
@@ -313,6 +336,45 @@ const BRIDGE_TEMPLATE = `(() => {
     post({ type: "desk:scroll-state", top: Math.round(window.scrollY || 0), max });
     reportAnchors(false);
   };
+  const scrollsInside = (el, horizontal, delta) => {
+    const style = getComputedStyle(el);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") return false;
+    const pos = horizontal ? el.scrollLeft : el.scrollTop;
+    const max = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+    return delta < 0 ? pos > 0 : pos < max - 1;
+  };
+  const cardConsumes = (event, horizontal) => {
+    const delta = horizontal ? event.deltaX : event.deltaY;
+    const root = document.documentElement;
+    for (let el = event.target instanceof Element ? event.target : null; el && el !== root && el !== document.body; el = el.parentElement) {
+      if (scrollsInside(el, horizontal, delta)) return true;
+    }
+    const pos = horizontal ? window.scrollX || 0 : window.scrollY || 0;
+    const max = horizontal ? root.scrollWidth - (window.innerWidth || 0) : root.scrollHeight - (window.innerHeight || 0);
+    return delta < 0 ? pos > 0 : pos < max - 1;
+  };
+  let wheelOwner = "", wheelAt = -Infinity;
+  addEventListener("wheel", (event) => {
+    const zoom = event.ctrlKey || event.metaKey;
+    if (!zoom) {
+      const fresh = event.timeStamp - wheelAt <= ${WHEEL_LOCK_MS};
+      wheelAt = event.timeStamp;
+      wheelOwner = fresh ? wheelOwner : cardConsumes(event, Math.abs(event.deltaX) > Math.abs(event.deltaY)) ? "card" : "board";
+      if (wheelOwner === "card") return;
+    }
+    event.preventDefault();
+    post({
+      type: "desk:wheel", deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode,
+      ctrlKey: Boolean(event.ctrlKey), metaKey: Boolean(event.metaKey), shiftKey: Boolean(event.shiftKey), clientX: event.clientX, clientY: event.clientY,
+    });
+  }, { passive: false });
+  for (const phase of ["start", "change", "end"]) {
+    addEventListener("gesture" + phase, (event) => {
+      event.preventDefault();
+      post({ type: "desk:gesture", phase, scale: event.scale, clientX: event.clientX, clientY: event.clientY });
+    }, { passive: false });
+  }
   addEventListener("scroll", reportScroll, { passive: true });
   addEventListener("resize", () => reportAnchors(false), { passive: true });
   addEventListener("message", (event) => {

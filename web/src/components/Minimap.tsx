@@ -1,4 +1,4 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
+import { forwardRef, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { Camera, Viewport } from "../engine/camera";
 import { unionBounds } from "../engine/camera";
 import { shapeBounds } from "../engine/rigging";
@@ -20,8 +20,6 @@ import { Icon } from "./icons";
 
 const OPEN_KEY = "desk.minimap.open";
 const WIDE_VIEWPORT_PX = 900;
-/** A press outside the viewport rect glides the view there over this long before the drag takes over. */
-const GLIDE_MS = 160;
 const VIEW_RADIUS = 3.5;
 
 function storedOpen(): boolean {
@@ -52,6 +50,8 @@ interface MinimapProps {
   readonly viewport: Viewport;
   /** `commit: false` while dragging (DOM-only camera), `true` once on pointerup. */
   readonly onCamera: (cam: Camera, commit: boolean) => void;
+  /** A press outside the viewport rect: fly the board camera there (interruptible, like every other camera flight). */
+  readonly onGlide: (cam: Camera) => void;
 }
 
 function viewBoxTransform(r: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }): string {
@@ -72,20 +72,21 @@ interface MinimapDrag {
   /** Minimap-px offset of the press from the viewport rect's center; zero when the press landed outside it. */
   readonly grab: Point;
   last: Camera;
-  /** rAF id of the glide toward an outside press, while it runs. */
-  glide: number | null;
-  /** Released mid-glide: commit when the glide lands. */
-  released: boolean;
+  /** Pressed outside the rect and flying there; a release before any drag leaves the flight to land on its own. */
+  jumped: boolean;
+  /** Client px of the press, so click jitter never cancels a jump. */
+  readonly press: Point;
 }
 
-const lerpCamera = (a: Camera, b: Camera, k: number): Camera => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: b.z });
+/** Pointer travel (px) after a jump press that turns it into a drag. */
+const JUMP_SLOP_PX = 3;
 
 /**
  * Bottom-right spatial radar: frames, cards, open sticky notes, and the live viewport rect. Its scale is anchored to the
  * padded board content, so it never jumps while you pan. Drag the viewport rect where you grabbed it; press elsewhere to glide there.
  */
 export const Minimap = memo(
-  forwardRef<MinimapHandle, MinimapProps>(function Minimap({ cards, frames, ink, marks, targets, selection, camera, viewport, onCamera }, ref): ReactElement {
+  forwardRef<MinimapHandle, MinimapProps>(function Minimap({ cards, frames, ink, marks, targets, selection, camera, viewport, onCamera, onGlide }, ref): ReactElement {
     const [open, setOpen] = useState(storedOpen);
     const [dragging, setDragging] = useState(false);
     const viewRef = useRef<SVGSVGElement>(null);
@@ -117,7 +118,7 @@ export const Minimap = memo(
     useImperativeHandle(ref, () => ({
       syncCamera: (cam) => {
         liveRef.current = cam;
-        if (!dragRef.current) writeRect(viewRef.current, tRef.current, cam, viewport);
+        if (!dragRef.current || dragRef.current.jumped) writeRect(viewRef.current, tRef.current, cam, viewport);
       },
     }), [viewport]);
 
@@ -133,27 +134,9 @@ export const Minimap = memo(
       onCamera(next, commit);
     };
 
-    const stopGlide = (d: MinimapDrag): void => {
-      if (d.glide !== null) cancelAnimationFrame(d.glide);
-      d.glide = null;
-    };
-
     const endDrag = (): void => {
       dragRef.current = null;
       setDragging(false);
-    };
-
-    const glideTo = (d: MinimapDrag, target: Camera): void => {
-      const from = d.last;
-      const start = performance.now();
-      const step = (now: number): void => {
-        const k = Math.min(1, (now - start) / GLIDE_MS);
-        const done = k >= 1;
-        moveCamera(d, lerpCamera(from, target, 1 - (1 - k) ** 3), done && d.released);
-        d.glide = done ? null : requestAnimationFrame(step);
-        if (done && d.released) endDrag();
-      };
-      d.glide = requestAnimationFrame(step);
     };
 
     const cameraAt = (d: MinimapDrag, e: ReactPointerEvent<HTMLDivElement>): Camera =>
@@ -165,36 +148,31 @@ export const Minimap = memo(
       const rect = e.currentTarget.getBoundingClientRect();
       const p = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       const grab = minimapGrabOffset(t, p, camRef.current, viewport);
-      const d: MinimapDrag = { t, rect, grab, last: camRef.current, glide: null, released: false };
+      // Inside the viewport rect the press only grabs it; outside, the view flies to center the pressed point.
+      const jumped = grab.x === 0 && grab.y === 0;
+      const d: MinimapDrag = { t, rect, grab, last: camRef.current, jumped, press: { x: e.clientX, y: e.clientY } };
       dragRef.current = d;
       setDragging(true);
-      // Inside the viewport rect the press only grabs it; outside, the view glides to center the pressed point.
-      if (grab.x === 0 && grab.y === 0) glideTo(d, cameraAt(d, e));
+      if (jumped) {
+        d.last = cameraAt(d, e);
+        onGlide(d.last);
+      }
     };
 
     const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
       const d = dragRef.current;
-      if (!d || d.released) return;
-      stopGlide(d);
+      if (!d) return;
+      if (d.jumped && Math.hypot(e.clientX - d.press.x, e.clientY - d.press.y) < JUMP_SLOP_PX) return;
+      d.jumped = false;
       moveCamera(d, cameraAt(d, e), false);
     };
 
     const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
       const d = dragRef.current;
       if (!d) return;
-      d.released = true;
-      if (d.glide !== null) return;
-      moveCamera(d, cameraAt(d, e), true);
+      if (!d.jumped) moveCamera(d, cameraAt(d, e), true);
       endDrag();
     };
-
-    useEffect(
-      () => () => {
-        const d = dragRef.current;
-        if (d) stopGlide(d);
-      },
-      [],
-    );
 
     const toggle = (): void => {
       setOpen((v) => {
@@ -222,8 +200,7 @@ export const Minimap = memo(
             onPointerCancel={() => {
               const d = dragRef.current;
               if (!d) return;
-              stopGlide(d);
-              onCamera(d.last, true);
+              if (!d.jumped) onCamera(d.last, true);
               endDrag();
             }}
           >
