@@ -805,6 +805,20 @@ describe("main watch against a running Draugh", () => {
     expect(draugh.requests).toEqual([
       { url: "http://desk.invalid/v1/stream?board=side&since=9", authorization: "Bearer tok" },
     ]);
+    const pinned = new AbortController();
+    const flagged = fakeDraugh({
+      "/v1/stream": () => {
+        pinned.abort();
+        return new Response(null);
+      },
+    });
+    await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_TOKEN: "env-tok" }).run(
+      ["watch", "--marks", "--since", "3", "--board", "flagged"],
+      { ...flagged, signal: pinned.signal },
+    );
+    expect(flagged.requests).toEqual([
+      { url: "http://desk.invalid/v1/stream?board=flagged&since=3", authorization: "Bearer env-tok" },
+    ]);
     const bad = await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_BOARD: "Not A Board" }).run(
       ["watch", "--marks"],
       draugh,

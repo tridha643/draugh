@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { agentCaller, cid, DEFAULT_FRAME, makeCard, makeMark } from "../../test/fakes.ts";
 import type { AgentPrimitive, CanvasShape } from "./board.ts";
 import {
+  autoCardOrigin,
   grownBounds,
   NOTE_BOX,
   OPPOSITE_SIDE,
@@ -139,5 +140,25 @@ describe("domain/placement placeBeside", () => {
   it("names the facing ports", () => {
     expect(SIDE_PORT).toEqual({ top: "n", right: "e", bottom: "s", left: "w" });
     expect(OPPOSITE_SIDE).toEqual({ top: "bottom", right: "left", bottom: "top", left: "right" });
+  });
+});
+
+describe("domain/placement autoCardOrigin", () => {
+  const size = { w: 100, h: 50 };
+  it("puts the first card at the origin and a parentless card at the end of the top row", () => {
+    expect(autoCardOrigin([], null, size)).toEqual({ x: 0, y: 0 });
+    const frames = [
+      { x: 0, y: 40, w: 100, h: 50 },
+      { x: 300, y: 10, w: 200, h: 50 },
+    ];
+    expect(autoCardOrigin(frames, null, size)).toEqual({ x: 620, y: 10 });
+  });
+
+  it("fans children out in one column right of the parent, below earlier siblings", () => {
+    const parent = { x: 0, y: 0, w: 100, h: 50 };
+    const first = autoCardOrigin([parent], parent, size);
+    expect(first).toEqual({ x: 220, y: 0 });
+    const second = autoCardOrigin([parent, { ...first, ...size }], parent, { w: 100, h: 80 });
+    expect(second).toEqual({ x: 220, y: 170 });
   });
 });

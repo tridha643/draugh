@@ -308,6 +308,42 @@ describe("adapters/mcp/channel runChannel", () => {
     expect(listings).toBeGreaterThanOrEqual(2);
   });
 
+  it("resolves only after a follower finishes the notice it was writing when the channel stopped", async () => {
+    let lookupStarted = (): void => undefined;
+    const started = new Promise<void>((done) => {
+      lookupStarted = done;
+    });
+    const held: ServerResponse[] = [];
+    const releaseLookups = () => {
+      for (const res of held) {
+        res.writeHead(500);
+        res.end();
+      }
+    };
+    const base = await scripted((req, res) => {
+      const url = new URL(req.url ?? "/", "http://x");
+      if (url.pathname === "/v1/stream") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const ev = makeEvent(1, { type: "review.submitted", instance: humanCaller.instance, markIds: [mid("m1")] });
+        return res.write(`data: ${JSON.stringify(ev)}\nid: 1\n\n`);
+      }
+      held.push(res);
+      if (held.length === 2) lookupStarted();
+      return undefined;
+    });
+    const output = new PassThrough();
+    const order: string[] = [];
+    output.on("data", () => order.push("notice"));
+    const abort = new AbortController();
+    const running = runChannel(options(base, { since: 0, output, signal: abort.signal }));
+    await started;
+    abort.abort();
+    setImmediate(releaseLookups);
+    await running;
+    order.push("stopped");
+    expect(order).toEqual(["notice", "stopped"]);
+  });
+
   it("resumes after a dropped stream from the last seq it saw", async () => {
     const { base, server } = await draugh();
     const channel = openChannel(base);
