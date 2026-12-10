@@ -20,7 +20,7 @@ from, so a custom port or a Tailscale Serve HTTPS origin shows copy-pasteable UR
 Agents authenticate with a bearer token from a device-code enrollment that a human approves:
 
 ```sh
-pnpm link --global                                  # once, puts `draugh` on PATH
+npm link                                            # once, puts `draugh` on PATH
 export DRAUGH_URL=http://127.0.0.1:4242
 export DRAUGH_TOKEN=$(draugh enroll claude@mac)     # prints a code, waits for approval
 draugh auth approve <code>                          # the human, in another terminal
