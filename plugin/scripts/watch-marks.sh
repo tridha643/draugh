@@ -5,7 +5,7 @@
 # DRAUGH_BOARD from the environment the session started in.
 
 if ! command -v draugh >/dev/null 2>&1; then
-  echo "Draugh mark notifications are off: the draugh CLI is not on PATH. Run 'pnpm link --global' in the Draugh checkout, then restart the session."
+  echo "Draugh mark notifications are off: the draugh CLI is not on PATH. Run 'npm link' in the Draugh checkout, then restart the session."
   exit 0
 fi
 

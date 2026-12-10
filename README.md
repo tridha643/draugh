@@ -47,7 +47,7 @@ When a user asks you to install Draugh, follow this exact flow:
    ```sh
    git clone https://github.com/tridha643/draugh && cd draugh
    pnpm install && pnpm web:install && pnpm web:build
-   pnpm link --global   # puts `draugh` on PATH
+   npm link             # puts `draugh` on PATH
    ```
 2. **Start the server and verify health:**
    ```sh
