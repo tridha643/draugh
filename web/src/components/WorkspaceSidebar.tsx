@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { DEFAULT_BOARD_ID } from "../engine/boardSync";
-import { DEFAULT_PROJECT_ID, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
+import { isEditableTarget, MOD_KEY } from "../hooks/canvasHelpers";
+import { DEFAULT_PROJECT_ID, isNewBoardKey, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
 import { Icon, type IconName } from "./icons";
 import { usePresence, useSwipeDismiss } from "./motion";
 
@@ -34,8 +35,23 @@ export interface WorkspaceSidebarProps {
   readonly onOpenFeed: () => void;
 }
 
-const TOGGLE_LABEL = "Toggle sidebar (⌘B)";
+const APPLE = MOD_KEY === "⌘";
+const chord = (modifier: string, key: string): string => (APPLE ? `${modifier}${key}` : `${modifier === "⌘" ? "Ctrl" : "Alt"}+${key}`);
+const TOGGLE_HINT = chord("⌘", "B");
+const NEW_BOARD_HINT = chord("⌥", "N");
+const TOGGLE_LABEL = `Toggle sidebar (${TOGGLE_HINT})`;
+/** Rows the arrow keys visit: project headers, boards, and the Settled header. */
+const FOCUS_ROWS = ".ws-project__toggle, .ws-board__open, .ws-settled__toggle";
 const MAX_NAME = 80;
+
+/** F2 on a focused row: rename its board, or its project when the row is a project header. */
+const renameTarget = (row: HTMLElement): Editing | null => {
+  const boardId = row.closest<HTMLElement>("[data-board-id]")?.dataset.boardId;
+  if (boardId) return { kind: "rename-board", id: boardId };
+  const projectId = row.closest<HTMLElement>("[data-project-id]")?.dataset.projectId;
+  if (projectId && row.matches(".ws-project__toggle")) return { kind: "rename-project", id: projectId };
+  return null;
+};
 
 /** One-line name field: Enter (or blur) commits a changed, non-empty name; Escape cancels. */
 function InlineName({
@@ -316,9 +332,9 @@ function ProjectSection({
   const { project, active } = group;
   const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null);
   const collapsed = userCollapsed ?? defaultCollapsed;
-  const effectiveCollapsed = filtering ? false : collapsed;
   const renamingProject = editing?.kind === "rename-project" && editing.id === project.id;
   const addingBoard = editing?.kind === "new-board" && editing.projectId === project.id;
+  const effectiveCollapsed = filtering || addingBoard ? false : collapsed;
   const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
   const projectMenuOpen = openMenu?.kind === "project" && openMenu.id === project.id;
   const done = (): void => setEditing(null);
@@ -386,7 +402,7 @@ function ProjectSection({
             />
             <RowButton
               icon="plus"
-              label={`New board in ${project.name}`}
+              label={`New board in ${project.name} (${NEW_BOARD_HINT})`}
               onClick={() => {
                 closeMenu();
                 setUserCollapsed(false);
@@ -502,6 +518,21 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
     return () => window.removeEventListener("pointerdown", dismiss, true);
   }, [openMenu, open]);
 
+  const activeProjectId = groups.find((g) => [...g.active, ...g.settled].some((b) => b.id === activeBoardId))?.project.id ?? DEFAULT_PROJECT_ID;
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent): void => {
+      if (!isNewBoardKey(e) || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!open) onToggle();
+      setOpenMenu(null);
+      setQuery("");
+      setEditing({ kind: "new-board", projectId: activeProjectId });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, onToggle, activeProjectId]);
+
   const showProjectTag = groups.length > 1;
   const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
   const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_ID && g.active.length > 0);
@@ -514,7 +545,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
   const moveFocus = (delta: 1 | -1): void => {
     const container = scrollRef.current;
     if (!container) return;
-    const buttons = [...container.querySelectorAll<HTMLButtonElement>(".ws-board__open")];
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>(FOCUS_ROWS)];
     if (buttons.length === 0) return;
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const next = current === -1 ? (delta > 0 ? 0 : buttons.length - 1) : (current + delta + buttons.length) % buttons.length;
@@ -529,10 +560,36 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
       } else if (filtering) {
         e.stopPropagation();
         setQuery("");
+      } else {
+        e.stopPropagation();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       }
       return;
     }
     if (editing) return;
+    const row = e.target instanceof HTMLElement && e.target.matches(FOCUS_ROWS) && !e.altKey && !e.metaKey && !e.ctrlKey ? e.target : null;
+    if (row && e.key === "F2") {
+      const next = renameTarget(row);
+      if (next) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpenMenu(null);
+        setEditing(next);
+      }
+      return;
+    }
+    if (row && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (row.matches(".ws-board__open")) {
+        if (e.key === "ArrowLeft") row.closest("section")?.querySelector<HTMLElement>(".ws-project__toggle, .ws-settled__toggle")?.focus();
+        return;
+      }
+      const expanded = row.getAttribute("aria-expanded") === "true";
+      const wantExpanded = e.key === "ArrowRight";
+      if (expanded !== wantExpanded) row.click();
+      return;
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       e.stopPropagation();
@@ -711,7 +768,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
             <Icon name="plus" size={13} />
             <span>New project</span>
           </button>
-          <kbd className="ws-foot__kbd" aria-hidden="true">⌘B</kbd>
+          <kbd className="ws-foot__kbd" aria-hidden="true">{TOGGLE_HINT}</kbd>
         </footer>
       </nav>
     </>

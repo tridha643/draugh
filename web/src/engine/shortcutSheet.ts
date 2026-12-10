@@ -8,7 +8,7 @@ export interface ShortcutRow {
 }
 
 export interface ShortcutSection {
-  readonly title: "Canvas" | "Tools" | "Selection" | "Review" | "Views";
+  readonly title: "Canvas" | "Tools" | "Selection" | "Review" | "Views" | "Sidebar";
   readonly rows: readonly ShortcutRow[];
 }
 
@@ -79,6 +79,18 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { label: "Activity", keys: ["Mod ⇧ H"] },
       { label: "Show or hide the sidebar", keys: ["Mod B"] },
       { label: "Previous / next board", keys: ["⌘ ⌥ ↑", "⌘ ⌥ ↓"], pcKeys: ["Alt [", "Alt ]"] },
+    ],
+  },
+  {
+    title: "Sidebar",
+    rows: [
+      { label: "Jump to board 1–9", keys: ["⌥ 1–9"], pcKeys: ["Alt 1–9"] },
+      { label: "New board in this project", keys: ["⌥ N"], pcKeys: ["Alt N"] },
+      { label: "Move between rows", keys: ["↑", "↓"] },
+      { label: "Collapse / expand a project", keys: ["←", "→"] },
+      { label: "Open the focused board", keys: ["Enter", "Space"] },
+      { label: "Rename the focused row", keys: ["F2"] },
+      { label: "Back to the canvas", keys: ["Esc"] },
     ],
   },
 ];

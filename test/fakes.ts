@@ -191,6 +191,10 @@ const cardMetaField = (
   return meta === undefined ? {} : { meta };
 };
 
+/** Same precedence as the real store: the requested frame, the card's current one, its placement, then the origin. */
+const committedFrame = (input: CommitCardInput, current: CardRecord | undefined): Frame =>
+  input.frame ?? current?.frame ?? input.placement ?? resolveFrame(input.kind, input.content, undefined);
+
 const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<CardRecord, ConflictError> => {
   const current = state.cards.get(input.id);
   const currentVersion = current?.baseVersion ?? null;
@@ -204,7 +208,7 @@ const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<Ca
     kind: input.kind,
     title: input.title,
     content: input.content,
-    frame: input.frame ?? current?.frame ?? resolveFrame(input.kind, input.content, undefined),
+    frame: committedFrame(input, current),
     baseVersion: baseVersionOf(input.content),
     rev: (current?.rev ?? 0) + 1,
     seq: state.seq,
@@ -286,7 +290,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): GitBoard
   getCard: (id) => Effect.sync(() => state.cards.get(id) ?? null),
   commitCard: (input) =>
     Effect.suspend(() => {
-      const { author, idempotencyKey, ...payload } = input;
+      const { author, idempotencyKey, placement: _placement, ...payload } = input;
       return idempotent(state, author, idempotencyKey, JSON.stringify(payload), () =>
         detaching(state, () => commitCardIn(state, input)),
       );

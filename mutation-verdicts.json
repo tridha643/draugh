@@ -120,6 +120,16 @@
       "review_key": "7e8f546fe2ef6088",
       "verdict": "equivalent",
       "note": "Performance fast-path in runGitCommit: skipping the single-spawn git commit -- <paths> path falls back to git add -A -- <paths> followed by git commit, producing the exact same commit, tree, index, and working tree."
+    },
+    {
+      "review_key": "901bcd9352816fc1",
+      "verdict": "equivalent",
+      "note": "With || a placement is also computed when the writer passes a frame or the card exists, but the store prefers frame, then the current frame, over placement, so the committed card is identical."
+    },
+    {
+      "review_key": "b817045e616c9d7d",
+      "verdict": "equivalent",
+      "note": "hit is an array, so its length is never negative and > 0 and != 0 agree."
     }
   ]
 }

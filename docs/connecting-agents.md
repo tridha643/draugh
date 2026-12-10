@@ -39,8 +39,8 @@ The CLI, the Pi extension, and the Claude Code mark monitor all read the same th
 
 ## Claude Code plugin
 
-The plugin bundles the MCP server, the Draugh skill, and a background monitor that turns each new red-pen
-mark into a notification, so feedback arrives without polling:
+The plugin bundles the MCP server, the Draugh skill, and a background monitor that turns each
+**Send to agent** review into a notification, so feedback arrives without polling:
 
 ```text
 /plugin marketplace add tridha643/draugh
@@ -53,7 +53,8 @@ On install it asks for your **Draugh URL** and **Draugh token**; the MCP server 
 The monitor runs `draugh watch --marks`, so `draugh` must be on `PATH`. Claude Code does not pass plugin
 options to monitors, so the monitor reads `DRAUGH_URL`, `DRAUGH_TOKEN`, and `DRAUGH_BOARD` from the
 environment Claude Code started in. A Draugh on this machine's loopback needs none of them. The monitor
-watches one board and reconnects when Draugh restarts. The plugin lives in [`../plugin/`](../plugin/).
+follows every board (or only `DRAUGH_BOARD`) and reconnects when Draugh restarts. The plugin lives in
+[`../plugin/`](../plugin/).
 
 Without the plugin, install the skill alone:
 
@@ -120,8 +121,8 @@ Everything MCP does has a route: `GET /v1/board`, `PUT /v1/cards/:id`, `GET /v1/
 `GET /llms.txt` is the one-page quickstart, `GET /v1/openapi.json` lists every route, and
 [api-contract.md](api-contract.md) holds the invariants.
 
-`draugh watch --url <draugh-url>` follows the SSE stream as NDJSON from any machine; add `--marks` for one
-plain line per new mark, starting from the board's current state.
+`draugh watch --url <draugh-url>` follows the SSE stream as NDJSON from any machine; `--marks` prints one
+line per **Send to agent** review on every board, from now.
 
 ## The design guide
 

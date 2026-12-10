@@ -24,7 +24,7 @@ import { createRenderTokenCodec } from "./adapters/http/render-token.ts";
 import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
 import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./adapters/http/client.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
-import { runChannel } from "./adapters/mcp/channel.ts";
+import { followReviews, runChannel } from "./adapters/mcp/channel.ts";
 import { localMcpHandler, runStdioMcp } from "./adapters/mcp/server.ts";
 import { isDeskError } from "./adapters/mcp/tools.ts";
 import { localBoardClient } from "./control/client.ts";
@@ -43,6 +43,7 @@ import {
 import { InstanceId, SCOPES, Scope, parseCardId, parseMarkId, type CardId, type CardKind } from "./domain/board.ts";
 import { assetAddress } from "./domain/assets.ts";
 import { decodeDeskEnv, type DeskEnv } from "./domain/env.ts";
+import { channelNotice, isChannelEvent, type ChannelNotice } from "./domain/events.ts";
 import { installStopHook } from "./domain/hook.ts";
 import { assetExtensionForMime, assetMimeForFilename } from "./domain/limits.ts";
 import { MAX_TRACE_STEPS } from "./domain/trace.ts";
@@ -63,7 +64,8 @@ const PROJECT_ROOT = resolve(import.meta.dirname, "..");
 const USAGE = `Usage: draugh <command>
   serve [--host <ip>] [--port 4242]       HTTP API + /mcp + web UI, and the /s/:id sandbox
   mcp                                     Stdio MCP: in-process, or forwarded to --url's /mcp
-  channel [--url] [--token] [--board id]  Claude Code channel: stdio MCP that pushes human marks [--since seq]
+  channel [--url] [--token] [--board id]  Claude Code channel: stdio MCP that pushes each Send to agent review
+                                          from every board, or only --board [--since seq]
   version | --version                     CLI version (and the --url server's health)
   daemon install|status|restart|uninstall macOS launchd daemon
   enroll <name@label> --url <draugh-url>  Device-code enrollment against a running Draugh
@@ -77,7 +79,8 @@ const USAGE = `Usage: draugh <command>
   put <card-id> <file|-> [-m msg]         Write a card [--kind] [--title] [--kits a,b] [--base] [--key]
   ingest <x-url-or-id...> [--threads]     Hydrate X posts onto the board
   ack <mark-id> [--commit sha] [msg]      Reply to a mark [--status seen|working|addressed]
-  watch [--since seq] [--compact|--marks] Stream board events as NDJSON, or one line per mark
+  watch [--since seq] [--compact|--marks] Stream board events as NDJSON; --marks prints one line per Send to
+                                          agent review (every board over --url unless --board is set)
   wait [--timeout 30] [--json]            Block until undelivered human marks arrive (delivered once)
   upload <file> [--type mime]             Upload an asset; prints its content-addressed /a/<id> URL
   asset-url <file> [--type mime]          The /a/<id> URL a file will get, without uploading
@@ -347,20 +350,25 @@ const serveStdio = async (io: CliIo, handle: Parameters<typeof runStdioMcp>[0]):
   return 0;
 };
 
+/** The one board a follower is pinned to, or `null` to follow every board. */
+const pinnedBoard = (raw: string | null): BoardId | null => {
+  if (raw === null) return null;
+  const id = parseBoardId(raw);
+  if (id === null) throw usageError(`Not a valid board id: ${raw}`);
+  return id;
+};
+
 /**
  * Claude Code channel bridge to a running Draugh (`--url`, `DRAUGH_URL`, or this machine's daemon): relays MCP calls
- * to its `/mcp` and pushes the board's human marks until stdin closes.
+ * to its `/mcp` and pushes each Send to agent review from every board (or `--board`) until stdin closes.
  */
 const channel = async ({ cli, env, io }: LocalCtx): Promise<number> => {
-  const rawBoard = cli.values.get("board") ?? DEFAULT_BOARD_ID;
-  const boardId = parseBoardId(rawBoard);
-  if (boardId === null) throw usageError(`Not a valid board id: ${rawBoard}`);
   const stop = new AbortController();
   io.stdin.once("end", () => stop.abort());
   await runChannel({
     baseUrl: (cli.values.get("url") ?? io.env["DRAUGH_URL"] ?? originOf(env.host, env.port)).replace(/\/+$/, ""),
     token: cli.values.get("token") ?? io.env["DRAUGH_TOKEN"] ?? null,
-    boardId,
+    boardId: pinnedBoard(cli.values.get("board") ?? null),
     since: numFlag(cli, "since") ?? null,
     fetchImpl: io.fetchImpl,
     input: io.stdin,
@@ -482,14 +490,8 @@ const ack = async ({ cli, io, client }: BoardCtx): Promise<number> => {
   return printJson(io, res);
 };
 
-const MARK_NEXT_STEPS = "inspect it with list_marks and get_mark_crop, revise the card, then ack_mark";
-
-/** One plain line per new human mark, sized for a background monitor notification. */
-const markMonitorLine = (event: DeskEvent, board: string): string | null => {
-  if (event.type !== "mark.created") return null;
-  const target = event.cardId === null ? "the canvas" : `card ${event.cardId}`;
-  return `Draugh mark ${event.markId} on ${target} (board ${board}) by ${event.instance}: ${MARK_NEXT_STEPS}`;
-};
+/** A review notice on one line, since each line a background monitor prints becomes one notification. */
+const reviewLine = (notice: ChannelNotice): string => notice.content.replaceAll("\n", " ");
 
 /** `#m3 mark.created "Hero" tri@mac: tighten this` for a still-open mark; `null` for every non-mark event. */
 const compactLine = async (client: BoardClient, event: DeskEvent): Promise<string | null> => {
@@ -501,19 +503,17 @@ const compactLine = async (client: BoardClient, event: DeskEvent): Promise<strin
   return `#${mark.id} ${event.type} ${JSON.stringify(title)} ${mark.author}: ${mark.text.replace(/\s+/g, " ")}`;
 };
 
-const watchSince = async (ctx: BoardCtx): Promise<number> => {
-  const since = numFlag(ctx.cli, "since");
-  if (since !== undefined || !ctx.cli.booleans.has("marks") || remoteUrl(ctx) === null) return since ?? 0;
-  return (await ctx.client.snapshot()).seq;
-};
-
 const formatWatchLine = (
   cli: ParsedCli,
   client: BoardClient,
   event: DeskEvent,
   board: string,
 ): Promise<string | null> => {
-  if (cli.booleans.has("marks")) return Promise.resolve(markMonitorLine(event, board));
+  if (cli.booleans.has("marks")) {
+    return Promise.resolve(
+      isChannelEvent(event) ? reviewLine(channelNotice({ event, boardId: board, marks: [] })) : null,
+    );
+  }
   if (cli.booleans.has("compact")) return compactLine(client, event);
   return Promise.resolve(JSON.stringify(event));
 };
@@ -521,13 +521,34 @@ const formatWatchLine = (
 const watch = async (ctx: BoardCtx): Promise<number> => {
   const { cli, io, client } = ctx;
   const board = setting({ cli, io }, "board", "DRAUGH_BOARD") ?? DEFAULT_BOARD_ID;
-  const since = await watchSince(ctx);
+  const since = numFlag(cli, "since") ?? 0;
   for await (const event of client.events(since, io.signal)) {
     const line = await formatWatchLine(cli, client, event, board);
     if (line !== null) io.log(line);
     if (io.signal.aborted) break;
   }
   return 0;
+};
+
+/** `watch --marks` over HTTP: one line per submitted review on every board, or only the pinned one. */
+const watchReviews = async (ctx: LocalCtx, url: string): Promise<number> => {
+  await followReviews(
+    {
+      baseUrl: url.replace(/\/+$/, ""),
+      token: setting(ctx, "token", "DRAUGH_TOKEN"),
+      boardId: pinnedBoard(setting(ctx, "board", "DRAUGH_BOARD")),
+      since: numFlag(ctx.cli, "since") ?? null,
+      fetchImpl: ctx.io.fetchImpl,
+      signal: ctx.io.signal,
+    },
+    (notice) => ctx.io.log(reviewLine(notice)),
+  );
+  return 0;
+};
+
+const watchCommand = (ctx: LocalCtx): Promise<number> => {
+  const url = remoteUrl(ctx);
+  return url !== null && ctx.cli.booleans.has("marks") ? watchReviews(ctx, url) : withBoard(watch)(ctx);
 };
 
 /** `--type`, else the file extension's MIME type; `""` lets the server name what it cannot accept. */
@@ -858,7 +879,7 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
   ["read", withBoard(read)],
   ["put", withBoard(put)],
   ["ack", withBoard(ack)],
-  ["watch", withBoard(watch)],
+  ["watch", watchCommand],
   ["wait", withBoard(wait)],
   ["upload", withBoard(upload)],
 ]);

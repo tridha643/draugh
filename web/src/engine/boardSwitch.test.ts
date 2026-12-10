@@ -4,7 +4,9 @@ import { toLineRange, toMark, type DeskEvent } from "./boardSync";
 import { lineRangeLabel } from "./notes";
 import {
   adjacentBoardId,
+  isNewBoardKey,
   boardActivityOf,
+  boardJumpIndex,
   boardOrder,
   boardSwitchStep,
   markSeen,
@@ -135,5 +137,19 @@ describe("review line ranges", () => {
   it("labels a range L12–L24 and a single line L7", () => {
     expect(lineRangeLabel({ start: 12, end: 24 })).toBe("L12–L24");
     expect(lineRangeLabel({ start: 7, end: 7 })).toBe("L7");
+  });
+
+  it("jumps by Alt+digit position, by physical key, and ignores Cmd/Ctrl/Shift and the plain tool digits", () => {
+    expect(boardJumpIndex(key({ altKey: true, key: "¡", code: "Digit1" }))).toBe(0);
+    expect(boardJumpIndex(key({ altKey: true, key: "9", code: "Digit9" }))).toBe(8);
+    for (const over of [{ code: "Digit0" }, { code: "Digit1", altKey: false }, { code: "Digit1", metaKey: true }, { code: "Digit1", ctrlKey: true }, { code: "Digit1", shiftKey: true }]) {
+      expect(boardJumpIndex(key({ altKey: true, ...over }))).toBeNull();
+    }
+  });
+
+  it("asks for a new board on Alt+N only, leaving plain N to the sticky-note tool", () => {
+    expect(isNewBoardKey(key({ altKey: true, key: "˜", code: "KeyN" }))).toBe(true);
+    expect(isNewBoardKey(key({ key: "n", code: "KeyN" }))).toBe(false);
+    expect(isNewBoardKey(key({ altKey: true, metaKey: true, code: "KeyN" }))).toBe(false);
   });
 });

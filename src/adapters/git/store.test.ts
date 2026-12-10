@@ -175,6 +175,18 @@ describe("adapters/git/store", () => {
       expect(v2.content).toBe("<main>v2</main>");
       expect(await run(reopened.commitCard(input()))).toEqual(first);
     }));
+  it("lands a frameless create at its placement and replays it even when a retry brings a different placement", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const placement = { x: 680, y: 0, w: 640, h: 160, zIndex: 0, heightMode: "auto" as const };
+      const first = await run(store.commitCard(input({ placement })));
+      expect(first.frame).toEqual(placement);
+      expect(await run(store.commitCard(input({ placement: { ...placement, x: 1400 } })))).toEqual(first);
+      const revised = await run(
+        store.commitCard(input({ content: "<main>v2</main>", baseVersion: first.baseVersion, idempotencyKey: "k2" })),
+      );
+      expect(revised.frame).toEqual(placement);
+    }));
   it("places a card: merges the frame, replaces inbound edges, bumps seq, and keeps rev", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);

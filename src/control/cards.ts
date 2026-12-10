@@ -20,6 +20,7 @@ import {
   type Frame,
 } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
+import { autoCardOrigin } from "../domain/placement.ts";
 import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
@@ -111,6 +112,18 @@ const requireTreeEdges = Effect.fn(function* (id: CardId, edges: ReadonlyArray<E
   }
 });
 
+/** `size` placed in `parentId`'s fan-out column, or at the end of the top row when it has no parent on the board. */
+const autoFrame = Effect.fn(function* (parentId: CardId | undefined, size: Frame) {
+  const board = yield* (yield* GitBoardStore).snapshot();
+  const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
+  const origin = autoCardOrigin(
+    board.cards.map((card) => card.frame),
+    parent,
+    size,
+  );
+  return { ...size, ...origin };
+});
+
 /** Size check → tree-edge check → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
@@ -119,6 +132,11 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
   const store = yield* GitBoardStore;
   const current = yield* store.getCard(id);
   const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
+  const parentId = req.edges?.find((edge) => edge.to === id)?.from;
+  const placement =
+    req.frame === undefined && current === null
+      ? yield* autoFrame(parentId, resolveFrame(req.kind, req.content, undefined))
+      : undefined;
   return yield* commitWritten(
     {
       id,
@@ -127,6 +145,7 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
       content: req.content,
       baseVersion: req.baseVersion,
       frame,
+      placement,
       edges: req.edges,
       kits: req.kits,
       meta: req.meta,
@@ -159,14 +178,6 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-/** Fork gap: variants land this far right of their source. */
-const FORK_GAP = 32;
-
-const forkFrame = (source: CardRecord): Frame => ({
-  ...source.frame,
-  x: source.frame.x + source.frame.w + FORK_GAP,
-});
-
 const requireForkContent = Effect.fn(function* (source: CardRecord, content: string | undefined) {
   if (content === undefined) return source.content;
   yield* requireCardSize(content);
@@ -188,7 +199,8 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
       title: req.title ?? `${source.title} variant`,
       content,
       baseVersion: null,
-      frame: req.frame ?? forkFrame(source),
+      frame: req.frame,
+      placement: req.frame === undefined ? yield* autoFrame(source.id, source.frame) : undefined,
       edges: [{ from: source.id, to: id }],
       kits: req.kits ?? source.kits,
       meta: req.meta ?? source.meta,

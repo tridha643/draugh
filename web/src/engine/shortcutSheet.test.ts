@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { rowCombos, SHORTCUT_SECTIONS } from "./shortcutSheet";
 
 describe("shortcut sheet", () => {
-  it("groups the shortcuts by Canvas, Tools, Selection, Review and Views", () => {
-    expect(SHORTCUT_SECTIONS.map((s) => s.title)).toEqual(["Canvas", "Tools", "Selection", "Review", "Views"]);
+  it("groups the shortcuts by Canvas, Tools, Selection, Review, Views and Sidebar", () => {
+    expect(SHORTCUT_SECTIONS.map((s) => s.title)).toEqual(["Canvas", "Tools", "Selection", "Review", "Views", "Sidebar"]);
     expect(SHORTCUT_SECTIONS.every((s) => s.rows.length > 0)).toBe(true);
   });
 

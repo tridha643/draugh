@@ -218,6 +218,132 @@ describe("adapters/mcp/channel runChannel", () => {
     await channel.stop();
   });
 
+  it("follows every board and picks up a board created after it started", async () => {
+    const { base } = await draugh();
+    const channel = openChannel(base, { boardId: null, since: 0, boardRefreshMs: 5 });
+    const submitOn = async (board: string, text: string) => {
+      await post(base, `/v1/marks?board=${board}`, markBody(text, null));
+      await post(base, `/v1/feedback/submit?board=${board}`, {});
+      const notice = await channel.next();
+      return [notice.params?.meta["board_id"], notice.params?.content.split("\n")[2]];
+    };
+    const line = (text: string) => `- m1 (on the canvas): "${text}" · Target: a region of the board (see the crop).`;
+    expect(await submitOn("main", "on main")).toEqual(["main", line("on main")]);
+    expect((await post(base, "/v1/boards", { name: "Side", projectId: "default" })).status).toBe(201);
+    expect(await submitOn("side", "late")).toEqual(["side", line("late")]);
+    await channel.stop();
+  });
+
+  it("stops following a board that disappears and restarts it from seq 0 when it comes back", async () => {
+    let boards = ["main", "side"];
+    const streams: string[] = [];
+    const waiters: Array<() => void> = [];
+    let sideClosed = (): void => undefined;
+    const closed = new Promise<void>((done) => {
+      sideClosed = done;
+    });
+    const nextStream = () => new Promise<void>((done) => waiters.push(done));
+    const base = await scripted((req, res) => {
+      const url = new URL(req.url ?? "/", "http://x");
+      res.writeHead(200, { "content-type": url.pathname === "/v1/stream" ? "text/event-stream" : "application/json" });
+      if (url.pathname === "/v1/workspace") return res.end(JSON.stringify({ boards: boards.map((id) => ({ id })) }));
+      if (url.pathname === "/v1/board") return res.end(JSON.stringify({ seq: 5, cards: [] }));
+      const board = url.searchParams.get("board");
+      streams.push(`${board}@${url.searchParams.get("since")}`);
+      if (board === "side") req.on("close", sideClosed);
+      for (const wake of waiters.splice(0)) wake();
+      return res.write(": connected\n\n");
+    });
+    const firstStreams = Promise.all([nextStream(), nextStream()]);
+    const channel = openChannel(base, { boardId: null, boardRefreshMs: 5 });
+    await firstStreams;
+    boards = ["main"];
+    await closed;
+    const reborn = nextStream();
+    boards = ["main", "side"];
+    await reborn;
+    await channel.stop();
+    expect(streams.toSorted()).toEqual(["main@5", "side@0", "side@5"]);
+  });
+
+  it("follows only the pinned board and never lists the workspace", async () => {
+    const paths: string[] = [];
+    const base = await scripted((req, res) => {
+      const url = new URL(req.url ?? "/", "http://x");
+      paths.push(`${url.pathname}?${url.searchParams.get("board")}`);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const ev = makeEvent(1, { type: "review.submitted", instance: humanCaller.instance, markIds: [], message: "hi" });
+      res.end(`data: ${JSON.stringify(ev)}\nid: 1\n\n`);
+    });
+    const channel = openChannel(base, { boardId: bid("side"), since: 0, boardRefreshMs: 5 });
+    expect((await channel.next()).params?.meta["board_id"]).toBe("side");
+    await channel.stop();
+    expect(new Set(paths)).toEqual(new Set(["/v1/stream?side"]));
+  });
+
+  it("keeps listing the workspace until it answers, then starts each board at its current seq", async () => {
+    let listings = 0;
+    let streamed = (_stream: string): void => undefined;
+    const firstStream = new Promise<string>((done) => {
+      streamed = done;
+    });
+    const base = await scripted((req, res) => {
+      const url = new URL(req.url ?? "/", "http://x");
+      if (url.pathname === "/v1/workspace") {
+        listings += 1;
+        res.writeHead(listings === 1 ? 503 : 200, { "content-type": "application/json" });
+        return res.end(listings === 1 ? "{}" : JSON.stringify({ boards: [{ id: "main" }] }));
+      }
+      if (url.pathname === "/v1/board") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ seq: 7, cards: [] }));
+      }
+      streamed(`${url.searchParams.get("board")}@${url.searchParams.get("since")}`);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      return res.end();
+    });
+    const channel = openChannel(base, { boardId: null, boardRefreshMs: 5, reconnectMs: 3_600_000 });
+    expect(await firstStream).toBe("main@7");
+    await channel.stop();
+    expect(listings).toBeGreaterThanOrEqual(2);
+  });
+
+  it("resolves only after a follower finishes the notice it was writing when the channel stopped", async () => {
+    let lookupStarted = (): void => undefined;
+    const started = new Promise<void>((done) => {
+      lookupStarted = done;
+    });
+    const held: ServerResponse[] = [];
+    const releaseLookups = () => {
+      for (const res of held) {
+        res.writeHead(500);
+        res.end();
+      }
+    };
+    const base = await scripted((req, res) => {
+      const url = new URL(req.url ?? "/", "http://x");
+      if (url.pathname === "/v1/stream") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const ev = makeEvent(1, { type: "review.submitted", instance: humanCaller.instance, markIds: [mid("m1")] });
+        return res.write(`data: ${JSON.stringify(ev)}\nid: 1\n\n`);
+      }
+      held.push(res);
+      if (held.length === 2) lookupStarted();
+      return undefined;
+    });
+    const output = new PassThrough();
+    const order: string[] = [];
+    output.on("data", () => order.push("notice"));
+    const abort = new AbortController();
+    const running = runChannel(options(base, { since: 0, output, signal: abort.signal }));
+    await started;
+    abort.abort();
+    setImmediate(releaseLookups);
+    await running;
+    order.push("stopped");
+    expect(order).toEqual(["notice", "stopped"]);
+  });
+
   it("resumes after a dropped stream from the last seq it saw", async () => {
     const { base, server } = await draugh();
     const channel = openChannel(base);

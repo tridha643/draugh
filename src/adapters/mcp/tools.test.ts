@@ -370,7 +370,7 @@ describe("adapters/mcp/tools canvas control", () => {
   it("fork_card places a variant beside its source and explains id conflicts", async () => {
     const call = harness({ cards: [makeCard("hero")] });
     const out = await call("fork_card", { sourceId: "hero", id: "hero-b", idempotencyKey: "f1" });
-    expect(out.structured).toMatchObject({ id: "hero-b", title: "hero variant", frame: { x: 672 } });
+    expect(out.structured).toMatchObject({ id: "hero-b", title: "hero variant", frame: { x: 760 } });
     await expect(call("fork_card", { sourceId: "hero", id: "hero-b", idempotencyKey: "f2" })).rejects.toThrow(
       /^conflict: .*Pick another id or omit id\./,
     );

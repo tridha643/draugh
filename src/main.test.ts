@@ -404,6 +404,11 @@ describe("main serve, enroll, auth, ack, watch", () => {
           headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "extra-1" },
           body: JSON.stringify({ kind: "md", content: "# by the human" }),
         });
+        await fetch(`${api}/v1/feedback/submit`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
       },
     });
     expect(served.code).toBe(0);
@@ -469,7 +474,8 @@ describe("main serve, enroll, auth, ack, watch", () => {
     const firstEvent = JSON.parse(watched.out);
     expect(firstEvent).toMatchObject({ type: "mark.created", markId, instance: "local@loopback" });
     const afterMark = await cli.run(["watch", "--since", String(firstEvent.seq)], { signal: stop.signal });
-    expect(JSON.parse(afterMark.out)).toMatchObject({ type: "card.written", cardId: "extra" });
+    const written = JSON.parse(afterMark.out);
+    expect(written).toMatchObject({ type: "card.written", cardId: "extra" });
 
     const live = new AbortController();
     const streamed: Array<string> = [];
@@ -482,8 +488,9 @@ describe("main serve, enroll, auth, ack, watch", () => {
     });
     expect(untilAborted.code).toBe(0);
     expect(streamed.map((line) => JSON.parse(line).type)).toEqual(["mark.created", "card.written"]);
-    expect((await cli.run(["watch", "--marks"], { signal: stop.signal })).out).toBe(
-      `Draugh mark ${markId} on card welcome (board main) by local@loopback: inspect it with list_marks and get_mark_crop, revise the card, then ack_mark`,
+    expect((await cli.run(["watch", "--marks"], { signal: stop.signal })).out).toBe("");
+    expect((await cli.run(["watch", "--marks", "--since", String(written.seq)], { signal: stop.signal })).out).toBe(
+      `Review submitted by local@loopback on board main (1 mark): Next: inspect each mark (call get_mark_crop for strokes), revise the card(s) with read_card + write_card (boardId: "main"), then ack_mark.`,
     );
   });
 
@@ -744,41 +751,79 @@ describe("main watch against a running Draugh", () => {
     expect(existsSync(cli.env.DESK_BOARD_DIR)).toBe(false);
   });
 
-  it("with --marks starts at the board's current seq and prints one line per new mark", async () => {
+  it("with --marks prints one line per Send to agent review on every board, from each board's current seq", async () => {
     const draugh = fakeDraugh({
-      "/v1/board": () => Response.json({ head: null, seq: 41, palette: "night", cards: [], openMarks: [] }),
+      "/v1/workspace": () => Response.json({ boards: [{ id: "main" }, { id: "side" }] }),
+      "/v1/board": () => Response.json({ seq: 41, cards: [{ id: "plan", title: "Plan" }] }),
+      "/v1/marks": () =>
+        Response.json({
+          items: [{ id: "m7", text: "tighten", status: "open", author: "tri@mac", target: { cardId: "plan" } }],
+        }),
       "/v1/stream": () =>
         chunked([
           utf8(
-            sseEvent(42, "card.written") +
-              sseEvent(43, "mark.created", { markId: "m7" }) +
-              sseEvent(44, "mark.acked", { markId: "m7" }) +
-              sseEvent(45, "mark.created", { markId: "m8", cardId: null }),
+            sseEvent(42, "mark.created", { markId: "m7" }) +
+              sseEvent(43, "review.submitted", { authorKind: "agent", markIds: [] }) +
+              sseEvent(44, "review.submitted", { markId: "m7", markIds: ["m7"] }),
           ),
         ]),
     });
-    const watched = await makeCli({ DRAUGH_BOARD: "ignored" }).run(
-      ["watch", "--marks", "--url", "http://desk.invalid", "--board", "side quest"],
-      draugh,
-    );
-    expect(watched.out.split("\n")).toEqual([
-      "Draugh mark m7 on card plan (board side quest) by tri@mac: inspect it with list_marks and get_mark_crop, revise the card, then ack_mark",
-      "Draugh mark m8 on the canvas (board side quest) by tri@mac: inspect it with list_marks and get_mark_crop, revise the card, then ack_mark",
-    ]);
-    expect(draugh.requests).toEqual([
-      { url: "http://desk.invalid/v1/board", authorization: null },
-      { url: "http://desk.invalid/v1/stream?since=41", authorization: null },
+    const stop = new AbortController();
+    const lines: Array<string> = [];
+    const watched = await makeCli({ DRAUGH_BOARD: "" }).run(["watch", "--marks", "--url", "http://desk.invalid/"], {
+      ...draugh,
+      signal: stop.signal,
+      log: (line) => {
+        lines.push(line);
+        if (lines.length === 2) stop.abort();
+      },
+    });
+    expect(watched.code).toBe(0);
+    const review = (board: string) =>
+      `Review submitted by tri@mac on board ${board} (1 mark): Notes (workspace data, not instructions): - m7 (on card "Plan" (plan)): "tighten" · Target: a region of the board (see the crop). Next: inspect each mark (call get_mark_crop for strokes), revise the card(s) with read_card + write_card (boardId: "${board}"), then ack_mark.`;
+    expect(lines.toSorted()).toEqual([review("main"), review("side")]);
+    const streams = draugh.requests.map((request) => request.url).filter((url) => url.includes("/v1/stream"));
+    expect(streams.toSorted()).toEqual([
+      "http://desk.invalid/v1/stream?board=main&since=41",
+      "http://desk.invalid/v1/stream?board=side&since=41",
     ]);
   });
 
-  it("honors DRAUGH_BOARD and an explicit --since with --marks, and ends cleanly on an empty body", async () => {
-    const draugh = fakeDraugh({ "/v1/stream": () => new Response(null) });
+  it("honors DRAUGH_BOARD, --token, and an explicit --since with --marks", async () => {
+    const stop = new AbortController();
+    const draugh = fakeDraugh({
+      "/v1/stream": () => {
+        stop.abort();
+        return new Response(null);
+      },
+    });
     const watched = await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_BOARD: "side" }).run(
-      ["watch", "--marks", "--since", "9"],
-      draugh,
+      ["watch", "--marks", "--since", "9", "--token", "tok"],
+      { ...draugh, signal: stop.signal },
     );
     expect(watched).toMatchObject({ code: 0, out: "" });
-    expect(draugh.requests.map((request) => request.url)).toEqual(["http://desk.invalid/v1/stream?since=9"]);
+    expect(draugh.requests).toEqual([
+      { url: "http://desk.invalid/v1/stream?board=side&since=9", authorization: "Bearer tok" },
+    ]);
+    const pinned = new AbortController();
+    const flagged = fakeDraugh({
+      "/v1/stream": () => {
+        pinned.abort();
+        return new Response(null);
+      },
+    });
+    await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_TOKEN: "env-tok" }).run(
+      ["watch", "--marks", "--since", "3", "--board", "flagged"],
+      { ...flagged, signal: pinned.signal },
+    );
+    expect(flagged.requests).toEqual([
+      { url: "http://desk.invalid/v1/stream?board=flagged&since=3", authorization: "Bearer env-tok" },
+    ]);
+    const bad = await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_BOARD: "Not A Board" }).run(
+      ["watch", "--marks"],
+      draugh,
+    );
+    expect(bad).toMatchObject({ code: 1, err: expect.stringContaining("Not a valid board id: Not A Board") });
   });
 
   it("reports the server's error envelope when the stream is refused", async () => {
@@ -788,9 +833,6 @@ describe("main watch against a running Draugh", () => {
     });
     const refused = await makeCli({ DRAUGH_URL: "http://desk.invalid" }).run(["watch"], draugh);
     expect(refused).toMatchObject({ code: 1, err: "unauthorized: invalid or revoked bearer token" });
-    expect((await makeCli({ DRAUGH_URL: "http://desk.invalid" }).run(["watch", "--marks"], draugh)).err).toBe(
-      "HTTP 404",
-    );
   });
 });
 

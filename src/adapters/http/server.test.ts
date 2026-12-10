@@ -991,7 +991,7 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
       headers: { "idempotency-key": "f1" },
     });
     expect(forked.status).toBe(200);
-    expect(await body(forked)).toMatchObject({ id: "a-2", title: "A2", frame: { x: 672, y: 0 } });
+    expect(await body(forked)).toMatchObject({ id: "a-2", title: "A2", frame: { x: 760, y: 0 } });
     expect((await call(base, "/v1/cards/zz/fork", { method: "POST", json: { idempotencyKey: "f2" } })).status).toBe(
       404,
     );

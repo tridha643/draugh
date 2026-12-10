@@ -15,6 +15,8 @@ import {
   SIDEBAR_KEY,
   WorkspaceClient,
   adjacentBoardId,
+  boardJumpIndex,
+  boardOrder,
   boardSwitchStep,
   markSeen,
   nextUnread,
@@ -174,15 +176,18 @@ export function Desk(): ReactElement {
     if (next !== null) setChosenBoard(next);
   }, []);
 
-  // Cmd+Option+Up/Down (or Alt+[ / Alt+]) walks the sidebar's boards; capture runs it before board-level arrow nudges.
+  // Cmd+Option+Up/Down (or Alt+[ / Alt+]) walks the sidebar's boards and Alt+1..9 jumps to one; capture runs it before board-level arrow nudges.
   // A focused card iframe never lets the key reach this window, so its bridge forwards it as `desk:switch-board`.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      const jump = boardJumpIndex(e);
+      const target = jump === null ? null : (boardOrder(groupsRef.current)[jump] ?? null);
       const step = boardSwitchStep(e);
-      if (step === 0 || isTyping(e.target)) return;
+      if ((target === null && step === 0) || isTyping(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      switchBoard(step);
+      if (target !== null) setChosenBoard(target);
+      else if (step !== 0) switchBoard(step);
     };
     const onMessage = (e: MessageEvent): void => {
       const msg = parseBridgeMessage(e.data);

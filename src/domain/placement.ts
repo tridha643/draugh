@@ -131,3 +131,31 @@ export const placeBeside = (target: Bounds, size: Size, obstacles: ReadonlyArray
   const fallback = side ?? "right";
   return { side: fallback, box: besideBox(target, size, fallback, PLACEMENT_GAP) };
 };
+
+/** Gap between auto-placed cards; the design guide's layout uses the same gutter. */
+const CARD_GUTTER = 120;
+
+/**
+ * Where a new card of `size` lands when its writer omits `frame`. A child joins its parent's fan-out column, one
+ * gutter right of the parent: level with the parent when that spot is clear, else below the column's earlier
+ * cards. A root card (`parent` null) extends the top row one gutter right of every card. The first card sits at
+ * the origin.
+ */
+export const autoCardOrigin = (frames: ReadonlyArray<Bounds>, parent: Bounds | null, size: Size) => {
+  if (frames.length === 0) return { x: 0, y: 0 };
+  if (parent === null) {
+    return {
+      x: Math.max(...frames.map((f) => f.x + f.w)) + CARD_GUTTER,
+      y: Math.min(...frames.map((f) => f.y)),
+    };
+  }
+  const half = CARD_GUTTER / 2;
+  const spaced = frames.map((f) => grownBounds(f, half));
+  const x = parent.x + parent.w + CARD_GUTTER;
+  const blockers = (y: number) => spaced.filter((o) => overlaps(o, grownBounds({ x, y, w: size.w, h: size.h }, half)));
+  let y = parent.y;
+  for (let hit = blockers(y); hit.length > 0; hit = blockers(y)) {
+    y = Math.max(...hit.map((o) => o.y + o.h)) + half;
+  }
+  return { x, y };
+};

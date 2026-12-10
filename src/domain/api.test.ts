@@ -534,7 +534,7 @@ describe("domain/api", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card budget");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("<= 6 cards");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("visual-first compression");
-    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Board layout, ordering, and tree rules");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card layout");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Freeform Excalidraw canvas drawing");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("mutate_canvas");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("startBinding");

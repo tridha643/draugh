@@ -171,6 +171,32 @@ describe("control/cards writeCard", () => {
     expect(newest?.message).toBe("write doc");
   });
 
+  it("places a new card without a frame at the end of the top row, or in its parent's fan-out column", async () => {
+    const { run } = harness();
+    const write = async (id: string, parent?: string) => {
+      const edges = parent === undefined ? undefined : [{ from: cid(parent), to: cid(id) }];
+      const view = await run(writeCard(cid(id), put(`# ${id}`, edges === undefined ? {} : { edges }), agentCaller));
+      return [view.frame.x, view.frame.y];
+    };
+    expect(await write("a")).toEqual([0, 0]);
+    expect(await write("b")).toEqual([680, 0]);
+    expect(await write("b1", "b")).toEqual([1360, 0]);
+    expect(await write("a1", "a")).toEqual([680, 260]);
+    expect(await write("a2", "a")).toEqual([680, 520]);
+    expect(await write("loose", "missing")).toEqual([2040, 0]);
+    const created = await run(writeCard(cid("c"), put("# c", { idempotencyKey: "k-c" }), agentCaller));
+    await write("d");
+    const replayed = await run(writeCard(cid("c"), put("# c", { idempotencyKey: "k-c" }), agentCaller));
+    expect(replayed).toMatchObject({ rev: 1, seq: created.seq, frame: created.frame });
+  });
+
+  it("keeps a revised card where it is when the revision omits its frame", async () => {
+    const { run, git } = harness({ cards: [makeCard("a"), makeCard("doc", { kind: "md" })] });
+    const before = await run(git.shape.getCard(cid("doc")));
+    const view = await run(writeCard(cid("doc"), put("v2", { baseVersion: before?.baseVersion ?? null }), agentCaller));
+    expect(view.frame).toEqual(before?.frame);
+  });
+
   it("rejects non-tree edges on writeCard and placeCard while allowing reparenting", async () => {
     const { run, fail, git } = harness({ cards: [makeCard("a"), makeCard("b"), makeCard("c")] });
     await run(placeCard(cid("b"), { edges: [{ from: cid("a"), to: cid("b") }] }, agentCaller));
@@ -557,7 +583,7 @@ describe("control/cards forkCard", () => {
       id,
       kind: "html",
       title: "Hero variant",
-      frame: { x: 342, y: 20, w: 300, h: 200, zIndex: 2 },
+      frame: { x: 430, y: 20, w: 300, h: 200, zIndex: 2 },
       userFeedback: [],
     });
     expect(await run(git.shape.getCard(id))).toMatchObject({ content: DIRTY_HTML, kits: ["issues"] });
@@ -567,6 +593,8 @@ describe("control/cards forkCard", () => {
     expect(latest?.message).toBe(`fork hero -> ${id}`);
     const replay = await run(forkCard({ sourceId: cid("hero"), idempotencyKey: "f1" }, agentCaller));
     expect(replay).toMatchObject({ id, rev: 1, seq: view.seq });
+    const second = await run(forkCard({ sourceId: cid("hero"), idempotencyKey: "f1b" }, agentCaller));
+    expect(second.frame).toMatchObject({ x: 430, y: 340 });
   });
 
   it("honors id, title, frame, content, kits, and commit message overrides", async () => {
