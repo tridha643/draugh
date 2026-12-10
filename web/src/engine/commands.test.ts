@@ -167,4 +167,23 @@ describe("boardCommands", () => {
     expect(got.filter((id) => id.startsWith("board:") || id === "action:feed" || id === "action:sidebar")).toEqual([]);
     expect(got).toContain("action:activity");
   });
+
+  it("lists Excalidraw frames in their own group and runs frame jumps for both editors and read-only viewers", () => {
+    const { ctx, ran } = context({
+      frames: [
+        { id: "fr-1", name: "01 · Request flow" },
+        { id: "fr-2", name: "" },
+      ],
+    });
+    const commands = boardCommands(ctx);
+    const groups = commands.map((c) => c.group);
+    expect(groups.filter((g, i) => g !== groups[i - 1])).toEqual(["Actions", "Cards", "Frames", "Boards", "Palette"]);
+    expect(commands.find((c) => c.id === "frame:fr-2")?.title).toBe("fr-2");
+    expect(filterCommands(commands, "excalidraw").map((c) => c.id)).toEqual(["frame:fr-1", "frame:fr-2"]);
+    commands.find((c) => c.id === "frame:fr-1")?.run();
+    expect(ran).toEqual([{ kind: "frame", id: "fr-1" }]);
+
+    const roIds = ids(context({ readonly: true, frames: [{ id: "fr-1", name: "01 · Request flow" }] }).ctx);
+    expect(roIds).toContain("frame:fr-1");
+  });
 });

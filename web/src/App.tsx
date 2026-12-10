@@ -6,10 +6,12 @@ import type { MinimapHandle } from "./components/Minimap";
 import type { RiggingBoxHandle } from "./components/RiggingBox";
 import type { SelectionOverlayHandle } from "./components/WorldOverlays";
 import { loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
+import { primitiveFrames } from "./engine/agentCanvas";
 import type { FocusTarget } from "./engine/boardSync";
 import { GLIDE_OMEGA_AUTO } from "./engine/camera";
 import { orderCards } from "./engine/cardOrder";
 import { liveDiveId } from "./engine/diveInk";
+import { FRAME_LABEL_H } from "./engine/interaction";
 import { targetLookup, type TargetLookup } from "./engine/notes";
 import { createSnapTargetIndex, snapTargets } from "./engine/snap";
 import type { ToastStore } from "./engine/toasts";
@@ -172,6 +174,7 @@ export function App({
 
   const focusHandlerRef = useRef<(target: FocusTarget) => void>(() => undefined);
   const focusCardRef = useRef<(cardId: string) => void>(() => undefined);
+  const focusFrameRef = useRef<(frameId: string) => void>(() => undefined);
   const onFocusEvent = useCallback((target: FocusTarget) => focusHandlerRef.current(target), []);
 
   const state = useBoardState(
@@ -293,6 +296,30 @@ export function App({
   );
   focusCardRef.current = focusCard;
 
+  const focusFrame = useCallback(
+    (frameId: string) => {
+      const present = stateRef.current.present();
+      const frame =
+        present.frames.find((candidate) => candidate.id === frameId) ??
+        primitiveFrames(present.primitives ?? NO_PRIMITIVES).find(
+          (candidate) => candidate.id === frameId,
+        );
+      if (!frame) return;
+      selectionState.selectOnlyFrame(frameId);
+      cameraController.glideToBounds(
+        {
+          x: frame.x,
+          y: frame.y - FRAME_LABEL_H,
+          w: frame.w,
+          h: frame.h + FRAME_LABEL_H,
+        },
+        72,
+      );
+    },
+    [cameraController, selectionState],
+  );
+  focusFrameRef.current = focusFrame;
+
   const chrome = useBoardChrome({
     boardId,
     sidebarOpen,
@@ -305,6 +332,7 @@ export function App({
     insertions: cardInsertions,
     orderedCards,
     focusCard,
+    focusFrame,
     toasts,
     showToast,
     nav,
@@ -352,6 +380,7 @@ export function App({
     gestureRef,
     abortGestureRef: gestures.abortGestureRef,
     focusCardRef,
+    focusFrameRef,
     chrome,
     cameraController,
     selectionState,

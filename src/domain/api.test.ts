@@ -523,6 +523,13 @@ describe("domain/api", () => {
 
   it("ships the Sideshow design guide extended with Draugh's spatial and canvas additions", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("# draugh — design guide for agents");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Excalidraw-first design (start here)");
+    expect(DESIGN_GUIDE_MARKDOWN.indexOf("## Excalidraw-first design")).toBeLessThan(
+      DESIGN_GUIDE_MARKDOWN.indexOf("## Cards and kinds"),
+    );
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("upsertFrames");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("focus_viewport({ bounds: { x, y, w, h } })");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("4–8 nodes per frame");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## HTML contract");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Built-in kit");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Kits — opt-in component bundles");

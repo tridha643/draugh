@@ -4,13 +4,14 @@ import { loadRiggingBox } from "../components/CanvasStage";
 import type { WelcomeAction } from "../components/BoardWelcome";
 import { PALETTE_LABELS } from "../components/CollapsibleDock";
 import type { BoardSnapshot } from "../engine/activity";
+import { primitiveFrames } from "../engine/agentCanvas";
 import {
   criticallyDampedGlide,
   GLIDE_OMEGA_AUTO,
   unionBounds,
 } from "../engine/camera";
 import { DRAWER_MAX_PX } from "../engine/workspace";
-import { filterCardIds, type OrderedCard } from "../engine/cardOrder";
+import { filterCardIds, orderBoardStops, type OrderedCard } from "../engine/cardOrder";
 import {
   bottomRowStacks,
   connectionNotice,
@@ -26,6 +27,7 @@ import type { useBoardState } from "../useBoardState";
 import {
   CONNECTION_GRACE_MS,
   MOD_KEY,
+  NO_PRIMITIVES,
   prefersReducedMotion,
   TIDY_SPRING_MS,
   type Drawer,
@@ -51,6 +53,7 @@ export interface UseBoardChromeOptions {
   readonly insertions: CardInsertionsController;
   readonly orderedCards: readonly OrderedCard[];
   readonly focusCard: (cardId: string) => void;
+  readonly focusFrame: (frameId: string) => void;
   readonly toasts: ToastStore;
   readonly showToast: (text: string) => void;
   readonly nav?: WorkspaceNav;
@@ -105,6 +108,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     insertions,
     orderedCards,
     focusCard,
+    focusFrame,
     toasts,
     showToast,
     nav,
@@ -321,6 +325,9 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
         case "card":
           focusCard(action.id);
           return;
+        case "frame":
+          focusFrame(action.id);
+          return;
         case "board":
           nav?.onSelectBoard(action.id);
           return;
@@ -331,22 +338,42 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
         }
       }
     },
-    [camera, focusCard, nav, setDrawer, setOverlay, setPopover, state.choosePalette],
+    [camera, focusCard, focusFrame, nav, setDrawer, setOverlay, setPopover, state.choosePalette],
   );
 
   const commandContext = useMemo<CommandContext | null>(() => {
     if (overlay !== "palette") return null;
+    const allFrames = [
+      ...state.board.frames,
+      ...primitiveFrames(state.board.primitives ?? NO_PRIMITIVES),
+    ];
+    const layerFrames = orderBoardStops(state.board.cards, state.board.edges, allFrames)
+      .filter((stop) => stop.kind === "frame")
+      .map((stop) => ({ id: stop.id, name: stop.title }));
     return {
       readonly: state.readonly,
       mod: MOD_KEY,
       cards: orderedCards.map((entry) => entry.card),
+      frames: layerFrames,
       boards: nav?.boards ?? null,
       boardId,
       palettes: PALETTES.map((id) => ({ id, label: PALETTE_LABELS[id] })),
       palette: state.palette,
       run: runCommand,
     };
-  }, [boardId, nav, orderedCards, overlay, runCommand, state.palette, state.readonly]);
+  }, [
+    boardId,
+    nav,
+    orderedCards,
+    overlay,
+    runCommand,
+    state.board.cards,
+    state.board.edges,
+    state.board.frames,
+    state.board.primitives,
+    state.palette,
+    state.readonly,
+  ]);
 
   const onSearchChange = useCallback(
     (nextQuery: string) => {

@@ -63,7 +63,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   {
     title: "Review",
     rows: [
-      { label: "Step to the next card", keys: ["← ↑ ↓ →"] },
+      { label: "Step to the next card or frame", keys: ["← ↑ ↓ →"] },
       { label: "Open the selected card", keys: ["Enter"] },
       { label: "Previous / next card in Deep Dive", keys: ["←", "→"] },
       { label: "Parent / first child in Deep Dive", keys: ["↑", "↓"] },

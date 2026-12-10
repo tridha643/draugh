@@ -22,12 +22,12 @@ A mark can also arrive in `userFeedback[]`, so handle each id once.
 
 1. **Orient.** Call `board_snapshot` for the cards, frames, lineage edges, and open marks. A card body comes
    from `read_card`. Done when you know which cards exist and which marks are open.
-2. **Read the guide.** Call `get_design_guide` once per session before the first card, layout, or canvas
-   drawing. It is the contract for HTML cards, theme tokens, kits, sizing, and layout.
-3. **Publish.** Call `write_card` with `baseVersion: null` and a fresh `idempotencyKey` to create a card.
-   Omit `frame` and pass `edges: [{ from: "<parent id>", to: "<new id>" }]`: the server places the card
-   in its parent's fan-out column (a root card extends the top row) and fits its height to the content.
-4. **Show it.** Call `focus_viewport` with the card id so the human's camera glides to what changed.
+2. **Read the guide.** Call `get_design_guide` once per session before drawing or publishing. It favors
+   Excalidraw frames (`mutate_canvas`) and sets the contract for cards, theme tokens, kits, and layout.
+3. **Publish.** Default to Excalidraw diagrams in numbered frames (`mutate_canvas`: `upsertFrames` +
+   `upsertShapes`), navigable with arrow keys alongside cards. For prose, code, diffs, or interactive widgets,
+   call `write_card` (`baseVersion: null`, fresh `idempotencyKey`), omitting `frame` with `edges` for auto-layout.
+4. **Show it.** Call `focus_viewport` with the card id or frame `bounds` to glide the camera there.
 5. **Answer every mark.** For each open mark: `get_mark_crop` to see the crimson ink, `ack_mark` with
    `working`, `write_card` on the same card with its current `baseVersion`, then `ack_mark` with
    `addressed` and a one-line `body`. Done when no open mark is without an `addressed` ack from you.
@@ -39,7 +39,7 @@ One card holds one artifact. Pick the kind by what you are showing:
 | Kind | Use it for |
 | --- | --- |
 | `md` | Plans, explanations, tables, fenced code, and `mermaid` fences. Raw HTML is dropped. |
-| `html` | Diagrams, UI sketches, data views, anything interactive. A body fragment in a sandboxed iframe. |
+| `html` | Interactive widgets, charts/tables, video, or `issues`/`slides` kits (prefer Excalidraw frames for diagrams). |
 | `diff` | A unified or git patch, rendered as a code review. |
 | `code` | A source file or excerpt, highlighted. `meta: { language, filename, lineStart }` labels it. |
 | `terminal` | Raw command output, ANSI colors included. |
@@ -49,9 +49,8 @@ One card holds one artifact. Pick the kind by what you are showing:
 | `shader` | GLSL shader source. |
 | `x-post` | Created by `ingest_x_posts` from X URLs or ids. |
 
-HTML cards get a built-in SVG and form kit plus semantic `--color-*` tokens that re-theme across all four
-palettes, so drive every color from a token. Opt into a component bundle with `kits: ["issues"]` (trees,
-badges, status boards) or `kits: ["slides"]` (a stepped deck).
+HTML cards get a built-in SVG/form kit and semantic `--color-*` tokens across all four palettes; never
+hardcode colors. Opt into `kits: ["issues"]` (trees, badges, status boards) or `kits: ["slides"]` (deck).
 
 ## Concurrency
 
@@ -73,8 +72,8 @@ A board is read at a glance, so count the cards in `board_snapshot` before each 
   variant side by side.
 - Lineage edges form a tree: each card has at most one parent. `connect_cards` rejects a second parent
   or a cycle with a 400.
-- `mutate_canvas` draws shapes, bound arrows, labels, and grouping frames for a relationship between
-  cards. `place_card` moves or resizes a card without touching its content.
+- `mutate_canvas` draws Excalidraw shapes, bound arrows, labels, and arrow-key-navigable layer frames
+  (`upsertFrames`). `place_card` moves or resizes a card without editing its body.
 
 ## Marks
 

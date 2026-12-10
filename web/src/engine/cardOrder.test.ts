@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { Card, Edge } from "../types";
-import { branchCardIds, cardNeighborhood, filterCardIds, findDirectionalCard, orderCards } from "./cardOrder";
+import type { CanvasFrame, Card, Edge } from "../types";
+import {
+  branchCardIds,
+  cardNeighborhood,
+  excalidrawLayerFrames,
+  filterCardIds,
+  findDirectionalCard,
+  findDirectionalStop,
+  orderBoardStops,
+  orderCards,
+} from "./cardOrder";
 
 const card = (id: string, title: string, x: number, y = 60): Card => ({
   id,
@@ -12,6 +21,14 @@ const card = (id: string, title: string, x: number, y = 60): Card => ({
 });
 
 const edge = (from: string, to: string): Edge => ({ id: `${from}->${to}`, from, to });
+const frame = (id: string, name: string, x: number, y = 60, w = 800, h = 560): CanvasFrame => ({
+  id,
+  name,
+  x,
+  y,
+  w,
+  h,
+});
 
 describe("cardOrder", () => {
   it("walks a tree in pre-order using numeric prefixes before spatial coordinates", () => {
@@ -106,5 +123,95 @@ describe("cardOrder", () => {
     expect([...(branchCardIds(cards, edges, "c2") ?? [])].sort()).toEqual(["c1", "c2", "c3"]);
     expect(filterCardIds(cards, "")).toBeNull();
     expect([...(filterCardIds(cards, "oauth flow") ?? [])]).toEqual(["c2"]);
+  });
+
+  it("steps back and forward across Excalidraw layer frames with arrow keys", () => {
+    const frames = [
+      frame("f2", "02 · Retry states", 960, 60),
+      frame("f1", "01 · Request flow", 40, 60),
+      frame("f3", "03 · Storage", 1880, 60),
+    ];
+
+    expect(orderBoardStops([], [], frames).map((s) => [s.kind, s.id])).toEqual([
+      ["frame", "f1"],
+      ["frame", "f2"],
+      ["frame", "f3"],
+    ]);
+
+    expect(findDirectionalStop([], [], frames, null, "right")?.id).toBe("f1");
+    expect(findDirectionalStop([], [], frames, null, "left")?.id).toBe("f3");
+    expect(findDirectionalStop([], [], frames, { kind: "frame", id: "f1" }, "right")?.id).toBe("f2");
+    expect(findDirectionalStop([], [], frames, { kind: "frame", id: "f2" }, "right")?.id).toBe("f3");
+    expect(findDirectionalStop([], [], frames, { kind: "frame", id: "f3" }, "right")).toBeNull();
+    expect(findDirectionalStop([], [], frames, { kind: "frame", id: "f3" }, "left")?.id).toBe("f2");
+    expect(findDirectionalStop([], [], frames, { kind: "frame", id: "f2" }, "left")?.id).toBe("f1");
+    expect(findDirectionalStop([], [], frames, { kind: "frame", id: "f1" }, "left")).toBeNull();
+  });
+
+  it("supports left/right stepping across vertical or stacked Excalidraw layers and Frame/Layer prefixes", () => {
+    const vertical = [
+      frame("l10", "Layer 10", 40, 1400),
+      frame("l2", "Layer 2", 40, 720),
+      frame("l1", "Layer 1", 40, 40),
+    ];
+    expect(orderBoardStops([], [], vertical).map((s) => s.id)).toEqual(["l1", "l2", "l10"]);
+    expect(findDirectionalStop([], [], vertical, { kind: "frame", id: "l1" }, "right")?.id).toBe("l2");
+    expect(findDirectionalStop([], [], vertical, { kind: "frame", id: "l2" }, "right")?.id).toBe("l10");
+    expect(findDirectionalStop([], [], vertical, { kind: "frame", id: "l10" }, "left")?.id).toBe("l2");
+    expect(findDirectionalStop([], [], vertical, { kind: "frame", id: "l1" }, "down")?.id).toBe("l2");
+    expect(findDirectionalStop([], [], vertical, { kind: "frame", id: "l2" }, "up")?.id).toBe("l1");
+
+    const stacked = [
+      frame("s1", "Frame 1", 0, 0),
+      frame("s2", "Frame 2", 0, 0),
+      frame("s3", "Frame 3", 0, 0),
+    ];
+    expect(findDirectionalStop([], [], stacked, { kind: "frame", id: "s1" }, "right")?.id).toBe("s2");
+    expect(findDirectionalStop([], [], stacked, { kind: "frame", id: "s2" }, "right")?.id).toBe("s3");
+    expect(findDirectionalStop([], [], stacked, { kind: "frame", id: "s3" }, "left")?.id).toBe("s2");
+  });
+
+  it("interleaves cards and Excalidraw frames while skipping card-grouping frames", () => {
+    const cards = [
+      card("c1", "01 · Overview", 40, 60),
+      card("c1b", "01b · Metrics", 40, 540),
+      card("c4", "04 · API Diff", 2680, 60),
+    ];
+    const edges = [edge("c1", "c1b")];
+    const groupFrame = frame("grp", "Overview group", 0, 0, 660, 1020);
+    const f2 = frame("f2", "02 · Architecture", 760, 60);
+    const f3 = frame("f3", "03 · Failure modes", 1720, 60);
+    const allFrames = [groupFrame, f2, f3, f2];
+
+    expect(excalidrawLayerFrames(cards, allFrames).map((f) => f.id)).toEqual(["f2", "f3"]);
+    expect(orderBoardStops(cards, edges, allFrames).map((s) => `${s.kind}:${s.id}`)).toEqual([
+      "card:c1",
+      "card:c1b",
+      "frame:f2",
+      "frame:f3",
+      "card:c4",
+    ]);
+
+    expect(findDirectionalStop(cards, edges, allFrames, { kind: "card", id: "c1" }, "right")).toMatchObject({
+      kind: "frame",
+      id: "f2",
+    });
+    expect(findDirectionalStop(cards, edges, allFrames, { kind: "frame", id: "f2" }, "right")).toMatchObject({
+      kind: "frame",
+      id: "f3",
+    });
+    expect(findDirectionalStop(cards, edges, allFrames, { kind: "frame", id: "f3" }, "right")).toMatchObject({
+      kind: "card",
+      id: "c4",
+    });
+    expect(findDirectionalStop(cards, edges, allFrames, { kind: "card", id: "c4" }, "left")).toMatchObject({
+      kind: "frame",
+      id: "f3",
+    });
+    // Stepping right from a manually selected card-grouping frame still glides spatially to the next stop.
+    expect(findDirectionalStop(cards, edges, allFrames, { kind: "frame", id: "grp" }, "right")).toMatchObject({
+      kind: "frame",
+      id: "f2",
+    });
   });
 });

@@ -270,7 +270,7 @@ export function CanvasStage({
         />
         <FrameLayer
           frames={agentFrames}
-          selected={null}
+          selected={sel.selectedFrame}
           editing={null}
           z={camera.z}
           onRename={sel.onRenameFrame}
