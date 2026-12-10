@@ -1,4 +1,4 @@
-import type { Card, Edge } from "../types";
+import type { Bounds, CanvasFrame, Card, Edge } from "../types";
 
 export interface OrderedCard {
   readonly card: Card;
@@ -23,20 +23,25 @@ interface TitleOrderKey {
   readonly suffix: string;
 }
 
-const LEADING_NUM_RE = /^(?:(?:step|part|section)\s+)?0*(\d+)([a-z])?(?=[\s·.:_-]|$)/i;
+const LEADING_NUM_RE = /^(?:(?:step|part|section|layer|frame|slide)\s+)?0*(\d+)([a-z])?(?=[\s·.:_-]|$)/i;
 /** Vertical tolerance (world px) for grouping cards into the same reading row. */
 const ROW_BAND_PX = 140;
 
-function titleOrderKey(card: Pick<Card, "id" | "title">): TitleOrderKey | null {
-  for (const raw of [card.title.trim(), card.id.trim()]) {
+interface SortableStop {
+  readonly id: string;
+  readonly title: string;
+  readonly bounds: Bounds;
+}
+
+function titleOrderKey(item: Pick<SortableStop, "id" | "title">): TitleOrderKey | null {
+  for (const raw of [item.title.trim(), item.id.trim()]) {
     const m = LEADING_NUM_RE.exec(raw);
     if (m && m[1]) return { num: Number(m[1]), suffix: (m[2] ?? "").toLowerCase() };
   }
   return null;
 }
 
-/** Natural reading comparator: explicit numeric prefixes first, then row-band top→bottom, left→right, then title/id. */
-export function compareCards(a: Card, b: Card): number {
+function compareSortable(a: SortableStop, b: SortableStop): number {
   const ka = titleOrderKey(a);
   const kb = titleOrderKey(b);
   if (ka && kb) {
@@ -45,12 +50,20 @@ export function compareCards(a: Card, b: Card): number {
   } else if (ka || kb) {
     return ka ? -1 : 1;
   }
-  const rowA = Math.round(a.frame.y / ROW_BAND_PX);
-  const rowB = Math.round(b.frame.y / ROW_BAND_PX);
+  const rowA = Math.round(a.bounds.y / ROW_BAND_PX);
+  const rowB = Math.round(b.bounds.y / ROW_BAND_PX);
   if (rowA !== rowB) return rowA - rowB;
-  if (a.frame.x !== b.frame.x) return a.frame.x - b.frame.x;
-  if (a.frame.y !== b.frame.y) return a.frame.y - b.frame.y;
+  if (a.bounds.x !== b.bounds.x) return a.bounds.x - b.bounds.x;
+  if (a.bounds.y !== b.bounds.y) return a.bounds.y - b.bounds.y;
   return a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+}
+
+/** Natural reading comparator: explicit numeric prefixes first, then row-band top→bottom, left→right, then title/id. */
+export function compareCards(a: Card, b: Card): number {
+  return compareSortable(
+    { id: a.id, title: a.title, bounds: a.frame },
+    { id: b.id, title: b.title, bounds: b.frame },
+  );
 }
 
 /**
@@ -108,7 +121,148 @@ const DIR_VEC: Readonly<Record<NavDirection, { readonly x: number; readonly y: n
   up: { x: 0, y: -1 },
 };
 
-const cardCenter = (c: Card) => ({ x: c.frame.x + c.frame.w / 2, y: c.frame.y + c.frame.h / 2 });
+const boundsCenterOf = (b: Bounds) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+
+const frameEnclosesCard = (frame: Bounds, card: Card): boolean => {
+  const c = boundsCenterOf(card.frame);
+  return c.x >= frame.x && c.x <= frame.x + frame.w && c.y >= frame.y && c.y <= frame.y + frame.h;
+};
+
+/** One keyboard-navigable stop on the canvas: either a card or an Excalidraw layer frame. */
+export type BoardNavStop =
+  | { readonly kind: "card"; readonly id: string; readonly title: string; readonly bounds: Bounds }
+  | { readonly kind: "frame"; readonly id: string; readonly title: string; readonly bounds: Bounds };
+
+/** Currently focused canvas stop for directional arrow-key stepping. */
+export interface ActiveNavStop {
+  readonly kind: "card" | "frame";
+  readonly id: string;
+}
+
+/**
+ * Excalidraw canvas frames that stand on their own as navigable layers (those that do not enclose any card).
+ * Card-grouping frames are skipped so stepping moves directly between the cards inside them.
+ */
+export function excalidrawLayerFrames(cards: readonly Card[], frames: readonly CanvasFrame[]): CanvasFrame[] {
+  const seen = new Set<string>();
+  const out: CanvasFrame[] = [];
+  for (const frame of frames) {
+    if (seen.has(frame.id)) continue;
+    seen.add(frame.id);
+    if (cards.some((card) => frameEnclosesCard(frame, card))) continue;
+    out.push(frame);
+  }
+  return out;
+}
+
+const cardToStop = (card: Card): BoardNavStop => ({
+  kind: "card",
+  id: card.id,
+  title: card.title,
+  bounds: card.frame,
+});
+
+const frameToStop = (frame: CanvasFrame): BoardNavStop => ({
+  kind: "frame",
+  id: frame.id,
+  title: frame.name,
+  bounds: { x: frame.x, y: frame.y, w: frame.w, h: frame.h },
+});
+
+/**
+ * Deterministic reading order across cards (preserving each card root's tree pre-order) and standalone Excalidraw
+ * layer frames, ordered by numeric prefix (`01 · …`, `Layer 1`, `Frame 1`) then top→bottom, left→right.
+ */
+export function orderBoardStops(
+  cards: readonly Card[],
+  edges: readonly Edge[],
+  frames: readonly CanvasFrame[],
+): BoardNavStop[] {
+  const ordered = orderCards(cards, edges);
+  const layerFrames = excalidrawLayerFrames(cards, frames);
+  if (layerFrames.length === 0) return ordered.map((entry) => cardToStop(entry.card));
+
+  const units: Array<{ readonly anchor: BoardNavStop; readonly stops: BoardNavStop[] }> = [];
+  for (const entry of ordered) {
+    const stop = cardToStop(entry.card);
+    if (entry.depth === 0 || units.length === 0) {
+      units.push({ anchor: stop, stops: [stop] });
+    } else {
+      units[units.length - 1]!.stops.push(stop);
+    }
+  }
+  for (const frame of layerFrames) {
+    const stop = frameToStop(frame);
+    units.push({ anchor: stop, stops: [stop] });
+  }
+  units.sort((a, b) => compareSortable(a.anchor, b.anchor));
+  return units.flatMap((unit) => unit.stops);
+}
+
+/**
+ * Spatial + reading-order directional stepping across both cards and Excalidraw layer frames for Arrow keys.
+ * Picks the best-aligned stop in `dir` (boosting direct card parent/child links), and falls back to reading-order
+ * `prev`/`next` on `left`/`right` so vertical, wrapped, or stacked Excalidraw layers stay effortless to step through.
+ */
+export function findDirectionalStop(
+  cards: readonly Card[],
+  edges: readonly Edge[],
+  frames: readonly CanvasFrame[],
+  active: ActiveNavStop | null,
+  dir: NavDirection,
+): BoardNavStop | null {
+  const stops = orderBoardStops(cards, edges, frames);
+  if (stops.length === 0) return null;
+
+  const activeIdx = active ? stops.findIndex((s) => s.kind === active.kind && s.id === active.id) : -1;
+  let from: BoardNavStop | null = activeIdx >= 0 ? (stops[activeIdx] ?? null) : null;
+  if (!from && active?.kind === "frame") {
+    const manualFrame = frames.find((f) => f.id === active.id);
+    if (manualFrame) from = frameToStop(manualFrame);
+  }
+  if (!from) {
+    return dir === "left" || dir === "up" ? (stops.at(-1) ?? null) : (stops[0] ?? null);
+  }
+
+  const origin = boundsCenterOf(from.bounds);
+  const vec = DIR_VEC[dir];
+  const directLinks = new Set<string>();
+  let cardNav: CardNeighborhood | null = null;
+  if (from.kind === "card") {
+    cardNav = cardNeighborhood(orderCards(cards, edges), from.id);
+    if (cardNav.parent) directLinks.add(cardNav.parent.card.id);
+    for (const child of cardNav.children) directLinks.add(child.card.id);
+  }
+
+  let best: BoardNavStop | null = null;
+  let bestScore = Infinity;
+
+  for (const other of stops) {
+    if (other.kind === from.kind && other.id === from.id) continue;
+    const c = boundsCenterOf(other.bounds);
+    const dx = c.x - origin.x;
+    const dy = c.y - origin.y;
+    const along = dx * vec.x + dy * vec.y;
+    if (along <= 16) continue;
+    const perp = Math.abs(dx * -vec.y + dy * vec.x);
+    let score = along + perp * 2.2;
+    if (other.kind === "card" && directLinks.has(other.id)) score *= 0.65;
+    if (score < bestScore) {
+      bestScore = score;
+      best = other;
+    }
+  }
+
+  if (best) return best;
+  if (activeIdx >= 0) {
+    if (dir === "right") return stops[activeIdx + 1] ?? null;
+    if (dir === "left") return stops[activeIdx - 1] ?? null;
+    if (dir === "up" && cardNav?.parent) return cardToStop(cardNav.parent.card);
+    if (dir === "down" && cardNav?.children[0]) return cardToStop(cardNav.children[0].card);
+    return null;
+  }
+  return dir === "left" || dir === "up" ? (stops.at(-1) ?? null) : (stops[0] ?? null);
+}
 
 /**
  * Spatial + tree-aware directional card stepping for WASD and Arrow keys.
@@ -121,45 +275,8 @@ export function findDirectionalCard(
   activeId: string | null,
   dir: NavDirection,
 ): Card | null {
-  if (cards.length === 0) return null;
-  const ordered = orderCards(cards, edges);
-  const nav = cardNeighborhood(ordered, activeId);
-  if (!nav.current) {
-    return dir === "left" || dir === "up" ? (ordered.at(-1)?.card ?? null) : (ordered[0]?.card ?? null);
-  }
-
-  const from = nav.current.card;
-  const origin = cardCenter(from);
-  const vec = DIR_VEC[dir];
-  const directLinks = new Set<string>();
-  if (nav.parent) directLinks.add(nav.parent.card.id);
-  for (const child of nav.children) directLinks.add(child.card.id);
-
-  let best: Card | null = null;
-  let bestScore = Infinity;
-
-  for (const other of cards) {
-    if (other.id === from.id) continue;
-    const c = cardCenter(other);
-    const dx = c.x - origin.x;
-    const dy = c.y - origin.y;
-    const along = dx * vec.x + dy * vec.y;
-    if (along <= 16) continue;
-    const perp = Math.abs(dx * -vec.y + dy * vec.x);
-    let score = along + perp * 2.2;
-    if (directLinks.has(other.id)) score *= 0.65;
-    if (score < bestScore) {
-      bestScore = score;
-      best = other;
-    }
-  }
-
-  if (best) return best;
-  if (dir === "right") return nav.next?.card ?? null;
-  if (dir === "left") return nav.prev?.card ?? null;
-  if (dir === "up") return nav.parent?.card ?? null;
-  if (dir === "down") return nav.children[0]?.card ?? null;
-  return null;
+  const hit = findDirectionalStop(cards, edges, [], activeId ? { kind: "card", id: activeId } : null, dir);
+  return hit?.kind === "card" ? (cards.find((c) => c.id === hit.id) ?? null) : null;
 }
 
 /** Active card plus its direct tree parent and children, used for focus dimming. */

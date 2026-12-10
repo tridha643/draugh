@@ -1,4 +1,5 @@
 import type { DialogMode } from "../components/GenerateDialog";
+import { primitiveFrames, primitiveToInk } from "../engine/agentCanvas";
 import type { Camera } from "../engine/camera";
 import { unionBounds } from "../engine/camera";
 import type { FrameClock } from "../engine/frameBatch";
@@ -257,9 +258,19 @@ export function boardBounds(board: Board): Bounds | null {
     const position = mark.status === "resolved" ? null : notePosition(mark, targets);
     return position ? [{ ...position, ...noteSizeOf(mark.note) }] : [];
   });
+  const primitives = board.primitives ?? NO_PRIMITIVES;
+  const agentBounds: Bounds[] = [
+    ...primitiveFrames(primitives),
+    ...primitives.flatMap((primitive) => {
+      const ink = primitiveToInk(primitive);
+      return ink ? [shapeBounds(ink)] : [];
+    }),
+  ];
   return unionBounds([
     ...board.cards.map((card) => card.frame),
+    ...board.frames,
     ...board.ink.map(shapeBounds),
+    ...agentBounds,
     ...notes,
   ]);
 }

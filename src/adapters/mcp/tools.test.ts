@@ -51,6 +51,8 @@ describe("adapters/mcp/tools TOOLS", () => {
     for (const phrase of [
       "Start with board_snapshot",
       "Call get_design_guide once per session",
+      "favor Excalidraw diagrams in numbered grouping frames via mutate_canvas",
+      "focus_viewport",
       "keep a board <= 6",
       "passing baseVersion from read_card and an idempotencyKey",
       "Check userFeedback[] on every write response",

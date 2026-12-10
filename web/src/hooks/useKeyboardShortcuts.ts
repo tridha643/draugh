@@ -1,13 +1,14 @@
 import { useEffect, useRef } from "react";
 import { TOOL_KEYS } from "../components/CollapsibleDock";
+import { primitiveFrames } from "../engine/agentCanvas";
 import { resetZoom, zoomStep } from "../engine/camera";
-import { findDirectionalCard } from "../engine/cardOrder";
+import { findDirectionalStop } from "../engine/cardOrder";
 import { historyShortcut, zoomShortcut } from "../engine/interaction";
 import { NUDGE_STEP, NUDGE_STEP_SHIFT, type ReorderDirection } from "../engine/rigging";
 import { navShortcut, type NavShortcut } from "../engine/shortcuts";
 import type { Tool } from "../types";
 import type { useBoardState } from "../useBoardState";
-import { ARROW_KEYS, isEditableTarget, type Drawer } from "./canvasHelpers";
+import { ARROW_KEYS, isEditableTarget, NO_PRIMITIVES, type Drawer } from "./canvasHelpers";
 import type { Gesture } from "./gestureTypes";
 import type { BoardChromeController } from "./useBoardChrome";
 import type { CameraController } from "./useCameraController";
@@ -23,6 +24,7 @@ export interface UseKeyboardShortcutsOptions {
   readonly gestureRef: React.RefObject<Gesture | null>;
   readonly abortGestureRef: React.RefObject<() => boolean>;
   readonly focusCardRef: React.RefObject<(cardId: string) => void>;
+  readonly focusFrameRef: React.RefObject<(frameId: string) => void>;
   readonly chrome: BoardChromeController;
   readonly cameraController: CameraController;
   readonly selectionState: SelectionController;
@@ -47,8 +49,12 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
     /** Runs a navigation shortcut; false when it had nothing to act on, so the key falls through. */
     const runNavShortcut = (nav: NavShortcut, event: KeyboardEvent): boolean => {
       const ctx = optionsRef.current;
-      const { selection: cardIds, inkSelection: inkIds, engaged: engagedId } =
-        ctx.selectionState.selectionRef.current;
+      const {
+        selection: cardIds,
+        inkSelection: inkIds,
+        selectedFrame,
+        engaged: engagedId,
+      } = ctx.selectionState.selectionRef.current;
 
       if (nav === "escape") {
         ctx.chrome.setPopover(null);
@@ -75,10 +81,21 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       } else {
         if (inkIds.size > 0) return false;
         const present = ctx.stateRef.current.present();
-        const activeId = engagedId ?? (cardIds.size === 1 ? ([...cardIds][0] ?? null) : null);
-        const target = findDirectionalCard(present.cards, present.edges, activeId, nav);
+        const activeCardId = engagedId ?? (cardIds.size === 1 ? ([...cardIds][0] ?? null) : null);
+        const active =
+          activeCardId !== null
+            ? ({ kind: "card", id: activeCardId } as const)
+            : selectedFrame !== null
+              ? ({ kind: "frame", id: selectedFrame } as const)
+              : null;
+        const allFrames = [
+          ...present.frames,
+          ...primitiveFrames(present.primitives ?? NO_PRIMITIVES),
+        ];
+        const target = findDirectionalStop(present.cards, present.edges, allFrames, active, nav);
         if (!target) return false;
-        ctx.focusCardRef.current(target.id);
+        if (target.kind === "card") ctx.focusCardRef.current(target.id);
+        else ctx.focusFrameRef.current(target.id);
       }
       event.preventDefault();
       return true;

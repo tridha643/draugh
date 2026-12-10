@@ -1023,78 +1023,80 @@ export const DESIGN_GUIDE_MARKDOWN = `# draugh — design guide for agents
 ${UNTRUSTED_CONTENT_FENCE}
 
 You are drawing to a persistent spatial visual workspace the user keeps open in a browser.
-Your cards appear live on a git-versioned infinite canvas, grouped into projects and boards.
-Read this once before your first publish.
+Your Excalidraw layers and cards appear live on a git-versioned infinite canvas, grouped into
+projects and boards. Read this once before your first publish.
+
+## Excalidraw-first design (start here)
+
+**Favor Excalidraw-style canvas designs (\`mutate_canvas\`) first.** Excalidraw enforces simplicity:
+fewer boxes, shorter labels, clear arrows, zero CSS boilerplate, and every shape stays editable by
+the human on the canvas.
+
+- **Default to Excalidraw frames** for architecture maps, system/data flows, state machines,
+  sequence diagrams, decision trees, wireframes, and spatial walkthroughs.
+- **Wrap each diagram/step in a numbered grouping frame (\`upsertFrames\`)** — e.g.
+  \`01 · Request flow\`, \`02 · Retry states\`, \`03 · Storage\`. Each non-card-wrapping frame acts as
+  an Excalidraw card/layer the human steps back and forward across with their existing arrow keys
+  (\`←\` \`→\` \`↑\` \`↓\`) alongside cards, or jumps to via \`⌘K\`.
+- **Viewport-sized layers (roughly 4:3):** standard \`800×560\` (\`960×640\` wide, \`600×440\` close-up),
+  \`>= 40px\` inner padding, \`120px\` gutters between frames. Aim for **4–8 nodes per frame**; split
+  10+ node systems into numbered frames instead of one cramped map.
+- **Generous sizing & legible text:** boxes \`>= 160×64\` (prefer \`200×72\` rects, \`180×100\` diamonds,
+  \`160×72\` ellipses) with \`80–120px\` gaps. Text \`size >= 16\` for nodes, \`20–24\` for titles, \`14\`
+  sparingly for arrow captions (never \`< 14\`). Default \`fontFamily: "excalidraw"\`; \`"mono"\` for
+  paths/ids; \`"sans"\` for quiet labels. Keep labels to 1–4 words; center inside a box at
+  \`x ≈ cx - text.length * size * 0.28\`, \`y ≈ cy + size * 0.35\`.
+- **Z-order (back to front):** \`upsertFrames\` -> low-opacity background zones (\`opacity: 0.25–0.35\`,
+  \`fillStyle: "solid"\`) -> nodes & labels -> bound arrows (\`startBinding\`/\`endBinding\`) -> callouts.
+- **Palette-safe semantic colors** (Draugh renders \`"solid"\` as a 20% wash so mid-tones read on
+  Light, Cream Peach, Black, and Night): \`#2f3cff\` cobalt (default/structure), \`#4a9eed\` blue
+  (inputs), \`#1fa996\` teal (storage/state), \`#22c55e\` green (outputs/ok), \`#f59e0b\` amber
+  (decisions/external), \`#8b5cf6\` purple (workers/middleware). Never use human crimson (\`#f43f5e\` /
+  \`#d62839\`), near-black \`#1e1e1e\`, or pure white \`#ffffff\`.
+- **Frame the camera:** call \`focus_viewport({ bounds: { x, y, w, h } })\` on the new frame so the
+  camera glides straight to it.
+- **Avoid:** custom \`html\` cards when a 6-box Excalidraw frame tells the story cleaner; unframed
+  multi-step canvas diagrams (not arrow-key stops); crossing arrows; sentences on short arrows.
+- **Use a card when it fits better:** \`diff\` (patches), \`code\` (excerpts), \`terminal\` (logs),
+  \`json\` (payloads), \`trace\` (agent runs), \`image\` (screenshots), \`md\` (short plans/tables), and
+  \`html\` only for interactive widgets, \`<video>\`, rich charts, or \`issues\`/\`slides\` kits.
 
 ## Cards and kinds
 
-A **board** holds spatial **cards**, lineage edges, Excalidraw canvas shapes, grouping frames,
-and human red-pen marks. Each card has one primary \`kind\`:
+A **board** holds Excalidraw canvas layers (frames + shapes), spatial **cards**, lineage edges,
+and human red-pen marks. Default to Excalidraw frames (\`mutate_canvas\`) for diagrams and sketches;
+for cards, pick one \`kind\`:
 
-- **\`html\`** — arbitrary markup you write, rendered in a sandboxed iframe (the rest of this
-  guide is the contract for it). Reach for it for diagrams, UI sketches, data viz, interactive
-  tools, video embeds — anything you draw. For an issue/PR/CI tree, status board, or stepped
-  deck, opt into a kit (\`kits: ["issues"]\` or \`["slides"]\`, see Kits below).
-- **\`md\`** — prose you hand over as _text_; the server renders it with consistent typography
-  (headings, lists, tables, links, syntax-highlighted fenced code blocks via \`@pierre/highlights\` —
-  tag the fence with a language, e.g. \` \`\`\`ts \`, and inline \` \`\`\`mermaid \` diagrams rendered to
-  Pele SVG). Reach for it for explanations, plans, and tradeoff write-ups — anything you'd
-  otherwise hand-format in html. Markdown image syntax works too: \`![caption](/a/<id>)\` embeds
-  an uploaded image (see Uploads below) inline, so one markdown card can interleave prose, tables,
-  code, diagrams, and pictures. Raw HTML in markdown is dropped — reach for an \`html\` card when
-  you need live markup (interactivity, vector graphics, custom layout).
-- **\`diff\`** — a unified or git patch you hand over as _data_; the server renders it natively
-  through \`@pierre/diffs\` as a syntax-highlighted code review. Reach for it to show a changeset
-  or review code, not to draw. No patch handy? Send JSON
-  \`{ "files": [{ "filename", "before", "after", "language"? }] }\` and the server diffs each pair.
-  Pass \`meta: { diffLayout: "split" }\` for side-by-side before/after (good for refactors);
-  \`unified\` is the default.
-- **\`code\`** — source code as plain text, highlighted by \`@pierre/highlights\` under a header
-  with the filename, \`:start-end\` range, language, and a Copy button. Pass
-  \`meta: { language?, filename?, lineStart? }\` (\`language\` is inferred from the filename when
-  omitted; \`lineStart\` keeps an excerpt's real line numbers, default 1). Reach for it to show an
-  excerpt or a whole file, not a change (that's \`diff\`).
-- **\`terminal\`** — raw command output, ANSI SGR colors and styles included (\`\\x1b[31m\`...);
-  carriage-return progress lines collapse to their final state. Rendered in dark terminal chrome
-  titled with the card title. Optional \`meta: { cols }\` wraps output at that many columns.
-- **\`json\`** — any JSON value, rendered as a collapsible tree with key/item counts, typed
-  value colors, and Expand all / Collapse all. Invalid JSON shows as raw text with a notice.
-- **\`image\`** — an uploaded image (JSON \`{ url: "/a/<id>", alt, caption? }\`), rendered natively
-  on the canvas with an optional caption below and a link to open the full asset. Reach for it to
-  show a screenshot or a generated picture.
-- **\`x-post\`** — hydrated X posts, X Articles, or threads created by \`ingest_x_posts\`.
+- **\`html\`** — sandboxed iframe markup (see HTML contract). Reserve for interactive tools, rich
+  charts/tables, video embeds, or opt-in kits (\`kits: ["issues"]\` or \`["slides"]\`).
+- **\`md\`** — prose as _text_; server-rendered with typography, tables, \`@pierre/highlights\` fenced
+  code (\` \`\`\`ts \`), inline \` \`\`\`mermaid \` (Pele SVG), and uploaded images (\`![caption](/a/<id>)\`).
+  Raw HTML is dropped. Use for short plans and tradeoff write-ups.
+- **\`diff\`** — unified/git patch as _data_, rendered via \`@pierre/diffs\`, or JSON
+  \`{ "files": [{ "filename", "before", "after", "language"? }] }\`. Pass \`meta: { diffLayout: "split" }\`
+  for side-by-side (\`unified\` default).
+- **\`code\`** — highlighted source excerpt with filename, \`:start-end\`, language, and Copy button.
+  Pass \`meta: { language?, filename?, lineStart? }\`.
+- **\`terminal\`** — ANSI SGR command output (CR progress collapses). Optional \`meta: { cols }\`.
+- **\`json\`** — collapsible typed JSON tree with Expand/Collapse all.
+- **\`image\`** — uploaded asset JSON \`{ url: "/a/<id>", alt, caption? }\`.
+- **\`x-post\`** — hydrated X posts, Articles, or threads from \`ingest_x_posts\`.
 - **\`trace\`** — an agent run you hand over as _data_: JSON \`{ title?, steps, assetUrl? }\`, rendered
-  natively as expandable step rows with status dots, a step count, and a Download action. Each step is
-  \`{ kind: "prompt" | "message" | "reasoning" | "tool", title, detail?, status?: "ok" | "error" |
-  "running", tool?, timestamp?, durationMs?, cardId? }\` (title <= 240 chars, detail <= 4000, at most
-  2000 steps kept inline). \`assetUrl\` points at the full JSON / JSONL trace: an \`https://\` URL or
-  an uploaded \`/a/<id>\` (see Uploads below). Reach for it to show what a run did, not to draw.
+  as expandable step rows + Download. Step: \`{ kind: "prompt" | "message" | "reasoning" | "tool",
+  title, detail?, status?: "ok" | "error" | "running", tool?, timestamp?, durationMs?, cardId? }\`
+  (title <= 240, detail <= 4000, <= 2000 inline). \`assetUrl\` is \`https://\` or \`/a/<id>\`.
 - **\`shader\`** — GLSL shader source.
 
-Omit \`frame\` on a new card: the server places it (see Card layout) and sizes its height to its
-content inside the kind's envelope (\`md\` 560px wide, 140–880px tall; \`diff\` 680px wide,
-140–760px tall; \`html\` 640px wide, 160–1400px tall; \`code\` 640px wide, 96–900px tall;
-\`terminal\` 680px wide, 96–760px tall; \`json\` 560px wide, 96–880px tall; \`trace\` 520px wide,
-120–720px tall; \`x-post\` 440px wide; \`image\` longest side <= 560px).
+Omit \`frame\` on new cards: the server places and auto-sizes them (\`md\` 560×140–880; \`diff\`
+680×140–760; \`html\` 640×160–1400; \`code\` 640×96–900; \`terminal\` 680×96–760; \`json\` 560×96–880;
+\`trace\` 520×120–720; \`x-post\` 440w; \`image\` <= 560).
 
 ### Mermaid layout tips
 
-Mermaid diagrams inside \`md\` cards (\` \`\`\`mermaid \` fences) render server-side via Pele inside the
-same card column as everything else, so huge left-to-right canvases are scaled down until the
-text is tiny. Optimize for the card first:
-
-- Default to \`flowchart TD\` or \`flowchart TB\`. Use \`LR\` only for short, truly linear flows
-  with a handful of columns.
-- Split whole-system architecture maps into multiple diagrams/cards: context, data flow,
-  deploy/runtime, and ownership are usually easier to read separately.
-- Keep node labels short; put explanation in prose above or below the diagram. Use \`<br/>\` in
-  labels when a name needs wrapping.
-- Use \`subgraph\` blocks to group layers vertically rather than stretching one row across the
-  card.
-- Pele themes the diagram automatically across all four Draugh palettes (light, peach, black,
-  night) — **don't set your own colors**.
-
-Prefer this shape:
+Mermaid inside \`md\` (\` \`\`\`mermaid \`) renders via Pele in the card column, so wide \`LR\` graphs shrink
+until unreadable: default to \`flowchart TD\`/\`TB\`, split large maps across diagrams/cards, keep
+labels short (\`<br/>\` to wrap), group layers with \`subgraph\`, and **never set custom colors** (Pele
+themes across all four Draugh palettes (light, peach, black, night)):
 
 \`\`\`mermaid
 flowchart TD
@@ -1104,17 +1106,12 @@ flowchart TD
   end
   subgraph Backend[Backend]
     API[API<br/>oRPC]
-    Ingest[Ingest pipeline]
     DB[(Postgres)]
   end
   Dashboard --> API
   Agent --> API
-  API --> Ingest
-  Ingest --> DB
+  API --> DB
 \`\`\`
-
-Avoid one-screen maps that put every package/service in a single \`flowchart LR\` row; they will
-fit the width by shrinking the text.
 
 ## Uploads (images, videos, traces, and files)
 
@@ -1196,36 +1193,17 @@ changes to glide the human's camera to what changed.
 
 ## HTML contract
 
-An \`html\` card is a blank canvas — invent the visualization the idea deserves.
-Custom SVG, bespoke layouts, small interactions, animation, an unusual way to
-show a relationship: all fair game, and more useful than a safe diagram. The
-contract below is a short list of hard constraints (sandboxing, sizing) plus
-helpers — the kit and theme tokens — that exist to remove busywork and
-guarantee legibility in every palette, **not** to push every card toward one
-look. Reach for them when they fit; hand-roll freely when your idea is better
-served another way. The constraints keep it readable; what you draw inside them
-is yours.
+Use \`html\` cards when Excalidraw cannot express the visual (interactive widgets, rich charts/tables,
+video, or opt-in kits). Hard constraints:
 
-- Send a **body fragment only** — no \`<!doctype>\`, \`<html>\`, \`<head>\`, or \`<body>\`.
-  The server wraps your fragment in a themed, sandboxed document. (Full HTML documents are also
-  supported when uploading an external visual as-is.)
-- The default card column is **640px wide** (widen \`frame.w\` when a visual genuinely needs more
-  room). Content sizes its own height automatically when \`frame.h\` is omitted.
-- \`<style>\` and \`<script>\` tags are allowed. Scripts run inside a sandboxed
-  iframe (\`sandbox="allow-scripts"\`, no \`allow-same-origin\`) with no access to the host page.
-- **Keep content in normal flow.** The frame measures your content's height from
-  the document box, so anything taken out of flow is invisible to the sizer and
-  can leave the card clipped — or frozen at the wrong height after load.
-  - Never use \`position: fixed\`.
-  - Never use \`vh\` / \`dvh\` / \`svh\` heights on auto-sized cards (they feed back into the card's
-    own height; pass an explicit \`frame.h\` with \`heightMode: "fixed"\` if you need a fixed viewport).
-  - Don't stack \`position: absolute\` layers over a fixed-\`height\`/\`min-height\`
-    box (the usual cross-fade-deck mistake): the overlay grows \`scrollHeight\` but
-    not the measured box, so the frame won't follow it.
-  - To **overlap** elements (e.g. a cross-fading slide deck), grid-stack them in
-    normal flow instead — \`display: grid\` on the container, \`grid-area: 1 / 1\` on
-    each child: they overlap, but the container still sizes to the tallest child.
-    (The \`slides\` kit does exactly this — reach for it before hand-rolling a deck.)
+- Send a **body fragment only** (no \`<!doctype>\`, \`<html>\`, \`<head>\`, \`<body>\`; full docs also
+  work for external uploads). Default column is **640px wide**; height auto-fits when \`frame.h\` is
+  omitted.
+- \`<style>\` and \`<script>\` run inside \`sandbox="allow-scripts"\` (no \`allow-same-origin\`).
+- **Keep content in normal flow** so the sizer measures true height: never use \`position: fixed\`,
+  \`vh\`/\`dvh\`/\`svh\` on auto-sized cards (use \`frame.h\` + \`heightMode: "fixed"\` if needed), or
+  \`position: absolute\` slide stacks. Overlap elements with \`display: grid\` + \`grid-area: 1 / 1\`
+  (or use the \`slides\` kit).
 
 ## Built-in kit — a head start, not a straitjacket
 
@@ -1357,26 +1335,30 @@ A board is read at a glance. Count the cards in \`board_snapshot\` before every 
 - Budget: open a board with 1–3 cards. Keep a board at <= 6 cards. At 7, stop adding: the next
   create is paired with a revise, a merge, or a move to a new board.
 - Show, don't essay (visual-first compression): stay within the card budget by condensing
-  information into visual aids rather than packing walls of text into fewer cards. Prefer
-  Excalidraw flows on the canvas (\`mutate_canvas\`), compact HTML diagrams/comparison grids/KPI
-  strips, Mermaid charts, or tight tables (<= 5 columns) over prose paragraphs. One clear visual
-  replaces three text cards; keep written text to crisp headlines, short labels, and 1–2 line
-  takeaways.
-- Answer first: card 01 carries the conclusion or overview and stands alone. Every later card
-  holds something the human will mark up separately.
+  information into simple Excalidraw canvas layers rather than packing walls of text or bloated
+  HTML into cards. Default to numbered Excalidraw frames on the canvas (\`mutate_canvas\` with
+  \`upsertFrames\` + \`upsertShapes\` — navigable back and forward with \`←\` \`→\` \`↑\` \`↓\`), and use
+  compact HTML/Mermaid/tables (<= 5 columns) only when a card artifact fits better. One clear
+  Excalidraw layer replaces three text cards; keep written text to crisp headlines, short labels,
+  and 1–2 line takeaways.
+- Answer first: layer or card \`01\` carries the conclusion or overview and stands alone. Every later
+  frame or card holds something the human will step through or mark up separately.
 - Pick the lightest move that works, in this order:
-  1. Revise: the change corrects, extends, or answers a mark on an existing card -> \`write_card\`
-     on that card with \`baseVersion\`. History keeps the old version.
-  2. Merge: points share one subject, or each would run under ~15 lines -> one card with
+  1. Revise: the change corrects, extends, or answers a mark on an existing card or Excalidraw
+     frame -> \`write_card\` (with \`baseVersion\`) or \`mutate_canvas\` (\`patchShapes\` / \`upsertShapes\`).
+     History keeps the old version.
+  2. Draw (Excalidraw-first default): the content is a diagram, flow, architecture sketch, state
+     machine, wireframe, grouping, label, or cross-card relationship -> \`mutate_canvas\` shapes,
+     bound arrows, text, and a numbered grouping frame (\`upsertFrames\`) so it works as a
+     keyboard-navigable layer. A caption of <= 2 sentences is canvas text.
+  3. Merge: written points share one subject, or each would run under ~15 lines -> one card with
      sections. Cards the human always reads together are one card.
-  3. Draw: the content is a relationship, flow, grouping, label, or callout between things
-     already on the board -> \`mutate_canvas\` shapes, arrows, text, or a frame. A caption of <= 2
-     sentences is canvas text.
   4. Fork: the human asked to compare alternatives -> \`fork_card\`, 2–3 variants at most.
-  5. New card: a distinct artifact the human reviews on its own (a design, a diff, a spec
-     section), and the board stays <= 6. Give it a parent edge (see Card layout).
+  5. New card: a distinct non-diagram artifact the human reviews on its own (a diff, code excerpt,
+     interactive HTML widget, spec section), and the board stays <= 6. Give it a parent edge (see
+     Card layout).
   6. New board: a separate topic, or a breakdown past the budget -> \`create_board\` with one
-     overview card, plus a one-line canvas text pointer on the original board.
+     overview layer or card, plus a one-line canvas text pointer on the original board.
 - Depth on request: appendices, exhaustive option lists, per-file breakdowns, and raw data wait
   until the human asks. Offer them in one closing line on the overview card ("Deeper: rollout
   plan, per-endpoint latency"). When the human asks for a full breakdown, the budget rises to 10
@@ -1410,42 +1392,23 @@ card it explains. You decide the tree; the server decides the pixels.
 Pass \`frame: { x, y }\` only for a layout the tree can't express: read \`board_snapshot\` first and
 keep 120px gutters. Connect a fan-out with \`routing: "elbow"\` so its edges share one trunk.
 
-## Freeform Excalidraw canvas drawing (beyond HTML / Markdown)
+## Freeform Excalidraw canvas drawing (schema & primitives)
 
-Not everything belongs inside an HTML or Markdown card. Whenever a spatial diagram, state
-machine, architecture sketch, decision flow, callout, or cross-card annotation reads clearer
-directly on the infinite canvas, draw with Draugh's built-in Excalidraw primitives:
+Reference for \`mutate_canvas\` (\`PATCH /v1/board/canvas\`, editable by humans; use \`canvas_draw\` only
+for temporary cobalt overlays you clear with \`action: "clear"\`):
 
-- Prefer \`mutate_canvas\` (\`PATCH /v1/board/canvas\`) for editable diagrams: humans can select,
-  drag, resize, and refine your shapes, and bound arrows stay glued when cards or shapes move.
-  Use \`canvas_draw\` (\`POST /v1/canvas/primitives\`) only for temporary cobalt overlays you plan to
-  clear in one call (\`action: "clear"\`).
-- Primitives in \`mutate_canvas.upsertShapes\`:
-  - Boxes & nodes: \`rect\`, \`diamond\` (decisions), \`ellipse\` (start/end/stores) spanning
-    \`{ id?, kind, x1, y1, x2, y2 }\`.
-  - Connectors: \`line\` and \`arrow\` spanning \`{ id?, kind, x1, y1, x2, y2 }\` with \`routing\`
-    (\`"straight" | "curved" | "elbow"\`), optional \`curve { x, y }\`, and \`strokeStyle\`
-    (\`"sketchy"\` for Excalidraw roughjs hand-drawn look or \`"smooth"\` for crisp vectors).
-  - Text labels: \`{ id?, kind: "text", x, y, text, size, fontFamily? }\` (16px for node labels,
-    20px for headers; non-empty text boxes are also magnetic arrow snap targets). \`fontFamily\`:
-    \`"excalidraw" | "sans" | "mono"\` (default \`"excalidraw"\`, the hand-drawn Excalifont; \`"sans"\`
-    for calm UI labels, \`"mono"\` for code, ids, and paths). \`canvas_draw\` text primitives take
-    the same \`fontFamily\`.
-  - Freehand strokes: \`{ id?, kind: "stroke", points: [[x, y, pressure], ...], size }\`.
-  - Grouping frames: \`upsertFrames [{ id?, name, x, y, w, h }]\` to wrap a canvas diagram or
-    cluster of cards cleanly.
-- Magnetic bindings: attach \`startBinding\` / \`endBinding\`
-  \`{ targetKind: "card" | "shape" | "frame", targetId, anchor: "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" }\`
-  on arrows/lines. The server snaps endpoints to the exact port and keeps them attached as
-  targets move.
-- Styling & color discipline: \`fillStyle\` (\`"none" | "hachure" | "cross-hatch" | "solid"\`),
-  \`strokeWidth\`, \`opacity\`, \`rotation\`. Agent drawings default to cobalt \`#2f3cff\`; human
-  crimson (\`#f43f5e\` / \`#d62839\`) is reserved.
-- Spatial hygiene: call \`read_annotations\` first to inspect existing cards, frames, and shapes so
-  drawings never collide with cards. Size node boxes generously (e.g. 220x72 rects, 180x100
-  diamonds) with 80–120px gaps, keep flow left-to-right or top-to-bottom without crossing arrows,
-  and refine iteratively via \`patchShapes\` (\`dx\`/\`dy\`, field updates, or \`cardId\`) and
-  \`deleteShapeIds\`.
+- \`upsertFrames\`: \`[{ id?, name, x, y, w, h }]\` — numbered layer frames (\`01 · …\`, \`02 · …\`)
+  that become \`←\` \`→\` \`↑\` \`↓\` and \`⌘K\` stops.
+- \`upsertShapes\`:
+  - \`rect\` / \`diamond\` / \`ellipse\`: \`{ id?, kind, x1, y1, x2, y2, fillStyle?, color?, strokeWidth?, opacity?, rotation? }\`.
+  - \`line\` / \`arrow\`: \`{ id?, kind, x1, y1, x2, y2, routing?, curve?, strokeStyle?, startBinding?, endBinding? }\`
+    (\`routing\`: \`straight | curved | elbow\`; \`strokeStyle\`: \`sketchy | smooth\`; bindings:
+    \`{ targetKind: "card" | "shape" | "frame", targetId, anchor: "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" }\`).
+  - \`text\`: \`{ id?, kind: "text", x, y, text, size, fontFamily? }\` (\`excalidraw | sans | mono\`,
+    default \`excalidraw\`; non-empty text boxes are arrow snap targets).
+  - \`stroke\`: \`{ id?, kind: "stroke", points: [[x, y, pressure], ...], size }\`.
+- Refine iteratively with \`read_annotations\` (avoid card collisions), \`patchShapes\` (\`dx\`/\`dy\`,
+  field updates, \`cardId\`), \`patchFrames\`, and \`deleteShapeIds\`.
 
 ## Agent notes, callouts, and highlights (no pixel math)
 

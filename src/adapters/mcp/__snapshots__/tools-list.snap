@@ -2,7 +2,7 @@
   {
     "name": "get_design_guide",
     "title": "Get design guide",
-    "description": "Fetch the authoring, board layout, and Excalidraw canvas drawing guide: Sideshow HTML contract, built-in SVG/form kit, opt-in kits ('issues', 'slides'), semantic palette tokens across all 4 live palettes, Mermaid layout tips, card budget, deterministic tree-layout guidelines, and freeform canvas primitives (mutate_canvas shapes, bound arrows, text, frames). Call this once before authoring HTML cards, laying out a multi-card board, or drawing diagrams on the canvas.",
+    "description": "Fetch the Excalidraw-first authoring, board layout, and card design guide: Excalidraw simplicity rules and numbered keyboard-navigable canvas frames (mutate_canvas shapes, bound arrows, text, frames), card budget, deterministic tree layout, Sideshow HTML contract, built-in SVG/form kit, opt-in kits ('issues', 'slides'), semantic palette tokens across all 4 live palettes, and Mermaid layout tips. Call this once before drawing diagrams on the canvas, authoring cards, or laying out a board.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false
@@ -2247,7 +2247,7 @@
             "additionalProperties": false
           },
           "maxItems": 200,
-          "description": "Named grouping frames {id?, name, x, y, w, h} to create or replace (omit id for a new fr-<n>)."
+          "description": "Named layer/grouping frames {id?, name, x, y, w, h} to create or replace (omit id for a new fr-<n>). Numbered Excalidraw frames (e.g. '01 · Flow') act as keyboard-navigable layers the human steps through with arrow keys."
         },
         "patchFrames": {
           "type": "array",

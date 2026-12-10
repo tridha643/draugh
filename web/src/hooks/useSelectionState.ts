@@ -170,6 +170,8 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
 
   const selectOnlyFrame = useCallback((frameId: string) => {
     selectAllRef.current = null;
+    setEngaged(null);
+    setInspectId(null);
     setSelectedFrame(frameId);
     setSelectedEdge(null);
     setSelectedNotes(NO_NOTES);
