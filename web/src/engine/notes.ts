@@ -141,10 +141,14 @@ export type SubmitScope = { readonly kind: "all" } | { readonly kind: "marks"; r
  * A per-note send names its marks, and names that have no server id yet are dropped. A request left with no ids is
  * `none`: it must never widen to the whole board, which is what an absent `markIds` means on the wire.
  */
-export function submitScope(requested: readonly string[] | undefined, serverIdOf: (id: string) => string | undefined): SubmitScope {
+export function submitScope(requested: readonly string[] | undefined, marks: readonly Mark[]): SubmitScope {
   if (requested === undefined) return { kind: "all" };
-  const ids = [...new Set(requested.flatMap((id) => serverIdOf(id) ?? (isLocalNoteId(id) ? [] : [id])))];
-  return ids.length > 0 ? { kind: "marks", ids } : { kind: "none" };
+  const ids = new Set<string>();
+  for (const key of requested) {
+    const mark = findNote(marks, key);
+    if (mark?.status === "open" && mark.authorKind !== "agent" && !isLocalNoteId(mark.id)) ids.add(mark.id);
+  }
+  return ids.size > 0 ? { kind: "marks", ids: [...ids] } : { kind: "none" };
 }
 
 /** `tone` field for a fresh note: absent for the default paper, so old boards and new ones read the same. */

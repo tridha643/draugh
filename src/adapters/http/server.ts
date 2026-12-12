@@ -83,7 +83,7 @@ import {
   toApiErrorEnvelope,
   type DeskError,
 } from "../../ports/errors.ts";
-import { handleMcpLineJson } from "../mcp/server.ts";
+import { handleMcpLineJson, withMcpBoard } from "../mcp/server.ts";
 import { withCardDiagnostics } from "./rich-card.ts";
 import { isDeskError } from "../mcp/tools.ts";
 import {
@@ -534,7 +534,13 @@ const bearerCaller = async (ctx: CallerCtx, token: string): Promise<Caller> => {
 
 /** WhoIs and the `draugh_key` cookie both ride along on any browser request, so both get the cross-site check. */
 const ambientCaller = async (ctx: CallerCtx): Promise<Caller | null> => {
-  const human = await ctx.opts.auth.whois(ctx.req.socket.remoteAddress ?? "");
+  const { headers, socket } = ctx.req;
+  const login = headers["tailscale-user-login"];
+  const forwarded = Object.keys(headers).some(
+    (key) => key.startsWith("tailscale-") || key.startsWith("x-forwarded-") || key === "forwarded",
+  );
+  const identity = Predicate.isString(login) ? login : forwarded ? null : undefined;
+  const human = await ctx.opts.auth.whois(socket.remoteAddress ?? "", identity);
   const cookie = human === null ? cookieToken(ctx.req) : null;
   const caller = cookie === null ? human : await ctx.opts.auth.verifyBearer(cookie);
   if (caller !== null) rejectCrossSite(ctx.req, ctx.opts.allowedOrigins);
@@ -1091,10 +1097,13 @@ const rejectSocket = (socket: Duplex, err: unknown): void => {
 const mcp = async (ctx: AuthedCtx): Promise<void> => {
   const abandoned = new AbortController();
   ctx.res.once("close", () => abandoned.abort());
-  const response = await handleMcpLineJson(await readBody(ctx.req), ctx.opts.workspace, ctx.caller, {
-    acquireHold: ctx.gate.acquire,
-    signal: abandoned.signal,
-  });
+  const handle = (line: string) =>
+    handleMcpLineJson(line, ctx.opts.workspace, ctx.caller, {
+      acquireHold: ctx.gate.acquire,
+      signal: abandoned.signal,
+    });
+  const run = withMcpBoard(handle, ctx.boardId);
+  const response = await run(await readBody(ctx.req));
   if (response !== null) return sendJsonRaw(ctx.res, 200, response);
   ctx.res.writeHead(202, DEFAULT_SECURITY_HEADERS);
   ctx.res.end();

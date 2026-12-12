@@ -137,15 +137,31 @@ const EMPTY_LOOKUPS = {
   cards: new Map<string | null, CardDigest>(),
 };
 
-/** Marks and cards named by `batch`, read once each so a poll answers without follow-up fetches. */
+const liveMarkIds = (event: DeskEvent): ReadonlyArray<string> =>
+  event.marks === undefined ? (event.markIds ?? (event.markId === null ? [] : [event.markId])) : [];
+
+/** Only older reviews and raw events need current marks. */
+const currentMarks = async (handlers: DeskApiHandlers, wanted: Set<string>, caller: Caller) => {
+  const marks = new Map<string | null, ReviewMarkDigest>();
+  let since = 0;
+  while (wanted.size) {
+    const page = await handlers.listMarks({ status: "all", since }, caller);
+    for (const mark of page.items) {
+      if (wanted.delete(mark.id)) marks.set(mark.id, { id: mark.id, cardId: mark.target.cardId, ...markDigest(mark) });
+    }
+    const last = page.items.at(-1);
+    if (last === undefined) break;
+    since = last.seq;
+  }
+  return marks;
+};
+
 const lookups = async (handlers: DeskApiHandlers, batch: ReadonlyArray<DeskEvent>, caller: Caller) => {
   if (batch.length === 0) return EMPTY_LOOKUPS;
-  const marks = (await handlers.listMarks({ status: "all" }, caller)).items;
+  const marks = await currentMarks(handlers, new Set(batch.flatMap(liveMarkIds)), caller);
   const cards = batch.some((event) => event.cardId !== null) ? (await handlers.snapshot({}, caller)).cards : [];
   return {
-    marks: new Map<string | null, ReviewMarkDigest>(
-      marks.map((mark) => [mark.id, { id: mark.id, cardId: mark.target.cardId, ...markDigest(mark) }]),
-    ),
+    marks,
     cards: new Map<string | null, CardDigest>(cards.map((card) => [card.id, { title: card.title, kind: card.kind }])),
   };
 };
@@ -201,11 +217,12 @@ const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Calle
   const hasMore = window.matched.length > limit;
   const found = await lookups(handlers, batch, caller);
   const events = batch.map((event) => {
-    const single = found.marks.get(event.markId);
+    const single = event.marks === undefined ? found.marks.get(event.markId) : event.marks[0];
     return occurrenceOf(event, name, {
       ...eventData(event, boardId),
       ...enriched("mark", single === undefined ? undefined : plainDigest(single)),
-      ...enriched("marks", reviewMarksOf(event, found.marks)),
+      ...enriched("marks", event.marks ?? reviewMarksOf(event, found.marks)),
+      ...(event.type === "review.submitted" && event.marks === undefined ? { markSource: "current" } : {}),
       ...enriched("card", found.cards.get(event.cardId)),
     });
   });
@@ -213,6 +230,7 @@ const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Calle
   return {
     resultType: "complete",
     events,
+    ...(handlers.boardGeneration === undefined ? {} : { boardGeneration: handlers.boardGeneration }),
     cursor: String(cursor),
     truncated: window.truncated,
     hasMore,

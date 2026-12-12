@@ -10,7 +10,7 @@ import {
   type ChannelNotice,
 } from "../../domain/events.ts";
 import { BoardId } from "../../domain/workspace.ts";
-import { decodeJsonRpcRequest, initializeResult, ok, rpcError, serveLines } from "./server.ts";
+import { decodeJsonRpcRequest, initializeResult, ok, rpcError, serveLines, withMcpBoard } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
 /** Claude Code's channel capability and notification method. */
@@ -94,7 +94,7 @@ const relay = async (opts: FollowOptions, line: string, id: string | number | nu
 export const answerLine = async (opts: ChannelOptions, line: string): Promise<string | null> => {
   const request = requestOf(line);
   if (request?.method === "initialize") return JSON.stringify(ok(request.id, channelInitResult(request.params)));
-  return relay(opts, line, request?.id);
+  return withMcpBoard((body) => relay(opts, body, request?.id), opts.boardId)(line);
 };
 
 const getDecoded = async <S extends Schema.Decoder<unknown>>(
@@ -126,7 +126,7 @@ const boardsToFollow = async (opts: FollowOptions): Promise<ReadonlyArray<BoardI
 };
 
 const MarkPage = Schema.Struct({
-  items: Schema.Array(
+  marks: Schema.Array(
     Schema.Struct({
       id: Schema.String,
       text: Schema.String,
@@ -140,14 +140,14 @@ const MarkPage = Schema.Struct({
   ),
 });
 
-type PageMark = (typeof MarkPage.Type)["items"][number];
+type PageMark = (typeof MarkPage.Type)["marks"][number];
 
 const readAllMarks = async (opts: FollowOptions, boardId: BoardId): Promise<ReadonlyMap<string, PageMark>> => {
-  const page = await getDecoded(opts, `/v1/marks?${boardParam(boardId)}&status=all`, MarkPage);
-  return new Map(page.items.map((item) => [item.id, item]));
+  const page = await getDecoded(opts, `/v1/annotations?${boardParam(boardId)}&includeResolved=true`, MarkPage);
+  return new Map(page.marks.map((item) => [item.id, item]));
 };
 
-const cardTitles = async (opts: FollowOptions, boardId: BoardId): Promise<ReadonlyMap<string, string>> => {
+const cardTitles = async (opts: FollowOptions, boardId: BoardId): Promise<ReadonlyMap<string | null, string>> => {
   const board = await readBoard(opts, boardId);
   return new Map(board.cards.map((card) => [card.id, card.title]));
 };
@@ -156,9 +156,19 @@ const cardTitles = async (opts: FollowOptions, boardId: BoardId): Promise<Readon
 const noticeFor = async (opts: FollowOptions, boardId: BoardId, event: DeskEvent): Promise<ChannelNotice> => {
   const ids = event.markIds ?? [];
   if (ids.length === 0) return channelNotice({ event, boardId, marks: [] });
+  if (event.marks !== undefined) {
+    const titles = await cardTitles(opts, boardId).catch(() => new Map<string | null, string>());
+    const marks = event.marks.map((mark) => ({
+      id: mark.id,
+      cardId: mark.cardId,
+      cardTitle: titles.get(mark.cardId) ?? null,
+      mark,
+    }));
+    return channelNotice({ event, boardId, marks });
+  }
   const [byId, titles] = await Promise.all([
     readAllMarks(opts, boardId).catch(() => new Map<string, PageMark>()),
-    cardTitles(opts, boardId).catch(() => new Map<string, string>()),
+    cardTitles(opts, boardId).catch(() => new Map<string | null, string>()),
   ]);
   const marks: ReadonlyArray<ChannelMarkItem> = ids.map((id) => {
     const found = byId.get(id);
@@ -166,11 +176,11 @@ const noticeFor = async (opts: FollowOptions, boardId: BoardId, event: DeskEvent
     return {
       id,
       cardId,
-      cardTitle: cardId === null ? null : (titles.get(cardId) ?? null),
+      cardTitle: titles.get(cardId) ?? null,
       mark: found === undefined ? null : markDigest(found),
     };
   });
-  return channelNotice({ event, boardId, marks });
+  return channelNotice({ event, boardId, marks, current: true });
 };
 
 const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));

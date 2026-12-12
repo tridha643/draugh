@@ -2,6 +2,7 @@ export { FALLBACK_BOARD } from "./fallbackBoard";
 export {
   AGENT_COBALT,
   articleExcerpt,
+  CARD_EVENTS,
   edgeId,
   edgeWire,
   focusTargetOf,
@@ -43,4 +44,5 @@ export {
   sandboxOrigin,
   sandboxUrl,
   type Revision,
+  type SubmitFeedbackRequest,
 } from "./deskClient";

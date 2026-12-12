@@ -141,6 +141,7 @@ export function toFeed(v: unknown): FeedItem[] | null {
 
 /** Board activity carried by a `workspace.updated` event: which board changed and whether an agent did it. */
 export interface BoardActivity {
+  readonly marksOnly?: boolean;
   readonly boardId: string;
   readonly agent: boolean;
 }
@@ -148,7 +149,7 @@ export interface BoardActivity {
 /** The board a `workspace.updated` event reports activity on, or null for registry-only changes. */
 export function boardActivityOf(ev: DeskEvent): BoardActivity | null {
   if (ev.type !== "workspace.updated" || typeof ev.data.boardId !== "string" || ev.data.boardId === "") return null;
-  return { boardId: ev.data.boardId, agent: isAgentEvent(ev) };
+  return { boardId: ev.data.boardId, agent: isAgentEvent(ev), ...(ev.data.marksOnly === true ? { marksOnly: true } : {}) };
 }
 
 /** Boards with agent activity the human has not looked at: background boards gain a badge, the open board never does. */
@@ -255,9 +256,9 @@ export class WorkspaceClient {
     return isObj(out) ? str(out.id) : null;
   }
 
-  async createBoard(projectId: string, name: string): Promise<string | null> {
+  async createBoard(projectId: string, name: string): Promise<BoardSummary | null> {
     const out = await this.call("/v1/boards", "POST", { projectId, name });
-    return isObj(out) ? str(out.id) : null;
+    return toBoard(out)[0] ?? null;
   }
 
   async renameProject(id: string, name: string): Promise<boolean> {

@@ -145,21 +145,24 @@ describe("ending a sticky-note edit", () => {
 });
 
 describe("what a Send submits", () => {
-  const serverIds = new Map([["local-a", "m7"]]);
-  const serverIdOf = (id: string): string | undefined => serverIds.get(id);
+  const saved: Mark = { id: "m7", label: "#m7", cardId: null, status: "open", clientKey: "local-a" };
+  const marks: Mark[] = [saved, { ...saved, id: "m3", clientKey: undefined }, { ...saved, id: "local-unsaved", clientKey: undefined }];
 
   it("sends the whole board only when no marks were named", () => {
-    expect(submitScope(undefined, serverIdOf)).toEqual({ kind: "all" });
+    expect(submitScope(undefined, marks)).toEqual({ kind: "all" });
   });
 
   it("never widens a per-note send on an unsaved note to the whole board", () => {
-    expect(submitScope(["local-unsaved"], serverIdOf)).toEqual({ kind: "none" });
-    expect(submitScope([], serverIdOf)).toEqual({ kind: "none" });
+    expect(submitScope(["local-unsaved"], marks)).toEqual({ kind: "none" });
+    expect(submitScope(["m7"], [])).toEqual({ kind: "none" });
+    expect(submitScope(["m7"], [{ ...saved, status: "resolved" }])).toEqual({ kind: "none" });
+    expect(submitScope(["m7"], [{ ...saved, authorKind: "agent" }])).toEqual({ kind: "none" });
+    expect(submitScope([], marks)).toEqual({ kind: "none" });
   });
 
   it("sends a note under its server id once it has one, and drops the ones that do not", () => {
-    expect(submitScope(["local-a"], serverIdOf)).toEqual({ kind: "marks", ids: ["m7"] });
-    expect(submitScope(["m3", "local-a", "local-unsaved", "m3"], serverIdOf)).toEqual({ kind: "marks", ids: ["m3", "m7"] });
+    expect(submitScope(["local-a"], marks)).toEqual({ kind: "marks", ids: ["m7"] });
+    expect(submitScope(["m3", "local-a", "local-unsaved", "m3"], marks)).toEqual({ kind: "marks", ids: ["m3", "m7"] });
     expect(isLocalNoteId("local-a")).toBe(true);
     expect(isLocalNoteId("m7")).toBe(false);
   });

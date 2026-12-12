@@ -8,12 +8,15 @@ interface TextDraftInputProps {
   readonly onDone: (text: string | null) => void;
 }
 
+const nativeSizing = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
+
 /** Auto-grows the textarea to its content in both directions. */
 function growTextarea(element: HTMLTextAreaElement): void {
   element.style.height = "auto";
   element.style.width = "auto";
-  element.style.height = `${element.scrollHeight}px`;
-  element.style.width = `${element.scrollWidth + 2}px`;
+  const { scrollHeight, scrollWidth } = element;
+  element.style.height = `${scrollHeight}px`;
+  element.style.width = `${scrollWidth + 2}px`;
 }
 
 /**
@@ -33,7 +36,7 @@ export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactEle
   };
 
   useLayoutEffect(() => {
-    if (textareaRef.current) growTextarea(textareaRef.current);
+    if (!nativeSizing && textareaRef.current) growTextarea(textareaRef.current);
   }, []);
 
   useEffect(() => {
@@ -71,7 +74,7 @@ export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactEle
       spellCheck={false}
       aria-label="Canvas text"
       onPointerDown={(event) => event.stopPropagation()}
-      onInput={(event) => growTextarea(event.currentTarget)}
+      onInput={nativeSizing ? undefined : (event) => growTextarea(event.currentTarget)}
       onBlur={(event) => {
         const element = event.currentTarget;
         if (readyRef.current) {

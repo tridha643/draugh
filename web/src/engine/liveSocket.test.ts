@@ -120,6 +120,7 @@ describe("DeskClient live transport over /v1/stream", () => {
     const first = FakeEventSource.opened[0]!;
     expect(first.url).toBe("https://desk.example/v1/stream?since=3&board=side");
     expect(first.listeners.has("card.written")).toBe(true);
+    expect(first.listeners.has("review.submitted")).toBe(true);
     first.onopen?.();
     expect(onReconnect).not.toHaveBeenCalled();
     first.onmessage?.({ type: "card.written", data: JSON.stringify({ cardId: "a" }), lastEventId: "7" });

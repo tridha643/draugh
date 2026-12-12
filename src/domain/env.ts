@@ -26,6 +26,8 @@ const RawEnvSchema = Schema.Struct({
   DESK_PUBLIC_READ: Schema.optional(Schema.Literals(["off", "board", "full"])),
   DESK_BASE_PATH: Schema.optional(Schema.String),
   DESK_TRUST_PROXY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
+  DESK_TAILSCALE_LOGINS: Schema.optional(Schema.String),
+  DESK_TAILSCALE_SERVE: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
   DESK_ALLOWED_ORIGINS: Schema.optional(Schema.String),
 });
 
@@ -54,6 +56,8 @@ export interface DeskEnv {
   readonly basePath: string;
   /** Whether to trust `X-Forwarded-Proto` / `X-Forwarded-Host` from a reverse proxy (default `false`). */
   readonly trustProxy: boolean;
+  readonly tailscaleLogins: ReadonlySet<string>;
+  readonly tailscaleServe: boolean;
   /** Additional origins allowed to embed `/s/:id` cards and open cross-origin streams/WebSockets. */
   readonly allowedOrigins: ReadonlyArray<string>;
 }
@@ -112,6 +116,8 @@ export const decodeDeskEnv = (
     webhookAllowedHosts: hostList(parsed.DESK_WEBHOOK_ALLOWED_HOSTS),
     publicRead: parsed.DESK_PUBLIC_READ ?? "off",
     basePath: normalizeBasePath(parsed.DESK_BASE_PATH),
+    tailscaleLogins: hostList(parsed.DESK_TAILSCALE_LOGINS),
+    tailscaleServe: boolFlag(parsed.DESK_TAILSCALE_SERVE, false),
     trustProxy: boolFlag(parsed.DESK_TRUST_PROXY, false),
     allowedOrigins: originList(parsed.DESK_ALLOWED_ORIGINS),
   };

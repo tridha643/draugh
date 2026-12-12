@@ -1,8 +1,5 @@
 # Agent events: Claude Code channels, MCP events, and routine webhooks
 
-Draugh can push board events to agents instead of waiting for the next write's `userFeedback[]`.
-Pick the path that matches your agent:
-
 | Agent | Path | Delivery |
 |---|---|---|
 | Claude Code | `draugh channel` (stdio MCP server with `claude/channel`) | Push into the running session |
@@ -11,14 +8,12 @@ Pick the path that matches your agent:
 
 ## Event catalog
 
-Drafting on the canvas (drawing red-pen strokes, typing, dragging, or editing sticky notes) stays **silent** on
-agent push channels until you explicitly hand off a review via **Send to agent** (`POST /v1/feedback/submit`), a
-note's **Send** icon, or a confirmed card `sendPrompt(text)`. That emits one batched `review.submitted` event
-instead of interrupting the agent on every keystroke or drag.
+Drawing and editing stay silent on push channels. **Send to agent** (`POST /v1/feedback/submit`),
+a note's **Send** icon, or a confirmed card prompt emits one `review.submitted` batch.
 
 | MCP event name | Webhook event | Fires when |
 |---|---|---|
-| `draugh.review.submitted` | `review.submitted` | **Recommended default.** A human clicked Send to agent (or sent a single note / confirmed card prompt), batching open review marks into one turn |
+| `draugh.review.submitted` | `review.submitted` | **Recommended default.** A human submitted a review |
 | `draugh.mark.created` | `mark.created` | Raw draft event: a human drew a red-pen mark or left a sticky note |
 | `draugh.mark.updated` | `mark.updated` | Raw draft event: a human edited a mark's note, tone, anchor, or target |
 | `draugh.mark.resolved` | `mark.resolved` | A human resolved a mark |
@@ -29,12 +24,21 @@ Every event names its board, `seq`, author (`instance`, `authorKind`), `cardId`,
 `summary`. Polled mark and card events also carry the mark's text, status, and picked element, and
 the card's title and kind, so an agent can act without another fetch.
 
+## T3 Code
+
+Run `node scripts/t3-mcp.mjs` over stdio. T3 supplies `T3CODE_THREAD_ID`. Run one `pnpm t3:relay`.
+Share a private `DRAUGH_RELAY_DIR` and loopback `DRAUGH_URL` (127.0.0.1). Set `DRAUGH_TOKEN` for
+stdio (read/write) and for the relay in Serve mode (read).
+
+Reviews go to the creating thread. `connect_board` links future submissions on existing boards.
+Only the owner can `disconnect_board`. Reading a board doesn't link it. Reconnect old routes
+after upgrading the daemon and relay together. Recreated boards need new routes.
+`read_submitted_review` takes board ID and seq. Legacy reviews use current marks (`markSource`).
+
 ## 1. Claude Code channels
 
-`draugh channel` is a stdio MCP server for Claude Code. It declares the `claude/channel` capability,
-relays every tool call to a running Draugh's `/mcp`, and follows every board's `/v1/stream`, including
-boards created mid-session. Drafting stays silent; each **Send to agent** handoff
-(`POST /v1/feedback/submit`) on any board arrives as one `notifications/claude/channel` event:
+`draugh channel` relays tools to `/mcp` and follows each board's `/v1/stream`, including new boards.
+Each human submission produces one `notifications/claude/channel` event.
 
 ```json
 {
@@ -47,8 +51,7 @@ boards created mid-session. Drafting stays silent; each **Send to agent** handof
 }
 ```
 
-Agent-authored events never produce a notification. After a dropped connection the bridge reconnects
-each board with `?since=<last seq>`, so no review is lost or repeated.
+Agent events stay silent. The bridge reconnects each board with `?since=<last seq>`.
 
 Add it to the project's `.mcp.json`:
 
@@ -76,8 +79,8 @@ Flags:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--url` | `DRAUGH_URL`, then `http://$DESK_HOST:$DESK_PORT` | The Draugh to follow |
-| `--token` | `DRAUGH_TOKEN` | Agent bearer token; omit on loopback or the tailnet to act as the human |
-| `--board` | every board | Follow only this board |
+| `--token` | `DRAUGH_TOKEN` | Agent bearer token; optional for an authorized human |
+| `--board` | `DRAUGH_BOARD`, then T3 thread, else all | Follow only this board |
 | `--since` | each board's current `seq` | Replay retained events after this `seq` on the boards found at startup |
 
 ## 2. Codex, Cursor, and other MCP clients (SEP-3415 events)

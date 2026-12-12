@@ -56,18 +56,6 @@ const writeStored = (key: string, value: string): void => {
 const BASE_TITLE = "Draugh";
 const DRAWER_QUERY = `(max-width: ${DRAWER_MAX_PX}px)`;
 
-/** True while the viewport is drawer-width, following resizes and rotation. */
-function useDrawerViewport(): boolean {
-  const [narrow, setNarrow] = useState(() => matchMedia(DRAWER_QUERY).matches);
-  useEffect(() => {
-    const query = matchMedia(DRAWER_QUERY);
-    const onChange = (): void => setNarrow(query.matches);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
-  }, []);
-  return narrow;
-}
-
 const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
@@ -91,9 +79,10 @@ export function Desk(): ReactElement {
   const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const [feedOpen, setFeedOpen] = useState(false);
   const [activityTick, setActivityTick] = useState(0);
-  const narrow = useDrawerViewport();
   /** Deletes waiting out their Undo toast, keyed by board id or `project:<id>`; each value sends the delete. */
   const pendingRef = useRef(new Map<string, () => Promise<void>>());
+  const refreshVersion = useRef(0);
+  const feedDirty = useRef(false);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const groups = useMemo(() => projectGroups(workspace, hidden), [workspace, hidden]);
@@ -101,8 +90,9 @@ export function Desk(): ReactElement {
   const boardId = loaded && !listed ? DEFAULT_BOARD_ID : chosenBoard;
 
   const refresh = useCallback(async () => {
+    const version = ++refreshVersion.current;
     const next = await client.load();
-    if (next === null) return;
+    if (next === null || version !== refreshVersion.current) return;
     setWorkspace(next);
     if (next.palette) setWorkspacePalette(next.palette);
     setLoaded(true);
@@ -119,10 +109,15 @@ export function Desk(): ReactElement {
     (activity: BoardActivity | null) => {
       if (activity !== null) {
         setUnread((was) => nextUnread(was, activity, boardIdRef.current));
-        setActivityTick((n) => n + 1);
       }
+      feedDirty.current ||= !activity?.marksOnly;
       if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
+      refreshTimerRef.current = setTimeout(() => {
+        refreshTimerRef.current = null;
+        if (feedDirty.current) setActivityTick((n) => n + 1);
+        feedDirty.current = false;
+        void refresh();
+      }, REFRESH_DEBOUNCE_MS);
     },
     [refresh],
   );
@@ -143,9 +138,17 @@ export function Desk(): ReactElement {
 
   useEffect(() => router.subscribe((route) => setChosenBoard(route.boardId || DEFAULT_BOARD_ID)), [router]);
 
+  // A docked sidebar would cover the board when it turns into a drawer.
+  useEffect(() => {
+    const query = matchMedia(DRAWER_QUERY);
+    const onChange = (): void => setOpen(sidebarOpenDefault(readStored(SIDEBAR_KEY), innerWidth));
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+
   const toggleSidebar = useCallback(() => {
     setOpen((was) => {
-      writeStored(SIDEBAR_KEY, was ? "0" : "1");
+      if (innerWidth > DRAWER_MAX_PX) writeStored(SIDEBAR_KEY, was ? "0" : "1");
       return !was;
     });
   }, []);
@@ -161,13 +164,10 @@ export function Desk(): ReactElement {
   }, [toggleSidebar]);
 
   /** On drawer-width viewports picking a board also closes the drawer, without changing the saved desktop choice. */
-  const selectBoard = useCallback(
-    (id: string) => {
-      setChosenBoard(id);
-      if (narrow) setOpen(false);
-    },
-    [narrow],
-  );
+  const selectBoard = useCallback((id: string) => {
+    setChosenBoard(id);
+    if (innerWidth <= DRAWER_MAX_PX) setOpen(false);
+  }, []);
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -294,12 +294,17 @@ export function Desk(): ReactElement {
 
   const createBoard = useCallback(
     (projectId: string, name: string) => {
-      void client.createBoard(projectId, name).then(async (id) => {
-        await refresh();
-        if (id !== null) setChosenBoard(id);
+      void client.createBoard(projectId, name).then((board) => {
+        if (!board) {
+          toasts.show({ text: "Couldn’t create board", ms: UNDO_MS });
+          return;
+        }
+        setWorkspace((ws) => ({ ...ws, boards: [...ws.boards.filter((b) => b.id !== board.id), board] }));
+        selectBoard(board.id);
+        void refresh();
       });
     },
-    [client, refresh],
+    [client, refresh, selectBoard, toasts],
   );
 
   const deleteBoard = useCallback(

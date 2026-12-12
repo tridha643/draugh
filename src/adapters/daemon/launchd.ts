@@ -116,6 +116,8 @@ export interface InstallDaemonOptions {
   readonly host?: string;
   readonly port?: number;
   readonly sandboxPort?: number;
+  readonly tailscaleLogins?: ReadonlySet<string>;
+  readonly tailscaleServe?: boolean;
   readonly runtime?: LaunchdRuntime;
 }
 
@@ -124,6 +126,8 @@ const deskEnv = (opts: InstallDaemonOptions): ReadonlyArray<readonly [string, st
     DESK_HOST: opts.host,
     DESK_PORT: opts.port?.toString(),
     DESK_SANDBOX_PORT: opts.sandboxPort?.toString(),
+    DESK_TAILSCALE_LOGINS: opts.tailscaleLogins?.size ? [...opts.tailscaleLogins].join(",") : undefined,
+    DESK_TAILSCALE_SERVE: opts.tailscaleServe ? "1" : undefined,
   }).flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const]));
 
 /** Writes the LaunchAgent plist and (re)bootstraps it so the daemon starts now and at every login. */

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyEvent,
   canvasKey,
+  CARD_EVENTS,
   changedEdgeTargets,
   DeskClient,
   focusTargetOf,
@@ -10,6 +11,7 @@ import {
   removeCards,
   type DeskEvent,
   type FocusTarget,
+  type SubmitFeedbackRequest,
 } from "./engine/boardSync";
 import { AGENT_WRITE_GLOW_MS } from "./engine/agentWorking";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
@@ -42,8 +44,6 @@ const CANVAS_SYNC_MS = 200;
 /** Browsers cap the summed body of in-flight `keepalive` requests at 64 KiB; bigger saves use a plain fetch. */
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
 const PENDING_CARD_PREFIX = "x-pending-";
-/** SSE card writes that light up the card's agent-working overlay for a moment. */
-const AGENT_WRITE_EVENTS: ReadonlySet<string> = new Set(["card.created", "card.updated", "card.written", "card.reverted"]);
 /** Minimum interval between focus/visibility catch-up refreshes. */
 const FOCUS_REFRESH_MS = 1000;
 /** How long a card delete's Undo toast lasts; when it times out, `flushCardDeletes` sends the `DELETE /v1/cards/:id`. */
@@ -59,14 +59,6 @@ const pinsToCanvas = (mark: Mark): boolean => {
 };
 /** Rounds of flush-and-wait a submit gives note saves that queue further saves (a canvas PUT, then a POST, then a PATCH). */
 const SETTLE_ROUNDS = 6;
-
-/** What one Send did: the batch the server stamped, with `count: 0` when there was nothing it could send. */
-export interface SubmitResult {
-  readonly seq: number;
-  readonly submittedAt: string;
-  readonly markIds: readonly string[];
-  readonly count: number;
-}
 
 function storedPalette(): Palette {
   try {
@@ -134,12 +126,13 @@ export function useBoardState(
 
   const noteDraftsRef = useRef(new Map<string, string>());
   const noteTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const failedNotesRef = useRef(new Set<string>());
   const creatingRef = useRef(new Set<string>());
   const notePromisesRef = useRef(new Map<string, Promise<void>>());
-  const localToServerIdRef = useRef(new Map<string, string>());
 
   /** Human canvas save state: the newest ink/frames, whether they still need a PUT, and how many PUTs are in flight. */
   const canvasLatestRef = useRef<Pick<Board, "ink" | "frames">>(EMPTY);
+  const canvasFailedRef = useRef(false);
   const canvasDirtyRef = useRef(false);
   const canvasInflightRef = useRef(0);
   const canvasTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -159,6 +152,7 @@ export function useBoardState(
       const body = canvasBody(latest);
       const ok = await client.saveCanvas(body, keepalive && byteLength(body) < KEEPALIVE_MAX_BYTES);
       canvasInflightRef.current -= 1;
+      canvasFailedRef.current = !ok;
       if (ok) syncedCanvasRef.current = canvasKey(latest);
     };
     canvasChainRef.current = keepalive ? send() : canvasChainRef.current.then(send);
@@ -192,20 +186,35 @@ export function useBoardState(
     if (!client.online || !found?.note || found.status === "resolved") return Promise.resolve();
     if (!keepalive && pinsToCanvas(found) && (canvasDirtyRef.current || canvasInflightRef.current > 0)) {
       flushCanvas(false);
-      return trackSave(id, canvasChainRef.current.then(() => persistNoteRef.current(id, force)));
+      return trackSave(id, canvasChainRef.current.then(() => {
+        if (canvasFailedRef.current) {
+          failedNotesRef.current.add(id);
+          return;
+        }
+        return persistNoteRef.current(id, force);
+      }));
     }
     const draft = noteDraftsRef.current.get(id);
     const mark: Mark = draft === undefined ? found : { ...found, note: { ...found.note, text: draft } };
     const ref = markRef(mark);
     const frame = ref ? targetLookup(present)(ref) : null;
-    if (!isLocalId(id)) return trackSave(id, client.updateNote(mark, frame, keepalive).then(() => undefined));
+    if (!isLocalId(id)) {
+      const save = client.updateNote(mark, frame, keepalive).then((ok) => {
+        if (ok) failedNotesRef.current.delete(id);
+        else failedNotesRef.current.add(id);
+      });
+      return trackSave(id, save);
+    }
     if (creatingRef.current.has(id)) return notePromisesRef.current.get(id) ?? Promise.resolve();
     if (!force && !mark.note?.text.trim()) return Promise.resolve();
     creatingRef.current.add(id);
     const create = client.postNote(mark, frame, keepalive).then((saved) => {
       creatingRef.current.delete(id);
-      if (!saved) return undefined;
-      localToServerIdRef.current.set(id, saved.id);
+      if (!saved) {
+        failedNotesRef.current.add(id);
+        return;
+      }
+      failedNotesRef.current.delete(id);
       const before = historyRef.current.present.marks.find((m) => m.id === id);
       const lateDraft = noteDraftsRef.current.get(id);
       noteDraftsRef.current.delete(id);
@@ -248,7 +257,7 @@ export function useBoardState(
 
   /** Notes whose local copy is newer than anything the server can send: debounced, drafted, or mid-save. */
   const pendingNoteIds = useCallback(
-    (): ReadonlySet<string> => new Set([...noteTimersRef.current.keys(), ...noteDraftsRef.current.keys(), ...notePromisesRef.current.keys()]),
+    (): ReadonlySet<string> => new Set([...failedNotesRef.current, ...noteTimersRef.current.keys(), ...noteDraftsRef.current.keys(), ...notePromisesRef.current.keys()]),
     [],
   );
 
@@ -465,7 +474,7 @@ export function useBoardState(
         const result = await client.loadBoard();
         if (!result.live) continue;
         const key = canvasKey(result.board);
-        const busy = canvasDirtyRef.current || canvasInflightRef.current > 0;
+        const busy = canvasFailedRef.current || canvasDirtyRef.current || canvasInflightRef.current > 0;
         const canvas = busy || key === syncedCanvasRef.current ? "local" : "server";
         if (canvas === "server") syncedCanvasRef.current = key;
         const pendingNotes = pendingNoteIds();
@@ -494,7 +503,7 @@ export function useBoardState(
   }, []);
 
   const onEvent = useCallback((ev: DeskEvent) => {
-    if (AGENT_WRITE_EVENTS.has(ev.type) && isAgentEvent(ev)) {
+    if (CARD_EVENTS.has(ev.type) && isAgentEvent(ev)) {
       const id = ev.data.cardId ?? ev.data.id;
       if (typeof id === "string" && id !== "") {
         glow(id);
@@ -574,11 +583,6 @@ export function useBoardState(
   const choosePalette = useCallback((p: Palette) => {
     setPaletteState(p);
     paletteChangeRef.current?.(p);
-    try {
-      localStorage.setItem(PALETTE_KEY, p);
-    } catch {
-      /* private mode: palette just won't persist */
-    }
     void client.setPalette(p);
   }, [client]);
 
@@ -598,16 +602,6 @@ export function useBoardState(
 
   const flushDeletesRef = useRef(flushCardDeletes);
   flushDeletesRef.current = flushCardDeletes;
-
-  /** Sends every pending edit first, restores `sha` on the server, then swaps in the restored board (fresh ⌘Z history). */
-  const restoreSnapshot = useCallback(async (sha: string) => {
-    flushRef.current(false);
-    flushDeletesRef.current();
-    await canvasChainRef.current;
-    const restored = await client.restoreBoard(sha);
-    if (restored) await reload();
-    return restored;
-  }, [client, reload]);
 
   const refreshRemoteRef = useRef(refreshRemote);
   refreshRemoteRef.current = refreshRemote;
@@ -643,36 +637,56 @@ export function useBoardState(
    * Sends every queued note edit and every unsaved local note, then waits until no note save is queued or in flight.
    * A save can queue another (canvas PUT, then the note's POST, then a PATCH for text typed meanwhile), hence the rounds.
    */
-  const settleNotes = useCallback(async () => {
+  const settleNotes = useCallback(async (requested?: readonly string[]): Promise<boolean> => {
+    const targeted = (mark: Mark) => !requested || requested.includes(mark.id) || (mark.clientKey !== undefined && requested.includes(mark.clientKey));
+    const unsaved = (mark: Mark) => mark.status === "open" && targeted(mark) && failedNotesRef.current.has(mark.id);
+    // Retry failed writes once per explicit Send or Restore. Keep rejected text visible for another attempt.
+    if (canvasFailedRef.current) canvasDirtyRef.current = true;
+    for (const mark of historyRef.current.present.marks) {
+      if (unsaved(mark) && !isLocalId(mark.id) && !noteTimersRef.current.has(mark.id) && !notePromisesRef.current.has(mark.id)) {
+        void persistNoteRef.current(mark.id);
+      }
+    }
     for (let round = 0; round < SETTLE_ROUNDS; round++) {
       flushRef.current(false);
-      for (const m of historyRef.current.present.marks) if (isLocalId(m.id)) void persistNoteRef.current(m.id);
+      for (const m of historyRef.current.present.marks) {
+        if (isLocalId(m.id) && targeted(m) && !notePromisesRef.current.has(m.id)) void persistNoteRef.current(m.id);
+      }
       await Promise.all([canvasChainRef.current, ...notePromisesRef.current.values()]);
-      if (noteTimersRef.current.size === 0 && notePromisesRef.current.size === 0) return;
+      if (noteTimersRef.current.size === 0 && notePromisesRef.current.size === 0 && !canvasDirtyRef.current) {
+        return !canvasFailedRef.current && !historyRef.current.present.marks.some(unsaved);
+      }
     }
+    return false;
   }, []);
+
+  const restoreSnapshot = useCallback(async (sha: string) => {
+    flushDeletesRef.current();
+    if (!(await settleNotes())) return null;
+    const restored = await client.restoreBoard(sha);
+    if (restored) await reload();
+    return restored;
+  }, [client, reload, settleNotes]);
 
   /** Text of each note as this browser last sent it, so a note edited after sending can say so. */
   const [sentTexts, setSentTexts] = useState<ReadonlyMap<string, string>>(() => loadSentTexts(boardId));
   const sentTextsRef = useRef(sentTexts);
   sentTextsRef.current = sentTexts;
-  useEffect(() => setSentTexts(loadSentTexts(boardId)), [boardId]);
 
   /**
    * Waits for every note save, posts one `POST /v1/feedback/submit` batch, and stamps `submittedAt` locally. A
    * per-note send whose notes are all unsaved sends nothing (`count: 0`) rather than the whole board.
    */
   const submitFeedback = useCallback(
-    async (req: { readonly markIds?: readonly string[]; readonly message?: string } = {}): Promise<SubmitResult | null> => {
+    async (req: SubmitFeedbackRequest = {}) => {
       if (!client.online) return null;
-      await settleNotes();
-      const scope = submitScope(req.markIds, (id) => localToServerIdRef.current.get(id));
-      if (scope.kind === "none") return { seq: historyRef.current.present.seq, submittedAt: "", markIds: [], count: 0 };
-      const payload = {
-        ...(scope.kind === "marks" ? { markIds: scope.ids } : {}),
-        ...(req.message !== undefined ? { message: req.message } : {}),
-      };
-      const result = await client.submitFeedback(payload);
+      if (!(await settleNotes(req.markIds))) return null;
+      const { marks, seq } = historyRef.current.present;
+      const scope = submitScope(req.markIds, marks);
+      if (scope.kind === "none") return { seq, submittedAt: "", markIds: [], count: 0 };
+      // Edits made while the request is in flight still belong to the next review.
+      const sent = new Map(marks.map((m) => [m.id, noteDraftsRef.current.get(m.id) ?? m.note?.text ?? ""]));
+      const result = await client.submitFeedback(scope.kind === "marks" ? { ...req, markIds: scope.ids } : req);
       if (!result) return null;
       const submitted = new Set(result.markIds);
       const stamp = (b: Board): Board => ({
@@ -682,10 +696,11 @@ export function useBoardState(
       });
       setHistory(rebase(historyRef.current, stamp));
       if (draftRef.current) setDraft(stamp(draftRef.current));
-      const marks = historyRef.current.present.marks;
-      const sent = marks.flatMap((m) => (submitted.has(m.id) ? [[m.id, noteDraftsRef.current.get(m.id) ?? m.note?.text ?? ""] as const] : []));
-      // Texts of marks that left the board go, so the remembered set never outgrows the board.
-      const remembered = new Map([...sentTextsRef.current, ...sent].filter(([id]) => marks.some((m) => m.id === id)));
+      const remembered = new Map<string, string>();
+      for (const { id } of historyRef.current.present.marks) {
+        const text = submitted.has(id) ? sent.get(id) : sentTextsRef.current.get(id);
+        if (text !== undefined) remembered.set(id, text);
+      }
       sentTextsRef.current = remembered;
       setSentTexts(remembered);
       saveSentTexts(boardId, remembered);

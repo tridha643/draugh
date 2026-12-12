@@ -8,24 +8,24 @@ import { IconButton } from "../components/icons";
 export { parseXUrl, xUrlParts } from "../engine/xUrl";
 
 /** The hydrated post: inline on the card when present, else fetched once from `GET /v1/cards/:id?raw=1`. */
-export function useXPost(card: Card): XPost | undefined {
-  const [loaded, setLoaded] = useState<XPost | undefined>(undefined);
+export function useXPost(card: Card): XPost | null | undefined {
+  const url = cardRawUrl(card);
+  const key = `${url}:${card.rev}`;
+  const [loaded, setLoaded] = useState<{ key: string; post: XPost | null }>();
   useEffect(() => {
     if (card.x) return;
-    let alive = true;
-    fetch(cardRawUrl(card))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((detail: { readonly content?: string } | null) => {
-        if (!alive || !detail?.content) return;
-        const parsed = toXPost(JSON.parse(detail.content) as unknown);
-        if (parsed) setLoaded(parsed);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
+    const controller = new AbortController();
+    const load = async () => {
+      const res = await fetch(url, { signal: controller.signal });
+      const detail = res.ok ? await res.json() : null;
+      return detail?.content ? toXPost(JSON.parse(detail.content)) : null;
     };
-  }, [card.id, card.url, card.rev, card.x]);
-  return card.x ?? loaded;
+    void load().catch(() => null).then((post) => {
+      if (!controller.signal.aborted) setLoaded({ key, post: post ?? null });
+    });
+    return () => controller.abort();
+  }, [key, url, card.x]);
+  return card.x ?? (loaded?.key === key ? loaded.post : undefined);
 }
 
 function Byline({ author, small = false }: { author: XAuthor; small?: boolean }): ReactElement {
@@ -244,12 +244,13 @@ function useReaderHeight(card: Card, active: boolean, onContentHeight: XPostCard
 }
 
 export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpand, onContentHeight, dimmed }: XPostCardProps): ReactElement {
-  const post = useXPost(card);
+  const loaded = useXPost(card);
+  const post = loaded ?? undefined;
   const [picked, setPicked] = useState<XMode | null>(null);
-  const [shotFailed, setShotFailed] = useState(false);
+  const [failedShot, setFailedShot] = useState<string>();
   const { x, y, w, h } = card.frame;
   const href = post && !post.pending && isSafeHref(post.url) ? post.url : null;
-  const modes = availableXModes(post, !shotFailed);
+  const modes = availableXModes(post, failedShot !== post?.snapshot?.url);
   const mode = picked !== null && modes.includes(picked) ? picked : (modes[0] ?? "reader");
   const video = post?.media?.find((m) => m.type === "video");
   const shot = post?.snapshot;
@@ -286,9 +287,9 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
       </div>
       <article ref={bodyRef} className="card-body x-post">
         {showVideo && <XVideo media={video} interactive={selected} />}
-        {showShot && <img className="x-shot" src={shot.url} alt={`X post by @${post?.author.handle ?? "x"}`} draggable={false} referrerPolicy="no-referrer" onError={() => setShotFailed(true)} />}
+        {showShot && <img className="x-shot" src={shot.url} alt={`X post by @${post?.author.handle ?? "x"}`} draggable={false} referrerPolicy="no-referrer" onError={() => setFailedShot(shot.url)} />}
         {mode === "reader" && post && !pending && <XReader post={post} />}
-        {mode === "reader" && (pending || !post) && <p className="x-pending">{pendingLabel(card, post)}</p>}
+        {mode === "reader" && (pending || !post) && <p className="x-pending">{loaded === null ? "Couldn’t load this post." : pendingLabel(card, post)}</p>}
       </article>
     </div>
   );

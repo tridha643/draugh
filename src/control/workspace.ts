@@ -1,4 +1,4 @@
-import { Context, Effect, Exit, PubSub, Scope, Semaphore, Stream, Struct } from "effect";
+import { Context, Effect, Exit, PubSub, Random, Scope, Semaphore, Stream, Struct } from "effect";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
 import type { BoardState, Palette } from "../domain/board.ts";
 import {
@@ -37,14 +37,14 @@ const COUNT_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
 ]);
 
 interface OpenBoard {
-  readonly handlers: DeskApiHandlers;
+  readonly handlers: DeskApiHandlers & { readonly boardGeneration: string | undefined };
   readonly store: GitBoardStoreShape;
   /** `null` for board `main`, whose store and bus belong to the runtime. */
   readonly scope: Scope.Closeable | null;
 }
 
 /** Who changed the workspace and, for board activity, which board and whether a human or an agent did it. */
-type WorkspaceSignal = Pick<DeskEvent, "instance" | "authorKind" | "boardId">;
+type WorkspaceSignal = Pick<DeskEvent, "instance" | "authorKind" | "boardId" | "marksOnly">;
 
 /** Ephemeral and board-independent: `seq: 0` keeps it out of every board's SSE `id:` cursor. */
 const workspaceEvent = (signal: WorkspaceSignal, at: string): DeskEvent => ({
@@ -84,7 +84,11 @@ const linkBus = (
     Effect.andThen(
       Effect.tap(bus.publish(event), () => tap(event)),
       COUNT_EVENTS.has(event.type)
-        ? publishSignal(signals, { ...Struct.pick(event, ["instance", "authorKind"]), boardId })
+        ? publishSignal(signals, {
+            ...Struct.pick(event, ["instance", "authorKind"]),
+            boardId,
+            marksOnly: event.type.startsWith("mark."),
+          })
         : Effect.void,
     ),
   subscribe: (since, exclude) =>
@@ -158,7 +162,12 @@ export const makeWorkspaceHandlers = (
     const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(lock.withPermits(1)(effect));
     const runAsset = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(assetLock.withPermits(1)(effect));
 
-    const bind = (id: BoardId, ports: BoardPorts, scope: Scope.Closeable | null): Effect.Effect<OpenBoard> => {
+    const bind = (
+      id: BoardId,
+      ports: BoardPorts,
+      scope: Scope.Closeable | null,
+      generation?: string,
+    ): Effect.Effect<OpenBoard> => {
       const store: GitBoardStoreShape = {
         ...ports.store,
         snapshot: () =>
@@ -172,6 +181,7 @@ export const makeWorkspaceHandlers = (
       return Effect.map(Effect.provideContext(makeDeskApiHandlers(opts), boardContext), (handlers) => ({
         handlers: {
           ...handlers,
+          boardGeneration: generation,
           setPalette: async (req, caller) => {
             const out = await handlers.setPalette(req, caller);
             await run(Effect.suspend(() => persist({ ...registry, palette: req.palette }, caller)));
@@ -195,24 +205,20 @@ export const makeWorkspaceHandlers = (
         ? Effect.succeed(registry.palette)
         : Effect.map(main.store.snapshot(), (state) => state.palette);
 
-    const openBoard = Effect.fn(function* (id: BoardId) {
+    const ensureOpen = Effect.fn(function* (id: BoardId) {
+      const cached = boards.get(id);
+      if (cached !== undefined) return cached;
+      const record = yield* findIn(registry.boards, id, `Board ${id}`);
       const scope = yield* Scope.fork(root);
       const palette = yield* currentPalette();
       const ports = yield* storage.openBoard(id, palette).pipe(
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
-      const open = yield* bind(id, ports, scope);
+      const open = yield* bind(id, ports, scope, record.generation ?? record.createdAt);
       boards.set(id, open);
       return open;
     });
-
-    const ensureOpen = (id: BoardId): Effect.Effect<OpenBoard, NotFoundError | InternalError> =>
-      Effect.suspend(() => {
-        const open = boards.get(id);
-        if (open !== undefined) return Effect.succeed(open);
-        return Effect.andThen(findIn(registry.boards, id, `Board ${id}`), openBoard(id));
-      });
 
     /** Fast lock-free map lookup for already-open boards; acquires the registry lock only on cold open. */
     const openOrFetch = (id: BoardId): Effect.Effect<OpenBoard, NotFoundError | InternalError> =>
@@ -286,6 +292,7 @@ export const makeWorkspaceHandlers = (
       if (idsOf(registry.boards).has(id)) return yield* conflict(`Board ${id}`);
       const now = yield* nowIso;
       const board: BoardRecord = {
+        generation: `${now}/${yield* Random.nextInt}`,
         id,
         projectId: req.projectId,
         name: req.name,

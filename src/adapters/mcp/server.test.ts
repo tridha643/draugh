@@ -4,6 +4,7 @@ import { Layer } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   agentCaller,
+  bid,
   makeCard,
   makeFakeAuthStore,
   makeFakeCapture,
@@ -23,6 +24,7 @@ import {
   handleMcpPayload,
   localMcpHandler,
   runStdioMcp,
+  withMcpBoard,
 } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
@@ -63,6 +65,7 @@ describe("adapters/mcp/server handleMcpPayload", () => {
       protocolVersion: MCP_PROTOCOL_VERSION,
     });
     expect(MCP_PROTOCOL_VERSION).toBe("2025-06-18");
+    expect(SERVER_INSTRUCTIONS).toContain("Omit boardId for the session board.");
   });
 
   it("answers ping and stays silent for notifications", async () => {
@@ -209,5 +212,64 @@ describe("adapters/mcp/server runStdioMcp", () => {
     input.write(exactPing);
     input.write("\n");
     expect(await nextLine()).toEqual({ jsonrpc: "2.0", id: 42, result: {} });
+  });
+});
+
+describe("board-scoped MCP", () => {
+  const echo = async (line: string) => line;
+  const board = bid("side");
+  const tool = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "board_snapshot" } };
+
+  it("passes unscoped and main-board requests through byte for byte", async () => {
+    const line = JSON.stringify(tool, null, 2);
+    expect(await withMcpBoard(echo, null)(line)).toBe(line);
+    expect(await withMcpBoard(echo, bid("main"))(line)).toBe(line);
+  });
+
+  it("preserves metadata and filters across all event methods and only defaults optional board selectors", async () => {
+    const handle = withMcpBoard(echo, board);
+    for (const method of ["events/poll", "events/subscribe", "events/unsubscribe"]) {
+      const params = {
+        name: "draugh.review.submitted",
+        cursor: "3",
+        arguments: { cardId: "hero" },
+        _meta: { trace: "abc" },
+      };
+      const request = { ...tool, method, params };
+      expect(JSON.parse((await handle(JSON.stringify(request))) ?? "")).toEqual({
+        ...request,
+        params: { ...params, arguments: { cardId: "hero", boardId: board } },
+      });
+    }
+    for (const name of ["list_projects", "settle_board", "unknown"]) {
+      const line = JSON.stringify({ ...tool, params: { name } });
+      expect(await handle(line)).toBe(line);
+    }
+    expect(await handle("{invalid")).toBe("{invalid");
+    const empty = JSON.stringify({ ...tool, params: { ...tool.params, arguments: null } });
+    expect(JSON.parse((await handle(empty)) ?? "")).toMatchObject({ params: { arguments: { boardId: board } } });
+    const invalid = JSON.stringify({
+      ...tool,
+      method: "events/poll",
+      params: { name: "draugh.card.written", arguments: null },
+    });
+    expect(await handle(invalid)).toBe(invalid);
+  });
+
+  it("retries failed setup without relaying to main and shares one preparation across parallel calls", async () => {
+    let attempts = 0;
+    const handle = withMcpBoard(echo, board, async () => {
+      if (++attempts <= 2) throw new Error("offline");
+    });
+    const line = JSON.stringify(tool);
+    expect(await handle(JSON.stringify({ ...tool, id: undefined }))).toBeNull();
+    expect(JSON.parse((await handle(line)) ?? "")).toMatchObject({
+      id: 1,
+      error: { code: -32603, message: "Error: offline" },
+    });
+    const results = await Promise.all([handle(line), handle(line)]);
+    expect(attempts).toBe(3);
+    for (const result of results)
+      expect(JSON.parse(result ?? "")).toMatchObject({ params: { arguments: { boardId: board } } });
   });
 });

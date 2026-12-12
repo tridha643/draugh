@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
 import { splitSseChunk } from "../../domain/events.ts";
+import type { CreateBoardRequest } from "../../domain/workspace.ts";
 import { CliAck, CliAsset, CliBoard, CliCard, CliMarkPage, CliRecord, type BoardClient } from "../../ports/client.ts";
 
 export interface HttpClientOptions {
@@ -54,6 +55,16 @@ const makeSend = (opts: HttpClientOptions): Send => {
     ...(opts.board === null ? {} : { "x-desk-board": opts.board }),
   };
   return (path, init = {}) => opts.fetchImpl(`${base}${path}`, { ...init, headers: { ...init.headers, ...auth } });
+};
+
+/** Concurrent bridges may already have created this thread's board. */
+export const ensureRemoteBoard = async (
+  opts: HttpClientOptions,
+  board: typeof CreateBoardRequest.Type,
+): Promise<void> => {
+  const res = await makeSend({ ...opts, board: null })("/v1/boards", jsonBody("POST", board));
+  if (!res.ok && res.status !== 409) throw await failure(res);
+  await res.arrayBuffer();
 };
 
 const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));

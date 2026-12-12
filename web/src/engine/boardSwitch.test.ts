@@ -74,6 +74,7 @@ describe("unread board activity", () => {
   it("reads which board a workspace.updated event reports and whether an agent caused it", () => {
     expect(boardActivityOf(signal({ boardId: "retry", authorKind: "agent" }))).toEqual({ boardId: "retry", agent: true });
     expect(boardActivityOf(signal({ boardId: "retry", authorKind: "human" }))).toEqual({ boardId: "retry", agent: false });
+    expect(boardActivityOf(signal({ boardId: "retry", authorKind: "human", marksOnly: true }))).toEqual({ boardId: "retry", agent: false, marksOnly: true });
     expect(boardActivityOf(signal({ instance: "tri@mac" }))).toBeNull();
     expect(boardActivityOf(signal({ boardId: "" }))).toBeNull();
     expect(boardActivityOf({ seq: 3, type: "card.written", data: { boardId: "retry" } })).toBeNull();

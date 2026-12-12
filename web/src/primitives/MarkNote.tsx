@@ -52,7 +52,9 @@ interface MarkNoteProps {
 const RESIZE_EDGES: readonly NoteResizeEdge[] = ["e", "s", "se"];
 const RESIZE_LABEL: Record<NoteResizeEdge, string> = { e: "Resize width", s: "Resize height", se: "Resize note" };
 
+const nativeSizing = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
 export function autoGrow(el: HTMLTextAreaElement): void {
+  if (nativeSizing) return;
   el.style.height = "auto";
   el.style.height = `${el.scrollHeight}px`;
 }

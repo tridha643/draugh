@@ -225,6 +225,7 @@ describe("control/workspace", () => {
       type: "workspace.updated",
       instance: "codex@vps-1",
       authorKind: "agent",
+      marksOnly: false,
       boardId: "retry-flow",
     });
     const mark = await note(board);
@@ -232,6 +233,7 @@ describe("control/workspace", () => {
       type: "workspace.updated",
       instance: "tri@mac",
       authorKind: "human",
+      marksOnly: true,
       boardId: "retry-flow",
     });
     await board.patchCardFrame(cid("a"), { x: 5 }, agentCaller);

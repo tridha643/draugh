@@ -52,6 +52,7 @@ afterEach(() => {
   mounted?.handle.unmount();
   mounted?.el.remove();
   mounted = null;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -79,6 +80,29 @@ describe("shadowCss", () => {
 });
 
 describe("mountViewer", () => {
+  it("keeps a confirmed card prompt as a draft when the server rejects the review", async () => {
+    // Keep the sandbox local while exercising the real iframe message listener.
+    vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(function (this: HTMLIFrameElement) {
+      this.srcdoc = "<p>Plan</p>";
+    });
+    const { shadow, fetchMock } = await mount({ router: memoryRouter(null).router }, {
+      cards: [{ id: "doc", title: "Plan", kind: "html", frame: { x: 0, y: 0, w: 640, h: 400 } }],
+    });
+    const frame = shadow.querySelector<HTMLIFrameElement>("iframe.artifact-frame")!;
+    vi.stubGlobal("confirm", () => true);
+    fetchMock.mockResolvedValueOnce(Response.json({ id: "m7", text: "Explain retries" }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    window.dispatchEvent(new MessageEvent("message", {
+      source: frame.contentWindow, origin: "null", data: { type: "desk:send-prompt", text: "Explain retries" },
+    }));
+
+    await vi.waitFor(() => expect(shadow.querySelector(".toast__text")?.textContent).toContain("Couldn’t send"));
+    expect(shadow.querySelector('[data-mark-id="m7"]')?.getAttribute("data-send-state")).toBe("draft");
+    expect(fetchMock).toHaveBeenCalledWith("/v1/feedback/submit", expect.objectContaining({
+      body: JSON.stringify({ markIds: ["m7"], message: "Explain retries" }),
+    }));
+  });
+
   it("renders the canvas in a shadow root against the host's API base, router, and theme hooks", async () => {
     const { router, navigate } = memoryRouter("side");
     const onThemeChange = vi.fn();

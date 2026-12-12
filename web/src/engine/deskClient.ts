@@ -31,6 +31,11 @@ import {
 
 export const DEFAULT_BOARD_ID = "main";
 
+export interface SubmitFeedbackRequest {
+  readonly markIds?: readonly string[];
+  readonly message?: string;
+}
+
 export interface Revision {
   readonly label: string;
   readonly sha: string;
@@ -203,6 +208,8 @@ export class DeskClient {
   /** Newest write sent per `METHOD path`, so a stale failure never replays over a later write to the same resource. */
   private readonly sent = new Map<string, number>();
   private writeSeq = 0;
+  private readonly writes = new Set<Promise<unknown>>();
+  private readonly noteUpdates = new Map<string, Promise<unknown>>();
 
   /** Every board route goes to `board`; assets stay shared across boards. */
   constructor(
@@ -381,13 +388,12 @@ export class DeskClient {
       noteSize: noteSizeWire(note),
       ...noteWire(mark, frame),
     };
-    const response = await this.send(
-      `/v1/marks/${encodeURIComponent(mark.id)}`,
-      "PATCH",
-      body,
-      undefined,
-      keepalive,
-    );
+    const update = () => this.send(`/v1/marks/${encodeURIComponent(mark.id)}`, "PATCH", body, undefined, keepalive);
+    const previous = this.noteUpdates.get(mark.id);
+    const pending = previous ? previous.then(update) : update();
+    this.noteUpdates.set(mark.id, pending);
+    const response = await pending;
+    if (this.noteUpdates.get(mark.id) === pending) this.noteUpdates.delete(mark.id);
     return response !== null;
   }
 
@@ -405,6 +411,10 @@ export class DeskClient {
 
   /** Human-only `POST /v1/board/restore`: brings `targetSha` back as a new snapshot; null when offline or rejected. */
   async restoreBoard(targetSha: string): Promise<{ readonly sha: string; readonly seq: number } | null> {
+    while (this.writes.size || this.noteUpdates.size) {
+      const results = await Promise.all([...this.writes, ...this.noteUpdates.values()]);
+      if (results.includes(null)) return null;
+    }
     const output = await this.send("/v1/board/restore", "POST", { targetSha });
     if (!isObj(output) || typeof output.sha !== "string") return null;
     return { sha: output.sha, seq: readNumber(output.seq, 0) };
@@ -423,7 +433,7 @@ export class DeskClient {
 
   /** Human-only `POST /v1/feedback/submit`: sends unsubmitted open marks (or explicit `markIds`) as one review batch. */
   async submitFeedback(
-    request: { readonly markIds?: readonly string[]; readonly message?: string } = {},
+    request: SubmitFeedbackRequest = {},
   ): Promise<{
     readonly seq: number;
     readonly submittedAt: string;
@@ -437,7 +447,7 @@ export class DeskClient {
       seq: readNumber(output.seq, 0),
       submittedAt: output.submittedAt,
       markIds,
-      count: readNumber(output.count, markIds.length),
+      count: markIds.length,
     };
   }
 
@@ -569,7 +579,16 @@ export class DeskClient {
    * `PUT` / `PATCH` / `DELETE` that cannot reach the server waits in the outbox and resolves once it is replayed, so
    * an edit made during an outage is a slow write, not a lost one.
    */
-  private async sendRaw(
+  private sendRaw(path: string, method: string, body: string | undefined, keepalive: boolean, headers?: Record<string, string>): Promise<unknown> {
+    const pending = this.performRequest(path, method, body, keepalive, headers);
+    if (method !== "GET") {
+      this.writes.add(pending);
+      void pending.finally(() => this.writes.delete(pending));
+    }
+    return pending;
+  }
+
+  private async performRequest(
     path: string,
     method: string,
     body: string | undefined,

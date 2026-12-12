@@ -19,6 +19,7 @@ const SHAPE: InkShape = { id: "ink-box", seed: 1, kind: "rect", x1: 0, y1: 0, x2
 /** A stand-in Draugh server: records every request in order and lets a test hold one route's reply. */
 function fakeServer() {
   const sent: Sent[] = [];
+  const rejected = new Set<string>();
   const held = new Map<string, Promise<void>>();
   let nextMark = 1;
   const reply = (route: string, body: Record<string, unknown>): unknown => {
@@ -39,10 +40,12 @@ function fakeServer() {
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
     sent.push({ method, path, body });
     await held.get(`${method} ${path}`);
+    if (rejected.has(`${method} ${path}`)) return new Response("rejected", { status: 400 });
     return new Response(JSON.stringify(reply(`${method} ${path}`, body)), { status: 200 });
   });
   return {
     sent,
+    rejected,
     routes: (): string[] => sent.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`),
     /** Holds every reply on `route` until the returned function is called. */
     hold(route: string): () => void {
@@ -94,6 +97,19 @@ afterEach(() => {
 });
 
 describe("per-note Send on a note the server does not hold yet", () => {
+  it("does not submit a discarded note when its save finishes", async () => {
+    const server = fakeServer();
+    const board = await mountBoard();
+    const release = server.hold("POST /v1/marks");
+    addNote(board.now(), note("local-a", "never mind"));
+    const sending = board.now().submitFeedback({ markIds: ["local-a"] });
+    flushSync(() => board.now().commitBoard({ ...board.now().present(), marks: [] }));
+    release();
+
+    expect(await sending).toMatchObject({ count: 0 });
+    expect(server.routes()).not.toContain("POST /v1/feedback/submit");
+  });
+
   it("sends nothing at all for an empty unsaved note, never the whole board", async () => {
     const server = fakeServer();
     const board = await mountBoard();
@@ -135,6 +151,19 @@ describe("per-note Send on a note the server does not hold yet", () => {
 });
 
 describe("batch Send to agent", () => {
+  it("keeps edits made while the submit response is pending distinct from the text sent", async () => {
+    const server = fakeServer();
+    const board = await mountBoard();
+    const release = server.hold("POST /v1/feedback/submit");
+    addNote(board.now(), note("m1", "first"));
+    const sending = board.now().submitFeedback();
+    await vi.waitFor(() => expect(server.routes()).toContain("POST /v1/feedback/submit"));
+    board.now().syncNote("m1", "later edit");
+    release();
+    await sending;
+    await vi.waitFor(() => expect(board.now().sentTexts.get("m1")).toBe("first"));
+  });
+
   it("waits for a note POST that is still in flight before it submits", async () => {
     const server = fakeServer();
     const board = await mountBoard();
@@ -198,5 +227,93 @@ describe("a note discarded while its POST is in flight", () => {
     release();
     await vi.waitFor(() => expect(server.routes()).toContain("POST /v1/marks/:id"));
     expect(board.now().present().marks).toEqual([]);
+  });
+});
+
+describe("ordering and failure of writes before handoff", () => {
+  it("retains a rejected edit and retries it before recording the note as sent", async () => {
+    const server = fakeServer();
+    const board = await mountBoard();
+    addNote(board.now(), note("m1", "old"));
+    board.now().syncNote("m1", "new text");
+    server.rejected.add("PATCH /v1/marks/:id");
+    const scope = { markIds: ["m1"] };
+    expect(await board.now().submitFeedback(scope)).toBeNull();
+    expect(server.routes()).toEqual(["PATCH /v1/marks/:id"]);
+    expect(board.now().sentTexts.has("m1")).toBe(false);
+    server.rejected.clear();
+    expect(await board.now().submitFeedback(scope)).toMatchObject({ count: 1 });
+    expect(server.sent.at(-2)?.body).toMatchObject({ text: "new text" });
+    await vi.waitFor(() => expect(board.now().sentTexts.get("m1")).toBe("new text"));
+  });
+
+  it("stops a batch when creation failed and sends nothing until retry", async () => {
+    const server = fakeServer();
+    const board = await mountBoard();
+    addNote(board.now(), note("local-a", "save first"));
+    server.rejected.add("POST /v1/marks");
+    expect(await board.now().submitFeedback()).toBeNull();
+    expect(server.routes()).toEqual(["POST /v1/marks"]);
+    server.rejected.clear();
+    expect(await board.now().submitFeedback()).toMatchObject({ count: 1 });
+  });
+
+  it("saves pinned notes only after a rejected canvas write is retried", async () => {
+    const server = fakeServer();
+    const board = await mountBoard();
+    addNote(board.now(), note("local-a", "shape", { targetRef: { kind: "shape", id: SHAPE.id } }), [SHAPE]);
+    server.rejected.add("PUT /v1/board/canvas");
+    expect(await board.now().submitFeedback()).toBeNull();
+    expect(server.routes()).toEqual(["PUT /v1/board/canvas"]);
+    server.rejected.clear();
+    expect(await board.now().submitFeedback()).toMatchObject({ count: 1 });
+    expect(server.routes().slice(1)).toEqual(["PUT /v1/board/canvas", "POST /v1/marks", "POST /v1/feedback/submit"]);
+  });
+
+  it("serializes two edits to the same note before Send", async () => {
+    const server = fakeServer();
+    const board = await mountBoard();
+    const release = server.hold("PATCH /v1/marks/:id");
+    addNote(board.now(), note("m1", "old"));
+    board.now().syncNote("m1", "first");
+    await vi.waitFor(() => expect(server.routes()).toContain("PATCH /v1/marks/:id"));
+    board.now().syncNote("m1", "second");
+    const sending = board.now().submitFeedback({ markIds: ["m1"] });
+    await settle();
+    expect(server.routes()).toEqual(["PATCH /v1/marks/:id"]);
+    release();
+    await sending;
+    expect(server.routes()).toEqual(["PATCH /v1/marks/:id", "PATCH /v1/marks/:id", "POST /v1/feedback/submit"]);
+    expect(server.sent.at(-2)?.body).toMatchObject({ text: "second" });
+  });
+
+  it("keeps restore behind delayed notes, card deletes and auto-fit writes", async () => {
+    const server = fakeServer();
+    const board = await mountBoard();
+    const releaseNote = server.hold("PATCH /v1/marks/:id");
+    const releaseHeight = server.hold("PATCH /v1/cards/fit/frame");
+    const releaseDelete = server.hold("DELETE /v1/cards/old");
+    addNote(board.now(), note("m1", "old"));
+    board.now().syncNote("m1", "editing");
+    void board.now().client.patchAutoFitHeight("fit", 450);
+    void board.now().client.deleteCard("old");
+    const restoring = board.now().restoreSnapshot("old-sha");
+    await settle();
+    expect(server.routes()).not.toContain("POST /v1/board/restore");
+    releaseNote();
+    releaseHeight();
+    await settle();
+    expect(server.routes()).not.toContain("POST /v1/board/restore");
+    releaseDelete();
+    await restoring;
+    expect(server.routes().at(-1)).toBe("POST /v1/board/restore");
+  });
+
+  it("loads sent texts once on mount", async () => {
+    const getItem = vi.fn((_key: string) => null);
+    vi.stubGlobal("localStorage", { getItem });
+    fakeServer();
+    await mountBoard();
+    expect(getItem.mock.calls.filter(([key]) => key === "desk.sent.main")).toHaveLength(1);
   });
 });

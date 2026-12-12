@@ -27,6 +27,7 @@ const ProjectRecord = Schema.Struct({ id: ProjectId, name: Schema.String, create
 export type ProjectRecord = typeof ProjectRecord.Type;
 
 const BoardRecord = Schema.Struct({
+  generation: Schema.optionalKey(Schema.String),
   id: BoardId,
   projectId: ProjectId,
   name: Schema.String,
@@ -47,6 +48,7 @@ export const WorkspaceRegistry = Schema.Struct({
 export type WorkspaceRegistry = typeof WorkspaceRegistry.Type;
 
 export interface BoardSummaryView {
+  readonly generation?: string;
   readonly id: BoardId;
   readonly projectId: ProjectId;
   readonly name: string;
@@ -133,6 +135,7 @@ export const applyBoardPatch = (board: BoardRecord, patch: UpdateBoardRequest, n
 const settleFields = (settled: boolean, now: string) => ({ settled, settledAt: settled ? now : null });
 
 export const boardSummaryView = (board: BoardRecord, state: BoardState): BoardSummaryView => ({
+  ...(board.generation === undefined ? {} : { generation: board.generation }),
   id: board.id,
   projectId: board.projectId,
   name: board.name,
@@ -201,7 +204,7 @@ interface DeletedView {
 export interface WorkspaceHandlers {
   readonly main: DeskApiHandlers;
   /** Rejects with `NotFoundError` for a board the registry does not list. */
-  readonly board: (id: BoardId) => Promise<DeskApiHandlers>;
+  readonly board: (id: BoardId) => Promise<DeskApiHandlers & { readonly boardGeneration: string | undefined }>;
   readonly view: (caller: Caller) => Promise<WorkspaceView>;
   /** Newest cards across every active board. */
   readonly feed: (query: FeedQuery, caller: Caller) => Promise<FeedView>;

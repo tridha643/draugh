@@ -31,6 +31,21 @@ const sandbox = (answers: Partial<Record<string, LaunchctlResult>> = {}) => {
   return { homeDir, calls, runtime, plistPath, logPath };
 };
 
+it("preserves owner and trusted Serve settings across login", () => {
+  const { runtime, plistPath } = sandbox();
+  installDaemon({
+    projectRoot: "/tmp/desk",
+    runtime,
+    tailscaleLogins: new Set(["a@org", "b@org"]),
+    tailscaleServe: true,
+  });
+  const plist = readFileSync(plistPath, "utf8");
+  expect(plist).toContain("<key>DESK_TAILSCALE_LOGINS</key>");
+  expect(plist).toContain("a@org,b@org");
+  installDaemon({ projectRoot: "/tmp/desk", runtime, tailscaleLogins: new Set(), tailscaleServe: false });
+  expect(readFileSync(plistPath, "utf8")).not.toContain("DESK_TAILSCALE");
+  expect(plist).toMatch(/DESK_TAILSCALE_SERVE<.key>\s*<string>1<.string>/);
+});
 describe("adapters/daemon/launchd buildDaemonPlist", () => {
   it("renders a keep-alive desk serve agent with escaped paths and env", () => {
     const plist = buildDaemonPlist({

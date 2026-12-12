@@ -1,7 +1,7 @@
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
 import { MAX_STDIO_LINE_BYTES } from "../../domain/limits.ts";
-import type { WorkspaceHandlers } from "../../domain/workspace.ts";
+import { DEFAULT_BOARD_ID, type BoardId, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { EVENTS_EXTENSION, EVENTS_LIST_RESULT, EVENTS_METHODS, type EventsOutcome } from "./events.ts";
 import { SERVER_INSTRUCTIONS, TOOLS, ToolError, type McpCallContext, type McpTool, type ToolOutput } from "./tools.ts";
 
@@ -399,6 +399,64 @@ export const serveLines = (
 
 /** One JSON-RPC line in, its serialized response (or `null` for a notification) out. */
 type McpLineHandler = (line: string) => Promise<string | null>;
+
+/** Only tools with an optional board selector can inherit the transport's board. */
+const boardTools = new Set(
+  TOOL_LIST.filter(({ inputSchema }) => {
+    const required = inputSchema["required"];
+    return (
+      Predicate.hasProperty(inputSchema["properties"], "boardId") &&
+      !(Array.isArray(required) && required.includes("boardId"))
+    );
+  }).map(({ name }) => name),
+);
+
+const decodeBoardCall = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...JsonRpcRequestSchema.fields,
+      params: Schema.Struct({
+        name: Schema.String,
+        arguments: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+      }),
+    }),
+  ),
+  { onExcessProperty: "preserve" },
+);
+
+/** Preserve explicit targets, event filters, metadata and invalid requests for the normal decoder. */
+const scopedRequest = (line: string, boardId: BoardId) => {
+  const req = Option.getOrNull(decodeBoardCall(line));
+  if (req === null) return null;
+  const { method, params } = req;
+  const scoped =
+    method === "tools/call" ? boardTools.has(params.name) : EVENTS_METHODS.has(method) && params.arguments !== null;
+  if (!scoped || params.arguments?.["boardId"] !== undefined) return null;
+  return { ...req, params: { ...params, arguments: { ...params.arguments, boardId } } };
+};
+
+/** Apply the board before forwarding so older stateless daemons also receive an explicit target. */
+export const withMcpBoard = (
+  handle: McpLineHandler,
+  boardId: BoardId | null,
+  prepare?: () => Promise<void>,
+): McpLineHandler => {
+  if (boardId === null || boardId === DEFAULT_BOARD_ID) return handle;
+  let ready: Promise<void> | undefined;
+  return async (line) => {
+    const request = scopedRequest(line, boardId);
+    if (request === null) return handle(line);
+    try {
+      ready ??= prepare?.();
+      await ready;
+    } catch (err) {
+      ready = undefined;
+      const { id } = request;
+      return id === undefined ? null : JSON.stringify(rpcError(id, -32603, String(err)));
+    }
+    return handle(JSON.stringify(request));
+  };
+};
 
 /** Answers stdio lines in-process against `workspace` as `caller`. */
 export const localMcpHandler =

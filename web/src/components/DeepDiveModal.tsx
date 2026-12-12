@@ -125,7 +125,7 @@ function useRevisions(client: DeskClient, card: Card): Revision[] {
 /** Full-stage X reader: byline, full text, media, quote, and the whole X Article as formatted Markdown. */
 function XStage({ card }: { readonly card: Card }): ReactElement {
   const post = useXPost(card);
-  return <div className="dive-x">{post ? <XReader post={post} full /> : <p className="x-pending">Loading {card.title}…</p>}</div>;
+  return <div className="dive-x">{post ? <XReader post={post} full /> : <p className="x-pending">{post === null ? "Couldn’t load this post." : `Loading ${card.title}…`}</p>}</div>;
 }
 
 /** Full-stage image: the picture at its own size inside the stage, its caption, and a way to the full asset. */

@@ -496,8 +496,10 @@ describe("adapters/mcp/tools workspace", () => {
       rev: 1,
     });
     const onBoard = await call("board_snapshot", { boardId: "retry-flow" });
+    expect(onBoard.structured).toHaveProperty("boardId", "retry-flow");
     expect((onBoard.structured as { cards: ReadonlyArray<{ id: string }> }).cards.map((c) => c.id)).toEqual(["plan"]);
     const onMain = await call("board_snapshot", {});
+    expect(onMain.structured).not.toHaveProperty("boardId");
     expect((onMain.structured as { cards: ReadonlyArray<{ id: string }> }).cards.map((c) => c.id)).toEqual(["home"]);
     await expect(call("read_card", { id: "plan", boardId: "nope" })).rejects.toThrow(
       "not_found: Board nope not found. Call list_projects for valid ids.",

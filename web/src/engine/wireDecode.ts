@@ -1,3 +1,4 @@
+import { DESK_EVENT_TYPES } from "../../../src/domain/eventTypes";
 import { cappedStyles, isSafeMediaUrl, toRect } from "./bridge";
 import { isObj, type Loose } from "./loose";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, type NoteSize } from "./notes";
@@ -66,18 +67,14 @@ export const MARK_EVENTS: ReadonlySet<string> = new Set([
   "mark.resolved",
 ]);
 
+/** Subscribe to the server catalog plus names used by older streams. */
 export const STREAM_EVENT_TYPES = [
-  ...CARD_EVENTS,
-  ...FRAME_EVENTS,
-  ...MARK_EVENTS,
-  "card.deleted",
+  ...DESK_EVENT_TYPES,
+  "card.created",
+  "card.updated",
+  "card.frame",
+  "mark.replied",
   "board.palette",
-  "palette.changed",
-  "canvas.updated",
-  "board.restored",
-  "viewport.focus",
-  "workspace.updated",
-  "trace.updated",
 ];
 
 const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
