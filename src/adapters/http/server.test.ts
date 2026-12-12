@@ -27,6 +27,7 @@ import {
 import { SUPPORTED_ASSET_TYPES_MESSAGE } from "../../control/assets.ts";
 import { API_ROUTES, openApiDocument } from "../../domain/api.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
+import { AuthStoreLayer, type AuthStoreOptions } from "../auth/store.ts";
 import { AssetStoreLayer } from "../fs/assets.ts";
 import { kitSummaries } from "./surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
@@ -59,6 +60,7 @@ interface HarnessOptions extends Partial<
     | "now"
   >
 > {
+  readonly authOptions?: AuthStoreOptions;
   /** Real files under this directory; an in-memory asset store when omitted. */
   readonly assetsDir?: string;
   readonly assetBudgetBytes?: number;
@@ -87,6 +89,7 @@ const harness = async ({
   humans = LOOPBACK_HUMAN,
   assetsDir,
   assetBudgetBytes,
+  authOptions,
   ...serverOpts
 }: HarnessOptions = {}) => {
   const bus = makeFakeEventBus();
@@ -96,7 +99,7 @@ const harness = async ({
     makeFakeCapture().layer,
     bus.layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
-    makeFakeAuthStore(humans).layer,
+    authOptions ? AuthStoreLayer(authOptions) : makeFakeAuthStore(humans).layer,
     workspaceStore.layer,
   );
   const held = { count: () => 0 };
@@ -186,7 +189,7 @@ const enrollAgent = async (base: string, scopes: ReadonlyArray<Scope>, name = "c
 };
 
 /** Sends raw request bytes over an in-memory socket that reports `remoteAddress`. */
-const rawBytes = async (server: Server, remoteAddress: string, request: string): Promise<string> => {
+const rawBytes = async (server: Server, remoteAddress: string | undefined, request: string): Promise<string> => {
   const [socket, client] = duplexPair();
   Object.defineProperty(socket, "remoteAddress", { value: remoteAddress });
   server.emit("connection", socket);
@@ -348,6 +351,89 @@ describe("adapters/http/server tailnet gate", () => {
 });
 
 describe("adapters/http/server auth", () => {
+  it("never infers a local human when the socket has no peer address", async () => {
+    const { desk, auth } = await harness({ tailnetOnly: false, authOptions: {} });
+    const lookup = vi.spyOn(auth, "whois");
+    const result = await rawBytes(desk.server, undefined, "GET /v1/board HTTP/1.0\r\nHost: desk\r\n\r\n");
+    expect(result).toMatch(/^HTTP\/1\.1 401 /);
+    expect(lookup).toHaveBeenCalledWith("", undefined);
+  });
+
+  it("checks WhoIs before direct tailnet reads, writes and enrollment approval", async () => {
+    const owner = "100.64.0.1";
+    const other = "100.64.0.2";
+    const tagged = "100.64.0.3";
+    const { desk, base } = await harness({
+      authOptions: {
+        tailscaleLogins: new Set(["owner@example.org"]),
+        runCommand: async (_, args) => {
+          const ip = args.at(-1);
+          return JSON.stringify({
+            UserProfile: { LoginName: ip === other ? "owner@other.org" : "Owner@example.org" },
+            Node: { Tags: ip === tagged ? ["tag:server"] : [] },
+          });
+        },
+      },
+    });
+    const ticket = await bodyAs<Ticket>(
+      await call(base, "/auth/enroll", {
+        method: "POST",
+        json: { name: "reviewer", host: "test", label: "test", requestedScopes: ["read"] },
+      }),
+    );
+    const postFrom = (ip: string, path: string, value: unknown) => {
+      const body = JSON.stringify(value);
+      return rawBytes(
+        desk.server,
+        ip,
+        `POST ${path} HTTP/1.1\r\nHost: desk\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+      );
+    };
+    for (const ip of [other, tagged, owner]) {
+      const status = ip === owner ? /^HTTP\/1.1 2\d\d/ : /^HTTP\/1.1 401/;
+      expect(await rawFrom(desk.server, ip, "/v1/board")).toMatch(status);
+      expect(await postFrom(ip, "/v1/boards", { projectId: "default", name: "Example" })).toMatch(status);
+      expect(await postFrom(ip, "/auth/approve", { userCode: ticket.userCode, scopes: ["read"] })).toMatch(status);
+    }
+  });
+
+  it("requires an approved Serve login for human operations and preserves bearer scopes", async () => {
+    const owner = { "tailscale-user-login": "owner@example.org" };
+    const { base } = await harness({
+      authOptions: { tailscaleLogins: new Set(["owner@example.org"]), tailscaleServe: true },
+    });
+    const ticket = await bodyAs<Ticket>(
+      await call(base, "/auth/enroll", {
+        method: "POST",
+        json: { name: "reviewer", host: "test", label: "test", requestedScopes: ["read"] },
+      }),
+    );
+    const approve = { method: "POST", json: { userCode: ticket.userCode, scopes: ["read"] } };
+    const create = { method: "POST", json: { projectId: "default", name: "Example" } };
+    for (const headers of [{}, { "x-forwarded-for": "100.64.0.1" }, { "tailscale-user-login": "owner@other.org" }]) {
+      expect((await call(base, "/v1/board", { headers })).status).toBe(401);
+      expect((await call(base, "/v1/boards", { ...create, headers })).status).toBe(401);
+      expect((await call(base, "/auth/approve", { ...approve, headers })).status).toBe(401);
+    }
+    expect((await call(base, "/v1/board", { headers: owner })).status).toBe(200);
+    expect((await call(base, "/v1/boards", { ...create, headers: owner })).ok).toBe(true);
+    expect((await call(base, "/auth/approve", { ...approve, headers: owner })).ok).toBe(true);
+    const { token } = await bodyAs<{ token: string }>(await call(base, "/auth/enroll/" + ticket.enrollmentId));
+    expect((await call(base, "/v1/board", { token })).status).toBe(200);
+    expect((await call(base, "/v1/boards", { ...create, token })).status).toBe(403);
+    expect((await call(base, "/auth/approve", { ...approve, token })).status).toBe(403);
+  });
+  it("distinguishes local-only calls from forwarded requests without an identity", async () => {
+    const { base } = await harness({ authOptions: {} });
+    expect((await call(base, "/v1/board")).ok).toBe(true);
+    for (const headers of [
+      { "x-forwarded-for": "100.64.0.1" },
+      { forwarded: "for=peer" },
+      { "tailscale-user-name": "Other" },
+    ])
+      expect((await call(base, "/v1/board", { headers })).status).toBe(401);
+  });
+
   it("requires a bearer token or a WhoIs human", async () => {
     const { base } = await harness({ humans: new Map() });
     const anonymous = await call(base, "/v1/board");
@@ -1178,6 +1264,29 @@ describe("adapters/http/server SSE stream", () => {
 });
 
 describe("adapters/http/server Streamable HTTP MCP", () => {
+  it("routes MCP tools and events to the HTTP board, preserving explicit targets", async () => {
+    const { base } = await harness();
+    const post = async (path: string, json: unknown) =>
+      body(await call(base, path, { method: "POST", json, headers: { "X-Desk-Board": "side" } }));
+    await call(base, "/v1/boards", { method: "POST", json: { name: "Side", projectId: "default" } });
+    const tool = (name: string, args = {}) => ({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    });
+    await post("/mcp", tool("send_test_card"));
+    expect(await post("/mcp", tool("board_snapshot"))).toMatchObject({
+      result: { structuredContent: { boardId: "side", cards: [{ id: "welcome" }] } },
+    });
+    const poll = { jsonrpc: "2.0", id: 2, method: "events/poll", params: { name: "draugh.card.written", cursor: "0" } };
+    expect(await post("/mcp", poll)).toMatchObject({ result: { events: [{ data: { boardId: "side" } }] } });
+    expect(await post("/mcp?board=main", poll)).toMatchObject({ result: { events: [] } });
+    expect(await post("/mcp", { ...poll, params: { ...poll.params, arguments: { boardId: "main" } } })).toMatchObject({
+      result: { events: [] },
+    });
+  });
+
   it("serves JSON-RPC over POST /mcp for enrolled agents", async () => {
     const { base } = await harness();
     const token = await enrollAgent(base, ["read"]);

@@ -110,16 +110,16 @@ export const Minimap = memo(
 
     const dots = useMemo(
       () =>
-        marks.flatMap((m) => {
+        open ? marks.flatMap((m) => {
           const at = m.status === "resolved" ? null : notePosition(m, targets);
           return at ? [{ id: m.id, ...at }] : [];
-        }),
-      [targets, marks],
+        }) : [],
+      [open, targets, marks],
     );
-    const inkBounds = useMemo(() => ink.map((shape) => ({ shape, bounds: shapeBounds(shape) })), [ink]);
+    const inkBounds = useMemo(() => open ? ink.map((shape) => ({ shape, bounds: shapeBounds(shape) })) : [], [open, ink]);
     const content = useMemo(
-      () => unionBounds([...cards.map((c) => c.frame), ...frames, ...inkBounds.map((i) => i.bounds), ...dots.map((d) => ({ x: d.x, y: d.y, w: 1, h: 1 }))]),
-      [cards, dots, frames, inkBounds],
+      () => open ? unionBounds([...cards.map((c) => c.frame), ...frames, ...inkBounds.map((i) => i.bounds), ...dots.map((d) => ({ x: d.x, y: d.y, w: 1, h: 1 }))]) : null,
+      [open, cards, dots, frames, inkBounds],
     );
     // The camera only matters for an empty board; with content the transform is camera-independent.
     const emptyCamera = content ? null : camera;

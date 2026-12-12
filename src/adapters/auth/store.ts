@@ -59,6 +59,7 @@ type AuthFile = typeof AuthFile.Type;
 const WhoisPayload = Schema.Struct({
   Node: Schema.optional(
     Schema.Struct({
+      Tags: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
       ComputedName: Schema.optional(Schema.String),
       Hostinfo: Schema.optional(Schema.Struct({ Hostname: Schema.optional(Schema.String) })),
     }),
@@ -76,6 +77,8 @@ export interface AuthStoreOptions {
   readonly approveBaseUrl?: string;
   /** Maximum active pending enrollments kept in memory / `auth.json` (default `MAX_PENDING_ENROLLMENTS`). */
   readonly maxPendingEnrollments?: number;
+  readonly tailscaleLogins?: ReadonlySet<string>;
+  readonly tailscaleServe?: boolean;
   readonly runCommand?: CommandRunner;
   readonly now?: () => number;
 }
@@ -121,7 +124,7 @@ const nodeNameOf = (node: WhoisPayload["Node"]): string => node?.ComputedName ??
 /** `alice@github` on node `macbook-pro.tail1234.ts.net` becomes `alice@macbook-pro`; tagged devices are not humans. */
 export const instanceFromWhois = (payload: WhoisPayload): InstanceId | null => {
   const login = payload.UserProfile?.LoginName ?? "";
-  if (login === "" || login === "tagged-devices") return null;
+  if (login === "tagged-devices" || payload.Node?.Tags?.length) return null;
   const [user = ""] = login.split("@");
   const [host = ""] = nodeNameOf(payload.Node).split(".");
   return parseInstanceId(`${slug(user, 32)}@${slug(host, 64)}`);
@@ -212,8 +215,10 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     return { status: enrollment.status };
   };
 
-  const parseWhois = (stdout: string): Caller | null => {
-    const instance = Option.match(decodeWhois(stdout), { onNone: () => null, onSome: instanceFromWhois });
+  const allowedHuman = (payload: WhoisPayload): Caller | null => {
+    const login = payload.UserProfile?.LoginName;
+    if (!login || !options.tailscaleLogins?.has(login.toLowerCase())) return null;
+    const instance = instanceFromWhois(payload);
     return instance === null ? null : { kind: "human", instance, scopes: HUMAN_SCOPES };
   };
 
@@ -221,7 +226,10 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     const existing = whoisInFlight.get(ip);
     if (existing !== undefined) return existing;
     const pending = runCommand("tailscale", ["whois", "--json", ip])
-      .then(parseWhois, () => null)
+      .then(
+        (stdout) => Option.match(decodeWhois(stdout), { onNone: () => null, onSome: allowedHuman }),
+        () => null,
+      )
       .then((caller) => {
         if (caller !== null) whoisCache.set(ip, { caller, expiresAt: now() + WHOIS_CACHE_TTL_MS });
         return caller;
@@ -314,13 +322,14 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
         const entry = bearerIndex.get(presented.toString("hex"));
         return entry !== undefined && hashMatches(entry.hashBuf, presented) ? entry.caller : null;
       }),
-    whois: (rawIp) =>
+    whois: (rawIp, proxyLogin) =>
       Effect.suspend(() => {
-        if (rawIp === "127.0.0.1" || rawIp === "::1" || rawIp === "::ffff:127.0.0.1")
-          return Effect.succeed(LOCAL_HUMAN);
         const ip = normalizeIp(rawIp);
-        if (ip === "127.0.0.1" || ip === "::1") return Effect.succeed(LOCAL_HUMAN);
-        return isTailnetOrLoopbackIp(ip) ? whoisTailnet(ip) : Effect.succeed(null);
+        if (ip !== "127.0.0.1" && ip !== "::1")
+          return isTailnetOrLoopbackIp(ip) ? whoisTailnet(ip) : Effect.succeed(null);
+        if (options.tailscaleServe)
+          return Effect.succeed(allowedHuman({ UserProfile: { LoginName: proxyLogin?.trim() } }));
+        return Effect.succeed(proxyLogin === undefined ? LOCAL_HUMAN : null);
       }),
   };
 };

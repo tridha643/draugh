@@ -40,7 +40,7 @@ export interface AuthStoreShape {
   readonly listGrants: () => Effect.Effect<ReadonlyArray<AgentGrant>>;
   readonly verifyBearer: (token: string) => Effect.Effect<Caller | null>;
   /** Resolves a tailnet source IP to a human caller via `tailscale whois`. */
-  readonly whois: (ip: string) => Effect.Effect<Caller | null>;
+  readonly whois: (ip: string, proxyLogin?: string | null) => Effect.Effect<Caller | null>;
 }
 
 export class AuthStore extends Context.Service<AuthStore, AuthStoreShape>()("draugh/ports/auth/AuthStore") {}
@@ -59,5 +59,5 @@ export interface AuthHandlers {
   readonly listGrants: (caller: Caller) => Promise<ReadonlyArray<AgentGrant>>;
   readonly verifyBearer: (token: string) => Promise<Caller | null>;
   /** Tailscale WhoIs for a source IP; null when the IP is not a known human. */
-  readonly whois: (ip: string) => Promise<Caller | null>;
+  readonly whois: (ip: string, proxyLogin?: string | null) => Promise<Caller | null>;
 }

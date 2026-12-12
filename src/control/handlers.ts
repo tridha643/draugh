@@ -169,7 +169,7 @@ export const makeAuthHandlers: Effect.Effect<AuthHandlers, never, AuthStore> = E
       revoke: (req, caller) => run(revokeAgent(req, caller)),
       listGrants: (caller) => run(listAgentGrants(caller)),
       verifyBearer: (token) => run(auth.verifyBearer(token)),
-      whois: (ip) => run(auth.whois(ip)),
+      whois: (ip, proxyLogin) => run(auth.whois(ip, proxyLogin)),
     };
   },
 );

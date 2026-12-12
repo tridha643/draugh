@@ -9,28 +9,30 @@ import { Icon, IconButton } from "../components/icons";
 const assetHref = (url: string): string => (url.startsWith("/") ? `${apiBase()}${url}` : url);
 
 /** The card's trace from `GET /v1/cards/:id?raw=1`; with no inline steps, an uploaded `/a/` trace file fills them in. */
-function useTraceContent(card: Card): TraceContent | undefined {
-  const [trace, setTrace] = useState<TraceContent | undefined>(undefined);
+function useTraceContent(card: Card): TraceContent | null | undefined {
+  const url = cardRawUrl(card);
+  const key = `${url}:${card.rev}`;
+  const [loaded, setLoaded] = useState<{ key: string; trace: TraceContent | null }>();
   useEffect(() => {
-    let alive = true;
-    const load = async (): Promise<void> => {
-      const res = await fetch(cardRawUrl(card));
-      const detail = (res.ok ? await res.json() : null) as { readonly content?: string } | null;
-      if (!alive || typeof detail?.content !== "string") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = async (): Promise<TraceContent | null> => {
+      const res = await fetch(url, { signal });
+      const detail = res.ok ? await res.json() : null;
+      if (signal.aborted || typeof detail?.content !== "string") return null;
       const parsed = parseTraceContent(detail.content);
-      setTrace(parsed);
-      if (parsed.steps.length > 0 || !parsed.assetUrl?.startsWith("/a/")) return;
-      const file = await fetch(assetHref(parsed.assetUrl));
-      if (!file.ok) return;
-      const steps = parseTraceContent(await file.text()).steps;
-      if (alive) setTrace({ ...parsed, steps });
+      if (parsed.steps.length > 0 || !parsed.assetUrl?.startsWith("/a/")) return parsed;
+      setLoaded({ key, trace: parsed });
+      const file = await fetch(assetHref(parsed.assetUrl), { signal }).catch(() => null);
+      if (!file?.ok) return parsed;
+      return { ...parsed, steps: parseTraceContent(await file.text()).steps };
     };
-    void load().catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [card.id, card.url, card.rev]);
-  return trace;
+    void load().catch(() => null).then((trace) => {
+      if (!signal.aborted) setLoaded({ key, trace });
+    });
+    return () => controller.abort();
+  }, [key, url]);
+  return loaded?.key === key ? loaded.trace : undefined;
 }
 
 const KIND_LABELS: Readonly<Record<TraceStep["kind"], string>> = { prompt: "Prompt", message: "Reply", reasoning: "Thinking", tool: "Tool" };
@@ -186,7 +188,7 @@ export const TraceCard = memo(function TraceCard({ card, rank, selected, onExpan
               </a>
             )}
           </header>
-          {!trace && <p className="trace-card__empty">Loading trace…</p>}
+          {!trace && <p className="trace-card__empty">{trace === null ? "Couldn’t load this trace." : "Loading trace…"}</p>}
           {trace && steps.length === 0 && <p className="trace-card__empty">{asset ? "Steps are in the downloadable trace." : "No trace steps."}</p>}
           {steps.length > 0 && (
             <ol className="trace-steps">

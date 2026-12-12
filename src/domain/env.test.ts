@@ -14,6 +14,8 @@ describe("domain/env", () => {
       webhookAllowedHosts: new Set(),
       publicRead: "off",
       basePath: "",
+      tailscaleLogins: new Set(),
+      tailscaleServe: false,
       trustProxy: false,
       allowedOrigins: [],
     });
@@ -25,6 +27,14 @@ describe("domain/env", () => {
     expect(decodeDeskEnv({}, "/srv/desk", () => false).xProfileDir).toBeNull();
     expect(decodeDeskEnv({ DESK_X_PROFILE_DIR: "data/x" }, "/srv/desk", has).xProfileDir).toBe("/srv/desk/data/x");
     expect(decodeDeskEnv({ DESK_X_PROFILE_DIR: " " }, "/srv/desk", has).xProfileDir).toBeNull();
+  });
+
+  it("only accepts explicit Serve flags", () => {
+    const serve = (flag: string) => decodeDeskEnv({ DESK_TAILSCALE_SERVE: flag }, "/").tailscaleServe;
+    expect(serve("true")).toBe(true);
+    expect(serve("false")).toBe(false);
+    expect(serve("0")).toBe(false);
+    expect(() => serve("")).toThrow();
   });
 
   it("parses explicit overrides relative to the project root", () => {
@@ -40,6 +50,8 @@ describe("domain/env", () => {
         DESK_WEBHOOK_ALLOWED_HOSTS: " Hooks.Grok.example , ,api.cursor.example",
         DESK_PUBLIC_READ: "board",
         DESK_BASE_PATH: "draugh/",
+        DESK_TAILSCALE_LOGINS: " Tri@Example.org, ",
+        DESK_TAILSCALE_SERVE: "1",
         DESK_TRUST_PROXY: "true",
         DESK_ALLOWED_ORIGINS:
           " https://embed.example/path , http://localhost:5173 , javascript:alert(1) , https://embed.example ",
@@ -57,6 +69,8 @@ describe("domain/env", () => {
       webhookAllowedHosts: new Set(["hooks.grok.example", "api.cursor.example"]),
       publicRead: "board",
       basePath: "/draugh",
+      tailscaleLogins: new Set(["tri@example.org"]),
+      tailscaleServe: true,
       trustProxy: true,
       allowedOrigins: ["https://embed.example", "http://localhost:5173"],
     });

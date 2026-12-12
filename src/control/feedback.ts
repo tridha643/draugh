@@ -24,6 +24,7 @@ interface EventSubject {
   readonly seq: number;
   readonly cardId: CardId | null;
   readonly markId: MarkId | null;
+  readonly marks?: NonNullable<DeskEvent["marks"]>;
   readonly markIds?: ReadonlyArray<MarkId>;
   readonly message?: string;
 }

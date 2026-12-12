@@ -1,0 +1,87 @@
+// @vitest-environment happy-dom
+import { createElement, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Desk } from "./Desk";
+import type { App } from "./App";
+import type { WorkspaceSidebar } from "./components/WorkspaceSidebar";
+import { SEED_WORKSPACE, WorkspaceClient } from "./engine/workspace";
+
+let app: ComponentProps<typeof App>;
+let sidebar: ComponentProps<typeof WorkspaceSidebar>;
+vi.mock("./App", () => ({
+  App: (props: typeof app) => {
+    app = props;
+    return null;
+  },
+}));
+vi.mock("./components/WorkspaceSidebar", () => ({
+  WorkspaceSidebar: (props: typeof sidebar) => {
+    sidebar = props;
+    return null;
+  },
+}));
+
+let root: Root;
+let host: HTMLDivElement;
+beforeEach(() => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  window.history.replaceState(null, "", "/");
+  host = document.createElement("div");
+  root = createRoot(host);
+});
+afterEach(() => {
+  flushSync(() => root.unmount());
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it("selects the created board immediately and ignores an older load even if the next load fails", async () => {
+  const created = { ...SEED_WORKSPACE.boards[0], id: "new", projectId: "default", name: "New" };
+  let finish!: (response: Response) => void;
+  const first = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockResolvedValueOnce(Response.json(created))
+    .mockResolvedValueOnce(new Response("", { status: 500 }));
+  vi.stubGlobal("fetch", fetch);
+  flushSync(() => root.render(createElement(Desk)));
+  sidebar.onCreateBoard("default", "New");
+  await vi.waitFor(() => expect(app.boardId).toBe("new"));
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/v1/workspace", "/v1/boards", "/v1/workspace"]);
+  finish(Response.json(SEED_WORKSPACE));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(app.boardId).toBe("new");
+  expect(sidebar.groups[0]?.active.map((board) => board.id)).toContain("new");
+  sidebar.onCreateBoard("default", "Rejected");
+  await vi.waitFor(() => expect(host.textContent).toContain("Couldn’t create board"));
+  expect(app.boardId).toBe("new");
+});
+
+it("badges immediately and reloads the workspace and open feed once per burst", async () => {
+  const load = vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue(SEED_WORKSPACE);
+  const feed = vi.spyOn(WorkspaceClient.prototype, "feed").mockResolvedValue([]);
+  flushSync(() => root.render(createElement(Desk)));
+  flushSync(() => sidebar.onOpenFeed());
+  await vi.waitFor(() => expect(feed).toHaveBeenCalledTimes(1));
+  vi.useFakeTimers();
+  for (let i = 0; i < 5; i++) {
+    flushSync(() => app.onWorkspaceChange?.({ boardId: "other", agent: true }));
+    flushSync(() => vi.advanceTimersByTime(40));
+  }
+  expect(sidebar.unread.has("other")).toBe(true);
+  expect(feed).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenCalledTimes(1);
+  flushSync(() => vi.advanceTimersByTime(150));
+  expect(feed).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(2);
+  flushSync(() => app.onWorkspaceChange?.({ boardId: "other", agent: false, marksOnly: true }));
+  flushSync(() => vi.advanceTimersByTime(150));
+  expect(load).toHaveBeenCalledTimes(3);
+  expect(feed).toHaveBeenCalledTimes(2);
+});

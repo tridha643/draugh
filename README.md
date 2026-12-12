@@ -72,7 +72,7 @@ When a user asks you to install Draugh, follow this exact flow:
    - Tell the user to open `http://127.0.0.1:4242`, drop a sticky note or red-pen mark, and click **Send to agent**.
 5. **Offer optional extras with separate consent:**
    - **A. Agent snippet & skill:** Preview `curl -s http://127.0.0.1:4242/setup` before appending to `AGENTS.md`/`CLAUDE.md`, or install the Claude Code plugin (`/plugin marketplace add tridha643/draugh` then `/plugin install draugh@draugh`) or Pi extension (`extensions/draugh.js`).
-   - **B. Background daemon & Tailscale:** `draugh daemon install` (macOS `launchd`), and `tailscale serve --bg 4242 && tailscale serve --bg --https=4243 4243` for phone/tablet review over HTTPS.
+   - **B. Tailscale Serve** on macOS requires an owner. Set `DESK_TAILSCALE_LOGINS=owner@example.org DESK_TAILSCALE_SERVE=1 draugh daemon install`, then `tailscale serve --bg 4242 && tailscale serve --bg --https=4243 4243`.
    - **C. Push review events & Timeline sync:** `draugh channel` for Claude Code push, MCP `events/poll` (SEP-3415) for Codex/Cursor, webhooks for Grok Bot/Cursor routines ([docs/agent-events.md](docs/agent-events.md)), or `draugh install-hook` to sync Claude Code transcripts into the board Timeline.
 
 ---
@@ -118,14 +118,14 @@ Assets are SHA-256 content-addressed under `/a/<id>` (images, videos with byte-r
 
 ## Sharing, embedding & hosting
 
-Draugh stays loopback/tailnet-only and authenticated by default. Four opt-in seams let you share or host a board:
+Remote human access requires `DESK_TAILSCALE_LOGINS` (comma-separated full logins). Enable Serve mode only behind trusted Tailscale Serve on loopback. It requires a login header or a token even locally.
 
 | Setting | Env / option | Effect |
 |---|---|---|
 | Public read | `DESK_PUBLIC_READ=board\|full` · `publicRead` | Anonymous `GET`s become a read-only viewer (`board` opens board/cards/assets/permalinks/stream/ws; `full` opens all `read` routes). Writes stay `401`/`403`. |
-| Base path | `DESK_BASE_PATH=/u/tri` · `basePath` | Mounts Draugh below an origin root across routes, permalinks, redirects, and cookies. |
-| Auth hook | `authenticate(req) => Caller \| null` | Hosted wrapper resolves its own sessions first; `null` falls through to bearer, `draugh_key` cookie, then WhoIs. |
-| Event tap | `onEvent(event, boardId)` | Receives every board event on `makeWorkspaceHandlers` for custom live transports. |
+| Base path | `DESK_BASE_PATH=/u/tri` · `basePath` | Prefixes routes, permalinks, redirects and cookies. |
+| Auth hook | `authenticate(req) => Caller \| null` | Checked before bearer, human identity and cookie. |
+| Event tap | `onEvent(event, boardId)` | Receives every board event in `makeWorkspaceHandlers`. |
 
 Pair public read with `DESK_TAILNET_ONLY=false` behind a reverse proxy (keep `DESK_HOST` on loopback). Opening `https://host/?key=<token>` swaps the key for an `HttpOnly; SameSite=Lax` `draugh_key` cookie and strips it from the URL.
 

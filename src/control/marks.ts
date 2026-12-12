@@ -17,6 +17,7 @@ import {
   type MarkTargetRef,
   type Point,
 } from "../domain/board.ts";
+import { markDigest } from "../domain/events.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { sceneHasTarget } from "../domain/mark-targets.ts";
 import { NOTE_BOX, placeBeside, placementObstacles, refBounds } from "../domain/placement.ts";
@@ -349,6 +350,12 @@ export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, c
     cardId: commonCardId(selected),
     markId: markIds[0] ?? null,
     markIds,
+    marks: selected.map((mark) => ({
+      ...markDigest(mark),
+      id: mark.id,
+      cardId: mark.target.cardId,
+      author: mark.author,
+    })),
     ...(message === undefined ? {} : { message }),
   });
   return { seq, submittedAt, markIds, count: markIds.length } satisfies SubmitFeedbackView;

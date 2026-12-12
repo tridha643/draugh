@@ -39,6 +39,7 @@ import {
   Seq,
   ShapeId,
 } from "./board.ts";
+import { DESK_EVENT_TYPES } from "./eventTypes.ts";
 import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import { SIDES } from "./placement.ts";
@@ -58,6 +59,8 @@ import type {
   MarkSummaryView,
   SubmitFeedbackView,
 } from "./views.ts";
+
+export { DESK_EVENT_TYPES };
 
 const Title = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_TITLE_CHARS)));
 const MarkText = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEXT)));
@@ -473,24 +476,6 @@ type ApproveRequest = typeof ApproveRequest.Type;
 export const RevokeRequest = Schema.Struct({ instance: InstanceId });
 type RevokeRequest = typeof RevokeRequest.Type;
 
-export const DESK_EVENT_TYPES = [
-  "card.written",
-  "card.placed",
-  "card.reverted",
-  "card.deleted",
-  "mark.created",
-  "mark.updated",
-  "mark.acked",
-  "mark.resolved",
-  "review.submitted",
-  "palette.changed",
-  "canvas.updated",
-  "board.restored",
-  "viewport.focus",
-  "workspace.updated",
-  "trace.updated",
-] as const;
-
 const EPHEMERAL_EVENTS: ReadonlySet<string> = new Set(["viewport.focus", "trace.updated"]);
 
 /** Fanned out live but never logged, replayed, or counted in `seq`. */
@@ -510,11 +495,25 @@ export const DeskEvent = Schema.Struct({
   markId: Schema.NullOr(MarkId),
   /** `review.submitted` only: every mark included in this human review batch. */
   markIds: Schema.optionalKey(Schema.Array(MarkId)),
+  marks: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: MarkId,
+        cardId: Schema.NullOr(CardId),
+        text: Schema.String,
+        status: Schema.String,
+        author: InstanceId,
+        selector: Schema.NullOr(Schema.String),
+        snippet: Schema.NullOr(Schema.String),
+      }),
+    ),
+  ),
   /** `review.submitted` only: optional cover note or confirmed card prompt text. */
   message: Schema.optionalKey(Schema.String),
   focus: Schema.optionalKey(FocusTarget),
   /** `workspace.updated` only: the board whose activity raised it, so other boards can badge it unread. */
   boardId: Schema.optionalKey(BoardId),
+  marksOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type DeskEvent = typeof DeskEvent.Type;
 

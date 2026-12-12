@@ -112,7 +112,7 @@ describe("domain/events", () => {
       inputSchema: {
         type: "object",
         properties: {
-          boardId: { type: "string", description: "Board to watch; omitted means board 'main'." },
+          boardId: { type: "string", description: "Board to watch; omit for the session board (normally main)." },
           cardId: { type: "string", description: "Only events about this card." },
         },
         additionalProperties: false,
@@ -133,7 +133,7 @@ describe("domain/events", () => {
           summary: { type: "string" },
           mark: {
             type: "object",
-            description: "Poll only: the mark's current text, status, and picked element.",
+            description: "Submitted mark for a review, otherwise the current mark.",
             properties: {
               text: { type: "string" },
               status: { type: "string" },
@@ -142,9 +142,10 @@ describe("domain/events", () => {
               snippet: nullable,
             },
           },
+          markSource: { const: "current", description: "Legacy review enriched from current marks." },
           marks: {
             type: "array",
-            description: "Poll only (review.submitted): every submitted mark's id, cardId, text, status, and target.",
+            description: "For review.submitted, every submitted mark's id, cardId, text, status, and target.",
             items: {
               type: "object",
               properties: {

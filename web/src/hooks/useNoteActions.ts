@@ -294,6 +294,23 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [setFocusMark, setInspectId, stateRef],
   );
 
+  /** Per-note Send: waits for the note's own save, then sends that one mark. An unsaved note sends nothing, never the board. */
+  const onSendMark = useCallback(
+    async (id: string, message?: string): Promise<boolean> => {
+      const boardState = stateRef.current;
+      if (!boardState.client.online) {
+        showToast("Offline — note stays local until reconnected");
+        return false;
+      }
+      const result = await boardState.submitFeedback({ markIds: [id], message });
+      if (!result) showToast("Couldn’t send note to agent");
+      else if (result.count === 0) showToast("Nothing sent — this note isn’t saved yet");
+      else showToast(`Sent #${result.markIds[0]} to agent`);
+      return result !== null && result.count > 0;
+    },
+    [showToast, stateRef],
+  );
+
   /**
    * A card script called `sendPrompt(text)`. Card content is untrusted, so nothing reaches the agent until the
    * human confirms the exact text; a decline mutes that card's prompts so a script cannot nag with dialogs.
@@ -322,17 +339,9 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
         note: { text: promptNoteText(card.title, text), ...noteOffsetAt(card.frame, spot) },
       };
       boardState.commitBoard({ ...present, marks: [...present.marks, mark] });
-      boardState.persistNoteNow(mark.id);
-      if (boardState.client.online) {
-        void boardState.submitFeedback({ markIds: [mark.id], message: text });
-      }
-      showToast(
-        boardState.client.online
-          ? `Sent prompt to the agent as ${mark.label}`
-          : "Offline — prompt kept as a local note",
-      );
+      void onSendMark(mark.id, text);
     },
-    [showToast, stateRef],
+    [onSendMark, showToast, stateRef],
   );
 
   const onSubmitReview = useCallback(async () => {
@@ -351,23 +360,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       setSendingReview(false);
     }
   }, [showToast, stateRef]);
-
-  /** Per-note Send: waits for the note's own save, then sends that one mark. An unsaved note sends nothing, never the board. */
-  const onSendMark = useCallback(
-    async (id: string): Promise<boolean> => {
-      const boardState = stateRef.current;
-      if (!boardState.client.online) {
-        showToast("Offline — note stays local until reconnected");
-        return false;
-      }
-      const result = await boardState.submitFeedback({ markIds: [id] });
-      if (!result) showToast("Couldn’t send note to agent");
-      else if (result.count === 0) showToast("Nothing sent — this note isn’t saved yet");
-      else showToast(`Sent ${result.markIds[0] ?? id} to agent`);
-      return result !== null && result.count > 0;
-    },
-    [showToast, stateRef],
-  );
 
   const onCopyForAgent = useCallback(
     async (id: string): Promise<boolean> => {

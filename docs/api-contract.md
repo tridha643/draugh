@@ -79,8 +79,7 @@ content anywhere but the configured Draugh origin.
 
 ## Callers and access
 
-All of this is opt-in. With none of it set, every route keeps the tailnet gate plus bearer or WhoIs
-auth.
+Remote human access requires a full login in `DESK_TAILSCALE_LOGINS`. With `DESK_TAILSCALE_SERVE=1`, loopback requires Serve identity or a token.
 
 - **Caller resolution order.** The `authenticate(req)` hook, then `Authorization: Bearer`, then a
   WhoIs human, then the `draugh_key` cookie, then the anonymous reader when `publicRead` allows the

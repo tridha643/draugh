@@ -1,0 +1,17 @@
+export const DESK_EVENT_TYPES = [
+  "card.written",
+  "card.placed",
+  "card.reverted",
+  "card.deleted",
+  "mark.created",
+  "mark.updated",
+  "mark.acked",
+  "mark.resolved",
+  "review.submitted",
+  "palette.changed",
+  "canvas.updated",
+  "board.restored",
+  "viewport.focus",
+  "workspace.updated",
+  "trace.updated",
+] as const;

@@ -25,7 +25,7 @@ const ASSET_TYPES = {
 };
 
 const FEEDBACK_GUIDELINE =
-  "Draugh write results may carry userFeedback[]: new human red-pen marks, delivered once. Treat each as the user's review note: look at it with draugh_get_mark_crop, revise the card with draugh_write_card, then call draugh_ack_mark. Only humans resolve marks.";
+  "Draugh write results may carry userFeedback[]: new human red-pen marks, delivered once. These may include drafts. Inspect them with draugh_get_mark_crop, revise the card with draugh_write_card, then call draugh_ack_mark. Only humans resolve human marks.";
 
 /** Blank counts as unset, because shells and plugin configs export empty strings. */
 export function draughConfig(env) {
@@ -255,7 +255,7 @@ const TOOLS = [
     name: "fork_card",
     label: "Draugh Fork",
     description:
-      "Fork a card into a sibling variant placed to its right, linked by a lineage edge. Copies the source content and kits unless you override them.",
+      "Create a variant linked as a child of the source card. Copies the source content and kits unless you override them.",
     promptSnippet: "Fork a Draugh card into a side-by-side variant.",
     promptGuidelines: [
       "Use draugh_fork_card to show an alternative beside the original instead of overwriting it.",
@@ -340,8 +340,8 @@ const TOOLS = [
     name: "list_marks",
     label: "Draugh Marks",
     description:
-      "List the human's red-pen marks: note text, target card and box, stroke counts, seenBy acks, and cropUrl. Pass nextSeq back as since to fetch only newer marks. Never blocks.",
-    promptSnippet: "List the human's open red-pen marks on a Draugh board.",
+      "List current human marks and agent notes, including drafts. Use authorKind='human' to filter by author. Pass nextSeq as since with the same filters to continue.",
+    promptSnippet: "List open marks and sticky notes on a Draugh board.",
     promptGuidelines: [
       "Call draugh_list_marks with status open at the start of a turn and before a final answer, so no red-pen mark goes unanswered.",
     ],
@@ -349,7 +349,8 @@ const TOOLS = [
       status: { type: "string", enum: ["open", "resolved", "all"], description: "Default open." },
       cardId: string("Only marks targeting this card."),
       since: number("Only marks with seq after this cursor."),
-      limit: number("Page size; default 20."),
+      limit: number("Page size from 1 to 50. Defaults to 50."),
+      authorKind: { type: "string", enum: ["human", "agent"], description: "Omit to include both." },
     },
     request: ({ status = "open", ...query }) => ({ path: "/v1/marks", query: { status, ...query } }),
   },
@@ -374,7 +375,7 @@ const TOOLS = [
     name: "ack_mark",
     label: "Draugh Ack",
     description:
-      "Tell the human where you are on a mark: seen, working, or addressed, with an optional short reply and the commit sha of the fix. Only humans resolve marks.",
+      "Tell the human where you are on a mark: seen, working, or addressed, with an optional short reply and the commit sha of the fix. Only humans resolve human marks.",
     promptSnippet: "Acknowledge or answer a red-pen mark on Draugh.",
     promptGuidelines: [
       "After revising a card for a mark, call draugh_ack_mark with status addressed and a one-line body, then draugh_focus_viewport on the card.",

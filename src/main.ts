@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
-import { Context, Effect, Layer, ManagedRuntime, Option, Schema } from "effect";
+import { Context, Effect, Layer, ManagedRuntime, Option, Predicate, Schema } from "effect";
 import { AuthStoreLayer } from "./adapters/auth/store.ts";
 import { AssetStoreLayer } from "./adapters/fs/assets.ts";
 import { CaptureServiceLayer } from "./adapters/chromium/capture.ts";
@@ -22,10 +22,16 @@ import { GitBoardStoreLayer } from "./adapters/git/store.ts";
 import { WorkspaceStoreLayer } from "./adapters/git/workspace.ts";
 import { createRenderTokenCodec } from "./adapters/http/render-token.ts";
 import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
-import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./adapters/http/client.ts";
+import {
+  ensureRemoteBoard,
+  failureMessage,
+  forwardMcpLine,
+  httpBoardClient,
+  type HttpClientOptions,
+} from "./adapters/http/client.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
 import { followReviews, runChannel } from "./adapters/mcp/channel.ts";
-import { localMcpHandler, runStdioMcp } from "./adapters/mcp/server.ts";
+import { localMcpHandler, runStdioMcp, withMcpBoard } from "./adapters/mcp/server.ts";
 import { isDeskError } from "./adapters/mcp/tools.ts";
 import { localBoardClient } from "./control/client.ts";
 import { makeAuthHandlers } from "./control/handlers.ts";
@@ -48,12 +54,24 @@ import { installStopHook } from "./domain/hook.ts";
 import { assetExtensionForMime, assetMimeForFilename } from "./domain/limits.ts";
 import { MAX_TRACE_STEPS } from "./domain/trace.ts";
 import { parseClaudeTranscript } from "./domain/transcript.ts";
-import { DEFAULT_BOARD_ID, parseBoardId, type BoardId, type WorkspaceHandlers } from "./domain/workspace.ts";
+import {
+  DEFAULT_BOARD_ID,
+  DEFAULT_PROJECT_ID,
+  parseBoardId,
+  BoardId,
+  type WorkspaceHandlers,
+} from "./domain/workspace.ts";
 import type { AssetStore } from "./ports/assets.ts";
 import type { AuthStore } from "./ports/auth.ts";
 import type { CaptureService } from "./ports/capture.ts";
 import type { BoardClient, CliBoard, CliMark, CliMarkPage } from "./ports/client.ts";
-import { BadRequestError, NotFoundError, toApiErrorEnvelope, type InternalError } from "./ports/errors.ts";
+import {
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+  toApiErrorEnvelope,
+  type InternalError,
+} from "./ports/errors.ts";
 import type { EventBus } from "./ports/events.ts";
 import type { GitBoardStore } from "./ports/git-store.ts";
 import type { XHydrator } from "./ports/hydrator.ts";
@@ -90,7 +108,7 @@ const USAGE = `Usage: draugh <command>
 
 Board commands (board, ls, marks, read, put, ack, watch, wait, upload) talk to a running Draugh when
 --url or DRAUGH_URL is set (with --token / DRAUGH_TOKEN), else open the board directly; --board /
-DRAUGH_BOARD picks the board (default main).`;
+DRAUGH_BOARD picks the board (default main). T3 Code uses a board per thread unless you pick one.`;
 
 // ── argv ─────────────────────────────────────────────────────────────────────
 
@@ -197,7 +215,12 @@ const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) => {
   const assetsDir = join(env.boardDir, "assets");
   return Layer.mergeAll(
     GitBoardStoreLayer(env.boardDir),
-    AuthStoreLayer({ persistPath: join(env.boardDir, "auth.json"), approveBaseUrl: originOf(env.host, env.port) }),
+    AuthStoreLayer({
+      tailscaleLogins: env.tailscaleLogins,
+      tailscaleServe: env.tailscaleServe,
+      persistPath: join(env.boardDir, "auth.json"),
+      approveBaseUrl: originOf(env.host, env.port),
+    }),
     XHydratorLayer({ fetchImpl }),
     EventBusLayer({
       boardDir: env.boardDir,
@@ -255,6 +278,7 @@ interface LocalCtx {
 
 interface BoardCtx extends LocalCtx {
   readonly client: BoardClient;
+  readonly boardId: BoardId;
 }
 
 const printJson = (io: CliIo, value: unknown): number => {
@@ -362,13 +386,17 @@ const pinnedBoard = (raw: string | null): BoardId | null => {
  * Claude Code channel bridge to a running Draugh (`--url`, `DRAUGH_URL`, or this machine's daemon): relays MCP calls
  * to its `/mcp` and pushes each Send to agent review from every board (or `--board`) until stdin closes.
  */
-const channel = async ({ cli, env, io }: LocalCtx): Promise<number> => {
+const channel = async (ctx: LocalCtx): Promise<number> => {
+  const { cli, io, env } = ctx;
+  const baseUrl = remoteBase(ctx) ?? originOf(env.host, env.port);
+  const target = boardTarget(ctx, baseUrl);
+  await target.prepare?.();
   const stop = new AbortController();
   io.stdin.once("end", () => stop.abort());
   await runChannel({
-    baseUrl: (cli.values.get("url") ?? io.env["DRAUGH_URL"] ?? originOf(env.host, env.port)).replace(/\/+$/, ""),
-    token: cli.values.get("token") ?? io.env["DRAUGH_TOKEN"] ?? null,
-    boardId: pinnedBoard(cli.values.get("board") ?? null),
+    baseUrl,
+    token: setting(ctx, "token", "DRAUGH_TOKEN"),
+    boardId: target.pin,
     since: numFlag(cli, "since") ?? null,
     fetchImpl: io.fetchImpl,
     input: io.stdin,
@@ -378,8 +406,10 @@ const channel = async ({ cli, env, io }: LocalCtx): Promise<number> => {
   return 0;
 };
 
-const localMcp = async ({ io, workspace }: RuntimeCtx): Promise<number> =>
-  serveStdio(io, localMcpHandler(workspace, MCP_CALLER));
+const localMcp = async (ctx: RuntimeCtx): Promise<number> => {
+  const target = boardTarget(ctx, ctx.workspace);
+  return serveStdio(ctx.io, withMcpBoard(localMcpHandler(ctx.workspace, MCP_CALLER), target.pin, target.prepare));
+};
 
 // ── board commands ───────────────────────────────────────────────────────────
 
@@ -510,9 +540,8 @@ const formatWatchLine = (
   board: string,
 ): Promise<string | null> => {
   if (cli.booleans.has("marks")) {
-    return Promise.resolve(
-      isChannelEvent(event) ? reviewLine(channelNotice({ event, boardId: board, marks: [] })) : null,
-    );
+    const marks = (event.marks ?? []).map((mark) => ({ id: mark.id, cardId: mark.cardId, cardTitle: null, mark }));
+    return Promise.resolve(isChannelEvent(event) ? reviewLine(channelNotice({ event, boardId: board, marks })) : null);
   }
   if (cli.booleans.has("compact")) return compactLine(client, event);
   return Promise.resolve(JSON.stringify(event));
@@ -520,7 +549,7 @@ const formatWatchLine = (
 
 const watch = async (ctx: BoardCtx): Promise<number> => {
   const { cli, io, client } = ctx;
-  const board = setting({ cli, io }, "board", "DRAUGH_BOARD") ?? DEFAULT_BOARD_ID;
+  const board = ctx.boardId;
   const since = numFlag(cli, "since") ?? 0;
   for await (const event of client.events(since, io.signal)) {
     const line = await formatWatchLine(cli, client, event, board);
@@ -532,11 +561,13 @@ const watch = async (ctx: BoardCtx): Promise<number> => {
 
 /** `watch --marks` over HTTP: one line per submitted review on every board, or only the pinned one. */
 const watchReviews = async (ctx: LocalCtx, url: string): Promise<number> => {
+  const target = boardTarget(ctx, url);
+  await target.prepare?.();
   await followReviews(
     {
       baseUrl: url.replace(/\/+$/, ""),
       token: setting(ctx, "token", "DRAUGH_TOKEN"),
-      boardId: pinnedBoard(setting(ctx, "board", "DRAUGH_BOARD")),
+      boardId: target.pin,
       since: numFlag(ctx.cli, "since") ?? null,
       fetchImpl: ctx.io.fetchImpl,
       signal: ctx.io.signal,
@@ -764,6 +795,8 @@ const DAEMON_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => string> = new M
         host: env.host,
         port: env.port,
         sandboxPort: env.sandboxPort,
+        tailscaleLogins: env.tailscaleLogins,
+        tailscaleServe: env.tailscaleServe,
         runtime: io.launchd,
       }),
   ],
@@ -810,18 +843,30 @@ const setting = ({ cli, io }: Pick<LocalCtx, "cli" | "io">, flag: string, envKey
 
 const remoteUrl = (ctx: LocalCtx): string | null => setting(ctx, "url", "DRAUGH_URL");
 
-const httpOptions = (ctx: LocalCtx, url: string): HttpClientOptions => ({
+const httpOptions = (ctx: LocalCtx, url: string, board: BoardId | null): HttpClientOptions => ({
   url,
   token: setting(ctx, "token", "DRAUGH_TOKEN"),
-  board: setting(ctx, "board", "DRAUGH_BOARD"),
+  board,
   fetchImpl: ctx.io.fetchImpl,
 });
 
-const localBoardId = (ctx: LocalCtx): BoardId => {
-  const raw = setting(ctx, "board", "DRAUGH_BOARD");
-  const id = raw === null ? DEFAULT_BOARD_ID : parseBoardId(raw);
-  if (id === null) throw usageError(`Not a valid board id: ${raw}`);
-  return id;
+/** T3 supplies an opaque thread id to stdio children. Never infer it from the shared daemon process. */
+const boardTarget = (ctx: LocalCtx, backend: string | WorkspaceHandlers) => {
+  const pinned = pinnedBoard(setting(ctx, "board", "DRAUGH_BOARD"));
+  const thread = envValue(ctx.io, "T3CODE_THREAD_ID");
+  if (pinned !== null || thread === undefined) return { pin: pinned, boardId: pinned ?? DEFAULT_BOARD_ID };
+  const digest = createHash("sha256").update(thread).digest("hex").slice(0, 24);
+  const id = Schema.decodeSync(BoardId)(`t3-${digest}`);
+  const board = { id, projectId: DEFAULT_PROJECT_ID, name: `T3 · ${digest}` };
+  const prepare = async () => {
+    if (Predicate.isString(backend)) return ensureRemoteBoard(httpOptions(ctx, backend, null), board);
+    try {
+      await backend.createBoard(board, MCP_CALLER);
+    } catch (err) {
+      if (!(err instanceof ConflictError)) throw err;
+    }
+  };
+  return { pin: id, boardId: id, prepare };
 };
 
 /** Over HTTP when a Draugh URL is configured, so writes reach its live event bus; else straight to the board. */
@@ -829,19 +874,33 @@ const withBoard =
   (command: (ctx: BoardCtx) => Promise<number>) =>
   async (ctx: LocalCtx): Promise<number> => {
     const url = remoteUrl(ctx);
-    if (url !== null) return command({ ...ctx, client: httpBoardClient(httpOptions(ctx, url)) });
-    return withRuntime(async (rt) =>
-      command({
+    if (url !== null) {
+      const target = boardTarget(ctx, url);
+      await target.prepare?.();
+      return command({
+        ...ctx,
+        boardId: target.boardId,
+        client: httpBoardClient(httpOptions(ctx, url, target.pin)),
+      });
+    }
+    return withRuntime(async (rt) => {
+      const target = boardTarget(ctx, rt.workspace);
+      await target.prepare?.();
+      const { boardId } = target;
+      return command({
         ...rt,
-        client: localBoardClient(rt.workspace, await rt.workspace.board(localBoardId(ctx)), CLI_CALLER),
-      }),
-    )(ctx);
+        boardId,
+        client: localBoardClient(rt.workspace, await rt.workspace.board(boardId), CLI_CALLER),
+      });
+    })(ctx);
   };
 
 /** Forwarded to `<url>/mcp` so stdio clients share the daemon's SSE stream and `focus_viewport`. */
 const mcp = async (ctx: LocalCtx): Promise<number> => {
   const url = remoteUrl(ctx);
-  return url === null ? withRuntime(localMcp)(ctx) : serveStdio(ctx.io, forwardMcpLine(httpOptions(ctx, url)));
+  if (url === null) return withRuntime(localMcp)(ctx);
+  const target = boardTarget(ctx, url);
+  return serveStdio(ctx.io, withMcpBoard(forwardMcpLine(httpOptions(ctx, url, null)), target.pin, target.prepare));
 };
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));

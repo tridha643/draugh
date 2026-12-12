@@ -43,14 +43,14 @@ afterEach(async () => {
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-const harness = (bufferSize = 100) => {
+const harness = (bufferSize = 100, marks = [mark]) => {
   const recorder = recordingFetch();
   const workspaceStore = makeFakeWorkspaceStore();
   const scope = Effect.runSync(Scope.make());
   scopes.push(scope);
   const bus = Effect.runSync(makeEventBus({ bufferSize, fetchImpl: recorder.fetchImpl }).pipe(Scope.provide(scope)));
   const layer = Layer.mergeAll(
-    makeFakeGitStore({ cards: [hero], marks: [mark] }).layer,
+    makeFakeGitStore({ cards: [hero], marks }).layer,
     makeFakeCapture().layer,
     Layer.succeed(EventBus, bus),
     makeFakeHydrator([]).layer,
@@ -103,7 +103,9 @@ describe("adapters/mcp/events events/poll", () => {
     const h = harness();
     await h.publish([humanMark(1), humanMark(2)]);
     for (const params of [{ name: "draugh.mark.created" }, { name: "draugh.mark.created", cursor: null }]) {
-      expect((await rpc(h, "events/poll", params))?.result).toEqual({
+      const result = (await rpc(h, "events/poll", params))?.result;
+      expect(result).not.toHaveProperty("boardGeneration");
+      expect(result).toEqual({
         resultType: "complete",
         events: [],
         cursor: "2",
@@ -135,6 +137,15 @@ describe("adapters/mcp/events events/poll", () => {
     });
     expect(listMarks).toHaveBeenCalledTimes(1);
     expect(snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not scan marks for events without any mark reference", async () => {
+    const h = harness();
+    await h.publish([makeEvent(1, { instance: humanCaller.instance, cardId: hero.id })]);
+    const list = vi.spyOn(h.workspace.main, "listMarks");
+    const written = await rpc(h, "events/poll", { name: "draugh.card.written", cursor: "0" });
+    expect(written?.result).toMatchObject({ events: [{ eventId: "main:1" }] });
+    expect(list).not.toHaveBeenCalled();
   });
 
   it("never polls an agent's own sticky-note edits or resolves", async () => {
@@ -299,6 +310,34 @@ describe("adapters/mcp/events events/poll", () => {
     expect((await poll(7_200_000))?.result).toMatchObject({ events: [{}, {}], truncated: false });
   });
 
+  it("retains submitted text across edits and resolves legacy ids beyond the first page", async () => {
+    const marks = Array.from({ length: 51 }, (_, i) =>
+      makeMark(`m${i + 1}`, { seq: i + 1, text: "submitted", target: mark.target }),
+    );
+    const h = harness(100, marks);
+    const id = mid("m51");
+    const result = await h.workspace.main.submitFeedback({ markIds: [id] }, humanCaller);
+    await h.workspace.main.updateMark(id, { text: "unsent draft" }, humanCaller);
+    const pollReviews = () => rpc(h, "events/poll", { name: "draugh.review.submitted", cursor: "0" });
+    const list = vi.spyOn(h.workspace.main, "listMarks");
+    const original = await pollReviews();
+    expect(original?.result).toMatchObject({
+      events: [{ data: { mark: { text: "submitted" }, marks: [{ id, text: "submitted", cardId: hero.id }] } }],
+    });
+    expect(JSON.stringify(original)).not.toContain("unsent draft");
+    expect(list).not.toHaveBeenCalled();
+    await h.workspace.main.resolveMark(id, humanCaller);
+    await h.publish([humanMark(result.seq + 3, { type: "review.submitted", markId: id, markIds: [id] })]);
+    expect((await pollReviews())?.result).toMatchObject({
+      events: [
+        { data: { marks: [{ id, text: "submitted", status: "open" }] } },
+        { data: { markSource: "current", marks: [{ id, text: "unsent draft", status: "resolved" }] } },
+      ],
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenLastCalledWith({ status: "all", since: 50 }, agentCaller);
+  });
+
   it("polls another board by boardId", async () => {
     const h = harness();
     const created = await h.workspace.createBoard({ projectId: pid("default"), name: "Retry flow" }, humanCaller);
@@ -309,6 +348,11 @@ describe("adapters/mcp/events events/poll", () => {
       cursor: "0",
       arguments: { boardId: created.id },
     });
+    expect(created.generation).toBeTruthy();
+    expect(field(res, "boardGeneration")).toBe(created.generation);
+    await h.workspace.deleteBoard(created.id, humanCaller);
+    const fresh = await h.workspace.createBoard({ projectId: pid("default"), name: "Retry flow" }, humanCaller);
+    expect(fresh.generation).not.toBe(created.generation);
     expect(res?.result).toMatchObject({ events: [{ eventId: "retry-flow:1", data: { boardId: "retry-flow" } }] });
   });
 

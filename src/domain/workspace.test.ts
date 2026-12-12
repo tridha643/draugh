@@ -111,7 +111,7 @@ describe("domain/workspace", () => {
       cards: [makeCard("a"), makeCard("b")],
       marks: [makeMark("m1"), makeMark("m2", { status: "resolved" }), makeMark("m3")],
     });
-    expect(boardSummaryView({ ...board, id: Schema.decodeSync(BoardId)("x") }, state)).toEqual({
+    expect(boardSummaryView({ ...board, id: Schema.decodeSync(BoardId)("x") }, state)).toStrictEqual({
       id: "x",
       projectId: "default",
       name: "Main",

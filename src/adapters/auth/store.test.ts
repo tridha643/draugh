@@ -35,6 +35,26 @@ const enrollAndApprove = async (options: AuthStoreOptions = {}) => {
 };
 
 describe("adapters/auth/store", () => {
+  it("checks full logins for direct peers and never trusts proxy identities from remote peers", async () => {
+    const owner = "owner@example.org";
+    const tailscaleLogins = new Set([owner]);
+    const runCommand: CommandRunner = async () => JSON.stringify({ UserProfile: { LoginName: "owner@other.org" } });
+    const store = makeAuthStore({ tailscaleLogins, tailscaleServe: true, runCommand });
+    expect(await run(store.whois("100.64.0.1", owner))).toBeNull();
+    const anonymous = makeAuthStore({ tailscaleLogins, runCommand: async () => "{}" });
+    expect(await run(anonymous.whois("100.64.0.2"))).toBeNull();
+    expect(await run(store.whois("127.0.0.1"))).toBeNull();
+    expect(await run(store.whois("::1", null))).toBeNull();
+    expect(await run(store.whois("::1", "owner@other.org"))).toBeNull();
+    expect(await run(store.whois("::1", owner))).toMatchObject({ instance: "owner@tailnet" });
+    const local = makeAuthStore({ runCommand });
+    expect(await run(local.whois("100.64.0.1"))).toBeNull();
+    expect(await run(local.whois("::1", owner))).toBeNull();
+    expect(await run(local.whois("127.0.0.1", null))).toBeNull();
+    expect(await run(local.whois("127.0.0.1"))).toMatchObject({ instance: "local@loopback" });
+    expect(instanceFromWhois({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: owner } })).toBeNull();
+  });
+
   it("issues a human-readable device code with a ten minute expiry", async () => {
     const { now } = clock();
     const store = makeAuthStore({ now, approveBaseUrl: "http://desk.tail.ts.net:4242" });
@@ -122,7 +142,7 @@ describe("adapters/auth/store", () => {
       });
     };
     const { state, now } = clock();
-    const store = makeAuthStore({ runCommand, now });
+    const store = makeAuthStore({ runCommand, now, tailscaleLogins: new Set(["tri.v@github"]) });
     const local = await run(store.whois("::ffff:127.0.0.1"));
     expect(local).toEqual({
       kind: "human",
@@ -154,6 +174,7 @@ describe("adapters/auth/store", () => {
     );
     expect(instanceFromWhois({ UserProfile: { LoginName: "a@b" } })).toBe("a@tailnet");
     expect(instanceFromWhois({})).toBeNull();
+    expect(instanceFromWhois({ UserProfile: { LoginName: "tagged-devices" } })).toBeNull();
   });
 
   it("cleans up its unique temp file when persist fails and preserves the original write error", async () => {
@@ -232,7 +253,7 @@ describe("adapters/auth/store", () => {
         UserProfile: { LoginName: "tri@github" },
       });
     };
-    const store = makeAuthStore({ runCommand });
+    const store = makeAuthStore({ runCommand, tailscaleLogins: new Set(["tri@github"]) });
     const pending = Promise.all(Array.from({ length: 5 }, () => run(store.whois("100.64.1.10"))));
     expect(calls).toBe(1);
     releaseFirst(
