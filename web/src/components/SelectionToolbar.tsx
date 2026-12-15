@@ -187,8 +187,6 @@ function Btn({ label, tipText = label, pressed, onClick, children, kbd, variant 
   );
 }
 
-const Rule = (): ReactElement => <span className="rig-tb__rule" aria-hidden="true" />;
-
 function StyleGroup({ value, onPick, allowNone }: { readonly allowNone?: boolean; readonly value: ArrowStyle | undefined; readonly onPick: (s: ArrowStyle) => void }): ReactElement {
   return (
     <div className="rig-tb__group" role="group" aria-label="Stroke style">
@@ -286,7 +284,7 @@ const CSS = `
 .rig-tb-anchor[data-interacting] { opacity: 0; transition-duration: 0ms; }
 .rig-tb-anchor[data-interacting] .rig-tb { pointer-events: none; }
 .rig-tb {
-  display: flex; align-items: center; gap: 2px; padding: var(--overlay-pad, 4px);
+  display: flex; align-items: center; padding: var(--overlay-pad, 4px);
   width: max-content; box-sizing: border-box; flex-wrap: wrap;
   border: 0; border-radius: var(--overlay-radius, 6px);
   background: var(--glass-strong, var(--surface)); color: var(--soft);
@@ -298,16 +296,19 @@ const CSS = `
 }
 .rig-tb[data-placement="below"] { transform-origin: top center; }
 @starting-style { .rig-tb { opacity: 0; transform: scale(0.96); } }
+/* Balance whole control groups across rows when the toolbar is wider than the viewport. */
+.rig-tb__controls { text-align: center; text-wrap: balance; line-height: 0; margin: -1px -4px; }
 .rig-tb__group { display: flex; align-items: center; gap: 2px; }
-.rig-tb__rule { width: 1px; height: 16px; margin: 0 4px; background: var(--rule); flex: none; }
+.rig-tb__controls > :is(.rig-tb__group, .note-tones) { display: inline-flex; vertical-align: middle; margin: 1px 4px; }
 .rig-tb__slot { position: relative; display: inline-flex; }
 .rig-tb__btn {
   position: relative; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 4px;
   border: 0; border-radius: var(--overlay-inner-radius, 2px); background: transparent; color: inherit; cursor: pointer;
   transition: transform var(--dur-press, 120ms) var(--ease-out), background-color 120ms ease, color 120ms ease;
 }
-/* 28px to look at, 40px tall to hit; sideways it only reaches into the 2px gap, so neighbours never overlap. */
-.rig-tb__btn::after { content: ""; position: absolute; inset: -6px -1px; }
+.rig-tb__controls .rig-tb__btn { min-width: 24px; padding: 0 2px; }
+/* Split the gap between hit areas, including when groups wrap onto another row. */
+.rig-tb__btn::after { content: ""; position: absolute; inset: -1px; }
 .rig-tb__btn:active { transform: scale(var(--press-scale, 0.96)); transition-duration: var(--dur-press, 120ms); }
 .rig-tb[data-placement="below"] .dock-tooltip { bottom: auto; top: calc(100% + 8px); transform-origin: top center; }
 .rig-tb__btn[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 18%, transparent); color: var(--ink); }
@@ -625,7 +626,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >
-          {groups.flatMap((g, i) => (i === 0 ? [g] : [<Rule key={`rule-${i}`} />, g]))}
+          <div className="rig-tb__controls">{groups}</div>
           {optionsOpen && onStyle && <ShapeOptions shapes={shapes} onPick={onStyle}/>}
         </div>
       </div>
