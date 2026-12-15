@@ -13,7 +13,7 @@ import {
   tid,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
-import { baseVersionOf, type CardRecord } from "../domain/board.ts";
+import { baseVersionOf, type CanvasFrame, type CardRecord } from "../domain/board.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
 import type { XPostSnapshot } from "../ports/hydrator.ts";
@@ -23,11 +23,16 @@ const ingester: Caller = { ...agentCaller, scopes: new Set(["read", "write", "in
 
 interface HarnessOptions {
   readonly cards?: ReadonlyArray<CardRecord>;
+  readonly canvasFrames?: ReadonlyArray<CanvasFrame>;
   readonly xShot?: { readonly width: number; readonly height: number } | null;
 }
 
 const harness = (posts: ReadonlyArray<XPostSnapshot>, opts: HarnessOptions = {}) => {
-  const git = makeFakeGitStore({ cards: opts.cards ?? [], marks: [makeMark("m1", { seq: 1 })] });
+  const git = makeFakeGitStore({
+    cards: opts.cards ?? [],
+    canvasFrames: opts.canvasFrames ?? [],
+    marks: [makeMark("m1", { seq: 1 })],
+  });
   const commits: CommitCardInput[] = [];
   const recordingGit = Layer.succeed(GitBoardStore, {
     ...git.shape,
@@ -48,6 +53,14 @@ const harness = (posts: ReadonlyArray<XPostSnapshot>, opts: HarnessOptions = {})
 };
 
 describe("control/ingest ingestXPosts", () => {
+  it("keeps the post gutter to the right of a drawing on an otherwise empty board", async () => {
+    const { run } = harness([makeXPostSnapshot("111")], {
+      canvasFrames: [{ id: "map", name: "Map", x: 100, y: 0, w: 850, h: 560 }],
+    });
+    const result = await run(ingestXPosts({ refs: ["111"], idempotencyKey: "map" }, ingester));
+    expect(result.cards[0]?.frame).toMatchObject({ x: 982, y: 40 });
+  });
+
   it("commits valid refs as x-post cards and reports invalid refs", async () => {
     const { run, bus, hydrator, commits } = harness([makeXPostSnapshot("111"), makeXPostSnapshot("222")]);
     const result = await run(
@@ -203,7 +216,7 @@ describe("control/ingest ingestXPosts", () => {
 });
 
 describe("control/ingest placeNewCard", () => {
-  const at = (x: number, w: number) => makeCard(`c${x}`, { frame: { x, y: 300, w, h: 100, zIndex: 0 } });
+  const at = (x: number, w: number) => ({ x, y: 300, w, h: 100 });
 
   it("starts at (60, 60) on an empty board with the no-shot fallback size", () => {
     expect(placeNewCard([], null)).toEqual({ x: 60, y: 60, w: 440, h: 300, zIndex: 0, heightMode: "auto" });

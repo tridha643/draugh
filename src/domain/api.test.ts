@@ -41,7 +41,9 @@ import {
   openApiDocument,
 } from "./api.ts";
 import { baseVersionOf } from "./board.ts";
+import { ARROWHEADS, FILL_STYLES, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
 import { MAX_MARK_TEXT } from "./limits.ts";
+import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 
 /** Every handler shared by HTTP, MCP, and the CLI; adding one without listing it here fails typecheck. */
 const HANDLER_NAMES = [
@@ -521,12 +523,47 @@ describe("domain/api", () => {
     expect(LLMS_TXT_CONTENT).toContain("GET /setup is a copy-pasteable AGENTS.md snippet");
   });
 
+  it("lists the supported drawing options as separate choices in the canvas reference", () => {
+    const reference = DESIGN_GUIDE_MARKDOWN.split("### Canvas reference")[1]?.split("## Cards and kinds")[0];
+    for (const choices of [ARROWHEADS, FILL_STYLES, GEO_KINDS, STROKE_STYLES, TEXT_FONT_FAMILIES]) {
+      expect(reference).toContain(choices.join(" | "));
+    }
+  });
+
   it("ships the Sideshow design guide extended with Draugh's spatial and canvas additions", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("# draugh — design guide for agents");
-    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Excalidraw-first design (start here)");
-    expect(DESIGN_GUIDE_MARKDOWN.indexOf("## Excalidraw-first design")).toBeLessThan(
-      DESIGN_GUIDE_MARKDOWN.indexOf("## Cards and kinds"),
-    );
+    const sections = [
+      "## Start with one idea",
+      "### Choose the medium",
+      "### A Markdown flow",
+      "## Style",
+      "## HTML contract",
+      "### A complete visual card",
+      "## Editable diagrams",
+      "### Arrows, annotations and fills",
+      "### Canvas reference",
+      "## Cards and kinds",
+      "## Card budget",
+    ];
+    // Some clients clip tool output at 10,000 characters. Keep the card and canvas examples in reach.
+    expect(DESIGN_GUIDE_MARKDOWN.length).toBeLessThan(20_000);
+    const firstRead = DESIGN_GUIDE_MARKDOWN.slice(0, 10_000);
+    expect(firstRead).toContain("Put that answer in the title or");
+    expect(firstRead).toContain("Skip the duplicate card");
+    expect(firstRead).toContain("### A branching review");
+    expect(firstRead).toContain('edges: [{from: "rollout", to: "timeout-patch"}]');
+    expect(firstRead).toContain("Late arrivals can start on any card");
+    expect(firstRead).toContain("Return or retry | `dashed`");
+    expect(firstRead).toContain("Notification | `dotted`");
+    expect(firstRead).toContain("actual port coordinates");
+    expect(firstRead).toContain("Callouts do not inherit the frame");
+    expect(firstRead).toContain("### Canvas reference");
+    expect(firstRead).toContain("focus_viewport({ cardId:");
+    expect(firstRead).toContain("focus_viewport({ bounds:");
+    const positions = sections.map((heading) => DESIGN_GUIDE_MARKDOWN.indexOf(heading));
+    expect(positions).not.toContain(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(DESIGN_GUIDE_MARKDOWN).not.toContain("Excalidraw-first");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("upsertFrames");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("focus_viewport({ bounds: { x, y, w, h } })");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("4–8 nodes per frame");
@@ -540,9 +577,9 @@ describe("domain/api", () => {
     expect(DESIGN_GUIDE_MARKDOWN).toContain("flowchart TD");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card budget");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("<= 6 cards");
-    expect(DESIGN_GUIDE_MARKDOWN).toContain("visual-first compression");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("Keep a diagram, its explanation and its key together");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("## Card layout");
-    expect(DESIGN_GUIDE_MARKDOWN).toContain("## Freeform Excalidraw canvas drawing");
+    expect(DESIGN_GUIDE_MARKDOWN).toContain("### Choose a drawing style");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("mutate_canvas");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("startBinding");
     expect(DESIGN_GUIDE_MARKDOWN).toContain("- `sendPrompt(text)`");

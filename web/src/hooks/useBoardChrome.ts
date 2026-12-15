@@ -27,6 +27,7 @@ import type { useBoardState } from "../useBoardState";
 import {
   CONNECTION_GRACE_MS,
   MOD_KEY,
+  newId,
   NO_PRIMITIVES,
   prefersReducedMotion,
   TIDY_SPRING_MS,
@@ -200,9 +201,54 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
   const tidyTreeRef = useRef(tidyTree);
   tidyTreeRef.current = tidyTree;
 
+  const canvasFile = useCallback(async (file?: File) => {
+    const root = appRef.current;
+    const notify = (text: string, warnings: string[]) =>
+      toasts.show({ text: [text, ...warnings].join(". "), ms: warnings.length ? 8500 : 3000 });
+    try {
+      if (file) {
+        const [{ importTldr }, json] = await Promise.all([import("../engine/tldrImport"), file.text()]);
+        const current = stateRef.current;
+        if (!root || appRef.current !== root || current.readonly || !current.loaded) return;
+        const { next, bounds, warnings } = importTldr(current.present(), json, newId("tldr"));
+        current.commitBoard(next);
+        selection.clearAllSelections({ includeEngaged: true });
+        setToolFromPointer("select");
+        camera.glideToBounds(bounds, 80, GLIDE_OMEGA_AUTO);
+        notify("Imported canvas", warnings);
+      } else {
+        const { exportTldr } = await import("../engine/tldrExport");
+        if (!root || appRef.current !== root) return;
+        const { json, warnings } = exportTldr(stateRef.current.present());
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+        link.download = boardId + ".tldr";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        notify("Exported canvas", warnings);
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not process .tldr file");
+    }
+  }, [appRef, boardId, camera, selection, setToolFromPointer, showToast, stateRef, toasts]);
+
   const onAction = useCallback(
     (action: OverflowAction) => {
       switch (action) {
+        case "import-tldr": {
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = ".tldr";
+          input.onchange = () => {
+            const file = input.files?.[0];
+            if (file) void canvasFile(file);
+          };
+          input.click();
+          return;
+        }
+        case "export-tldr":
+          void canvasFile();
+          return;
         case "image":
           openImagePicker();
           return;
@@ -221,7 +267,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
           setToolFromPointer(action);
       }
     },
-    [insertions, openImagePicker, setPopover, setToolFromPointer],
+    [canvasFile, insertions, openImagePicker, setPopover, setToolFromPointer],
   );
 
   const toggleLock = useCallback(() => {
@@ -353,7 +399,8 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     return {
       readonly: state.readonly,
       mod: MOD_KEY,
-      cards: orderedCards.map((entry) => entry.card),
+      activeCardId: selection.engaged ?? (selection.selection.size === 1 ? [...selection.selection][0] ?? null : null),
+      cards: orderedCards.map(({ card: { id, title, kind }, parentId }) => ({ id, title, kind, parentId })),
       frames: layerFrames,
       boards: nav?.boards ?? null,
       boardId,
@@ -367,6 +414,8 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     orderedCards,
     overlay,
     runCommand,
+    selection.engaged,
+    selection.selection,
     state.board.cards,
     state.board.edges,
     state.board.frames,

@@ -1,14 +1,17 @@
+import { frameIndex } from "../engine/structure";
+import { InkText, textLayout, paintText } from "./InkText";
 import { getStroke } from "perfect-freehand";
 import rough from "roughjs";
-import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
-import { forwardRef, memo, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
+import { forwardRef, memo, useId, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
+import { pathDash } from "../engine/dashes";
+import { geoPaths } from "../engine/geo";
 import { primitiveToInk } from "../engine/agentCanvas";
 import { createInkPathCache } from "../engine/inkPathCache";
 import { leaderPath, noteTargetBounds, type TargetLookup } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
-import { arrowHeadLength, arrowTangentFrom, curveControl, elbowPoints, isLineShape, lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths } from "../engine/rigging";
-import type { AgentPrimitive, Bounds, Frame, InkPoint, InkShape, Mark, Point } from "../types";
+import { lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths, strokeStyleOf } from "../engine/rigging";
+import type { AgentPrimitive, Bounds, CanvasFrame, Frame, InkPoint, InkShape, Mark } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
@@ -39,9 +42,17 @@ export function outlinePath(outline: readonly (readonly number[])[]): string {
 }
 
 /** perfect-freehand outline → closed SVG path using quadratic midpoints. */
-export function strokePath(points: readonly InkPoint[], size: number): string {
+export function strokePath(points: readonly InkPoint[], size: number, highlighter = false): string {
   const len = points.length;
   if (len === 0) return "";
+  if (highlighter) {
+    return outlinePath(getStroke(points as unknown as number[][], {
+      size,
+      thinning: 0,
+      simulatePressure: false,
+      last: true,
+    }));
+  }
   let simulate = true;
   for (let i = 0; i < len; i++) {
     if (points[i]?.[2] !== 0.5) {
@@ -63,8 +74,9 @@ export function strokePath(points: readonly InkPoint[], size: number): string {
 
 /** `stroke` = outline, `sketch` = hachure / cross-hatch lines, `solid` = filled wash. */
 interface RoughPath {
+  readonly dash?: number | string;
   readonly d: string;
-  readonly kind: "stroke" | "sketch" | "solid";
+  readonly kind: "stroke" | "sketch" | "solid" | "semi" | "fill" | "detail";
 }
 
 const PATH_KINDS: Readonly<Record<string, RoughPath["kind"]>> = { fillSketch: "sketch", fillPath: "solid" };
@@ -73,8 +85,11 @@ const pathKind = (type: string): RoughPath["kind"] => PATH_KINDS[type] ?? "strok
 /** SVG presentation per rough path kind: fill washes stay translucent so the work underneath still reads. */
 export const ROUGH_STYLE: Record<RoughPath["kind"], { fill: string; stroke: string; width: string; opacity: string }> = {
   stroke: { fill: "none", stroke: INK, width: "1.6", opacity: "1" },
+  detail: { fill: "none", stroke: "var(--ground, white)", width: "1.6", opacity: "1" },
   sketch: { fill: "none", stroke: INK, width: "0.7", opacity: "0.38" },
   solid: { fill: INK, stroke: "none", width: "0", opacity: "0.2" },
+  semi: { fill: INK, stroke: "none", width: "0", opacity: "0.45" },
+  fill: { fill: INK, stroke: "none", width: "0", opacity: "1" },
 };
 
 /**
@@ -90,105 +105,100 @@ const DEFAULT_STROKE_WIDTH = 4;
 const ROUGH_WIDTH_PER_UNIT = 0.4;
 export const roughStrokeWidth = (shape: InkShape): number => (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH) * ROUGH_WIDTH_PER_UNIT;
 
-/** `smooth` lines and arrows: one crisp vector shaft plus a vector chevron head, no roughjs jitter. */
-function smoothPaths(shape: Extract<InkShape, { x1: number }> & { kind: "line" | "arrow" }): RoughPath[] {
-  const { shaft, head } = smoothLinePaths(shape);
-  return head ? [{ d: shaft, kind: "stroke" }, { d: head, kind: "stroke" }] : [{ d: shaft, kind: "stroke" }];
-}
-
 function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth = roughStrokeWidth(shape)): RoughPath[] {
-  if (isLineShape(shape) && shape.strokeStyle === "smooth") return smoothPaths(shape);
-  const g = roughGen();
+  const stroke = strokeStyleOf(shape);
   const style = fillStyleOf(shape);
-  const opts = {
-    seed: shape.seed,
-    stroke: INK,
-    strokeWidth,
-    roughness: 1.1,
-    bowing: 1.2,
+  const opts = { seed: shape.seed, stroke: INK, strokeWidth, roughness: 1.1, bowing: 1.2 };
+  const paths: RoughPath[] = [];
+  const paintStroke = (d: string, closed: boolean) => {
+    if (stroke === "sketchy") {
+      const g = roughGen();
+      for (const set of g.path(d, opts).sets) paths.push({ d: g.opsToPath(set, 2), kind: "stroke" });
+    } else if (stroke !== "none") {
+      paths.push({ d, kind: "stroke", dash: pathDash(stroke, d, strokeWidth, closed) });
+    }
+  };
+  const { kind, x1, y1, x2, y2 } = shape;
+  if (kind === "line" || kind === "arrow") {
+    if (stroke === "none") return [];
+    const { shaft, head, tail } = smoothLinePaths({ ...shape, kind });
+    paintStroke(shaft, false);
+    for (const d of [tail, head]) {
+      if (!d) continue;
+      if (d.endsWith("Z")) paths.push({ d, kind: "fill" });
+      else if (stroke === "sketchy") paintStroke(d, false);
+      else paths.push({ d, kind: "stroke" });
+    }
+    return paths;
+  }
+
+  const b = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+  const sketch = {
+    ...opts,
     fill: style === "none" ? undefined : INK,
     fillStyle: style === "none" ? "hachure" : style,
     hachureGap: style === "cross-hatch" ? 9 : 7,
     hachureAngle: -41,
     fillWeight: 0.7,
   };
-  const { x1, y1, x2, y2 } = shape;
-  const x = Math.min(x1, x2);
-  const y = Math.min(y1, y2);
-  const w = Math.abs(x2 - x1);
-  const h = Math.abs(y2 - y1);
-  const drawables = roughDrawables(g, shape, { x, y, w, h }, opts);
-  return drawables.flatMap((d) => d.sets.map((set) => ({ d: g.opsToPath(set, 2), kind: pathKind(set.type) })));
-}
-
-function roughDrawables(g: RoughGenerator, shape: Extract<InkShape, { x1: number }>, b: Bounds, opts: Options) {
-  switch (shape.kind) {
-    case "rect":
-      return [g.rectangle(b.x, b.y, b.w, b.h, opts)];
-    case "diamond":
-      return [g.polygon(diamondPoints(b).map((p): [number, number] => [p.x, p.y]), opts)];
-    case "ellipse":
-      return [g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w, b.h, opts)];
-    default:
-      return lineDrawables(g, shape, opts);
+  // Preserve the original roughjs primitives (and their seeded jitter) for existing boards.
+  const basic = kind === "rect" || kind === "diamond" || kind === "ellipse";
+  if (basic && stroke === "sketchy" && ["none", "hachure", "cross-hatch", "solid"].includes(style)) {
+    const g = roughGen();
+    const drawable = kind === "rect" ? g.rectangle(b.x, b.y, b.w, b.h, sketch)
+      : kind === "diamond" ? g.polygon(diamondPoints(b).map((p): [number, number] => [p.x, p.y]), sketch)
+      : g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w, b.h, sketch);
+    return drawable.sets.map((set) => ({ d: g.opsToPath(set, 2), kind: pathKind(set.type) }));
   }
-}
 
-/** Straight, curved (quadratic through `curve`) or elbow (orthogonal) shaft, plus an arrowhead aligned with the final tangent. */
-function lineDrawables(g: RoughGenerator, shape: Extract<InkShape, { x1: number }>, opts: Options) {
-  const routing = lineRouting(shape);
-  const c = curveControl(shape);
-  let shaft;
-  if (routing === "elbow") {
-    shaft = g.linearPath(
-      elbowPoints(shape).map((p): [number, number] => [p.x, p.y]),
-      opts,
-    );
-  } else if (c) {
-    shaft = g.path(`M ${shape.x1} ${shape.y1} Q ${c.x} ${c.y} ${shape.x2} ${shape.y2}`, opts);
-  } else {
-    shaft = g.line(shape.x1, shape.y1, shape.x2, shape.y2, opts);
+  const { outline, detail } = geoPaths(kind, b);
+  if (style === "solid" || style === "semi" || style === "fill") paths.push({ d: outline, kind: style });
+  if (style === "lined-fill") paths.push({ d: outline, kind: "solid" });
+  if (style === "hachure" || style === "cross-hatch" || style === "pattern" || style === "lined-fill") {
+    const g = roughGen();
+    const hatch = style === "pattern" || style === "lined-fill"
+      ? { ...sketch, fillStyle: style === "pattern" ? "cross-hatch" : "hachure", roughness: 0, disableMultiStrokeFill: true, fillWeight: 1.2 }
+      : sketch;
+    for (const set of g.path(outline, { ...hatch, stroke: "none" }).sets) {
+      paths.push({ d: g.opsToPath(set, 2), kind: "sketch" });
+    }
   }
-  if (shape.kind !== "arrow") return [shaft];
-  return [shaft, ...arrowHeadLines(g, arrowTangentFrom(shape), { x: shape.x2, y: shape.y2 }, arrowHeadLength(shape), opts)];
+  paintStroke(outline, true);
+  if (detail) paths.push({ d: detail, kind: style === "fill" ? "detail" : "stroke" });
+  return paths;
 }
 
 function roughPaths(shape: Extract<InkShape, { x1: number }>): RoughPath[] {
   return roughCache.get(shape, () => computeRoughPaths(shape));
 }
 
-function arrowHeadLines(g: RoughGenerator, from: Point, tip: Point, len: number, opts: Options) {
-  const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
-  return [-1, 1].map((sign) => {
-    const a = angle + Math.PI - (sign * Math.PI) / 7;
-    return g.line(tip.x, tip.y, tip.x + Math.cos(a) * len, tip.y + Math.sin(a) * len, opts);
-  });
+const HIGHLIGHT_OPACITY = 0.38;
+
+function freehandPath(shape: Extract<InkShape, { kind: "stroke" }>): string {
+  const size = (shape.size * (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH)) / DEFAULT_STROKE_WIDTH;
+  return strokePath(shape.points, size, shape.highlighter);
 }
 
-function cachedStroke(shape: Extract<InkShape, { kind: "stroke" }>): string {
-  return strokeCache.get(shape, () => strokePath(shape.points, (shape.size * (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH)) / DEFAULT_STROKE_WIDTH));
+function paintFreehand(el: SVGPathElement, shape: Extract<InkShape, { kind: "stroke" }>): void {
+  const d = freehandPath(shape);
+  if (d) el.setAttribute("d", d);
+  else el.removeAttribute("d");
+  if (shape.highlighter) el.setAttribute("opacity", String(HIGHLIGHT_OPACITY));
+  else el.removeAttribute("opacity");
 }
 
 function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
-  if (shape.kind === "stroke") return <path d={cachedStroke(shape)} fill={INK} stroke="none" />;
-  if (shape.kind === "text") {
-    return (
-      <text x={shape.x} y={shape.y} className="ink-text" data-font={shape.fontFamily ?? "excalidraw"} fontSize={shape.size} fill={INK}>
-        {shape.text.split("\n").map((line, i) => (
-          <tspan key={i} x={shape.x} dy={i === 0 ? 0 : "1.35em"}>
-            {line}
-          </tspan>
-        ))}
-      </text>
-    );
-  }
+  if (shape.kind === "stroke") return <path d={strokeCache.get(shape, () => freehandPath(shape))} fill={INK} stroke="none" opacity={shape.highlighter ? HIGHLIGHT_OPACITY : undefined} />;
+  const label = textLayout(shape);
+  if (shape.kind === "text") return <InkText layout={label!} />;
   return (
     <>
       {roughPaths(shape).map((p, i) => {
         const s = ROUGH_STYLE[p.kind];
-        const width = p.kind === "stroke" ? roughStrokeWidth(shape) : s.width;
-        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" opacity={s.opacity} />;
+        const width = p.kind === "stroke" || p.kind === "detail" ? roughStrokeWidth(shape) : s.width;
+        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={width} strokeDasharray={p.dash} strokeLinecap="round" strokeLinejoin="round" opacity={s.opacity} />;
       })}
+      {label && <InkText layout={label} />}
     </>
   );
 }
@@ -213,7 +223,7 @@ export const InkShapeView = memo(function InkShapeView({ shape }: { readonly sha
       data-ink-kind={shape.kind}
       data-fill-style={shape.kind === "stroke" || shape.kind === "text" ? undefined : fillStyleOf(shape)}
       data-routing={shape.kind === "line" || shape.kind === "arrow" ? lineRouting(shape) : undefined}
-      data-stroke-style={shape.kind === "line" || shape.kind === "arrow" ? (shape.strokeStyle ?? "sketchy") : undefined}
+      data-stroke-style={"x1" in shape ? strokeStyleOf(shape) : undefined}
       style={color ? { color } : undefined}
       opacity={shape.opacity === undefined || shape.opacity === 1 ? undefined : shape.opacity}
     >
@@ -225,6 +235,7 @@ export const InkShapeView = memo(function InkShapeView({ shape }: { readonly sha
 });
 
 interface InkLayerProps {
+  readonly frames?: readonly CanvasFrame[];
   readonly ink: readonly InkShape[];
   readonly marks: readonly Mark[];
   /** Bounds of every object a note can pin to; each anchored note draws a dashed leader to its object. */
@@ -242,7 +253,26 @@ const cardClipId = (cardId: string): string => `ink-clip-${cardId.replace(/[^a-z
  * Memoized committed human red-pen layer. Lives inside the world transform and stacks above every live card.
  * Completely isolated from the live active stroke overlay so drawing never re-renders or re-diffs existing shapes.
  */
-export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames, clippedIds }: InkLayerProps): ReactElement {
+export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames, clippedIds, frames }: InkLayerProps): ReactElement {
+  const prefix = useId();
+  const masks = useMemo(() => {
+    const masks = new Map<string, { id: string; box: Bounds }>();
+    if (frames?.length) {
+      const index = frameIndex(frames);
+      for (const shape of ink) {
+        if (!shape.parentId || masks.has(shape.parentId)) continue;
+        const box = index.get(shape.parentId)?.clip;
+        if (box) masks.set(shape.parentId, { id: `${prefix}-frame-${masks.size}`, box });
+      }
+    }
+    return masks;
+  }, [frames, ink, prefix]);
+  const renderShape = (shape: InkShape) => {
+    const mask = shape.parentId && masks.get(shape.parentId);
+    const view = <InkShapeView key={shape.id} shape={shape} />;
+    return mask ? <g key={shape.id} clipPath={`url(#${mask.id})`}>{view}</g> : view;
+  };
+
   const hidden = useMemo(() => {
     const set = new Set<string>();
     for (const m of marks) {
@@ -270,6 +300,15 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
 
   return (
     <svg className="layer layer--ink" aria-hidden="true">
+      {masks.size > 0 && (
+        <defs>
+          {[...masks].map(([frameId, { id, box }]) => (
+            <clipPath key={frameId} id={id}>
+              <rect data-frame-clip={frameId} x={box.x} y={box.y} width={box.w} height={box.h} />
+            </clipPath>
+          ))}
+        </defs>
+      )}
       {byCard.size > 0 && cardFrames && (
         <defs>
           {[...byCard.keys()].map((cardId) => {
@@ -291,15 +330,11 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
       {[...byCard.entries()].map(([cardId, shapes]) => (
         <g key={`card-ink-${cardId}`} data-card-ink-group={cardId}>
           <g clipPath={`url(#${cardClipId(cardId)})`}>
-            {shapes.map((s) => (
-              <InkShapeView key={s.id} shape={s} />
-            ))}
+            {shapes.map(renderShape)}
           </g>
         </g>
       ))}
-      {free.map((s) => (
-        <InkShapeView key={s.id} shape={s} />
-      ))}
+      {free.map(renderShape)}
     </svg>
   );
 });
@@ -329,6 +364,20 @@ interface PreviewSlot {
   text: SVGTextElement | null;
 }
 
+function paintPath(el: SVGPathElement, spec: RoughPath, strokeWidth: number): void {
+  const s = ROUGH_STYLE[spec.kind];
+  el.style.display = "";
+  el.setAttribute("d", spec.d);
+  el.setAttribute("stroke-linecap", "round");
+  el.setAttribute("stroke-linejoin", "round");
+  el.setAttribute("fill", s.fill);
+  el.setAttribute("stroke", s.stroke);
+  el.setAttribute("stroke-width", spec.kind === "stroke" || spec.kind === "detail" ? String(strokeWidth) : s.width);
+  el.setAttribute("opacity", s.opacity);
+  if (spec.dash === undefined) el.removeAttribute("stroke-dasharray");
+  else el.setAttribute("stroke-dasharray", String(spec.dash));
+}
+
 function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
   const color = shape.color && shape.color !== "currentColor" ? shape.color : "";
   slot.outer.style.display = "";
@@ -339,75 +388,53 @@ function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
   if (rot) slot.inner.setAttribute("transform", rot);
   else slot.inner.removeAttribute("transform");
 
-  if (shape.kind === "text") {
-    for (let i = 0; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
+  const layout = shape.kind === "stroke" ? null : textLayout(shape);
+  if (layout) {
     let textEl = slot.text;
     if (!textEl) {
       textEl = document.createElementNS(SVG_NS, "text");
       textEl.setAttribute("class", "ink-text");
       textEl.setAttribute("fill", INK);
-      slot.inner.appendChild(textEl);
       slot.text = textEl;
     }
     textEl.style.display = "";
-    textEl.setAttribute("x", String(shape.x));
-    textEl.setAttribute("y", String(shape.y));
-    textEl.setAttribute("font-size", String(shape.size));
-    textEl.setAttribute("data-font", shape.fontFamily ?? "excalidraw");
-    const lines = shape.text.split("\n");
-    while (textEl.childNodes.length > lines.length) textEl.removeChild(textEl.lastChild!);
-    for (let i = 0; i < lines.length; i++) {
-      let tspan = textEl.childNodes[i] as SVGTSpanElement | undefined;
-      if (!tspan) {
-        tspan = document.createElementNS(SVG_NS, "tspan");
-        textEl.appendChild(tspan);
-      }
-      tspan.setAttribute("x", String(shape.x));
-      tspan.setAttribute("dy", i === 0 ? "0" : "1.35em");
-      tspan.textContent = lines[i] ?? "";
-    }
+    if (slot.inner.lastChild !== textEl) slot.inner.appendChild(textEl);
+    paintText(textEl, layout);
+  } else if (slot.text) slot.text.style.display = "none";
+
+  if (shape.kind === "text") {
+    for (const path of slot.paths) path.style.display = "none";
     return;
   }
 
-  if (slot.text) slot.text.style.display = "none";
-
   if (shape.kind === "stroke") {
-    const d = strokePath(shape.points, (shape.size * (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH)) / DEFAULT_STROKE_WIDTH);
     let el = slot.paths[0];
     if (!el) {
       el = document.createElementNS(SVG_NS, "path");
-      slot.inner.appendChild(el);
+      slot.inner.insertBefore(el, slot.text);
       slot.paths.push(el);
     }
     el.style.display = "";
-    el.setAttribute("d", d);
+    paintFreehand(el, shape);
     el.setAttribute("fill", INK);
     el.setAttribute("stroke", "none");
     el.removeAttribute("stroke-width");
-    el.removeAttribute("opacity");
+    el.removeAttribute("stroke-dasharray");
     for (let i = 1; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
     return;
   }
 
   const paths = computeRoughPaths(shape);
-  const strokeW = String(roughStrokeWidth(shape));
+  const strokeW = roughStrokeWidth(shape);
   for (let i = 0; i < paths.length; i++) {
     const spec = paths[i]!;
     let el = slot.paths[i];
     if (!el) {
       el = document.createElementNS(SVG_NS, "path");
-      el.setAttribute("stroke-linecap", "round");
-      el.setAttribute("stroke-linejoin", "round");
-      slot.inner.appendChild(el);
+      slot.inner.insertBefore(el, slot.text);
       slot.paths.push(el);
     }
-    const s = ROUGH_STYLE[spec.kind];
-    el.style.display = "";
-    el.setAttribute("d", spec.d);
-    el.setAttribute("fill", s.fill);
-    el.setAttribute("stroke", s.stroke);
-    el.setAttribute("stroke-width", spec.kind === "stroke" ? strokeW : s.width);
-    el.setAttribute("opacity", s.opacity);
+    paintPath(el, spec, strokeW);
   }
   for (let i = paths.length; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
 }
@@ -443,9 +470,8 @@ export const ActiveInkOverlay = memo(
           }
 
           if (shape.kind === "stroke") {
-            const d = strokePath(shape.points, shape.size);
-            if (d) strokeEl.setAttribute("d", d);
-            else strokeEl.removeAttribute("d");
+            strokeEl.style.color = shape.color ?? "";
+            paintFreehand(strokeEl, shape);
             const pool = pathPoolRef.current;
             for (let i = 0; i < pool.length; i++) {
               const p = pool[i];
@@ -465,17 +491,10 @@ export const ActiveInkOverlay = memo(
               el = document.createElementNS(SVG_NS, "path");
               el.setAttribute("fill", "none");
               el.setAttribute("stroke", INK);
-              el.setAttribute("stroke-linecap", "round");
               roughEl.appendChild(el);
               pool.push(el);
             }
-            const s = ROUGH_STYLE[spec.kind];
-            el.style.display = "";
-            el.setAttribute("d", spec.d);
-            el.setAttribute("fill", s.fill);
-            el.setAttribute("stroke", s.stroke);
-            el.setAttribute("stroke-width", s.width);
-            el.setAttribute("opacity", s.opacity);
+            paintPath(el, spec, roughStrokeWidth(shape));
           }
           for (let i = paths.length; i < pool.length; i++) {
             const p = pool[i];

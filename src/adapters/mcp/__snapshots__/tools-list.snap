@@ -2,7 +2,7 @@
   {
     "name": "get_design_guide",
     "title": "Get design guide",
-    "description": "Call once per session before drawing, writing cards or arranging a board. Covers Excalidraw shapes, numbered frames, arrow bindings, card layout and limits, HTML kits, palette tokens and Mermaid.",
+    "description": "Read once before publishing. Choose a card or an editable frame. Includes worked Mermaid, HTML/SVG and Excalidraw or tldraw examples, arrow routing, annotations, fills, the built-in kit, four palettes and review.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false
@@ -250,7 +250,10 @@
                 "type": "string",
                 "enum": [
                   "smooth",
-                  "sketchy"
+                  "sketchy",
+                  "dashed",
+                  "dotted",
+                  "none"
                 ]
               },
               "routing": {
@@ -428,7 +431,10 @@
                 "type": "string",
                 "enum": [
                   "smooth",
-                  "sketchy"
+                  "sketchy",
+                  "dashed",
+                  "dotted",
+                  "none"
                 ]
               },
               "routing": {
@@ -831,7 +837,7 @@
             "working",
             "addressed"
           ],
-          "description": "'seen' when read, 'working' while editing, 'addressed' once the fix is written."
+          "description": "'seen' when read, 'working' during work, 'addressed' with the answer or verified change."
         },
         "body": {
           "type": "string",
@@ -1288,9 +1294,12 @@
           "type": "string",
           "enum": [
             "smooth",
-            "sketchy"
+            "sketchy",
+            "dashed",
+            "dotted",
+            "none"
           ],
-          "description": "smooth crisp vector line or sketchy hand-drawn line.",
+          "description": "smooth for a clean line, sketchy for hand-drawn, dashed for spaced dashes, dotted for dots, none to hide the shaft.",
           "default": "smooth"
         },
         "routing": {
@@ -1405,6 +1414,31 @@
               {
                 "type": "object",
                 "properties": {
+                  "groupId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
                   "id": {
                     "type": "string",
                     "allOf": [
@@ -1498,6 +1532,9 @@
                       "stroke"
                     ]
                   },
+                  "highlighter": {
+                    "type": "boolean"
+                  },
                   "points": {
                     "type": "array",
                     "items": {
@@ -1531,6 +1568,31 @@
               {
                 "type": "object",
                 "properties": {
+                  "groupId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
                   "id": {
                     "type": "string",
                     "allOf": [
@@ -1618,15 +1680,157 @@
                   "opacity": {
                     "type": "number"
                   },
+                  "fontFamily": {
+                    "type": "string",
+                    "enum": [
+                      "excalidraw",
+                      "sans",
+                      "mono",
+                      "tldraw",
+                      "serif"
+                    ]
+                  },
+                  "richText": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "maxLength": 8000
+                        },
+                        "bold": {
+                          "type": "boolean"
+                        },
+                        "italic": {
+                          "type": "boolean"
+                        },
+                        "underline": {
+                          "type": "boolean"
+                        },
+                        "strike": {
+                          "type": "boolean"
+                        },
+                        "code": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 256
+                  },
+                  "align": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "middle",
+                      "end"
+                    ]
+                  },
+                  "verticalAlign": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "middle",
+                      "end"
+                    ]
+                  },
+                  "labelColor": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  },
+                  "autoSize": {
+                    "type": "boolean"
+                  },
+                  "arrowheadStart": {
+                    "type": "string",
+                    "enum": [
+                      "arrow",
+                      "bar",
+                      "diamond",
+                      "dot",
+                      "inverted",
+                      "none",
+                      "pipe",
+                      "square",
+                      "triangle"
+                    ]
+                  },
+                  "arrowheadEnd": {
+                    "type": "string",
+                    "enum": [
+                      "arrow",
+                      "bar",
+                      "diamond",
+                      "dot",
+                      "inverted",
+                      "none",
+                      "pipe",
+                      "square",
+                      "triangle"
+                    ]
+                  },
+                  "waypoints": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 4096
+                  },
+                  "spline": {
+                    "type": "string",
+                    "enum": [
+                      "line",
+                      "cubic"
+                    ]
+                  },
                   "kind": {
                     "type": "string",
                     "enum": [
                       "rect",
                       "diamond",
                       "ellipse",
+                      "triangle",
+                      "hexagon",
+                      "pentagon",
+                      "octagon",
+                      "star",
+                      "rhombus",
+                      "rhombus-2",
+                      "trapezoid",
+                      "arrow-right",
+                      "arrow-left",
+                      "arrow-up",
+                      "arrow-down",
+                      "oval",
+                      "cloud",
+                      "heart",
+                      "check-box",
+                      "x-box",
+                      "note",
                       "line",
                       "arrow"
                     ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 500
                   },
                   "x1": {
                     "type": "number"
@@ -1649,7 +1853,11 @@
                       "none",
                       "hachure",
                       "cross-hatch",
-                      "solid"
+                      "solid",
+                      "semi",
+                      "pattern",
+                      "fill",
+                      "lined-fill"
                     ]
                   },
                   "curve": {
@@ -1680,7 +1888,10 @@
                     "type": "string",
                     "enum": [
                       "smooth",
-                      "sketchy"
+                      "sketchy",
+                      "dashed",
+                      "dotted",
+                      "none"
                     ]
                   },
                   "startBinding": {
@@ -1782,6 +1993,31 @@
               {
                 "type": "object",
                 "properties": {
+                  "groupId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
                   "id": {
                     "type": "string",
                     "allOf": [
@@ -1893,8 +2129,65 @@
                     "enum": [
                       "excalidraw",
                       "sans",
-                      "mono"
+                      "mono",
+                      "tldraw",
+                      "serif"
                     ]
+                  },
+                  "richText": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "maxLength": 8000
+                        },
+                        "bold": {
+                          "type": "boolean"
+                        },
+                        "italic": {
+                          "type": "boolean"
+                        },
+                        "underline": {
+                          "type": "boolean"
+                        },
+                        "strike": {
+                          "type": "boolean"
+                        },
+                        "code": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 256
+                  },
+                  "align": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "middle",
+                      "end"
+                    ]
+                  },
+                  "verticalAlign": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "middle",
+                      "end"
+                    ]
+                  },
+                  "labelColor": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  },
+                  "autoSize": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1909,13 +2202,52 @@
             ]
           },
           "maxItems": 2000,
-          "description": "Shapes to create or replace by id (omit id for a new sh-<n>). rect/diamond/ellipse/line/arrow span (x1, y1) to (x2, y2); text sits at (x, y) baseline with size and optional fontFamily (excalidraw | sans | mono, default excalidraw hand-drawn Excalifont); stroke is [x, y, pressure] points with size. Lines and arrows take strokeStyle (smooth | sketchy), routing (straight | curved | elbow), curve {x, y} control point, and startBinding/endBinding {targetKind: card | shape | frame, targetId, anchor: n | ne | e | se | s | sw | w | nw}."
+          "description": "Shapes to create or replace by id (omit id for a new sh-<n>). rect, diamond, ellipse, line, arrow and tldraw-style kinds (triangle, hexagon, pentagon, octagon, star, rhombus, rhombus-2, trapezoid, arrow-right, arrow-left, arrow-up, arrow-down, oval, cloud, heart, check-box, x-box, note) span (x1, y1) to (x2, y2) and take an optional label; text sits at (x, y) baseline with size and optional fontFamily (excalidraw | sans | mono | tldraw | serif, default excalidraw hand-drawn Excalifont); stroke is [x, y, pressure] points with size and optional highlighter. Use groupId to move together, parentId for frame containment, locked to prevent edits. Text and labels support richText runs, align, labelColor and autoSize. Outlines and connectors take strokeStyle (smooth | sketchy | dashed | dotted | none). Use fillStyle on closed shapes. Set arrowheadStart and arrowheadEnd independently. Use actual port coordinates for bound endpoints to keep bends in place. Lines and arrows take interior waypoints [{x,y}], spline (line | cubic), routing (straight | curved | elbow), curve {x, y} control point, and startBinding/endBinding {targetKind: card | shape | frame, targetId, anchor: n | ne | e | se | s | sw | w | nw}."
         },
         "patchShapes": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
+              "locked": {
+                "type": "boolean"
+              },
+              "parentId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groupId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "id": {
                 "type": "string",
                 "allOf": [
@@ -1963,14 +2295,139 @@
                 "enum": [
                   "excalidraw",
                   "sans",
-                  "mono"
+                  "mono",
+                  "tldraw",
+                  "serif"
                 ]
+              },
+              "richText": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "maxLength": 8000
+                        },
+                        "bold": {
+                          "type": "boolean"
+                        },
+                        "italic": {
+                          "type": "boolean"
+                        },
+                        "underline": {
+                          "type": "boolean"
+                        },
+                        "strike": {
+                          "type": "boolean"
+                        },
+                        "code": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 256
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "middle",
+                  "end"
+                ]
+              },
+              "verticalAlign": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "middle",
+                  "end"
+                ]
+              },
+              "labelColor": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "autoSize": {
+                "type": "boolean"
+              },
+              "arrowheadStart": {
+                "type": "string",
+                "enum": [
+                  "arrow",
+                  "bar",
+                  "diamond",
+                  "dot",
+                  "inverted",
+                  "none",
+                  "pipe",
+                  "square",
+                  "triangle"
+                ]
+              },
+              "arrowheadEnd": {
+                "type": "string",
+                "enum": [
+                  "arrow",
+                  "bar",
+                  "diamond",
+                  "dot",
+                  "inverted",
+                  "none",
+                  "pipe",
+                  "square",
+                  "triangle"
+                ]
+              },
+              "waypoints": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4096
+              },
+              "spline": {
+                "type": "string",
+                "enum": [
+                  "line",
+                  "cubic"
+                ]
+              },
+              "highlighter": {
+                "type": "boolean"
               },
               "strokeStyle": {
                 "type": "string",
                 "enum": [
                   "smooth",
-                  "sketchy"
+                  "sketchy",
+                  "dashed",
+                  "dotted",
+                  "none"
                 ]
               },
               "routing": {
@@ -1987,8 +2444,16 @@
                   "none",
                   "hachure",
                   "cross-hatch",
-                  "solid"
+                  "solid",
+                  "semi",
+                  "pattern",
+                  "fill",
+                  "lined-fill"
                 ]
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 500
               },
               "curve": {
                 "anyOf": [
@@ -2219,6 +2684,34 @@
           "items": {
             "type": "object",
             "properties": {
+              "groupId": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "minLength": 1
+                  },
+                  {
+                    "maxLength": 128
+                  }
+                ]
+              },
+              "parentId": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "minLength": 1
+                  },
+                  {
+                    "maxLength": 128
+                  }
+                ]
+              },
+              "locked": {
+                "type": "boolean"
+              },
+              "clip": {
+                "type": "boolean"
+              },
               "id": {
                 "type": "string",
                 "allOf": [
@@ -2264,6 +2757,48 @@
           "items": {
             "type": "object",
             "properties": {
+              "locked": {
+                "type": "boolean"
+              },
+              "parentId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groupId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "minLength": 1
+                      },
+                      {
+                        "maxLength": 128
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "clip": {
+                "type": "boolean"
+              },
               "id": {
                 "type": "string",
                 "allOf": [
@@ -2469,7 +3004,7 @@
   {
     "name": "add_highlight",
     "title": "Add highlight",
-    "description": "Draw a padded cobalt box or ellipse (with an optional title) or a titled grouping frame around cards, shapes, and frames, sized from their current bounds. A single DOM-section target gets a box the browser fits to the element's live rect. Returns the canvas plus the annotation's part ids.",
+    "description": "Draw a padded cobalt box or ellipse (with an optional title) or a titled grouping frame around cards, shapes, and frames, sized from their current bounds. A single DOM section takes no title. Use add_callout alone for a caption and outline. Returns the canvas plus the annotation's part ids.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2640,6 +3175,24 @@
                   "rect",
                   "diamond",
                   "ellipse",
+                  "triangle",
+                  "hexagon",
+                  "pentagon",
+                  "octagon",
+                  "star",
+                  "rhombus",
+                  "rhombus-2",
+                  "trapezoid",
+                  "arrow-right",
+                  "arrow-left",
+                  "arrow-up",
+                  "arrow-down",
+                  "oval",
+                  "cloud",
+                  "heart",
+                  "check-box",
+                  "x-box",
+                  "note",
                   "line",
                   "arrow",
                   "text"
@@ -2661,6 +3214,16 @@
                 "type": "string",
                 "maxLength": 500
               },
+              "strokeStyle": {
+                "type": "string",
+                "enum": [
+                  "smooth",
+                  "sketchy",
+                  "dashed",
+                  "dotted",
+                  "none"
+                ]
+              },
               "routing": {
                 "type": "string",
                 "enum": [
@@ -2675,7 +3238,11 @@
                   "none",
                   "hachure",
                   "cross-hatch",
-                  "solid"
+                  "solid",
+                  "semi",
+                  "pattern",
+                  "fill",
+                  "lined-fill"
                 ]
               },
               "fontFamily": {
@@ -2683,7 +3250,119 @@
                 "enum": [
                   "excalidraw",
                   "sans",
-                  "mono"
+                  "mono",
+                  "tldraw",
+                  "serif"
+                ]
+              },
+              "richText": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 8000
+                    },
+                    "bold": {
+                      "type": "boolean"
+                    },
+                    "italic": {
+                      "type": "boolean"
+                    },
+                    "underline": {
+                      "type": "boolean"
+                    },
+                    "strike": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 256
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "middle",
+                  "end"
+                ]
+              },
+              "verticalAlign": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "middle",
+                  "end"
+                ]
+              },
+              "labelColor": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "autoSize": {
+                "type": "boolean"
+              },
+              "arrowheadStart": {
+                "type": "string",
+                "enum": [
+                  "arrow",
+                  "bar",
+                  "diamond",
+                  "dot",
+                  "inverted",
+                  "none",
+                  "pipe",
+                  "square",
+                  "triangle"
+                ]
+              },
+              "arrowheadEnd": {
+                "type": "string",
+                "enum": [
+                  "arrow",
+                  "bar",
+                  "diamond",
+                  "dot",
+                  "inverted",
+                  "none",
+                  "pipe",
+                  "square",
+                  "triangle"
+                ]
+              },
+              "waypoints": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4096
+              },
+              "spline": {
+                "type": "string",
+                "enum": [
+                  "line",
+                  "cubic"
                 ]
               },
               "color": {
@@ -2701,7 +3380,7 @@
             "additionalProperties": false
           },
           "maxItems": 200,
-          "description": "Up to 200 primitives to add; reusing an id replaces that primitive. Boxes (frame, rect, diamond, ellipse, text) span x, y, w, h; line and arrow run from (x, y) to (x + w, y + h). text labels frames and text primitives; text primitives take fontFamily (excalidraw | sans | mono, default excalidraw hand-drawn Excalifont). color defaults to agent cobalt #2f3cff; the human's crimson is reserved."
+          "description": "Up to 200 primitives to add; reusing an id replaces that primitive. Boxes (frame, rect, diamond, ellipse, text, triangle, hexagon, pentagon, octagon, star, rhombus, rhombus-2, trapezoid, arrow-right, arrow-left, arrow-up, arrow-down, oval, cloud, heart, check-box, x-box, note) span x, y, w, h; line and arrow run from (x, y) to (x + w, y + h). strokeStyle (smooth | sketchy | dashed | dotted | none) styles outlines and connectors. Set arrowheadStart/End independently and use waypoints for multipoint lines. text labels primitives; text primitives take fontFamily (excalidraw | sans | mono | tldraw | serif, default excalidraw hand-drawn Excalifont). color defaults to agent cobalt #2f3cff; the human's crimson is reserved."
         },
         "ids": {
           "type": "array",

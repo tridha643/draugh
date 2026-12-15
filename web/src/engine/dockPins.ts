@@ -2,9 +2,9 @@ import type { Tool } from "../types";
 import type { IconName } from "../components/icons";
 
 /** Everything the ⋮ menu can pin onto the hotpath: canvas tools plus one-shot insert / generate actions. */
-export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree";
+export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree" | "import-tldr" | "export-tldr";
 
-export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree";
+export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree" | "import-tldr" | "export-tldr";
 
 /** One dock entry: a canvas tool (armed on pick) or a one-shot action. */
 export interface PinSpec {
@@ -30,6 +30,7 @@ export const TOOL_PINS: readonly PinSpec[] = [
   { id: "oval", icon: "oval", label: "Oval", key: "O", tool: "oval" },
   { id: "line", icon: "line", label: "Line", key: "L", tool: "line" },
   { id: "text", icon: "text", label: "Text", key: "T", tool: "text" },
+  { id: "highlighter", icon: "highlighter", label: "Highlighter", key: "M", tool: "highlighter" },
   { id: "erase", icon: "erase", label: "Erase", key: "E", tool: "erase" },
   { id: "frame", icon: "frame", label: "Frame", key: "F", tool: "frame" },
   { id: "autoshape", icon: "autoshape", label: "Draw to shape", key: "⇧X", tool: "autoshape" },
@@ -50,7 +51,12 @@ export const GENERATE_PINS: readonly PinSpec[] = [
   { id: "wireframe", icon: "wireframe", label: "Wireframe to code" },
 ];
 
-export const ALL_PINS: readonly PinSpec[] = [...CORE_PINS, ...TOOL_PINS, ...INSERT_PINS, ...GENERATE_PINS];
+export const FILE_PINS: readonly PinSpec[] = [
+  { id: "import-tldr", icon: "upload", label: "Import .tldr" },
+  { id: "export-tldr", icon: "download", label: "Export .tldr" },
+];
+
+export const ALL_PINS: readonly PinSpec[] = [...CORE_PINS, ...TOOL_PINS, ...INSERT_PINS, ...GENERATE_PINS, ...FILE_PINS];
 export const PIN_IDS: ReadonlySet<string> = new Set(ALL_PINS.map((p) => p.id));
 
 export const DOCK_PINS_KEY = "desk.dock.pins";

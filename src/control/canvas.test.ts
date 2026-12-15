@@ -609,16 +609,16 @@ describe("control/canvas mutateCanvas", () => {
     ).toBe("shape t1 is a text; x1 does not apply");
   });
 
-  it("rejects fontFamily on non-text shapes and unknown families", async () => {
-    const { fail } = harness({ canvasShapes: [rect("r", 0, 0, 1, 1)] });
+  it("rejects fontFamily on freehand strokes and unknown families", async () => {
+    const { fail } = harness({ canvasShapes: [{ kind: "stroke", id: "r", seed: 1, size: 4, points: [] }] });
     expect((await fail(mutateCanvas({ patchShapes: [{ id: "r", fontFamily: "mono" }] }, humanCaller))).message).toBe(
-      "shape r is a rect; fontFamily does not apply",
+      "shape r is a stroke; fontFamily does not apply",
     );
     const decode = Schema.decodeUnknownExit(MutateCanvasRequest);
-    expect(decode({ patchShapes: [{ id: "r", fontFamily: "serif" }] })._tag).toBe("Failure");
-    expect(decode({ upsertShapes: [{ kind: "text", x: 0, y: 0, text: "x", size: 9, fontFamily: "serif" }] })._tag).toBe(
-      "Failure",
-    );
+    expect(decode({ patchShapes: [{ id: "r", fontFamily: "unknown" }] })._tag).toBe("Failure");
+    expect(
+      decode({ upsertShapes: [{ kind: "text", x: 0, y: 0, text: "x", size: 9, fontFamily: "unknown" }] })._tag,
+    ).toBe("Failure");
   });
 
   it("404s on patches to unknown shapes or frames", async () => {
@@ -756,5 +756,194 @@ describe("control/canvas readAnnotations", () => {
     expect(view).toMatchObject({ seq: 3, marks: [], shapes: [{ id: "r", bounds: { x: 0, y: 0, w: 10, h: 10 } }] });
     expect((await run(readAnnotations({}, readOnly))).marks.map((m) => m.id)).toEqual(["m1"]);
     expect((await fail(readAnnotations({}, noScopes))).message).toContain(`"read"`);
+  });
+});
+
+describe("canvas structure and typography", () => {
+  const frame = { id: "root", name: "Root", x: 10, y: 20, w: 300, h: 220, clip: true };
+  const inner = { ...frame, id: "inner", parentId: "root", x: 15, y: 25 };
+  const node = {
+    id: "n",
+    kind: "note",
+    x1: 20,
+    y1: 30,
+    x2: 170,
+    y2: 45,
+    label: "Quick",
+    parentId: "inner",
+    groupId: "pair",
+    autoSize: true,
+  } as const;
+  const path = {
+    id: "p",
+    kind: "line",
+    x1: 50,
+    y1: 90,
+    x2: 105,
+    y2: 90,
+    waypoints: [{ x: 79, y: 118 }],
+    spline: "cubic",
+    parentId: "inner",
+    groupId: "pair",
+  } as const;
+  it("moves a nested subtree once, including its grouped path, and lifts children when removing containers", async () => {
+    const { run } = harness();
+    const send = (r: MutateCanvasRequest) => run(mutateCanvas(r, agentCaller));
+    const first = await send({ upsertFrames: [frame, inner], upsertShapes: [node, path] });
+    expect(first.ink[0]).toMatchObject({ y2: 81 });
+    const moved = await send({ patchFrames: [{ id: "root", dx: 5, dy: 8 }] });
+    expect(moved.frames).toMatchObject([
+      { x: 15, y: 28 },
+      { x: 20, y: 33 },
+    ]);
+    expect(moved.ink).toMatchObject([
+      { x1: 25, y1: 38 },
+      { x1: 55, y1: 98, waypoints: [{ x: 84, y: 126 }] },
+    ]);
+    expect(
+      (
+        await send({
+          patchShapes: [
+            { id: "p", dx: 3 },
+            { id: "p", dy: 7 },
+          ],
+        })
+      ).ink,
+    ).toMatchObject([
+      { x1: 28, y1: 45 },
+      { x1: 58, y1: 105, waypoints: [{ x: 87, y: 133 }] },
+    ]);
+    expect((await send({ deleteFrameIds: ["inner"] })).ink).toMatchObject([{ parentId: "root" }, { parentId: "root" }]);
+    const detached = await send({ deleteFrameIds: ["root"] });
+    expect(detached.ink[0]).not.toHaveProperty("parentId");
+    const ungrouped = await send({
+      patchShapes: [
+        { id: "n", groupId: null },
+        { id: "p", dx: 30 },
+      ],
+    });
+    expect(ungrouped.ink).toMatchObject([{ x1: 28 }, { x1: 88 }]);
+  });
+  it("supports group moves across frames and detaching nested frames", async () => {
+    const { run } = harness();
+    const send = (r: MutateCanvasRequest) => run(mutateCanvas(r, humanCaller));
+    await send({
+      upsertFrames: [{ ...frame, groupId: "mixed" }, inner],
+      upsertShapes: [
+        { ...node, parentId: "inner" },
+        { ...path, groupId: "mixed" },
+      ],
+    });
+    const moved = await send({ patchShapes: [{ id: "p", dx: 3, dy: 4 }] });
+    expect(moved.frames).toMatchObject([
+      { x: 13, y: 24 },
+      { x: 18, y: 29 },
+    ]);
+    expect(moved.ink).toMatchObject([
+      { x1: 23, y1: 34 },
+      { x1: 53, y1: 94 },
+    ]);
+    const detached = await send({
+      patchFrames: [{ id: "inner", parentId: null }],
+      patchShapes: [{ id: "p", parentId: null }],
+    });
+    expect(detached.frames[1]).not.toHaveProperty("parentId");
+    expect(detached.ink[1]).not.toHaveProperty("parentId");
+    const final = await send({ patchFrames: [{ id: "inner", parentId: "root" }] });
+    expect(final.frames[1]).toMatchObject({ parentId: "root" });
+    expect((await send({ deleteFrameIds: ["root", "inner"] })).ink[0]).not.toHaveProperty("parentId");
+  });
+  it("rejects cycles, orphans, and edits under locks atomically", async () => {
+    const { run, fail, git } = harness();
+    const before = await run(
+      mutateCanvas(
+        { upsertFrames: [{ ...frame, locked: true }, inner], upsertShapes: [node, { ...path, locked: true }] },
+        agentCaller,
+      ),
+    );
+    for (const req of [
+      { deleteFrameIds: ["root"] },
+      { deleteShapeIds: ["n"] },
+      { patchFrames: [{ id: "inner", dx: 5 }] },
+      { patchShapes: [{ id: "p", dy: 3 }] },
+      { upsertShapes: [path] },
+    ]) {
+      expect((await fail(mutateCanvas(req, agentCaller))).message).toContain("unlock");
+    }
+    expect((await run(git.shape.snapshot())).seq).toBe(before.seq);
+    await run(mutateCanvas({ patchFrames: [{ id: "root", locked: false }] }, agentCaller));
+    expect((await fail(mutateCanvas({ deleteShapeIds: ["p"] }, agentCaller))).message).toContain("unlock");
+    await run(mutateCanvas({ patchShapes: [{ id: "p", locked: false }] }, agentCaller));
+    expect(
+      (await fail(mutateCanvas({ patchFrames: [{ id: "root", parentId: "inner" }] }, agentCaller))).message,
+    ).toContain("cycle");
+    expect((await fail(mutateCanvas({ patchShapes: [{ id: "p", parentId: "bad" }] }, agentCaller))).message).toContain(
+      "missing parent",
+    );
+    expect((await fail(setHumanCanvas({ ink: [], frames: [inner] }, humanCaller))).message).toContain("missing parent");
+  });
+  it("applies a single translation when descendants also have style or position patches", async () => {
+    const { run, fail } = harness();
+    const send = (req: MutateCanvasRequest) => run(mutateCanvas(req, agentCaller));
+    await send({ upsertFrames: [frame, inner], upsertShapes: [node, path] });
+    const result = await send({
+      patchFrames: [
+        { id: "root", dx: 7 },
+        { id: "inner", dx: 7 },
+      ],
+      patchShapes: [
+        { id: "n", dy: 4 },
+        { id: "p", strokeStyle: "dotted" },
+      ],
+    });
+    expect(result.frames[1]).toMatchObject({ x: 22, y: 25 });
+    expect(result.ink[1]).toMatchObject({ x1: 50, y1: 94, strokeStyle: "dotted" });
+    await send({ patchShapes: [{ id: "p", locked: true }] });
+    expect((await fail(mutateCanvas({ patchShapes: [{ id: "n", dx: 1 }] }, agentCaller))).message).toContain("unlock");
+  });
+  it("lets the agent turn a pen stroke into a highlighter and keeps arrow endpoints fixed when sizing labels", async () => {
+    const { run } = harness();
+    const send = (req: MutateCanvasRequest) => run(mutateCanvas(req, agentCaller));
+    await send({
+      upsertShapes: [
+        { kind: "stroke", id: "s", size: 3, points: [[0, 0, 0.5]] },
+        { kind: "arrow", id: "a", x1: 2, y1: 4, x2: 99, y2: 4, label: "caption", autoSize: true },
+      ],
+    });
+    const result = await send({ patchShapes: [{ id: "s", highlighter: true }] });
+    expect(result.ink).toMatchObject([{ highlighter: true }, { y1: 4, y2: 4 }]);
+  });
+  it("keeps styled runs through restyles and removes stale formatting on replacement", async () => {
+    const { run } = harness();
+    const richText = [{ text: "Quick", bold: true }];
+    const created = await run(
+      mutateCanvas(
+        {
+          upsertFrames: [frame, inner],
+          upsertShapes: [
+            { ...node, richText },
+            { ...path, label: "A", autoSize: true, richText: [{ text: "A" }] },
+            { id: "t", kind: "text", text: "Quick", x: 0, y: 0, size: 20, richText },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    expect(created.ink[1]).toMatchObject({ y2: 90 });
+    const revised = await run(
+      mutateCanvas(
+        {
+          patchShapes: [
+            { id: "n", fontFamily: "serif" },
+            { id: "p", label: "B" },
+            { id: "t", text: "Done" },
+          ],
+        },
+        agentCaller,
+      ),
+    );
+    expect(revised.ink[0]).toMatchObject({ richText, fontFamily: "serif" });
+    expect(revised.ink[1]).not.toHaveProperty("richText");
+    expect(revised.ink[2]).not.toHaveProperty("richText");
   });
 });

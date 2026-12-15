@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
-import { GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
+import { FILE_PINS, GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
 import type { Tool } from "../types";
 import { Icon } from "./icons";
 import { useOriginToward } from "./motion";
@@ -11,6 +11,7 @@ const SECTIONS: readonly { readonly title: string; readonly pins: readonly PinSp
   { title: "Tools", pins: TOOL_PINS },
   { title: "Insert", pins: INSERT_PINS },
   { title: "Generate", pins: GENERATE_PINS },
+  { title: "Canvas files", pins: FILE_PINS },
 ];
 
 interface OverflowMenuProps {

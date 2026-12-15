@@ -1,3 +1,5 @@
+import { editRuns } from "../engine/richText";
+import { editableInk, inkParent, inside, locked, parentState } from "../engine/structure";
 import { edgeId } from "../engine/boardSync";
 import {
   addFrame,
@@ -12,6 +14,8 @@ import {
   clampTextSize,
   intersects,
   isLineShape,
+  isWaypoint,
+  editWaypoint,
   nudgeSelection,
   setLineRouting,
   shapeBounds,
@@ -52,7 +56,8 @@ export function commitFinishedShape(ctx: GestureContext, shape: InkShape): void 
     y: bounds.y + bounds.h / 2,
   });
   const hostCard = hitCard && shapeLivesInsideCard(shape, hitCard.frame) ? hitCard : null;
-  let placed: InkShape = shape;
+  const parentId = hostCard ? undefined : inkParent(present.frames, shape);
+  let placed: InkShape = parentId ? { ...shape, parentId } : shape;
   if (hostCard) {
     placed = supportsSectionAnchor(hostCard)
       ? {
@@ -99,9 +104,14 @@ export function commitMoveGesture(
     ctx.anchorLayouts,
     cardAt,
   );
+  const shapes = base.frames.length ? reconciled.shapes.map((shape) => {
+    if (!gesture.inkIds.has(shape.id)) return shape;
+    const parentId = inkParent(base.frames, shape);
+    return shape.parentId === parentId ? shape : { ...shape, parentId };
+  }) : reconciled.shapes;
   ctx.state.commitBoard(
     rebindMovedLines(
-      withRig(base, { cards: nudged.cards, shapes: reconciled.shapes }),
+      withRig(base, { cards: nudged.cards, shapes }),
       lineIdsIn(base.ink, gesture.inkIds),
       carriedKeys(gesture.ids, gesture.inkIds),
       SNAP_RADIUS_PX / ctx.camera.z,
@@ -120,7 +130,7 @@ export function commitFrameDrawGesture(
   if (rect.w * ctx.camera.z < MIN_FRAME_SIZE || rect.h * ctx.camera.z < MIN_FRAME_SIZE) return;
   const id = newId("frame");
   ctx.state.commitBoard(addFrame(ctx.state.present(), id, rect));
-  ctx.selection.setSelectedFrame(id);
+  ctx.selection.selectOnlyFrame(id);
   ctx.afterCreate();
 }
 
@@ -142,7 +152,7 @@ export function commitLassoGesture(
   };
   const hit = lassoSelect(visible, gesture.points);
   ctx.selection.setSelection(new Set(hit.cards));
-  ctx.selection.setInkSelection(new Set(hit.ink));
+  ctx.selection.setInkSelection(editableInk(present, new Set(hit.ink)));
   ctx.selection.setSelectedNotes(
     new Set(notesInLasso(present.marks, targetLookup(visible), gesture.points)),
   );
@@ -156,9 +166,9 @@ export function commitMarqueeGesture(
   const present = ctx.state.present();
   const { selection: sel } = ctx;
   if (!gesture.moved) {
-    const frame = present.frames.findLast((candidate) => containsPoint(candidate, gesture.origin));
+    const frame = present.frames.findLast((candidate) => containsPoint(candidate, gesture.origin) && inside(parentState(present.frames, candidate).clip, gesture.origin));
     if (frame) {
-      sel.setSelectedFrame(frame.id);
+      sel.setSelectedFrame(parentState(present.frames, frame).lock ?? frame.id);
       sel.setSelectedNotes(NO_NOTES);
       sel.setSelectedEdge(null);
     }
@@ -169,7 +179,10 @@ export function commitMarqueeGesture(
     return;
   }
   const rect = normalizeRect(gesture.origin, gesture.last);
-  const touchedFrame = present.frames.findLast((candidate) => intersects(candidate, rect));
+  const touchedFrame = present.frames.findLast((candidate) => {
+    const clip = parentState(present.frames, candidate).clip;
+    return !locked(present.frames, candidate) && (!clip || intersects(clip, rect)) && intersects(candidate, rect);
+  });
   if (touchedFrame) {
     sel.setSelectedFrame(touchedFrame.id);
     sel.setSelectedNotes(NO_NOTES);
@@ -192,16 +205,8 @@ export function commitDrawGesture(
     }
     return;
   }
-  const finalized: InkShape =
-    gesture.drawKind === "stroke"
-      ? {
-          id: gesture.id,
-          seed: gesture.seed,
-          kind: "stroke",
-          size: gesture.size,
-          points: gesture.points.slice(),
-        }
-      : materializeDraw(gesture, ctx.arrowPrefs);
+  const draft = materializeDraw(gesture, ctx.arrowPrefs);
+  const finalized = draft.kind === "stroke" ? { ...draft, points: draft.points.slice() } : draft;
   if (gesture.recognize) {
     const points = gesture.points.slice();
     void import("../engine/shapeRecognizer").then(({ recognizeShape }) => {
@@ -256,9 +261,9 @@ export function commitTextDraft(
   if (draft.editId) {
     const present = ctx.state.present();
     const current = present.ink.find((shape) => shape.id === draft.editId);
-    if (!current || current.kind !== "text" || current.text === text) return;
+    if (!current || current.kind !== "text" || locked(present.frames, current) || current.text === text) return;
     const ink = text.trim()
-      ? present.ink.map((shape) => (shape.id === draft.editId ? { ...current, text } : shape))
+      ? present.ink.map((shape) => (shape.id === draft.editId ? { ...current, text, richText: editRuns(current.richText, text) } : shape))
       : present.ink.filter((shape) => shape.id !== draft.editId);
     if (!text.trim()) ctx.selection.setInkSelection(new Set());
     ctx.state.commitBoard({ ...present, ink });
@@ -292,22 +297,20 @@ export function tryDoubleTapRigHandle(
         ...present,
         cards: present.cards.map((candidate) =>
           candidate.id === card.id
-            ? fitToContent(candidate, contentHeights.get(card.id))
+            ? fitToContent(candidate, contentHeights.get(card.id), present)
             : candidate,
         ),
       });
       return true;
     }
   }
-  if (handle === "mid" && inkSelection.size === 1 && selection.size === 0) {
+  if ((handle === "mid" || isWaypoint(handle)) && inkSelection.size === 1 && selection.size === 0) {
     const loneShape = present.ink.find((shape) => inkSelection.has(shape.id));
-    if (loneShape && isLineShape(loneShape) && isDoubleTap(`mid:${loneShape.id}`)) {
-      commitBoard({
-        ...present,
-        ink: present.ink.map((shape) =>
-          shape.id === loneShape.id ? setLineRouting(loneShape, "straight") : shape,
-        ),
-      });
+    if (loneShape && isLineShape(loneShape) && isDoubleTap(`${handle}:${loneShape.id}`)) {
+      const next = handle === "mid"
+        ? setLineRouting(loneShape, "straight")
+        : editWaypoint(loneShape, handle, null);
+      commitBoard({ ...present, ink: present.ink.map((shape) => shape === loneShape ? next : shape) });
       return true;
     }
   }

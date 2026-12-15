@@ -349,6 +349,7 @@ export function useBoardState(
   /** Debounced auto-fit PATCHes: the newest height each card still owes the server, and its pending timer. */
   const autoFitOwedRef = useRef(new Map<string, number>());
   const autoFitTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const blockedFitsRef = useRef(new Map<string, { rev: number; width: number; measuredH: number }>());
 
   const sendAutoFit = useCallback((id: string, keepalive: boolean) => {
     const timers = autoFitTimersRef.current;
@@ -356,7 +357,9 @@ export function useBoardState(
     timers.delete(id);
     const h = autoFitOwedRef.current.get(id);
     autoFitOwedRef.current.delete(id);
-    if (h !== undefined && client.online && !id.startsWith(PENDING_CARD_PREFIX)) void client.patchAutoFitHeight(id, h, keepalive);
+    if (h === undefined || !client.online || id.startsWith(PENDING_CARD_PREFIX)) return;
+    const card = historyRef.current.present.cards.find((c) => c.id === id);
+    if (card && isAutoHeight(card) && card.frame.h === h) void client.patchAutoFitHeight(id, h, keepalive);
   }, [client]);
 
   /**
@@ -364,11 +367,27 @@ export function useBoardState(
    * step), bound arrows re-glue through `applyRemote`, and the settled height PATCHes after `AUTOFIT_SYNC_MS`.
    */
   const applyAutoFitHeight = useCallback((id: string, measuredH: number) => {
-    const card = (draftRef.current ?? historyRef.current.present).cards.find((c) => c.id === id);
-    const h = card ? autoFitTarget(card, measuredH) : null;
+    const layout = draftRef.current ?? historyRef.current.present;
+    const card = layout.cards.find((c) => c.id === id);
+    if (!card) return;
+    // A delete can be undone for a few seconds. Reserve those cards' places until it settles.
+    const stash = stashRef.current;
+    const fit = (c: Card, b: Board) => autoFitTarget(c, measuredH, stash ? { ...b, cards: [...b.cards, ...stash.cards] } : b);
+    const h = fit(card, layout);
+    if (h !== autoFitTarget(card, measuredH)) {
+      blockedFitsRef.current.set(id, { rev: card.rev, width: card.frame.w, measuredH });
+    } else blockedFitsRef.current.delete(id);
     if (h === null) return;
     const inkBefore = historyRef.current.present.ink;
-    applyRemote((b) => ({ ...b, cards: b.cards.map((c) => (c.id === id && isAutoHeight(c) ? { ...c, frame: { ...c.frame, h } } : c)) }));
+    // Undoing a move can put the obstacle back. Fit each snapshot against its own layout.
+    applyRemote((b) => ({
+      ...b,
+      cards: b.cards.map((c) => {
+        if (c.id !== id) return c;
+        const height = fit(c, b);
+        return height === null ? c : { ...c, frame: { ...c.frame, h: height } };
+      }),
+    }));
     // Arrows bound to the card's ports re-glued to its new edge; persist them like any other canvas edit.
     const present = historyRef.current.present;
     if (present.ink !== inkBefore) scheduleCanvas(present);
@@ -377,6 +396,17 @@ export function useBoardState(
     clearTimeout(timers.get(id));
     timers.set(id, setTimeout(() => sendAutoFit(id, false), AUTOFIT_SYNC_MS));
   }, [applyRemote, scheduleCanvas, sendAutoFit]);
+
+  // A neighbor moving away doesn't resize the content, so no fresh measurement will arrive.
+  const retryBlockedFits = useCallback(() => {
+    for (const [id, fit] of blockedFitsRef.current) {
+      const card = historyRef.current.present.cards.find((c) => c.id === id);
+      if (!card || card.rev !== fit.rev || card.frame.w !== fit.width || !isAutoHeight(card)) {
+        blockedFitsRef.current.delete(id);
+      } else if (!draggingRef.current.has(id)) applyAutoFitHeight(id, fit.measuredH);
+    }
+  }, [applyAutoFitHeight]);
+  useEffect(retryBlockedFits, [history.present.cards, history.present.frames, history.present.ink, history.present.primitives, retryBlockedFits]);
 
   /**
    * Cards leave every history snapshot (⌘Z must not resurrect what the server deleted), then
@@ -396,7 +426,8 @@ export function useBoardState(
     if (!stash) return;
     stashRef.current = null;
     for (const id of stash.ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
-  }, [client]);
+    retryBlockedFits();
+  }, [client, retryBlockedFits]);
 
   /**
    * Undoable card delete: the cards (as they stood on `from`) leave every snapshot at once, and the server only

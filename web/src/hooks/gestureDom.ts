@@ -16,6 +16,8 @@ import {
 import {
   isClosedShape,
   moveEndpoint,
+  editWaypoint,
+  isWaypoint,
   resizeSelection,
   rotatedShapeBounds,
   rotateSelection,
@@ -129,7 +131,10 @@ export function flushEdgeBindingsDom(
   const headSize = 7 / zoom;
   for (const binding of bindings) {
     const paths = edgePaths(resolveFrom(binding), resolveTo(binding), binding.edge, headSize);
-    if (binding.shaftEl) journal.attr(binding.shaftEl, "d", paths.shaft);
+    if (binding.shaftEl) {
+      journal.attr(binding.shaftEl, "d", paths.shaft);
+      if (paths.dash !== undefined) journal.attr(binding.shaftEl, "stroke-dasharray", String(paths.dash));
+    }
     if (binding.arrowEl) journal.attr(binding.arrowEl, "d", paths.head);
     if (binding.midEl) {
       journal.attr(binding.midEl, "cx", String(paths.mid.x));
@@ -414,19 +419,20 @@ export function computeRigStep(
     const rotated = rotateSelection({ ...selectionInput, shiftKey: move.shiftKey });
     return { next: withRig(base, rotated), readout: { kind: "angle", rad: rotated.angle } };
   }
-  if (gesture.handle === "start" || gesture.handle === "end" || gesture.handle === "mid") {
+  if (gesture.handle === "start" || gesture.handle === "end" || gesture.handle === "mid" || isWaypoint(gesture.handle)) {
     const line = base.ink.find((shape) => gesture.inkIds.has(shape.id));
     if (!line || !isLineInk(line)) return null;
-    const moved =
-      gesture.handle === "mid"
-        ? moveEndpoint(line, "mid", world, move.shiftKey)
+    const moved = gesture.insertPoint
+      ? editWaypoint(line, gesture.handle, world, true)
+      : gesture.handle === "mid" || isWaypoint(gesture.handle)
+        ? moveEndpoint(line, gesture.handle, world, move.shiftKey)
         : dragLineEnd(line, gesture.handle, world, move.shiftKey, gesture.dom.targetIndex);
     const next: Board = {
       ...base,
       ink: base.ink.map((shape) => (shape.id === line.id ? moved : shape)),
     };
     const readout: RigReadout | null =
-      gesture.handle === "mid"
+      gesture.insertPoint || gesture.handle === "mid" || isWaypoint(gesture.handle)
         ? null
         : { kind: "angle", rad: Math.atan2(moved.y2 - moved.y1, moved.x2 - moved.x1) };
     return { next, readout };

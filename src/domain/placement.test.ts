@@ -161,4 +161,20 @@ describe("domain/placement autoCardOrigin", () => {
     const second = autoCardOrigin([parent, { ...first, ...size }], parent, { w: 100, h: 80 });
     expect(second).toEqual({ x: 220, y: 170 });
   });
+
+  it("clears fractional ink in any order and takes the first gap with exactly one gutter on each side", () => {
+    const parent = { x: 0, y: 0, ...size };
+    const ink = { x: 230, y: 0.2, w: 10, h: 400.1 };
+    const lower = { ...ink, y: 690.3 };
+    const right = { ...ink, x: 440, y: 500 };
+    const frames = [lower, right, parent, ink];
+    expect(autoCardOrigin(frames, parent, size).y).toBeCloseTo(520.3);
+  });
+
+  it("ignores drawings beyond the child column or well below the open slot", () => {
+    const parent = { x: 0, y: 0, ...size };
+    const right = { ...parent, x: 600 };
+    const below = { ...parent, x: 220, y: 400 };
+    expect(autoCardOrigin([parent, right, below], parent, size)).toEqual({ x: 220, y: 0 });
+  });
 });

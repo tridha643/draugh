@@ -20,7 +20,7 @@ import {
   type Frame,
 } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
-import { autoCardOrigin } from "../domain/placement.ts";
+import { autoCardOrigin, cardObstacles } from "../domain/placement.ts";
 import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
@@ -116,11 +116,7 @@ const requireTreeEdges = Effect.fn(function* (id: CardId, edges: ReadonlyArray<E
 const autoFrame = Effect.fn(function* (parentId: CardId | undefined, size: Frame) {
   const board = yield* (yield* GitBoardStore).snapshot();
   const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
-  const origin = autoCardOrigin(
-    board.cards.map((card) => card.frame),
-    parent,
-    size,
-  );
+  const origin = autoCardOrigin(cardObstacles(board), parent, size);
   return { ...size, ...origin };
 });
 
@@ -267,6 +263,7 @@ export const sendTestCard = Effect.fn(function* (caller: Caller) {
       content: WELCOME_CARD_HTML,
       baseVersion: null,
       frame: undefined,
+      placement: yield* autoFrame(undefined, resolveFrame("html", WELCOME_CARD_HTML, undefined)),
       edges: undefined,
       message: "send test card",
       author: caller.instance,

@@ -7,7 +7,14 @@ import type {
   MutateCanvasRequest,
   ShapePatch,
 } from "../domain/api.ts";
-import { agentColorOf, CanvasShape, type CanvasFrame, type Point } from "../domain/board.ts";
+import {
+  agentColorOf,
+  CanvasShape,
+  CanvasFrame,
+  TextStyleFields,
+  LineStyleFields,
+  type Point,
+} from "../domain/board.ts";
 import { freshId, shapeSeed } from "../domain/canvas.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 
@@ -49,7 +56,7 @@ const requireIds = (
 
 const patchFrame = (frame: CanvasFrame, patch: FramePatch): CanvasFrame => {
   const { id: _id, dx = 0, dy = 0, ...fields } = patch;
-  return { ...frame, x: frame.x + dx, y: frame.y + dy, ...fields };
+  return Schema.decodeUnknownSync(CanvasFrame)(withoutNulls({ ...frame, x: frame.x + dx, y: frame.y + dy, ...fields }));
 };
 
 const without = <T extends { readonly id: string }>(current: ReadonlyArray<T>, ids: ReadonlyArray<string> = []) => {
@@ -92,11 +99,17 @@ const SHARED_PATCH_KEYS: ReadonlySet<string> = new Set([
   "rotation",
   "sectionAnchor",
   "cardId",
+  "parentId",
+  "groupId",
+  "locked",
 ]);
 const FAMILY_PATCH_KEYS = {
-  stroke: new Set(["size"]),
-  text: new Set(["x", "y", "text", "size", "fontFamily"]),
+  stroke: new Set(["size", "highlighter"]),
+  text: new Set(["x", "y", "text", "size", ...Object.keys(TextStyleFields)]),
   rough: new Set([
+    ...Object.keys(TextStyleFields),
+    ...Object.keys(LineStyleFields),
+    "label",
     "x1",
     "y1",
     "x2",
@@ -112,12 +125,20 @@ const FAMILY_PATCH_KEYS = {
 
 const shift = (p: Point, dx: number, dy: number): Point => ({ x: p.x + dx, y: p.y + dy });
 
-const translated = (shape: CanvasShape, dx: number, dy: number): CanvasShape => {
+export const translated = (shape: CanvasShape, dx: number, dy: number): CanvasShape => {
   if (shape.kind === "stroke")
     return { ...shape, points: shape.points.map(([x, y, p]) => [x + dx, y + dy, p] as const) };
   if (shape.kind === "text") return { ...shape, x: shape.x + dx, y: shape.y + dy };
   const curve = shape.curve === undefined ? {} : { curve: shift(shape.curve, dx, dy) };
-  return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy, ...curve };
+  return {
+    ...shape,
+    x1: shape.x1 + dx,
+    y1: shape.y1 + dy,
+    x2: shape.x2 + dx,
+    y2: shape.y2 + dy,
+    ...curve,
+    ...(shape.waypoints && { waypoints: shape.waypoints.map((p) => shift(p, dx, dy)) }),
+  };
 };
 
 const movesAny = (patch: ShapePatch, keys: ReadonlyArray<keyof ShapePatch>): boolean =>
@@ -129,12 +150,15 @@ const detached = (patch: ShapePatch) => ({
   ...(movesAny(patch, ["dx", "dy", "x2", "y2"]) ? { endBinding: null } : {}),
 });
 
+const withoutNulls = (value: Readonly<Record<string, unknown>>) =>
+  Object.fromEntries(Object.entries(value).filter(([, v]) => v !== null));
+
 /** The patch's fields over the moved shape; `null` drops the key. */
 const overlaid = (shape: CanvasShape, patch: ShapePatch, caller: Caller): Readonly<Record<string, unknown>> => {
   const { id: _id, dx = 0, dy = 0, ...fields } = patch;
   const color = caller.kind === "agent" && fields.color !== undefined ? { color: agentColorOf(fields.color) } : {};
-  const merged = { ...translated(shape, dx, dy), ...detached(patch), ...fields, ...color };
-  return Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== null));
+  const clearRuns = fields.text !== undefined || fields.label !== undefined ? { richText: null } : {};
+  return withoutNulls({ ...translated(shape, dx, dy), ...detached(patch), ...clearRuns, ...fields, ...color });
 };
 
 /** Every patch field is decoded with its shape field's own schema, so the merged shape always decodes. */

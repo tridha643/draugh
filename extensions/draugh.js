@@ -25,7 +25,7 @@ const ASSET_TYPES = {
 };
 
 const FEEDBACK_GUIDELINE =
-  "Draugh write results may carry userFeedback[]: new human red-pen marks, delivered once. These may include drafts. Inspect them with draugh_get_mark_crop, revise the card with draugh_write_card, then call draugh_ack_mark. Only humans resolve human marks.";
+  "Draugh write results may carry userFeedback[]: new human red-pen marks, including drafts, delivered once. Inspect draugh_get_mark_crop. Answer questions in the thread, correct cards in place with draugh_write_card and annotate without editing the source. Reply with draugh_ack_mark. Only humans resolve marks.";
 
 /** Blank counts as unset, because shells and plugin configs export empty strings. */
 export function draughConfig(env) {
@@ -166,7 +166,7 @@ const TOOLS = [
       "List every card's metadata (id, kind, title, frame, baseVersion, rev, open mark count), lineage edges, and open marks on a board. Card bodies are omitted; call draugh_read_card for content.",
     promptSnippet: "List a Draugh board's cards, frames, edges, and open red-pen marks.",
     promptGuidelines: [
-      "Start Draugh work with draugh_board_snapshot: count the cards before creating one (open with 1-3 cards, keep a board at 6 or fewer) and read frames before placing a sibling.",
+      "Start Draugh work with draugh_board_snapshot. Revise related work in place. Start with one idea. Put the answer first. Use one self-contained card for most questions or a named frame for editable diagrams. Give work that needs its own review a linked native card. Focus the decision.",
     ],
     properties: { since: number("Only include changes after this board seq.") },
     request: ({ since }) => ({ path: "/v1/board", query: { since } }),
@@ -307,7 +307,7 @@ const TOOLS = [
       "Create, move, restyle, re-bind, or delete canvas shapes, arrows, text, and grouping frames in one atomic commit. Arrow endpoints with startBinding/endBinding snap to a card, shape, or frame port. Colors default to agent cobalt #2f3cff; the human's crimson is reserved.",
     promptSnippet: "Draw shapes, arrows, labels, and frames on the Draugh canvas.",
     promptGuidelines: [
-      "Use draugh_mutate_canvas to show a relationship, flow, or grouping between cards instead of adding another card.",
+      "Use draugh_mutate_canvas for an editable diagram or a spatial relationship between cards. A named frame can stand alone. Use the shape label for centered text. Bind both ends of arrows at their actual port coordinates to keep bends in place.",
     ],
     properties: {
       upsertShapes: list(
@@ -378,14 +378,14 @@ const TOOLS = [
       "Tell the human where you are on a mark: seen, working, or addressed, with an optional short reply and the commit sha of the fix. Only humans resolve human marks.",
     promptSnippet: "Acknowledge or answer a red-pen mark on Draugh.",
     promptGuidelines: [
-      "After revising a card for a mark, call draugh_ack_mark with status addressed and a one-line body, then draugh_focus_viewport on the card.",
+      "Reply on each mark with draugh_ack_mark and a short body. Use addressed for an answer or verified change and working for unfinished work.",
     ],
     properties: {
       id: string("Mark id such as m3."),
       status: {
         type: "string",
         enum: ["seen", "working", "addressed"],
-        description: "'seen' when read, 'working' while editing, 'addressed' once the fix is written.",
+        description: "'seen' when read, 'working' during work, 'addressed' with the answer or verified change.",
       },
       body: string("Short reply shown next to the mark."),
       commitSha: string("Commit sha of the card revision that addresses the mark."),

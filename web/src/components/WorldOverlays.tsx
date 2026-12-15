@@ -1,8 +1,9 @@
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useSyncExternalStore, type ReactElement } from "react";
+import { geoPaths } from "../engine/geo";
 import { edgePaths } from "../engine/bindings";
 import type { Guide } from "../engine/interaction";
 import type { LiveZoom } from "../engine/liveZoom";
-import { snapPorts, type SnapHit, type SnapTarget } from "../engine/snap";
+import { snapPorts, type SnapHit } from "../engine/snap";
 import type { Bounds, Card, Edge, Frame, Point } from "../types";
 
 /** Bend handle radius in screen px. */
@@ -40,7 +41,7 @@ const EdgeView = memo(function EdgeView({
       strokeWidth={selected ? strokeW * 1.6 : emphasized ? strokeW * 1.25 : strokeW}
       style={edge.color ? { stroke: edge.color } : undefined}
     >
-      <path data-edge-shaft="" d={paths.shaft} />
+      <path data-edge-shaft="" d={paths.shaft} strokeDasharray={paths.dash} />
       <path data-edge-arrow="" d={paths.head} />
       {selected && <circle data-edge-mid={edge.id} className="edge-mid" cx={paths.mid.x} cy={paths.mid.y} r={MID_HANDLE_PX / z} strokeWidth={1.25 / z} />}
     </g>
@@ -79,14 +80,6 @@ export const LineageLayer = memo(function LineageLayer({
 const PORT_PX = 7;
 const ACTIVE_PORT_PX = 11;
 
-/** Outline path of a snap target in its own unrotated frame. */
-function outlinePath(t: SnapTarget): string {
-  const { x, y, w, h } = t.bounds;
-  if (t.outline === "diamond") return `M ${x + w / 2} ${y} L ${x + w} ${y + h / 2} L ${x + w / 2} ${y + h} L ${x} ${y + h / 2} Z`;
-  if (t.outline === "ellipse") return `M ${x} ${y + h / 2} a ${w / 2} ${h / 2} 0 1 0 ${w} 0 a ${w / 2} ${h / 2} 0 1 0 ${-w} 0 Z`;
-  return `M ${x} ${y} h ${w} v ${h} h ${-w} Z`;
-}
-
 /**
  * Magnetic snap feedback while drawing or re-attaching a line or arrow: a calm outline around each candidate target
  * and its eight perimeter ports (screen-crisp at `1 / z`), with the port the endpoint is glued to drawn as a filled ring.
@@ -102,7 +95,7 @@ export const SnapOverlay = memo(function SnapOverlay({ hits, zoom }: { hits: rea
         const rotate = t.rotation ? `rotate(${(t.rotation * 180) / Math.PI} ${c.x} ${c.y})` : undefined;
         return (
           <g key={`${t.kind}:${t.id}`} data-snap-target={`${t.kind}:${t.id}`}>
-            <path className="snap-outline" d={outlinePath(t)} transform={rotate} strokeDasharray={`${4 / z} ${3 / z}`} />
+            <path className="snap-outline" d={geoPaths(t.outline, t.bounds).outline} transform={rotate} strokeDasharray={`${4 / z} ${3 / z}`} />
             {snapPorts(t).map((port) => {
               const active = port.anchor === hit.anchor;
               return (

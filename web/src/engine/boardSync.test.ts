@@ -146,13 +146,13 @@ describe("boardSync", () => {
 
   it("keeps a known text fontFamily on ink and agent primitives and drops unknown ones", () => {
     const text = { id: "t1", kind: "text", seed: 3, x: 1, y: 2, text: "Hand", size: 20 };
-    for (const fontFamily of ["excalidraw", "sans", "mono"] as const) {
+    for (const fontFamily of ["excalidraw", "sans", "mono", "tldraw", "serif"] as const) {
       expect(toInkShape({ ...text, fontFamily })).toEqual({ ...text, fontFamily });
       expect(toPrimitive({ id: "p1", kind: "text", fontFamily })).toMatchObject({ fontFamily });
     }
     expect(toInkShape({ ...text, fontFamily: "comic" })).toEqual(text);
     expect(toInkShape({ ...text, fontFamily: 3 })).not.toHaveProperty("fontFamily");
-    expect(toPrimitive({ id: "p1", kind: "text", fontFamily: "serif" })).not.toHaveProperty("fontFamily");
+    expect(toPrimitive({ id: "p1", kind: "text", fontFamily: "unknown" })).not.toHaveProperty("fontFamily");
     expect(normalizeBoard({ ink: [{ ...text, fontFamily: "mono" }] }).board.ink).toEqual([{ ...text, fontFamily: "mono" }]);
   });
 

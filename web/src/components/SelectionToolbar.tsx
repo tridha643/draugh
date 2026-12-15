@@ -1,8 +1,12 @@
+import { FILL_STYLES } from "../../../src/domain/geo";
+import { ShapeOptions } from "./ShapeOptions";
+import type { StructureAction } from "../engine/structure";
 import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import {
   isClosedShape,
   isLineShape,
   lineRouting,
+  strokeStyleOf,
   type AlignMode,
   type DistributeAxis,
   type RigShape,
@@ -31,12 +35,14 @@ export const STROKE_WIDTHS: readonly { readonly label: string; readonly value: n
   { label: "Medium", value: 4 },
   { label: "Bold", value: 7 },
 ];
-export const FILL_STYLES: readonly FillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
+export { FILL_STYLES };
 export const OPACITIES: readonly number[] = [1, 0.6, 0.3];
 const TEXT_FONTS: readonly { readonly label: string; readonly value: TextFontFamily }[] = [
   { label: "Excalifont", value: "excalidraw" },
   { label: "Sans", value: "sans" },
   { label: "Mono", value: "mono" },
+  { label: "Shantell Sans Informal", value: "tldraw" },
+  { label: "IBM Plex Serif", value: "serif" },
 ];
 
 const DEFAULT_COLOR = "currentColor";
@@ -66,7 +72,7 @@ export interface SelectionToolbarProps {
   readonly onDelete?: () => void;
   /** Shown for a lone line or arrow: straight / curved / elbow routing. */
   readonly onRouting?: (routing: LineRouting) => void;
-  /** Shown when the selection holds a line or arrow: clean (smooth vector) or sketchy (roughjs) stroke. */
+  /** Stroke style for connectors and closed shapes. */
   readonly onArrowStyle?: (style: ArrowStyle) => void;
   /** A selected card-to-card edge: the toolbar shows only its style, routing, color and delete. */
   readonly edge?: Pick<Edge, "style" | "routing" | "color">;
@@ -75,7 +81,10 @@ export interface SelectionToolbarProps {
   readonly note?: { readonly tone: MarkTone | undefined };
   readonly onNoteTone?: (tone: MarkTone) => void;
   readonly onResolve?: () => void;
-  /** A selected frame: the toolbar shows only Delete. */
+  readonly onStructure?: (action: StructureAction) => void;
+  readonly locked?: boolean;
+  readonly grouped?: boolean;
+  readonly clip?: boolean;
   readonly frame?: boolean;
 }
 
@@ -118,6 +127,9 @@ const GLYPH = {
 const ARROW_STYLES: readonly [ArrowStyle, string, string][] = [
   ["smooth", "Clean", GLYPH.styleClean],
   ["sketchy", "Sketchy", GLYPH.styleSketchy],
+  ["dashed", "Dashed", "M3 10 h2.5 M8.75 10 h2.5 M14.5 10 H17"],
+  ["dotted", "Dotted", "M3 10h.2 M6.5 10h.2 M10 10h.2 M13.5 10h.2 M17 10h.2"],
+  ["none", "No outline", "M3 17L17 3"],
 ];
 
 const ROUTINGS: readonly [LineRouting, string, string][] = [
@@ -126,7 +138,7 @@ const ROUTINGS: readonly [LineRouting, string, string][] = [
   ["elbow", "Elbow", GLYPH.routeElbow],
 ];
 
-const FILL_GLYPH: Record<FillStyle, string> = { none: GLYPH.fillNone, hachure: GLYPH.fillHachure, "cross-hatch": GLYPH.fillCross, solid: GLYPH.fillNone };
+const FILL_GLYPH: Record<FillStyle, string> = { none: GLYPH.fillNone, hachure: GLYPH.fillHachure, "cross-hatch": GLYPH.fillCross, solid: GLYPH.fillNone, semi: GLYPH.fillNone, pattern: GLYPH.fillCross, fill: GLYPH.fillNone, "lined-fill": GLYPH.fillHachure };
 
 function Glyph({ d, solid = false }: { readonly d: string; readonly solid?: boolean }): ReactElement {
   return (
@@ -177,10 +189,10 @@ function Btn({ label, tipText = label, pressed, onClick, children, kbd, variant 
 
 const Rule = (): ReactElement => <span className="rig-tb__rule" aria-hidden="true" />;
 
-function StyleGroup({ value, onPick }: { readonly value: ArrowStyle | undefined; readonly onPick: (s: ArrowStyle) => void }): ReactElement {
+function StyleGroup({ value, onPick, allowNone }: { readonly allowNone?: boolean; readonly value: ArrowStyle | undefined; readonly onPick: (s: ArrowStyle) => void }): ReactElement {
   return (
-    <div className="rig-tb__group" role="group" aria-label="Arrow style">
-      {ARROW_STYLES.map(([st, label, d]) => (
+    <div className="rig-tb__group" role="group" aria-label="Stroke style">
+      {ARROW_STYLES.filter(([style]) => allowNone || style !== "none").map(([st, label, d]) => (
         <Btn key={st} label={label} pressed={value === st} onClick={() => onPick(st)}>
           <Glyph d={d} />
         </Btn>
@@ -275,6 +287,7 @@ const CSS = `
 .rig-tb-anchor[data-interacting] .rig-tb { pointer-events: none; }
 .rig-tb {
   display: flex; align-items: center; gap: 2px; padding: var(--overlay-pad, 4px);
+  width: max-content; box-sizing: border-box; flex-wrap: wrap;
   border: 0; border-radius: var(--overlay-radius, 6px);
   background: var(--glass-strong, var(--surface)); color: var(--soft);
   backdrop-filter: var(--glass-filter); -webkit-backdrop-filter: var(--glass-filter);
@@ -360,6 +373,10 @@ function selectionToolbarPropsEqual(a: SelectionToolbarProps, b: SelectionToolba
     (a.note === undefined) === (b.note === undefined) &&
     a.onNoteTone === b.onNoteTone &&
     a.onResolve === b.onResolve &&
+    a.onStructure === b.onStructure &&
+    a.locked === b.locked &&
+    a.grouped === b.grouped &&
+    a.clip === b.clip &&
     a.frame === b.frame
   );
 }
@@ -385,9 +402,14 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   note,
   onNoteTone,
   onResolve,
+  onStructure,
+  locked = false,
+  grouped = false,
+  clip,
   frame = false,
 }: SelectionToolbarProps): ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
+  const [optionsFor,setOptionsFor] = useState<string>();
   const [size, setSize] = useState({ w: 0, h: 40 });
   const [avoid, setAvoid] = useState<readonly Bounds[]>([]);
   const inkCount = shapes.length;
@@ -397,13 +419,13 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const width = shared(shapes, (s) => s.strokeWidth ?? DEFAULT_WIDTH);
   const opacity = shared(shapes, (s) => s.opacity ?? 1);
   const closed = shapes.filter(isClosedShape);
-  const fill = shared(closed, (s) => s.fillStyle ?? "none");
+  const fill = shared(closed, (s) => s.fillStyle ?? (s.kind === "note" ? "solid" : "none"));
   const texts = shapes.filter((s) => s.kind === "text");
   const font = shared(texts, (s) => s.fontFamily ?? "excalidraw");
 
-  const lines = shapes.filter(isLineShape);
-  const arrowStyle = shared(lines, (s) => s.strokeStyle ?? "sketchy");
-  const showArrowStyle = lines.length > 0 && onArrowStyle !== undefined;
+  const outlines = shapes.filter((s) => "x1" in s);
+  const arrowStyle = shared(outlines, strokeStyleOf);
+  const showArrowStyle = outlines.length > 0 && onArrowStyle !== undefined;
   const edgeMode = edge !== undefined && onEdgeLook !== undefined;
   const noteMode = note !== undefined && onNoteTone !== undefined;
   const loneLine = cardCount === 0 && inkCount === 1 && shapes[0] && isLineShape(shapes[0]) ? shapes[0] : undefined;
@@ -415,11 +437,13 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const showOrder = inkCount > 0 && onReorder !== undefined;
   const showDuplicate = onDuplicate !== undefined && inkCount > 0;
   const showDelete = onDelete !== undefined && (itemCount > 0 || frame);
-  const visible = edgeMode || noteMode || showStyle || showAlign || showOrder || showDuplicate || showDelete;
+  const visible = !!onStructure || edgeMode || noteMode || showArrowStyle || showStyle || showAlign || showOrder || showDuplicate || showDelete;
 
   const vw = viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth);
   const vh = viewport?.h ?? (typeof window === "undefined" ? 1e5 : window.innerHeight);
-  const layoutKey = `${+edgeMode}${+noteMode}${+showArrowStyle}${+showRouting}${+showStyle}${+(texts.length > 0)}${+(closed.length > 0)}${+showAlign}${+showDistribute}${+showOrder}${+showDuplicate}${+showDelete}${+(onResolve !== undefined)}`;
+  const selectionKey = shapes.map((s) => s.id).join(",");
+  const optionsOpen = !edgeMode && !noteMode && !locked && showStyle && optionsFor === selectionKey;
+  const layoutKey = `${+optionsOpen}${+locked}${+(onStructure !== undefined)}${+grouped}${+edgeMode}${+noteMode}${+showArrowStyle}${+showRouting}${+showStyle}${+(texts.length > 0)}${+(closed.length > 0)}${+showAlign}${+showDistribute}${+showOrder}${+showDuplicate}${+showDelete}${+(onResolve !== undefined)}`;
 
   const measure = useCallback(() => {
     const el = ref.current;
@@ -468,9 +492,9 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   let special: ReactNode[] | null = null;
   if (edgeMode) special = edgeGroups(edge, onEdgeLook, onDelete);
   else if (noteMode) special = noteGroups(note.tone, onNoteTone, onResolve, onDelete);
-  const plain = special === null;
+  const plain = special === null && !locked;
   const groups: ReactNode[] = special ?? [];
-  if (plain && showArrowStyle) groups.push(<StyleGroup key="arrow-style" value={arrowStyle} onPick={onArrowStyle} />);
+  if (plain && showArrowStyle) groups.push(<StyleGroup key="arrow-style" allowNone={closed.length === outlines.length} value={arrowStyle} onPick={onArrowStyle} />);
   if (plain && showRouting) groups.push(<RoutingGroup key="routing" value={routing} onPick={onRouting} />);
   if (plain && showStyle) {
     if (texts.length > 0) groups.push(<FontGroup key="font" value={font} onPick={(fontFamily) => onStyle({ fontFamily })} />);
@@ -486,11 +510,15 @@ export const SelectionToolbar = memo(function SelectionToolbar({
         ))}
       </div>,
     );
-    const extras: ReactNode[] = [];
+    const extras: ReactNode[] = [
+      <Btn key="options" label="More styles" pressed={optionsOpen} onClick={()=>setOptionsFor(optionsOpen ? undefined : selectionKey)}>
+        <Glyph d="M3 5H9 M13 5H17 M3 10H5 M9 10H17 M3 15H11 M15 15H17 M10.9 3v4 M7 8v4 M13 13v4" />
+      </Btn>
+    ];
     if (closed.length > 0) {
       extras.push(
         <Btn key="fill" label={`Fill: ${fill ?? "mixed"}`} onClick={() => onStyle({ fillStyle: next(FILL_STYLES, fill) })}>
-          <Glyph d={FILL_GLYPH[fill ?? "none"]} solid={fill === "solid"} />
+          <Glyph d={FILL_GLYPH[fill ?? "none"]} solid={fill === "solid" || fill === "fill" || fill === "semi"} />
         </Btn>,
       );
     }
@@ -534,6 +562,25 @@ export const SelectionToolbar = memo(function SelectionToolbar({
       </div>,
     );
   }
+  if (onStructure) {
+    groups.push(
+      <div key="structure" className="rig-tb__group" role="group" aria-label="Structure">
+        {!locked && (inkCount > 1 || grouped) && (
+          <Btn label={grouped ? "Ungroup" : "Group"} kbd={grouped ? "⌘⇧G" : "⌘G"} onClick={() => onStructure(grouped ? "ungroup" : "group")}>
+            <Glyph d={grouped ? "M3 3h6v6H3z M11 11h6v6h-6z" : "M2 2h16v16H2z M5 5h4v4H5z M11 11h4v4h-4z"} />
+          </Btn>
+        )}
+        {!locked && frame && (
+          <Btn label="Clip frame contents" pressed={clip} onClick={() => onStructure("clip")}>
+            <Glyph d="M2 5h13v13M5 2v13h13" />
+          </Btn>
+        )}
+        <Btn label={locked ? "Unlock" : "Lock"} kbd="⌘⇧L" onClick={() => onStructure("lock")}>
+          <Glyph d={locked ? "M4 9h12v8H4z M7 9V6a3 3 0 0 1 6 0" : "M4 9h12v8H4z M7 9V6a3 3 0 0 1 6 0v3"} />
+        </Btn>
+      </div>,
+    );
+  }
   if (plain && (showOrder || showDuplicate || showDelete)) {
     groups.push(
       <div key="actions" className="rig-tb__group" role="group" aria-label="Arrange">
@@ -571,6 +618,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
         <div
           ref={ref}
           className="rig-tb"
+          style={{ maxWidth: Math.max(0, vw - 16) }}
           role="toolbar"
           aria-label="Selection"
           data-placement={below ? "below" : "above"}
@@ -578,6 +626,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
           onDoubleClick={(e) => e.stopPropagation()}
         >
           {groups.flatMap((g, i) => (i === 0 ? [g] : [<Rule key={`rule-${i}`} />, g]))}
+          {optionsOpen && onStyle && <ShapeOptions shapes={shapes} onPick={onStyle}/>}
         </div>
       </div>
     </>

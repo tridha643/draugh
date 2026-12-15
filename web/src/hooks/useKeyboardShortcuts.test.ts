@@ -112,6 +112,7 @@ function mountShortcuts(board: Board, opts: { readonly?: boolean } = {}): Harnes
       },
       selectAll: vi.fn(),
       duplicateSelection: vi.fn(),
+      onStructure: (action:string) => log.push(action),
       deleteSelection: () => false,
       undoCardDelete: () => false,
       nudge: (dx: number, dy: number) => log.push(`nudge:${dx},${dy}`),
@@ -149,6 +150,18 @@ function mountShortcuts(board: Board, opts: { readonly?: boolean } = {}): Harnes
 
   return { log, selectionState, press };
 }
+
+it("groups, ungroups and locks a selection with Mod shortcuts only for editors", () => {
+  const board: Board = { cards: [], frames: [], ink: [], marks: [], edges: [], seq: 1 };
+  const editor = mountShortcuts(board);
+  const viewer = mountShortcuts(board, { readonly: true });
+  for (const h of [editor, viewer]) h.selectionState.inkSelection = new Set(["a", "b"]);
+  editor.press("g", { metaKey: true });
+  editor.press("G", { ctrlKey: true, shiftKey: true });
+  editor.press("L", { metaKey: true, shiftKey: true });
+  expect(editor.log).toEqual(["group", "ungroup", "lock"]);
+  expect(viewer.log).toEqual([]);
+});
 
 describe("useKeyboardShortcuts Excalidraw frame navigation", () => {
   it("steps forward and backward across Excalidraw frames, agent frames, and cards", () => {

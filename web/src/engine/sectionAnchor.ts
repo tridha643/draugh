@@ -1,6 +1,6 @@
 import type { Bounds, CanvasFrame, Card, Frame, InkShape, Point, SectionAnchor } from "../types";
 import type { AnchorRect } from "./bridge";
-import { shapeBounds, translateShape } from "./rigging";
+import { isClosedShape, lineVertices, shapeBounds, translateShape } from "./rigging";
 import { followBindings, isLineInk, snapTargets, targetMap } from "./snap";
 
 /** Watched DOM section descriptor posted to a card's sandbox iframe (`desk:watch-anchors`). */
@@ -100,23 +100,23 @@ function pointInFrame(p: Point, frame: Frame): boolean {
 
 /**
  * True when `shape` lives inside `frame` and should anchor/clip to a DOM section of that card.
- * Cross-boundary lines/arrows (with either endpoint outside `frame`) stay unclipped in free canvas space
+ * Cross-boundary lines/arrows (with any vertex outside `frame`) stay unclipped in free canvas space
  * so callout arrows pointing from inside a card out into the canvas are never chopped off at the card edge.
  */
 export function shapeLivesInsideCard(shape: InkShape, frame: Frame): boolean {
   if (isLineInk(shape)) {
-    return pointInFrame({ x: shape.x1, y: shape.y1 }, frame) && pointInFrame({ x: shape.x2, y: shape.y2 }, frame);
+    return lineVertices(shape).every((p) => pointInFrame(p, frame));
   }
   const b = shapeBounds(shape);
   return pointInFrame({ x: b.x + b.w / 2, y: b.y + b.h / 2 }, frame);
 }
 
-/** True when a line/arrow spans across the boundary of `frame` (one endpoint inside, one outside). */
+/** True when a line/arrow spans across the boundary of `frame` (vertices both inside and outside). */
 function crossesCardBoundary(shape: InkShape, frame: Frame): boolean {
   if (!isLineInk(shape)) return false;
-  const aIn = pointInFrame({ x: shape.x1, y: shape.y1 }, frame);
-  const bIn = pointInFrame({ x: shape.x2, y: shape.y2 }, frame);
-  return aIn !== bIn;
+  const vertices = lineVertices(shape);
+  const startInside = pointInFrame(vertices[0]!, frame);
+  return vertices.some((p) => pointInFrame(p, frame) !== startInside);
 }
 
 /** Resolves one anchored shape relative to a card frame (`origin = (frame.x, frame.y)`). */
@@ -221,7 +221,7 @@ const round1 = (n: number): number => Math.round(n * 10) / 10;
 export function fitSectionShape(shape: InkShape, frame: Frame, layout: CardAnchorLayout | undefined): InkShape | null {
   const anchor = shape.sectionAnchor;
   if (!anchor || anchor.fitPadding === undefined) return null;
-  if (shape.kind !== "rect" && shape.kind !== "ellipse" && shape.kind !== "diamond") return null;
+  if (!isClosedShape(shape)) return null;
   const rect = layout?.rects[anchorKey(anchor)];
   if (!rect || !layout) return null;
   const pad = anchor.fitPadding;

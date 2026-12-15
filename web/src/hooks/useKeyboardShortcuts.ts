@@ -110,6 +110,11 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       } else if (lower === "h" && event.shiftKey && !event.altKey) {
         event.preventDefault();
         ctx.setDrawer((current) => (current === "activity" ? null : "activity"));
+      } else if (!event.altKey && (lower === "g" || (lower === "l" && event.shiftKey))) {
+        const { inkSelection, selectedFrame } = ctx.selectionState.selectionRef.current;
+        if (ctx.gestureRef.current || (!inkSelection.size && !(lower === "l" && selectedFrame))) return;
+        event.preventDefault();
+        ctx.selectionState.onStructure(lower === "l" ? "lock" : event.shiftKey ? "ungroup" : "group");
       } else if (lower === "d" && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         ctx.selectionState.duplicateSelection();

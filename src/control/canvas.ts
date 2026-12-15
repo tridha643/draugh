@@ -16,6 +16,8 @@ import {
   type BoardState,
   type CardId,
 } from "../domain/board.ts";
+import { arrangeCanvas, validateParents } from "./canvas-structure.ts";
+import { growLabel } from "../domain/text-fonts.ts";
 import { followBindings } from "../domain/canvas.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
 import {
@@ -106,6 +108,7 @@ export const drawCanvas = Effect.fn(function* (req: typeof CanvasDrawRequest.Typ
 export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "edit the human canvas");
   const store = yield* GitBoardStore;
+  yield* validateParents(req.frames, req.ink);
   const seq = yield* store.setHumanCanvas(req.ink, req.frames, caller.instance);
   yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
   return { seq };
@@ -129,11 +132,13 @@ export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, calle
   yield* requireScope(caller, "write");
   const store = yield* GitBoardStore;
   const board = yield* store.snapshot();
-  const frames = yield* editFrames(board.canvasFrames, req);
+  const nextFrames = yield* editFrames(board.canvasFrames, req);
   const shapes = yield* editShapes(board.canvasShapes, req, caller);
   yield* requireWithin(shapes.length, MAX_CANVAS_SHAPES, "shapes");
-  yield* requireWithin(frames.length, MAX_CANVAS_FRAMES, "frames");
-  const ink = followBindings({ cards: board.cards, frames, ink: shapes });
+  yield* requireWithin(nextFrames.length, MAX_CANVAS_FRAMES, "frames");
+  const { frames, ink: arranged } = yield* arrangeCanvas(board, nextFrames, shapes, req);
+  const sized = arranged.map((s) => ("x1" in s && s.kind !== "line" && s.kind !== "arrow" ? growLabel(s) : s));
+  const ink = followBindings({ cards: board.cards, frames, ink: sized });
   const seq = yield* store.setHumanCanvas(ink, frames, caller.instance);
   yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
   const view: CanvasMutationView = { ink, frames, seq, userFeedback: yield* drainUserFeedback(caller) };

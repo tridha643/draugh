@@ -18,6 +18,8 @@ import {
   makeXPostSnapshot,
 } from "../../../test/fakes.ts";
 import type { Caller } from "../../domain/api.ts";
+import { GEO_KINDS } from "../../domain/geo.ts";
+import { TEXT_FONT_FAMILIES } from "../../domain/text-fonts.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
 import { ConflictError, NotFoundError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
@@ -51,7 +53,13 @@ describe("adapters/mcp/tools TOOLS", () => {
     for (const phrase of [
       "Start with board_snapshot",
       "Call get_design_guide once per session",
-      "favor Excalidraw diagrams in numbered grouping frames via mutate_canvas",
+      "Start with one idea",
+      "Put the answer first",
+      "Use one self-contained card for most questions",
+      "Keep the conclusion and action beside the evidence",
+      "md with Mermaid",
+      "html for custom SVG",
+      "For editable diagrams, use mutate_canvas with Excalidraw or tldraw shapes in a named frame",
       "focus_viewport",
       "keep a board <= 6",
       "passing baseVersion from read_card and an idempotencyKey",
@@ -133,6 +141,8 @@ describe("adapters/mcp/tools TOOLS", () => {
   it("get_design_guide returns the markdown as text and the doc as structured content", async () => {
     const out = await harness()("get_design_guide", {});
     expect(out.text).toContain("## Built-in kit");
+    expect(out.text).toContain(TEXT_FONT_FAMILIES.join(" | "));
+    expect(out.text).toContain(GEO_KINDS.join(" | "));
     expect(out.structured).toEqual({ markdown: out.text });
   });
 
@@ -419,6 +429,199 @@ describe("adapters/mcp/tools canvas control", () => {
     );
   });
 
+  it("publishes the guide's SVG example as one card with an accessible count", async () => {
+    const call = harness();
+    const guide = await call("get_design_guide", {});
+    const example = guide.text.split("### A complete visual card")[1]?.split("## Editable diagrams")[0];
+    const args = JSON.parse(example?.split("```json\n")[1]?.split("\n```")[0] ?? "");
+    expect((await call("write_card", args)).structured).toMatchObject({ id: "workshop", rev: 1 });
+    expect((await call("read_card", { id: "workshop" })).structured).toMatchObject({
+      kind: "html",
+      title: "Three of eight seats are open",
+      content: expect.stringContaining("aria-label='Five seats taken, three open'"),
+    });
+    expect((await call("focus_viewport", { cardId: "workshop" })).structured).toMatchObject({
+      focused: true,
+      cardId: "workshop",
+    });
+  });
+
+  it("publishes the guide's Mermaid example as a single readable card and focuses it", async () => {
+    const call = harness();
+    const guide = await call("get_design_guide", {});
+    const example = guide.text.split("### A Markdown flow")[1]?.split("### Mermaid layout tips")[0];
+    const args = JSON.parse(example?.split("```json\n")[1]?.split("\n```")[0] ?? "");
+    const result = await call("write_card", args);
+    expect(result.structured).toMatchObject({ id: "job-retries", rev: 1 });
+    expect(result.structured).not.toHaveProperty("diagnostics");
+    expect((await call("read_card", { id: "job-retries" })).structured).toMatchObject({
+      kind: "md",
+      title: "Failed jobs get two retries",
+      content: expect.stringContaining("```mermaid\nflowchart TD"),
+    });
+    expect((await call("focus_viewport", { cardId: "job-retries" })).structured).toMatchObject({
+      focused: true,
+      cardId: "job-retries",
+    });
+  });
+
+  it("runs the guide's tldraw example and restyles it in place with Excalidraw", async () => {
+    const call = harness();
+    const guide = await call("get_design_guide", {});
+    const styles = guide.text.split("### Choose a drawing style")[1]?.split("### Canvas reference")[0] ?? "";
+    const [draw, restyle, note, callout] = [...styles.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) =>
+      JSON.parse(m[1] ?? ""),
+    );
+    const created = await call("mutate_canvas", draw);
+    expect(created.structured).toMatchObject({
+      frames: [{ id: "dispatch-frame", name: "The worker takes the next job" }],
+      ink: [
+        { kind: "oval", parentId: "dispatch-frame", label: "Queue", fontFamily: "tldraw", fillStyle: "none" },
+        { kind: "hexagon", parentId: "dispatch-frame", label: "Worker", fontFamily: "tldraw", fillStyle: "solid" },
+        {
+          strokeStyle: "smooth",
+          label: "Take job",
+          arrowheadEnd: "arrow",
+          startBinding: { targetId: "queue", anchor: "e" },
+          endBinding: { targetId: "worker", anchor: "w" },
+        },
+      ],
+    });
+    const revised = await call("mutate_canvas", restyle);
+    expect(revised.structured).toMatchObject({
+      ink: [
+        { id: "queue", label: "Queue", fontFamily: "excalidraw" },
+        { id: "worker", label: "Worker", fontFamily: "excalidraw" },
+        { strokeStyle: "sketchy", x1: 250, x2: 350 },
+      ],
+    });
+    const withNote = await call("mutate_canvas", note);
+    expect(withNote.structured).toMatchObject({
+      ink: [{}, {}, {}, { id: "retry", kind: "note", label: "Retry failed jobs" }],
+    });
+    expect((await call("add_callout", callout)).structured).toMatchObject({
+      annotation: { id: "order", shapeIds: ["order-label", "order-arrow"] },
+    });
+    const moved = await call("mutate_canvas", { patchShapes: [{ id: "queue", dx: 20 }] });
+    expect(moved.structured).toMatchObject({
+      ink: expect.arrayContaining([
+        expect.objectContaining({ id: "dispatch", x1: 270, x2: 350 }),
+        expect.objectContaining({ id: "order-arrow", x2: 170, y2: 156 }),
+      ]),
+    });
+  });
+
+  it("round-trips styled connectors, rich labels, grouped shapes and highlights over MCP", async () => {
+    const call = harness();
+    const style = {
+      strokeStyle: "dotted",
+      arrowheadStart: "dot",
+      arrowheadEnd: "triangle",
+      waypoints: [{ x: 50, y: 20 }],
+      spline: "cubic",
+    };
+    const text = {
+      fontFamily: "serif",
+      align: "end",
+      verticalAlign: "start",
+      labelColor: "#232323",
+      richText: [{ text: "ok", bold: true, italic: true }],
+    };
+    const box = {
+      id: "a",
+      kind: "cloud",
+      x1: 0,
+      x2: 120,
+      y1: 0,
+      y2: 70,
+      label: "ok",
+      ...text,
+      fillStyle: "pattern",
+      groupId: "g",
+      parentId: "f",
+    };
+    const line = { id: "b", kind: "arrow", x1: 0, x2: 100, y1: 0, y2: 90, ...style };
+    const pen = {
+      id: "c",
+      kind: "stroke",
+      size: 12,
+      points: [
+        [1, 3, 0.5],
+        [6, 4, 0.5],
+      ],
+      highlighter: true,
+    };
+    const frame = { id: "f", name: "Page", x: 0, y: 0, w: 300, h: 220, clip: true };
+    const out = await call("mutate_canvas", { upsertFrames: [frame], upsertShapes: [box, line, pen] });
+    expect(out.structured).toMatchObject({ frames: [frame], ink: [box, line, pen] });
+    const overlay = { ...style, ...text, kind: "arrow", x: 0, y: 0, w: 110, h: 20, text: "ok" };
+    expect((await call("canvas_draw", { primitives: [overlay] })).structured).toMatchObject({ primitives: [overlay] });
+    await expect(call("mutate_canvas", { patchShapes: [{ id: "b", arrowheadEnd: "bogus" }] })).rejects.toThrow(
+      "Invalid arguments",
+    );
+  });
+
+  it("accepts all tldraw-style kinds on both canvas tools and keeps labels with a moved shape", async () => {
+    const call = harness();
+    const shapes = GEO_KINDS.map((kind) => ({ kind, id: kind, x1: 10, y1: 20, x2: 110, y2: 120, label: kind }));
+    expect((await call("mutate_canvas", { upsertShapes: shapes })).structured).toMatchObject({ ink: shapes });
+    const shifted = await call("mutate_canvas", { patchShapes: [{ id: "triangle", dx: 30, label: "Alert" }] });
+    expect(shifted.structured).toMatchObject({
+      ink: [{ ...shapes[0], x1: 40, x2: 140, label: "Alert" }, ...shapes.slice(1)],
+    });
+    const primitives = GEO_KINDS.map((kind) => ({ kind, id: kind, x: 10, y: 20, w: 100, h: 100, text: kind }));
+    expect((await call("canvas_draw", { primitives })).structured).toMatchObject({ primitives });
+    await expect(call("mutate_canvas", { upsertShapes: [{ ...shapes[0], kind: "unknown-shape" }] })).rejects.toThrow(
+      "Invalid arguments",
+    );
+    await expect(call("mutate_canvas", { patchShapes: [{ id: "note", label: "a".repeat(501) }] })).rejects.toThrow(
+      "Invalid arguments",
+    );
+  });
+
+  it("creates and restyles dashed strokes without changing the fill, routing or label", async () => {
+    const call = harness();
+    const box = { id: "cloud", kind: "cloud", x1: 0, y1: 0, x2: 150, y2: 80, fillStyle: "solid", label: "Retry" };
+    const arrow = { id: "next", kind: "arrow", x1: 150, y1: 40, x2: 280, y2: 40, routing: "elbow" };
+    const created = await call("mutate_canvas", { upsertShapes: [{ ...box, strokeStyle: "dashed" }, arrow] });
+    expect(created.structured).toMatchObject({ ink: [{ ...box, strokeStyle: "dashed" }, arrow] });
+    const changed = await call("mutate_canvas", {
+      patchShapes: [
+        { id: "cloud", strokeStyle: "smooth" },
+        { id: "next", strokeStyle: "dashed" },
+      ],
+    });
+    expect(changed.structured).toMatchObject({
+      ink: [
+        { ...box, strokeStyle: "smooth" },
+        { ...arrow, strokeStyle: "dashed" },
+      ],
+    });
+    const overlay = { kind: "rect", x: 10, y: 20, w: 110, h: 60, strokeStyle: "dashed" };
+    expect((await call("canvas_draw", { primitives: [overlay] })).structured).toMatchObject({ primitives: [overlay] });
+    await expect(call("canvas_draw", { primitives: [{ ...overlay, strokeStyle: "unknown" }] })).rejects.toThrow(
+      "Invalid arguments",
+    );
+  });
+
+  it("keeps a connector bound to the slanted side of a moving triangle", async () => {
+    const call = harness();
+    const target = { targetKind: "shape", targetId: "warning", anchor: "e" };
+    await call("mutate_canvas", {
+      upsertShapes: [
+        { id: "warning", kind: "triangle", x1: 10, y1: 20, x2: 110, y2: 120, label: "Alert" },
+        { id: "send", kind: "arrow", x1: 0, y1: 0, x2: 300, y2: 70, startBinding: target },
+      ],
+    });
+    const updated = await call("mutate_canvas", { patchShapes: [{ id: "warning", dx: 20 }] });
+    expect(updated.structured).toMatchObject({
+      ink: [
+        { id: "warning", x1: 30, x2: 130, label: "Alert" },
+        { id: "send", startBinding: target, x1: 105, y1: 70 },
+      ],
+    });
+  });
+
   it("mutate_canvas draws bound cobalt arrows and explains unknown ids", async () => {
     const call = harness({ cards: [makeCard("a")] });
     const out = await call("mutate_canvas", {
@@ -460,9 +663,9 @@ describe("adapters/mcp/tools canvas control", () => {
     });
     expect(out.structured).toMatchObject({ primitives: [{ id: "p1", color: "#2f3cff" }, { id: "p2" }] });
     expect((await call("canvas_draw", { action: "clear" })).structured).toMatchObject({ primitives: [] });
-    await expect(call("canvas_draw", { primitives: [{ kind: "star", x: 0, y: 0, w: 1, h: 1 }] })).rejects.toThrow(
-      "Invalid arguments for canvas_draw",
-    );
+    await expect(
+      call("canvas_draw", { primitives: [{ kind: "unknown-shape", x: 0, y: 0, w: 1, h: 1 }] }),
+    ).rejects.toThrow("Invalid arguments for canvas_draw");
     const rect = { kind: "rect", x: 0, y: 0, w: 1, h: 1 };
     expect(
       (await call("canvas_draw", { primitives: Array.from({ length: 200 }, () => rect) })).structured,

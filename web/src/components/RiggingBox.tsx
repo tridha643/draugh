@@ -5,8 +5,10 @@ import {
   cursorForRigHandle,
   EDGE_HANDLES,
   isLineShape,
+  isWaypoint,
   lineEndpoints,
   lineMidpoint,
+  worldWaypoints,
   normalizeDegrees,
   rigFrame,
   rigHandlePoint,
@@ -93,6 +95,8 @@ function Handle({ handle, x, y, z, round, rotation, onPointerDown }: HandleProps
       style={{ cursor: cursorForRigHandle(handle, rotation) }}
       onPointerDown={onPointerDown ? (e) => onPointerDown(handle, e) : undefined}
     >
+      {isWaypoint(handle) && <title>Alt-drag to add a point · Double-click to remove</title>}
+      {handle === "mid" && <title>Drag to bend · Alt-drag to add a point · Double-click to straighten</title>}
       <rect className="rig-handle__hit" x={x - hit / 2} y={y - hit / 2} width={hit} height={hit} />
       {round ? (
         <circle className="rig-handle__mark" cx={x} cy={y} r={s / 2} />
@@ -165,13 +169,17 @@ export const RiggingBox = memo(
 
   if (lone && isLineShape(lone)) {
     const { start, end } = lineEndpoints(lone);
-    const mid = lineMidpoint(lone);
+    const knots = worldWaypoints(lone);
+    const mid = knots.length ? null : lineMidpoint(lone);
     return wrap(
       "line",
       <>
         <Handle handle="start" x={start.x} y={start.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />
         <Handle handle="end" x={end.x} y={end.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />
-        <Handle handle="mid" x={mid.x} y={mid.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />
+        {mid && <Handle handle="mid" x={mid.x} y={mid.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />}
+        {knots.map((p, i) => (
+          <Handle key={i} handle={`waypoint-${i}`} x={p.x} y={p.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />
+        ))}
         {readoutText && <Readout text={readoutText} x={(start.x + end.x) / 2} y={outer.y + outer.h + READOUT_GAP_PX / z} z={z} />}
       </>,
     );

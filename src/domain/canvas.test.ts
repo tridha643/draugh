@@ -39,6 +39,10 @@ describe("domain/canvas shapeBounds", () => {
   it("boxes text above its baseline by its longest line", () => {
     const text: CanvasShape = { id: "t", seed: 1, kind: "text", x: 10, y: 50, text: "ab\nabcd", size: 20 };
     expect(shapeBounds(text)).toEqual({ x: 10, y: 30, w: 40, h: 50 });
+    expect(shapeBounds({ ...text, fontFamily: "excalidraw" }).w).toBe(40);
+    expect(shapeBounds({ ...text, fontFamily: "sans" }).w).toBe(40);
+    expect(shapeBounds({ ...text, fontFamily: "mono" }).w).toBe(48);
+    expect(shapeBounds({ ...text, fontFamily: "tldraw" }).w).toBe(44);
   });
 
   it("normalizes a box drawn in any direction", () => {
@@ -244,5 +248,24 @@ describe("domain/canvas ids", () => {
   it("finds the first free numbered id past the taken count", () => {
     expect(freshId("sh-", new Set())).toBe("sh-1");
     expect(freshId("sh-", new Set(["sh-1", "sh-3"]))).toBe("sh-4");
+  });
+});
+
+it("tracks interior knots through rotated and translated bindings", () => {
+  const line = rough("a", "arrow", [0, 0, 100, 0], {
+    rotation: Math.PI,
+    waypoints: [{ x: 20, y: 40 }],
+    startBinding: { targetKind: "frame", targetId: "f", anchor: "e" },
+  });
+  expect(shapeBounds(line)).toEqual({ x: 0, y: 0, w: 100, h: 40 });
+  const frames = [{ id: "f", name: "Frame", x: 120, y: 50, w: 20, h: 20 }];
+  expect(rounded(followBindings({ cards: [], frames, ink: [line] }))).toMatchObject([
+    { x1: 140, y1: 60, x2: 0, y2: 40, waypoints: [{ x: 100, y: 10 }] },
+  ]);
+  expect(shapeBounds(rough("b", "rect", [1, 1, 2, 2], { waypoints: [{ x: 90, y: 99 }] }))).toEqual({
+    x: 1,
+    y: 1,
+    w: 1,
+    h: 1,
   });
 });

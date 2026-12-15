@@ -1,3 +1,4 @@
+import { descendants, editableInk, parentState } from "../engine/structure";
 import { edgeBendAt, edgePaths } from "../engine/bindings";
 import { withoutCarried } from "../engine/gesture";
 import {
@@ -8,7 +9,7 @@ import {
   SNAP_THRESHOLD_PX,
 } from "../engine/interaction";
 import { notesInRect } from "../engine/notes";
-import { moveEndpoint, selectInMarquee } from "../engine/rigging";
+import { intersects, moveEndpoint, selectInMarquee } from "../engine/rigging";
 import {
   findSnapIndexed,
   lineEnd,
@@ -65,7 +66,8 @@ export function applyFrameMove(
   if (!gesture.moved) {
     gesture.moved = true;
     markDragging();
-    const inside = frameContents(gesture.base, gesture.frameBase);
+    const moving = descendants(gesture.base.frames, gesture.id);
+    const inside = frameContents(gesture.base, gesture.frameBase, moving);
     const cardIds = new Set(inside.cards);
     gesture.session =
       cardIds.size > 0
@@ -82,11 +84,16 @@ export function applyFrameMove(
     gesture.follow = planFollow(
       worldEl,
       baseBoard,
-      carriedKeys(cardIds, inside.ink, gesture.id),
+      carriedKeys(cardIds, inside.ink, moving),
       new Set(inside.ink),
       null,
     );
-    gesture.frameEl = queryFrameEl(worldEl, gesture.id);
+    for (const frame of gesture.base.frames) {
+      if (!moving.has(frame.id)) continue;
+      const el = queryFrameEl(worldEl, frame.id);
+      const clip = worldEl?.querySelector<SVGRectElement>(`[data-frame-clip="${CSS.escape(frame.id)}"]`) ?? null;
+      if (el) gesture.frameEls.push({ el, base: frame, clip });
+    }
     const inkEls = inside.ink.flatMap((id) => {
       const element = queryInkEl(worldEl, id);
       return element ? [element] : [];
@@ -95,19 +102,16 @@ export function applyFrameMove(
     gesture.notes = noteBindingsFor(worldEl, baseBoard, {
       cards: new Set(),
       ink: new Set(inside.ink),
-      frames: new Set([gesture.id]),
+      frames: moving,
     });
     state.draggingRef.current = cardIds;
   }
   gesture.dx = dx;
   gesture.dy = dy;
   flushNoteDom(journal, gesture.notes, dx, dy);
-  if (gesture.frameEl) {
-    journal.style(
-      gesture.frameEl,
-      "transform",
-      `translate3d(${gesture.frameBase.x + dx}px, ${gesture.frameBase.y + dy}px, 0)`,
-    );
+  for (const { el, base, clip } of gesture.frameEls) {
+    journal.style(el, "transform", `translate3d(${base.x + dx}px, ${base.y + dy}px, 0)`);
+    if (clip) journal.attr(clip, "transform", `translate(${dx} ${dy})`);
   }
   for (const element of gesture.inkEls) {
     journal.style(element, "transform", `translate(${dx}px, ${dy}px)`);
@@ -144,7 +148,10 @@ export function applyEdgeBend(
     { ...gesture.edge, ...patch },
     7 / ctx.camera.z,
   );
-  if (gesture.shaftEl) ctx.journal.attr(gesture.shaftEl, "d", paths.shaft);
+  if (gesture.shaftEl) {
+    ctx.journal.attr(gesture.shaftEl, "d", paths.shaft);
+    if (paths.dash !== undefined) ctx.journal.attr(gesture.shaftEl, "stroke-dasharray", String(paths.dash));
+  }
   if (gesture.arrowEl) ctx.journal.attr(gesture.arrowEl, "d", paths.head);
   if (gesture.midEl) {
     ctx.journal.attr(gesture.midEl, "cx", String(paths.mid.x));
@@ -295,9 +302,13 @@ export function applyMarqueeFrame(
   if (!gesture.moved) return;
   const rect = normalizeRect(gesture.origin, world);
   ctx.selectionOverlay?.setMarquee(rect);
-  const hit = selectInMarquee(ctx.board.cards, visibleInk(ctx.board), rect);
+  const visible = visibleInk(ctx.board).filter((s) => {
+    const clip = parentState(ctx.board.frames, s).clip;
+    return !clip || (clip.w > 0 && clip.h > 0 && intersects(clip, rect));
+  });
+  const hit = selectInMarquee(ctx.board.cards, visible, rect);
   const nextCards = new Set([...gesture.base, ...hit.cardIds]);
-  const nextInk = new Set([...gesture.baseInk, ...hit.inkIds]);
+  const nextInk = editableInk(ctx.board, new Set([...gesture.baseInk, ...hit.inkIds]));
   const nextNotes = new Set([
     ...gesture.baseNotes,
     ...notesInRect(ctx.board.marks, ctx.targets, rect),

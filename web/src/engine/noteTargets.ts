@@ -3,17 +3,15 @@ import { primitiveFrames, primitiveToInk } from "./agentCanvas";
 import { edgeAt } from "./bindings";
 import { cardAt, containsPoint, frameEdgeAt, hitTestShape } from "./interaction";
 import type { TargetBoard } from "./notes";
-import { shapeBounds } from "./rigging";
-
-const CLOSED_KINDS: ReadonlySet<InkShape["kind"]> = new Set(["rect", "diamond", "ellipse", "text"]);
+import { isClosedShape, shapeBounds } from "./rigging";
 
 /** Topmost shape whose stroke (or fill) passes within `tolerance` of `p`. */
 const shapeOnStroke = (ink: readonly InkShape[], p: Point, tolerance: number): InkShape | undefined =>
   ink.findLast((sh) => hitTestShape(sh, p, tolerance));
 
-/** Topmost closed shape (box, diamond, ellipse, text) whose bounds hold `p`, even when it is unfilled. */
+/** Topmost closed shape or text whose bounds hold `p`, even when it is unfilled. */
 const shapeAround = (ink: readonly InkShape[], p: Point): InkShape | undefined =>
-  ink.findLast((sh) => CLOSED_KINDS.has(sh.kind) && containsPoint(shapeBounds(sh), p));
+  ink.findLast((sh) => (sh.kind === "text" || isClosedShape(sh)) && containsPoint(shapeBounds(sh), p));
 
 /** `outer` holds all of `inner`. */
 const encloses = (outer: Bounds, inner: Bounds): boolean =>

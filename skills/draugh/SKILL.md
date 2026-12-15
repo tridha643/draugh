@@ -5,8 +5,7 @@ description: Place cards on the user's Draugh board (plans, diagrams, UI sketche
 
 # Draugh
 
-Draugh is the user's spatial review board. You place cards on an infinite canvas, the human answers with
-red-pen marks, and you revise the same card until each mark is addressed.
+Publish cards on Draugh and reply to human marks in place.
 
 ## Connect
 
@@ -23,16 +22,19 @@ tool below has an HTTP route, authenticated with `Authorization: Bearer $DRAUGH_
 ## Steps
 
 1. **Orient.** Call `board_snapshot` for the cards, frames, lineage edges, and open marks. A card body comes
-   from `read_card`. Done when you know which cards exist and which marks are open.
-2. **Read the guide.** Call `get_design_guide` once per session before drawing or publishing. It favors
-   Excalidraw frames (`mutate_canvas`) and sets the contract for cards, theme tokens, kits, and layout.
-3. **Publish.** Default to Excalidraw diagrams in numbered frames (`mutate_canvas`: `upsertFrames` +
-   `upsertShapes`), navigable with arrow keys alongside cards. For prose, code, diffs, or interactive widgets,
-   call `write_card` (`baseVersion: null`, fresh `idempotencyKey`), omitting `frame` with `edges` for auto-layout.
-4. **Show it.** Call `focus_viewport` with the card id or frame `bounds` to glide the camera there.
-5. **Answer every mark.** For each open mark: `get_mark_crop` to see the crimson ink, `ack_mark` with
-   `working`, `write_card` on the same card with its current `baseVersion`, then `ack_mark` with
-   `addressed` and a one-line `body`. Done when no open mark is without an `addressed` ack from you.
+   from `read_card`.
+2. **Read the guide.** Call `get_design_guide` once per session before drawing or publishing.
+3. **Publish.** Start with one idea. Put the answer first. Use one self-contained card for most questions.
+   Keep the diagram and explanation together. For editable diagrams, use `mutate_canvas` with Excalidraw
+   or tldraw shapes in a named frame. Skip the duplicate card. Create cards with `write_card`,
+   `baseVersion: null` and a fresh `idempotencyKey`. Omit `frame` for auto-layout.
+4. **Show it.** Call `focus_viewport` once with the decision or artifact card id, or frame `bounds`.
+5. **Answer every mark.** Inspect open human marks with `get_mark_crop` and `read_annotations`.
+   Answer questions in the thread. Correct the original card with its current `baseVersion`.
+   For a picked section use `add_highlight` for an outline or `add_callout` for a labeled outline.
+   Preserve the source. Reuse the ID and check for duplicates.
+   Verify the result, then reply with `ack_mark`, status `addressed` and a short `body`.
+   Use `working` until done.
 
 ## Cards
 
@@ -41,7 +43,7 @@ One card holds one artifact. Pick the kind by what you are showing:
 | Kind | Use it for |
 | --- | --- |
 | `md` | Plans, explanations, tables, fenced code, and `mermaid` fences. Raw HTML is dropped. |
-| `html` | Interactive widgets, charts/tables, video, or `issues`/`slides` kits (prefer Excalidraw frames for diagrams). |
+| `html` | Custom diagrams, UI sketches, charts, interactive widgets, video, or `issues`/`slides` kits. |
 | `diff` | A unified or git patch, rendered as a code review. |
 | `code` | A source file or excerpt, highlighted. `meta: { language, filename, lineStart }` labels it. |
 | `terminal` | Raw command output, ANSI colors included. |
@@ -66,15 +68,14 @@ Every card write is a git commit guarded by `baseVersion`.
 
 ## Layout
 
-A board is read at a glance, so count the cards in `board_snapshot` before each create.
-
-- Open a board with 1-3 cards and keep it at 6 or fewer. At 7, revise or merge a card, draw on the
-  canvas, or call `create_board` for a separate topic.
+- Give work that needs its own review a linked native card with `edges`. Put the decision and
+  next action on the parent. Give siblings distinct titles that make sense in any order.
+  Aim for six or fewer cards. Use `create_board` for a separate topic.
 - Revise a card in place; history keeps the old version. Use `fork_card` when the human should compare a
   variant side by side.
 - Lineage edges form a tree: each card has at most one parent. `connect_cards` rejects a second parent
   or a cycle with a 400.
-- `mutate_canvas` draws Excalidraw shapes, bound arrows, labels, and arrow-key-navigable layer frames
+- `mutate_canvas` draws editable shapes, bound arrows, labels, and arrow-key-navigable layer frames
   (`upsertFrames`). `place_card` moves or resizes a card without editing its body.
 
 ## Marks

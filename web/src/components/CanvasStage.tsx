@@ -1,3 +1,4 @@
+import { locked } from "../engine/structure";
 import { lazy, Suspense, useMemo, useRef, type CSSProperties, type ReactElement } from "react";
 import { primitiveFrames } from "../engine/agentCanvas";
 import { agentCardStates } from "../engine/agentWorking";
@@ -301,6 +302,7 @@ export function CanvasStage({
           )}
         </div>
         <InkLayer
+          frames={board.frames}
           ink={anchors.anchored.ink}
           marks={board.marks}
           targets={targets}
@@ -342,7 +344,7 @@ export function CanvasStage({
         <SelectionOverlay ref={refs.selectionOverlayRef} zoom={liveZoom} />
         <SnapOverlay hits={liveSnap} zoom={liveZoom} />
         <div className="rig-wrap">
-          {rigging && (
+          {rigging && !selectedShapes.some((s) => locked(board.frames, s)) && (
             <Suspense fallback={null}>
               <RiggingBox
                 ref={refs.rigRef}

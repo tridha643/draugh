@@ -152,6 +152,33 @@ describe("boardCommands", () => {
     expect(boardCommands(context().ctx).find((c) => c.id === "card:c2")?.title).toBe("c2");
   });
 
+  it("puts only the active card’s direct links first, once each, and lets viewers jump by relation and kind", () => {
+    const { ctx, ran } = context({
+      readonly: true,
+      activeCardId: "fix",
+      cards: [
+        { id: "root", title: "Release", kind: "md", parentId: null },
+        { id: "fix", title: "Adjust retries", kind: "diff", parentId: "root" },
+        { id: "run", title: "Checks", kind: "terminal", parentId: "fix" },
+        { id: "data", title: "Payload", kind: "json", parentId: "run" },
+        { id: "api", title: "Interface", kind: "code", parentId: "fix" },
+        { id: "plan", title: "Rollout", kind: "md", parentId: "root" },
+      ],
+    });
+    const commands = boardCommands(ctx);
+    expect(commands.slice(0, 4).map(({ group, hint }) => [group, hint])).toEqual([
+      ["Linked cards", "Parent · md"],
+      ["Linked cards", "Child · terminal"],
+      ["Linked cards", "Child · code"],
+      ["Actions", "⇧1"],
+    ]);
+    expect(commands.filter((c) => c.group === "Cards").map((c) => c.id)).toEqual(["card:fix", "card:data", "card:plan"]);
+    filterCommands(commands, "parent")[0]?.run();
+    filterCommands(commands, "child code")[0]?.run();
+    expect(ran).toEqual([{ kind: "card", id: "root" }, { kind: "card", id: "api" }]);
+    expect(ids({ ...ctx, activeCardId: null })[0]).toBe("action:fit");
+  });
+
   it("marks the open board and the palette in effect", () => {
     const current = boardCommands(context().ctx).filter((c) => c.current).map((c) => c.id);
     expect(current).toEqual(["board:main", "palette:night"]);

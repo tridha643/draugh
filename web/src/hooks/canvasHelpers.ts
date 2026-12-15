@@ -127,8 +127,7 @@ export const IMAGE_MAX_PX = 480;
 /** The connection pill waits this long, so a blip that heals at once never flashes it. */
 export const CONNECTION_GRACE_MS = 600;
 export const MOD_KEY = isApplePlatform(navigator.platform) ? "⌘" : "Ctrl";
-/** World height of a card's title row and tools (24px tools over a 10px gap); the selection toolbar sits above it. */
-export const CARD_CHROME_PX = 34;
+export { CARD_CHROME_PX } from "../engine/sizing";
 /** Wait after Deep Dive hands a card its document back before reading where its ink sits on the board. */
 export const DIVE_MARK_SETTLE_MS = 320;
 export const ENGAGED_HINT = "Interacting with the card · Esc to exit";
@@ -165,16 +164,17 @@ export const RIG_HINTS: Partial<Record<RigHandle, string>> = {
   rotate: "Shift snaps 15°",
   start: "Shift snaps 15°",
   end: "Shift snaps 15°",
-  mid: "Double-click curve handle to straighten",
+  mid: "Alt-drag to add a point · Double-click to straighten",
   s: "Drag to resize · Double-click to fit content",
   n: "Drag to resize · Double-click to fit content",
 };
 
 export const TOOL_HINTS: Partial<Record<Tool, string>> = {
   arrow: "Drag card → card to connect · ends snap to ports",
-  line: "Ends snap to card, frame and shape ports",
+  line: "Ends snap to ports · Alt-drag a handle to add a point",
   autoshape: "Sketch any shape — snaps on release",
   frame: "Drag to frame a region",
+  highlighter: "Drag to highlight · Esc to finish",
   laser: "Hold and sweep to point",
   lasso: "Loop around items to select",
   bucket: "Click a closed shape to fill",
@@ -328,14 +328,13 @@ export function patchEdge(
 export function carriedKeys(
   cardIds: Iterable<string>,
   inkIds: Iterable<string>,
-  frameId?: string,
+  frameIds: Iterable<string> = [],
 ): Set<string> {
-  const keys = new Set([
+  return new Set([
     ...[...cardIds].map((id) => targetKey("card", id)),
     ...[...inkIds].map((id) => targetKey("shape", id)),
+    ...[...frameIds].map((id) => targetKey("frame", id)),
   ]);
-  if (frameId) keys.add(targetKey("frame", frameId));
-  return keys;
 }
 
 export function lineIdsIn(ink: readonly InkShape[], ids: ReadonlySet<string>): Set<string> {

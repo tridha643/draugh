@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Card, InkShape } from "../types";
+import type { Card, InkShape, TextFontFamily } from "../types";
 import {
   alignSelection,
   arrowHeadLength,
@@ -88,8 +88,9 @@ describe("shapeBounds", () => {
     expect(shapeBounds(text("t", 0, 20, "ab\nabcdef"))).toEqual({ x: 0, y: 0, w: 60, h: 50 });
   });
   it("widens mono text boxes; Excalifont and sans share the default advance", () => {
-    const at = (fontFamily?: "excalidraw" | "sans" | "mono") => shapeBounds({ id: "t", seed: 1, kind: "text", x: 0, y: 20, text: "abcd", size: 20, ...(fontFamily ? { fontFamily } : {}) }).w;
+    const at = (fontFamily?: TextFontFamily) => shapeBounds({ id: "t", seed: 1, kind: "text", x: 0, y: 20, text: "abcd", size: 20, ...(fontFamily ? { fontFamily } : {}) }).w;
     expect([at(), at("excalidraw"), at("sans"), at("mono")]).toEqual([40, 40, 40, 48]);
+    expect(at("tldraw")).toBe(44);
   });
   it("rotatedShapeBounds swaps extents at 90°", () => {
     nearBounds(rotatedShapeBounds(rect("a", 0, 0, 100, 20, { rotation: Math.PI / 2 })), { x: 40, y: -40, w: 20, h: 100 });

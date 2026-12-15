@@ -1,3 +1,4 @@
+import { editableInk, expandGroups, inside, parentState } from "../engine/structure";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { edgeAt } from "../engine/bindings";
 import { containsPoint, frameEdgeAt } from "../engine/interaction";
@@ -33,6 +34,7 @@ function beginMove(
   inkIds: ReadonlySet<string>,
   origin: Point,
 ): void {
+  if (inkIds.size && editableInk(ctx.board, inkIds).size !== inkIds.size) return;
   ctx.beginGesture({
     kind: "move",
     ids: cardIds,
@@ -55,6 +57,11 @@ function startFrameDrag(
   const present = ctx.state.present();
   const frame = present.frames.find((candidate) => candidate.id === frameId);
   if (!frame) return;
+  const lock = parentState(present.frames, frame).lock;
+  if (frame.locked || lock) {
+    ctx.selection.selectOnlyFrame(lock ?? frameId);
+    return;
+  }
   if (ctx.isDoubleTap(`frame:${frameId}`)) {
     event.preventDefault();
     ctx.selection.setEditingFrame(frameId);
@@ -71,7 +78,7 @@ function startFrameDrag(
     dx: 0,
     dy: 0,
     session: null,
-    frameEl: null,
+    frameEls: [],
     inkEls: [],
     notes: [],
     follow: null,
@@ -111,7 +118,13 @@ function handleSelectInk(
   world: Point,
 ): void {
   const { selection: sel } = ctx;
-  if (hitInk.kind === "text" && !event.shiftKey && ctx.isDoubleTap(`text:${hitInk.id}`)) {
+  const lock = parentState(ctx.board.frames, hitInk).lock;
+  if (lock) {
+    sel.selectOnlyFrame(lock);
+    return;
+  }
+  const picked = expandGroups(ctx.board.ink, new Set([hitInk.id]));
+  if (hitInk.kind === "text" && !hitInk.locked && !hitInk.groupId && !event.shiftKey && ctx.isDoubleTap(`text:${hitInk.id}`)) {
     event.preventDefault();
     sel.setInkSelection(new Set([hitInk.id]));
     ctx.setTextDraft({
@@ -129,12 +142,15 @@ function handleSelectInk(
   if (sel.engaged !== null) sel.setEngaged(null);
   if (event.shiftKey) {
     const next = new Set(sel.inkSelection);
-    if (!next.delete(hitInk.id)) next.add(hitInk.id);
+    for (const id of picked) {
+      if (sel.inkSelection.has(hitInk.id)) next.delete(id);
+      else next.add(id);
+    }
     sel.setInkSelection(next);
     return;
   }
   const keepGroup = sel.inkSelection.has(hitInk.id);
-  const inkIds = keepGroup ? sel.inkSelection : new Set([hitInk.id]);
+  const inkIds = keepGroup ? sel.inkSelection : picked;
   const cardIds = keepGroup ? sel.selection : new Set<string>();
   if (!keepGroup) {
     sel.setInkSelection(inkIds);
@@ -192,7 +208,7 @@ export function startSelectGesture(
 
   const zoom = ctx.camera.z;
   const { anchored, resolvedBoard } = ctx.sectionAnchors;
-  const hitPool = visibleInk(resolvedBoard).filter((shape) => !anchored.hiddenIds.has(shape.id));
+  const hitPool = visibleInk(resolvedBoard).filter((shape) => !anchored.hiddenIds.has(shape.id) && inside(parentState(resolvedBoard.frames, shape).clip, world));
   const hitInk = findTopInkAt(hitPool, world, INK_HIT_PX / zoom);
   if (hitInk) {
     handleSelectInk(ctx, event, hitInk, world);
@@ -217,7 +233,10 @@ export function startSelectGesture(
   if (sel.selectedEdge !== null) sel.setSelectedEdge(null);
 
   const rigBox = event.shiftKey ? null : selectionBounds(ctx.selectedCards, ctx.selectedShapes);
-  if (rigBox && containsPoint(rigBox, world)) {
+  if (
+    rigBox && containsPoint(rigBox, world) &&
+    (ctx.selectedCards.length || ctx.selectedShapes.some((s) => inside(parentState(ctx.board.frames, s).clip, world)))
+  ) {
     beginMove(ctx, sel.selection, sel.inkSelection, world);
     return;
   }
@@ -264,7 +283,8 @@ export function startDrawGesture(
     seed: newSeed(),
     drawKind: roughKind ?? "stroke",
     recognize: ctx.tool === "autoshape",
-    size: PEN_PX / ctx.camera.z,
+    highlighter: ctx.tool === "highlighter",
+    size: (ctx.tool === "highlighter" ? 18 : PEN_PX) / ctx.camera.z,
     points: roughKind ? [] : [[world.x, world.y, pressure]],
     x1: start.x,
     y1: start.y,

@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InkShape, Mark } from "./types";
+import type { Card, InkShape, Mark } from "./types";
 import { useBoardState } from "./useBoardState";
 
 type BoardState = ReturnType<typeof useBoardState>;
@@ -94,6 +94,40 @@ afterEach(() => {
   flushSync(() => root?.unmount());
   root = null;
   vi.unstubAllGlobals();
+});
+
+it("lets a constrained auto card grow when the card below moves away and restores clearance on undo", async () => {
+  const server = fakeServer();
+  const { now } = await mountBoard();
+  const above: Card = { id: "a", title: "a", kind: "html", rev: 1, order: 0, frame: { x: 0, y: 0, w: 640, h: 400, heightMode: "auto" } };
+  const below: Card = { ...above, id: "b", order: 1, frame: { ...above.frame, y: 520 } };
+  const frames = () => now().present().cards.map((card) => card.frame);
+  flushSync(() => now().commitBoard({ ...now().present(), cards: [above, below] }));
+  flushSync(() => now().applyAutoFitHeight("a", 932));
+  expect(frames()).toEqual([{ ...above.frame, h: 476 }, below.frame]);
+  const moved = { ...below, frame: { ...below.frame, x: 680 } };
+  flushSync(() => now().commitBoard({ ...now().present(), cards: [now().present().cards[0]!, moved] }));
+  await vi.waitFor(() => expect(frames()).toEqual([{ ...above.frame, h: 932 }, moved.frame]));
+  flushSync(() => now().undo());
+  expect(frames()).toEqual([{ ...above.frame, h: 476 }, below.frame]);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(server.sent.map((r) => r.body)).not.toContainEqual({ h: 932, reason: "autofit" });
+});
+
+it("keeps space for a deleted neighbor until its undo window closes", async () => {
+  fakeServer();
+  const { now } = await mountBoard();
+  const above: Card = { id: "a", title: "a", kind: "md", rev: 1, order: 0, frame: { x: 0, y: 0, w: 560, h: 400, heightMode: "auto" } };
+  const below: Card = { ...above, id: "b", order: 1, frame: { ...above.frame, y: 420 } };
+  flushSync(() => now().commitBoard({ ...now().present(), cards: [above, below] }));
+  flushSync(() => now().deleteCardsLater(now().present(), new Set(["b"])));
+  flushSync(() => now().applyAutoFitHeight("a", 700));
+  flushSync(() => now().restoreCards());
+  expect(now().present().cards).toEqual([above, below]);
+  flushSync(() => now().deleteCardsLater(now().present(), new Set(["b"])));
+  expect(now().present().cards).toEqual([above]);
+  flushSync(() => now().flushCardDeletes());
+  expect(now().present().cards[0]?.frame.h).toBe(700);
 });
 
 describe("per-note Send on a note the server does not hold yet", () => {
