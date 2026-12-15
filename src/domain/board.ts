@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
+import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "./geo.ts";
+import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 
 export const CARD_KINDS = [
   "html",
@@ -163,8 +165,7 @@ export const Frame = Schema.Struct({
 export type Frame = typeof Frame.Type;
 
 export const LINE_ROUTINGS = ["straight", "curved", "elbow"] as const;
-/** `smooth` crisp vector stroke (lineage default) or `sketchy` hand-drawn `roughjs` stroke. */
-export const EDGE_STYLES = ["smooth", "sketchy"] as const;
+export const EDGE_STYLES = STROKE_STYLES;
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 export const HexColor = Schema.String.pipe(Schema.check(Schema.isPattern(HEX_COLOR_RE)));
@@ -434,11 +435,31 @@ export const CardRecord = Schema.Struct({
 });
 export type CardRecord = typeof CardRecord.Type;
 
-export const AGENT_PRIMITIVE_KINDS = ["frame", "rect", "diamond", "ellipse", "line", "arrow", "text"] as const;
-export const FILL_STYLES = ["none", "hachure", "cross-hatch", "solid"] as const;
+export { FILL_STYLES };
 /** Canvas text typefaces; absent means `excalidraw` (the hand-drawn Excalifont). */
-const TEXT_FONT_FAMILIES = ["excalidraw", "sans", "mono"] as const;
-const TextFontFamily = Schema.optionalKey(Schema.Literals(TEXT_FONT_FAMILIES));
+const OptionalFlag = Schema.optionalKey(Schema.Boolean);
+const RichTextRun = Schema.Struct({
+  text: cappedText(8000),
+  bold: OptionalFlag,
+  italic: OptionalFlag,
+  underline: OptionalFlag,
+  strike: OptionalFlag,
+  code: OptionalFlag,
+});
+export const TextStyleFields = {
+  fontFamily: Schema.optionalKey(Schema.Literals(TEXT_FONT_FAMILIES)),
+  richText: Schema.optionalKey(Schema.Array(RichTextRun).pipe(Schema.check(Schema.isMaxLength(256)))),
+  align: Schema.optionalKey(Schema.Literals(TEXT_ALIGNS)),
+  verticalAlign: Schema.optionalKey(Schema.Literals(TEXT_ALIGNS)),
+  labelColor: Schema.optionalKey(HexColor),
+  autoSize: OptionalFlag,
+};
+export const LineStyleFields = {
+  arrowheadStart: Schema.optionalKey(Schema.Literals(ARROWHEADS)),
+  arrowheadEnd: Schema.optionalKey(Schema.Literals(ARROWHEADS)),
+  waypoints: Schema.optionalKey(Schema.Array(Point).pipe(Schema.check(Schema.isMaxLength(4096)))),
+  spline: Schema.optionalKey(Schema.Literals(["line", "cubic"])),
+};
 
 /** Agent cobalt; human crimson (`--mark-human`, `--mark-human-light`) is reserved for the human's pen. */
 export const AGENT_COLOR = "#2f3cff";
@@ -449,19 +470,21 @@ export const agentColorOf = (color: string | undefined): string =>
 
 /**
  * Structured agent canvas primitive in world units. Boxes span `x, y, w, h`; lines and arrows run
- * from `(x, y)` to `(x + w, y + h)`; `text` is the label of a frame or text primitive.
+ * from `(x, y)` to `(x + w, y + h)`; `text` labels the primitive.
  */
 export const AgentPrimitive = Schema.Struct({
   id: Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/i))),
-  kind: Schema.Literals(AGENT_PRIMITIVE_KINDS),
+  kind: Schema.Literals(PRIMITIVE_KINDS),
   x: Schema.Finite,
   y: Schema.Finite,
   w: Schema.Finite,
   h: Schema.Finite,
   text: Schema.optionalKey(cappedText(500)),
+  strokeStyle: Edge.fields.style,
   routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
   fillStyle: Schema.optionalKey(Schema.Literals(FILL_STYLES)),
-  fontFamily: TextFontFamily,
+  ...TextStyleFields,
+  ...LineStyleFields,
   color: HexColor,
   author: InstanceId,
 });
@@ -489,7 +512,13 @@ export const SectionAnchor = Schema.Struct({
 });
 
 /** Fields every human canvas shape shares (`web/src/types.ts` `InkBase`). */
+const Membership = {
+  groupId: Schema.optionalKey(ShapeId),
+  parentId: Schema.optionalKey(ShapeId),
+  locked: OptionalFlag,
+};
 export const CanvasShapeBase = {
+  ...Membership,
   id: ShapeId,
   seed: Schema.Finite,
   markId: Schema.optionalKey(ShapeId),
@@ -505,6 +534,7 @@ export const CanvasShapeBase = {
 export const CanvasStroke = Schema.Struct({
   ...CanvasShapeBase,
   kind: Schema.Literal("stroke"),
+  highlighter: OptionalFlag,
   points: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])),
   size: Schema.Finite,
 });
@@ -520,10 +550,13 @@ export const ArrowBinding = Schema.Struct({
 });
 export type ArrowBinding = typeof ArrowBinding.Type;
 
-/** Box or line shape spanning `(x1, y1)` to `(x2, y2)`; `curve`, `routing`, and `strokeStyle` apply to lines and arrows. */
+/** Closed shape or connector spanning `(x1, y1)` to `(x2, y2)`. Only connectors use `curve` and `routing`. */
 export const CanvasRough = Schema.Struct({
   ...CanvasShapeBase,
-  kind: Schema.Literals(["rect", "diamond", "ellipse", "line", "arrow"]),
+  ...TextStyleFields,
+  ...LineStyleFields,
+  kind: Schema.Literals(ROUGH_KINDS),
+  label: Schema.optionalKey(cappedText(500)),
   x1: Schema.Finite,
   y1: Schema.Finite,
   x2: Schema.Finite,
@@ -532,7 +565,7 @@ export const CanvasRough = Schema.Struct({
   fillStyle: Schema.optionalKey(Schema.Literals(FILL_STYLES)),
   curve: Schema.optionalKey(Point),
   routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
-  strokeStyle: Schema.optionalKey(Schema.Literals(EDGE_STYLES)),
+  strokeStyle: Edge.fields.style,
   startBinding: Schema.optionalKey(ArrowBinding),
   endBinding: Schema.optionalKey(ArrowBinding),
 });
@@ -544,7 +577,7 @@ export const CanvasText = Schema.Struct({
   y: Schema.Finite,
   text: cappedText(8000),
   size: Schema.Finite,
-  fontFamily: TextFontFamily,
+  ...TextStyleFields,
 });
 
 /** Human canvas shape drawn in the web UI; stored verbatim in `board.json` so it survives reloads. */
@@ -553,6 +586,8 @@ export type CanvasShape = typeof CanvasShape.Type;
 
 /** Human-named architectural grouping frame drawn under cards and ink. */
 export const CanvasFrame = Schema.Struct({
+  ...Membership,
+  clip: OptionalFlag,
   id: ShapeId,
   name: cappedText(200),
   x: Schema.Finite,

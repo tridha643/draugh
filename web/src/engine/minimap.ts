@@ -1,3 +1,4 @@
+import { isLineShape, lineVertices } from "./rigging";
 import type { Bounds, InkShape, Point } from "../types";
 import { screenToWorld, type Camera, type Viewport } from "./camera";
 
@@ -111,13 +112,17 @@ export type MinimapInk =
   | { readonly kind: "box"; readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 
 /**
- * An ink shape drawn lightly on the minimap: lines and arrows as their chord, pen strokes as a thinned polyline,
+ * An ink shape drawn lightly on the minimap: lines and arrows through their vertices, pen strokes as a thinned polyline,
  * ovals as an ellipse, and every other shape as its bounds (`bounds` is the shape's world bounds).
  */
 export function minimapInk(t: MinimapTransform, shape: InkShape, bounds: Bounds): MinimapInk {
-  if (shape.kind === "line" || shape.kind === "arrow") {
-    const a = worldToMinimap(t, { x: shape.x1, y: shape.y1 });
-    const b = worldToMinimap(t, { x: shape.x2, y: shape.y2 });
+  if (isLineShape(shape)) {
+    const vertices = lineVertices(shape).map((p) => worldToMinimap(t, p));
+    if (vertices.length > 2) {
+      return { kind: "path", points: vertices.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ") };
+    }
+    const a = vertices[0]!;
+    const b = vertices[1]!;
     return { kind: "segment", x1: a.x, y1: a.y, x2: b.x, y2: b.y };
   }
   if (shape.kind === "stroke" && shape.points.length > 1) {

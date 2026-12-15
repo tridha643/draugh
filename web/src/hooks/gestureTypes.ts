@@ -5,6 +5,7 @@ import type { Camera, PanVelocity } from "../engine/camera";
 import type { DomJournal } from "../engine/gesture";
 import type { Guide, SnapIndex } from "../engine/interaction";
 import { markRef, type NoteResizeEdge, type NoteSize, type TargetLookup } from "../engine/notes";
+import { TLDRAW_COLORS } from "../engine/tldrawColors";
 import type { RigHandle } from "../engine/rigging";
 import type { CardAnchorLayout } from "../engine/sectionAnchor";
 import {
@@ -167,6 +168,7 @@ export type Gesture =
   | {
       kind: "rig";
       handle: RigHandle;
+      insertPoint?: boolean;
       origin: Point;
       base: Board;
       cardIds: ReadonlySet<string>;
@@ -200,6 +202,7 @@ export type Gesture =
       fill: boolean;
       /** Draw-to-shape: snap the finished stroke to a rough primitive. */
       recognize: boolean;
+      highlighter?: boolean;
       /** Arrow tool: card the drag started on; releasing on another card connects them. */
       fromCard: string | null;
       /** Line / arrow: pre-indexed magnetic targets and the ports each end is snapped to. */
@@ -228,7 +231,7 @@ export type Gesture =
       dx: number;
       dy: number;
       session: MoveSession | null;
-      frameEl: HTMLElement | null;
+      frameEls: { el: HTMLElement; base: Bounds; clip: SVGRectElement | null }[];
       inkEls: SVGElement[];
       /** Notes pinned to the frame or to ink inside it; card notes ride `session`. */
       notes: DragNoteBinding[];
@@ -316,6 +319,7 @@ export function materializeDraw(
       kind: "stroke",
       size: gesture.size,
       points: gesture.points,
+      ...(gesture.highlighter ? { highlighter: true, color: TLDRAW_COLORS.yellow } : {}),
     };
   }
   const bindings = {

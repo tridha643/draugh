@@ -1,3 +1,4 @@
+import { locked } from "../engine/structure";
 import { lazy, Suspense, useMemo, type ReactElement } from "react";
 import { edgeGeometry } from "../engine/bindings";
 import { unionBounds, zoomLabel } from "../engine/camera";
@@ -463,6 +464,9 @@ function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
         cardCount={selectedCards.length}
         chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
         shapes={selectedShapes}
+        onStructure={selectedShapes.length > 0 && !selectedCards.length ? sel.onStructure : undefined}
+        locked={selectedShapes.some((s) => locked(board.frames, s))}
+        grouped={!!selectedShapes[0]?.groupId && selectedShapes.every((s) => s.groupId === selectedShapes[0]?.groupId)}
         onStyle={sel.onStyle}
         onAlign={sel.onAlign}
         onDistribute={sel.onDistribute}
@@ -578,6 +582,9 @@ function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
         cardCount={0}
         shapes={NO_SHAPES}
         frame
+        onStructure={sel.onStructure}
+        locked={locked(board.frames, frameSel)}
+        clip={frameSel.clip !== false}
         onDelete={sel.deleteSelection}
       />
     );

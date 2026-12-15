@@ -1,5 +1,6 @@
-import type { Board, Card, CardKind, HeightMode } from "../types";
-import type { RigHandle } from "./rigging";
+import type { Board, Bounds, Card, CardKind, HeightMode } from "../types";
+import { rotatedShapeBounds, type RigHandle } from "./rigging";
+import { primitiveBounds } from "./notes";
 
 /**
  * Per-kind card size envelope, mirrored from the server's `src/domain/sizing.ts`. `auto` cards keep their
@@ -28,6 +29,8 @@ export const CARD_SIZE_POLICY: Readonly<Record<CardKind, SizePolicy>> = {
 export const AUTOFIT_HYSTERESIS_PX = 4;
 /** A settled auto-fit height reaches the server this long after the last change. */
 export const AUTOFIT_SYNC_MS = 500;
+/** World height of a card's title row and tools (24px tools over a 10px gap). */
+export const CARD_CHROME_PX = 34;
 /** Content taller than the card by more than this shows the overflow fade. */
 const OVERFLOW_SLACK_PX = 8;
 
@@ -45,10 +48,36 @@ export const isAutoFitKind = (kind: CardKind): boolean => AUTO_FIT_KINDS.has(kin
 /** Absent `heightMode` is `fixed`, so boards written before auto-fit never reflow. */
 export const isAutoHeight = (card: Pick<Card, "kind" | "frame">): boolean => card.frame.heightMode === "auto" && isAutoFitKind(card.kind);
 
+/** A bound connector moves with its endpoint. Counting it as a blocker would pin the card in place. */
+function* growthObstacles(board: Board): Iterable<Bounds> {
+  for (const card of board.cards) yield card.frame;
+  yield* board.frames;
+  for (const shape of board.ink) {
+    if (shape.cardId || shape.sectionAnchor) continue;
+    if ((shape.kind === "arrow" || shape.kind === "line") && (shape.startBinding || shape.endBinding)) continue;
+    yield rotatedShapeBounds(shape);
+  }
+  for (const primitive of board.primitives ?? []) yield primitiveBounds(primitive);
+}
+
+/** Leave the next card's title and tools clear. Only constrain new growth so hand-placed overlaps stay put. */
+function fitHeight({ kind, frame }: Pick<Card, "kind" | "frame">, measuredH: number, board?: Board): number {
+  let target = clampAutoHeight(kind, measuredH);
+  if (!board || target <= frame.h) return target;
+  for (const next of growthObstacles(board)) {
+    if (next.y < frame.y + frame.h || next.x >= frame.x + frame.w || next.x + next.w <= frame.x) continue;
+    // Round down so the server's 4px snap cannot grow the card into the reserved space.
+    const room = Math.floor((next.y - frame.y - CARD_CHROME_PX - 8) / 4) * 4;
+    if (room < CARD_SIZE_POLICY[kind].minH) return frame.h;
+    target = Math.min(target, Math.max(frame.h, room));
+  }
+  return target;
+}
+
 /** The auto-fit height for a measured content height, or null when the card is fixed or already close enough. */
-export function autoFitTarget(card: Pick<Card, "kind" | "frame">, measuredH: number): number | null {
+export function autoFitTarget(card: Pick<Card, "kind" | "frame">, measuredH: number, board?: Board): number | null {
   if (!isAutoHeight(card) || measuredH <= 0) return null;
-  const target = clampAutoHeight(card.kind, measuredH);
+  const target = fitHeight(card, measuredH, board);
   return Math.abs(target - card.frame.h) < AUTOFIT_HYSTERESIS_PX ? null : target;
 }
 
@@ -77,7 +106,7 @@ export function lockResizedHeights(base: Board, next: Board, handle: RigHandle):
 }
 
 /** Double-click on the `s` / `n` handle: back to `auto`, snapped to the last measured content height when known. */
-export function fitToContent(card: Card, measuredH: number | undefined): Card {
-  const h = measuredH === undefined ? card.frame.h : clampAutoHeight(card.kind, measuredH);
+export function fitToContent(card: Card, measuredH: number | undefined, board?: Board): Card {
+  const h = measuredH === undefined ? card.frame.h : fitHeight(card, measuredH, board);
   return { ...card, frame: { ...card.frame, h, heightMode: "auto" } };
 }

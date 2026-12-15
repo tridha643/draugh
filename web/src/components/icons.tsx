@@ -2,6 +2,7 @@ import { memo, type ReactElement } from "react";
 
 const PATHS = {
   select: "M5 3.5 L5 15 L8.2 12 L10.4 16.5 L12.2 15.6 L10 11.2 L14.5 11 Z",
+  highlighter: "M4 13 L6 11 V9 L12.5 2.5 L17.5 7.5 L11 14 H9 L7 16 Z M6 9 L11 14 M3 18 H12",
   pen: "M4 16 L4.6 12.8 L13 4.4 a1.6 1.6 0 0 1 2.3 0 l0.3 0.3 a1.6 1.6 0 0 1 0 2.3 L7.2 15.4 Z M11.6 5.8 L14.2 8.4",
   arrow: "M4.5 15.5 L15.5 4.5 M9 4.5 L15.5 4.5 L15.5 11",
   note: "M4 4.5 h12 v8 h-5.5 L7 16 v-3.5 H4 Z",
@@ -55,6 +56,7 @@ const PATHS = {
   tree: "M3.5 5 h4 v3.5 h-4 Z M12.5 5 h4 v3.5 h-4 Z M12.5 12 h4 v3.5 h-4 Z M7.5 6.75 h5 M10 6.75 v7 h2.5",
   search: "M9 4.5 a4.5 4.5 0 1 0 0 9 a4.5 4.5 0 1 0 0 -9 M12.4 12.4 L16 16",
   share: "M10 12.5 V3.8 M6.8 7 L10 3.8 L13.2 7 M5 10.5 v5.5 h10 v-5.5",
+  upload: "M10 3.8 v8.6 M6.8 7 L10 3.8 L13.2 7 M4.5 15.8 h11",
   download: "M10 3.8 v8.6 M6.8 9.2 L10 12.4 L13.2 9.2 M4.5 15.8 h11",
   send: "M3.5 9.8 L16.5 4.2 L12.2 16.5 L9.8 11.4 Z M16.5 4.2 L9.8 11.4",
 } as const;

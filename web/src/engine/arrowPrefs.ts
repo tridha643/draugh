@@ -1,3 +1,4 @@
+import { STROKE_STYLES } from "../../../src/domain/geo";
 import type { ArrowStyle, Edge, InkShape, LineRouting } from "../types";
 import { isLineShape, setLineRouting } from "./rigging";
 
@@ -9,7 +10,6 @@ export interface ArrowPrefs {
 
 export const ARROW_PREFS_KEY = "desk.arrow.prefs";
 
-const STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
 const ROUTINGS: readonly LineRouting[] = ["straight", "curved", "elbow"];
 
 /** Parses stored prefs, dropping anything unrecognized. */
@@ -19,7 +19,7 @@ export function parseArrowPrefs(raw: string | null): ArrowPrefs {
     if (typeof v !== "object" || v === null) return {};
     const o = v as Record<string, unknown>;
     return {
-      ...(STYLES.includes(o.style as ArrowStyle) ? { style: o.style as ArrowStyle } : {}),
+      ...(STROKE_STYLES.includes(o.style as ArrowStyle) ? { style: o.style as ArrowStyle } : {}),
       ...(ROUTINGS.includes(o.routing as LineRouting) ? { routing: o.routing as LineRouting } : {}),
     };
   } catch {

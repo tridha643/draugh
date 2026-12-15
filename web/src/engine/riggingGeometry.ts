@@ -1,23 +1,30 @@
+import type { Outline } from "../../../src/domain/geo";
+import { geoPoints } from "./geo";
+import { growLabel, TEXT_ADVANCE } from "../../../src/domain/text-fonts";
 import type {
   ArrowStyle,
   Bounds,
   FillStyle,
   InkPoint,
   LineRouting,
+  LineStyle,
   Point,
   RoughKind,
-  TextFontFamily,
+  TextStyle,
 } from "../types";
-import { arrowHead } from "./bindings";
+import { waypointBounds } from "../../../src/domain/spline";
+import { cubicPath, markerPath, pathMidpoint, pathPoint, sampleCubic } from "./linePath";
 
 // ── structural types ────────────────────────────────────────────────────────
 // Structural subsets of `Card` and `InkShape`: every transform is generic over the caller's
 // concrete type and returns that same type.
 
 export type BoxHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
-export type RigHandle = BoxHandle | "rotate" | "start" | "end" | "mid";
-/** Line / arrow handles: the two endpoints plus the curve midpoint. */
-export type EndpointHandle = "start" | "end" | "mid";
+export type RigHandle = BoxHandle | "rotate" | EndpointHandle;
+export type EndpointHandle = "start" | "end" | "mid" | `waypoint-${number}`;
+export function isWaypoint(handle: RigHandle): handle is `waypoint-${number}` {
+  return handle.startsWith("waypoint-");
+}
 
 export const CORNER_HANDLES: readonly BoxHandle[] = ["nw", "ne", "se", "sw"];
 export const EDGE_HANDLES: readonly BoxHandle[] = ["n", "e", "s", "w"];
@@ -31,9 +38,9 @@ export interface RigStyle {
   readonly opacity?: number;
 }
 
-/** Toolbar style patch: `fillStyle` lands only on closed shapes and `fontFamily` only on text. */
-export interface RigStylePatch extends RigStyle {
-  readonly fontFamily?: TextFontFamily;
+export interface RigStylePatch extends RigStyle, TextStyle, Pick<LineStyle,"arrowheadStart"|"arrowheadEnd"> {
+  readonly highlighter?: boolean;
+  readonly label?: string;
 }
 
 interface RigShapeBase extends RigStyle {
@@ -44,11 +51,13 @@ interface RigShapeBase extends RigStyle {
 export type RigStrokeShape = RigShapeBase & {
   readonly kind: "stroke";
   readonly points: readonly InkPoint[];
+  readonly highlighter?: boolean;
   readonly size: number;
 };
 
-export type RigRoughShape = RigShapeBase & {
+export type RigRoughShape = RigShapeBase & LineStyle & TextStyle & {
   readonly kind: RoughKind;
+  readonly label?: string;
   readonly x1: number;
   readonly y1: number;
   readonly x2: number;
@@ -56,18 +65,17 @@ export type RigRoughShape = RigShapeBase & {
   /** Line / arrow only: quadratic Bezier control point. */
   readonly curve?: Point;
   readonly routing?: LineRouting;
-  /** Line / arrow only: absent means `sketchy`. */
+  /** Connectors default to sketchy. The additional geo shapes default to smooth. */
   readonly strokeStyle?: ArrowStyle;
 };
 
-export type RigTextShape = RigShapeBase & {
+export type RigTextShape = RigShapeBase & TextStyle & {
   readonly kind: "text";
   readonly x: number;
   readonly y: number;
   readonly text: string;
   readonly size: number;
-  /** Absent means `excalidraw`. */
-  readonly fontFamily?: TextFontFamily;
+
 };
 
 export type RigShape = RigStrokeShape | RigRoughShape | RigTextShape;
@@ -103,8 +111,6 @@ const TAU = Math.PI * 2;
 const CURVE_SAMPLES = 24;
 /** Most probes a swept ellipse test samples; a probe this long already spans the whole screen. */
 const MAX_SWEEP_SAMPLES = 256;
-/** Average glyph advance per em by typeface, so selection boxes hug Excalifont, sans, and mono text alike. */
-const TEXT_ADVANCE: Record<TextFontFamily, number> = { excalidraw: 0.5, sans: 0.5, mono: 0.6 };
 const TEXT_LEADING = 1.25;
 
 // ── small geometry & shape predicates ───────────────────────────────────────
@@ -157,27 +163,42 @@ export function snapAngle(radians: number, step = SNAP_ANGLE): number {
 
 export function isClosedShape(
   shape: RigShape,
-): shape is RigRoughShape & { kind: "rect" | "diamond" | "ellipse" } {
-  return shape.kind === "rect" || shape.kind === "diamond" || shape.kind === "ellipse";
+): shape is RigRoughShape & { kind: Outline } {
+  return "x1" in shape && !isLineShape(shape);
+}
+
+export function strokeStyleOf(shape: RigRoughShape): ArrowStyle {
+  if (shape.strokeStyle) return shape.strokeStyle;
+  return isLineShape(shape) || shape.kind === "rect" || shape.kind === "diamond" || shape.kind === "ellipse" ? "sketchy" : "smooth";
 }
 
 export function isLineShape(shape: RigShape): shape is RigLineShape {
   return shape.kind === "line" || shape.kind === "arrow";
 }
 
-/** A toolbar style patch over one shape: shared fields everywhere, `fillStyle` on closed shapes, `fontFamily` on text. */
+/** Apply only the fields supported by each member of a mixed selection. */
 export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch): S {
-  const { fillStyle, fontFamily, ...shared } = patch;
+  const { fillStyle, arrowheadStart, arrowheadEnd, highlighter, label, fontFamily, align, verticalAlign, labelColor, richText, autoSize, ...shared } = patch;
   const styled = { ...shape, ...shared };
-  if (fillStyle !== undefined && isClosedShape(styled)) return { ...styled, fillStyle };
-  if (fontFamily !== undefined && styled.kind === "text") return { ...styled, fontFamily };
-  return styled;
+  if (styled.kind === "stroke") return highlighter === undefined ? styled : { ...styled, highlighter };
+  const textStyle = Object.fromEntries(
+    Object.entries({ fontFamily, align, verticalAlign, labelColor, richText, autoSize }).filter(([, v]) => v !== undefined),
+  );
+  if (styled.kind === "text") return { ...styled, ...textStyle };
+  const rough: RigRoughShape = styled;
+  const updated = {
+    ...rough,
+    ...((rough.label || label !== undefined) && textStyle),
+    ...(label !== undefined && { label }),
+  };
+  if (isLineShape(rough)) return { ...styled, ...updated, ...(arrowheadStart && { arrowheadStart }), ...(arrowheadEnd && { arrowheadEnd }) };
+  return { ...styled, ...growLabel({ ...updated, ...(fillStyle && { fillStyle }) }) };
 }
 
 /** A closed shape counts as filled when its fill style is anything but "none". */
 export function isFilled(shape: RigShape): boolean {
   if (shape.kind === "stroke" || shape.kind === "text") return false;
-  return shape.fillStyle !== undefined && shape.fillStyle !== "none";
+  return (shape.fillStyle ?? (shape.kind === "note" ? "solid" : "none")) !== "none";
 }
 
 // ── line routing ────────────────────────────────────────────────────────────
@@ -185,13 +206,14 @@ export function isFilled(shape: RigShape): boolean {
 /** Effective routing: an explicit `routing` wins; a bare `curve` means curved. */
 export function lineRouting(shape: RigRoughShape): LineRouting {
   if (shape.routing === "elbow") return "elbow";
+  if (shape.waypoints?.length) return shape.spline === "cubic" || shape.routing === "curved" ? "curved" : "straight";
   if (shape.routing === "straight") return "straight";
   return shape.curve ? "curved" : "straight";
 }
 
 /** Unrotated quadratic control point of a curved line, or null when it is not curved. */
 export function curveControl(shape: RigRoughShape): Point | null {
-  return lineRouting(shape) === "curved" && shape.curve ? shape.curve : null;
+  return !shape.waypoints?.length && lineRouting(shape) === "curved" && shape.curve ? shape.curve : null;
 }
 
 /** Unrotated orthogonal route: horizontal, vertical through the x-midpoint, horizontal. */
@@ -207,52 +229,66 @@ export function elbowPoints(
   ];
 }
 
-/** Unrotated point the arrowhead's final tangent comes from: the last elbow corner, the curve control, or the start. */
-export function arrowTangentFrom(shape: RigRoughShape): Point {
-  const end = { x: shape.x2, y: shape.y2 };
-  if (lineRouting(shape) === "elbow") {
-    const points = elbowPoints(shape);
-    const lastCorner = points[2]!;
-    const overlapsEnd = lastCorner.x === end.x && lastCorner.y === end.y;
-    return overlapsEnd ? points[1]! : lastCorner;
+function lineKnots(shape: RigRoughShape): Point[] {
+  const knots = [{ x: shape.x1, y: shape.y1 }, ...(shape.waypoints ?? []), { x: shape.x2, y: shape.y2 }];
+  if (shape.routing !== "elbow") return knots;
+  const points = [knots[0]!];
+  for (let i = 1; i < knots.length; i++) {
+    const start = knots[i - 1]!;
+    const end = knots[i]!;
+    const midX = (start.x + end.x) / 2;
+    points.push({ x: midX, y: start.y }, { x: midX, y: end.y }, end);
   }
+  return points;
+}
+
+/** Skip repeated knots and collapsed elbow segments to find the first nonzero tangent. */
+export function arrowTangentFrom(shape: RigRoughShape, atStart = false): Point {
+  const tip = atStart ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 };
+  const different = (p: Point) => p.x !== tip.x || p.y !== tip.y;
   const control = curveControl(shape);
-  if (control && (control.x !== end.x || control.y !== end.y)) return control;
-  return { x: shape.x1, y: shape.y1 };
+  if (control && different(control)) return control;
+  const knots = lineKnots(shape);
+  return (atStart ? knots.find(different) : knots.findLast(different)) ?? tip;
 }
 
-/** Arrowhead barb length: 35% of the chord, capped at 18 world units. */
-export function arrowHeadLength(shape: RigRoughShape): number {
-  return Math.min(18, Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) * 0.35);
+/** Limit heads to 35% of their adjacent segment so short runs can carry two markers. */
+export function arrowHeadLength(shape: RigRoughShape, atStart = false): number {
+  const adjacent = shape.waypoints?.length ? arrowTangentFrom(shape, atStart) : { x: shape.x1, y: shape.y1 };
+  const tip = shape.waypoints?.length && atStart ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 };
+  return Math.min(18, Math.hypot(tip.x - adjacent.x, tip.y - adjacent.y) * 0.35);
 }
 
-/**
- * Crisp single-stroke `smooth` path data for a line or arrow: `M L` straight, `M Q` curved, `M H V H` elbow,
- * plus a vector chevron head for arrows (empty for plain lines).
- */
-export function smoothLinePaths(shape: RigLineShape): {
-  readonly shaft: string;
-  readonly head: string;
-} {
+/** Each terminal paints independently of the shaft so dashes never break a marker. */
+export function smoothLinePaths(shape: RigLineShape) {
   const routing = lineRouting(shape);
   const control = curveControl(shape);
-  const moveCmd = `M ${round2(shape.x1)} ${round2(shape.y1)}`;
-  let shaft = `${moveCmd} L ${round2(shape.x2)} ${round2(shape.y2)}`;
-  if (routing === "elbow") {
+  const start = { x: shape.x1, y: shape.y1 };
+  const end = { x: shape.x2, y: shape.y2 };
+  const moveCmd = "M " + pathPoint(start);
+  let shaft = moveCmd + " L " + pathPoint(end);
+  if (shape.waypoints?.length) {
+    const knots = lineKnots(shape);
+    shaft = routing === "curved" ? cubicPath(knots) : "M " + knots.map(pathPoint).join(" L ");
+  } else if (routing === "elbow") {
     const midX = round2((shape.x1 + shape.x2) / 2);
     shaft = `${moveCmd} H ${midX} V ${round2(shape.y2)} H ${round2(shape.x2)}`;
   } else if (control) {
-    shaft = `${moveCmd} Q ${round2(control.x)} ${round2(control.y)} ${round2(shape.x2)} ${round2(shape.y2)}`;
+    shaft = `${moveCmd} Q ${pathPoint(control)} ${pathPoint(end)}`;
   }
-  const head =
-    shape.kind === "arrow"
-      ? arrowHead({ x: shape.x2, y: shape.y2 }, arrowTangentFrom(shape), arrowHeadLength(shape))
-      : "";
-  return { shaft, head };
+  const endStyle = shape.arrowheadEnd ?? (shape.kind === "arrow" ? "arrow" : "none");
+  const head = endStyle === "none" ? "" : markerPath(endStyle, end, arrowTangentFrom(shape), arrowHeadLength(shape));
+  const tail = !shape.arrowheadStart || shape.arrowheadStart === "none" ? "" :
+    markerPath(shape.arrowheadStart, start, arrowTangentFrom(shape, true), arrowHeadLength(shape, true));
+  return { shaft, head, tail };
 }
 
 /** Unrotated polyline that traces the line as drawn: 2 points straight, 4 elbow, sampled Bezier curved. */
 export function linePolyline(shape: RigRoughShape): readonly Point[] {
+  if (shape.waypoints?.length) {
+    const knots = lineKnots(shape);
+    return lineRouting(shape) === "curved" ? sampleCubic(knots) : knots;
+  }
   if (lineRouting(shape) === "elbow") return elbowPoints(shape);
   const control = curveControl(shape);
   if (!control) {
@@ -275,7 +311,7 @@ export function linePolyline(shape: RigRoughShape): readonly Point[] {
 /** Point on the drawn line at its middle: `0.25·P0 + 0.5·C + 0.25·P2` when curved, the elbow's center, else the chord midpoint. Rotation applied. */
 export function lineMidpoint(shape: RigLineShape): Point {
   const control = curveControl(shape);
-  const midpoint: Point = control
+  const midpoint: Point = shape.waypoints?.length ? pathMidpoint(linePolyline(shape)) : control
     ? {
         x: 0.25 * shape.x1 + 0.5 * control.x + 0.25 * shape.x2,
         y: 0.25 * shape.y1 + 0.5 * control.y + 0.25 * shape.y2,
@@ -295,6 +331,9 @@ export function controlThrough(midpoint: Point, start: Point, end: Point): Point
 
 /** Switches a line's routing. Curved without a control point bows 20% of its length to the left of travel. */
 export function setLineRouting<S extends RigLineShape>(shape: S, routing: LineRouting): S {
+  if (shape.waypoints?.length) {
+    return { ...shape, curve: undefined, routing, spline: routing === "curved" ? "cubic" : "line" };
+  }
   if (routing === "straight" || routing === "elbow") {
     return { ...shape, curve: undefined, routing };
   }
@@ -461,7 +500,7 @@ export function hitTestInkSegment(
         localFrom,
         localTo,
         tolerance,
-        isFilled(shape),
+        isFilled(shape) || !!shape.label,
       );
     case "diamond":
       return hitPolygon(
@@ -470,12 +509,24 @@ export function hitTestInkSegment(
         localFrom,
         localTo,
         tolerance,
-        isFilled(shape),
+        isFilled(shape) || !!shape.label,
       );
     case "ellipse":
-      return hitEllipseAlong(bounds, localFrom, localTo, tolerance, isFilled(shape));
-    default:
+      return hitEllipseAlong(bounds, localFrom, localTo, tolerance, isFilled(shape) || !!shape.label);
+    case "line":
+    case "arrow":
       return hitPointPolyline(linePolyline(shape), localFrom, localTo, tolerance);
+    default: {
+      const points = geoPoints(shape.kind, bounds);
+      return hitPolygon(
+        points.map(([x]) => x),
+        points.map(([, y]) => y),
+        localFrom,
+        localTo,
+        tolerance,
+        isFilled(shape) || !!shape.label || shape.kind === "check-box" || shape.kind === "x-box",
+      );
+    }
   }
 }
 
@@ -571,6 +622,7 @@ function textBounds(shape: RigTextShape): Bounds {
 }
 
 function roughBounds(shape: RigRoughShape): Bounds {
+  if (isLineShape(shape) && shape.waypoints?.length) return waypointBounds(shape);
   const control = curveControl(shape);
   if (control) {
     const [x0, x1] = quadExtent(shape.x1, control.x, shape.x2);

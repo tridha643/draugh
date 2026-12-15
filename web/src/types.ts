@@ -1,3 +1,7 @@
+import type { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../src/domain/geo";
+import type { TextFontFamily } from "../../src/domain/text-fonts";
+export { TEXT_FONT_FAMILIES, type TextFontFamily } from "../../src/domain/text-fonts";
+
 export type Palette = "light" | "peach" | "black" | "night";
 export const PALETTES: readonly Palette[] = ["light", "peach", "black", "night"];
 
@@ -83,8 +87,7 @@ export interface Card {
   readonly srcdoc?: string;
 }
 
-/** `smooth` crisp vector stroke or `sketchy` hand-drawn `roughjs` stroke. */
-export type ArrowStyle = "smooth" | "sketchy";
+export type ArrowStyle = (typeof STROKE_STYLES)[number];
 
 export interface Edge {
   readonly id: string;
@@ -194,7 +197,37 @@ export interface SectionAnchor {
   readonly fitPadding?: number;
 }
 
-interface InkBase {
+export interface CanvasMembership {
+  readonly groupId?: string;
+  readonly parentId?: string;
+  readonly locked?: boolean;
+}
+export type Arrowhead = (typeof ARROWHEADS)[number];
+export type TextAlign = (typeof TEXT_ALIGNS)[number];
+export interface RichTextRun {
+  readonly text: string;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly underline?: boolean;
+  readonly strike?: boolean;
+  readonly code?: boolean;
+}
+export interface TextStyle {
+  readonly fontFamily?: TextFontFamily;
+  readonly richText?: readonly RichTextRun[];
+  readonly align?: TextAlign;
+  readonly verticalAlign?: TextAlign;
+  readonly labelColor?: string;
+  readonly autoSize?: boolean;
+}
+export interface LineStyle {
+  readonly arrowheadStart?: Arrowhead;
+  readonly arrowheadEnd?: Arrowhead;
+  readonly waypoints?: readonly Point[];
+  readonly spline?: "line" | "cubic";
+}
+
+interface InkBase extends CanvasMembership {
   readonly id: string;
   readonly seed: number;
   readonly markId?: string;
@@ -209,13 +242,13 @@ interface InkBase {
   readonly opacity?: number;
 }
 
-export type RoughKind = "rect" | "diamond" | "ellipse" | "line" | "arrow";
+export type RoughKind = (typeof ROUGH_KINDS)[number];
 
 /** The eight perimeter snap ports of a bindable item, clockwise from the top. */
 export const SNAP_ANCHORS = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
 export type SnapAnchor = (typeof SNAP_ANCHORS)[number];
 
-/** What a line or arrow endpoint is glued to: a card, a grouping frame, or a closed ink shape (`rect | diamond | ellipse`). */
+/** What a line or arrow endpoint is glued to: a card, a grouping frame, or a closed ink shape. */
 export type BindTargetKind = "card" | "shape" | "frame";
 export const BIND_TARGET_KINDS: readonly BindTargetKind[] = ["card", "shape", "frame"];
 
@@ -225,16 +258,14 @@ export interface ArrowBinding {
   readonly targetId: string;
   readonly anchor: SnapAnchor;
 }
-export type FillStyle = "none" | "hachure" | "cross-hatch" | "solid";
-/** Canvas text typeface (`fontFamily` on the wire); absent means `excalidraw`, the hand-drawn Excalifont. */
-export const TEXT_FONT_FAMILIES = ["excalidraw", "sans", "mono"] as const;
-export type TextFontFamily = (typeof TEXT_FONT_FAMILIES)[number];
+export type FillStyle = (typeof FILL_STYLES)[number];
 export type LineRouting = "straight" | "curved" | "elbow";
 
 export type InkShape =
-  | (InkBase & { readonly kind: "stroke"; readonly points: readonly InkPoint[]; readonly size: number })
-  | (InkBase & {
+  | (InkBase & { readonly kind: "stroke"; readonly points: readonly InkPoint[]; readonly size: number; readonly highlighter?: boolean })
+  | (InkBase & LineStyle & TextStyle & {
       readonly kind: RoughKind;
+      readonly label?: string;
       readonly x1: number;
       readonly y1: number;
       readonly x2: number;
@@ -244,24 +275,24 @@ export type InkShape =
       readonly curve?: Point;
       /** Line / arrow only: absent means straight, or curved when `curve` is set. */
       readonly routing?: LineRouting;
-      /** Line / arrow only: absent means `sketchy`. */
+      /** Connectors default to sketchy. The additional geo shapes default to smooth. */
       readonly strokeStyle?: ArrowStyle;
       /** Line / arrow only: the item `(x1, y1)` is glued to. */
       readonly startBinding?: ArrowBinding;
       /** Line / arrow only: the item `(x2, y2)` is glued to. */
       readonly endBinding?: ArrowBinding;
     })
-  | (InkBase & {
+  | (InkBase & TextStyle & {
       readonly kind: "text";
       readonly x: number;
       readonly y: number;
       readonly text: string;
       readonly size: number;
-      readonly fontFamily?: TextFontFamily;
     });
 
 /** Architectural grouping frame drawn under cards and ink. */
-export interface CanvasFrame {
+export interface CanvasFrame extends CanvasMembership {
+  readonly clip?: boolean;
   readonly id: string;
   readonly name: string;
   readonly x: number;
@@ -270,10 +301,10 @@ export interface CanvasFrame {
   readonly h: number;
 }
 
-export type AgentPrimitiveKind = "frame" | "rect" | "diamond" | "ellipse" | "line" | "arrow" | "text";
+export type AgentPrimitiveKind = (typeof PRIMITIVE_KINDS)[number];
 
 /** Agent-drawn canvas primitive from `canvas_draw`; lines run from (x, y) to (x + w, y + h). */
-export interface AgentPrimitive {
+export interface AgentPrimitive extends LineStyle, TextStyle {
   readonly id: string;
   readonly kind: AgentPrimitiveKind;
   readonly x: number;
@@ -281,10 +312,9 @@ export interface AgentPrimitive {
   readonly w: number;
   readonly h: number;
   readonly text?: string;
+  readonly strokeStyle?: ArrowStyle;
   readonly routing?: LineRouting;
   readonly fillStyle?: FillStyle;
-  /** Text primitives only; absent means `excalidraw`. */
-  readonly fontFamily?: TextFontFamily;
   readonly color: string;
 }
 
@@ -302,6 +332,7 @@ export interface Board {
 export type Tool =
   | "select"
   | "pen"
+  | "highlighter"
   | "arrow"
   | "note"
   | "hand"

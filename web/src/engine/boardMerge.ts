@@ -18,6 +18,9 @@ import type {
   Board,
   Bounds,
   CanvasFrame,
+  CanvasMembership,
+  LineStyle,
+  TextStyle,
   Card,
   Edge,
   Frame,
@@ -430,11 +433,27 @@ function sameEdge(left: Edge, right: Edge): boolean {
   );
 }
 
+function sameMembership(a: CanvasMembership, b: CanvasMembership) {
+  return a.groupId === b.groupId && a.parentId === b.parentId && a.locked === b.locked;
+}
+
+function sameLineStyle(a: LineStyle, b: LineStyle) {
+  return a.arrowheadStart === b.arrowheadStart && a.arrowheadEnd === b.arrowheadEnd && a.spline === b.spline &&
+    (a.waypoints === b.waypoints || JSON.stringify(a.waypoints) === JSON.stringify(b.waypoints));
+}
+
+function sameTextStyle(a: TextStyle, b: TextStyle) {
+  return a.fontFamily === b.fontFamily && a.align === b.align && a.verticalAlign === b.verticalAlign &&
+    a.autoSize === b.autoSize && a.labelColor === b.labelColor &&
+    (a.richText === b.richText || JSON.stringify(a.richText) === JSON.stringify(b.richText));
+}
+
 function sameCanvasFrame(left: CanvasFrame, right: CanvasFrame): boolean {
   return (
     left === right ||
     (left.id === right.id &&
       left.name === right.name &&
+      sameMembership(left, right) && left.clip === right.clip &&
       left.x === right.x &&
       left.y === right.y &&
       left.w === right.w &&
@@ -582,6 +601,7 @@ function sameInkShape(left: InkShape, right: InkShape): boolean {
     left.kind !== right.kind ||
     left.id !== right.id ||
     left.seed !== right.seed ||
+    !sameMembership(left, right) ||
     left.markId !== right.markId ||
     left.cardId !== right.cardId ||
     left.rotation !== right.rotation ||
@@ -593,7 +613,7 @@ function sameInkShape(left: InkShape, right: InkShape): boolean {
     return false;
   }
   if (left.kind === "stroke" && right.kind === "stroke") {
-    return left.size === right.size && sameInkPoints(left.points, right.points);
+    return left.highlighter === right.highlighter && left.size === right.size && sameInkPoints(left.points, right.points);
   }
   if (left.kind === "text" && right.kind === "text") {
     return (
@@ -601,7 +621,7 @@ function sameInkShape(left: InkShape, right: InkShape): boolean {
       left.y === right.y &&
       left.text === right.text &&
       left.size === right.size &&
-      left.fontFamily === right.fontFamily
+      sameTextStyle(left, right)
     );
   }
   if ("x1" in left && "x1" in right) {
@@ -610,6 +630,8 @@ function sameInkShape(left: InkShape, right: InkShape): boolean {
       left.y1 === right.y1 &&
       left.x2 === right.x2 &&
       left.y2 === right.y2 &&
+      left.label === right.label &&
+      sameTextStyle(left, right) && sameLineStyle(left, right) &&
       left.fillStyle === right.fillStyle &&
       left.routing === right.routing &&
       left.strokeStyle === right.strokeStyle &&
@@ -632,8 +654,9 @@ function samePrimitive(left: AgentPrimitive, right: AgentPrimitive): boolean {
       left.h === right.h &&
       left.color === right.color &&
       left.text === right.text &&
+      left.strokeStyle === right.strokeStyle &&
       left.routing === right.routing &&
       left.fillStyle === right.fillStyle &&
-      left.fontFamily === right.fontFamily)
+      sameTextStyle(left, right) && sameLineStyle(left, right))
   );
 }

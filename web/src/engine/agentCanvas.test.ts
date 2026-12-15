@@ -48,7 +48,7 @@ describe("boardSync agent canvas wire", () => {
     const { board } = normalizeBoard({
       primitives: [
         { id: "p1", kind: "ellipse", x: 1, y: 2, w: 3, h: 4, color: "javascript:x", routing: "zigzag", fillStyle: "solid", text: "t" },
-        { id: "p2", kind: "star" },
+        { id: "p2", kind: "unknown-shape" },
         null,
       ],
     });

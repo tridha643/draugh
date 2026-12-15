@@ -525,6 +525,7 @@ function resolveDockHint(
 ): string | null {
   if (inspectId !== null) return INSPECT_HINT;
   if (engaged !== null) return ENGAGED_HINT;
+  if (rigActive?.startsWith("waypoint-")) return "Alt-drag to add a point · Double-click to remove";
   if (rigActive !== null) return RIG_HINTS[rigActive] ?? RESIZE_HINT;
   return TOOL_HINTS[tool] ?? null;
 }

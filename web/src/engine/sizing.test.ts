@@ -56,6 +56,35 @@ describe("autoFitTarget", () => {
     expect(autoFitTarget(card("a", { heightMode: "fixed" }), 400)).toBeNull();
     expect(autoFitTarget(card("a"), 0)).toBeNull();
   });
+
+  it("fits above the nearest lower card including its title and keeps excess content scrollable", () => {
+    const above = card("a", { x: -100, y: -50 });
+    const cards = [above, card("far", { y: 590 }), card("near", { x: 459, y: 373.5 })];
+    const h = autoFitTarget(above, 700, board(cards));
+    expect(h).toBe(380);
+    expect(isOverflowing(h!, 700)).toBe(true);
+    expect(autoFitTarget(card("a", { ...above.frame, h: 380 }), 700, board(cards))).toBeNull();
+    expect(autoFitTarget(above, 150, board(cards))).toBe(152);
+  });
+
+  it("keeps frames, rotated drawings and temporary overlays clear while bound arrows follow growth", () => {
+    const a = card("a");
+    const layout = board([a]);
+    const box = { id: "diagram", x: 0, y: 520, w: 300, h: 80 };
+    expect(autoFitTarget(a, 800, { ...layout, frames: [{ ...box, name: "Map" }] })).toBe(476);
+    expect(autoFitTarget(a, 800, { ...layout, primitives: [{ ...box, kind: "rect", color: "#123456" }] })).toBe(476);
+    const rect = { id: "box", seed: 1, kind: "rect" as const, x1: 0, y1: 520, x2: 300, y2: 600 };
+    expect(autoFitTarget(a, 800, { ...layout, ink: [{ ...rect, rotation: Math.PI / 2 }] })).toBe(368);
+    expect(autoFitTarget(a, 800, { ...layout, ink: [{ ...rect, kind: "arrow", y1: 200, startBinding: { targetKind: "card", targetId: "a", anchor: "s" } }] })).toBe(800);
+  });
+
+  it("leaves existing overlaps and edge-adjacent columns alone, without shrinking to create a gap", () => {
+    const above = card("a");
+    const beside = [card("left", { x: -560, y: 260 }), card("right", { x: 560, y: 260 })];
+    expect(autoFitTarget(above, 600, board([...beside, card("overlaid", { y: 190 })]))).toBe(600);
+    expect(autoFitTarget(above, 600, board([card("touching", { y: 200 })]))).toBeNull();
+    expect(autoFitTarget(card("tiny", { h: 84 }), 600, board([card("below", { y: 168 })]))).toBeNull();
+  });
 });
 
 describe("isOverflowing", () => {
@@ -93,5 +122,7 @@ describe("fitToContent", () => {
     const fixed = card("a", { h: 700, heightMode: "fixed" });
     expect(fitToContent(fixed, 301).frame).toEqual({ ...fixed.frame, h: 304, heightMode: "auto" });
     expect(fitToContent(fixed, undefined).frame).toEqual({ ...fixed.frame, heightMode: "auto" });
+    const short = card("b", { heightMode: "fixed" });
+    expect(fitToContent(short, 800, board([short, card("next", { y: 520 })])).frame).toEqual({ ...short.frame, h: 476, heightMode: "auto" });
   });
 });

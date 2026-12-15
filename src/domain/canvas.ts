@@ -1,4 +1,7 @@
+import { waypointBounds } from "./spline.ts";
+import { portReach, type Outline } from "./geo.ts";
 import type { ArrowBinding, CanvasFrame, CanvasShape, CardRecord, Point, SnapAnchor } from "./board.ts";
+import { TEXT_ADVANCE } from "./text-fonts.ts";
 
 /**
  * Server-side twin of the web canvas geometry (`web/src/engine/rigging.ts` bounds and `web/src/engine/snap.ts`
@@ -18,9 +21,8 @@ type StrokeShape = Extract<CanvasShape, { kind: "stroke" }>;
 type TextShape = Extract<CanvasShape, { kind: "text" }>;
 type RoughShape = Extract<CanvasShape, { x1: number }>;
 type LineShape = RoughShape & { readonly kind: "line" | "arrow" };
-type ClosedShape = RoughShape & { readonly kind: "rect" | "diamond" | "ellipse" };
+type ClosedShape = RoughShape & { readonly kind: Outline };
 
-const TEXT_ADVANCE = 0.5;
 const TEXT_LEADING = 1.25;
 
 const boundsCenter = (b: Bounds): Point => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
@@ -45,15 +47,14 @@ export const pointsBounds = (points: ReadonlyArray<readonly [number, number]>): 
 
 const strokeBounds = (s: StrokeShape): Bounds => pointsBounds(s.points.map(([x, y]) => [x, y] as const));
 
-/** Width and height of `text` at `size`: `size * 0.5` per character and `size * 1.25` per line. */
-export const textExtent = (text: string, size: number): Size => {
+export const textExtent = (text: string, size: number, font: TextShape["fontFamily"] = "excalidraw"): Size => {
   const lines = text.split("\n");
   const longest = Math.max(...lines.map((l) => l.length));
-  return { w: longest * size * TEXT_ADVANCE, h: size * TEXT_LEADING * lines.length };
+  return { w: longest * size * TEXT_ADVANCE[font], h: size * TEXT_LEADING * lines.length };
 };
 
 /** Text box with its baseline at `y`. */
-const textBounds = (s: TextShape): Bounds => ({ x: s.x, y: s.y - s.size, ...textExtent(s.text, s.size) });
+const textBounds = (s: TextShape): Bounds => ({ x: s.x, y: s.y - s.size, ...textExtent(s.text, s.size, s.fontFamily) });
 
 /** Control point of a curved line: a bare `curve` means curved unless `routing` says straight or elbow. */
 const curveControl = (s: RoughShape): Point | null =>
@@ -67,6 +68,7 @@ const quadExtent = (a: number, c: number, b: number): readonly [number, number, 
 };
 
 const roughBounds = (s: RoughShape): Bounds => {
+  if (isLine(s) && s.waypoints?.length) return waypointBounds(s);
   const c = curveControl(s);
   if (c === null) {
     return pointsBounds([
@@ -91,10 +93,7 @@ export const shapeBounds = (s: CanvasShape): Bounds => {
 };
 
 const isLine = (s: CanvasShape): s is LineShape => s.kind === "line" || s.kind === "arrow";
-const isClosed = (s: CanvasShape): s is ClosedShape =>
-  s.kind === "rect" || s.kind === "diamond" || s.kind === "ellipse";
-
-type Outline = "rect" | "diamond" | "ellipse";
+const isClosed = (s: CanvasShape): s is ClosedShape => "x1" in s && !isLine(s);
 
 /** Anything a line endpoint can glue to; `bounds` is unrotated. */
 interface SnapTarget {
@@ -115,13 +114,10 @@ const ANCHOR_DIR = {
   nw: { x: -1, y: -1 },
 } satisfies Record<SnapAnchor, Point>;
 
-/** Diagonal ports sit on the outline: box corners, the 45° point of an ellipse, the midpoint of a diamond side. */
-const DIAGONAL_REACH = { rect: 1, ellipse: Math.SQRT1_2, diamond: 0.5 } satisfies Record<Outline, number>;
-
 /** World point of one perimeter port, honoring the target's rotation. */
 const portPoint = (t: SnapTarget, anchor: SnapAnchor): Point => {
   const dir = ANCHOR_DIR[anchor];
-  const reach = dir.x !== 0 && dir.y !== 0 ? DIAGONAL_REACH[t.outline] : 1;
+  const reach = portReach(t.outline, dir);
   const c = boundsCenter(t.bounds);
   return rotatePoint(
     { x: c.x + (dir.x * reach * t.bounds.w) / 2, y: c.y + (dir.y * reach * t.bounds.h) / 2 },
@@ -163,7 +159,16 @@ const unrotated = (s: LineShape): LineShape => {
   const a = rotatePoint({ x: s.x1, y: s.y1 }, c, rot);
   const b = rotatePoint({ x: s.x2, y: s.y2 }, c, rot);
   const curve = s.curve === undefined ? {} : { curve: rotatePoint(s.curve, c, rot) };
-  return { ...s, x1: a.x, y1: a.y, x2: b.x, y2: b.y, rotation: 0, ...curve };
+  return {
+    ...s,
+    x1: a.x,
+    y1: a.y,
+    x2: b.x,
+    y2: b.y,
+    rotation: 0,
+    ...curve,
+    ...(s.waypoints && { waypoints: s.waypoints.map((p) => rotatePoint(p, c, rot)) }),
+  };
 };
 
 interface EndState {
@@ -194,6 +199,7 @@ const followLine = (line: LineShape, resolve: TargetResolver): LineShape => {
     x2: b.point.x,
     y2: b.point.y,
     ...(base.curve === undefined ? {} : { curve: { x: base.curve.x + shift.x, y: base.curve.y + shift.y } }),
+    ...(base.waypoints && { waypoints: base.waypoints.map((p) => ({ x: p.x + shift.x, y: p.y + shift.y })) }),
     ...(a.binding === undefined ? {} : { startBinding: a.binding }),
     ...(b.binding === undefined ? {} : { endBinding: b.binding }),
   };

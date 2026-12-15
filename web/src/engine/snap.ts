@@ -1,11 +1,10 @@
+import { portReach, type Outline } from "../../../src/domain/geo";
 import type { ArrowBinding, BindTargetKind, Board, Bounds, InkShape, Point, SnapAnchor } from "../types";
 import { SNAP_ANCHORS } from "../types";
 import { boundsCenter, isClosedShape, lineEndpoints, moveEndpoint, rotatePoint, shapeBounds } from "./rigging";
 
 /** Magnetic reach around a target's outline, in screen px (divide by zoom for world units). */
 export const SNAP_RADIUS_PX = 28;
-
-type Outline = "rect" | "diamond" | "ellipse";
 
 /** Anything a line or arrow endpoint can glue to, in world space; `bounds` is unrotated. */
 export interface SnapTarget {
@@ -41,9 +40,6 @@ const ANCHOR_DIR: Readonly<Record<SnapAnchor, Point>> = {
   nw: { x: -1, y: -1 },
 };
 
-/** Diagonal ports sit on the outline: box corners, the 45° point of an ellipse, the midpoint of a diamond side. */
-const DIAGONAL_REACH: Readonly<Record<Outline, number>> = { rect: 1, ellipse: Math.SQRT1_2, diamond: 0.5 };
-
 export const targetKey = (kind: BindTargetKind, id: string): string => `${kind}:${id}`;
 const keyOf = (t: Pick<SnapTarget, "kind" | "id">): string => targetKey(t.kind, t.id);
 const bindingKey = (b: ArrowBinding): string => targetKey(b.targetKind, b.targetId);
@@ -51,7 +47,7 @@ const bindingKey = (b: ArrowBinding): string => targetKey(b.targetKind, b.target
 /** World point of one perimeter port, honoring the target's rotation. */
 export function portPoint(t: SnapTarget, anchor: SnapAnchor): Point {
   const dir = ANCHOR_DIR[anchor];
-  const reach = dir.x !== 0 && dir.y !== 0 ? DIAGONAL_REACH[t.outline] : 1;
+  const reach = portReach(t.outline, dir);
   const c = boundsCenter(t.bounds);
   const p = { x: c.x + (dir.x * reach * t.bounds.w) / 2, y: c.y + (dir.y * reach * t.bounds.h) / 2 };
   return rotatePoint(p, c, t.rotation);
@@ -283,6 +279,7 @@ function followLineLookup(s: LineInk, getTarget: TargetGetter): LineInk {
     y1: a.point.y,
     x2: b.point.x,
     y2: b.point.y,
+    ...(baked.waypoints ? { waypoints: baked.waypoints.map(({ x, y }) => ({ x: x + shift.x, y: y + shift.y })) } : {}),
     ...(baked.curve ? { curve: { x: baked.curve.x + shift.x, y: baked.curve.y + shift.y } } : {}),
     ...(a.binding ? { startBinding: a.binding } : {}),
     ...(b.binding ? { endBinding: b.binding } : {}),

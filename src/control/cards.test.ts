@@ -13,7 +13,7 @@ import {
   makeMark,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
-import { baseVersionOf, forkCardId, type CardRecord, type MarkRecord } from "../domain/board.ts";
+import { baseVersionOf, forkCardId } from "../domain/board.ts";
 import { MAX_CARD_BYTES, PART_TEXT_CAP } from "../domain/limits.ts";
 import { toApiErrorEnvelope } from "../ports/errors.ts";
 import { GitBoardStore } from "../ports/git-store.ts";
@@ -33,12 +33,7 @@ import {
   writeCard,
 } from "./cards.ts";
 
-interface Seed {
-  readonly cards?: ReadonlyArray<CardRecord>;
-  readonly marks?: ReadonlyArray<MarkRecord>;
-}
-
-const harness = (seed: Seed = {}) => {
+const harness = (seed: Parameters<typeof makeFakeGitStore>[0] = {}) => {
   const git = makeFakeGitStore(seed);
   const bus = makeFakeEventBus();
   const capture = makeFakeCapture();
@@ -195,6 +190,33 @@ describe("control/cards writeCard", () => {
     const before = await run(git.shape.getCard(cid("doc")));
     const view = await run(writeCard(cid("doc"), put("v2", { baseVersion: before?.baseVersion ?? null }), agentCaller));
     expect(view.frame).toEqual(before?.frame);
+  });
+
+  it("places the first card outside a drawing frame and honors an explicit position inside it", async () => {
+    const { run } = harness({
+      canvasFrames: [{ id: "map", name: "Map", x: 0, y: -20, w: 850, h: 560 }],
+      canvasShapes: [{ id: "box", kind: "rect", seed: 1, x1: 80, y1: 105, x2: 260, y2: 185 }],
+    });
+    const root = await run(writeCard(cid("decision"), put("Wait"), agentCaller));
+    expect(root.frame).toMatchObject({ x: 970, y: -20 });
+    const frame = { x: 10, y: 200 };
+    const inset = await run(writeCard(cid("inset"), put("Inside", { frame }), agentCaller));
+    expect(inset.frame).toMatchObject(frame);
+  });
+
+  it("keeps branches and forks in the child column below unframed ink and agent primitives", async () => {
+    const { run } = harness({
+      cards: [makeCard("root")],
+      canvasShapes: [{ id: "box", kind: "rect", seed: 1, x1: 880, y1: 210, x2: 780, y2: 20 }],
+      agentPrimitives: [
+        { id: "p", kind: "arrow", x: 1550, y: 500, w: -340, h: -120, author: agentCaller.instance, color: "#2f3cff" },
+      ],
+    });
+    const edges = [{ from: cid("root"), to: cid("child") }];
+    const child = await run(writeCard(cid("child"), put("Evidence", { edges }), agentCaller));
+    expect(child.frame).toMatchObject({ x: 760, y: 620 });
+    const fork = await run(forkCard({ sourceId: cid("root"), idempotencyKey: "fork" }, agentCaller));
+    expect(fork.frame).toMatchObject({ x: 760, y: 880 });
   });
 
   it("rejects non-tree edges on writeCard and placeCard while allowing reparenting", async () => {
@@ -498,6 +520,15 @@ describe("control/cards revertCard", () => {
 });
 
 describe("control/cards sendTestCard", () => {
+  it("leaves the drawing visible when sending the welcome card", async () => {
+    const { run } = harness({
+      canvasShapes: [{ id: "r", kind: "rect", seed: 1, x1: 0, y1: 0, x2: 40, y2: 640, rotation: Math.atan2(-4, -3) }],
+    });
+    const { frame } = await run(sendTestCard(agentCaller));
+    expect(frame.x).toBeCloseTo(408);
+    expect(frame.y).toBeCloseTo(112);
+  });
+
   it("ships a welcome card using the Sideshow semantic theme tokens", () => {
     expect(WELCOME_CARD_HTML).toContain("var(--color-text-primary)");
     expect(WELCOME_CARD_HTML).toContain("var(--color-background-secondary)");

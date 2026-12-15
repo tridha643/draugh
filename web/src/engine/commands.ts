@@ -1,5 +1,5 @@
 /** Quick Switcher sections, in the order an empty query lists them. */
-export type CommandGroup = "Actions" | "Cards" | "Frames" | "Boards" | "Palette";
+export type CommandGroup = "Linked cards" | "Actions" | "Cards" | "Frames" | "Boards" | "Palette";
 
 export interface Command {
   readonly id: string;
@@ -85,7 +85,8 @@ export interface CommandContext {
   readonly readonly: boolean;
   /** `⌘` or `Ctrl`, for the shortcut hints. */
   readonly mod: string;
-  readonly cards: readonly { readonly id: string; readonly title: string; readonly kind: string }[];
+  readonly activeCardId?: string | null;
+  readonly cards: readonly { readonly id: string; readonly title: string; readonly kind: string; readonly parentId?: string | null }[];
   /** Excalidraw canvas layer frames to jump to, in reading order. */
   readonly frames?: readonly { readonly id: string; readonly name: string }[];
   /** Every board in the sidebar, or null when there is no workspace to switch within. */
@@ -108,7 +109,23 @@ export function boardCommands(ctx: CommandContext): Command[] {
   });
   const editing = !ctx.readonly;
   const workspace = editing && ctx.boards !== null;
+  const active = ctx.cards.find((c) => c.id === ctx.activeCardId);
+  const linked: Command[] = [];
+  const cards: Command[] = [];
+  for (const card of ctx.cards) {
+    const relation = active && (card.id === active.parentId ? "Parent" : card.parentId === active.id ? "Child" : null);
+    const hint = relation ? `${relation} · ${card.kind}` : card.kind;
+    (relation ? linked : cards).push({
+      id: `card:${card.id}`,
+      group: relation ? "Linked cards" : "Cards",
+      title: card.title || card.id,
+      keywords: `${hint} ${card.id}`,
+      hint,
+      run: () => ctx.run({ kind: "card", id: card.id }),
+    });
+  }
   return [
+    ...linked,
     action("fit", "Zoom to fit", "fit all overview", "⇧1"),
     action("zoom-reset", "Zoom to 100%", "reset actual size", `${ctx.mod} 0`),
     action("search", "Find a card", "search filter", "/"),
@@ -121,7 +138,7 @@ export function boardCommands(ctx: CommandContext): Command[] {
         ]
       : []),
     ...(workspace ? [action("feed", "Activity feed", "inbox unread updates"), action("sidebar", "Show or hide the sidebar", "boards projects", `${ctx.mod} B`)] : []),
-    ...ctx.cards.map((c): Command => ({ id: `card:${c.id}`, group: "Cards", title: c.title || c.id, keywords: `${c.kind} ${c.id}`, hint: c.kind, run: () => ctx.run({ kind: "card", id: c.id }) })),
+    ...cards,
     ...(ctx.frames ?? []).map(
       (f): Command => ({ id: `frame:${f.id}`, group: "Frames", title: f.name || f.id, keywords: `frame excalidraw layer ${f.id}`, hint: "frame", run: () => ctx.run({ kind: "frame", id: f.id }) }),
     ),

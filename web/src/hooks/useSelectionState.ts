@@ -1,3 +1,4 @@
+import { changeStructure, editableInk, relinkCopies, type StructureAction } from "../engine/structure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { edgeLookFromPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
 import { deleteFrame, deleteInk, renameFrame } from "../engine/interaction";
@@ -87,6 +88,7 @@ export interface SelectionController {
   readonly onEdgeLook: (patch: Partial<Pick<Edge, "style" | "routing" | "color">>) => void;
   readonly nudge: (dx: number, dy: number) => void;
   readonly duplicateSelection: () => boolean;
+  readonly onStructure: (action: StructureAction) => void;
   readonly selectAll: () => void;
   readonly onRenameFrame: (id: string, name: string) => void;
   readonly onDeleteFrame: (id: string) => void;
@@ -305,7 +307,9 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
       const { selection: cardIds, inkSelection: inkIds } = selectionRef.current;
       const boardState = stateRef.current;
       const present = boardState.present();
-      const next = transform(present, cardIds, inkIds);
+      const editable = editableInk(present, inkIds);
+      if (!editable.size && !cardIds.size) return;
+      const next = transform(present, cardIds, editable);
       if (next !== present) boardState.commitBoard(next);
     },
     [stateRef],
@@ -360,15 +364,16 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
 
   const onArrowStyle = useCallback(
     (strokeStyle: ArrowStyle) => {
-      rememberArrow({ style: strokeStyle });
+      const { inkSelection } = selectionRef.current;
+      if (stateRef.current.present().ink.some((s) => inkSelection.has(s.id) && isLineShape(s))) rememberArrow({ style: strokeStyle });
       commitRig((board, _cardIds, inkIds) => ({
         ...board,
         ink: board.ink.map((shape) =>
-          inkIds.has(shape.id) && isLineShape(shape) ? { ...shape, strokeStyle } : shape,
+          inkIds.has(shape.id) && "x1" in shape ? { ...shape, strokeStyle } : shape,
         ),
       }));
     },
-    [commitRig, rememberArrow],
+    [commitRig, rememberArrow, stateRef],
   );
 
   /** Commits a board where edge `edgeId` changed and persists the inbound edges of its target card. */
@@ -407,14 +412,24 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     [commitRig],
   );
 
+  const onStructure = useCallback((action: StructureAction) => {
+    const { inkSelection, selectedFrame } = selectionRef.current;
+    const state = stateRef.current;
+    const board = state.present();
+    const next = changeStructure(board, inkSelection, selectedFrame, action, () => newId("group"));
+    if (next !== board) state.commitBoard(next);
+  }, [stateRef]);
+
   const duplicateSelection = useCallback((): boolean => {
     const inkIds = selectionRef.current.inkSelection;
     if (inkIds.size === 0) return false;
     const boardState = stateRef.current;
     const present = boardState.present();
-    const duplicated = duplicateInkShapes(present.ink, inkIds, 16, () => newId("ink"), newSeed);
+    const selected = editableInk(present, inkIds);
+    const duplicated = duplicateInkShapes(present.ink, selected, 16, () => newId("ink"), newSeed);
     if (duplicated.newIds.length === 0) return false;
-    boardState.commitBoard({ ...present, ink: duplicated.shapes });
+    const ink = relinkCopies(duplicated.shapes, selected, duplicated.newIds, () => newId("group"));
+    boardState.commitBoard({ ...present, ink });
     setSelection(new Set());
     setInkSelection(new Set(duplicated.newIds));
     return true;
@@ -424,7 +439,7 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     const present = stateRef.current.present();
     const all: SelectAllSnapshot = {
       cards: new Set(present.cards.map((card) => card.id)),
-      ink: new Set(visibleInk(present).map((shape) => shape.id)),
+      ink: editableInk(present, new Set(visibleInk(present).map((shape) => shape.id))),
       notes: new Set(openNoteBoxes(present.marks, targetLookup(present)).map((note) => note.key)),
     };
     selectAllRef.current = all;
@@ -502,6 +517,7 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     onEdgeLook,
     nudge,
     duplicateSelection,
+    onStructure,
     selectAll,
     onRenameFrame,
     onDeleteFrame,

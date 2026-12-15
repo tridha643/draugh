@@ -1,3 +1,4 @@
+import { geoPoints } from "./geo";
 import type { Board, Bounds, InkShape } from "../types";
 import { diamondPoints, fillStyleOf } from "./interaction";
 import { intersects, selectionBounds, shapeBounds } from "./rigging";
@@ -31,14 +32,15 @@ export interface RegionMark {
 }
 
 /**
- * Mark ink knows rect / ellipse / line / arrow with a boolean hachure. Diamonds travel as their four rough
+ * Mark ink knows rect / ellipse / line / arrow with a boolean hachure. Other closed shapes travel as rough
  * edges and any fill style as hachure, so `/v1/marks/:id/crop.png` still shows them.
  */
 function toWireRoughs(s: RoughShape): WireRough[] {
-  if (s.kind !== "diamond") {
+  if (s.kind === "rect" || s.kind === "ellipse" || s.kind === "line" || s.kind === "arrow") {
     return [{ id: s.id, shape: s.kind, x: s.x1, y: s.y1, w: s.x2 - s.x1, h: s.y2 - s.y1, seed: Math.round(s.seed), hachure: fillStyleOf(s) !== "none" }];
   }
-  const pts = diamondPoints(shapeBounds(s));
+  const b = shapeBounds(s);
+  const pts = s.kind === "diamond" ? diamondPoints(b) : geoPoints(s.kind, b).map(([x, y]) => ({ x, y }));
   return pts.map((a, i) => {
     const b = pts[(i + 1) % pts.length] ?? a;
     return { id: `${s.id}-e${i}`, shape: "line", x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y, seed: Math.round(s.seed + i), hachure: false };
@@ -56,7 +58,7 @@ const wireInk = (ink: readonly InkShape[]): Pick<RegionMark, "strokes" | "shapes
   shapes: ink.flatMap((s) => (s.kind === "stroke" || s.kind === "text" ? [] : toWireRoughs(s))),
 });
 
-const inkLabels = (ink: readonly InkShape[]): string[] => ink.flatMap((s) => (s.kind === "text" ? [s.text] : []));
+const inkLabels = (ink: readonly InkShape[]): string[] => ink.flatMap((s) => (s.kind === "text" ? [s.text] : "label" in s && s.label ? [s.label] : []));
 
 export function regionMark(text: string, region: Bounds, cardId: string | null, ink: readonly InkShape[]): RegionMark {
   const labels = inkLabels(ink);

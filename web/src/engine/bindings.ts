@@ -1,4 +1,5 @@
 import rough from "roughjs";
+import { pathDash } from "./dashes";
 import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import type { Edge, Frame, MarkNoteData, Point } from "../types";
@@ -76,7 +77,11 @@ function handleLength(start: Point, end: Point, side: Side): number {
 
 /** Smooth single-stroke cubic bezier from one card boundary to another, leaving each side along its normal. */
 export function lineagePath(from: Frame, to: Frame): Connector {
-  const [sa, sb] = facingSides(from, to);
+  // Stay in the gutter between columns, even when the child sits several siblings down.
+  // Manually routed edges keep their original facing anchors.
+  let [sa, sb] = facingSides(from, to);
+  if (to.x >= from.x + from.w + MIN_HANDLE) [sa, sb] = ["right", "left"];
+  if (from.x >= to.x + to.w + MIN_HANDLE) [sa, sb] = ["left", "right"];
   const start = sideAnchor(from, sa);
   const end = sideAnchor(to, sb);
   const k = handleLength(start, end, sa);
@@ -258,6 +263,7 @@ export function edgeAt(frames: ReadonlyMap<string, Frame>, edges: readonly EdgeR
 // ── edge rendering: smooth vector or sketchy roughjs ────────────────────────
 
 export interface EdgePaths {
+  readonly dash?: number | string;
   readonly shaft: string;
   readonly head: string;
   readonly mid: Point;
@@ -392,7 +398,9 @@ export function edgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeL
     return cached;
   }
   edgeCacheMisses++;
-  const value = computeEdgePaths(from, to, edge, headSize);
+  const paths = computeEdgePaths(from, to, edge, headSize);
+  const dash = pathDash(edge.style, paths.shaft, (headSize * 1.5) / 7);
+  const value = edge.style === "none" ? { ...paths, shaft: "", head: "" } : dash ? { ...paths, dash } : paths;
   edgePathCache.set(key, value);
   if (edgePathCache.size > EDGE_PATH_CACHE_CAPACITY) {
     const oldest = edgePathCache.keys().next();

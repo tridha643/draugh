@@ -1,4 +1,4 @@
-import type { BoardState, MarkRecord, MarkTargetRef, SnapAnchor } from "./board.ts";
+import type { BoardState, CanvasShape, MarkRecord, MarkTargetRef, SnapAnchor } from "./board.ts";
 import { pointsBounds, shapeBounds, type Bounds, type Size } from "./canvas.ts";
 import { edgeTargetId } from "./mark-targets.ts";
 
@@ -38,6 +38,12 @@ type Scene = Pick<BoardState, "cards" | "edges" | "canvasShapes" | "canvasFrames
 
 const centerOf = (b: Bounds): readonly [number, number] => [b.x + b.w / 2, b.y + b.h / 2];
 
+const normalizedBounds = (b: Bounds): Bounds =>
+  pointsBounds([
+    [b.x, b.y],
+    [b.x + b.w, b.y + b.h],
+  ]);
+
 const edgeBounds = (scene: Scene, id: string): Bounds | undefined => {
   const edge = scene.edges.find((e) => edgeTargetId(e) === id);
   const from = scene.cards.find((c) => c.id === edge?.from);
@@ -54,12 +60,7 @@ const FINDERS = {
   },
   primitive: (scene, id) => {
     const p = scene.agentPrimitives.find((item) => item.id === id);
-    return p === undefined
-      ? undefined
-      : pointsBounds([
-          [p.x, p.y],
-          [p.x + p.w, p.y + p.h],
-        ]);
+    return p === undefined ? undefined : normalizedBounds(p);
   },
   edge: edgeBounds,
 } satisfies Record<MarkTargetRef["kind"], (scene: Scene, id: string) => Bounds | undefined>;
@@ -135,11 +136,31 @@ export const placeBeside = (target: Bounds, size: Size, obstacles: ReadonlyArray
 /** Gap between auto-placed cards; the design guide's layout uses the same gutter. */
 const CARD_GUTTER = 120;
 
+/** The web canvas rotates ink around the center of its unrotated box. */
+const rotatedShapeBounds = (shape: CanvasShape): Bounds => {
+  const box = shapeBounds(shape);
+  if (shape.rotation === undefined) return box;
+  const [cx, cy] = centerOf(box);
+  const cos = Math.abs(Math.cos(shape.rotation));
+  const sin = Math.abs(Math.sin(shape.rotation));
+  const w = box.w * cos + box.h * sin;
+  const h = box.w * sin + box.h * cos;
+  return { x: cx - w / 2, y: cy - h / 2, w, h };
+};
+
+/** Keep a new card clear of whole drawing frames, including their blank space, and unframed ink. */
+export const cardObstacles = (board: Scene): ReadonlyArray<Bounds> => [
+  ...board.cards.map((card) => card.frame),
+  ...board.canvasFrames.map(normalizedBounds),
+  ...board.canvasShapes.map(rotatedShapeBounds),
+  ...board.agentPrimitives.map(normalizedBounds),
+];
+
 /**
  * Where a new card of `size` lands when its writer omits `frame`. A child joins its parent's fan-out column, one
  * gutter right of the parent: level with the parent when that spot is clear, else below the column's earlier
- * cards. A root card (`parent` null) extends the top row one gutter right of every card. The first card sits at
- * the origin.
+ * cards or drawings. A root card (`parent` null) extends the top row one gutter right of all occupied bounds.
+ * An empty board starts at the origin.
  */
 export const autoCardOrigin = (frames: ReadonlyArray<Bounds>, parent: Bounds | null, size: Size) => {
   if (frames.length === 0) return { x: 0, y: 0 };
@@ -149,13 +170,15 @@ export const autoCardOrigin = (frames: ReadonlyArray<Bounds>, parent: Bounds | n
       y: Math.min(...frames.map((f) => f.y)),
     };
   }
-  const half = CARD_GUTTER / 2;
-  const spaced = frames.map((f) => grownBounds(f, half));
   const x = parent.x + parent.w + CARD_GUTTER;
-  const blockers = (y: number) => spaced.filter((o) => overlaps(o, grownBounds({ x, y, w: size.w, h: size.h }, half)));
+  // Walk the column once. Rechecking the same fractional edge after a jump can stall on rounding.
+  const column = frames
+    .filter((f) => x < f.x + f.w + CARD_GUTTER && f.x < x + size.w + CARD_GUTTER)
+    .sort((a, b) => a.y - b.y);
   let y = parent.y;
-  for (let hit = blockers(y); hit.length > 0; hit = blockers(y)) {
-    y = Math.max(...hit.map((o) => o.y + o.h)) + half;
+  for (const f of column) {
+    if (y + size.h + CARD_GUTTER <= f.y) break;
+    y = Math.max(y, f.y + f.h + CARD_GUTTER);
   }
   return { x, y };
 };

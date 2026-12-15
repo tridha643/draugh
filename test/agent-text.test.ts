@@ -57,6 +57,23 @@ describe("the skill has one canonical body", () => {
 });
 
 describe("docs and prompts name the live tool surface", () => {
+  it("gives the same visual guidance at each agent entry point", () => {
+    for (const text of [
+      SERVER_INSTRUCTIONS,
+      LLMS_TXT_CONTENT,
+      DESIGN_GUIDE_MARKDOWN,
+      read(SKILL),
+      read(PLUGIN_SKILL),
+      read("extensions/draugh.js"),
+    ]) {
+      expect(text).toContain("Start with one idea");
+      expect(text).toContain("Use one self-contained card for most questions");
+      expect(text).toContain("named frame");
+      expect(text).not.toContain("Lead with a visual for explanations");
+      expect(text).not.toContain("Start with one self-contained card");
+    }
+  });
+
   it("README lists every MCP tool once and states the live count", () => {
     const readme = read("README.md");
     const table = readme.slice(readme.indexOf("| Group | Tools |"), readme.indexOf("Every write returns"));

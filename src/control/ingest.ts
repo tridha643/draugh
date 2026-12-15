@@ -1,6 +1,8 @@
 import { Effect, Schema } from "effect";
 import type { Caller, IngestXRequest } from "../domain/api.ts";
-import { CardId, isAllowedXUrl, parseTweetRef, type CardRecord, type Frame, type TweetRef } from "../domain/board.ts";
+import { CardId, isAllowedXUrl, parseTweetRef, type Frame, type TweetRef } from "../domain/board.ts";
+import type { Bounds } from "../domain/canvas.ts";
+import { cardObstacles } from "../domain/placement.ts";
 import { CARD_SIZE_POLICY } from "../domain/sizing.ts";
 import { cardWriteView } from "../domain/views.ts";
 import { CaptureService, type XSnapshotImage } from "../ports/capture.ts";
@@ -57,11 +59,11 @@ const sizeFor = (shot: XSnapshotImage | null): Pick<Frame, "w" | "h" | "heightMo
         heightMode: "fixed",
       };
 
-/** New cards land right of the rightmost card instead of stacking on the origin. */
-export const placeNewCard = (cards: ReadonlyArray<CardRecord>, shot: XSnapshotImage | null): Frame => {
+/** New posts land right of the rightmost card or drawing. */
+export const placeNewCard = (obstacles: ReadonlyArray<Bounds>, shot: XSnapshotImage | null): Frame => {
   const size = sizeFor(shot);
-  if (cards.length === 0) return { x: 60, y: 60, ...size, zIndex: 0 };
-  const maxRight = Math.max(...cards.map((card) => card.frame.x + card.frame.w));
+  if (obstacles.length === 0) return { x: 60, y: 60, ...size, zIndex: 0 };
+  const maxRight = Math.max(...obstacles.map((b) => b.x + b.w));
   return { x: maxRight + PLACE_GAP, y: 40, ...size, zIndex: 0 };
 };
 
@@ -92,7 +94,7 @@ const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequ
     title: cardTitle(post),
     content,
     baseVersion: current?.baseVersion ?? null,
-    frame: current === null ? placeNewCard(board.cards, shot) : undefined,
+    frame: current === null ? placeNewCard(cardObstacles(board), shot) : undefined,
     edges: undefined,
     message: `ingest ${post.url}`,
     author: caller.instance,

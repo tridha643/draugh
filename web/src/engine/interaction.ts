@@ -1,3 +1,4 @@
+import { descendants, editableInk, encloses, inside, locked, parentAt, parentState } from "./structure";
 import type { Board, Bounds, CanvasFrame, Card, FillStyle, Frame, InkShape, Point } from "../types";
 import {
   boundsCenter,
@@ -5,6 +6,7 @@ import {
   intersects,
   isClosedShape,
   rotatePoint,
+  rotatedShapeBounds,
   segmentToSegmentDistance,
   shapeBounds,
   translateShape,
@@ -274,7 +276,7 @@ export function diamondPoints(bounds: Bounds): [Point, Point, Point, Point] {
 }
 
 export function fillStyleOf(shape: RoughShape): FillStyle {
-  return shape.fillStyle ?? "none";
+  return shape.fillStyle ?? (shape.kind === "note" ? "solid" : "none");
 }
 
 /** Point inside the closed outline (rect, diamond via L1, ellipse via L2), in the shape's own unrotated frame. */
@@ -287,7 +289,8 @@ export function insideClosedShape(shape: InkShape, point: Point): boolean {
   const normY = Math.abs(local.y - center.y) / Math.max(1e-6, bounds.h / 2);
   if (shape.kind === "diamond") return normX + normY <= 1;
   if (shape.kind === "ellipse") return Math.hypot(normX, normY) <= 1;
-  return normX <= 1 && normY <= 1;
+  if (shape.kind === "rect") return normX <= 1 && normY <= 1;
+  return hitTestInkSegment({ ...shape, fillStyle: "solid" }, point, point, 0);
 }
 
 /** Point hit on the drawn shape (rotation, curves and elbows included); text only counts inside its box. */
@@ -301,7 +304,28 @@ export function frameEdgeAt(
   point: Point,
   tolerance: number,
 ): string | null {
-  return frames.findLast((frame) => isOnFrameEdge(frame, point, tolerance))?.id ?? null;
+  return frames.findLast((frame) => inside(parentState(frames, frame).clip, point) && isOnFrameEdge(frame, point, tolerance))?.id ?? null;
+}
+
+/** A fast eraser swipe can cross a clipped child with both samples outside the frame. */
+function visibleSegment(from: Point, to: Point, clip: Bounds): [Point, Point] | null {
+  if (clip.w <= 0 || clip.h <= 0) return null;
+  let start = 0;
+  let end = 1;
+  for (const axis of ["x", "y"] as const) {
+    const delta = to[axis] - from[axis];
+    const near = clip[axis] - from[axis];
+    const far = near + (axis === "x" ? clip.w : clip.h);
+    if (delta === 0) {
+      if (near > 0 || far < 0) return null;
+      continue;
+    }
+    start = Math.max(start, (delta > 0 ? near : far) / delta);
+    end = Math.min(end, (delta > 0 ? far : near) / delta);
+    if (start > end) return null;
+  }
+  const at = (t: number) => ({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t });
+  return [at(start), at(end)];
 }
 
 /** Erases every ink shape the pointer path touches, and the topmost frame whose outline or title it touches. */
@@ -309,15 +333,16 @@ export function eraseAt(board: Board, point: Point, radius: number, probe: InkPr
   const from = probe.from ?? point;
   const hitIds = new Set<string>();
   for (const shape of probe.visual ?? board.ink) {
+    const { clip, lock } = parentState(board.frames, shape);
+    if (shape.locked || lock) continue;
+    const segment = clip && visibleSegment(from, point, clip);
+    if (segment === null) continue;
     const tolerance = shape.kind === "text" ? 0 : radius;
-    if (hitTestInkSegment(shape, from, point, tolerance)) hitIds.add(shape.id);
+    if (hitTestInkSegment(shape, segment?.[0] ?? from, segment?.[1] ?? point, tolerance)) hitIds.add(shape.id);
   }
-  const ink = hitIds.size === 0 ? board.ink : board.ink.filter((shape) => !hitIds.has(shape.id));
+  const next = hitIds.size === 0 ? board : deleteInk(board, hitIds);
   const hitFrameId = frameEdgeAlong(board.frames, from, point, radius);
-  if (ink.length === board.ink.length && hitFrameId === null) return board;
-  const frames =
-    hitFrameId === null ? board.frames : board.frames.filter((frame) => frame.id !== hitFrameId);
-  return { ...board, ink, frames };
+  return hitFrameId === null ? next : deleteFrame(next, hitFrameId);
 }
 
 // ── bucket fill ─────────────────────────────────────────────────────────────
@@ -332,10 +357,10 @@ export function bucketFill(
   point: Point,
   visual: readonly InkShape[] = board.ink,
 ): Board {
-  const target = visual.findLast((shape) => isClosedShape(shape) && insideClosedShape(shape, point));
+  const target = visual.findLast((shape) => isClosedShape(shape) && inside(parentState(board.frames, shape).clip, point) && insideClosedShape(shape, point));
   const targetIndex = target ? board.ink.findIndex((shape) => shape.id === target.id) : -1;
   const shape = board.ink[targetIndex];
-  if (!shape || !isClosedShape(shape)) return board;
+  if (!shape || !isClosedShape(shape) || locked(board.frames, shape)) return board;
   const filledShape: InkShape = { ...shape, fillStyle: nextFillStyle(fillStyleOf(shape)) };
   return {
     ...board,
@@ -369,13 +394,17 @@ export function lassoSelect(board: Board, polygon: readonly Point[]): LassoHit {
       .filter((card) => pointInPolygon(boundsCenter(card.frame), polygon))
       .map((card) => card.id),
     ink: board.ink
-      .filter((shape) => pointInPolygon(boundsCenter(shapeBounds(shape)), polygon))
+      .filter((shape) => {
+        const center = boundsCenter(shapeBounds(shape));
+        return inside(parentState(board.frames, shape).clip, center) && pointInPolygon(center, polygon);
+      })
       .map((shape) => shape.id),
   };
 }
 
 export function deleteInk(board: Board, ids: ReadonlySet<string>): Board {
-  const ink = board.ink.filter((shape) => !ids.has(shape.id));
+  const selected = editableInk(board, ids);
+  const ink = board.ink.filter((shape) => !selected.has(shape.id));
   return ink.length === board.ink.length ? board : { ...board, ink };
 }
 
@@ -390,13 +419,21 @@ export function nextFrameName(frames: readonly CanvasFrame[]): string {
 }
 
 export function addFrame(board: Board, id: string, rect: Bounds): Board {
-  return { ...board, frames: [...board.frames, { id, name: nextFrameName(board.frames), ...rect }] };
+  const parentId = parentAt(board.frames, boundsCenter(rect), { enclose: rect });
+  const frame = { id, name: nextFrameName(board.frames), ...rect, ...(parentId ? { parentId } : {}) };
+  const adopt = (item: CanvasFrame | InkShape, box: Bounds) =>
+    item.parentId === parentId && !locked(board.frames, item) && encloses(rect, box);
+  const frames = board.frames.map((f) => adopt(f, f) ? { ...f, parentId: id } : f);
+  const ink = mapPreservingIdentity(board.ink, (s) =>
+    !s.cardId && adopt(s, rotatedShapeBounds(s)) ? { ...s, parentId: id } : s,
+  );
+  return { ...board, frames: [...frames, frame], ink };
 }
 
 export function renameFrame(board: Board, id: string, name: string): Board {
   const trimmed = name.trim();
   const existing = board.frames.find((frame) => frame.id === id);
-  if (!existing || !trimmed || trimmed === existing.name) return board;
+  if (!existing || locked(board.frames, existing) || !trimmed || trimmed === existing.name) return board;
   return {
     ...board,
     frames: board.frames.map((frame) => (frame.id === id ? { ...frame, name: trimmed } : frame)),
@@ -404,33 +441,46 @@ export function renameFrame(board: Board, id: string, name: string): Board {
 }
 
 export function deleteFrame(board: Board, id: string): Board {
-  const frames = board.frames.filter((frame) => frame.id !== id);
-  return frames.length === board.frames.length ? board : { ...board, frames };
-}
-
-/** Cards and ink grouped by a frame: their centers sit inside it. */
-export function frameContents(board: Board, frame: Bounds): LassoHit {
+  const frame = board.frames.find((f) => f.id === id);
+  if (!frame || locked(board.frames, frame)) return board;
+  const detach = <T extends InkShape | CanvasFrame>(item: T): T =>
+    item.parentId === id ? { ...item, parentId: frame.parentId } : item;
   return {
-    cards: board.cards
-      .filter((card) => containsPoint(frame, boundsCenter(card.frame)))
-      .map((card) => card.id),
-    ink: board.ink
-      .filter((shape) => containsPoint(frame, boundsCenter(shapeBounds(shape))))
-      .map((shape) => shape.id),
+    ...board,
+    frames: board.frames.filter((f) => f.id !== id).map(detach),
+    ink: mapPreservingIdentity(board.ink, detach),
   };
 }
 
-/** Move a frame together with every card and ink shape it groups. */
+/** Explicit parentage takes priority over the center test used by legacy boards. */
+export function frameContents(board: Board, frame: Bounds & { id?: string }, moving = frame.id ? descendants(board.frames, frame.id) : new Set<string>()): LassoHit {
+  const ids: string[] = [];
+  for (const shape of board.ink) {
+    const carried = shape.parentId
+      ? moving.has(shape.parentId)
+      : !shape.locked && containsPoint(frame, boundsCenter(shapeBounds(shape)));
+    if (carried) ids.push(shape.id);
+  }
+  return {
+    cards: board.cards.filter((card) => containsPoint(frame, boundsCenter(card.frame))).map((card) => card.id),
+    ink: ids,
+  };
+}
+
 export function moveFrame(board: Board, id: string, dx: number, dy: number): Board {
   const targetFrame = board.frames.find((frame) => frame.id === id);
-  if (!targetFrame || (dx === 0 && dy === 0)) return board;
-  const contents = frameContents(board, targetFrame);
+  if (!targetFrame || locked(board.frames, targetFrame) || (dx === 0 && dy === 0)) return board;
+  const moving = descendants(board.frames, id);
+  const contents = frameContents(board, targetFrame, moving);
   const groupedInkIds = new Set(contents.ink);
-  const withMovedCards = moveCards(board, new Set(contents.cards), dx, dy);
+  const moved = { ...targetFrame, x: targetFrame.x + dx, y: targetFrame.y + dy };
+  const parentId = parentAt(board.frames, boundsCenter(moved), { exclude: moving, enclose: moved });
   return {
-    ...withMovedCards,
+    ...moveCards(board, new Set(contents.cards), dx, dy),
     frames: board.frames.map((frame) =>
-      frame.id === id ? { ...frame, x: frame.x + dx, y: frame.y + dy } : frame,
+      moving.has(frame.id)
+        ? { ...frame, x: frame.x + dx, y: frame.y + dy, ...(frame.id === id && frame.parentId !== parentId ? { parentId } : {}) }
+        : frame,
     ),
     ink: board.ink.map((shape) => (groupedInkIds.has(shape.id) ? translateShape(shape, dx, dy) : shape)),
   };
@@ -632,14 +682,19 @@ function frameEdgeAlong(
 ): string | null {
   if (from.x === to.x && from.y === to.y) return frameEdgeAt(frames, to, tolerance);
   const hitFrame = frames.findLast((frame) => {
+    const clip = parentState(frames, frame).clip;
+    const segment = clip && visibleSegment(from, to, clip);
+    if (segment === null) return false;
+    const start = segment?.[0] ?? from;
+    const end = segment?.[1] ?? to;
     const xs = [frame.x, frame.x + frame.w, frame.x + frame.w, frame.x];
     const ys = [frame.y, frame.y, frame.y + frame.h, frame.y + frame.h];
     for (let i = 0, j = 3; i < 4; j = i++) {
-      if (segmentToSegmentDistance(from, to, xs[j]!, ys[j]!, xs[i]!, ys[i]!) <= tolerance) {
+      if (segmentToSegmentDistance(start, end, xs[j]!, ys[j]!, xs[i]!, ys[i]!) <= tolerance) {
         return true;
       }
     }
-    return isOnFrameEdge(frame, to, tolerance);
+    return inside(clip, to) && isOnFrameEdge(frame, to, tolerance);
   });
   return hitFrame?.id ?? null;
 }

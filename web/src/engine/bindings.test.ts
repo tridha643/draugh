@@ -59,6 +59,20 @@ describe("lineagePath handle clamp", () => {
 });
 
 describe("lineagePath", () => {
+  it("keeps a lower branch in the column gutter, clear of the first child", () => {
+    const upper = { x: 320, y: 0, w: 200, h: 300 };
+    const lower = { ...upper, y: 420 };
+    for (const [from, to] of [[a, lower], [lower, a]] as const) {
+      const path = edgeGeometry(from, to);
+      for (const point of path.samples) {
+        expect(point.x).toBeGreaterThanOrEqual(a.x + a.w);
+        expect(point.x).toBeLessThanOrEqual(upper.x);
+      }
+      expect(edgePaths(from, to, { id: "branch" }, 8).shaft).toBe(path.d);
+    }
+    expect(edgeGeometry(a, lower, { routing: "elbow" }).start).toEqual({ x: 100, y: 100 });
+  });
+
   it("connects facing sides horizontally", () => {
     expect(facingSides(a, right)).toEqual(["right", "left"]);
     const path = lineagePath(a, right);

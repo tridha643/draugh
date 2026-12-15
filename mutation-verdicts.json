@@ -130,6 +130,21 @@
       "review_key": "b817045e616c9d7d",
       "verdict": "equivalent",
       "note": "hit is an array, so its length is never negative and > 0 and != 0 agree."
+    },
+    {
+      "review_key": "cd9173653d2a56f6",
+      "verdict": "equivalent",
+      "note": "The start vertex of each closed polygon edge is the end of the previous edge. Excluding t = 0 gives the same reach for all 18 outlines and all eight port directions."
+    },
+    {
+      "review_key": "3cf0bed79c4e67a5",
+      "verdict": "equivalent",
+      "note": "The end vertex of each closed polygon edge is the start of the next edge. Excluding t = 1 gives the same reach for all 18 outlines and all eight port directions."
+    },
+    {
+      "review_key": "cc728c01325cfe06",
+      "verdict": "equivalent",
+      "note": "All 18 outlines strictly enclose their center. None of the eight port rays intersects an edge there, so the distance cannot equal zero."
     }
   ]
 }

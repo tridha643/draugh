@@ -1,4 +1,5 @@
 import { DESK_EVENT_TYPES } from "../../../src/domain/eventTypes";
+import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../../src/domain/geo";
 import { cappedStyles, isSafeMediaUrl, toRect } from "./bridge";
 import { isObj, type Loose } from "./loose";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, type NoteSize } from "./notes";
@@ -31,6 +32,9 @@ import type {
   Palette,
   Point,
   RoughKind,
+  RichTextRun,
+  TextStyle,
+  LineStyle,
   SectionAnchor,
   SnapAnchor,
   XMedia,
@@ -77,7 +81,6 @@ export const STREAM_EVENT_TYPES = [
   "board.palette",
 ];
 
-const ARROW_STYLES: readonly ArrowStyle[] = ["smooth", "sketchy"];
 const CARD_KINDS: readonly CardKind[] = [
   "html",
   "md",
@@ -94,18 +97,8 @@ const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addres
 const ACK_PRECEDENCE: readonly MarkStatus[] = ["seen", "working", "addressed"];
 const HEIGHT_MODES: readonly HeightMode[] = ["auto", "fixed"];
 const TARGET_KINDS: readonly MarkTargetKind[] = ["card", "shape", "frame", "edge", "primitive"];
-const PRIMITIVE_KINDS: readonly AgentPrimitiveKind[] = [
-  "frame",
-  "rect",
-  "diamond",
-  "ellipse",
-  "line",
-  "arrow",
-  "text",
-];
-const ROUGH_KINDS: readonly RoughKind[] = ["rect", "diamond", "ellipse", "line", "arrow"];
 const ROUTINGS: readonly LineRouting[] = ["straight", "curved", "elbow"];
-const FILL_STYLES: readonly FillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
+
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 export function isPalette(value: unknown): value is Palette {
@@ -326,13 +319,15 @@ export function toPrimitive(value: unknown): AgentPrimitive | null {
     h: readNumber(value.h, 0),
     color,
     ...(typeof value.text === "string" ? { text: value.text } : {}),
+    ...strokeStyleField(value.strokeStyle),
     ...(ROUTINGS.includes(value.routing as LineRouting)
       ? { routing: value.routing as LineRouting }
       : {}),
     ...(FILL_STYLES.includes(value.fillStyle as FillStyle)
       ? { fillStyle: value.fillStyle as FillStyle }
       : {}),
-    ...optionalFontFamily(value.fontFamily),
+    ...textStyle(value),
+    ...lineStyle(value),
   };
 }
 
@@ -350,7 +345,7 @@ export function toInkShape(value: unknown): InkShape | null {
   if (!isObj(value) || typeof value.id !== "string" || !value.id || !isFiniteNumber(value.seed)) {
     return null;
   }
-  const base = { id: value.id, seed: value.seed, ...inkExtras(value) };
+  const base = { id: value.id, seed: value.seed, ...inkExtras(value), ...membership(value) };
   if (
     value.kind === "stroke" &&
     Array.isArray(value.points) &&
@@ -360,6 +355,7 @@ export function toInkShape(value: unknown): InkShape | null {
     return {
       ...base,
       kind: "stroke",
+      ...(typeof value.highlighter === "boolean" ? { highlighter: value.highlighter } : {}),
       points: value.points.map(([x, y, pressure]) => [x, y, pressure] as const),
       size: value.size,
     };
@@ -378,7 +374,7 @@ export function toInkShape(value: unknown): InkShape | null {
       y: value.y,
       text: value.text,
       size: value.size,
-      ...optionalFontFamily(value.fontFamily),
+      ...textStyle(value),
     };
   }
   const { x1, y1, x2, y2 } = value;
@@ -395,7 +391,10 @@ export function toInkShape(value: unknown): InkShape | null {
     y1: y1 as number,
     x2: x2 as number,
     y2: y2 as number,
+    ...(typeof value.label === "string" ? { label: value.label } : {}),
     ...roughExtras(value),
+    ...textStyle(value),
+    ...lineStyle(value),
   };
 }
 
@@ -406,6 +405,8 @@ export function toCanvasFrame(value: unknown): CanvasFrame | null {
   return {
     id: value.id,
     name: value.name,
+    ...membership(value),
+    ...(typeof value.clip === "boolean" ? { clip: value.clip } : {}),
     x: x as number,
     y: y as number,
     w: w as number,
@@ -461,6 +462,42 @@ function optionalStringField<K extends string>(key: K, value: unknown): Partial<
 
 function optionalNumberField<K extends string>(key: K, value: unknown): Partial<Record<K, number>> {
   return isFiniteNumber(value) ? ({ [key]: value } as Record<K, number>) : {};
+}
+
+function membership(value: Loose) {
+  return {
+    ...(typeof value.groupId === "string" && value.groupId ? { groupId: value.groupId } : {}),
+    ...(typeof value.parentId === "string" && value.parentId ? { parentId: value.parentId } : {}),
+    ...(typeof value.locked === "boolean" ? { locked: value.locked } : {}),
+  };
+}
+
+function lineStyle(value: Loose): LineStyle {
+  const arrowheadStart = ARROWHEADS.find(h => h === value.arrowheadStart);
+  const arrowheadEnd = ARROWHEADS.find(h => h === value.arrowheadEnd);
+  return {
+    ...(arrowheadStart && { arrowheadStart }),
+    ...(arrowheadEnd && { arrowheadEnd }),
+    ...(value.spline === "line" || value.spline === "cubic" ? { spline: value.spline } : {}),
+    ...(Array.isArray(value.waypoints) && value.waypoints.every(isPoint) ? { waypoints: value.waypoints } : {}),
+  };
+}
+
+function isRun(r: unknown): r is RichTextRun {
+  return isObj(r) && typeof r.text === "string" && ["bold", "italic", "strike", "underline", "code"].every(k => r[k] === undefined || typeof r[k] === "boolean");
+}
+
+function textStyle(value: Loose): TextStyle {
+  const align = TEXT_ALIGNS.find(a => a === value.align);
+  const verticalAlign = TEXT_ALIGNS.find(a => a === value.verticalAlign);
+  return {
+    ...optionalFontFamily(value.fontFamily),
+    ...(align && { align }),
+    ...(verticalAlign && { verticalAlign }),
+    ...(typeof value.autoSize === "boolean" ? { autoSize: value.autoSize } : {}),
+    ...(typeof value.labelColor === "string" && HEX_COLOR.test(value.labelColor) ? { labelColor: value.labelColor } : {}),
+    ...(Array.isArray(value.richText) && value.richText.every(isRun) ? { richText: value.richText } : {}),
+  };
 }
 
 function optionalFontFamily(value: unknown) {
@@ -686,6 +723,11 @@ function toFillStyle(value: Loose): FillStyle | undefined {
   return value.fill === true ? "hachure" : undefined;
 }
 
+function strokeStyleField(value: unknown) {
+  const strokeStyle = STROKE_STYLES.find((style) => style === value);
+  return strokeStyle ? { strokeStyle } : {};
+}
+
 function roughExtras(value: Loose) {
   const fillStyle = toFillStyle(value);
   return {
@@ -694,9 +736,7 @@ function roughExtras(value: Loose) {
     ...(ROUTINGS.includes(value.routing as LineRouting)
       ? { routing: value.routing as LineRouting }
       : {}),
-    ...(ARROW_STYLES.includes(value.strokeStyle as ArrowStyle)
-      ? { strokeStyle: value.strokeStyle as ArrowStyle }
-      : {}),
+    ...strokeStyleField(value.strokeStyle),
     ...optionalBindingField("startBinding", value.startBinding),
     ...optionalBindingField("endBinding", value.endBinding),
   };
@@ -730,7 +770,7 @@ function edgeLook(
 ): Pick<Edge, "style" | "routing" | "color" | "bend"> {
   const rawBend = isObj(rawEdge.bend) ? rawEdge.bend : null;
   return {
-    ...(ARROW_STYLES.includes(rawEdge.style as ArrowStyle)
+    ...(STROKE_STYLES.includes(rawEdge.style as ArrowStyle)
       ? { style: rawEdge.style as ArrowStyle }
       : {}),
     ...(ROUTINGS.includes(rawEdge.routing as LineRouting)

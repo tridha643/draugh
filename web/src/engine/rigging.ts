@@ -5,6 +5,8 @@ import {
   controlThrough,
   EMPTY_BOUNDS,
   lineEndpoints,
+  lineRouting,
+  isWaypoint,
   MIN_CARD_H,
   MIN_CARD_W,
   MIN_IMAGE_H,
@@ -112,6 +114,7 @@ export function translateShape<S extends RigShape>(shape: S, dx: number, dy: num
         x2: shape.x2 + dx,
         y2: shape.y2 + dy,
         ...(shape.curve ? { curve: { x: shape.curve.x + dx, y: shape.curve.y + dy } } : {}),
+        ...(shape.waypoints ? { waypoints: shape.waypoints.map(({ x, y }) => ({ x: x + dx, y: y + dy })) } : {}),
       };
   }
 }
@@ -318,6 +321,7 @@ export function moveEndpoint<S extends RigLineShape>(
   pointer: Point,
   shiftKey = false,
 ): S {
+  if (isWaypoint(handle)) return editWaypoint(shape, handle, pointer);
   const { start, end } = lineEndpoints(shape);
   const rotation = shape.rotation ?? 0;
   const curve =
@@ -336,8 +340,10 @@ export function moveEndpoint<S extends RigLineShape>(
       routing: "curved",
     };
   }
+  const knots = worldWaypoints(shape);
   const anchorEnd = handle === "start" ? end : start;
-  const draggedPoint = shiftKey ? snapEndpointAngle(anchorEnd, pointer) : pointer;
+  const adjacent = handle === "start" ? knots[0] : knots.at(-1);
+  const draggedPoint = shiftKey ? snapEndpointAngle(adjacent ?? anchorEnd, pointer) : pointer;
   const nextStart = handle === "start" ? draggedPoint : anchorEnd;
   const nextEnd = handle === "start" ? anchorEnd : draggedPoint;
   return {
@@ -348,6 +354,53 @@ export function moveEndpoint<S extends RigLineShape>(
     y2: nextEnd.y,
     rotation: 0,
     ...(curve ? { curve } : {}),
+    ...(knots.length ? { waypoints: knots } : {}),
+  };
+}
+
+export function worldWaypoints(shape: RigLineShape): readonly Point[] {
+  const points = shape.waypoints ?? [];
+  const rotation = shape.rotation;
+  if (!rotation || !points.length) return points;
+  const center = boundsCenter(shapeBounds(shape));
+  return points.map((p) => rotatePoint(p, center, rotation));
+}
+
+export function lineVertices(shape: RigLineShape): Point[] {
+  const { start, end } = lineEndpoints(shape);
+  return [start, ...worldWaypoints(shape), end];
+}
+
+/** An Alt-drag inserts a point after the handle. A double tap removes it. Keep both world endpoints fixed. */
+export function editWaypoint<S extends RigLineShape>(
+  shape: S,
+  handle: EndpointHandle,
+  pointer: Point | null,
+  insert = false,
+): S {
+  const points = [...worldWaypoints(shape)];
+  const index = isWaypoint(handle) ? Number(handle.slice("waypoint-".length)) : -1;
+  if (insert) {
+    if (!pointer || points.length >= 4096) return shape;
+    points.splice(handle === "end" ? points.length : index + 1, 0, pointer);
+  } else {
+    if (!points[index]) return shape;
+    if (pointer) points[index] = pointer;
+    else points.splice(index, 1);
+  }
+  const { start, end } = lineEndpoints(shape);
+  const routing = points.length ? lineRouting(shape) : "straight";
+  return {
+    ...shape,
+    x1: start.x,
+    y1: start.y,
+    x2: end.x,
+    y2: end.y,
+    rotation: 0,
+    curve: undefined,
+    waypoints: points.length ? points : undefined,
+    routing,
+    spline: points.length ? (routing === "curved" ? "cubic" : "line") : undefined,
   };
 }
 
@@ -493,7 +546,7 @@ export function distributeSelection<C extends RigItem, S extends RigShape>(
 /** CSS cursor for a handle, with resize arrows turned to match the box rotation. */
 export function cursorForRigHandle(handle: RigHandle, rotationRad = 0): string {
   if (handle === "rotate") return "grab";
-  if (handle === "start" || handle === "end" || handle === "mid") return "move";
+  if (handle === "start" || handle === "end" || handle === "mid" || isWaypoint(handle)) return "move";
   const degrees = HANDLE_ANGLE[handle] + (rotationRad * 180) / Math.PI;
   const octant = ((Math.round(degrees / 45) % 4) + 4) % 4;
   return RESIZE_CURSORS[octant]!;
@@ -556,6 +609,9 @@ function scaleShape<S extends RigShape>(shape: S, affine: Affine, textScale: num
         y1: mapY(affine, shape.y1),
         x2: mapX(affine, shape.x2),
         y2: mapY(affine, shape.y2),
+        ...(shape.waypoints
+          ? { waypoints: shape.waypoints.map(({ x, y }) => ({ x: mapX(affine, x), y: mapY(affine, y) })) }
+          : {}),
         ...(shape.curve
           ? { curve: { x: mapX(affine, shape.curve.x), y: mapY(affine, shape.curve.y) } }
           : {}),

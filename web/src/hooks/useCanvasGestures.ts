@@ -312,7 +312,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     capturePointer(event.pointerId);
     const present = state.present();
     if (
-      tryDoubleTapRigHandle(handle, present, selection, inkSelection, isDoubleTap, state.commitBoard)
+      !event.altKey && tryDoubleTapRigHandle(handle, present, selection, inkSelection, isDoubleTap, state.commitBoard)
     ) {
       return;
     }
@@ -321,6 +321,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     beginGesture({
       kind: "rig",
       handle,
+      insertPoint: event.altKey,
       origin: world,
       base: present,
       cardIds: selection,

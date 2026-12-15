@@ -403,7 +403,7 @@ describe("canvas frames", () => {
   it("moves a curved arrow's control point with its endpoints when its frame is dragged", () => {
     const curved: InkShape = { id: "c", seed: 1, kind: "arrow", x1: 10, y1: 10, x2: 90, y2: 10, curve: { x: 50, y: 60 }, routing: "curved" };
     const b = moveFrame(addFrame(board([], [curved]), "f", { x: 0, y: 0, w: 100, h: 100 }), "f", 100, 50);
-    expect(b.ink[0]).toEqual({ ...curved, x1: 110, y1: 60, x2: 190, y2: 60, curve: { x: 150, y: 110 } });
+    expect(b.ink[0]).toEqual({ ...curved, parentId: "f", x1: 110, y1: 60, x2: 190, y2: 60, curve: { x: 150, y: 110 } });
   });
 });
 

@@ -123,6 +123,59 @@ describe("mountViewer", () => {
     expect(shadow.querySelector(".ws-brand")?.textContent).toBe("Draugh");
   });
 
+  it("imports a .tldr from the dock as one undoable addition and downloads a native canvas file", async () => {
+    const { shadow } = await mount({ router: memoryRouter(null).router }, {
+      ink: [{ kind: "rect", id: "original", seed: 4, x1: 0, y1: 0, x2: 100, y2: 80 }],
+    });
+    const file = new File([JSON.stringify({
+      tldrawFileFormatVersion: 1,
+      schema: { schemaVersion: 2, sequences: {} },
+      records: [
+        { typeName: "page", id: "page:p" },
+        { typeName: "shape", type: "geo", id: "shape:c", parentId: "page:p", x: 10, y: 20, props: { geo: "cloud", w: 100, h: 70 } },
+      ],
+    })], "sketch.tldr");
+    const pick = vi.spyOn(HTMLInputElement.prototype, "click");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click");
+    const blob = vi.spyOn(URL, "createObjectURL");
+    const click = async (selector: string) => {
+      const button = await vi.waitFor(() => {
+        const element = shadow.querySelector<HTMLButtonElement>(selector);
+        if (!element) throw new Error("Missing " + selector);
+        return element;
+      });
+      button.click();
+    };
+    try {
+      await click("[data-overflow-toggle] button");
+      await click('[data-action="import-tldr"]');
+      const picker: unknown = pick.mock.contexts.at(-1);
+      if (!(picker instanceof HTMLInputElement)) throw new Error("Missing file picker");
+      expect(picker.accept).toBe(".tldr");
+      const files = new DataTransfer();
+      files.items.add(file);
+      picker.files = files.files;
+      picker.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => expect(shadow.querySelector('[data-ink-kind="cloud"]')).not.toBeNull());
+      expect(shadow.querySelector('[data-ink-id="original"]')).not.toBeNull();
+      await click("[data-overflow-toggle] button");
+      await click('[data-action="export-tldr"]');
+      await vi.waitFor(() => expect(shadow.textContent).toContain("Exported canvas"));
+      expect(download.mock.contexts).toMatchObject([{ download: "main.tldr" }]);
+      const exported = blob.mock.calls[0]?.[0];
+      if (!(exported instanceof Blob)) throw new Error("Missing exported file");
+      const json = await exported.text();
+      expect(JSON.parse(json).records.filter((r: { typeName: string }) => r.typeName === "shape")).toHaveLength(2);
+      await click('button[aria-label^="Undo"]');
+      await vi.waitFor(() => expect(shadow.querySelector('[data-ink-kind="cloud"]')).toBeNull());
+      expect(shadow.querySelector('[data-ink-id="original"]')).not.toBeNull();
+    } finally {
+      blob.mockRestore();
+      download.mockRestore();
+      pick.mockRestore();
+    }
+  });
+
   it("hides the wordmark when the host brands its own chrome", async () => {
     const { shadow } = await mount({ hideBrand: true, router: memoryRouter(null).router });
     expect(shadow.querySelector(".ws-rail")).not.toBeNull();

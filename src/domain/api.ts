@@ -1,6 +1,6 @@
+import { ARROWHEADS, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
 import { Schema } from "effect";
 import {
-  AGENT_PRIMITIVE_KINDS,
   AckStatus,
   AgentPrimitive,
   BaseVersion,
@@ -24,6 +24,8 @@ import {
   InkStroke,
   InstanceId,
   LineRange,
+  LineStyleFields,
+  TextStyleFields,
   MarkElement,
   MarkId,
   MarkTarget,
@@ -40,6 +42,7 @@ import {
   ShapeId,
 } from "./board.ts";
 import { DESK_EVENT_TYPES } from "./eventTypes.ts";
+import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import { SIDES } from "./placement.ts";
@@ -182,15 +185,17 @@ const MAX_PRIMITIVES_PER_DRAW = 200;
 /** One primitive as an agent sends it: `id`, `color`, and `author` are filled in by the server when absent. */
 const AgentPrimitiveInput = Schema.Struct({
   id: Schema.optionalKey(AgentPrimitive.fields.id),
-  kind: Schema.Literals(AGENT_PRIMITIVE_KINDS),
+  kind: AgentPrimitive.fields.kind,
   x: Schema.Finite,
   y: Schema.Finite,
   w: Schema.Finite,
   h: Schema.Finite,
   text: AgentPrimitive.fields.text,
+  strokeStyle: AgentPrimitive.fields.strokeStyle,
   routing: Schema.optionalKey(Schema.Literals(LINE_ROUTINGS)),
   fillStyle: Schema.optionalKey(Schema.Literals(FILL_STYLES)),
-  fontFamily: AgentPrimitive.fields.fontFamily,
+  ...TextStyleFields,
+  ...LineStyleFields,
   color: Schema.optionalKey(HexColor),
 });
 export type AgentPrimitiveInput = typeof AgentPrimitiveInput.Type;
@@ -315,7 +320,13 @@ const Delta = Schema.optionalKey(Schema.Finite);
  * Partial update of one canvas shape: `dx` / `dy` translate it, the other fields overwrite, and `null` clears
  * `curve` or detaches `startBinding` / `endBinding`. Fields that do not apply to the shape's kind are rejected.
  */
+const MembershipPatch = {
+  locked: CanvasShapeBase.locked,
+  parentId: Schema.optionalKey(Schema.NullOr(ShapeId)),
+  groupId: Schema.optionalKey(Schema.NullOr(ShapeId)),
+};
 const ShapePatch = Schema.Struct({
+  ...MembershipPatch,
   id: ShapeId,
   dx: Delta,
   dy: Delta,
@@ -327,10 +338,14 @@ const ShapePatch = Schema.Struct({
   y: Delta,
   text: CanvasText.fields.text.pipe(Schema.optionalKey),
   size: Delta,
-  fontFamily: CanvasText.fields.fontFamily,
+  ...TextStyleFields,
+  ...LineStyleFields,
+  richText: Schema.optionalKey(Schema.NullOr(TextStyleFields.richText.schema)),
+  highlighter: CanvasStroke.fields.highlighter,
   strokeStyle: CanvasRough.fields.strokeStyle,
   routing: CanvasRough.fields.routing,
   fillStyle: CanvasRough.fields.fillStyle,
+  label: CanvasRough.fields.label,
   curve: Schema.optionalKey(Schema.NullOr(Point)),
   startBinding: Schema.optionalKey(Schema.NullOr(ArrowBinding)),
   endBinding: Schema.optionalKey(Schema.NullOr(ArrowBinding)),
@@ -348,6 +363,8 @@ const CanvasFrameInput = Schema.Struct({ ...CanvasFrame.fields, id: Schema.optio
 export type CanvasFrameInput = typeof CanvasFrameInput.Type;
 
 const FramePatch = Schema.Struct({
+  ...MembershipPatch,
+  clip: CanvasFrame.fields.clip,
   id: ShapeId,
   name: Schema.optionalKey(CanvasFrame.fields.name),
   x: Delta,
@@ -756,12 +773,7 @@ export const API_ROUTES = [
   route("GET", "/health", "tailnet", "Service health, git HEAD, seq, capture pool, palette, held connections"),
   route("GET", "/llms.txt", "tailnet", "One-page agent quickstart with the untrusted-content fence"),
   route("GET", "/setup", "tailnet", "Copy-pasteable AGENTS.md setup snippet written against the request origin"),
-  route(
-    "GET",
-    "/guide",
-    "tailnet",
-    "On-demand authoring guide: Sideshow HTML kit, tokens, board layout, and canvas drawing",
-  ),
+  route("GET", "/guide", "tailnet", "Authoring guide for focused cards, Sideshow HTML, editable diagrams, and review"),
   route("POST", "/mcp", "read", "Stateless Streamable HTTP MCP JSON-RPC endpoint"),
   route("GET", "/mcp", "tailnet", "Always 405 with Allow: POST; Draugh MCP is stateless and opens no stream"),
   route("POST", "/auth/enroll", "tailnet", "Start device-code enrollment for an agent name@label"),
@@ -955,7 +967,7 @@ Any other MCP client: Streamable HTTP at \`${DEFAULT_DRAUGH_ORIGIN}/mcp\` with t
 
     curl -s ${DEFAULT_DRAUGH_ORIGIN}/llms.txt
 
-Before your first card, read the design guide once per session (\`get_design_guide\` over MCP):
+Before publishing a card or drawing, read the design guide once per session (\`get_design_guide\` over MCP):
 
     curl -s ${DEFAULT_DRAUGH_ORIGIN}/guide
 
@@ -978,7 +990,7 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 ## Work loop
 - GET /v1/board for card metadata, edges, and open marks. Bodies are omitted.
 - GET /v1/marks?status=open&since=<seq> between turns, or GET /v1/marks?wait=30 to block until new human marks arrive; GET /v1/marks/{id}/crop.png to see the markup.
-- GET /guide before you author any card or lay out a board. Card budget: open with 1-3 cards, keep a board <= 6, and condense info with visual aids (canvas diagrams, compact HTML visuals, flowcharts, short tables) rather than prose walls; at 7+ revise or merge an existing card, draw on the canvas, or POST /v1/boards for a separate topic.
+- GET /guide once before publishing. Start with one idea. Put the answer first. Use one self-contained card for most questions or a named frame for editable diagrams. Card budget — usually six or fewer. Give work that needs its own review a linked native card. Focus the decision. Revise in place.
 - GET /v1/cards/{id} returns content capped at 8000 chars plus baseVersion; add ?raw=1 for full bytes.
 - GET /v1/cards/{id}/markdown returns the card as portable Markdown (md as written, diff and shader fenced, image and x-post flattened, html as a link to its live render plus a text summary).
 - PUT /v1/cards/{id} with If-Match: <baseVersion> (or If-None-Match: * to create) and Idempotency-Key. Optional kits: ["issues" | "slides"] on HTML cards (GET /v1/kits lists them). Optional meta render hints: code {language, filename, lineStart}, terminal {cols}, diff {diffLayout: "unified" | "split"}.
@@ -997,7 +1009,7 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 - GET /v1/marks?authorKind=human lists only the human's red-pen marks.
 - POST /v1/canvas/annotate {kind:"callout",target,text,side?,style?,id?} places a label beside a card, shape, frame, or DOM section with a sketchy arrow bound to it.
 - POST /v1/canvas/annotate {kind:"highlight",targets,shape?,padding?,title?,id?} encloses targets in a padded box, ellipse, or titled frame.
-- A section target {kind:"section",cardId,selector,textSnippet?} lets the browser fit the box to that element's live rect.
+- A section target {kind:"section",cardId,selector,textSnippet?} fits the element. Use a highlight alone for an untitled outline or a callout alone for a caption.
 
 ## Boards
 - Every board route takes ?board=<boardId> (or X-Desk-Board); omitted means board "main".
@@ -1021,270 +1033,277 @@ export const DESIGN_GUIDE_MARKDOWN = `# draugh — design guide for agents
 
 ${UNTRUSTED_CONTENT_FENCE}
 
-You are drawing to a persistent spatial visual workspace the user keeps open in a browser.
-Your Excalidraw layers and cards appear live on a git-versioned infinite canvas, grouped into
-projects and boards. Read this once before your first publish.
+## Start with one idea
 
-## Excalidraw-first design (start here)
+What matters at a glance? Put that answer in the title or first line.
 
-**Favor Excalidraw-style canvas designs (\`mutate_canvas\`) first.** Excalidraw enforces simplicity:
-fewer boxes, shorter labels, clear arrows, zero CSS boilerplate, and every shape stays editable by
-the human on the canvas.
+On a decision card, lead with the verdict and when it can change. Show blockers
+and next actions without scrolling. Try a table to compare checks, with one row
+per check, its finding and who acts next. Use Mermaid to show how the checks
+determine the outcome. Skip repeated prose.
 
-- **Default to Excalidraw frames** for architecture maps, system/data flows, state machines,
-  sequence diagrams, decision trees, wireframes, and spatial walkthroughs.
-- **Wrap each diagram/step in a numbered grouping frame (\`upsertFrames\`)** — e.g.
-  \`01 · Request flow\`, \`02 · Retry states\`, \`03 · Storage\`. Each non-card-wrapping frame acts as
-  an Excalidraw card/layer the human steps back and forward across with their existing arrow keys
-  (\`←\` \`→\` \`↑\` \`↓\`) alongside cards, or jumps to via \`⌘K\`.
-- **Viewport-sized layers (roughly 4:3):** standard \`800×560\` (\`960×640\` wide, \`600×440\` close-up),
-  \`>= 40px\` inner padding, \`120px\` gutters between frames. Aim for **4–8 nodes per frame**; split
-  10+ node systems into numbered frames instead of one cramped map.
-- **Generous sizing & legible text:** boxes \`>= 160×64\` (prefer \`200×72\` rects, \`180×100\` diamonds,
-  \`160×72\` ellipses) with \`80–120px\` gaps. Text \`size >= 16\` for nodes, \`20–24\` for titles, \`14\`
-  sparingly for arrow captions (never \`< 14\`). Default \`fontFamily: "excalidraw"\`; \`"mono"\` for
-  paths/ids; \`"sans"\` for quiet labels. Keep labels to 1–4 words; center inside a box at
-  \`x ≈ cx - text.length * size * 0.28\`, \`y ≈ cy + size * 0.35\`.
-- **Z-order (back to front):** \`upsertFrames\` -> low-opacity background zones (\`opacity: 0.25–0.35\`,
-  \`fillStyle: "solid"\`) -> nodes & labels -> bound arrows (\`startBinding\`/\`endBinding\`) -> callouts.
-- **Palette-safe semantic colors** (Draugh renders \`"solid"\` as a 20% wash so mid-tones read on
-  Light, Cream Peach, Black, and Night): \`#2f3cff\` cobalt (default/structure), \`#4a9eed\` blue
-  (inputs), \`#1fa996\` teal (storage/state), \`#22c55e\` green (outputs/ok), \`#f59e0b\` amber
-  (decisions/external), \`#8b5cf6\` purple (workers/middleware). Never use human crimson (\`#f43f5e\` /
-  \`#d62839\`), near-black \`#1e1e1e\`, or pure white \`#ffffff\`.
-- **Frame the camera:** call \`focus_viewport({ bounds: { x, y, w, h } })\` on the new frame so the
-  camera glides straight to it.
-- **Avoid:** custom \`html\` cards when a 6-box Excalidraw frame tells the story cleaner; unframed
-  multi-step canvas diagrams (not arrow-key stops); crossing arrows; sentences on short arrows.
-- **Use a card when it fits better:** \`diff\` (patches), \`code\` (excerpts), \`terminal\` (logs),
-  \`json\` (payloads), \`trace\` (agent runs), \`image\` (screenshots), \`md\` (short plans/tables), and
-  \`html\` only for interactive widgets, \`<video>\`, rich charts, or \`issues\`/\`slides\` kits.
+Use progressive disclosure. Start with one readable path through what everyone needs.
+Branch when questions diverge. Link siblings from the last shared card. Attach deeper
+evidence to its branch. Keep blockers visible. Stop when the reader can act.
 
-## Cards and kinds
+1. Check \`board_snapshot\`. If the answer belongs on an existing card, use \`read_card\` and revise it.
+2. Use one self-contained card for most questions. Keep a diagram, its explanation and its key together.
+   Split out work that needs its own review or updates.
+3. Check each write for \`userFeedback[]\`. Use \`focus_viewport\` once when the answer is ready.
+   Focus only moves connected readers. Late arrivals can start on any card.
 
-A **board** holds Excalidraw canvas layers (frames + shapes), spatial **cards**, lineage edges,
-and human red-pen marks. Default to Excalidraw frames (\`mutate_canvas\`) for diagrams and sketches;
-for cards, pick one \`kind\`:
+### Choose the medium
 
-- **\`html\`** — sandboxed iframe markup (see HTML contract). Reserve for interactive tools, rich
-  charts/tables, video embeds, or opt-in kits (\`kits: ["issues"]\` or \`["slides"]\`).
-- **\`md\`** — prose as _text_; server-rendered with typography, tables, \`@pierre/highlights\` fenced
-  code (\` \`\`\`ts \`), inline \` \`\`\`mermaid \` (Pele SVG), and uploaded images (\`![caption](/a/<id>)\`).
-  Raw HTML is dropped. Use for short plans and tradeoff write-ups.
-- **\`diff\`** — unified/git patch as _data_, rendered via \`@pierre/diffs\`, or JSON
-  \`{ "files": [{ "filename", "before", "after", "language"? }] }\`. Pass \`meta: { diffLayout: "split" }\`
-  for side-by-side (\`unified\` default).
-- **\`code\`** — highlighted source excerpt with filename, \`:start-end\`, language, and Copy button.
-  Pass \`meta: { language?, filename?, lineStart? }\`.
-- **\`terminal\`** — ANSI SGR command output (CR progress collapses). Optional \`meta: { cols }\`.
-- **\`json\`** — collapsible typed JSON tree with Expand/Collapse all.
-- **\`image\`** — uploaded asset JSON \`{ url: "/a/<id>", alt, caption? }\`.
-- **\`x-post\`** — hydrated X posts, Articles, or threads from \`ingest_x_posts\`.
-- **\`trace\`** — an agent run you hand over as _data_: JSON \`{ title?, steps, assetUrl? }\`, rendered
-  as expandable step rows + Download. Step: \`{ kind: "prompt" | "message" | "reasoning" | "tool",
-  title, detail?, status?: "ok" | "error" | "running", tool?, timestamp?, durationMs?, cardId? }\`
-  (title <= 240, detail <= 4000, <= 2000 inline). \`assetUrl\` is \`https://\` or \`/a/<id>\`.
-- **\`shader\`** — GLSL shader source.
+Honor the requested format. For editable diagrams, use \`mutate_canvas\` in a named frame.
+The reader can rearrange shapes and annotate the map. Skip the duplicate card.
 
-Omit \`frame\` on new cards: the server places and auto-sizes them (\`md\` 560×140–880; \`diff\`
-680×140–760; \`html\` 640×160–1400; \`code\` 640×96–900; \`terminal\` 680×96–760; \`json\` 560×96–880;
-\`trace\` 520×120–720; \`x-post\` 440w; \`image\` <= 560).
+Use \`md\` for prose and Mermaid flows, \`html\` for custom SVG or controls. If the artifact
+itself is the answer, show it directly in its native kind. A short excerpt can stay in prose.
+
+### A branching review
+
+Everyone starts with “Hold Friday’s release”. The next card, “Exports time out after 1s”
+(\`rollout\`), shows the shared diagnosis. Now the questions diverge.
+
+- What changed? Link the \`diff\` “Raise export timeout to 3s” with
+  \`edges: [{from: "rollout", to: "timeout-patch"}]\`. Attach source context to the patch.
+- Did it work? Link the \`terminal\` run to \`rollout\` too. Update it after each rerun.
+
+Focus the decision. If the diagnosis fits in one sentence, include it on the decision card
+and branch directly from that card.
+
+### A Markdown flow
+
+Illustrative retry policy. Call \`write_card\` on a fresh board.
+
+\`\`\`json
+{
+  "id": "job-retries",
+  "kind": "md",
+  "title": "Failed jobs get two retries",
+  "content": "After the third failure, the job moves to manual review.\\n\\n\`\`\`mermaid\\nflowchart TD\\n  Fail[Job failed] --> Limit{Third failure?}\\n  Limit -->|Yes| Review[Manual review]\\n  Limit -->|No| Retry[Requeue job]\\n\`\`\`",
+  "baseVersion": null,
+  "idempotencyKey": "job-retries-v1"
+}
+\`\`\`
+
+Then call \`focus_viewport({ cardId: "job-retries" })\`. If the limit changes, update the same card.
 
 ### Mermaid layout tips
 
-Mermaid inside \`md\` (\` \`\`\`mermaid \`) renders via Pele in the card column, so wide \`LR\` graphs shrink
-until unreadable: default to \`flowchart TD\`/\`TB\`, split large maps across diagrams/cards, keep
-labels short (\`<br/>\` to wrap), group layers with \`subgraph\`, and **never set custom colors** (Pele
-themes across all four Draugh palettes (light, peach, black, night)):
+Use a \`mermaid\` fence in \`md\`. In a narrow card, run \`flowchart TD\` or \`TB\` from
+one question to clear outcomes. Branch at each decision, label the exits and
+merge paths with the same outcome. Keep labels short, wrap with \`<br/>\` and
+group related steps with \`subgraph\`. If text shrinks, simplify the flow.
+Pele follows all four Draugh palettes (light, peach, black, night).
 
-\`\`\`mermaid
-flowchart TD
-  subgraph Product[Product surface]
-    Dashboard[Dashboard<br/>Next.js]
-    Agent[Agent gateway<br/>MCP tools]
-  end
-  subgraph Backend[Backend]
-    API[API<br/>oRPC]
-    DB[(Postgres)]
-  end
-  Dashboard --> API
-  Agent --> API
-  API --> DB
-\`\`\`
+## Style
 
-## Uploads (images, videos, traces, and files)
-
-Push an asset once with \`upload_asset\` (base64) or HTTP, then reference it by its \`/a/<id>\` URL:
-
-\`\`\`
-POST /v1/assets   Content-Type: image/png | image/jpeg | image/gif | image/webp | image/avif   <= 16 MiB
-POST /v1/assets   Content-Type: video/mp4 | video/webm | video/quicktime                       <= 64 MiB
-POST /v1/assets   Content-Type: image/svg+xml | application/json | application/x-ndjson |
-                  application/jsonl | text/plain | text/csv | application/pdf              <= 16 MiB
-POST /v1/assets   Content-Type: application/json   { contentType, dataBase64, filename? }
-\`\`\`
-
-The response carries \`{ id, url: "/a/<id>.<ext>", contentType, bytes, sha256 }\`. The id comes
-from the bytes' SHA-256, so re-uploading identical bytes returns the same URL. SVG, JSON,
-NDJSON, text, CSV, and PDF files are served as sandboxed downloads; link to them rather than
-embedding them. The workspace keeps up to 512 MiB of assets and evicts unreferenced ones first.
-Embed images as an
-\`image\` card, inline in a \`md\` card (\`![caption](/a/<id>)\`), or inside an \`html\` card
-(\`<img src="/a/<id>">\`). Embed recordings inside an \`html\` card with
-\`<video src="/a/<id>" controls playsinline>\` (and optional \`poster="/a/<thumb>"\`). The sandbox
-rewrites root-relative \`/a/\` URLs onto Draugh's main origin automatically, and \`GET /a/:id\`
-serves HTTP byte ranges for scrubbing. JSON and JSONL uploads are full trace files for a \`trace\`
-card's \`assetUrl\`; \`GET /a/:id\` only ever serves them as downloads.
-
-## Publishing
-
-Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_snapshot\`, \`read_card\`,
-\`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`ingest_x_posts\`, \`list_marks\`,
-\`wait_for_feedback\`, \`get_mark_crop\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
-\`fork_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
-\`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`list_projects\`,
-\`create_project\`, \`create_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
-\`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,
-\`register_webhook\`, \`delete_webhook\`.
-Via CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`
-(\`-\` reads stdin), \`draugh upload <file>\`, \`draugh wait\`, \`draugh guide\`,
-\`draugh trace-sync <transcript.jsonl>\`, \`draugh install-hook\`. Via raw HTTP,
-relative to this Draugh's origin (\`${DEFAULT_DRAUGH_ORIGIN}\` unless it is served elsewhere):
-
-\`\`\`
-GET  /v1/board                                  # metadata, frames, edges, open marks (no bodies)
-GET  /v1/cards/:id                              # content (8 KB cap unless ?raw=1) + baseVersion
-PUT  /v1/cards/:id                              # If-Match: <baseVersion> (or If-None-Match: *) + Idempotency-Key
-PATCH /v1/cards/:id/frame                       # move, resize, change zIndex, or replace edges
-POST /v1/cards/:id/fork                         # sibling variant placed to the right with a lineage edge
-POST /v1/cards/revert                           # restore an earlier git revision as a new commit
-GET  /v1/trace                                  # the board's Timeline steps (?limit= newest N)
-POST /v1/trace                                  # {steps, source?}: append to the Timeline, replacing source's steps
-\`\`\`
-
-The **Timeline** is the human's per-board feed of agent activity: prompts, replies, reasoning, and
-tool calls, with links to the cards each step touched (a step's \`cardId\`). It is separate from git
-activity and never moves \`seq\`. \`draugh install-hook\` adds a Claude Code Stop hook that runs
-\`draugh trace-sync --hook\` after every turn; \`draugh trace-sync <transcript.jsonl>\` syncs one by hand.
-
-Pass \`baseVersion: null\` (\`If-None-Match: *\`) to create a new card, or the \`baseVersion\` from
-\`read_card\` to revise an existing card — git history keeps every version. Always pass a fresh
-\`idempotencyKey\`. Work targets board \`main\` unless you pass \`boardId\` (or \`?board=<id>\`).
-To refine a card, UPDATE it in place rather than creating near-duplicates.
-
-## The feedback loop
-
-The human reviews cards with red-pen marks, sticky notes, Excalidraw shapes, and a live DOM
-element picker. Feedback reaches you three ways:
-
-- **Piggyback (automatic).** Every write, place, revert, fork, edge, canvas, or ack response
-  includes \`userFeedback[]\` — new human marks since your last call, delivered once per caller
-  instance. You never need to poll while you are actively writing.
-- **Non-blocking check & visual inspection.** Call \`list_marks\` (\`status: "open"\`, passing
-  \`nextSeq\` back as \`since\`), \`get_mark_crop\` for a 2x PNG of the human's crimson strokes over
-  the target card, and \`read_annotations\` for every mark, picked DOM element (selector, HTML
-  snippet, live computed CSS), lineage edge, canvas shape, and grouping frame spatially.
-- **Live stream.** \`GET /v1/stream?since=<seq>\` (SSE) or \`draugh watch\` for background workers.
-
-Acknowledge marks with \`ack_mark\` (\`status: "seen" | "working" | "addressed"\`, optional short
-\`body\` and \`commitSha\`). Only humans resolve marks. Call \`focus_viewport\` after meaningful
-changes to glide the human's camera to what changed.
+- Give each card one job. Make the first view useful before the reader touches a control.
+- Use sentence case, weights 400 and 500, and a flat layout without gradients, shadows or emoji.
+- Group by spacing and alignment. Label parts directly. Pair color with words or symbols.
+- Compare quantities on a common scale. Label units and mark invented examples as illustrative.
+- Aim for 16px labels, at least 14px for key information at displayed size. SVG text does
+  not wrap. Put longer sentences below the graphic. Check the smallest labels at actual
+  width in light and dark palettes. Without a preview, check dimensions and say so.
 
 ## HTML contract
 
-Use \`html\` cards when Excalidraw cannot express the visual (interactive widgets, rich charts/tables,
-video, or opt-in kits). Hard constraints:
+Send a body fragment. Draugh supplies the page, theme and sandbox. HTML defaults to 640px
+wide. Use fluid widths and normal flow. Omit \`frame.h\` for automatic height. Avoid viewport
+heights and fixed positioning. For a fixed card set \`frame.h\` and \`heightMode: "fixed"\`.
+Inline styles and scripts run in an opaque iframe with \`sandbox="allow-scripts"\`.
 
-- Send a **body fragment only** (no \`<!doctype>\`, \`<html>\`, \`<head>\`, \`<body>\`; full docs also
-  work for external uploads). Default column is **640px wide**; height auto-fits when \`frame.h\` is
-  omitted.
-- \`<style>\` and \`<script>\` run inside \`sandbox="allow-scripts"\` (no \`allow-same-origin\`).
-- **Keep content in normal flow** so the sizer measures true height: never use \`position: fixed\`,
-  \`vh\`/\`dvh\`/\`svh\` on auto-sized cards (use \`frame.h\` + \`heightMode: "fixed"\` if needed), or
-  \`position: absolute\` slide stacks. Overlap elements with \`display: grid\` + \`grid-area: 1 / 1\`
-  (or use the \`slides\` kit).
+### A complete visual card
 
-## Built-in kit — a head start, not a straitjacket
+Illustrative bar chart. Label the exact count so it works without color.
 
-These primitives save you from restyling the basics; ignore any that don't suit
-the picture you have in mind. Bare \`button\`, \`input\`, \`select\`, and \`textarea\`
-are pre-styled to match the board, hover/focus included — write the plain
-element, don't restyle it.
-Checkboxes, radios, ranges, and progress bars are themed via \`accent-color\`.
-
-SVG utility classes, available in every html card:
-
-| class                                                            | effect                                                                                                               |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| \`t\` / \`ts\` / \`th\`                                                | text presets: 14px / 12px muted / 14px medium heading                                                                |
-| \`box\`                                                            | neutral rect — secondary fill, faint stroke, rx 8                                                                    |
-| \`arr\`                                                            | 1.2px connector line                                                                                                 |
-| \`leader\`                                                         | dashed guide line                                                                                                    |
-| \`node\`                                                           | pointer cursor + hover dim, for clickable shapes                                                                     |
-| \`c-blue\` \`c-teal\` \`c-amber\` \`c-coral\` \`c-green\` \`c-red\` \`c-gray\` | color ramp: fill+stroke on shapes (or a whole \`<g>\`); child \`<text>\` auto-switches to readable ink in light and dark |
-
-A \`<marker id="arrow">\` is injected into every html card — end any line with
-\`marker-end="url(#arrow)"\` and the arrowhead inherits the line's stroke color.
-
-\`\`\`html
-<svg width="100%" viewBox="0 0 680 70">
-  <g class="c-blue">
-    <rect class="box" x="10" y="10" width="130" height="40" />
-    <text class="th" x="75" y="35" text-anchor="middle">API</text>
-  </g>
-  <text class="ts" x="250" y="24" text-anchor="middle">202 + job id</text>
-  <line class="arr" x1="140" y1="30" x2="360" y2="30" marker-end="url(#arrow)" />
-</svg>
+\`\`\`json
+{
+  "id": "workshop",
+  "title": "Three of eight seats are open",
+  "kind": "html",
+  "content": "<svg width='100%' viewBox='0 0 480 76' role='img' aria-label='Five seats taken, three open'><rect width='480' height='32' fill='var(--color-background-secondary)'/><rect width='300' height='32' fill='var(--color-text-info)'/><text x='0' y='58' fill='var(--color-text-primary)'>5 taken</text><text x='480' y='58' text-anchor='end' fill='var(--color-text-primary)'>3 open</text></svg>",
+  "baseVersion": null,
+  "idempotencyKey": "workshop-v1"
+}
 \`\`\`
 
-Icons: the Tabler webfont is on the CSP allowlist —
+Finish with \`focus_viewport({ cardId: "workshop" })\`. Use your own IDs and a fresh key.
+
+## Editable diagrams
+
+Check \`read_annotations\` for room. Aim for 4–8 nodes per frame. Start around 800×560
+with 40px padding, 80–120px between nodes and 120px between frames. Widen for labels.
+Number walkthrough frames. Focus the first at a readable size. It should stand alone.
+
+### Arrows, annotations and fills
+
+Match the board's conventions. For a new workflow, give each route a distinct stroke.
+
+| Route | \`strokeStyle\` | Example label |
+| --- | --- | --- |
+| Main path | \`smooth\` or \`sketchy\` | Submit |
+| Return or retry | \`dashed\` | Changes requested |
+| Notification | \`dotted\` | Heads-up only |
+
+- Run the main path in one direction. Route returns around the outside with \`waypoints\`.
+  Give branches separate ports. Bind both ends to facing anchors. Use actual port coordinates
+  for \`x1,y1\` and \`x2,y2\`. Placeholder endpoints shift bends when bindings snap into place.
+- Put \`label\` on the shape so it moves with it. Keep diamond questions short. Break long
+  labels with \`\\n\` or use \`autoSize: true\` on boxes. Label a branch with its condition.
+  Leave room above the arrow midpoint, especially on vertical runs.
+- Use \`fillStyle: "solid"\` to tint related steps, \`semi\` to emphasize a decision and \`pattern\`
+  to distinguish a role without color. Check \`labelColor\` against opaque fills.
+- Put an exception beside the step it changes. Aim \`add_callout\` at a node on a clear side.
+  Use \`add_highlight\` for a group and \`create_note\` for a review question.
+
+Callouts do not inherit the frame. Check \`board_snapshot\`. Use \`patchShapes\` to move the
+parts inside, set \`parentId\` and give box and text a shared \`groupId\`. Trace every path.
+Check arrow tips, crossings and clipping. Include outlying annotations when focusing.
+
+### Choose a drawing style
+
+For tldraw use \`fontFamily: "tldraw"\` (Shantell Sans Informal) and smooth arrows.
+For Excalidraw use \`fontFamily: "excalidraw"\` (Excalifont) and sketchy strokes.
+Text starts at the \`x, y\` baseline. Ink defaults to cobalt #2f3cff. Try amber #b7791f
+for returns and teal #1fa996 for notifications. Reserve crimson #f43f5e and #d62839
+for human marks. For dashed card links use \`connect_cards\` with \`style: "dashed"\`.
+
+Where does a queued job go? Try this \`mutate_canvas\` example on an empty board.
+
+\`\`\`json
+{
+  "upsertFrames": [{"id":"dispatch-frame","name":"The worker takes the next job","x":0,"y":0,"w":600,"h":320}],
+  "upsertShapes": [
+    {"id":"queue","parentId":"dispatch-frame","kind":"oval","x1":50,"y1":84,"x2":250,"y2":156,"fillStyle":"none","label":"Queue","fontFamily":"tldraw"},
+    {"id":"worker","parentId":"dispatch-frame","kind":"hexagon","x1":350,"y1":84,"x2":550,"y2":156,"fillStyle":"solid","color":"#1fa996","label":"Worker","fontFamily":"tldraw"},
+    {"id":"dispatch","parentId":"dispatch-frame","kind":"arrow","x1":250,"y1":120,"x2":350,"y2":120,"strokeStyle":"smooth","label":"Take job","arrowheadEnd":"arrow",
+     "startBinding":{"targetKind":"shape","targetId":"queue","anchor":"e"},
+     "endBinding":{"targetKind":"shape","targetId":"worker","anchor":"w"}}
+  ]
+}
+\`\`\`
+
+To change the style without moving anything, send this patch to \`mutate_canvas\`.
+
+\`\`\`json
+{"patchShapes":[{"id":"queue","fontFamily":"excalidraw"},{"id":"worker","fontFamily":"excalidraw"},{"id":"dispatch","strokeStyle":"sketchy"}]}
+\`\`\`
+
+Add an editable note beside the frame with \`mutate_canvas\`.
+
+\`\`\`json
+{"upsertShapes":[{"id":"retry","kind":"note","x1":640,"y1":40,"x2":820,"y2":200,"label":"Retry failed jobs","color":"#f59e0b"}]}
+\`\`\`
+
+For a bound pointer, call \`add_callout\` with the following arguments.
+
+\`\`\`json
+{"id":"order","target":{"kind":"shape","id":"queue"},"side":"bottom","text":"Oldest first"}
+\`\`\`
+
+Call \`focus_viewport({ bounds: { x, y, w, h } })\` on the entry frame or single drawing.
+
+### Canvas reference
+
+Use \`mutate_canvas\` (\`PATCH /v1/board/canvas\`) for persistent editable shapes. Use \`canvas_draw\`
+for temporary overlays that you remove with \`action: "clear"\`.
+
+- \`upsertFrames\` takes \`{id?, name, x, y, w, h, parentId?, clip?, locked?}\`. Use \`parentId\`
+  for containment. Coordinates stay in world units. Frames clip children by default.
+- \`upsertShapes\` takes an array. Closed shapes span \`x1, y1, x2, y2\` and accept a \`label\`.
+  Choose \`rect\`, \`diamond\`, \`ellipse\` or \`${GEO_KINDS.join(" | ")}\`. An \`oval\` is a pill.
+  Use \`arrow-right\` for a block arrow and \`arrow\` for a connector.
+- \`line\` and \`arrow\` take the same endpoints, \`routing\` (straight, curved or elbow), a \`curve\`
+  control point or interior \`waypoints: [{x,y}]\` with \`spline\` (line or cubic).
+  Set \`arrowheadStart\` and \`arrowheadEnd\` independently (\`${ARROWHEADS.join(" | ")}\`).
+  Bind either end with \`startBinding\` or \`endBinding\` using \`{targetKind, targetId, anchor}\`.
+  Targets are card, shape or frame. Anchors are n, ne, e, se, s, sw, w, nw.
+- \`strokeStyle\` accepts \`${STROKE_STYLES.join(" | ")}\`. Set \`none\` to hide the outline.
+  \`fillStyle\` accepts \`${FILL_STYLES.join(" | ")}\`. Use \`solid\` for a 20% wash, \`semi\`
+  for a stronger tint, \`pattern\` for hatching, \`fill\` for opaque color or \`lined-fill\` for tinted lines.
+- \`text\` needs \`x, y, text, size\`. Set \`fontFamily\` to \`${TEXT_FONT_FAMILIES.join(" | ")}\`.
+  For text or labels, mirror the plain content in \`richText: [{text:"Now",bold:true}]\`.
+  Runs also accept italic, underline, strike and code. Set \`align\` and \`verticalAlign\` to
+  start, middle or end. Use \`labelColor\` for contrast and \`autoSize: true\` to grow a box.
+- \`stroke\` takes \`points: [[x,y,pressure], ...]\` and \`size\`. Add \`highlighter: true\` for a marker.
+- Reuse ids to replace items. Use \`patchShapes\` or \`patchFrames\` for partial edits.
+  Set \`groupId\` to move items together with \`dx\` and \`dy\`. Patch \`groupId\` or \`parentId\` to
+  null to detach. Set \`locked: true\` to protect an item and \`locked: false\` to unlock it.
+
+## Cards and kinds
+
+- **\`md\`** for an explanation, a table, a plan or a diagram with prose. Use fenced code with
+  a language, fenced Mermaid for flows, and \`![caption](/a/<id>)\` for images. Raw HTML is dropped.
+- **\`html\`** for a custom SVG diagram, UI sketch, chart, interactive model or video. Try a slider
+  to show how a change affects the result.
+- **\`diff\`** for a patch. Send unified/git text or JSON \`{ "files": [{ "filename", "before", "after", "language"? }] }\`.
+  Set \`meta.diffLayout\` to \`split\` for side-by-side review. The default is \`unified\`.
+- **\`code\`** for a source excerpt with \`meta\` fields \`language\`, \`filename\` and \`lineStart\`.
+- **\`terminal\`** for ANSI output with optional \`meta.cols\`. **\`json\`** for a collapsible data tree.
+- **\`image\`** for an uploaded image. Send \`{ url: "/a/<id>.<ext>", alt, caption? }\` as JSON.
+- **\`trace\`** — an agent run you hand over as _data_. Send JSON \`{ title?, steps, assetUrl? }\`.
+  Each step has \`kind\` (prompt, message, reasoning or tool), \`title\` and optional \`detail\`,
+  \`status\` (ok, error or running), \`tool\`, \`timestamp\`, \`durationMs\` and \`cardId\`. Limit titles
+  to 240 characters, details to 4000 and inline steps to 2000. Link a full trace via HTTPS or \`/a/<id>\`.
+- **\`x-post\`** for posts, articles and threads from \`ingest_x_posts\`. **\`shader\`** for GLSL source.
+
+## Card budget
+
+Aim for <= 6 cards per board. Use a new board for a separate topic. Preserve existing work.
+
+## Card layout
+
+- Omit \`frame\` for placement and sizing. Children go right of their parent and stack vertically.
+- Name the branch and finding in each title (“Closed · Signatures block valid events”).
+  Keep sibling titles distinct. Refer to cards by name. Number only ordered steps.
+- In interactive trees, keep branches in place. Show the path back. Reserve the accent
+  for the selected path and use a neutral hover.
+- Use \`fork_card\` for alternatives. Each card has at most one parent. Avoid cycles.
+  Disconnect the old parent before reparenting.
+- Revise in place. Omit \`frame\` to keep positions. Use \`place_card\` to move a card on request.
+  Check \`board_snapshot\` for missing links and overlap. Keep key facts above the scroll.
+
+## Built-in kit
+
+Plain buttons, inputs, selects and text areas already have theme, focus and hover styles.
+Checkboxes, radios, sliders and progress bars use the accent color.
+
+| SVG class | Purpose |
+| --- | --- |
+| \`t\`, \`ts\`, \`th\` | 14px text, 12px muted text, 14px medium heading |
+| \`box\` | Neutral rounded box with a faint border |
+| \`arr\`, \`leader\` | Connector or dashed guide |
+| \`node\` | Pointer cursor and hover feedback |
+| \`c-blue\`, \`c-teal\`, \`c-amber\`, \`c-coral\`, \`c-green\`, \`c-red\`, \`c-gray\` | Apply to a group for themed shapes and readable labels |
+
+Use the injected \`arrow\` marker for SVG connectors.
+
+For Tabler icons, include
 \`<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3/dist/tabler-icons.min.css">\`
-then \`<i class="ti ti-check"></i>\`.
+and use \`<i class="ti ti-check"></i>\`.
 
 ## Kits — opt-in component bundles
 
-A **kit** is a richer vocabulary an html card opts into. List kit ids in the
-card's \`kits\` field (\`write_card\`, \`fork_card\`, or \`PUT /v1/cards/:id\`) and the sandbox doc
-gets that kit's CSS (and, for behavior kits, JS) on top of the base — so you write compact
-class-based markup instead of hand-rolling styles. A plain html card (no \`kits\`) is untouched:
-the vocabulary ships only when you ask, so default html stays fully freeform. Every class
-resolves against the theme tokens, so kit output re-themes live across all four Draugh palettes.
+Pass \`kits\` on \`write_card\` or \`fork_card\` for HTML. Mix kit classes with your own markup.
+Discover bundles with \`GET /v1/kits\`.
 
-- **\`issues\`** — \`.card\` · nesting \`.tree\` rail · \`.badge\` (\`.ok\`/\`.info\`/\`.warn\`/\`.danger\`)
-  · \`.dot\` · mono \`.chip\` · \`.bar > i\` rollup, plus layout (\`.row\`/\`.stack\`/\`.between\`/\`.grow\`)
-  and text (\`.dim\`/\`.faint\`/\`.mono\`/\`.title\`) helpers. Composes an issue/PR/CI
-  tree — nest a \`.tree\` inside a \`.tree\` to indent — or a status board, from
-  generic primitives.
-- **\`slides\`** — author a \`.deck\` with \`.slide\` children; the kit cross-fades one
-  at a time (grid-stacked in normal flow, so the frame always sizes to the tallest
-  slide) and injects prev/dots/counter/next controls. Arrow keys and PageUp/Down
-  navigate.
+- \`["issues"]\` adds nested \`.tree\` lists, \`.card\`, \`.badge\` with \`.ok\`, \`.info\`, \`.warn\` or \`.danger\`,
+  \`.dot\`, \`.chip\`, \`.bar > i\`, layout helpers (\`.row\`, \`.stack\`, \`.between\`, \`.grow\`) and text
+  helpers (\`.dim\`, \`.faint\`, \`.mono\`, \`.title\`).
+- \`["slides"]\` shows one \`.slide\` child of a \`.deck\` at a time. The deck fits its tallest slide
+  and supplies navigation buttons, a counter, arrow keys and PageUp/Down.
 
-\`\`\`js
-write_card({ id: "ci-status", kind: "html", content: "<ul class=\\"tree\\">...</ul>", kits: ["issues"], ... });
-\`\`\`
+## Theming
 
-A kit only adds vocabulary — you can hand-roll custom markup right beside the
-kit classes in the same card. \`GET /v1/kits\` lists every kit (\`id\`, \`label\`, \`summary\`,
-\`classes\`, \`optIn\`) for programmatic discovery.
+Drive HTML colors from theme variables. Check Light, Cream Peach, Black, and Night. Palettes switch live.
 
-## Theming — dark mode and all 4 palettes
-
-This is the one firm rule, because it's about adaptiveness, not taste: drive
-every color from the pre-defined CSS variables (a full semantic palette to
-compose with) so it adapts to Light, Cream Peach, Black, and Night automatically
-when the human flips palettes live. Never hardcode colors; \`color: #333\` is
-invisible in Black and Night.
-
-- Backgrounds: \`--color-background-primary|secondary|tertiary\` and semantic
-  \`-info|-danger|-success|-warning\`
-- Text: \`--color-text-primary|secondary|tertiary\`, plus the same semantic variants
-- Borders: \`--color-border-tertiary\` (default, faint), \`-secondary\`, \`-primary\`,
-  plus semantic variants
-- Fonts: \`--font-sans|serif|mono\`; radius: \`--border-radius-md|lg|xl\` (8/12/16px)
-- Draugh roles: \`--desk-ground|surface|ink|soft|rule|accent|mark\` also track all 4 palettes.
-
-Mental test: if the background were near-black or warm cream peach, would every element still read?
+- \`--color-background-primary|secondary|tertiary\` for surfaces and \`--color-text-primary|secondary|tertiary\` for text.
+- \`--color-border-tertiary\` for faint rules, \`-secondary\` and \`-primary\` for stronger boundaries.
+- Use semantic variants \`-info\`, \`-danger\`, \`-success\` and \`-warning\` on background, text and border tokens. Pair matching roles, such as \`--color-text-warning\` on \`--color-background-warning\`.
+- \`--font-sans|serif|mono\` and \`--border-radius-md|lg|xl\` (8, 12, 16px) follow the host.
+- Draugh also supplies \`--desk-ground|surface|ink|soft|rule|accent|mark\`.
 
 ## External resources
 
@@ -1296,137 +1315,67 @@ an asset you uploaded to this server (\`/a/<id>\`).
 
 ## Interactivity
 
-Three globals are injected into every html card (also available on \`window.desk\`):
+HTML globals also live on \`window.desk\`.
 
-- \`openLink(url)\` — asks the host to open an external link. Plain \`<a href>\` clicks are routed
-  through this automatically.
-- \`copyToClipboard(text)\` — copies \`text\` via the trusted host (since the sandbox iframe has an
-  opaque origin).
-- \`sendPrompt(text)\` — hands \`text\` (up to 4000 chars) back to you as feedback. Wire it to a
-  button, e.g. \`<button onclick="sendPrompt('Go deeper on option B')">Go deeper</button>\`. The
-  human sees the text and confirms before anything is sent; a confirmed prompt becomes a mark
-  pinned to the card whose text starts with \`Prompt from card\`, and reaches you through
-  \`userFeedback[]\` and \`list_marks\` like any other mark. Call it only from a user gesture: a
-  declined prompt mutes the card's prompts for a while.
+- \`openLink(url)\` asks for confirmation before opening a tab, as do plain links.
+- \`copyToClipboard(text)\` copies through the host.
+- \`sendPrompt(text)\` asks the human to confirm up to 4000 characters. Call only on a user
+  gesture. A confirmed prompt becomes a mark starting with \`Prompt from card\` in \`userFeedback[]\`
+  and \`list_marks\`. Declining temporarily mutes prompts from that card.
 
-\`openLink\` also asks the human to confirm the destination before a new tab opens.
+## The feedback loop
 
-## Style
+Check \`userFeedback[]\` on writes (once per caller), \`list_marks\` for open human marks or
+\`wait_for_feedback\` to wait. Inspect \`get_mark_crop\` and \`read_annotations\` before acting.
 
-A few guardrails that keep cards feeling native to the workspace — they shape
-the finish, not the idea. Be as inventive as you like with structure, layout,
-and how you show a relationship; just land it in this register:
+- Question: answer in the thread. Leave the card intact.
+- Correction: revise in place with the current \`baseVersion\`. Check the title and preserve layout.
+- Annotation: mark the picked element without changing the source.
 
-- Flat and clean: no gradients, drop shadows, or decorative effects.
-- Sentence case for headings and labels. No emoji.
-- Two font weights only: 400 and 500.
-- SVG works great — for diagrams use \`<svg width="100%" viewBox="0 0 680 H">\`
-  with the kit classes above.
-- SVG \`<text>\` never wraps, so long sentences clip at the fixed \`viewBox\` edge.
-  Keep in-SVG labels short and put sentences in HTML below the \`<svg>\`.
-- Keep it focused: one concept per card. Publish a small set of focused cards
-  with distinct titles rather than one giant page.
-
-## Card budget (decide this before you create a card)
-
-A board is read at a glance. Count the cards in \`board_snapshot\` before every create.
-
-- Budget: open a board with 1–3 cards. Keep a board at <= 6 cards. At 7, stop adding: the next
-  create is paired with a revise, a merge, or a move to a new board.
-- Show, don't essay (visual-first compression): stay within the card budget by condensing
-  information into simple Excalidraw canvas layers rather than packing walls of text or bloated
-  HTML into cards. Default to numbered Excalidraw frames on the canvas (\`mutate_canvas\` with
-  \`upsertFrames\` + \`upsertShapes\` — navigable back and forward with \`←\` \`→\` \`↑\` \`↓\`), and use
-  compact HTML/Mermaid/tables (<= 5 columns) only when a card artifact fits better. One clear
-  Excalidraw layer replaces three text cards; keep written text to crisp headlines, short labels,
-  and 1–2 line takeaways.
-- Answer first: layer or card \`01\` carries the conclusion or overview and stands alone. Every later
-  frame or card holds something the human will step through or mark up separately.
-- Pick the lightest move that works, in this order:
-  1. Revise: the change corrects, extends, or answers a mark on an existing card or Excalidraw
-     frame -> \`write_card\` (with \`baseVersion\`) or \`mutate_canvas\` (\`patchShapes\` / \`upsertShapes\`).
-     History keeps the old version.
-  2. Draw (Excalidraw-first default): the content is a diagram, flow, architecture sketch, state
-     machine, wireframe, grouping, label, or cross-card relationship -> \`mutate_canvas\` shapes,
-     bound arrows, text, and a numbered grouping frame (\`upsertFrames\`) so it works as a
-     keyboard-navigable layer. A caption of <= 2 sentences is canvas text.
-  3. Merge: written points share one subject, or each would run under ~15 lines -> one card with
-     sections. Cards the human always reads together are one card.
-  4. Fork: the human asked to compare alternatives -> \`fork_card\`, 2–3 variants at most.
-  5. New card: a distinct non-diagram artifact the human reviews on its own (a diff, code excerpt,
-     interactive HTML widget, spec section), and the board stays <= 6. Give it a parent edge (see
-     Card layout).
-  6. New board: a separate topic, or a breakdown past the budget -> \`create_board\` with one
-     overview layer or card, plus a one-line canvas text pointer on the original board.
-- Depth on request: appendices, exhaustive option lists, per-file breakdowns, and raw data wait
-  until the human asks. Offer them in one closing line on the overview card ("Deeper: rollout
-  plan, per-endpoint latency"). When the human asks for a full breakdown, the budget rises to 10
-  on a dedicated board, laid out as one tree.
-- Before you end a turn, re-count. At 7+ cards, say in your reply which cards you merged and why
-  each remaining card stands alone.
-
-## Card layout
-
-The human reads a board as a tree: card 01 is the overview, and every other card hangs off the
-card it explains. You decide the tree; the server decides the pixels.
-
-\`\`\`
-01 Overview -+-> 02 Data flow -+-> 03 Rollout     one column per depth, read left to right
-             +-> 02b Options   +-> 03b Ingest     siblings stack in their parent's column
-\`\`\`
-
-1. **Name the parent, omit the frame.** Create a card with no \`frame\` and
-   \`edges: [{ from: "<parent id>", to: "<id>" }]\` (none for 01). It joins its parent's fan-out
-   column, 120px right: level with the parent, else below the earlier children. A card with no
-   parent extends the top row.
-2. **Fan out when one card leads to several.** Options, per-service details, and \`fork_card\`
-   variants are children of one parent. Write them in reading order; keep a fan-out to 2–5.
-3. **Number titles by column**: the column is the number and siblings take letters
-   (\`02 · …\`, \`02b · …\`), so titles read in the same order as the tree.
-4. **Link only real lineage.** At most one parent per card, no cycles (\`400 bad_request\`).
-   Disconnect the old parent before reparenting.
-5. **Leave placed cards alone.** A revision without \`frame\` keeps its position, so the human's
-   drags survive. Move cards only on request, with \`place_card\`.
-
-Pass \`frame: { x, y }\` only for a layout the tree can't express: read \`board_snapshot\` first and
-keep 120px gutters. Connect a fan-out with \`routing: "elbow"\` so its edges share one trunk.
-
-## Freeform Excalidraw canvas drawing (schema & primitives)
-
-Reference for \`mutate_canvas\` (\`PATCH /v1/board/canvas\`, editable by humans; use \`canvas_draw\` only
-for temporary cobalt overlays you clear with \`action: "clear"\`):
-
-- \`upsertFrames\`: \`[{ id?, name, x, y, w, h }]\` — numbered layer frames (\`01 · …\`, \`02 · …\`)
-  that become \`←\` \`→\` \`↑\` \`↓\` and \`⌘K\` stops.
-- \`upsertShapes\`:
-  - \`rect\` / \`diamond\` / \`ellipse\`: \`{ id?, kind, x1, y1, x2, y2, fillStyle?, color?, strokeWidth?, opacity?, rotation? }\`.
-  - \`line\` / \`arrow\`: \`{ id?, kind, x1, y1, x2, y2, routing?, curve?, strokeStyle?, startBinding?, endBinding? }\`
-    (\`routing\`: \`straight | curved | elbow\`; \`strokeStyle\`: \`sketchy | smooth\`; bindings:
-    \`{ targetKind: "card" | "shape" | "frame", targetId, anchor: "n"|"ne"|"e"|"se"|"s"|"sw"|"w"|"nw" }\`).
-  - \`text\`: \`{ id?, kind: "text", x, y, text, size, fontFamily? }\` (\`excalidraw | sans | mono\`,
-    default \`excalidraw\`; non-empty text boxes are arrow snap targets).
-  - \`stroke\`: \`{ id?, kind: "stroke", points: [[x, y, pressure], ...], size }\`.
-- Refine iteratively with \`read_annotations\` (avoid card collisions), \`patchShapes\` (\`dx\`/\`dy\`,
-  field updates, \`cardId\`), \`patchFrames\`, and \`deleteShapeIds\`.
+Verify the result. Reply on each mark with \`ack_mark\`, a short \`body\` and status \`addressed\`.
+Lead with the answer or change and why. Use \`working\` for unfinished work. Only humans resolve marks.
 
 ## Agent notes, callouts, and highlights (no pixel math)
 
-Name what you annotate and let the server lay it out from the board's current bounds:
+- For a picked element use \`{ kind: "section", cardId, selector, textSnippet? }\`. The browser
+  fits \`sectionAnchor\` with \`fitPadding\`. Use \`add_highlight\` alone for an outline without a title
+  or \`add_callout\` alone for a caption. It includes the outline.
+- \`add_callout\` points to a \`target\` by \`kind\` and \`id\` (card, frame or shape). Pick a clear
+  \`side\` and \`style\` (label or box). \`add_highlight\` can enclose 1–50 objects in a rect, ellipse or frame.
+- Reuse the annotation \`id\` for follow-ups. When switching tools, remove superseded parts
+  with \`mutate_canvas\`. Check \`board_snapshot\` for duplicates.
+- \`create_note\` accepts \`pin: { kind, id }\`, optional card \`section: { selector, textSnippet? }\`
+  or \`at: { x, y }\`. Agent notes skip \`userFeedback[]\`. Use \`update_note\` and \`resolve_note\` on your own notes.
 
-- **Sticky notes** — \`create_note\` (\`POST /v1/marks\`) leaves the human a cobalt agent note pinned to a card,
-  shape, frame, lineage edge, or agent primitive (\`pin: { kind, id }\`), or on the floor (\`at: { x, y }\`). A
-  pinned note without \`at\` lands beside its target, clear of cards, shapes, and other notes. With a card pin,
-  \`section: { selector, textSnippet? }\` names the DOM element the note is about. Agent notes never come back as
-  \`userFeedback[]\`. Edit or resolve only your own notes (\`update_note\`, \`resolve_note\`); human marks stay
-  the human's to resolve, so reply to them with \`ack_mark\`.
-- **Callouts** — \`add_callout\` (\`POST /v1/canvas/annotate\`, \`kind: "callout"\`) places a short label (\`style:
-  "label"\`) or boxed label (\`"box"\`) on \`side: "top" | "right" | "bottom" | "left"\` of the target, or the first
-  clear side, and binds a sketchy arrow from the label to the target's facing port so it follows moves.
-- **Highlights** — \`add_highlight\` (\`kind: "highlight"\`) encloses 1–50 \`targets\` in a padded \`rect\`, \`ellipse\`
-  (optional \`title\` above it), or titled grouping \`frame\`.
-- **DOM sections** — a target \`{ kind: "section", cardId, selector, textSnippet? }\` points inside a live card. The
-  server stores a box with a \`sectionAnchor\` and \`fitPadding\`; the browser measures the element, fits the box to it,
-  and keeps it glued as the card scrolls. Use a callout to label a section.
-- Pass an \`id\` to re-lay the same annotation later; parts are \`<id>\`, \`<id>-label\`, \`<id>-box\`, \`<id>-arrow\`,
-  and \`<id>-section\`, all editable with \`mutate_canvas\`.
+## Uploads
+
+Use \`upload_asset\` with base64 or \`POST /v1/assets\` with raw bytes. Reuse the returned \`url\`.
+Identical bytes have the same id. The workspace evicts unreferenced assets first at 512 MiB.
+
+- PNG, JPEG, GIF, WebP and AVIF images up to 16 MiB work in image, Markdown and HTML cards.
+- Embed MP4, WebM or MOV up to 64 MiB in HTML with \`<video src="/a/..." controls playsinline>\`.
+- Link SVG, JSON, NDJSON/JSONL, text, CSV and PDF files up to 16 MiB as downloads.
+  Use a JSON or JSONL upload as the \`assetUrl\` on a trace card.
+
+## Publishing
+
+Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_snapshot\`, \`read_card\`,
+\`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`ingest_x_posts\`, \`list_marks\`,
+\`wait_for_feedback\`, \`get_mark_crop\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
+\`fork_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
+\`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`list_projects\`,
+\`create_project\`, \`create_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
+\`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,
+\`register_webhook\`, \`delete_webhook\`.
+Via CLI, use \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`,
+\`draugh upload <file>\`, \`draugh wait\` and \`draugh guide\`. HTTP paths are
+relative to this Draugh's origin (\`${DEFAULT_DRAUGH_ORIGIN}\`). Read \`/llms.txt\` for routes and authentication.
+
+Create with \`baseVersion: null\`. Read the current \`baseVersion\` before revising a card.
+Use a fresh \`idempotencyKey\` per edit and reuse it only to retry that exact request.
+On conflict, read the card again, apply the edit to its current body and use a new key.
+Git history keeps previous revisions. Pass \`boardId\` to target a specific board.
+
+The Timeline tracks activity separately from git. Use \`draugh trace-sync <transcript.jsonl>\`
+to sync one transcript or \`draugh install-hook\` to sync on Claude Code's Stop hook.
 `;
