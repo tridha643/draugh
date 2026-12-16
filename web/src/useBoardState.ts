@@ -31,7 +31,7 @@ import {
 } from "./engine/notes";
 import { resolveBindings } from "./engine/snap";
 import { boardActivityOf, type BoardActivity } from "./engine/workspace";
-import { activeHost, applyPalette, notifyReady, type LiveTransport } from "./host";
+import { activeHost, applyPalette, defaultLiveTransport, notifyReady, type LiveTransport } from "./host";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette, type SectionAnchor } from "./types";
 
@@ -81,7 +81,7 @@ export function useBoardState(
   onWorkspaceChange?: (activity: BoardActivity | null) => void,
   workspacePalette?: Palette | null,
   onPaletteChange?: (palette: Palette) => void,
-  liveTransport: LiveTransport = activeHost().liveTransport ?? "sse",
+  liveTransport: LiveTransport = defaultLiveTransport(),
 ) {
   const client = useMemo(() => {
     const next = new DeskClient(undefined, boardId);

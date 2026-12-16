@@ -55,6 +55,10 @@ declare global {
   interface Window {
     /** Injected by the server into `index.html` when Draugh is mounted below the origin root. */
     __DRAUGH_BASE_PATH__?: string;
+    /** Injected by single-origin hosts (e.g. Cloudflare Workers) so `/s/:id` uses the page origin. */
+    __DRAUGH_SANDBOX_ORIGIN__?: string;
+    /** Injected by hosts whose live edge prefers WebSockets (e.g. hibernatable Durable Objects). */
+    __DRAUGH_LIVE_TRANSPORT__?: LiveTransport;
   }
 }
 
@@ -89,9 +93,12 @@ export function applyPalette(palette: Palette): void {
 
 export const activeHost = (): DraughHost => engine.host;
 
-/** Normalized `http:`/`https:` sandbox origin configured by the embed host, or `undefined`. */
+/** Normalized `http:`/`https:` sandbox origin configured by the embed host or server runtime, or `undefined`. */
 export function hostSandboxOrigin(): string | undefined {
-  const raw = engine.host.sandboxOrigin?.trim();
+  const raw = (
+    engine.host.sandboxOrigin ??
+    (typeof window !== "undefined" ? window.__DRAUGH_SANDBOX_ORIGIN__ : undefined)
+  )?.trim();
   if (!raw) return undefined;
   try {
     const parsed = new URL(raw);
@@ -99,6 +106,14 @@ export function hostSandboxOrigin(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Live transport from the embed host, build env (`VITE_DESK_LIVE_TRANSPORT`), or server-injected global. */
+export function defaultLiveTransport(): LiveTransport {
+  if (engine.host.liveTransport) return engine.host.liveTransport;
+  if (env.VITE_DESK_LIVE_TRANSPORT === "ws") return "ws";
+  if (typeof window !== "undefined" && window.__DRAUGH_LIVE_TRANSPORT__ === "ws") return "ws";
+  return "sse";
 }
 
 /** The element whose `data-palette` drives the theme: the shadow host in an embed, else `<html>`. */

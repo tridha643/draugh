@@ -1,0 +1,38 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "draugh",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "../../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "DRAUGH_WORKSPACE",
+        "class_name": "DraughWorkspaceDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["DraughWorkspaceDO"]
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ASSETS_BUCKET",
+      "bucket_name": "draugh-assets"
+    }
+  ],
+  "vars": {
+    "DESK_PUBLIC_READ": "off",
+    "CF_ALLOW_ENROLLMENT": "false",
+    "CF_ASSET_BUDGET_BYTES": "536870912"
+  }
+}

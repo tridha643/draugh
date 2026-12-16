@@ -115,22 +115,39 @@ draugh trace-sync session.jsonl                # push Claude transcript steps to
 
 Assets are SHA-256 content-addressed under `/a/<id>` (images, videos with byte-range streaming, SVG, JSON, NDJSON, text, CSV, PDF; 512 MiB LRU budget). `GET /llms.txt` is the HTTP quickstart, `GET /guide` is the design guide, `GET /v1/openapi.json` lists every route, and [docs/api-contract.md](docs/api-contract.md) holds invariants.
 
-## Sharing, embedding & hosting
+## Deploying & Hosting
 
-Remote human access requires `DESK_TAILSCALE_LOGINS` (comma-separated full logins). Enable Serve mode only behind trusted Tailscale Serve on loopback. It requires a login header or a token even locally.
+Private by default on loopback. Full step-by-step guide: [docs/deploying.md](docs/deploying.md).
+
+### Tailscale (your tailnet)
+
+Run the full Node + Postgres/Kyber server on loopback and expose HTTPS only to your tailnet (never `funnel` unless you want public access):
+
+```sh
+DESK_TAILSCALE_SERVE=true DESK_TAILSCALE_LOGINS="you@example.com" pnpm serve
+tailscale serve --bg 4242 && tailscale serve --bg --https=4243 4243
+```
+
+### Cloudflare (free tier: Workers + SQLite DO + R2)
+
+Always-on edge deployment in [scripts/cloudflare](scripts/cloudflare/README.md) — owner-only by default (`DESK_PUBLIC_READ=off`, `CF_ALLOW_ENROLLMENT=false`, 512 MiB R2 LRU cap):
+
+```sh
+pnpm web:build
+pnpm dlx wrangler r2 bucket create draugh-assets
+pnpm cloudflare:deploy
+openssl rand -hex 32 | pnpm dlx wrangler secret put DRAUGH_OWNER_TOKEN -c scripts/cloudflare/wrangler.jsonc
+```
+
+### Embedding & Reverse Proxies
 
 | Setting | Env / option | Effect |
 |---|---|---|
-| Public read | `DESK_PUBLIC_READ=board\|full` · `publicRead` | Anonymous `GET`s become a read-only viewer (`board` opens board/cards/assets/permalinks/stream/ws; `full` opens all `read` routes). Writes stay `401`/`403`. |
-| Base path | `DESK_BASE_PATH=/u/tri` · `basePath` | Prefixes routes, permalinks, redirects and cookies. |
-| Auth hook | `authenticate(req) => Caller \| null` | Checked before bearer, human identity and cookie. |
-| Event tap | `onEvent(event, boardId)` | Receives every board event in `makeWorkspaceHandlers`. |
+| Public read | `DESK_PUBLIC_READ=board\|full` | Anonymous `GET`s become read-only (`board` or all `read` routes). Writes stay `401`/`403`. |
+| Base path | `DESK_BASE_PATH=/u/tri` | Prefixes routes, permalinks, redirects, and cookies. |
+| Auth / Events | `authenticate(req)` · `onEvent` | Custom session hook and board event tap for hosted shells. |
 
-Pair public read with `DESK_TAILNET_ONLY=false` behind a reverse proxy (keep `DESK_HOST` on loopback). Opening `https://host/?key=<token>` swaps the key for an `HttpOnly; SameSite=Lax` `draugh_key` cookie and strips it from the URL.
-
-- **Permalinks:** `GET /p/:id` renders one card with OpenGraph/Twitter image `/v1/cards/:id?png=1`.
-- **Embedding:** `web/src/embed.tsx` exports `mountViewer(el, host)` inside a shadow root ([examples/embed-host](examples/embed-host/)).
-- **WebSockets:** `GET /v1/ws` streams `/v1/stream` events as JSON frames (`liveTransport: "ws"`).
+Open `https://host/?key=<token>` to trade a token for an `HttpOnly; SameSite=Lax` `draugh_key` cookie. Permalinks: `/p/:id`. Embed: `mountViewer` in [examples/embed-host](examples/embed-host/). WebSockets: `/v1/ws`.
 
 ## Architecture
 
