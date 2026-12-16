@@ -47,14 +47,21 @@ export const eventLog = (sql: Sql, dir: string) => {
       }),
     replay: (since: number) =>
       Effect.promise(async () => {
-        const rows = await sql<
-          { event: string }[]
-        >`select event from draugh_events where board=${key} order by seq desc limit 1000`;
-        const events = rows.reverse().map((row) => decodeEvent(row.event));
+        // The cursor filters payloads only. Even a caught-up reader needs the full window's bounds.
+        const rows = await sql<{ seq: string; event: string | null }[]>`
+          with recent as (
+            select seq, case when seq > ${since}::float8 then event end as event
+            from draugh_events where board=${key} order by seq desc limit 1000
+          )
+          select seq, event from recent where event is not null
+            or seq = (select min(seq) from recent) or seq = (select max(seq) from recent)
+          order by seq`;
+        const events: DeskEvent[] = [];
+        for (const row of rows) if (row.event !== null) events.push(decodeEvent(row.event));
         return {
-          events: events.filter((e) => e.seq > since),
-          head: events.at(-1)?.seq ?? 0,
-          floor: (events[0]?.seq ?? 1) - 1,
+          events,
+          head: Number(rows.at(-1)?.seq ?? 0),
+          floor: Number(rows[0]?.seq ?? 1) - 1,
         };
       }),
     subscribe: (since: number) =>

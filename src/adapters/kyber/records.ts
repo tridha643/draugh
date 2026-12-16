@@ -15,6 +15,7 @@ import {
   MarkRecord,
   Palette,
   Seq,
+  type BoardState,
   type CardRecord,
 } from "../../domain/board.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
@@ -78,11 +79,18 @@ export const loadCards = async (
   sql: Sql,
   key: string,
   cards: ReadonlyArray<StoredCard>,
+  previous?: BoardState,
 ): Promise<ReadonlyArray<CardRecord>> => {
-  const rows = await sql<
-    { version: string; body: Buffer }[]
-  >`select version,body from draugh_bodies where board=${key} and version = any(${sql.array(cards.map((c) => c.baseVersion))}::text[])`;
-  const bodies = new Map(rows.map((row) => [row.version, row.body.toString("utf8")]));
+  // Bodies are immutable by hash. Always take metadata and ordering from the new snapshot.
+  const bodies = new Map(previous?.cards.map((card) => [card.baseVersion, card.content]));
+  const missing = new Set<BaseVersion>();
+  for (const card of cards) if (!bodies.has(card.baseVersion)) missing.add(card.baseVersion);
+  if (missing.size) {
+    const rows = await sql<
+      { version: BaseVersion; body: Buffer }[]
+    >`select version,body from draugh_bodies where board=${key} and version = any(${sql.array([...missing])}::text[])`;
+    for (const row of rows) bodies.set(row.version, row.body.toString("utf8"));
+  }
   return cards.map((card) => {
     const content = bodies.get(card.baseVersion);
     if (content === undefined) throw new Error("Missing card body");

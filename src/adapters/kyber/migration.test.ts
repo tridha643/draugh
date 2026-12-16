@@ -187,6 +187,77 @@ it("rolls back an incomplete import and retries from the intact source", () =>
     expect((await run((await open(dir)).snapshot())).head).toBe(last.sha);
   }));
 
+it("loads only new bodies across independent writes and saves replay data with the board", () =>
+  withTempBoard(async (dir) => {
+    const writer = await open(dir);
+    const reads: string[] = [];
+    let bodyQueries = 0;
+    let updates = 0;
+    const db = postgres(process.env["DRAUGH_TEST_DATABASE_URL"]!, {
+      debug: (_, query) => {
+        if (query.includes("update draugh_boards")) updates++;
+        if (query.includes("from draugh_bodies")) bodyQueries++;
+      },
+      transform: {
+        row: (row) => {
+          if ("body" in row) reads.push(row.version);
+          return row;
+        },
+      },
+    });
+    try {
+      const reader = await run(makeBoardStore(db, dir));
+      const first = await run(reader.commitCard(input()));
+      expect(updates).toBe(1);
+      expect(await run(writer.commitCard(input()))).toEqual(first);
+      expect((await run(reader.snapshot())).cards).toEqual([first]);
+      const moved = await run(writer.placeCard(first.id, { x: 90 }, human));
+      expect((await run(reader.snapshot())).cards).toEqual([moved]);
+      const copy = await run(writer.commitCard(input({ id: cid("copy"), idempotencyKey: "copy" })));
+      const edited = await run(
+        writer.commitCard(input({ baseVersion: first.baseVersion, content: "edited", idempotencyKey: "edit" })),
+      );
+      expect((await run(reader.snapshot())).cards).toEqual([copy, edited]);
+      expect(reads).toEqual([first.baseVersion, edited.baseVersion]);
+      expect(bodyQueries).toBe(2);
+    } finally {
+      await db.end();
+    }
+  }));
+
+it("keeps the last 1,000 events across sequence gaps and returns only unread payloads", () =>
+  withTempBoard(async (dir) => {
+    await open(dir);
+    const board = boardKey(dir);
+    const rows = Array.from({ length: 1001 }, (_, i) => {
+      const seq = (i + 1) * 2;
+      return { board, seq, event: JSON.stringify(makeEvent(seq)) };
+    });
+    await sql`insert into draugh_events ${sql(rows)}`;
+    const payloads: string[] = [];
+    const db = postgres(process.env["DRAUGH_TEST_DATABASE_URL"]!, {
+      transform: {
+        row: (row) => {
+          if ("event" in row && row.event !== null) payloads.push(row.event);
+          return row;
+        },
+      },
+    });
+    try {
+      const log = eventLog(db, dir);
+      const bounds = { floor: 3, head: 2002 };
+      expect(await run(log.replay(Number.MAX_SAFE_INTEGER))).toEqual({ ...bounds, events: [] });
+      expect(await run(log.replay(2000))).toEqual({ ...bounds, events: [makeEvent(2002)] });
+      expect(payloads).toEqual([JSON.stringify(makeEvent(2002))]);
+      expect(await run(log.replay(0))).toEqual({
+        ...bounds,
+        events: rows.slice(1).map(({ seq }) => makeEvent(seq)),
+      });
+    } finally {
+      await db.end();
+    }
+  }));
+
 it("does not re-read the event table during idle Kyber waits", () =>
   withTempBoard(async (dir) => {
     await open(dir);
