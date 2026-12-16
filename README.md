@@ -67,6 +67,21 @@ draugh projections --board main --card snapshot --file /path/to/comparison.json
 
 The watcher uses the local CLI over stdio. Each side shows up to 180 rows, with changes first. It refreshes one Card as files change and keeps the last good view if extraction fails. It runs without `--trust`. The Board stores the full JSON as a workspace asset (16 MiB limit). Its path is in the Card’s embedded projection data. Review the contents before sharing. GitHub comments and approvals stay on GitHub.
 
+## Architecture
+
+`draugh serve` runs two local servers. The main server streams Board updates over SSE or WebSocket. The sandbox serves each HTML Card in an isolated iframe.
+
+```mermaid
+flowchart TD
+  agent["Coding agent"] <-->|"MCP or HTTP"| api["Draugh server · 4242"]
+  browser["Browser canvas"] <-->|"Edits and live updates"| api
+  browser -->|"Load iframe"| sandbox["Sandbox server · 4243"]
+  api <-->|"Writes and Kyber updates"| db[(Postgres)]
+  sandbox -->|"Read Card revision"| db
+```
+
+[Visual guide to the review loop](docs/how-draugh-works.html)
+
 ## Reference
 
 <details>
@@ -90,7 +105,7 @@ Every write returns a response. Check `userFeedback[]` for unseen human Marks, i
 
 </details>
 
-- [API contract](docs/api-contract.md) · [Delivery and webhooks](docs/agent-events.md) · [Architecture](docs/how-draugh-works.html)
+- [API contract](docs/api-contract.md) · [Delivery and webhooks](docs/agent-events.md)
 - A running server exposes `/guide`, `/setup`, `/llms.txt` and `/v1/openapi.json`.
 - Keep both ports on loopback. For remote users, set `DESK_TAILSCALE_LOGINS` and follow [Tailscale setup](docs/connecting-agents.md). Enable `DESK_TAILSCALE_SERVE` only behind trusted Tailscale Serve.
 - [Embed the viewer](examples/embed-host/) or link directly to a Card at `/p/:id`.
