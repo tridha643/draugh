@@ -43,7 +43,7 @@ import type {
 } from "../types";
 import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from "../types";
 
-export const AGENT_COBALT = "#2f3cff";
+const AGENT_COBALT = "#2f3cff";
 
 export interface DeskEvent {
   readonly seq: number;
@@ -184,7 +184,7 @@ export function parseStreamMessage(
 }
 
 /** First lines of an X Article as plain text: Markdown markers and link targets dropped. */
-export function articleExcerpt(markdown: string): string {
+function articleExcerpt(markdown: string): string {
   return markdown
     .replace(/^#{1,6}\s+|^[-*>]\s+|^\d+[.)]\s+/gm, "")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")

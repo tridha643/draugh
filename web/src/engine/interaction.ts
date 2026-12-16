@@ -574,6 +574,7 @@ export function changedFrames(
   previous: Board,
   next: Board,
 ): Array<{ readonly card: Card; readonly zIndex: number; readonly geomChanged: boolean }> {
+  if (previous.cards === next.cards) return [];
   const previousById = new Map(previous.cards.map((card) => [card.id, card]));
   const previousRanks = stackRanks(previous.cards);
   const nextRanks = stackRanks(next.cards);

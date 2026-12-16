@@ -100,16 +100,35 @@ export function canvasKey(board: Pick<Board, "ink" | "frames">): string {
   return JSON.stringify([board.ink.map(toInkShape), board.frames.map(toCanvasFrame)]);
 }
 
-/** Cards (still on the board) whose inbound edges differ between two snapshots; the server keys edges by target card. */
-export function changedEdgeTargets(previous: Board, next: Board): string[] {
-  if (previous.edges === next.edges) return [];
-  const liveCardIds = new Set(next.cards.map((card) => card.id));
-  const targetCardIds = new Set([...previous.edges, ...next.edges].map((edge) => edge.to));
-  return [...targetCardIds].filter(
-    (cardId) =>
-      liveCardIds.has(cardId) &&
-      inboundEdgesFingerprint(previous.edges, cardId) !== inboundEdgesFingerprint(next.edges, cardId),
-  );
+function inboundEdges(edges: readonly Edge[]): Map<string, Edge[]> {
+  const groups = new Map<string, Edge[]>();
+  for (const edge of edges) {
+    const group = groups.get(edge.to);
+    if (group) group.push(edge);
+    else groups.set(edge.to, [edge]);
+  }
+  return groups;
+}
+
+/** Undo and redo replace each live target's inbound edges, including an empty list for the last removal. */
+export function changedIncomingEdges(previous: Board, next: Board): Map<string, Edge[]> {
+  const changed = new Map<string, Edge[]>();
+  if (previous.edges === next.edges) return changed;
+  const live = new Set(next.cards.map((card) => card.id));
+  const before = inboundEdges(previous.edges);
+  const after = inboundEdges(next.edges);
+  for (const id of new Set([...before.keys(), ...after.keys()])) {
+    if (!live.has(id)) continue;
+    const left = before.get(id) ?? [];
+    const right = after.get(id) ?? [];
+    // The wire omits client ids and rounds bend coordinates.
+    const unchanged = left.length === right.length && left.every((edge, i) => {
+      const other = right[i]!;
+      return sameEdge(edge, other) || JSON.stringify(edgeWire(edge)) === JSON.stringify(edgeWire(other));
+    });
+    if (!unchanged) changed.set(id, right);
+  }
+  return changed;
 }
 
 /** Drops cards and every lineage edge touching them. */
@@ -200,27 +219,21 @@ function mergeServerCards(
   serverCards: readonly Card[],
   dragging: ReadonlySet<string>,
 ): readonly Card[] {
-  const previousById = new Map(localCards.map((card) => [card.id, card]));
-  const ordered = serverCardsInLocalOrder(localCards, serverCards);
-  let unchanged = ordered.length === localCards.length;
-  const nextCards = ordered.map((serverCard, index) => {
-    const previous = previousById.get(serverCard.id);
-    const hydrated =
-      serverCard.image || !previous?.image ? serverCard : { ...serverCard, image: previous.image };
-    const merged = guardDrag(hydrated, previous, dragging);
-    const kept = reuseCard(previous, merged);
-    if (unchanged && kept !== localCards[index]) unchanged = false;
-    return kept;
-  });
-  return unchanged ? localCards : nextCards;
-}
-
-/** Server cards in local array order (so live iframes never remount), then cards new to this browser. */
-function serverCardsInLocalOrder(localCards: readonly Card[], serverCards: readonly Card[]): Card[] {
-  const rank = new Map(localCards.map((card, index) => [card.id, index]));
-  return serverCards.toSorted(
-    (left, right) => (rank.get(left.id) ?? Infinity) - (rank.get(right.id) ?? Infinity),
-  );
+  // Preserve local DOM order for live iframes. New cards keep their relative server order.
+  const remaining = new Map<string, Card>();
+  for (const card of serverCards) remaining.set(card.id, card);
+  const nextCards: Card[] = [];
+  for (const previous of localCards) {
+    const card = remaining.get(previous.id);
+    if (!card) continue;
+    remaining.delete(previous.id);
+    const hydrated = card.image || !previous.image ? card : { ...card, image: previous.image };
+    nextCards.push(reuseCard(previous, guardDrag(hydrated, previous, dragging)));
+  }
+  for (const card of remaining.values()) nextCards.push(card);
+  return nextCards.length === localCards.length && nextCards.every((card, i) => card === localCards[i])
+    ? localCards
+    : nextCards;
 }
 
 /** Keep the local x/y of a card the human is dragging right now; everything else follows the server. */
@@ -255,10 +268,6 @@ function mergeMarks(
     return localMarks;
   }
   return combined;
-}
-
-function inboundEdgesFingerprint(edges: readonly Edge[], targetCardId: string): string {
-  return JSON.stringify(edges.filter((edge) => edge.to === targetCardId).map(edgeWire));
 }
 
 // ── Structural sharing helpers (preserve referential identity across rebase/merge) ──

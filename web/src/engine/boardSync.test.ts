@@ -8,7 +8,7 @@ import {
   cardRawUrl,
   DeskClient,
   canvasKey,
-  changedEdgeTargets,
+  changedIncomingEdges,
   edgeWire,
   isAgentEvent,
   isCommitSha,
@@ -198,6 +198,15 @@ describe("boardSync", () => {
     expect(taken.frames).toEqual(server.frames);
   });
 
+  it("drops removed cards, keeps surviving iframes in place and appends new cards in server order", () => {
+    const local = normalizeBoard({ cards: [{ id: "a" }, { id: "gone" }, { id: "b" }] }).board;
+    const server = normalizeBoard({ cards: [{ id: "new2" }, { id: "b" }, { id: "new1" }, { id: "a" }] }).board;
+    const merged = mergeServerBoard(local, server, new Set());
+    expect(merged.cards.map((card) => card.id)).toEqual(["a", "b", "new2", "new1"]);
+    expect(merged.cards.map((card) => card.order)).toEqual([3, 1, 0, 2]);
+    expect(mergeServerBoard(merged, server, new Set()).cards).toBe(merged.cards);
+  });
+
   it("fingerprints canvases identically for a local board and its server round-trip", () => {
     const rect = { id: "r1", seed: 1, kind: "rect" as const, y2: 4, x1: 0, y1: 0, x2: 4, color: "#000000" };
     const local = { ink: [rect], frames: [] };
@@ -207,11 +216,23 @@ describe("boardSync", () => {
 
   it("lists the target cards whose inbound edges an undo or redo changed", () => {
     const { board } = normalizeBoard({ cards: [{ id: "a" }, { id: "b" }, { id: "c" }], edges: [{ from: "a", to: "b" }, { from: "a", to: "c" }] });
-    expect(changedEdgeTargets(board, board)).toEqual([]);
+    expect(changedIncomingEdges(board, board)).toEqual(new Map());
     const restyled = { ...board, edges: board.edges.map((e) => (e.to === "b" ? { ...e, routing: "elbow" as const } : e)) };
-    expect(changedEdgeTargets(board, restyled)).toEqual(["b"]);
+    expect(changedIncomingEdges(board, restyled)).toEqual(new Map([["b", [restyled.edges[0]]]]));
     const gone = { ...restyled, cards: restyled.cards.filter((c) => c.id !== "c"), edges: restyled.edges.filter((e) => e.to !== "c") };
-    expect(changedEdgeTargets(restyled, gone)).toEqual([]);
+    expect(changedIncomingEdges(restyled, gone)).toEqual(new Map());
+    expect(changedIncomingEdges(restyled, { ...restyled, edges: [] })).toEqual(new Map([["b", []], ["c", []]]));
+  });
+
+  it("compares inbound edges in wire order and at wire precision", () => {
+    const { board } = normalizeBoard({ cards: [{ id: "a" }, { id: "b" }, { id: "c" }] });
+    const first = { id: "1", from: "a", to: "c", bend: { x: 1, y: 2 } };
+    const second = { id: "2", from: "b", to: "c" };
+    const linked = { ...board, edges: [first, second] };
+    const rounded = { ...first, id: "local", bend: { x: 1.001, y: 2 } };
+    expect(changedIncomingEdges(linked, { ...board, edges: [rounded, second] })).toEqual(new Map());
+    expect(changedIncomingEdges(board, linked)).toEqual(new Map([["c", [first, second]]]));
+    expect(changedIncomingEdges(linked, { ...board, edges: [second, first] })).toEqual(new Map([["c", [second, first]]]));
   });
 
   it("reads server sticky notes: card-anchored offsets, free-floating world positions, and tone", () => {

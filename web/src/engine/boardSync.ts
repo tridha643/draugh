@@ -1,7 +1,4 @@
-export { FALLBACK_BOARD } from "./fallbackBoard";
 export {
-  AGENT_COBALT,
-  articleExcerpt,
   CARD_EVENTS,
   edgeId,
   edgeWire,
@@ -9,8 +6,6 @@ export {
   isPalette,
   normalizeBoard,
   parseStreamMessage,
-  STREAM_EVENT_TYPES,
-  toCanvasFrame,
   toCard,
   toImage,
   toInkShape,
@@ -24,7 +19,7 @@ export {
 export {
   applyEvent,
   canvasKey,
-  changedEdgeTargets,
+  changedIncomingEdges,
   isAgentEvent,
   mergeServerBoard,
   removeCards,

@@ -181,32 +181,44 @@ export const primitiveBounds = (p: Pick<AgentPrimitive, "x" | "y" | "w" | "h">):
   h: Math.abs(p.h),
 });
 
-function objectBounds(board: TargetBoard, cards: ReadonlyMap<string, Bounds>): Map<string, Bounds> {
-  const out = new Map<string, Bounds>();
-  for (const sh of board.ink) {
-    // Arrows pin notes at their rotated arrowhead tip (a zero-size box), so the leader starts at the tip and moves with it.
-    out.set(`shape:${sh.id}`, isLineShape(sh) && sh.kind === "arrow" ? { ...EMPTY_BOUNDS, ...lineEndpoints(sh).end } : shapeBounds(sh));
-  }
-  for (const f of board.frames) out.set(`frame:${f.id}`, { x: f.x, y: f.y, w: f.w, h: f.h });
-  for (const p of board.primitives ?? []) out.set(`primitive:${p.id}`, primitiveBounds(p));
-  for (const e of board.edges) {
-    const a = cards.get(e.from);
-    const b = cards.get(e.to);
-    // An edge pins its notes at its curve's midpoint: a zero-size box, so the leader starts on the curve itself.
-    if (a && b) out.set(`edge:${e.id}`, { ...EMPTY_BOUNDS, ...edgeGeometry(a, b, e).mid });
-  }
-  return out;
+/** Index only the requested kind, and compute geometry only for objects with notes. */
+function boundsById<T extends { readonly id: string }>(
+  items: readonly T[],
+  bounds: (item: T) => Bounds | null,
+): (id: string) => Bounds | null {
+  let index: Map<string, T> | undefined;
+  const cache = new Map<string, Bounds>();
+  return (id) => {
+    const prior = cache.get(id);
+    if (prior) return prior;
+    if (!index) {
+      index = new Map();
+      for (const item of items) index.set(item.id, item);
+    }
+    const item = index.get(id);
+    const box = item ? bounds(item) : null;
+    if (box) cache.set(id, box);
+    return box;
+  };
 }
 
-/** Bounds lookup over every pinnable object of `board`: cards, ink shapes, frames, card-to-card edges, agent primitives. */
 export function targetLookup(board: TargetBoard): TargetLookup {
-  const cards = new Map<string, Bounds>(board.cards.map((c) => [c.id, c.frame]));
-  let others: Map<string, Bounds> | null = null;
-  return (ref) => {
-    if (ref.kind === "card") return cards.get(ref.id) ?? null;
-    others ??= objectBounds(board, cards);
-    return others.get(`${ref.kind}:${ref.id}`) ?? null;
+  const card = boundsById(board.cards, (c) => c.frame);
+  const targets = {
+    card,
+    frame: boundsById(board.frames, ({ x, y, w, h }) => ({ x, y, w, h })),
+    primitive: boundsById(board.primitives ?? [], primitiveBounds),
+    // Leader lines start at the arrowhead or the edge midpoint.
+    shape: boundsById(board.ink, (s) =>
+      isLineShape(s) && s.kind === "arrow" ? { ...EMPTY_BOUNDS, ...lineEndpoints(s).end } : shapeBounds(s),
+    ),
+    edge: boundsById(board.edges, (e) => {
+      const from = card(e.from);
+      const to = card(e.to);
+      return from && to ? { ...EMPTY_BOUNDS, ...edgeGeometry(from, to, e).mid } : null;
+    }),
   };
+  return (ref) => targets[ref.kind](ref.id);
 }
 
 export const targetBoundsOf = (board: TargetBoard, ref: MarkTargetRef): Bounds | null => targetLookup(board)(ref);
@@ -255,9 +267,11 @@ export function detachOrphanNotes<B extends TargetBoard & { readonly marks: read
   const after = targetLookup(next);
   let changed = false;
   const marks = next.marks.map((m) => {
+    if (!m.note) return m;
     const ref = markRef(m);
-    const was = ref ? before(ref) : null;
-    if (!ref || !was || after(ref) || !m.note) return m;
+    if (!ref || after(ref)) return m;
+    const was = before(ref);
+    if (!was) return m;
     changed = true;
     return { ...m, cardId: null, targetRef: undefined, note: { ...m.note, ...noteAnchorPoint(was, m.note) } };
   });
@@ -315,6 +329,7 @@ const boxKey = (b: Bounds | null): string => (b ? `${b.x},${b.y},${b.w},${b.h}` 
 
 /** Ids of server-backed open notes whose object moved or resized between `prev` and `next`, so their stored box is stale. */
 export function movedTargetNotes(prev: TargetBoard, next: TargetBoard & { readonly marks: readonly Mark[] }): string[] {
+  if (!next.marks.length) return [];
   const before = targetLookup(prev);
   const after = targetLookup(next);
   return next.marks.flatMap((m) => {
