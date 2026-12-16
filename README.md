@@ -8,7 +8,7 @@ Review an agent’s work on a shared canvas. Put a diff next to a working protot
 
 ## Install and start
 
-On Linux, run this as your regular user. The installer uses curl, tar and sha256sum. It can install a private Node.js runtime on glibc Linux (x86-64 or ARM64) and fetch pnpm for the build. On macOS, install Node.js 24+ with npm first.
+Run this as your regular user on macOS (Apple Silicon or Intel) or glibc Linux (ARM64 or x86-64). The installer uses an existing Node.js 24+ or downloads and verifies a private copy. It fetches pnpm for the build if needed.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/tridha643/draugh/main/scripts/install.sh | sh

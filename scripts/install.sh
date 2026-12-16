@@ -9,19 +9,27 @@ ensure_node() {
   if command -v node >/dev/null && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)'; then
     return
   fi
-  [ "$(uname -s)" = Linux ] || fail 'Install Node.js 24+ first.'
-  case "$(uname -m)" in
-    x86_64) arch=x64; digest=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2 ;;
-    aarch64|arm64) arch=arm64; digest=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8 ;;
-    *) fail 'Install Node.js 24+ for this architecture first.' ;;
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) platform=linux-x64; digest=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2 ;;
+    Linux-aarch64|Linux-arm64) platform=linux-arm64; digest=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8 ;;
+    Darwin-x86_64) platform=darwin-x64; digest=977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7 ;;
+    Darwin-arm64) platform=darwin-arm64; digest=ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd ;;
+    *) fail 'Install Node.js 24+ for this platform first.' ;;
   esac
-  echo "Installing private Node.js 24.22.3 (linux-$arch)…"
-  download "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-$arch.tar.gz" "$stage/node.tar.gz"
-  (cd "$stage" && printf '%s  node.tar.gz\n' "$digest" | sha256sum -c -) || fail 'Node.js checksum failed.'
+  echo "Installing private Node.js 24.22.3 ($platform)…"
+  download "https://nodejs.org/dist/v24.22.3/node-v24.22.3-$platform.tar.gz" "$stage/node.tar.gz"
+  (
+    cd "$stage"
+    printf '%s  node.tar.gz\n' "$digest" > node.sha256
+    case "$platform" in
+      darwin-*) shasum -a 256 -c node.sha256 ;;
+      linux-*) sha256sum -c node.sha256 ;;
+    esac
+  ) || fail 'Node.js checksum failed.'
   mkdir "$dest/runtime"
   tar -xzf "$stage/node.tar.gz" --strip-components=1 -C "$dest/runtime"
   export PATH="$dest/runtime/bin:$PATH"
-  "$dest/runtime/bin/node" --version || fail 'This Linux runtime requires glibc. Install Node.js 24+ first.'
+  "$dest/runtime/bin/node" --version || fail 'Could not run the bundled runtime. Install Node.js 24+ first.'
 }
 
 build_draugh() {
