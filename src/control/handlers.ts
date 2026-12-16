@@ -82,10 +82,10 @@ const subscribeEvents = (since: number, caller: Caller, includeSelf = false) =>
   );
 
 /** Retained events after `since`; humans see their own events too, as on the SSE stream. */
-const replayEvents = Effect.fn(function* (since: number, caller: Caller) {
+const replayEvents = Effect.fn(function* (since: number, caller: Caller, mode?: "reviews") {
   yield* requireScope(caller, "read");
   const bus = yield* EventBus;
-  const replay = yield* bus.replay(since);
+  const replay = yield* bus.replay(since, mode);
   if (caller.kind === "human") return replay;
   const events = replay.events.filter((event) => event.instance !== caller.instance);
   return { ...replay, events } satisfies EventReplay;
@@ -149,7 +149,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       syncTrace: (req, caller) => run(syncTrace(req, caller)),
       subscribeEvents: (since, caller, opts) =>
         Stream.toAsyncIterable(Stream.provideContext(subscribeEvents(since, caller, opts?.includeSelf), context)),
-      replayEvents: (since, caller) => run(replayEvents(since, caller)),
+      replayEvents: (since, caller, mode) => run(replayEvents(since, caller, mode)),
       registerWebhook: (req, caller) => run(registerWebhook(registrationOf(req), caller)),
       subscribeWebhook: (reg, caller) => run(registerWebhook(reg, caller)),
       deleteWebhook: (id, caller) => run(deleteWebhook(id, caller)),

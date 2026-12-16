@@ -1,7 +1,9 @@
 import { boardKey } from "./database.ts";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { cid, mid, makeMark } from "../../../test/fakes.ts";
+import { BoardStore } from "../../ports/board-store.ts";
+import { submitFeedback } from "../../control/marks.ts";
+import { cid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
 import { agent, human, withTempBoard, run, open, messages, sql, input, markDraft } from "../../../test/board-store.ts";
 import { makeBoardStore } from "./store.ts";
 
@@ -168,6 +170,54 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect(await messages(dir)).toHaveLength(6);
       expect((await run(store.snapshot())).seq).toBe(6);
     }));
+  it("replays the original review across restarts and isolates keys by caller, board and payload", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const original = { idempotencyKey: "send" };
+      const ids = [mid("m1")];
+      await run(store.saveMark(markDraft("m1")));
+      const at = "2026-01-15T12:00:00.000Z";
+      const later = "2026-01-15T12:00:01.000Z";
+      const saved = await run(store.submitMarks(ids, at, human, original));
+      expect(saved).toEqual({ seq: 2, markIds: ids, submittedAt: at, replayed: false });
+      const reopened = await open(dir);
+      expect(await run(reopened.submitMarks([], later, human, original))).toEqual({ ...saved, replayed: true });
+      expect(await run(reopened.submitMarks([], later, human, { idempotencyKey: "empty", message: "  " }))).toEqual({
+        seq: 2,
+        markIds: [],
+        submittedAt: later,
+        replayed: true,
+      });
+      for (const change of [{ message: "updated" }, { markIds: ids }]) {
+        expect(await run(Effect.flip(store.submitMarks(ids, later, human, { ...original, ...change })))).toMatchObject({
+          _tag: "ConflictError",
+          message: "Idempotency-Key reused with a different payload",
+          currentBaseVersion: null,
+        });
+      }
+      expect((await run(store.submitMarks(ids, later, agent, original))).seq).toBe(3);
+      const next = { ...original, idempotencyKey: "next", message: " text " };
+      const pair = await Promise.all([store, reopened].map((s) => run(s.submitMarks([], later, human, next))));
+      expect(pair.map((x) => x.seq)).toEqual([4, 4]);
+      expect(pair.map((x) => x.replayed).sort()).toEqual([false, true]);
+      expect(await messages(dir)).toHaveLength(4);
+    }));
+
+  it("returns the original receipt without publishing another event after a lost response", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const bus = makeFakeEventBus();
+      await run(store.saveMark(markDraft("m1")));
+      const send = submitFeedback({ idempotencyKey: "review-1" }, humanCaller).pipe(
+        Effect.provideService(BoardStore, store),
+        Effect.provide(bus.layer),
+      );
+      const saved = await run(send);
+      expect(saved.markIds).toEqual(["m1"]);
+      expect(await run(send)).toEqual(saved);
+      expect(bus.log).toHaveLength(1);
+    }));
+
   it("stamps submittedAt on selected marks in one transaction and reloads cleanly", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
@@ -175,7 +225,7 @@ describe("adapters/kyber/store marks and canvas", () => {
       const { seq: _s2, ...m2 } = makeMark("m2", { author: human });
       await run(store.saveMark(m1));
       await run(store.saveMark(m2));
-      const seq = await run(store.submitMarks([mid("m1")], "2026-01-15T12:00:00.000Z", human));
+      const { seq } = await run(store.submitMarks([mid("m1")], "2026-01-15T12:00:00.000Z", human, {}));
       expect(seq).toBe(3);
       expect((await run(store.getMark(mid("m1"))))?.submittedAt).toBe("2026-01-15T12:00:00.000Z");
       expect((await run(store.getMark(mid("m2"))))?.submittedAt).toBeUndefined();

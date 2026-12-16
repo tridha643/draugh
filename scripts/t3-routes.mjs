@@ -29,16 +29,30 @@ export function openRoutes(directory) {
       .some((column) => column.name === "generation")
   )
     db.exec("ALTER TABLE routes ADD COLUMN generation TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS deliveries (
+    binding TEXT NOT NULL REFERENCES routes(binding) ON DELETE CASCADE,
+    seq INTEGER NOT NULL, marker TEXT NOT NULL, started INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('checking','blocked','accepted','read')),
+    PRIMARY KEY (binding,seq)
+  ) STRICT`);
   db.exec("COMMIT");
   const owner = db.prepare("SELECT * FROM routes WHERE board = ?");
-  const add = db.prepare(`INSERT INTO routes VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(board) DO UPDATE SET thread=excluded.thread, binding=excluded.binding,
-    cursor=excluded.cursor, generation=excluded.generation
-    WHERE routes.generation IS NOT excluded.generation`);
+  const add = db.prepare(
+    `INSERT OR REPLACE INTO routes SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM routes WHERE board=? AND generation IS ?)`,
+  );
   const expire = db.prepare("DELETE FROM routes WHERE binding = ?");
   const remove = db.prepare("DELETE FROM routes WHERE board = ? AND thread = ?");
   const advance = db.prepare("UPDATE routes SET cursor = ? WHERE binding = ? AND cursor < ?");
   const list = db.prepare("SELECT * FROM routes");
+  const receipt = db.prepare("SELECT * FROM deliveries WHERE binding=? AND seq=?");
+  const claim = db.prepare(`INSERT INTO deliveries VALUES (?,?,?,?,'checking')
+    ON CONFLICT(binding,seq) DO UPDATE SET marker=excluded.marker, started=excluded.started, status='checking'
+    WHERE deliveries.status='blocked'`);
+  const finish = db.prepare(
+    "UPDATE deliveries SET status=? WHERE marker=? AND binding=? AND seq=? AND status='checking'",
+  );
+  const read = db.prepare(`INSERT INTO deliveries VALUES (?,?,'',0,'read')
+    ON CONFLICT(binding,seq) DO UPDATE SET status='read'`);
   return {
     get: (board) => owner.get(board),
     all: () => list.all(),
@@ -48,12 +62,16 @@ export function openRoutes(directory) {
       if (!validBoard(board) || !thread || thread.startsWith("-")) throw new Error("Invalid board or thread");
       if (/^t3-[a-f0-9]{24}$/.test(board) && board !== threadBoard(thread))
         throw new Error("This is another thread's private route");
-      add.run(board, thread, randomUUID(), cursor, generation);
+      add.run(board, thread, randomUUID(), cursor, generation, board, generation);
       if (owner.get(board).thread !== thread)
         throw new Error("Board already connected. Disconnect it in the owning thread first.");
     },
     disconnect: (board, thread) => remove.run(board, thread).changes === 1,
     advance: (route, cursor) => advance.run(cursor, route.binding, cursor),
+    receipt: (route, seq) => receipt.get(route.binding, seq),
+    claim: (route, seq, marker) => claim.run(route.binding, seq, marker, Date.now()).changes === 1,
+    finish: (route, seq, marker, status) => finish.run(status, marker, route.binding, seq),
+    read: (route, seq) => read.run(route.binding, seq),
     close: () => db.close(),
   };
 }
@@ -118,15 +136,60 @@ function cli() {
   return join(root, "runtime/versions", activeVersion, "t3");
 }
 
-async function deliver(thread, message, stillConnected) {
-  const bin = cli();
-  const options = { timeout: 15000, maxBuffer: 1024 * 1024 };
-  const { stdout } = await execute(bin, ["thread", "show", thread, "--json", "--messages", "0"], options);
-  const state = JSON.parse(stdout).thread;
+const cliOptions = { timeout: 15000, maxBuffer: 8_388_608 };
+
+async function inspectThread(thread, count) {
+  try {
+    const { stdout } = await execute(
+      cli(),
+      ["thread", "show", thread, "--json", "--messages", String(count)],
+      cliOptions,
+    );
+    return JSON.parse(stdout);
+  } catch {
+    return {};
+  }
+}
+
+async function deliver(thread, message, stillConnected, marker) {
+  const { thread: state } = await inspectThread(thread, 0);
   if (state?.threadId !== thread || state.pendingRequestCount !== 0 || state.status === "waiting") return false;
   if (state.archived || state.settled || state.snoozed || !stillConnected()) return false;
-  await execute(bin, ["thread", "send", thread, message, "--json"], options);
+  await execute(cli(), ["thread", "send", thread, `${message} (${marker})`, "--json"], cliOptions);
   return true;
+}
+
+// A previous process may have stopped after the host took the turn but before checkpointing.
+// A full page or a busy thread cannot prove the message is missing.
+async function reconcile(thread, marker) {
+  const { thread: state, messages } = await inspectThread(thread, 100);
+  if (state?.threadId !== thread || !Array.isArray(messages)) return "checking";
+  if (messages.some((item) => item?.role === "user" && item.text?.trimEnd().endsWith(`(${marker})`))) return "accepted";
+  if (messages.length >= 100 || state.status !== "idle") return "checking";
+  return "blocked";
+}
+
+async function recover(routes, route, prior) {
+  // Allow both 15-second CLI calls to finish, then give the host time to settle.
+  if (Date.now() - prior.started < 45000) return false;
+  const status = await reconcile(route.thread, prior.marker);
+  routes.finish(route, prior.seq, prior.marker, status);
+  return status === "accepted";
+}
+
+async function dispatch(routes, route, event, send) {
+  const { board, binding, thread } = route;
+  const { seq } = event.data;
+  const current = () => routes.get(board)?.binding === binding;
+  if (!current()) return false;
+  const prior = routes.receipt(route, seq);
+  if (prior?.status === "checking") return recover(routes, route, prior);
+  if (prior && prior.status !== "blocked") return true;
+  const marker = randomUUID();
+  if (!routes.claim(route, seq, marker)) return false;
+  const sent = await send(thread, notification(board, event), current, marker);
+  routes.finish(route, seq, marker, sent ? "accepted" : "blocked");
+  return sent;
 }
 
 function validate(event, board) {
@@ -137,19 +200,18 @@ function validate(event, board) {
 export const sameBoard = (route, page) => Boolean(route.generation) && page?.boardGeneration === route.generation;
 
 export async function drain(routes, route, origin, send = deliver) {
-  const { board, thread, binding } = route;
+  const { board } = route;
   const page = await poll(origin, board, route.cursor, process.env.DRAUGH_TOKEN);
   if (!sameBoard(route, page)) {
     routes.expire(route);
     return;
   }
-  if (page.truncated) console.warn("Review history truncated", board);
+  if (page.truncated) throw new Error("Review history truncated. Cannot advance until durable replay is available.");
   let last = route.cursor;
   for (const event of page.events) {
     const { seq, authorKind } = event.data;
     if (seq <= last || authorKind !== "human") continue;
-    const current = () => routes.get(board)?.binding === binding;
-    if (!current() || !(await send(thread, notification(board, event), current))) return;
+    if (!(await dispatch(routes, route, event, send))) return;
     routes.advance(route, seq);
     last = seq;
     console.log(new Date().toISOString(), "sent", event.eventId);

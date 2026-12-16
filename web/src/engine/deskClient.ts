@@ -13,6 +13,7 @@ import type {
 import { toSnapshots, type BoardSnapshot } from "./activity";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import type { RegionMark } from "./generate";
+import { updateProps, type CardProps, type PropValues } from "./cardProps";
 import { isObj } from "./loose";
 import { noteSizeWire, noteWire } from "./notes";
 import { toTraceSteps, type TraceStep } from "./trace";
@@ -331,6 +332,20 @@ export class DeskClient {
     return result !== null;
   }
 
+  async applyCardProps(card: Card, spec: CardProps, values: PropValues): Promise<boolean> {
+    if (this.readonly || !this.online) return false;
+    const path = `/v1/cards/${encodeURIComponent(card.id)}`;
+    const current = await this.send(path + "?raw=1", "GET");
+    if (!isObj(current) || current.kind !== "html" || current.rev !== card.rev ||
+        typeof current.content !== "string" || typeof current.baseVersion !== "string") return false;
+    const content = updateProps(current.content, spec, values);
+    if (content === null) return false;
+    const result = await this.send(path, "PUT", { kind: "html", content }, {
+      "If-Match": current.baseVersion, "Idempotency-Key": createIdempotencyKey(),
+    });
+    return result !== null;
+  }
+
   /** `POST /v1/cards/:id/fork`: a sibling variant to the right with a lineage edge; resolves to its id. */
   async forkCard(id: string): Promise<string | null> {
     const output = await this.send(`/v1/cards/${encodeURIComponent(id)}/fork`, "POST", {
@@ -431,17 +446,33 @@ export class DeskClient {
     return response !== null;
   }
 
+  async reviewStatus(seq: number) {
+    const result = await this.send(`/v1/feedback/status?seq=${seq}`, "GET");
+    const status = isObj(result) ? result.status : null;
+    return status === "read" || status === "accepted" || status === "saved" || status === "checking" || status === "blocked" ? status : null;
+  }
+
+  private pendingReview?: { fingerprint: string; key: string };
+
   /** Human-only `POST /v1/feedback/submit`: sends unsubmitted open marks (or explicit `markIds`) as one review batch. */
   async submitFeedback(
     request: SubmitFeedbackRequest = {},
+    revision?: string,
   ): Promise<{
     readonly seq: number;
     readonly submittedAt: string;
     readonly markIds: readonly string[];
     readonly count: number;
   } | null> {
-    const output = await this.send("/v1/feedback/submit", "POST", request);
+    // A dropped response leaves the same Send retryable. A changed draft gets a new key.
+    const fingerprint = JSON.stringify([request, revision]);
+    if (this.pendingReview?.fingerprint !== fingerprint) {
+      this.pendingReview = { fingerprint, key: createIdempotencyKey() };
+    }
+    const pending = this.pendingReview;
+    const output = await this.send("/v1/feedback/submit", "POST", request, { "Idempotency-Key": pending.key });
     if (!isObj(output) || typeof output.submittedAt !== "string") return null;
+    if (this.pendingReview === pending) this.pendingReview = undefined;
     const markIds = toArray(output.markIds).filter((id): id is string => typeof id === "string");
     return {
       seq: readNumber(output.seq, 0),

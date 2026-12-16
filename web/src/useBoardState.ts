@@ -725,7 +725,11 @@ export function useBoardState(
       if (scope.kind === "none") return { seq, submittedAt: "", markIds: [], count: 0 };
       // Edits made while the request is in flight still belong to the next review.
       const sent = new Map(marks.map((m) => [m.id, noteDraftsRef.current.get(m.id) ?? m.note?.text ?? ""]));
-      const result = await client.submitFeedback(scope.kind === "marks" ? { ...req, markIds: scope.ids } : req);
+      const ids = scope.kind === "marks" ? scope.ids : marks.filter(m => !m.submittedAt && m.status === "open" && m.authorKind !== "agent").map(m => m.id);
+      const result = await client.submitFeedback(
+        scope.kind === "marks" ? { ...req, markIds: scope.ids } : req,
+        JSON.stringify(ids.map(id => [id, sent.get(id)])),
+      );
       if (!result) return null;
       const submitted = new Set(result.markIds);
       const stamp = (b: Board): Board => ({

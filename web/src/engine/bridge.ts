@@ -1,4 +1,5 @@
 import type { MarkElement } from "../types";
+import { parseCardProps, type CardProps } from "./cardProps";
 import { isObj } from "./loose";
 
 export interface AnchorRect {
@@ -25,6 +26,7 @@ export interface ResolvedAnchor {
 
 /** postMessage bridge spoken by /s/:id sandbox documents; verified by both iframe `source` and `origin`. */
 export type BridgeMessage =
+  | { readonly kind: "props-ready"; readonly declaration: string; readonly spec: CardProps }
   | { readonly kind: "height"; readonly height: number }
   | { readonly kind: "scroll-state"; readonly top: number; readonly max: number }
   | { readonly kind: "open"; readonly href: string }
@@ -202,6 +204,10 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   if (OPEN_TYPES.has(type)) return parseOpen(d.href ?? d.url);
   if (COPY_TYPES.has(type) && typeof d.text === "string") return { kind: "copy", text: d.text };
   if (type === "desk:send-prompt") return parsePrompt(d.text);
+  if (type === "desk:props-ready" && typeof d.declaration === "string") {
+    const spec = parseCardProps(d.declaration);
+    return spec ? { kind: "props-ready", declaration: d.declaration, spec } : null;
+  }
   if (type === "desk:element-picked") return parsePicked(d);
   if (type === "desk:anchor-resolved") return parseAnchorResolved(d);
   if (type === "desk:anchor-rects") return parseAnchorRects(d);

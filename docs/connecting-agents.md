@@ -1,41 +1,30 @@
 # Connecting agents
 
-Draugh meets an agent wherever it runs. Every path below covers the full loop: place a card, see it live,
-read the human's red-pen marks, and revise the card in place.
-
-The fastest start for any agent with a shell is the setup snippet, served by the running Draugh with its
-own origin filled in:
-
-```sh
-curl -s http://127.0.0.1:4242/setup >> AGENTS.md
-# or, without a running server
-draugh setup --url https://desk.<tailnet>.ts.net >> AGENTS.md
-```
-
-`GET /setup`, `GET /llms.txt`, and `GET /guide` rewrite their examples onto the origin you requested them
-from, so a custom port or a Tailscale Serve HTTPS origin shows copy-pasteable URLs.
+Run the [installer](../README.md#install-and-start) and start the server first. To inspect the setup snippet for your own AGENTS.md or CLAUDE.md, run `draugh setup --url http://127.0.0.1:4242`. MCP clients already receive instructions during initialization.
 
 ## Get a token
 
 Agents authenticate with a bearer token from a device-code enrollment that a human approves:
 
 ```sh
-npm link                                            # once, puts `draugh` on PATH
+export PATH="$HOME/.local/bin:$PATH"  # archive install
 export DRAUGH_URL=http://127.0.0.1:4242
-export DRAUGH_TOKEN=$(draugh enroll claude@mac)     # prints a code, waits for approval
-draugh auth approve <code>                          # the human, in another terminal
+export DRAUGH_TOKEN=$(draugh enroll claude@mac)     # waits for approval
+
+# The human runs this in another terminal
+"$HOME/.local/bin/draugh" auth approve YOUR_CODE --url http://127.0.0.1:4242
 ```
 
 `enroll` takes `--url` or `DRAUGH_URL`, and `--scopes read,write,ingest` to request more than the default
 `read,write`. A token is shown once. `draugh auth list` and `draugh auth revoke <name@label>` manage grants.
 
-The CLI, the Pi extension, and the Claude Code mark monitor all read the same three variables:
+CLI, Pi and Claude monitor settings
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `DRAUGH_URL` | Origin of the running Draugh | `http://127.0.0.1:4242` |
+| `DRAUGH_URL` | Server origin | CLI uses local storage, others use `http://127.0.0.1:4242` |
 | `DRAUGH_TOKEN` | Bearer token from `draugh enroll` | none (loopback only) |
-| `DRAUGH_BOARD` | Board to work on | `main` |
+| `DRAUGH_BOARD` | Board | `main`, all Boards for monitor |
 
 ## Claude Code plugin
 
@@ -50,16 +39,15 @@ The plugin bundles the MCP server, the Draugh skill, and a background monitor th
 On install it asks for your **Draugh URL** and **Draugh token**; the MCP server connects to
 `<Draugh URL>/mcp` with them.
 
-The monitor runs `draugh watch --marks`, so `draugh` must be on `PATH`. Claude Code does not pass plugin
-options to monitors, so the monitor reads `DRAUGH_URL`, `DRAUGH_TOKEN`, and `DRAUGH_BOARD` from the
-environment Claude Code started in. A Draugh on this machine's loopback needs none of them. The monitor
+The monitor runs `draugh watch --marks`, using PATH or the installer’s bin directory. The monitor reads these variables from the launch environment independently of plugin settings. A Draugh on this machine's loopback needs none of them. The monitor
 follows every board (or only `DRAUGH_BOARD`) and reconnects when Draugh restarts. The plugin lives in
 [`../plugin/`](../plugin/).
 
 Without the plugin, install the skill alone:
 
 ```sh
-cp -r skills/draugh ~/.claude/skills/
+mkdir -p ~/.claude/skills
+cp -R skills/draugh ~/.claude/skills/
 ```
 
 ## Pi extension
@@ -111,8 +99,11 @@ The server sends its usage instructions on `initialize`, so MCP agents need no p
 claude mcp add draugh -- draugh mcp
 ```
 
-For live updates, use the same Postgres database and absolute `DESK_BOARD_DIR` as `draugh serve`.
-Set `DRAUGH_URL` and `DRAUGH_TOKEN` to forward calls to the server.
+With DRAUGH_URL set, stdio forwards to the running server. Otherwise use the same Postgres database and absolute `DESK_BOARD_DIR` as `draugh serve`. For thread-specific delivery use [the T3 relay](agent-events.md#t3-code).
+
+## Tailscale
+
+Allow only the required full login names in `DESK_TAILSCALE_LOGINS`. For Tailscale Serve, keep Draugh on loopback and set `DESK_TAILSCALE_SERVE=1` before launching. Serve the API on HTTPS and the sandbox on a separate HTTPS origin. Local tools in this mode also need a bearer token.
 
 ## Plain HTTP
 

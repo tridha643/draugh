@@ -9,7 +9,7 @@ export interface EventBusShape {
   /** Backlog after `since`, then live events; skips events authored by `exclude`. */
   readonly subscribe: (since: number, exclude: InstanceId | null) => Stream.Stream<DeskEvent>;
   /** The retained backlog after `since`, returned at once for cursor polling. */
-  readonly replay: (since: number) => Effect.Effect<EventReplay>;
+  readonly replay: (since: number, mode?: "reviews") => Effect.Effect<EventReplay>;
   /** Highest mark `seq` already piggybacked to `instance` as `userFeedback[]`. */
   readonly feedbackCursor: (instance: InstanceId) => Effect.Effect<number>;
   readonly advanceFeedbackCursor: (instance: InstanceId, seq: number) => Effect.Effect<void>;

@@ -1,4 +1,5 @@
 import { WEBHOOK_EVENTS, type DeskEvent, type WebhookEvent } from "./api.ts";
+import type { PickedView } from "./board.ts";
 import { MAX_SSE_FRAME_BYTES } from "./limits.ts";
 import { escapeHtml } from "./views.ts";
 
@@ -16,6 +17,10 @@ const WEBHOOK_EVENT_BY_TYPE: ReadonlyMap<DeskEvent["type"], WebhookEvent> = new 
   ["canvas.updated", "board.updated"],
   ["board.restored", "board.updated"],
 ]);
+
+/** A review covering several Cards has no single top-level cardId. */
+export const matchesEventCard = (event: DeskEvent, cardId: string | null | undefined): boolean =>
+  cardId == null || event.cardId === cardId || event.marks?.some((mark) => mark.cardId === cardId) === true;
 
 export const webhookEventOf = (type: DeskEvent["type"]): WebhookEvent | null => WEBHOOK_EVENT_BY_TYPE.get(type) ?? null;
 
@@ -56,6 +61,11 @@ const FILTER_SCHEMA = {
 
 const NULLABLE_STRING = { type: ["string", "null"] } as const;
 
+const VIEW_SCHEMA = {
+  type: "object",
+  properties: { rev: { type: "integer" }, props: { type: "object" } },
+} as const;
+
 const PAYLOAD_SCHEMA = {
   type: "object",
   required: ["boardId", "seq", "type", "instance", "authorKind", "cardId", "markId", "summary"],
@@ -79,6 +89,7 @@ const PAYLOAD_SCHEMA = {
         author: { type: "string" },
         selector: NULLABLE_STRING,
         snippet: NULLABLE_STRING,
+        view: VIEW_SCHEMA,
       },
     },
     markSource: { const: "current", description: "Legacy review enriched from current marks." },
@@ -95,6 +106,7 @@ const PAYLOAD_SCHEMA = {
           author: { type: "string" },
           selector: NULLABLE_STRING,
           snippet: NULLABLE_STRING,
+          view: VIEW_SCHEMA,
         },
       },
     },
@@ -137,6 +149,7 @@ export interface MarkDigest {
   readonly author: string;
   readonly selector: string | null;
   readonly snippet: string | null;
+  readonly view?: typeof PickedView.Type;
 }
 
 export interface ReviewMarkDigest extends MarkDigest {
@@ -149,7 +162,13 @@ interface MarkFields {
   readonly text: string;
   readonly status: string;
   readonly author: string;
-  readonly target: { readonly element?: { readonly selector: string; readonly textSnippet: string } };
+  readonly target: {
+    readonly element?: {
+      readonly selector: string;
+      readonly textSnippet: string;
+      readonly view?: typeof PickedView.Type;
+    };
+  };
 }
 
 /** The parts of a mark an agent needs to act on it without a follow-up fetch. */
@@ -159,6 +178,7 @@ export const markDigest = (mark: MarkFields): MarkDigest => ({
   author: mark.author,
   selector: mark.target.element?.selector ?? null,
   snippet: mark.target.element?.textSnippet ?? null,
+  ...(mark.target.element?.view ? { view: mark.target.element.view } : {}),
 });
 
 export interface CardDigest {

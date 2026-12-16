@@ -364,28 +364,36 @@ export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, c
   const trimmed = req.message?.trim();
   const message = trimmed === "" ? undefined : trimmed;
   const submittedAt = yield* nowIso;
-  if (selected.length === 0 && message === undefined) {
+  if (selected.length === 0 && message === undefined && req.idempotencyKey === undefined) {
     return { seq: board.seq, submittedAt, markIds: [], count: 0 } satisfies SubmitFeedbackView;
   }
   const markIds = selected.map((mark) => mark.id);
-  const seq = yield* commitAndPublish(
+  const receipt = yield* commitAndPublish(
     store.submitMarks,
-    [markIds, submittedAt, caller.instance],
+    [markIds, submittedAt, caller.instance, req],
     "review.submitted",
     caller,
-    (seq) => ({
-      seq,
-      cardId: commonCardId(selected),
-      markId: markIds[0] ?? null,
-      markIds,
-      marks: selected.map((mark) => ({
-        ...markDigest(mark),
-        id: mark.id,
-        cardId: mark.target.cardId,
-        author: mark.author,
-      })),
-      ...(message === undefined ? {} : { message }),
-    }),
+    ({ seq, replayed }) =>
+      replayed
+        ? null
+        : {
+            seq,
+            cardId: commonCardId(selected),
+            markId: markIds[0] ?? null,
+            markIds,
+            marks: selected.map((mark) => ({
+              ...markDigest(mark),
+              id: mark.id,
+              cardId: mark.target.cardId,
+              author: mark.author,
+            })),
+            ...(message === undefined ? {} : { message }),
+          },
   );
-  return { seq, submittedAt, markIds, count: markIds.length } satisfies SubmitFeedbackView;
+  return {
+    seq: receipt.seq,
+    submittedAt: receipt.submittedAt,
+    markIds: receipt.markIds,
+    count: receipt.markIds.length,
+  } satisfies SubmitFeedbackView;
 });

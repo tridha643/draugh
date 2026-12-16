@@ -73,6 +73,7 @@ export function createBridge({ thread, url, token, routes }) {
       throw new Error("Board connection changed");
     const event = page.events.find((item) => item.eventId === `${boardId}:${seq}`);
     if (event?.data.authorKind !== "human") throw new Error("Review not retained");
+    routes.read(route, seq);
     return event.data;
   }
 

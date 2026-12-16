@@ -27,6 +27,7 @@ import {
   LineStyleFields,
   TextStyleFields,
   MarkElement,
+  PickedView,
   MarkId,
   MarkTarget,
   MarkTargetRef,
@@ -458,6 +459,7 @@ export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
 /** `POST /v1/feedback/submit`: send unsubmitted open human marks (or explicit `markIds`) to subscribed agents. */
 export const SubmitFeedbackRequest = Schema.Struct({
+  idempotencyKey: Schema.optionalKey(IdempotencyKey),
   markIds: Schema.optionalKey(
     Schema.Array(MarkId).pipe(Schema.check(Schema.isMinLength(1)), Schema.check(Schema.isMaxLength(200))),
   ),
@@ -522,6 +524,7 @@ export const DeskEvent = Schema.Struct({
         author: InstanceId,
         selector: Schema.NullOr(Schema.String),
         snippet: Schema.NullOr(Schema.String),
+        view: Schema.optionalKey(PickedView),
       }),
     ),
   ),
@@ -624,6 +627,8 @@ export type WebhookView = Omit<WebhookRecord, "bearerToken">;
 
 /** The bus's retained backlog after a cursor: `head` is the newest retained seq; events at or before `floor` may be gone. */
 export interface EventReplay {
+  /** A bounded forward page may end before the board head. Resume from this page's head. */
+  readonly more?: boolean;
   readonly events: ReadonlyArray<DeskEvent>;
   readonly head: number;
   readonly floor: number;
@@ -696,7 +701,7 @@ export interface DeskApiHandlers {
     opts?: { readonly includeSelf?: boolean },
   ) => AsyncIterable<DeskEvent>;
   /** Retained events after `since`, without waiting; skips the caller's own unless it is human. */
-  readonly replayEvents: (since: number, caller: Caller) => Promise<EventReplay>;
+  readonly replayEvents: (since: number, caller: Caller, mode?: "reviews") => Promise<EventReplay>;
   readonly registerWebhook: (req: RegisterWebhookRequest, caller: Caller) => Promise<WebhookView>;
   /** MCP `events/subscribe`: the same webhook store with an explicit id, secret, TTL, and card filter. */
   readonly subscribeWebhook: (reg: WebhookRegistration, caller: Caller) => Promise<WebhookView>;
@@ -888,6 +893,7 @@ export const API_ROUTES = [
     "human",
     "Submit unsubmitted open human marks (or explicit markIds) as one review.submitted event",
   ),
+  route("GET", "/v1/feedback/status", "human", "Read the local relay delivery status for a submitted review by seq"),
   route("GET", "/v1/stream", "read", "SSE event stream resumable with since or Last-Event-ID"),
   route(
     "POST",
@@ -956,7 +962,7 @@ same card when a mark arrives.
 Get a bearer token once. A human approves the device code it prints:
 
     export DRAUGH_URL=${DEFAULT_DRAUGH_ORIGIN}
-    export DRAUGH_TOKEN=$(draugh enroll <agent>@<machine> --url $DRAUGH_URL)
+    export DRAUGH_TOKEN=$(draugh enroll claude@mac --url "$DRAUGH_URL")
 
 Connect over MCP (preferred). The server sends its own usage instructions:
 
@@ -1267,8 +1273,7 @@ Aim for <= 6 cards per board. Use a new board for a separate topic. Preserve exi
 
 ## Built-in kit
 
-Plain buttons, inputs, selects and text areas already have theme, focus and hover styles.
-Checkboxes, radios, sliders and progress bars use the accent color.
+Native form controls get theme, focus, hover and accent styles.
 
 | SVG class | Purpose |
 | --- | --- |
@@ -1286,8 +1291,7 @@ and use \`<i class="ti ti-check"></i>\`.
 
 ## Kits — opt-in component bundles
 
-Pass \`kits\` on \`write_card\` or \`fork_card\` for HTML. Mix kit classes with your own markup.
-Discover bundles with \`GET /v1/kits\`.
+Pass \`kits\` on HTML \`write_card\` or \`fork_card\`. See \`GET /v1/kits\`.
 
 - \`["issues"]\` adds nested \`.tree\` lists, \`.card\`, \`.badge\` with \`.ok\`, \`.info\`, \`.warn\` or \`.danger\`,
   \`.dot\`, \`.chip\`, \`.bar > i\`, layout helpers (\`.row\`, \`.stack\`, \`.between\`, \`.grow\`) and text
@@ -1297,31 +1301,40 @@ Discover bundles with \`GET /v1/kits\`.
 
 ## Theming
 
-Drive HTML colors from theme variables. Check Light, Cream Peach, Black, and Night. Palettes switch live.
+Check live Light, Cream Peach, Black, and Night palettes.
 
-- \`--color-background-primary|secondary|tertiary\` for surfaces and \`--color-text-primary|secondary|tertiary\` for text.
-- \`--color-border-tertiary\` for faint rules, \`-secondary\` and \`-primary\` for stronger boundaries.
-- Use semantic variants \`-info\`, \`-danger\`, \`-success\` and \`-warning\` on background, text and border tokens. Pair matching roles, such as \`--color-text-warning\` on \`--color-background-warning\`.
-- \`--font-sans|serif|mono\` and \`--border-radius-md|lg|xl\` (8, 12, 16px) follow the host.
-- Draugh also supplies \`--desk-ground|surface|ink|soft|rule|accent|mark\`.
+- \`--color-background-primary|secondary|tertiary\` and \`--color-text-primary|secondary|tertiary\`.
+- \`--color-border-tertiary\` (faint), \`-secondary\` and \`-primary\`.
+- Pair semantic colors (\`-info\`, \`-danger\`, \`-success\`, \`-warning\`) across background, text and border.
+- \`--font-sans|serif|mono\` and \`--border-radius-md|lg|xl\` (8, 12, 16px).
+- \`--desk-ground|surface|ink|soft|rule|accent|mark\`.
 
 ## External resources
 
-A CSP allows loading scripts, styles, and fonts ONLY from these origins (anything else silently
-fails): \`cdnjs.cloudflare.com\`, \`esm.sh\`, \`cdn.jsdelivr.net\`, \`unpkg.com\`,
-\`fonts.googleapis.com\`, \`fonts.gstatic.com\`. Network fetches (\`connect-src\`) are disabled
-(\`'none'\`). Images and videos may load from any \`https:\` URL, a \`data:\` or \`blob:\` URI, or
-an asset you uploaded to this server (\`/a/<id>\`).
+Scripts, styles and fonts: \`cdnjs.cloudflare.com\`, \`esm.sh\`, \`cdn.jsdelivr.net\`, \`unpkg.com\`,
+\`fonts.googleapis.com\`, \`fonts.gstatic.com\` only. No fetch (\`connect-src 'none'\`).
+Media: \`https:\`, \`data:\`, \`blob:\` or \`/a/<id>\`.
 
 ## Interactivity
 
-HTML globals also live on \`window.desk\`.
+Globals (also on \`window.desk\`):
 
-- \`openLink(url)\` asks for confirmation before opening a tab, as do plain links.
-- \`copyToClipboard(text)\` copies through the host.
-- \`sendPrompt(text)\` asks the human to confirm up to 4000 characters. Call only on a user
-  gesture. A confirmed prompt becomes a mark starting with \`Prompt from card\` in \`userFeedback[]\`
-  and \`list_marks\`. Declining temporarily mutes prompts from that card.
+- \`openLink(url)\` and links ask before opening a tab.
+- \`copyToClipboard(text)\` copies via host.
+- \`sendPrompt(text)\` on click asks before sending a \`Prompt from card\` mark
+  (4000 chars). Declining mutes prompts briefly.
+
+Live controls on selection. Apply saves a revision. Preserve values on edits.
+
+\`\`\`html
+<script type="application/json" id="draugh-props">
+{"controls":[{"key":"gap","label":"Gap","type":"range","min":0,"max":40,"default":8}],"values":{}}
+</script>
+<script>addEventListener("draugh:props", e => document.body.style.gap = e.detail.gap + "px")</script>
+\`\`\`
+
+Use up to 16 controls. Also supported: toggle (boolean), select (string options).
+Use unique \`data-draugh-target\` IDs to pin reviews.
 
 ## The feedback loop
 

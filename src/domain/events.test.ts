@@ -104,6 +104,7 @@ describe("domain/events", () => {
   it("lists a poll + webhook catalog entry per event with board and card filters", () => {
     expect(EVENT_CATALOG.map((entry) => entry.name)).toEqual(WEBHOOK_EVENTS.map(eventNameOf));
     const nullable = { type: ["string", "null"] };
+    const view = { type: "object", properties: { rev: { type: "integer" }, props: { type: "object" } } };
     expect(EVENT_CATALOG[0]).toStrictEqual({
       name: "draugh.review.submitted",
       description:
@@ -140,6 +141,7 @@ describe("domain/events", () => {
               author: { type: "string" },
               selector: nullable,
               snippet: nullable,
+              view,
             },
           },
           markSource: { const: "current", description: "Legacy review enriched from current marks." },
@@ -156,6 +158,7 @@ describe("domain/events", () => {
                 author: { type: "string" },
                 selector: nullable,
                 snippet: nullable,
+                view,
               },
             },
           },
@@ -244,6 +247,8 @@ describe("domain/events", () => {
       selector: "h1",
       snippet: "Hi",
     });
+    const view = { rev: 3, props: { gap: 5, labels: true, side: "before" } };
+    expect(markDigest({ ...mark, target: { element: { ...element, view } } })).toEqual({ ...markDigest(mark), view });
     expect(markDigest(makeMark("m2"))).toMatchObject({ selector: null, snippet: null });
   });
 

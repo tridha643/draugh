@@ -1,0 +1,23 @@
+#!/bin/sh
+# Installed launcher. Preserve the caller's directory for file and repository arguments.
+set -eu
+script=$0
+if [ -L "$script" ]; then script=$(readlink "$script"); fi
+root=$(CDPATH= cd -P "$(dirname "$script")/.." && pwd)
+if [ -x "$root/runtime/bin/node" ]; then export PATH="$root/runtime/bin:$PATH"; fi
+case "${1:-}" in
+  kyber|projections|t3-mcp|t3-relay)
+    command=$1
+    shift
+    exec node "$root/scripts/$command.mjs" "$@"
+    ;;
+  help|-h|--help)
+    node "$root/src/main.ts" help
+    echo
+    echo 'Installed commands'
+    echo '  t3-mcp | t3-relay                       Connect T3 Code or run the review relay'
+    echo '  kyber                                   Start local Postgres with Docker'
+    echo '  projections --help                      Import or watch GitHub Next Projections'
+    ;;
+  *) exec node "$root/src/main.ts" "$@" ;;
+esac

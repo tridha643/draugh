@@ -1,4 +1,7 @@
-import { memo, useEffect, useRef, useState, type ReactElement } from "react";
+import { createPortal } from "react-dom";
+import { CardPropsPanel } from "../components/CardPropsPanel";
+import type { CardProps, PropValues } from "../engine/cardProps";
+import { memo, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { paletteTarget } from "../host";
 import { isTrustedBridgeEvent, moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
 import { cardPngUrl, cardSandboxOrigin, sandboxUrl, type DeskClient } from "../engine/boardSync";
@@ -22,6 +25,13 @@ const watchedAnchorsByCard = new Map<string, readonly WatchedAnchor[]>();
 const pendingAnchorResolvers = new Map<string, (res: ResolvedAnchor | null) => void>();
 /** Cards whose live iframe shows an earlier revision; the Deep Dive must not borrow those as "latest". */
 const previewingCards = new Set<string>();
+const drafts = new Map<string, { rev: number; declaration: string; values: PropValues }>();
+
+/** A separate latest-revision Deep Dive iframe gets the on-canvas preview too. */
+export function restorePropsPreview(card: Card, frame: HTMLIFrameElement | null) {
+  const draft = drafts.get(card.id);
+  if (draft?.rev === card.rev) frame?.contentWindow?.postMessage({ type: "desk:props", ...draft }, "*");
+}
 let nextAnchorReqId = 1;
 
 let currentPalette: Palette = "night";
@@ -113,6 +123,7 @@ function stableCardUrlKey(url: string | undefined): string {
 }
 
 interface FrameHandlers {
+  readonly onProps: (declaration: string, spec: CardProps) => void;
   readonly onHeight: (h: number) => void;
   readonly onScrollState: (top: number, max: number) => void;
   readonly onAnchorRects: (scrollTop: number, rects: Readonly<Record<string, AnchorRect | null>>) => void;
@@ -169,6 +180,7 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
           done(msg);
         }
       } else if (msg?.kind === "anchor-rects") handlersRef.current.onAnchorRects(msg.scrollTop, msg.rects);
+      else if (msg?.kind === "props-ready") handlersRef.current.onProps(msg.declaration, msg.spec);
       else if (msg?.kind === "picked") handlersRef.current.onPicked(msg);
       else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
       else if (msg?.kind === "escape") handlersRef.current.onEscape();
@@ -217,6 +229,7 @@ interface ArtifactCardProps {
   readonly card: Card;
   readonly rank: number;
   readonly selected: boolean;
+  readonly propsRoom?: number;
   readonly engaged: boolean;
   /** The live iframe takes pointer input and answers clicks with `desk:element-picked`. */
   readonly inspecting: boolean;
@@ -231,6 +244,7 @@ interface ArtifactCardProps {
   readonly onPrompt: (id: string, text: string) => void;
   /** One-line outcome of a share or export action. */
   readonly onNotify: (text: string) => void;
+  readonly onApplied: () => void;
   /** The live document's content height (`desk:height`), re-sent whenever the card's frame changes. */
   readonly onContentHeight: (id: string, h: number) => void;
   /** Live scroll position and watched DOM section rects for section-anchored ink. */
@@ -248,6 +262,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   card,
   rank,
   selected,
+  propsRoom,
   engaged,
   inspecting,
   client,
@@ -258,6 +273,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   onEscape,
   onPrompt,
   onNotify,
+  onApplied,
   onContentHeight,
   onAnchorLayout,
   dimmed,
@@ -271,11 +287,17 @@ export const ArtifactCard = memo(function ArtifactCard({
   // Keyed by `rev`, so a new revision arriving mid-preview shows the latest again without an effect.
   const [preview, setPreview] = useState<{ readonly rev: number; readonly sha: string } | null>(null);
   const previewSha = preview?.rev === card.rev ? preview.sha : null;
+  const [manifest, setManifest] = useState<{ rev: number; declaration: string; spec: CardProps } | null>(null);
+  const props = manifest?.rev === card.rev && previewSha === null ? manifest : null;
   const { hostRef, frameRef } = useLiveFrame(card, previewSha, hydrated, {
+    onProps: (declaration, spec) => {
+      if (previewSha !== null || card.kind !== "html") return;
+      setManifest({ rev: card.rev, declaration, spec });
+    },
     onHeight: (h) => {
       setMeasuredH(h);
-      // An earlier revision's height must never auto-fit the card's stored frame.
-      if (previewSha !== null) return;
+      // Neither revision previews nor local props should resize the shared Frame.
+      if (previewSha !== null || drafts.get(card.id)?.rev === card.rev) return;
       contentHeights.set(card.id, h);
       onContentHeight(card.id, h);
     },
@@ -290,11 +312,23 @@ export const ArtifactCard = memo(function ArtifactCard({
       anchorRectsByCard.set(card.id, rects);
       onAnchorLayout?.(card.id, { scrollTop, rects });
     },
-    onPicked: (picked) => onPicked(card.id, picked),
+    onPicked: (picked) => {
+      const values = props && (drafts.get(card.id)?.values ?? props.spec.values);
+      const view = values ? { rev: card.rev, props: values } : undefined;
+      onPicked(card.id, view ? { ...picked, element: { ...picked.element, view } } : picked);
+    },
     onInspectCancel: () => onInspect(null),
     onEscape: () => onEscape(card.id),
     onPrompt: (text) => onPrompt(card.id, text),
   });
+  const previewProps = useCallback((values: PropValues) => {
+    if (!props) return;
+    const { rev, declaration, spec } = props;
+    if (spec.controls.some(c => values[c.key] !== spec.values[c.key])) drafts.set(card.id, { rev, declaration, values });
+    else drafts.delete(card.id);
+    frameRef.current?.contentWindow?.postMessage({ type: "desk:props", declaration, values }, "*");
+  }, [card.id, frameRef, props]);
+  const panelHost = propsRoom !== undefined && props ? hostRef.current?.closest(".app") : null;
   const hasPng = !card.srcdoc && !pngFailed;
   // Keep the live renderer active at every zoom level; PNG mode is explicit opt-in and waits until loaded.
   const showPng = hasPng && !inspecting && forcePng && previewSha === null;
@@ -339,6 +373,10 @@ export const ArtifactCard = memo(function ArtifactCard({
       data-dim={dimmed}
       style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
     >
+      {panelHost && props && propsRoom !== undefined && !showPng && createPortal(
+        <CardPropsPanel key={card.rev} room={propsRoom} card={card} spec={props.spec} client={client} preview={previewProps} onApplied={onApplied} onNotify={onNotify} />,
+        panelHost,
+      )}
       <div className="card-chrome">
         <span className="card-ident">
           <span className="card-label">

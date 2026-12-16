@@ -220,6 +220,9 @@ export function BoardHud({
         </Suspense>
       )}
 
+      {!readonlyBoard && unsubmittedCount === 0 && notes.reviewStatus && (
+        <output className="send-agent-btn review-status" aria-live="polite">{notes.reviewStatus}</output>
+      )}
       {!readonlyBoard && unsubmittedCount > 0 && (
         <button
           type="button"

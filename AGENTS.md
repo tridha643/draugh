@@ -1,7 +1,9 @@
 # Working agreements
 
-- **Never merge without explicit approval.** No PR merges by any mechanism unless the user approves that merge in the current conversation.
-- **`pnpm check` is the gate.** When it fails, fix the code. Never weaken `tsconfig.json`, `oxlint.config.ts`, `.fallowrc.json`, or a test to pass it.
-- **Run `pnpm mutate` after changes under `src/`.** Surviving killable mutants get tests; only genuinely equivalent mutants belong in `mutation-verdicts.json`.
-- **Never touch live `.board/` data.** Tests and experiments use `mkdtempSync` temp directories or in-memory fakes.
-- **`CONTEXT.md` is the domain glossary.** Use its terms consistently across code, tests, and docs.
+- Never merge a PR without explicit approval in the current conversation.
+- Use temporary Boards or in-memory fakes. Never touch live `.board/` data.
+- Read [CONTEXT.md](CONTEXT.md) for domain terms.
+- Run `pnpm check`. Fix failures without weakening tests, TypeScript, lint or Fallow settings.
+- For `src/` changes run `pnpm mutate` (add `--allow-dirty` for uncommitted edits). Test killable survivors. Only equivalent mutants belong in `mutation-verdicts.json`.
+- For browser changes run `pnpm --dir web test` and `pnpm web:check`.
+- Keep both Draugh skills in sync. Run tests with Docker available.

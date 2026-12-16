@@ -122,6 +122,7 @@ export interface MarkNoteData {
 
 /** DOM element picked inside a live HTML card with the inspect tool. */
 export interface MarkElement {
+  readonly view?: { readonly rev: number; readonly props: Readonly<Record<string, number | boolean | string>> };
   readonly selector: string;
   readonly tag: string;
   readonly textSnippet: string;

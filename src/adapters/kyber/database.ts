@@ -32,6 +32,9 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
         card text, kind text, rev int, version text, primary key(board,sha))`;
       await tx`create index if not exists draugh_activity on draugh_history(board, ordinal desc)`;
       await tx`create index if not exists draugh_revisions on draugh_history(board, card, ordinal desc) where card is not null`;
+      await tx`create table if not exists draugh_submissions (
+        board text references draugh_boards on delete cascade, author text, token text, fingerprint text not null,
+        seq bigint not null, submitted text not null, ids text[] not null, primary key(board,author,token))`;
       await tx`create table if not exists draugh_events (
         board text references draugh_boards on delete cascade, seq bigint, event text not null,
         primary key(board,seq))`;

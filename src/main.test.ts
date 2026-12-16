@@ -120,6 +120,7 @@ describe("main start", () => {
     const help = await cli.run([]);
     expect(help.code).toBe(0);
     expect(help.out).toContain("Usage: draugh <command>");
+    for (const flag of ["--help", "-h"]) expect(await cli.run([flag])).toEqual(help);
     const unknown = await cli.run(["frobnicate"]);
     expect(unknown.code).toBe(1);
     expect(unknown.out).toContain("watch [--since seq] [--compact|--marks]");
@@ -278,7 +279,7 @@ describe("main daemon", () => {
   };
 
   it("dispatches install, status, restart, and uninstall to launchd", async () => {
-    const cli = makeCli();
+    const cli = makeCli({ DRAUGH_RELAY_DIR: "/tmp/relay" });
     const fake = launchd();
     const plist = join(fake.homeDir, "Library/LaunchAgents/com.desk.daemon.plist");
 
@@ -290,6 +291,7 @@ describe("main daemon", () => {
     expect(xml).toContain("<string>100.100.1.2</string>");
     expect(xml).toContain("<string>5050</string>");
     expect(xml).toContain("<string>4243</string>");
+    expect(xml).toContain("<key>DRAUGH_RELAY_DIR</key>\n    <string>/tmp/relay</string>");
 
     expect((await cli.run(["daemon", "status"], { launchd: fake.runtime })).out).toContain("Status: loaded");
     expect((await cli.run(["daemon", "restart"], { launchd: fake.runtime })).out).toBe("Restarted com.desk.daemon");
@@ -361,6 +363,7 @@ describe("main serve, enroll, auth, ack, watch", () => {
       DESK_PORT: String(port),
       DESK_SANDBOX_PORT: String(sandboxPort),
       DESK_WEB_DIST_DIR: webDist,
+      DRAUGH_RELAY_DIR: tempDir(),
     });
     await cli.run(["test"]);
 
@@ -463,14 +466,17 @@ describe("main serve, enroll, auth, ack, watch", () => {
           headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "extra-1" },
           body: JSON.stringify({ kind: "md", content: "# by the human" }),
         });
-        await fetch(`${api}/v1/feedback/submit`, {
+        const review = await fetch(`${api}/v1/feedback/submit`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: "{}",
         });
+        const { seq } = (await review.json()) as { seq: number };
+        seen["receipt"] = await (await fetch(`${api}/v1/feedback/status?seq=${seq}`)).json();
       },
     });
     expect(served.code).toBe(0);
+    expect(seen["receipt"]).toEqual({ status: "blocked" });
 
     expect(seen["urls"]).toEqual({
       api: `http://127.0.0.1:${port}`,
