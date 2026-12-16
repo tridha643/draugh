@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pastedMermaid } from "./docCards";
 import { diagramToInk, layoutDiagram, mermaidCardMarkdown, parseArrowShorthand, parseDiagram, parseMermaid, rankNodes, type DiagramGraph } from "./mermaid";
 
 const factory = () => {
@@ -109,7 +110,10 @@ describe("layout", () => {
     expect(ink.filter((s) => s.kind === "diamond")).toHaveLength(1);
     expect(ink.filter((s) => s.kind === "ellipse")).toHaveLength(1);
     expect(ink.filter((s) => s.kind === "arrow")).toHaveLength(2);
-    expect(ink.filter((s) => s.kind === "text").map((s) => (s.kind === "text" ? s.text : ""))).toEqual(["One", "Two", "Three", "ok"]);
+    expect(ink.filter((s) => s.kind === "text").map((s) => (s.kind === "text" ? s.text : ""))).toEqual(["One", "Two", "Three"]);
+    expect(ink.filter((s) => s.kind === "arrow")[1]).toMatchObject({
+      label: "ok", startBinding: { targetId: ink[2]!.id }, endBinding: { targetId: ink[4]!.id },
+    });
     const a = ink.find((s) => s.kind === "rect");
     const b = ink.find((s) => s.kind === "diamond");
     const arrow = ink.find((s) => s.kind === "arrow");
@@ -132,5 +136,26 @@ describe("layout", () => {
 describe("mermaidCardMarkdown", () => {
   it("wraps trimmed source as a single mermaid fence", () => {
     expect(mermaidCardMarkdown("  sequenceDiagram\n  A->>B: hi \n")).toBe("```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n");
+  });
+});
+
+it("pastes complete raw or fenced Mermaid and preserves unsupported diagrams for a card", () => {
+  const flow = "graph LR; A[Start] --> B{Ready}";
+  expect(pastedMermaid(flow)).toBe(flow);
+  expect(pastedMermaid("flowchart\nA --> B")).toBe("flowchart\nA --> B");
+  expect(pastedMermaid("```mermaid\n" + flow + "\n```")).toBe(flow);
+  expect(pastedMermaid("~~~mermaid\n" + flow + "\n~~~")).toBe(flow);
+  expect(pastedMermaid("Notes\n```mermaid\n" + flow + "\n```")).toBeNull();
+  expect(pastedMermaid("A -> B")).toBeNull();
+  for (const source of ["sequenceDiagram\nA->>B: hi", "graph LR; A --> A", "graph LR; A --> B & C", "graph LR; A --> B; style A fill:red"]) {
+    expect(pastedMermaid(source)).toBe(source);
+    expect(parseMermaid(source, true)).toBeNull();
+  }
+  const ink = diagramToInk(parseMermaid(flow, true)!, { x: 100, y: 100 }, factory());
+  expect(ink[0]?.groupId).toBeTruthy();
+  expect(ink[1]?.groupId).toBe(ink[0]?.groupId);
+  expect(ink[4]).toMatchObject({
+    startBinding: { targetId: ink[0]?.id, anchor: "e" },
+    endBinding: { targetId: ink[2]?.id, anchor: "w" },
   });
 });

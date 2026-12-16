@@ -4,7 +4,7 @@ import { edgeGeometry } from "../engine/bindings";
 import { unionBounds, zoomLabel } from "../engine/camera";
 import type { OrderedCard } from "../engine/cardOrder";
 import { isBoardEmpty } from "../engine/chrome";
-import { FRAME_LABEL_H } from "../engine/interaction";
+import { FRAME_LABEL_H, frameContents } from "../engine/interaction";
 import {
   findNote,
   notePosition,
@@ -151,6 +151,12 @@ export function BoardHud({
   const timelineOpen = drawer === "timeline";
   const menuOpen = popover === "overflow";
   const dialog = popover === "search" || popover === "overflow" ? null : popover;
+  const references = useMemo(() => {
+    if (dialog !== "moodboard") return [];
+    const frame = board.frames.find((f) => f.id === sel.selectedFrame);
+    const ids = frame ? new Set(frameContents(board, frame).cards) : sel.selection;
+    return board.cards.filter((card) => ids.has(card.id) && !card.x?.pending);
+  }, [board, dialog, sel.selectedFrame, sel.selection]);
   const unsubmittedCount = notes.unsubmittedMarks.length;
 
   const cardIdSet = useMemo(() => new Set(board.cards.map((card) => card.id)), [board.cards]);
@@ -316,6 +322,8 @@ export function BoardHud({
             onPlace={insertions.placeDiagram}
             onMermaidCard={insertions.placeMermaidCard}
             onSend={insertions.onDialogSend}
+            references={references}
+            onMoodboard={insertions.sendMoodboard}
             onEmbed={insertions.onDialogEmbed}
           />
         </Suspense>

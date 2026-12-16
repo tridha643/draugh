@@ -4,6 +4,7 @@ import {
   embedCardHtml,
   inkInRegion,
   looksLikeHtmlSnippet,
+  moodboardMark,
   normalizeEmbedUrl,
   regionMark,
   snippetId,
@@ -137,4 +138,15 @@ describe("HTML snippet paste", () => {
     expect(snippetId()).toMatch(/^snippet-[a-z0-9]{8}$/);
     expect(snippetId(() => 0)).toBe("snippet-00000000");
   });
+});
+
+it("scopes a moodboard request to the selected cards and their combined bounds", () => {
+  const ref = { id: "ref-1", kind: "image" as const, title: "One", order: 1, rev: 1, frame: { x: 0, y: 0, w: 100, h: 80 } };
+  const other = { ...ref, id: "ref-2", frame: { ...ref.frame, x: 250 } };
+  expect(moodboardMark([], "")).toBeNull();
+  expect(moodboardMark([ref], "")?.target.cardId).toBe("ref-1");
+  const request = moodboardMark([ref, other], "Study the headings");
+  expect(request?.text).toContain("ref-1, ref-2");
+  expect(request?.text).toContain("Study the headings");
+  expect(request?.target).toEqual({ cardId: null, x: 0, y: 0, w: 350, h: 80 });
 });

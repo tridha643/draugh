@@ -1,9 +1,10 @@
-import { useCallback, useEffect, type ChangeEvent, type DragEvent as ReactDragEvent } from "react";
+import { useCallback, useEffect, useRef, type ChangeEvent, type DragEvent as ReactDragEvent } from "react";
 import { edgeLookFromPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
 import { edgeId, type DeskClient } from "../engine/boardSync";
 import { screenToWorld, unionBounds } from "../engine/camera";
-import { docCardId, docFileKind, docTitle, pastedDocKind, type DocKind } from "../engine/docCards";
+import { docCardId, docFileKind, docTitle, pastedDocKind, pastedMermaid, type DocKind } from "../engine/docCards";
 import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "../engine/snippet";
+import { droppedImageUrl } from "../engine/floatingCanvas";
 import { bringToFront } from "../engine/interaction";
 import type { DiagramGraph } from "../engine/mermaid";
 import { shapeBounds } from "../engine/rigging";
@@ -28,6 +29,7 @@ import {
   X_SLOT,
 } from "./canvasHelpers";
 import type { CameraController } from "./useCameraController";
+import { captureSelection, findSelection, makeCopies, rememberSelection } from "./selectionClipboard";
 import type { SelectionController } from "./useSelectionState";
 
 type BoardStateHandle = ReturnType<typeof useBoardState>;
@@ -48,6 +50,7 @@ export interface CardInsertionsController {
   readonly placeDiagram: (graph: DiagramGraph) => void;
   readonly placeMermaidCard: (source: string) => void;
   readonly onDialogSend: (prompt: string) => void;
+  readonly sendMoodboard: (cards: readonly Card[], focus: string) => Promise<void>;
   readonly sendWireframe: () => Promise<void>;
   readonly onFork: (cardId: string) => void;
   readonly onDragOver: (event: ReactDragEvent<HTMLDivElement>) => void;
@@ -258,10 +261,120 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     [placeTextCard],
   );
 
-  // Global ⌘V: image file → x.com link → HTML/SVG snippet → diff → Markdown.
+  const lastPaste = useRef({ token: "", count: 0 });
+  const { restoreSelectionSnapshot, setEngaged } = selectionState;
+  const pasteSelection = useCallback(async (source: Awaited<ReturnType<typeof findSelection>>) => {
+    if (!source) {
+      showToast("Copy the selection again with the original tab open");
+      return;
+    }
+    if (readonlyRef.current) return;
+    const count = lastPaste.current.token === source.token ? lastPaste.current.count + 1 : 1;
+    lastPaste.current = { token: source.token, count };
+    const copies = makeCopies(source, viewportWorld(), count, client.board);
+    const { cards, ink, frames, selectedFrame } = copies;
+    if (cards.length && client.online) {
+      const contents = await source.contents;
+      if (!contents || contents.includes(null)) {
+        showToast("Couldn’t read the copied cards");
+        return;
+      }
+      const order = stateRef.current.present().cards.length;
+      for (const [i, card] of cards.entries()) {
+        if (readonlyRef.current) return;
+        const { kind, title, frame } = card;
+        const created = await client.createCard(card.id, { kind, title, frame, ...contents[i]! }, order + i);
+        if (!created) {
+          await stateRef.current.refresh();
+          showToast(`Pasted ${i} of ${cards.length} cards. Couldn’t finish pasting.`);
+          return;
+        }
+      }
+      await stateRef.current.refresh();
+    }
+    if (readonlyRef.current) return;
+    const state = stateRef.current;
+    const board = state.present();
+    const cardIds = new Set(selectedFrame ? [] : cards.map((c) => c.id));
+    if (ink.length || frames.length || !client.online) {
+      state.commitBoard({
+        ...board,
+        cards: client.online ? board.cards : [...board.cards, ...cards.map((c, i) => ({ ...c, order: board.cards.length + i }))],
+        ink: [...board.ink, ...ink],
+        frames: [...board.frames, ...frames],
+      });
+    }
+    if (selectedFrame) revealFrame(frames.find((f) => f.id === selectedFrame)!);
+    setEngaged(null);
+    restoreSelectionSnapshot({
+      cards: cardIds, ink: new Set(selectedFrame ? [] : ink.map((s) => s.id)),
+      frame: selectedFrame, edge: null, notes: new Set(),
+    });
+  }, [client, readonlyRef, restoreSelectionSnapshot, revealFrame, setEngaged, showToast, stateRef, viewportWorld]);
+
+  useEffect(() => {
+    const onCopy = (event: ClipboardEvent): void => {
+      if (event.defaultPrevented || !event.clipboardData || isEditableTarget(event.composedPath()[0] ?? event.target) || window.getSelection()?.toString()) return;
+      const source = captureSelection(stateRef.current.present(), selectionRef.current, client.online, client.board);
+      if (!source) return;
+      rememberSelection(source);
+      event.clipboardData.setData("application/x-draugh", source.token);
+      event.clipboardData.setData("text/plain", [
+        ...source.cards.map((c) => c.title),
+        ...source.frames.map((f) => f.name),
+        ...source.ink.map((s) => s.kind === "text" ? s.text : "label" in s ? s.label : ""),
+      ].filter(Boolean).join("\n") || "Draugh selection");
+      event.preventDefault();
+    };
+    window.addEventListener("copy", onCopy);
+    return () => window.removeEventListener("copy", onCopy);
+  }, [client, selectionRef, stateRef]);
+
+  const placeDiagram = useCallback(
+    async (graph: DiagramGraph) => {
+      const { diagramToInk } = await import("../engine/mermaid");
+      const boardState = stateRef.current;
+      const present = boardState.present();
+      const ink = diagramToInk(
+        graph,
+        viewCenter(),
+        { id: () => newId("ink"), seed: newSeed },
+        1 / cameraRef.current.z,
+      );
+      if (readonlyRef.current) return;
+      boardState.commitBoard({ ...present, ink: [...present.ink, ...ink] });
+      setEngaged(null);
+      restoreSelectionSnapshot({ cards: new Set(), ink: new Set(ink.map((s) => s.id)), notes: new Set(), edge: null, frame: null });
+      showToast(`Placed ${graph.nodes.length} nodes · ${graph.edges.length} edges`);
+    },
+    [cameraRef, readonlyRef, restoreSelectionSnapshot, setEngaged, showToast, stateRef, viewCenter],
+  );
+
+  const placeMermaidCard = useCallback(
+    async (source: string) => {
+      const { mermaidCardMarkdown } = await import("../engine/mermaid");
+      if (readonlyRef.current) return;
+      await placeTextCard({
+        id: docCardId("md"),
+        kind: "md",
+        title: "Mermaid diagram",
+        content: mermaidCardMarkdown(source),
+      });
+    },
+    [placeTextCard, readonlyRef],
+  );
+
+  // Global paste: selection, media, Mermaid, X post, HTML/SVG snippet, diff, Markdown.
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
-      if (isEditableTarget(event.target) || readonlyRef.current) return;
+      if (event.defaultPrevented || isEditableTarget(event.composedPath()[0] ?? event.target) || readonlyRef.current) return;
+      const token = event.clipboardData?.getData("application/x-draugh");
+      const selection = token && findSelection(token);
+      if (selection) {
+        event.preventDefault();
+        void selection.then(pasteSelection);
+        return;
+      }
       const images = imageFiles(event.clipboardData?.files);
       const videos = videoFiles(event.clipboardData?.files);
       if (images.length > 0 || videos.length > 0) {
@@ -271,6 +384,15 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
         return;
       }
       const text = event.clipboardData?.getData("text/plain") ?? "";
+      const source = pastedMermaid(text);
+      if (source) {
+        event.preventDefault();
+        void import("../engine/mermaid").then(({ parseMermaid }) => {
+          const graph = parseMermaid(source, true);
+          return graph ? placeDiagram(graph) : placeMermaidCard(source);
+        }).catch(() => showToast("Couldn’t paste the diagram"));
+        return;
+      }
       const xUrl = parseXUrl(text);
       if (xUrl) {
         event.preventDefault();
@@ -291,7 +413,7 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [ingestXUrl, insertImage, insertVideo, placeDocCard, placeTextCard, readonlyRef]);
+  }, [ingestXUrl, insertImage, insertVideo, pasteSelection, placeDiagram, placeDocCard, placeMermaidCard, placeTextCard, readonlyRef, showToast]);
 
   /** Persists a card → card lineage edge; the server keys edges by their target card. */
   const connectCards = useCallback(
@@ -373,38 +495,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
 
   const onDialogEmbed = useCallback((raw: string) => void embedUrl(raw), [embedUrl]);
 
-  const placeDiagram = useCallback(
-    (graph: DiagramGraph) => {
-      void import("../engine/mermaid").then(({ diagramToInk }) => {
-        const boardState = stateRef.current;
-        const present = boardState.present();
-        const ink = diagramToInk(
-          graph,
-          viewCenter(),
-          { id: () => newId("ink"), seed: newSeed },
-          1 / cameraRef.current.z,
-        );
-        boardState.commitBoard({ ...present, ink: [...present.ink, ...ink] });
-        showToast(`Placed ${graph.nodes.length} nodes · ${graph.edges.length} edges`);
-      });
-    },
-    [cameraRef, showToast, stateRef, viewCenter],
-  );
-
-  const placeMermaidCard = useCallback(
-    (source: string) => {
-      void import("../engine/mermaid").then(({ mermaidCardMarkdown }) => {
-        void placeTextCard({
-          id: docCardId("md"),
-          kind: "md",
-          title: "Mermaid diagram",
-          content: mermaidCardMarkdown(source),
-        });
-      });
-    },
-    [placeTextCard],
-  );
-
   const onDialogSend = useCallback(
     (prompt: string) => {
       void import("../engine/generate").then(({ regionMark, textToDiagramPrompt }) =>
@@ -417,6 +507,20 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     },
     [client, showToast, viewportWorld],
   );
+
+  const sendMoodboard = useCallback(async (cards: readonly Card[], focus: string) => {
+    const { moodboardMark } = await import("../engine/generate");
+    const request = moodboardMark(cards, focus);
+    if (!request || readonlyRef.current) return;
+    const id = await client.postRegionMark(request);
+    if (!id) {
+      showToast("Couldn’t save the moodboard request");
+      return;
+    }
+    const sent = await client.submitFeedback({ markIds: [id] });
+    await stateRef.current.refresh();
+    showToast(sent?.markIds.includes(id) ? `Sent moodboard request (#${id})` : `Saved #${id}. Use Send to agent to retry.`);
+  }, [client, readonlyRef, showToast, stateRef]);
 
   const sendWireframe = useCallback(async () => {
     const { selection: cardIds, inkSelection: inkIds, selectedFrame: frameId } = selectionRef.current;
@@ -452,12 +556,13 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
   );
 
   const onDragOver = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
-    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+    if (event.dataTransfer.types.some((type) => ["Files", "text/html", "text/uri-list"].includes(type))) event.preventDefault();
   }, []);
 
   /** Images become image cards; MP4/WebM/MOV become video cards; `.md` / `.markdown` become Markdown cards and `.diff` / `.patch` diff cards. */
   const onDrop = useCallback(
     (event: ReactDragEvent<HTMLDivElement>) => {
+      event.preventDefault();
       if (readonlyRef.current) return;
       const images = imageFiles(event.dataTransfer.files);
       const videos = videoFiles(event.dataTransfer.files);
@@ -465,9 +570,17 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
         const kind = docFileKind(file.name);
         return kind ? [{ file, kind }] : [];
       });
-      if (images.length === 0 && videos.length === 0 && docs.length === 0) return;
-      event.preventDefault();
       const dropPoint = screenToWorld(cameraRef.current, localPoint(event));
+      if (!images.length && !videos.length && !docs.length) {
+        const url = droppedImageUrl(event.dataTransfer);
+        if (!url) return;
+        const img = document.createElement("template").content.ownerDocument.createElement("img");
+        img.referrerPolicy = "no-referrer";
+        img.src = url;
+        img.style.cssText = "display:block;width:100%;height:auto";
+        void placeTextCard({ id: snippetId(), kind: "html", title: new URL(url).hostname + " image", content: img.outerHTML }, dropPoint);
+        return;
+      }
       images.forEach((file, index) => {
         void insertImage(file, { x: dropPoint.x + index * 24, y: dropPoint.y + index * 24 });
       });
@@ -482,7 +595,7 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
         void file.text().then((text) => placeDocCard(kind, text, file.name, dropPoint));
       }
     },
-    [cameraRef, insertImage, insertVideo, localPoint, placeDocCard, readonlyRef],
+    [cameraRef, insertImage, insertVideo, localPoint, placeDocCard, placeTextCard, readonlyRef],
   );
 
   const onImageInputChange = useCallback(
@@ -502,6 +615,7 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     placeDiagram,
     placeMermaidCard,
     onDialogSend,
+    sendMoodboard,
     sendWireframe,
     onFork,
     onDragOver,

@@ -96,6 +96,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps a move undoable after a save echo while accepting another editor's moves", async () => {
+  const card = { id: "a", title: "A", kind: "html" as const, rev: 1, order: 0, frame: { x: 0, y: 0, w: 480, h: 380 } };
+  const moved = { ...card, frame: { ...card.frame, x: 5024, y: 3024 } };
+  let remote = card;
+  vi.stubGlobal("fetch", async () => Response.json({ cards: [remote], seq: 1 }));
+  const { now } = await mountBoard();
+  flushSync(() => now().commitBoard({ ...now().present(), cards: [moved], ink: [SHAPE] }));
+  remote = moved;
+  await now().refresh();
+  flushSync(() => now().undo());
+  expect(now().present().cards[0]?.frame).toMatchObject({ x: 0, y: 0 });
+  expect(now().present().ink).toEqual([]);
+  remote = { ...card, frame: { ...card.frame, x: 900 } };
+  await now().refresh();
+  flushSync(() => now().redo());
+  expect(now().present().cards[0]?.frame.x).toBe(900);
+});
+
 it("lets a constrained auto card grow when the card below moves away and restores clearance on undo", async () => {
   const server = fakeServer();
   const { now } = await mountBoard();

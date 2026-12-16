@@ -63,3 +63,12 @@ export function pastedDocKind(text: string): DocKind | null {
 /** `md-<8 base36>` / `diff-<8 base36>`, valid as a Draugh card id. */
 export const docCardId = (kind: DocKind, rand: () => number = Math.random): string =>
   `${kind}-${Array.from({ length: 8 }, () => Math.floor(rand() * 36).toString(36)).join("")}`;
+
+/** Only claim a whole diagram. Keep unsupported syntax intact in a rendered card. */
+export function pastedMermaid(text: string): string | null {
+  const trimmed = text.trim();
+  const fence = /^(```|~~~)mermaid[ \t]*\r?\n([\s\S]+?)\r?\n\1$/i.exec(trimmed);
+  if (fence) return /^(?:```|~~~)/m.test(fence[2]!) ? null : fence[2]!.trim() || null;
+  const header = /^(?:(?:graph|flowchart)(?:[ \t]+(?:TD|TB|LR|RL|BT))?|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|mindmap|timeline|gitGraph|quadrantChart|requirementDiagram|pie(?: showData)?)[ \t]*(?:;|\r?\n)/i;
+  return header.test(trimmed) ? trimmed : null;
+}

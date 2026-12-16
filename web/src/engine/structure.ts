@@ -3,7 +3,7 @@ import type { ArrowBinding, Board, Bounds, CanvasFrame, InkShape, Point } from "
 
 type Item = InkShape | CanvasFrame;
 
-function intersection(a: Bounds, b: Bounds): Bounds {
+export function intersection(a: Bounds, b: Bounds): Bounds {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
   return {
