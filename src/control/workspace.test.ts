@@ -11,7 +11,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
@@ -30,7 +30,7 @@ const other: Caller = { ...humanCaller, instance: iid("other@mac") };
 
 const harness = (store: FakeWorkspaceStore = makeFakeWorkspaceStore(), override: Partial<WorkspaceStoreShape> = {}) => {
   const layer = Layer.mergeAll(
-    makeFakeGitStore().layer,
+    makeFakeBoardStore().layer,
     makeFakeCapture().layer,
     makeFakeEventBus().layer,
     makeFakeHydrator([]).layer,
@@ -288,7 +288,7 @@ describe("control/workspace", () => {
     const store = makeFakeWorkspaceStore();
     const finite = makeFakeEventBus().shape;
     store.boards.set("retry-flow", {
-      store: makeFakeGitStore().shape,
+      store: makeFakeBoardStore().shape,
       bus: { ...finite, subscribe: () => Stream.make(makeEvent(1)) },
     });
     const { workspace } = harness(store);
@@ -329,7 +329,7 @@ describe("control/workspace", () => {
   });
 
   it("persists palette changes across the workspace, new boards, restarts, and project deletes", async () => {
-    const mainGit = makeFakeGitStore({ palette: "peach" });
+    const mainGit = makeFakeBoardStore({ palette: "peach" });
     const store = makeFakeWorkspaceStore();
     const makeLayer = () =>
       Layer.mergeAll(
@@ -368,7 +368,7 @@ describe("control/workspace", () => {
   });
 
   it("preserves snapshot object identity across repeated reads with and without a palette override", async () => {
-    const mainGit = makeFakeGitStore({ palette: "peach" });
+    const mainGit = makeFakeBoardStore({ palette: "peach" });
     const store = makeFakeWorkspaceStore();
     const layer = Layer.mergeAll(
       mainGit.layer,
@@ -411,7 +411,7 @@ describe("control/workspace", () => {
   it("taps every published board event with its board id, and a throwing tap never fails the write", async () => {
     const seen: Array<readonly [string, string]> = [];
     const layer = Layer.mergeAll(
-      makeFakeGitStore().layer,
+      makeFakeBoardStore().layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
       makeFakeHydrator([]).layer,
@@ -444,7 +444,7 @@ describe("control/workspace assets", () => {
   it("keeps assets that a card on any board references when an upload has to evict", async () => {
     const assets = makeFakeAssetStore();
     const layer = Layer.mergeAll(
-      makeFakeGitStore().layer,
+      makeFakeBoardStore().layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
       makeFakeHydrator([]).layer,
@@ -470,7 +470,7 @@ describe("control/workspace assets", () => {
   it("defaults to the 512 MiB workspace budget", async () => {
     const assets = makeFakeAssetStore([["big.png", Buffer.from("big"), 1, 512 * 1024 * 1024 - 4]]);
     const layer = Layer.mergeAll(
-      makeFakeGitStore().layer,
+      makeFakeBoardStore().layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
       makeFakeHydrator([]).layer,
@@ -501,7 +501,7 @@ describe("control/workspace assets", () => {
         ),
     });
     const layer = Layer.mergeAll(
-      makeFakeGitStore().layer,
+      makeFakeBoardStore().layer,
       makeFakeCapture().layer,
       makeFakeEventBus().layer,
       makeFakeHydrator([]).layer,

@@ -15,7 +15,7 @@ export interface XMediaItem {
   readonly poster?: string;
 }
 
-/** Normalized X post or article, stored as `.board/cards/<id>.x.json`. */
+/** Normalized X post or article. */
 export interface XPostSnapshot {
   readonly id: TweetId;
   readonly url: string;

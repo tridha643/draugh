@@ -25,8 +25,8 @@ import { markSummaryView, type SubmitFeedbackView } from "../domain/views.ts";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
-import { GitBoardStore } from "../ports/git-store.ts";
-import { drainUserFeedback, nowIso, publishEvent, requireHuman, requireScope } from "./feedback.ts";
+import { BoardStore } from "../ports/board-store.ts";
+import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const DEFAULT_MARK_LIMIT = 50;
 
@@ -46,7 +46,7 @@ const matchesQuery = (mark: MarkRecord, query: MarkQuery): boolean =>
 /** `nextSeq` sits just below the first mark left off a truncated page (else the board seq), so `since=nextSeq` never skips one. */
 export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) {
   yield* requireScope(caller, "read");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   const limit = query.limit ?? DEFAULT_MARK_LIMIT;
   const matched = board.marks.filter((mark) => matchesQuery(mark, query)).toSorted((a, b) => a.seq - b.seq);
@@ -62,7 +62,7 @@ export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) 
  */
 export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller: Caller) {
   yield* requireScope(caller, "read");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const bus = yield* EventBus;
   const { seq } = yield* store.snapshot();
   const ready = yield* drainUserFeedback(caller);
@@ -110,7 +110,7 @@ const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
       issues: [{ path: "target.cardId", message: `expected ${JSON.stringify(expected)}` }],
     });
   }
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   if (!sceneHasTarget(board, ref)) {
     return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
@@ -132,7 +132,7 @@ const requireNoAgentInk = (req: CreateRequest, caller: Caller): Effect.Effect<vo
 
 /** A `{ ref }` pin filled in with its object's `cardId` and current world bounds. */
 const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarget["element"]) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const box = refBounds(yield* store.snapshot(), ref);
   if (box === null) return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
   const target: MarkTarget = {
@@ -164,11 +164,13 @@ const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anch
 /** The note's world top-left: as sent, or beside its target clear of cards, shapes, and open notes. */
 const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateRequest) {
   if (req.anchor !== undefined) return req.anchor;
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const { box } = placeBeside(target, req.noteSize ?? NOTE_BOX, placementObstacles(yield* store.snapshot()));
   const anchor: Point = { x: box.x, y: box.y };
   return anchor;
 });
+
+const markEvent = (saved: MarkRecord) => ({ seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
 
 /** Humans post red-pen marks; `write` agents post cobalt sticky notes that never come back as `userFeedback[]`. */
 export const createMark = Effect.fn(function* (req: CreateRequest, caller: Caller) {
@@ -178,25 +180,32 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
   yield* requireLineRange(req.lineRange);
   const target = yield* resolveTarget(req.target, req.anchor);
   const anchor = yield* resolveAnchor(target, req);
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const createdAt = yield* nowIso;
-  const saved = yield* store.createMark({
-    author: caller.instance,
-    authorKind: caller.kind,
-    status: "open",
-    text: req.text,
-    ...(req.tone === undefined ? {} : { tone: req.tone }),
-    ...(req.noteSize === undefined ? {} : { noteSize: req.noteSize }),
-    target,
-    ...(req.lineRange === undefined ? {} : { lineRange: req.lineRange }),
-    anchor,
-    strokes: req.strokes ?? [],
-    shapes: req.shapes ?? [],
-    replies: [],
-    createdAt,
-    resolvedAt: null,
-  });
-  yield* publishEvent("mark.created", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+  const saved = yield* commitAndPublish(
+    store.createMark,
+    [
+      {
+        author: caller.instance,
+        authorKind: caller.kind,
+        status: "open",
+        text: req.text,
+        ...(req.tone === undefined ? {} : { tone: req.tone }),
+        ...(req.noteSize === undefined ? {} : { noteSize: req.noteSize }),
+        target,
+        ...(req.lineRange === undefined ? {} : { lineRange: req.lineRange }),
+        anchor,
+        strokes: req.strokes ?? [],
+        shapes: req.shapes ?? [],
+        replies: [],
+        createdAt,
+        resolvedAt: null,
+      },
+    ],
+    "mark.created",
+    caller,
+    markEvent,
+  );
   return markSummaryView(saved);
 });
 
@@ -223,13 +232,18 @@ const requireEditor = (mark: MarkRecord, caller: Caller, action: string): Effect
 export const updateMark = Effect.fn(function* (id: MarkId, req: MarkUpdate, caller: Caller) {
   yield* requireScope(caller, "write");
   if (req.text !== undefined) yield* requireMarkText(req.text);
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
   yield* requireEditor(mark, caller, "edit");
   if (req.target !== undefined) yield* requireTargetRef(req.target);
-  const saved = yield* store.saveMark(mergeMarkUpdate(mark, req));
-  yield* publishEvent("mark.updated", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+  const saved = yield* commitAndPublish(
+    store.saveMark,
+    [mergeMarkUpdate(mark, req)],
+    "mark.updated",
+    caller,
+    markEvent,
+  );
   return markSummaryView(saved);
 });
 
@@ -242,7 +256,7 @@ const isRepeatAck = (mark: MarkRecord, req: AckRequest, caller: Caller): boolean
   mark.replies.findLast((reply) => reply.instance === caller.instance)?.status === req.status;
 
 const appendReply = Effect.fn(function* (mark: MarkRecord, req: AckRequest, caller: Caller) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const at = yield* nowIso;
   const reply = {
     instance: caller.instance,
@@ -251,15 +265,20 @@ const appendReply = Effect.fn(function* (mark: MarkRecord, req: AckRequest, call
     commitSha: req.commitSha ?? null,
     at,
   };
-  const saved = yield* store.saveMark({ ...mark, replies: [...mark.replies, reply] });
-  yield* publishEvent("mark.acked", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+  const saved = yield* commitAndPublish(
+    store.saveMark,
+    [{ ...mark, replies: [...mark.replies, reply] }],
+    "mark.acked",
+    caller,
+    markEvent,
+  );
   return saved;
 });
 
 /** Records `seen_by` for the caller; agents never resolve, so the mark's own status is untouched. */
 export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
   const saved = isRepeatAck(mark, req, caller) ? mark : yield* appendReply(mark, req, caller);
@@ -269,19 +288,24 @@ export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller:
 /** Humans resolve any mark; agents resolve only their own notes and ack human marks with `addressed`. */
 export const resolveMark = Effect.fn(function* (id: MarkId, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
   yield* requireEditor(mark, caller, "resolve");
   if (mark.status === "resolved") return markSummaryView(mark);
   const resolvedAt = yield* nowIso;
-  const saved = yield* store.saveMark({ ...mark, status: "resolved", resolvedAt });
-  yield* publishEvent("mark.resolved", caller, { seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
+  const saved = yield* commitAndPublish(
+    store.saveMark,
+    [{ ...mark, status: "resolved", resolvedAt }],
+    "mark.resolved",
+    caller,
+    markEvent,
+  );
   return markSummaryView(saved);
 });
 
 export const getMarkCropPng = Effect.fn(function* (id: MarkId) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
   const cardId = mark.target.cardId;
@@ -334,7 +358,7 @@ const commonCardId = (marks: ReadonlyArray<MarkRecord>) => {
  */
 export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller) {
   yield* requireHuman(caller, "submit feedback");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   const selected = yield* resolveSubmittedMarks(board.marks, req.markIds);
   const trimmed = req.message?.trim();
@@ -344,19 +368,24 @@ export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, c
     return { seq: board.seq, submittedAt, markIds: [], count: 0 } satisfies SubmitFeedbackView;
   }
   const markIds = selected.map((mark) => mark.id);
-  const seq = yield* store.submitMarks(markIds, submittedAt, caller.instance);
-  yield* publishEvent("review.submitted", caller, {
-    seq,
-    cardId: commonCardId(selected),
-    markId: markIds[0] ?? null,
-    markIds,
-    marks: selected.map((mark) => ({
-      ...markDigest(mark),
-      id: mark.id,
-      cardId: mark.target.cardId,
-      author: mark.author,
-    })),
-    ...(message === undefined ? {} : { message }),
-  });
+  const seq = yield* commitAndPublish(
+    store.submitMarks,
+    [markIds, submittedAt, caller.instance],
+    "review.submitted",
+    caller,
+    (seq) => ({
+      seq,
+      cardId: commonCardId(selected),
+      markId: markIds[0] ?? null,
+      markIds,
+      marks: selected.map((mark) => ({
+        ...markDigest(mark),
+        id: mark.id,
+        cardId: mark.target.cardId,
+        author: mark.author,
+      })),
+      ...(message === undefined ? {} : { message }),
+    }),
+  );
   return { seq, submittedAt, markIds, count: markIds.length } satisfies SubmitFeedbackView;
 });

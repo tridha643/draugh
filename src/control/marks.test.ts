@@ -9,7 +9,7 @@ import {
   makeCard,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeEvent,
   makeMark,
   mid,
@@ -39,7 +39,7 @@ interface Seed {
 }
 
 const harness = (seed: Seed = {}) => {
-  const git = makeFakeGitStore(seed);
+  const git = makeFakeBoardStore(seed);
   const bus = makeFakeEventBus();
   const capture = makeFakeCapture();
   const layer = Layer.mergeAll(git.layer, bus.layer, capture.layer);

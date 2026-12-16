@@ -10,7 +10,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   makeMark,
@@ -40,7 +40,7 @@ afterEach(async () => {
 /** A real Draugh on loopback, where the tokenless caller is the human `tri@mac`. */
 const serve = async () => {
   const layer = Layer.mergeAll(
-    makeFakeGitStore({ cards: [makeCard("hero", { content: "x".repeat(9000) })], marks: [makeMark("m1")] }).layer,
+    makeFakeBoardStore({ cards: [makeCard("hero", { content: "x".repeat(9000) })], marks: [makeMark("m1")] }).layer,
     makeFakeCapture().layer,
     makeFakeEventBus().layer,
     makeFakeHydrator([]).layer,

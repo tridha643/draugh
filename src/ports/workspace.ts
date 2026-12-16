@@ -3,11 +3,11 @@ import type { Palette } from "../domain/board.ts";
 import type { BoardId, WorkspaceRegistry } from "../domain/workspace.ts";
 import type { InternalError } from "./errors.ts";
 import type { EventBusShape } from "./events.ts";
-import type { GitBoardStoreShape } from "./git-store.ts";
+import type { BoardStoreShape } from "./board-store.ts";
 
-/** One non-main board's own git store and event log. */
+/** One non-main board's own store and event log. */
 export interface BoardPorts {
-  readonly store: GitBoardStoreShape;
+  readonly store: BoardStoreShape;
   readonly bus: EventBusShape;
 }
 

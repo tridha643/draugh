@@ -1,12 +1,12 @@
 import { Effect, Layer } from "effect";
 import { describe, expect, it } from "vitest";
-import { agentCaller, humanCaller, iid, makeCard, makeFakeEventBus, makeFakeGitStore } from "../../test/fakes.ts";
+import { agentCaller, humanCaller, iid, makeCard, makeFakeEventBus, makeFakeBoardStore } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
 
 const harness = () => {
   const cards = Array.from({ length: 45 }, (_, i) => makeCard(`c${i + 1}`, { seq: i + 1 }));
-  const git = makeFakeGitStore({ cards });
+  const git = makeFakeBoardStore({ cards });
   const bus = makeFakeEventBus();
   const layer = Layer.mergeAll(git.layer, bus.layer);
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>

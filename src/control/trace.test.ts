@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect";
 import { describe, expect, it } from "vitest";
-import { agentCaller, iid, makeCard, makeFakeEventBus, makeFakeGitStore } from "../../test/fakes.ts";
+import { agentCaller, iid, makeCard, makeFakeEventBus, makeFakeBoardStore } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
 import type { TraceStep } from "../domain/trace.ts";
 import { readTrace, syncTrace } from "./trace.ts";
@@ -8,7 +8,7 @@ import { readTrace, syncTrace } from "./trace.ts";
 const step = (title: string, extra: Partial<TraceStep> = {}): TraceStep => ({ kind: "tool", title, ...extra });
 
 const harness = (trace: ReadonlyArray<TraceStep> = []) => {
-  const git = makeFakeGitStore({ cards: [makeCard("a", { seq: 3 })], trace });
+  const git = makeFakeBoardStore({ cards: [makeCard("a", { seq: 3 })], trace });
   const bus = makeFakeEventBus();
   const layer = Layer.mergeAll(git.layer, bus.layer);
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>

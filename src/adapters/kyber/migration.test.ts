@@ -1,0 +1,297 @@
+import { EventEmitter, once } from "node:events";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import postgres from "postgres";
+import { Effect, Stream } from "effect";
+import { expect, it, vi } from "vitest";
+import { agent, human, input, open, run, sql, withTempBoard } from "../../../test/board-store.ts";
+import { commitAndPublish } from "../../control/feedback.ts";
+import { cid, humanCaller, makeFakeEventBus, makeEvent } from "../../../test/fakes.ts";
+import { baseVersionOf } from "../../domain/board.ts";
+import { boardKey, connectDatabase } from "./database.ts";
+import { eventLog } from "./events.ts";
+import { makeBoardStore } from "./store.ts";
+
+const legacy = (dir: string) => {
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        dir,
+        "-c",
+        "user.name=desk",
+        "-c",
+        "user.email=desk@localhost",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        ...args,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+  git("init", "-q");
+  mkdirSync(join(dir, "cards"));
+  const { author, idempotencyKey, placement: _placement, ...payload } = input();
+  const commit = (content: string, rev: number) => {
+    const card = {
+      id: payload.id,
+      kind: payload.kind,
+      title: payload.title,
+      rev,
+      seq: rev,
+      baseVersion: baseVersionOf(content),
+      author,
+      frame: { x: 0, y: 0, w: 300, h: 320, zIndex: 0, heightMode: "auto" },
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    const board = { cards: [card], seq: rev, palette: "peach", marks: [], edges: [], markCounter: 4 };
+    writeFileSync(join(dir, "board.json"), JSON.stringify(board));
+    writeFileSync(join(dir, "cards/welcome.html"), content);
+    git("add", "board.json", "cards");
+    git(
+      "commit",
+      "-qm",
+      `revision ${rev}\n\nDesk-Card: welcome\nDesk-Rev: ${rev}\nDesk-Base-Version: ${card.baseVersion}`,
+      `--author=${agent} <${agent}>`,
+    );
+    return { card, board, sha: git("rev-parse", "HEAD") };
+  };
+  const first = commit(payload.content, 1);
+  const last = commit("🌎\n", 2);
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify(["commit", payload]))
+    .digest("hex");
+  writeFileSync(
+    join(dir, "idempotency.json"),
+    JSON.stringify({ [`${author}\0${idempotencyKey}`]: { fingerprint, card: first.card, sha: first.sha } }),
+  );
+  writeFileSync(join(dir, "events.ndjson"), JSON.stringify(makeEvent(1)) + "\n" + JSON.stringify(makeEvent(2)) + "\n");
+  writeFileSync(join(dir, "board.json"), JSON.stringify({ ...last.board, markCounter: 7, seq: 3 }));
+  return { first, last, git };
+};
+
+it("imports a Git board once, keeps historical links, replays old requests and continues without Git", () =>
+  withTempBoard(async (dir) => {
+    const { first, last, git } = legacy(dir);
+    const retries = JSON.parse(readFileSync(join(dir, "idempotency.json"), "utf8"));
+    retries[`${agent}\0legacy-undo`] = {
+      card: first.card,
+      sha: first.sha,
+      fingerprint: createHash("sha256")
+        .update(JSON.stringify(["revert", first.card.id, first.sha]))
+        .digest("hex"),
+    };
+    writeFileSync(join(dir, "idempotency.json"), JSON.stringify(retries));
+    const store = await open(dir);
+    expect(await run(store.snapshot())).toMatchObject({
+      head: last.sha,
+      seq: 3,
+      palette: "peach",
+      cards: [{ content: "🌎\n" }],
+    });
+    expect((await run(store.history(cid("welcome"), 10)))?.map((r) => r.sha)).toEqual([last.sha, first.sha]);
+    expect(await run(store.commitCard(input()))).toEqual({ ...first.card, content: input().content });
+    expect((await run(eventLog(sql, dir).replay(1))).events).toEqual([makeEvent(2)]);
+    expect(git("rev-parse", "HEAD")).toBe(last.sha);
+    expect(
+      await run(
+        store.revertCard({ cardId: first.card.id, targetSha: first.sha, author: agent, idempotencyKey: "legacy-undo" }),
+      ),
+    ).toMatchObject({ seq: 1, rev: 1 });
+    renameSync(join(dir, ".git"), join(dir, "archive"));
+    mkdirSync(join(dir, ".git"));
+    const reopened = await open(dir);
+    expect(await run(reopened.nextMarkId())).toBe("m8");
+    expect(await run(reopened.contentAt(cid("welcome"), first.sha.slice(0, 7)))).toBe(input().content);
+    expect(await run(reopened.restoreBoard(first.sha, human))).toMatchObject({ seq: 4, restoredFrom: first.sha });
+    expect(
+      await run(
+        store.revertCard({ targetSha: last.sha, cardId: cid("welcome"), author: agent, idempotencyKey: "undo" }),
+      ),
+    ).toMatchObject({ seq: 5, rev: 2, content: "🌎\n" });
+    expect(JSON.parse(readFileSync(join(dir, "board.json"), "utf8")).seq).toBe(3);
+  }));
+
+it("loads multiple bodies per historical snapshot and aborts on a missing Git object", () =>
+  withTempBoard(async (dir) => {
+    const { git, last } = legacy(dir);
+    const other = { ...last.card, id: "other", baseVersion: baseVersionOf("other") };
+    const third = { ...last.card, id: "third", baseVersion: baseVersionOf("third") };
+    const revision = { ...last.board, cards: [last.card, other, third], seq: 4 };
+    writeFileSync(join(dir, "board.json"), JSON.stringify(revision));
+    writeFileSync(join(dir, "cards", "other.html"), "other");
+    git("add", "board.json", "cards");
+    git("commit", "-qm", "incomplete", `--author=${agent} <${agent}>`);
+    await expect(open(dir)).rejects.toMatchObject({ cause: { message: "Incomplete Git blob batch" } });
+    writeFileSync(join(dir, "cards", "third.html"), "third");
+    git("add", "cards");
+    git("commit", "--amend", "--no-edit", "-q");
+    let inserts = 0;
+    const db = postgres(process.env["DRAUGH_TEST_DATABASE_URL"]!, {
+      debug: (_, query) => {
+        if (query.includes("insert into draugh_bodies")) inserts++;
+      },
+    });
+    try {
+      const store = await run(makeBoardStore(db, dir));
+      expect((await run(store.snapshot())).cards.map((c) => c.content)).toEqual(["🌎\n", "other", "third"]);
+      // Four distinct historical bodies and three validated working-tree cards.
+      expect(inserts).toBe(7);
+    } finally {
+      await db.end();
+    }
+  }));
+
+it("imports empty repositories and rejects symlinked Git metadata", () =>
+  withTempBoard((outside) =>
+    withTempBoard(async (dir) => {
+      execFileSync("git", ["-C", outside, "init", "-q"]);
+      expect(await run((await open(outside)).snapshot())).toMatchObject({ head: null, seq: 0 });
+      symlinkSync(join(outside, ".git"), join(dir, ".git"));
+      await expect(open(dir)).rejects.toMatchObject({ cause: { message: "Invalid legacy Git directory" } });
+    }),
+  ));
+
+it("does not infer a card revision from a layout commit or silently reset a missing working tree", () =>
+  withTempBoard(async (dir) => {
+    const { git, last } = legacy(dir);
+    git("add", "board.json");
+    git("commit", "-qm", "move\n\nDesk-Card: welcome", `--author=${agent} <${agent}>`);
+    renameSync(join(dir, "board.json"), join(dir, "missing"));
+    await expect(open(dir)).rejects.toMatchObject({ _tag: "InternalError" });
+    renameSync(join(dir, "missing"), join(dir, "board.json"));
+    const trace = join(dir, "git.trace");
+    vi.stubEnv("GIT_TRACE", trace);
+    try {
+      const store = await open(dir);
+      expect(await run(store.boardHistory(5))).toHaveLength(3);
+      expect(await run(store.history(last.card.id, 5))).toHaveLength(2);
+      // A layout change must not launch a third blob reader for unchanged content.
+      expect(readFileSync(trace, "utf8").match(/git cat-file --batch/g)).toHaveLength(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }));
+
+it("rolls back an incomplete import and retries from the intact source", () =>
+  withTempBoard(async (dir) => {
+    const { last } = legacy(dir);
+    writeFileSync(join(dir, "cards/welcome.html"), "bad");
+    await expect(open(dir)).rejects.toMatchObject({ _tag: "InternalError" });
+    expect(await sql`select sha from draugh_history where board=${boardKey(dir)}`).toHaveLength(0);
+    writeFileSync(join(dir, "cards/welcome.html"), "🌎\n");
+    expect((await run((await open(dir)).snapshot())).head).toBe(last.sha);
+  }));
+
+it("does not re-read the event table during idle Kyber waits", () =>
+  withTempBoard(async (dir) => {
+    await open(dir);
+    const log = eventLog(sql, dir);
+    await run(log.append(makeEvent(1)));
+    const reads: number[] = [];
+    const signals: number[] = [];
+    const idle = new EventEmitter();
+    let waits = 0;
+    const db = postgres(process.env["DRAUGH_TEST_DATABASE_URL"]!, {
+      debug: (_, query) => {
+        if (query.includes("select event from draugh_events")) reads.push(waits);
+        if (query.includes("kyber.next") && ++waits === 3) idle.emit("waiting");
+      },
+      transform: {
+        row: (row) => {
+          if ("seq" in row) signals.push(waits);
+          return row;
+        },
+      },
+    });
+    try {
+      const feed = eventLog(db, dir);
+      const waiting = run(feed.subscribe(0).pipe(Stream.take(2), Stream.runCollect, Effect.timeout(5000)));
+      await Promise.race([once(idle, "waiting"), waiting]);
+      await run(log.append(makeEvent(2)));
+      expect(await waiting).toEqual([makeEvent(1), makeEvent(2)]);
+      expect(reads).toEqual([...new Set(signals)]);
+    } finally {
+      await db.end();
+    }
+  }));
+
+it("reads trace without a row lock and locks when appending", () =>
+  withTempBoard(async (dir) => {
+    const statements: string[] = [];
+    const db = postgres(process.env["DRAUGH_TEST_DATABASE_URL"]!, {
+      debug: (_, query) => {
+        if (query.includes("select trace")) statements.push(query.trim());
+      },
+    });
+    try {
+      const store = await run(makeBoardStore(db, dir));
+      await run(store.readTrace());
+      await run(store.updateTrace(() => [{ kind: "prompt", title: "update" }]));
+      expect(statements).toHaveLength(2);
+      expect(statements[0]).not.toContain("for update");
+      expect(statements[1]).toContain("for update");
+    } finally {
+      await db.end();
+    }
+  }));
+
+it("rolls the entire revision back when its durable event cannot commit", () =>
+  withTempBoard(async (dir) => {
+    const store = await open(dir);
+    const bus = makeFakeEventBus();
+    const write = commitAndPublish(store.commitCard, [input()], "card.written", humanCaller, (card) => ({
+      seq: card.seq,
+      cardId: card.id,
+      markId: null,
+    })).pipe(Effect.provide(bus.layer));
+    const key = boardKey(dir);
+    await sql`insert into draugh_events(board,seq,event) values(${key},1,${JSON.stringify(makeEvent(1))})`;
+    await expect(run(write)).rejects.toMatchObject({ _tag: "InternalError" });
+    expect(bus.log).toEqual([]);
+    expect(await run(store.snapshot())).toMatchObject({ seq: 0, cards: [] });
+    expect(await run(store.boardHistory(1))).toEqual([]);
+    await sql`delete from draugh_events where board=${key}`;
+    await run(write);
+    expect(bus.log).toHaveLength(1);
+    expect((await run(eventLog(sql, dir).replay(0))).events).toEqual(bus.log);
+  }));
+
+it("serializes competing versions across clients and streams only committed events from this board", () =>
+  withTempBoard(async (dir) => {
+    const one = await open(dir);
+    const db = await connectDatabase(process.env["DRAUGH_TEST_DATABASE_URL"]);
+    try {
+      const two = await run(makeBoardStore(db, dir));
+      const created = await run(one.commitCard(input()));
+      const compete = (content: string) =>
+        input({ content, baseVersion: created.baseVersion, idempotencyKey: content });
+      const writes = await Promise.allSettled([run(one.commitCard(compete("a"))), run(two.commitCard(compete("b")))]);
+      expect(writes.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(writes.find((r) => r.status === "rejected")?.reason).toMatchObject({ _tag: "ConflictError" });
+      expect(await run(one.snapshot())).toEqual(await run(two.snapshot()));
+      const append = (seq: number) => one.setPalette("peach", human, () => makeEvent(seq));
+      const remote = eventLog(db, dir);
+      expect(await run(remote.replay(0))).toEqual({ events: [], head: 0, floor: 0 });
+      await run(append(3));
+      const events = await run(
+        remote.subscribe(0).pipe(
+          Stream.tap((e) => (e.seq === 3 ? append(4) : Effect.void)),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.timeout(3000),
+        ),
+      );
+      expect(events).toEqual([makeEvent(3), makeEvent(4)]);
+      await run(append(5));
+      expect(await run(remote.replay(5))).toEqual({ head: 5, floor: 2, events: [] });
+      expect(await run(remote.replay(4))).toEqual({ head: 5, floor: 2, events: [makeEvent(5)] });
+      expect(await run(remote.replay(3))).toEqual({ head: 5, floor: 2, events: [makeEvent(4), makeEvent(5)] });
+    } finally {
+      await db.end();
+    }
+  }));

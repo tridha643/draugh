@@ -227,7 +227,7 @@ const HISTORY_CACHE_LIMITS: LruLimits = { maxEntries: 64, maxBytes: 4 * 1024 * 1
 interface ServerCaches {
   /** Keyed by `boardId`, or `read:<boardId>` for read-only callers, so switching boards evicts nothing. */
   readonly boards: LruCache<string, BoardSnapshotEntry>;
-  /** Keyed by `(boardId, head, limit)` so Activity drawer opens avoid repeated `git log` spawns. */
+  /** Keyed by `(boardId, head, limit)` so Activity drawer opens avoid repeated history queries. */
   readonly boardHistory: LruCache<string, Buffer>;
   readonly staticFiles: Map<string, StaticCacheEntry>;
   readonly webDistRoot: string | null;

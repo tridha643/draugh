@@ -1,43 +1,26 @@
-import { execFileSync } from "node:child_process";
+import { boardKey } from "./database.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { cid } from "../../../test/fakes.ts";
-import { agent, human, withTempBoard, run, open, gitLog, input, errorOf, gitConfig } from "../../../test/git-store.ts";
+import { agent, human, withTempBoard, run, open, messages, sql, input, errorOf } from "../../../test/board-store.ts";
 import { baseVersionOf } from "../../domain/board.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
-import { isValidGitSha, makeGitBoardStore, parseCatFileBatch, putIdempotencyEntry } from "./store.ts";
+import { isValidSha, makeBoardStore } from "./store.ts";
+import { parseCatFileBatch } from "./import.ts";
+import { putIdempotencyEntry } from "./records.ts";
 
-describe("adapters/git/store", () => {
-  it("keeps side files and other boards out of history, adding missing entries to an older .gitignore without re-initializing its repo", () =>
-    withTempBoard((fresh) =>
-      withTempBoard((old) =>
-        withTempBoard(async (terminated) => {
-          const IGNORED =
-            "idempotency.json\nauth.json\ncursors.json\nevents.ndjson\nworkspace.json\ntrace.json\nboards/\n*.tmp\n";
-          await expect(open(fresh)).resolves.toBeDefined();
-          expect(readFileSync(join(fresh, ".gitignore"), "utf8")).toBe(IGNORED);
-          expect(gitConfig(fresh, "user.email")).toBe("desk@localhost");
-          await open(fresh);
-          expect(readFileSync(join(fresh, ".gitignore"), "utf8")).toBe(IGNORED);
-          execFileSync("git", ["-C", old, "init", "-q"]);
-          execFileSync("git", ["-C", old, "config", "user.name", "someone"]);
-          writeFileSync(join(old, ".gitignore"), "auth.json\ncustom");
-          rmSync(join(old, ".git", "description"));
-          await open(old);
-          expect(gitConfig(old, "user.name")).toBe("someone");
-          expect(existsSync(join(old, ".git", "description"))).toBe(false);
-          expect(readFileSync(join(old, ".gitignore"), "utf8")).toBe(
-            "auth.json\ncustom\nidempotency.json\ncursors.json\nevents.ndjson\nworkspace.json\ntrace.json\nboards/\n*.tmp\n",
-          );
-          execFileSync("git", ["-C", terminated, "init", "-q"]);
-          writeFileSync(join(terminated, ".gitignore"), "custom\n");
-          await open(terminated);
-          expect(readFileSync(join(terminated, ".gitignore"), "utf8")).toBe(`custom\n${IGNORED}`);
-        }),
-      ),
-    ));
-  it("keeps the agent trace in an uncommitted trace.json that survives reload and never moves seq", () =>
+describe("adapters/kyber/store", () => {
+  it("uses no Git or loose files and leaves earlier configuration intact", () =>
+    withTempBoard(async (dir) => {
+      writeFileSync(join(dir, ".gitignore"), "custom");
+      const store = await open(dir);
+      await run(store.commitCard(input()));
+      expect(readFileSync(join(dir, ".gitignore"), "utf8")).toBe("custom");
+      for (const path of [".git", "board.json", "idempotency.json", "cards"])
+        expect(existsSync(join(dir, path))).toBe(false);
+    }));
+  it("keeps the agent trace outside Activity that survives reload and never moves seq", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       await run(store.commitCard(input()));
@@ -47,46 +30,36 @@ describe("adapters/git/store", () => {
       expect(await run(store.updateTrace((current) => [...current, first]))).toEqual([first]);
       expect(await run(store.updateTrace((current) => [...current, second]))).toEqual([first, second]);
       expect(await run(store.readTrace())).toEqual([first, second]);
-      expect(readFileSync(join(dir, "trace.json"), "utf8")).toBe(`${JSON.stringify([first, second])}\n`);
+      expect(existsSync(join(dir, "trace.json"))).toBe(false);
       expect((await run(store.snapshot())).seq).toBe(1);
-      expect(execFileSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" })).toBe("");
+      expect(await messages(dir)).toEqual(["create welcome"]);
       expect(await run((await open(dir)).readTrace())).toEqual([first, second]);
-      writeFileSync(join(dir, "trace.json"), JSON.stringify([first, { kind: "gone", title: "x" }]));
-      expect(await run((await open(dir)).readTrace())).toEqual([first]);
     }));
-  it("fails with an InternalError when .gitignore cannot be written", () =>
+  it("rolls back failed trace updates and rejects an unreadable legacy trace", () =>
     withTempBoard(async (dir) => {
-      mkdirSync(join(dir, ".gitignore"));
-      expect(await errorOf(makeGitBoardStore(dir))).toMatchObject({
-        _tag: "InternalError",
-        message: "cannot write .git/config or .gitignore",
-      });
-    }));
-  it("fails with an InternalError when trace.json cannot be read or written, keeping the prior trace", () =>
-    withTempBoard(async (dir) => {
-      const store = await open(dir);
+      mkdirSync(join(dir, "trace.json"));
+      expect(await errorOf(makeBoardStore(sql, dir))).toMatchObject({ _tag: "InternalError" });
+      rmSync(join(dir, "trace.json"), { recursive: true });
       const step = { kind: "prompt", title: "plan it" } as const;
-      await run(store.updateTrace(() => [step]));
-      rmSync(join(dir, "trace.json"));
-      mkdirSync(join(dir, "trace.json", "blocked"), { recursive: true });
-      expect(await errorOf(store.updateTrace(() => []))).toMatchObject({
-        _tag: "InternalError",
-        message: "cannot write trace.json",
-      });
+      writeFileSync(join(dir, "trace.json"), JSON.stringify([step, { kind: "gone", title: "x" }]));
+      const store = await open(dir);
+      expect(
+        await errorOf(
+          store.updateTrace(() => {
+            throw new Error("failed");
+          }),
+        ),
+      ).toMatchObject({ _tag: "InternalError" });
       expect(await run(store.readTrace())).toEqual([step]);
-      expect(await errorOf(makeGitBoardStore(dir))).toMatchObject({
-        _tag: "InternalError",
-        message: "cannot load trace.json",
-      });
     }));
-  it("creates a card as a 1:1 file, commits it, and reloads state from disk", () =>
+  it("creates a card and reloads the exact body from Postgres", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const card = await run(store.commitCard(input()));
       expect(card).toMatchObject({ rev: 1, seq: 1, baseVersion: baseVersionOf("<main>v1</main>"), author: agent });
       expect(card.frame).toEqual({ x: 0, y: 0, w: 640, h: 400, zIndex: 0, heightMode: "auto" });
-      expect(readFileSync(join(dir, "cards/welcome.html"), "utf8")).toBe("<main>v1</main>");
-      expect(gitLog(dir, "cards/welcome.html")).toEqual(["create welcome"]);
+      expect((await run(store.getCard(cid("welcome"))))?.content).toBe("<main>v1</main>");
+      expect(await messages(dir)).toEqual(["create welcome"]);
 
       const snap = await run(store.snapshot());
       expect(snap.head).toMatch(/^[0-9a-f]{40}$/);
@@ -109,13 +82,13 @@ describe("adapters/git/store", () => {
       expect(kitted.kits).toEqual(["issues"]);
       expect((await run((await open(dir)).getCard(cid("welcome"))))?.kits).toEqual(["issues"]);
     }));
-  it("persists a kind's render hints, keeps them on updates that omit them, and stores code under .code.txt", () =>
+  it("persists a kind's render hints, keeps them on updates that omit them, and preserves the body", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const meta = { language: "ts", lineStart: 7, cols: 80 } as const;
       const v1 = await run(store.commitCard(input({ kind: "code", content: "const a = 1;", meta })));
       expect(v1.meta).toEqual({ language: "ts", lineStart: 7 });
-      expect(readFileSync(join(dir, "cards/welcome.code.txt"), "utf8")).toBe("const a = 1;");
+      expect((await run(store.getCard(cid("welcome"))))?.content).toBe("const a = 1;");
       const v2 = await run(
         store.commitCard(
           input({ kind: "code", content: "const a = 2;", baseVersion: v1.baseVersion, idempotencyKey: "k2" }),
@@ -140,7 +113,11 @@ describe("adapters/git/store", () => {
       const stale = await errorOf(
         store.commitCard(input({ content: "<main>v3</main>", baseVersion: v1.baseVersion, idempotencyKey: "k3" })),
       );
-      expect(stale).toMatchObject({ _tag: "ConflictError", currentBaseVersion: v2.baseVersion });
+      expect(stale).toMatchObject({
+        _tag: "ConflictError",
+        message: "stale baseVersion",
+        currentBaseVersion: v2.baseVersion,
+      });
 
       const createAgain = await errorOf(store.commitCard(input({ idempotencyKey: "k4" })));
       expect(createAgain).toMatchObject({ _tag: "ConflictError", currentBaseVersion: v2.baseVersion });
@@ -158,7 +135,11 @@ describe("adapters/git/store", () => {
       expect((await run(store.snapshot())).seq).toBe(1);
 
       const mismatch = await errorOf(store.commitCard(input({ content: "<main>other</main>" })));
-      expect(mismatch).toMatchObject({ _tag: "ConflictError", currentBaseVersion: first.baseVersion });
+      expect(mismatch).toMatchObject({
+        _tag: "ConflictError",
+        message: "Idempotency-Key reused with a different payload",
+        currentBaseVersion: first.baseVersion,
+      });
 
       const otherAuthor = await errorOf(store.commitCard(input({ author: human })));
       expect(otherAuthor).toMatchObject({ _tag: "ConflictError", message: "card already exists" });
@@ -166,7 +147,7 @@ describe("adapters/git/store", () => {
       const reopened = await open(dir);
       expect(await run(reopened.commitCard(input()))).toEqual(first);
 
-      // Replaying an older key after the card moved on falls back to git show for the historical content.
+      // Replaying an older key after the card moved on reads the historical content.
       const v2 = await run(
         reopened.commitCard(
           input({ content: "<main>v2</main>", baseVersion: first.baseVersion, idempotencyKey: "k-v2" }),
@@ -235,7 +216,7 @@ describe("adapters/git/store", () => {
         heightMode: "auto",
       });
     }));
-  it("syncs autofit heights into board.json without a git commit, and the next commit folds them in", () =>
+  it("syncs autofit heights without an Activity entry, and the next commit folds them in", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       await run(
@@ -243,7 +224,7 @@ describe("adapters/git/store", () => {
       );
       await run(store.commitCard(input({ id: cid("pinned"), idempotencyKey: "k2" })));
       await run(store.placeCard(cid("pinned"), { h: 300 }, human));
-      const commits = gitLog(dir, "board.json").length;
+      const commits = (await messages(dir)).length;
 
       expect(await run(store.syncAutoFitHeight(cid("welcome"), 203))).toMatchObject({
         changed: false,
@@ -263,33 +244,42 @@ describe("adapters/git/store", () => {
       });
       expect((await run(store.syncAutoFitHeight(cid("welcome"), 876)))?.card.frame.h).toBe(876);
       expect((await run(store.snapshot())).cards.find((c) => c.id === "welcome")?.frame.h).toBe(876);
-      expect(gitLog(dir, "board.json")).toHaveLength(commits);
-      expect(JSON.parse(readFileSync(join(dir, "board.json"), "utf8"))).toMatchObject({ seq: 5 });
+      expect(await messages(dir)).toHaveLength(commits);
+      expect(await run((await open(dir)).snapshot())).toMatchObject({ seq: 5 });
 
       const reopened = await open(dir);
       expect((await run(reopened.getCard(cid("welcome"))))?.frame.h).toBe(876);
       await run(reopened.placeCard(cid("pinned"), { x: 5 }, human));
-      const committed = execFileSync("git", ["-C", dir, "show", "HEAD:board.json"], { encoding: "utf8" });
-      expect(JSON.parse(committed).cards.find((c: { id: string }) => c.id === "welcome").frame.h).toBe(876);
+      const [committed] =
+        await sql`select state from draugh_history where board=${boardKey(dir)} order by ordinal desc limit 1`;
+      expect(JSON.parse(committed!.state).cards.find((c: { id: string }) => c.id === "welcome").frame.h).toBe(876);
     }));
-  it("fails an autofit sync with an InternalError when board.json cannot be written", () =>
+  it("rolls back autofit on a database constraint failure", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       await run(
         store.commitCard(input({ kind: "md", frame: { x: 0, y: 0, w: 560, h: 200, zIndex: 0, heightMode: "auto" } })),
       );
-      rmSync(join(dir, "board.json"));
-      mkdirSync(join(dir, "board.json", "blocked"), { recursive: true });
-      expect(await errorOf(store.syncAutoFitHeight(cid("welcome"), 400))).toMatchObject({
-        _tag: "InternalError",
-        message: "cannot write board.json",
-      });
-      expect((await run(store.getCard(cid("welcome"))))?.frame.h).toBe(200);
+      await sql`delete from draugh_bodies where board=${boardKey(dir)}`;
+      expect(await errorOf(store.syncAutoFitHeight(cid("welcome"), 400))).toMatchObject({ _tag: "InternalError" });
+      const [row] = await sql`select state from draugh_boards where board=${boardKey(dir)}`;
+      expect(JSON.parse(row!.state).cards[0].frame.h).toBe(200);
     }));
-
-  it("validates git SHA revspecs and caps idempotency entries", () => {
-    expect(isValidGitSha("abcdef1")).toBe(true);
-    expect(isValidGitSha("0123456789abcdef0123456789abcdef01234567")).toBe(true);
+  it("rejects unsafe revision lookups and incomplete bodies", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const card = await run(store.commitCard(input()));
+      expect(await run(store.contentAt(card.id, "%"))).toBeNull();
+      expect(await run(store.restoreBoard("", human))).toBeNull();
+      await sql`delete from draugh_bodies where board=${boardKey(dir)}`;
+      expect(await errorOf((await open(dir)).snapshot())).toMatchObject({
+        message: "Board database operation failed",
+        cause: { message: "Missing card body" },
+      });
+    }));
+  it("validates SHA prefixes and caps idempotency entries", () => {
+    expect(isValidSha("abcdef1")).toBe(true);
+    expect(isValidSha("0123456789abcdef0123456789abcdef01234567")).toBe(true);
     for (const bad of [
       "abcdef",
       "0123456789abcdef0123456789abcdef012345678",
@@ -299,7 +289,7 @@ describe("adapters/git/store", () => {
       "ABCDEF1",
       "abcdef1:board.json",
     ]) {
-      expect(isValidGitSha(bad), bad).toBe(false);
+      expect(isValidSha(bad), bad).toBe(false);
     }
 
     const sampleCard = {
@@ -337,61 +327,37 @@ describe("adapters/git/store", () => {
     expect(Object.keys(updated).at(-1)).toBe("slot_5");
   });
 
-  it("persists the mark counter across reloads and tolerates an already-missing card file on delete", () =>
+  it("persists the mark counter across reloads and deletes without a card file", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       expect(await run(store.nextMarkId())).toBe("m1");
       expect(await run((await open(dir)).nextMarkId())).toBe("m2");
       await run(store.commitCard(input()));
-      rmSync(join(dir, "cards", "welcome.html"));
       expect(await run(store.deleteCard(cid("welcome"), human))).toMatchObject({ deleted: true });
     }));
 
-  it("blocks symlink escapes when loading board card files", () =>
+  it("rejects loose card symlinks during migration and never writes through them", () =>
     withTempBoard((outside) =>
       withTempBoard(async (dir) => {
-        const store = await open(dir);
-        await run(store.commitCard(input()));
-
-        rmSync(join(dir, "cards", "welcome.html"));
-        symlinkSync(join(dir, "board.json"), join(dir, "cards", "welcome.html"));
-        expect(await errorOf(makeGitBoardStore(dir))).toMatchObject({
+        const { content, ...card } = await run((await open(outside)).commitCard(input()));
+        const state = { seq: 1, palette: "night", markCounter: 0, cards: [card], marks: [], edges: [] };
+        writeFileSync(join(dir, "board.json"), JSON.stringify(state));
+        mkdirSync(join(dir, "cards"));
+        writeFileSync(join(dir, "local.html"), content);
+        symlinkSync(join(dir, "local.html"), join(dir, "cards", "welcome.html"));
+        expect(await errorOf(makeBoardStore(sql, dir))).toMatchObject({
           _tag: "InternalError",
-          message: "cannot load board state",
+          cause: { message: "Invalid board symlink" },
         });
-
-        rmSync(join(dir, "cards"), { recursive: true, force: true });
-        writeFileSync(join(outside, "welcome.html"), "escaped");
+        rmSync(join(dir, "cards"), { recursive: true });
+        writeFileSync(join(outside, "welcome.html"), content);
         symlinkSync(outside, join(dir, "cards"));
-        expect(await errorOf(makeGitBoardStore(dir))).toMatchObject({
-          _tag: "InternalError",
-          message: "cannot load board state",
-        });
-      }),
-    ));
-
-  it("blocks symlink escapes when writing board card files", () =>
-    withTempBoard((outside) =>
-      withTempBoard(async (dir) => {
-        const store = await open(dir);
-        symlinkSync(join(dir, ".gitignore"), join(dir, "cards", "sym.html"));
-        expect(
-          await errorOf(
-            store.commitCard(input({ id: cid("sym"), idempotencyKey: "sym-write", content: "<main>x</main>" })),
-          ),
-        ).toMatchObject({ _tag: "InternalError", message: "cannot write board files" });
-
-        rmSync(join(dir, "cards"), { recursive: true, force: true });
-        symlinkSync(outside, join(dir, "cards"));
-        expect(
-          await errorOf(
-            store.commitCard(input({ id: cid("second"), idempotencyKey: "escape-write", content: "<main>x</main>" })),
-          ),
-        ).toMatchObject({ _tag: "InternalError", message: "cannot write board files" });
+        expect(await errorOf(makeBoardStore(sql, dir))).toMatchObject({ _tag: "InternalError" });
+        rmSync(join(dir, "board.json"));
+        await run((await open(dir)).commitCard(input({ id: cid("second") })));
         expect(existsSync(join(outside, "second.html"))).toBe(false);
       }),
     ));
-
   it("parses git cat-file --batch blob output and rejects malformed or missing entries", () => {
     const body1 = "hello 🌍";
     const body2 = "";
@@ -406,6 +372,7 @@ describe("adapters/git/store", () => {
     expect(parseCatFileBatch(Buffer.from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa tree 5\n12345\n"), 1)).toBeNull();
     expect(parseCatFileBatch(Buffer.from("aaa blob 0X"), 1)).toBeNull();
     expect(parseCatFileBatch(Buffer.from("aaa blob 3\nabc"), 1)).toBeNull();
+    expect(parseCatFileBatch(Buffer.from("aaa blob 3\nabc!"), 1)).toBeNull();
     expect(parseCatFileBatch(Buffer.from("aaa blob 3\nabc\n"), 1)).toEqual(["abc"]);
     expect(parseCatFileBatch(Buffer.from("aaa blob -1\n"), 1)).toBeNull();
     expect(parseCatFileBatch(Buffer.from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa blob -1\n\n"), 1)).toBeNull();
@@ -438,7 +405,7 @@ describe("adapters/git/store", () => {
       expect(await run(reopened.nextMarkId())).toBe("m3");
     }));
 
-  it("restores empty snapshots and skips rewriting unchanged card files on restoreBoard", () =>
+  it("restores empty snapshots and reuses immutable bodies on restoreBoard", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       await run(store.setPalette("light", human));
@@ -448,26 +415,14 @@ describe("adapters/git/store", () => {
       const twoCardsSha = (await run(store.boardHistory(1)))[0]?.sha ?? "";
       await run(store.commitCard(input({ id: cid("extra"), idempotencyKey: "k-extra" })));
 
-      // Restoring twoCardsSha keeps `keep` and `drop` without rewriting them on disk, while removing `extra`.
-      writeFileSync(join(dir, "cards", "keep.html"), "untouched-marker");
       expect(await run(store.restoreBoard(twoCardsSha, human))).toMatchObject({ restoredFrom: twoCardsSha });
-      expect(readFileSync(join(dir, "cards", "keep.html"), "utf8")).toBe("untouched-marker");
-      expect(existsSync(join(dir, "cards", "extra.html"))).toBe(false);
-      expect(v1.id).toBe("keep");
-
-      // Restoring emptySha removes every card without spawning cat-file for 0 cards.
+      expect((await run(store.snapshot())).cards).toHaveLength(2);
+      expect(await run(store.getCard(v1.id))).toEqual(v1);
       expect(await run(store.restoreBoard(emptySha, human))).toMatchObject({ restoredFrom: emptySha });
       expect((await run(store.snapshot())).cards).toEqual([]);
-      expect(existsSync(join(dir, "cards", "keep.html"))).toBe(false);
-
-      // Restoring a commit whose board.json references a missing card blob fails with InternalError.
-      await run(store.commitCard(input({ id: cid("broken"), idempotencyKey: "k-broken" })));
-      execFileSync("git", ["-C", dir, "rm", "-q", "cards/broken.html"]);
-      execFileSync("git", ["-C", dir, "commit", "-q", "-m", "drop blob"]);
-      const brokenSha = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-      expect(await errorOf(store.restoreBoard(brokenSha, human))).toMatchObject({
-        _tag: "InternalError",
-        message: "git cat-file failed",
-      });
+      expect(await sql`select version from draugh_bodies where board=${boardKey(dir)}`).toHaveLength(1);
+      await sql`delete from draugh_bodies where board=${boardKey(dir)}`;
+      expect(await errorOf(store.restoreBoard(twoCardsSha, human))).toMatchObject({ _tag: "InternalError" });
+      expect((await run(store.snapshot())).cards).toEqual([]);
     }));
 });

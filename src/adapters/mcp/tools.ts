@@ -307,7 +307,7 @@ const markNotFound = (id: MarkId): string => `Mark ${id} not found. Call list_ma
 const NoArgs = Schema.Record(Schema.String, Schema.Never);
 
 const CardIdArg = CardId.annotate({
-  description: "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+  description: "Card id (lowercase letters, digits, '-', '_').",
   examples: [Schema.decodeSync(CardId)("welcome")],
 });
 
@@ -414,7 +414,7 @@ const writeCardTool = defineBoardTool({
     idempotencyKey: IdempotencyKeyArg,
     title: PutCardRequest.fields.title.annotate({ description: "Frame label shown above the card." }),
     commitMessage: PutCardRequest.fields.commitMessage.annotate({
-      description: "Git commit message for this revision.",
+      description: "Message for this revision.",
     }),
     frame: PutCardRequest.fields.frame.annotate({
       description:
@@ -475,7 +475,7 @@ const cardHistoryTool = defineBoardTool({
   name: "card_history",
   title: "Card history",
   description:
-    "List a card's git revisions newest first (label v1, v2, ..., commit sha, author, message, time). Use a sha with revert_card.",
+    "List a card's revisions newest first (label v1, v2, ..., commit sha, author, message, time). Use a sha with revert_card.",
   hints: READ_ONLY,
   scope: "read",
   input: Schema.Struct({
@@ -838,7 +838,7 @@ const forkCardTool = defineBoardTool({
       description:
         "Position and size; omit to keep the source's size and fan out in a column 120px right of the source, below earlier variants.",
     }),
-    commitMessage: ForkCardRequest.fields.commitMessage.annotate({ description: "Git commit message." }),
+    commitMessage: ForkCardRequest.fields.commitMessage.annotate({ description: "Revision message." }),
     idempotencyKey: IdempotencyKeyArg,
     kits: ForkCardRequest.fields.kits.annotate({
       description: "Override opt-in Sideshow HTML kits ('issues', 'slides'); omit to inherit from the source card.",
@@ -1091,7 +1091,7 @@ const boardHistoryTool = defineBoardTool({
   name: "board_history",
   title: "Board history",
   description:
-    "List this board's Git snapshots, newest first, with commit SHA, message, author, time and head status. A human can restore a snapshot with restore_board.",
+    "List this board's snapshots, newest first, with commit SHA, message, author, time and head status. A human can restore a snapshot with restore_board.",
   hints: READ_ONLY,
   scope: "read",
   input: Schema.Struct({

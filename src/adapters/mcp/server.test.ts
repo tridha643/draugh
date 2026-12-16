@@ -9,7 +9,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
@@ -31,7 +31,7 @@ import { SERVER_INSTRUCTIONS } from "./tools.ts";
 const card = makeCard("hero");
 const { workspace } = runWorkspace(
   Layer.mergeAll(
-    makeFakeGitStore({
+    makeFakeBoardStore({
       cards: [card],
       marks: [makeMark("m1", { target: { cardId: card.id, x: 0, y: 0, w: 1, h: 1 } })],
     }).layer,

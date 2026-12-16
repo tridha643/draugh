@@ -16,7 +16,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
@@ -95,7 +95,7 @@ const harness = async ({
   const bus = makeFakeEventBus();
   const workspaceStore = makeFakeWorkspaceStore();
   const layer = Layer.mergeAll(
-    makeFakeGitStore({ cards, marks }).layer,
+    makeFakeBoardStore({ cards, marks }).layer,
     makeFakeCapture().layer,
     bus.layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,

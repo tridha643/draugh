@@ -10,7 +10,7 @@ import {
   makeEvent,
   makeFakeAuthStore,
   makeFakeCapture,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   makeMark,
@@ -50,7 +50,7 @@ const harness = (bufferSize = 100, marks = [mark]) => {
   scopes.push(scope);
   const bus = Effect.runSync(makeEventBus({ bufferSize, fetchImpl: recorder.fetchImpl }).pipe(Scope.provide(scope)));
   const layer = Layer.mergeAll(
-    makeFakeGitStore({ cards: [hero], marks }).layer,
+    makeFakeBoardStore({ cards: [hero], marks }).layer,
     makeFakeCapture().layer,
     Layer.succeed(EventBus, bus),
     makeFakeHydrator([]).layer,
@@ -59,7 +59,7 @@ const harness = (bufferSize = 100, marks = [mark]) => {
   );
   const { workspace } = runWorkspace(layer);
   const publish = (events: ReadonlyArray<DeskEvent>) =>
-    Effect.runPromise(Effect.forEach(events, bus.publish, { discard: true }));
+    Effect.runPromise(Effect.forEach(events, (event) => bus.publish(event), { discard: true }));
   return { workspace, workspaceStore, recorder, publish };
 };
 

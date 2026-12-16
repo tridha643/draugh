@@ -90,7 +90,7 @@
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "description": "Card id (lowercase letters, digits, '-', '_').",
           "examples": [
             "welcome"
           ]
@@ -132,7 +132,7 @@
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "description": "Card id (lowercase letters, digits, '-', '_').",
           "examples": [
             "welcome"
           ]
@@ -196,7 +196,7 @@
         "commitMessage": {
           "type": "string",
           "maxLength": 500,
-          "description": "Git commit message for this revision."
+          "description": "Message for this revision."
         },
         "frame": {
           "type": "object",
@@ -379,7 +379,7 @@
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "description": "Card id (lowercase letters, digits, '-', '_').",
           "examples": [
             "welcome"
           ]
@@ -491,7 +491,7 @@
   {
     "name": "card_history",
     "title": "Card history",
-    "description": "List a card's git revisions newest first (label v1, v2, ..., commit sha, author, message, time). Use a sha with revert_card.",
+    "description": "List a card's revisions newest first (label v1, v2, ..., commit sha, author, message, time). Use a sha with revert_card.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -506,7 +506,7 @@
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "description": "Card id (lowercase letters, digits, '-', '_').",
           "examples": [
             "welcome"
           ]
@@ -550,7 +550,7 @@
         "cardId": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "description": "Card id (lowercase letters, digits, '-', '_').",
           "examples": [
             "welcome"
           ]
@@ -1164,7 +1164,7 @@
         "commitMessage": {
           "type": "string",
           "maxLength": 500,
-          "description": "Git commit message."
+          "description": "Revision message."
         },
         "idempotencyKey": {
           "type": "string",
@@ -3652,7 +3652,7 @@
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "description": "Card id: the .board/cards/<id> file stem (lowercase letters, digits, '-', '_').",
+          "description": "Card id (lowercase letters, digits, '-', '_').",
           "examples": [
             "welcome"
           ]
@@ -3699,7 +3699,7 @@
   {
     "name": "board_history",
     "title": "Board history",
-    "description": "List this board's Git snapshots, newest first, with commit SHA, message, author, time and head status. A human can restore a snapshot with restore_board.",
+    "description": "List this board's snapshots, newest first, with commit SHA, message, author, time and head status. A human can restore a snapshot with restore_board.",
     "inputSchema": {
       "type": "object",
       "properties": {

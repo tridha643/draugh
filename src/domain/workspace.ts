@@ -38,7 +38,7 @@ const BoardRecord = Schema.Struct({
 });
 export type BoardRecord = typeof BoardRecord.Type;
 
-/** `.board/workspace.json`: every project, board, and the persisted workspace palette. */
+/** Workspace registry with every project, board, and the persisted workspace palette. */
 export const WorkspaceRegistry = Schema.Struct({
   projects: Schema.Array(ProjectRecord),
   boards: Schema.Array(BoardRecord),

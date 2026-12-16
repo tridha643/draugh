@@ -1,5 +1,5 @@
 import { Context, type Effect } from "effect";
-import type { CardRevision, PatchFrameRequest } from "../domain/api.ts";
+import type { CardRevision, DeskEvent, PatchFrameRequest } from "../domain/api.ts";
 import type { TraceStep } from "../domain/trace.ts";
 import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
 import type {
@@ -51,36 +51,48 @@ export interface RevertCardInput {
   readonly idempotencyKey: string;
 }
 
-/** Board persistence: one git commit per mutation, serialized behind `Semaphore(1)`; the store owns `seq`. */
-export interface GitBoardStoreShape {
+/** The control layer supplies the event for a single write so it can commit alongside the board. */
+export type MutationEvent<A> = (value: A) => DeskEvent | null;
+
+/** Board persistence: one transaction per mutation, serialized per board; the store owns `seq`. */
+export interface BoardStoreShape {
   /** Lock-free read of the latest committed board state; reflects every awaited write (read-your-writes). */
   readonly snapshot: () => Effect.Effect<BoardState, InternalError>;
   readonly getCard: (id: CardId) => Effect.Effect<CardRecord | null, InternalError>;
   /** Replays the stored result for a repeated `(author, idempotencyKey)` with the same payload. */
-  readonly commitCard: (input: CommitCardInput) => Effect.Effect<CardRecord, ConflictError | InternalError>;
+  readonly commitCard: (
+    input: CommitCardInput,
+    eventOf?: MutationEvent<CardRecord>,
+  ) => Effect.Effect<CardRecord, ConflictError | InternalError>;
   readonly placeCard: (
     id: CardId,
     patch: PatchFrameRequest,
     author: InstanceId,
+    eventOf?: MutationEvent<CardRecord | null>,
   ) => Effect.Effect<CardRecord | null, InternalError>;
   /**
    * A browser's settled content height for an `auto` card: clamped to the kind's envelope and written to
-   * `board.json` without a git commit (the next real commit folds it in). `changed: false` when the card is
+   * the current state without an Activity entry. `changed: false` when the card is
    * `fixed` or the height moved less than the hysteresis; `null` when the card is unknown.
    */
   readonly syncAutoFitHeight: (
     id: CardId,
     height: number | undefined,
+    eventOf?: MutationEvent<{ readonly card: CardRecord; readonly changed: boolean } | null>,
   ) => Effect.Effect<{ readonly card: CardRecord; readonly changed: boolean } | null, InternalError>;
-  /** Removes the card file, the card, and every edge touching it in one commit; `deleted: false` when unknown. */
+  /** Removes the card, and every edge touching it in one commit; `deleted: false` when unknown. */
   readonly deleteCard: (
     id: CardId,
     author: InstanceId,
+    eventOf?: MutationEvent<{ readonly deleted: boolean; readonly seq: number }>,
   ) => Effect.Effect<{ readonly deleted: boolean; readonly seq: number }, InternalError>;
   readonly history: (id: CardId, limit: number) => Effect.Effect<ReadonlyArray<CardRevision> | null, InternalError>;
-  /** The card file's content as of commit `sha`; `null` when the card is unknown or `sha` does not hold it. */
+  /** The card's content as of commit `sha`; `null` when the card is unknown or `sha` does not hold it. */
   readonly contentAt: (id: CardId, sha: string) => Effect.Effect<string | null, InternalError>;
-  readonly revertCard: (input: RevertCardInput) => Effect.Effect<CardRecord | null, ConflictError | InternalError>;
+  readonly revertCard: (
+    input: RevertCardInput,
+    eventOf?: MutationEvent<CardRecord | null>,
+  ) => Effect.Effect<CardRecord | null, ConflictError | InternalError>;
   /** Board-level commits, newest first, at most `limit`; empty before the first commit. */
   readonly boardHistory: (limit: number) => Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError>;
   /**
@@ -90,38 +102,53 @@ export interface GitBoardStoreShape {
   readonly restoreBoard: (
     targetSha: string,
     author: InstanceId,
+    eventOf?: MutationEvent<BoardRestoreView | null>,
   ) => Effect.Effect<BoardRestoreView | null, InternalError>;
   /** Allocates the next mark id, inserts the mark, and commits it in one atomic write. */
-  readonly createMark: (mark: Omit<MarkRecord, "id" | "seq">) => Effect.Effect<MarkRecord, InternalError>;
+  readonly createMark: (
+    mark: Omit<MarkRecord, "id" | "seq">,
+    eventOf?: MutationEvent<MarkRecord>,
+  ) => Effect.Effect<MarkRecord, InternalError>;
   /** Inserts or replaces a mark and assigns it the next `seq`. */
-  readonly saveMark: (mark: Omit<MarkRecord, "seq">) => Effect.Effect<MarkRecord, InternalError>;
+  readonly saveMark: (
+    mark: Omit<MarkRecord, "seq">,
+    eventOf?: MutationEvent<MarkRecord>,
+  ) => Effect.Effect<MarkRecord, InternalError>;
   /** Stamps `submittedAt` on `ids` in one commit and returns the new `seq`. */
   readonly submitMarks: (
     ids: ReadonlyArray<MarkId>,
     submittedAt: string,
     author: InstanceId,
+    eventOf?: MutationEvent<number>,
   ) => Effect.Effect<number, InternalError>;
   readonly getMark: (id: MarkId) => Effect.Effect<MarkRecord | null, InternalError>;
   readonly nextMarkId: () => Effect.Effect<MarkId, InternalError>;
-  readonly setPalette: (palette: Palette, author: InstanceId) => Effect.Effect<number, InternalError>;
+  readonly setPalette: (
+    palette: Palette,
+    author: InstanceId,
+    eventOf?: MutationEvent<number>,
+  ) => Effect.Effect<number, InternalError>;
   /** Adds (`connect: true`) or removes one lineage edge in one commit; a no-op skips the commit and keeps `seq`. */
   readonly setEdge: (
     edge: EdgeChange,
     connect: boolean,
     author: InstanceId,
+    eventOf?: MutationEvent<{ readonly edges: ReadonlyArray<Edge>; readonly seq: number }>,
   ) => Effect.Effect<{ readonly edges: ReadonlyArray<Edge>; readonly seq: number }, InternalError>;
   /** Replaces every agent canvas primitive in one commit and returns the new `seq`. */
   readonly setAgentPrimitives: (
     primitives: ReadonlyArray<AgentPrimitive>,
     author: InstanceId,
+    eventOf?: MutationEvent<number>,
   ) => Effect.Effect<number, InternalError>;
   /** Replaces every human canvas shape and grouping frame in one commit and returns the new `seq`. */
   readonly setHumanCanvas: (
     ink: ReadonlyArray<CanvasShape>,
     frames: ReadonlyArray<CanvasFrame>,
     author: InstanceId,
+    eventOf?: MutationEvent<number>,
   ) => Effect.Effect<number, InternalError>;
-  /** The board's agent trace, oldest first: a `trace.json` side file that is never committed and never moves `seq`. */
+  /** The board's agent trace, oldest first: stored outside Activity without moving `seq`. */
   readonly readTrace: () => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
   /** Replaces the stored trace with `update(current)` atomically and returns the new steps. */
   readonly updateTrace: (
@@ -129,6 +156,4 @@ export interface GitBoardStoreShape {
   ) => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
 }
 
-export class GitBoardStore extends Context.Service<GitBoardStore, GitBoardStoreShape>()(
-  "draugh/ports/git-store/GitBoardStore",
-) {}
+export class BoardStore extends Context.Service<BoardStore, BoardStoreShape>()("draugh/ports/board-store/BoardStore") {}

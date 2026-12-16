@@ -70,7 +70,7 @@ const MarkText = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEX
 const IdempotencyKey = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
 const PageLimit = Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 50 })));
 const CommitSha = Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{7,64}$/)));
-/** Guards a commit SHA from an untrusted URL before it reaches git. */
+/** Guards a commit SHA from an untrusted URL before revision lookup. */
 export const isCommitSha = Schema.is(CommitSha);
 const InstancePart = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,31}$/)));
 
@@ -115,7 +115,7 @@ const FRAME_PATCH_REASONS = ["manual", "autofit"] as const;
 /**
  * `PATCH /v1/cards/:id/frame` / `place_card`: every field optional, merged onto the current frame. Patching `h`
  * without `heightMode` locks the height (`fixed`). `reason: "autofit"` is a browser's settled content height for
- * an `auto` card: it updates `board.json` without a git commit.
+ * an `auto` card: it updates current state without an Activity entry.
  */
 export const PatchFrameRequest = Schema.Struct({
   x: Schema.optionalKey(Schema.Finite),
@@ -770,7 +770,7 @@ const route = <const M extends string, const T extends string, const A extends R
  * `openApiDocument()` is derived from this table, so a route cannot exist without being documented.
  */
 export const API_ROUTES = [
-  route("GET", "/health", "tailnet", "Service health, git HEAD, seq, capture pool, palette, held connections"),
+  route("GET", "/health", "tailnet", "Service health, board head, seq, capture pool, palette, held connections"),
   route("GET", "/llms.txt", "tailnet", "One-page agent quickstart with the untrusted-content fence"),
   route("GET", "/setup", "tailnet", "Copy-pasteable AGENTS.md setup snippet written against the request origin"),
   route("GET", "/guide", "tailnet", "Authoring guide for focused cards, Sideshow HTML, editable diagrams, and review"),
@@ -819,7 +819,7 @@ export const API_ROUTES = [
     "read",
     "Marks, edges, canvas shapes with bounds, frames with contents, and agent primitives",
   ),
-  route("GET", "/v1/board/history", "read", "Board snapshots (git commits) newest first; ?limit= up to 100"),
+  route("GET", "/v1/board/history", "read", "Board snapshots newest first; ?limit= up to 100"),
   route("POST", "/v1/board/restore", "human", "Restore the whole board to a snapshot in a new commit; agents get 403"),
   route(
     "GET",
@@ -847,7 +847,7 @@ export const API_ROUTES = [
     "Delete a card and every lineage edge touching it; agent tokens receive 403",
   ),
   route("PATCH", "/v1/cards/:id/frame", "write", "Partial frame and lineage edge update"),
-  route("GET", "/v1/cards/:id/history", "read", "Git revisions with commit SHAs and timestamps"),
+  route("GET", "/v1/cards/:id/history", "read", "Revisions with SHAs and timestamps"),
   route(
     "GET",
     "/v1/cards/:id/markdown",
@@ -1374,8 +1374,8 @@ relative to this Draugh's origin (\`${DEFAULT_DRAUGH_ORIGIN}\`). Read \`/llms.tx
 Create with \`baseVersion: null\`. Read the current \`baseVersion\` before revising a card.
 Use a fresh \`idempotencyKey\` per edit and reuse it only to retry that exact request.
 On conflict, read the card again, apply the edit to its current body and use a new key.
-Git history keeps previous revisions. Pass \`boardId\` to target a specific board.
+Card history keeps previous revisions. Pass \`boardId\` to target a specific board.
 
-The Timeline tracks activity separately from git. Use \`draugh trace-sync <transcript.jsonl>\`
+The Timeline tracks activity separately from board history. Use \`draugh trace-sync <transcript.jsonl>\`
 to sync one transcript or \`draugh install-hook\` to sync on Claude Code's Stop hook.
 `;

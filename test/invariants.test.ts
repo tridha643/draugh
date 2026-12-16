@@ -17,7 +17,7 @@ import { channelNotice, isChannelEvent, webhookEventOf } from "../src/domain/eve
 import { ConflictError } from "../src/ports/errors.ts";
 import type { CaptureService } from "../src/ports/capture.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
-import type { GitBoardStore } from "../src/ports/git-store.ts";
+import type { BoardStore } from "../src/ports/board-store.ts";
 import {
   agentCaller,
   bid,
@@ -28,7 +28,7 @@ import {
   makeFakeAssetStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   recordingFetch,
   webhookReg,
 } from "./fakes.ts";
@@ -38,9 +38,9 @@ const IDS = ["a", "b", "c", "d", "e"] as const;
 const cardId = oneOf(IDS);
 const otherAgent: Caller = { ...agentCaller, instance: iid("claude@mac") };
 
-/** Fake git store + chosen bus + capture, with a runner that turns failures into `Result`s. */
+/** Fake board store + chosen bus + capture, with a runner that turns failures into `Result`s. */
 const board = (bus: Layer.Layer<EventBus> = makeFakeEventBus().layer, cards: ReadonlyArray<string> = IDS) => {
-  const git = makeFakeGitStore({ cards: cards.map((id) => makeCard(id, { seq: 0 })) });
+  const git = makeFakeBoardStore({ cards: cards.map((id) => makeCard(id, { seq: 0 })) });
   const layer = Layer.mergeAll(git.layer, bus, makeFakeCapture().layer);
   const attempt = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
     Effect.runPromise(Effect.result(Effect.provide(effect, layer)));
@@ -352,7 +352,7 @@ const draft =
 const onPicked =
   (
     from: "human" | "notes",
-    act: (id: MarkId, step: number) => Effect.Effect<unknown, unknown, GitBoardStore | EventBus | CaptureService>,
+    act: (id: MarkId, step: number) => Effect.Effect<unknown, unknown, BoardStore | EventBus | CaptureService>,
   ) =>
   async ({ b, model, pick, step }: ReviewStep) => {
     const id = pickOf(model[from], pick);

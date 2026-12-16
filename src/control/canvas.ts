@@ -29,9 +29,9 @@ import {
 } from "../domain/views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
-import { GitBoardStore } from "../ports/git-store.ts";
+import { BoardStore } from "../ports/board-store.ts";
 import { editFrames, editShapes } from "./canvas-edit.ts";
-import { drainUserFeedback, nowIso, publishEvent, requireHuman, requireScope } from "./feedback.ts";
+import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const requireCard = (board: BoardState, id: CardId): Effect.Effect<void, NotFoundError> =>
   board.cards.some((card) => card.id === id)
@@ -47,7 +47,7 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
       issues: [{ path: "to", message: "must differ from from" }],
     });
   }
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   yield* requireCard(board, req.from);
   yield* requireCard(board, req.to);
@@ -58,8 +58,13 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
       return yield* new BadRequestError({ message: violation.message, issues: [violation.issue] });
     }
   }
-  const { edges, seq } = yield* store.setEdge(edge, action !== "disconnect", caller.instance);
-  if (seq !== board.seq) yield* publishEvent("card.placed", caller, { seq, cardId: req.to, markId: null });
+  const { edges, seq } = yield* commitAndPublish(
+    store.setEdge,
+    [edge, action !== "disconnect", caller.instance],
+    "card.placed",
+    caller,
+    (r) => (r.seq !== board.seq ? { seq: r.seq, cardId: req.to, markId: null } : null),
+  );
   const view: EdgesView = { edges, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;
 });
@@ -95,11 +100,16 @@ const nextPrimitives = (current: ReadonlyArray<AgentPrimitive>, req: typeof Canv
 /** Agent frames, shapes, arrows, and labels in cobalt, committed with the board and broadcast as `canvas.updated`. */
 export const drawCanvas = Effect.fn(function* (req: typeof CanvasDrawRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   const primitives = nextPrimitives(board.agentPrimitives, req, caller);
-  const seq = yield* store.setAgentPrimitives(primitives, caller.instance);
-  yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
+  const seq = yield* commitAndPublish(
+    store.setAgentPrimitives,
+    [primitives, caller.instance],
+    "canvas.updated",
+    caller,
+    (seq) => ({ seq, cardId: null, markId: null }),
+  );
   const view: CanvasView = { primitives, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;
 });
@@ -107,10 +117,15 @@ export const drawCanvas = Effect.fn(function* (req: typeof CanvasDrawRequest.Typ
 /** Human-only: the web UI's pen, shapes, arrows, text, and grouping frames, committed and broadcast as `canvas.updated`. */
 export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "edit the human canvas");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   yield* validateParents(req.frames, req.ink);
-  const seq = yield* store.setHumanCanvas(req.ink, req.frames, caller.instance);
-  yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
+  const seq = yield* commitAndPublish(
+    store.setHumanCanvas,
+    [req.ink, req.frames, caller.instance],
+    "canvas.updated",
+    caller,
+    (seq) => ({ seq, cardId: null, markId: null }),
+  );
   return { seq };
 });
 
@@ -130,7 +145,7 @@ const requireWithin = (count: number, max: number, noun: string): Effect.Effect<
  */
 export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   const nextFrames = yield* editFrames(board.canvasFrames, req);
   const shapes = yield* editShapes(board.canvasShapes, req, caller);
@@ -139,8 +154,13 @@ export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, calle
   const { frames, ink: arranged } = yield* arrangeCanvas(board, nextFrames, shapes, req);
   const sized = arranged.map((s) => ("x1" in s && s.kind !== "line" && s.kind !== "arrow" ? growLabel(s) : s));
   const ink = followBindings({ cards: board.cards, frames, ink: sized });
-  const seq = yield* store.setHumanCanvas(ink, frames, caller.instance);
-  yield* publishEvent("canvas.updated", caller, { seq, cardId: null, markId: null });
+  const seq = yield* commitAndPublish(
+    store.setHumanCanvas,
+    [ink, frames, caller.instance],
+    "canvas.updated",
+    caller,
+    (seq) => ({ seq, cardId: null, markId: null }),
+  );
   const view: CanvasMutationView = { ink, frames, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;
 });
@@ -148,7 +168,7 @@ export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, calle
 /** Every mark, edge, canvas shape, frame, and agent primitive on the board, optionally around one card. */
 export const readAnnotations = Effect.fn(function* (query: typeof ReadAnnotationsQuery.Type, caller: Caller) {
   yield* requireScope(caller, "read");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   return annotationsView(yield* store.snapshot(), query);
 });
 
@@ -163,7 +183,7 @@ export const focusViewport = Effect.fn(function* (req: typeof FocusViewportReque
       issues: [{ path: "cardId", message: "cardId or bounds is required" }],
     });
   }
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   if (cardId !== null) yield* requireCard(board, cardId);
   const bus = yield* EventBus;

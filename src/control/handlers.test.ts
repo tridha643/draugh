@@ -9,7 +9,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeEvent,
   makeXPostSnapshot,
@@ -26,7 +26,7 @@ import { makeAuthHandlers, makeDeskApiHandlers } from "./handlers.ts";
 const humans = new Map([["100.64.0.1", iid("tri@mac")]]);
 
 const harness = (cards: ReadonlyArray<CardRecord> = []) => {
-  const git = makeFakeGitStore({ cards });
+  const git = makeFakeBoardStore({ cards });
   const capture = makeFakeCapture();
   const bus = makeFakeEventBus();
   const layer = Layer.mergeAll(
@@ -218,7 +218,7 @@ describe("control/handlers makeDeskApiHandlers", () => {
     const { handlers, bus } = harness();
     const mine = makeEvent(1);
     const theirs = makeEvent(2, { instance: humanCaller.instance, type: "mark.created" });
-    await Effect.runPromise(Effect.forEach([mine, theirs], bus.shape.publish, { discard: true }));
+    await Effect.runPromise(Effect.forEach([mine, theirs], (event) => bus.shape.publish(event), { discard: true }));
     expect(await handlers.replayEvents(0, agentCaller)).toEqual({ events: [theirs], head: 2, floor: 0 });
     expect(await handlers.replayEvents(0, humanCaller)).toEqual({ events: [mine, theirs], head: 2, floor: 0 });
     expect(await handlers.replayEvents(1, humanCaller)).toMatchObject({ events: [theirs] });

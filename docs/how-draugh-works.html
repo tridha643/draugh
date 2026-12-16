@@ -200,12 +200,12 @@
   <section class="card">
     <div class="eyebrow">01 · The review loop</div>
     <h2>Agents publish cards. Humans mark them up. Revisions stream back live.</h2>
-    <p class="lead">Instead of pasting ASCII diagrams or long diffs into terminal scrollback, your agent places git-versioned cards on a spatial board while you sketch, annotate, or pick exact DOM elements.</p>
+    <p class="lead">Instead of pasting ASCII diagrams or long diffs into terminal scrollback, your agent places versioned cards on a spatial board while you sketch, annotate, or pick exact DOM elements.</p>
     <div class="flow">
       <div class="step">
         <div class="step-num">STEP 1 · AGENT</div>
         <strong>Publish v1</strong>
-        <span>Calls <code>write_card</code> over MCP or HTTP. One file per card in <code>.board/cards/</code>.</span>
+        <span>Calls <code>write_card</code> over MCP or HTTP. Each revision references a content-addressed body.</span>
       </div>
       <div class="step">
         <div class="step-num">STEP 2 · HUMAN</div>
@@ -227,7 +227,7 @@
 
   <section class="card">
     <div class="eyebrow">02 · Isolation &amp; persistence</div>
-    <h2>Two local ports, one git store</h2>
+    <h2>Two local ports, one database</h2>
     <p class="lead">One Effect v4 process owns both servers and binds loopback (<code>127.0.0.1</code>) by default.</p>
     <div class="grid-2">
       <div class="sub">
@@ -239,8 +239,8 @@
         <p>Serves HTML cards inside <code>sandbox="allow-scripts"</code> (never <code>allow-same-origin</code>) with <code>connect-src 'none'</code>. Injects live theme tokens across all four palettes without reloading iframes.</p>
       </div>
       <div class="sub">
-        <div class="sub-head">Git persistence (.board/) <span class="badge b-green">Versioned</span></div>
-        <p>Every card write is a git commit guarded by SHA-256 <code>baseVersion</code> optimistic concurrency. Frames, lineage edges, marks, and shapes live in <code>board.json</code> with <code>keepalive</code> flush on reload.</p>
+        <div class="sub-head">Postgres and Kyber <span class="badge b-green">Versioned</span></div>
+        <p>Postgres checks the SHA-256 <code>baseVersion</code> before each card write. Kyber signals new board events to connected clients.</p>
       </div>
       <div class="sub">
         <div class="sub-head">Two ink colors <span class="badge b-amber">Clear roles</span></div>

@@ -21,7 +21,7 @@ import { DEFAULT_ASSET_BUDGET_BYTES } from "../domain/limits.ts";
 import { AssetStore } from "../ports/assets.ts";
 import { BadRequestError, ConflictError, NotFoundError, type InternalError } from "../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../ports/events.ts";
-import { GitBoardStore, type GitBoardStoreShape } from "../ports/git-store.ts";
+import { BoardStore, type BoardStoreShape } from "../ports/board-store.ts";
 import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
 import { nowIso, requireHuman, requireScope } from "./feedback.ts";
@@ -38,7 +38,7 @@ const COUNT_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
 
 interface OpenBoard {
   readonly handlers: DeskApiHandlers & { readonly boardGeneration: string | undefined };
-  readonly store: GitBoardStoreShape;
+  readonly store: BoardStoreShape;
   /** `null` for board `main`, whose store and bus belong to the runtime. */
   readonly scope: Scope.Closeable | null;
 }
@@ -80,9 +80,9 @@ const linkBus = (
   tap: (event: DeskEvent) => Effect.Effect<void>,
 ): EventBusShape => ({
   ...bus,
-  publish: (event) =>
+  publish: (event, status) =>
     Effect.andThen(
-      Effect.tap(bus.publish(event), () => tap(event)),
+      Effect.tap(bus.publish(event, status), () => tap(event)),
       COUNT_EVENTS.has(event.type)
         ? publishSignal(signals, {
             ...Struct.pick(event, ["instance", "authorKind"]),
@@ -168,13 +168,13 @@ export const makeWorkspaceHandlers = (
       scope: Scope.Closeable | null,
       generation?: string,
     ): Effect.Effect<OpenBoard> => {
-      const store: GitBoardStoreShape = {
+      const store: BoardStoreShape = {
         ...ports.store,
         snapshot: () =>
           Effect.map(ports.store.snapshot(), (state) => withPaletteOverride(paletteOverrides, state, registry.palette)),
       };
       const boardContext = Context.add(
-        Context.add(context, GitBoardStore, store),
+        Context.add(context, BoardStore, store),
         EventBus,
         linkBus(ports.bus, signals, id, (event) => tapEvent(opts.onEvent, event, id)),
       );
@@ -195,7 +195,7 @@ export const makeWorkspaceHandlers = (
 
     const main = yield* bind(
       DEFAULT_BOARD_ID,
-      { store: Context.get(context, GitBoardStore), bus: Context.get(context, EventBus) },
+      { store: Context.get(context, BoardStore), bus: Context.get(context, EventBus) },
       null,
     );
     boards.set(DEFAULT_BOARD_ID, main);

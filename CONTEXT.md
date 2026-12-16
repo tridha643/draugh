@@ -1,7 +1,7 @@
 # Domain Glossary
 
-- **Board**: A local git-backed spatial workspace stored in `.board/`: cards, lineage edges, marks, assets, and a monotonic `seq` event counter.
-- **Card**: One artifact of one kind (`CARD_KINDS` in `src/domain/board.ts`), stored 1:1 at `.board/cards/<id>.*`, placed on the floor by a `Frame`, and versioned by a SHA-256 `baseVersion` plus git commits.
+- **Board**: A spatial workspace stored in Postgres with live updates through Kyber: cards, lineage edges, marks, assets, and a monotonic `seq` event counter.
+- **Card**: One artifact of one kind (`CARD_KINDS` in `src/domain/board.ts`), placed on the floor by a `Frame`, and versioned by a SHA-256 `baseVersion` plus immutable revisions.
 - **Mark**: A red-pen annotation (strokes, shapes, and/or a margin note `#m1`) layered above cards, with `authorKind` `human` (absent on older marks) or `agent`. Agents acknowledge human marks via `seen_by` (`seen | working | addressed`); only humans resolve them.
 - **Agent Note**: A mark with `authorKind: "agent"`: a cobalt sticky note with no strokes or shapes, auto-placed beside what it pins to. Its author may edit and resolve it; it never enters `userFeedback[]` or `mark.created` webhooks.
 - **Annotation**: A server-laid-out canvas edit from `add_callout` / `add_highlight`: a callout label with a bound arrow, or a box, ellipse, or titled frame around targets.
@@ -17,5 +17,5 @@
 - **Picked Element**: `MarkTarget.element` (selector, tag, text and HTML snippets) captured by the element picker inside a live card.
 - **Trace Step**: One unit of agent work (`prompt | message | reasoning | tool`) with a one-line `title` and an expandable `detail`.
 - **Trace Card**: A `trace` card whose content is a `TraceDocument`: inline `steps` and/or an `assetUrl` to the full trace.
-- **Timeline**: The board-level feed of trace steps (`/v1/trace`), kept in the uncommitted `trace.json` side file. It is separate from git **Activity**, never moves `seq`, and announces changes with an ephemeral `trace.updated` event.
+- **Timeline**: The board-level feed of trace steps (`/v1/trace`), kept in Postgres. It is separate from **Activity**, never moves `seq`, and announces changes with an ephemeral `trace.updated` event.
 - **Trace Sync**: `draugh trace-sync <transcript.jsonl>` parses a Claude Code transcript into trace steps keyed by `source`, so a re-sync replaces that source's steps. `draugh install-hook` runs it from a Claude Code `Stop` hook.

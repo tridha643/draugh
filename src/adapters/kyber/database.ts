@@ -1,0 +1,44 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import postgres, { type Sql } from "postgres";
+
+export const boardKey = (dir: string): string => createHash("sha256").update(resolve(dir)).digest("hex");
+
+const localUrl = (): string => {
+  try {
+    return readFileSync(new URL("../../../data/kyber.url", import.meta.url), "utf8").trim();
+  } catch {
+    throw new Error("Start Postgres with pnpm kyber or set DESK_DATABASE_URL to a Kyber database.");
+  }
+};
+
+export const connectDatabase = async (url: string | undefined): Promise<Sql> => {
+  const sql = postgres(url ?? localUrl(), { onnotice: () => {}, connect_timeout: 5 });
+  try {
+    await sql.begin(async (tx) => {
+      await tx`select 'kyber.subscribe'::regproc, 'kyber.next'::regproc`;
+      await tx`select pg_advisory_xact_lock(hashtext('draugh.schema.v1'))`;
+      await tx`create table if not exists draugh_workspaces (workspace text primary key, registry text not null)`;
+      await tx`create table if not exists draugh_boards (
+        board text primary key, head text, seq bigint not null, state text not null,
+        trace text not null default '[]', retries text not null default '{}')`;
+      await tx`create table if not exists draugh_bodies (
+        board text references draugh_boards on delete cascade, version text, body bytea not null,
+        primary key (board, version))`;
+      await tx`create table if not exists draugh_history (
+        board text references draugh_boards on delete cascade, sha text, ordinal bigint generated always as identity,
+        state text not null, author text, message text not null, at text not null,
+        card text, kind text, rev int, version text, primary key(board,sha))`;
+      await tx`create index if not exists draugh_activity on draugh_history(board, ordinal desc)`;
+      await tx`create index if not exists draugh_revisions on draugh_history(board, card, ordinal desc) where card is not null`;
+      await tx`create table if not exists draugh_events (
+        board text references draugh_boards on delete cascade, seq bigint, event text not null,
+        primary key(board,seq))`;
+    });
+    return sql;
+  } catch (cause) {
+    await sql.end();
+    throw new Error("Cannot initialize Draugh. Check DESK_DATABASE_URL and the Kyber extension.", { cause });
+  }
+};

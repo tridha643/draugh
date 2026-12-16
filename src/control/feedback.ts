@@ -4,7 +4,7 @@ import { markAuthorKind, type CardId, type MarkId, type MarkRecord, type Scope }
 import { markSummaryView } from "../domain/views.ts";
 import { ForbiddenError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
-import { GitBoardStore } from "../ports/git-store.ts";
+import { BoardStore, type MutationEvent } from "../ports/board-store.ts";
 
 export const requireScope = (caller: Caller, scope: Scope): Effect.Effect<void, ForbiddenError> =>
   caller.scopes.has(scope)
@@ -35,6 +35,26 @@ export const publishEvent = Effect.fn(function* (type: DeskEvent["type"], caller
   yield* bus.publish({ type, instance: caller.instance, authorKind: caller.kind, at, ...subject });
 });
 
+/** Record the event in the write transaction. Local listeners and webhooks run only after commit. */
+export const commitAndPublish = <Args extends unknown[], A, E>(
+  write: (...args: [...Args, eventOf?: MutationEvent<A>]) => Effect.Effect<A, E>,
+  args: NoInfer<Args>,
+  type: DeskEvent["type"],
+  caller: Caller,
+  subject: (value: NoInfer<A>) => EventSubject | null,
+) =>
+  Effect.gen(function* () {
+    const at = yield* nowIso;
+    const eventOf = (value: A): DeskEvent | null => {
+      const target = subject(value);
+      return target && { type, instance: caller.instance, authorKind: caller.kind, at, ...target };
+    };
+    const result = yield* write(...args, eventOf);
+    const event = eventOf(result);
+    if (event) yield* (yield* EventBus).publish(event, "committed");
+    return result;
+  });
+
 /**
  * A human mark this caller has not seen: open, newer than its cursor, and neither authored nor already acked by
  * it. Agent sticky notes never count, so one agent's notes cannot start a feedback loop in any agent.
@@ -48,7 +68,7 @@ const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolea
 
 /** Piggybacks undelivered human marks onto a mutation response, then advances the caller's cursor so each lands once. */
 export const drainUserFeedback = Effect.fn(function* (caller: Caller) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const bus = yield* EventBus;
   const board = yield* store.snapshot();
   const cursor = yield* bus.feedbackCursor(caller.instance);

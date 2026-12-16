@@ -25,8 +25,8 @@ import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { BadRequestError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
-import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
-import { drainUserFeedback, publishEvent, requireHuman, requireScope } from "./feedback.ts";
+import { BoardStore, type CommitCardInput } from "../ports/board-store.ts";
+import { drainUserFeedback, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const DEFAULT_HISTORY_LIMIT = 20;
 
@@ -56,14 +56,14 @@ const sinceFilter = (view: BoardListView, since: number | undefined): BoardListV
 /** Card metadata, edges, and open marks; bodies stay out because `/s/:id` serves its own bytes. */
 export const getBoardSnapshot = Effect.fn(function* (query: typeof BoardSnapshotQuery.Type, caller: Caller) {
   yield* requireScope(caller, "read");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   return sinceFilter(boardListView(board), query.since);
 });
 
 export const readCard = Effect.fn(function* (id: CardId, opts: typeof ReadCardOpts.Type, caller: Caller) {
   yield* requireScope(caller, "read");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const card = yield* store.getCard(id);
   return card === null ? null : mcpCardDetailView(card, opts);
 });
@@ -79,31 +79,20 @@ const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeEr
       );
 };
 
-/**
- * Publishes `type` for a card a commit returned, unless it is an Idempotency-Key replay: a replayed card keeps its
- * original `seq`, at or below the board's, and re-publishing it would rewind the event log.
- */
-const publishCommitted = Effect.fn(function* (
-  type: "card.written" | "card.reverted",
-  card: CardRecord,
-  seqBefore: number,
-  caller: Caller,
-) {
-  if (card.seq > seqBefore) yield* publishEvent(type, caller, { seq: card.seq, cardId: card.id, markId: null });
-});
+const freshCard = (before: number) => (card: CardRecord | null) =>
+  card && card.seq > before ? { seq: card.seq, cardId: card.id, markId: null } : null;
 
-/** Git commit → `card.written` (fresh writes only) → piggybacked feedback. */
+/** Commit → `card.written` (fresh writes only) → piggybacked feedback. */
 const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const { seq } = yield* store.snapshot();
-  const card = yield* store.commitCard(input);
-  yield* publishCommitted("card.written", card, seq, caller);
+  const card = yield* commitAndPublish(store.commitCard, [input], "card.written", caller, freshCard(seq));
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
 const requireTreeEdges = Effect.fn(function* (id: CardId, edges: ReadonlyArray<Edge> | undefined) {
   if (edges === undefined) return;
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   const base = board.edges.filter((e) => e.to !== id);
   const violation = validateTreeEdgeAdditions(base, edges);
@@ -114,18 +103,18 @@ const requireTreeEdges = Effect.fn(function* (id: CardId, edges: ReadonlyArray<E
 
 /** `size` placed in `parentId`'s fan-out column, or at the end of the top row when it has no parent on the board. */
 const autoFrame = Effect.fn(function* (parentId: CardId | undefined, size: Frame) {
-  const board = yield* (yield* GitBoardStore).snapshot();
+  const board = yield* (yield* BoardStore).snapshot();
   const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
   const origin = autoCardOrigin(cardObstacles(board), parent, size);
   return { ...size, ...origin };
 });
 
-/** Size check → tree-edge check → git commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
+/** Size check → tree-edge check → commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireCardSize(req.content);
   yield* requireTreeEdges(id, req.edges);
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const current = yield* store.getCard(id);
   const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
   const parentId = req.edges?.find((edge) => edge.to === id)?.from;
@@ -153,12 +142,13 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
   );
 });
 
-/** A browser's settled content height: `board.json` only, no git commit; an event only when the height moved. */
+/** A browser's settled content height: no Activity entry; an event only when the height moved. */
 const syncAutoFit = Effect.fn(function* (id: CardId, h: number | undefined, caller: Caller) {
-  const store = yield* GitBoardStore;
-  const synced = yield* store.syncAutoFitHeight(id, h);
+  const store = yield* BoardStore;
+  const synced = yield* commitAndPublish(store.syncAutoFitHeight, [id, h], "card.placed", caller, (s) =>
+    s?.changed ? { seq: s.card.seq, cardId: id, markId: null } : null,
+  );
   if (synced === null) return null;
-  if (synced.changed) yield* publishEvent("card.placed", caller, { seq: synced.card.seq, cardId: id, markId: null });
   return cardWriteView(synced.card);
 });
 
@@ -167,10 +157,15 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
   const { reason, ...patch } = req;
   if (reason === "autofit") return yield* syncAutoFit(id, patch.h, caller);
   yield* requireTreeEdges(id, patch.edges);
-  const store = yield* GitBoardStore;
-  const card = yield* store.placeCard(id, patch, caller.instance);
+  const store = yield* BoardStore;
+  const card = yield* commitAndPublish(
+    store.placeCard,
+    [id, patch, caller.instance],
+    "card.placed",
+    caller,
+    (card) => card && { seq: card.seq, cardId: id, markId: null },
+  );
   if (card === null) return null;
-  yield* publishEvent("card.placed", caller, { seq: card.seq, cardId: id, markId: null });
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
@@ -183,7 +178,7 @@ const requireForkContent = Effect.fn(function* (source: CardRecord, content: str
 /** Copies a card (or uses `content`) beside its source, links `source -> fork`, and commits once. */
 export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const source = yield* store.getCard(req.sourceId);
   if (source === null) return yield* new NotFoundError({ message: `card ${req.sourceId} not found` });
   const id = req.id ?? forkCardId(source.id, caller.instance, req.idempotencyKey);
@@ -209,50 +204,62 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
 });
 
 export const getCardHistory = Effect.fn(function* (id: CardId, query: typeof CardHistoryQuery.Type) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   return yield* store.history(id, query.limit ?? DEFAULT_HISTORY_LIMIT);
 });
 
-/** `sha` arrives from a sandbox URL, so it is checked before it reaches git. */
+/** `sha` arrives from a sandbox URL, so it is checked before the revision lookup. */
 export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
   if (!isCommitSha(sha)) return null;
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   return yield* store.contentAt(id, sha);
 });
 
 export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const { seq } = yield* store.snapshot();
-  const card = yield* store.revertCard({
-    cardId: req.cardId,
-    targetSha: req.targetSha,
-    author: caller.instance,
-    idempotencyKey: req.idempotencyKey,
-  });
+  const card = yield* commitAndPublish(
+    store.revertCard,
+    [
+      {
+        cardId: req.cardId,
+        targetSha: req.targetSha,
+        author: caller.instance,
+        idempotencyKey: req.idempotencyKey,
+      },
+    ],
+    "card.reverted",
+    caller,
+    freshCard(seq),
+  );
   if (card === null) {
     return yield* new NotFoundError({
       message: `Card ${req.cardId} has no revision ${req.targetSha}. Call card_history first.`,
     });
   }
-  yield* publishCommitted("card.reverted", card, seq, caller);
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
 /** Human-only: drops the card and its lineage edges; unknown ids fail with `NotFoundError` (404). */
 export const deleteCard = Effect.fn(function* (id: CardId, caller: Caller) {
   yield* requireHuman(caller, "delete cards");
-  const store = yield* GitBoardStore;
-  const { deleted, seq } = yield* store.deleteCard(id, caller.instance);
+  const store = yield* BoardStore;
+  const { deleted, seq } = yield* commitAndPublish(
+    store.deleteCard,
+    [id, caller.instance],
+    "card.deleted",
+    caller,
+    (r) => (r.deleted ? { seq: r.seq, cardId: id, markId: null } : null),
+  );
   if (!deleted) return yield* new NotFoundError({ message: `card ${id} not found` });
-  yield* publishEvent("card.deleted", caller, { seq, cardId: id, markId: null });
   return { deleted, seq };
 });
 
 /** Connection check: creates the `welcome` card once, then reuses it on every later call. */
 export const sendTestCard = Effect.fn(function* (caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const existing = yield* store.getCard(WELCOME_CARD_ID);
   if (existing !== null) return cardWriteView(existing, yield* drainUserFeedback(caller));
   return yield* commitWritten(
@@ -275,15 +282,20 @@ export const sendTestCard = Effect.fn(function* (caller: Caller) {
 
 export const setPalette = Effect.fn(function* (req: typeof SetPaletteRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "change the palette");
-  const store = yield* GitBoardStore;
-  const seq = yield* store.setPalette(req.palette, caller.instance);
-  yield* publishEvent("palette.changed", caller, { seq, cardId: null, markId: null });
+  const store = yield* BoardStore;
+  const seq = yield* commitAndPublish(
+    store.setPalette,
+    [req.palette, caller.instance],
+    "palette.changed",
+    caller,
+    (seq) => ({ seq, cardId: null, markId: null }),
+  );
   return { palette: req.palette, seq };
 });
 
 /** Lazy 2x PNG in the active palette; `UnavailableError` (503) when the Chromium pool is offline. */
 export const getCardPng = Effect.fn(function* (id: CardId) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const card = yield* store.getCard(id);
   if (card === null) return null;
   const { palette } = yield* store.snapshot();

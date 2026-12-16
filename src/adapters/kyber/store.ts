@@ -1,0 +1,398 @@
+import { createHash, randomBytes } from "node:crypto";
+import { Effect, Layer, Schema } from "effect";
+import type { Sql } from "postgres";
+import type { CardRevision } from "../../domain/api.ts";
+import {
+  baseVersionOf,
+  replaceIncomingEdges,
+  resolveCardKits,
+  resolveCardMeta,
+  toggledEdges,
+  MarkRecord,
+  type BoardState,
+  type CardId,
+  type CardRecord,
+  type InstanceId,
+  type Palette,
+} from "../../domain/board.ts";
+import { detachRemovedTargets } from "../../domain/mark-targets.ts";
+import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
+import { parseTraceContent } from "../../domain/trace.ts";
+import type { BoardSnapshotSummary } from "../../domain/views.ts";
+import { ConflictError, InternalError } from "../../ports/errors.ts";
+import { BoardStore, type MutationEvent, type BoardStoreShape, type CommitCardInput } from "../../ports/board-store.ts";
+import { boardKey } from "./database.ts";
+import { initializeBoard } from "./import.ts";
+import {
+  decodeBoardFile,
+  decodeRetries,
+  loadCards,
+  saveBody,
+  saveRevision,
+  putIdempotencyEntry,
+  type BoardFile,
+  type StoredCard,
+} from "./records.ts";
+
+export const isValidSha = (sha: string) => /^[0-9a-f]{7,40}$/.test(sha);
+const decodeMarkId = Schema.decodeSync(MarkRecord.fields.id);
+const query = <A>(fn: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: fn,
+    catch: (cause) => new InternalError({ message: "Board database operation failed", cause }),
+  });
+const findCard = (state: BoardFile, id: CardId) => state.cards.find((c) => c.id === id);
+const upsert = (state: BoardFile, card: StoredCard) => [...state.cards.filter((c) => c.id !== card.id), card];
+
+const revisionAt = async (sql: Sql, key: string, sha: string) => {
+  if (!isValidSha(sha)) return;
+  const matches = await sql<
+    { state: string; sha: string }[]
+  >`select state,sha from draugh_history where board=${key} and sha like ${sha + "%"} limit 2`;
+  const row = matches[0];
+  return row && matches.length === 1 ? { board: decodeBoardFile(row.state), sha: row.sha } : null;
+};
+const contentAt = async (sql: Sql, key: string, current: StoredCard, sha: string) => {
+  const snapshot = await revisionAt(sql, key, sha);
+  const card = snapshot && findCard(snapshot.board, current.id);
+  if (!card || card.kind !== current.kind) return null;
+  return (await loadCards(sql, key, [card]))[0]?.content ?? null;
+};
+const detach = (before: BoardFile, after: BoardFile): BoardFile => {
+  const freed = new Map(detachRemovedTargets(before, after, after.marks).map((m) => [m.id, { ...m, seq: after.seq }]));
+  return { ...after, marks: after.marks.map((m) => freed.get(m.id) ?? m) };
+};
+
+interface Row {
+  head: string | null;
+  state: string;
+  retries: string;
+}
+const transaction = (tx: Sql, key: string, row: Row) => {
+  const board = decodeBoardFile(row.state);
+  const seq = board.seq + 1;
+  const save = async (next: BoardFile, head = row.head) => {
+    await tx`update draugh_boards set state=${JSON.stringify(next)},seq=${next.seq},head=${head} where board=${key}`;
+  };
+  const commit = async (changes: Partial<BoardFile>, message: string, author: InstanceId, card?: StoredCard) => {
+    const next = detach(board, { ...board, ...changes, seq });
+    const sha = randomBytes(20).toString("hex");
+    await saveRevision(tx, key, next, sha, author, message, new Date().toISOString(), card);
+    await save(next, sha);
+    return sha;
+  };
+  return { tx, key, board, seq, commit, save, retries: row.retries };
+};
+type Mutation = ReturnType<typeof transaction>;
+
+const revisionFrame = (input: CommitCardInput, current?: StoredCard) =>
+  input.frame ?? current?.frame ?? input.placement ?? resolveFrame(input.kind, input.content, undefined);
+
+const createRevision = ({ board, seq }: Mutation, input: CommitCardInput): StoredCard => {
+  const { id, kind, content, title, author } = input;
+  const current = findCard(board, id);
+  const kits = resolveCardKits(kind, input.kits, current?.kits);
+  const meta = resolveCardMeta(kind, input.meta, current?.meta);
+  return {
+    id,
+    kind,
+    title,
+    seq,
+    author,
+    baseVersion: baseVersionOf(content),
+    rev: (current?.rev ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+    frame: revisionFrame(input, current),
+    ...(kits === undefined ? {} : { kits }),
+    ...(meta === undefined ? {} : { meta }),
+  };
+};
+
+const writeCard = async (m: Mutation, input: CommitCardInput, slot: string, fingerprint: string) => {
+  const { key, board, tx } = m;
+  const currentBaseVersion = findCard(board, input.id)?.baseVersion ?? null;
+  if (currentBaseVersion !== input.baseVersion) {
+    return new ConflictError({
+      message: input.baseVersion === null ? "card already exists" : "stale baseVersion",
+      currentBaseVersion,
+    });
+  }
+  const card = createRevision(m, input);
+  const edges = replaceIncomingEdges(board.edges, card.id, input.edges);
+  await saveBody(tx, key, card.baseVersion, input.content);
+  const sha = await m.commit(
+    { cards: upsert(board, card), edges },
+    input.message.replace(/\s+/g, " ").trim() || "update",
+    input.author,
+    card,
+  );
+  const retries = putIdempotencyEntry(decodeRetries(m.retries), slot, { fingerprint, sha, card });
+  await tx`update draugh_boards set retries=${JSON.stringify(retries)} where board=${key}`;
+  return { ...card, content: input.content };
+};
+
+const withReplay = async <A>(
+  m: Mutation,
+  author: InstanceId,
+  idempotencyKey: string,
+  payload: unknown,
+  fresh: (slot: string, fingerprint: string) => Promise<A>,
+) => {
+  const slot = `${author}\u0000${idempotencyKey}`;
+  const fingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+  const prior = decodeRetries(m.retries)[slot];
+  if (!prior) return fresh(slot, fingerprint);
+  if (prior.fingerprint !== fingerprint)
+    return new ConflictError({
+      message: "Idempotency-Key reused with a different payload",
+      currentBaseVersion: findCard(m.board, prior.card.id)?.baseVersion ?? null,
+    });
+  const [card] = await loadCards(m.tx, m.key, [prior.card]);
+  if (!card) throw new Error("Missing replay card");
+  return card;
+};
+
+const resolveConflict = <A extends CardRecord | null>(result: A | ConflictError): Effect.Effect<A, ConflictError> =>
+  result instanceof ConflictError ? Effect.fail(result) : Effect.succeed(result);
+
+const successful = <A>(value: A): value is Exclude<A, ConflictError> => !(value instanceof ConflictError);
+
+const openBoard = (sql: Sql, key: string): BoardStoreShape => {
+  // Lock before reading the version precondition, including across independent CLI and server processes.
+  const mutate = <A>(fn: (m: Mutation) => Promise<A>, eventOf?: MutationEvent<Exclude<A, ConflictError>>) =>
+    query(async () => {
+      const result = await sql.begin(async (tx) => {
+        const [row] = await tx<Row[]>`select head,state,retries from draugh_boards where board=${key} for update`;
+        if (!row) throw new Error("Board deleted");
+        const mutation = transaction(tx, key, row);
+        const value = await fn(mutation);
+        if (eventOf && successful(value)) {
+          const event = eventOf(value);
+          if (event && event.seq === mutation.seq)
+            await tx`insert into draugh_events(board,seq,event) values(${key},${event.seq},${JSON.stringify(event)})`;
+        }
+        return { value };
+      });
+      return result.value;
+    });
+
+  let cached: BoardState | undefined;
+  const snapshot = () =>
+    query(async () => {
+      const prior = cached;
+      const [row] = await sql<
+        { head: string | null; state: string | null }[]
+      >`select head,case when seq != ${prior?.seq ?? -1} then state end as state from draugh_boards where board=${key}`;
+      if (!row) throw new Error("Board deleted");
+      if (row.state === null && prior) return prior;
+      const state = decodeBoardFile(row.state);
+      const view: BoardState = {
+        head: row.head,
+        seq: state.seq,
+        palette: state.palette,
+        cards: await loadCards(sql, key, state.cards),
+        marks: state.marks,
+        edges: state.edges,
+        agentPrimitives: state.agentPrimitives ?? [],
+        canvasShapes: state.canvasShapes ?? [],
+        canvasFrames: state.canvasFrames ?? [],
+      };
+      cached = view;
+      return view;
+    });
+  const readTrace = async (db: Sql) => {
+    const [row] = await db<
+      { trace: string }[]
+    >`select trace from draugh_boards where board=${key} ${db === sql ? db`` : db`for update`}`;
+    if (!row) throw new Error("Board deleted");
+    return parseTraceContent(row.trace).steps;
+  };
+  const getCard = (id: CardId) => Effect.map(snapshot(), (state) => state.cards.find((c) => c.id === id) ?? null);
+  return {
+    snapshot,
+    getCard,
+    commitCard: (input, eventOf) =>
+      mutate((m) => {
+        const { author, idempotencyKey, placement: _placement, ...payload } = input;
+        return withReplay(m, author, idempotencyKey, ["commit", payload], (slot, fp) => writeCard(m, input, slot, fp));
+      }, eventOf).pipe(Effect.flatMap(resolveConflict)),
+    revertCard: ({ cardId, targetSha, author, idempotencyKey }, eventOf) =>
+      mutate(async (m) => {
+        const current = findCard(m.board, cardId);
+        if (!current) return null;
+        return withReplay(m, author, idempotencyKey, ["revert", cardId, targetSha], async (slot, fp) => {
+          const content = await contentAt(m.tx, key, current, targetSha);
+          if (content === null) return null;
+          return writeCard(
+            m,
+            {
+              ...current,
+              content,
+              frame: undefined,
+              edges: undefined,
+              author,
+              idempotencyKey,
+              message: `revert ${cardId} to ${targetSha}`,
+            },
+            slot,
+            fp,
+          );
+        });
+      }, eventOf).pipe(Effect.flatMap(resolveConflict)),
+    placeCard: (id, patch, author, eventOf) =>
+      mutate(async ({ board, seq, tx, commit }) => {
+        const current = findCard(board, id);
+        if (!current) return null;
+        const { edges, ...framePatch } = patch;
+        const lock =
+          framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
+        const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq, author };
+        await commit(
+          { cards: upsert(board, card), edges: replaceIncomingEdges(board.edges, id, edges) },
+          `place ${id}`,
+          author,
+        );
+        return (await loadCards(tx, key, [card]))[0] ?? null;
+      }, eventOf),
+    syncAutoFitHeight: (id, height, eventOf) =>
+      mutate(async ({ board, seq, tx, save }) => {
+        const current = findCard(board, id);
+        if (!current) return null;
+        const h = height === undefined ? current.frame.h : clampAutoHeight(current.kind, height);
+        const changed = current.frame.heightMode === "auto" && Math.abs(h - current.frame.h) >= AUTOFIT_HYSTERESIS_PX;
+        const next = changed ? { ...current, frame: { ...current.frame, h }, seq } : current;
+        if (changed) await save({ ...board, seq, cards: upsert(board, next) });
+        const [card] = await loadCards(tx, key, [next]);
+        return card ? { card, changed } : null;
+      }, eventOf),
+    deleteCard: (id, author, eventOf) =>
+      mutate(async ({ board, seq, commit }) => {
+        if (!findCard(board, id)) return { deleted: false, seq: board.seq };
+        await commit(
+          {
+            cards: board.cards.filter((c) => c.id !== id),
+            edges: board.edges.filter((e) => e.from !== id && e.to !== id),
+          },
+          `delete ${id}`,
+          author,
+        );
+        return { deleted: true, seq };
+      }, eventOf),
+    contentAt: (id, sha) =>
+      Effect.flatMap(getCard(id), (card) =>
+        card ? query(() => contentAt(sql, key, card, sha)) : Effect.succeed(null),
+      ),
+    history: (id, limit) =>
+      Effect.flatMap(getCard(id), (card) =>
+        card
+          ? query(
+              async () =>
+                await sql<CardRevision[]>`
+        select sha,rev,'v'||rev as label,version as "baseVersion",author,message,at from draugh_history
+        where board=${key} and card=${id} and kind=${card.kind} and author is not null order by ordinal desc limit ${limit}`,
+            )
+          : Effect.succeed(null),
+      ),
+    boardHistory: (limit) =>
+      query(
+        async () =>
+          await sql<BoardSnapshotSummary[]>`
+        select sha,left(sha,7) as "shortSha",message,author,at,sha=head as "isHead" from draugh_history join draugh_boards using(board)
+        where board=${key} and author is not null order by ordinal desc limit ${limit}`,
+      ),
+    restoreBoard: (target, author, eventOf) =>
+      mutate(async ({ tx, board, seq, commit }) => {
+        const prior = await revisionAt(tx, key, target);
+        if (!prior) return null;
+        await loadCards(tx, key, prior.board.cards);
+        const sha = await commit(
+          {
+            ...prior.board,
+            canvasShapes: prior.board.canvasShapes ?? [],
+            canvasFrames: prior.board.canvasFrames ?? [],
+            agentPrimitives: prior.board.agentPrimitives ?? [],
+            markCounter: Math.max(prior.board.markCounter, board.markCounter),
+          },
+          `restore snapshot ${prior.sha.slice(0, 7)}`,
+          author,
+        );
+        return { sha, seq, restoredFrom: prior.sha };
+      }, eventOf),
+    getMark: (id) => Effect.map(snapshot(), (state) => state.marks.find((mark) => mark.id === id) ?? null),
+    nextMarkId: () =>
+      mutate(async ({ board, save }) => {
+        const markCounter = board.markCounter + 1;
+        await save({ ...board, markCounter });
+        return decodeMarkId(`m${markCounter}`);
+      }),
+    createMark: (mark, eventOf) =>
+      mutate(async ({ board, seq, commit }) => {
+        const markCounter = board.markCounter + 1;
+        const saved = { ...mark, id: decodeMarkId(`m${markCounter}`), seq };
+        await commit({ markCounter, marks: [...board.marks, saved] }, `mark ${saved.id}`, mark.author);
+        return saved;
+      }, eventOf),
+    saveMark: (mark, eventOf) =>
+      mutate(async ({ board, seq, commit }) => {
+        const saved = { ...mark, seq };
+        await commit(
+          { marks: [...board.marks.filter((m) => m.id !== mark.id), saved] },
+          `mark ${mark.id}`,
+          mark.author,
+        );
+        return saved;
+      }, eventOf),
+    submitMarks: (ids, submittedAt, author, eventOf) =>
+      mutate(async ({ board, seq, commit }) => {
+        const targets = new Set(ids);
+        await commit(
+          { marks: board.marks.map((m) => (targets.has(m.id) ? { ...m, submittedAt } : m)) },
+          `submit review (${ids.length})`,
+          author,
+        );
+        return seq;
+      }, eventOf),
+    setPalette: (palette, author, eventOf) =>
+      mutate(async ({ commit, seq }) => {
+        await commit({ palette }, `palette ${palette}`, author);
+        return seq;
+      }, eventOf),
+    setEdge: (edge, connect, author, eventOf) =>
+      mutate(async ({ commit, seq, board }) => {
+        const edges = toggledEdges(board.edges, edge, connect);
+        if (!edges) return { edges: board.edges, seq: board.seq };
+        await commit({ edges }, `${connect ? "connect" : "disconnect"} ${edge.from} -> ${edge.to}`, author);
+        return { edges, seq };
+      }, eventOf),
+    setAgentPrimitives: (agentPrimitives, author, eventOf) =>
+      mutate(async ({ commit, seq }) => {
+        await commit({ agentPrimitives }, "canvas draw", author);
+        return seq;
+      }, eventOf),
+    setHumanCanvas: (canvasShapes, canvasFrames, author, eventOf) =>
+      mutate(async ({ commit, seq }) => {
+        await commit({ canvasShapes, canvasFrames }, "canvas", author);
+        return seq;
+      }, eventOf),
+    readTrace: () => query(() => readTrace(sql)),
+    updateTrace: (update) =>
+      query(async () => {
+        const result = await sql.begin(async (tx) => {
+          const next = update(await readTrace(tx));
+          await tx`update draugh_boards set trace=${JSON.stringify(next)} where board=${key}`;
+          return { next };
+        });
+        return result.next;
+      }),
+  };
+};
+
+export const makeBoardStore = (sql: Sql, dir: string, palette: Palette = "night") =>
+  query(async () => {
+    const key = boardKey(dir);
+    await initializeBoard(sql, key, dir, palette);
+    return openBoard(sql, key);
+  });
+
+export const BoardStoreLayer = (sql: Sql, dir: string): Layer.Layer<BoardStore, InternalError> =>
+  Layer.effect(BoardStore, makeBoardStore(sql, dir));

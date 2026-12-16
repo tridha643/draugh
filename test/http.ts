@@ -9,7 +9,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
@@ -25,7 +25,7 @@ export const startDraugh = async (opts: DraughOptions = {}) => {
   const bus = makeFakeEventBus();
   const workspaceStore = makeFakeWorkspaceStore();
   const layer = Layer.mergeAll(
-    makeFakeGitStore({ cards: opts.cards ?? [], marks: opts.marks ?? [] }).layer,
+    makeFakeBoardStore({ cards: opts.cards ?? [], marks: opts.marks ?? [] }).layer,
     makeFakeCapture().layer,
     bus.layer,
     makeFakeHydrator([]).layer,

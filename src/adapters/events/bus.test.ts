@@ -48,7 +48,7 @@ const open = (options: EventBusOptions = {}): Promise<EventBusShape> => {
 /** This process's open file descriptors (macOS `/dev/fd`, Linux `/proc/self/fd`). */
 const openFds = (): number => readdirSync(process.platform === "linux" ? "/proc/self/fd" : "/dev/fd").length;
 const publishAll = (bus: EventBusShape, events: ReadonlyArray<DeskEvent>) =>
-  run(Effect.forEach(events, bus.publish, { discard: true }));
+  run(Effect.forEach(events, (event) => bus.publish(event), { discard: true }));
 const take = (stream: Stream.Stream<DeskEvent>, n: number) => run(Stream.runCollect(Stream.take(stream, n)));
 const seqs = (events: ReadonlyArray<DeskEvent>) => events.map((e) => e.seq);
 
@@ -74,6 +74,22 @@ const tempDir = (): string => {
 };
 
 describe("adapters/events/bus", () => {
+  it("only appends events that are not already in the board transaction", async () => {
+    const appended: number[] = [];
+    const bus = await open({
+      eventLog: {
+        append: (value) =>
+          Effect.sync(() => {
+            appended.push(value.seq);
+          }),
+        subscribe: () => Stream.empty,
+        replay: () => Effect.succeed({ events: [], head: 0, floor: 0 }),
+      },
+    });
+    await run(bus.publish(event(1), "committed"));
+    await run(bus.publish(event(2)));
+    expect(appended).toEqual([2]);
+  });
   it("replays the backlog after `since`, then streams live events in seq order", async () => {
     const bus = await open();
     await publishAll(bus, [event(1), event(2)]);

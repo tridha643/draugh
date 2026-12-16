@@ -14,7 +14,7 @@ import {
 } from "../domain/placement.ts";
 import type { AnnotationView } from "../domain/views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
-import { GitBoardStore } from "../ports/git-store.ts";
+import { BoardStore } from "../ports/board-store.ts";
 import { mutateCanvas } from "./canvas.ts";
 import { requireScope } from "./feedback.ts";
 
@@ -217,7 +217,7 @@ const takenIds = (board: BoardState): ReadonlySet<string> =>
  */
 export const annotateBoard = Effect.fn(function* (req: AnnotateRequest, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const board = yield* store.snapshot();
   const base = req.id ?? freshId("an-", takenIds(board));
   const plan = req.kind === "callout" ? yield* planCallout(board, req, base) : yield* planHighlight(board, req, base);

@@ -597,7 +597,7 @@ type RenderCache = LruCache<string, RenderedDocument>;
 
 /**
  * Cache key for a rendered document. Uses `(id, kind, title, kits, meta, palette, origins, version, content.length)`
- * directly when `card.version` is known (`baseVersion` or git SHA), avoiding a full-body SHA-256 on every hit, and
+ * directly when `card.version` is known (`baseVersion` or revision SHA), avoiding a full-body SHA-256 on every hit, and
  * falls back to hashing `card.content` only when `version` is absent.
  */
 const renderKey = (

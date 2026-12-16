@@ -5,7 +5,7 @@ import type { BadRequestError } from "./errors.ts";
 
 /** Seq-ordered event log with SSE fan-out, per-instance feedback cursors, and tailnet HMAC webhooks. */
 export interface EventBusShape {
-  readonly publish: (event: DeskEvent) => Effect.Effect<void>;
+  readonly publish: (event: DeskEvent, status?: "committed") => Effect.Effect<void>;
   /** Backlog after `since`, then live events; skips events authored by `exclude`. */
   readonly subscribe: (since: number, exclude: InstanceId | null) => Stream.Stream<DeskEvent>;
   /** The retained backlog after `since`, returned at once for cursor polling. */

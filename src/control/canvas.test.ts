@@ -7,7 +7,7 @@ import {
   iid,
   makeCard,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeMark,
 } from "../../test/fakes.ts";
 import { CanvasDrawRequest, MutateCanvasRequest, type Caller } from "../domain/api.ts";
@@ -18,7 +18,7 @@ import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations,
 const harness = (
   canvas: { canvasShapes?: ReadonlyArray<CanvasShape>; canvasFrames?: ReadonlyArray<CanvasFrame> } = {},
 ) => {
-  const git = makeFakeGitStore({
+  const git = makeFakeBoardStore({
     cards: [makeCard("a", { seq: 1 }), makeCard("b", { seq: 2 })],
     marks: [makeMark("m1", { seq: 3, author: humanCaller.instance })],
     ...canvas,

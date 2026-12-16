@@ -1,4 +1,6 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { sql } from "../../../test/board-store.ts";
+import { boardKey } from "./database.ts";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Scope } from "effect";
@@ -21,39 +23,42 @@ const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise
 const failing: typeof fetch = () => Promise.reject(new Error("offline"));
 const NO_HOSTS: ReadonlySet<string> = new Set();
 
-describe("adapters/git/workspace", () => {
-  it("seeds workspace.json on first read and round-trips atomic writes", async () => {
+describe("adapters/kyber/workspace", () => {
+  it("seeds Postgres on first read and round-trips atomic writes", async () => {
     const dir = join(tempBoard(), "nested", ".board");
-    const store = makeWorkspaceStore({ boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
+    const store = makeWorkspaceStore({ sql, boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
     const seeded = await run(store.read());
     expect(seeded).toEqual(seedRegistry(seeded.projects[0]?.createdAt ?? ""));
-    expect(JSON.parse(readFileSync(join(dir, "workspace.json"), "utf8"))).toEqual(seeded);
+    expect(existsSync(join(dir, "workspace.json"))).toBe(false);
     const next = { ...seeded, projects: [...seeded.projects, { ...seeded.projects[0]!, name: "Renamed" }] };
     await run(store.write(next));
-    expect(readFileSync(join(dir, "workspace.json"), "utf8")).toBe(`${JSON.stringify(next, null, 2)}\n`);
-    expect(existsSync(join(dir, "workspace.json.tmp"))).toBe(false);
     expect(await run(store.read())).toEqual(next);
   });
 
   it("fails with InternalError on unreadable or unwritable registries", async () => {
     const dir = tempBoard();
     writeFileSync(join(dir, "workspace.json"), "{nope");
-    const store = makeWorkspaceStore({ boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
-    expect(await run(Effect.flip(store.read()))).toMatchObject({ message: "cannot read workspace.json" });
+    const store = makeWorkspaceStore({ sql, boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
+    expect(await run(Effect.flip(store.read()))).toMatchObject({ message: "cannot read workspace registry" });
+    const closed = await import("./database.ts").then((db) =>
+      db.connectDatabase(process.env["DRAUGH_TEST_DATABASE_URL"]),
+    );
+    await closed.end();
     const missing = makeWorkspaceStore({
-      boardDir: join(dir, "workspace.json", "x"),
+      sql: closed,
+      boardDir: dir,
       fetchImpl: failing,
       allowedWebhookHosts: NO_HOSTS,
     });
     expect(await run(Effect.flip(missing.write(seedRegistry(""))))).toMatchObject({
-      message: "cannot write workspace.json",
+      message: "cannot write workspace registry",
     });
   });
-
-  it("opens each board as its own git store and event log under boards/<id>, then drops it", async () => {
+  it("opens each board as its own database state and event log under boards/<id>, then drops it", async () => {
     const dir = tempBoard();
     const recorder = recordingFetch();
     const store = makeWorkspaceStore({
+      sql,
       boardDir: dir,
       fetchImpl: recorder.fetchImpl,
       allowedWebhookHosts: new Set(["hooks.grok.example", "127.0.0.1"]),
@@ -67,7 +72,7 @@ describe("adapters/git/workspace", () => {
         ._tag,
     ).toBe("BadRequestError");
     const boardDir = join(dir, "boards", "retry-flow");
-    expect(existsSync(join(boardDir, ".git"))).toBe(true);
+    expect(existsSync(join(boardDir, ".git"))).toBe(false);
     expect((await run(ports.store.snapshot())).palette).toBe("peach");
     await run(
       ports.store.commitCard({
@@ -104,18 +109,21 @@ describe("adapters/git/workspace", () => {
     expect(delivery.url).toBe("https://hooks.grok.example/r");
     expect(JSON.parse(delivery.body)).toMatchObject({ event: "card.written", boardId: "retry-flow" });
     await run(Scope.close(scope, Exit.void));
-    expect(readFileSync(join(boardDir, "cards", "plan.md"), "utf8")).toBe("# plan");
-    expect(readFileSync(join(boardDir, "events.ndjson"), "utf8")).toContain('"card.written"');
+    expect((await run(ports.store.getCard(cid("plan"))))?.content).toBe("# plan");
+    expect((await run(ports.bus.replay(0))).events[0]?.type).toBe("card.written");
     expect(existsSync(join(dir, "board.json"))).toBe(false);
     await run(store.dropBoard(bid("retry-flow")));
     expect(existsSync(boardDir)).toBe(false);
+    for (const table of ["draugh_boards", "draugh_bodies", "draugh_history", "draugh_events"]) {
+      expect(await sql`select board from ${sql(table)} where board=${boardKey(boardDir)}`).toHaveLength(0);
+    }
     await run(store.dropBoard(bid("retry-flow")));
   });
 
   it("reports a board directory it cannot remove", async () => {
     const dir = tempBoard();
     writeFileSync(join(dir, "boards"), "not a directory");
-    const store = makeWorkspaceStore({ boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
+    const store = makeWorkspaceStore({ sql, boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
     expect(await run(Effect.flip(store.dropBoard(bid("x"))))).toMatchObject({ message: "cannot remove board x" });
   });
 });

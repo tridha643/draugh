@@ -25,7 +25,7 @@ const PIN_SLACK_PX = 48;
 
 /**
  * Right-side Timeline drawer: the board's agent trace in order, one group per human prompt, with each step's
- * reasoning, replies, and tool calls expandable and linked to the cards they touched. Separate from git Activity.
+ * reasoning, replies, and tool calls expandable and linked to the cards they touched. Separate from Activity.
  */
 export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds, onFocusCard, onClose, leaving = false }: TraceTimelineProps): ReactElement {
   const [feed, setFeed] = useState<Feed>({ status: "loading" });

@@ -8,7 +8,7 @@ import {
   iid,
   makeCard,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeMark,
 } from "../../test/fakes.ts";
 import type { AnnotateRequest, Caller } from "../domain/api.ts";
@@ -16,7 +16,7 @@ import { AGENT_COLOR, type CanvasShape } from "../domain/board.ts";
 import { annotateBoard } from "./annotate.ts";
 
 const harness = (canvasShapes: ReadonlyArray<CanvasShape> = []) => {
-  const git = makeFakeGitStore({
+  const git = makeFakeBoardStore({
     cards: [makeCard("a"), makeCard("b", { frame: { ...DEFAULT_FRAME, x: 1000, w: 200, h: 100 } })],
     marks: [makeMark("m1", { seq: 3, anchor: { x: 2000, y: 2000 } })],
     canvasShapes,

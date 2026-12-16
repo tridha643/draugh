@@ -1,20 +1,26 @@
-/** Shared fixtures for the `GitBoardStore` adapter tests. */
-import { execFileSync } from "node:child_process";
+/** Shared fixtures for the `BoardStore` adapter tests. */
+import { afterAll } from "vitest";
+import { connectDatabase } from "../src/adapters/kyber/database.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import type { MarkRecord } from "../src/domain/board.ts";
-import type { CommitCardInput, GitBoardStoreShape } from "../src/ports/git-store.ts";
-import { makeGitBoardStore } from "../src/adapters/git/store.ts";
+import type { CommitCardInput, BoardStoreShape } from "../src/ports/board-store.ts";
+import { makeBoardStore } from "../src/adapters/kyber/store.ts";
 import { cid, iid, mid } from "./fakes.ts";
+
+const url = process.env["DRAUGH_TEST_DATABASE_URL"];
+if (!url) throw new Error("Expected isolated Kyber test database");
+export const sql = await connectDatabase(url);
+afterAll(() => sql.end());
 
 export const agent = iid("codex@vps-1");
 export const human = iid("tri@mac");
 
 /** Runs `fn` against its own fresh temp board directory and removes it afterwards, so no test shares or leaks a board. */
 export const withTempBoard = async <A>(fn: (dir: string) => Promise<A>): Promise<A> => {
-  const dir = mkdtempSync(join(tmpdir(), "desk-git-"));
+  const dir = mkdtempSync(join(tmpdir(), "desk-kyber-"));
   try {
     return await fn(dir);
   } finally {
@@ -23,9 +29,9 @@ export const withTempBoard = async <A>(fn: (dir: string) => Promise<A>): Promise
 };
 
 export const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
-export const open = (dir: string): Promise<GitBoardStoreShape> => run(makeGitBoardStore(dir));
-export const gitLog = (dir: string, path: string): ReadonlyArray<string> =>
-  execFileSync("git", ["-C", dir, "log", "--format=%s", "--", path], { encoding: "utf8" }).trim().split("\n");
+export const open = (dir: string): Promise<BoardStoreShape> => run(makeBoardStore(sql, dir));
+export const messages = async (dir: string) =>
+  (await run((await open(dir)).boardHistory(100))).map((row) => row.message);
 
 export const input = (overrides: Partial<CommitCardInput> = {}): CommitCardInput => ({
   id: cid("welcome"),
@@ -56,6 +62,3 @@ export const markDraft = (id: string): Omit<MarkRecord, "seq"> => ({
 });
 
 export const errorOf = <A, E>(effect: Effect.Effect<A, E>): Promise<E> => run(Effect.flip(effect));
-
-export const gitConfig = (dir: string, key: string): string =>
-  execFileSync("git", ["-C", dir, "config", key], { encoding: "utf8" }).trim();

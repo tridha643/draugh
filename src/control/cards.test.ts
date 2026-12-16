@@ -9,14 +9,14 @@ import {
   makeCard,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeMark,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
 import { baseVersionOf, forkCardId } from "../domain/board.ts";
 import { MAX_CARD_BYTES, PART_TEXT_CAP } from "../domain/limits.ts";
 import { toApiErrorEnvelope } from "../ports/errors.ts";
-import { GitBoardStore } from "../ports/git-store.ts";
+import { BoardStore } from "../ports/board-store.ts";
 import {
   WELCOME_CARD_HTML,
   deleteCard,
@@ -33,8 +33,8 @@ import {
   writeCard,
 } from "./cards.ts";
 
-const harness = (seed: Parameters<typeof makeFakeGitStore>[0] = {}) => {
-  const git = makeFakeGitStore(seed);
+const harness = (seed: Parameters<typeof makeFakeBoardStore>[0] = {}) => {
+  const git = makeFakeBoardStore(seed);
   const bus = makeFakeEventBus();
   const capture = makeFakeCapture();
   const layer = Layer.mergeAll(git.layer, bus.layer, capture.layer);
@@ -463,9 +463,9 @@ describe("control/cards getCardContentAt", () => {
   });
 
   it("never hands the store a rev that is not a commit SHA", async () => {
-    const store = { ...makeFakeGitStore().shape, contentAt: () => Effect.succeed("from git") };
+    const store = { ...makeFakeBoardStore().shape, contentAt: () => Effect.succeed("from git") };
     const read = (sha: string) =>
-      Effect.runPromise(Effect.provide(getCardContentAt(cid("a"), sha), Layer.succeed(GitBoardStore, store)));
+      Effect.runPromise(Effect.provide(getCardContentAt(cid("a"), sha), Layer.succeed(BoardStore, store)));
     expect(await read("abcdef1")).toBe("from git");
     expect(await read("HEAD")).toBeNull();
     expect(await read("--output=x")).toBeNull();

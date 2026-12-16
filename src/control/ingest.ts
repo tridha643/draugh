@@ -7,9 +7,9 @@ import { CARD_SIZE_POLICY } from "../domain/sizing.ts";
 import { cardWriteView } from "../domain/views.ts";
 import { CaptureService, type XSnapshotImage } from "../ports/capture.ts";
 import { BadRequestError } from "../ports/errors.ts";
-import { GitBoardStore } from "../ports/git-store.ts";
+import { BoardStore } from "../ports/board-store.ts";
 import { XHydrator, type XPostSnapshot } from "../ports/hydrator.ts";
-import { drainUserFeedback, publishEvent, requireScope } from "./feedback.ts";
+import { drainUserFeedback, commitAndPublish, requireScope } from "./feedback.ts";
 
 const HYDRATE_CONCURRENCY = 6;
 
@@ -78,7 +78,7 @@ const cardTitle = (post: XPostSnapshot): string =>
  * returns the stored card without a new commit.
  */
 const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequest, caller: Caller) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const capture = yield* CaptureService;
   const board = yield* store.snapshot();
   const captureUrl = isAllowedXUrl(hydrated.url) ? hydrated.url : `https://x.com/i/status/${hydrated.id}`;
@@ -88,20 +88,26 @@ const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequ
   const content = JSON.stringify(post, null, 2);
   const current = yield* store.getCard(id);
   if (current?.content === content) return current;
-  const card = yield* store.commitCard({
-    id,
-    kind: "x-post",
-    title: cardTitle(post),
-    content,
-    baseVersion: current?.baseVersion ?? null,
-    frame: current === null ? placeNewCard(cardObstacles(board), shot) : undefined,
-    edges: undefined,
-    message: `ingest ${post.url}`,
-    author: caller.instance,
-    idempotencyKey: `${req.idempotencyKey}:${post.id}`,
-  });
-  yield* publishEvent("card.written", caller, { seq: card.seq, cardId: id, markId: null });
-  return card;
+  return yield* commitAndPublish(
+    store.commitCard,
+    [
+      {
+        id,
+        kind: "x-post",
+        title: cardTitle(post),
+        content,
+        baseVersion: current?.baseVersion ?? null,
+        frame: current === null ? placeNewCard(cardObstacles(board), shot) : undefined,
+        edges: undefined,
+        message: `ingest ${post.url}`,
+        author: caller.instance,
+        idempotencyKey: `${req.idempotencyKey}:${post.id}`,
+      },
+    ],
+    "card.written",
+    caller,
+    (card) => ({ seq: card.seq, cardId: id, markId: null }),
+  );
 });
 
 /** Hydrates every valid ref first, so an X outage fails the call before any card is committed. */

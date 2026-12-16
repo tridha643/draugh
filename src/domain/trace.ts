@@ -42,7 +42,7 @@ const TRACE_ASSET_URL_RE = /^(?:https:\/\/\S+|\/a\/[A-Za-z0-9][A-Za-z0-9_.-]{0,1
 const TraceAssetUrl = Schema.String.pipe(Schema.check(Schema.isPattern(TRACE_ASSET_URL_RE)));
 
 /**
- * `trace` card content (`.board/cards/<id>.trace.json`): inline `steps`, an `assetUrl` pointing at the full
+ * `trace` card content: inline `steps`, an `assetUrl` pointing at the full
  * JSON / JSONL trace, or both.
  */
 export const TraceDocument = Schema.Struct({
