@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "../components/BoardHud";
+import { prefersReducedMotion } from "../components/motion";
 import { loadRiggingBox } from "../components/CanvasStage";
 import type { WelcomeAction } from "../components/BoardWelcome";
 import { PALETTE_LABELS } from "../components/CollapsibleDock";
@@ -30,7 +31,6 @@ import {
   MOD_KEY,
   newId,
   NO_PRIMITIVES,
-  prefersReducedMotion,
   TIDY_SPRING_MS,
   type Drawer,
   type OverlayModal,

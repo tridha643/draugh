@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import type { AgentCardState } from "../engine/agentWorking";
 import type { Card, Palette } from "../types";
+import { prefersReducedMotion } from "./motion";
 
 /** Classic 8×8 ordered-dither threshold matrix (values 0–63). */
 const BAYER8: readonly number[] = [
@@ -114,8 +115,6 @@ function initDither(canvas: HTMLCanvasElement, dpr: number): DitherRuntime | nul
   };
 }
 
-const reducedMotion = (): boolean => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-
 /** The dither wave over one card; falls back to a CSS shimmer sweep when WebGL is unavailable, or static tint on reduced motion. */
 function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: number; readonly palette: Palette }): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -125,7 +124,7 @@ function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: numbe
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || reducedMotion()) return;
+    if (!canvas || prefersReducedMotion()) return;
     const dpr = Math.min(devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.round(w * dpr));
     canvas.height = Math.max(1, Math.round(h * dpr));

@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { LaserOverlayHandle } from "../components/LaserOverlay";
+import { prefersReducedMotion } from "../components/motion";
 import type { RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import type { ArrowPrefs } from "../engine/arrowPrefs";
@@ -42,7 +43,6 @@ import {
   newId,
   NO_HITS,
   NO_NOTES,
-  prefersReducedMotion,
   snapHitsKey,
   visibleInk,
   type TextDraft,
