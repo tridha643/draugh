@@ -72,8 +72,8 @@
       "promptSnippet": "Create or revise a Draugh card: html, md, diff, code, terminal, json, trace, shader, or image.",
       "promptGuidelines": [
         "Use draugh_write_card to show the user a plan, diagram, UI sketch, diff, or image on their Draugh board. Revise an existing card with its baseVersion rather than creating a near-duplicate.",
-        "Give draugh_write_card a local file as path (for example @plan.md) instead of repeating a large body in content.",
-        "Draugh write results may carry userFeedback[]: new human red-pen marks, including drafts, delivered once. Inspect draugh_get_mark_crop. Answer questions in the thread, correct cards in place with draugh_write_card and annotate without editing the source. Reply with draugh_ack_mark. Only humans resolve marks."
+        "Give draugh_write_card a workspace file such as @plan.md for long content. Keep the draugh-props declaration and saved values when revising an interactive Card.",
+        "Draugh writes may carry userFeedback[] with drafts. Treat them as context until the human submits a review or asks you to act. Inspect the selected element and its saved props, or use draugh_get_mark_crop for ink. Reply with draugh_ack_mark. Only humans resolve human marks."
       ],
       "parameters": {
         "type": "object",
@@ -104,7 +104,7 @@
           },
           "path": {
             "type": "string",
-            "description": "Local file to read the body from instead of content; a leading @ is allowed."
+            "description": "File inside the working directory, up to 2 MiB. A leading @ is allowed."
           },
           "baseVersion": {
             "type": "string",
@@ -219,7 +219,7 @@
       "promptSnippet": "Fork a Draugh card into a side-by-side variant.",
       "promptGuidelines": [
         "Use draugh_fork_card to show an alternative beside the original instead of overwriting it.",
-        "Draugh write results may carry userFeedback[]: new human red-pen marks, including drafts, delivered once. Inspect draugh_get_mark_crop. Answer questions in the thread, correct cards in place with draugh_write_card and annotate without editing the source. Reply with draugh_ack_mark. Only humans resolve marks."
+        "Draugh writes may carry userFeedback[] with drafts. Treat them as context until the human submits a review or asks you to act. Inspect the selected element and its saved props, or use draugh_get_mark_crop for ink. Reply with draugh_ack_mark. Only humans resolve human marks."
       ],
       "parameters": {
         "type": "object",
@@ -416,7 +416,7 @@
       "description": "List current human marks and agent notes, including drafts. Use authorKind='human' to filter by author. Pass nextSeq as since with the same filters to continue.",
       "promptSnippet": "List open marks and sticky notes on a Draugh board.",
       "promptGuidelines": [
-        "Call draugh_list_marks with status open at the start of a turn and before a final answer, so no red-pen mark goes unanswered."
+        "Use draugh_list_marks to inspect current marks and check submittedAt. For a submitted batch, address only the named marks."
       ],
       "parameters": {
         "type": "object",

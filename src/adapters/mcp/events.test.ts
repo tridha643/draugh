@@ -23,6 +23,9 @@ import type { Caller, DeskEvent } from "../../domain/api.ts";
 import { EVENT_CATALOG } from "../../domain/events.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
+import { open, sql, withTempBoard } from "../../../test/board-store.ts";
+import { eventLog } from "../kyber/events.ts";
+import { boardKey } from "../kyber/database.ts";
 import { makeEventBus } from "../events/bus.ts";
 import { outcomeOf } from "./events.ts";
 import { handleMcpLineJson, handleMcpPayload, type JsonRpcResponse } from "./server.ts";
@@ -43,12 +46,16 @@ afterEach(async () => {
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-const harness = (bufferSize = 100, marks = [mark]) => {
+const harness = (bufferSize = 100, marks = [mark], log?: ReturnType<typeof eventLog>) => {
   const recorder = recordingFetch();
   const workspaceStore = makeFakeWorkspaceStore();
   const scope = Effect.runSync(Scope.make());
   scopes.push(scope);
-  const bus = Effect.runSync(makeEventBus({ bufferSize, fetchImpl: recorder.fetchImpl }).pipe(Scope.provide(scope)));
+  const bus = Effect.runSync(
+    makeEventBus({ bufferSize, fetchImpl: recorder.fetchImpl, ...(log ? { eventLog: log } : {}) }).pipe(
+      Scope.provide(scope),
+    ),
+  );
   const layer = Layer.mergeAll(
     makeFakeBoardStore({ cards: [hero], marks }).layer,
     makeFakeCapture().layer,
@@ -338,6 +345,35 @@ describe("adapters/mcp/events events/poll", () => {
     expect(list).toHaveBeenLastCalledWith({ status: "all", since: 50 }, agentCaller);
   });
 
+  it("replays submitted reviews across the retained window and advances past filtered pages", () =>
+    withTempBoard(async (dir) => {
+      await open(dir);
+      const h = harness(2, [], eventLog(sql, dir));
+      const poll = (cursor: string | null, cardId = "hero") =>
+        rpc(h, "events/poll", { name: "draugh.review.submitted", cursor, arguments: { cardId } });
+      const review = humanMark(1, { type: "review.submitted", message: "original", markId: null });
+      await h.publish([review]);
+      await sql`insert into draugh_events(board,seq,event)
+        select ${boardKey(dir)}, n, jsonb_set(${JSON.stringify(makeEvent(1, { type: "canvas.updated" }))}::text::jsonb,'{seq}',to_jsonb(n))::text
+        from generate_series(2,1001) n`;
+      expect((await poll(null))?.result).toMatchObject({ events: [], cursor: "1001", hasMore: false });
+      expect((await poll("0"))?.result).toMatchObject({
+        events: [{ data: { seq: 1, message: "original" } }],
+        cursor: "1001",
+        truncated: false,
+        hasMore: false,
+      });
+      expect((await poll("1"))?.result).toMatchObject({ events: [], cursor: "1001" });
+      await h.publish(Array.from({ length: 50 }, (_, i) => ({ ...review, seq: 1002 + i })));
+      expect((await poll("0", "other"))?.result).toMatchObject({ events: [], cursor: "1050", hasMore: true });
+      expect((await poll("1050"))?.result).toMatchObject({
+        events: [{ data: { seq: 1051 } }],
+        cursor: "1051",
+        hasMore: false,
+      });
+      expect((await poll("1051"))?.result).toMatchObject({ events: [], cursor: "1051", hasMore: false });
+    }));
+
   it("polls another board by boardId", async () => {
     const h = harness();
     const created = await h.workspace.createBoard({ projectId: pid("default"), name: "Retry flow" }, humanCaller);
@@ -402,6 +438,20 @@ describe("adapters/mcp/events events/subscribe", () => {
       },
       caller,
     );
+
+  it("routes a multi-Card review to each submitted Card for polls and webhooks", async () => {
+    const h = harness(100, [mark, makeMark("m2", { seq: 4, target: { ...mark.target, cardId: cid("second") } })]);
+    const name = "draugh.review.submitted";
+    await subscribe(h, { name, arguments: { cardId: "second" } });
+    const delivered = h.recorder.next();
+    const submission = await h.workspace.main.submitFeedback({}, humanCaller);
+    const poll = async (cardId: string) =>
+      (await rpc(h, "events/poll", { name, arguments: { cardId }, cursor: "0" }))?.result;
+    for (const id of ["hero", "second"])
+      expect(await poll(id)).toMatchObject({ events: [{ data: { seq: submission.seq } }] });
+    expect(await poll("absent")).toMatchObject({ events: [] });
+    expect(JSON.parse((await delivered).body)).toMatchObject({ name, data: { seq: submission.seq, cardId: null } });
+  });
 
   it("registers an idempotent, card-filtered webhook and delivers SEP-3415 occurrences to it", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

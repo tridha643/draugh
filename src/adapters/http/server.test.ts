@@ -4,6 +4,7 @@ import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { duplexPair } from "node:stream";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { Effect, Layer } from "effect";
@@ -48,6 +49,7 @@ const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
 interface HarnessOptions extends Partial<
   Pick<
     DeskHttpServerOptions,
+    | "relayDir"
     | "webDistDir"
     | "tailnetOnly"
     | "publicRead"
@@ -263,7 +265,7 @@ describe("adapters/http/server public routes", () => {
     const text = await setup.text();
     expect(text).toContain("## Visual review board (Draugh)");
     expect(text).toContain(`claude mcp add --transport http draugh ${base}/mcp`);
-    expect(text).toContain(`draugh enroll <agent>@<machine> --url $DRAUGH_URL`);
+    expect(text).toContain('draugh enroll claude@mac --url "$DRAUGH_URL"');
     expect(text).toContain(`export DRAUGH_URL=${base}\n`);
     expect(text).toContain(`curl -s ${base}/guide`);
     expect(text).not.toContain("127.0.0.1:4242");
@@ -2493,6 +2495,67 @@ describe("adapters/http/server /v1/ws", () => {
     expect(await reading).toBeTypeOf("string");
   });
 
+  it("only reveals status to humans for the exact submitted review and current Board binding", async ({
+    onTestFinished,
+  }) => {
+    const relayDir = mkdtempSync(join(tmpdir(), "desk-receipts-"));
+    onTestFinished(() => rmSync(relayDir, { recursive: true, force: true }));
+    const { base, bus, workspace } = await harness({ relayDir });
+    const receipt = await bodyAs<{ seq: number }>(
+      await call(base, "/v1/feedback/submit", { method: "POST", json: { message: "review" } }),
+    );
+    const path = "/v1/feedback/status?seq=" + receipt.seq;
+    const token = await enrollAgent(base, ["read"]);
+    expect((await call(base, path, { token })).status).toBe(403);
+    expect(await body(await call(base, "/v1/feedback/status"))).toMatchObject({
+      error: { message: "expected positive review seq" },
+    });
+    expect((await call(base, "/v1/feedback/status?seq=0")).status).toBe(400);
+    await Effect.runPromise(bus.shape.publish(makeEvent(2)));
+    expect(await body(await call(base, "/v1/feedback/status?seq=2"))).toMatchObject({
+      error: { message: "review not found" },
+    });
+    expect((await call(base, "/v1/feedback/status?seq=2")).status).toBe(404);
+    expect((await call(base, path + "0")).status).toBe(404);
+    const replay = vi.spyOn(workspace.main, "replayEvents");
+    const status = async () => body(await call(base, path));
+    expect(await status()).toEqual({ status: "blocked" });
+    expect(replay).toHaveBeenCalledWith(receipt.seq - 1, expect.anything(), "reviews");
+    expect(readdirSync(relayDir)).toEqual([]);
+    using db = new DatabaseSync(join(relayDir, "routes.sqlite"));
+    db.exec(`create table routes (board, binding, generation, cursor);
+      create table deliveries(binding, seq, status);
+      insert into routes values ('main','current','wrong',0);
+      insert into deliveries values ('former',1,'read'), ('current',2,'checking')`);
+    expect(await status()).toEqual({ status: "blocked" });
+    const side = await bodyAs<{ generation: string }>(
+      await call(base, "/v1/boards", { method: "POST", json: { name: "Side", projectId: "default" } }),
+    );
+    await call(base, "/v1/feedback/submit?board=side", { method: "POST", json: { message: "side note" } });
+    db.prepare("insert into routes values('side','former',?,0)").run(side.generation);
+    expect(await body(await call(base, path + "&board=side"))).toEqual({ status: "read" });
+    db.exec("update routes set generation='main'");
+    expect(await status()).toEqual({ status: "saved" });
+    db.exec("insert into deliveries values ('current',1,'accepted')");
+    expect(await status()).toEqual({ status: "accepted" });
+    db.exec("update deliveries set status='read' where seq=1");
+    expect(await status()).toEqual({ status: "read" });
+    db.exec("update routes set binding='new', cursor=1");
+    expect(await status()).toEqual({ status: "blocked" });
+  });
+
+  it("validates review retry keys from the HTTP header before submitting", async () => {
+    const { base, bus } = await harness();
+    const res = await call(base, "/v1/feedback/submit", {
+      method: "POST",
+      headers: { "Idempotency-Key": "a".repeat(129) },
+      json: { message: "review" },
+    });
+    expect(res.status).toBe(400);
+    expect(await body(res)).toMatchObject({ error: { message: "submit feedback failed validation" } });
+    expect(bus.log).toEqual([]);
+  });
+
   it("POST /v1/feedback/submit batches open human marks and refuses agents", async () => {
     const { base } = await harness({
       marks: [makeMark("m1", { seq: 1 }), makeMark("m2", { seq: 2 })],
@@ -2501,7 +2564,9 @@ describe("adapters/http/server /v1/ws", () => {
     expect((await call(base, "/v1/feedback/submit", { method: "POST", token, json: {} })).status).toBe(403);
     const ok = await call(base, "/v1/feedback/submit", { method: "POST", json: { message: "batch 1" } });
     expect(ok.status).toBe(200);
-    expect(await body(ok)).toMatchObject({ count: 2, markIds: ["m1", "m2"] });
+    const receipt = await bodyAs<{ seq: number }>(ok);
+    expect(receipt).toMatchObject({ count: 2, markIds: ["m1", "m2"] });
+    expect(await body(await call(base, "/v1/feedback/status?seq=" + receipt.seq))).toEqual({ status: "saved" });
     const list = await bodyAs<{ items: ReadonlyArray<{ id: string; submittedAt?: string }> }>(
       await call(base, "/v1/marks?status=open"),
     );

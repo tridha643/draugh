@@ -145,6 +145,7 @@ describe("DeepDiveModal", () => {
           onEscape: () => undefined,
           onPrompt: () => undefined,
           onNotify: () => undefined,
+          onApplied: () => undefined,
           onContentHeight: () => undefined,
         }),
       );

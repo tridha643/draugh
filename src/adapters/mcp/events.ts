@@ -6,6 +6,7 @@ import {
   EVENT_CATALOG,
   eventData,
   markDigest,
+  matchesEventCard,
   occurrenceOf,
   webhookEventNamed,
   publicEventOf,
@@ -130,7 +131,7 @@ const parseCursor = (cursor: string | null | undefined): number | null => {
 };
 
 const matches = (event: DeskEvent, name: WebhookEvent, args: EventArgs): boolean =>
-  publicEventOf(event) === name && (args.cardId === undefined || event.cardId === args.cardId);
+  publicEventOf(event) === name && matchesEventCard(event, args.cardId);
 
 const EMPTY_LOOKUPS = {
   marks: new Map<string | null, ReviewMarkDigest>(),
@@ -186,6 +187,7 @@ const reviewMarksOf = (
 interface PollWindow {
   readonly since: number;
   readonly head: number;
+  readonly more: boolean;
   readonly truncated: boolean;
   readonly matched: ReadonlyArray<DeskEvent>;
 }
@@ -197,12 +199,22 @@ const pollWindow = async (
   caller: Caller,
 ): Promise<PollWindow> => {
   const cursor = parseCursor(req.cursor);
-  const replay = await handlers.replayEvents(cursor ?? Number.MAX_SAFE_INTEGER, caller);
+  const replay = await handlers.replayEvents(
+    cursor ?? Number.MAX_SAFE_INTEGER,
+    caller,
+    name === "review.submitted" ? "reviews" : undefined,
+  );
   const since = cursor ?? replay.head;
   const all = replay.events.filter((event) => matches(event, name, req.arguments ?? {}));
   const oldest = req.maxAgeMs === undefined ? Number.NEGATIVE_INFINITY : Date.now() - req.maxAgeMs;
   const matched = all.filter((event) => Date.parse(event.at) >= oldest);
-  return { since, head: replay.head, truncated: since < replay.floor || matched.length !== all.length, matched };
+  return {
+    since,
+    head: replay.head,
+    more: replay.more ?? false,
+    truncated: since < replay.floor || matched.length !== all.length,
+    matched,
+  };
 };
 
 /** `events/poll`: cursor = last seq seen; `null` starts from now. */
@@ -233,7 +245,7 @@ const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Calle
     ...(handlers.boardGeneration === undefined ? {} : { boardGeneration: handlers.boardGeneration }),
     cursor: String(cursor),
     truncated: window.truncated,
-    hasMore,
+    hasMore: hasMore || window.more,
     nextPollMs: NEXT_POLL_MS,
   };
 };

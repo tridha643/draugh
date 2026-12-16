@@ -28,7 +28,7 @@ import {
   type WatchedAnchor,
 } from "../engine/sectionAnchor";
 import type { Bounds, Card, ImageContent, InkPoint, InkShape, Palette, Point, SectionAnchor } from "../types";
-import { borrowLiveFrame, canBorrowLiveFrame, currentCardScrollTop, resolveCardAnchor } from "../primitives/ArtifactCard";
+import { borrowLiveFrame, canBorrowLiveFrame, currentCardScrollTop, resolveCardAnchor, restorePropsPreview } from "../primitives/ArtifactCard";
 import { cardImageWorldBox, isOpenableImage, useImageContent } from "../primitives/ImageCard";
 import { useXPost, XReader } from "../primitives/XPostCard";
 import { InkShapeView, strokePath } from "../primitives/InkLayer";
@@ -303,6 +303,7 @@ function Stage({
           src={srcdoc ? undefined : sandboxUrl(card, palette, latest ? undefined : (revSha ?? undefined))}
           srcDoc={srcdoc}
           onLoad={() => {
+            if (latest) restorePropsPreview(card, ownRef.current);
             if (watchedRef.current.length > 0) {
               ownRef.current?.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watchedRef.current }, "*");
             }

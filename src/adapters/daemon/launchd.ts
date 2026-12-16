@@ -118,12 +118,14 @@ export interface InstallDaemonOptions {
   readonly sandboxPort?: number;
   readonly tailscaleLogins?: ReadonlySet<string>;
   readonly tailscaleServe?: boolean;
+  readonly relayDir?: string | undefined;
   readonly runtime?: LaunchdRuntime;
 }
 
 const deskEnv = (opts: InstallDaemonOptions): ReadonlyArray<readonly [string, string]> =>
   Object.entries({
     DESK_HOST: opts.host,
+    DRAUGH_RELAY_DIR: opts.relayDir,
     DESK_PORT: opts.port?.toString(),
     DESK_SANDBOX_PORT: opts.sandboxPort?.toString(),
     DESK_TAILSCALE_LOGINS: opts.tailscaleLogins?.size ? [...opts.tailscaleLogins].join(",") : undefined,

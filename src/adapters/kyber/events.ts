@@ -34,6 +34,17 @@ const changes = async (sql: Sql, key: string) => {
 /** Kyber signals a changed head. Drain durable rows in board sequence order even if several edits coalesced. */
 export const eventLog = (sql: Sql, dir: string) => {
   const key = boardKey(dir);
+  const reviews = async (since: number) => {
+    // Read the page and its high-water mark in one database snapshot.
+    const [row] = await sql<[{ head: string; items: string[] }]>`select
+      (select coalesce(max(seq),0) from draugh_events where board=${key}) as head,
+      array(select event from draugh_events where board=${key} and seq>${since}
+        and event::json->>'type'='review.submitted' order by seq limit 51) as items`;
+    const events = row.items.map((event) => decodeEvent(event));
+    const next = events[50];
+    if (next === undefined) return { events, head: Number(row.head), floor: 0 };
+    return { events: events.slice(0, 50), head: next.seq - 1, floor: 0, more: true };
+  };
   const after = async (since: number) => {
     const rows = await sql<
       { event: string }[]
@@ -45,8 +56,9 @@ export const eventLog = (sql: Sql, dir: string) => {
       Effect.promise(async () => {
         await sql`insert into draugh_events(board,seq,event) values(${key},${event.seq},${JSON.stringify(event)}) on conflict do nothing`;
       }),
-    replay: (since: number) =>
+    replay: (since: number, mode?: "reviews") =>
       Effect.promise(async () => {
+        if (mode === "reviews") return reviews(since);
         // The cursor filters payloads only. Even a caught-up reader needs the full window's bounds.
         const rows = await sql<{ seq: string; event: string | null }[]>`
           with recent as (

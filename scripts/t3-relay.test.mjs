@@ -127,7 +127,9 @@ test("stale ownership and mismatched event payloads never reach another thread",
   routes.disconnect("side", "a");
   routes.connect("side", "b", 0, "instance-1");
   events.push(event("side", 1));
+  const advance = vi.spyOn(routes, "advance");
   await drain(routes, stale, url, () => assert.fail("stale route"));
+  assert.equal(advance.mock.calls.length, 0);
   assert.equal(routes.get("side").cursor, 0);
   events.push(event("other", 2));
   await assert.rejects(poll(url, "side", 0), /Mismatched/);
@@ -531,4 +533,164 @@ test("the background relay only polls loopback, isolates failures and pauses bet
   );
   assert.deepEqual(log.mock.calls[0].slice(1), ["Draugh relay ready", url]);
   assert.deepEqual(pause.mock.calls, [[5000]]);
+});
+
+test("does not cross a truncated history gap or accept stale receipts after reconnecting", async (t) => {
+  const { routes } = fixture(t);
+  routes.connect("demo", "a", 0, "v1");
+  const route = routes.get("demo");
+  fetch.mockResolvedValueOnce(
+    Response.json({ result: { events: [], cursor: "1001", truncated: true, boardGeneration: "v1" } }),
+  );
+  await assert.rejects(drain(routes, route, url), /truncated/);
+  assert.equal(routes.get("demo").cursor, 0);
+  routes.read(route, 1);
+  routes.connect("demo", "a", 0, "v2");
+  assert.equal(routes.receipt(route, 1), undefined);
+  assert.equal(routes.receipt(routes.get("demo"), 1), undefined);
+});
+
+test("only one concurrent relay claims a review and Read wins over a late CLI result", async (t) => {
+  const { routes, dir, session, events } = fixture(t);
+  const other = openRoutes(join(dir, "state"));
+  t.onTestFinished(() => other.close());
+  routes.connect("demo", "a", 0, "instance-1");
+  events.push(event("demo", 1));
+  const route = routes.get("demo");
+  const send = vi.fn(async () => {
+    assert.equal(other.receipt(route, 1).status, "checking");
+    await session("a")("read_submitted_review", { boardId: "demo", seq: 1 });
+    return true;
+  });
+  await Promise.all([drain(routes, route, url, send), drain(other, route, url, send)]);
+  assert.equal(send.mock.calls.length, 1);
+  assert.equal(other.receipt(route, 1).status, "read");
+  assert.equal(routes.get("demo").cursor, 1);
+});
+
+test("an interrupted CLI send survives restart, reconciles the exact marker and retries only confirmed absence", async (t) => {
+  const { dir, routes, events } = fixture(t);
+  const cli = join(dir, "t3");
+  vi.stubEnv("T3_CLI", cli);
+  writeFileSync(
+    cli,
+    `#!/bin/sh
+set -eu
+test "$1" = thread
+test "$3" = a
+case "$2" in
+  show) test "$4 $5" = "--json --messages"
+        test "$6" = "0" || test "$6" = "100"
+        cat "$0.state" ;;
+  send) test "$5" = "--json"; echo "$4" >> "$0.sent"; exit 1 ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const reply = (messages, status = "idle") =>
+    writeFileSync(
+      cli + ".state",
+      JSON.stringify({
+        thread: { threadId: "a", status, pendingRequestCount: 0 },
+        messages,
+      }),
+    );
+  reply([]);
+  routes.connect("demo", "a", 0, "instance-1");
+  events.push(event("demo", 1));
+  const route = routes.get("demo");
+  await assert.rejects(drain(routes, route, url));
+  const text = readFileSync(cli + ".sent", "utf8").trimEnd();
+  assert.ok(text.endsWith("(" + routes.receipt(route, 1).marker + ")"));
+  const other = openRoutes(join(dir, "state"));
+  t.onTestFinished(() => other.close());
+  const tick = () => drain(other, other.get("demo"), url);
+  const started = routes.receipt(route, 1).started;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(started + 44999);
+  const uncertain = async () => {
+    await tick();
+    assert.equal(other.receipt(route, 1).status, "checking");
+    assert.equal(other.get("demo").cursor, 0);
+  };
+  await uncertain();
+  clock.mockReturnValue(started + 45000);
+  reply(Array(100).fill({ role: "assistant", text }));
+  await uncertain();
+  reply(Array(101).fill({ role: "user" }));
+  await uncertain();
+  reply([null, { role: "user" }], "running");
+  await uncertain();
+  reply(undefined);
+  await uncertain();
+  writeFileSync(cli + ".state", "{}");
+  await uncertain();
+  writeFileSync(cli + ".state", JSON.stringify({ thread: { threadId: "other", status: "idle" }, messages: [] }));
+  await uncertain();
+  writeFileSync(cli + ".state", "host temporarily unavailable");
+  await uncertain();
+  reply([{ role: "user", text }]);
+  await tick();
+  assert.equal(other.receipt(route, 1).status, "accepted");
+  assert.equal(routes.get("demo").cursor, 1);
+  events.push(event("demo", 2));
+  await assert.rejects(tick());
+  clock.mockReturnValue(Date.now() + 60000);
+  await tick();
+  assert.equal(other.receipt(route, 2).status, "blocked");
+  assert.equal(other.get("demo").cursor, 1);
+  await drain(routes, routes.get("demo"), url, async () => true);
+  assert.equal(routes.get("demo").cursor, 2);
+  assert.equal(
+    readFileSync(cli + ".sent", "utf8")
+      .trimEnd()
+      .split("\n").length,
+    2,
+  );
+});
+
+test("a completed receipt survives a crash before checkpoint and prevents a second send", async (t) => {
+  const { routes, events } = fixture(t);
+  routes.connect("demo", "a", 0, "instance-1");
+  const route = routes.get("demo");
+  events.push(event("demo", 1), event("demo", 2));
+  assert.equal(routes.claim(route, 1, "existing"), true);
+  routes.finish(route, 1, "existing", "accepted");
+  routes.read(route, 2);
+  await drain(routes, route, url, () => assert.fail("already accepted"));
+  assert.equal(routes.get("demo").cursor, 2);
+});
+
+test("losing the atomic claim to another relay never sends or advances", async (t) => {
+  const { routes, events, dir } = fixture(t);
+  const rival = openRoutes(join(dir, "state"));
+  t.onTestFinished(() => rival.close());
+  routes.connect("demo", "a", 0, "instance-1");
+  events.push(event("demo", 1));
+  const route = routes.get("demo");
+  const contested = {
+    ...routes,
+    receipt(...args) {
+      const prior = routes.receipt(...args);
+      assert.equal(rival.claim(route, 1, "other"), true);
+      return prior;
+    },
+  };
+  await drain(contested, route, url, () => assert.fail("lost claim"));
+  assert.equal(routes.get("demo").cursor, 0);
+  assert.equal(routes.receipt(route, 1).marker, "other");
+});
+
+test("a missing CLI blocks before sending and can retry immediately", async (t) => {
+  const { routes, events, dir } = fixture(t);
+  vi.stubEnv("T3_CLI", join(dir, "missing"));
+  routes.connect("demo", "a", 0, "instance-1");
+  events.push(event("demo", 1));
+  const route = routes.get("demo");
+  await drain(routes, route, url);
+  assert.equal(routes.receipt(route, 1).status, "blocked");
+  assert.equal(routes.get("demo").cursor, 0);
+  await drain(routes, route, url, async () => true);
+  assert.equal(routes.receipt(route, 1).status, "accepted");
+  assert.equal(routes.get("demo").cursor, 1);
 });

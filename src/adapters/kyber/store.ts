@@ -11,7 +11,6 @@ import {
   MarkRecord,
   type BoardState,
   type CardId,
-  type CardRecord,
   type InstanceId,
   type Palette,
 } from "../../domain/board.ts";
@@ -167,7 +166,7 @@ const withReplay = async <A>(
   return card;
 };
 
-const resolveConflict = <A extends CardRecord | null>(result: A | ConflictError): Effect.Effect<A, ConflictError> =>
+const resolveConflict = <A>(result: A | ConflictError): Effect.Effect<A, ConflictError> =>
   result instanceof ConflictError ? Effect.fail(result) : Effect.succeed(result);
 
 const successful = <A>(value: A): value is Exclude<A, ConflictError> => !(value instanceof ConflictError);
@@ -356,16 +355,41 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         );
         return saved;
       }, eventOf),
-    submitMarks: (ids, submittedAt, author, eventOf) =>
-      mutate(async ({ board, seq, commit }) => {
+    submitMarks: (ids, submittedAt, author, request, eventOf) =>
+      mutate(async ({ board, seq, commit, tx }) => {
+        const token = request.idempotencyKey;
+        if (token !== undefined) {
+          const fingerprint = createHash("sha256")
+            .update(JSON.stringify([request.markIds, request.message]))
+            .digest("hex");
+          const [prior] = await tx<
+            { seq: string; submitted: string; ids: string[]; fingerprint: string }[]
+          >`select seq,submitted,ids,fingerprint from draugh_submissions where board=${key} and author=${author} and token=${token}`;
+          if (prior) {
+            if (prior.fingerprint !== fingerprint)
+              return new ConflictError({
+                message: "Idempotency-Key reused with a different payload",
+                currentBaseVersion: null,
+              });
+            return {
+              seq: Number(prior.seq),
+              submittedAt: prior.submitted,
+              markIds: prior.ids.map((id) => decodeMarkId(id)),
+              replayed: true,
+            };
+          }
+          if (!ids.length && !request.message?.trim())
+            return { seq: board.seq, submittedAt, markIds: ids, replayed: true };
+          await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${author},${token},${fingerprint},${seq},${submittedAt},${tx.array([...ids])}::text[])`;
+        }
         const targets = new Set(ids);
         await commit(
           { marks: board.marks.map((m) => (targets.has(m.id) ? { ...m, submittedAt } : m)) },
           `submit review (${ids.length})`,
           author,
         );
-        return seq;
-      }, eventOf),
+        return { seq, submittedAt, markIds: ids, replayed: false };
+      }, eventOf).pipe(Effect.flatMap(resolveConflict)),
     setPalette: (palette, author, eventOf) =>
       mutate(async ({ commit, seq }) => {
         await commit({ palette }, `palette ${palette}`, author);

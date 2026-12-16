@@ -340,6 +340,14 @@ const cappedText = (max: number) => Schema.String.pipe(Schema.check(Schema.isMax
 /** Most computed-style entries a picked element carries. */
 const MAX_ELEMENT_STYLES = 24;
 
+/** Card revision and visible props at pick time, including an unapplied preview. */
+export const PickedView = Schema.Struct({
+  rev: Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0))),
+  props: Schema.Record(cappedText(40), Schema.Union([Schema.Boolean, Schema.Finite, cappedText(80)])).pipe(
+    Schema.check(Schema.isMaxProperties(16)),
+  ),
+});
+
 /**
  * DOM element picked inside a live `/s/:id` card with the inspect tool. `styles` holds a few of its live
  * computed CSS properties (`fontFamily`, `padding`, `color`, ...) and `rect` its box in the card's CSS px.
@@ -349,6 +357,7 @@ export const MarkElement = Schema.Struct({
   tag: cappedText(40),
   textSnippet: cappedText(240),
   outerHtmlSnippet: cappedText(600),
+  view: Schema.optionalKey(PickedView),
   styles: Schema.optionalKey(
     Schema.Record(cappedText(40), cappedText(160)).pipe(Schema.check(Schema.isMaxProperties(MAX_ELEMENT_STYLES))),
   ),

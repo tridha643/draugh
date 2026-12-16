@@ -194,7 +194,12 @@ const BRIDGE_TEMPLATE = `(() => {
     const siblings = el.parentElement ? [...el.parentElement.children].filter((c) => c.tagName === el.tagName) : [];
     return siblings.length > 1 ? step + ":nth-of-type(" + (siblings.indexOf(el) + 1) + ")" : step;
   };
+  const semantic = (el) => el.closest("[data-draugh-target]") || el;
   const selectorOf = (el) => {
+    if (el.hasAttribute("data-draugh-target")) {
+      const selector = "[data-draugh-target=" + JSON.stringify(el.getAttribute("data-draugh-target")) + "]";
+      if (selector.length <= ${MAX_SELECTOR_CHARS}) return selector;
+    }
     if (el === document.body) return "body";
     const steps = [];
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
@@ -237,6 +242,7 @@ const BRIDGE_TEMPLATE = `(() => {
   const findWatched = (item) => {
     let direct = null;
     try { direct = document.querySelector(item.selector); } catch {}
+    if (item.selector.startsWith("[data-draugh-target=")) return direct;
     const needle = item.textSnippet ? item.textSnippet.slice(0, 32) : "";
     if (direct && (!needle || item.selector.startsWith("#") || item.selector === "body" || normText(direct).includes(needle))) {
       return direct;
@@ -302,14 +308,14 @@ const BRIDGE_TEMPLATE = `(() => {
     return styles;
   };
   document.addEventListener("pointermove", (event) => {
-    if (inspecting && isPickable(event.target)) show(event.target);
+    if (inspecting && isPickable(event.target)) show(semantic(event.target));
   }, true);
   document.addEventListener("click", (event) => {
     if (!inspecting) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    const el = event.target;
-    if (!isPickable(el)) return;
+    if (!isPickable(event.target)) return;
+    const el = semantic(event.target);
     const r = el.getBoundingClientRect();
     setInspect(false);
     post({
@@ -396,12 +402,29 @@ const BRIDGE_TEMPLATE = `(() => {
       post({ type: "desk:gesture", phase, scale: event.scale, clientX: event.clientX, clientY: event.clientY });
     }, { passive: false });
   }
+  let declaration = "";
+  const applyProps = (values) => {
+    window.dispatchEvent(new CustomEvent("draugh:props", { detail: values }));
+    reportAnchors(true);
+  };
+  const initProps = () => {
+    const script = document.getElementById?.("draugh-props");
+    if (!script || script.type !== "application/json") return;
+    try {
+      declaration = script.textContent;
+      const { controls, values = {} } = JSON.parse(declaration);
+      const resolved = Object.fromEntries(controls.map(c => [c.key, Object.hasOwn(values, c.key) ? values[c.key] : c.default]));
+      post({ type: "desk:props-ready", declaration });
+      applyProps(resolved);
+    } catch {}
+  };
   addEventListener("scroll", reportScroll, { passive: true });
   addEventListener("resize", () => reportAnchors(false), { passive: true });
   addEventListener("message", (event) => {
     const data = event.data;
     if (event.source !== parent || !allowedOrigins.includes(event.origin) || !data) return;
     targetOrigin = event.origin;
+    if (data.type === "desk:props" && declaration && data.declaration === declaration) applyProps(data.values);
     if (data.type === "desk:inspect") setInspect(Boolean(data.enabled));
     if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
       if (typeof window.scrollBy === "function") window.scrollBy(0, data.dy);
@@ -409,7 +432,7 @@ const BRIDGE_TEMPLATE = `(() => {
     }
     if (data.type === "desk:resolve-anchor" && typeof data.requestId === "string" && typeof data.x === "number" && typeof data.y === "number") {
       const hit = document.elementFromPoint(data.x, data.y);
-      const target = hit ? anchorTargetOf(hit, data.x, data.y) : (document.body || null);
+      const target = hit ? hit.closest("[data-draugh-target]") || anchorTargetOf(hit, data.x, data.y) : (document.body || null);
       const scrollTop = Math.round(window.scrollY || 0);
       if (target) {
         const r = target.getBoundingClientRect();
@@ -437,6 +460,7 @@ const BRIDGE_TEMPLATE = `(() => {
     }
   });
   const start = () => {
+    initProps();
     const sizes = new ResizeObserver(observe);
     sizes.observe(document.documentElement);
     if (document.body) sizes.observe(document.body);

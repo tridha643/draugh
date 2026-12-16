@@ -227,12 +227,16 @@ export function CanvasStage({
         selected={isSelected}
         engaged={engaged === card.id}
         inspecting={inspectId === card.id}
+        propsRoom={activeCardId === card.id && !readonlyBoard
+          ? viewport.w - camera.x - camera.z * (card.frame.x + card.frame.w)
+          : undefined}
         dimmed={dimmed}
         hydrated={hydratedCards === null || hydratedCards.has(card.id)}
         client={client}
         onExpand={onExpandCard}
         onInspect={sel.setInspectId}
         onPicked={notes.onPicked}
+        onApplied={state.refresh}
         onFork={insertions.onFork}
         onEscape={sel.onCardEscape}
         onPrompt={notes.onCardPrompt}

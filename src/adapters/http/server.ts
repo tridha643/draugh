@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
@@ -125,6 +126,7 @@ import {
 } from "./ws.ts";
 
 export interface DeskHttpServerOptions {
+  readonly relayDir?: string | undefined;
   readonly workspace: WorkspaceHandlers;
   readonly auth: AuthHandlers;
   /** Built web UI served at `/` and `/assets/*`. */
@@ -237,7 +239,7 @@ interface ServerCaches {
 
 interface RequestCtx {
   /** The `?board=` / `X-Desk-Board` board's handlers on authed routes; board `main` on open ones. */
-  readonly handlers: DeskApiHandlers;
+  readonly handlers: DeskApiHandlers & { readonly boardGeneration?: string | undefined };
   readonly boardId: BoardId;
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
@@ -863,6 +865,32 @@ const createMark = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 201, await ctx.handlers.createMark(req, ctx.caller));
 };
 
+/** The local T3 relay is the only writer. Never expose a thread id, binding, or delivery marker. */
+const relayStatus = ({ opts, boardId, handlers }: AuthedCtx, seq: number) => {
+  if (opts.relayDir === undefined) return "saved";
+  const generation = boardId === DEFAULT_BOARD_ID ? DEFAULT_BOARD_ID : (handlers.boardGeneration ?? null);
+  try {
+    using db = new DatabaseSync(resolve(opts.relayDir, "routes.sqlite"), { readOnly: true });
+    const row = db
+      .prepare(`SELECT coalesce(d.status, CASE WHEN r.cursor>=? THEN 'blocked' ELSE 'saved' END) AS status
+      FROM routes r LEFT JOIN deliveries d ON r.binding=d.binding AND d.seq=?
+      WHERE r.board=? AND r.generation=?`)
+      .get(seq, seq, boardId, generation);
+    return row === undefined ? "blocked" : row["status"];
+  } catch {
+    return "blocked";
+  }
+};
+
+const feedbackStatus = async (ctx: AuthedCtx): Promise<void> => {
+  const seq = nonNegativeInt(ctx.url.searchParams().get("seq"));
+  if (!seq) throw new BadRequestError({ message: "expected positive review seq", issues: [] });
+  const page = await ctx.handlers.replayEvents(seq - 1, ctx.caller, "reviews");
+  const event = page.events[0];
+  if (event?.seq !== seq || event.type !== "review.submitted") throw new NotFoundError({ message: "review not found" });
+  sendJson(ctx.res, 200, { status: relayStatus(ctx, seq) }, NO_STORE_HEADERS);
+};
+
 const markCrop = async (ctx: AuthedCtx): Promise<void> => {
   const id = markIdParam(ctx);
   sendPng(ctx.res, orNotFound(await ctx.handlers.getMarkCropPng(id), `mark ${id} not found`));
@@ -1447,8 +1475,12 @@ const AUTHED_HANDLERS = {
   "POST /v1/marks/:id/reply": replyMark,
   "POST /v1/marks/:id/resolve": resolveMark,
   "POST /v1/feedback/submit": jsonRoute(200, SubmitFeedbackRequest, (req, ctx) =>
-    ctx.handlers.submitFeedback(req, ctx.caller),
+    ctx.handlers.submitFeedback(
+      decodeOrThrow(SubmitFeedbackRequest, { ...req, ...idempotencyFields(ctx.req) }, "submit feedback"),
+      ctx.caller,
+    ),
   ),
+  "GET /v1/feedback/status": feedbackStatus,
   "GET /v1/stream": stream,
   "POST /v1/webhooks": jsonRoute(201, RegisterWebhookRequest, (req, ctx) =>
     ctx.handlers.registerWebhook(req, ctx.caller),

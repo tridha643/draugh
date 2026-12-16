@@ -395,6 +395,42 @@ describe("extensions/draugh HTTP wiring", () => {
     await expect(run("write_card", { id: "plan", kind: "md" })).rejects.toThrow("Provide content or path.");
   });
 
+  it("confines Card uploads to bounded regular files in the workspace", async () => {
+    const { run, cwd } = await connect();
+    const outside = join(tempDir(), "outside.html");
+    writeFileSync(outside, "<p>private</p>");
+    symlinkSync(outside, join(cwd, "link.html"));
+    writeFileSync(join(cwd, "large.html"), "");
+    truncateSync(join(cwd, "large.html"), 2 * 1024 * 1024 + 1);
+    const put = (path: string) => run("write_card", { id: "plan", kind: "html", path });
+    await expect(put(outside)).rejects.toThrow("Card path must stay inside");
+    await expect(put("link.html")).rejects.toThrow("via symlink");
+    await expect(put("large.html")).rejects.toThrow("Card file exceeds");
+  });
+
+  it("honors Pi cancellation before reading a file or posting a write", async () => {
+    const { tools } = loadExtension({});
+    const write = tools.get("draugh_write_card");
+    expect(write).toBeDefined();
+    const { ctx } = makeContext(tempDir());
+    const stop = new Error("Cancelled by Pi");
+    await expect(write?.execute("id", { path: "missing.md" }, AbortSignal.abort(stop), undefined, ctx)).rejects.toBe(
+      stop,
+    );
+  });
+
+  it("propagates cancellation during an HTTP request without reporting an unreachable server", async () => {
+    const controller = new AbortController();
+    const stop = new Error("Stop this request");
+    const server = createServer(() => controller.abort(stop));
+    listening.push(server);
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const read = loadExtension({ DRAUGH_URL: url }).tools.get("draugh_board_snapshot");
+    const { ctx } = makeContext(tempDir());
+    await expect(read?.execute("id", {}, controller.signal, undefined, ctx)).rejects.toBe(stop);
+  });
+
   it("reads past the 8,000 character cap only with raw", async () => {
     const { run } = await connect();
     await run("write_card", { id: "long", kind: "md", content: "x".repeat(9000) });
@@ -527,6 +563,9 @@ describe("extensions/draugh HTTP wiring", () => {
       "Asset path must stay inside the working directory",
     );
     await expect(run("upload_asset", { path: ".", contentType: "image/png" })).rejects.toThrow(
+      "Asset path must stay inside the working directory",
+    );
+    await expect(run("upload_asset", { path: "..", contentType: "image/png" })).rejects.toThrow(
       "Asset path must stay inside the working directory",
     );
     await expect(run("upload_asset", { path: secret })).rejects.toThrow(

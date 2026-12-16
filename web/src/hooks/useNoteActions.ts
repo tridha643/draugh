@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isPromptMuted,
   mutePrompts,
@@ -32,7 +32,7 @@ import {
 } from "../engine/notes";
 import { noteTargetAt } from "../engine/noteTargets";
 import { isLineShape } from "../engine/rigging";
-import type { Board, Mark, MarkTone, Point } from "../types";
+import type { Board, Bounds, Mark, MarkTone, Point } from "../types";
 import type { useBoardState } from "../useBoardState";
 import {
   newId,
@@ -54,6 +54,7 @@ export interface UseNoteActionsOptions {
   readonly stateRef: React.RefObject<BoardStateHandle>;
   readonly worldRef: React.RefObject<HTMLDivElement | null>;
   readonly cameraRef: React.RefObject<Camera>;
+  readonly revealFrame: (bounds: Bounds) => void;
   readonly selectionState: SelectionController;
   readonly afterCreate: () => boolean;
   readonly showToast: (text: string) => void;
@@ -62,6 +63,7 @@ export interface UseNoteActionsOptions {
 export interface NoteActionsController {
   readonly noteTone: MarkTone;
   readonly sendingReview: boolean;
+  readonly reviewStatus: string | null;
   readonly unsubmittedMarks: readonly Mark[];
   readonly startNote: (world: Point) => void;
   readonly onNoteInput: (id: string, text: string) => void;
@@ -79,7 +81,7 @@ export interface NoteActionsController {
 }
 
 export function useNoteActions(options: UseNoteActionsOptions): NoteActionsController {
-  const { board, stateRef, worldRef, cameraRef, selectionState, afterCreate, showToast } = options;
+  const { board, stateRef, worldRef, cameraRef, revealFrame, selectionState, afterCreate, showToast } = options;
   const { setEditingNote, setFocusMark, setInspectId, setSelectedNotes, selectionRef } = selectionState;
 
   /** Paper tone new sticky notes start with (`desk.note.tone`); picked in the Note tool's sub-bar or a selected note's toolbar. */
@@ -92,6 +94,34 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
   }, []);
 
   const [sendingReview, setSendingReview] = useState(false);
+  const [receipt, setReceipt] = useState<{ seq: number; board: string } | null>(null);
+  const [reviewStatus, setReviewStatus] = useState<string | null>(null);
+  const client = stateRef.current.client;
+  useEffect(() => {
+    if (!receipt || receipt.board !== client.board) {
+      setReviewStatus(null);
+      return;
+    }
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const started = Date.now();
+    const poll = async () => {
+      const status = await client.reviewStatus(receipt.seq);
+      if (stopped) return;
+      if (status) setReviewStatus({
+        saved: "Review saved", checking: "Checking delivery", blocked: "Delivery blocked",
+        accepted: "Accepted by T3", read: "Read by agent",
+      }[status]);
+      if (status === "read" || Date.now() - started > 120000) {
+        timer = setTimeout(() => setReviewStatus(null), 5000);
+      } else {
+        timer = setTimeout(poll, 3000);
+      }
+    };
+    setReviewStatus("Review saved");
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [client, receipt]);
   const promptMutesRef = useRef<PromptMutes>(new Map());
 
   const unsubmittedMarks = useMemo(
@@ -290,8 +320,9 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       boardState.commitBoard({ ...present, marks: [...present.marks, mark] });
       setFocusMark(mark.id);
       boardState.persistNoteNow(mark.id);
+      revealFrame({ ...spot, ...noteSizeOf(mark.note) });
     },
-    [setFocusMark, setInspectId, stateRef],
+    [revealFrame, setFocusMark, setInspectId, stateRef],
   );
 
   /** Per-note Send: waits for the note's own save, then sends that one mark. An unsaved note sends nothing, never the board. */
@@ -305,7 +336,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       const result = await boardState.submitFeedback({ markIds: [id], message });
       if (!result) showToast("Couldn’t send note to agent");
       else if (result.count === 0) showToast("Nothing sent — this note isn’t saved yet");
-      else showToast(`Sent #${result.markIds[0]} to agent`);
+      else setReceipt({ seq: result.seq, board: boardState.client.board });
       return result !== null && result.count > 0;
     },
     [showToast, stateRef],
@@ -355,7 +386,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       const result = await boardState.submitFeedback();
       if (!result) showToast("Couldn’t send review to agent");
       else if (result.count === 0) showToast("No new notes to send");
-      else showToast(`Sent ${result.count} ${result.count === 1 ? "note" : "notes"} to agent`);
+      else setReceipt({ seq: result.seq, board: boardState.client.board });
     } finally {
       setSendingReview(false);
     }
@@ -377,6 +408,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
   return {
     noteTone,
     sendingReview,
+    reviewStatus,
     unsubmittedMarks,
     startNote,
     onNoteInput,

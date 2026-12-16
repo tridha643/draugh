@@ -26,14 +26,16 @@ the card's title and kind, so an agent can act without another fetch.
 
 ## T3 Code
 
-Run `node scripts/t3-mcp.mjs` over stdio. T3 supplies `T3CODE_THREAD_ID`. Run one `pnpm t3:relay`.
-Share a private `DRAUGH_RELAY_DIR` and loopback `DRAUGH_URL` (127.0.0.1). Set `DRAUGH_TOKEN` for
-stdio (read/write) and for the relay in Serve mode (read).
+Share a private `DRAUGH_RELAY_DIR` across the daemon, `pnpm t3:relay` and stdio
+(`node scripts/t3-mcp.mjs`). Set loopback `DRAUGH_URL` and `DRAUGH_TOKEN` (stdio read/write,
+Serve relay read). T3 sets `T3CODE_THREAD_ID`.
 
-Reviews go to the creating thread. `connect_board` links future submissions on existing boards.
-Only the owner can `disconnect_board`. Reading a board doesn't link it. Reconnect old routes
-after upgrading the daemon and relay together. Recreated boards need new routes.
-`read_submitted_review` takes board ID and seq. Legacy reviews use current marks (`markSource`).
+Reviews go to the creating thread. `connect_board` links future submissions, including after
+board recreation. Only the owner can `disconnect_board`. `read_submitted_review` takes board ID
+and seq. Legacy reviews use current marks (`markSource`).
+
+`/v1/feedback/status?board=ID&seq=N` reports saved, accepted by T3, read by the agent,
+checking host history after an interrupted send, or blocked. Check the route if blocked.
 
 ## 1. Claude Code channels
 
@@ -107,12 +109,12 @@ curl -s http://127.0.0.1:4242/mcp -H "Authorization: Bearer $DRAUGH_TOKEN" -H 'c
 
 Pass the returned `cursor` on the next poll. Optional fields:
 
-- `arguments.boardId` and `arguments.cardId` filter by board and card.
+- `arguments.boardId` and `arguments.cardId` filter by board and any reviewed card.
 - `maxEvents` (1-50, default 50) caps the batch. `hasMore: true` means poll again at once.
 - `maxAgeMs` skips older events.
 
-`truncated: true` means some events were skipped: the cursor fell behind the retained backlog
-(1,000 events per board) or past `maxAgeMs`.
+Review polls scan durable history. `truncated: true` flags a `maxAgeMs` cutoff or, for other events,
+a gap beyond the last 1,000 events.
 
 A Codex loop that wakes an agent only when the human clicks **Send to agent**:
 

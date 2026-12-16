@@ -401,7 +401,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
         const mark = state.marks.get(id);
         if (mark !== undefined) state.marks.set(id, { ...mark, submittedAt });
       }
-      return state.seq;
+      return { seq: state.seq, submittedAt, markIds: ids, replayed: false };
     }),
   getMark: (id) => Effect.sync(() => state.marks.get(id) ?? null),
   nextMarkId: () =>

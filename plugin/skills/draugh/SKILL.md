@@ -1,6 +1,6 @@
 ---
 name: draugh
-description: Place cards on the user's Draugh board (plans, diagrams, UI sketches, diffs, images) and revise them from their red-pen marks, which arrive as notifications. Use when the user mentions Draugh, a board, cards, or marks, asks you to show, sketch, lay out, or review something visually, or when a Draugh mark notification arrives.
+description: Publish and revise Cards on Draugh through Claude Code. Use for Board requests and submitted reviews with Mark IDs.
 ---
 
 # Draugh
@@ -9,13 +9,9 @@ Publish cards on Draugh and reply to human marks in place.
 
 ## How marks reach you
 
-This plugin connects the Draugh MCP tools to ${user_config.draugh_url} and runs `draugh watch --marks` as a
-background monitor, so you never poll. When the human clicks **Send to agent** on any board, the review
-arrives as one notification: `Review submitted by tri@mac on board main (1 mark): ... - m3 (on card
-"Plan" (plan)): "cap retries at 3" ...`.
-
-Run step 5 below for each mark, passing the named board as `boardId` (mark ids repeat across boards).
-A mark can also arrive in `userFeedback[]`, so handle each id once.
+The monitor runs `draugh watch --marks` with the session’s DRAUGH_URL, DRAUGH_TOKEN and optional
+DRAUGH_BOARD. Set them to match the MCP connection. If notifications are unavailable, inspect
+`list_marks` on request. Check the Board ID because Mark IDs repeat across Boards.
 
 ## Steps
 
@@ -27,7 +23,7 @@ A mark can also arrive in `userFeedback[]`, so handle each id once.
    or tldraw shapes in a named frame. Skip the duplicate card. Create cards with `write_card`,
    `baseVersion: null` and a fresh `idempotencyKey`. Omit `frame` for auto-layout.
 4. **Show it.** Call `focus_viewport` once with the decision or artifact card id, or frame `bounds`.
-5. **Answer every mark.** Inspect open human marks with `get_mark_crop` and `read_annotations`.
+5. **Review the submitted batch.** Use its boardId, Mark IDs and message. Inspect the targets with `get_mark_crop` and `read_annotations`.
    Answer questions in the thread. Correct the original card with its current `baseVersion`.
    For a picked section use `add_highlight` for an outline or `add_callout` for a labeled outline.
    Preserve the source. Reuse the ID and check for duplicates.
@@ -51,8 +47,9 @@ One card holds one artifact. Pick the kind by what you are showing:
 | `shader` | GLSL shader source. |
 | `x-post` | Created by `ingest_x_posts` from X URLs or ids. |
 
-HTML cards get a built-in SVG/form kit and semantic `--color-*` tokens across all four palettes; never
-hardcode colors. Opt into `kits: ["issues"]` (trees, badges, status boards) or `kits: ["slides"]` (deck).
+For HTML use theme tokens. Declare controls with `draugh-props` and listen for `draugh:props`.
+Keep stable `data-draugh-target` IDs. A picked view includes the revision and visible props.
+Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `kits: ["issues"]` (trees, badges, status boards) or `kits: ["slides"]` (deck).
 
 ## Concurrency
 
@@ -83,7 +80,7 @@ picked DOM element. `read_annotations` returns every mark, edge, shape, and fram
 
 - Ack states are `seen`, `working`, and `addressed`. Resolving a mark is the human's call.
 - Every write, placement, fork, edge, canvas, and ack response carries `userFeedback[]`: marks left since
-  your last call, delivered once. `list_marks` with `status: "open"` shows what is still waiting; pass
+  your last call, including drafts. Only an explicit Send starts a review. `list_marks` with `status: "open"` shows what is still waiting; pass
   `nextSeq` back as `since`.
 - `settle_board` marks a board done once its marks are answered and the human has what they asked for.
 

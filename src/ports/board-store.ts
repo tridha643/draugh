@@ -1,5 +1,5 @@
 import { Context, type Effect } from "effect";
-import type { CardRevision, DeskEvent, PatchFrameRequest } from "../domain/api.ts";
+import type { CardRevision, DeskEvent, PatchFrameRequest, SubmitFeedbackRequest } from "../domain/api.ts";
 import type { TraceStep } from "../domain/trace.ts";
 import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
 import type {
@@ -53,6 +53,13 @@ export interface RevertCardInput {
 
 /** The control layer supplies the event for a single write so it can commit alongside the board. */
 export type MutationEvent<A> = (value: A) => DeskEvent | null;
+
+export interface Submission {
+  readonly seq: number;
+  readonly submittedAt: string;
+  readonly markIds: readonly MarkId[];
+  readonly replayed: boolean;
+}
 
 /** Board persistence: one transaction per mutation, serialized per board; the store owns `seq`. */
 export interface BoardStoreShape {
@@ -114,13 +121,14 @@ export interface BoardStoreShape {
     mark: Omit<MarkRecord, "seq">,
     eventOf?: MutationEvent<MarkRecord>,
   ) => Effect.Effect<MarkRecord, InternalError>;
-  /** Stamps `submittedAt` on `ids` in one commit and returns the new `seq`. */
+  /** Store the original submission receipt with the review, even across daemon restarts. */
   readonly submitMarks: (
     ids: ReadonlyArray<MarkId>,
     submittedAt: string,
     author: InstanceId,
-    eventOf?: MutationEvent<number>,
-  ) => Effect.Effect<number, InternalError>;
+    request: SubmitFeedbackRequest,
+    eventOf?: MutationEvent<Submission>,
+  ) => Effect.Effect<Submission, InternalError | ConflictError>;
   readonly getMark: (id: MarkId) => Effect.Effect<MarkRecord | null, InternalError>;
   readonly nextMarkId: () => Effect.Effect<MarkId, InternalError>;
   readonly setPalette: (

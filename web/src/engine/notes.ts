@@ -590,6 +590,9 @@ export function agentPasteBlock(mark: Pick<Mark, "id" | "cardId" | "targetRef" |
   const where = mark.cardId === null ? target : `Card: ${cardTitle ?? mark.cardId} (card id: ${mark.cardId})`;
   const el = mark.element;
   const snippet = el?.textSnippet ? ` — “${el.textSnippet}”` : "";
-  const lines = [`Draugh mark ${mark.id}`, where, ...(el ? [`Element: ${el.selector}${snippet}`] : []), `Note:\n${(mark.note?.text ?? "").trim()}`];
+  const lines = [`Draugh mark ${mark.id}`, where];
+  if (el) lines.push(`Element: ${el.selector}${snippet}`);
+  if (el?.view) lines.push(`Visible props at v${el.view.rev}: ${JSON.stringify(el.view.props)}`);
+  lines.push(`Note:\n${(mark.note?.text ?? "").trim()}`);
   return lines.join("\n");
 }

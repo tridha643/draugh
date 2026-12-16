@@ -382,6 +382,7 @@ const runBridge = (
   cardId: CardId,
   body: FakeBody | null = null,
   extraParentOrigins: ReadonlyArray<string> = [],
+  declaration?: string,
 ): BridgeHarness => {
   const messages: Array<Record<string, unknown>> = [];
   const targetOrigins: Array<string> = [];
@@ -389,6 +390,7 @@ const runBridge = (
   let onResize = (): void => undefined;
   const window: Record<string, unknown> = {
     scrollY: 0,
+    dispatchEvent: vi.fn(),
     innerHeight: 60,
     scrollBy: (_x: number, dy: number) => {
       const max = Math.max(0, height - Number(window["innerHeight"]));
@@ -417,7 +419,10 @@ const runBridge = (
   observed.length = 0;
   runInNewContext(bridgeJs(cardId, MAIN_ORIGIN, extraParentOrigins), {
     parent,
+    CustomEvent,
     document: {
+      getElementById: (id: string) =>
+        id === "draugh-props" && declaration ? { type: "application/json", textContent: declaration } : null,
       documentElement: root,
       body: bodyEl,
       readyState: "complete",
@@ -517,6 +522,46 @@ describe("adapters/http/sandbox bridge", () => {
     };
     return { calls, event };
   };
+
+  it("seeds controls on load and accepts preview values from the parent for this declaration only", () => {
+    const declaration = JSON.stringify({
+      controls: [
+        { key: "gap", default: 4 },
+        { key: "visible", default: true },
+      ],
+      values: { visible: false },
+    });
+    const bridge = runBridge(cid("hero"), null, [], declaration);
+    const dispatch = bridge.window["dispatchEvent"];
+    expect(bridge.messages).toContainEqual({ type: "desk:props-ready", cardId: "hero", declaration });
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "draugh:props", detail: { gap: 4, visible: false } }),
+    );
+    const update = { type: "desk:props", declaration, values: { gap: 16, visible: true } };
+    bridge.message({}, update);
+    bridge.message(bridge.parent, update, "https://other.example");
+    bridge.message(bridge.parent, { ...update, declaration: "old" });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    bridge.message(bridge.parent, update);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "draugh:props", detail: update.values }));
+  });
+
+  it("picks a semantic SVG group from a nested path with a quoted target", () => {
+    const bridge = runBridge(cid("hero"));
+    const group = new FakeElement("G");
+    const child = new FakeElement("path");
+    group.setAttribute("data-draugh-target");
+    Object.assign(group, { getAttribute: () => 'dep:"pg"' });
+    Object.assign(child, { closest: (selector: string) => (selector === "[data-draugh-target]" ? group : null) });
+    group.append(child);
+    bridge.message(bridge.parent, { type: "desk:inspect", enabled: true });
+    bridge.fire("click", pickEvent(child).event);
+    expect(bridge.messages.at(-1)).toMatchObject({
+      tag: "g",
+      selector: "[data-draugh-target=" + JSON.stringify('dep:"pg"') + "]",
+    });
+  });
 
   it("picks a hovered element only while inspect is on, from the parent only", () => {
     const bridge = runBridge(cid("hero"));

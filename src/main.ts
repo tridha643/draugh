@@ -342,6 +342,7 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
   const renderTokens = createRenderTokenCodec();
   const desk = createDeskHttpServer({
     workspace,
+    relayDir: envValue(io, "DRAUGH_RELAY_DIR"),
     auth: await runtime.runPromise(makeAuthHandlers),
     webDistDir: env.webDistDir,
     tailnetOnly: env.tailnetOnly,
@@ -809,6 +810,7 @@ const DAEMON_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => string> = new M
         tailscaleLogins: env.tailscaleLogins,
         tailscaleServe: env.tailscaleServe,
         runtime: io.launchd,
+        relayDir: envValue(io, "DRAUGH_RELAY_DIR"),
       }),
   ],
   ["status", ({ io }: LocalCtx) => daemonStatus(io.launchd)],
@@ -960,7 +962,7 @@ const dispatch = async (cmd: string, cli: ParsedCli, io: CliIo): Promise<number>
   const command = COMMANDS.get(cmd);
   if (command === undefined) {
     io.log(USAGE);
-    return cmd === "help" ? 0 : 1;
+    return cmd === "help" || cmd === "--help" || cmd === "-h" ? 0 : 1;
   }
   return command({ cli, io, env: decodeDeskEnv(envWithFlags(cli, io.env), PROJECT_ROOT, existsSync) });
 };

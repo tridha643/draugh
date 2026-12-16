@@ -9,6 +9,7 @@ const DEFAULT_BOARD = "main";
 const DEFAULT_PROJECT = "default";
 const TOOL_PREFIX = "draugh_";
 const STATUS_KEY = "draugh";
+const MAX_CARD_BYTES = 2 * 1024 * 1024;
 const MAX_IMAGE_ASSET_BYTES = 16_777_216;
 const MAX_VIDEO_ASSET_BYTES = 67_108_864;
 
@@ -25,7 +26,7 @@ const ASSET_TYPES = {
 };
 
 const FEEDBACK_GUIDELINE =
-  "Draugh write results may carry userFeedback[]: new human red-pen marks, including drafts, delivered once. Inspect draugh_get_mark_crop. Answer questions in the thread, correct cards in place with draugh_write_card and annotate without editing the source. Reply with draugh_ack_mark. Only humans resolve marks.";
+  "Draugh writes may carry userFeedback[] with drafts. Treat them as context until the human submits a review or asks you to act. Inspect the selected element and its saved props, or use draugh_get_mark_crop for ink. Reply with draugh_ack_mark. Only humans resolve human marks.";
 
 /** Blank counts as unset, because shells and plugin configs export empty strings. */
 export function draughConfig(env) {
@@ -52,24 +53,23 @@ export function assetContentType(file) {
 
 const isInsideRoot = (root, candidate) => {
   const rel = relative(root, candidate);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 };
 
-async function readSafeUpload(cwd, filePath, contentType) {
+async function readSafeUpload(cwd, filePath, limit, kind) {
   const root = resolve(cwd);
   const candidate = localPath(root, filePath);
   if (!isInsideRoot(root, candidate)) {
-    throw new Error(`Asset path must stay inside the working directory: ${filePath}`);
+    throw new Error(`${kind} path must stay inside the working directory: ${filePath}`);
   }
   const [realRoot, realTarget] = await Promise.all([realpath(root), realpath(candidate)]);
-  if (!realTarget.startsWith(`${realRoot}${sep}`)) {
-    throw new Error(`Asset path escapes the working directory via symlink: ${filePath}`);
+  if (!isInsideRoot(realRoot, realTarget)) {
+    throw new Error(`${kind} path escapes the working directory via symlink: ${filePath}`);
   }
   const info = await stat(realTarget);
-  if (!info.isFile()) throw new Error(`Asset path must be a regular file: ${filePath}`);
-  const limit = contentType.startsWith("video/") ? MAX_VIDEO_ASSET_BYTES : MAX_IMAGE_ASSET_BYTES;
-  if (info.size === 0) throw new Error(`Asset file is empty: ${filePath}`);
-  if (info.size > limit) throw new Error(`Asset file exceeds ${limit} bytes: ${filePath}`);
+  if (!info.isFile()) throw new Error(`${kind} path must be a regular file: ${filePath}`);
+  if (info.size === 0) throw new Error(`${kind} file is empty: ${filePath}`);
+  if (info.size > limit) throw new Error(`${kind} file exceeds ${limit} bytes: ${filePath}`);
   return readFile(realTarget);
 }
 
@@ -103,15 +103,18 @@ const defined = (record) => Object.fromEntries(Object.entries(record).filter(([,
 
 function createRequest(config) {
   const authorization = config.token ? `Bearer ${config.token}` : undefined;
-  return async function request({ path, method = "GET", query = {}, json, board, ...raw }) {
+  return async function request({ path, method = "GET", query = {}, json, board, signal, ...raw }) {
     const search = new URLSearchParams(defined(query)).toString();
     const { body, contentType } =
       json === undefined ? raw : { body: JSON.stringify(json), contentType: "application/json" };
     const response = await fetch(`${config.baseUrl}${path}${search && `?${search}`}`, {
       method,
+      signal,
+      redirect: "error",
       headers: defined({ authorization, "x-desk-board": board, "content-type": contentType }),
       body,
     }).catch((error) => {
+      signal?.throwIfAborted();
       throw new Error(
         `Draugh is not reachable at ${config.baseUrl}. Start it with "draugh serve" or set DRAUGH_URL (${error.message}).`,
       );
@@ -192,7 +195,7 @@ const TOOLS = [
     promptSnippet: "Create or revise a Draugh card: html, md, diff, code, terminal, json, trace, shader, or image.",
     promptGuidelines: [
       "Use draugh_write_card to show the user a plan, diagram, UI sketch, diff, or image on their Draugh board. Revise an existing card with its baseVersion rather than creating a near-duplicate.",
-      "Give draugh_write_card a local file as path (for example @plan.md) instead of repeating a large body in content.",
+      "Give draugh_write_card a workspace file such as @plan.md for long content. Keep the draugh-props declaration and saved values when revising an interactive Card.",
       FEEDBACK_GUIDELINE,
     ],
     properties: {
@@ -205,7 +208,7 @@ const TOOLS = [
       content: string(
         'Full card body: an HTML fragment, Markdown, a unified diff, source code, raw terminal output, any JSON value, GLSL, or JSON for image ({"url":"/a/<id>.<ext>","alt":"..."}) and trace ({"title","steps":[...]}) cards.',
       ),
-      path: string("Local file to read the body from instead of content; a leading @ is allowed."),
+      path: string("File inside the working directory, up to 2 MiB. A leading @ is allowed."),
       baseVersion: string("baseVersion from draugh_read_card for an update. Omit to create a new card."),
       title: string("Frame label shown above the card."),
       commitMessage: string("Message for this revision."),
@@ -225,7 +228,10 @@ const TOOLS = [
         method: "PUT",
         json: {
           ...rest,
-          content: path === undefined ? content : await readFile(localPath(ctx.cwd, path), "utf8"),
+          content:
+            path === undefined
+              ? content
+              : (await readSafeUpload(ctx.cwd, path, MAX_CARD_BYTES, "Card")).toString("utf8"),
           baseVersion: baseVersion ?? null,
           idempotencyKey: key ?? randomUUID(),
         },
@@ -343,7 +349,7 @@ const TOOLS = [
       "List current human marks and agent notes, including drafts. Use authorKind='human' to filter by author. Pass nextSeq as since with the same filters to continue.",
     promptSnippet: "List open marks and sticky notes on a Draugh board.",
     promptGuidelines: [
-      "Call draugh_list_marks with status open at the start of a turn and before a final answer, so no red-pen mark goes unanswered.",
+      "Use draugh_list_marks to inspect current marks and check submittedAt. For a submitted batch, address only the named marks.",
     ],
     properties: {
       status: { type: "string", enum: ["open", "resolved", "all"], description: "Default open." },
@@ -426,7 +432,12 @@ const TOOLS = [
         path: "/v1/assets",
         method: "POST",
         contentType: resolvedType,
-        body: await readSafeUpload(ctx.cwd, path, resolvedType),
+        body: await readSafeUpload(
+          ctx.cwd,
+          path,
+          resolvedType.startsWith("video/") ? MAX_VIDEO_ASSET_BYTES : MAX_IMAGE_ASSET_BYTES,
+          "Asset",
+        ),
       };
     },
     respond: async (response) => {
@@ -557,11 +568,12 @@ export default function draughExtension(pi, env = process.env) {
         properties: tool.workspace ? tool.properties : { ...tool.properties, boardId: BOARD_ID },
         required: tool.required ?? [],
       },
-      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+        signal?.throwIfAborted();
         const { boardId, ...args } = params;
         const board = boardId ?? state.board;
         const spec = await tool.request(args, ctx, board);
-        const response = await request({ ...spec, board: tool.workspace ? undefined : board });
+        const response = await request({ ...spec, signal, board: tool.workspace ? undefined : board });
         if (tool.respond) {
           return { content: await tool.respond(response, args), details: { activeBoard: state.board } };
         }

@@ -46,6 +46,10 @@ describe("card kinds stay in sync with CARD_KINDS", () => {
 });
 
 describe("the skill has one canonical body", () => {
+  it("Claude imports the shared working agreements", () => {
+    expect(read("CLAUDE.md").trim()).toBe("@AGENTS.md");
+  });
+
   it("the plugin skill differs only in its description and its mark-delivery section", () => {
     const canonical = withoutFrontmatter(read(SKILL));
     const plugin = withoutFrontmatter(read(PLUGIN_SKILL));
@@ -125,6 +129,7 @@ describe("docs and prompts name the live tool surface", () => {
  */
 const BUDGET_BYTES: Readonly<Record<string, number>> = {
   "AGENTS.md": 700,
+  "CLAUDE.md": 16,
   "CONTEXT.md": 3_700,
   "README.md": 11_100,
   "docs/agent-events.md": 8_900,

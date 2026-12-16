@@ -1,3 +1,4 @@
+import { parsePropView } from "./cardProps";
 import { DESK_EVENT_TYPES } from "../../../src/domain/eventTypes";
 import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../../src/domain/geo";
 import { cappedStyles, isSafeMediaUrl, toRect } from "./bridge";
@@ -606,11 +607,13 @@ function toNote(value: Loose, targetRef: MarkTargetRef | null): MarkNoteData | u
 function toElement(value: unknown): MarkElement | undefined {
   if (!isObj(value) || typeof value.selector !== "string" || !value.selector) return undefined;
   const styles = cappedStyles(value.styles);
+  const view = parsePropView(value.view);
   return {
     selector: value.selector,
     tag: readString(value.tag, ""),
     textSnippet: readString(value.textSnippet, ""),
     outerHtmlSnippet: readString(value.outerHtmlSnippet, ""),
+    ...(view ? { view } : {}),
     ...(styles ? { styles } : {}),
     ...(isObj(value.rect) ? { rect: toRect(value.rect) } : {}),
   };

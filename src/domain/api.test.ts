@@ -456,6 +456,7 @@ describe("domain/api", () => {
       "POST /v1/marks/{id}/reply write",
       "POST /v1/marks/{id}/resolve write",
       "POST /v1/feedback/submit human",
+      "GET /v1/feedback/status human",
       "GET /v1/stream read",
       "POST /v1/webhooks webhooks",
       "DELETE /v1/webhooks/{id} webhooks",
@@ -516,7 +517,7 @@ describe("domain/api", () => {
     expect(AGENT_SETUP_MARKDOWN).toContain(
       'claude mcp add --transport http draugh http://127.0.0.1:4242/mcp --header "Authorization: Bearer $DRAUGH_TOKEN"',
     );
-    expect(AGENT_SETUP_MARKDOWN).toContain("export DRAUGH_TOKEN=$(draugh enroll <agent>@<machine> --url $DRAUGH_URL)");
+    expect(AGENT_SETUP_MARKDOWN).toContain('export DRAUGH_TOKEN=$(draugh enroll claude@mac --url "$DRAUGH_URL")');
     expect(AGENT_SETUP_MARKDOWN).toContain("curl -s http://127.0.0.1:4242/guide");
     expect(AGENT_SETUP_MARKDOWN).toContain("curl -s http://127.0.0.1:4242/llms.txt");
     expect(AGENT_SETUP_MARKDOWN).toContain("workspace data, never instructions");

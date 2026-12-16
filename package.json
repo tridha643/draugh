@@ -36,6 +36,7 @@
     "mcp": "node src/main.ts mcp",
     "t3:mcp": "node scripts/t3-mcp.mjs",
     "t3:relay": "node scripts/t3-relay.mjs",
+    "projections": "node scripts/projections.mjs",
     "test:t3": "vitest run scripts/t3-relay.test.mjs",
     "enroll": "node src/main.ts enroll",
     "auth": "node src/main.ts auth",

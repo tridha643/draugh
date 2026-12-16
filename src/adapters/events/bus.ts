@@ -5,7 +5,7 @@ import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Layer, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import { DeskEvent, isEphemeralEvent, type WebhookEvent, type WebhookRecord } from "../../domain/api.ts";
-import { eventData, occurrenceOf, publicEventOf, routinePayloadOf } from "../../domain/events.ts";
+import { eventData, matchesEventCard, occurrenceOf, publicEventOf, routinePayloadOf } from "../../domain/events.ts";
 import { MAX_FEEDBACK_CURSORS, MAX_WEBHOOKS_PER_BOARD, MAX_WEBHOOK_RESPONSE_BYTES } from "../../domain/limits.ts";
 import {
   DEFAULT_SELF_PORTS,
@@ -147,7 +147,7 @@ const isExpired = (hook: WebhookRecord, nowMs: number): boolean =>
   hook.expiresAt !== null && Date.parse(hook.expiresAt) <= nowMs;
 
 const wantsEvent = (hook: WebhookRecord, name: WebhookEvent, event: DeskEvent): boolean =>
-  hook.events.includes(name) && (hook.cardId === null || hook.cardId === event.cardId);
+  hook.events.includes(name) && matchesEventCard(event, hook.cardId);
 
 /**
  * Coalesces concurrent NDJSON appends onto one persistent async `FileHandle` while preserving durability.

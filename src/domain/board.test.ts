@@ -235,6 +235,26 @@ describe("domain/board", () => {
     }
   });
 
+  it("bounds the Card revision and props in picked views", () => {
+    const decode = (props: unknown, rev = 1) =>
+      Schema.decodeUnknownSync(MarkTarget)({
+        cardId: "hero",
+        x: 0,
+        y: 0,
+        w: 1,
+        h: 1,
+        element: { selector: "#pg", tag: "g", textSnippet: "", outerHtmlSnippet: "", view: { rev, props } },
+      }).element?.view;
+    const many = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`p${i}`, i]));
+    expect(decode(many)).toEqual({ rev: 1, props: many });
+    const props = { ["k".repeat(40)]: "s".repeat(80), labels: false };
+    expect(decode({ ...props, ["k".repeat(41)]: "long" })).toEqual({ rev: 1, props });
+    expect(() => decode(props, 0)).toThrow();
+    for (const invalid of [{ ...many, extra: 1 }, { name: "s".repeat(81) }, { gap: null }, { gap: { value: 3 } }]) {
+      expect(() => decode(invalid)).toThrow();
+    }
+  });
+
   it("carries a picked element's computed styles and rect, capped", () => {
     const element = { selector: "p", tag: "p", textSnippet: "", outerHtmlSnippet: "<p>" };
     const target = { cardId: null, x: 0, y: 0, w: 1, h: 1 };
