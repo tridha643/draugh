@@ -82,11 +82,6 @@
       "note": "requireLoneSection runs only after targets[0] is a section, so targets.length is at least 1 and > 1 and != 1 agree."
     },
     {
-      "review_key": "9fa4735187fee048",
-      "verdict": "equivalent",
-      "note": "Performance guard: a repo `git init` just created has no HEAD, so looking it up anyway also yields null and loads the same empty board."
-    },
-    {
       "review_key": "c91ec90b715a37d4",
       "verdict": "equivalent",
       "note": "writeAtomicFile: tmp uses a fresh 64-bit randomBytes(8) hex suffix, so no file exists at tmp and O_EXCL (flag: 'wx') behaves identically to default 'w' outside a concurrent TOCTOU symlink race."
@@ -115,11 +110,6 @@
       "review_key": "091fa09b83a1e0b2",
       "verdict": "equivalent",
       "note": "parseCatFileBatch: parseBatchBlob enforces end + 1 <= raw.length and returns nextOffset = end + 1, so offset never exceeds raw.length and offset < raw.length agrees with offset != raw.length for every input."
-    },
-    {
-      "review_key": "7e8f546fe2ef6088",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in runGitCommit: skipping the single-spawn git commit -- <paths> path falls back to git add -A -- <paths> followed by git commit, producing the exact same commit, tree, index, and working tree."
     },
     {
       "review_key": "901bcd9352816fc1",

@@ -63,7 +63,7 @@ async function launch(temporary) {
   return { id, password };
 }
 
-async function start(temporary) {
+export async function startKyber(temporary) {
   const { id, password } = await launch(temporary);
   const stop = () => docker("rm", "-fv", id);
   try {
@@ -76,7 +76,7 @@ async function start(temporary) {
 
 export default async function setup() {
   if (process.env.DRAUGH_TEST_DATABASE_URL) return;
-  const db = await start(true);
+  const db = await startKyber(true);
   process.env.DRAUGH_TEST_DATABASE_URL = db.url;
   return () => {
     db.stop();
@@ -85,6 +85,6 @@ export default async function setup() {
 }
 
 if (import.meta.main) {
-  const db = await start(false);
+  const db = await startKyber(false);
   console.log(`Draugh Postgres with Kyber is ready on loopback port ${new URL(db.url).port}`);
 }

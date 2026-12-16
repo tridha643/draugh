@@ -101,7 +101,7 @@ The 38 tools share one handler contract with the HTTP API:
 | Webhooks | `register_webhook`, `delete_webhook` |
 | X ingest | `ingest_x_posts` |
 
-Every write returns `userFeedback[]`: unseen human marks delivered once. The CLI drives the same loop (`--url`/`DRAUGH_URL` targets a running server; omit to open `.board/` locally):
+Every write returns `userFeedback[]`: unseen human marks delivered once. The CLI connects directly to Postgres by default. Set `--url` or `DRAUGH_URL` to use a running server.
 
 ```sh
 export DRAUGH_URL=http://127.0.0.1:4242 DRAUGH_TOKEN=$TOKEN

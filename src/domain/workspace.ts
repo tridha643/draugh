@@ -13,7 +13,7 @@ export const BoardId = Schema.String.pipe(Schema.check(Schema.isPattern(SLUG_RE)
 export type BoardId = typeof BoardId.Type;
 
 export const DEFAULT_PROJECT_ID: ProjectId = Schema.decodeSync(ProjectId)("default");
-/** The board stored in `.board/` itself, so every board written before workspaces existed is this one. */
+/** The main board uses the workspace directory as its database key source, including for legacy imports. */
 export const DEFAULT_BOARD_ID: BoardId = Schema.decodeSync(BoardId)("main");
 
 export const parseProjectId = (raw: string): ProjectId | null =>
@@ -200,7 +200,7 @@ interface DeletedView {
   readonly deleted: true;
 }
 
-/** Projects and boards over per-board `DeskApiHandlers`; board `main` is the original `.board/` store. */
+/** Projects and boards over per-board `DeskApiHandlers`. */
 export interface WorkspaceHandlers {
   readonly main: DeskApiHandlers;
   /** Rejects with `NotFoundError` for a board the registry does not list. */
