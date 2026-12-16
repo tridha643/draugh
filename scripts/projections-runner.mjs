@@ -5,8 +5,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { publish } from "./projections-card.mjs";
 
-const usage = `pnpm projections --board <id> --card <id> --file <saved-comparison.json>
-pnpm projections --board <id> --card <id> --repo <dir> --projection <id> [--before HEAD] [--after working-tree] [--watch]
+const usage = `draugh projections --board <id> --card <id> --file <saved-comparison.json>
+draugh projections --board <id> --card <id> --repo <dir> --projection <id> [--before HEAD] [--after working-tree] [--watch]
 
 Use --url or DRAUGH_URL (default http://127.0.0.1:4242) and DRAUGH_TOKEN.
 Requires GitHub Next Projections 0.7.0 on PATH or PROJECTIONS_BIN.

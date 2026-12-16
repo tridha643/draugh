@@ -8,22 +8,23 @@ Review an agent’s work on a shared canvas. Put a diff next to a working protot
 
 ## Install and start
 
-Use Node.js 24+, pnpm and Docker. On macOS or Linux, the installer downloads a source archive and builds the app in a new directory. It leaves your shell profile alone. Set `DRAUGH_INSTALL_DIR` to choose another destination.
+On Linux, run this as your regular user. The installer uses curl, tar and sha256sum. It can install a private Node.js runtime on glibc Linux (x86-64 or ARM64) and fetch pnpm for the build. On macOS, install Node.js 24+ with npm first.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/tridha643/draugh/main/scripts/install.sh | sh
-cd "$HOME/.local/share/draugh"
-export PATH="$PWD/bin:$PATH"
-pnpm kyber
+export PATH="$HOME/.local/bin:$PATH"
+draugh kyber
 draugh serve
 ```
 
-Open [the Board](http://127.0.0.1:4242). Keep the server running. The UI and API use port 4242 and the HTML sandbox uses 4243. With an existing Kyber database, set `DESK_DATABASE_URL` and skip `pnpm kyber`.
+Open [the Board](http://127.0.0.1:4242). Keep the server running. The UI and API use port 4242 and the HTML sandbox uses 4243. `draugh kyber` starts Postgres with Docker. Skip it if you set `DESK_DATABASE_URL` for an existing Kyber database.
+
+The installer downloads a source archive, builds in `~/.local/share/draugh` and links the CLI in `~/.local/bin`. It leaves your shell profile alone. If needed, add the PATH line above to your profile. Choose other locations with `DRAUGH_INSTALL_DIR` and `DRAUGH_BIN_DIR`. Existing installations are never overwritten.
 
 In a second terminal, publish your first Card.
 
 ```sh
-export PATH="$HOME/.local/share/draugh/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 export DRAUGH_URL=http://127.0.0.1:4242
 curl -fsS "$DRAUGH_URL/health"
 printf '# Review plan\nCheck the dependency change.' | draugh put plan - --kind md --title Plan
@@ -55,13 +56,13 @@ To author controls, include a declaration and listen for the values in the sandb
 
 ## Review GitHub Next Projections
 
-Install the [Projections CLI](https://github.com/githubnext/projections/releases/tag/v0.7.0) as `projections` or set `PROJECTIONS_BIN` to its absolute path. Run either command from the Draugh install directory. Replace the example paths with your repository or a saved comparison.
+Install the [Projections CLI](https://github.com/githubnext/projections/releases/tag/v0.7.0) as `projections` or set `PROJECTIONS_BIN` to its absolute path. From a source checkout, use `pnpm projections` in place of `draugh projections`. Replace the example paths with your repository or a saved comparison.
 
 ```sh
-pnpm projections --board main --card deps --repo /path/to/project \
+draugh projections --board main --card deps --repo /path/to/project \
   --projection workspace-dependencies --before HEAD --after working-tree --watch
 
-pnpm projections --board main --card snapshot --file /path/to/comparison.json
+draugh projections --board main --card snapshot --file /path/to/comparison.json
 ```
 
 The watcher uses the local CLI over stdio. Each side shows up to 180 rows, with changes first. It refreshes one Card as files change and keeps the last good view if extraction fails. It runs without `--trust`. The Board stores the full JSON as a workspace asset (16 MiB limit). Its path is in the Card’s embedded projection data. Review the contents before sharing. GitHub comments and approvals stay on GitHub.
@@ -85,7 +86,7 @@ The 38 tools share one handler contract with the HTTP API:
 | Webhooks | `register_webhook`, `delete_webhook` |
 | X ingest | `ingest_x_posts` |
 
-Every write returns its result. Check `userFeedback[]` for unseen human Marks, including drafts. A submitted review names its Board and Mark IDs.
+Every write returns a response. Check `userFeedback[]` for unseen human Marks, including drafts. A submitted review names its Board and Mark IDs.
 
 </details>
 

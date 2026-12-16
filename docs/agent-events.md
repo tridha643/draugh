@@ -26,8 +26,8 @@ the card's title and kind, so an agent can act without another fetch.
 
 ## T3 Code
 
-Share a private `DRAUGH_RELAY_DIR` across the daemon, `pnpm t3:relay` and stdio
-(`node scripts/t3-mcp.mjs`). Set loopback `DRAUGH_URL` and `DRAUGH_TOKEN` (stdio read/write,
+Share a private `DRAUGH_RELAY_DIR` across the daemon, `draugh t3-relay` and stdio
+(`draugh t3-mcp`). Set loopback `DRAUGH_URL` and `DRAUGH_TOKEN` (stdio read/write,
 Serve relay read). T3 sets `T3CODE_THREAD_ID`.
 
 Reviews go to the creating thread. `connect_board` links future submissions, including after

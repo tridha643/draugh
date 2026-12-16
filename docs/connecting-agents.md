@@ -7,12 +7,12 @@ Run the [installer](../README.md#install-and-start) and start the server first. 
 Agents authenticate with a bearer token from a device-code enrollment that a human approves:
 
 ```sh
-export PATH="$HOME/.local/share/draugh/bin:$PATH"  # archive install
+export PATH="$HOME/.local/bin:$PATH"  # archive install
 export DRAUGH_URL=http://127.0.0.1:4242
 export DRAUGH_TOKEN=$(draugh enroll claude@mac)     # waits for approval
 
-# The human runs this in another terminal from the install directory
-bin/draugh auth approve YOUR_CODE --url http://127.0.0.1:4242
+# The human runs this in another terminal
+"$HOME/.local/bin/draugh" auth approve YOUR_CODE --url http://127.0.0.1:4242
 ```
 
 `enroll` takes `--url` or `DRAUGH_URL`, and `--scopes read,write,ingest` to request more than the default

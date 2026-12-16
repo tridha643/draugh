@@ -105,7 +105,7 @@ test.each(
     [...ids, "--file", "f", "--projection", "deps"],
   ].map((args) => [args]),
 )("rejects ambiguous sources or invalid Board and Card ids %j", async (args) => {
-  await expect(projections(args)).rejects.toThrow("pnpm projections --board");
+  await expect(projections(args)).rejects.toThrow("draugh projections --board");
   expect(spawn).not.toHaveBeenCalled();
 });
 
