@@ -13,6 +13,7 @@ import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import type { ArrowPrefs } from "../engine/arrowPrefs";
 import { MIN_FLING_SPEED, panBy, pinchCamera, screenToWorld } from "../engine/camera";
 import { createFrameBatch } from "../engine/frameBatch";
+import { moveToFrame } from "../engine/frameShortcut";
 import { cancelGesture, createDomJournal } from "../engine/gesture";
 import { bucketFill, eraseAt, moveFrame, normalizeRect } from "../engine/interaction";
 import type { NoteResizeEdge, TargetLookup } from "../engine/notes";
@@ -130,7 +131,8 @@ export interface CanvasGesturesController {
   readonly abortGestureRef: React.RefObject<() => boolean>;
   readonly onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   readonly onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  readonly onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly shortcutRef: React.RefObject<HTMLLabelElement | null>;
+  readonly onPointerUp: (event: ReactPointerEvent<HTMLDivElement>, notify: (text: string) => void) => void;
   readonly onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void;
   readonly onContextMenu: (event: ReactMouseEvent<HTMLDivElement>) => void;
   readonly onRigHandle: (handle: RigHandle, event: ReactPointerEvent<SVGGElement>) => void;
@@ -188,6 +190,19 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
   const { anchorLayoutsRef, resolveAndPatchAnchor } = sectionAnchors;
 
   const [journal] = useState(createDomJournal);
+  const shortcutRef = useRef<HTMLLabelElement>(null);
+
+  // Pointer capture hides the real target. Cache the fixed shortcut box for the drag.
+  const shortcutBox = useRef<DOMRect | null>(null);
+  const overShortcut = (event: ReactPointerEvent): boolean => {
+    const box = shortcutBox.current;
+    return (
+      !!box &&
+      event.clientX >= box.left && event.clientX < box.right &&
+      event.clientY >= box.top && event.clientY < box.bottom
+    );
+  };
+
   const capturedPointerRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverPendingRef = useRef<string | null>(null);
@@ -251,6 +266,9 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
   };
 
   const beginGesture = (gesture: Gesture | null): void => {
+    if (gesture?.kind === "move") {
+      shortcutBox.current = shortcutRef.current?.getBoundingClientRect() ?? null;
+    }
     gestureRef.current = gesture;
     onGestureInteractingChange(gesture !== null && INSTANT_GESTURES.has(gesture.kind));
     const root = rootRef.current;
@@ -467,6 +485,12 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const gesture = gestureRef.current;
     if (!gesture) return updateIdleHover(event);
+    if (gesture.kind === "move" && shortcutRef.current) {
+      const over = overShortcut(event);
+      if (over !== (shortcutRef.current.dataset.over === "true")) {
+        journal.attr(shortcutRef.current, "data-over", String(over));
+      }
+    }
     const screen = localPoint(event);
     if (event.pointerType === "touch" && touchesRef.current.has(event.pointerId)) {
       touchesRef.current.set(event.pointerId, screen);
@@ -622,7 +646,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     abortGesture();
   };
 
-  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>, notify: (text: string) => void): void => {
     touchesRef.current.delete(event.pointerId);
     const gesture = gestureRef.current;
     if (!gesture) return;
@@ -689,6 +713,18 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
         endMoveDom(gesture.session);
         selectionOverlayRef.current?.setGuides([]);
         showSnap(NO_HITS);
+        if (gesture.moved && gesture.session && overShortcut(event)) {
+          const id = shortcutRef.current?.dataset.frameShortcut;
+          if (!id || state.readonly) return notify("Frame shortcut unavailable");
+          const current = state.present();
+          const result = moveToFrame(current, id, gesture.ids, gesture.inkIds, anchorLayoutsRef.current);
+          if (result.board !== current) {
+            state.commitBoard(result.board);
+            selectionState.clearAllSelections({ includeEngaged: true });
+          }
+          notify(result.message);
+          return;
+        }
         commitMoveGesture(gestureContext(), gesture);
         return;
       case "rig":
@@ -784,6 +820,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     abortGestureRef,
     onPointerDown,
     onPointerMove,
+    shortcutRef,
     onPointerUp,
     onPointerCancel,
     onContextMenu,

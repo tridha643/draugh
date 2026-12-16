@@ -83,15 +83,15 @@ function addNode(b: Builder, ref: NodeRef): void {
 }
 
 /** One statement: `A[x] --> B{y} -->|no| C`. Unparseable tails are dropped, never thrown. */
-function parseStatement(b: Builder, statement: string): void {
+function parseStatement(b: Builder, statement: string): boolean {
   let ref = readNode(statement);
-  if (!ref) return;
+  if (!ref) return false;
   addNode(b, ref);
   for (;;) {
     const link = LINK.exec(ref.rest);
-    if (!link) return;
+    if (!link) return ref.rest.trim() === "";
     const next = readNode(ref.rest.slice(link[0].length));
-    if (!next) return;
+    if (!next) return false;
     addNode(b, next);
     const token = link[2] ?? link[3] ?? "";
     const label = cleanLabel(link[1] ?? link[4] ?? "");
@@ -106,15 +106,17 @@ const normalizeDirection = (raw: string | undefined): Direction => {
 };
 
 /** Pure local parser for Mermaid `graph` / `flowchart` (TD/TB/LR/RL/BT). Null when the source is not a flowchart. */
-export function parseMermaid(src: string): DiagramGraph | null {
+export function parseMermaid(src: string, strict = false): DiagramGraph | null {
   const statements = src.split(/\r?\n|;/).filter((l) => l.trim() !== "" && !l.trim().startsWith("%%"));
   const header = HEADER.exec(statements[0] ?? "");
   if (!header) return null;
   const b: Builder = { nodes: new Map(), edges: [] };
   for (const statement of statements.slice(1)) {
-    if (!IGNORED.test(statement)) parseStatement(b, statement);
+    if (IGNORED.test(statement)) {
+      if (strict) return null;
+    } else if (!parseStatement(b, statement) && strict) return null;
   }
-  if (b.nodes.size === 0) return null;
+  if (b.nodes.size === 0 || (strict && b.edges.some((edge) => edge.from === edge.to))) return null;
   return { direction: normalizeDirection(header[1]), nodes: [...b.nodes.values()], edges: b.edges };
 }
 
@@ -297,11 +299,15 @@ export function diagramToInk(g: DiagramGraph, at: Point, f: InkFactory, scale = 
   const layout = layoutDiagram(g);
   const nodes = layout.nodes.map((n) => ({ ...n, x: at.x + n.x * scale, y: at.y + n.y * scale, w: n.w * scale, h: n.h * scale }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  const shapeIds = new Map<string, string>();
   const size = DIAGRAM_TEXT * scale;
   const shapes: InkShape[] = [];
   for (const n of nodes) {
-    shapes.push({ id: f.id(), seed: f.seed(), kind: NODE_INK[n.shape], x1: n.x, y1: n.y, x2: n.x + n.w, y2: n.y + n.h });
-    shapes.push(textShape(f, n.label, center(n), size));
+    const id = f.id();
+    const groupId = f.id();
+    shapeIds.set(n.id, id);
+    shapes.push({ id, groupId, seed: f.seed(), kind: NODE_INK[n.shape], x1: n.x, y1: n.y, x2: n.x + n.w, y2: n.y + n.h });
+    shapes.push({ ...textShape(f, n.label, center(n), size), groupId });
   }
   for (const e of g.edges) {
     const a = byId.get(e.from);
@@ -316,11 +322,13 @@ export function diagramToInk(g: DiagramGraph, at: Point, f: InkFactory, scale = 
     const rb = boundaryReach(b, -ux, -uy) + EDGE_GAP * scale;
     const p1 = { x: ca.x + ux * ra, y: ca.y + uy * ra };
     const p2 = { x: cb.x - ux * rb, y: cb.y - uy * rb };
-    shapes.push({ id: f.id(), seed: f.seed(), kind: e.arrow ? "arrow" : "line", x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
-    if (e.label) {
-      const mid = { x: (p1.x + p2.x) / 2 - uy * size * 0.8, y: (p1.y + p2.y) / 2 + ux * size * 0.8 - size * 0.2 };
-      shapes.push(textShape(f, e.label, mid, size * 0.85));
-    }
+    const horizontal = Math.abs(ux) > Math.abs(uy);
+    shapes.push({
+      id: f.id(), seed: f.seed(), kind: e.arrow ? "arrow" : "line", x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+      ...(e.label ? { label: e.label } : {}),
+      startBinding: { targetKind: "shape", targetId: shapeIds.get(a.id)!, anchor: horizontal ? (ux > 0 ? "e" : "w") : (uy > 0 ? "s" : "n") },
+      endBinding: { targetKind: "shape", targetId: shapeIds.get(b.id)!, anchor: horizontal ? (ux > 0 ? "w" : "e") : (uy > 0 ? "n" : "s") },
+    });
   }
   return shapes;
 }

@@ -103,8 +103,8 @@ export function cardSandboxOrigin(card: Pick<Card, "url">): string {
 }
 
 /** `GET /v1/cards/:id?raw=1` on the card's own board. */
-export function cardRawUrl(card: Pick<Card, "id" | "url">): string {
-  const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, cardBoard(card));
+export function cardRawUrl(card: Pick<Card, "id" | "url">, board = cardBoard(card)): string {
+  const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, board);
   return `${apiBase()}${path}`;
 }
 

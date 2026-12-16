@@ -369,3 +369,27 @@ describe("DeepDiveModal", () => {
     expect(onNavigate).toHaveBeenCalledWith("child");
   });
 });
+
+it("compares the previous and latest sandbox renders, then returns to a single revision", async () => {
+  const onStroke = vi.fn();
+  openDive({ onStroke });
+  const compare = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Compare");
+  await vi.waitFor(() => expect(compare()).toBeDefined());
+  flushSync(() => compare()!.click());
+  const frames = [...document.querySelectorAll<HTMLIFrameElement>(".dive iframe")];
+  expect(frames.map((frame) => new URL(frame.src).searchParams.get("rev"))).toEqual([REVS[1]?.sha, REVS[0]?.sha]);
+  expect(frames[1]?.style.mixBlendMode).toBe("difference");
+  expect(frames[1]?.getAttribute("sandbox")).toBe("allow-scripts");
+  flushSync(() => document.querySelectorAll<HTMLButtonElement>(".dive-compare button")[1]!.click());
+  expect(frames[1]?.style.clipPath).toContain("50%");
+  const slider = document.querySelector<HTMLInputElement>(".dive-compare input")!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "30");
+  slider.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(frames[1]?.style.clipPath).toContain("70%");
+  expect(document.querySelector<HTMLElement>(".dive-divider")?.style.transform).toBe("translateX(30%)");
+  flushSync(() => button("Red pen")!.click());
+  drawStroke();
+  expect(onStroke).toHaveBeenCalledWith(expect.objectContaining({ kind: "stroke", cardId: CARD.id }));
+  flushSync(() => document.querySelector<HTMLButtonElement>(".dive-head [aria-pressed=true].dive-revert")!.click());
+  expect(document.querySelectorAll(".dive iframe")).toHaveLength(1);
+});

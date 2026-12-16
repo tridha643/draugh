@@ -1,0 +1,157 @@
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { expect, it, vi } from "vitest";
+import type { Board } from "../types";
+import { useCardInsertions, type UseCardInsertionsOptions } from "./useCardInsertions";
+import { captureSelection, findSelection, makeCopies, rememberSelection } from "./selectionClipboard";
+
+const view = { x: 0, y: 0, w: 800, h: 600 };
+const board: Board = {
+  cards: [{ id: "a", title: "A", rev: 1, order: 0, kind: "md", frame: { x: 10, y: 20, w: 100, h: 100 } }],
+  frames: [{ id: "f", name: "Frame", ...view }],
+  ink: [
+    { id: "b", seed: 1, groupId: "g", kind: "text", text: "Label", x: 200, y: 100, size: 16 },
+    { id: "c", seed: 2, groupId: "g", kind: "arrow", x1: 110, x2: 200, y1: 70, y2: 100,
+      strokeStyle: "smooth", fillStyle: "solid",
+      startBinding: { targetKind: "card", targetId: "a", anchor: "e" },
+      endBinding: { targetKind: "shape", targetId: "b", anchor: "w" } },
+  ],
+  marks: [], edges: [], seq: 0,
+};
+const selection = {
+  selection: new Set(["a"]), inkSelection: new Set(["b"]), selectedFrame: null,
+  selectedNotes: new Set<string>(), selectedEdge: null, engaged: null, editingNote: null,
+};
+
+it("copies a frame with the cards and loose shapes it carries", () => {
+  const source = captureSelection(board, { ...selection, selection: new Set(), inkSelection: new Set(), selectedFrame: "f" }, false)!;
+  const copy = makeCopies(source, view);
+  expect(copy.selectedFrame).toBe(copy.frames[0]?.id);
+  expect(copy.cards[0]?.frame.x).toBe(826);
+  expect(copy.ink[0]).toMatchObject({ x: 1016 });
+});
+
+it.each([false, true])("pastes mixed selections twice and leaves text inputs alone (online %s)", async (online) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ content: "Original body" })));
+  let current = board;
+  const restoreSelectionSnapshot = vi.fn();
+  const options = {
+    client: {
+      online,
+      createCard: async (id: string, data: { content: string }) => {
+        expect(data.content).toBe("Original body");
+        current = { ...current, cards: [...current.cards, { ...board.cards[0]!, ...data, id }] };
+        return true;
+      },
+    },
+    stateRef: { current: { present: () => current, refresh: vi.fn(), commitBoard: (next: Board) => { current = next; } } },
+    readonlyRef: { current: false },
+    selectionState: { selectionRef: { current: selection }, restoreSelectionSnapshot, setEngaged: vi.fn() },
+    cameraController: { viewportWorld: () => view },
+  } as unknown as UseCardInsertionsOptions;
+  function Harness() {
+    useCardInsertions(options);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const data = new DataTransfer();
+  const send = (type: string, target: EventTarget = window) =>
+    target.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, cancelable: true, bubbles: true }));
+  const input = document.body.appendChild(document.createElement("textarea"));
+  try {
+    flushSync(() => root.render(createElement(Harness)));
+    expect(send("copy", input)).toBe(true);
+    expect(send("copy")).toBe(false);
+    expect(send("paste", input)).toBe(true);
+    expect(send("paste")).toBe(false);
+    await vi.waitFor(() => expect(current.cards).toHaveLength(2));
+    expect(send("paste")).toBe(false);
+    await vi.waitFor(() => expect(current.ink).toHaveLength(6));
+    expect(current.cards.map((c) => c.frame.x)).toEqual([10, 26, 42]);
+    expect(current.ink[3]).toMatchObject({
+      groupId: current.ink[2]?.groupId,
+      startBinding: { targetId: current.cards[1]?.id },
+      endBinding: { targetId: current.ink[2]?.id },
+    });
+    expect(new Set(current.ink.map((s) => s.groupId)).size).toBe(3);
+    expect(restoreSelectionSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({
+      cards: new Set([current.cards[2]?.id]), ink: new Set(current.ink.slice(4).map((s) => s.id)),
+    }));
+  } finally {
+    flushSync(() => root.unmount());
+    input.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("copies a frame across editor remounts and centers it in the destination with fresh bindings", async () => {
+  const fetchCard = vi.fn(async () => Response.json({ content: "From source", kits: ["base"] }));
+  vi.stubGlobal("fetch", fetchCard);
+  const data = new DataTransfer();
+  const dispatch = (type: string) =>
+    window.dispatchEvent(new ClipboardEvent(type, { clipboardData: data, cancelable: true }));
+  const root = createRoot(document.createElement("div"));
+  let dest: Board = { ...board, frames: [], ink: [] };
+  const restoreSelectionSnapshot = vi.fn();
+  const createCard = vi.fn(async (id: string, card: typeof board.cards[number]) => {
+    dest = { ...dest, cards: [...dest.cards, { ...card, id }] };
+    return true;
+  });
+  function Editor({ id, readonly = false }: { id: string; readonly?: boolean }) {
+    useCardInsertions({
+      client: { board: id, online: true, createCard },
+      stateRef: { current: {
+        present: () => id === "source" ? board : dest,
+        refresh: vi.fn(), commitBoard: (next: Board) => { dest = next; },
+      } },
+      readonlyRef: { current: readonly },
+      selectionState: {
+        selectionRef: { current: { ...selection, selectedFrame: "f" } },
+        restoreSelectionSnapshot, setEngaged: vi.fn(),
+      },
+      cameraController: { viewportWorld: () => view, revealFrame: vi.fn() },
+    } as unknown as UseCardInsertionsOptions);
+    return null;
+  }
+  try {
+    const mount = (id: string, readonly = false) =>
+      flushSync(() => root.render(createElement(Editor, { key: id, id, readonly })));
+    mount("source");
+    expect(dispatch("copy")).toBe(false);
+    expect(fetchCard).toHaveBeenCalledWith("/v1/cards/a?raw=1&board=source");
+    expect(data.getData("text/plain")).not.toContain("From source");
+    mount("locked", true);
+    expect(dispatch("paste")).toBe(true);
+    expect(createCard).not.toHaveBeenCalled();
+    mount("dest");
+    expect(dispatch("paste")).toBe(false);
+    await vi.waitFor(() => expect(dest.frames).toHaveLength(1));
+    expect(dest.frames[0]).toMatchObject(view);
+    expect(dest.cards[0]).toBe(board.cards[0]);
+    expect(dest.cards[1]).toMatchObject({ content: "From source", kits: ["base"] });
+    expect(dest.ink[1]).toMatchObject({
+      startBinding: { targetId: dest.cards[1]?.id },
+      endBinding: { targetId: dest.ink[0]?.id },
+    });
+    expect(restoreSelectionSnapshot).toHaveBeenCalledWith(expect.objectContaining({ frame: dest.frames[0]?.id }));
+  } finally {
+    flushSync(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shares only the last copy with another tab that presents its token", async () => {
+  const source = captureSelection(board, selection, false, "source")!;
+  rememberSelection(source);
+  // A separate module instance has its own editor memory, like a second tab.
+  vi.resetModules();
+  const other = await import("./selectionClipboard");
+  expect(other.findSelection("not-a-clipboard-token")).toBeNull();
+  expect(findSelection("")).toBeNull();
+  const remote = await other.findSelection(source.token);
+  expect(remote?.boardId).toBe("source");
+  expect(remote?.cards).toEqual(source.cards);
+  expect(remote?.ink).toEqual(source.ink);
+});

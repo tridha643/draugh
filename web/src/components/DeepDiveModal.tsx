@@ -39,7 +39,7 @@ import { useDeferredClose } from "./motion";
 
 type ViewportMode = "desktop" | "mobile";
 const PEN_SIZE = 5;
-const FOCUSABLE = "button:not([disabled]), a[href], video[controls]";
+const FOCUSABLE = "button:not([disabled]), input[type=range], a[href], video[controls]";
 /** How far ArrowUp / ArrowDown scroll the artifact. */
 const KEY_SCROLL_PX = 80;
 const ANCHOR_TIMEOUT_MS = 400;
@@ -402,6 +402,16 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   const [revPick, setRevPick] = useState<{ readonly key: string; readonly index: number } | null>(null);
   const revKey = `${card.id}:${card.rev}`;
   const revIndex = revPick?.key === revKey ? revPick.index : null;
+  const [compareKey, setCompareKey] = useState<string | null>(null);
+  const [difference, setDifference] = useState(true);
+  const split = useRef(50);
+  const earlierRef = useRef<HTMLIFrameElement>(null);
+  const dividerRef = useRef<HTMLDivElement>(null);
+  const moveSplit = (value: number) => {
+    split.current = value;
+    if (earlierRef.current) earlierRef.current.style.clipPath = `inset(0 ${100 - value}% 0 0)`;
+    if (dividerRef.current) dividerRef.current.style.transform = `translateX(${value}%)`;
+  };
   const [reverting, setReverting] = useState(false);
   const [viewport, setViewport] = useState<ViewportMode>("desktop");
   const [penOn, setPenOn] = useState(false);
@@ -507,7 +517,11 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   const multiCard = nav.total > 1;
   const latestIndex = revisions.length - 1;
   const current = revIndex ?? latestIndex;
-  const rev = revisions[current];
+  const baseline = revisions[current === latestIndex ? current - 1 : current];
+  const latest = revisions[latestIndex];
+  const canCompare = isFrame && !card.srcdoc && baseline && latest && isCommitSha(baseline.sha) && isCommitSha(latest.sha);
+  const comparing = canCompare && compareKey === revKey;
+  const rev = comparing ? latest : revisions[current];
   const xUrl = isX ? (card.x?.url ?? `https://x.com/i/status/${card.id.replace(/^x-/, "")}`) : undefined;
   const imageUrl = isImage && image && isOpenableImage(image.url) ? image.url : undefined;
   const shareUrl = xUrl ?? imageUrl ?? sandboxUrl(card, palette, rev?.sha);
@@ -526,6 +540,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     if (nextId === card.id) return;
     if (pushHistory) setHistory((h) => (h.at(-1) === card.id ? h : [...h.slice(-24), card.id]));
     setRevPick(null);
+    setCompareKey(null);
     setPickerOpen(false);
     if (stageRef.current) stageRef.current.scrollTop = 0;
     onNavigate(nextId);
@@ -543,9 +558,10 @@ export const DeepDiveModal = memo(function DeepDiveModal({
 
   /** Scrolls the artifact: a live document scrolls itself over the bridge, the X reader and images scroll the stage. */
   const scrollArtifact = (dy: number): void => {
-    const frame = isFrame ? stageRef.current?.querySelector("iframe") : null;
-    if (frame?.contentWindow) frame.contentWindow.postMessage({ type: "desk:scroll", dy }, "*");
-    else stageRef.current?.scrollBy({ top: dy });
+    if (!isFrame) return stageRef.current?.scrollBy({ top: dy });
+    for (const frame of stageRef.current?.querySelectorAll("iframe") ?? []) {
+      frame.contentWindow?.postMessage({ type: "desk:scroll", dy }, "*");
+    }
   };
 
   const actionsRef = useRef({ close, navigateTo, goBack, undoStroke, scrollArtifact, pickerOpen, prev: nav.prev, next: nav.next, parent: nav.parent, firstChild: nav.children[0] ?? null });
@@ -554,7 +570,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   useFocusTrap(rootRef);
 
   const viewingOlder = revisions.length > 0 && current !== latestIndex;
-  const canRevert = isFrame && viewingOlder && rev !== undefined && client.online && isCommitSha(rev.sha);
+  const canRevert = !comparing && isFrame && viewingOlder && rev !== undefined && client.online && isCommitSha(rev.sha);
   const revert = (target: Revision): void => {
     if (!window.confirm(`Revert “${card.title}” to ${target.label}?\n\nThis writes ${target.label}'s content as a new version. No history is lost.`)) return;
     setReverting(true);
@@ -568,11 +584,9 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   /** Forward wheel events that hit the stage margins (mobile viewport) or red-pen overlay into the iframe. */
   const onStageWheel = (e: ReactWheelEvent<HTMLDivElement>): void => {
     if (!isFrame || e.deltaY === 0) return;
-    const frame = stageRef.current?.querySelector("iframe");
-    if (!frame?.contentWindow) return;
     const pageH = stageRef.current?.clientHeight || window.innerHeight;
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * pageH : e.deltaY;
-    frame.contentWindow.postMessage({ type: "desk:scroll", dy }, "*");
+    scrollArtifact(dy);
   };
 
   useEffect(() => {
@@ -676,15 +690,24 @@ export const DeepDiveModal = memo(function DeepDiveModal({
                   key={r.sha}
                   type="button"
                   className="rev-pill"
-                  data-active={i === current || undefined}
+                  data-active={(comparing ? r === baseline : i === current) || undefined}
                   title={r.at ? `${r.label} · ${r.at}` : r.label}
-                  aria-pressed={i === current}
-                  onClick={() => setRevPick({ key: revKey, index: i })}
+                  aria-pressed={comparing ? r === baseline : i === current}
+                  onClick={() => {
+                    if (i === latestIndex) setCompareKey(null);
+                    setRevPick({ key: revKey, index: i });
+                  }}
                 >
                   {r.label}
                 </button>
               ))}
             </nav>
+          )}
+          {canCompare && (
+            <button type="button" className="dive-revert dive-toggle" aria-pressed={comparing}
+              title="Compare an earlier version with the latest" onClick={() => setCompareKey(comparing ? null : revKey)}>
+              <Icon name={comparing ? "check" : "compare"} size={15} />{comparing ? "Done" : "Compare"}
+            </button>
           )}
           {canRevert && (
             <button type="button" className="dive-revert" disabled={reverting} onClick={() => revert(rev)}>
@@ -708,22 +731,53 @@ export const DeepDiveModal = memo(function DeepDiveModal({
             </span>
           </div>
         </header>
+        {comparing && (
+          <div className="dive-compare">
+            <div role="group" aria-label="Comparison mode">
+              <button type="button" aria-pressed={difference} onClick={() => setDifference(true)}>Changes</button>
+              <button type="button" aria-pressed={!difference} onClick={() => setDifference(false)}>Split</button>
+            </div>
+            <div className="dive-compare__pair">
+              <span>{baseline.label}</span>
+              {difference ? <span>Unchanged areas are black</span> :
+                <input type="range" aria-label="Revision split" defaultValue={split.current} onChange={(event) => moveSplit(event.target.valueAsNumber)} />}
+              <span>{latest.label}</span>
+            </div>
+          </div>
+        )}
         <div ref={stageRef} className="dive-stage" onWheel={onStageWheel}>
-          <div ref={artifactRef} className="dive-artifact" data-kind={isX ? "x-post" : isImage ? "image" : "frame"}>
+          <div ref={artifactRef} className="dive-artifact" data-compare={comparing || undefined} data-kind={isX ? "x-post" : isImage ? "image" : "frame"}>
             {isX && <XStage card={card} />}
             {isImage && <ImageStage card={card} image={image} imgRef={imgRef} onLayout={() => void measureImage()} />}
             {isFrame && (
               <Stage
+                key={comparing ? "compare-" + baseline.sha : "single"}
                 card={card}
                 palette={palette}
                 revSha={rev?.sha ?? null}
-                latest={revIndex === null || (revisions.length > 0 && current === latestIndex)}
+                latest={!comparing && (revIndex === null || (revisions.length > 0 && current === latestIndex))}
                 watchedAnchors={watchedAnchors}
                 onOwnAnchorLayout={setOwnAnchorLayout}
                 onBorrowedChange={setBorrowedStage}
                 onPrompt={(text) => onPrompt(card.id, text)}
                 resolverRef={ownResolverRef}
               />
+            )}
+            {comparing && (
+              <>
+                <iframe
+                  key={baseline.sha}
+                  ref={earlierRef}
+                  className="dive-baseline"
+                  title={`Earlier revision ${baseline.label}`}
+                  sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
+                  tabIndex={-1}
+                  src={sandboxUrl(card, palette, baseline.sha)}
+                  style={difference ? { mixBlendMode: "difference" } : { clipPath: `inset(0 ${100 - split.current}% 0 0)` }}
+                />
+                {!difference && <div ref={dividerRef} className="dive-divider" style={{ transform: `translateX(${split.current}%)` }} />}
+              </>
             )}
             {resolvedDiveInk.length > 0 && (
               <svg className="dive-anchored-ink" aria-hidden="true">

@@ -10,6 +10,7 @@ import {
   GLIDE_OMEGA_AUTO,
   unionBounds,
 } from "../engine/camera";
+import { floatCanvas } from "../engine/floatingCanvas";
 import { DRAWER_MAX_PX } from "../engine/workspace";
 import { filterCardIds, orderBoardStops, type OrderedCard } from "../engine/cardOrder";
 import {
@@ -235,6 +236,13 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
   const onAction = useCallback(
     (action: OverflowAction) => {
       switch (action) {
+        case "float":
+          if (!stateRef.current.client.online) {
+            showToast("Connect to the board before opening a floating view");
+            return;
+          }
+          void floatCanvas(boardId, showToast);
+          return;
         case "import-tldr": {
           const input = document.createElement("input");
           input.type = "file";
@@ -253,6 +261,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
           openImagePicker();
           return;
         case "embed":
+        case "moodboard":
         case "mermaid":
         case "text-to-diagram":
           setPopover(action);
@@ -267,7 +276,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
           setToolFromPointer(action);
       }
     },
-    [canvasFile, insertions, openImagePicker, setPopover, setToolFromPointer],
+    [boardId, canvasFile, insertions, openImagePicker, setPopover, setToolFromPointer, showToast, stateRef],
   );
 
   const toggleLock = useCallback(() => {

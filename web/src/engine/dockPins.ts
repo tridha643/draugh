@@ -2,9 +2,9 @@ import type { Tool } from "../types";
 import type { IconName } from "../components/icons";
 
 /** Everything the ⋮ menu can pin onto the hotpath: canvas tools plus one-shot insert / generate actions. */
-export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree" | "import-tldr" | "export-tldr";
+export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe" | "moodboard" | "float" | "tidy-tree" | "import-tldr" | "export-tldr";
 
-export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "tidy-tree" | "import-tldr" | "export-tldr";
+export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "moodboard" | "float" | "tidy-tree" | "import-tldr" | "export-tldr";
 
 /** One dock entry: a canvas tool (armed on pick) or a one-shot action. */
 export interface PinSpec {
@@ -48,10 +48,12 @@ export const INSERT_PINS: readonly PinSpec[] = [
 export const GENERATE_PINS: readonly PinSpec[] = [
   { id: "text-to-diagram", icon: "diagram", label: "Text to diagram" },
   { id: "mermaid", icon: "mermaid", label: "Mermaid" },
+  { id: "moodboard", icon: "moodboard", label: "Moodboard" },
   { id: "wireframe", icon: "wireframe", label: "Wireframe to code" },
 ];
 
 export const FILE_PINS: readonly PinSpec[] = [
+  { id: "float", icon: "float", label: "Float canvas" },
   { id: "import-tldr", icon: "upload", label: "Import .tldr" },
   { id: "export-tldr", icon: "download", label: "Export .tldr" },
 ];

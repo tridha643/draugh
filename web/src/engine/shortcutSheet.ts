@@ -51,6 +51,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   {
     title: "Selection",
     rows: [
+      { label: "Select an area", keys: ["Drag", "⇧ drag"] },
+      { label: "Copy / paste selection", keys: ["Mod C", "Mod V"] },
       { label: "Select everything", keys: ["Mod A"] },
       { label: "Clear selection", keys: ["Esc"] },
       { label: "Delete", keys: ["⌫", "Del"] },

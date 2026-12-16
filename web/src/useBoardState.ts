@@ -509,7 +509,15 @@ export function useBoardState(
         const canvas = busy || key === syncedCanvasRef.current ? "local" : "server";
         if (canvas === "server") syncedCanvasRef.current = key;
         const pendingNotes = pendingNoteIds();
-        applyRemote((b) => mergeServerBoard(b, result.board, draggingRef.current, canvas, pendingNotes));
+        // A refresh after saving ink or a frame can also echo our latest card moves.
+        // Only a different remote position should replace positions in the undo stack.
+        const positions = new Map(historyRef.current.present.cards.map((card) => [card.id, card.frame]));
+        const keepPositions = new Set(draggingRef.current);
+        for (const { id, frame } of result.board.cards) {
+          const local = positions.get(id);
+          if (local && local.x === frame.x && local.y === frame.y) keepPositions.add(id);
+        }
+        applyRemote((b) => mergeServerBoard(b, result.board, keepPositions, canvas, pendingNotes));
         if (result.palette) {
           setPaletteState(result.palette);
           paletteChangeRef.current?.(result.palette);

@@ -1,3 +1,5 @@
+@import "./components/frameShortcut.css";
+
 /*
  * Draugh — tri-site tokens. Four first-class surface palettes, switched by html[data-palette].
  * One elevation model in all four: `--surface` (cards, overlays) is always lighter than `--ground` (the floor).
@@ -5237,3 +5239,135 @@ button.trace-step__row:hover {
 .rig-options .rig-tb__btn[aria-label="italic"] { font-style: italic; }
 .rig-options .rig-tb__btn[aria-label="strike"] { text-decoration: line-through; }
 .rig-options .rig-tb__btn[aria-label="underline"] { text-decoration: underline; }
+
+.gen-dialog[data-mode="moodboard"] {
+  padding: 16px;
+  gap: 12px;
+  background: var(--glass-strong);
+}
+.gen-dialog[data-mode="moodboard"] :is(.gen-dialog__title, .gen-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  font: 500 13px/1 var(--sans);
+}
+.gen-dialog[data-mode="moodboard"] .gen-dialog__title {
+  font-size: 16px;
+  color: var(--ink);
+}
+.gen-dialog__title .icon { color: var(--accent); }
+.gen-dialog[data-mode="moodboard"] .gen-dialog__field {
+  font: 400 14px/1.45 var(--sans);
+  min-height: 64px;
+}
+.moodboard-intro {
+  margin: -6px 0 0;
+  color: var(--soft);
+  font: 400 14px/1.45 var(--sans);
+  text-wrap: pretty;
+}
+.moodboard-refs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(114px, 100%), 1fr));
+  gap: 10px;
+  max-height: min(30vh, 230px);
+  overflow: auto;
+}
+.moodboard-refs:empty { display: none; }
+.moodboard-refs figure { margin: 0; min-width: 0; }
+.moodboard-refs figure > div {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: var(--overlay-radius);
+  background: var(--ground);
+  color: var(--faint);
+}
+.moodboard-refs img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.moodboard-refs figcaption {
+  margin-top: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 500 12px/1.4 var(--sans);
+}
+.dive-toggle, .dive-compare, .dive-compare__pair, .dive-compare [role="group"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dive-toggle { gap: 5px; }
+.dive-toggle[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.dive-compare {
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 7px;
+  border-bottom: 1px solid var(--rule);
+  font: 400 12px/1.4 var(--sans);
+  color: var(--soft);
+}
+.dive-compare [role="group"] {
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--ground);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.dive-compare button {
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--soft);
+  font: 500 13px/1 var(--sans);
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.dive-compare button[aria-pressed="true"] {
+  background: var(--rule);
+  color: var(--ink);
+}
+.dive-compare__pair { gap: 10px; }
+.dive-compare__pair > span:is(:first-child, :last-child) {
+  color: var(--ink);
+  font: 500 12px/1 var(--mono);
+}
+.dive-compare input {
+  width: min(36vw, 210px);
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: ew-resize;
+}
+.dive-artifact[data-compare] { isolation: isolate; }
+.dive-artifact[data-compare] iframe { pointer-events: none; }
+.dive-baseline, .dive-divider {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  pointer-events: none;
+}
+.dive-divider {
+  border-left: 2px solid var(--accent);
+  box-shadow: -1px 0 0 rgb(0 0 0 / 20%);
+}
+@media (hover: hover) and (pointer: fine) {
+  .dive-compare button:hover { color: var(--ink); }
+}
+@media (pointer: coarse) {
+  .dive-compare button, .dive-toggle, .gen-dialog[data-mode="moodboard"] .gen-btn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dive-toggle, .gen-dialog[data-mode="moodboard"], .gen-dialog[data-mode="moodboard"] .gen-btn { transition: none; }
+}

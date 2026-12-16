@@ -11,7 +11,7 @@ const SECTIONS: readonly { readonly title: string; readonly pins: readonly PinSp
   { title: "Tools", pins: TOOL_PINS },
   { title: "Insert", pins: INSERT_PINS },
   { title: "Generate", pins: GENERATE_PINS },
-  { title: "Canvas files", pins: FILE_PINS },
+  { title: "Canvas", pins: FILE_PINS },
 ];
 
 interface OverflowMenuProps {

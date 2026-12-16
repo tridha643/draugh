@@ -27,6 +27,7 @@ import { MarkNote } from "../primitives/MarkNote";
 import type { Card, Frame, InkShape, Tool } from "../types";
 import type { useBoardState } from "../useBoardState";
 import { FrameLayer } from "./FrameLayer";
+import { FrameShortcut } from "./FrameShortcut";
 import { LaserOverlay } from "./LaserOverlay";
 import { LineageLayer, SelectionOverlay, SnapOverlay } from "./WorldOverlays";
 
@@ -250,7 +251,7 @@ export function CanvasStage({
       data-space-pan={spaceHeld ? "true" : undefined}
       onPointerDown={gestures.onPointerDown}
       onPointerMove={gestures.onPointerMove}
-      onPointerUp={gestures.onPointerUp}
+      onPointerUp={(event) => gestures.onPointerUp(event, onNotify)}
       onPointerCancel={gestures.onPointerCancel}
       onContextMenu={gestures.onContextMenu}
       onDragOver={insertions.onDragOver}
@@ -358,6 +359,9 @@ export function CanvasStage({
         </div>
       </div>
       <LaserOverlay ref={refs.laserRef} />
+      {!readonlyBoard && !diveId && tool === "select" && (
+        <FrameShortcut boardId={client.board} frames={board.frames} targetRef={gestures.shortcutRef} />
+      )}
     </div>
   );
 }
