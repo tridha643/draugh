@@ -69,6 +69,25 @@ const pinned = (ref: MarkTargetRef, dx = 30, dy = 10): Mark => ({
 });
 
 describe("targetBoundsOf", () => {
+  it("measures only the requested edge and shares its midpoint across notes", () => {
+    const measured: string[] = [];
+    const edges = ["r1", "other"].map((id) => ({
+      id,
+      get from() {
+        measured.push(id);
+        return "hero";
+      },
+      to: "notes",
+    }));
+    const targets = targetLookup({ ...board, edges });
+    expect(targets({ kind: "shape", id: "r1" })).toEqual(expectedBounds[1]);
+    expect(measured).toEqual([]);
+    const edge = { kind: "edge", id: "r1" } as const;
+    expect(targets(edge)).toEqual(expectedBounds[3]);
+    expect(targets(edge)).toEqual(expectedBounds[3]);
+    expect(measured).toEqual(["r1"]);
+  });
+
   it("bounds every pinnable object kind and nothing that is gone", () => {
     expect(refs.map((ref) => targetBoundsOf(board, ref))).toEqual(expectedBounds);
     expect(targetBoundsOf(board, { kind: "shape", id: "nope" })).toBeNull();

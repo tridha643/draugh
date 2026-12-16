@@ -111,8 +111,8 @@ The server sends its usage instructions on `initialize`, so MCP agents need no p
 claude mcp add draugh -- draugh mcp
 ```
 
-The stdio bridge opens the `.board/` store in its own process as `local@mcp`, so a separate `draugh serve`
-does not broadcast its writes to open browsers. Prefer HTTP whenever a server is running.
+For live updates, use the same Postgres database and absolute `DESK_BOARD_DIR` as `draugh serve`.
+Set `DRAUGH_URL` and `DRAUGH_TOKEN` to forward calls to the server.
 
 ## Plain HTTP
 

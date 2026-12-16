@@ -5,8 +5,6 @@ import { Icon } from "./icons";
 import { useOriginToward } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
 
-export { ALL_PINS, CORE_PINS, PIN_IDS, type OverflowAction, type PinSpec } from "../engine/dockPins";
-
 const SECTIONS: readonly { readonly title: string; readonly pins: readonly PinSpec[] }[] = [
   { title: "Tools", pins: TOOL_PINS },
   { title: "Insert", pins: INSERT_PINS },

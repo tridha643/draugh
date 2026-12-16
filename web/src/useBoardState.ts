@@ -3,7 +3,7 @@ import {
   applyEvent,
   canvasKey,
   CARD_EVENTS,
-  changedEdgeTargets,
+  changedIncomingEdges,
   DeskClient,
   focusTargetOf,
   isAgentEvent,
@@ -334,7 +334,7 @@ export function useBoardState(
     setHistory(n);
     syncFrames(h.present, n.present);
     // Edge edits commit their own PATCH; undo / redo re-sends the inbound edges of every target card it touched.
-    for (const to of changedEdgeTargets(h.present, n.present)) void client.patchIncomingEdges(to, n.present.edges);
+    for (const [to, edges] of changedIncomingEdges(h.present, n.present)) void client.patchIncomingEdges(to, edges);
   }, [client, setHistory, syncFrames]);
 
   /** Cards deleted moments ago: off every snapshot and hidden from server merges until the undo window closes. */

@@ -31,6 +31,7 @@ import {
   saveRevision,
   putIdempotencyEntry,
   type BoardFile,
+  type IdempotencyFile,
   type StoredCard,
 } from "./records.ts";
 
@@ -63,6 +64,12 @@ const detach = (before: BoardFile, after: BoardFile): BoardFile => {
   return { ...after, marks: after.marks.map((m) => freed.get(m.id) ?? m) };
 };
 
+interface Replay {
+  retries: IdempotencyFile;
+  slot: string;
+  fingerprint: string;
+}
+
 interface Row {
   head: string | null;
   state: string;
@@ -71,14 +78,23 @@ interface Row {
 const transaction = (tx: Sql, key: string, row: Row) => {
   const board = decodeBoardFile(row.state);
   const seq = board.seq + 1;
-  const save = async (next: BoardFile, head = row.head) => {
-    await tx`update draugh_boards set state=${JSON.stringify(next)},seq=${next.seq},head=${head} where board=${key}`;
+  const save = async (next: BoardFile, head = row.head, retries?: IdempotencyFile) => {
+    const replay = retries ? tx`, retries=${JSON.stringify(retries)}` : tx``;
+    await tx`update draugh_boards set state=${JSON.stringify(next)},seq=${next.seq},head=${head}${replay} where board=${key}`;
   };
-  const commit = async (changes: Partial<BoardFile>, message: string, author: InstanceId, card?: StoredCard) => {
+  const commit = async (
+    changes: Partial<BoardFile>,
+    message: string,
+    author: InstanceId,
+    write?: Replay & { card: StoredCard },
+  ) => {
     const next = detach(board, { ...board, ...changes, seq });
     const sha = randomBytes(20).toString("hex");
-    await saveRevision(tx, key, next, sha, author, message, new Date().toISOString(), card);
-    await save(next, sha);
+    await saveRevision(tx, key, next, sha, author, message, new Date().toISOString(), write?.card);
+    const retries =
+      write &&
+      putIdempotencyEntry(write.retries, write.slot, { fingerprint: write.fingerprint, sha, card: write.card });
+    await save(next, sha, retries);
     return sha;
   };
   return { tx, key, board, seq, commit, save, retries: row.retries };
@@ -88,9 +104,8 @@ type Mutation = ReturnType<typeof transaction>;
 const revisionFrame = (input: CommitCardInput, current?: StoredCard) =>
   input.frame ?? current?.frame ?? input.placement ?? resolveFrame(input.kind, input.content, undefined);
 
-const createRevision = ({ board, seq }: Mutation, input: CommitCardInput): StoredCard => {
+const createRevision = (seq: number, input: CommitCardInput, current?: StoredCard): StoredCard => {
   const { id, kind, content, title, author } = input;
-  const current = findCard(board, id);
   const kits = resolveCardKits(kind, input.kits, current?.kits);
   const meta = resolveCardMeta(kind, input.meta, current?.meta);
   return {
@@ -108,26 +123,25 @@ const createRevision = ({ board, seq }: Mutation, input: CommitCardInput): Store
   };
 };
 
-const writeCard = async (m: Mutation, input: CommitCardInput, slot: string, fingerprint: string) => {
+const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) => {
   const { key, board, tx } = m;
-  const currentBaseVersion = findCard(board, input.id)?.baseVersion ?? null;
+  const current = findCard(board, input.id);
+  const currentBaseVersion = current?.baseVersion ?? null;
   if (currentBaseVersion !== input.baseVersion) {
     return new ConflictError({
       message: input.baseVersion === null ? "card already exists" : "stale baseVersion",
       currentBaseVersion,
     });
   }
-  const card = createRevision(m, input);
+  const card = createRevision(m.seq, input, current);
   const edges = replaceIncomingEdges(board.edges, card.id, input.edges);
   await saveBody(tx, key, card.baseVersion, input.content);
-  const sha = await m.commit(
+  await m.commit(
     { cards: upsert(board, card), edges },
     input.message.replace(/\s+/g, " ").trim() || "update",
     input.author,
-    card,
+    { ...replay, card },
   );
-  const retries = putIdempotencyEntry(decodeRetries(m.retries), slot, { fingerprint, sha, card });
-  await tx`update draugh_boards set retries=${JSON.stringify(retries)} where board=${key}`;
   return { ...card, content: input.content };
 };
 
@@ -136,12 +150,13 @@ const withReplay = async <A>(
   author: InstanceId,
   idempotencyKey: string,
   payload: unknown,
-  fresh: (slot: string, fingerprint: string) => Promise<A>,
+  fresh: (replay: Replay) => Promise<A>,
 ) => {
   const slot = `${author}\u0000${idempotencyKey}`;
   const fingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
-  const prior = decodeRetries(m.retries)[slot];
-  if (!prior) return fresh(slot, fingerprint);
+  const retries = decodeRetries(m.retries);
+  const prior = retries[slot];
+  if (!prior) return fresh({ retries, slot, fingerprint });
   if (prior.fingerprint !== fingerprint)
     return new ConflictError({
       message: "Idempotency-Key reused with a different payload",
@@ -190,7 +205,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         head: row.head,
         seq: state.seq,
         palette: state.palette,
-        cards: await loadCards(sql, key, state.cards),
+        cards: await loadCards(sql, key, state.cards, prior),
         marks: state.marks,
         edges: state.edges,
         agentPrimitives: state.agentPrimitives ?? [],
@@ -214,13 +229,13 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
     commitCard: (input, eventOf) =>
       mutate((m) => {
         const { author, idempotencyKey, placement: _placement, ...payload } = input;
-        return withReplay(m, author, idempotencyKey, ["commit", payload], (slot, fp) => writeCard(m, input, slot, fp));
+        return withReplay(m, author, idempotencyKey, ["commit", payload], (replay) => writeCard(m, input, replay));
       }, eventOf).pipe(Effect.flatMap(resolveConflict)),
     revertCard: ({ cardId, targetSha, author, idempotencyKey }, eventOf) =>
       mutate(async (m) => {
         const current = findCard(m.board, cardId);
         if (!current) return null;
-        return withReplay(m, author, idempotencyKey, ["revert", cardId, targetSha], async (slot, fp) => {
+        return withReplay(m, author, idempotencyKey, ["revert", cardId, targetSha], async (replay) => {
           const content = await contentAt(m.tx, key, current, targetSha);
           if (content === null) return null;
           return writeCard(
@@ -234,8 +249,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
               idempotencyKey,
               message: `revert ${cardId} to ${targetSha}`,
             },
-            slot,
-            fp,
+            replay,
           );
         });
       }, eventOf).pipe(Effect.flatMap(resolveConflict)),

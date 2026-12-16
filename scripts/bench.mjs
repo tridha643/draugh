@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { Effect } from "effect";
+import { startKyber } from "./kyber.mjs";
 import { connectDatabase } from "../src/adapters/kyber/database.ts";
 import { makeBoardStore } from "../src/adapters/kyber/store.ts";
 import { renderSandboxDocument } from "../src/adapters/http/sandbox.ts";
@@ -61,12 +62,11 @@ const cardInput = (i) => ({
   idempotencyKey: `k${i}`,
 });
 
-let sql;
-const openStore = (dir) => Effect.runPromise(makeBoardStore(sql, dir));
+const openStore = (sql, dir) => Effect.runPromise(makeBoardStore(sql, dir));
 
-const benchOpens = async (root) => {
+const benchOpens = async (sql, root) => {
   const opens = [];
-  for (let i = 0; i < OPS; i += 1) opens.push(await timeAsync(() => openStore(join(root, `fresh-${i}`))));
+  for (let i = 0; i < OPS; i += 1) opens.push(await timeAsync(() => openStore(sql, join(root, `fresh-${i}`))));
   return median(opens);
 };
 
@@ -75,8 +75,8 @@ const nextInput = async (store, i) => {
   return { ...cardInput(i), baseVersion: current?.baseVersion ?? null };
 };
 
-const benchCommits = async (dir) => {
-  const store = await openStore(dir);
+const benchCommits = async (sql, dir) => {
+  const store = await openStore(sql, dir);
   const commits = [];
   for (let i = 0; i < OPS; i += 1) {
     const input = await nextInput(store, i);
@@ -85,11 +85,11 @@ const benchCommits = async (dir) => {
   return median(commits);
 };
 
-const benchBoardStore = () =>
+const benchBoardStore = (sql) =>
   withTempDir(async (root) => {
-    const open = await benchOpens(root);
-    const commit = await benchCommits(join(root, "hot"));
-    const reopen = await timeAsync(() => openStore(join(root, "hot")));
+    const open = await benchOpens(sql, root);
+    const commit = await benchCommits(sql, join(root, "hot"));
+    const reopen = await timeAsync(() => openStore(sql, join(root, "hot")));
     return {
       "open fresh (ms/op)": round(open),
       "reopen existing (ms)": round(reopen),
@@ -124,11 +124,18 @@ for (const [name, command] of Object.entries(COMMANDS)) {
   if (wants(name)) report.commands[name] = timeCommand(command);
 }
 if (wants("kyber")) {
-  sql = await connectDatabase(process.env.DESK_DATABASE_URL);
+  // Temporary directories isolate board keys, but their rows outlive the directories.
+  const db = await startKyber(true);
+  let sql;
   try {
-    report.boardStore = await benchBoardStore();
+    sql = await connectDatabase(db.url);
+    report.boardStore = await benchBoardStore(sql);
   } finally {
-    await sql.end();
+    try {
+      await sql?.end();
+    } finally {
+      db.stop();
+    }
   }
 }
 if (wants("sandbox")) report.renderSandboxDocument = await benchSandbox();

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MinimapHandle } from "../components/Minimap";
+import { prefersReducedMotion } from "../components/motion";
 import { cardSandboxOrigin, sandboxOrigin } from "../engine/boardSync";
 import { findTrustedSourceFrame, parseBridgeMessage } from "../engine/bridge";
 import {
@@ -46,7 +47,6 @@ import {
   boardBounds,
   CAMERA_SAVE_MS,
   CAMERA_SETTLE_MS,
-  prefersReducedMotion,
   SIDEBAR_INSET_PX,
 } from "./canvasHelpers";
 import type { Gesture } from "./gestureTypes";

@@ -125,8 +125,7 @@ const installMoveBefore = () => {
 
 describe("DeepDiveModal", () => {
   it("borrows the card's live iframe without mounting a throwaway fallback iframe", async () => {
-    const happyWindow = window as unknown as { happyDOM?: { settings?: { disableIframePageLoading?: boolean } } };
-    if (happyWindow.happyDOM?.settings) happyWindow.happyDOM.settings.disableIframePageLoading = true;
+    quietIframes();
     installMoveBefore();
     const client = fakeClient();
     const cardHost = mountEl();
@@ -204,8 +203,7 @@ describe("DeepDiveModal", () => {
   });
 
   it("mounts a fallback iframe when moveBefore is unavailable", () => {
-    const happyWindow = window as unknown as { happyDOM?: { settings?: { disableIframePageLoading?: boolean } } };
-    if (happyWindow.happyDOM?.settings) happyWindow.happyDOM.settings.disableIframePageLoading = true;
+    quietIframes();
     delete (Element.prototype as { moveBefore?: unknown }).moveBefore;
     const client = fakeClient();
     const modalHost = mountEl();
