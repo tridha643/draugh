@@ -1,6 +1,6 @@
 import { isObj } from "./loose";
 
-/** One board snapshot (a git commit) in the Activity drawer, newest first from `GET /v1/board/history`. */
+/** One board snapshot in the Activity drawer, newest first from `GET /v1/board/history`. */
 export interface BoardSnapshot {
   readonly sha: string;
   readonly shortSha: string;

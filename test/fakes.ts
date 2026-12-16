@@ -47,7 +47,7 @@ import {
 import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../src/ports/errors.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
-import { GitBoardStore, type CommitCardInput, type GitBoardStoreShape } from "../src/ports/git-store.ts";
+import { BoardStore, type CommitCardInput, type BoardStoreShape } from "../src/ports/board-store.ts";
 import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
 import { WorkspaceStore, type BoardPorts, type WorkspaceStoreShape } from "../src/ports/workspace.ts";
 import {
@@ -137,8 +137,8 @@ interface GitState {
 }
 
 export interface FakeGitStore {
-  readonly layer: Layer.Layer<GitBoardStore>;
-  readonly shape: GitBoardStoreShape;
+  readonly layer: Layer.Layer<BoardStore>;
+  readonly shape: BoardStoreShape;
 }
 
 const commitRevision = (state: GitState, card: CardRecord, message: string): CardRecord => {
@@ -228,7 +228,7 @@ const sceneOf = (state: GitState): TargetScene => ({
   agentPrimitives: state.agentPrimitives,
 });
 
-/** Runs `mutate`, then frees every mark pinned to an object it removed, as the git store's commit does. */
+/** Runs `mutate`, then frees every mark pinned to an object it removed, as the board store's commit does. */
 const detaching = <A>(state: GitState, mutate: () => A): A => {
   const before = sceneOf(state);
   const out = mutate();
@@ -248,7 +248,7 @@ const toCardRevision = (rev: StoredRevision): CardRevision => ({
   at: rev.card.updatedAt,
 });
 
-type FakeSnapshot = Effect.Success<ReturnType<GitBoardStoreShape["snapshot"]>>;
+type FakeSnapshot = Effect.Success<ReturnType<BoardStoreShape["snapshot"]>>;
 
 const sameItems = <T>(a: ReadonlyArray<T>, b: ReadonlyArray<T>): boolean =>
   a.length === b.length && a.every((item, i) => item === b[i]);
@@ -285,7 +285,7 @@ const memoSnapshot = (state: GitState): (() => FakeSnapshot) => {
   };
 };
 
-const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): GitBoardStoreShape => ({
+const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardStoreShape => ({
   snapshot: () => Effect.sync(snapshot),
   getCard: (id) => Effect.sync(() => state.cards.get(id) ?? null),
   commitCard: (input) =>
@@ -452,7 +452,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): GitBoard
 });
 
 /** In-memory git board: sha256 baseVersion preconditions, per-author idempotency, revisions, and seq. */
-export const makeFakeGitStore = (
+export const makeFakeBoardStore = (
   seed: {
     readonly cards?: ReadonlyArray<CardRecord>;
     readonly marks?: ReadonlyArray<MarkRecord>;
@@ -483,7 +483,7 @@ export const makeFakeGitStore = (
   };
   for (const card of cards) commitRevision(state, card, `seed ${card.id}`);
   const shape = makeGitShape(state);
-  return { layer: Layer.succeed(GitBoardStore, shape), shape };
+  return { layer: Layer.succeed(BoardStore, shape), shape };
 };
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -804,7 +804,7 @@ export interface FakeWorkspaceStore {
   readonly dropped: string[];
 }
 
-/** In-memory registry plus in-memory per-board git stores and buses. */
+/** In-memory registry plus in-memory per-board board stores and buses. */
 export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FIXED_NOW)): FakeWorkspaceStore => {
   let registry = seed;
   const boards = new Map<string, BoardPorts>();
@@ -820,7 +820,7 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
     openBoard: (id, defaultPalette) =>
       Effect.gen(function* () {
         const ports = boards.get(id) ?? {
-          store: makeFakeGitStore(defaultPalette === undefined ? {} : { palette: defaultPalette }).shape,
+          store: makeFakeBoardStore(defaultPalette === undefined ? {} : { palette: defaultPalette }).shape,
           bus: makeFakeEventBus().shape,
         };
         boards.set(id, ports);

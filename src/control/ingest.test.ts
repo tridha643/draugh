@@ -6,7 +6,7 @@ import {
   makeCard,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeMark,
   makeXPostSnapshot,
@@ -15,7 +15,7 @@ import {
 import type { Caller } from "../domain/api.ts";
 import { baseVersionOf, type CanvasFrame, type CardRecord } from "../domain/board.ts";
 import { CaptureService } from "../ports/capture.ts";
-import { GitBoardStore, type CommitCardInput } from "../ports/git-store.ts";
+import { BoardStore, type CommitCardInput } from "../ports/board-store.ts";
 import type { XPostSnapshot } from "../ports/hydrator.ts";
 import { ingestXPosts, placeNewCard } from "./ingest.ts";
 
@@ -28,13 +28,13 @@ interface HarnessOptions {
 }
 
 const harness = (posts: ReadonlyArray<XPostSnapshot>, opts: HarnessOptions = {}) => {
-  const git = makeFakeGitStore({
+  const git = makeFakeBoardStore({
     cards: opts.cards ?? [],
     canvasFrames: opts.canvasFrames ?? [],
     marks: [makeMark("m1", { seq: 1 })],
   });
   const commits: CommitCardInput[] = [];
-  const recordingGit = Layer.succeed(GitBoardStore, {
+  const recordingGit = Layer.succeed(BoardStore, {
     ...git.shape,
     commitCard: (input) => {
       commits.push(input);

@@ -4,7 +4,7 @@ interface Identified {
   readonly id: string;
 }
 
-/** Every canvas object a mark can pin to, as a board snapshot or a stored `board.json` holds them. */
+/** Every canvas object a mark can pin to, as held in the board state. */
 export interface TargetScene {
   readonly cards: ReadonlyArray<Identified>;
   readonly edges: ReadonlyArray<{ readonly from: string; readonly to: string }>;

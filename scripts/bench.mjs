@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { Effect } from "effect";
-import { makeGitBoardStore } from "../src/adapters/git/store.ts";
+import { connectDatabase } from "../src/adapters/kyber/database.ts";
+import { makeBoardStore } from "../src/adapters/kyber/store.ts";
 import { renderSandboxDocument } from "../src/adapters/http/sandbox.ts";
 
 const COMMANDS = {
@@ -60,7 +61,8 @@ const cardInput = (i) => ({
   idempotencyKey: `k${i}`,
 });
 
-const openStore = (dir) => Effect.runPromise(makeGitBoardStore(dir));
+let sql;
+const openStore = (dir) => Effect.runPromise(makeBoardStore(sql, dir));
 
 const benchOpens = async (root) => {
   const opens = [];
@@ -83,7 +85,7 @@ const benchCommits = async (dir) => {
   return median(commits);
 };
 
-const benchGitStore = () =>
+const benchBoardStore = () =>
   withTempDir(async (root) => {
     const open = await benchOpens(root);
     const commit = await benchCommits(join(root, "hot"));
@@ -117,10 +119,17 @@ const benchSandbox = async () => {
 const selected = new Set(process.argv.slice(2));
 const wants = (name) => selected.size === 0 || selected.has(name);
 
-const report = { commands: {}, gitBoardStore: undefined, renderSandboxDocument: undefined };
+const report = { commands: {}, boardStore: undefined, renderSandboxDocument: undefined };
 for (const [name, command] of Object.entries(COMMANDS)) {
   if (wants(name)) report.commands[name] = timeCommand(command);
 }
-if (wants("git")) report.gitBoardStore = await benchGitStore();
+if (wants("kyber")) {
+  sql = await connectDatabase(process.env.DESK_DATABASE_URL);
+  try {
+    report.boardStore = await benchBoardStore();
+  } finally {
+    await sql.end();
+  }
+}
 if (wants("sandbox")) report.renderSandboxDocument = await benchSandbox();
 console.log(JSON.stringify(report, null, 2));

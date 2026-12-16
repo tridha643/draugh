@@ -4,7 +4,7 @@ import { baseVersionOf } from "../src/domain/board.ts";
 import { AuthStore } from "../src/ports/auth.ts";
 import { CaptureService } from "../src/ports/capture.ts";
 import { EventBus } from "../src/ports/events.ts";
-import { GitBoardStore, type CommitCardInput } from "../src/ports/git-store.ts";
+import { BoardStore, type CommitCardInput } from "../src/ports/board-store.ts";
 import { XHydrator } from "../src/ports/hydrator.ts";
 import {
   FIXED_NOW,
@@ -18,7 +18,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeMark,
   makeXPostSnapshot,
@@ -49,10 +49,10 @@ describe("test/fakes", () => {
     expect([...agentCaller.scopes]).toEqual(["read", "write"]);
   });
 
-  it("git store enforces baseVersion preconditions and versions every commit", async () => {
-    const git = makeFakeGitStore();
+  it("board store enforces baseVersion preconditions and versions every commit", async () => {
+    const git = makeFakeBoardStore();
     const program = Effect.gen(function* () {
-      const store = yield* GitBoardStore;
+      const store = yield* BoardStore;
       const v1 = yield* store.commitCard(commitInput());
       const replay = yield* store.commitCard(commitInput());
       const stale = yield* Effect.exit(store.commitCard(commitInput({ idempotencyKey: "k2" })));
@@ -78,9 +78,9 @@ describe("test/fakes", () => {
     expect(await Effect.runPromise(git.shape.history(cid("hero"), 1))).toHaveLength(1);
   });
 
-  it("git store places, reverts, and tracks marks, palette, and seq", async () => {
+  it("board store places, reverts, and tracks marks, palette, and seq", async () => {
     const seeded = makeCard("notes", { seq: 4 });
-    const git = makeFakeGitStore({ cards: [seeded], marks: [makeMark("m1", { seq: 5 })] });
+    const git = makeFakeBoardStore({ cards: [seeded], marks: [makeMark("m1", { seq: 5 })] });
     const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
     const placed = await run(

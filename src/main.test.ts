@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import postgres from "postgres";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { humanCaller, makeCard, makeEvent, makeMark, mid, pid } from "../test/fakes.ts";
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
+import { seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board.ts";
 import { parseCliArgs, shellQuote, start } from "./main.ts";
 
@@ -26,7 +29,12 @@ const tempDir = (): string => mkdtempSync(join(tmpdir(), "desk-main-"));
 /** A fresh board dir per CLI; every `run` reuses it, as separate `desk` invocations would. */
 const makeCli = (extraEnv: Record<string, string> = {}) => {
   const root = tempDir();
-  const env = { DESK_BOARD_DIR: join(root, "board"), DESK_X_PROFILE_DIR: "", ...extraEnv };
+  const env = {
+    DESK_DATABASE_URL: process.env["DRAUGH_TEST_DATABASE_URL"]!,
+    DESK_BOARD_DIR: join(root, "board"),
+    DESK_X_PROFILE_DIR: "",
+    ...extraEnv,
+  };
   const run = async (argv: ReadonlyArray<string>, overrides: Parameters<typeof start>[1] = {}): Promise<Run> => {
     const out: Array<string> = [];
     const err: Array<string> = [];
@@ -116,6 +124,47 @@ describe("main start", () => {
     expect(unknown.code).toBe(1);
     expect(unknown.out).toContain("watch [--since seq] [--compact|--marks]");
     expect(unknown.out).toContain("setup [--url <draugh-url>]");
+  });
+
+  it("migrates even settled boards once and fails closed without the specified database", async () => {
+    const cli = makeCli();
+    const dir = join(cli.env.DESK_BOARD_DIR, "boards", "older");
+    mkdirSync(dir, { recursive: true });
+    const registry = seedRegistry("2026-01-01T00:00:00Z");
+    const older = { ...registry.boards[0], id: "older", settled: true };
+    writeFileSync(
+      join(cli.env.DESK_BOARD_DIR, "workspace.json"),
+      JSON.stringify({ ...registry, boards: [...registry.boards, older] }),
+    );
+    const expected = {
+      boards: [
+        { id: "main", cardCount: 0 },
+        { id: "older", cardCount: 0 },
+      ],
+    };
+    expect(JSON.parse((await cli.run(["migrate"])).out)).toEqual(expected);
+    writeFileSync(join(dir, "board.json"), "broken legacy file");
+    expect(JSON.parse((await cli.run(["migrate"])).out)).toEqual(expected);
+    const offline = await makeCli({ DESK_DATABASE_URL: "postgres://127.0.0.1:1/offline" }).run(["migrate"]);
+    expect(offline.code).toBe(1);
+    expect(offline.err).toContain("Check DESK_DATABASE_URL");
+  });
+
+  it("closes Postgres clients after both migration and initialization failure", async () => {
+    const url = new URL(process.env["DRAUGH_TEST_DATABASE_URL"]!);
+    const observer = postgres(url.href);
+    const name = randomUUID();
+    url.searchParams.set("application_name", name);
+    const sessions = () => observer`select pid from pg_stat_activity where application_name=${name}`;
+    try {
+      expect((await makeCli({ DESK_DATABASE_URL: url.href }).run(["migrate"])).code).toBe(0);
+      expect(await sessions()).toHaveLength(0);
+      url.searchParams.set("options", "-c default_transaction_read_only=on");
+      expect((await makeCli({ DESK_DATABASE_URL: url.href }).run(["migrate"])).code).toBe(1);
+      expect(await sessions()).toHaveLength(0);
+    } finally {
+      await observer.end();
+    }
   });
 
   it("test creates the welcome card once and board summarizes it", async () => {
@@ -858,11 +907,13 @@ describe("main env flags", () => {
     expect(existsSync(cli.env.DESK_BOARD_DIR)).toBe(false);
   });
 
-  it("keeps the board under DESK_BOARD_DIR", async () => {
+  it("isolates the database by DESK_BOARD_DIR without creating a repository", async () => {
     const cli = makeCli();
     mkdirSync(cli.env.DESK_BOARD_DIR, { recursive: true });
-    await cli.run(["test"]);
-    expect(existsSync(join(cli.env.DESK_BOARD_DIR, "cards"))).toBe(true);
+    expect((await cli.run(["test"])).code).toBe(0);
+    expect((await cli.run(["board"])).out).toContain("welcome");
+    expect((await makeCli().run(["board"])).out).toContain("cards (0)");
+    expect(existsSync(join(cli.env.DESK_BOARD_DIR, ".git"))).toBe(false);
   });
 });
 

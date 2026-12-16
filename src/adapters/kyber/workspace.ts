@@ -1,17 +1,21 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Layer, Schema } from "effect";
 import { WorkspaceRegistry, seedRegistry, type BoardId } from "../../domain/workspace.ts";
 import { InternalError } from "../../ports/errors.ts";
 import { WorkspaceStore, type WorkspaceStoreShape } from "../../ports/workspace.ts";
 import { makeEventBus, type HostLookup } from "../events/bus.ts";
-import { writeAtomicFile } from "../fs/atomic.ts";
-import { makeGitBoardStore } from "./store.ts";
+import type { Sql } from "postgres";
+import { boardKey } from "./database.ts";
+import { eventLog } from "./events.ts";
+import { readContainedText } from "./import.ts";
+import { makeBoardStore } from "./store.ts";
 
 const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceRegistry));
 
 interface WorkspaceStoreOptions {
+  readonly sql: Sql;
   /** The main board's directory (`.board/`); other boards live under `<boardDir>/boards/<id>/`. */
   readonly boardDir: string;
   readonly fetchImpl: typeof fetch;
@@ -23,35 +27,42 @@ interface WorkspaceStoreOptions {
   readonly lookupIp?: HostLookup;
 }
 
-const writeRegistry = async (path: string, registry: WorkspaceRegistry): Promise<void> =>
-  writeAtomicFile(path, `${JSON.stringify(registry, null, 2)}\n`);
-
-const readOrSeed = async (boardDir: string, path: string): Promise<WorkspaceRegistry> => {
-  if (existsSync(path)) return decodeRegistry(await readFile(path, "utf8"));
-  const seeded = seedRegistry(new Date().toISOString());
-  await mkdir(boardDir, { recursive: true });
-  await writeRegistry(path, seeded);
-  return seeded;
-};
-
 export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreShape => {
+  const { sql } = opts;
+  const key = boardKey(opts.boardDir);
   const path = join(opts.boardDir, "workspace.json");
   const dirOf = (id: BoardId): string => join(opts.boardDir, "boards", id);
   return {
     read: () =>
       Effect.tryPromise({
-        try: () => readOrSeed(opts.boardDir, path),
-        catch: (cause) => new InternalError({ message: "cannot read workspace.json", cause }),
+        try: async () => {
+          const [row] = await sql<
+            { registry: string }[]
+          >`select registry from draugh_workspaces where workspace=${key}`;
+          if (row) return decodeRegistry(row.registry);
+          const registry = existsSync(path)
+            ? decodeRegistry(await readContainedText(opts.boardDir, path))
+            : seedRegistry(new Date().toISOString());
+          const [saved] = await sql<
+            { registry: string }[]
+          >`insert into draugh_workspaces(workspace,registry) values(${key},${JSON.stringify(registry)})
+           on conflict(workspace) do update set workspace=excluded.workspace returning registry`;
+          return decodeRegistry(saved?.registry);
+        },
+        catch: (cause) => new InternalError({ message: "cannot read workspace registry", cause }),
       }),
     write: (registry) =>
       Effect.tryPromise({
-        try: () => writeRegistry(path, registry),
-        catch: (cause) => new InternalError({ message: "cannot write workspace.json", cause }),
+        try: async () => {
+          await sql`insert into draugh_workspaces(workspace,registry) values(${key},${JSON.stringify(registry)}) on conflict(workspace) do update set registry=excluded.registry`;
+        },
+        catch: (cause) => new InternalError({ message: "cannot write workspace registry", cause }),
       }),
     openBoard: (id, defaultPalette) =>
       Effect.all({
-        store: makeGitBoardStore(dirOf(id), defaultPalette),
+        store: makeBoardStore(sql, dirOf(id), defaultPalette),
         bus: makeEventBus({
+          eventLog: eventLog(sql, dirOf(id)),
           boardDir: dirOf(id),
           fetchImpl: opts.fetchImpl,
           boardId: id,
@@ -62,7 +73,10 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
       }),
     dropBoard: (id) =>
       Effect.tryPromise({
-        try: () => rm(dirOf(id), { recursive: true, force: true }),
+        try: async () => {
+          await rm(dirOf(id), { recursive: true, force: true });
+          await sql`delete from draugh_boards where board=${boardKey(dirOf(id))}`;
+        },
         catch: (cause) => new InternalError({ message: `cannot remove board ${id}`, cause }),
       }),
   };

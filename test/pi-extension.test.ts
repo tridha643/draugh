@@ -23,7 +23,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   makeXPostSnapshot,
@@ -50,7 +50,7 @@ const tempDir = (): string => mkdtempSync(join(tmpdir(), "draugh-pi-"));
 const startDraugh = async () => {
   const assetsDir = tempDir();
   const layer = Layer.mergeAll(
-    makeFakeGitStore({ cards: [], marks: [] }).layer,
+    makeFakeBoardStore({ cards: [], marks: [] }).layer,
     makeFakeCapture().layer,
     makeFakeEventBus().layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,

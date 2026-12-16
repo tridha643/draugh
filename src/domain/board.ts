@@ -119,7 +119,7 @@ const INSTANCE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,31}@[a-z0-9][a-z0-9._-]{0,63}$/;
 const TWEET_ID_RE = /^\d{1,25}$/;
 const BASE_VERSION_RE = /^sha256:[0-9a-f]{64}$/;
 
-/** Card file stem: `.board/cards/<id>.<ext>`. */
+/** Board-local identifier for a card. */
 export const CardId = Schema.String.pipe(Schema.check(Schema.isPattern(CARD_ID_RE)), Schema.brand("CardId"));
 export type CardId = typeof CardId.Type;
 
@@ -580,7 +580,7 @@ export const CanvasText = Schema.Struct({
   ...TextStyleFields,
 });
 
-/** Human canvas shape drawn in the web UI; stored verbatim in `board.json` so it survives reloads. */
+/** Human canvas shape drawn in the web UI; stored in the board state so it survives reloads. */
 export const CanvasShape = Schema.Union([CanvasStroke, CanvasRough, CanvasText]);
 export type CanvasShape = typeof CanvasShape.Type;
 
@@ -691,5 +691,5 @@ export const forkCardId = (source: CardId, author: InstanceId, idempotencyKey: s
   return Schema.decodeSync(CardId)(`${stem}-${hash}`);
 };
 
-/** File extension for `.board/cards/<id>.<ext>`; image cards store asset metadata, and trace cards a `TraceDocument`. */
+/** Legacy import extension for `.board/cards/<id>.<ext>`; image cards store asset metadata, and trace cards a `TraceDocument`. */
 export const cardExtensionForKind = (kind: CardKind): string => CARD_EXTENSIONS[kind];

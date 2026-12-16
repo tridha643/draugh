@@ -278,7 +278,7 @@ export class DeskClient {
     return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", body, undefined, true);
   }
 
-  /** A settled auto-fit height: the server writes `board.json` without a git commit, so Activity stays quiet. */
+  /** A settled auto-fit height: the server updates the current height without creating a revision, so Activity stays quiet. */
   patchAutoFitHeight(cardId: string, height: number, keepalive = false): Promise<unknown> {
     return this.send(
       `/v1/cards/${encodeURIComponent(cardId)}/frame`,

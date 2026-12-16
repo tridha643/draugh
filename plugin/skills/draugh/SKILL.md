@@ -56,7 +56,7 @@ hardcode colors. Opt into `kits: ["issues"]` (trees, badges, status boards) or `
 
 ## Concurrency
 
-Every card write is a git commit guarded by `baseVersion`.
+Every card write creates a Postgres revision guarded by `baseVersion`.
 
 - **Create:** `baseVersion: null`. The write fails if the card already exists.
 - **Update:** the `baseVersion` from `read_card`, `board_snapshot`, or your last write response.

@@ -1,12 +1,21 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { boardKey } from "./database.ts";
 import { describe, expect, it } from "vitest";
 import { cid, mid } from "../../../test/fakes.ts";
-import { agent, human, withTempBoard, run, open, gitLog, input, markDraft, errorOf } from "../../../test/git-store.ts";
+import {
+  agent,
+  human,
+  withTempBoard,
+  run,
+  open,
+  messages,
+  sql,
+  input,
+  markDraft,
+  errorOf,
+} from "../../../test/board-store.ts";
 
-describe("adapters/git/store history", () => {
-  it("deletes a card: removes its file, card, and every touching edge in one commit, then survives reload", () =>
+describe("adapters/kyber/store history", () => {
+  it("deletes a card: removes the card, and every touching edge in one commit, then survives reload", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       await run(store.commitCard(input()));
@@ -28,11 +37,7 @@ describe("adapters/git/store history", () => {
       expect(await run(store.history(cid("notes"), 5))).toHaveLength(1);
 
       expect(await run(store.deleteCard(cid("notes"), human))).toEqual({ deleted: true, seq: 6 });
-      expect(existsSync(join(dir, "cards/notes.md"))).toBe(false);
-      expect(execFileSync("git", ["-C", dir, "log", "-1", "--format=%s%n%an"], { encoding: "utf8" })).toBe(
-        "delete notes\ntri@mac\n",
-      );
-      expect(execFileSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" })).toBe("");
+      expect((await run(store.boardHistory(1)))[0]).toMatchObject({ message: "delete notes", author: human });
       const snap = await run(store.snapshot());
       expect(snap.seq).toBe(6);
       expect(snap.cards.map((c) => c.id).toSorted()).toEqual(["other", "welcome"]);
@@ -96,10 +101,9 @@ describe("adapters/git/store history", () => {
       expect(await run(store.revertCard({ ...revertInput, targetSha: "deadbeef", idempotencyKey: "r2" }))).toBeNull();
       expect(await run(store.revertCard({ ...revertInput, cardId: cid("ghost"), idempotencyKey: "r3" }))).toBeNull();
     }));
-  it("lists board snapshots newest first, marks HEAD, and skips commits without an instance author", () =>
+  it("lists board snapshots newest first, marks HEAD, and respects limits", () =>
     withTempBoard(async (dir) => {
       expect(await run((await open(dir)).boardHistory(40))).toEqual([]);
-      execFileSync("git", ["-C", dir, "commit", "-q", "--allow-empty", "-m", "manual"]);
       const store = await open(dir);
       await run(store.commitCard(input()));
       await run(store.setHumanCanvas([], [], human));
@@ -136,11 +140,7 @@ describe("adapters/git/store history", () => {
       expect(snap.cards.map((c) => [c.id, c.kind, c.content])).toEqual([["welcome", "html", "<main>v1</main>"]]);
       expect(await run(store.getCard(cid("welcome")))).toMatchObject({ kind: "html", content: "<main>v1</main>" });
       expect(await run(store.getMark(mid("m1")))).toMatchObject({ id: "m1" });
-      expect(readFileSync(join(dir, "cards/welcome.html"), "utf8")).toBe("<main>v1</main>");
-      expect(existsSync(join(dir, "cards/welcome.md"))).toBe(false);
-      expect(existsSync(join(dir, "cards/other.html"))).toBe(false);
-      expect(execFileSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" })).toBe("");
-      expect(gitLog(dir, "board.json")[0]).toBe(`restore snapshot ${target.slice(0, 7)}`);
+      expect((await messages(dir))[0]).toBe(`restore snapshot ${target.slice(0, 7)}`);
       expect(await run(store.nextMarkId())).toBe("m3");
       expect(await run((await open(dir)).snapshot())).toMatchObject({ seq: 6, cards: [{ id: "welcome" }] });
 
@@ -165,35 +165,29 @@ describe("adapters/git/store history", () => {
             store.revertCard({ cardId: cid("welcome"), targetSha: "--help", author: agent, idempotencyKey: "opt" }),
           ),
         ).toBeNull();
-        const dangling = execFileSync("git", ["-C", dir, "commit-tree", "HEAD^{tree}", "-m", "dangling"], {
-          encoding: "utf8",
-        }).trim();
-        expect(await run(store.restoreBoard(dangling, human))).toBeNull();
-        writeFileSync(join(dir, "board.json"), "{}");
-        execFileSync("git", ["-C", dir, "commit", "-q", "-am", "corrupt"]);
-        const corrupt = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-        expect(await errorOf(store.restoreBoard(corrupt, human))).toMatchObject({
-          _tag: "InternalError",
-          message: "cannot decode board.json",
-        });
+        const head = (await run(store.snapshot())).head!;
+        expect(await run(empty.restoreBoard(head, human))).toBeNull();
+        await sql`update draugh_history set state='{}' where board=${boardKey(dir)}`;
+        expect(await errorOf(store.restoreBoard(head, human))).toMatchObject({ _tag: "InternalError" });
       }),
     ));
-  it("leaves an unchanged card body alone on disk when only the title changes", () =>
+  it("keeps the same body on rename and the previous kind in earlier snapshots", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const v1 = await run(store.commitCard(input()));
-      writeFileSync(join(dir, "cards/welcome.html"), "local edit");
-      await run(store.commitCard(input({ title: "Renamed", baseVersion: v1.baseVersion, idempotencyKey: "k2" })));
-      expect(readFileSync(join(dir, "cards/welcome.html"), "utf8")).toBe("local edit");
-    }));
-  it("moves the file when a card changes kind", () =>
-    withTempBoard(async (dir) => {
-      const store = await open(dir);
-      const v1 = await run(store.commitCard(input()));
-      await run(
-        store.commitCard(input({ kind: "md", content: "# hi", baseVersion: v1.baseVersion, idempotencyKey: "k2" })),
+      const first = (await run(store.snapshot())).head!;
+      const v2 = await run(
+        store.commitCard(input({ title: "Renamed", baseVersion: v1.baseVersion, idempotencyKey: "k2" })),
       );
-      expect(readFileSync(join(dir, "cards/welcome.md"), "utf8")).toBe("# hi");
-      expect(() => readFileSync(join(dir, "cards/welcome.html"))).toThrow();
+      expect(v2.content).toBe(v1.content);
+      expect(await sql`select version from draugh_bodies where board=${boardKey(dir)}`).toHaveLength(1);
+      await run(
+        store.commitCard(input({ kind: "md", content: "# hi", baseVersion: v2.baseVersion, idempotencyKey: "k3" })),
+      );
+      expect(await run(store.getCard(v1.id))).toMatchObject({ kind: "md", content: "# hi" });
+      expect(await run(store.contentAt(v1.id, first))).toBeNull();
+      expect(await run(store.history(v1.id, 10))).toMatchObject([{ rev: 3 }]);
+      await run(store.restoreBoard(first, human));
+      expect(await run(store.getCard(v1.id))).toEqual(v1);
     }));
 });

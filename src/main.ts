@@ -18,8 +18,11 @@ import {
 } from "./adapters/daemon/launchd.ts";
 import { EventBusLayer } from "./adapters/events/bus.ts";
 import { XHydratorLayer } from "./adapters/fxtwitter/client.ts";
-import { GitBoardStoreLayer } from "./adapters/git/store.ts";
-import { WorkspaceStoreLayer } from "./adapters/git/workspace.ts";
+import type { Sql } from "postgres";
+import { connectDatabase } from "./adapters/kyber/database.ts";
+import { eventLog } from "./adapters/kyber/events.ts";
+import { BoardStoreLayer } from "./adapters/kyber/store.ts";
+import { WorkspaceStoreLayer } from "./adapters/kyber/workspace.ts";
 import { createRenderTokenCodec } from "./adapters/http/render-token.ts";
 import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
 import {
@@ -73,13 +76,14 @@ import {
   type InternalError,
 } from "./ports/errors.ts";
 import type { EventBus } from "./ports/events.ts";
-import type { GitBoardStore } from "./ports/git-store.ts";
+import type { BoardStore } from "./ports/board-store.ts";
 import type { XHydrator } from "./ports/hydrator.ts";
 import type { WorkspaceStore } from "./ports/workspace.ts";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "..");
 
 const USAGE = `Usage: draugh <command>
+  migrate                                 Import and verify all boards in Postgres
   serve [--host <ip>] [--port 4242]       HTTP API + /mcp + web UI, and the /s/:id sandbox
   mcp                                     Stdio MCP: in-process, or forwarded to --url's /mcp
   channel [--url] [--token] [--board id]  Claude Code channel: stdio MCP that pushes each Send to agent review
@@ -196,7 +200,7 @@ class DeskWorkspace extends Context.Service<DeskWorkspace, WorkspaceHandlers>()(
 
 type DeskServices =
   | AssetStore
-  | GitBoardStore
+  | BoardStore
   | AuthStore
   | XHydrator
   | EventBus
@@ -205,16 +209,16 @@ type DeskServices =
   | DeskWorkspace;
 type DeskRuntime = ManagedRuntime.ManagedRuntime<DeskServices, InternalError>;
 
-const buildDeskLayer = (env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx["held"]) =>
+const buildDeskLayer = (sql: Sql, env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx["held"]) =>
   Layer.effect(DeskWorkspace, makeWorkspaceHandlers({ getHeldConnections: () => held.count() })).pipe(
-    Layer.provideMerge(buildPortsLayer(env, fetchImpl)),
+    Layer.provideMerge(buildPortsLayer(sql, env, fetchImpl)),
   );
 
-const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) => {
+const buildPortsLayer = (sql: Sql, env: DeskEnv, fetchImpl: typeof fetch) => {
   const blockedWebhookPorts = new Set([env.port, env.sandboxPort]);
   const assetsDir = join(env.boardDir, "assets");
   return Layer.mergeAll(
-    GitBoardStoreLayer(env.boardDir),
+    BoardStoreLayer(sql, env.boardDir),
     AuthStoreLayer({
       tailscaleLogins: env.tailscaleLogins,
       tailscaleServe: env.tailscaleServe,
@@ -223,6 +227,7 @@ const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) => {
     }),
     XHydratorLayer({ fetchImpl }),
     EventBusLayer({
+      eventLog: eventLog(sql, env.boardDir),
       boardDir: env.boardDir,
       fetchImpl,
       allowedWebhookHosts: env.webhookAllowedHosts,
@@ -234,6 +239,7 @@ const buildPortsLayer = (env: DeskEnv, fetchImpl: typeof fetch) => {
       assetsDir,
     }),
     WorkspaceStoreLayer({
+      sql,
       boardDir: env.boardDir,
       fetchImpl,
       allowedWebhookHosts: env.webhookAllowedHosts,
@@ -612,6 +618,11 @@ const guide = async ({ io, handlers }: RuntimeCtx): Promise<number> => {
   return 0;
 };
 
+const migrate = async ({ io, workspace }: RuntimeCtx): Promise<number> => {
+  const { boards } = await workspace.view(CLI_CALLER);
+  return printJson(io, { boards: boards.map(({ id, cardCount }) => ({ id, cardCount })) });
+};
+
 const sendTestCard = async ({ io, handlers }: RuntimeCtx): Promise<number> =>
   printJson(io, await handlers.sendTestCard(CLI_CALLER));
 
@@ -826,12 +837,13 @@ const withRuntime =
   (command: (ctx: RuntimeCtx) => Promise<number>) =>
   async (ctx: LocalCtx): Promise<number> => {
     const held = { count: () => 0 };
-    const runtime = ManagedRuntime.make(buildDeskLayer(ctx.env, ctx.io.fetchImpl, held));
+    const sql = await connectDatabase(ctx.io.env["DESK_DATABASE_URL"]);
+    const runtime = ManagedRuntime.make(buildDeskLayer(sql, ctx.env, ctx.io.fetchImpl, held));
     try {
       const workspace = await runtime.runPromise(Effect.service(DeskWorkspace));
       return await command({ ...ctx, runtime, workspace, handlers: workspace.main, held });
     } finally {
-      await runtime.dispose();
+      await runtime.dispose().finally(() => sql.end());
     }
   };
 
@@ -926,6 +938,7 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
   ["version", version],
   ["--version", version],
   ["asset-url", assetUrl],
+  ["migrate", withRuntime(migrate)],
   ["serve", withRuntime(serve)],
   ["mcp", mcp],
   ["channel", channel],

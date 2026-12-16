@@ -9,7 +9,7 @@ import {
   makeFakeAuthStore,
   makeFakeCapture,
   makeFakeEventBus,
-  makeFakeGitStore,
+  makeFakeBoardStore,
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
@@ -26,12 +26,12 @@ import { EventBus } from "../../ports/events.ts";
 import { SERVER_INSTRUCTIONS, TOOLS, ToolError, isDeskError } from "./tools.ts";
 
 const harness = (
-  seed: Parameters<typeof makeFakeGitStore>[0] = {},
+  seed: Parameters<typeof makeFakeBoardStore>[0] = {},
   capture: Parameters<typeof makeFakeCapture>[0] = "ready",
   bus: Layer.Layer<EventBus> = makeFakeEventBus().layer,
 ) => {
   const layer = Layer.mergeAll(
-    makeFakeGitStore(seed).layer,
+    makeFakeBoardStore(seed).layer,
     makeFakeCapture(capture).layer,
     bus,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
@@ -797,7 +797,7 @@ describe("adapters/mcp/tools assets and feedback waits", () => {
     const bus = makeFakeEventBus();
     const subscriptions = { count: 0 };
     const layer = Layer.mergeAll(
-      makeFakeGitStore({ marks: [makeMark("m1", { seq: 3 })] }).layer,
+      makeFakeBoardStore({ marks: [makeMark("m1", { seq: 3 })] }).layer,
       makeFakeCapture().layer,
       Layer.succeed(EventBus, {
         ...bus.shape,

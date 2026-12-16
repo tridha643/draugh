@@ -116,7 +116,7 @@
           },
           "commitMessage": {
             "type": "string",
-            "description": "Git commit message for this revision."
+            "description": "Message for this revision."
           },
           "frame": {
             "type": "object",
@@ -257,7 +257,7 @@
           },
           "commitMessage": {
             "type": "string",
-            "description": "Git commit message."
+            "description": "Revision message."
           },
           "idempotencyKey": {
             "type": "string",

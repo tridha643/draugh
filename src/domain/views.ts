@@ -204,7 +204,7 @@ export interface CardDetailView {
   readonly meta?: CardMeta;
 }
 
-/** One board-level git commit in the Activity drawer (`GET /v1/board/history`), newest first. */
+/** One board snapshot in the Activity drawer (`GET /v1/board/history`), newest first. */
 export interface BoardSnapshotSummary {
   readonly sha: string;
   readonly shortSha: string;

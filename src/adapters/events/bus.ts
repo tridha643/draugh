@@ -37,6 +37,11 @@ const Cursors = Schema.Record(Schema.String, Schema.Int);
 const decodeEventLine = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
 
 export interface EventBusOptions {
+  readonly eventLog?: {
+    readonly append: EventBusShape["publish"];
+    readonly replay: EventBusShape["replay"];
+    readonly subscribe: (since: number) => Stream.Stream<DeskEvent>;
+  };
   /** Persists `events.ndjson` and `cursors.json` here; omit for a purely in-memory bus. */
   readonly boardDir?: string;
   readonly bufferSize?: number;
@@ -206,13 +211,11 @@ const createAtomicWriter = (path: string) => {
   };
 };
 
-const loadBacklog = (path: string | null, size: number): DeskEvent[] =>
-  path !== null && existsSync(path)
-    ? readFileSync(path, "utf8")
-        .split("\n")
-        .flatMap((line) => Option.toArray(decodeEventLine(line)))
-        .slice(-size)
-    : [];
+export const parseBacklog = (text: string, size: number): DeskEvent[] =>
+  text
+    .split("\n")
+    .flatMap((line) => Option.toArray(decodeEventLine(line)))
+    .slice(-size);
 
 const loadCursors = (path: string | null): Map<string, number> =>
   path !== null && existsSync(path)
@@ -261,8 +264,9 @@ const webhookSettings = (options: EventBusOptions) => ({
   now: options.now ?? Date.now,
 });
 
-/** Seq-ordered ring buffer + `PubSub` fan-out, per-instance feedback cursors, and signed tailnet webhooks. */
-/** The NDJSON log appender, released when the surrounding scope (the layer's runtime) closes; `null` in memory. */
+const loadBacklog = (logPath: string | null, bufferSize: number) =>
+  logPath !== null && existsSync(logPath) ? parseBacklog(readFileSync(logPath, "utf8"), bufferSize) : [];
+
 const openLog = (logPath: string | null) =>
   logPath === null
     ? Effect.succeed(null)
@@ -271,6 +275,9 @@ const openLog = (logPath: string | null) =>
         (appender) => Effect.promise(appender.close),
       );
 
+const eventPath = (options: EventBusOptions) =>
+  options.eventLog || !options.boardDir ? null : join(options.boardDir, "events.ndjson");
+
 export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<EventBusShape, never, Scope.Scope> =>
   Effect.gen(function* () {
     const bufferSize = options.bufferSize ?? DEFAULT_BUFFER_SIZE;
@@ -278,7 +285,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
     const { boardId, allowedHosts, blockedPorts, lookupIp, now } = webhookSettings(options);
     const boardDir = options.boardDir ?? null;
     if (boardDir !== null) mkdirSync(boardDir, { recursive: true });
-    const logPath = boardDir === null ? null : join(boardDir, "events.ndjson");
+    const logPath = eventPath(options);
     const cursorsPath = boardDir === null ? null : join(boardDir, "cursors.json");
 
     const ring = createRingBuffer(loadBacklog(logPath, bufferSize), bufferSize);
@@ -318,10 +325,12 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
       return Effect.asVoid(Effect.forEach(targets, (hook) => Effect.forkDetach(deliver(hook, event, name))));
     };
 
-    const persistEvent = (event: DeskEvent): Effect.Effect<void> =>
-      appender === null ? Effect.void : Effect.promise(() => appender.append(`${JSON.stringify(event)}\n`));
+    const persistEvent = (event: DeskEvent, status?: "committed"): Effect.Effect<void> => {
+      if (options.eventLog) return status === "committed" ? Effect.void : options.eventLog.append(event);
+      return appender === null ? Effect.void : Effect.promise(() => appender.append(`${JSON.stringify(event)}\n`));
+    };
 
-    const subscribe = (since: number): Stream.Stream<DeskEvent> =>
+    const local = (since: number): Stream.Stream<DeskEvent> =>
       Stream.unwrap(
         Effect.gen(function* () {
           // Subscribe before reading the backlog so nothing published in between is lost.
@@ -337,18 +346,24 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
         }),
       );
 
+    const subscribe = (since: number) =>
+      options.eventLog
+        ? Stream.merge(options.eventLog.subscribe(since), local(since).pipe(Stream.filter(isEphemeralEvent)))
+        : local(since);
     return {
-      publish: (event) =>
+      publish: (event, status) =>
         isEphemeralEvent(event)
           ? PubSub.publish(pubsub, event).pipe(Effect.asVoid)
           : Effect.sync(() => ring.push(event)).pipe(
               Effect.andThen(PubSub.publish(pubsub, event)),
               Effect.andThen(dispatch(event)),
-              Effect.andThen(persistEvent(event)),
+              Effect.andThen(persistEvent(event, status)),
             ),
       subscribe: (since, exclude) =>
         exclude === null ? subscribe(since) : subscribe(since).pipe(Stream.filter((e) => e.instance !== exclude)),
-      replay: (since) => Effect.sync(() => ({ events: ring.after(since), head: ring.last(), floor: ring.floor() })),
+      replay:
+        options.eventLog?.replay ??
+        ((since) => Effect.sync(() => ({ events: ring.after(since), head: ring.last(), floor: ring.floor() }))),
       feedbackCursor: (instance) => Effect.sync(() => cursorOf(instance)),
       advanceFeedbackCursor: (instance, seq) =>
         Effect.suspend(() => {

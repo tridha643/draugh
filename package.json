@@ -12,6 +12,8 @@
     "desk": "./src/main.ts"
   },
   "scripts": {
+    "migrate": "node src/main.ts migrate",
+    "kyber": "node scripts/kyber.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint -c oxlint.config.ts src test",
@@ -56,7 +58,8 @@
     "@pierre/words": "0.3.0",
     "effect": "4.0.0-rc.112",
     "pele": "1.13.0",
-    "playwright": "1.65.1"
+    "playwright": "1.65.1",
+    "postgres": "3.4.7"
   },
   "devDependencies": {
     "@effect/tsgo": "^0.24.3",

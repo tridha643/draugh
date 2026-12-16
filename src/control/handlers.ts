@@ -12,7 +12,7 @@ import {
 import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
-import { GitBoardStore } from "../ports/git-store.ts";
+import { BoardStore } from "../ports/board-store.ts";
 import { XHydrator } from "../ports/hydrator.ts";
 import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
@@ -46,7 +46,7 @@ import {
 } from "./marks.ts";
 import { readTrace, syncTrace } from "./trace.ts";
 
-export type DeskPorts = GitBoardStore | CaptureService | XHydrator | AuthStore | EventBus;
+export type DeskPorts = BoardStore | CaptureService | XHydrator | AuthStore | EventBus;
 
 type HealthStatus = Awaited<ReturnType<DeskApiHandlers["health"]>>;
 
@@ -56,7 +56,7 @@ export interface DeskApiHandlerOptions {
 }
 
 const health = Effect.fn(function* (heldConnections: number) {
-  const store = yield* GitBoardStore;
+  const store = yield* BoardStore;
   const capture = yield* CaptureService;
   const board = yield* store.snapshot();
   const status: HealthStatus = {
