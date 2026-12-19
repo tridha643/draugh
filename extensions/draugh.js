@@ -470,6 +470,7 @@ const TOOLS = [
     promptGuidelines: [
       "When a Draugh board reaches 7 cards, revise or merge a card, draw on the canvas, or call draugh_create_board for a separate topic.",
     ],
+    executionMode: "sequential", // Calls beside it would act on the old Board and save it as the active one.
     workspace: true,
     properties: {
       name: string("Board name, 1-80 characters."),
@@ -565,6 +566,7 @@ export default function draughExtension(pi, env = process.env) {
       description: tool.description,
       promptSnippet: tool.promptSnippet,
       promptGuidelines: tool.promptGuidelines,
+      executionMode: tool.executionMode,
       parameters: {
         type: "object",
         properties: tool.workspace ? tool.properties : { ...tool.properties, boardId: BOARD_ID },

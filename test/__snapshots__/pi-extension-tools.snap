@@ -591,6 +591,7 @@
       "promptGuidelines": [
         "When a Draugh board reaches 7 cards, revise or merge a card, draw on the canvas, or call draugh_create_board for a separate topic."
       ],
+      "executionMode": "sequential",
       "parameters": {
         "type": "object",
         "properties": {

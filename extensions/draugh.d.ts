@@ -31,6 +31,7 @@ export interface PiTool {
   readonly description: string;
   readonly promptSnippet: string;
   readonly promptGuidelines?: ReadonlyArray<string>;
+  readonly executionMode?: "sequential" | undefined;
   readonly parameters: {
     readonly type: "object";
     readonly properties: Readonly<Record<string, unknown>>;
