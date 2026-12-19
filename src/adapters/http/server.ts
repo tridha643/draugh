@@ -146,6 +146,10 @@ export interface DeskHttpServerOptions {
   readonly basePath?: string;
   /** Honor `X-Forwarded-Proto` / `X-Forwarded-Host` from a trusted reverse proxy; `false` by default. */
   readonly trustProxy?: boolean;
+  /** Read the human from exe.dev's `X-ExeDev-Email` instead of Tailscale Serve's `Tailscale-User-Login`. */
+  readonly exeDev?: boolean;
+  /** Also answers `/s/:id` on this origin, for proxies like exe.dev that sign visitors in separately on each port. */
+  readonly sandbox?: Server;
   /** Extra origins explicitly allowed for cross-origin WebSockets, event streams, and cookie/WhoIs writes. */
   readonly allowedOrigins?: ReadonlyArray<string>;
   /** Signs short-lived `?rt=` render tokens for `/s/:id` when `publicRead === "off"`. */
@@ -235,6 +239,7 @@ interface ServerCaches {
   readonly webDistRoot: string | null;
   /** `normalizeBasePath(opts.basePath)`: `""` at the origin root. */
   readonly basePath: string;
+  readonly rewriteIndex: (html: string) => string;
 }
 
 interface RequestCtx {
@@ -537,7 +542,7 @@ const bearerCaller = async (ctx: CallerCtx, token: string): Promise<Caller> => {
 /** WhoIs and the `draugh_key` cookie both ride along on any browser request, so both get the cross-site check. */
 const ambientCaller = async (ctx: CallerCtx): Promise<Caller | null> => {
   const { headers, socket } = ctx.req;
-  const login = headers["tailscale-user-login"];
+  const login = headers[ctx.opts.exeDev ? "x-exedev-email" : "tailscale-user-login"];
   const forwarded = Object.keys(headers).some(
     (key) => key.startsWith("tailscale-") || key.startsWith("x-forwarded-") || key === "forwarded",
   );
@@ -1187,14 +1192,20 @@ const putStaticCache = (
   return entry;
 };
 
-/** `index.html` learns its public prefix when Draugh is mounted below the origin root. */
-const staticFileBytes = (raw: Buffer, name: string, basePath: string): Buffer =>
-  name === "index.html" && basePath !== "" ? Buffer.from(withBasePath(raw.toString("utf8"), basePath), "utf8") : raw;
+/** `index.html` learns its public prefix, and that cards share its origin when `sandbox` is mounted there. */
+const indexRewriter =
+  (basePath: string, sharedOrigin: boolean) =>
+  (html: string): string => {
+    const based = basePath === "" ? html : withBasePath(html, basePath);
+    return sharedOrigin
+      ? based.replace("</head>", "<script>window.__DRAUGH_SANDBOX_ORIGIN__=location.origin;</script></head>")
+      : based;
+  };
 
 const readStaticEntry = async (
   path: string,
   name: string,
-  basePath: string,
+  rewriteIndex: ServerCaches["rewriteIndex"],
   immutable: boolean,
   existing: StaticCacheEntry | undefined,
 ): Promise<StaticCacheEntry | null> => {
@@ -1203,11 +1214,12 @@ const readStaticEntry = async (
   if (existing !== undefined && existing.mtimeMs === info.mtimeMs && existing.size === info.size) return existing;
   const bytes = await readFile(path).catch(() => null);
   if (bytes === null) return null;
+  const served = name === "index.html" ? Buffer.from(rewriteIndex(bytes.toString("utf8")), "utf8") : bytes;
   return {
-    bytes: staticFileBytes(bytes, name, basePath),
+    bytes: served,
     mtimeMs: info.mtimeMs,
     size: info.size,
-    etag: `W/"${info.size}-${Math.trunc(info.mtimeMs)}"`,
+    etag: `W/"${served.length}-${Math.trunc(info.mtimeMs)}"`,
     mime: mimeOf(name),
     compressible: isCompressibleExt(extname(name)),
     immutable,
@@ -1218,7 +1230,7 @@ const readStaticEntry = async (
 const loadStaticCached = async (
   root: string,
   name: string,
-  basePath: string,
+  rewriteIndex: ServerCaches["rewriteIndex"],
   cache: Map<string, StaticCacheEntry>,
 ): Promise<StaticCacheEntry | null> => {
   const path = resolveWithin(root, name);
@@ -1226,7 +1238,7 @@ const loadStaticCached = async (
   const immutable = name.startsWith("assets/");
   const existing = cache.get(path);
   if (immutable && existing !== undefined) return existing;
-  const loaded = await readStaticEntry(path, name, basePath, immutable, existing);
+  const loaded = await readStaticEntry(path, name, rewriteIndex, immutable, existing);
   if (loaded === null) return null;
   return loaded === existing ? existing : putStaticCache(cache, path, loaded);
 };
@@ -1329,17 +1341,19 @@ const permalink = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const card = orNotFound(await ctx.handlers.getCard(id, EMPTY_CARD_OPTS, ctx.caller), `card ${id} not found`);
   const sign = activeRenderSigner(ctx.opts);
+  const origin = publicOrigin(ctx.req, ctx.opts.trustProxy);
+  const sandboxOrigin = ctx.opts.sandbox === undefined ? ctx.opts.sandboxOrigin : origin;
   const html = permalinkHtml({
     id,
     title: card.title,
     kind: card.kind,
-    publicBase: `${publicOrigin(ctx.req, ctx.opts.trustProxy)}${ctx.caches.basePath}`,
-    sandboxOrigin: ctx.opts.sandboxOrigin,
+    publicBase: `${origin}${ctx.caches.basePath}`,
+    sandboxOrigin,
     boardQuery: boardQuery(ctx.boardId),
     renderToken: sign?.({ boardId: ctx.boardId, cardId: id }),
   });
   sendBody(ctx.res, 200, "text/html; charset=utf-8", html, {
-    "Content-Security-Policy": permalinkCsp(ctx.opts.sandboxOrigin),
+    "Content-Security-Policy": permalinkCsp(sandboxOrigin),
     "Referrer-Policy": "no-referrer",
   });
 };
@@ -1377,7 +1391,7 @@ const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
   const entry =
     root === null || method !== "GET"
       ? null
-      : await loadStaticCached(root, name, ctx.caches.basePath, ctx.caches.staticFiles);
+      : await loadStaticCached(root, name, ctx.caches.rewriteIndex, ctx.caches.staticFiles);
   const found = orNotFound(entry, `route not found: ${method} ${ctx.url.pathname}`);
   if (etagMatches(headerValue(ctx.req, "if-none-match"), found.etag)) {
     ctx.res.writeHead(304, staticHeaders(found, null));
@@ -1651,9 +1665,14 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
     staticFiles: new Map(),
     webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
     basePath,
+    rewriteIndex: indexRewriter(basePath, opts.sandbox !== undefined),
   };
   const server = createServer((req, res) => {
     const url = routedUrl(req, basePath);
+    if (opts.sandbox !== undefined && url.pathname.startsWith("/s/")) {
+      opts.sandbox.emit("request", req, res);
+      return;
+    }
     const noStore = url.pathname.startsWith("/auth/");
     dispatch({ req, res, url, opts, gate, caches }).catch((err: unknown) => sendFailure(res, err, noStore));
   });

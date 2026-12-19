@@ -1,9 +1,10 @@
 # Deploying Draugh
 
-Draugh supports two private-by-default deployment paths:
+Draugh supports three private-by-default deployment paths:
 
 1. **Tailscale (Tailnet)** — runs the full Node + Postgres/Kyber server on your own machine or server, exposed over HTTPS only to your Tailscale tailnet.
 2. **Cloudflare (Workers + SQLite Durable Objects + R2)** — runs an independent, always-on edge deployment on Cloudflare's free tier without keeping your laptop online.
+3. **exe.dev (VM)** — runs the full Node + Postgres/Kyber server on an [exe.dev](https://exe.dev) VM behind its HTTPS login.
 
 ---
 
@@ -120,3 +121,45 @@ pnpm cloudflare:dev --var DRAUGH_OWNER_TOKEN:local-dev-secret
 ```
 
 See [scripts/cloudflare/README.md](../scripts/cloudflare/README.md) for full configuration details.
+
+---
+
+## 3. exe.dev (VM)
+
+exe.dev signs visitors in and forwards their verified address as `X-ExeDev-Email`. On the VM, install Draugh and start Postgres (the default image has Docker):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tridha643/draugh/main/scripts/install.sh | sh
+~/.local/bin/draugh kyber
+```
+
+Create `/etc/systemd/system/draugh.service`, with your exe.dev account's email:
+
+```ini
+[Unit]
+Description=Draugh
+Requires=docker.service
+After=docker.service
+
+[Service]
+User=exedev
+Environment=DESK_PORT=8000
+Environment=DESK_BOARD_DIR=/home/exedev/draugh-data/board
+Environment=DESK_EXE_DEV_EMAILS=you@example.com
+ExecStart=/home/exedev/.local/bin/draugh serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl enable --now draugh
+```
+
+Open `https://<vm>.exe.xyz`. exe.dev serves port 8000 there by default. Cards load from that address too, as exe.dev signs visitors in per port.
+
+- Keep the VM private, and `DESK_PORT` on the port `ssh exe.dev share show <vm>` reports.
+- Only listed emails get in, even if you share the VM. Local tools on it need a bearer token.
+- Remote agents send two headers: `X-Exedev-Authorization: Bearer <exe.dev VM token>` to pass exe.dev, and `Authorization: Bearer <draugh token>` to act as the agent. Without the second, they act as you.

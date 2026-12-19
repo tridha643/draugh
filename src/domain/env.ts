@@ -28,6 +28,7 @@ const RawEnvSchema = Schema.Struct({
   DESK_TRUST_PROXY: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
   DESK_TAILSCALE_LOGINS: Schema.optional(Schema.String),
   DESK_TAILSCALE_SERVE: Schema.optional(Schema.Literals(["true", "false", "1", "0"])),
+  DESK_EXE_DEV_EMAILS: Schema.optional(Schema.String),
   DESK_ALLOWED_ORIGINS: Schema.optional(Schema.String),
 });
 
@@ -54,10 +55,12 @@ export interface DeskEnv {
   readonly publicRead: PublicReadMode;
   /** Public path prefix (`/draugh`) for deployments mounted below an origin root; `""` at the root. */
   readonly basePath: string;
-  /** Whether to trust `X-Forwarded-Proto` / `X-Forwarded-Host` from a reverse proxy (default `false`). */
+  /** Whether to trust `X-Forwarded-Proto` / `X-Forwarded-Host` from a reverse proxy (default `false`, or `true` on exe.dev). */
   readonly trustProxy: boolean;
   readonly tailscaleLogins: ReadonlySet<string>;
   readonly tailscaleServe: boolean;
+  /** exe.dev accounts allowed human access; non-empty trusts the `X-ExeDev-Email` its HTTPS proxy sets. */
+  readonly exeDevEmails: ReadonlySet<string>;
   /** Additional origins allowed to embed `/s/:id` cards and open cross-origin streams/WebSockets. */
   readonly allowedOrigins: ReadonlyArray<string>;
 }
@@ -105,6 +108,10 @@ export const decodeDeskEnv = (
   exists: (path: string) => boolean = () => false,
 ): DeskEnv => {
   const parsed = Schema.decodeUnknownSync(RawEnvSchema)(raw);
+  const tailscaleServe = boolFlag(parsed.DESK_TAILSCALE_SERVE, false);
+  const exeDevEmails = hostList(parsed.DESK_EXE_DEV_EMAILS);
+  if (tailscaleServe && exeDevEmails.size)
+    throw new Error("set DESK_TAILSCALE_SERVE or DESK_EXE_DEV_EMAILS, not both: each trusts a different proxy header");
   return {
     host: parsed.DESK_HOST?.trim() ?? "127.0.0.1",
     port: parsed.DESK_PORT ?? 4242,
@@ -117,8 +124,9 @@ export const decodeDeskEnv = (
     publicRead: parsed.DESK_PUBLIC_READ ?? "off",
     basePath: normalizeBasePath(parsed.DESK_BASE_PATH),
     tailscaleLogins: hostList(parsed.DESK_TAILSCALE_LOGINS),
-    tailscaleServe: boolFlag(parsed.DESK_TAILSCALE_SERVE, false),
-    trustProxy: boolFlag(parsed.DESK_TRUST_PROXY, false),
+    tailscaleServe,
+    exeDevEmails,
+    trustProxy: boolFlag(parsed.DESK_TRUST_PROXY, Boolean(exeDevEmails.size)),
     allowedOrigins: originList(parsed.DESK_ALLOWED_ORIGINS),
   };
 };

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { request as httpRequest, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,6 +56,8 @@ interface HarnessOptions extends Partial<
     | "basePath"
     | "authenticate"
     | "trustProxy"
+    | "exeDev"
+    | "sandbox"
     | "allowedOrigins"
     | "signRenderToken"
     | "renderTokenTtlMs"
@@ -424,6 +426,43 @@ describe("adapters/http/server auth", () => {
     expect((await call(base, "/v1/board", { token })).status).toBe(200);
     expect((await call(base, "/v1/boards", { ...create, token })).status).toBe(403);
     expect((await call(base, "/auth/approve", { ...approve, token })).status).toBe(403);
+  });
+  it("reads only the configured proxy's identity header", async () => {
+    const emails = new Set(["owner@example.org"]);
+    const exe = { "x-exedev-email": "owner@example.org", "x-forwarded-for": "203.0.113.9" };
+    const tailscale = { "tailscale-user-login": "owner@example.org" };
+    const status = async (base: string, headers: Record<string, string>) =>
+      (await call(base, "/v1/board", { headers })).status;
+    const onExe = await harness({ exeDev: true, authOptions: { exeDevEmails: emails } });
+    expect(await status(onExe.base, exe)).toBe(200);
+    expect(await status(onExe.base, tailscale)).toBe(401);
+    expect(await status(onExe.base, { ...exe, "x-exedev-email": "other@example.org" })).toBe(401);
+    const onTailscale = await harness({ authOptions: { tailscaleLogins: emails, tailscaleServe: true } });
+    expect(await status(onTailscale.base, exe)).toBe(401);
+    expect(await status(onTailscale.base, tailscale)).toBe(200);
+  });
+  it("serves cards on the Board's own origin when the sandbox is mounted there", async () => {
+    const webDistDir = mkdtempSync(join(tmpdir(), "desk-shared-"));
+    writeFileSync(join(webDistDir, "index.html"), "<head></head>");
+    const sandbox = createServer((req, res) => res.end(`card ${req.url}`));
+    const cards = [makeCard("hero")];
+    const shared = await harness({ webDistDir, sandbox, cards, trustProxy: true });
+    const split = await harness({ webDistDir, cards });
+    const get = async (base: string, path: string) => (await call(base, path)).text();
+    expect(await get(shared.base, "/s/hero?rt=token")).toBe("card /s/hero?rt=token");
+    expect((await call(split.base, "/s/hero")).status).toBe(404);
+
+    const script = "<script>window.__DRAUGH_SANDBOX_ORIGIN__=location.origin;</script>";
+    expect(await get(shared.base, "/")).toBe(`<head>${script}</head>`);
+    expect(await get(split.base, "/")).toBe("<head></head>");
+    const etag = async (base: string) => (await call(base, "/")).headers.get("etag");
+    expect(await etag(shared.base)).not.toBe(await etag(split.base));
+
+    const headers = { "x-forwarded-host": "board.example", "x-forwarded-proto": "https" };
+    const page = await call(shared.base, "/p/hero", { headers });
+    expect(page.headers.get("content-security-policy")).toContain("frame-src https://board.example;");
+    expect(await page.text()).toContain('<iframe src="https://board.example/s/hero');
+    expect(await get(split.base, "/p/hero")).toContain(`<iframe src="${SANDBOX_ORIGIN}/s/hero`);
   });
   it("distinguishes local-only calls from forwarded requests without an identity", async () => {
     const { base } = await harness({ authOptions: {} });

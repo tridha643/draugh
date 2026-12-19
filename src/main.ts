@@ -222,6 +222,7 @@ const buildPortsLayer = (sql: Sql, env: DeskEnv, fetchImpl: typeof fetch) => {
     AuthStoreLayer({
       tailscaleLogins: env.tailscaleLogins,
       tailscaleServe: env.tailscaleServe,
+      exeDevEmails: env.exeDevEmails,
       persistPath: join(env.boardDir, "auth.json"),
       approveBaseUrl: originOf(env.host, env.port),
     }),
@@ -340,6 +341,15 @@ const loadSandboxCard = async (
 const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {
   const urls = { api: originOf(env.host, env.port), sandbox: originOf(env.host, env.sandboxPort) };
   const renderTokens = createRenderTokenCodec();
+  const sandbox = createSandboxServer({
+    loadCard: (id, rev, board) => loadSandboxCard(workspace, id, rev, board),
+    mainOrigin: urls.api,
+    tailnetOnly: env.tailnetOnly,
+    allowedParentOrigins: env.allowedOrigins,
+    trustProxy: env.trustProxy,
+    publicRead: env.publicRead,
+    verifyRenderToken: renderTokens.verify,
+  });
   const desk = createDeskHttpServer({
     workspace,
     relayDir: envValue(io, "DRAUGH_RELAY_DIR"),
@@ -350,20 +360,12 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
     publicRead: env.publicRead,
     basePath: env.basePath,
     trustProxy: env.trustProxy,
+    ...(env.exeDevEmails.size ? { exeDev: true, sandbox } : {}),
     allowedOrigins: env.allowedOrigins,
     signRenderToken: renderTokens.sign,
     renderTokenTtlMs: renderTokens.ttlMs,
   });
   held.count = desk.getHeldConnections;
-  const sandbox = createSandboxServer({
-    loadCard: (id, rev, board) => loadSandboxCard(workspace, id, rev, board),
-    mainOrigin: urls.api,
-    tailnetOnly: env.tailnetOnly,
-    allowedParentOrigins: env.allowedOrigins,
-    trustProxy: env.trustProxy,
-    publicRead: env.publicRead,
-    verifyRenderToken: renderTokens.verify,
-  });
   try {
     await listen(desk.server, env.port, env.host);
     await listen(sandbox, env.sandboxPort, env.host);

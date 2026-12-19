@@ -55,6 +55,20 @@ describe("adapters/auth/store", () => {
     expect(instanceFromWhois({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: owner } })).toBeNull();
   });
 
+  it("accepts only allowed exe.dev accounts from the loopback proxy", async () => {
+    const exeDevEmails = new Set(["owner@example.org"]);
+    const store = makeAuthStore({ exeDevEmails, tailscaleLogins: new Set(["tailnet@example.org"]) });
+    expect(await run(store.whois("127.0.0.1", " Owner@Example.org "))).toMatchObject({
+      kind: "human",
+      instance: "owner@exe-dev",
+    });
+    for (const login of [undefined, null, "", "other@example.org", "tailnet@example.org"])
+      expect(await run(store.whois("127.0.0.1", login))).toBeNull();
+    expect(await run(store.whois("203.0.113.9", "owner@example.org"))).toBeNull();
+    const disabled = makeAuthStore({ exeDevEmails: new Set() });
+    expect(await run(disabled.whois("127.0.0.1"))).toMatchObject({ instance: "local@loopback" });
+  });
+
   it("issues a human-readable device code with a ten minute expiry", async () => {
     const { now } = clock();
     const store = makeAuthStore({ now, approveBaseUrl: "http://desk.tail.ts.net:4242" });

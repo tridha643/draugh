@@ -355,6 +355,32 @@ describe("main mcp", () => {
 });
 
 describe("main serve, enroll, auth, ack, watch", () => {
+  it("serves an exe.dev deployment only to the listed account", async () => {
+    const [port, sandboxPort] = [await freePort(), await freePort()];
+    const ports = { DESK_PORT: String(port), DESK_SANDBOX_PORT: String(sandboxPort) };
+    const statuses = async (env: Record<string, string>, headers: ReadonlyArray<Record<string, string>>) => {
+      const seen: Array<number> = [];
+      await makeCli({ ...ports, ...env }).run(["serve"], {
+        untilShutdown: async ({ api }) => {
+          for (const each of headers) seen.push((await fetch(`${api}/v1/board`, { headers: each })).status);
+        },
+      });
+      return seen;
+    };
+    const owner = { "x-exedev-email": "owner@example.org", "x-forwarded-for": "203.0.113.9" };
+    const exe = { DESK_EXE_DEV_EMAILS: "owner@example.org" };
+    expect(await statuses(exe, [owner, {}])).toEqual([200, 401]);
+    await makeCli({ ...ports, ...exe }).run(["serve"], {
+      untilShutdown: async ({ api, sandbox }) => {
+        const unsigned = await Promise.all([api, sandbox].map((origin) => fetch(`${origin}/s/welcome`)));
+        expect(await Promise.all(unsigned.map((res) => res.text()))).toEqual(["unauthorized", "unauthorized"]);
+      },
+    });
+    const tailscale = { "tailscale-user-login": "owner@example.org" };
+    const serve = { DESK_TAILSCALE_SERVE: "1", DESK_TAILSCALE_LOGINS: "owner@example.org" };
+    expect(await statuses(serve, [tailscale, owner])).toEqual([200, 401]);
+  });
+
   it("serves API, web UI, and sandbox together, enrolls an agent, then acks and watches the mark it made", async () => {
     const webDist = tempDir();
     writeFileSync(join(webDist, "index.html"), "<!doctype html><title>Draugh UI</title>");
