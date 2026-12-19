@@ -1059,17 +1059,18 @@ export function createWorkspaceStorage(storage) {
     },
 
     async approveEnrollment(userCode, scopes, approver) {
-      const row = queryOne("SELECT enrollment_id, instance, scopes, status, expires_at FROM auth_enrollments WHERE user_code = ?", String(userCode ?? "").trim().toUpperCase());
-      if (!row || row.status !== "pending" || Date.parse(row.expires_at) < Date.now()) {
-        throw new StorageError(404, "not_found", "pending user code not found or expired");
-      }
-      const finalScopes = Array.isArray(scopes) && scopes.length > 0 ? scopes : JSON.parse(row.scopes);
       const bytes = new Uint8Array(32);
       crypto.getRandomValues(bytes);
       const token = `drg_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+      // Hash before reading the enrollment: a second approval or a revoke can run while this waits.
       const tokenHash = await sha256Hex(token);
       const approvedAt = new Date().toISOString();
-      storage.transactionSync(() => {
+      return storage.transactionSync(() => {
+        const row = queryOne("SELECT enrollment_id, instance, scopes, status, expires_at FROM auth_enrollments WHERE user_code = ?", String(userCode ?? "").trim().toUpperCase());
+        if (!row || row.status !== "pending" || Date.parse(row.expires_at) < Date.now()) {
+          throw new StorageError(404, "not_found", "pending user code not found or expired");
+        }
+        const finalScopes = Array.isArray(scopes) && scopes.length > 0 ? scopes : JSON.parse(row.scopes);
         sql.exec(
           "INSERT INTO auth_grants (instance, token_hash, scopes, approved_by, approved_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(instance) DO UPDATE SET token_hash = excluded.token_hash, scopes = excluded.scopes, approved_by = excluded.approved_by, approved_at = excluded.approved_at",
           row.instance,
@@ -1079,8 +1080,8 @@ export function createWorkspaceStorage(storage) {
           approvedAt,
         );
         sql.exec("UPDATE auth_enrollments SET status = 'approved', scopes = ?, token = ? WHERE enrollment_id = ?", JSON.stringify(finalScopes), token, row.enrollment_id);
+        return { instance: row.instance, scopes: finalScopes, approvedBy: approver, approvedAt };
       });
-      return { instance: row.instance, scopes: finalScopes, approvedBy: approver, approvedAt };
     },
 
     revokeGrant(instance) {

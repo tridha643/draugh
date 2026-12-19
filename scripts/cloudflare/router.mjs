@@ -141,7 +141,7 @@ function handleWsUpgrade(ctx) {
   if (!ctx.acceptWebSocket) throw new StorageError(501, "unavailable", "WebSocket transport not configured");
   const since = Number(ctx.url.searchParams.get("since") ?? "0") || 0;
   const exclude = ctx.caller.kind === "human" ? null : ctx.caller.instance;
-  return ctx.acceptWebSocket(ctx.boardId, ctx.store.replayEvents(ctx.boardId, since, exclude).events);
+  return ctx.acceptWebSocket(ctx.boardId, ctx.caller.instance, ctx.store.replayEvents(ctx.boardId, since, exclude).events);
 }
 
 const EXACT_ROUTES = {
@@ -162,7 +162,13 @@ const EXACT_ROUTES = {
     const body = await readJson(c.request);
     return json(200, await c.store.approveEnrollment(body.userCode ?? body.code, body.scopes, c.caller.instance), NO_STORE);
   },
-  "POST /auth/revoke": async (c) => (requireHuman(c.caller), json(200, { revoked: c.store.revokeGrant((await readJson(c.request)).instance) }, NO_STORE)),
+  "POST /auth/revoke": async (c) => {
+    requireHuman(c.caller);
+    const { instance } = await readJson(c.request);
+    const revoked = c.store.revokeGrant(instance);
+    c.closeSockets(instance);
+    return json(200, { revoked }, NO_STORE);
+  },
   "GET /auth/grants": (c) => (requireHuman(c.caller), json(200, { grants: c.store.listGrants() }, NO_STORE)),
   "GET /v1/workspace": (c) => (requireScope(c.caller, "read"), json(200, c.store.workspaceView(), NO_STORE)),
   "GET /v1/feed": (c) => (requireScope(c.caller, "read"), json(200, c.store.recentFeed(c.url.searchParams.get("limit")), NO_STORE)),
@@ -285,6 +291,7 @@ export function createWorkspaceRouter({
   broadcast = () => {},
   broadcastWorkspace = () => {},
   acceptWebSocket = null,
+  closeSockets = () => {},
   getSocketCount = () => 0,
 }) {
   const renderTokens = createRenderTokenCodec(env.DRAUGH_RENDER_SECRET || env.DRAUGH_OWNER_TOKEN || "draugh-cf-render-secret");
@@ -329,7 +336,7 @@ export function createWorkspaceRouter({
   return async function handleRequest(request) {
     const url = new URL(request.url);
     const boardId = url.searchParams.get("board")?.trim() || DEFAULT_BOARD_ID;
-    const baseCtx = { request, url, method: request.method, origin: url.origin, boardId, store, assets, broadcast, broadcastWorkspace, acceptWebSocket, getSocketCount };
+    const baseCtx = { request, url, method: request.method, origin: url.origin, boardId, store, assets, broadcast, broadcastWorkspace, acceptWebSocket, closeSockets, getSocketCount };
     try {
       const pre = await handlePreAuth(baseCtx);
       if (pre) return pre;

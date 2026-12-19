@@ -65,6 +65,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   const assets = createR2AssetStore(bucket, store, budgetBytes);
   const broadcasts = [];
   const workspaceBroadcasts = [];
+  const closedSockets = [];
   const env = { DRAUGH_OWNER_TOKEN: ownerToken, DESK_PUBLIC_READ: publicRead, CF_ALLOW_ENROLLMENT: allowEnrollment };
   const router = createWorkspaceRouter({
     store,
@@ -72,6 +73,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
     env,
     broadcast: (boardId, event) => broadcasts.push({ boardId, event }),
     broadcastWorkspace: (caller, boardId, marksOnly) => workspaceBroadcasts.push({ caller, boardId, marksOnly }),
+    closeSockets: (instance) => closedSockets.push(instance),
   });
   const workerEnv = {
     ...env,
@@ -83,7 +85,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   const authHeaders = { authorization: `Bearer ${ownerToken}` };
   const req = (path, init = {}) =>
     router(new Request(`https://draugh.example.workers.dev${path}`, { ...init, headers: { ...authHeaders, ...(init.headers ?? {}) } }));
-  return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, router, workerEnv, req, ownerToken };
+  return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, closedSockets, router, workerEnv, req, ownerToken };
 }
 
 describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", () => {
@@ -221,6 +223,31 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal(up2.status, 201);
       assert.equal(h.bucket.map.size, 1);
       assert.equal((await h.req(a1.url)).status, 404);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
+  it("approves an agent once and never after a revoke, even when approvals overlap", async () => {
+    const h = makeHarness({ allowEnrollment: "true" });
+    try {
+      const { userCode, enrollmentId } = h.store.enrollAgent({ instance: "claude@mac" });
+      const first = h.store.approveEnrollment(userCode, null, "owner@cloudflare");
+      const second = h.store.approveEnrollment(userCode, null, "owner@cloudflare");
+      await first;
+      const { token } = h.store.pollEnrollment(enrollmentId);
+      await assert.rejects(second, /pending user code not found/);
+      assert.equal((await h.store.verifyGrantToken(token)).instance, "claude@mac");
+
+      const again = h.store.enrollAgent({ instance: "claude@mac" });
+      const approved = h.store.approveEnrollment(again.userCode, null, "owner@cloudflare");
+      const late = h.store.approveEnrollment(again.userCode, null, "owner@cloudflare");
+      await approved;
+      const revoke = await h.req("/auth/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ instance: "claude@mac" }) });
+      assert.deepEqual(await revoke.json(), { revoked: true });
+      await assert.rejects(late, /pending user code not found/);
+      assert.deepEqual(h.store.listGrants(), []);
+      assert.deepEqual(h.closedSockets, ["claude@mac"]);
     } finally {
       h.sqlStorage.close();
     }
