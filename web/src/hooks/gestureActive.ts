@@ -28,7 +28,6 @@ import {
   DRAG_SLOP_PX,
   ERASE_PX,
   NO_HITS,
-  patchEdge,
   sameSet,
   visibleInk,
 } from "./canvasHelpers";
@@ -138,10 +137,8 @@ export function applyEdgeBend(
   const bend = edgeBendAt(gesture.from, gesture.to, world);
   const patch =
     gesture.edge.routing === "straight" ? { bend, routing: "curved" as const } : { bend };
-  const next = patchEdge(gesture.base, gesture.id, patch);
-  if (!next) return;
   ctx.markDragging();
-  gesture.result = next;
+  gesture.patch = patch;
   const paths = edgePaths(
     gesture.from,
     gesture.to,

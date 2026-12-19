@@ -1,0 +1,149 @@
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { saveCamera } from "../engine/camera";
+import { ToastStore } from "../engine/toasts";
+
+interface WireCard {
+  readonly id: string;
+  readonly frame: Readonly<Record<string, number>>;
+}
+
+const card = (id: string, x: number, y: number): WireCard => ({ id, frame: { x, y, w: 200, h: 150 } });
+const box = (id: string, y: number) => ({ id, seed: 1, kind: "rect", x1: 100, y1: y, x2: 200, y2: y + 60 });
+
+const toasts = new ToastStore();
+let root: Root;
+let host: HTMLElement;
+let server: { seq: number; cards: WireCard[]; ink: { id: string }[]; frames: { id: string; x: number }[]; edges: { bend?: unknown }[] };
+
+const find = (selector: string): Element => {
+  const element = host.querySelector(selector);
+  if (!element) throw new Error(`no ${selector}`);
+  return element;
+};
+const point = (target: string, type: string, x: number, y: number): boolean =>
+  flushSync(() => find(target).dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x, clientY: y })));
+const press = (key: string, init: KeyboardEventInit = {}): boolean =>
+  flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { key, ...init })));
+const serverX = (id: string) => server.cards.find((c) => c.id === id)?.frame.x;
+
+beforeEach(async () => {
+  server = {
+    seq: 1,
+    cards: [card("a", 100, 100), card("b", 500, 100), card("z", 100, 800)],
+    ink: [box("mine", 500)],
+    frames: [{ id: "f", name: "F", x: 60, y: 40, w: 300, h: 300 } as { id: string; x: number }],
+    edges: [{ id: "a->b", from: "a", to: "b" } as { bend?: unknown }],
+  };
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+  vi.stubGlobal("EventSource", undefined);
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    const body = init.body ? JSON.parse(String(init.body)) : {};
+    if (init.method === "PUT") Object.assign(server, body);
+    else if (init.method === "PATCH") {
+      const { edges, ...frame } = body;
+      if (edges) server.edges = edges;
+      server.cards = server.cards.map((c) => (url.includes(`/${c.id}/`) ? { ...c, frame: { ...c.frame, ...frame } } : c));
+    }
+    return Response.json({ ...server, cards: server.cards.map((c) => ({ title: c.id, kind: "md", rev: 1, ...c })) });
+  });
+  saveCamera({ x: 0, y: 0, z: 1 }, "main");
+  host = document.createElement("div");
+  root = createRoot(host);
+  flushSync(() => root.render(createElement(App, { boardId: "main", toasts })));
+  await vi.waitFor(() => find('.card[data-card-id="a"]'));
+  const canvas = find(".canvas");
+  canvas.setPointerCapture = () => undefined;
+  canvas.hasPointerCapture = () => false;
+});
+
+afterEach(() => {
+  flushSync(() => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+/** An agent moves card `z`, adds card `c` and draws, and the browser shows it while the gesture is still going. */
+async function agentEdits(): Promise<void> {
+  await new Promise((painted) => requestAnimationFrame(painted));
+  server = {
+    ...server,
+    seq: server.seq + 1,
+    cards: [...server.cards.map((c) => (c.id === "z" ? card("z", 700, 800) : c)), card("c", 900, 100)],
+    ink: [...server.ink, box("theirs", 900)],
+  };
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => find('.card[data-card-id="c"]'));
+}
+
+async function expectAgentEditsKept(zX = 700): Promise<void> {
+  // Any canvas save goes out 200 ms after the gesture, or at once when the page hides.
+  window.dispatchEvent(new Event("pagehide"));
+  await vi.waitFor(() => expect(serverX("z")).toBe(zX));
+  expect(server.ink.map((s) => s.id)).toContain("theirs");
+  expect(host.querySelector('.card[data-card-id="c"]')).toBeTruthy();
+}
+
+it("keeps an agent's edits when a card is dropped", async () => {
+  point('.card[data-card-id="a"]', "pointerdown", 150, 150);
+  point(".canvas", "pointermove", 190, 420);
+  await agentEdits();
+  point(".canvas", "pointerup", 190, 420);
+  await expectAgentEditsKept();
+  expect(serverX("a")).not.toBe(100);
+});
+
+it("keeps an agent's edits when a frame is dropped", async () => {
+  point('[data-frame-label="f"]', "pointerdown", 80, 30);
+  point(".canvas", "pointermove", 80, 330);
+  await agentEdits();
+  point(".canvas", "pointerup", 80, 330);
+  await expectAgentEditsKept();
+  expect(server.frames[0]).toMatchObject({ y: 340 });
+  expect(server.cards[0]?.frame).toMatchObject({ y: 400 });
+});
+
+it("keeps an agent's edits when an edge is bent", async () => {
+  point(".canvas", "pointerdown", 400, 175);
+  point(".canvas", "pointerup", 400, 175);
+  point("[data-edge-mid]", "pointerdown", 400, 175);
+  point(".canvas", "pointermove", 400, 300);
+  await agentEdits();
+  point(".canvas", "pointerup", 400, 300);
+  await expectAgentEditsKept();
+  expect(server.edges[0]?.bend).toBeTruthy();
+});
+
+it("keeps an agent's edits when a card is resized", async () => {
+  point('.card[data-card-id="a"]', "pointerdown", 150, 150);
+  point(".canvas", "pointerup", 150, 150);
+  point('[data-rig-handle="se"]', "pointerdown", 300, 250);
+  point(".canvas", "pointermove", 400, 300);
+  await agentEdits();
+  point(".canvas", "pointerup", 400, 300);
+  await expectAgentEditsKept();
+  expect(server.cards[0]?.frame.w).toBeGreaterThan(200);
+});
+
+it("keeps an agent's edits when a shape is erased", async () => {
+  press("e");
+  point(".canvas", "pointerdown", 100, 530);
+  await agentEdits();
+  point(".canvas", "pointerup", 100, 530);
+  await expectAgentEditsKept();
+  expect(server.ink.map((s) => s.id)).not.toContain("mine");
+});
+
+it("keeps an agent's edits when the tree is tidied", async () => {
+  const z = find('.card[data-card-id="z"]') as HTMLElement;
+  const start = z.style.transform;
+  press("L", { shiftKey: true, code: "KeyL" });
+  await vi.waitFor(() => expect(z.style.transform).not.toBe(start));
+  await agentEdits();
+  await vi.waitFor(() => expect(toasts.snapshot().at(-1)?.text).toBe("Tidied into tree"));
+  // Tidying placed `z` itself.
+  await expectAgentEditsKept(40);
+});

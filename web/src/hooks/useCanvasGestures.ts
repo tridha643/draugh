@@ -16,13 +16,12 @@ import { MIN_FLING_SPEED, panBy, pinchCamera, screenToWorld } from "../engine/ca
 import { createFrameBatch } from "../engine/frameBatch";
 import { moveToFrame } from "../engine/frameShortcut";
 import { cancelGesture, createDomJournal } from "../engine/gesture";
-import { bucketFill, eraseAt, moveFrame, normalizeRect } from "../engine/interaction";
+import { bucketFill, eraseAt, normalizeRect } from "../engine/interaction";
 import type { NoteResizeEdge, TargetLookup } from "../engine/notes";
 import type { RigHandle } from "../engine/rigging";
 import { resolveBoardInk } from "../engine/sectionAnchor";
 import {
   findSnapIndexed,
-  resolveBindings,
   SNAP_RADIUS_PX,
   type SnapHit,
   type SnapTargetIndex,
@@ -43,6 +42,7 @@ import {
   newId,
   NO_HITS,
   NO_NOTES,
+  patchEdge,
   snapHitsKey,
   visibleInk,
   type TextDraft,
@@ -59,11 +59,14 @@ import {
 import { buildRigDomBindings } from "./gestureDom";
 import {
   commitDrawGesture,
+  commitEraseGesture,
   commitFrameDrawGesture,
+  commitFrameMoveGesture,
   commitLassoGesture,
   commitMarqueeGesture,
   commitMoveGesture,
   commitNoteMoveGesture,
+  commitRigGesture,
   commitTextDraft,
   tryDoubleTapRigHandle,
 } from "./gestureFinish";
@@ -427,7 +430,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
       const visual = drawnInk(present);
       const result = eraseAt(present, world, ERASE_PX / cameraRef.current.z, { visual });
       state.setDraft(result);
-      beginGesture({ kind: "erase", result, last: world, trail: [], visual });
+      beginGesture({ kind: "erase", base: present, result, last: world, trail: [], visual });
       return;
     }
     if (tool === "bucket") {
@@ -663,11 +666,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
         return;
       case "frame-move":
         endMoveDom(gesture.session);
-        if (gesture.moved) {
-          state.commitBoard(
-            moveFrame(gesture.session?.base ?? gesture.base, gesture.id, gesture.dx, gesture.dy),
-          );
-        }
+        commitFrameMoveGesture(gestureContext(), gesture);
         return;
       case "frame-draw":
         commitFrameDrawGesture(
@@ -691,10 +690,12 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
         if (next) state.commitBoard(next);
         return;
       }
-      case "edge-bend":
+      case "edge-bend": {
         journal.rewind();
-        if (gesture.result) commitEdge(gesture.result, gesture.id);
+        const next = gesture.patch && patchEdge(state.present(), gesture.id, gesture.patch);
+        if (next) commitEdge(next, gesture.id);
         return;
+      }
       case "pan": {
         panFrame.cancel();
         const shouldCoast =
@@ -733,14 +734,14 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
         rigRef.current?.setLive(null);
         showSnap(NO_HITS);
         setRigActive(null);
-        if (gesture.result) state.commitBoard(resolveBindings(gesture.result));
+        commitRigGesture(gestureContext(), gesture);
         for (const id of gesture.cardIds) {
           const measured = contentHeights.get(id);
           if (measured !== undefined) state.applyAutoFitHeight(id, measured);
         }
         return;
       case "erase":
-        state.commitBoard(gesture.result);
+        commitEraseGesture(gestureContext(), gesture);
         state.setDraft(null);
         return;
       case "marquee":
