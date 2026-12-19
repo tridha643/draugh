@@ -240,6 +240,32 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("writes to the board named by X-Desk-Board or boardId, not main", async () => {
+    const h = makeHarness();
+    try {
+      await h.req("/v1/boards", { method: "POST", body: JSON.stringify({ name: "side" }) });
+      const call = (args, headers = {}) =>
+        h.req("/mcp", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "write_card", arguments: { kind: "md", ...args } } }),
+        });
+      const side = { "x-desk-board": "side" };
+      await h.req("/v1/cards/header", { method: "PUT", headers: side, body: JSON.stringify({ kind: "md" }) });
+      await call({ id: "board-id", boardId: "side" });
+      await call({ id: "board", board: "side" });
+      await call({ id: "mcp-header" }, side);
+      await h.req("/v1/cards/query?board=main", { method: "PUT", headers: side, body: JSON.stringify({ kind: "md" }) });
+
+      const cards = (board) => h.store.getBoardState(board).cards.map((card) => card.id);
+      assert.deepEqual(cards("side"), ["header", "board-id", "board", "mcp-header"]);
+      assert.deepEqual(cards("main"), ["query"]);
+      assert.equal((await h.req("/v1/board", { headers: { "x-desk-board": "missing" } })).status, 404);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("enforces R2 free-tier budget with LRU eviction and serves HTTP byte ranges", async () => {
     const h = makeHarness({ budgetBytes: 10 });
     try {
