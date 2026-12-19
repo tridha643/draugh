@@ -155,14 +155,17 @@ describe("adapters/events/bus", () => {
 
   it("persists the event log and feedback cursors under boardDir", async () => {
     const boardDir = tempDir();
-    const bus = await open({ boardDir });
+    const scope = Effect.runSync(Scope.make());
+    const bus = await openIn(scope, { boardDir });
     await publishAll(bus, [event(1), markEvent(2)]);
     expect(readFileSync(join(boardDir, "events.ndjson"), "utf8").trim().split("\n")).toHaveLength(2);
 
     expect(await run(bus.feedbackCursor(agent))).toBe(0);
-    await run(bus.advanceFeedbackCursor(agent, 5));
-    await run(bus.advanceFeedbackCursor(agent, 3));
+    // Returns before the save, so a cancelled caller cannot be cut off after its cursor moved.
+    Effect.runSync(bus.advanceFeedbackCursor(agent, 5));
+    Effect.runSync(bus.advanceFeedbackCursor(agent, 3));
     expect(await run(bus.feedbackCursor(agent))).toBe(5);
+    await run(Scope.close(scope, Exit.void));
 
     const reopened = await open({ boardDir });
     expect(await run(reopened.feedbackCursor(agent))).toBe(5);

@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   agentCaller,
   bid,
+  humanCaller,
+  iid,
   makeCard,
   makeFakeAuthStore,
   makeFakeCapture,
@@ -24,6 +26,7 @@ import {
   handleMcpPayload,
   localMcpHandler,
   runStdioMcp,
+  serveLines,
   withMcpBoard,
 } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
@@ -161,6 +164,55 @@ describe("adapters/mcp/server runStdioMcp", () => {
     input.write(utf8.subarray(split));
     const [emoji] = await once(output, "data");
     expect(JSON.parse(String(emoji))).toEqual({ jsonrpc: "2.0", id: "😀", result: {} });
+  });
+
+  it("ignores a cancellation for a request it already answered", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const signals: (AbortSignal | undefined)[] = [];
+    serveLines(input, output, async (line, signal) => {
+      signals.push(signal);
+      return line;
+    });
+    input.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+    await once(output, "data");
+    input.write('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}\n');
+    input.write('{"jsonrpc":"2.0","id":2,"method":"ping"}\n');
+    await once(output, "data");
+    expect(signals.map((signal) => signal?.aborted)).toEqual([false, false]);
+  });
+
+  it("aborts only the request a cancellation names and never answers it", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.setEncoding("utf8");
+    const agent = { ...agentCaller, instance: iid("cancels@vps-1") };
+    const wait = (id: string, timeoutSec: number) =>
+      `${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "wait_for_feedback", arguments: { timeoutSec } } })}\n`;
+    const cancel = (requestId: string) =>
+      `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } })}\n`;
+    runStdioMcp(withMcpBoard(localMcpHandler(workspace, agent), bid("main")), input, output);
+    input.write(wait("first", 0));
+    await once(output, "data");
+    input.write(`${wait("second", 60)}${wait("third", 0.01)}${cancel("second")}${cancel("gone")}`);
+    const [line] = await once(output, "data");
+    expect(JSON.parse(String(line))).toMatchObject({ id: "third", result: { structuredContent: { items: [] } } });
+    await workspace.main.createMark(
+      {
+        text: "late",
+        target: { cardId: card.id, x: 0, y: 0, w: 1, h: 1 },
+        anchor: { x: 0, y: 0 },
+        strokes: [],
+        shapes: [],
+      },
+      humanCaller,
+    );
+    input.write(wait("fourth", 0));
+    const [found] = await once(output, "data");
+    expect(JSON.parse(String(found))).toMatchObject({
+      id: "fourth",
+      result: { structuredContent: { items: [{ text: "late" }] } },
+    });
   });
 
   it("rejects oversized stdio lines with -32600, discards until newline, and recovers cleanly", async () => {

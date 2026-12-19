@@ -129,11 +129,14 @@ const RpcId = Schema.fromJsonString(Schema.Struct({ id: Schema.Union([Schema.Str
  * Forwards one stdio JSON-RPC line to `<url>/mcp`, so a stdio MCP client shares the daemon's event bus.
  * Transport failures become JSON-RPC errors; notifications get no reply either way.
  */
-export const forwardMcpLine = (opts: HttpClientOptions): ((line: string) => Promise<string | null>) => {
+export const forwardMcpLine = (
+  opts: HttpClientOptions,
+): ((line: string, signal?: AbortSignal) => Promise<string | null>) => {
   const send = makeSend(opts);
-  return async (line) => {
+  return async (line, signal) => {
     try {
-      const res = await send("/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: line });
+      const headers = { "content-type": "application/json" };
+      const res = await send("/mcp", { method: "POST", headers, body: line, signal: signal ?? null });
       if (res.status === 202) return null;
       if (!res.ok) throw await failure(res);
       return await res.text();

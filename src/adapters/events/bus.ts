@@ -186,29 +186,28 @@ const createLineAppender = (path: string) => {
   return { append, close };
 };
 
-/** Coalesces concurrent atomic file replacements so only the latest snapshot writes to disk. */
+/**
+ * Coalesces atomic file replacements so only the latest snapshot writes to disk. Callers never wait, and a failed
+ * write is dropped. `close` waits for in-flight writes.
+ */
 const createAtomicWriter = (path: string) => {
   let latest: string | null = null;
   let activeWrite: Promise<void> = Promise.resolve();
-  let queuedFlush: Promise<void> | null = null;
 
   const flushLatest = async (): Promise<void> => {
-    queuedFlush = null;
     if (latest === null) return;
     const text = latest;
     latest = null;
     await writeAtomicFile(path, text);
   };
 
-  return (text: string): Promise<void> => {
+  const write = (text: string): void => {
+    const queued = latest !== null;
     latest = text;
-    if (queuedFlush === null) {
-      const next = activeWrite.then(flushLatest);
-      activeWrite = next.catch(() => undefined);
-      queuedFlush = next;
-    }
-    return queuedFlush;
+    if (!queued) activeWrite = activeWrite.then(flushLatest).catch(() => undefined);
   };
+
+  return { write, close: () => activeWrite };
 };
 
 export const parseBacklog = (text: string, size: number): DeskEvent[] =>
@@ -275,6 +274,14 @@ const openLog = (logPath: string | null) =>
         (appender) => Effect.promise(appender.close),
       );
 
+const openCursorFile = (path: string | null) =>
+  path === null
+    ? Effect.succeed(null)
+    : Effect.acquireRelease(
+        Effect.sync(() => createAtomicWriter(path)),
+        (writer) => Effect.promise(writer.close),
+      );
+
 const eventPath = (options: EventBusOptions) =>
   options.eventLog || !options.boardDir ? null : join(options.boardDir, "events.ndjson");
 
@@ -290,7 +297,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
 
     const ring = createRingBuffer(loadBacklog(logPath, bufferSize), bufferSize);
     const appender = yield* openLog(logPath);
-    const writeCursors = cursorsPath === null ? null : createAtomicWriter(cursorsPath);
+    const cursorFile = yield* openCursorFile(cursorsPath);
     const cursors = loadCursors(cursorsPath);
     const webhooks = new Map<string, WebhookRecord>();
     const pubsub = yield* PubSub.sliding<DeskEvent>(Math.max(bufferSize, MIN_PUBSUB_CAPACITY));
@@ -366,16 +373,15 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
         ((since) => Effect.sync(() => ({ events: ring.after(since), head: ring.last(), floor: ring.floor() }))),
       feedbackCursor: (instance) => Effect.sync(() => cursorOf(instance)),
       advanceFeedbackCursor: (instance, seq) =>
-        Effect.suspend(() => {
-          if (seq <= cursorOf(instance)) return Effect.void;
+        Effect.sync(() => {
+          if (seq <= cursorOf(instance)) return;
           cursors.delete(instance);
           cursors.set(instance, seq);
           if (cursors.size > MAX_FEEDBACK_CURSORS) {
             const oldest = cursors.keys().next().value;
             if (oldest !== undefined) cursors.delete(oldest);
           }
-          if (writeCursors === null) return Effect.void;
-          return Effect.promise(() => writeCursors(`${JSON.stringify(Object.fromEntries(cursors))}\n`));
+          cursorFile?.write(`${JSON.stringify(Object.fromEntries(cursors))}\n`);
         }),
       registerWebhook: (req, instance) =>
         Effect.suspend(() => {

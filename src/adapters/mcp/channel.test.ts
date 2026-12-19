@@ -219,6 +219,21 @@ describe("adapters/mcp/channel runChannel", () => {
     await channel.stop();
   });
 
+  it("drops a relayed call that the agent cancels", async () => {
+    const { base } = await draugh();
+    const held = async () => (await (await fetch(`${base}/health`)).json()).heldConnections;
+    const channel = openChannel(base);
+    channel.input.write(
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wait_for_feedback","arguments":{"timeoutSec":60}}}\n',
+    );
+    while ((await held()) < 2);
+    channel.input.write('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}\n');
+    while ((await held()) > 1);
+    channel.input.write('{"jsonrpc":"2.0","id":2,"method":"ping"}\n');
+    expect(await channel.next()).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+    await channel.stop();
+  });
+
   it("follows every board and picks up a board created after it started", async () => {
     const { base } = await draugh();
     const channel = openChannel(base, { boardId: null, since: 0, boardRefreshMs: 5 });
