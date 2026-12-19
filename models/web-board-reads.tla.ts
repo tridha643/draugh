@@ -2,12 +2,13 @@
  * Models one browser and the server sharing one card (`web/src/useBoardState.ts`, `web/src/engine/boardMerge.ts`).
  * Board events carry no card body, so most make the browser read the whole board (`refreshRemote`). A read is two
  * steps, because the server takes its snapshot and the reply lands later. Reads are single-flight, and one more
- * runs if an event arrived meanwhile. `card.deleted` applies without a read. A move is a local commit, then a PATCH
- * that lands later. `rebase`, `commit` and `undo` run the real code on the card's position, or `null` once it is gone.
+ * runs if an event arrived meanwhile. A read waits for the browser's own card writes, and runs again when a card write
+ * or a newer event overtook it. `card.deleted` applies without a read. A move is a local commit, then a PATCH that
+ * lands later. `rebase`, `commit` and `undo` run the real code on the card's position, or `null` once it is gone.
  *
  * Left out: the merge of other fields, failed requests, notes, canvas saves, and drags (see the other `web-*` models).
  */
-import { commit, createHistory, rebase, undo, type History } from "../../web/src/engine/interaction.ts";
+import { commit, createHistory, rebase, undo, type History } from "../web/src/engine/interaction.ts";
 
 type Position = 0 | 100 | null;
 type BoardEvent = { seq: number; type: "changed" | "deleted" };
@@ -18,20 +19,15 @@ let events: BoardEvent[] = [];
 let history: History<{ x: Position }> = createHistory({ x: 0 });
 let localNote = false;
 let localSeq = 1;
-let read: Snapshot | null = null;
-let readAgain = false;
 let patch: "unsent" | "sent" | "landed" = "unsent";
+let read: { snapshot: Snapshot; localSeq: number; patch: "unsent" | "landed" } | null = null;
+let readWanted = false;
 
 const publish = (type: BoardEvent["type"]) => {
   events = [...events, { seq: server.seq, type }];
 };
 
-const refresh = () => {
-  if (read !== null) readAgain = true;
-  else read = server;
-};
-
-const settled = () => events.length === 0 && read === null && patch !== "sent";
+const settled = () => events.length === 0 && read === null && !readWanted && patch !== "sent";
 
 export const agentWrites = () => {
   if (server.note) return;
@@ -64,20 +60,33 @@ export const eventArrives = () => {
   if (event === undefined) return;
   events = events.slice(1);
   if (event.seq <= localSeq) return;
-  if (event.type === "changed") return refresh();
+  if (event.type === "changed") {
+    readWanted = true;
+    return;
+  }
   localSeq = event.seq;
   history = rebase(history, (card) => (card.x === null ? card : { x: null }));
 };
 
+export const readStarts = () => {
+  if (!readWanted || read !== null || patch === "sent") return;
+  readWanted = false;
+  read = { snapshot: server, localSeq, patch };
+};
+
 export const readLands = () => {
   if (read === null) return;
-  const snapshot = read;
+  const { snapshot } = read;
+  const overtaken = patch !== read.patch || (localSeq !== read.localSeq && snapshot.seq < localSeq);
+  read = null;
+  if (overtaken) {
+    readWanted = true;
+    return;
+  }
   // `keepPositions`: an unchanged position leaves every undo step alone.
   if (snapshot.card.x !== history.present.x) history = rebase(history, () => ({ x: snapshot.card.x }));
   localNote = snapshot.note;
   localSeq = Math.max(localSeq, snapshot.seq);
-  read = readAgain ? server : null;
-  readAgain = false;
 };
 
 export const deletedCardStaysGone = () => !settled() || server.card.x !== null || history.present.x === null;

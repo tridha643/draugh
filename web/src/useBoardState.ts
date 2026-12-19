@@ -504,8 +504,17 @@ export function useBoardState(
     try {
       do {
         refreshQueuedRef.current = false;
+        await client.cardWritesSettled();
+        const writes = client.cardWriteCount;
+        const { seq } = historyRef.current.present;
         const result = await client.loadBoard();
         if (!result.live) continue;
+        // A card write or a newer event overtook this read, so it can hold older cards than the browser does.
+        const latestSeq = historyRef.current.present.seq;
+        if (client.cardWriteCount !== writes || (latestSeq !== seq && result.board.seq < latestSeq)) {
+          refreshQueuedRef.current = true;
+          continue;
+        }
         const key = canvasKey(result.board);
         const busy = canvasFailedRef.current || canvasDirtyRef.current || canvasInflightRef.current > 0;
         const canvas = busy || key === syncedCanvasRef.current ? "local" : "server";
