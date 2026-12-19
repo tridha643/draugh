@@ -34,7 +34,7 @@ import {
 } from "../engine/sectionAnchor";
 import { fitToContent, isAutoFitKind } from "../engine/sizing";
 import { rebindMovedLines, SNAP_RADIUS_PX } from "../engine/snap";
-import { contentHeights, currentCardScrollTop } from "../primitives/ArtifactCard";
+import { contentHeights, currentCardScrollTop, heightKey } from "../primitives/ArtifactCard";
 import type { Board, InkShape, Point } from "../types";
 import {
   carriedKeys,
@@ -322,6 +322,7 @@ export function commitTextDraft(
 }
 
 export function tryDoubleTapRigHandle(
+  boardId: string,
   handle: RigHandle,
   present: Board,
   selection: ReadonlySet<string>,
@@ -336,7 +337,7 @@ export function tryDoubleTapRigHandle(
         ...present,
         cards: present.cards.map((candidate) =>
           candidate.id === card.id
-            ? fitToContent(candidate, contentHeights.get(card.id), present)
+            ? fitToContent(candidate, contentHeights.get(heightKey(boardId, card.id)), present)
             : candidate,
         ),
       });

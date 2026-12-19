@@ -116,6 +116,7 @@ it("adds interior points in order and removes individual handles on double tap",
   let board = normalizeBoard({ ink: [second] }).board;
   const remove = () =>
     tryDoubleTapRigHandle(
+      "main",
       "waypoint-0",
       board,
       new Set(),
