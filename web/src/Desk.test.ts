@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Desk } from "./Desk";
 import type { App } from "./App";
 import type { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { SEED_WORKSPACE, WorkspaceClient } from "./engine/workspace";
+import { SEED_WORKSPACE, WorkspaceClient, type Workspace } from "./engine/workspace";
 
 let app: ComponentProps<typeof App>;
 let sidebar: ComponentProps<typeof WorkspaceSidebar>;
@@ -84,4 +84,27 @@ it("badges immediately and reloads the workspace and open feed once per burst", 
   flushSync(() => vi.advanceTimersByTime(150));
   expect(load).toHaveBeenCalledTimes(3);
   expect(feed).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])("keeps a deleted Board's row hidden while a newer workspace read replaces its own, delete accepted: %s", async (accepted) => {
+  const old = { ...SEED_WORKSPACE.boards[0]!, id: "old", name: "Old" };
+  const before = { ...SEED_WORKSPACE, boards: [...SEED_WORKSPACE.boards, old] };
+  const load = vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue(before);
+  vi.spyOn(WorkspaceClient.prototype, "deleteBoard").mockResolvedValue(accepted);
+  const hasOld = () => sidebar.groups.some((group) => group.active.some((board) => board.id === "old"));
+  vi.useFakeTimers();
+  flushSync(() => root.render(createElement(Desk)));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(hasOld()).toBe(true);
+  sidebar.onDeleteBoard("old");
+  let answerDeletesRead!: (workspace: Workspace) => void;
+  load.mockReturnValueOnce(new Promise((resolve) => (answerDeletesRead = resolve))).mockReturnValueOnce(new Promise(() => undefined));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(hasOld()).toBe(false);
+  app.onWorkspaceChange?.(null);
+  await vi.advanceTimersByTimeAsync(150);
+  expect(load).toHaveBeenCalledTimes(3);
+  answerDeletesRead(accepted ? SEED_WORKSPACE : before);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(hasOld()).toBe(!accepted);
 });

@@ -218,7 +218,14 @@ export function Desk(): ReactElement {
       setHidden((was) => new Set([...was, key]));
       const run = async (): Promise<void> => {
         pendingRef.current.delete(key);
-        await commit();
+        if (await commit()) {
+          // The read below may be replaced by a newer one, so it can't be what drops the row.
+          setWorkspace((ws) => ({
+            ...ws,
+            projects: ws.projects.filter((p) => `project:${p.id}` !== key),
+            boards: ws.boards.filter((b) => b.id !== key),
+          }));
+        }
         await refresh();
         unhide(key);
       };
