@@ -147,3 +147,31 @@ it("keeps an agent's edits when the tree is tidied", async () => {
   // Tidying placed `z` itself.
   await expectAgentEditsKept(40);
 });
+
+it("anchors a moved shape to the card's answer unless the move was undone first", async () => {
+  const sectionAnchor = { selector: "body", offsetX: 20, offsetY: 20, fallbackDocX: 20, fallbackDocY: 20 };
+  server = { ...server, seq: 2, ink: [{ ...box("pinned", 120), x1: 120, x2: 160, y2: 150, cardId: "a", sectionAnchor } as { id: string }] };
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => find('[data-ink-id="pinned"]'));
+  const source = { postMessage: vi.fn() };
+  Object.defineProperty(find('.card[data-card-id="a"] iframe'), "contentWindow", { value: source });
+  const move = (dx: number): void => {
+    point(".canvas", "pointerdown", 120, 135);
+    point(".canvas", "pointermove", 120 + dx, 135);
+    point(".canvas", "pointerup", 120 + dx, 135);
+  };
+  const cardAnswers = async (selector: string): Promise<void> => {
+    const { requestId } = source.postMessage.mock.calls.map(([message]) => message).findLast((message) => message.type === "desk:resolve-anchor");
+    const data = { type: "desk:anchor-resolved", requestId, selector, rect: { x: 0, y: 0, w: 200, h: 90 }, scrollTop: 0 };
+    window.dispatchEvent(new MessageEvent("message", { data, source: source as unknown as Window, origin: "null" }));
+    await Promise.resolve();
+    window.dispatchEvent(new Event("pagehide"));
+  };
+  move(60);
+  press("z", { metaKey: true });
+  await cardAnswers("late");
+  await vi.waitFor(() => expect(server.ink).toEqual([expect.objectContaining({ x1: 120, sectionAnchor })]));
+  move(60);
+  await cardAnswers("p");
+  await vi.waitFor(() => expect(server.ink).toEqual([expect.objectContaining({ sectionAnchor: expect.objectContaining({ selector: "p" }) })]));
+});
