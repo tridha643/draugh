@@ -3,7 +3,15 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Effect } from "effect";
-import { agentCaller, cid, makeFakeCapture, makeFakeHydrator, makeXPostSnapshot } from "../../../test/fakes.ts";
+import {
+  agentCaller,
+  cid,
+  humanCaller,
+  makeFakeCapture,
+  makeFakeEventBus,
+  makeFakeHydrator,
+  makeXPostSnapshot,
+} from "../../../test/fakes.ts";
 import {
   agent,
   human,
@@ -17,9 +25,11 @@ import {
   errorOf,
   race,
 } from "../../../test/board-store.ts";
-import { forkCard, writeCard } from "../../control/cards.ts";
+import { deleteCard, forkCard, revertCard, writeCard } from "../../control/cards.ts";
+import { BoardStore } from "../../ports/board-store.ts";
+import type { EventBus } from "../../ports/events.ts";
 import { ingestXPosts } from "../../control/ingest.ts";
-import { baseVersionOf, type Edge } from "../../domain/board.ts";
+import { baseVersionOf, type BaseVersion, type Edge } from "../../domain/board.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
 import { isValidSha, makeBoardStore } from "./store.ts";
 import { parseCatFileBatch } from "./import.ts";
@@ -209,6 +219,28 @@ describe("adapters/kyber/store", () => {
         frames.some((b) => a !== b && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h),
       );
       expect(overlapping).toEqual([]);
+    }));
+  it("replays a write, fork, and revert after the cards they read changed or went away", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a"]);
+      const on = <A, E>(effect: Effect.Effect<A, E, BoardStore | EventBus>) =>
+        run(effect.pipe(Effect.provideService(BoardStore, store), Effect.provide(makeFakeEventBus().layer)));
+      const edit = (content: string, baseVersion: BaseVersion | null, key: string, title?: string) =>
+        writeCard(
+          cid("a"),
+          { kind: "html", content, baseVersion, idempotencyKey: key, ...(title === undefined ? {} : { title }) },
+          agentCaller,
+        );
+      const first = (await run(store.history(cid("a"), 1)))![0]!;
+      const write = edit("<main>v2</main>", first.baseVersion, "write");
+      const fork = forkCard({ sourceId: cid("a"), idempotencyKey: "fork" }, agentCaller);
+      const revert = revertCard({ cardId: cid("a"), targetSha: first.sha, idempotencyKey: "revert" }, agentCaller);
+      const saved = [await on(write), await on(fork), await on(revert)];
+      await on(edit("<main>v3</main>", first.baseVersion, "later", "Renamed"));
+      expect([await on(write), await on(fork), await on(revert)]).toEqual(saved);
+      await on(deleteCard(cid("a"), humanCaller));
+      expect([await on(write), await on(fork), await on(revert)]).toEqual(saved);
+      expect((await run(store.snapshot())).cards.map((card) => card.id)).toEqual([saved[1]!.id]);
     }));
   it("keeps a rename when another agent edits the card without a title", () =>
     withTempBoard(async (dir) => {
