@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { BoardStore, type BoardStoreShape, type MarkUpdate } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
 import { annotateBoard } from "../../control/annotate.ts";
-import { drawCanvas, mutateCanvas } from "../../control/canvas.ts";
+import { connectCards, drawCanvas, mutateCanvas } from "../../control/canvas.ts";
+import { deleteCard, placeCard, writeCard } from "../../control/cards.ts";
+import { baseVersionOf, validateTreeEdgeAdditions } from "../../domain/board.ts";
 import { NotFoundError } from "../../ports/errors.ts";
 import { ackMark, resolveMark, submitFeedback, updateMark } from "../../control/marks.ts";
 import { agentCaller, cid, iid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
@@ -14,6 +16,7 @@ import {
   withTempBoard,
   run,
   open,
+  openWithCards,
   messages,
   sql,
   input,
@@ -100,29 +103,52 @@ describe("adapters/kyber/store marks and canvas", () => {
     }));
   it("connects and disconnects one edge per commit, skipping no-ops, and survives reload", () =>
     withTempBoard(async (dir) => {
-      const store = await open(dir);
+      const store = await openWithCards(dir, ["a", "b", "c"]);
       const edge = { from: cid("a"), to: cid("b") };
-      expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 1 });
-      expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 1 });
+      expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 4 });
+      expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 4 });
       expect(await run(store.setEdge({ from: cid("a"), to: cid("c") }, false, agent))).toEqual({
         edges: [edge],
-        seq: 1,
+        seq: 4,
       });
       expect((await run((await open(dir)).snapshot())).edges).toEqual([edge]);
-      expect(await run(store.setEdge(edge, false, agent))).toEqual({ edges: [], seq: 2 });
-      expect(await messages(dir)).toEqual(["disconnect a -> b", "connect a -> b"]);
+      expect(await run(store.setEdge(edge, false, agent))).toEqual({ edges: [], seq: 5 });
+      expect((await messages(dir)).slice(0, -3)).toEqual(["disconnect a -> b", "connect a -> b"]);
     }));
   it("restyles an edge in one commit and persists style, routing, color, and bend", () =>
     withTempBoard(async (dir) => {
-      const store = await open(dir);
+      const store = await openWithCards(dir, ["a", "b", "c"]);
       const edge = { from: cid("a"), to: cid("b") };
       await run(store.setEdge(edge, true, agent));
       const styled = { ...edge, style: "sketchy", routing: "elbow", color: "#2f3cff" } as const;
-      expect(await run(store.setEdge(styled, true, agent))).toEqual({ edges: [styled], seq: 2 });
+      expect(await run(store.setEdge(styled, true, agent))).toEqual({ edges: [styled], seq: 5 });
       const bent = { ...styled, routing: "curved", bend: { dx: 12, dy: -30 } } as const;
-      expect(await run(store.setEdge(bent, true, human))).toEqual({ edges: [bent], seq: 3 });
+      expect(await run(store.setEdge(bent, true, human))).toEqual({ edges: [bent], seq: 6 });
       expect((await run((await open(dir)).snapshot())).edges).toEqual([bent]);
-      expect(await messages(dir)).toEqual(["connect a -> b", "connect a -> b", "connect a -> b"]);
+      expect((await messages(dir)).slice(0, -3)).toEqual(["connect a -> b", "connect a -> b", "connect a -> b"]);
+    }));
+  it("keeps edges a tree between existing cards when agents change them together", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a", "b", "c"]);
+      const edge = (from: string, to: string) => ({ from: cid(from), to: cid(to) });
+      const write = { kind: "md", content: "# a", baseVersion: baseVersionOf(input().content) } as const;
+      const results = await race<unknown, unknown>(dir, [
+        connectCards(edge("a", "b"), agentCaller),
+        connectCards(edge("b", "a"), agentCaller),
+        placeCard(cid("c"), { edges: [edge("b", "c")] }, agentCaller),
+        writeCard(cid("a"), { ...write, edges: [edge("c", "a")], idempotencyKey: "cycle" }, agentCaller),
+      ]);
+      const { edges } = await run(store.snapshot());
+      expect(validateTreeEdgeAdditions([], edges)).toBeNull();
+      expect(results.map((result) => result._tag)).toContain("Failure");
+
+      const child = edges[0]!;
+      await run(store.setEdge(child, false, agent));
+      await race<unknown, unknown>(dir, [deleteCard(child.from, humanCaller), connectCards(child, agentCaller)]);
+      const left = await run(store.snapshot());
+      const ids = left.cards.map((card) => card.id);
+      expect(ids).toHaveLength(2);
+      expect(left.edges.filter((e) => !ids.includes(e.from) || !ids.includes(e.to))).toEqual([]);
     }));
   it("stores agent primitives in Postgres and defaults to none for older boards", () =>
     withTempBoard(async (dir) => {

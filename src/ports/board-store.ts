@@ -66,6 +66,11 @@ export interface MarkUpdate {
   readonly changed: boolean;
 }
 
+export interface EdgeUpdate {
+  readonly edges: ReadonlyArray<Edge>;
+  readonly seq: number;
+}
+
 export type CanvasEdit = Partial<Pick<BoardState, "canvasShapes" | "canvasFrames" | "agentPrimitives">>;
 
 /** Board persistence: one transaction per mutation, serialized per board; the store owns `seq`. */
@@ -73,17 +78,20 @@ export interface BoardStoreShape {
   /** Lock-free read of the latest committed board state; reflects every awaited write (read-your-writes). */
   readonly snapshot: () => Effect.Effect<BoardState, InternalError>;
   readonly getCard: (id: CardId) => Effect.Effect<CardRecord | null, InternalError>;
-  /** Replays the stored result for a repeated `(author, idempotencyKey)` with the same payload. */
+  /**
+   * Replays the stored result for a repeated `(author, idempotencyKey)` with the same payload. Edges that break the
+   * tree fail with `BadRequestError`, here and in `placeCard` and `setEdge`.
+   */
   readonly commitCard: (
     input: CommitCardInput,
     eventOf?: MutationEvent<CardRecord>,
-  ) => Effect.Effect<CardRecord, ConflictError | InternalError>;
+  ) => Effect.Effect<CardRecord, BadRequestError | ConflictError | InternalError>;
   readonly placeCard: (
     id: CardId,
     patch: PatchFrameRequest,
     author: InstanceId,
     eventOf?: MutationEvent<CardRecord | null>,
-  ) => Effect.Effect<CardRecord | null, InternalError>;
+  ) => Effect.Effect<CardRecord | null, BadRequestError | InternalError>;
   /**
    * A browser's settled content height for an `auto` card: clamped to the kind's envelope and written to
    * the current state without an Activity entry. `changed: false` when the card is
@@ -106,7 +114,7 @@ export interface BoardStoreShape {
   readonly revertCard: (
     input: RevertCardInput,
     eventOf?: MutationEvent<CardRecord | null>,
-  ) => Effect.Effect<CardRecord | null, ConflictError | InternalError>;
+  ) => Effect.Effect<CardRecord | null, BadRequestError | ConflictError | InternalError>;
   /** Board-level commits, newest first, at most `limit`; empty before the first commit. */
   readonly boardHistory: (limit: number) => Effect.Effect<ReadonlyArray<BoardSnapshotSummary>, InternalError>;
   /**
@@ -152,13 +160,16 @@ export interface BoardStoreShape {
     author: InstanceId,
     eventOf?: MutationEvent<number>,
   ) => Effect.Effect<number, InternalError>;
-  /** Adds (`connect: true`) or removes one lineage edge in one commit; a no-op skips the commit and keeps `seq`. */
+  /**
+   * Adds (`connect: true`) or removes one lineage edge between two cards on the board, in one commit; a no-op skips the
+   * commit and keeps `seq`.
+   */
   readonly setEdge: (
     edge: EdgeChange,
     connect: boolean,
     author: InstanceId,
-    eventOf?: MutationEvent<{ readonly edges: ReadonlyArray<Edge>; readonly seq: number }>,
-  ) => Effect.Effect<{ readonly edges: ReadonlyArray<Edge>; readonly seq: number }, InternalError>;
+    eventOf?: MutationEvent<EdgeUpdate>,
+  ) => Effect.Effect<EdgeUpdate, BadRequestError | NotFoundError | InternalError>;
   /**
    * Replaces the canvas lists that `change(latest)` returns, in the write transaction, so an edit never drops one that
    * landed first. Saves nothing when `change` fails.

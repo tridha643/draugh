@@ -21,6 +21,7 @@ import {
   resolveCardMeta,
   replaceIncomingEdges,
   toggledEdges,
+  validateTreeEdgeAdditions,
   type CardRecord,
   type Edge,
   type Frame,
@@ -47,7 +48,7 @@ import {
 import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
 import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../src/ports/errors.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
-import { BoardStore, type CommitCardInput, type BoardStoreShape } from "../src/ports/board-store.ts";
+import { BoardStore, type CommitCardInput, type BoardStoreShape, type EdgeUpdate } from "../src/ports/board-store.ts";
 import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
 import { WorkspaceStore, type BoardPorts, type WorkspaceStoreShape } from "../src/ports/workspace.ts";
 import {
@@ -153,13 +154,27 @@ const replaceEdgesInto = (state: GitState, id: CardId, edges: ReadonlyArray<Edge
   state.edges = replaceIncomingEdges(state.edges, id, edges);
 };
 
+const treeError = (
+  base: ReadonlyArray<Edge>,
+  added: ReadonlyArray<Pick<Edge, "from" | "to">> = [],
+): BadRequestError | null => {
+  const violation = validateTreeEdgeAdditions(base, added);
+  return violation && new BadRequestError({ message: violation.message, issues: [violation.issue] });
+};
+
+const incomingError = (state: GitState, id: CardId, edges: ReadonlyArray<Edge> | undefined): BadRequestError | null =>
+  treeError(
+    state.edges.filter((e) => e.to !== id),
+    edges,
+  );
+
 const idempotent = (
   state: GitState,
   author: InstanceId,
   key: string,
   fingerprint: string,
-  run: () => Effect.Effect<CardRecord, ConflictError>,
-): Effect.Effect<CardRecord, ConflictError> => {
+  run: () => Effect.Effect<CardRecord, BadRequestError | ConflictError>,
+): Effect.Effect<CardRecord, BadRequestError | ConflictError> => {
   const slot = `${author}\u0000${key}`;
   const prior = state.idempotency.get(slot);
   if (prior === undefined) {
@@ -195,12 +210,17 @@ const cardMetaField = (
 const committedFrame = (input: CommitCardInput, current: CardRecord | undefined): Frame =>
   input.frame ?? current?.frame ?? input.placement ?? resolveFrame(input.kind, input.content, undefined);
 
-const commitCardIn = (state: GitState, input: CommitCardInput): Effect.Effect<CardRecord, ConflictError> => {
+const commitCardIn = (
+  state: GitState,
+  input: CommitCardInput,
+): Effect.Effect<CardRecord, BadRequestError | ConflictError> => {
   const current = state.cards.get(input.id);
   const currentVersion = current?.baseVersion ?? null;
   if (currentVersion !== input.baseVersion) {
     return Effect.fail(new ConflictError({ message: "stale baseVersion", currentBaseVersion: currentVersion }));
   }
+  const broken = incomingError(state, input.id, input.edges);
+  if (broken) return Effect.fail(broken);
   state.seq += 1;
   replaceEdgesInto(state, input.id, input.edges);
   const card: CardRecord = {
@@ -296,17 +316,19 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       );
     }),
   placeCard: (id, patch, author) =>
-    Effect.sync(() =>
+    Effect.suspend(() =>
       detaching(state, () => {
         const current = state.cards.get(id);
-        if (current === undefined) return null;
+        if (current === undefined) return Effect.succeed(null);
         const { edges, ...framePatch } = patch;
+        const broken = incomingError(state, id, edges);
+        if (broken) return Effect.fail(broken);
         replaceEdgesInto(state, id, edges);
         state.seq += 1;
         const lock =
           framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
         const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: state.seq, author };
-        return commitRevision(state, card, `place ${id}`);
+        return Effect.succeed(commitRevision(state, card, `place ${id}`));
       }),
     ),
   syncAutoFitHeight: (id, height) =>
@@ -427,14 +449,18 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       return state.seq;
     }),
   setEdge: (edge, connect) =>
-    Effect.sync(() =>
+    Effect.suspend<EdgeUpdate, BadRequestError | NotFoundError, never>(() =>
       detaching(state, () => {
+        const missing = [edge.from, edge.to].find((id) => !state.cards.has(id));
+        if (missing) return Effect.fail(new NotFoundError({ message: `card ${missing} not found` }));
+        const broken = connect && treeError(state.edges, [edge]);
+        if (broken) return Effect.fail(broken);
         const edges = toggledEdges(state.edges, edge, connect);
         if (edges !== null) {
           state.seq += 1;
           state.edges = edges;
         }
-        return { edges: state.edges, seq: state.seq };
+        return Effect.succeed({ edges: state.edges, seq: state.seq });
       }),
     ),
   updateCanvas: (change) =>

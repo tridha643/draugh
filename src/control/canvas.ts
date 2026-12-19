@@ -9,13 +9,7 @@ import type {
   ReadAnnotationsQuery,
   SetCanvasRequest,
 } from "../domain/api.ts";
-import {
-  agentColorOf,
-  validateTreeEdgeAdditions,
-  type AgentPrimitive,
-  type BoardState,
-  type CardId,
-} from "../domain/board.ts";
+import { agentColorOf, type AgentPrimitive, type BoardState, type CardId } from "../domain/board.ts";
 import { arrangeCanvas, validateParents } from "./canvas-structure.ts";
 import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
@@ -50,15 +44,7 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
   }
   const store = yield* BoardStore;
   const board = yield* store.snapshot();
-  yield* requireCard(board, req.from);
-  yield* requireCard(board, req.to);
   const { action, ...edge } = req;
-  if (action !== "disconnect") {
-    const violation = validateTreeEdgeAdditions(board.edges, [edge]);
-    if (violation !== null) {
-      return yield* new BadRequestError({ message: violation.message, issues: [violation.issue] });
-    }
-  }
   const { edges, seq } = yield* commitAndPublish(
     store.setEdge,
     [edge, action !== "disconnect", caller.instance],

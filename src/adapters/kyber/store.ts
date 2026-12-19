@@ -8,9 +8,12 @@ import {
   resolveCardKits,
   resolveCardMeta,
   toggledEdges,
+  validateTreeEdgeAdditions,
   MarkRecord,
   type BoardState,
   type CardId,
+  type CardRecord,
+  type Edge,
   type InstanceId,
   type Palette,
 } from "../../domain/board.ts";
@@ -18,8 +21,14 @@ import { detachRemovedTargets } from "../../domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
 import { parseTraceContent } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
-import { ConflictError, InternalError } from "../../ports/errors.ts";
-import { BoardStore, type MutationEvent, type BoardStoreShape, type CommitCardInput } from "../../ports/board-store.ts";
+import { BadRequestError, ConflictError, InternalError, NotFoundError } from "../../ports/errors.ts";
+import {
+  BoardStore,
+  type MutationEvent,
+  type BoardStoreShape,
+  type CommitCardInput,
+  type EdgeUpdate,
+} from "../../ports/board-store.ts";
 import { boardKey } from "./database.ts";
 import { initializeBoard } from "./import.ts";
 import {
@@ -130,6 +139,18 @@ const createRevision = (seq: number, input: CommitCardInput, current?: StoredCar
   };
 };
 
+/** Refuses edges that would give a card a second parent or close a cycle. */
+const checkTree = (base: ReadonlyArray<Edge>, added: ReadonlyArray<Pick<Edge, "from" | "to">>) => {
+  const violation = validateTreeEdgeAdditions(base, added);
+  return violation && new Refusal(new BadRequestError({ message: violation.message, issues: [violation.issue] }));
+};
+
+const checkIncoming = (edges: ReadonlyArray<Edge>, id: CardId, next: ReadonlyArray<Edge> = []) =>
+  checkTree(
+    edges.filter((e) => e.to !== id),
+    next,
+  );
+
 const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) => {
   const { key, board, tx } = m;
   const current = findCard(board, input.id);
@@ -142,6 +163,8 @@ const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) =>
       }),
     );
   }
+  const broken = checkIncoming(board.edges, input.id, input.edges);
+  if (broken) return broken;
   const card = createRevision(m.seq, input, current);
   const edges = replaceIncomingEdges(board.edges, card.id, input.edges);
   await saveBody(tx, key, card.baseVersion, input.content);
@@ -238,12 +261,12 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
     snapshot,
     getCard,
     commitCard: (input, eventOf) =>
-      mutate((m) => {
+      mutate<CardRecord, BadRequestError | ConflictError>((m) => {
         const { author, idempotencyKey, placement: _placement, ...payload } = input;
         return withReplay(m, author, idempotencyKey, ["commit", payload], (replay) => writeCard(m, input, replay));
       }, eventOf),
     revertCard: ({ cardId, targetSha, author, idempotencyKey }, eventOf) =>
-      mutate(async (m) => {
+      mutate<CardRecord | null, BadRequestError | ConflictError>(async (m) => {
         const current = findCard(m.board, cardId);
         if (!current) return null;
         return withReplay(m, author, idempotencyKey, ["revert", cardId, targetSha], async (replay) => {
@@ -269,6 +292,8 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         const current = findCard(board, id);
         if (!current) return null;
         const { edges, ...framePatch } = patch;
+        const broken = checkIncoming(board.edges, id, edges);
+        if (broken) return broken;
         const lock =
           framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
         const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq, author };
@@ -420,7 +445,11 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         return seq;
       }, eventOf),
     setEdge: (edge, connect, author, eventOf) =>
-      mutate(async ({ commit, seq, board }) => {
+      mutate<EdgeUpdate, BadRequestError | NotFoundError>(async ({ commit, seq, board }) => {
+        const missing = [edge.from, edge.to].find((id) => !findCard(board, id));
+        if (missing) return new Refusal(new NotFoundError({ message: `card ${missing} not found` }));
+        const broken = connect && checkTree(board.edges, [edge]);
+        if (broken) return broken;
         const edges = toggledEdges(board.edges, edge, connect);
         if (!edges) return { edges: board.edges, seq: board.seq };
         await commit({ edges }, `${connect ? "connect" : "disconnect"} ${edge.from} -> ${edge.to}`, author);

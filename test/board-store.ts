@@ -49,6 +49,13 @@ export const input = (overrides: Partial<CommitCardInput> = {}): CommitCardInput
   ...overrides,
 });
 
+/** A board that already holds cards `ids`, so the next write gets seq `ids.length + 1`. */
+export const openWithCards = async (dir: string, ids: ReadonlyArray<string>): Promise<BoardStoreShape> => {
+  const store = await open(dir);
+  for (const id of ids) await run(store.commitCard(input({ id: cid(id), idempotencyKey: id })));
+  return store;
+};
+
 export const markDraft = (id: string): Omit<MarkRecord, "seq"> => ({
   id: mid(id),
   author: human,

@@ -11,20 +11,13 @@ import type {
   SetPaletteRequest,
 } from "../domain/api.ts";
 import { isCommitSha } from "../domain/api.ts";
-import {
-  CardId,
-  forkCardId,
-  validateTreeEdgeAdditions,
-  type CardRecord,
-  type Edge,
-  type Frame,
-} from "../domain/board.ts";
+import { CardId, forkCardId, type CardRecord, type Frame } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { autoCardOrigin, cardObstacles } from "../domain/placement.ts";
 import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
-import { BadRequestError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
+import { NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
 import { BoardStore, type CommitCardInput } from "../ports/board-store.ts";
 import { drainUserFeedback, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
@@ -90,17 +83,6 @@ const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Calle
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-const requireTreeEdges = Effect.fn(function* (id: CardId, edges: ReadonlyArray<Edge> | undefined) {
-  if (edges === undefined) return;
-  const store = yield* BoardStore;
-  const board = yield* store.snapshot();
-  const base = board.edges.filter((e) => e.to !== id);
-  const violation = validateTreeEdgeAdditions(base, edges);
-  if (violation !== null) {
-    return yield* new BadRequestError({ message: violation.message, issues: [violation.issue] });
-  }
-});
-
 /** `size` placed in `parentId`'s fan-out column, or at the end of the top row when it has no parent on the board. */
 const autoFrame = Effect.fn(function* (parentId: CardId | undefined, size: Frame) {
   const board = yield* (yield* BoardStore).snapshot();
@@ -109,11 +91,10 @@ const autoFrame = Effect.fn(function* (parentId: CardId | undefined, size: Frame
   return { ...size, ...origin };
 });
 
-/** Size check → tree-edge check → commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
+/** Size check → commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireCardSize(req.content);
-  yield* requireTreeEdges(id, req.edges);
   const store = yield* BoardStore;
   const current = yield* store.getCard(id);
   const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
@@ -156,7 +137,6 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
   yield* requireScope(caller, "write");
   const { reason, ...patch } = req;
   if (reason === "autofit") return yield* syncAutoFit(id, patch.h, caller);
-  yield* requireTreeEdges(id, patch.edges);
   const store = yield* BoardStore;
   const card = yield* commitAndPublish(
     store.placeCard,
