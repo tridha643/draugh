@@ -37,9 +37,7 @@ export function openRoutes(directory) {
   ) STRICT`);
   db.exec("COMMIT");
   const owner = db.prepare("SELECT * FROM routes WHERE board = ?");
-  const add = db.prepare(
-    `INSERT OR REPLACE INTO routes SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM routes WHERE board=? AND generation IS ?)`,
-  );
+  const add = db.prepare("INSERT OR IGNORE INTO routes VALUES (?,?,?,?,?)");
   const expire = db.prepare("DELETE FROM routes WHERE binding = ?");
   const remove = db.prepare("DELETE FROM routes WHERE board = ? AND thread = ?");
   const advance = db.prepare("UPDATE routes SET cursor = ? WHERE binding = ? AND cursor < ?");
@@ -62,7 +60,7 @@ export function openRoutes(directory) {
       if (!validBoard(board) || !thread || thread.startsWith("-")) throw new Error("Invalid board or thread");
       if (/^t3-[a-f0-9]{24}$/.test(board) && board !== threadBoard(thread))
         throw new Error("This is another thread's private route");
-      add.run(board, thread, randomUUID(), cursor, generation, board, generation);
+      add.run(board, thread, randomUUID(), cursor, generation);
       if (owner.get(board).thread !== thread)
         throw new Error("Board already connected. Disconnect it in the owning thread first.");
     },
