@@ -119,7 +119,7 @@ import {
   CLOSE_FRAME,
   PING_FRAME,
   handshakeResponse,
-  isCloseFrame,
+  hasCloseFrame,
   isWebSocketUpgrade,
   rejectResponse,
   textFrame,
@@ -1079,7 +1079,7 @@ interface UpgradeCtx extends Pick<RequestCtx, "req" | "url" | "opts" | "gate"> {
 const pumpSocket = async (ctx: UpgradeCtx, handlers: DeskApiHandlers, caller: Caller): Promise<void> => {
   const { socket } = ctx;
   socket.on("data", (chunk: Buffer) => {
-    if (isCloseFrame(chunk)) socket.end(CLOSE_FRAME);
+    if (hasCloseFrame(chunk)) socket.end(CLOSE_FRAME);
   });
   const heartbeat = setInterval(() => socket.write(PING_FRAME), ctx.opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
   try {

@@ -4,7 +4,7 @@ import {
   CLOSE_FRAME,
   PING_FRAME,
   handshakeResponse,
-  isCloseFrame,
+  hasCloseFrame,
   isWebSocketUpgrade,
   rejectResponse,
   textFrame,
@@ -62,10 +62,21 @@ describe("adapters/http/ws", () => {
   it("has empty ping and close frames and spots a client close frame", () => {
     expect([...PING_FRAME]).toEqual([0x89, 0]);
     expect([...CLOSE_FRAME]).toEqual([0x88, 0]);
-    expect(isCloseFrame(Buffer.from([0x88, 0x80, 1, 2, 3, 4]))).toBe(true);
-    expect(isCloseFrame(Buffer.from([0x08]))).toBe(true);
-    expect(isCloseFrame(Buffer.from([0x81, 0x80]))).toBe(false);
-    expect(isCloseFrame(Buffer.from([0x89, 0x80]))).toBe(false);
-    expect(isCloseFrame(Buffer.alloc(0))).toBe(false);
+    expect(hasCloseFrame(Buffer.from([0x88, 0x80, 1, 2, 3, 4]))).toBe(true);
+    expect(hasCloseFrame(Buffer.from([0x08]))).toBe(true);
+    expect(hasCloseFrame(Buffer.from([0x81, 0x80]))).toBe(false);
+    expect(hasCloseFrame(Buffer.from([0x89, 0x80]))).toBe(false);
+    expect(hasCloseFrame(Buffer.from([0x89]))).toBe(false);
+    expect(hasCloseFrame(Buffer.alloc(0))).toBe(false);
+  });
+
+  it("spots a close frame that arrives behind other frames", () => {
+    const mask = [1, 2, 3, 4];
+    const pong = (size: number) => [0x8a, 0x80 + size, ...mask, ...Array.from({ length: size }, () => 0x88)];
+    const close = [0x88, 0x80, ...mask];
+    expect(hasCloseFrame(Buffer.from([...pong(0), ...close]))).toBe(true);
+    expect(hasCloseFrame(Buffer.from([...pong(3), ...pong(125), ...close]))).toBe(true);
+    expect(hasCloseFrame(Buffer.from([...pong(0), ...pong(3)]))).toBe(false);
+    expect(hasCloseFrame(Buffer.from([0x82, 0xfe, ...Array.from({ length: 200 }, () => 0x88)]))).toBe(false);
   });
 });
