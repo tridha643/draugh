@@ -129,6 +129,7 @@ const Review = Schema.Struct({
 const ReviewPage = Schema.Struct({
   result: Schema.Struct({
     events: Schema.Array(Schema.Struct({ data: Review })),
+    boardGeneration: Schema.optionalKey(Schema.String),
     cursor: Schema.String,
     hasMore: Schema.Boolean,
   }),
@@ -213,18 +214,30 @@ const followSignals = async (opts: FollowOptions, wake: () => void): Promise<voi
   }
 };
 
-type Cursors = Map<BoardId, string | null>;
+/** How far one board was read; a different `generation` means it was deleted and recreated under the same id. */
+interface Cursor {
+  readonly seq: string | null;
+  readonly generation?: string | undefined;
+}
+type Cursors = Map<BoardId, Cursor>;
+
+/** The page after `last`, or the board's first page when the board was recreated. */
+const nextPage = async (opts: FollowOptions, boardId: BoardId, last: Cursor | undefined) => {
+  const page = await pollReviews(opts, boardId, last?.seq ?? null);
+  const recreated = last?.generation !== undefined && last.generation !== page.boardGeneration;
+  return recreated ? pollReviews(opts, boardId, "0") : page;
+};
 
 /** Emits every review after the board's cursor. A failed poll leaves the cursor for the next refresh. */
 const deliverReviews = async (opts: FollowOptions, cursors: Cursors, boardId: BoardId, emit: Emit): Promise<void> => {
   try {
     let more = true;
     while (more) {
-      const page = await pollReviews(opts, boardId, cursors.get(boardId) ?? null);
+      const page = await nextPage(opts, boardId, cursors.get(boardId));
       for (const { data } of page.events) {
         if (data.authorKind !== "agent") emit(await noticeFor(opts, boardId, data));
       }
-      cursors.set(boardId, page.cursor);
+      cursors.set(boardId, { seq: page.cursor, generation: page.boardGeneration });
       more = page.hasMore;
     }
   } catch {
@@ -235,7 +248,7 @@ const deliverReviews = async (opts: FollowOptions, cursors: Cursors, boardId: Bo
 /** Forgets boards missing from `listed` and starts each new one at `since`. */
 const syncCursors = (cursors: Cursors, listed: ReadonlyArray<BoardId>, since: string | null): void => {
   for (const id of cursors.keys()) if (!listed.includes(id)) cursors.delete(id);
-  for (const id of listed) if (!cursors.has(id)) cursors.set(id, since);
+  for (const id of listed) if (!cursors.has(id)) cursors.set(id, { seq: since });
 };
 
 /**
