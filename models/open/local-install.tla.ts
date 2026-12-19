@@ -1,11 +1,11 @@
 /**
  * Models installing Draugh, interrupting it, replacing the install folder and starting Postgres: `install_draugh` in
- * `scripts/install.sh`, and `credentials` and `launch` in `scripts/kyber.mjs`. The password file lives in the install
- * folder. The container and its volume are shared by every folder on the machine, and Postgres only reads
- * `POSTGRES_PASSWORD` when its volume is empty. The user runs these commands one at a time, so each is one step.
+ * `scripts/install.sh`, and `startKyber` in `scripts/kyber.mjs`. `data/kyber.url` lives in the install folder. The
+ * container and its volume are shared by every folder on the machine, and the volume keeps the password it was set up
+ * with. The user runs these commands one at a time, so each is one step.
  *
- * Left out: downloads, checksums, ports (a reused container keeps its old port, which fails the same way), and two
- * installs at once, where `mkdir` lets only one through.
+ * Left out: downloads, checksums, ports (read back from the container on every start), volumes from before the password
+ * was kept there, and two installs at once, where `mkdir` lets only one through.
  */
 type Password = 0 | 1 | 2 | 3;
 
@@ -50,6 +50,7 @@ export const startKyber = () => {
     passwordFile = passwordsMade;
   }
   if (volume === 0) volume = passwordFile;
+  else passwordFile = volume;
   container = true;
   saidReady = true;
 };

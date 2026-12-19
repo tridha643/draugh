@@ -116,7 +116,7 @@ Use the [deployment guide](docs/deploying.md) for Linux, reverse proxies and aut
 
 ## Upgrade from Git storage
 
-Stop older writers. Back up Postgres, assets, auth and cursors. Keep the same absolute `DESK_BOARD_DIR`, then run `pnpm kyber` and `pnpm migrate`. The importer preserves settled Boards and revision links. Docker keeps the database in the `draugh-kyber` volume and credentials in `data/kyber.url`.
+Stop older writers. Back up Postgres, assets, auth and cursors. Keep the same absolute `DESK_BOARD_DIR`, then run `pnpm kyber` and `pnpm migrate`. The importer preserves settled Boards and revision links. Docker keeps the database and its password in the `draugh-kyber` volume. `data/kyber.url` is this install's copy of the address.
 
 ## Develop from a checkout
 

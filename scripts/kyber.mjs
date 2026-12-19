@@ -10,13 +10,21 @@ const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).t
 const data = new URL("../data/", import.meta.url);
 const config = new URL("kyber.url", data);
 const name = "draugh-kyber";
+// Postgres reads POSTGRES_PASSWORD only while its volume is empty, so the volume keeps the password for later installs.
+const volumePassword = String.raw`set -eu
+file=/var/lib/postgresql/draugh.password
+if [ ! -s "$file" ]; then
+  printf '%s\n' '\getenv password POSTGRES_PASSWORD' "ALTER ROLE postgres PASSWORD :'password';" |
+    psql -q -U postgres -v ON_ERROR_STOP=1
+  (umask 077; printf %s "$POSTGRES_PASSWORD" > "$file")
+fi
+cat "$file"`;
 
-async function ready(id, password, stop) {
+async function ready(id) {
   for (let attempt = 0; attempt < 120; attempt++) {
     try {
       docker("exec", id, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres");
-      const port = docker("port", id, "5432/tcp").split(":").at(-1);
-      return { url: `postgres://postgres:${password}@127.0.0.1:${port}/postgres`, stop };
+      return docker("port", id, "5432/tcp").split(":").at(-1);
     } catch {
       await delay(250);
     }
@@ -33,10 +41,7 @@ async function credentials(temporary) {
   const port = probe.address().port;
   probe.close();
   await once(probe, "close");
-  const url = new URL(`postgres://postgres:${randomBytes(24).toString("hex")}@127.0.0.1:${port}/postgres`);
-  mkdirSync(data, { recursive: true });
-  writeFileSync(config, url.href + "\n", { mode: 0o600, flag: "wx" });
-  return url;
+  return { password: randomBytes(24).toString("hex"), port };
 }
 
 async function launch(temporary) {
@@ -67,7 +72,9 @@ export async function startKyber(temporary) {
   const { id, password } = await launch(temporary);
   const stop = () => docker("rm", "-fv", id);
   try {
-    return await ready(id, password, stop);
+    const port = await ready(id);
+    const current = temporary ? password : docker("exec", id, "sh", "-c", volumePassword);
+    return { url: `postgres://postgres:${current}@127.0.0.1:${port}/postgres`, stop };
   } catch (error) {
     if (temporary) stop();
     throw error;
@@ -86,5 +93,7 @@ export default async function setup() {
 
 if (import.meta.main) {
   const db = await startKyber(false);
+  mkdirSync(data, { recursive: true });
+  writeFileSync(config, db.url + "\n", { mode: 0o600 });
   console.log(`Draugh Postgres with Kyber is ready on loopback port ${new URL(db.url).port}`);
 }
