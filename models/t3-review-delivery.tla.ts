@@ -3,17 +3,20 @@
  * `scripts/t3-routes.mjs`, and the loop in `scripts/t3-relay.mjs`. Each SQLite statement is one step. A `t3 thread send`
  * lands and returns separately, because the CLI can fail or the relay can stop on either side of the landing.
  *
- * `recover` waits 45 seconds so that an interrupted send has landed or never will. The model takes that as given.
+ * `recover` reads the newest messages and doubles the count until it finds the notification or reaches the start of the
+ * thread. It waits 45 seconds so that an interrupted send has landed or never will. The model takes that as given.
  * Left out: two relays, several reviews, route changes (`t3-board-routes.tla.ts`), archived and snoozed threads.
  */
 type Receipt = "none" | "checking" | "blocked" | "accepted" | "read";
+type Pages = 0 | 1 | 2;
 
-/** The thread already holds 100 messages, so `thread show --messages 100` always returns a full page. */
-let threadIsLong: boolean;
+let threadPages: 1 | 2 = 1;
+let pagesRead: Pages = 0;
+/** Counted back from the newest message. 0 means the notification isn't in the thread. */
+let notificationPage: Pages = 0;
 let receipt: Receipt = "none";
 let send: "idle" | "started" | "landed" = "idle";
 let messagesSent = 0;
-let messageInLatestPage = false;
 let failures = 0;
 let cursorPassedReview = false;
 
@@ -29,7 +32,7 @@ export const sendLands = () => {
   if (send !== "started") return;
   send = "landed";
   messagesSent += 1;
-  messageInLatestPage = true;
+  notificationPage = 1;
 };
 
 /** @fair */
@@ -49,15 +52,18 @@ export const sendIsInterrupted = () => {
 /** @fair */
 export const recover = () => {
   if (send !== "idle" || receipt !== "checking") return;
-  if (messageInLatestPage) receipt = "accepted";
-  else if (!threadIsLong) receipt = "blocked";
+  pagesRead = pagesRead === 0 ? 1 : 2;
+  if (notificationPage !== 0 && notificationPage <= pagesRead) receipt = "accepted";
+  else if (threadPages <= pagesRead) receipt = "blocked";
+  else return;
+  pagesRead = 0;
 };
 
-/** Another 100 messages arrive, which also push this review's notification off the latest page. */
+/** Another 100 messages arrive. */
 export const threadGrows = () => {
-  if (threadIsLong && !messageInLatestPage) return;
-  threadIsLong = true;
-  messageInLatestPage = false;
+  if (threadPages === 2) return;
+  threadPages = 2;
+  if (notificationPage === 1) notificationPage = 2;
 };
 
 export const agentReads = () => {

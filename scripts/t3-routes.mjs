@@ -160,13 +160,13 @@ async function deliver(thread, message, stillConnected, marker) {
 }
 
 // A previous process may have stopped after the host took the turn but before checkpointing.
-// A full page or a busy thread cannot prove the message is missing.
-async function reconcile(thread, marker) {
-  const { thread: state, messages } = await inspectThread(thread, 100);
+// A busy thread cannot prove the message is missing, and neither can a full page, so read further back.
+async function reconcile(thread, marker, count = 100) {
+  const { thread: state, messages } = await inspectThread(thread, count);
   if (state?.threadId !== thread || !Array.isArray(messages)) return "checking";
   if (messages.some((item) => item?.role === "user" && item.text?.trimEnd().endsWith(`(${marker})`))) return "accepted";
-  if (messages.length >= 100 || state.status !== "idle") return "checking";
-  return "blocked";
+  if (state.status !== "idle") return "checking";
+  return messages.length < count ? "blocked" : reconcile(thread, marker, count * 2);
 }
 
 async function recover(routes, route, prior) {
