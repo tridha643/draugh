@@ -173,7 +173,10 @@ const MAX_MARK_WAIT_SECONDS = 60;
 
 interface HoldGate {
   readonly count: () => number;
-  /** Takes a slot or throws `UnavailableError`; the returned release is idempotent. */
+  /**
+   * Takes a slot or throws `UnavailableError`; the returned release is idempotent. Check that the client is still
+   * connected first: once its `close` event has fired, nothing would release the slot.
+   */
   readonly acquire: () => () => void;
 }
 
@@ -839,6 +842,7 @@ const waitSecondsOf = (raw: string, max: number): number => Math.min(Math.max(Nu
 
 /** `?wait=N` long-polls for undelivered marks, holding a connection slot until it settles or the client leaves. */
 const waitForFeedback = async ({ res, handlers, caller, gate }: AuthedCtx, raw: string): Promise<void> => {
+  if (res.destroyed) return;
   const release = gate.acquire();
   const abandoned = new AbortController();
   res.on("close", () => abandoned.abort());
@@ -1039,6 +1043,7 @@ export const pumpEvents = (feed: LiveFeed): Promise<void> =>
 
 const stream = async (ctx: AuthedCtx): Promise<void> => {
   rejectCrossOriginStream(ctx.req, ctx.opts.allowedOrigins, "cross-origin event streams are not accepted");
+  if (ctx.res.destroyed) return;
   const release = ctx.gate.acquire();
   ctx.res.writeHead(200, {
     ...DEFAULT_SECURITY_HEADERS,
@@ -1109,6 +1114,7 @@ const openLiveSocket = async (ctx: UpgradeCtx): Promise<void> => {
   const caller = await authenticate(ctx, "GET", WS_TEMPLATE);
   authorize("read", caller);
   const { handlers } = await boardScope(ctx);
+  if (ctx.socket.destroyed) return;
   const release = ctx.gate.acquire();
   ctx.socket.write(handshakeResponse(key));
   try {

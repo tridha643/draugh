@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -21,6 +22,7 @@ import {
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
+  humanCaller,
   makeMark,
   cid,
   makeXPostSnapshot,
@@ -2795,6 +2797,21 @@ describe("adapters/http/server security hardening", () => {
     await Promise.all(waiters);
     await expect.poll(() => desk.getHeldConnections()).toBe(0);
   });
+
+  it.each(["/v1/stream", "/v1/marks?wait=60", "/v1/ws"])(
+    "holds no slot for a client that leaves %s before it is signed in",
+    async (path) => {
+      const { base, desk } = await harness({
+        authenticate: async ({ socket }) => {
+          socket.destroy();
+          await once(socket, "close");
+          return humanCaller;
+        },
+      });
+      await rawRequest(desk.server, "127.0.0.1", "GET", path, path === "/v1/ws" ? WS_HEADERS : {}).catch(() => "");
+      expect(await body(await call(base, "/health"))).toMatchObject({ heldConnections: 0 });
+    },
+  );
 
   it("caps pending /auth/enroll tickets and cleans up disconnected enrollment pollers", async () => {
     const { base, desk } = await harness();
