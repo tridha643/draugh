@@ -340,6 +340,25 @@ describe("control/workspace", () => {
     expect(store.dropped).toEqual(["plan", "plan-2"]);
   });
 
+  it.each([
+    ["view", async (workspace: WorkspaceHandlers) => (await workspace.view(reader)).boards],
+    ["feed", async (workspace: WorkspaceHandlers) => (await workspace.feed({}, reader)).items],
+  ])("leaves a board out of the %s only when it is deleted during the read", async (_, read) => {
+    const store = makeFakeWorkspaceStore();
+    const { id } = await retryFlow(harness(store).workspace);
+    const { workspace } = harness(store);
+    await write(workspace.main, "kept");
+    let isDeleting = false;
+    const snapshot = Effect.fn(function* () {
+      if (isDeleting) yield* Effect.promise(() => workspace.deleteBoard(id, humanCaller));
+      return yield* new InternalError({ message: "cannot read board", cause: null });
+    });
+    store.boards.set(id, { store: { ...makeFakeBoardStore().shape, snapshot }, bus: makeFakeEventBus().shape });
+    await expect(read(workspace)).rejects.toMatchObject({ message: "cannot read board" });
+    isDeleting = true;
+    expect(await read(workspace)).toHaveLength(1);
+  });
+
   it("keeps the registry unchanged when persisting fails", async () => {
     const { workspace } = harness(makeFakeWorkspaceStore(), {
       update: () => Effect.fail(new InternalError({ message: "read-only", cause: null })),
