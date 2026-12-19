@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cid, makeMark } from "../../test/fakes.ts";
+import { cid, makeMark, mid } from "../../test/fakes.ts";
 import type { MarkTargetRef } from "./board.ts";
 import { detachRemovedTargets, edgeTargetId, markTargetRef, sceneHasTarget, type TargetScene } from "./mark-targets.ts";
 
@@ -59,8 +59,10 @@ describe("domain/mark-targets", () => {
       makeMark("m7", { target: { cardId: null, ...box } }),
       pinned("m8", { kind: "shape", id: "ghost" }),
     ];
+    const seqs = new Map(marks.map((m) => [m.id, m.seq]));
     const free = (id: string) => ({
       ...marks.find((m) => m.id === id),
+      feedbackSeq: seqs.get(mid(id)),
       target: { cardId: null, x: 130, y: 25, w: 0, h: 0 },
     });
     expect(detachRemovedTargets(scene, bare, marks)).toEqual(["m1", "m2", "m3", "m4", "m5", "m6"].map(free));

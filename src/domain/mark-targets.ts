@@ -1,4 +1,4 @@
-import type { MarkRecord, MarkTarget, MarkTargetKind, MarkTargetRef } from "./board.ts";
+import { markFeedbackSeq, type MarkRecord, type MarkTarget, type MarkTargetKind, type MarkTargetRef } from "./board.ts";
 
 interface Identified {
   readonly id: string;
@@ -40,6 +40,7 @@ export const sceneHasTarget = (scene: TargetScene, ref: MarkTargetRef): boolean 
 
 const freeFloating = (mark: MarkRecord): MarkRecord => ({
   ...mark,
+  feedbackSeq: markFeedbackSeq(mark),
   target: { cardId: null, x: mark.anchor.x, y: mark.anchor.y, w: 0, h: 0 },
 });
 

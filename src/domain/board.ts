@@ -408,6 +408,8 @@ export type LineRange = typeof LineRange.Type;
 export const MarkRecord = Schema.Struct({
   id: MarkId,
   seq: Seq,
+  /** The `seq` of the last human change, set once a reply or a deleted target moves `seq` past it. */
+  feedbackSeq: Schema.optionalKey(Seq),
   author: InstanceId,
   authorKind: Schema.optionalKey(AuthorKind),
   status: MarkStatus,
@@ -425,6 +427,9 @@ export const MarkRecord = Schema.Struct({
   resolvedAt: Schema.NullOr(Schema.String),
 });
 export type MarkRecord = typeof MarkRecord.Type;
+
+/** What delivery cursors compare, so only a human's change delivers a mark again. */
+export const markFeedbackSeq = (mark: Pick<MarkRecord, "seq" | "feedbackSeq">): number => mark.feedbackSeq ?? mark.seq;
 
 export const markAuthorKind = (mark: Pick<MarkRecord, "authorKind">): AuthorKind => mark.authorKind ?? "human";
 
