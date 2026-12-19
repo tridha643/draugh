@@ -370,15 +370,38 @@ describe("main serve, enroll, auth, ack, watch", () => {
     const owner = { "x-exedev-email": "owner@example.org", "x-forwarded-for": "203.0.113.9" };
     const exe = { DESK_EXE_DEV_EMAILS: "owner@example.org" };
     expect(await statuses(exe, [owner, {}])).toEqual([200, 401]);
+    const unsigned: Array<string> = [];
     await makeCli({ ...ports, ...exe }).run(["serve"], {
       untilShutdown: async ({ api, sandbox }) => {
-        const unsigned = await Promise.all([api, sandbox].map((origin) => fetch(`${origin}/s/welcome`)));
-        expect(await Promise.all(unsigned.map((res) => res.text()))).toEqual(["unauthorized", "unauthorized"]);
+        for (const origin of [api, sandbox]) unsigned.push(await (await fetch(`${origin}/s/welcome`)).text());
       },
     });
+    expect(unsigned).toEqual(["unauthorized", "unauthorized"]);
     const tailscale = { "tailscale-user-login": "owner@example.org" };
     const serve = { DESK_TAILSCALE_SERVE: "1", DESK_TAILSCALE_LOGINS: "owner@example.org" };
     expect(await statuses(serve, [tailscale, owner])).toEqual([200, 401]);
+  });
+
+  it("loads card assets from the card's own origin on exe.dev, and from the Board's elsewhere", async () => {
+    const owner = { "x-exedev-email": "owner@example.org", "content-type": "application/json" };
+    const content = '<img src="/a/shot.png">';
+    const servedCard = async (env: Record<string, string>) => {
+      const [port, sandboxPort] = [await freePort(), await freePort()];
+      const seen = { api: "", html: "" };
+      await makeCli({ ...env, DESK_PORT: String(port), DESK_SANDBOX_PORT: String(sandboxPort) }).run(["serve"], {
+        untilShutdown: async ({ api }) => {
+          const body = JSON.stringify({ kind: "html", content, baseVersion: null, idempotencyKey: "shot" });
+          await fetch(`${api}/v1/cards/shot`, { method: "PUT", headers: owner, body });
+          const { cards } = await (await fetch(`${api}/v1/board`, { headers: owner })).json();
+          seen.api = api;
+          seen.html = await (await fetch(cards[0].url)).text();
+        },
+      });
+      return seen;
+    };
+    expect((await servedCard({ DESK_EXE_DEV_EMAILS: "owner@example.org" })).html).toContain(content);
+    const local = await servedCard({});
+    expect(local.html).toContain(`<img src="${local.api}/a/shot.png">`);
   });
 
   it("serves API, web UI, and sandbox together, enrolls an agent, then acks and watches the mark it made", async () => {

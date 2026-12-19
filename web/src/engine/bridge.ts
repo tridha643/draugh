@@ -1,3 +1,4 @@
+import { apiBase } from "../host";
 import type { MarkElement } from "../types";
 import { parseCardProps, type CardProps } from "./cardProps";
 import { isObj } from "./loose";
@@ -31,6 +32,8 @@ export type BridgeMessage =
   | { readonly kind: "scroll-state"; readonly top: number; readonly max: number }
   | { readonly kind: "open"; readonly href: string }
   | { readonly kind: "copy"; readonly text: string }
+  /** An `/a/:id` file the card's opaque origin could not load with the reader's login. */
+  | { readonly kind: "asset"; readonly path: string }
   /** `sendPrompt(text)`: a card script asking to hand `text` to the agent. Untrusted until the human confirms. */
   | { readonly kind: "prompt"; readonly text: string }
   | ({ readonly kind: "picked" } & PickedElement)
@@ -203,6 +206,7 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   }
   if (OPEN_TYPES.has(type)) return parseOpen(d.href ?? d.url);
   if (COPY_TYPES.has(type) && typeof d.text === "string") return { kind: "copy", text: d.text };
+  if (type === "desk:asset" && typeof d.path === "string" && SAFE_ASSET_PATH_RE.test(d.path)) return { kind: "asset", path: d.path };
   if (type === "desk:send-prompt") return parsePrompt(d.text);
   if (type === "desk:props-ready" && typeof d.declaration === "string") {
     const spec = parseCardProps(d.declaration);
@@ -334,6 +338,13 @@ export function runBridgeMessage(msg: BridgeMessage, onHeight: (h: number) => vo
   if (msg.kind === "height") onHeight(msg.height);
   else if (msg.kind === "open") openExternalLink(msg.href);
   else if (msg.kind === "copy") void navigator.clipboard?.writeText(msg.text).catch(() => undefined);
+}
+
+/** Answers a card's `desk:asset` with the image or video, fetched with the reader's login. Other files stay out of card scripts. */
+export async function sendCardAsset(card: Window | null, path: string): Promise<void> {
+  const res = await fetch(`${apiBase()}${path}`).catch(() => null);
+  if (!res?.ok || !/^(?:image|video)\//.test(res.headers.get("content-type") ?? "")) return;
+  card?.postMessage({ type: "desk:asset", path, blob: await res.blob() }, "*");
 }
 
 /** Node.moveBefore (Chrome 133+) moves a connected node without resetting iframe state; insertBefore reloads it. */
