@@ -158,10 +158,10 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   const whoisCache = new Map<string, { readonly caller: Caller; readonly expiresAt: number }>();
   const whoisInFlight = new Map<string, Promise<Caller | null>>();
 
-  const persist = (): void => {
+  const persist = (nextEnrollments: typeof enrollments, nextGrants = grants): void => {
     if (options.persistPath === undefined) return;
     const tmp = `${options.persistPath}.${randomBytes(8).toString("hex")}.tmp`;
-    const file: AuthFile = { enrollments: [...enrollments.values()], grants: [...grants.values()] };
+    const file: AuthFile = { enrollments: [...nextEnrollments.values()], grants: [...nextGrants.values()] };
     writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     try {
       renameSync(tmp, options.persistPath);
@@ -178,11 +178,15 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     bearerIndex.set(grant.tokenHash, toIndexedGrant(grant));
   };
 
+  /** The token stops working at once. The grant stays listed until the save lands, so a failed revoke can be retried. */
   const deleteGrant = (instance: InstanceId): boolean => {
     const existing = grants.get(instance);
     if (existing === undefined) return false;
-    grants.delete(instance);
     bearerIndex.delete(existing.tokenHash);
+    const remaining = new Map(grants);
+    remaining.delete(instance);
+    persist(enrollments, remaining);
+    grants.delete(instance);
     return true;
   };
 
@@ -200,8 +204,8 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   const pendingCount = (): number => [...enrollments.values()].filter(isActivePending).length;
 
   const update = (enrollment: Enrollment): void => {
+    persist(new Map(enrollments).set(enrollment.enrollmentId, enrollment));
     enrollments.set(enrollment.enrollmentId, enrollment);
-    persist();
   };
 
   const claim = (enrollment: Enrollment): EnrollmentStatus => {
@@ -310,12 +314,7 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
         update({ ...enrollment, status: "approved", token });
         return Effect.succeed(toAgentGrant(grant));
       }),
-    revoke: (instance) =>
-      Effect.sync(() => {
-        const removed = deleteGrant(instance);
-        if (removed) persist();
-        return removed;
-      }),
+    revoke: (instance) => Effect.sync(() => deleteGrant(instance)),
     listGrants: () => Effect.sync(() => [...grants.values()].map(toAgentGrant)),
     verifyBearer: (token) =>
       Effect.sync(() => {
