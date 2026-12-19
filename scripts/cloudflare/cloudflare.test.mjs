@@ -269,4 +269,56 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       h.sqlStorage.close();
     }
   });
+
+  it("lets agents change only their own notes and refuses the owner's actions", async () => {
+    const h = makeHarness({ allowEnrollment: "true" });
+    try {
+      const ticket = h.store.enrollAgent({ instance: "claude@mac" });
+      await h.store.approveEnrollment(ticket.userCode, null, "owner@cloudflare");
+      const { token } = h.store.pollEnrollment(ticket.enrollmentId);
+      const send = (method, path, body, headers) =>
+        h.req(path, { method, headers: { "content-type": "application/json", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      const agent = (method, path, body) => send(method, path, body, { authorization: `Bearer ${token}` });
+      const tool = async (name, args) =>
+        (await (await agent("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).json()).result;
+
+      await send("PUT", "/v1/cards/plan", { kind: "md", title: "Plan", content: "# Plan" });
+      await send("POST", "/v1/marks", { text: "Tighten copy" });
+      const project = await (await send("POST", "/v1/projects", { name: "Side" })).json();
+      const board = await (await send("POST", "/v1/boards", { projectId: project.id, name: "Notes" })).json();
+      const before = h.store.getBoardState("main");
+      const { sha: targetSha } = h.store.boardHistory("main").at(-1);
+
+      const refused = [
+        ["DELETE", `/v1/projects/${project.id}`],
+        ["DELETE", `/v1/boards/${board.id}`],
+        ["DELETE", "/v1/cards/plan"],
+        ["PUT", "/v1/palette", { palette: "light" }],
+        ["PUT", "/v1/board/palette", { palette: "light" }],
+        ["PUT", "/v1/board/canvas", { ink: [], frames: [] }],
+        ["POST", "/v1/board/restore", { targetSha }],
+        ["POST", "/v1/feedback/submit", {}],
+        ["PATCH", "/v1/marks/m1", { text: "Ship it" }],
+        ["POST", "/v1/marks/m1/resolve"],
+      ];
+      for (const [method, path, body] of refused) assert.equal((await agent(method, path, body)).status, 403, `${method} ${path}`);
+      const refusedTools = [
+        ["delete_card", { id: "plan" }],
+        ["restore_board", { targetSha }],
+        ["set_palette", { palette: "light" }],
+        ["update_note", { id: "m1", text: "Ship it" }],
+        ["resolve_note", { id: "m1" }],
+      ];
+      for (const [name, args] of refusedTools) assert.equal((await tool(name, args)).isError, true, name);
+      assert.deepEqual(h.store.getBoardState("main"), before);
+      assert.equal(h.store.workspaceView().boards.length, 2);
+
+      assert.equal((await tool("create_note", { text: "Done" })).isError, undefined);
+      assert.equal((await agent("PATCH", "/v1/marks/m2", { text: "All done" })).status, 200);
+      assert.equal((await agent("POST", "/v1/marks/m2/resolve")).status, 200);
+      for (const [method, path, body] of refused.toReversed()) assert.equal((await send(method, path, body)).status, 200, `owner ${method} ${path}`);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
 });

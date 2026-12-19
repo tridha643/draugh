@@ -1,7 +1,7 @@
 // Runtime-neutral HTTP request router for the Cloudflare Durable Object workspace.
 
 import { timingSafeEqual } from "node:crypto";
-import { DEFAULT_BOARD_ID, StorageError } from "./board-storage.mjs";
+import { DEFAULT_BOARD_ID, StorageError, requireHuman } from "./board-storage.mjs";
 import { CF_DESIGN_GUIDE, handleMcpPayload } from "./mcp.mjs";
 import { decodeBase64 } from "./r2-assets.mjs";
 import { createRenderTokenCodec, renderCardPermalink, renderSandboxHtml, sandboxCsp } from "./sandbox.mjs";
@@ -47,10 +47,6 @@ function extractToken(request) {
 
 function requireScope(caller, scope) {
   if (!caller?.scopes?.has(scope)) throw new StorageError(403, "forbidden", `missing required scope: ${scope}`);
-}
-
-function requireHuman(caller) {
-  if (caller?.kind !== "human") throw new StorageError(403, "forbidden", "human owner access required");
 }
 
 async function readJson(request) {
@@ -235,9 +231,9 @@ async function handleCardWrite(c, id, status, op) {
 
 const PATTERN_ROUTES = [
   { method: "PATCH", re: /^\/v1\/projects\/([^/]+)$/, run: async (c, id) => { requireScope(c.caller, "write"); const p = c.store.updateProject(id, await readJson(c.request)); c.broadcastWorkspace(c.caller, null, false); return json(200, p); } },
-  { method: "DELETE", re: /^\/v1\/projects\/([^/]+)$/, run: (c, id) => { requireScope(c.caller, "write"); const r = c.store.deleteProject(id); c.broadcastWorkspace(c.caller, null, false); return json(200, r); } },
+  { method: "DELETE", re: /^\/v1\/projects\/([^/]+)$/, run: (c, id) => { requireHuman(c.caller); const r = c.store.deleteProject(id); c.broadcastWorkspace(c.caller, null, false); return json(200, r); } },
   { method: "PATCH", re: /^\/v1\/boards\/([^/]+)$/, run: async (c, id) => { requireScope(c.caller, "write"); const b = c.store.updateBoard(id, await readJson(c.request)); c.broadcastWorkspace(c.caller, b.id, false); return json(200, b); } },
-  { method: "DELETE", re: /^\/v1\/boards\/([^/]+)$/, run: (c, id) => { requireScope(c.caller, "write"); const r = c.store.deleteBoard(id); c.broadcastWorkspace(c.caller, id, false); return json(200, r); } },
+  { method: "DELETE", re: /^\/v1\/boards\/([^/]+)$/, run: (c, id) => { requireHuman(c.caller); const r = c.store.deleteBoard(id); c.broadcastWorkspace(c.caller, id, false); return json(200, r); } },
   { method: "PATCH", re: /^\/v1\/cards\/([^/]+)\/frame$/, run: async (c, id) => { requireScope(c.caller, "write"); const card = emit(c, c.store.patchCardFrame(c.boardId, id, await readJson(c.request), c.caller)).value; return json(200, { id: card.id, frame: card.frame, seq: card.seq }); } },
   { method: "GET", re: /^\/v1\/cards\/([^/]+)\/history$/, run: (c, id) => (requireScope(c.caller, "read"), json(200, { revisions: c.store.cardHistory(c.boardId, id, c.url.searchParams.get("limit")) }, NO_STORE)) },
   { method: "GET", re: /^\/v1\/cards\/([^/]+)\/markdown$/, run: (c, id) => text(200, cardToMarkdown(requireCard(c, id), c.origin, c.boardId), "text/markdown; charset=utf-8") },

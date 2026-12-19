@@ -64,6 +64,17 @@ export class StorageError extends Error {
   }
 }
 
+/** The main server's human-only rules, checked here because HTTP and MCP both end in the store. */
+export function requireHuman(caller) {
+  if (caller?.kind !== "human") throw new StorageError(403, "forbidden", "human owner access required");
+}
+
+/** Humans edit and resolve any mark; an agent only the notes it wrote itself. */
+function requireEditor(mark, caller) {
+  if (caller.kind === "human" || (mark.authorKind === "agent" && mark.author === caller.instance)) return;
+  throw new StorageError(403, "forbidden", `only humans may change mark ${mark.id}; agents may change only their own notes`);
+}
+
 const enc = new TextEncoder();
 
 export async function sha256Hex(input) {
@@ -712,6 +723,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     deleteCard(boardId, cardId, caller) {
+      requireHuman(caller);
       return commitBoard(
         boardId,
         (state, nextSeq) => {
@@ -777,6 +789,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     restoreBoard(boardId, targetSha, caller) {
+      requireHuman(caller);
       const row = queryOne("SELECT state FROM board_snapshots WHERE board_id = ? AND sha = ?", boardId, targetSha);
       if (!row) throw new StorageError(404, "not_found", `snapshot ${targetSha} not found`);
       const snap = JSON.parse(row.state);
@@ -801,6 +814,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     setPalette(boardId, palette, caller) {
+      requireHuman(caller);
       if (!PALETTES.includes(palette)) throw new StorageError(400, "bad_request", `invalid palette: ${palette}`);
       return commitBoard(
         boardId,
@@ -820,12 +834,14 @@ export function createWorkspaceStorage(storage) {
       );
     },
 
-    setHumanCanvas: (boardId, body, caller) =>
-      commitCanvasUpdate(boardId, caller, "update canvas", (state, nextSeq) => {
+    setHumanCanvas(boardId, body, caller) {
+      requireHuman(caller);
+      return commitCanvasUpdate(boardId, caller, "update canvas", (state, nextSeq) => {
         if (Array.isArray(body?.ink)) state.canvasShapes = body.ink;
         if (Array.isArray(body?.frames)) state.canvasFrames = body.frames;
         return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
-      }),
+      });
+    },
 
     mutateCanvas: (boardId, body, caller) =>
       commitCanvasUpdate(boardId, caller, "mutate canvas", (state, nextSeq) => {
@@ -912,6 +928,7 @@ export function createWorkspaceStorage(storage) {
         boardId,
         (state, nextSeq) => {
           const mark = findMarkOrThrow(state, markId);
+          requireEditor(mark, caller);
           applyMarkPatch(mark, body);
           mark.seq = nextSeq;
           return markSummary(mark);
@@ -949,6 +966,7 @@ export function createWorkspaceStorage(storage) {
         boardId,
         (state, nextSeq, now) => {
           const mark = findMarkOrThrow(state, markId);
+          requireEditor(mark, caller);
           mark.status = "resolved";
           mark.resolvedAt = now;
           mark.seq = nextSeq;
@@ -963,6 +981,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     submitFeedback(boardId, body, caller) {
+      requireHuman(caller);
       return commitBoard(
         boardId,
         (state, nextSeq, now) => {
