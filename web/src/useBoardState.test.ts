@@ -180,6 +180,21 @@ it("keeps a move undoable after a save echo while accepting another editor's mov
   expect(now().present().cards[0]?.frame.x).toBe(900);
 });
 
+it("keeps the placeholder of a post being fetched through a Board refresh", async () => {
+  liveServer("a");
+  const { now } = await mountBoard();
+  const x = { url: "https://x.com/a/status/1", author: { name: "a", handle: "a" }, text: "", mediaUrls: [] };
+  const post = (id: string, pending: boolean): Card => ({ id, title: "x.com/a", kind: "x-post", rev: 0, order: 0, frame: { x: 600, y: 0, w: 400, h: 300 }, x: { ...x, pending } });
+  flushSync(() => now().addTransientCard(post("x-pending-fetching", true)));
+  flushSync(() => now().addTransientCard(post("x-pending-offline", false)));
+  flushSync(() => now().addTransientCard(post("x-1", true)));
+  await now().refresh();
+  expect(now().present().cards.map((c) => c.id)).toEqual(["a", "x-pending-fetching"]);
+  flushSync(() => now().deleteCards(new Set(["x-pending-fetching"])));
+  await now().refresh();
+  expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+});
+
 describe("undoing a card delete after someone else changed the card", () => {
   const cardsAfterUndo = async (change: "revised" | "deleted") => {
     const server = liveServer("a", "b");
