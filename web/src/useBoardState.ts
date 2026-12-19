@@ -128,6 +128,8 @@ export function useBoardState(
   const noteTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const failedNotesRef = useRef(new Set<string>());
   const creatingRef = useRef(new Set<string>());
+  /** Local notes whose create failed. The server may still have saved them, so one discarded since is retried to resolve it. */
+  const failedCreatesRef = useRef(new Map<string, Mark>());
   const notePromisesRef = useRef(new Map<string, Promise<void>>());
 
   /** Human canvas save state: the newest ink/frames, whether they still need a PUT, and how many PUTs are in flight. */
@@ -182,8 +184,9 @@ export function useBoardState(
    */
   const persistNote = useCallback((id: string, force = false, keepalive = false): Promise<void> => {
     const present = historyRef.current.present;
-    const found = present.marks.find((m) => m.id === id);
-    if (!client.online || !found?.note || found.status === "resolved") return Promise.resolve();
+    const shown = present.marks.find((m) => m.id === id);
+    const found = shown && shown.status !== "resolved" ? shown : failedCreatesRef.current.get(id);
+    if (!client.online || !found?.note) return Promise.resolve();
     if (!keepalive && pinsToCanvas(found) && (canvasDirtyRef.current || canvasInflightRef.current > 0)) {
       flushCanvas(false);
       return trackSave(id, canvasChainRef.current.then(() => {
@@ -212,9 +215,11 @@ export function useBoardState(
       creatingRef.current.delete(id);
       if (!saved) {
         failedNotesRef.current.add(id);
+        failedCreatesRef.current.set(id, mark);
         return;
       }
       failedNotesRef.current.delete(id);
+      const retried = failedCreatesRef.current.delete(id);
       const before = historyRef.current.present.marks.find((m) => m.id === id);
       const lateDraft = noteDraftsRef.current.get(id);
       noteDraftsRef.current.delete(id);
@@ -227,7 +232,8 @@ export function useBoardState(
       if (draftRef.current) setDraft(adoptServerMark(draftRef.current, id, new Set(), saved));
       // The open edit keeps its draft under the new id, so no server snapshot replaces what the human is typing.
       if (lateDraft !== undefined) noteDraftsRef.current.set(saved.id, lateDraft);
-      const stale = before.note !== found.note || (lateDraft !== undefined && lateDraft !== draft);
+      // The server may have kept the text of the failed try.
+      const stale = retried || before.note !== found.note || (lateDraft !== undefined && lateDraft !== draft);
       return stale ? persistNoteRef.current(saved.id) : undefined;
     });
     return trackSave(id, create);
@@ -590,6 +596,7 @@ export function useBoardState(
   const onReconnect = useCallback(() => {
     // A note whose create failed while the link was down is still local; creates are never replayed, so send it now.
     for (const m of historyRef.current.present.marks) if (isLocalId(m.id)) persistNoteRef.current(m.id);
+    for (const id of failedCreatesRef.current.keys()) void persistNoteRef.current(id);
     void refreshRemote();
     workspaceRef.current?.(null);
   }, [refreshRemote]);

@@ -178,6 +178,10 @@ function listLen(v) {
   return Array.isArray(v) ? v.length : 0;
 }
 
+function findRetriedMark(state, { idempotencyKey }, caller) {
+  return idempotencyKey && state.marks.find((m) => m.idempotencyKey === idempotencyKey && m.author === caller.instance);
+}
+
 function markSummary(mark) {
   const replies = Array.isArray(mark.replies) ? mark.replies : [];
   const textReplies = replies.filter((r) => typeof r.body === "string" && r.body.trim() !== "");
@@ -891,6 +895,8 @@ export function createWorkspaceStorage(storage) {
       return commitBoard(
         boardId,
         (state, nextSeq, now) => {
+          const prior = findRetriedMark(state, body, caller);
+          if (prior) return { __noop: true, value: markSummary(prior) };
           state.markCounter = lastMarkNumber(state) + 1;
           const mark = {
             id: `m${state.markCounter}`,
@@ -907,7 +913,7 @@ export function createWorkspaceStorage(storage) {
             createdAt: now,
             resolvedAt: null,
           };
-          for (const key of ["tone", "noteSize", "lineRange"]) if (body[key]) mark[key] = body[key];
+          for (const key of ["idempotencyKey", "tone", "noteSize", "lineRange"]) if (body[key]) mark[key] = body[key];
           state.marks.push(mark);
           return markSummary(mark);
         },

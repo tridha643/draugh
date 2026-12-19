@@ -212,7 +212,7 @@ const EXACT_ROUTES = {
   "POST /v1/test-card": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, await c.store.sendTestCard(c.boardId, c.caller), false).view)),
   "POST /v1/cards/revert": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, await c.store.revertCard(c.boardId, await readJson(c.request), c.caller)).view)),
   "GET /v1/marks": (c) => (requireScope(c.caller, "read"), json(200, c.store.listMarks(c.boardId, { status: c.url.searchParams.get("status") ?? "open", cardId: c.url.searchParams.get("cardId"), limit: c.url.searchParams.get("limit") }), NO_STORE)),
-  "POST /v1/marks": async (c) => (requireScope(c.caller, "write"), json(201, emit(c, c.store.createMark(c.boardId, await readJson(c.request), c.caller), true).value)),
+  "POST /v1/marks": async (c) => (requireScope(c.caller, "write"), json(201, emit(c, c.store.createMark(c.boardId, { idempotencyKey: c.request.headers.get("idempotency-key"), ...(await readJson(c.request)) }, c.caller), true).value)),
   "POST /v1/feedback/submit": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.submitFeedback(c.boardId, await readJson(c.request), c.caller)).value)),
   "POST /v1/assets": handleAssetUpload,
   "GET /v1/ws": handleWsUpgrade,

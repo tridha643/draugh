@@ -18,6 +18,7 @@ import {
   TweetId,
   baseVersionOf,
   resolveCardKits,
+  isRetryOf,
   resolveCardMeta,
   resolveCardTitle,
   replaceIncomingEdges,
@@ -424,11 +425,13 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
     }),
   createMark: (mark) =>
     Effect.sync(() => {
+      const prior = [...state.marks.values()].find((m) => isRetryOf(mark, m));
+      if (prior) return { mark: prior, replayed: true };
       state.markCounter += 1;
       state.seq += 1;
       const saved: MarkRecord = { ...mark, id: mid(`m${state.markCounter}`), seq: state.seq };
       state.marks.set(saved.id, saved);
-      return saved;
+      return { mark: saved, replayed: false };
     }),
   saveMark: (mark) =>
     Effect.sync(() => {

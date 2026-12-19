@@ -210,14 +210,11 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
     store.createMark,
     [
       {
+        ...req,
         author: caller.instance,
         authorKind: caller.kind,
         status: "open",
-        text: req.text,
-        ...(req.tone === undefined ? {} : { tone: req.tone }),
-        ...(req.noteSize === undefined ? {} : { noteSize: req.noteSize }),
         target,
-        ...(req.lineRange === undefined ? {} : { lineRange: req.lineRange }),
         anchor,
         strokes: req.strokes ?? [],
         shapes: req.shapes ?? [],
@@ -228,9 +225,9 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
     ],
     "mark.created",
     caller,
-    markEvent,
+    ({ mark, replayed }) => (replayed ? null : markEvent(mark)),
   );
-  return markSummaryView(saved);
+  return markSummaryView(saved.mark);
 });
 
 type MarkEdit = typeof UpdateMarkRequest.Type;

@@ -4,6 +4,7 @@ import type { Sql } from "postgres";
 import type { CardRevision } from "../../domain/api.ts";
 import {
   baseVersionOf,
+  isRetryOf,
   replaceIncomingEdges,
   resolveCardKits,
   resolveCardMeta,
@@ -421,10 +422,12 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
       }),
     createMark: (mark, eventOf) =>
       mutate(async ({ board, seq, commit }) => {
+        const prior = board.marks.find((m) => isRetryOf(mark, m));
+        if (prior) return { mark: prior, replayed: true };
         const markCounter = board.markCounter + 1;
         const saved = { ...mark, id: decodeMarkId(`m${markCounter}`), seq };
         await commit({ markCounter, marks: [...board.marks, saved] }, `mark ${saved.id}`, mark.author);
-        return saved;
+        return { mark: saved, replayed: false };
       }, eventOf),
     saveMark: (mark, eventOf) =>
       mutate(async ({ board, seq, commit }) => {

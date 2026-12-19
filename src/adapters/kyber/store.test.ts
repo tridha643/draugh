@@ -24,6 +24,7 @@ import {
   input,
   errorOf,
   race,
+  markDraft,
 } from "../../../test/board-store.ts";
 import { deleteCard, forkCard, revertCard, writeCard } from "../../control/cards.ts";
 import { BoardStore } from "../../ports/board-store.ts";
@@ -495,7 +496,7 @@ describe("adapters/kyber/store", () => {
   it("allocates mark ids and saves marks atomically in createMark", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
-      const created = await run(
+      const { mark: created, replayed } = await run(
         store.createMark({
           author: human,
           authorKind: "human",
@@ -510,6 +511,7 @@ describe("adapters/kyber/store", () => {
           resolvedAt: null,
         }),
       );
+      expect(replayed).toBe(false);
       expect(created).toMatchObject({ id: "m1", seq: 1, text: "atomic note" });
       expect(await run(store.nextMarkId())).toBe("m2");
       const reopened = await open(dir);
@@ -524,6 +526,19 @@ describe("adapters/kyber/store", () => {
       await sql`delete from draugh_boards where board=${boardKey(dir)}`;
       await openWithCards(dir, ["new"]);
       expect(await run(store.snapshot())).toMatchObject({ seq: 1, cards: [{ id: "new" }] });
+    }));
+
+  it("makes one mark per author and key, also after a restart and an edit", () =>
+    withTempBoard(async (dir) => {
+      const unkeyed = markDraft("m1");
+      const draft = { ...unkeyed, idempotencyKey: "local-1" };
+      const { mark } = await run((await open(dir)).createMark(draft));
+      const store = await open(dir);
+      const edited = await run(store.saveMark({ ...mark, text: "edited" }));
+      expect(await run(store.createMark(draft))).toEqual({ mark: edited, replayed: true });
+      const others = [{ ...draft, author: agent }, { ...draft, idempotencyKey: "local-2" }, unkeyed, unkeyed];
+      for (const other of others) expect((await run(store.createMark(other))).replayed).toBe(false);
+      expect((await run(store.snapshot())).marks.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4", "m5"]);
     }));
 
   it("restores empty snapshots and reuses immutable bodies on restoreBoard", () =>

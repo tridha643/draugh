@@ -864,6 +864,22 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect((await call(base, "/v1/board/canvas", { method: "PATCH", token: reader, json: {} })).status).toBe(403);
   });
 
+  it("answers a retried mark with the one it made before, without a second event", async () => {
+    const { base, bus } = await harness();
+    const post = async (key: string, text: string) => {
+      const res = await call(base, "/v1/marks", {
+        method: "POST",
+        headers: { "idempotency-key": key },
+        json: { text, anchor: { x: 0, y: 0 } },
+      });
+      return await bodyAs<{ id: string; text: string }>(res);
+    };
+    const first = await post("local-1", "first");
+    expect(await post("local-1", "typed since")).toEqual(first);
+    expect((await post("local-2", "other")).id).not.toBe(first.id);
+    expect(bus.log.map((event) => event.type)).toEqual(["mark.created", "mark.created"]);
+  });
+
   it("creates a mark from the web pen's CreateMarkRequest and rejects the retired MarkDraft body", async () => {
     const { base } = await harness({ cards: [makeCard("hero")] });
     const res = await call(base, "/v1/marks", {
