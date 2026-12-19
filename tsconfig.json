@@ -18,6 +18,7 @@
     "plugins": [
       {
         "name": "@effect/language-service",
+        "includeSuggestionsInTsc": false,
         "diagnosticSeverity": {
           "catchAllToMapError": "error",
           "catchToIgnore": "error",
@@ -37,6 +38,7 @@
           "effectInVoidSuccess": "error",
           "effectMapFlatten": "error",
           "effectMapVoid": "error",
+          "effectSucceedWithUndefined": "error",
           "effectSucceedWithVoid": "error",
           "flatMapToMap": "error",
           "floatingEffect": "error",
