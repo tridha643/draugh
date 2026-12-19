@@ -116,23 +116,31 @@ async function serveByteRange(bucket, index, name, rangeHeader, baseHeaders) {
 
 export function createR2AssetStore(bucket, index, rawBudget = DEFAULT_CF_ASSET_BUDGET_BYTES) {
   const budgetBytes = resolveAssetBudget(rawBudget);
+  let lastUpload = Promise.resolve();
+
+  async function store(bytes, rawMime) {
+    if (!bucket) throw new StorageError(503, "unavailable", "R2 asset bucket is not bound");
+    const { mime, ext } = validateUploadBytes(bytes, rawMime, budgetBytes);
+    const hash = await sha256Hex(bytes);
+    const id = hash.slice(0, 24);
+    const name = `${id}.${ext}`;
+    const existing = index.getAssetIndex(name);
+    if (existing) {
+      index.touchAssetIndex(name);
+      return { id, name, url: `/a/${name}`, mimeType: mime, bytes: existing.size, deduplicated: true };
+    }
+    await evictLruForSize(bucket, index, bytes.byteLength, budgetBytes);
+    await bucket.put(name, bytes, { httpMetadata: { contentType: mime }, customMetadata: { sha256: hash } });
+    index.upsertAssetIndex({ name, mime, size: bytes.byteLength });
+    return { id, name, url: `/a/${name}`, mimeType: mime, bytes: bytes.byteLength, deduplicated: false };
+  }
 
   return {
-    async upload(bytes, rawMime) {
-      if (!bucket) throw new StorageError(503, "unavailable", "R2 asset bucket is not bound");
-      const { mime, ext } = validateUploadBytes(bytes, rawMime, budgetBytes);
-      const hash = await sha256Hex(bytes);
-      const id = hash.slice(0, 24);
-      const name = `${id}.${ext}`;
-      const existing = index.getAssetIndex(name);
-      if (existing) {
-        index.touchAssetIndex(name);
-        return { id, name, url: `/a/${name}`, mimeType: mime, bytes: existing.size, deduplicated: true };
-      }
-      await evictLruForSize(bucket, index, bytes.byteLength, budgetBytes);
-      await bucket.put(name, bytes, { httpMetadata: { contentType: mime }, customMetadata: { sha256: hash } });
-      index.upsertAssetIndex({ name, mime, size: bytes.byteLength });
-      return { id, name, url: `/a/${name}`, mimeType: mime, bytes: bytes.byteLength, deduplicated: false };
+    // Other requests run while R2 answers, so uploads take turns to keep the index and the bucket in step.
+    upload(bytes, rawMime) {
+      const upload = lastUpload.then(() => store(bytes, rawMime));
+      lastUpload = upload.catch(() => {});
+      return upload;
     },
 
     async serve(name, request) {
