@@ -31,7 +31,7 @@ import {
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore, type CanvasEdit } from "../ports/board-store.ts";
-import { editFrames, editShapes } from "./canvas-edit.ts";
+import { editFrames, editShapes, withIds } from "./canvas-edit.ts";
 import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const requireCard = (board: BoardState, id: CardId): Effect.Effect<void, NotFoundError> =>
@@ -91,13 +91,13 @@ const toPrimitive = (input: AgentPrimitiveInput, id: string, caller: Caller): Ag
   return { ...rest, id, color: agentColorOf(color), author: caller.instance };
 };
 
-/** Upserts by id; inputs without one get `p<n>` past the current count. */
+/** Upserts by id; inputs without one get the next free `p<n>`. */
 const addPrimitives = (
   current: ReadonlyArray<AgentPrimitive>,
   inputs: ReadonlyArray<AgentPrimitiveInput>,
   caller: Caller,
 ): ReadonlyArray<AgentPrimitive> => {
-  const added = inputs.map((input, i) => toPrimitive(input, input.id ?? `p${current.length + i + 1}`, caller));
+  const added = withIds(inputs, current, "p").map(({ input, id }) => toPrimitive(input, id, caller));
   const ids = new Set(added.map((p) => p.id));
   return [...current.filter((p) => !ids.has(p.id)), ...added];
 };
