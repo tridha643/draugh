@@ -175,8 +175,8 @@ async function markStale(o) {
   try {
     await publish(o, null);
   } catch (error) {
-    // If the Board itself is down, reconnect without overwriting the last successful comparison.
-    if (!error.cause && error.name !== "TimeoutError" && !(error.status >= 500)) throw error;
+    // If the Board is down or someone saved the Card first, the next refresh tries again.
+    if (!error.cause && error.name !== "TimeoutError" && error.status !== 409 && !(error.status >= 500)) throw error;
   }
 }
 

@@ -344,7 +344,7 @@ test("watch continues past a successful publication and skips idle long polls", 
   expect(publish.mock.calls.map(([, value]) => value)).toEqual([doc, null]);
 });
 
-test.each([{ cause: Error("offline") }, { name: "TimeoutError" }, { status: 500 }, { status: 503 }])(
+test.each([{ cause: Error("offline") }, { name: "TimeoutError" }, { status: 409 }, { status: 500 }, { status: 503 }])(
   "watch retries after transient Board failure %j",
   async (error) => {
     runner((proc) => proc.emit("exit"));
