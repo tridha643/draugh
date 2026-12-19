@@ -19,7 +19,9 @@
     "lint": "oxlint -c oxlint.config.ts src test",
     "fmt": "oxfmt src test",
     "fmt:check": "oxfmt --check src test",
-    "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && fallow && fallow architecture && pnpm test && git diff HEAD --check",
+    "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && fallow && fallow architecture && pnpm test && pnpm tla && git diff HEAD --check",
+    "tla": "tla 'models/*.tla.ts' -noTE",
+    "tla:open": "tla 'models/open/*.tla.ts' -noTE",
     "mutate": "fallow mutation --changed-since origin/main --allow-side-effects --typecheck --verdicts mutation-verdicts.json",
     "bench": "node scripts/bench.mjs",
     "cloudflare:test": "vitest run scripts/cloudflare",
@@ -73,6 +75,7 @@
     "fallow": "3.37.0",
     "oxfmt": "0.77.0",
     "oxlint": "1.90.0",
+    "tla": "0.0.22",
     "typescript": "^7",
     "vitest": "^5.1.0"
   }
