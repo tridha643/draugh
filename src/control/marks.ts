@@ -368,28 +368,28 @@ export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, c
   if (selected.length === 0 && message === undefined && req.idempotencyKey === undefined) {
     return { seq: board.seq, submittedAt, markIds: [], count: 0 } satisfies SubmitFeedbackView;
   }
-  const markIds = selected.map((mark) => mark.id);
   const receipt = yield* commitAndPublish(
     store.submitMarks,
-    [markIds, submittedAt, caller.instance, req],
+    [selected.map((mark) => mark.id), submittedAt, caller.instance, req],
     "review.submitted",
     caller,
-    ({ seq, replayed }) =>
-      replayed
-        ? null
-        : {
-            seq,
-            cardId: commonCardId(selected),
-            markId: markIds[0] ?? null,
-            markIds,
-            marks: selected.map((mark) => ({
-              ...markDigest(mark),
-              id: mark.id,
-              cardId: mark.target.cardId,
-              author: mark.author,
-            })),
-            ...(message === undefined ? {} : { message }),
-          },
+    ({ seq, markIds, replayed }) => {
+      if (replayed) return null;
+      const sent = selected.filter((mark) => markIds.includes(mark.id));
+      return {
+        seq,
+        cardId: commonCardId(sent),
+        markId: markIds[0] ?? null,
+        markIds,
+        marks: sent.map((mark) => ({
+          ...markDigest(mark),
+          id: mark.id,
+          cardId: mark.target.cardId,
+          author: mark.author,
+        })),
+        ...(message === undefined ? {} : { message }),
+      };
+    },
   );
   return {
     seq: receipt.seq,
