@@ -40,7 +40,8 @@ describe("domain/env", () => {
 
   it("trusts one proxy identity header at a time", () => {
     const raw = { DESK_EXE_DEV_EMAILS: " Owner@Example.org, " };
-    expect(decodeDeskEnv(raw, "/").exeDevEmails).toEqual(new Set(["owner@example.org"]));
+    expect(decodeDeskEnv(raw, "/")).toMatchObject({ exeDevEmails: new Set(["owner@example.org"]), trustProxy: true });
+    expect(decodeDeskEnv({ ...raw, DESK_TRUST_PROXY: "0" }, "/").trustProxy).toBe(false);
     expect(() => decodeDeskEnv({ ...raw, DESK_TAILSCALE_SERVE: "1" }, "/")).toThrow(/not both/);
   });
 

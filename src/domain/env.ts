@@ -55,7 +55,7 @@ export interface DeskEnv {
   readonly publicRead: PublicReadMode;
   /** Public path prefix (`/draugh`) for deployments mounted below an origin root; `""` at the root. */
   readonly basePath: string;
-  /** Whether to trust `X-Forwarded-Proto` / `X-Forwarded-Host` from a reverse proxy (default `false`). */
+  /** Whether to trust `X-Forwarded-Proto` / `X-Forwarded-Host` from a reverse proxy (default `false`, or `true` on exe.dev). */
   readonly trustProxy: boolean;
   readonly tailscaleLogins: ReadonlySet<string>;
   readonly tailscaleServe: boolean;
@@ -126,7 +126,7 @@ export const decodeDeskEnv = (
     tailscaleLogins: hostList(parsed.DESK_TAILSCALE_LOGINS),
     tailscaleServe,
     exeDevEmails,
-    trustProxy: boolFlag(parsed.DESK_TRUST_PROXY, false),
+    trustProxy: boolFlag(parsed.DESK_TRUST_PROXY, Boolean(exeDevEmails.size)),
     allowedOrigins: originList(parsed.DESK_ALLOWED_ORIGINS),
   };
 };

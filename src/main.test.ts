@@ -368,7 +368,14 @@ describe("main serve, enroll, auth, ack, watch", () => {
       return seen;
     };
     const owner = { "x-exedev-email": "owner@example.org", "x-forwarded-for": "203.0.113.9" };
-    expect(await statuses({ DESK_EXE_DEV_EMAILS: "owner@example.org" }, [owner, {}])).toEqual([200, 401]);
+    const exe = { DESK_EXE_DEV_EMAILS: "owner@example.org" };
+    expect(await statuses(exe, [owner, {}])).toEqual([200, 401]);
+    await makeCli({ ...ports, ...exe }).run(["serve"], {
+      untilShutdown: async ({ api, sandbox }) => {
+        const unsigned = await Promise.all([api, sandbox].map((origin) => fetch(`${origin}/s/welcome`)));
+        expect(await Promise.all(unsigned.map((res) => res.text()))).toEqual(["unauthorized", "unauthorized"]);
+      },
+    });
     const tailscale = { "tailscale-user-login": "owner@example.org" };
     const serve = { DESK_TAILSCALE_SERVE: "1", DESK_TAILSCALE_LOGINS: "owner@example.org" };
     expect(await statuses(serve, [tailscale, owner])).toEqual([200, 401]);

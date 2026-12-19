@@ -146,7 +146,6 @@ User=exedev
 Environment=DESK_PORT=8000
 Environment=DESK_BOARD_DIR=/home/exedev/draugh-data/board
 Environment=DESK_EXE_DEV_EMAILS=you@example.com
-Environment=DESK_TRUST_PROXY=true
 ExecStart=/home/exedev/.local/bin/draugh serve
 Restart=always
 RestartSec=5
@@ -159,7 +158,7 @@ WantedBy=multi-user.target
 sudo systemctl enable --now draugh
 ```
 
-Open `https://<vm>.exe.xyz`. exe.dev serves port 8000 there by default, and the card sandbox on `:4243`.
+Open `https://<vm>.exe.xyz`. exe.dev serves port 8000 there by default. Cards load from that address too, as exe.dev signs visitors in per port.
 
 - Keep the VM private, and `DESK_PORT` on the port `ssh exe.dev share show <vm>` reports.
 - Only listed emails get in, even if you share the VM. Local tools on it need a bearer token.
