@@ -1,9 +1,9 @@
 import { boardKey } from "./database.ts";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { BoardStore } from "../../ports/board-store.ts";
-import { submitFeedback } from "../../control/marks.ts";
-import { cid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
+import { BoardStore, type MarkUpdate } from "../../ports/board-store.ts";
+import { ackMark, submitFeedback } from "../../control/marks.ts";
+import { agentCaller, cid, iid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
 import { agent, human, withTempBoard, run, open, messages, sql, input, markDraft } from "../../../test/board-store.ts";
 import { makeBoardStore } from "./store.ts";
 
@@ -169,6 +169,47 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect(cards.map((c) => c.seq).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
       expect(await messages(dir)).toHaveLength(6);
       expect((await run(store.snapshot())).seq).toBe(6);
+    }));
+  it("keeps every agent's reply when they ack one mark together", () =>
+    withTempBoard(async (dir) => {
+      const callers = ["codex@vps-1", "claude@mac", "pi@mac"].map((name) => ({ ...agentCaller, instance: iid(name) }));
+      const stores = await Promise.all(callers.map(() => open(dir)));
+      const bus = makeFakeEventBus();
+      for (const id of ["m1", "m2", "m3", "m4"]) {
+        await run(stores[0]!.saveMark(markDraft(id)));
+        await Promise.all(
+          callers.map((caller, i) =>
+            run(
+              ackMark(mid(id), { status: "seen" }, caller).pipe(
+                Effect.provideService(BoardStore, stores[i]!),
+                Effect.provide(bus.layer),
+              ),
+            ),
+          ),
+        );
+        const saved = await run(stores[0]!.getMark(mid(id)));
+        expect(saved?.replies.map((r) => r.instance).toSorted()).toEqual(["claude@mac", "codex@vps-1", "pi@mac"]);
+      }
+      expect(await messages(dir)).toHaveLength(16);
+    }));
+  it("updates the latest mark, saves nothing for an unchanged one, and returns null for an unknown one", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      await run(store.saveMark(markDraft("m1")));
+      const other = await run(store.saveMark(markDraft("m2")));
+      const mark = { ...markDraft("m1"), text: "looser", seq: 3 };
+      const seen: unknown[] = [];
+      const events = (update: MarkUpdate | null) => {
+        seen.push(update);
+        return null;
+      };
+      const edit = store.updateMark(mid("m1"), (latest) => ({ ...latest, text: "looser" }), events);
+      expect(await run(edit)).toEqual({ mark, changed: true });
+      expect(await run(store.updateMark(mid("m1"), (latest) => latest, events))).toEqual({ mark, changed: false });
+      expect(await run(store.updateMark(mid("m9"), (latest) => latest, events))).toBeNull();
+      expect(await run(store.snapshot())).toMatchObject({ seq: 3, marks: [other, mark] });
+      expect(seen).toEqual([{ mark, changed: true }, { mark, changed: false }, null]);
+      expect((await messages(dir))[0]).toBe("mark m1");
     }));
   it("replays the original review across restarts and isolates keys by caller, board and payload", () =>
     withTempBoard(async (dir) => {
