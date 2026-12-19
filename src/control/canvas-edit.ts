@@ -64,6 +64,24 @@ const without = <T extends { readonly id: string }>(current: ReadonlyArray<T>, i
   return current.filter((item) => !drop.has(item.id));
 };
 
+/**
+ * `current` after a browser's upserts and deletes. With `order`, items follow it, and an item the browser does not
+ * know stays right after the one it followed.
+ */
+export const changeItems = <T extends { readonly id: string }>(
+  current: ReadonlyArray<T>,
+  upserts: ReadonlyArray<T>,
+  deleteIds: ReadonlyArray<string>,
+  order: ReadonlyArray<string> = [],
+): ReadonlyArray<T> => {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  let last = -1;
+  return without(upsertById(current, upserts), deleteIds)
+    .map((item) => ({ item, rank: (last = rank.get(item.id) ?? last) }))
+    .toSorted((a, b) => a.rank - b.rank)
+    .map(({ item }) => item);
+};
+
 /** Frames after the request's upserts (`fr-<n>` ids when absent), patches, and deletes. */
 export const editFrames = Effect.fn(function* (current: ReadonlyArray<CanvasFrame>, req: MutateCanvasRequest) {
   const inputs = withIds<CanvasFrameInput>(req.upsertFrames ?? [], current, "fr-");

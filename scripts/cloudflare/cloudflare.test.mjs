@@ -285,6 +285,30 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("applies a browser's canvas changes and still replaces the canvas for older tabs", async () => {
+    const h = makeHarness();
+    try {
+      const put = (body) => h.req("/v1/board/canvas", { method: "PUT", body: JSON.stringify(body) });
+      const canvas = async () => {
+        const board = await (await h.req("/v1/board")).json();
+        return [board.ink, board.frames].map((items) => items.map((item) => item.id));
+      };
+      assert.equal((await put({ ink: [{ id: "bottom" }, { id: "theirs" }, { id: "gone" }], frames: [{ id: "f1" }] })).status, 200);
+      await put({
+        upsertShapes: [{ id: "top" }, { id: "restored" }],
+        upsertFrames: [{ id: "f2" }],
+        deleteShapeIds: ["gone"],
+        deleteFrameIds: ["f1"],
+        order: ["f2", "bottom", "restored", "top"],
+      });
+      assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top"], ["f2"]]);
+      await put({ upsertShapes: [{ id: "new" }], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] });
+      assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top", "new"], ["f2"]]);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("answers a retried mark with the one it made before", async () => {
     const h = makeHarness();
     try {

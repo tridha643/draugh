@@ -57,6 +57,13 @@ function lift<T extends Item>(item: T, removed: ReadonlyMap<string, CanvasFrame>
   return copy;
 }
 
+export function freeOrphan<T extends Item>(item: T, frames: ReadonlySet<string>): T {
+  if (!item.parentId || frames.has(item.parentId)) return item;
+  const copy = { ...item };
+  Reflect.deleteProperty(copy, "parentId");
+  return copy;
+}
+
 type Move = { readonly id: string; readonly dx?: number; readonly dy?: number };
 function moves(items: readonly Item[], patches: readonly Move[], groups: Map<string, Point>) {
   const direct = new Map<string, Point>();

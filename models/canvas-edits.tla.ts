@@ -6,7 +6,7 @@
  * edit is one step. Reading the board in an earlier step instead loses shapes and gives both highlights one id.
  * `freshId` is the real function.
  *
- * Left out: frames, patches, locks, and the browser's whole-canvas save, which replaces the canvas on purpose.
+ * Left out: frames, patches, locks, and the browser's saves, which are in `web-canvas-saves.tla.ts`.
  */
 import { freshId } from "../src/domain/canvas.ts";
 

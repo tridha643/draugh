@@ -338,6 +338,16 @@ function upsertMapItems(items, removals, additions) {
   return [...map.values()];
 }
 
+/** Like `changeItems` in src/control/canvas-edit.ts: an item missing from `order` stays right after the one it followed. */
+function changeItems(items, upserts, deleteIds, order = []) {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  let last = -1;
+  return upsertMapItems(items, deleteIds, upserts)
+    .map((item) => ({ item, rank: (last = rank.get(item.id) ?? last) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ item }) => item);
+}
+
 function updateAgentPrimitivesList(current, rawBody) {
   const body = rawBody ?? {};
   const incoming = Array.isArray(body.primitives) ? body.primitives : [];
@@ -837,6 +847,10 @@ export function createWorkspaceStorage(storage) {
 
     setHumanCanvas: (boardId, body, caller) =>
       commitCanvasUpdate(boardId, caller, "update canvas", (state, nextSeq) => {
+        if (Array.isArray(body?.upsertShapes)) {
+          state.canvasShapes = changeItems(state.canvasShapes, body.upsertShapes, body.deleteShapeIds, body.order);
+          state.canvasFrames = changeItems(state.canvasFrames, body.upsertFrames, body.deleteFrameIds, body.order);
+        }
         if (Array.isArray(body?.ink)) state.canvasShapes = body.ink;
         if (Array.isArray(body?.frames)) state.canvasFrames = body.frames;
         return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };

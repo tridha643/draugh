@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type {
   AgentPrimitiveInput,
+  CanvasChanges,
   CanvasDrawRequest,
   Caller,
   ConnectCardsRequest,
@@ -10,7 +11,7 @@ import type {
   SetCanvasRequest,
 } from "../domain/api.ts";
 import { agentColorOf, type AgentPrimitive, type BoardState, type CardId } from "../domain/board.ts";
-import { arrangeCanvas, validateParents } from "./canvas-structure.ts";
+import { arrangeCanvas, freeOrphan, validateParents } from "./canvas-structure.ts";
 import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
 import { followBindings } from "../domain/canvas.ts";
@@ -25,7 +26,7 @@ import {
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore, type CanvasEdit } from "../ports/board-store.ts";
-import { editFrames, editShapes, withIds } from "./canvas-edit.ts";
+import { changeItems, editFrames, editShapes, withIds } from "./canvas-edit.ts";
 import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const requireCard = (board: BoardState, id: CardId): Effect.Effect<void, NotFoundError> =>
@@ -111,9 +112,39 @@ export const drawCanvas = Effect.fn(function* (req: typeof CanvasDrawRequest.Typ
   return view;
 });
 
+const requireWithin = (count: number, max: number, noun: string): Effect.Effect<void, BadRequestError> =>
+  count <= max
+    ? Effect.void
+    : Effect.fail(
+        new BadRequestError({
+          message: `a board holds at most ${max} canvas ${noun}`,
+          issues: [{ path: noun, message: `${count} exceeds ${max}` }],
+        }),
+      );
+
+/** The browser's changes on top of `latest`. An item whose parent frame someone deleted meanwhile is freed. */
+const applyChanges = Effect.fn(function* (latest: Scene, req: CanvasChanges) {
+  const canvasFrames = changeItems(latest.canvasFrames, req.upsertFrames, req.deleteFrameIds, req.order);
+  const kept = new Set(canvasFrames.map((f) => f.id));
+  const edit = {
+    canvasFrames: canvasFrames.map((f) => freeOrphan(f, kept)),
+    canvasShapes: changeItems(latest.canvasShapes, req.upsertShapes, req.deleteShapeIds, req.order).map((s) =>
+      freeOrphan(s, kept),
+    ),
+  };
+  yield* validateParents(edit.canvasFrames, edit.canvasShapes);
+  yield* requireWithin(edit.canvasShapes.length, MAX_CANVAS_SHAPES, "shapes");
+  yield* requireWithin(edit.canvasFrames.length, MAX_CANVAS_FRAMES, "frames");
+  return edit;
+});
+
 /** Human-only: the web UI's pen, shapes, arrows, text, and grouping frames, committed and broadcast as `canvas.updated`. */
 export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "edit the human canvas");
+  if ("upsertShapes" in req) {
+    const { seq } = yield* commitCanvas((latest) => applyChanges(latest, req), "canvas", caller);
+    return { seq };
+  }
   const store = yield* BoardStore;
   yield* validateParents(req.frames, req.ink);
   const seq = yield* commitAndPublish(
@@ -125,16 +156,6 @@ export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.
   );
   return { seq };
 });
-
-const requireWithin = (count: number, max: number, noun: string): Effect.Effect<void, BadRequestError> =>
-  count <= max
-    ? Effect.void
-    : Effect.fail(
-        new BadRequestError({
-          message: `a board holds at most ${max} canvas ${noun}`,
-          issues: [{ path: noun, message: `${count} exceeds ${max}` }],
-        }),
-      );
 
 /** `req` applied to `board`: frames, then shapes, then every bound arrow endpoint re-snapped to its target's port. */
 export const editCanvas = Effect.fn(function* (board: Scene, req: MutateCanvasRequest, caller: Caller) {

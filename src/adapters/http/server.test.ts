@@ -779,6 +779,20 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect(await body(saved)).toEqual({ seq: 1 });
     expect(bus.log.at(-1)).toMatchObject({ type: "canvas.updated", seq: 1 });
     expect(await body(await call(base, "/v1/board"))).toMatchObject({ ink, frames });
+    const changes = {
+      upsertShapes: [{ ...ink[2], text: "Edited" }],
+      upsertFrames: [],
+      deleteShapeIds: ["s1"],
+      deleteFrameIds: [],
+    };
+    const edited = await call(base, "/v1/board/canvas", { method: "PUT", json: changes });
+    expect(await body(edited)).toEqual({ seq: 2 });
+    expect(await body(await call(base, "/v1/board"))).toMatchObject({
+      ink: [ink[1], { id: "t1", text: "Edited" }],
+      frames,
+    });
+    const { deleteFrameIds: _, ...partial } = changes;
+    expect((await call(base, "/v1/board/canvas", { method: "PUT", json: partial })).status).toBe(400);
     const bad = { ink: [{ id: "x", kind: "blob", seed: 1 }], frames: [] };
     expect((await call(base, "/v1/board/canvas", { method: "PUT", json: bad })).status).toBe(400);
     const tooMany = { ink: [], frames: Array.from({ length: 201 }, (_, i) => ({ ...frames[0], id: `f${i}` })) };

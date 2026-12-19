@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Card, InkShape, Mark } from "./types";
+import { savedCanvas } from "./testCanvas";
+import type { Board, Card, InkShape, Mark } from "./types";
 import { useBoardState } from "./useBoardState";
 
 type BoardState = ReturnType<typeof useBoardState>;
@@ -71,6 +72,9 @@ function fakeServer() {
 function liveServer(...ids: string[]) {
   let seq = 1;
   let cards = ids.map((id) => ({ id, title: id, kind: "html", rev: 1, frame: { x: 0, y: 0, w: 480, h: 380 } }));
+  let canvas: Pick<Board, "ink" | "frames"> = { ink: [], frames: [] };
+  let holdSaves = false;
+  const saves: { readonly lands: (echo?: boolean) => void; readonly answers: (status?: number) => void }[] = [];
   let held: Promise<void> | null = null;
   let emit = (_type: string, _cardId: string, _seq?: number): void => undefined;
   vi.stubGlobal("EventSource", class {
@@ -88,8 +92,18 @@ function liveServer(...ids: string[]) {
       cards = cards.map((c) => (url.includes(`/${c.id}/`) ? { ...c, frame: { ...c.frame, ...frame } } : c));
       return Response.json({ seq });
     }
+    if (url === "/v1/board/canvas") {
+      const lands = (echo = true): void => {
+        seq++;
+        canvas = savedCanvas(canvas, JSON.parse(String(init?.body)));
+        if (echo) emit("canvas.updated", "");
+      };
+      if (holdSaves) return new Promise((resolve) => saves.push({ lands, answers: (status = 200) => resolve(new Response("{}", { status })) }));
+      lands();
+      return Response.json({ seq });
+    }
     if (url === "/v1/feedback/submit") return Response.json({ seq: ++seq, submittedAt: "2026-12-09T10:00:00.000Z", markIds: ["m1"] });
-    const snapshot = { cards, seq };
+    const snapshot = { cards, seq, ...canvas };
     await held;
     return Response.json(snapshot);
   });
@@ -114,6 +128,17 @@ function liveServer(...ids: string[]) {
         held = null;
         answer();
       };
+    },
+    ink: () => canvas.ink,
+    agentDraws: (shape: InkShape) => {
+      seq++;
+      canvas = { ...canvas, ink: [...canvas.ink, shape] };
+      emit("canvas.updated", "");
+    },
+    /** Canvas saves from now on wait: `lands` saves one, `answers` replies to it. */
+    holdSaves: () => {
+      holdSaves = true;
+      return saves;
     },
     echo: (id: string) => emit("card.placed", id),
     /** An agent adds a card now; its event arrives when the returned function is called. */
@@ -211,6 +236,110 @@ describe("undoing a card delete after someone else changed the card", () => {
   it("shows the newest revision", async () => expect(await cardsAfterUndo("revised")).toEqual([["a", 2], ["b", 1]]));
 
   it("leaves a deleted card deleted", async () => expect(await cardsAfterUndo("deleted")).toEqual([["b", 1]]));
+});
+
+describe("saving the canvas while others draw", () => {
+  const box = (id: string, x2 = 90): InkShape => ({ id, seed: 1, kind: "rect", x1: 0, y1: 0, x2, y2: 90 });
+  const ids = (items: readonly { readonly id: string }[]): string[] => items.map((item) => item.id).sort();
+  const draw = (state: BoardState, ...ink: InkShape[]): void => {
+    const present = state.present();
+    flushSync(() => state.commitBoard({ ...present, ink: [...present.ink.filter((s) => !ink.some((next) => next.id === s.id)), ...ink] }));
+  };
+
+  it("keeps an agent's drawing made just before the save goes out", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    draw(now(), box("mine"));
+    server.agentDraws(box("theirs"));
+    await vi.waitFor(() => expect(ids(server.ink())).toEqual(["mine", "theirs"]));
+    await vi.waitFor(() => expect(ids(now().present().ink)).toEqual(["mine", "theirs"]));
+  });
+
+  it("keeps a saved shape when a Board read from before the save lands after it", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    const saves = server.holdSaves();
+    draw(now(), box("mine"));
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    const answerRead = server.slowRead();
+    await settle();
+    saves[0]!.lands(false);
+    saves[0]!.answers();
+    await settle();
+    answerRead();
+    await settle();
+    expect(ids(now().present().ink)).toEqual(["mine"]);
+  });
+
+  it("keeps an agent's second highlight while fitting its first", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    server.agentDraws(box("first"));
+    await vi.waitFor(() => expect(ids(now().present().ink)).toEqual(["first"]));
+    flushSync(() => now().fitShapes([box("first", 120)]));
+    server.agentDraws(box("second"));
+    await vi.waitFor(() => expect(server.ink()[0]).toMatchObject({ x2: 120 }));
+    expect(ids(server.ink())).toEqual(["first", "second"]);
+  });
+
+  it("shows an agent's drawing made while the save's reply was slow", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    const saves = server.holdSaves();
+    draw(now(), box("mine"));
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    saves[0]!.lands();
+    server.agentDraws(box("theirs"));
+    await settle();
+    saves[0]!.answers();
+    await vi.waitFor(() => expect(ids(now().present().ink)).toEqual(["mine", "theirs"]));
+  });
+
+  it("ends with the newest shape when the tab hides during a save and that save lands last", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    const saves = server.holdSaves();
+    draw(now(), box("mine", 10));
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    draw(now(), box("mine", 20));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(saves).toHaveLength(2);
+    for (const save of [saves[1]!, saves[0]!]) {
+      save.lands();
+      save.answers();
+      await settle();
+    }
+    saves[2]?.lands();
+    expect(server.ink()).toMatchObject([{ id: "mine", x2: 20 }]);
+  });
+
+  it("removes a shape undone after its save landed but was reported as failed", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    const saves = server.holdSaves();
+    draw(now(), box("mine"));
+    await vi.waitFor(() => expect(saves).toHaveLength(1));
+    saves[0]!.lands();
+    saves[0]!.answers(400);
+    await settle();
+    flushSync(() => now().undo());
+    await vi.waitFor(() => expect(saves).toHaveLength(2));
+    saves[1]!.lands();
+    expect(server.ink()).toEqual([]);
+  });
+
+  it("puts an erased shape back under the others on undo", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    draw(now(), box("under"), box("over"));
+    await vi.waitFor(() => expect(server.ink()).toHaveLength(2));
+    await settle();
+    flushSync(() => now().commitBoard({ ...now().present(), ink: [box("over")] }));
+    await vi.waitFor(() => expect(server.ink()).toHaveLength(1));
+    await settle();
+    flushSync(() => now().undo());
+    await vi.waitFor(() => expect(server.ink().map((s) => s.id)).toEqual(["under", "over"]));
+  });
 });
 
 describe("a Board read that newer changes overtake", () => {

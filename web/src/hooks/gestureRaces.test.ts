@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { saveCamera } from "../engine/camera";
 import { ToastStore } from "../engine/toasts";
+import { savedCanvas } from "../testCanvas";
 
 interface WireCard {
   readonly id: string;
@@ -43,7 +44,7 @@ beforeEach(async () => {
   vi.stubGlobal("EventSource", undefined);
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const body = init.body ? JSON.parse(String(init.body)) : {};
-    if (init.method === "PUT") Object.assign(server, body);
+    if (init.method === "PUT") server = { ...server, ...savedCanvas(server, body) };
     else if (init.method === "PATCH") {
       const { edges, ...frame } = body;
       if (edges) server.edges = edges;

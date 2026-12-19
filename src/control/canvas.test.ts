@@ -50,6 +50,80 @@ describe("control/canvas setHumanCanvas", () => {
     });
     expect((await run(git.shape.snapshot())).canvasShapes).toEqual(ink);
   });
+
+  const box = (id: string, parentId?: string): CanvasShape => ({
+    id,
+    kind: "rect",
+    seed: 1,
+    x1: 0,
+    y1: 0,
+    x2: 5,
+    y2: 5,
+    ...(parentId === undefined ? {} : { parentId }),
+  });
+  const group = (id: string, parentId?: string): CanvasFrame => ({
+    id,
+    name: id,
+    x: 0,
+    y: 0,
+    w: 10,
+    h: 10,
+    ...(parentId === undefined ? {} : { parentId }),
+  });
+  const changes = { upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] };
+
+  it("applies a browser's changes to the latest canvas and keeps everything else on it", async () => {
+    const { run, fail, git, bus } = harness({
+      canvasShapes: [box("bottom"), box("theirs"), box("mine"), box("gone")],
+      canvasFrames: [group("f1"), group("f2")],
+    });
+    const moved = { ...box("mine"), x2: 9 };
+    const req = {
+      upsertShapes: [moved, box("restored")],
+      upsertFrames: [{ ...group("f2"), w: 20 }, group("f3")],
+      deleteShapeIds: ["gone", "unknown"],
+      deleteFrameIds: ["f1"],
+      order: ["f2", "f3", "bottom", "restored", "mine"],
+    };
+    expect(await run(setHumanCanvas(req, humanCaller))).toEqual({ seq: 4 });
+    const saved = await run(git.shape.snapshot());
+    expect(saved.canvasShapes).toEqual([box("bottom"), box("theirs"), box("restored"), moved]);
+    expect(saved.canvasFrames).toEqual([{ ...group("f2"), w: 20 }, group("f3")]);
+    expect(bus.log).toEqual([expect.objectContaining({ type: "canvas.updated", seq: 4 })]);
+    await run(setHumanCanvas({ ...changes, upsertShapes: [box("new"), box("bottom")] }, humanCaller));
+    expect((await run(git.shape.snapshot())).canvasShapes.map((s) => s.id)).toEqual([
+      "bottom",
+      "theirs",
+      "restored",
+      "mine",
+      "new",
+    ]);
+    expect(await fail(setHumanCanvas(changes, agentCaller))).toMatchObject({ _tag: "ForbiddenError" });
+  });
+
+  it("frees items whose frame someone else deleted or this save deletes, and refuses a frame cycle", async () => {
+    const { run, fail, git } = harness({
+      canvasShapes: [box("theirs", "f1"), box("inside", "f2")],
+      canvasFrames: [group("f1"), group("f2"), group("nested", "f1")],
+    });
+    const req = { ...changes, upsertShapes: [box("mine", "deleted-by-agent")], deleteFrameIds: ["f1"] };
+    await run(setHumanCanvas(req, humanCaller));
+    const saved = await run(git.shape.snapshot());
+    expect(saved.canvasShapes).toEqual([box("theirs"), box("inside", "f2"), box("mine")]);
+    expect(saved.canvasFrames).toEqual([group("f2"), group("nested")]);
+    const cycle = { ...changes, upsertFrames: [group("f2", "nested"), group("nested", "f2")] };
+    expect((await fail(setHumanCanvas(cycle, humanCaller))).message).toContain("cycle");
+  });
+
+  it("refuses changes that take the canvas over its limits", async () => {
+    const shapes = Array.from({ length: 2000 }, (_, i) => box(`s${i}`));
+    const frames = Array.from({ length: 200 }, (_, i) => group(`f${i}`));
+    const { run, fail } = harness({ canvasShapes: shapes, canvasFrames: frames });
+    const add = (extra: object) => setHumanCanvas({ ...changes, ...extra }, humanCaller);
+    expect((await fail(add({ upsertShapes: [box("one-more")] }))).message).toContain("at most 2000 canvas shapes");
+    expect((await fail(add({ upsertFrames: [group("one-more")] }))).message).toContain("at most 200 canvas frames");
+    await run(add({ upsertShapes: [box("one-more")], deleteShapeIds: ["s0"] }));
+  });
 });
 
 describe("control/canvas connectCards", () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyEvent,
+  canvasChanges,
   canvasKey,
   CARD_EVENTS,
   changedIncomingEdges,
@@ -49,7 +50,6 @@ const FOCUS_REFRESH_MS = 1000;
 /** How long a card delete's Undo toast lasts; when it times out, `flushCardDeletes` sends the `DELETE /v1/cards/:id`. */
 export const CARD_UNDO_MS = 5000;
 
-const canvasBody = (b: Pick<Board, "ink" | "frames">): string => JSON.stringify({ ink: b.ink, frames: b.frames });
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
 /** Notes pinned to human ink or frames wait for the canvas save, so the server can find their object. */
@@ -139,26 +139,60 @@ export function useBoardState(
   const canvasInflightRef = useRef(0);
   const canvasTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canvasChainRef = useRef<Promise<void>>(Promise.resolve());
-  /** `canvasKey` of the canvas the server holds as far as this browser knows (loaded or last saved). */
-  const syncedCanvasRef = useRef("");
+  /** The canvas the server holds as far as this browser knows (loaded or last saved). */
+  const syncedCanvasRef = useRef<Pick<Board, "ink" | "frames">>(EMPTY);
+  /** Shapes and frames whose last save failed or may land late; the next save sends them again. */
+  const resendCanvasRef = useRef(new Set<string>());
+  /** Goes up when a canvas save starts or ends, so a Board read can tell that one ran beside it. */
+  const canvasSavesRef = useRef(0);
+  /** A Board read left its canvas out because of a save, so the Board is read again once saves are done. */
+  const canvasMissedRef = useRef(false);
 
-  /** Sends the newest canvas now; normal saves queue behind the previous PUT, a `keepalive` save (page hide) goes at once. */
+  const canvasBusy = useCallback(() => canvasFailedRef.current || canvasDirtyRef.current || canvasInflightRef.current > 0, []);
+
+  const readMissedCanvas = useCallback(() => {
+    if (!canvasMissedRef.current || canvasBusy()) return;
+    canvasMissedRef.current = false;
+    void refreshRemoteRef.current();
+  }, [canvasBusy]);
+
+  /** Sends the canvas changes now. Saves go one at a time, except that a closing page also sends its changes at once. */
   const flushCanvas = useCallback((keepalive: boolean) => {
     if (canvasTimerRef.current !== null) clearTimeout(canvasTimerRef.current);
     canvasTimerRef.current = null;
     if (!canvasDirtyRef.current) return;
     canvasDirtyRef.current = false;
+    const queued = canvasInflightRef.current > 0;
     canvasInflightRef.current += 1;
-    const send = async (): Promise<void> => {
+    canvasSavesRef.current += 1;
+    const put = () => {
       const latest = canvasLatestRef.current;
-      const body = canvasBody(latest);
-      const ok = await client.saveCanvas(body, keepalive && byteLength(body) < KEEPALIVE_MAX_BYTES);
-      canvasInflightRef.current -= 1;
-      canvasFailedRef.current = !ok;
-      if (ok) syncedCanvasRef.current = canvasKey(latest);
+      const changes = canvasChanges(syncedCanvasRef.current, latest, resendCanvasRef.current);
+      if (!changes) return { latest, ids: [], saved: Promise.resolve(true) };
+      const body = JSON.stringify(changes);
+      const ids = [...changes.upsertShapes, ...changes.upsertFrames].map((item) => item.id).concat(changes.deleteShapeIds, changes.deleteFrameIds);
+      return { latest, ids, saved: client.saveCanvas(body, keepalive && byteLength(body) < KEEPALIVE_MAX_BYTES) };
     };
-    canvasChainRef.current = keepalive ? send() : canvasChainRef.current.then(send);
-  }, [client]);
+    const send = async (resend: readonly string[] = []): Promise<void> => {
+      for (const id of resend) resendCanvasRef.current.add(id);
+      const { latest, ids, saved } = put();
+      const ok = await saved;
+      canvasInflightRef.current -= 1;
+      canvasSavesRef.current += 1;
+      canvasFailedRef.current = !ok;
+      if (ok) {
+        syncedCanvasRef.current = latest;
+        resendCanvasRef.current.clear();
+      } else for (const id of ids) resendCanvasRef.current.add(id);
+      readMissedCanvas();
+    };
+    if (!queued) canvasChainRef.current = send();
+    else if (!keepalive) canvasChainRef.current = canvasChainRef.current.then(() => send());
+    else {
+      const early = put();
+      canvasChainRef.current = Promise.all([canvasChainRef.current, early.saved]).then(() => send(early.ids));
+    }
+  }, [client, readMissedCanvas]);
 
   const scheduleCanvas = useCallback((next: Board) => {
     if (!client.online) return;
@@ -472,7 +506,7 @@ export function useBoardState(
     // The demo Board only stands in for one that never loaded.
     if (!result.live && historyRef.current.present !== EMPTY) return result;
     setHistory(createHistory(resolveBindings(result.board)));
-    syncedCanvasRef.current = canvasKey(result.board);
+    syncedCanvasRef.current = result.board;
     if (result.palette) setPaletteState(result.palette);
     setReadonly(result.readonly);
     notifyReady();
@@ -514,6 +548,7 @@ export function useBoardState(
         refreshQueuedRef.current = false;
         await client.cardWritesSettled();
         const writes = client.cardWriteCount;
+        const canvasSaves = canvasSavesRef.current;
         const { seq } = historyRef.current.present;
         const result = await client.loadBoard();
         if (!result.live) continue;
@@ -523,10 +558,9 @@ export function useBoardState(
           refreshQueuedRef.current = true;
           continue;
         }
-        const key = canvasKey(result.board);
-        const busy = canvasFailedRef.current || canvasDirtyRef.current || canvasInflightRef.current > 0;
-        const canvas = busy || key === syncedCanvasRef.current ? "local" : "server";
-        if (canvas === "server") syncedCanvasRef.current = key;
+        if (canvasBusy() || canvasSavesRef.current !== canvasSaves) canvasMissedRef.current = true;
+        const keepCanvas = canvasMissedRef.current || canvasKey(result.board) === canvasKey(syncedCanvasRef.current);
+        if (!keepCanvas) syncedCanvasRef.current = result.board;
         const pendingNotes = pendingNoteIds();
         // A refresh after saving ink or a frame can also echo our latest card moves.
         // Only a different remote position should replace positions in the undo stack.
@@ -536,7 +570,8 @@ export function useBoardState(
           const local = positions.get(id);
           if (local && local.x === frame.x && local.y === frame.y) keepPositions.add(id);
         }
-        applyRemote((b) => mergeServerBoard(b, result.board, keepPositions, canvas, pendingNotes));
+        applyRemote((b) => mergeServerBoard(b, result.board, keepPositions, keepCanvas ? "local" : "server", pendingNotes));
+        readMissedCanvas();
         if (result.palette) {
           setPaletteState(result.palette);
           paletteChangeRef.current?.(result.palette);
@@ -550,7 +585,7 @@ export function useBoardState(
     } finally {
       refreshInflightRef.current = false;
     }
-  }, [applyRemote, client, glow, pendingNoteIds]);
+  }, [applyRemote, canvasBusy, client, glow, pendingNoteIds, readMissedCanvas]);
 
   useEffect(() => {
     const timers = glowTimersRef.current;
