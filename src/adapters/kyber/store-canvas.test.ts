@@ -1,8 +1,9 @@
 import { boardKey } from "./database.ts";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { BoardStore, type MarkUpdate } from "../../ports/board-store.ts";
-import { ackMark, submitFeedback } from "../../control/marks.ts";
+import { BoardStore, type BoardStoreShape, type MarkUpdate } from "../../ports/board-store.ts";
+import type { EventBus } from "../../ports/events.ts";
+import { ackMark, resolveMark, submitFeedback, updateMark } from "../../control/marks.ts";
 import { agentCaller, cid, iid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
 import { agent, human, withTempBoard, run, open, messages, sql, input, markDraft } from "../../../test/board-store.ts";
 import { makeBoardStore } from "./store.ts";
@@ -191,6 +192,26 @@ describe("adapters/kyber/store marks and canvas", () => {
         expect(saved?.replies.map((r) => r.instance).toSorted()).toEqual(["claude@mac", "codex@vps-1", "pi@mac"]);
       }
       expect(await messages(dir)).toHaveLength(16);
+    }));
+  it("keeps a reply, a resolve, and an edit that change one mark together", () =>
+    withTempBoard(async (dir) => {
+      const stores = await Promise.all([open(dir), open(dir), open(dir)]);
+      const bus = makeFakeEventBus();
+      const on = <A, E>(store: BoardStoreShape, effect: Effect.Effect<A, E, BoardStore | EventBus>) =>
+        run(effect.pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer)));
+      for (const id of [mid("m1"), mid("m2"), mid("m3"), mid("m4")]) {
+        await run(stores[0].saveMark(markDraft(id)));
+        await Promise.all([
+          on(stores[0], ackMark(id, { status: "seen" }, agentCaller)),
+          on(stores[1], resolveMark(id, humanCaller)),
+          on(stores[2], updateMark(id, { text: "looser" }, humanCaller)),
+        ]);
+        expect(await run(stores[0].getMark(id))).toMatchObject({
+          status: "resolved",
+          text: "looser",
+          replies: [{ instance: agentCaller.instance, status: "seen" }],
+        });
+      }
     }));
   it("updates the latest mark, saves nothing for an unchanged one, and returns null for an unknown one", () =>
     withTempBoard(async (dir) => {

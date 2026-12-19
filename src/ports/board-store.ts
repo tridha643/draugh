@@ -121,7 +121,7 @@ export interface BoardStoreShape {
     mark: Omit<MarkRecord, "id" | "seq">,
     eventOf?: MutationEvent<MarkRecord>,
   ) => Effect.Effect<MarkRecord, InternalError>;
-  /** Inserts or replaces a mark and assigns it the next `seq`. */
+  /** Seeds tests: replaces the whole mark, so product code changes marks with `updateMark` instead. */
   readonly saveMark: (
     mark: Omit<MarkRecord, "seq">,
     eventOf?: MutationEvent<MarkRecord>,
