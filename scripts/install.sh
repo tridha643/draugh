@@ -64,6 +64,7 @@ install_draugh() {
   mkdir -p "$(dirname "$dest")" "$bindir"
   stage=$(mktemp -d "$dest.install.XXXXXXXX")
   trap 'rm -rf "$stage"' EXIT
+  trap 'exit 1' HUP INT TERM # dash skips the EXIT trap when a signal kills it.
   archive=${DRAUGH_ARCHIVE:-}
   if [ -z "$archive" ]; then
     ref=${DRAUGH_REF:-refs/heads/main}
