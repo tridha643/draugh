@@ -518,17 +518,18 @@ export function createWorkspaceStorage(storage) {
     return { body, kind, content };
   }
 
-  async function prepareCardWrite(cardId, rawBody, idempotencyKey) {
+  async function prepareCardWrite(cardId, rawBody, idempotencyKey, request) {
     const { body, kind, content } = normalizeCardInput(cardId, rawBody);
     const baseVersion = await sha256Hex(content);
-    const fingerprint = await sha256Hex(JSON.stringify({ cardId, kind, title: body.title || cardId, content, baseVersion: body.baseVersion ?? null }));
+    const fingerprint = await sha256Hex(JSON.stringify(request ?? { cardId, kind, title: body.title || cardId, content, baseVersion: body.baseVersion ?? null }));
     const idem = idempotencyKey || body.idempotencyKey || "";
     const trimmedMsg = typeof body.message === "string" ? body.message.trim() : "";
     return { body, baseVersion, fingerprint, idem, message: trimmedMsg || `write ${cardId}` };
   }
 
-  async function putCard(boardId, cardId, rawBody, caller, idempotencyKey = "") {
-    const { body, baseVersion, fingerprint, idem, message } = await prepareCardWrite(cardId, rawBody, idempotencyKey);
+  /** `request` is what a retry must match when the caller's request isn't the card itself. */
+  async function putCard(boardId, cardId, rawBody, caller, idempotencyKey = "", request = undefined) {
+    const { body, baseVersion, fingerprint, idem, message } = await prepareCardWrite(cardId, rawBody, idempotencyKey, request);
     const committed = commitBoard(
       boardId,
       (state, nextSeq, now) => applyCardWriteMutation(state, nextSeq, now, { boardId, cardId, body, caller, idem, fingerprint, baseVersion, message }),
@@ -770,7 +771,8 @@ export function createWorkspaceStorage(storage) {
         meta: source.meta,
         message: `fork ${sourceId} -> ${forkId}`,
       };
-      return putCard(boardId, forkId, { ...defaults, ...body, edges: [{ from: sourceId, to: forkId }] }, caller, key);
+      const request = { sourceId, cardId: forkId, kind: body.kind, title: body.title, content: body.content };
+      return putCard(boardId, forkId, { ...defaults, ...body, edges: [{ from: sourceId, to: forkId }] }, caller, key, request);
     },
 
     boardHistory(boardId, limit = 40) {

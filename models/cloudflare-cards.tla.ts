@@ -22,7 +22,8 @@ let snapshot: Card | null = null;
 /** What each client last read, sent as `If-Match`, or `If-None-Match: *` when there was no Card. */
 let seen: Record<Client, number | null> = { browser: null, agent: null };
 let forkedFrom = 0;
-let forkRetry: "none" | "replayed" | "rejected" = "none";
+/** The content that the retried fork answered with. */
+let forkRetry: number | null = null;
 let lastSaver: Client = "agent";
 
 export const readCard = (client: Client) => {
@@ -38,13 +39,13 @@ export const saveCard = (client: Client) => {
   const rev = history[1] === 0 ? 1 : history[2] === 0 ? 2 : 3;
   history[rev] = saves;
   card = { rev, content: saves };
-  if (snapshot === null) snapshot = card;
+  if (snapshot === null) snapshot = { ...card };
   seen[client] = saves;
 };
 
 export const restoreFirstSnapshot = () => {
   if (snapshot === null) return;
-  card = snapshot;
+  card = { ...snapshot };
 };
 
 export const deleteCard = () => {
@@ -57,10 +58,10 @@ export const forkCard = () => {
   forkedFrom = card.content;
 };
 
-/** The retry sends the same key. Its fingerprint covers the source content at the time of the retry. */
+/** The retry sends the same request with the same key, so it replays the saved result. */
 export const retryFork = () => {
-  if (card === null || forkedFrom === 0 || forkRetry !== "none") return;
-  forkRetry = card.content === forkedFrom ? "replayed" : "rejected";
+  if (card === null || forkedFrom === 0 || forkRetry !== null) return;
+  forkRetry = forkedFrom;
 };
 
 /** @always */
@@ -76,4 +77,4 @@ export const savedRevisionsNeverChange = (before: { history: Record<1 | 2 | 3, n
   (before.history[2] === 0 || before.history[2] === history[2]) &&
   (before.history[3] === 0 || before.history[3] === history[3]);
 
-export const retriedForkReplays = () => forkRetry !== "rejected";
+export const retriedForkReplays = () => forkRetry === null || forkRetry === forkedFrom;
