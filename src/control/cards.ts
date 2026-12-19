@@ -13,7 +13,7 @@ import type {
 import { isCommitSha } from "../domain/api.ts";
 import { CardId, forkCardId, type CardRecord, type Frame } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
-import { autoCardOrigin, cardObstacles } from "../domain/placement.ts";
+import { autoCardOrigin, cardObstacles, type Scene } from "../domain/placement.ts";
 import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
@@ -83,13 +83,13 @@ const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Calle
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-/** `size` placed in `parentId`'s fan-out column, or at the end of the top row when it has no parent on the board. */
-const autoFrame = Effect.fn(function* (parentId: CardId | undefined, size: Frame) {
-  const board = yield* (yield* BoardStore).snapshot();
-  const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
-  const origin = autoCardOrigin(cardObstacles(board), parent, size);
-  return { ...size, ...origin };
-});
+/** Puts `size` in `parentId`'s fan-out column, or at the end of the top row when it has no parent on the board. */
+const autoPlacement =
+  (parentId: CardId | undefined, size: Frame) =>
+  (board: Scene): Frame => {
+    const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
+    return { ...size, ...autoCardOrigin(cardObstacles(board), parent, size) };
+  };
 
 /** Size check → commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
@@ -99,10 +99,6 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
   const current = yield* store.getCard(id);
   const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
   const parentId = req.edges?.find((edge) => edge.to === id)?.from;
-  const placement =
-    req.frame === undefined && current === null
-      ? yield* autoFrame(parentId, resolveFrame(req.kind, req.content, undefined))
-      : undefined;
   return yield* commitWritten(
     {
       id,
@@ -111,7 +107,7 @@ export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardReq
       content: req.content,
       baseVersion: req.baseVersion,
       frame,
-      placement,
+      placement: autoPlacement(parentId, resolveFrame(req.kind, req.content, undefined)),
       edges: req.edges,
       kits: req.kits,
       meta: req.meta,
@@ -171,7 +167,7 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
       content,
       baseVersion: null,
       frame: req.frame,
-      placement: req.frame === undefined ? yield* autoFrame(source.id, source.frame) : undefined,
+      placement: autoPlacement(source.id, source.frame),
       edges: [{ from: source.id, to: id }],
       kits: req.kits ?? source.kits,
       meta: req.meta ?? source.meta,
@@ -250,7 +246,7 @@ export const sendTestCard = Effect.fn(function* (caller: Caller) {
       content: WELCOME_CARD_HTML,
       baseVersion: null,
       frame: undefined,
-      placement: yield* autoFrame(undefined, resolveFrame("html", WELCOME_CARD_HTML, undefined)),
+      placement: autoPlacement(undefined, resolveFrame("html", WELCOME_CARD_HTML, undefined)),
       edges: undefined,
       message: "send test card",
       author: caller.instance,

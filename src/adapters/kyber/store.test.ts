@@ -2,9 +2,24 @@ import { boardKey } from "./database.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { cid } from "../../../test/fakes.ts";
-import { agent, human, withTempBoard, run, open, messages, sql, input, errorOf } from "../../../test/board-store.ts";
-import { baseVersionOf } from "../../domain/board.ts";
+import { Effect } from "effect";
+import { agentCaller, cid, makeFakeCapture, makeFakeHydrator, makeXPostSnapshot } from "../../../test/fakes.ts";
+import {
+  agent,
+  human,
+  withTempBoard,
+  run,
+  open,
+  openWithCards,
+  messages,
+  sql,
+  input,
+  errorOf,
+  race,
+} from "../../../test/board-store.ts";
+import { forkCard, writeCard } from "../../control/cards.ts";
+import { ingestXPosts } from "../../control/ingest.ts";
+import { baseVersionOf, type Edge } from "../../domain/board.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
 import { isValidSha, makeBoardStore } from "./store.ts";
 import { parseCatFileBatch } from "./import.ts";
@@ -160,13 +175,40 @@ describe("adapters/kyber/store", () => {
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const placement = { x: 680, y: 0, w: 640, h: 160, zIndex: 0, heightMode: "auto" as const };
-      const first = await run(store.commitCard(input({ placement })));
+      const first = await run(store.commitCard(input({ placement: () => placement })));
       expect(first.frame).toEqual(placement);
-      expect(await run(store.commitCard(input({ placement: { ...placement, x: 1400 } })))).toEqual(first);
+      expect(await run(store.commitCard(input({ placement: () => ({ ...placement, x: 1400 }) })))).toEqual(first);
       const revised = await run(
         store.commitCard(input({ content: "<main>v2</main>", baseVersion: first.baseVersion, idempotencyKey: "k2" })),
       );
       expect(revised.frame).toEqual(placement);
+    }));
+  it("gives cards that agents create together their own spots", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["parent"]);
+      const create = (id: string, edges: ReadonlyArray<Edge> = []) =>
+        writeCard(cid(id), { kind: "md", content: "# x", baseVersion: null, edges, idempotencyKey: id }, agentCaller);
+      const fork = (key: string) => forkCard({ sourceId: cid("parent"), idempotencyKey: key }, agentCaller);
+      const ingest = (post: string) =>
+        ingestXPosts({ refs: [post], idempotencyKey: "x" }, { ...agentCaller, scopes: new Set(["ingest"]) }).pipe(
+          Effect.provide(makeFakeHydrator([makeXPostSnapshot(post)]).layer),
+          Effect.provide(makeFakeCapture().layer),
+        );
+      await race<unknown, unknown>(dir, [
+        create("a"),
+        create("b"),
+        create("c", [{ from: cid("parent"), to: cid("c") }]),
+        fork("f1"),
+        fork("f2"),
+        ingest("111"),
+        ingest("222"),
+      ]);
+      const frames = (await run(store.snapshot())).cards.map((card) => card.frame);
+      expect(frames).toHaveLength(8);
+      const overlapping = frames.filter((a) =>
+        frames.some((b) => a !== b && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h),
+      );
+      expect(overlapping).toEqual([]);
     }));
   it("places a card: merges the frame, replaces inbound edges, bumps seq, and keeps rev", () =>
     withTempBoard(async (dir) => {

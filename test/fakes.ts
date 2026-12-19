@@ -34,7 +34,8 @@ import {
 } from "../src/domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
 import { MAX_PENDING_ENROLLMENTS } from "../src/domain/limits.ts";
-import { detachRemovedTargets, type TargetScene } from "../src/domain/mark-targets.ts";
+import { detachRemovedTargets } from "../src/domain/mark-targets.ts";
+import type { Scene } from "../src/domain/placement.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../src/domain/sizing.ts";
 import type { TraceStep } from "../src/domain/trace.ts";
 import { AssetStore, type AssetStoreShape } from "../src/ports/assets.ts";
@@ -206,9 +207,21 @@ const cardMetaField = (
   return meta === undefined ? {} : { meta };
 };
 
+const sceneOf = (state: GitState): Scene => ({
+  cards: [...state.cards.values()],
+  marks: [...state.marks.values()],
+  edges: state.edges,
+  canvasShapes: state.canvasShapes,
+  canvasFrames: state.canvasFrames,
+  agentPrimitives: state.agentPrimitives,
+});
+
 /** Same precedence as the real store: the requested frame, the card's current one, its placement, then the origin. */
-const committedFrame = (input: CommitCardInput, current: CardRecord | undefined): Frame =>
-  input.frame ?? current?.frame ?? input.placement ?? resolveFrame(input.kind, input.content, undefined);
+const committedFrame = (state: GitState, input: CommitCardInput, current: CardRecord | undefined): Frame =>
+  input.frame ??
+  current?.frame ??
+  input.placement?.(sceneOf(state)) ??
+  resolveFrame(input.kind, input.content, undefined);
 
 const commitCardIn = (
   state: GitState,
@@ -228,7 +241,7 @@ const commitCardIn = (
     kind: input.kind,
     title: input.title,
     content: input.content,
-    frame: committedFrame(input, current),
+    frame: committedFrame(state, input, current),
     baseVersion: baseVersionOf(input.content),
     rev: (current?.rev ?? 0) + 1,
     seq: state.seq,
@@ -239,14 +252,6 @@ const commitCardIn = (
   };
   return Effect.succeed(commitRevision(state, card, input.message));
 };
-
-const sceneOf = (state: GitState): TargetScene => ({
-  cards: [...state.cards.values()],
-  edges: state.edges,
-  canvasShapes: state.canvasShapes,
-  canvasFrames: state.canvasFrames,
-  agentPrimitives: state.agentPrimitives,
-});
 
 /** Runs `mutate`, then frees every mark pinned to an object it removed, as the board store's commit does. */
 const detaching = <A>(state: GitState, mutate: () => A): A => {

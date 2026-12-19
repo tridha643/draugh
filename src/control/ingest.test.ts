@@ -111,7 +111,7 @@ describe("control/ingest ingestXPosts", () => {
       cards: [welcome],
       xShot: { width: 598, height: 860 },
     });
-    await run(ingestXPosts({ refs: ["111", "222"], idempotencyKey: "s" }, ingester));
+    const result = await run(ingestXPosts({ refs: ["111", "222"], idempotencyKey: "s" }, ingester));
     expect(capture.xShots).toEqual(["111", "222"]);
     expect(JSON.parse(commits[0]?.content ?? "")).toEqual({
       ...makeXPostSnapshot("111"),
@@ -119,7 +119,7 @@ describe("control/ingest ingestXPosts", () => {
       snapshotWidth: 598,
       snapshotHeight: 860,
     });
-    expect(commits.map((c) => c.frame)).toEqual([
+    expect(result.cards.map((c) => c.frame)).toEqual([
       { x: 672, y: 40, w: 440, h: 633, zIndex: 0, heightMode: "fixed" },
       { x: 1144, y: 40, w: 440, h: 633, zIndex: 0, heightMode: "fixed" },
     ]);

@@ -32,10 +32,10 @@ export interface CommitCardInput {
   readonly baseVersion: BaseVersion | null;
   readonly frame: Frame | undefined;
   /**
-   * Where a new card lands when `frame` is omitted. Derived from the board, not the request, so it stays out of the
-   * idempotency fingerprint: a retried create replays the first write instead of conflicting with a fresh spot.
+   * Picks where a new card lands when `frame` is omitted, from the latest board in the write transaction. Not part of
+   * the request, so it stays out of the idempotency fingerprint.
    */
-  readonly placement?: Frame | undefined;
+  readonly placement?: ((latest: Scene) => Frame) | undefined;
   readonly edges: ReadonlyArray<Edge> | undefined;
   readonly kits?: ReadonlyArray<HtmlKit> | undefined;
   readonly meta?: CardMeta | undefined;
