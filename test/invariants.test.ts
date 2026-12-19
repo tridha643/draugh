@@ -708,27 +708,41 @@ describe("invariant: UTF-8 frames survive any byte-boundary split", () => {
     });
   });
 
-  it("reassembles SSE events in the Claude Code channel and emits one notice per review", async () => {
+  it("reassembles the signal that wakes the Claude Code channel, which emits one notice per review", async () => {
     await forAll(
       "sse-channel",
       sseCase,
       async ([messages, cuts]) => {
         const events = messages.map((m, i) => reviewEvent(i + 1, m));
-        const bytes = new TextEncoder().encode(events.map(sseFrame).join(""));
+        const signal: DeskEvent = { ...reviewEvent(0, "é"), type: "workspace.updated", marksOnly: true };
+        const bytes = new TextEncoder().encode([...events, signal].map(sseFrame).join(""));
         const abort = new AbortController();
         const output = new PassThrough();
         let text = "";
         output.on("data", (chunk: Buffer) => {
           text += chunk.toString("utf8");
         });
-        let served = false;
-        const fetchImpl = async (): Promise<Response> => {
-          if (served) {
-            await new Promise((wake) => abort.signal.addEventListener("abort", wake));
-            throw new Error("aborted");
+        // The channel polls at startup and once its stream opens. Only the signal brings the third poll.
+        let polls = 0;
+        let sendSignal = (): void => undefined;
+        const fetchImpl = async (input: RequestInfo | URL): Promise<Response> => {
+          if (String(input).endsWith("/mcp")) {
+            polls += 1;
+            if (polls === 2) sendSignal();
+            const data = polls === 3 ? events : [];
+            return Response.json({ result: { events: data.map((e) => ({ data: e })), cursor: "0", hasMore: false } });
           }
-          served = true;
-          return new Response(streamOf(chunked(bytes, cuts)));
+          const chunks = chunked(bytes, cuts);
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                sendSignal = () => {
+                  for (const chunk of chunks) controller.enqueue(chunk);
+                };
+                abort.signal.addEventListener("abort", () => controller.close());
+              },
+            }),
+          );
         };
         const running = runChannel({
           baseUrl: "http://draugh.test",
@@ -739,9 +753,9 @@ describe("invariant: UTF-8 frames survive any byte-boundary split", () => {
           input: new PassThrough(),
           output,
           signal: abort.signal,
-          reconnectMs: 0,
+          boardRefreshMs: 3_600_000,
         });
-        while (!served || text.split("\n").length <= events.length) await new Promise((wake) => setImmediate(wake));
+        while (polls < 3 || text.split("\n").length <= events.length) await new Promise((wake) => setImmediate(wake));
         abort.abort();
         await running;
         const notices =

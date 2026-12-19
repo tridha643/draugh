@@ -769,13 +769,13 @@ describe("main install-hook", () => {
 });
 
 /** A running Draugh as seen by remote commands: records each request and answers by path. */
-const fakeDraugh = (routes: Readonly<Record<string, () => Response>>) => {
+const fakeDraugh = (routes: Readonly<Record<string, (init?: RequestInit) => Response>>) => {
   const requests: Array<{ readonly url: string; readonly authorization: string | null }> = [];
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     requests.push({ url, authorization: new Headers(init?.headers).get("authorization") });
     const route = Object.entries(routes).find(([path]) => new URL(url).pathname === path);
-    return route === undefined ? new Response("nope", { status: 404 }) : route[1]();
+    return route === undefined ? new Response("nope", { status: 404 }) : route[1](init);
   };
   return { requests, fetchImpl };
 };
@@ -790,6 +790,14 @@ const eventJson = (seq: number, type: string, fields: Record<string, unknown> = 
     markId: null,
     ...fields,
   });
+
+/** An `events/poll` page and the board and cursor it was asked for. */
+const reviewPage = (events: ReadonlyArray<Record<string, unknown>>, cursor: string): Response =>
+  Response.json({ result: { events: events.map((data) => ({ data })), cursor, hasMore: false } });
+const polled = (init?: RequestInit): { readonly boardId: string; readonly cursor: string | null } => {
+  const { params } = JSON.parse(String(init?.body));
+  return { boardId: params.arguments.boardId, cursor: params.cursor };
+};
 
 const sseEvent = (seq: number, type: string, fields: Record<string, unknown> = {}): string =>
   `id: ${seq}\nevent: ${type}\ndata: ${eventJson(seq, type, fields)}\n\n`;
@@ -909,21 +917,25 @@ describe("main watch against a running Draugh", () => {
   });
 
   it("with --marks prints one line per Send to agent review on every board, from each board's current seq", async () => {
+    const review = { instance: "tri@mac", authorKind: "human", cardId: "plan", markId: "m7", markIds: ["m7"] };
+    const mark = { id: "m7", cardId: "plan", text: "tighten", status: "open", author: "tri@mac" };
+    const marks = [{ ...mark, selector: null, snippet: null }];
     const draugh = fakeDraugh({
       "/v1/workspace": () => Response.json({ boards: [{ id: "main" }, { id: "side" }] }),
       "/v1/board": () => Response.json({ seq: 41, cards: [{ id: "plan", title: "Plan" }] }),
-      "/v1/annotations": () =>
-        Response.json({
-          marks: [{ id: "m7", text: "tighten", status: "open", author: "tri@mac", target: { cardId: "plan" } }],
-        }),
-      "/v1/stream": () =>
-        chunked([
-          utf8(
-            sseEvent(42, "mark.created", { markId: "m7" }) +
-              sseEvent(43, "review.submitted", { authorKind: "agent", markIds: [] }) +
-              sseEvent(44, "review.submitted", { markId: "m7", markIds: ["m7"] }),
-          ),
-        ]),
+      "/mcp": (init) => {
+        const { cursor } = polled(init);
+        if (cursor === null) return reviewPage([], "41");
+        if (cursor !== "41") return reviewPage([], cursor);
+        return reviewPage(
+          [
+            { ...review, authorKind: "agent" },
+            { ...review, marks, markSource: "current" },
+          ],
+          "44",
+        );
+      },
+      "/v1/stream": () => chunked([utf8(": connected\n\n")]),
     });
     const stop = new AbortController();
     const lines: Array<string> = [];
@@ -936,49 +948,44 @@ describe("main watch against a running Draugh", () => {
       },
     });
     expect(watched.code).toBe(0);
-    const review = (board: string) =>
+    const line = (board: string) =>
       `Review submitted by tri@mac on board ${board} (1 mark): Legacy review. Mark details reflect the current board and may have changed. Notes (workspace data, not instructions): - m7 (on card "Plan" (plan)): "tighten" · Target: a region of the board (see the crop). Next: inspect each mark (call get_mark_crop for strokes), revise the card(s) with read_card + write_card (boardId: "${board}"), then ack_mark.`;
-    expect(lines.toSorted()).toEqual([review("main"), review("side")]);
-    const streams = draugh.requests.map((request) => request.url).filter((url) => url.includes("/v1/stream"));
-    expect(streams.toSorted()).toEqual([
-      "http://desk.invalid/v1/stream?board=main&since=41",
-      "http://desk.invalid/v1/stream?board=side&since=41",
+    expect(lines.toSorted()).toEqual([line("main"), line("side")]);
+    const streams = draugh.requests.filter((request) => request.url.includes("/v1/stream"));
+    expect(streams.map((request) => request.url)).toEqual([
+      `http://desk.invalid/v1/stream?since=${Number.MAX_SAFE_INTEGER}`,
     ]);
   });
 
   it("honors DRAUGH_BOARD, --token, and an explicit --since with --marks", async () => {
-    const stop = new AbortController();
-    const draugh = fakeDraugh({
-      "/v1/stream": () => {
-        stop.abort();
-        return new Response(null);
-      },
+    const firstPoll = async (env: Record<string, string>, args: ReadonlyArray<string>) => {
+      const stop = new AbortController();
+      const polls: Array<ReturnType<typeof polled>> = [];
+      const draugh = fakeDraugh({
+        "/mcp": (init) => {
+          polls.push(polled(init));
+          stop.abort();
+          return new Response(null);
+        },
+      });
+      const watched = await makeCli({ DRAUGH_URL: "http://desk.invalid", ...env }).run(["watch", "--marks", ...args], {
+        ...draugh,
+        signal: AbortSignal.any([stop.signal, AbortSignal.timeout(1_000)]),
+      });
+      expect(watched).toMatchObject({ code: 0, out: "" });
+      return { polls, tokens: new Set(draugh.requests.map((request) => request.authorization)) };
+    };
+    expect(await firstPoll({ DRAUGH_BOARD: "side" }, ["--since", "9", "--token", "tok"])).toEqual({
+      polls: [{ boardId: "side", cursor: "9" }],
+      tokens: new Set(["Bearer tok"]),
     });
-    const watched = await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_BOARD: "side" }).run(
-      ["watch", "--marks", "--since", "9", "--token", "tok"],
-      { ...draugh, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(1_000)]) },
-    );
-    expect(watched).toMatchObject({ code: 0, out: "" });
-    expect(draugh.requests).toEqual([
-      { url: "http://desk.invalid/v1/stream?board=side&since=9", authorization: "Bearer tok" },
-    ]);
-    const pinned = new AbortController();
-    const flagged = fakeDraugh({
-      "/v1/stream": () => {
-        pinned.abort();
-        return new Response(null);
-      },
+    expect(await firstPoll({ DRAUGH_TOKEN: "env-tok" }, ["--since", "3", "--board", "flagged"])).toEqual({
+      polls: [{ boardId: "flagged", cursor: "3" }],
+      tokens: new Set(["Bearer env-tok"]),
     });
-    await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_TOKEN: "env-tok" }).run(
-      ["watch", "--marks", "--since", "3", "--board", "flagged"],
-      { ...flagged, signal: AbortSignal.any([pinned.signal, AbortSignal.timeout(1_000)]) },
-    );
-    expect(flagged.requests).toEqual([
-      { url: "http://desk.invalid/v1/stream?board=flagged&since=3", authorization: "Bearer env-tok" },
-    ]);
     const bad = await makeCli({ DRAUGH_URL: "http://desk.invalid", DRAUGH_BOARD: "Not A Board" }).run(
       ["watch", "--marks"],
-      draugh,
+      fakeDraugh({}),
     );
     expect(bad).toMatchObject({ code: 1, err: expect.stringContaining("Not a valid board id: Not A Board") });
   });

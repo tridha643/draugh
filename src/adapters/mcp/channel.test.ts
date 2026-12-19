@@ -2,13 +2,14 @@ import { EventEmitter, once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
+import { text } from "node:stream/consumers";
 import { Effect, Option } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
-import { bid, humanCaller, makeCard, makeEvent, mid } from "../../../test/fakes.ts";
+import { bid, humanCaller, makeCard, makeEvent } from "../../../test/fakes.ts";
 import { startDraugh } from "../../../test/http.ts";
-import type { DeskEvent } from "../../domain/api.ts";
-import { MAX_SSE_FRAME_BYTES } from "../../domain/limits.ts";
+import { MAX_HOLD_CONNECTIONS, MAX_SSE_FRAME_BYTES } from "../../domain/limits.ts";
 import { CHANNEL_INSTRUCTIONS, answerLine, parseFrame, runChannel, type ChannelOptions } from "./channel.ts";
+import type { DeskEvent } from "../../domain/api.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
 const closers: Array<() => Promise<void>> = [];
@@ -234,99 +235,100 @@ describe("adapters/mcp/channel runChannel", () => {
     await channel.stop();
   });
 
+  it("hears every board over one connection, with more boards than the server has slots", async () => {
+    const { base } = await draugh();
+    const ids = Array.from({ length: MAX_HOLD_CONNECTIONS + 4 }, (_, i) => `b${i}`);
+    for (const id of ids) await post(base, "/v1/boards", { name: id, id, projectId: "default" });
+    const channel = openChannel(base, { boardId: null, since: 0, boardRefreshMs: 3_600_000 });
+    await Promise.all(ids.map((id) => post(base, `/v1/feedback/submit?board=${id}`, { message: id })));
+    const heard = new Set();
+    while (heard.size < ids.length) heard.add((await channel.next()).params?.meta["board_id"]);
+    expect(heard).toEqual(new Set(ids));
+    expect((await (await fetch(`${base}/health`)).json()).heldConnections).toBe(1);
+    await channel.stop();
+  });
+
   it("stops following a board that disappears and restarts it from seq 0 when it comes back", async () => {
     let boards = ["main", "side"];
-    const streams: string[] = [];
-    const waiters: Array<() => void> = [];
-    let sideClosed = (): void => undefined;
-    const closed = new Promise<void>((done) => {
-      sideClosed = done;
+    const desk = await reviewDesk({
+      boards: () => boards,
+      poll: ({ cursor }) => ({ events: [], cursor: cursor ?? "5" }),
     });
-    const nextStream = () => new Promise<void>((done) => waiters.push(done));
-    const base = await scripted((req, res) => {
-      const url = new URL(req.url ?? "/", "http://x");
-      res.writeHead(200, { "content-type": url.pathname === "/v1/stream" ? "text/event-stream" : "application/json" });
-      if (url.pathname === "/v1/workspace") return res.end(JSON.stringify({ boards: boards.map((id) => ({ id })) }));
-      if (url.pathname === "/v1/board") return res.end(JSON.stringify({ seq: 5, cards: [] }));
-      const board = url.searchParams.get("board");
-      streams.push(`${board}@${url.searchParams.get("since")}`);
-      if (board === "side") req.on("close", sideClosed);
-      for (const wake of waiters.splice(0)) wake();
-      return res.write(": connected\n\n");
-    });
-    const firstStreams = Promise.all([nextStream(), nextStream()]);
-    const channel = openChannel(base, { boardId: null, boardRefreshMs: 5 });
-    await firstStreams;
+    const channel = openChannel(desk.base, { boardId: null, boardRefreshMs: 5 });
+    await desk.seen("side@5");
     boards = ["main"];
-    await closed;
-    const reborn = nextStream();
+    // A pass that listed the old boards may still be running, so wait for two more.
+    await desk.seen("main@5");
+    await desk.seen("main@5");
     boards = ["main", "side"];
-    await reborn;
+    await desk.seen("side@0");
     await channel.stop();
-    expect(streams.toSorted()).toEqual(["main@5", "side@0", "side@5"]);
+    expect([...new Set(desk.requests)].filter((request) => request.includes("@"))).toEqual([
+      "main@null",
+      "side@null",
+      "main@5",
+      "side@5",
+      "side@0",
+    ]);
   });
 
   it("follows only the pinned board and never lists the workspace", async () => {
-    const paths: string[] = [];
-    const base = await scripted((req, res) => {
-      const url = new URL(req.url ?? "/", "http://x");
-      paths.push(`${url.pathname}?${url.searchParams.get("board")}`);
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      const ev = makeEvent(1, { type: "review.submitted", instance: humanCaller.instance, markIds: [], message: "hi" });
-      res.end(`data: ${JSON.stringify(ev)}\nid: 1\n\n`);
+    const desk = await reviewDesk({
+      poll: ({ cursor }) => ({ events: cursor === "0" ? [review(1, { message: "hi" })] : [], cursor: "1" }),
     });
-    const channel = openChannel(base, { boardId: bid("side"), since: 0, boardRefreshMs: 5 });
+    const channel = openChannel(desk.base, { boardId: bid("side"), since: 0, boardRefreshMs: 5 });
     expect((await channel.next()).params?.meta["board_id"]).toBe("side");
+    await desk.seen("side@1");
     await channel.stop();
-    expect(new Set(paths)).toEqual(new Set(["/v1/stream?side"]));
+    expect(new Set(desk.requests)).toEqual(new Set([SIGNALS, "side@0", "side@1"]));
   });
 
   it("keeps listing the workspace until it answers, then starts each board at its current seq", async () => {
     let listings = 0;
-    let streamed = (_stream: string): void => undefined;
-    const firstStream = new Promise<string>((done) => {
-      streamed = done;
-    });
-    const base = await scripted((req, res) => {
-      const url = new URL(req.url ?? "/", "http://x");
-      if (url.pathname === "/v1/workspace") {
+    const desk = await reviewDesk({
+      boards: () => {
         listings += 1;
-        res.writeHead(listings === 1 ? 503 : 200, { "content-type": "application/json" });
-        return res.end(listings === 1 ? "{}" : JSON.stringify({ boards: [{ id: "main" }] }));
-      }
-      if (url.pathname === "/v1/board") {
-        res.writeHead(200, { "content-type": "application/json" });
-        return res.end(JSON.stringify({ seq: 7, cards: [] }));
-      }
-      streamed(`${url.searchParams.get("board")}@${url.searchParams.get("since")}`);
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      return res.end();
+        return listings === 1 ? null : ["main"];
+      },
+      poll: () => null,
     });
-    const channel = openChannel(base, { boardId: null, boardRefreshMs: 5, reconnectMs: 3_600_000 });
-    expect(await firstStream).toBe("main@7");
+    const channel = openChannel(desk.base, { boardId: null, boardRefreshMs: 5, reconnectMs: 3_600_000 });
+    await desk.seen("main@null");
+    await desk.seen("main@null");
     await channel.stop();
-    expect(listings).toBeGreaterThanOrEqual(2);
+    expect(listings).toBeGreaterThanOrEqual(3);
+  });
+
+  it("wakes only for human mark activity, and once more when its stream opens", async () => {
+    const signal = (fields: Partial<DeskEvent>) =>
+      `data: ${JSON.stringify(makeEvent(0, { type: "workspace.updated", authorKind: "human", marksOnly: true, ...fields }))}\n\n`;
+    const desk = await reviewDesk({});
+    const channel = openChannel(desk.base, { boardRefreshMs: 3_600_000, reconnectMs: 50 });
+    await desk.seen("main@1");
+    // The stream ends after each ignored signal, so the next poll must come from the new stream.
+    for (const ignored of [{ authorKind: "agent" }, { marksOnly: false }, { type: "card.written" }] as const) {
+      desk.lastSignal(signal(ignored));
+      await desk.seen("main@1");
+    }
+    desk.stream(signal({}));
+    await desk.seen("main@1");
+    await channel.stop();
+    const reopened = [SIGNALS, "main@1"];
+    expect(desk.requests.slice(2)).toEqual(["main@1", ...reopened, ...reopened, ...reopened, "main@1"]);
   });
 
   it("resolves only after a follower finishes the notice it was writing when the channel stopped", async () => {
     const lookups = new EventEmitter();
     const held: ServerResponse[] = [];
     const releaseLookups = () => {
-      for (const res of held) {
-        res.writeHead(500);
-        res.end();
-      }
+      for (const res of held) res.writeHead(500).end();
     };
-    const base = await scripted((req, res) => {
-      const url = new URL(req.url ?? "/", "http://x");
-      if (url.pathname === "/v1/stream") {
-        res.writeHead(200, { "content-type": "text/event-stream" });
-        const ev = makeEvent(1, { type: "review.submitted", instance: humanCaller.instance, markIds: [mid("m1")] });
-        return res.write(`data: ${JSON.stringify(ev)}\nid: 1\n\n`);
-      }
-      held.push(res);
-      if (held.length === 2) lookups.emit("started");
-      return undefined;
+    const { base } = await reviewDesk({
+      poll: () => ({ events: [review(1, { markIds: ["m1"] })], cursor: "1" }),
+      board: (res) => {
+        held.push(res);
+        lookups.emit("started");
+      },
     });
     const output = new PassThrough();
     const order: string[] = [];
@@ -357,42 +359,32 @@ describe("adapters/mcp/channel runChannel", () => {
     expect((await channel.next()).params?.meta["mark_id"]).toBe(second.id);
   });
 
-  it("replays from an explicit since and still notifies when lookups fail", async () => {
-    const streams: string[] = [];
-    const human = (seq: number): DeskEvent =>
-      makeEvent(seq, {
-        type: "review.submitted",
-        instance: humanCaller.instance,
-        markId: mid(`m${seq}`),
-        markIds: [mid(`m${seq}`)],
-      });
-    const base = await scripted((req, res) => {
-      const url = new URL(req.url ?? "/", "http://x");
-      if (url.pathname !== "/v1/stream") {
-        res.writeHead(500);
-        res.end();
-        return;
-      }
-      streams.push(`${url.searchParams.get("board")}@${url.searchParams.get("since")} ${req.headers.accept}`);
-      if (streams.length === 1) {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-      if (streams.length === 2) {
-        res.writeHead(503);
-        res.end();
-        return;
-      }
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      const since = Number(url.searchParams.get("since"));
-      const frame = `data: ${JSON.stringify(human(since + 1))}\nid: ${since + 1}\n\n`;
-      res.write(frame.slice(0, 9));
-      res.end(
-        `${frame.slice(9)}retry: 3000\n\ndata: ${JSON.stringify(makeEvent(since + 2, { authorKind: "agent", type: "review.submitted" }))}\n\n`,
-      );
+  it("replays every page from an explicit since and still notifies when polls and lookups fail", async () => {
+    let polls = 0;
+    const desk = await reviewDesk({
+      poll: ({ cursor }) => {
+        polls += 1;
+        if (polls === 1) return null;
+        const seq = Number(cursor) + 1;
+        if (seq > 7) return { events: [], cursor: String(cursor) };
+        const mark = `m${seq}`;
+        return {
+          events: [
+            review(seq, { cardId: "welcome", markId: mark, markIds: [mark], markSource: "current" }),
+            review(seq + 1, { authorKind: "agent" }),
+          ],
+          cursor: String(seq + 1),
+          hasMore: seq === 5,
+        };
+      },
+      board: (res) => res.writeHead(500).end(),
     });
-    const channel = openChannel(base, { since: 4, boardId: bid("side") });
+    const channel = openChannel(desk.base, {
+      since: 4,
+      boardId: bid("side"),
+      boardRefreshMs: 5,
+      reconnectMs: 3_600_000,
+    });
     expect((await channel.next()).params).toEqual({
       content: [
         "Review submitted by tri@mac on board side (1 mark):",
@@ -413,46 +405,41 @@ describe("adapters/mcp/channel runChannel", () => {
     });
     expect((await channel.next()).params?.meta["mark_id"]).toBe("m7");
     await channel.stop();
-    expect(streams.slice(0, 4)).toEqual(
-      ["side@4", "side@4", "side@4", "side@6"].map((stream) => `${stream} text/event-stream`),
-    );
+    expect(desk.requests.filter((request) => request.startsWith("side@")).slice(0, 3)).toEqual([
+      "side@4",
+      "side@4",
+      "side@6",
+    ]);
   });
 
-  it("skips mark and board lookups when a submitted review has no markIds", async () => {
-    const paths: string[] = [];
-    const base = await scripted((req, res) => {
-      const url = new URL(req.url ?? "/", "http://x");
-      paths.push(url.pathname);
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      const ev = makeEvent(1, {
-        type: "review.submitted",
-        instance: humanCaller.instance,
-        cardId: null,
-        markId: null,
-        markIds: [],
-        message: "hi",
-      });
-      res.end(`data: ${JSON.stringify(ev)}\nid: 1\n\n`);
-    });
-    const channel = openChannel(base, { since: 0 });
+  it("skips the board lookup when a submitted review has no markIds", async () => {
+    const desk = await reviewDesk({ poll: () => ({ events: [review(1, { message: "hi" })], cursor: "1" }) });
+    const channel = openChannel(desk.base, { since: 0 });
     const notice = await channel.next();
     await channel.stop();
     expect(notice.params?.meta).toMatchObject({ event: "review_submitted", count: "0" });
-    expect(paths.every((path) => path === "/v1/stream")).toBe(true);
+    expect(desk.requests).not.toContain("/v1/board?board=main");
   });
 
-  it("sends the bearer token and retries until the board head can be read", async () => {
-    const seen: string[] = [];
+  it("sends the bearer token with every request", async () => {
+    const seen = new Set<string>();
     const base = await scripted((req, res) => {
-      seen.push(`${req.url} ${req.headers.authorization ?? "-"} ${req.headers.accept ?? "-"}`);
-      res.writeHead(401);
-      res.end();
+      seen.add(`${req.method} ${req.url} ${req.headers.authorization} ${req.headers.accept}`);
+      res.writeHead(401).end();
     });
-    const channel = openChannel(base, { token: "tok" });
-    while (seen.length < 2) await Effect.runPromise(Effect.yieldNow);
+    const channel = openChannel(base, { token: "tok", boardId: null, boardRefreshMs: 5 });
+    while (seen.size < 2) await Effect.runPromise(Effect.yieldNow);
     await channel.stop();
-    expect(seen[0]).toBe("/v1/board?board=main Bearer tok */*");
-    expect(seen[1]).toBe("/v1/board?board=main Bearer tok */*");
+    const pinned = openChannel(base, { token: "tok", boardRefreshMs: 5 });
+    while (seen.size < 3) await Effect.runPromise(Effect.yieldNow);
+    await pinned.stop();
+    expect(seen).toEqual(
+      new Set([
+        `GET ${SIGNALS} Bearer tok text/event-stream`,
+        "GET /v1/workspace Bearer tok */*",
+        "POST /mcp Bearer tok */*",
+      ]),
+    );
   });
 
   it("waits reconnectMs between connections and stops waiting on abort", async () => {
@@ -461,11 +448,12 @@ describe("adapters/mcp/channel runChannel", () => {
     const reconnected = new Promise<void>((done) => {
       second = done;
     });
-    const base = await scripted((_req, res) => {
+    const base = await scripted((req, res) => {
+      if (req.url === "/mcp") return res.writeHead(503).end();
       opened.push(performance.now());
       if (opened.length === 2) second();
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end();
+      return res.end();
     });
     const quick = openChannel(base, { since: 0, reconnectMs: 50 });
     await reconnected;
@@ -500,27 +488,16 @@ describe("adapters/mcp/channel runChannel", () => {
 
     // Oversized SSE chunk without frame delimiter triggers reconnect instead of unbounded memory growth.
     let connections = 0;
-    const oversizedBase = await scripted((_req, res) => {
-      connections += 1;
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      if (connections === 1) {
-        res.end("a".repeat(MAX_SSE_FRAME_BYTES + 16));
-        return;
-      }
-      const ev = makeEvent(1, {
-        type: "review.submitted",
-        instance: humanCaller.instance,
-        cardId: null,
-        markId: null,
-        markIds: [],
-        message: "recovered",
-      });
-      res.end(`data: ${JSON.stringify(ev)}\nid: 1\n\n`);
+    const oversized = await reviewDesk({
+      poll: () => ({ events: connections < 2 ? [] : [review(1, { message: "recovered" })], cursor: "1" }),
+      stream: (res) => {
+        connections += 1;
+        if (connections === 1) res.end("a".repeat(MAX_SSE_FRAME_BYTES + 16));
+      },
     });
-    const recovering = openChannel(oversizedBase, { since: 0, reconnectMs: 5 });
+    const recovering = openChannel(oversized.base, { since: 0, reconnectMs: 5, boardRefreshMs: 3_600_000 });
     const afterReconnect = await recovering.next();
     expect(afterReconnect.params?.content).toContain("recovered");
-    expect(connections).toBeGreaterThanOrEqual(2);
     await recovering.stop();
   });
 });
@@ -537,4 +514,66 @@ const scripted = async (handle: (req: IncomingMessage, res: ServerResponse) => v
       }),
   );
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+};
+
+const SIGNALS = `/v1/stream?since=${Number.MAX_SAFE_INTEGER}`;
+
+const review = (seq: number, data: Record<string, unknown>) => ({
+  data: { seq, instance: humanCaller.instance, authorKind: "human", cardId: null, markId: null, ...data },
+});
+
+interface ReviewDesk {
+  readonly boards?: () => ReadonlyArray<string> | null;
+  readonly poll?: (req: { readonly boardId: string; readonly cursor: string | null }) => {
+    readonly events: ReadonlyArray<unknown>;
+    readonly cursor: string;
+    readonly hasMore?: boolean;
+  } | null;
+  readonly stream?: (res: ServerResponse) => void;
+  readonly board?: (res: ServerResponse) => void;
+}
+
+/** A scripted Draugh whose `requests` names each poll `<board>@<cursor>`; a `null` answer is a 503. */
+const reviewDesk = async (desk: ReviewDesk) => {
+  const requests: string[] = [];
+  const arrivals = new EventEmitter();
+  const streams: ServerResponse[] = [];
+  const answer = (res: ServerResponse, body: unknown) =>
+    res.writeHead(body === null ? 503 : 200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  const routes: Record<string, (res: ServerResponse) => void> = {
+    "/v1/workspace": (res) => {
+      const boards = desk.boards?.() ?? null;
+      answer(res, boards === null ? null : { boards: boards.map((id) => ({ id })) });
+    },
+    "/v1/board": (res) => (desk.board === undefined ? answer(res, { cards: [] }) : desk.board(res)),
+    "/v1/stream": (res) => {
+      streams.push(res.writeHead(200, { "content-type": "text/event-stream" }));
+      res.write(": connected\n\n");
+      desk.stream?.(res);
+    },
+  };
+  const base = await scripted(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    if (url.pathname !== "/mcp") {
+      requests.push(req.url ?? "");
+      return routes[url.pathname]?.(res);
+    }
+    const { jsonrpc, params } = JSON.parse(await text(req));
+    if (jsonrpc !== "2.0") return answer(res, null);
+    const { boardId } = params.arguments;
+    const page = desk.poll === undefined ? { events: [], cursor: "1" } : desk.poll({ boardId, cursor: params.cursor });
+    answer(res, page === null ? null : { result: { hasMore: false, ...page } });
+    requests.push(`${boardId}@${params.cursor}`);
+    arrivals.emit(`${boardId}@${params.cursor}`);
+    return undefined;
+  });
+  return {
+    base,
+    requests,
+    /** The next poll with this name. */
+    seen: (request: string) => once(arrivals, request, { signal: AbortSignal.timeout(1_000) }),
+    stream: (frame: string) => streams.at(-1)?.write(frame),
+    /** Sends one frame and ends the stream. */
+    lastSignal: (frame: string) => streams.at(-1)?.end(frame),
+  };
 };
