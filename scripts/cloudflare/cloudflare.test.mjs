@@ -227,6 +227,19 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("keeps a card's title when a save leaves it out", async () => {
+    const h = makeHarness();
+    try {
+      const save = async (fields) =>
+        (await h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "md", ...fields }) })).json();
+      assert.equal((await save({ content: "one" })).title, "plan");
+      assert.equal((await save({ content: "two", title: "Plan" })).title, "Plan");
+      assert.equal((await save({ content: "three" })).title, "Plan");
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("enforces R2 free-tier budget with LRU eviction and serves HTTP byte ranges", async () => {
     const h = makeHarness({ budgetBytes: 10 });
     try {
