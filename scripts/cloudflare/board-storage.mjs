@@ -276,7 +276,7 @@ function pickCardMeta(body, existing) {
   return out;
 }
 
-function buildCardRecord(cardId, body, existing, baseVersion, frame, nextSeq, now, author) {
+function buildCardRecord(cardId, body, existing, baseVersion, rev, frame, nextSeq, now, author) {
   const rawTitle = typeof body.title === "string" ? body.title.trim() : "";
   return {
     id: cardId,
@@ -285,7 +285,7 @@ function buildCardRecord(cardId, body, existing, baseVersion, frame, nextSeq, no
     content: typeof body.content === "string" ? body.content : "",
     frame,
     baseVersion,
-    rev: (existing ? existing.rev : 0) + 1,
+    rev,
     seq: nextSeq,
     author,
     updatedAt: now,
@@ -475,7 +475,7 @@ export function createWorkspaceStorage(storage) {
   function recordCardRevisionAndIdem(boardId, cardId, record, baseVersion, now, author, message, idem, fingerprint) {
     const revSha = syncShortSha(`${boardId}:${cardId}:${record.rev}:${baseVersion}`);
     sql.exec(
-      "INSERT OR REPLACE INTO card_revisions (board_id, card_id, rev, sha, at, author, message, title, kind, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO card_revisions (board_id, card_id, rev, sha, at, author, message, title, kind, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       boardId, cardId, record.rev, revSha, now, author, message, record.title, record.kind, record.content,
     );
     if (idem) {
@@ -498,7 +498,9 @@ export function createWorkspaceStorage(storage) {
     const idx = state.cards.findIndex((c) => c.id === cardId);
     const existing = idx === -1 ? null : state.cards[idx];
     checkPrecondition(body.baseVersion, existing);
-    const record = buildCardRecord(cardId, body, existing, baseVersion, resolvePutFrame(state, existing, body.frame), nextSeq, now, caller.instance);
+    // A restored or recreated card is behind its own history, so its rev can't number the next revision.
+    const { rev } = queryOne("SELECT COALESCE(MAX(rev), 0) + 1 AS rev FROM card_revisions WHERE board_id = ? AND card_id = ?", boardId, cardId);
+    const record = buildCardRecord(cardId, body, existing, baseVersion, rev, resolvePutFrame(state, existing, body.frame), nextSeq, now, caller.instance);
     if (idx === -1) state.cards.push(record);
     else state.cards[idx] = record;
     replaceCardEdges(state, cardId, body.edges);

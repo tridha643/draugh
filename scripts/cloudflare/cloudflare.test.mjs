@@ -266,6 +266,25 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("keeps every saved revision when a card is saved after a restore or a delete", async () => {
+    const h = makeHarness();
+    try {
+      const save = (content) => h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "md", content }) });
+      const history = () =>
+        h.store.cardHistory("main", "plan").map(({ rev, sha }) => [rev, h.store.cardContentAt("main", "plan", sha)]);
+      await save("one");
+      const targetSha = h.store.getBoardState("main").head;
+      await save("two");
+      await h.req("/v1/board/restore", { method: "POST", body: JSON.stringify({ targetSha }) });
+      await save("three");
+      await h.req("/v1/cards/plan", { method: "DELETE" });
+      assert.equal((await (await save("four")).json()).rev, 4);
+      assert.deepEqual(history(), [[4, "four"], [3, "three"], [2, "two"], [1, "one"]]);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("enforces R2 free-tier budget with LRU eviction and serves HTTP byte ranges", async () => {
     const h = makeHarness({ budgetBytes: 10 });
     try {
