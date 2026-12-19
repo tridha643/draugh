@@ -668,20 +668,24 @@ export function useBoardState(
       flushRef.current(true);
       flushDeletesRef.current();
     };
+    const onPageHide = (): void => {
+      client.flushFrames();
+      onHide();
+    };
     const onVisibility = (): void => {
       if (document.visibilityState === "hidden") flushRef.current(true);
       else if (document.visibilityState === "visible") catchUp();
     };
-    window.addEventListener("pagehide", onHide);
+    window.addEventListener("pagehide", onPageHide);
     window.addEventListener("focus", catchUp);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("focus", catchUp);
       document.removeEventListener("visibilitychange", onVisibility);
       onHide();
     };
-  }, []);
+  }, [client]);
 
   /**
    * Sends every queued note edit and every unsaved local note, then waits until no note save is queued or in flight.

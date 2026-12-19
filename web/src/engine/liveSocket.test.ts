@@ -329,6 +329,59 @@ describe("writes made while the server is unreachable", () => {
     expect(pending.at(-1)).toBe(0);
   });
 
+  /** Holds every request until `answer` settles it. */
+  const heldServer = () => {
+    const sent: { readonly body: Record<string, unknown>; readonly answer: (reply: Response | Error) => void }[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) =>
+      new Promise((resolve, reject) => {
+        sent.push({
+          body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          answer: (reply) => (reply instanceof Error ? reject(reply) : resolve(reply)),
+        });
+      }));
+    return sent;
+  };
+
+  it("sends a card's quick moves one at a time and skips the ones a newer move replaced", async () => {
+    vi.useFakeTimers();
+    const sent = heldServer();
+    const { client } = liveClient();
+    void client.patchFrame(card(10), 0);
+    const replaced = client.patchFrame(card(20), 0);
+    const newest = client.patchFrame(card(30), 0);
+    const other = client.patchFrame({ ...card(5), id: "other" }, 0);
+    expect(sent.map((request) => request.body.x)).toEqual([10, 5]);
+    sent[1]?.answer(Response.json({}));
+    await other;
+    sent[0]?.answer(Response.json({}));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.map((request) => request.body.x)).toEqual([10, 5, 30]);
+    sent[2]?.answer(Response.json({ seq: 3 }));
+    expect(await Promise.all([replaced, newest])).toEqual([{ seq: 3 }, { seq: 3 }]);
+  });
+
+  it("keeps a move when the same card is restacked before the move fails", async () => {
+    vi.useFakeTimers();
+    const sent = heldServer();
+    const { client } = liveClient();
+    void client.patchFrame(card(10), 0);
+    void client.patchFrame(card(10), 4, false);
+    sent[0]?.answer(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(2000);
+    sent[1]?.answer(Response.json({}));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.slice(1).map((request) => request.body)).toEqual([{ x: 10, y: 0, w: 100, h: 100, zIndex: 0 }, { zIndex: 4 }]);
+  });
+
+  it("sends a waiting move at once when the page closes", () => {
+    const sent = heldServer();
+    const { client } = liveClient();
+    void client.patchFrame(card(10), 0);
+    void client.patchFrame(card(20), 0);
+    client.flushFrames();
+    expect(sent.map((request) => request.body.x)).toEqual([10, 20]);
+  });
+
   it("keeps retrying by itself while the outage lasts", async () => {
     vi.useFakeTimers();
     const net = server();
@@ -406,21 +459,21 @@ describe("writes made while the server is unreachable", () => {
 
   it("does not replay a stale failure over a later write to the same resource", async () => {
     vi.useFakeTimers();
-    const calls: number[] = [];
+    const calls: string[] = [];
     const hung: Array<() => void> = [];
     vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
-      const x = (JSON.parse(String(init.body)) as { x: number }).x;
-      if (x === 10) return new Promise((_resolve, reject) => hung.push(() => reject(new TypeError("Failed to fetch"))));
-      calls.push(x);
+      const { palette } = JSON.parse(String(init.body)) as { palette: string };
+      if (palette === "night") return new Promise((_resolve, reject) => hung.push(() => reject(new TypeError("Failed to fetch"))));
+      calls.push(palette);
       return Promise.resolve(new Response("{}", { status: 200 }));
     });
     const { client, pending } = liveClient();
-    const slow = client.patchFrame(card(10), 0);
-    expect(await client.patchFrame(card(20), 0)).toEqual({});
+    const slow = client.setPalette("night");
+    await client.setPalette("light");
     for (const fail of hung) fail();
-    expect(await slow).toBeNull();
+    await slow;
     await vi.advanceTimersByTimeAsync(5000);
-    expect(calls).toEqual([20]);
+    expect(calls).toEqual(["light"]);
     expect(pending).toEqual([]);
   });
 
