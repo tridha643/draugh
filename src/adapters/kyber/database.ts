@@ -38,6 +38,9 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
       await tx`create table if not exists draugh_events (
         board text references draugh_boards on delete cascade, seq bigint, event text not null,
         primary key(board,seq))`;
+      await tx`create table if not exists draugh_cursors (
+        board text references draugh_boards on delete cascade, instance text, seq bigint not null,
+        primary key(board,instance))`;
     });
     return sql;
   } catch (cause) {

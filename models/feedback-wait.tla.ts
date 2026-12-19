@@ -2,7 +2,7 @@
  * Models one agent's `wait_for_feedback`: `waitForFeedback` in `src/control/marks.ts` reached through
  * `src/adapters/http/server.ts`, or over stdio through `serveLines` in `src/adapters/mcp/server.ts`. A timeout or a
  * cancellation only ends the wait for a mark. `takeUserFeedback` moves the in-memory cursor and returns the marks without
- * yielding, and the cursor file is saved in the background, so taking marks is one step.
+ * yielding, and the cursor is saved in the background, so taking marks is one step.
  *
  * Left out: several marks, several waits at once, a second process (see `feedback-cursor-file.tla.ts`), replies lost on the
  * network, and a mark taken while the cancellation is still on its way to the server.

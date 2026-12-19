@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
@@ -84,12 +84,32 @@ describe("adapters/events/bus", () => {
           }),
         subscribe: () => Stream.empty,
         replay: () => Effect.succeed({ events: [], head: 0, floor: 0 }),
+        cursors: Effect.succeed([]),
+        saveCursor: () => Promise.resolve(),
       },
     });
     await run(bus.publish(event(1), "committed"));
     await run(bus.publish(event(2)));
     expect(appended).toEqual([2]);
   });
+
+  it("saves a feedback cursor only when it moves forward", async () => {
+    const saved: number[] = [];
+    const bus = await open({
+      eventLog: {
+        append: () => Effect.void,
+        subscribe: () => Stream.empty,
+        replay: () => Effect.succeed({ events: [], head: 0, floor: 0 }),
+        cursors: Effect.succeed([[agent, 4]]),
+        saveCursor: async (_instance, seq) => {
+          saved.push(seq);
+        },
+      },
+    });
+    for (const seq of [3, 4, 5, 5]) await run(bus.advanceFeedbackCursor(agent, seq));
+    expect(saved).toEqual([5]);
+  });
+
   it("replays the backlog after `since`, then streams live events in seq order", async () => {
     const bus = await open();
     await publishAll(bus, [event(1), event(2)]);
@@ -153,10 +173,10 @@ describe("adapters/events/bus", () => {
     expect(openFds()).toBe(before);
   });
 
-  it("persists the event log and feedback cursors under boardDir", async () => {
+  it("persists the event log under boardDir and starts from its older feedback cursors", async () => {
     const boardDir = tempDir();
-    const scope = Effect.runSync(Scope.make());
-    const bus = await openIn(scope, { boardDir });
+    writeFileSync(join(boardDir, "cursors.json"), '{"tri@mac":2}');
+    const bus = await open({ boardDir });
     await publishAll(bus, [event(1), markEvent(2)]);
     expect(readFileSync(join(boardDir, "events.ndjson"), "utf8").trim().split("\n")).toHaveLength(2);
 
@@ -165,11 +185,9 @@ describe("adapters/events/bus", () => {
     Effect.runSync(bus.advanceFeedbackCursor(agent, 5));
     Effect.runSync(bus.advanceFeedbackCursor(agent, 3));
     expect(await run(bus.feedbackCursor(agent))).toBe(5);
-    await run(Scope.close(scope, Exit.void));
 
     const reopened = await open({ boardDir });
-    expect(await run(reopened.feedbackCursor(agent))).toBe(5);
-    expect(await run(reopened.feedbackCursor(human))).toBe(0);
+    expect(await run(reopened.feedbackCursor(human))).toBe(2);
     expect(seqs(await take(reopened.subscribe(0, null), 2))).toEqual([1, 2]);
   });
 

@@ -5,6 +5,7 @@ import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Layer, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import { DeskEvent, isEphemeralEvent, type WebhookEvent, type WebhookRecord } from "../../domain/api.ts";
+import type { InstanceId } from "../../domain/board.ts";
 import { eventData, matchesEventCard, occurrenceOf, publicEventOf, routinePayloadOf } from "../../domain/events.ts";
 import { MAX_FEEDBACK_CURSORS, MAX_WEBHOOKS_PER_BOARD, MAX_WEBHOOK_RESPONSE_BYTES } from "../../domain/limits.ts";
 import {
@@ -17,7 +18,6 @@ import {
 import { DEFAULT_BOARD_ID } from "../../domain/workspace.ts";
 import { BadRequestError } from "../../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../../ports/events.ts";
-import { writeAtomicFile } from "../fs/atomic.ts";
 
 export { isAllowedWebhookUrl };
 
@@ -41,8 +41,10 @@ export interface EventBusOptions {
     readonly append: EventBusShape["publish"];
     readonly replay: EventBusShape["replay"];
     readonly subscribe: (since: number) => Stream.Stream<DeskEvent>;
+    readonly cursors: Effect.Effect<ReadonlyArray<readonly [instance: string, seq: number]>>;
+    readonly saveCursor: (instance: InstanceId, seq: number) => Promise<void>;
   };
-  /** Persists `events.ndjson` and `cursors.json` here; omit for a purely in-memory bus. */
+  /** Persists `events.ndjson` here without an `eventLog`, and holds an older version's `cursors.json`. */
   readonly boardDir?: string;
   readonly bufferSize?: number;
   /** Injected in tests so webhook delivery never touches the network. */
@@ -186,40 +188,18 @@ const createLineAppender = (path: string) => {
   return { append, close };
 };
 
-/**
- * Coalesces atomic file replacements so only the latest snapshot writes to disk. Callers never wait, and a failed
- * write is dropped. `close` waits for in-flight writes.
- */
-const createAtomicWriter = (path: string) => {
-  let latest: string | null = null;
-  let activeWrite: Promise<void> = Promise.resolve();
-
-  const flushLatest = async (): Promise<void> => {
-    if (latest === null) return;
-    const text = latest;
-    latest = null;
-    await writeAtomicFile(path, text);
-  };
-
-  const write = (text: string): void => {
-    const queued = latest !== null;
-    latest = text;
-    if (!queued) activeWrite = activeWrite.then(flushLatest).catch(() => undefined);
-  };
-
-  return { write, close: () => activeWrite };
-};
-
 export const parseBacklog = (text: string, size: number): DeskEvent[] =>
   text
     .split("\n")
     .flatMap((line) => Option.toArray(decodeEventLine(line)))
     .slice(-size);
 
-const loadCursors = (path: string | null): Map<string, number> =>
-  path !== null && existsSync(path)
-    ? new Map(Object.entries(Schema.decodeUnknownSync(Schema.fromJsonString(Cursors))(readFileSync(path, "utf8"))))
-    : new Map();
+/** Cursors written by versions that kept them in a file. */
+const legacyCursors = (boardDir: string | null): ReadonlyArray<readonly [string, number]> => {
+  const path = boardDir === null ? null : join(boardDir, "cursors.json");
+  if (path === null || !existsSync(path)) return [];
+  return Object.entries(Schema.decodeUnknownSync(Schema.fromJsonString(Cursors))(readFileSync(path, "utf8")));
+};
 
 /** O(1)-amortized ring buffer storing the newest `capacity` events in seq order. */
 const createRingBuffer = (initial: DeskEvent[], capacity: number) => {
@@ -274,13 +254,20 @@ const openLog = (logPath: string | null) =>
         (appender) => Effect.promise(appender.close),
       );
 
-const openCursorFile = (path: string | null) =>
-  path === null
-    ? Effect.succeed(null)
-    : Effect.acquireRelease(
-        Effect.sync(() => createAtomicWriter(path)),
-        (writer) => Effect.promise(writer.close),
-      );
+/** The board's cursors and a background `save`. A failed save is dropped, and closing the bus waits for the rest. */
+const openCursors = Effect.fn(function* ({ boardDir, eventLog }: EventBusOptions) {
+  const cursors = new Map(legacyCursors(boardDir ?? null));
+  if (eventLog === undefined) return { cursors, save: () => undefined };
+  for (const [instance, seq] of yield* eventLog.cursors) {
+    cursors.set(instance, Math.max(seq, cursors.get(instance) ?? 0));
+  }
+  let saves: Promise<unknown> = Promise.resolve();
+  yield* Effect.addFinalizer(() => Effect.promise(() => saves));
+  const save = (instance: InstanceId, seq: number): void => {
+    saves = Promise.allSettled([saves, eventLog.saveCursor(instance, seq)]);
+  };
+  return { cursors, save };
+});
 
 const eventPath = (options: EventBusOptions) =>
   options.eventLog || !options.boardDir ? null : join(options.boardDir, "events.ndjson");
@@ -293,12 +280,10 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
     const boardDir = options.boardDir ?? null;
     if (boardDir !== null) mkdirSync(boardDir, { recursive: true });
     const logPath = eventPath(options);
-    const cursorsPath = boardDir === null ? null : join(boardDir, "cursors.json");
 
     const ring = createRingBuffer(loadBacklog(logPath, bufferSize), bufferSize);
     const appender = yield* openLog(logPath);
-    const cursorFile = yield* openCursorFile(cursorsPath);
-    const cursors = loadCursors(cursorsPath);
+    const { cursors, save: saveCursor } = yield* openCursors(options);
     const webhooks = new Map<string, WebhookRecord>();
     const pubsub = yield* PubSub.sliding<DeskEvent>(Math.max(bufferSize, MIN_PUBSUB_CAPACITY));
     const cursorOf = (instance: string): number => cursors.get(instance) ?? 0;
@@ -381,7 +366,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
             const oldest = cursors.keys().next().value;
             if (oldest !== undefined) cursors.delete(oldest);
           }
-          cursorFile?.write(`${JSON.stringify(Object.fromEntries(cursors))}\n`);
+          saveCursor(instance, seq);
         }),
       registerWebhook: (req, instance) =>
         Effect.suspend(() => {

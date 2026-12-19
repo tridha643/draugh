@@ -4,12 +4,14 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import postgres from "postgres";
-import { Effect, Stream } from "effect";
+import { Effect, Exit, Scope, Stream } from "effect";
 import { expect, it, vi } from "vitest";
 import { agent, human, input, open, run, sql, withTempBoard } from "../../../test/board-store.ts";
 import { commitAndPublish } from "../../control/feedback.ts";
-import { cid, humanCaller, makeFakeEventBus, makeEvent } from "../../../test/fakes.ts";
+import { cid, humanCaller, iid, makeFakeEventBus, makeEvent } from "../../../test/fakes.ts";
 import { baseVersionOf } from "../../domain/board.ts";
+import type { EventBusShape } from "../../ports/events.ts";
+import { makeEventBus } from "../events/bus.ts";
 import { boardKey, connectDatabase } from "./database.ts";
 import { eventLog } from "./events.ts";
 import { makeBoardStore } from "./store.ts";
@@ -256,6 +258,30 @@ it("keeps the last 1,000 events across sequence gaps and returns only unread pay
     } finally {
       await db.end();
     }
+  }));
+
+it("keeps every agent's feedback cursor when two processes save them on one board", () =>
+  withTempBoard(async (dir) => {
+    await open(dir);
+    writeFileSync(join(dir, "cursors.json"), JSON.stringify({ [agent]: 4, "pi@mac": 6 }));
+    const openBus = async () => {
+      const scope = Effect.runSync(Scope.make());
+      const bus = await run(makeEventBus({ eventLog: eventLog(sql, dir), boardDir: dir }).pipe(Scope.provide(scope)));
+      return { ...bus, close: () => run(Scope.close(scope, Exit.void)) };
+    };
+    const cursorsOf = (bus: EventBusShape) =>
+      Promise.all([agent, human, iid("pi@mac")].map((instance) => run(bus.feedbackCursor(instance))));
+    const server = await openBus();
+    const cli = await openBus();
+    expect(await cursorsOf(server)).toEqual([4, 0, 6]);
+    await run(server.advanceFeedbackCursor(agent, 9));
+    await run(cli.advanceFeedbackCursor(human, 7));
+    await run(cli.advanceFeedbackCursor(agent, 5));
+    await server.close();
+    await cli.close();
+    const restarted = await openBus();
+    expect(await cursorsOf(restarted)).toEqual([9, 7, 6]);
+    await restarted.close();
   }));
 
 it("does not re-read the event table during idle Kyber waits", () =>
