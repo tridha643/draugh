@@ -188,6 +188,7 @@ export async function projections(args) {
   const bin = process.env.PROJECTIONS_BIN || "projections";
   const env = { ...process.env };
   delete env.DRAUGH_TOKEN;
+  delete env.DRAUGH_EXE_DEV_TOKEN;
   if (o.file) return publish(o, saved(o.file, bin, env));
   o.repo = realpathSync(o.repo);
   for (;;) {

@@ -34,6 +34,7 @@ export function draughConfig(env) {
   return {
     baseUrl: (value("DRAUGH_URL") || DEFAULT_URL).replace(/\/+$/, ""),
     token: value("DRAUGH_TOKEN"),
+    exeDevToken: value("DRAUGH_EXE_DEV_TOKEN"),
     board: value("DRAUGH_BOARD") || DEFAULT_BOARD,
   };
 }
@@ -102,7 +103,8 @@ async function failureText(response) {
 const defined = (record) => Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
 
 function createRequest(config) {
-  const authorization = config.token ? `Bearer ${config.token}` : undefined;
+  const bearer = (token) => (token ? `Bearer ${token}` : undefined);
+  const auth = { authorization: bearer(config.token), "x-exedev-authorization": bearer(config.exeDevToken) };
   return async function request({ path, method = "GET", query = {}, json, board, signal, ...raw }) {
     const search = new URLSearchParams(defined(query)).toString();
     const { body, contentType } =
@@ -111,7 +113,7 @@ function createRequest(config) {
       method,
       signal,
       redirect: "error",
-      headers: defined({ authorization, "x-desk-board": board, "content-type": contentType }),
+      headers: defined({ ...auth, "x-desk-board": board, "content-type": contentType }),
       body,
     }).catch((error) => {
       signal?.throwIfAborted();

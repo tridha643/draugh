@@ -206,11 +206,21 @@ const connect = async (extraEnv: Record<string, string> = {}) => {
 
 describe("extensions/draugh helpers", () => {
   it("reads DRAUGH_URL, DRAUGH_TOKEN, and DRAUGH_BOARD, treating blank as unset", () => {
-    expect(draughConfig({})).toEqual({ baseUrl: "http://127.0.0.1:4242", token: "", board: "main" });
+    expect(draughConfig({})).toEqual({
+      baseUrl: "http://127.0.0.1:4242",
+      token: "",
+      exeDevToken: "",
+      board: "main",
+    });
     expect(draughConfig({ DRAUGH_URL: "  ", DRAUGH_TOKEN: " ", DRAUGH_BOARD: "" })).toEqual(draughConfig({}));
     expect(
-      draughConfig({ DRAUGH_URL: " https://desk.ts.net// ", DRAUGH_TOKEN: " tok ", DRAUGH_BOARD: " side " }),
-    ).toEqual({ baseUrl: "https://desk.ts.net", token: "tok", board: "side" });
+      draughConfig({
+        DRAUGH_URL: " https://desk.ts.net// ",
+        DRAUGH_TOKEN: " tok ",
+        DRAUGH_EXE_DEV_TOKEN: " exe ",
+        DRAUGH_BOARD: " side ",
+      }),
+    ).toEqual({ baseUrl: "https://desk.ts.net", token: "tok", exeDevToken: "exe", board: "side" });
   });
 
   it("resolves @path and plain paths against the working directory", () => {
@@ -681,6 +691,7 @@ describe("extensions/draugh request shape", () => {
     expect(created).toMatchObject({ method: "PUT", url: "/v1/cards/my%20plan" });
     expect(created.headers).toMatchObject({ "x-desk-board": "side", "content-type": "application/json" });
     expect(created.headers).not.toHaveProperty("authorization");
+    expect(created.headers).not.toHaveProperty("x-exedev-authorization");
     expect(created.json()).toEqual({
       kind: "md",
       content: "# Plan",
@@ -688,16 +699,24 @@ describe("extensions/draugh request shape", () => {
       idempotencyKey: expect.stringMatching(UUID),
     });
 
-    const updated = await sent({ DRAUGH_TOKEN: "tok_1", DRAUGH_BOARD: "retro" }, "write_card", {
-      id: "plan",
-      kind: "html",
-      content: "<p>hi</p>",
-      baseVersion: "sha256:abc",
-      idempotencyKey: "k1",
-      title: "Plan",
-      kits: ["issues"],
+    const updated = await sent(
+      { DRAUGH_TOKEN: "tok_1", DRAUGH_EXE_DEV_TOKEN: "exe_1", DRAUGH_BOARD: "retro" },
+      "write_card",
+      {
+        id: "plan",
+        kind: "html",
+        content: "<p>hi</p>",
+        baseVersion: "sha256:abc",
+        idempotencyKey: "k1",
+        title: "Plan",
+        kits: ["issues"],
+      },
+    );
+    expect(updated.headers).toMatchObject({
+      authorization: "Bearer tok_1",
+      "x-exedev-authorization": "Bearer exe_1",
+      "x-desk-board": "retro",
     });
-    expect(updated.headers).toMatchObject({ authorization: "Bearer tok_1", "x-desk-board": "retro" });
     expect(updated.json()).toEqual({
       kind: "html",
       content: "<p>hi</p>",

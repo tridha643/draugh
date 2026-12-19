@@ -3,6 +3,7 @@
 export interface DraughConfig {
   readonly baseUrl: string;
   readonly token: string;
+  readonly exeDevToken: string;
   readonly board: string;
 }
 

@@ -59,10 +59,14 @@ describe("agent packaging", () => {
     expect(manifest.mcpServers["draugh"]).toEqual({
       type: "http",
       url: "${user_config.draugh_url}/mcp",
-      headers: { Authorization: "Bearer ${user_config.api_token}" },
+      headers: {
+        Authorization: "Bearer ${user_config.api_token}",
+        "X-Exedev-Authorization": "Bearer ${user_config.exe_dev_token}",
+      },
     });
-    expect(Object.keys(manifest.userConfig)).toEqual(["draugh_url", "api_token"]);
+    expect(Object.keys(manifest.userConfig)).toEqual(["draugh_url", "api_token", "exe_dev_token"]);
     expect(manifest.userConfig["api_token"]?.sensitive).toBe(true);
+    expect(manifest.userConfig["exe_dev_token"]?.sensitive).toBe(true);
     expect(manifest.skills).toBe("./skills/");
 
     const monitors = readJson<ReadonlyArray<{ name: string; command: string }>>(

@@ -819,6 +819,46 @@ describe("main setup", () => {
   });
 });
 
+describe("main against a Draugh behind exe.dev's login", () => {
+  const exeDev = { DRAUGH_URL: "https://vm.exe.xyz/", DRAUGH_TOKEN: "tok", DRAUGH_EXE_DEV_TOKEN: " exe1.AAA " };
+  const recordInits = () => {
+    const sent: Array<{ url: string; exeDev: string | null; init: RequestInit | undefined }> = [];
+    const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      sent.push({ url: String(input), exeDev: new Headers(init?.headers).get("x-exedev-authorization"), init });
+      return Response.json({ status: "ok", seq: 4, grants: [] });
+    };
+    return { sent, fetchImpl };
+  };
+
+  it("sends DRAUGH_EXE_DEV_TOKEN beside the Draugh token and refuses redirects", async () => {
+    const { sent, fetchImpl } = recordInits();
+    await makeCli(exeDev).run(["watch", "--since", "3"], { fetchImpl });
+    expect(sent).toMatchObject([
+      { url: "https://vm.exe.xyz/v1/stream?since=3", exeDev: "Bearer exe1.AAA", init: { redirect: "error" } },
+    ]);
+    expect(new Headers(sent[0]?.init?.headers).get("authorization")).toBe("Bearer tok");
+    expect(sent[0]?.init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("sends no exe.dev header without the token", async () => {
+    const { sent, fetchImpl } = recordInits();
+    await makeCli({ ...exeDev, DRAUGH_EXE_DEV_TOKEN: " " }).run(["version"], { fetchImpl });
+    expect(sent).toMatchObject([{ url: "https://vm.exe.xyz/health", exeDev: null }]);
+    expect(sent[0]?.init).not.toHaveProperty("redirect");
+  });
+
+  it("never sends the exe.dev token to another origin", async () => {
+    const { sent, fetchImpl } = recordInits();
+    // Without --url, `auth` talks to this machine's daemon even when DRAUGH_URL is set.
+    await makeCli({ ...exeDev, DESK_PORT: "4300" }).run(["auth", "list"], { fetchImpl });
+    await makeCli({ DRAUGH_EXE_DEV_TOKEN: "exe1.AAA", DESK_PORT: "4300" }).run(["auth", "list"], { fetchImpl });
+    expect(sent.map(({ url, exeDev: header }) => [url, header])).toEqual([
+      ["http://127.0.0.1:4300/auth/grants", null],
+      ["http://127.0.0.1:4300/auth/grants", null],
+    ]);
+  });
+});
+
 describe("main watch against a running Draugh", () => {
   it("follows the SSE stream as NDJSON from --since, across chunk boundaries, with the bearer token", async () => {
     // The first chunk ends right after a data line; a later one ends in the middle of the two-byte "é".

@@ -135,6 +135,11 @@
       "review_key": "cc728c01325cfe06",
       "verdict": "equivalent",
       "note": "All 18 outlines strictly enclose their center. None of the eight port rays intersects an edge there, so the distance cannot equal zero."
+    },
+    {
+      "review_key": "3b4982e3d3b31a32",
+      "verdict": "equivalent",
+      "note": "Without a remote URL the guarded prefix becomes \"undefined/\", which no request URL starts with, so every request still passes through unchanged."
     }
   ]
 }

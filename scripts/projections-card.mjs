@@ -204,6 +204,7 @@ export async function publish(options, doc, current = () => true) {
   const path = `/v1/cards/${card}?board=${board}`;
   async function request(route, method, body, headers = {}) {
     const token = process.env.DRAUGH_TOKEN;
+    const exeDevToken = process.env.DRAUGH_EXE_DEV_TOKEN;
     const res = await fetch(url + route, {
       method,
       body,
@@ -212,6 +213,7 @@ export async function publish(options, doc, current = () => true) {
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: "Bearer " + token } : {}),
+        ...(exeDevToken ? { "X-Exedev-Authorization": "Bearer " + exeDevToken } : {}),
         ...headers,
       },
     });
