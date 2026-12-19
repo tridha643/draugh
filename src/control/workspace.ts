@@ -243,6 +243,7 @@ export const makeWorkspaceHandlers = (
     const summary = summaryWith(ensureOpen);
     const summaryFast = summaryWith(openOrFetch);
 
+    /** Runs before the registry forgets the boards, so a failed delete can be retried and can't leave cards behind. */
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
       Effect.forEach(ids, (id) => Effect.andThen(closeBoard(id), storage.dropBoard(id)));
 
@@ -273,12 +274,12 @@ export const makeWorkspaceHandlers = (
       if (owned.includes(DEFAULT_BOARD_ID)) {
         return yield* badRequest(`Project ${id} holds board main; move it to another project first.`);
       }
+      yield* dropBoards(owned);
       const projects = registry.projects.filter((project) => project.id !== id);
       yield* persist(
         { ...registry, projects, boards: registry.boards.filter((board) => board.projectId !== id) },
         caller,
       );
-      yield* dropBoards(owned);
       return { deleted: true as const };
     });
 
@@ -322,8 +323,8 @@ export const makeWorkspaceHandlers = (
       yield* requireHuman(caller, "delete boards");
       if (id === DEFAULT_BOARD_ID) return yield* badRequest("Board main cannot be deleted.");
       yield* findIn(registry.boards, id, `Board ${id}`);
-      yield* persist({ ...registry, boards: registry.boards.filter((board) => board.id !== id) }, caller);
       yield* dropBoards([id]);
+      yield* persist({ ...registry, boards: registry.boards.filter((board) => board.id !== id) }, caller);
       return { deleted: true as const };
     });
 
