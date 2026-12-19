@@ -39,6 +39,7 @@ const COUNT_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
 interface OpenBoard {
   readonly handlers: DeskApiHandlers & { readonly boardGeneration: string | undefined };
   readonly store: BoardStoreShape;
+  readonly bus: EventBusShape;
   /** `null` for board `main`, whose store and bus belong to the runtime. */
   readonly scope: Scope.Closeable | null;
 }
@@ -189,6 +190,7 @@ export const makeWorkspaceHandlers = (
           },
         },
         store: ports.store,
+        bus: ports.bus,
         scope,
       }));
     };
@@ -376,6 +378,9 @@ export const makeWorkspaceHandlers = (
       createBoard: (req, caller) => run(createBoard(req, caller)),
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
+      // Webhooks live in memory, so a board that isn't open has none.
+      dropWebhooks: (instance) =>
+        runPromise(Effect.forEach(boards.values(), ({ bus }) => bus.dropWebhooks(instance), { discard: true })),
       uploadAsset: (upload, caller) => runAsset(uploadAsset(upload, caller, assetPolicy)),
       readAsset: (name) => runPromise(readAsset(assetPolicy.store, name)),
       openAsset: (name) => runPromise(openAsset(assetPolicy.store, name)),

@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Duplex } from "node:stream";
+import type { Duplex, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import {
@@ -46,7 +46,7 @@ import {
   type ValidationIssue,
 } from "../../domain/api.ts";
 import { UploadAssetRequest, uploadFromEnvelope, type AssetUpload } from "../../domain/assets.ts";
-import { parseCardId, parseMarkId, type CardId, type MarkId } from "../../domain/board.ts";
+import { parseCardId, parseMarkId, type CardId, type InstanceId, type MarkId } from "../../domain/board.ts";
 import { isTailnetOrLoopbackIp, normalizeBasePath, type PublicReadMode } from "../../domain/env.ts";
 import { cardMarkdown } from "../../domain/markdown-export.ts";
 import {
@@ -199,6 +199,26 @@ const createHoldGate = (max: number): HoldGate => {
   };
 };
 
+interface AgentConnections {
+  readonly add: (instance: InstanceId, connection: Writable) => void;
+  readonly close: (instance: InstanceId) => void;
+}
+
+/** Tokens are checked when a request starts, so a revoke has to cut off whatever the agent still has open. */
+export const createAgentConnections = (): AgentConnections => {
+  const open = new Map<Writable, InstanceId>();
+  return {
+    add: (instance, connection) => {
+      if (connection.destroyed) return;
+      open.set(connection, instance);
+      connection.once("close", () => open.delete(connection));
+    },
+    close: (instance) => {
+      for (const [connection, owner] of open) if (owner === instance) connection.destroy();
+    },
+  };
+};
+
 interface ParsedUrl {
   readonly pathname: string;
   readonly rawQuery: string;
@@ -252,6 +272,7 @@ interface RequestCtx {
   readonly params: Readonly<Record<string, string>>;
   readonly opts: DeskHttpServerOptions;
   readonly gate: HoldGate;
+  readonly agents: AgentConnections;
   readonly caches: ServerCaches;
 }
 
@@ -942,6 +963,13 @@ const deleteWebhook = async (ctx: AuthedCtx): Promise<void> => {
 const grants = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, { grants: await ctx.opts.auth.listGrants(ctx.caller) }, NO_STORE_HEADERS);
 
+/** A revoke that can't be saved still stops the token, so the agent is cut off either way. */
+const revokeAgent = (req: typeof RevokeRequest.Type, { opts, agents, caller }: AuthedCtx) =>
+  opts.auth.revoke(req, caller).finally(() => {
+    agents.close(req.instance);
+    return opts.workspace.dropWebhooks(req.instance);
+  });
+
 // ── workspace ───────────────────────────────────────────────────────────────
 
 const projectIdParam = (ctx: RequestCtx): ProjectId => {
@@ -1071,7 +1099,7 @@ const stream = async (ctx: AuthedCtx): Promise<void> => {
 const WS_TEMPLATE = "/v1/ws";
 
 /** Everything an upgrade needs: the raw socket replaces `ServerResponse`. */
-interface UpgradeCtx extends Pick<RequestCtx, "req" | "url" | "opts" | "gate"> {
+interface UpgradeCtx extends Pick<RequestCtx, "req" | "url" | "opts" | "gate" | "agents"> {
   readonly socket: Duplex;
 }
 
@@ -1107,6 +1135,7 @@ const openLiveSocket = async (ctx: UpgradeCtx): Promise<void> => {
   if (key === null) throw new BadRequestError({ message: "missing Sec-WebSocket-Key", issues: [] });
   rejectCrossOriginStream(ctx.req, ctx.opts.allowedOrigins, "cross-origin WebSocket upgrades are not accepted");
   const caller = await authenticate(ctx, "GET", WS_TEMPLATE);
+  if (caller.kind === "agent") ctx.agents.add(caller.instance, ctx.socket);
   authorize("read", caller);
   const { handlers } = await boardScope(ctx);
   const release = ctx.gate.acquire();
@@ -1426,12 +1455,7 @@ const AUTHED_HANDLERS = {
     (req, ctx) => ctx.opts.auth.approve(req, ctx.caller),
     NO_STORE_HEADERS,
   ),
-  "POST /auth/revoke": jsonRoute(
-    200,
-    RevokeRequest,
-    (req, ctx) => ctx.opts.auth.revoke(req, ctx.caller),
-    NO_STORE_HEADERS,
-  ),
+  "POST /auth/revoke": jsonRoute(200, RevokeRequest, revokeAgent, NO_STORE_HEADERS),
   "GET /auth/grants": grants,
   "GET /v1/openapi.json": async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF),
   "GET /v1/kits": async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF),
@@ -1594,6 +1618,7 @@ const dispatch = async (base: BaseCtx): Promise<void> => {
   const { route } = found;
   if (route.auth === "tailnet") return route.run(ctx);
   const caller = await authenticate(ctx, method, route.template);
+  if (caller.kind === "agent") ctx.agents.add(caller.instance, ctx.res);
   authorize(route.auth, caller);
   return route.run({ ...ctx, ...(await boardScope(ctx)), caller });
 };
@@ -1658,6 +1683,7 @@ const trackLiveSockets = (server: Server): ((socket: Duplex) => void) => {
  */
 export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServer => {
   const gate = createHoldGate(MAX_HOLD_CONNECTIONS);
+  const agents = createAgentConnections();
   const basePath = normalizeBasePath(opts.basePath);
   const caches: ServerCaches = {
     boards: createLruCache(BOARD_CACHE_LIMITS, (entry) => entry.body.byteLength),
@@ -1674,12 +1700,12 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
       return;
     }
     const noStore = url.pathname.startsWith("/auth/");
-    dispatch({ req, res, url, opts, gate, caches }).catch((err: unknown) => sendFailure(res, err, noStore));
+    dispatch({ req, res, url, opts, gate, agents, caches }).catch((err: unknown) => sendFailure(res, err, noStore));
   });
   const track = trackLiveSockets(server);
   server.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
     track(socket);
-    openLiveSocket({ req, socket, url: routedUrl(req, basePath), opts, gate }).catch((err: unknown) =>
+    openLiveSocket({ req, socket, url: routedUrl(req, basePath), opts, gate, agents }).catch((err: unknown) =>
       rejectSocket(socket, err),
     );
   });
