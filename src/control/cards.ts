@@ -95,15 +95,13 @@ const autoPlacement =
 export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireCardSize(req.content);
-  const store = yield* BoardStore;
-  const current = yield* store.getCard(id);
   const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
   const parentId = req.edges?.find((edge) => edge.to === id)?.from;
   return yield* commitWritten(
     {
       id,
       kind: req.kind,
-      title: req.title ?? current?.title ?? id,
+      title: req.title,
       content: req.content,
       baseVersion: req.baseVersion,
       frame,

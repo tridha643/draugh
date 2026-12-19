@@ -19,6 +19,7 @@ import {
   baseVersionOf,
   resolveCardKits,
   resolveCardMeta,
+  resolveCardTitle,
   replaceIncomingEdges,
   toggledEdges,
   validateTreeEdgeAdditions,
@@ -239,7 +240,7 @@ const commitCardIn = (
   const card: CardRecord = {
     id: input.id,
     kind: input.kind,
-    title: input.title,
+    title: resolveCardTitle(input.id, input.title, current?.title),
     content: input.content,
     frame: committedFrame(state, input, current),
     baseVersion: baseVersionOf(input.content),
