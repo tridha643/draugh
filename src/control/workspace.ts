@@ -369,8 +369,10 @@ export const makeWorkspaceHandlers = (
       budgetBytes: opts.assetBudgetBytes ?? DEFAULT_ASSET_BUDGET_BYTES,
       cardContents: () =>
         Effect.map(
-          Effect.forEach(registry.boards, (record) =>
-            Effect.flatMap(openOrFetch(record.id), (open) => open.store.snapshot()),
+          Effect.forEach(
+            registry.boards,
+            (record) => Effect.flatMap(openOrFetch(record.id), (open) => open.store.snapshot()),
+            { concurrency: "unbounded" },
           ),
           (states) => states.flatMap((state) => state.cards.map((card) => card.content)),
         ),

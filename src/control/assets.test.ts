@@ -94,7 +94,7 @@ describe("control/assets uploadAsset", () => {
     await upload("text/plain", bytes("bbbb"));
     expect(scans.count).toBe(0);
     await upload("text/plain", bytes("cccc"));
-    expect(scans.count).toBe(1);
+    expect(scans.count).toBe(2);
   });
 
   it("evicts unreferenced assets least recently served first and keeps referenced ones", async () => {
@@ -112,6 +112,22 @@ describe("control/assets uploadAsset", () => {
     expect([...assets.files.keys()].toSorted()).toEqual(
       [referenced, nameOf("newr", "txt"), nameOf("next", "txt")].toSorted(),
     );
+  });
+
+  it("keeps an asset that a card starts using while the boards are read", async () => {
+    const [used, unused] = [nameOf("used", "txt"), nameOf("idle", "txt")];
+    const assets = makeFakeAssetStore([
+      [used, bytes("used"), 1],
+      [unused, bytes("idle"), 2],
+    ]);
+    const reads = [[], [`/a/${used}`]];
+    const policy = {
+      store: assets.shape,
+      budgetBytes: 8,
+      cardContents: () => Effect.sync(() => reads.shift() ?? []),
+    };
+    await Effect.runPromise(uploadAsset({ contentType: "text/plain", bytes: bytes("next") }, agentCaller, policy));
+    expect([...assets.files.keys()].toSorted()).toEqual([used, nameOf("next", "txt")].toSorted());
   });
 
   it("refuses an upload that only evicting referenced assets would fit", async () => {

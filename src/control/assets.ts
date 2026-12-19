@@ -54,6 +54,8 @@ const makeRoom = Effect.fn(function* (incoming: number, policy: AssetPolicy) {
   const { store } = policy;
   const stored = yield* store.list();
   if (selectEvictions(stored, incoming, policy.budgetBytes, new Set())?.length === 0) return;
+  // The first read may open every board, long enough for an agent to save a card. Decide from a second, quick one.
+  yield* policy.cardContents();
   const referenced = referencedAssetNames(yield* policy.cardContents());
   const evict = selectEvictions(stored, incoming, policy.budgetBytes, referenced);
   if (evict === null) {
