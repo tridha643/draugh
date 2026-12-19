@@ -4,7 +4,7 @@ import { Presence } from "./components/motion";
 import { Toaster } from "./components/Toaster";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { DEFAULT_BOARD_ID, sandboxOrigin } from "./engine/boardSync";
-import { findTrustedSourceFrame, parseBridgeMessage } from "./engine/bridge";
+import { findTrustedSourceFrame, parseBridgeMessage, sendCardAsset } from "./engine/bridge";
 import { ToastStore } from "./engine/toasts";
 import { activeHost, createDefaultRouter, portalTarget } from "./host";
 import type { Palette } from "./types";
@@ -191,9 +191,11 @@ export function Desk(): ReactElement {
     };
     const onMessage = (e: MessageEvent): void => {
       const msg = parseBridgeMessage(e.data);
-      if (msg?.kind !== "switch-board") return;
-      const frames = portalTarget().querySelectorAll("iframe");
-      if (findTrustedSourceFrame(e, frames, sandboxOrigin()) !== null) switchBoard(msg.step);
+      if (msg?.kind !== "switch-board" && msg?.kind !== "asset") return;
+      const frame = findTrustedSourceFrame(e, portalTarget().querySelectorAll("iframe"), sandboxOrigin());
+      if (frame === null) return;
+      if (msg.kind === "asset") void sendCardAsset(frame.contentWindow, msg.path);
+      else switchBoard(msg.step);
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("message", onMessage);

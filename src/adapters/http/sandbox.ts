@@ -131,6 +131,8 @@ const STYLE_NOISE = ["", "none", "normal", "0px"];
  * Board gestures never die inside an engaged card: `desk:wheel` forwards pinch-zoom and any wheel tick the card
  * cannot scroll (horizontal without overflow, or vertical past an edge), `desk:gesture` forwards Safari pinch, and
  * `desk:key` forwards Space and the canvas shortcuts (⌘/Ctrl + − 0 K anywhere; Space, Shift+1, ? outside text fields).
+ * An `/a/:id` image, video or poster that fails to load is requested with `desk:asset`: browsers may withhold the
+ * reader's `SameSite` login cookie from this opaque origin, so the board fetches the file and posts it back.
  * `__CARD_ID__` is replaced with the JSON-encoded card id.
  */
 const BRIDGE_TEMPLATE = `(() => {
@@ -181,6 +183,34 @@ const BRIDGE_TEMPLATE = `(() => {
     const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
     if (link && /^https?:/i.test(link.href)) { event.preventDefault(); openLink(link.href); }
   });
+  const awaitingAssets = new Map();
+  const requestAsset = (src, apply) => {
+    let url;
+    try { url = new URL(src); } catch { return; }
+    if (!allowedOrigins.includes(url.origin) || !url.pathname.startsWith("/a/")) return;
+    const waiting = awaitingAssets.get(url.pathname);
+    if (waiting) { waiting.push(apply); return; }
+    awaitingAssets.set(url.pathname, [apply]);
+    post({ type: "desk:asset", path: url.pathname });
+  };
+  const receiveAsset = (path, blob) => {
+    const waiting = awaitingAssets.get(path) || [];
+    awaitingAssets.delete(path);
+    if (waiting.length > 0) { const href = URL.createObjectURL(blob); for (const apply of waiting) apply(href); }
+  };
+  document.addEventListener("error", (event) => {
+    const el = event.target;
+    if (!(el instanceof Element) || !/^(IMG|VIDEO|AUDIO|SOURCE)$/.test(el.tagName)) return;
+    const media = el.tagName === "SOURCE" ? el.parentElement : el;
+    requestAsset(el.src, (href) => { if (media === el || !media.src) media.src = href; });
+  }, true);
+  const checkPosters = () => {
+    for (const video of document.querySelectorAll("video[poster]")) {
+      const probe = new Image();
+      probe.onerror = () => requestAsset(video.poster, (href) => { video.poster = href; });
+      probe.src = video.poster;
+    }
+  };
   let inspecting = false, box = null, badge = null;
   const INLINE_TAGS = new Set(["span","strong","b","em","i","a","code","small","sub","sup","mark","abbr","br","u","s","time","kbd","samp","var","path","rect","circle","line","polygon","polyline","g","text","tspan"]);
   const ANCHOR_CANDIDATES = "section,article,main,aside,header,footer,h1,h2,h3,h4,h5,h6,p,li,pre,table,tr,blockquote,figure,details,div[id],div[class]";
@@ -425,6 +455,7 @@ const BRIDGE_TEMPLATE = `(() => {
     if (event.source !== parent || !allowedOrigins.includes(event.origin) || !data) return;
     targetOrigin = event.origin;
     if (data.type === "desk:props" && declaration && data.declaration === declaration) applyProps(data.values);
+    if (data.type === "desk:asset" && data.blob) receiveAsset(data.path, data.blob);
     if (data.type === "desk:inspect") setInspect(Boolean(data.enabled));
     if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
       if (typeof window.scrollBy === "function") window.scrollBy(0, data.dy);
@@ -461,6 +492,7 @@ const BRIDGE_TEMPLATE = `(() => {
   });
   const start = () => {
     initProps();
+    checkPosters();
     const sizes = new ResizeObserver(observe);
     sizes.observe(document.documentElement);
     if (document.body) sizes.observe(document.body);
@@ -584,14 +616,15 @@ const htmlKitHead = (card: SandboxCard): string => {
 
 /**
  * Full `/s/:id` document: palette variables, Sideshow HTML kit, `#arrow` defs, and the parent bridge around
- * the card. `mainOrigin` rewrites HTML and Markdown `/a/:id` images and videos, and a trace's `/a/:id`
- * download, onto Draugh's main origin.
+ * the card. HTML and Markdown `/a/:id` images and videos, and a trace's `/a/:id` download, are rewritten onto
+ * `assetOrigin`; `""` keeps them relative to the document.
  */
 export const renderSandboxDocument = async (
   card: SandboxCard,
   palette: Palette,
   mainOrigin: string,
   extraParentOrigins: ReadonlyArray<string> = [],
+  assetOrigin = mainOrigin,
 ): Promise<string> => {
   const head = [
     '<meta charset="utf-8">',
@@ -602,7 +635,7 @@ export const renderSandboxDocument = async (
     `<script>${bridgeJs(card.id, mainOrigin, extraParentOrigins)}</script>`,
     `<script>${paletteSwitchJs(mainOrigin, extraParentOrigins)}</script>`,
   ].join("");
-  const body = await cardBody(card, mainOrigin);
+  const body = await cardBody(card, assetOrigin);
   if (card.kind === "html" && HTML_OPEN_RE.test(body)) return injectIntoDocument(body, head, ARROW_DEFS);
   return `<!doctype html><html><head>${head}</head><body>${ARROW_DEFS}${body}</body></html>`;
 };
@@ -649,13 +682,14 @@ const renderCachedDocument = async (
   cache: RenderCache,
   card: SandboxCard,
   palette: Palette,
-  mainOrigin: string,
+  { mainOrigin, assetOrigin }: Pick<SandboxServerDeps, "mainOrigin" | "assetOrigin">,
   extraParentOrigins: ReadonlyArray<string>,
 ): Promise<readonly [RenderedDocument, CacheStatus]> => {
   const key = renderKey(card, palette, mainOrigin, extraParentOrigins);
   const cached = cache.get(key);
   if (cached !== undefined) return [cached, "hit"];
-  const body = Buffer.from(await renderSandboxDocument(card, palette, mainOrigin, extraParentOrigins), "utf8");
+  const html = await renderSandboxDocument(card, palette, mainOrigin, extraParentOrigins, assetOrigin);
+  const body = Buffer.from(html, "utf8");
   const doc: RenderedDocument = { body, etag: strongEtag(body), encoded: {} };
   cache.set(key, doc);
   return [doc, "miss"];
@@ -666,6 +700,8 @@ export interface SandboxServerDeps {
   readonly loadCard: (id: CardId, rev: string | null, board: BoardId) => Promise<SandboxCard | null>;
   /** Draugh's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets and in `frame-ancestors`. */
   readonly mainOrigin: string;
+  /** Where cards load `/a/:id` assets from (default `mainOrigin`); `""` when Draugh's own server also serves `/s/:id`. */
+  readonly assetOrigin?: string;
   readonly tailnetOnly: boolean;
   /** Additional origins explicitly allowed to frame `/s/:id` and exchange `postMessage` with it. */
   readonly allowedParentOrigins?: ReadonlyArray<string>;
@@ -829,7 +865,7 @@ const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
   await sendDocument(
     request,
     extraParentOrigins,
-    await renderCachedDocument(cache, card, palette, deps.mainOrigin, extraParentOrigins),
+    await renderCachedDocument(cache, card, palette, deps, extraParentOrigins),
   );
 };
 

@@ -383,6 +383,7 @@ const runBridge = (
   body: FakeBody | null = null,
   extraParentOrigins: ReadonlyArray<string> = [],
   declaration?: string,
+  posterVideos: ReadonlyArray<{ poster: string }> = [],
 ): BridgeHarness => {
   const messages: Array<Record<string, unknown>> = [];
   const targetOrigins: Array<string> = [];
@@ -423,6 +424,7 @@ const runBridge = (
     document: {
       getElementById: (id: string) =>
         id === "draugh-props" && declaration ? { type: "application/json", textContent: declaration } : null,
+      querySelectorAll: () => posterVideos,
       documentElement: root,
       body: bodyEl,
       readyState: "complete",
@@ -447,6 +449,15 @@ const runBridge = (
       }
     },
     Element: FakeElement,
+    URL: class extends URL {
+      static override createObjectURL = (blob: Blob): string => `blob:${blob.type}`;
+    },
+    Image: class {
+      onerror = (): void => undefined;
+      set src(_value: string) {
+        this.onerror();
+      }
+    },
     setTimeout,
     clearTimeout,
     Date,
@@ -522,6 +533,51 @@ describe("adapters/http/sandbox bridge", () => {
     };
     return { calls, event };
   };
+
+  it("asks the board for images, videos and posters the card could not load, and shows what it sends", () => {
+    const video = Object.assign(new FakeElement("VIDEO"), { src: `${MAIN_ORIGIN}/a/clip.mp4` });
+    const twin = Object.assign(new FakeElement("VIDEO"), { src: video.src });
+    const wrapper = Object.assign(new FakeElement("VIDEO"), { src: "" });
+    const source = Object.assign(new FakeElement("SOURCE"), { src: `${MAIN_ORIGIN}/a/alt.webm` });
+    wrapper.append(source);
+    const poster = { poster: `${MAIN_ORIGIN}/a/poster.png` };
+    const bridge = runBridge(cid("hero"), null, [], undefined, [poster, { poster: "https://cdn.example/a/p.png" }]);
+    for (const target of [video, twin, source]) bridge.fire("error", { target });
+    const asked = () => bridge.messages.filter((m) => m["type"] === "desk:asset").map((m) => m["path"]);
+    expect(asked()).toEqual(["/a/poster.png", "/a/clip.mp4", "/a/alt.webm"]);
+
+    const send = (path: string, type: string, from: unknown = bridge.parent) =>
+      bridge.message(from, { type: "desk:asset", path, blob: new Blob([], { type }) });
+    send("/a/clip.mp4", "video/mp4", {});
+    expect(video.src).toBe(`${MAIN_ORIGIN}/a/clip.mp4`);
+    send("/a/clip.mp4", "video/mp4");
+    send("/a/alt.webm", "video/webm");
+    send("/a/poster.png", "image/png");
+    send("/a/unasked.png", "image/png");
+    expect([video.src, twin.src, wrapper.src]).toEqual(["blob:video/mp4", "blob:video/mp4", "blob:video/webm"]);
+    expect(poster.poster).toBe("blob:image/png");
+
+    // A video keeps the first source that arrives, and a later failure of the same file asks again.
+    bridge.fire("error", { target: source });
+    send("/a/alt.webm", "video/ogg");
+    expect(wrapper.src).toBe("blob:video/webm");
+    expect(asked()).toHaveLength(4);
+  });
+
+  it("never asks the board for files that are not Draugh assets", () => {
+    const bridge = runBridge(cid("hero"));
+    const failed = (tag: string, src: string) => Object.assign(new FakeElement(tag), { src });
+    for (const target of [
+      failed("IMG", "https://cdn.example/a/shot.png"),
+      failed("IMG", `${MAIN_ORIGIN}/v1/board`),
+      failed("IMG", ""),
+      failed("IMG", "blob:null/1234"),
+      failed("SCRIPT", `${MAIN_ORIGIN}/a/x.js`),
+      { tagName: "IMG", src: `${MAIN_ORIGIN}/a/shot.png` },
+    ])
+      bridge.fire("error", { target });
+    expect(bridge.messages.filter((m) => m["type"] === "desk:asset")).toEqual([]);
+  });
 
   it("seeds controls on load and accepts preview values from the parent for this declaration only", () => {
     const declaration = JSON.stringify({
@@ -1084,6 +1140,14 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     expect(await (await fetch(`${base}/s/hero?palette=bogus`)).text()).toContain(
       `<style id="desk-palette">${paletteCss("night")}</style>`,
     );
+  });
+
+  it("loads card assets from mainOrigin, or from the document's own origin when assetOrigin is empty", async () => {
+    const loadCard = async () => htmlCard('<video src="/a/clip.mp4"></video>');
+    const body = async (extra: { assetOrigin?: string }) =>
+      (await fetch(`${await serve(createSandboxServer({ ...deps, ...extra, loadCard }))}/s/hero`)).text();
+    expect(await body({})).toContain(`<video src="${MAIN_ORIGIN}/a/clip.mp4">`);
+    expect(await body({ assetOrigin: "" })).toContain('<video src="/a/clip.mp4">');
   });
 
   it("answers health, 404s, 405s, and hides internal failures", async () => {

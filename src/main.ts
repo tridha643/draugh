@@ -344,6 +344,7 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
   const sandbox = createSandboxServer({
     loadCard: (id, rev, board) => loadSandboxCard(workspace, id, rev, board),
     mainOrigin: urls.api,
+    assetOrigin: env.exeDevEmails.size ? "" : urls.api,
     tailnetOnly: env.tailnetOnly,
     allowedParentOrigins: env.allowedOrigins,
     trustProxy: env.trustProxy,

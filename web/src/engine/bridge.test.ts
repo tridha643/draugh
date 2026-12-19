@@ -22,6 +22,7 @@ import {
   promptConfirmText,
   promptNoteText,
   runBridgeMessage,
+  sendCardAsset,
   type PromptMutes,
 } from "./bridge";
 
@@ -103,6 +104,31 @@ describe("openLink bridge messages", () => {
     runBridgeMessage({ kind: "height", height: 320 }, (h) => heights.push(h));
     expect(heights).toEqual([320]);
     expect(quiet.confirms).toEqual([]);
+  });
+});
+
+describe("card asset handoff", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("accepts only /a/:id paths", () => {
+    expect(parseBridgeMessage({ type: "desk:asset", path: "/a/clip.mp4" })).toEqual({ kind: "asset", path: "/a/clip.mp4" });
+    for (const path of ["/v1/board", "/a/../v1/board", "//evil.example/a/x.png", "https://evil.example/a/x.png", "/a/x.png?y=1", 7]) {
+      expect(parseBridgeMessage({ type: "desk:asset", path })).toBeNull();
+    }
+  });
+
+  it("posts an image or video back to the card, and nothing for other files or failures", async () => {
+    const replies: Record<string, () => Promise<Response>> = {
+      "/a/clip.mp4": async () => new Response("clip", { headers: { "content-type": "video/mp4" } }),
+      "/a/notes.json": async () => new Response("{}", { headers: { "content-type": "application/json" } }),
+      "/a/gone.png": async () => new Response("", { status: 404, headers: { "content-type": "image/png" } }),
+      "/a/offline.png": async () => Promise.reject(new TypeError("offline")),
+    };
+    vi.stubGlobal("fetch", (path: string) => replies[path]!());
+    const postMessage = vi.fn();
+    for (const path of Object.keys(replies)) await sendCardAsset({ postMessage } as unknown as Window, path);
+    expect(postMessage.mock.calls).toEqual([[{ type: "desk:asset", path: "/a/clip.mp4", blob: expect.any(Blob) }, "*"]]);
+    expect(await postMessage.mock.calls[0]![0].blob.text()).toBe("clip");
   });
 });
 
