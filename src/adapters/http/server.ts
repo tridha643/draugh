@@ -146,6 +146,8 @@ export interface DeskHttpServerOptions {
   readonly basePath?: string;
   /** Honor `X-Forwarded-Proto` / `X-Forwarded-Host` from a trusted reverse proxy; `false` by default. */
   readonly trustProxy?: boolean;
+  /** Read the human from exe.dev's `X-ExeDev-Email` instead of Tailscale Serve's `Tailscale-User-Login`. */
+  readonly exeDev?: boolean;
   /** Extra origins explicitly allowed for cross-origin WebSockets, event streams, and cookie/WhoIs writes. */
   readonly allowedOrigins?: ReadonlyArray<string>;
   /** Signs short-lived `?rt=` render tokens for `/s/:id` when `publicRead === "off"`. */
@@ -537,7 +539,7 @@ const bearerCaller = async (ctx: CallerCtx, token: string): Promise<Caller> => {
 /** WhoIs and the `draugh_key` cookie both ride along on any browser request, so both get the cross-site check. */
 const ambientCaller = async (ctx: CallerCtx): Promise<Caller | null> => {
   const { headers, socket } = ctx.req;
-  const login = headers["tailscale-user-login"];
+  const login = headers[ctx.opts.exeDev ? "x-exedev-email" : "tailscale-user-login"];
   const forwarded = Object.keys(headers).some(
     (key) => key.startsWith("tailscale-") || key.startsWith("x-forwarded-") || key === "forwarded",
   );

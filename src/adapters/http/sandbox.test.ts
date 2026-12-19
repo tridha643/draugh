@@ -1319,7 +1319,7 @@ describe("adapters/http/sandbox rendered-document cache", () => {
         fakeReq({ host: "devhost.tail9e2271.ts.net:4243", "x-forwarded-proto": "https, http" }, "::ffff:127.0.0.1"),
         { mainOrigin: "http://127.0.0.1:4242" },
       ),
-    ).toEqual(["http://localhost:4242", "https://devhost.tail9e2271.ts.net:4242"]);
+    ).toEqual(["http://localhost:4242", "https://devhost.tail9e2271.ts.net:4242", "https://devhost.tail9e2271.ts.net"]);
 
     // IPv6 loopback peer also trusts X-Forwarded-Proto (including array header form).
     expect(

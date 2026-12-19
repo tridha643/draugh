@@ -16,6 +16,7 @@ describe("domain/env", () => {
       basePath: "",
       tailscaleLogins: new Set(),
       tailscaleServe: false,
+      exeDevEmails: new Set(),
       trustProxy: false,
       allowedOrigins: [],
     });
@@ -35,6 +36,12 @@ describe("domain/env", () => {
     expect(serve("false")).toBe(false);
     expect(serve("0")).toBe(false);
     expect(() => serve("")).toThrow();
+  });
+
+  it("trusts one proxy identity header at a time", () => {
+    const raw = { DESK_EXE_DEV_EMAILS: " Owner@Example.org, " };
+    expect(decodeDeskEnv(raw, "/").exeDevEmails).toEqual(new Set(["owner@example.org"]));
+    expect(() => decodeDeskEnv({ ...raw, DESK_TAILSCALE_SERVE: "1" }, "/")).toThrow(/not both/);
   });
 
   it("parses explicit overrides relative to the project root", () => {
@@ -71,6 +78,7 @@ describe("domain/env", () => {
       basePath: "/draugh",
       tailscaleLogins: new Set(["tri@example.org"]),
       tailscaleServe: true,
+      exeDevEmails: new Set(),
       trustProxy: true,
       allowedOrigins: ["https://embed.example", "http://localhost:5173"],
     });

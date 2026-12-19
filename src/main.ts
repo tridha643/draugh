@@ -222,6 +222,7 @@ const buildPortsLayer = (sql: Sql, env: DeskEnv, fetchImpl: typeof fetch) => {
     AuthStoreLayer({
       tailscaleLogins: env.tailscaleLogins,
       tailscaleServe: env.tailscaleServe,
+      exeDevEmails: env.exeDevEmails,
       persistPath: join(env.boardDir, "auth.json"),
       approveBaseUrl: originOf(env.host, env.port),
     }),
@@ -350,6 +351,7 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
     publicRead: env.publicRead,
     basePath: env.basePath,
     trustProxy: env.trustProxy,
+    exeDev: Boolean(env.exeDevEmails.size),
     allowedOrigins: env.allowedOrigins,
     signRenderToken: renderTokens.sign,
     renderTokenTtlMs: renderTokens.ttlMs,

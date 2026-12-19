@@ -79,6 +79,8 @@ export interface AuthStoreOptions {
   readonly maxPendingEnrollments?: number;
   readonly tailscaleLogins?: ReadonlySet<string>;
   readonly tailscaleServe?: boolean;
+  /** exe.dev accounts accepted from its HTTPS proxy; non-empty makes loopback require one, like `tailscaleServe`. */
+  readonly exeDevEmails?: ReadonlySet<string>;
   readonly runCommand?: CommandRunner;
   readonly now?: () => number;
 }
@@ -215,9 +217,9 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     return { status: enrollment.status };
   };
 
-  const allowedHuman = (payload: WhoisPayload): Caller | null => {
+  const allowedHuman = (payload: WhoisPayload, allowed = options.tailscaleLogins): Caller | null => {
     const login = payload.UserProfile?.LoginName;
-    if (!login || !options.tailscaleLogins?.has(login.toLowerCase())) return null;
+    if (!login || !allowed?.has(login.toLowerCase())) return null;
     const instance = instanceFromWhois(payload);
     return instance === null ? null : { kind: "human", instance, scopes: HUMAN_SCOPES };
   };
@@ -327,8 +329,10 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
         const ip = normalizeIp(rawIp);
         if (ip !== "127.0.0.1" && ip !== "::1")
           return isTailnetOrLoopbackIp(ip) ? whoisTailnet(ip) : Effect.succeed(null);
-        if (options.tailscaleServe)
-          return Effect.succeed(allowedHuman({ UserProfile: { LoginName: proxyLogin?.trim() } }));
+        const UserProfile = { LoginName: proxyLogin?.trim() };
+        if (options.exeDevEmails?.size)
+          return Effect.succeed(allowedHuman({ UserProfile, Node: { ComputedName: "exe-dev" } }, options.exeDevEmails));
+        if (options.tailscaleServe) return Effect.succeed(allowedHuman({ UserProfile }));
         return Effect.succeed(proxyLogin === undefined ? LOCAL_HUMAN : null);
       }),
   };

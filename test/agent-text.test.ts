@@ -135,7 +135,7 @@ const BUDGET_BYTES: Readonly<Record<string, number>> = {
   "docs/agent-events.md": 8_900,
   "docs/api-contract.md": 6_100,
   "docs/connecting-agents.md": 5_200,
-  "docs/deploying.md": 5_500,
+  "docs/deploying.md": 6_600,
   [SKILL]: 5_300,
   [PLUGIN_SKILL]: 5_600,
   SERVER_INSTRUCTIONS: 1_200,

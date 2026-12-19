@@ -56,6 +56,7 @@ interface HarnessOptions extends Partial<
     | "basePath"
     | "authenticate"
     | "trustProxy"
+    | "exeDev"
     | "allowedOrigins"
     | "signRenderToken"
     | "renderTokenTtlMs"
@@ -424,6 +425,20 @@ describe("adapters/http/server auth", () => {
     expect((await call(base, "/v1/board", { token })).status).toBe(200);
     expect((await call(base, "/v1/boards", { ...create, token })).status).toBe(403);
     expect((await call(base, "/auth/approve", { ...approve, token })).status).toBe(403);
+  });
+  it("reads only the configured proxy's identity header", async () => {
+    const emails = new Set(["owner@example.org"]);
+    const exe = { "x-exedev-email": "owner@example.org", "x-forwarded-for": "203.0.113.9" };
+    const tailscale = { "tailscale-user-login": "owner@example.org" };
+    const status = async (base: string, headers: Record<string, string>) =>
+      (await call(base, "/v1/board", { headers })).status;
+    const onExe = await harness({ exeDev: true, authOptions: { exeDevEmails: emails } });
+    expect(await status(onExe.base, exe)).toBe(200);
+    expect(await status(onExe.base, tailscale)).toBe(401);
+    expect(await status(onExe.base, { ...exe, "x-exedev-email": "other@example.org" })).toBe(401);
+    const onTailscale = await harness({ authOptions: { tailscaleLogins: emails, tailscaleServe: true } });
+    expect(await status(onTailscale.base, exe)).toBe(401);
+    expect(await status(onTailscale.base, tailscale)).toBe(200);
   });
   it("distinguishes local-only calls from forwarded requests without an identity", async () => {
     const { base } = await harness({ authOptions: {} });

@@ -727,23 +727,24 @@ const forwardedHttps = (req: SandboxOriginRequest, trustProxy: boolean): boolean
 const loopbackSiblings = (main: URL, portSuffix: string): ReadonlyArray<string> =>
   LOOPBACK_HOSTS.map((alias) => `${main.protocol}//${alias}${portSuffix}`);
 
-const requestSiblingOrigin = (
+/** The proxied page on Draugh's own port, plus the default HTTPS port where Tailscale Serve and exe.dev publish it. */
+const requestSiblingOrigins = (
   req: SandboxOriginRequest,
   main: URL,
   portSuffix: string,
   trustProxy: boolean,
-): string | null => {
+): ReadonlyArray<string> => {
   const forwardedHost = trustProxy ? validatedHost(req.headers["x-forwarded-host"]) : null;
   const host = forwardedHost ?? validatedHost(req.headers.host);
   const hostUrl = host === null ? null : URL.parse(`http://${host}`);
-  if (hostUrl === null) return null;
-  const scheme = forwardedHttps(req, trustProxy) ? "https:" : main.protocol;
-  return `${scheme}//${hostUrl.hostname}${portSuffix}`;
+  if (hostUrl === null) return [];
+  if (!forwardedHttps(req, trustProxy)) return [`${main.protocol}//${hostUrl.hostname}${portSuffix}`];
+  return [`https://${hostUrl.hostname}${portSuffix}`, `https://${hostUrl.hostname}`];
 };
 
 /**
  * Extra parent origins allowed for one `/s/:id` request without trusting client `Origin`/`Referer`.
- * Active when Draugh binds loopback (covering `localhost` and Tailscale Serve `https://<host>:4243` -> `:4242`)
+ * Active when Draugh binds loopback (covering `localhost` and an HTTPS proxy publishing `https://<host>:4243`)
  * or when `trustProxy` is explicitly enabled; explicit non-loopback `mainOrigin` without `trustProxy` stays pinned.
  */
 export const requestParentOrigins = (
@@ -757,11 +758,10 @@ export const requestParentOrigins = (
   const trustProxy = deps.trustProxy === true;
   if (!loopbackMain && !trustProxy) return base;
   const portSuffix = main.port === "" ? "" : `:${main.port}`;
-  const sibling = requestSiblingOrigin(req, main, portSuffix, trustProxy);
   const extra = [
     ...base,
     ...(loopbackMain ? loopbackSiblings(main, portSuffix) : []),
-    ...(sibling === null ? [] : [sibling]),
+    ...requestSiblingOrigins(req, main, portSuffix, trustProxy),
   ];
   return allowedParentOrigins(deps.mainOrigin, extra).slice(1);
 };
