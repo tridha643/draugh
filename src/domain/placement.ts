@@ -1,4 +1,4 @@
-import type { BoardState, CanvasShape, MarkRecord, MarkTargetRef, SnapAnchor } from "./board.ts";
+import type { BoardState, CanvasShape, CardRecord, MarkRecord, MarkTargetRef, SnapAnchor } from "./board.ts";
 import { pointsBounds, shapeBounds, type Bounds, type Size } from "./canvas.ts";
 import { edgeTargetId } from "./mark-targets.ts";
 
@@ -34,7 +34,13 @@ export const OPPOSITE_SIDE = { top: "bottom", right: "left", bottom: "top", left
   Side
 >;
 
-type Scene = Pick<BoardState, "cards" | "edges" | "canvasShapes" | "canvasFrames" | "agentPrimitives">;
+/** Everything on the board that takes up space, without card bodies. */
+export interface Scene extends Pick<
+  BoardState,
+  "edges" | "canvasShapes" | "canvasFrames" | "agentPrimitives" | "marks"
+> {
+  readonly cards: ReadonlyArray<Pick<CardRecord, "id" | "frame">>;
+}
 
 const centerOf = (b: Bounds): readonly [number, number] => [b.x + b.w / 2, b.y + b.h / 2];
 
@@ -94,7 +100,7 @@ const overlaps = (a: Bounds, b: Bounds): boolean =>
 const noteBox = (mark: MarkRecord): Bounds => ({ ...mark.anchor, ...(mark.noteSize ?? NOTE_BOX) });
 
 /** What a placed note or label must not cover: cards, closed and text canvas shapes, and open sticky notes. */
-export const placementObstacles = (board: Scene & Pick<BoardState, "marks">): ReadonlyArray<Bounds> => [
+export const placementObstacles = (board: Scene): ReadonlyArray<Bounds> => [
   ...board.cards.map((c) => c.frame),
   ...board.canvasShapes.filter((s) => s.kind !== "line" && s.kind !== "arrow").map(shapeBounds),
   ...board.marks.filter((m) => m.status === "open").map(noteBox),

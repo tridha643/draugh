@@ -437,12 +437,13 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
         return { edges: state.edges, seq: state.seq };
       }),
     ),
-  setAgentPrimitives: (primitives) =>
-    Effect.sync(() =>
+  updateCanvas: (change) =>
+    Effect.map(change(snapshot()), (edit) =>
       detaching(state, () => {
         state.seq += 1;
-        state.agentPrimitives = primitives;
-        return state.seq;
+        const { canvasShapes, canvasFrames, agentPrimitives } = { ...state, ...edit };
+        Object.assign(state, { canvasShapes, canvasFrames, agentPrimitives });
+        return { ...edit, seq: state.seq };
       }),
     ),
   setHumanCanvas: (ink, frames) =>

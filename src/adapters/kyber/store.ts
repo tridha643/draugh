@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import type { Sql } from "postgres";
 import type { CardRevision } from "../../domain/api.ts";
 import {
@@ -62,6 +62,14 @@ const detach = (before: BoardFile, after: BoardFile): BoardFile => {
   const freed = new Map(detachRemovedTargets(before, after, after.marks).map((m) => [m.id, { ...m, seq: after.seq }]));
   return { ...after, marks: after.marks.map((m) => freed.get(m.id) ?? m) };
 };
+
+/** Returned instead of a result to fail the mutation with `error`. */
+class Refusal<E> {
+  readonly error: E;
+  constructor(error: E) {
+    this.error = error;
+  }
+}
 
 interface Replay {
   retries: IdempotencyFile;
@@ -127,10 +135,12 @@ const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) =>
   const current = findCard(board, input.id);
   const currentBaseVersion = current?.baseVersion ?? null;
   if (currentBaseVersion !== input.baseVersion) {
-    return new ConflictError({
-      message: input.baseVersion === null ? "card already exists" : "stale baseVersion",
-      currentBaseVersion,
-    });
+    return new Refusal(
+      new ConflictError({
+        message: input.baseVersion === null ? "card already exists" : "stale baseVersion",
+        currentBaseVersion,
+      }),
+    );
   }
   const card = createRevision(m.seq, input, current);
   const edges = replaceIncomingEdges(board.edges, card.id, input.edges);
@@ -157,30 +167,32 @@ const withReplay = async <A>(
   const prior = retries[slot];
   if (!prior) return fresh({ retries, slot, fingerprint });
   if (prior.fingerprint !== fingerprint)
-    return new ConflictError({
-      message: "Idempotency-Key reused with a different payload",
-      currentBaseVersion: findCard(m.board, prior.card.id)?.baseVersion ?? null,
-    });
+    return new Refusal(
+      new ConflictError({
+        message: "Idempotency-Key reused with a different payload",
+        currentBaseVersion: findCard(m.board, prior.card.id)?.baseVersion ?? null,
+      }),
+    );
   const [card] = await loadCards(m.tx, m.key, [prior.card]);
   if (!card) throw new Error("Missing replay card");
   return card;
 };
 
-const resolveConflict = <A>(result: A | ConflictError): Effect.Effect<A, ConflictError> =>
-  result instanceof ConflictError ? Effect.fail(result) : Effect.succeed(result);
-
-const successful = <A>(value: A): value is Exclude<A, ConflictError> => !(value instanceof ConflictError);
+const refused = <A, E>(value: A | Refusal<E>): value is Refusal<E> => value instanceof Refusal;
 
 const openBoard = (sql: Sql, key: string): BoardStoreShape => {
   // Lock before reading the version precondition, including across independent CLI and server processes.
-  const mutate = <A>(fn: (m: Mutation) => Promise<A>, eventOf?: MutationEvent<Exclude<A, ConflictError>>) =>
+  const mutate = <A, E = never>(
+    fn: (m: Mutation) => Promise<A | Refusal<E>>,
+    eventOf?: MutationEvent<NoInfer<A>>,
+  ): Effect.Effect<A, E | InternalError> =>
     query(async () => {
       const result = await sql.begin(async (tx) => {
         const [row] = await tx<Row[]>`select head,state,retries from draugh_boards where board=${key} for update`;
         if (!row) throw new Error("Board deleted");
         const mutation = transaction(tx, key, row);
         const value = await fn(mutation);
-        if (eventOf && successful(value)) {
+        if (eventOf && !refused(value)) {
           const event = eventOf(value);
           if (event && event.seq === mutation.seq)
             await tx`insert into draugh_events(board,seq,event) values(${key},${event.seq},${JSON.stringify(event)})`;
@@ -188,7 +200,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         return { value };
       });
       return result.value;
-    });
+    }).pipe(Effect.flatMap((value) => (refused(value) ? Effect.fail(value.error) : Effect.succeed(value))));
 
   let cached: BoardState | undefined;
   const snapshot = () =>
@@ -229,7 +241,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
       mutate((m) => {
         const { author, idempotencyKey, placement: _placement, ...payload } = input;
         return withReplay(m, author, idempotencyKey, ["commit", payload], (replay) => writeCard(m, input, replay));
-      }, eventOf).pipe(Effect.flatMap(resolveConflict)),
+      }, eventOf),
     revertCard: ({ cardId, targetSha, author, idempotencyKey }, eventOf) =>
       mutate(async (m) => {
         const current = findCard(m.board, cardId);
@@ -251,7 +263,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
             replay,
           );
         });
-      }, eventOf).pipe(Effect.flatMap(resolveConflict)),
+      }, eventOf),
     placeCard: (id, patch, author, eventOf) =>
       mutate(async ({ board, seq, tx, commit }) => {
         const current = findCard(board, id);
@@ -377,10 +389,12 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
           >`select seq,submitted,ids,fingerprint from draugh_submissions where board=${key} and author=${author} and token=${token}`;
           if (prior) {
             if (prior.fingerprint !== fingerprint)
-              return new ConflictError({
-                message: "Idempotency-Key reused with a different payload",
-                currentBaseVersion: null,
-              });
+              return new Refusal(
+                new ConflictError({
+                  message: "Idempotency-Key reused with a different payload",
+                  currentBaseVersion: null,
+                }),
+              );
             return {
               seq: Number(prior.seq),
               submittedAt: prior.submitted,
@@ -399,7 +413,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
           author,
         );
         return { seq, submittedAt, markIds: ids, replayed: false };
-      }, eventOf).pipe(Effect.flatMap(resolveConflict)),
+      }, eventOf),
     setPalette: (palette, author, eventOf) =>
       mutate(async ({ commit, seq }) => {
         await commit({ palette }, `palette ${palette}`, author);
@@ -412,10 +426,14 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         await commit({ edges }, `${connect ? "connect" : "disconnect"} ${edge.from} -> ${edge.to}`, author);
         return { edges, seq };
       }, eventOf),
-    setAgentPrimitives: (agentPrimitives, author, eventOf) =>
-      mutate(async ({ commit, seq }) => {
-        await commit({ agentPrimitives }, "canvas draw", author);
-        return seq;
+    updateCanvas: (change, message, author, eventOf) =>
+      mutate(async ({ board, commit, seq }) => {
+        const latest = { canvasShapes: [], canvasFrames: [], agentPrimitives: [], ...board };
+        const edit = await Effect.runPromise(Effect.result(change(latest)));
+        if (Result.isFailure(edit)) return new Refusal(edit.failure);
+        const { canvasShapes, canvasFrames, agentPrimitives } = { ...latest, ...edit.success };
+        await commit({ canvasShapes, canvasFrames, agentPrimitives }, message, author);
+        return { ...edit.success, seq };
       }, eventOf),
     setHumanCanvas: (canvasShapes, canvasFrames, author, eventOf) =>
       mutate(async ({ commit, seq }) => {

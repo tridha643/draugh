@@ -1,9 +1,9 @@
 import { Context, type Effect } from "effect";
 import type { CardRevision, DeskEvent, PatchFrameRequest, SubmitFeedbackRequest } from "../domain/api.ts";
+import type { Scene } from "../domain/placement.ts";
 import type { TraceStep } from "../domain/trace.ts";
 import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
 import type {
-  AgentPrimitive,
   BaseVersion,
   BoardState,
   CanvasFrame,
@@ -21,7 +21,7 @@ import type {
   MarkRecord,
   Palette,
 } from "../domain/board.ts";
-import type { ConflictError, InternalError } from "./errors.ts";
+import type { BadRequestError, ConflictError, InternalError, NotFoundError } from "./errors.ts";
 
 export interface CommitCardInput {
   readonly id: CardId;
@@ -65,6 +65,8 @@ export interface MarkUpdate {
   readonly mark: MarkRecord;
   readonly changed: boolean;
 }
+
+export type CanvasEdit = Partial<Pick<BoardState, "canvasShapes" | "canvasFrames" | "agentPrimitives">>;
 
 /** Board persistence: one transaction per mutation, serialized per board; the store owns `seq`. */
 export interface BoardStoreShape {
@@ -157,12 +159,16 @@ export interface BoardStoreShape {
     author: InstanceId,
     eventOf?: MutationEvent<{ readonly edges: ReadonlyArray<Edge>; readonly seq: number }>,
   ) => Effect.Effect<{ readonly edges: ReadonlyArray<Edge>; readonly seq: number }, InternalError>;
-  /** Replaces every agent canvas primitive in one commit and returns the new `seq`. */
-  readonly setAgentPrimitives: (
-    primitives: ReadonlyArray<AgentPrimitive>,
+  /**
+   * Replaces the canvas lists that `change(latest)` returns, in the write transaction, so an edit never drops one that
+   * landed first. Saves nothing when `change` fails.
+   */
+  readonly updateCanvas: <A extends CanvasEdit>(
+    change: (latest: Scene) => Effect.Effect<A, BadRequestError | NotFoundError>,
+    message: string,
     author: InstanceId,
-    eventOf?: MutationEvent<number>,
-  ) => Effect.Effect<number, InternalError>;
+    eventOf?: MutationEvent<A & { readonly seq: number }>,
+  ) => Effect.Effect<A & { readonly seq: number }, BadRequestError | NotFoundError | InternalError>;
   /** Replaces every human canvas shape and grouping frame in one commit and returns the new `seq`. */
   readonly setHumanCanvas: (
     ink: ReadonlyArray<CanvasShape>,

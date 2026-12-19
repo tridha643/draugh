@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { MutateCanvasRequest } from "../domain/api.ts";
-import type { BoardState, CanvasFrame, CanvasShape, Point } from "../domain/board.ts";
+import type { CanvasFrame, CanvasShape, Point } from "../domain/board.ts";
+import type { Scene } from "../domain/placement.ts";
 import { BadRequestError } from "../ports/errors.ts";
 import { translated } from "./canvas-edit.ts";
 
@@ -73,7 +74,7 @@ function moves(items: readonly Item[], patches: readonly Move[], groups: Map<str
 }
 
 export const arrangeCanvas = Effect.fn(function* (
-  board: BoardState,
+  board: Pick<Scene, "canvasFrames" | "canvasShapes">,
   nextFrames: readonly CanvasFrame[],
   nextInk: readonly CanvasShape[],
   req: MutateCanvasRequest,

@@ -38,6 +38,7 @@ const scene = {
   canvasShapes: [rect, line, arrow, text],
   canvasFrames: [{ id: "f1", name: "Group", x: 5, y: 6, w: 7, h: 8 }],
   agentPrimitives: [primitive],
+  marks: [],
 };
 
 describe("domain/placement refBounds", () => {

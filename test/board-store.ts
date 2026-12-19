@@ -4,11 +4,13 @@ import { connectDatabase } from "../src/adapters/kyber/database.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Effect, type Exit } from "effect";
 import type { MarkRecord } from "../src/domain/board.ts";
-import type { CommitCardInput, BoardStoreShape } from "../src/ports/board-store.ts";
+import { BoardStore, type CommitCardInput, type BoardStoreShape } from "../src/ports/board-store.ts";
+import type { EventBus } from "../src/ports/events.ts";
+import { boardKey } from "../src/adapters/kyber/database.ts";
 import { makeBoardStore } from "../src/adapters/kyber/store.ts";
-import { cid, iid, mid } from "./fakes.ts";
+import { cid, iid, makeFakeEventBus, mid } from "./fakes.ts";
 
 const url = process.env["DRAUGH_TEST_DATABASE_URL"];
 if (!url) throw new Error("Expected isolated Kyber test database");
@@ -62,3 +64,41 @@ export const markDraft = (id: string): Omit<MarkRecord, "seq"> => ({
 });
 
 export const errorOf = <A, E>(effect: Effect.Effect<A, E>): Promise<E> => run(Effect.flip(effect));
+
+/** Transactions queued behind the board row that `tx` holds, directly or behind each other. */
+const countWaiting = async (tx: typeof sql) => {
+  await tx`select pg_stat_clear_snapshot()`;
+  const [row] = await tx<{ waiting: number }[]>`
+    with recursive blocked(pid) as (
+      select pg_backend_pid() union
+      select a.pid from pg_stat_activity a join blocked b on b.pid = any(pg_blocking_pids(a.pid))
+    ) select count(*)::int - 1 as waiting from blocked`;
+  return row?.waiting ?? 0;
+};
+
+/**
+ * Runs each write as its own process would, on its own store. The board stays locked until every write waits for it or ends,
+ * so whatever a write reads before its transaction is out of date by the time it saves.
+ */
+export const race = async <A, E>(
+  dir: string,
+  writes: ReadonlyArray<Effect.Effect<A, E, BoardStore | EventBus>>,
+  bus = makeFakeEventBus(),
+): Promise<ReadonlyArray<Exit.Exit<A, E>>> => {
+  const stores = await Promise.all(writes.map(() => open(dir)));
+  const { done } = await sql.begin(async (tx) => {
+    await tx`select board from draugh_boards where board=${boardKey(dir)} for update`;
+    let finished = 0;
+    const done = Promise.all(
+      stores.map(async (store, i) => {
+        const write = writes[i]!.pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer));
+        const exit = await Effect.runPromiseExit(write);
+        finished += 1;
+        return exit;
+      }),
+    );
+    while (finished + (await countWaiting(tx)) < writes.length);
+    return { done };
+  });
+  return await done;
+};
