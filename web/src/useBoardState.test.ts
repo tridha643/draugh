@@ -100,6 +100,11 @@ function liveServer(...ids: string[]) {
       cards = cards.filter((c) => c.id !== id);
       emit("card.deleted", id);
     },
+    revised: (id: string) => {
+      seq++;
+      cards = cards.map((c) => (c.id === id ? { ...c, rev: c.rev + 1 } : c));
+      emit("card.written", id);
+    },
     slowRead(): () => void {
       let answer = (): void => undefined;
       held = new Promise((resolve) => (answer = resolve));
@@ -173,6 +178,24 @@ it("keeps a move undoable after a save echo while accepting another editor's mov
   await now().refresh();
   flushSync(() => now().redo());
   expect(now().present().cards[0]?.frame.x).toBe(900);
+});
+
+describe("undoing a card delete after someone else changed the card", () => {
+  const cardsAfterUndo = async (change: "revised" | "deleted") => {
+    const server = liveServer("a", "b");
+    const { now } = await mountBoard();
+    flushSync(() => now().deleteCardsLater(now().present(), new Set(["a"])));
+    server[change]("a");
+    await settle();
+    expect(now().present().cards.map((c) => c.id)).toEqual(["b"]);
+    flushSync(() => now().restoreCards());
+    await settle();
+    return now().present().cards.map((c) => [c.id, c.rev]).sort();
+  };
+
+  it("shows the newest revision", async () => expect(await cardsAfterUndo("revised")).toEqual([["a", 2], ["b", 1]]));
+
+  it("leaves a deleted card deleted", async () => expect(await cardsAfterUndo("deleted")).toEqual([["b", 1]]));
 });
 
 describe("a Board read that newer changes overtake", () => {
