@@ -376,6 +376,24 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("never gives a new mark an id that an earlier one had before a restore", async () => {
+    const h = makeHarness();
+    try {
+      const human = { kind: "human", instance: "owner@cloudflare" };
+      const draw = () => h.store.createMark("main", { text: "note" }, human);
+      const { state } = draw();
+      const newer = [draw(), draw()].at(-1).state.head;
+      // A board saved before markCounter existed has only its marks to count from.
+      h.sqlStorage.sql.exec("UPDATE boards SET state = json_remove(state, '$.markCounter')");
+      assert.equal(h.store.restoreBoard("main", state.head, human).state.marks.length, 1);
+      assert.equal(draw().value.id, "m4");
+      h.store.restoreBoard("main", newer, human);
+      assert.equal(draw().value.id, "m5");
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("supports opt-in agent enrollment, marks, delivered-once feedback, and MCP tools/call", async () => {
     const h = makeHarness({ allowEnrollment: "true" });
     try {
