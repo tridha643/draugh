@@ -3,6 +3,7 @@ import type { Caller, DeskEvent } from "../domain/api.ts";
 import {
   markAuthorKind,
   markFeedbackSeq,
+  type BoardState,
   type CardId,
   type MarkId,
   type MarkRecord,
@@ -79,16 +80,24 @@ const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolea
   mark.author !== caller.instance &&
   !mark.replies.some((reply) => reply.instance === caller.instance);
 
-/** Piggybacks undelivered human marks onto a mutation response, then advances the caller's cursor so each lands once. */
-export const drainUserFeedback = Effect.fn(function* (caller: Caller) {
-  const store = yield* BoardStore;
-  const bus = yield* EventBus;
-  const board = yield* store.snapshot();
-  const cursor = yield* bus.feedbackCursor(caller.instance);
-  const fresh = board.marks
+/** The board's marks the caller has not been handed, oldest first. */
+export const undeliveredMarks = Effect.fn(function* (board: BoardState, caller: Caller) {
+  const cursor = yield* (yield* EventBus).feedbackCursor(caller.instance);
+  return board.marks
     .filter((mark) => isUndelivered(mark, caller, cursor))
     .toSorted((a, b) => markFeedbackSeq(a) - markFeedbackSeq(b));
+});
+
+/** Hands the caller its undelivered marks and advances its cursor so each lands once. */
+export const takeUserFeedback = Effect.fn(function* (board: BoardState, caller: Caller) {
+  const fresh = yield* undeliveredMarks(board, caller);
   const last = fresh.at(-1);
-  if (last !== undefined) yield* bus.advanceFeedbackCursor(caller.instance, markFeedbackSeq(last));
+  if (last !== undefined) yield* (yield* EventBus).advanceFeedbackCursor(caller.instance, markFeedbackSeq(last));
   return fresh.map(markSummaryView);
+});
+
+/** Piggybacks undelivered human marks onto a mutation response. */
+export const drainUserFeedback = Effect.fn(function* (caller: Caller) {
+  const store = yield* BoardStore;
+  return yield* takeUserFeedback(yield* store.snapshot(), caller);
 });

@@ -1,4 +1,5 @@
-import { Effect, Layer } from "effect";
+import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import {
   agentCaller,
@@ -18,6 +19,7 @@ import {
 import type { Caller } from "../domain/api.ts";
 import type { AgentPrimitive, CanvasFrame, CanvasShape, CardRecord, Edge, MarkRecord } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
+import { EventBus } from "../ports/events.ts";
 import {
   ackMark,
   createMark,
@@ -581,6 +583,37 @@ describe("control/marks waitForFeedback", () => {
     const page = await waiting;
     expect(page.items.map((mark) => mark.id)).toEqual([created.id]);
     expect(page.nextSeq).toBe(created.seq);
+  });
+
+  it("keeps a mark whose cursor is still being saved when the wait times out", async () => {
+    const git = makeFakeBoardStore({ marks: [] });
+    const bus = makeFakeEventBus();
+    const page = await Effect.runPromise(
+      Effect.gen(function* () {
+        const listening = yield* Deferred.make<void>();
+        const saving = yield* Deferred.make<void>();
+        const saved = yield* Deferred.make<void>();
+        const slowSave = Layer.succeed(EventBus, {
+          ...bus.shape,
+          subscribe: (since, exclude) =>
+            Stream.unwrap(Effect.as(Deferred.succeed(listening, undefined), bus.shape.subscribe(since, exclude))),
+          advanceFeedbackCursor: (instance, seq) =>
+            Effect.gen(function* () {
+              yield* bus.shape.advanceFeedbackCursor(instance, seq);
+              yield* Deferred.succeed(saving, undefined);
+              yield* Deferred.await(saved);
+            }),
+        });
+        const waiting = yield* Effect.forkChild(Effect.provide(waitForFeedback(5, agentCaller), slowSave));
+        yield* Deferred.await(listening);
+        yield* createMark(newMark, humanCaller);
+        yield* Deferred.await(saving);
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.succeed(saved, undefined);
+        return yield* Fiber.join(waiting);
+      }).pipe(Effect.provide(Layer.mergeAll(git.layer, bus.layer, makeFakeCapture().layer, TestClock.layer()))),
+    );
+    expect(page.items.map((mark) => mark.id)).toEqual(["m1"]);
   });
 
   it("times out with no items", async () => {
