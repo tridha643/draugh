@@ -7,6 +7,7 @@ import { boardKey } from "./database.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DeskEvent));
 const watch = "select seq from draugh_events where board = $1 order by seq desc limit 1";
+const STREAM_PAGE = 1000;
 interface Subscription {
   id: string;
   epoch: string;
@@ -49,8 +50,8 @@ export const eventLog = (sql: Sql, dir: string) => {
   const after = async (since: number) => {
     const rows = await sql<
       { event: string }[]
-    >`select event from draugh_events where board=${key} and seq>${since} order by seq desc limit 1000`;
-    return rows.reverse().map((r) => decodeEvent(r.event));
+    >`select event from draugh_events where board=${key} and seq>${since} order by seq limit ${STREAM_PAGE}`;
+    return rows.map((r) => decodeEvent(r.event));
   };
   return {
     cursors: Effect.promise(async () => {
@@ -96,10 +97,12 @@ export const eventLog = (sql: Sql, dir: string) => {
             (s) => Effect.promise(s.close),
           );
           let seq = since;
+          let behind = false;
           return Stream.fromIterableEffectRepeat(
             Effect.promise(async () => {
-              if (!(await sub.next())) return [];
+              if (!behind && !(await sub.next())) return [];
               const events = await after(seq);
+              behind = events.length === STREAM_PAGE;
               seq = events.at(-1)?.seq ?? seq;
               return events;
             }),
