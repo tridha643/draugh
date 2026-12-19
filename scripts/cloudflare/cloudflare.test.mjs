@@ -204,6 +204,29 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("rejects a save whose If-Match, If-None-Match or baseVersion no longer fits the card", async () => {
+    const h = makeHarness();
+    try {
+      const save = (content, headers = {}, fields = {}) =>
+        h.req("/v1/cards/plan", { method: "PUT", headers, body: JSON.stringify({ kind: "md", content, ...fields }) });
+      assert.equal((await save("one", { "if-match": "gone" })).status, 409);
+      const { baseVersion } = await (await save("one", { "if-none-match": "*" })).json();
+      const current = (await (await save("two", { "if-match": `"${baseVersion}"` })).json()).baseVersion;
+
+      for (const stale of [
+        await save("three", { "if-match": baseVersion }),
+        await save("three", { "if-none-match": "*" }),
+        await save("three", {}, { baseVersion: null }),
+      ]) {
+        assert.equal(stale.status, 409);
+        assert.equal((await stale.json()).error.details.currentBaseVersion, current);
+      }
+      assert.equal(await (await h.req("/v1/cards/plan?raw=1")).text(), "two");
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("enforces R2 free-tier budget with LRU eviction and serves HTTP byte ranges", async () => {
     const h = makeHarness({ budgetBytes: 10 });
     try {

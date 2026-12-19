@@ -293,6 +293,13 @@ function buildCardRecord(cardId, body, existing, baseVersion, frame, nextSeq, no
   };
 }
 
+/** A null baseVersion means the card must not exist yet. */
+function checkPrecondition(baseVersion, existing) {
+  const currentBaseVersion = existing?.baseVersion ?? null;
+  if (baseVersion === undefined || baseVersion === currentBaseVersion) return;
+  throw new StorageError(409, "conflict", baseVersion === null ? "card already exists" : "stale baseVersion", { currentBaseVersion, currentRev: existing?.rev });
+}
+
 function replaceCardEdges(state, cardId, edges) {
   if (!Array.isArray(edges)) return;
   state.edges = state.edges.filter((e) => e.to !== cardId);
@@ -490,9 +497,7 @@ export function createWorkspaceStorage(storage) {
     if (replayed) return { __noop: true, value: replayed };
     const idx = state.cards.findIndex((c) => c.id === cardId);
     const existing = idx === -1 ? null : state.cards[idx];
-    if (existing && body.baseVersion != null && body.baseVersion !== existing.baseVersion) {
-      throw new StorageError(409, "conflict", "stale baseVersion", { currentBaseVersion: existing.baseVersion, currentRev: existing.rev });
-    }
+    checkPrecondition(body.baseVersion, existing);
     const record = buildCardRecord(cardId, body, existing, baseVersion, resolvePutFrame(state, existing, body.frame), nextSeq, now, caller.instance);
     if (idx === -1) state.cards.push(record);
     else state.cards[idx] = record;
