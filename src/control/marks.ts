@@ -10,6 +10,7 @@ import type {
 } from "../domain/api.ts";
 import {
   markAuthorKind,
+  markFeedbackSeq,
   parseCardId,
   type LineRange,
   type MarkId,
@@ -226,9 +227,12 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
 
 type MarkEdit = typeof UpdateMarkRequest.Type;
 
-/** `req` merged onto `mark`: omitted keys keep their value and `noteSize: null` drops a manual resize. */
+/**
+ * `req` merged onto `mark`: omitted keys keep their value and `noteSize: null` drops a manual resize. Dropping
+ * `feedbackSeq` delivers the edited mark again.
+ */
 const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkEdit): MarkRecord => {
-  const { noteSize: current, ...base } = { ...mark, ...rest };
+  const { noteSize: current, feedbackSeq: _feedbackSeq, ...base } = { ...mark, ...rest };
   const size = noteSize === undefined ? current : noteSize;
   return size == null ? base : { ...base, noteSize: size };
 };
@@ -275,7 +279,10 @@ export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller:
   };
   const mark = yield* changeMark(
     id,
-    (latest) => (isRepeatAck(latest, req, caller) ? latest : { ...latest, replies: [...latest.replies, reply] }),
+    (latest) =>
+      isRepeatAck(latest, req, caller)
+        ? latest
+        : { ...latest, feedbackSeq: markFeedbackSeq(latest), replies: [...latest.replies, reply] },
     "mark.acked",
     caller,
   );

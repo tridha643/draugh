@@ -1,6 +1,13 @@
 import { Clock, Effect } from "effect";
 import type { Caller, DeskEvent } from "../domain/api.ts";
-import { markAuthorKind, type CardId, type MarkId, type MarkRecord, type Scope } from "../domain/board.ts";
+import {
+  markAuthorKind,
+  markFeedbackSeq,
+  type CardId,
+  type MarkId,
+  type MarkRecord,
+  type Scope,
+} from "../domain/board.ts";
 import { markSummaryView } from "../domain/views.ts";
 import { ForbiddenError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
@@ -62,7 +69,7 @@ export const commitAndPublish = <Args extends unknown[], A, E>(
 const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolean =>
   markAuthorKind(mark) === "human" &&
   mark.status === "open" &&
-  mark.seq > cursor &&
+  markFeedbackSeq(mark) > cursor &&
   mark.author !== caller.instance &&
   !mark.replies.some((reply) => reply.instance === caller.instance);
 
@@ -72,8 +79,10 @@ export const drainUserFeedback = Effect.fn(function* (caller: Caller) {
   const bus = yield* EventBus;
   const board = yield* store.snapshot();
   const cursor = yield* bus.feedbackCursor(caller.instance);
-  const fresh = board.marks.filter((mark) => isUndelivered(mark, caller, cursor)).toSorted((a, b) => a.seq - b.seq);
+  const fresh = board.marks
+    .filter((mark) => isUndelivered(mark, caller, cursor))
+    .toSorted((a, b) => markFeedbackSeq(a) - markFeedbackSeq(b));
   const last = fresh.at(-1);
-  if (last !== undefined) yield* bus.advanceFeedbackCursor(caller.instance, last.seq);
+  if (last !== undefined) yield* bus.advanceFeedbackCursor(caller.instance, markFeedbackSeq(last));
   return fresh.map(markSummaryView);
 });

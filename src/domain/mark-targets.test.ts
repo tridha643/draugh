@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cid, makeMark } from "../../test/fakes.ts";
-import type { MarkTargetRef } from "./board.ts";
+import { cid, makeMark, mid } from "../../test/fakes.ts";
+import type { MarkRecord, MarkTargetRef } from "./board.ts";
 import { detachRemovedTargets, edgeTargetId, markTargetRef, sceneHasTarget, type TargetScene } from "./mark-targets.ts";
 
 const scene: TargetScene = {
@@ -50,7 +50,7 @@ describe("domain/mark-targets", () => {
 
   it("frees marks whose object was removed at their world anchor and leaves every other mark alone", () => {
     const marks = [
-      pinned("m1", { kind: "shape", id: "s1" }),
+      { ...pinned("m1", { kind: "shape", id: "s1" }), feedbackSeq: 2 },
       pinned("m2", { kind: "frame", id: "f1" }),
       pinned("m3", { kind: "edge", id: "hero->notes" }),
       pinned("m4", { kind: "primitive", id: "p1" }),
@@ -59,8 +59,10 @@ describe("domain/mark-targets", () => {
       makeMark("m7", { target: { cardId: null, ...box } }),
       pinned("m8", { kind: "shape", id: "ghost" }),
     ];
+    const seqs = new Map(marks.map((m: MarkRecord) => [m.id, m.feedbackSeq ?? m.seq]));
     const free = (id: string) => ({
       ...marks.find((m) => m.id === id),
+      feedbackSeq: seqs.get(mid(id)),
       target: { cardId: null, x: 130, y: 25, w: 0, h: 0 },
     });
     expect(detachRemovedTargets(scene, bare, marks)).toEqual(["m1", "m2", "m3", "m4", "m5", "m6"].map(free));

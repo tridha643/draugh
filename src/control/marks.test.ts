@@ -560,6 +560,19 @@ describe("control/marks waitForFeedback", () => {
     expect(await fail(waitForFeedback(0, noScopes))).toMatchObject({ _tag: "ForbiddenError" });
   });
 
+  it("delivers a mark once when other agents reply to it, and again when a human edits it", async () => {
+    const { run } = harness({ marks: [makeMark("m1", { seq: 1 }), makeMark("m2", { seq: 2 })] });
+    const other: Caller = { ...agentCaller, instance: iid("claude@mac") };
+    const delivered = async () => (await run(waitForFeedback(0, agentCaller))).items.map((mark) => mark.id);
+
+    await run(ackMark(mid("m1"), { status: "seen" }, other));
+    expect(await delivered()).toEqual(["m1", "m2"]);
+    await run(ackMark(mid("m1"), { status: "addressed" }, other));
+    expect(await delivered()).toEqual([]);
+    await run(updateMark(mid("m1"), { text: "looser" }, humanCaller));
+    expect(await delivered()).toEqual(["m1"]);
+  });
+
   it("keeps waiting through events that bring no feedback, then returns the human's new mark", async () => {
     const { run, bus } = harness({ marks: [makeMark("m1", { seq: 4, author: agentCaller.instance })] });
     const waiting = run(waitForFeedback(5, agentCaller));
