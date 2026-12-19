@@ -292,6 +292,17 @@ describe("writes made while the server is unreachable", () => {
     return { client, pending };
   };
 
+  it("still sends edits after one board read fails", async () => {
+    const net = server();
+    const client = new DeskClient("https://desk.example");
+    await client.loadBoard();
+    net.status = 503;
+    expect((await client.loadBoard()).live).toBe(false);
+    net.status = 200;
+    await client.patchFrame(card(10), 0);
+    expect(net.calls.at(-1)).toMatchObject({ method: "PATCH", path: "/v1/cards/hero/frame", body: { x: 10 } });
+  });
+
   it("holds edits made during an outage and delivers them, in order, once the server answers again", async () => {
     vi.useFakeTimers();
     const net = server();
