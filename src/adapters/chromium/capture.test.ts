@@ -154,6 +154,22 @@ describe("adapters/chromium/capture", () => {
     expect(await run(capture.status())).toBe("ready");
   });
 
+  it("starts a new browser for the next capture after Chromium exits", async () => {
+    const exits: Array<() => void> = [];
+    const capture = await run(
+      makeCaptureService({
+        launch: async (onExit) => {
+          const id = exits.push(onExit);
+          return { render: async () => bytes(`browser-${id}`) };
+        },
+      }),
+    );
+    const shot = async () => decode(await run(capture.renderCard(card(), "night")));
+    expect([await shot(), await shot()]).toEqual(["browser-1", "browser-1"]);
+    exits[0]?.();
+    expect([await shot(), await shot()]).toEqual(["browser-2", "browser-2"]);
+  });
+
   it("maps a renderer crash to UnavailableError", async () => {
     const capture = await run(
       makeCaptureService({ launch: async () => ({ render: () => Promise.reject(new Error("page crashed")) }) }),
@@ -345,6 +361,10 @@ describe("adapters/chromium/capture", () => {
           close: async () => void events.push(`close:${id}`),
         };
       },
+      once: (event, listener) => {
+        events.push(event);
+        listener();
+      },
     };
 
     const renderer = createPooledPageRenderer(browser, allowed);
@@ -383,7 +403,8 @@ describe("adapters/chromium/capture", () => {
     // launchPlaywright always launches Chromium in headless mode and binds the SSRF-guarded pooled renderer.
     let launchOpts: { readonly headless: boolean } | null = null;
     holdOnSetContent = false;
-    const launched = await launchPlaywright(allowed, async () => ({
+    const onExit = () => void events.push("exit");
+    const launched = await launchPlaywright(allowed, onExit, async () => ({
       chromium: {
         launch: async (opts) => {
           launchOpts = opts;
@@ -391,6 +412,7 @@ describe("adapters/chromium/capture", () => {
         },
       },
     }));
+    expect(events.slice(-2)).toEqual(["disconnected", "exit"]);
     expect(launchOpts).toEqual({ headless: true });
     expect(decode(await launched.render({ html: "<p>via-launch</p>", width: 64, height: 64 }))).toMatch(/^shot-/);
   });
