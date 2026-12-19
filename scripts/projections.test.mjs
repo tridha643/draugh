@@ -30,9 +30,11 @@ function comparison(label = "postgres") {
 
 function board(token = "test") {
   vi.stubEnv("DRAUGH_TOKEN", token);
+  vi.stubEnv("DRAUGH_EXE_DEV_TOKEN", token && "exe");
   const state = { writes: [], uploads: 0 };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, { method, headers, body, redirect }) => {
     expect(headers.Authorization).toBe(token ? "Bearer " + token : undefined);
+    expect(headers["X-Exedev-Authorization"]).toBe(token ? "Bearer exe" : undefined);
     expect(headers["Content-Type"]).toBe("application/json");
     expect(redirect).toBe("error");
     if (method === "POST") {

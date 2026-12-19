@@ -162,4 +162,17 @@ Open `https://<vm>.exe.xyz`. exe.dev serves port 8000 there by default. Cards lo
 
 - Keep the VM private, and `DESK_PORT` on the port `ssh exe.dev share show <vm>` reports.
 - Only listed emails get in, even if you share the VM. Local tools on it need a bearer token.
-- Remote agents send two headers: `X-Exedev-Authorization: Bearer <exe.dev VM token>` to pass exe.dev, and `Authorization: Bearer <draugh token>` to act as the agent. Without the second, they act as you.
+
+### Connect remote agents
+
+An exe.dev VM token gets an agent past exe.dev's login. It can also approve agents as you, so keep it private.
+
+```sh
+ssh exe.dev ssh-key generate-api-key --vm=<vm> --label=draugh --exp=365d
+export DRAUGH_URL=https://<vm>.exe.xyz DRAUGH_EXE_DEV_TOKEN=<that token>
+export DRAUGH_TOKEN=$(draugh enroll claude@mac)
+# Meanwhile, in a second terminal with the same DRAUGH_* values:
+draugh auth approve <code> --url "$DRAUGH_URL"
+```
+
+The CLI, Pi extension and Claude Code monitor read all three. The Claude Code plugin asks for them on install. Other MCP clients send `X-Exedev-Authorization: Bearer <exe.dev token>` and `Authorization: Bearer <draugh token>`. Without the Draugh token they act as you.

@@ -111,8 +111,8 @@ const USAGE = `Usage: draugh <command>
   install-hook [--user|--shared]          Add the trace-sync Stop hook to Claude Code settings [--dry-run]
 
 Board commands (board, ls, marks, read, put, ack, watch, wait, upload) talk to a running Draugh when
---url or DRAUGH_URL is set (with --token / DRAUGH_TOKEN), else open the board directly; --board /
-DRAUGH_BOARD picks the board (default main). T3 Code uses a board per thread unless you pick one.`;
+--url or DRAUGH_URL is set (with --token / DRAUGH_TOKEN, plus DRAUGH_EXE_DEV_TOKEN for an exe.dev VM),
+else open the board directly; --board / DRAUGH_BOARD picks the board (default main). T3 Code uses a board per thread unless you pick one.`;
 
 // ── argv ─────────────────────────────────────────────────────────────────────
 
@@ -671,7 +671,7 @@ const envValue = (io: CliIo, key: string): string | undefined => {
 };
 
 /** `--url`, else `DRAUGH_URL`: the running Draugh a remote command talks to. */
-const remoteBase = ({ cli, io }: LocalCtx): string | undefined =>
+const remoteBase = ({ cli, io }: Pick<LocalCtx, "cli" | "io">): string | undefined =>
   (cli.values.get("url") ?? envValue(io, "DRAUGH_URL"))?.replace(/\/+$/, "");
 
 const enroll = async (ctx: LocalCtx): Promise<number> => {
@@ -960,13 +960,34 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
   ["upload", withBoard(upload)],
 ]);
 
+/**
+ * exe.dev's proxy wants its own token on every request to a private VM. It gets a separate header, so `Authorization`
+ * still carries the Draugh token. Only the remote Draugh receives it, and a redirect can't carry it elsewhere.
+ */
+const withExeDevToken = (cli: ParsedCli, io: CliIo): CliIo => {
+  const token = envValue(io, "DRAUGH_EXE_DEV_TOKEN");
+  const base = remoteBase({ cli, io });
+  if (token === undefined || base === undefined) return io;
+  const fetchImpl: typeof fetch = (input, init) => {
+    if (!String(input).startsWith(`${base}/`)) return io.fetchImpl(input, init);
+    const headers = new Headers(init?.headers);
+    headers.set("X-Exedev-Authorization", `Bearer ${token}`);
+    return io.fetchImpl(input, { ...init, headers, redirect: "error" });
+  };
+  return { ...io, fetchImpl };
+};
+
 const dispatch = async (cmd: string, cli: ParsedCli, io: CliIo): Promise<number> => {
   const command = COMMANDS.get(cmd);
   if (command === undefined) {
     io.log(USAGE);
     return cmd === "help" || cmd === "--help" || cmd === "-h" ? 0 : 1;
   }
-  return command({ cli, io, env: decodeDeskEnv(envWithFlags(cli, io.env), PROJECT_ROOT, existsSync) });
+  return command({
+    cli,
+    io: withExeDevToken(cli, io),
+    env: decodeDeskEnv(envWithFlags(cli, io.env), PROJECT_ROOT, existsSync),
+  });
 };
 
 const describeError = (err: unknown): string => {

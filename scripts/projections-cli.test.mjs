@@ -31,6 +31,7 @@ const identity = { tree: "tip", definitionDigest: "def" };
 
 beforeEach(() => {
   vi.stubEnv("DRAUGH_TOKEN", "private");
+  vi.stubEnv("DRAUGH_EXE_DEV_TOKEN", "private");
   vi.stubEnv("DRAUGH_URL", "");
   vi.stubEnv("PROJECTIONS_BIN", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -134,6 +135,7 @@ test.each(["http://localhost:12", "http://[::1]:123", "https://remote.invalid/pr
     expect(options).toMatchObject({ encoding: "utf8", timeout: 30000 });
     expect(options.input.toString()).toBe(JSON.stringify(doc));
     expect(options.env).not.toHaveProperty("DRAUGH_TOKEN");
+    expect(options.env).not.toHaveProperty("DRAUGH_EXE_DEV_TOKEN");
     expect(process.env.DRAUGH_TOKEN).toBe("private");
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({ url }), doc);
   },
@@ -188,6 +190,7 @@ test("uses untrusted stdio, polls the job and verifies the working tree before p
   expect(args).toEqual(["serve", "--stdio", "-C", realpathSync(".")]);
   expect(options.stdio).toEqual(["pipe", "pipe", "inherit"]);
   expect(options.env).not.toHaveProperty("DRAUGH_TOKEN");
+    expect(options.env).not.toHaveProperty("DRAUGH_EXE_DEV_TOKEN");
   expect(child.requests[0]).toEqual({ jsonrpc: "2.0", id: 1, method: "initialize" });
   expect(child.requests.slice(1)).toEqual(
     [

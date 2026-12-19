@@ -24,6 +24,7 @@ CLI, Pi and Claude monitor settings
 | --- | --- | --- |
 | `DRAUGH_URL` | Server origin | CLI uses local storage, others use `http://127.0.0.1:4242` |
 | `DRAUGH_TOKEN` | Bearer token from `draugh enroll` | none (loopback only) |
+| `DRAUGH_EXE_DEV_TOKEN` | [exe.dev VM token](deploying.md#3-exedev-vm) | none |
 | `DRAUGH_BOARD` | Board | `main`, all Boards for monitor |
 
 ## Claude Code plugin
@@ -60,7 +61,7 @@ pi -e /path/to/draugh/extensions/draugh.js       # one run
 pi install /path/to/draugh                        # every run
 ```
 
-It talks to the HTTP API with `DRAUGH_URL`, `DRAUGH_TOKEN`, and `DRAUGH_BOARD`. Two things differ from MCP:
+It talks to the HTTP API with the variables above. Two things differ from MCP:
 
 - **Local files stay out of context.** `draugh_upload_asset` sends an image or video from a path such as
   `@shot.png` straight to `POST /v1/assets`, and `draugh_write_card` takes a `path` in place of `content`.

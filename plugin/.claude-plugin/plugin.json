@@ -22,7 +22,8 @@
       "type": "http",
       "url": "${user_config.draugh_url}/mcp",
       "headers": {
-        "Authorization": "Bearer ${user_config.api_token}"
+        "Authorization": "Bearer ${user_config.api_token}",
+        "X-Exedev-Authorization": "Bearer ${user_config.exe_dev_token}"
       }
     }
   },
@@ -41,6 +42,12 @@
       "type": "string",
       "title": "Draugh token",
       "description": "Bearer token printed by `draugh enroll <name@label> --url <draugh-url>`. Leave blank only for a Draugh on this machine's loopback.",
+      "sensitive": true
+    },
+    "exe_dev_token": {
+      "type": "string",
+      "title": "exe.dev VM token",
+      "description": "Only for a Draugh on a private exe.dev VM: the token that gets past exe.dev's own login. Otherwise leave blank.",
       "sensitive": true
     }
   }
