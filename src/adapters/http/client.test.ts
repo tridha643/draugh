@@ -1,5 +1,7 @@
+import { once } from "node:events";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { PassThrough } from "node:stream";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -19,8 +21,9 @@ import {
   runWorkspace,
 } from "../../../test/fakes.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
-import type { DeskEvent } from "../../domain/api.ts";
+import type { Caller, DeskEvent } from "../../domain/api.ts";
 import { MAX_SSE_FRAME_BYTES } from "../../domain/limits.ts";
+import { runStdioMcp } from "../mcp/server.ts";
 import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./client.ts";
 import { createDeskHttpServer } from "./server.ts";
 
@@ -222,6 +225,36 @@ describe("adapters/http/client forwardMcpLine", () => {
     const listed = JSON.parse((await forward('{"jsonrpc":"2.0","id":1,"method":"tools/list"}')) ?? "null");
     expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toContain("upload_asset");
     expect(await forward('{"jsonrpc":"2.0","method":"notifications/initialized"}')).toBeNull();
+  });
+
+  it("ends a cancelled wait on the server, so the next wait gets the mark", async () => {
+    const { url, workspace } = await serve();
+    const held = async () => (await (await fetch(`${url}/health`)).json()).heldConnections;
+    const input = new PassThrough();
+    const output = new PassThrough();
+    runStdioMcp(forwardMcpLine(options(url)), input, output);
+    const call = (id: number, timeoutSec: number) =>
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "wait_for_feedback", arguments: { timeoutSec } } })}\n`,
+      );
+    const reply = async () => JSON.parse(String((await once(output, "data"))[0]));
+    call(1, 60);
+    while ((await held()) === 0);
+    input.write('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}\n');
+    while ((await held()) === 1);
+    const ana: Caller = { ...humanCaller, instance: iid("ana@mac") };
+    const mark = await workspace.main.createMark(
+      {
+        text: "new",
+        target: { cardId: cid("hero"), x: 0, y: 0, w: 1, h: 1 },
+        anchor: { x: 0, y: 0 },
+        strokes: [],
+        shapes: [],
+      },
+      ana,
+    );
+    call(2, 0);
+    expect(await reply()).toMatchObject({ id: 2, result: { structuredContent: { items: [{ id: mark.id }] } } });
   });
 
   it("turns HTTP and transport failures into JSON-RPC errors for requests only", async () => {

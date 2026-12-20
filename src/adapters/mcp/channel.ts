@@ -74,9 +74,14 @@ const postMcp = (opts: FollowOptions, body: string, signal: AbortSignal | null =
   });
 
 /** Relays one JSON-RPC message to the daemon's `POST /mcp`; `null` when there is nothing to answer. */
-const relay = async (opts: FollowOptions, line: string, id: string | number | null | undefined) => {
+const relay = async (
+  opts: FollowOptions,
+  line: string,
+  id: string | number | null | undefined,
+  signal: AbortSignal | undefined,
+) => {
   try {
-    const res = await postMcp(opts, line);
+    const res = await postMcp(opts, line, signal);
     if (res.ok) return res.status === 202 ? null : await res.text();
     if (id === undefined) return null;
     return JSON.stringify(rpcError(id, -32603, `Draugh rejected the call: ${await failureText(res)}`));
@@ -88,10 +93,10 @@ const relay = async (opts: FollowOptions, line: string, id: string | number | nu
 };
 
 /** `initialize` answers locally with the channel capability; everything else goes to the daemon. */
-export const answerLine = async (opts: ChannelOptions, line: string): Promise<string | null> => {
+export const answerLine = async (opts: ChannelOptions, line: string, signal?: AbortSignal): Promise<string | null> => {
   const request = requestOf(line);
   if (request?.method === "initialize") return JSON.stringify(ok(request.id, channelInitResult(request.params)));
-  return withMcpBoard((body) => relay(opts, body, request?.id), opts.boardId)(line);
+  return withMcpBoard((body) => relay(opts, body, request?.id, signal), opts.boardId)(line);
 };
 
 const getDecoded = async <S extends Schema.Decoder<unknown>>(
@@ -258,7 +263,7 @@ export const followReviews = async (opts: FollowOptions, emit: Emit): Promise<vo
 
 /** Claude Code channel over stdio: a full Draugh MCP server that also pushes submitted reviews as notifications. */
 export const runChannel = async (opts: ChannelOptions): Promise<void> => {
-  serveLines(opts.input, opts.output, (line) => answerLine(opts, line));
+  serveLines(opts.input, opts.output, (line, signal) => answerLine(opts, line, signal));
   await followReviews(opts, (params) => {
     opts.output.write(`${JSON.stringify({ jsonrpc: "2.0", method: CHANNEL_METHOD, params })}\n`);
   });

@@ -18,10 +18,12 @@ const JsonRpcRequestSchema = Schema.Struct({
 });
 
 const InitializeParamsSchema = Schema.Struct({ protocolVersion: Schema.optional(Schema.String) });
+const CancelledParamsSchema = Schema.Struct({ requestId: JsonRpcId });
 const ToolCallParamsSchema = Schema.Struct({ name: Schema.String, arguments: Schema.optional(Schema.Unknown) });
 
 export const decodeJsonRpcRequest = Schema.decodeUnknownOption(JsonRpcRequestSchema);
 const decodeInitParams = Schema.decodeUnknownOption(InitializeParamsSchema);
+const decodeCancelledParams = Schema.decodeUnknownOption(CancelledParamsSchema);
 const decodeToolCallParams = Schema.decodeUnknownOption(ToolCallParamsSchema);
 
 interface JsonRpcError {
@@ -316,6 +318,9 @@ export const handleMcpLineJson = async (
   return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
 };
 
+/** One JSON-RPC line in, its serialized response (or `null` for a notification) out. */
+type McpLineHandler = (line: string, signal?: AbortSignal) => Promise<string | null>;
+
 interface LineReaderState {
   buffer: string;
   bufferBytes: number;
@@ -377,17 +382,28 @@ const consumeLineChunk = (
 
 /**
  * Calls `respond` with each non-empty newline-delimited line of `input`, writing any non-null answer to `output`.
+ * `notifications/cancelled` aborts the request it names, which then gets no answer.
  * Lines exceeding `MAX_STDIO_LINE_BYTES` are discarded cleanly and answered with a structured JSON-RPC `-32600` error.
  */
 export const serveLines = (
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
-  respond: (line: string) => Promise<string | null>,
+  respond: McpLineHandler,
 ): void => {
   const state: LineReaderState = { buffer: "", bufferBytes: 0, discarding: false };
+  const running = new Map<JsonRpcId, AbortController>();
   const onLine = (line: string): void => {
-    void respond(line).then((resp) => {
-      if (resp !== null) output.write(`${resp}\n`);
+    const request = Option.getOrUndefined(Option.flatMap(parseLine(line), decodeJsonRpcRequest));
+    if (request?.method === "notifications/cancelled") {
+      const cancelled = Option.getOrUndefined(decodeCancelledParams(request.params));
+      running.get(cancelled?.requestId)?.abort();
+      return;
+    }
+    const abandoned = new AbortController();
+    if (request?.id !== undefined) running.set(request.id, abandoned);
+    void respond(line, abandoned.signal).then((resp) => {
+      running.delete(request?.id);
+      if (resp !== null && !abandoned.signal.aborted) output.write(`${resp}\n`);
     });
   };
   const onOversized = (): void => {
@@ -396,9 +412,6 @@ export const serveLines = (
   input.setEncoding("utf8");
   input.on("data", (chunk: string) => consumeLineChunk(state, chunk, onLine, onOversized));
 };
-
-/** One JSON-RPC line in, its serialized response (or `null` for a notification) out. */
-type McpLineHandler = (line: string) => Promise<string | null>;
 
 /** Only tools with an optional board selector can inherit the transport's board. */
 const boardTools = new Set(
@@ -443,9 +456,9 @@ export const withMcpBoard = (
 ): McpLineHandler => {
   if (boardId === null || boardId === DEFAULT_BOARD_ID) return handle;
   let ready: Promise<void> | undefined;
-  return async (line) => {
+  return async (line, signal) => {
     const request = scopedRequest(line, boardId);
-    if (request === null) return handle(line);
+    if (request === null) return handle(line, signal);
     try {
       ready ??= prepare?.();
       await ready;
@@ -454,15 +467,15 @@ export const withMcpBoard = (
       const { id } = request;
       return id === undefined ? null : JSON.stringify(rpcError(id, -32603, String(err)));
     }
-    return handle(JSON.stringify(request));
+    return handle(JSON.stringify(request), signal);
   };
 };
 
 /** Answers stdio lines in-process against `workspace` as `caller`. */
 export const localMcpHandler =
   (workspace: WorkspaceHandlers, caller: Caller): McpLineHandler =>
-  (line) =>
-    handleMcpLineJson(line, workspace, caller);
+  (line, signal) =>
+    handleMcpLineJson(line, workspace, caller, signal && { signal });
 
 /** Newline-delimited JSON-RPC over stdio for `draugh mcp`, answered in-process or forwarded to a running Draugh. */
 export const runStdioMcp = (

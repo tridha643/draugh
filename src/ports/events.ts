@@ -12,6 +12,7 @@ export interface EventBusShape {
   readonly replay: (since: number, mode?: "reviews") => Effect.Effect<EventReplay>;
   /** Highest mark `feedbackSeq` already piggybacked to `instance` as `userFeedback[]`. */
   readonly feedbackCursor: (instance: InstanceId) => Effect.Effect<number>;
+  /** Saves in the background, so a cancelled caller is never left between the moved cursor and its reply. */
   readonly advanceFeedbackCursor: (instance: InstanceId, seq: number) => Effect.Effect<void>;
   /** Rejects destinations outside loopback, the tailnet, and the `DESK_WEBHOOK_ALLOWED_HOSTS` allowlist. */
   readonly registerWebhook: (
