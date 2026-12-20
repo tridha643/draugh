@@ -106,15 +106,26 @@ describe("adapters/kyber/store marks and canvas", () => {
     withTempBoard(async (dir) => {
       const store = await openWithCards(dir, ["a", "b", "c"]);
       const edge = { from: cid("a"), to: cid("b") };
-      expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 4 });
-      expect(await run(store.setEdge(edge, true, agent))).toEqual({ edges: [edge], seq: 4 });
+      expect(await run(store.setEdge(edge, true, agent))).toEqual({ changed: true, edges: [edge], seq: 4 });
+      expect(await run(store.setEdge(edge, true, agent))).toEqual({ changed: false, edges: [edge], seq: 4 });
       expect(await run(store.setEdge({ from: cid("a"), to: cid("c") }, false, agent))).toEqual({
+        changed: false,
         edges: [edge],
         seq: 4,
       });
       expect((await run((await open(dir)).snapshot())).edges).toEqual([edge]);
-      expect(await run(store.setEdge(edge, false, agent))).toEqual({ edges: [], seq: 5 });
+      expect(await run(store.setEdge(edge, false, agent))).toEqual({ changed: true, edges: [], seq: 5 });
       expect((await messages(dir)).slice(0, -3)).toEqual(["disconnect a -> b", "connect a -> b"]);
+    }));
+  it("does not announce a missing edge when a different edge was just added", () =>
+    withTempBoard(async (dir) => {
+      await openWithCards(dir, ["a", "b", "c"]);
+      const bus = makeFakeEventBus();
+      const add = connectCards({ from: cid("a"), to: cid("b") }, agentCaller);
+      const remove = connectCards({ from: cid("a"), to: cid("c"), action: "disconnect" }, agentCaller);
+      const results = await race(dir, [add, remove], bus);
+      expect(results.map((r) => r._tag)).toEqual(["Success", "Success"]);
+      expect(bus.log).toMatchObject([{ type: "card.placed", cardId: "b", seq: 4 }]);
     }));
   it("restyles an edge in one commit and persists style, routing, color, and bend", () =>
     withTempBoard(async (dir) => {
@@ -122,9 +133,9 @@ describe("adapters/kyber/store marks and canvas", () => {
       const edge = { from: cid("a"), to: cid("b") };
       await run(store.setEdge(edge, true, agent));
       const styled = { ...edge, style: "sketchy", routing: "elbow", color: "#2f3cff" } as const;
-      expect(await run(store.setEdge(styled, true, agent))).toEqual({ edges: [styled], seq: 5 });
+      expect(await run(store.setEdge(styled, true, agent))).toEqual({ changed: true, edges: [styled], seq: 5 });
       const bent = { ...styled, routing: "curved", bend: { dx: 12, dy: -30 } } as const;
-      expect(await run(store.setEdge(bent, true, human))).toEqual({ edges: [bent], seq: 6 });
+      expect(await run(store.setEdge(bent, true, human))).toEqual({ changed: true, edges: [bent], seq: 6 });
       expect((await run((await open(dir)).snapshot())).edges).toEqual([bent]);
       expect((await messages(dir)).slice(0, -3)).toEqual(["connect a -> b", "connect a -> b", "connect a -> b"]);
     }));

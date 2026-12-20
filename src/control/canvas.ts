@@ -43,14 +43,13 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
     });
   }
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
   const { action, ...edge } = req;
   const { edges, seq } = yield* commitAndPublish(
     store.setEdge,
     [edge, action !== "disconnect", caller.instance],
     "card.placed",
     caller,
-    (r) => (r.seq !== board.seq ? { seq: r.seq, cardId: req.to, markId: null } : null),
+    (r) => (r.changed ? { seq: r.seq, cardId: req.to, markId: null } : null),
   );
   const view: EdgesView = { edges, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;
