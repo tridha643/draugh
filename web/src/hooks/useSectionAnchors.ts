@@ -98,8 +98,11 @@ export function useSectionAnchors(state: BoardStateHandle): SectionAnchorsContro
     (shape: InkShape, card: Card) => {
       if (!supportsSectionAnchor(card)) return;
       const sample = anchorSamplePoint(shape, card.frame);
+      const anchorNow = () => stateRef.current.present().ink.find((s) => s.id === shape.id)?.sectionAnchor;
+      const asked = anchorNow();
       void resolveCardAnchor(card.id, sample).then((resolved) => {
-        if (!resolved?.selector || !resolved.rect) return;
+        // Every move and undo changes the anchor, so this answer may be for a spot the shape has left.
+        if (!resolved?.selector || !resolved.rect || anchorNow() !== asked) return;
         const anchor = buildSectionAnchor(shape, card.frame, {
           selector: resolved.selector,
           textSnippet: resolved.textSnippet,
