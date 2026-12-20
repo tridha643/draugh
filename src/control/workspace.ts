@@ -236,14 +236,29 @@ export const makeWorkspaceHandlers = (
         return scope === null ? Effect.void : Scope.close(scope, Exit.void);
       });
 
-    const summaryWith =
-      (fetchOpen: (id: BoardId) => Effect.Effect<OpenBoard, NotFoundError | InternalError>) => (record: BoardRecord) =>
-        Effect.flatMap(fetchOpen(record.id), (open) =>
-          Effect.map(open.store.snapshot(), (state) => boardSummaryView(record, state)),
-        );
+    const summary = (record: BoardRecord) =>
+      Effect.flatMap(ensureOpen(record.id), (open) =>
+        Effect.map(open.store.snapshot(), (state) => boardSummaryView(record, state)),
+      );
 
-    const summary = summaryWith(ensureOpen);
-    const summaryFast = summaryWith(openOrFetch);
+    /** Leaves out boards that are deleted while the others are read. */
+    const readBoards = (records: ReadonlyArray<BoardRecord>) =>
+      Effect.map(
+        Effect.forEach(
+          records,
+          (board) =>
+            openOrFetch(board.id).pipe(
+              Effect.flatMap((open) => open.store.snapshot()),
+              Effect.map((state) => [{ board, state }]),
+              Effect.catchIf(
+                () => registry.boards.every(({ id }) => id !== board.id),
+                () => Effect.succeed([]),
+              ),
+            ),
+          { concurrency: "unbounded" },
+        ),
+        (found) => found.flat(),
+      );
 
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
       Effect.forEach(ids, (id) => Effect.andThen(closeBoard(id), storage.dropBoard(id)));
@@ -348,7 +363,7 @@ export const makeWorkspaceHandlers = (
       const current = registry;
       return {
         projects: current.projects,
-        boards: yield* Effect.forEach(current.boards, summaryFast),
+        boards: (yield* readBoards(current.boards)).map(({ board, state }) => boardSummaryView(board, state)),
         palette: yield* currentPalette(),
       };
     });
@@ -356,25 +371,15 @@ export const makeWorkspaceHandlers = (
     const feed = Effect.fn(function* (query: FeedQuery, caller: Caller) {
       yield* requireScope(caller, "read");
       const active = registry.boards.filter((board) => !board.settled);
-      const sources = yield* Effect.forEach(active, (board) =>
-        Effect.flatMap(openOrFetch(board.id), (open) =>
-          Effect.map(open.store.snapshot(), (state) => ({ board, state })),
-        ),
-      );
-      return recentFeed(sources, query);
+      return recentFeed(yield* readBoards(active), query);
     });
 
     const assetPolicy = {
       store: Context.get(context, AssetStore),
       budgetBytes: opts.assetBudgetBytes ?? DEFAULT_ASSET_BUDGET_BYTES,
       cardContents: () =>
-        Effect.map(
-          Effect.forEach(
-            registry.boards,
-            (record) => Effect.flatMap(openOrFetch(record.id), (open) => open.store.snapshot()),
-            { concurrency: "unbounded" },
-          ),
-          (states) => states.flatMap((state) => state.cards.map((card) => card.content)),
+        Effect.map(readBoards(registry.boards), (found) =>
+          found.flatMap(({ state }) => state.cards.map((card) => card.content)),
         ),
     };
 
