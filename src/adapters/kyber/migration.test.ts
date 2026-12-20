@@ -284,6 +284,16 @@ it("keeps every agent's feedback cursor when two processes save them on one boar
     await restarted.close();
   }));
 
+it("streams every missed event to a reader more than 1,000 behind", () =>
+  withTempBoard(async (dir) => {
+    await open(dir);
+    const missed = Array.from({ length: 2001 }, (_, i) => makeEvent(i + 2));
+    const rows = missed.map((event) => ({ board: boardKey(dir), seq: event.seq, event: JSON.stringify(event) }));
+    await sql`insert into draugh_events ${sql(rows)}`;
+    const feed = eventLog(sql, dir).subscribe(1);
+    expect(await run(feed.pipe(Stream.take(2001), Stream.runCollect, Effect.timeout(4000)))).toEqual(missed);
+  }));
+
 it("does not re-read the event table during idle Kyber waits", () =>
   withTempBoard(async (dir) => {
     await open(dir);

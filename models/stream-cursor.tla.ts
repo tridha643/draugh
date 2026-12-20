@@ -5,7 +5,7 @@
  * `src/adapters/http/server.ts` sends them without an `id:`. An SSE client reconnects with the last `id:` it saw as
  * `Last-Event-ID`. One frame is one step because the client handles frames in order.
  *
- * Left out: the 1,000-event window (see `event-replay.tla.ts`) and `workspace.updated`, whose seq is always 0.
+ * Left out: the 1,000-event pages (see `event-replay.tla.ts`) and `workspace.updated`, whose seq is always 0.
  */
 const LAST_SEQ = 3;
 
