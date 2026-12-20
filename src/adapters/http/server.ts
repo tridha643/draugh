@@ -37,6 +37,7 @@ import {
   SubmitFeedbackRequest,
   UpdateMarkRequest,
   httpStatusForError,
+  isEphemeralEvent,
   openApiDocument,
   withOrigin,
   type ApiRoute,
@@ -973,12 +974,15 @@ const deleteBoard = async (ctx: AuthedCtx): Promise<void> =>
 const sseFrameCache = new WeakMap<DeskEvent, Buffer>();
 const wsFrameCache = new WeakMap<DeskEvent, Buffer>();
 
-/** `seq: 0` events (`workspace.updated`) carry no `id:` so they never rewind the board's `Last-Event-ID`. */
+/**
+ * Only saved events carry an `id:`. An ephemeral event can overtake the saved event whose `seq` it shares, so it must
+ * never move a client's `Last-Event-ID`. Neither may `workspace.updated`, whose `seq` is 0.
+ */
 export const formatSseFrame = (event: DeskEvent): Buffer => {
   const cached = sseFrameCache.get(event);
   if (cached !== undefined) return cached;
   const frame = Buffer.from(
-    `${event.seq === 0 ? "" : `id: ${event.seq}\n`}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+    `${event.seq === 0 || isEphemeralEvent(event) ? "" : `id: ${event.seq}\n`}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
     "utf8",
   );
   sseFrameCache.set(event, frame);

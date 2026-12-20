@@ -2933,8 +2933,12 @@ describe("adapters/http/server security hardening", () => {
     expect(ws1).toBe(ws2);
     expect(ws1.toString("utf8")).toContain('"seq":7');
 
-    const ephemeral = makeEvent(0, { type: "workspace.updated" });
-    expect(formatSseFrame(ephemeral).toString("utf8")).not.toContain("id: ");
+    const unsaved = [
+      makeEvent(0, { type: "workspace.updated" }),
+      makeEvent(7, { type: "viewport.focus" }),
+      makeEvent(7, { type: "trace.updated" }),
+    ];
+    for (const event of unsaved) expect(formatSseFrame(event).toString("utf8")).toMatch(/^event: /);
   });
 
   it("stops pumping immediately on close without writing late events or calling return twice", async () => {
