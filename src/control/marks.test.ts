@@ -19,6 +19,7 @@ import {
 import type { Caller } from "../domain/api.ts";
 import type { AgentPrimitive, CanvasFrame, CanvasShape, CardRecord, Edge, MarkRecord } from "../domain/board.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
+import { BoardStore } from "../ports/board-store.ts";
 import { EventBus } from "../ports/events.ts";
 import {
   ackMark,
@@ -623,6 +624,17 @@ describe("control/marks waitForFeedback", () => {
 });
 
 describe("control/marks submitFeedback", () => {
+  it("does not notify local listeners for a replay from a store without an event log", async () => {
+    const { git, run, bus } = harness();
+    const receipt = { seq: 7, submittedAt: "2026-01-01T00:00:00.000Z", markIds: [], replayed: true };
+    const send = submitFeedback({ idempotencyKey: "retry", message: "sent" }, humanCaller);
+    const result = await run(
+      send.pipe(Effect.provideService(BoardStore, { ...git.shape, submitMarks: () => Effect.succeed(receipt) })),
+    );
+    expect(result.seq).toBe(7);
+    expect(bus.log).toEqual([]);
+  });
+
   it("batches only unsubmitted open human marks in seq order and stamps submittedAt", async () => {
     const { run, bus, git } = harness({
       marks: [

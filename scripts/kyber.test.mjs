@@ -2,8 +2,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 import { expect, onTestFinished, test } from "vitest";
+import { installKyber, startKyber } from "./kyber.mjs";
 
 const script = readFileSync(new URL("kyber.mjs", import.meta.url), "utf8");
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
@@ -29,14 +31,12 @@ function machine() {
     install(folder) {
       const root = join(dir, folder);
       const config = join(root, "data", "kyber.url");
-      mkdirSync(join(root, "scripts"), { recursive: true });
-      mkdirSync(join(root, "data"));
-      writeFileSync(join(root, "scripts", "kyber.mjs"), script.replaceAll("draugh-kyber", name));
+
       return {
         config,
         async start() {
-          execFileSync(process.execPath, [join(root, "scripts", "kyber.mjs")], { stdio: "pipe" });
-          const url = readFileSync(config, "utf8").trim();
+          const url = await installKyber(pathToFileURL(join(root, "data") + "/"), name);
+          expect(readFileSync(config, "utf8")).toBe(url + "\n");
           const sql = postgres(url, { connect_timeout: 5 });
           try {
             await sql`select 1`;
@@ -70,6 +70,7 @@ test("an install from before the volume kept its password stays as it was", { ti
   const { install, createEarlierContainer, removeContainer, forgetPassword } = machine();
   const earlier = install("earlier");
   const url = createEarlierContainer("earlier-password");
+  mkdirSync(join(earlier.config, ".."), { recursive: true });
   writeFileSync(earlier.config, url + "\n");
   expect(await earlier.start()).toBe(url);
   removeContainer();
@@ -80,4 +81,16 @@ test("an install from before the volume kept its password stays as it was", { ti
   forgetPassword();
   removeContainer();
   await install("replacement").start();
+});
+
+test("temporary databases use the container credentials without persisting them", async () => {
+  const db = await startKyber(true);
+  onTestFinished(db.stop);
+  const sql = postgres(db.url, { connect_timeout: 5 });
+  try {
+    const [row] = await sql`select pg_stat_file('/var/lib/postgresql/draugh.password', true) is null as temporary`;
+    expect(row.temporary).toBe(true);
+  } finally {
+    await sql.end();
+  }
 });

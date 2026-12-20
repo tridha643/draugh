@@ -257,10 +257,10 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
   const snapshot = () =>
     query(async () => {
       const prior = cached;
-      const { seq, head } = prior ?? { seq: -1, head: null };
+      const { seq, head } = prior ?? { seq: null, head: null };
       const [row] = await sql<
         { head: string | null; state: string | null }[]
-      >`select head,case when seq != ${seq} or head is distinct from ${head} then state end as state from draugh_boards where board=${key}`;
+      >`select head,case when seq is distinct from ${seq} or head is distinct from ${head} then state end as state from draugh_boards where board=${key}`;
       if (!row) throw new Error("Board deleted");
       if (row.state === null && prior) return prior;
       const state = decodeBoardFile(row.state);

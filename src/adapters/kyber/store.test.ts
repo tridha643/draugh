@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { boardKey } from "./database.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ import { baseVersionOf, type BaseVersion, type Edge } from "../../domain/board.t
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
 import { isValidSha, makeBoardStore } from "./store.ts";
 import { parseCatFileBatch } from "./import.ts";
-import { putIdempotencyEntry } from "./records.ts";
+import { decodeRetries, putIdempotencyEntry } from "./records.ts";
 
 describe("adapters/kyber/store", () => {
   it("uses no Git or loose files and leaves earlier configuration intact", () =>
@@ -264,9 +265,16 @@ describe("adapters/kyber/store", () => {
       const fork = forkCard({ sourceId: cid("a"), idempotencyKey: "fork" }, agentCaller);
       const revert = revertCard({ cardId: cid("a"), targetSha: first.sha, idempotencyKey: "revert" }, agentCaller);
       const saved = [await on(write), await on(fork), await on(revert)];
+      const [row] = await sql<{ retries: string }[]>`select retries from draugh_boards where board=${boardKey(dir)}`;
+      const fingerprint = createHash("sha256")
+        .update(JSON.stringify(["fork", { sourceId: "a", idempotencyKey: "fork" }]))
+        .digest("hex");
+      expect(Object.values(decodeRetries(row!.retries)).map((r) => r.fingerprint)).toContain(fingerprint);
       await on(edit("<main>v3</main>", first.baseVersion, "later", "Renamed"));
       expect([await on(write), await on(fork), await on(revert)]).toEqual(saved);
       await on(deleteCard(cid("a"), humanCaller));
+      const missing = forkCard({ sourceId: cid("a"), idempotencyKey: "fresh" }, agentCaller);
+      expect(await on(Effect.flip(missing))).toMatchObject({ _tag: "NotFoundError" });
       expect([await on(write), await on(fork), await on(revert)]).toEqual(saved);
       expect((await run(store.snapshot())).cards.map((card) => card.id)).toEqual([saved[1]!.id]);
     }));
@@ -297,9 +305,19 @@ describe("adapters/kyber/store", () => {
       expect(placed?.frame).toEqual({ x: 40, y: 0, w: 640, h: 400, zIndex: 3, heightMode: "auto" });
       expect((await run(store.snapshot())).edges).toEqual([{ from: "notes", to: "welcome" }]);
 
+      const cycle = { from: cid("welcome"), to: cid("notes") };
+      expect(await errorOf(store.placeCard(cid("notes"), { edges: [cycle] }, human))).toMatchObject({
+        _tag: "BadRequestError",
+      });
+
       const styled = { from: cid("notes"), to: cid("welcome"), style: "sketchy", bend: { dx: 5, dy: 6 } } as const;
       await run(store.placeCard(cid("welcome"), { edges: [styled] }, human));
       expect((await run(store.snapshot())).edges).toEqual([styled]);
+
+      await run(store.commitCard(input({ id: cid("third"), idempotencyKey: "k3" })));
+      const replacement = { from: cid("third"), to: cid("welcome") };
+      await run(store.placeCard(cid("welcome"), { edges: [replacement] }, human));
+      expect((await run(store.snapshot())).edges).toEqual([replacement]);
 
       await run(store.placeCard(cid("welcome"), { edges: [] }, human));
       expect((await run(store.snapshot())).edges).toEqual([]);
