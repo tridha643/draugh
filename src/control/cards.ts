@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Random, Schema } from "effect";
 import type {
   BoardSnapshotQuery,
   Caller,
@@ -227,29 +227,32 @@ export const deleteCard = Effect.fn(function* (id: CardId, caller: Caller) {
   return { deleted, seq };
 });
 
-/** Connection check: creates the `welcome` card once, then reuses it on every later call. */
-export const sendTestCard = Effect.fn(function* (caller: Caller) {
-  yield* requireScope(caller, "write");
-  const store = yield* BoardStore;
-  const existing = yield* store.getCard(WELCOME_CARD_ID);
-  if (existing !== null) return cardWriteView(existing, yield* drainUserFeedback(caller));
-  return yield* commitWritten(
-    {
-      id: WELCOME_CARD_ID,
-      kind: "html",
-      title: "Welcome",
-      content: WELCOME_CARD_HTML,
-      baseVersion: null,
-      frame: undefined,
-      placement: autoPlacement(undefined, resolveFrame("html", WELCOME_CARD_HTML, undefined)),
-      edges: undefined,
-      message: "send test card",
-      author: caller.instance,
-      idempotencyKey: WELCOME_CARD_ID,
-    },
-    caller,
-  );
-});
+/** Connection check: returns the `welcome` card, or creates it. Looks again if another agent created it first. */
+export const sendTestCard = Effect.fn(
+  function* (caller: Caller) {
+    yield* requireScope(caller, "write");
+    const store = yield* BoardStore;
+    const existing = yield* store.getCard(WELCOME_CARD_ID);
+    if (existing !== null) return cardWriteView(existing, yield* drainUserFeedback(caller));
+    return yield* commitWritten(
+      {
+        id: WELCOME_CARD_ID,
+        kind: "html",
+        title: "Welcome",
+        content: WELCOME_CARD_HTML,
+        baseVersion: null,
+        frame: undefined,
+        placement: autoPlacement(undefined, resolveFrame("html", WELCOME_CARD_HTML, undefined)),
+        edges: undefined,
+        message: "send test card",
+        author: caller.instance,
+        idempotencyKey: `${WELCOME_CARD_ID}/${yield* Random.nextInt}`,
+      },
+      caller,
+    );
+  },
+  Effect.retry({ while: (error) => error._tag === "ConflictError" }),
+);
 
 export const setPalette = Effect.fn(function* (req: typeof SetPaletteRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "change the palette");

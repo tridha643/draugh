@@ -5,7 +5,7 @@ import { BoardStore, type BoardStoreShape, type MarkUpdate } from "../../ports/b
 import type { EventBus } from "../../ports/events.ts";
 import { annotateBoard } from "../../control/annotate.ts";
 import { connectCards, drawCanvas, mutateCanvas } from "../../control/canvas.ts";
-import { deleteCard, placeCard, writeCard } from "../../control/cards.ts";
+import { deleteCard, placeCard, sendTestCard, writeCard } from "../../control/cards.ts";
 import type { SubmitFeedbackRequest } from "../../domain/api.ts";
 import { baseVersionOf, validateTreeEdgeAdditions } from "../../domain/board.ts";
 import { NotFoundError } from "../../ports/errors.ts";
@@ -366,6 +366,19 @@ describe("adapters/kyber/store marks and canvas", () => {
         { markIds: [], marks: [], cardId: null, message: "Also, shorter" },
       ]);
       expect((await run(store.snapshot())).seq).toBe(3);
+    }));
+
+  it("always leaves the welcome card on the board after a connection check", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const claude = { ...agentCaller, instance: iid("claude@mac") };
+      const welcome = Exit.succeed(expect.objectContaining({ id: "welcome", rev: 1 }));
+      const checks = [sendTestCard(agentCaller), sendTestCard(claude)];
+      expect(await race(dir, checks)).toEqual([welcome, welcome]);
+      await run(store.deleteCard(cid("welcome"), human));
+      expect(await race(dir, checks)).toEqual([welcome, welcome]);
+      expect(await run(store.getCard(cid("welcome")))).toMatchObject({ author: agent });
+      expect(await messages(dir)).toEqual(["send test card", "delete welcome", "send test card"]);
     }));
 
   it("stamps submittedAt on selected marks in one transaction and reloads cleanly", () =>
