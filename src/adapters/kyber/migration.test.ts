@@ -112,7 +112,7 @@ it("imports a Git board once, keeps historical links, replays old requests and c
       await run(
         store.revertCard({ targetSha: last.sha, cardId: cid("welcome"), author: agent, idempotencyKey: "undo" }),
       ),
-    ).toMatchObject({ seq: 5, rev: 2, content: "🌎\n" });
+    ).toMatchObject({ seq: 5, rev: 4, content: "🌎\n" });
     expect(JSON.parse(readFileSync(join(dir, "board.json"), "utf8")).seq).toBe(3);
   }));
 

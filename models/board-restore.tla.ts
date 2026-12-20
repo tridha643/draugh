@@ -1,8 +1,8 @@
 /**
  * Models an agent following a card with `board_snapshot`'s `since` while others revise it and a human restores an
  * older snapshot (`sinceFilter` in `src/control/cards.ts`, `restoreBoard` in `src/adapters/kyber/store.ts`). Each
- * write is one transaction, and a snapshot is one query. A restore moves the board's seq forward but puts back the
- * old card record whole, with its old seq and revision number.
+ * write is one transaction, and a snapshot is one query. A restore puts back the old card under the board's new
+ * seq and the card's next revision number, unless the card hasn't changed since.
  *
  * Left out: deletes, which `since` never reports, and marks, which a restore puts back the same way.
  */
@@ -33,7 +33,10 @@ export const restoreBoard = (index: 0 | 1) => {
   const target = history[index];
   if (target === undefined || seq === 5) return;
   seq += 1;
-  card = target;
+  if (card.seq !== target.seq) {
+    card = { content: target.content, seq, rev: Math.max(...labels) + 1 };
+    labels = [...labels, card.rev];
+  }
   history = [...history, card];
 };
 

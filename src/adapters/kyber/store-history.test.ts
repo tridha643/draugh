@@ -1,5 +1,6 @@
 import { boardKey } from "./database.ts";
 import { describe, expect, it } from "vitest";
+import type { CardId } from "../../domain/board.ts";
 import { cid, mid } from "../../../test/fakes.ts";
 import {
   agent,
@@ -7,6 +8,7 @@ import {
   withTempBoard,
   run,
   open,
+  openWithCards,
   messages,
   sql,
   input,
@@ -139,6 +141,39 @@ describe("adapters/kyber/store history", () => {
       expect(await run(store.restoreBoard(before, human))).toMatchObject({ seq: 7, restoredFrom: before });
       expect((await run(store.snapshot())).cards.map((c) => c.id).toSorted()).toEqual(["other", "welcome"]);
     }));
+  it("counts each card that a restore changes as a new revision", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["same", "edited", "deleted"]);
+      const head = async () => (await run(store.snapshot())).head!;
+      const edit = async (id: CardId) => {
+        const { baseVersion } = (await run(store.getCard(id)))!;
+        await run(store.commitCard(input({ id, content: "v2", baseVersion, idempotencyKey: `edit ${id}` })));
+        return head();
+      };
+      const restore = async (sha: string) => {
+        await run(store.restoreBoard(sha, human));
+        const { cards } = await run(store.snapshot());
+        return cards.map((card) => [card.id, card.content.includes("v1") ? "v1" : "v2", card.seq, card.rev]);
+      };
+      const first = await head();
+      await edit(cid("deleted"));
+      const edited = await edit(cid("edited"));
+      await run(store.deleteCard(cid("deleted"), human));
+      expect(await restore(first)).toEqual([
+        ["same", "v1", 1, 1],
+        ["edited", "v1", 7, 3],
+        ["deleted", "v1", 7, 3],
+      ]);
+      const second = await restore(edited);
+      expect(second.toSorted()).toEqual([
+        ["deleted", "v2", 8, 4],
+        ["edited", "v2", 8, 4],
+        ["same", "v1", 1, 1],
+      ]);
+      const undone = await head();
+      await run(store.deleteCard(cid("deleted"), human));
+      expect(await restore(undone)).toContainEqual(["deleted", "v2", 10, 5]);
+    }));
   it("restores nothing for unknown, unreachable, or pre-history SHAs and fails on a corrupt board.json", () =>
     withTempBoard((emptyDir) =>
       withTempBoard(async (dir) => {
@@ -179,6 +214,6 @@ describe("adapters/kyber/store history", () => {
       expect(await run(store.contentAt(v1.id, first))).toBeNull();
       expect(await run(store.history(v1.id, 10))).toMatchObject([{ rev: 3 }]);
       await run(store.restoreBoard(first, human));
-      expect(await run(store.getCard(v1.id))).toEqual(v1);
+      expect(await run(store.getCard(v1.id))).toEqual({ ...v1, seq: 4, rev: 4 });
     }));
 });

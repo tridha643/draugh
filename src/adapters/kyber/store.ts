@@ -163,6 +163,18 @@ const checkIncoming = (edges: ReadonlyArray<Edge>, id: CardId, next: ReadonlyArr
     next,
   );
 
+/** Gives each card that a restore changes a new `seq` and `rev`, as any other write would. */
+const restoredCards = async ({ tx, key, board, seq }: Mutation, cards: ReadonlyArray<StoredCard>) => {
+  const rows = await tx<{ card: string; rev: number }[]>`
+    select card,max(rev) rev from draugh_history where board=${key} and card is not null group by card`;
+  const newest = new Map(rows.map((row) => [row.card, row.rev]));
+  return cards.map((card) => {
+    const current = findCard(board, card.id);
+    if (current?.seq === card.seq) return card;
+    return { ...card, seq, rev: Math.max(card.rev, current?.rev ?? 0, newest.get(card.id) ?? 0) + 1 };
+  });
+};
+
 const withoutSent = ({ marks }: BoardFile, ids: ReadonlyArray<MarkRecord["id"]>) =>
   ids.filter((id) => !marks.some((m) => m.id === id && m.submittedAt));
 
@@ -380,13 +392,15 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         where board=${key} and author is not null order by ordinal desc limit ${limit}`,
       ),
     restoreBoard: (target, author, eventOf) =>
-      mutate(async ({ tx, board, seq, commit }) => {
+      mutate(async (m) => {
+        const { tx, board, seq, commit } = m;
         const prior = await revisionAt(tx, key, target);
         if (!prior) return null;
         await loadCards(tx, key, prior.board.cards);
         const sha = await commit(
           {
             ...prior.board,
+            cards: await restoredCards(m, prior.board.cards),
             canvasShapes: prior.board.canvasShapes ?? [],
             canvasFrames: prior.board.canvasFrames ?? [],
             agentPrimitives: prior.board.agentPrimitives ?? [],
