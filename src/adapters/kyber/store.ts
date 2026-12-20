@@ -243,7 +243,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         const mutation = transaction(tx, key, row);
         const value = await fn(mutation);
         if (eventOf && !refused(value)) {
-          const event = eventOf(value);
+          const event = eventOf(value, mutation.seq);
           if (event && event.seq === mutation.seq)
             await tx`insert into draugh_events(board,seq,event) values(${key},${event.seq},${JSON.stringify(event)})`;
         }

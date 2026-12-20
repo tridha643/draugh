@@ -220,6 +220,33 @@ describe("adapters/kyber/store", () => {
       );
       expect(overlapping).toEqual([]);
     }));
+  it("announces each commit once when requests arrive twice together", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a"]);
+      const first = (await run(store.history(cid("a"), 1)))![0]!;
+      const write = writeCard(
+        cid("a"),
+        { kind: "html", content: "edited", baseVersion: first.baseVersion, idempotencyKey: "edit" },
+        agentCaller,
+      );
+      const fork = forkCard({ sourceId: cid("a"), idempotencyKey: "fork" }, agentCaller);
+      const revert = revertCard({ cardId: cid("a"), targetSha: first.sha, idempotencyKey: "revert" }, agentCaller);
+      const ingest = ingestXPosts(
+        { refs: ["111"], idempotencyKey: "x" },
+        { ...agentCaller, scopes: new Set(["ingest"]) },
+      ).pipe(
+        Effect.provide(makeFakeHydrator([makeXPostSnapshot("111")]).layer),
+        Effect.provide(makeFakeCapture().layer),
+      );
+      const bus = makeFakeEventBus();
+      const results = await race<unknown, unknown>(
+        dir,
+        [write, write, fork, fork, revert, revert, ingest, ingest],
+        bus,
+      );
+      expect(results.map((r) => r._tag)).toEqual(Array(8).fill("Success"));
+      expect(bus.log.map((e) => e.seq).sort()).toEqual([2, 3, 4, 5]);
+    }));
   it("replays a write, fork, and revert after the cards they read changed or went away", () =>
     withTempBoard(async (dir) => {
       const store = await openWithCards(dir, ["a"]);

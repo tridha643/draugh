@@ -2,8 +2,7 @@
  * Models one X post ingest whose client sends it twice with one idempotency key (`commitPost` in
  * `src/control/ingest.ts`). The server screenshots the post, reads the card, then commits in a later transaction, so a
  * send is two steps. The saved body holds the screenshot only when the capture worked. The stored key remembers the
- * request, not the body, so a second send gets the first card. The event goes out after every commit call that
- * succeeds.
+ * request, not the body, so a second send gets the first card. Only the transaction that saves the card publishes an event.
  *
  * Left out: several posts per call, which commit one at a time under one key each, and edits to the post on X.
  */
@@ -28,8 +27,8 @@ export const commitPost = (send: Send) => {
   const body = reads[send];
   if (body === null) return;
   reads = { ...reads, [send]: null };
-  events += 1;
   if (isKeyStored) return;
+  events += 1;
   card = body;
   isKeyStored = true;
   commits += 1;
