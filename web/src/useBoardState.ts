@@ -749,7 +749,6 @@ export function useBoardState(
       const submitted = new Set(result.markIds);
       const stamp = (b: Board): Board => ({
         ...b,
-        seq: Math.max(b.seq, result.seq),
         marks: b.marks.map((m) => (submitted.has(m.id) ? { ...m, submittedAt: result.submittedAt } : m)),
       });
       setHistory(rebase(historyRef.current, stamp));

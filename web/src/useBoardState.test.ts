@@ -64,11 +64,11 @@ function liveServer(...ids: string[]) {
   let seq = 1;
   let cards = ids.map((id) => ({ id, title: id, kind: "html", rev: 1, frame: { x: 0, y: 0, w: 480, h: 380 } }));
   let held: Promise<void> | null = null;
-  let emit = (_type: string, _cardId: string): void => undefined;
+  let emit = (_type: string, _cardId: string, _seq?: number): void => undefined;
   vi.stubGlobal("EventSource", class {
     onmessage: ((message: { type: string; data: string; lastEventId: string }) => void) | null = null;
     constructor() {
-      emit = (type, cardId) => this.onmessage?.({ type, data: JSON.stringify({ seq, type, cardId }), lastEventId: String(seq) });
+      emit = (type, cardId, at = seq) => this.onmessage?.({ type, data: JSON.stringify({ seq: at, type, cardId }), lastEventId: String(at) });
     }
     addEventListener(): void {}
     close(): void {}
@@ -80,6 +80,7 @@ function liveServer(...ids: string[]) {
       cards = cards.map((c) => (url.includes(`/${c.id}/`) ? { ...c, frame: { ...c.frame, ...frame } } : c));
       return Response.json({ seq });
     }
+    if (url === "/v1/feedback/submit") return Response.json({ seq: ++seq, submittedAt: "2026-12-09T10:00:00.000Z", markIds: ["m1"] });
     const snapshot = { cards, seq };
     await held;
     return Response.json(snapshot);
@@ -102,6 +103,12 @@ function liveServer(...ids: string[]) {
       };
     },
     echo: (id: string) => emit("card.placed", id),
+    /** An agent adds a card now; its event arrives when the returned function is called. */
+    addsCard(id: string): () => void {
+      const written = ++seq;
+      cards = [...cards, { ...cards[0]!, id }];
+      return () => emit("card.written", id, written);
+    },
   };
 }
 
@@ -313,6 +320,16 @@ describe("per-note Send on a note the server does not hold yet", () => {
 });
 
 describe("batch Send to agent", () => {
+  it("shows a card an agent wrote just before, even when the reply arrives first", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    const eventArrives = server.addsCard("b");
+    expect(await now().submitFeedback()).toBeTruthy();
+    eventArrives();
+    await settle();
+    expect(now().present().cards.map((c) => c.id)).toEqual(["a", "b"]);
+  });
+
   it("keeps edits made while the submit response is pending distinct from the text sent", async () => {
     const server = fakeServer();
     const board = await mountBoard();
