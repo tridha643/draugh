@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import type { AnnotateRequest, AnnotationTarget, CanvasFrameInput, CanvasShapeInput, Caller } from "../domain/api.ts";
-import type { BoardState, CardRecord } from "../domain/board.ts";
 import { freshId, textExtent, type Bounds, type Size } from "../domain/canvas.ts";
 import {
   grownBounds,
@@ -10,13 +9,13 @@ import {
   refBounds,
   SIDE_PORT,
   unionBounds,
+  type Scene,
   type Side,
 } from "../domain/placement.ts";
 import type { AnnotationView } from "../domain/views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
-import { BoardStore } from "../ports/board-store.ts";
-import { mutateCanvas } from "./canvas.ts";
-import { requireScope } from "./feedback.ts";
+import { commitCanvas, editCanvas } from "./canvas.ts";
+import { drainUserFeedback, requireScope } from "./feedback.ts";
 
 const LABEL_SIZE = 16;
 const BOX_PAD = 12;
@@ -45,14 +44,16 @@ interface Pointee {
   readonly parts: ReadonlyArray<PlannedShape>;
 }
 
-const findCard = (board: BoardState, section: Section): Effect.Effect<CardRecord, NotFoundError> => {
+type PlacedCard = Scene["cards"][number];
+
+const findCard = (board: Scene, section: Section): Effect.Effect<PlacedCard, NotFoundError> => {
   const card = board.cards.find((c) => c.id === section.cardId);
   return card === undefined
     ? Effect.fail(new NotFoundError({ message: `card ${section.cardId} not found` }))
     : Effect.succeed(card);
 };
 
-const objectBounds = (board: BoardState, ref: ObjectRef): Effect.Effect<Bounds, NotFoundError> => {
+const objectBounds = (board: Scene, ref: ObjectRef): Effect.Effect<Bounds, NotFoundError> => {
   const bounds = refBounds(board, ref);
   return bounds === null
     ? Effect.fail(new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board` }))
@@ -65,7 +66,7 @@ const objectBounds = (board: BoardState, ref: ObjectRef): Effect.Effect<Bounds, 
  */
 const sectionShape = (
   id: string,
-  card: CardRecord,
+  card: PlacedCard,
   section: Section,
   padding: number,
   kind: "rect" | "ellipse",
@@ -88,7 +89,7 @@ const sectionShape = (
   },
 });
 
-const pointee = Effect.fn(function* (board: BoardState, target: AnnotationTarget, sectionId: string) {
+const pointee = Effect.fn(function* (board: Scene, target: AnnotationTarget, sectionId: string) {
   if (target.kind !== "section") {
     const found: Pointee = {
       bounds: yield* objectBounds(board, target),
@@ -109,7 +110,7 @@ const pointee = Effect.fn(function* (board: BoardState, target: AnnotationTarget
 const isPartOf = (id: string, base: string): boolean => id === base || id.startsWith(`${base}-`);
 
 /** Obstacles a re-laid annotation avoids, without its own previous parts. */
-const obstaclesFor = (board: BoardState, base: string) =>
+const obstaclesFor = (board: Scene, base: string) =>
   placementObstacles({ ...board, canvasShapes: board.canvasShapes.filter((s) => !isPartOf(s.id, base)) });
 
 const textShape = (id: string, x: number, top: number, text: string): PlannedShape => ({
@@ -133,7 +134,7 @@ const boxShape = (id: string, kind: "rect" | "ellipse", b: Bounds): PlannedShape
 const padded = (size: Size, pad: number): Size => ({ w: size.w + pad * 2, h: size.h + pad * 2 });
 
 /** Text beside the target (boxed for `style: "box"`) and a sketchy arrow bound from it to the target's facing port. */
-const planCallout = Effect.fn(function* (board: BoardState, req: Callout, base: string) {
+const planCallout = Effect.fn(function* (board: Scene, req: Callout, base: string) {
   const target = yield* pointee(board, req.target, `${base}-section`);
   const inset = req.style === "box" ? BOX_PAD : 0;
   const size = padded(textExtent(req.text, LABEL_SIZE), inset);
@@ -169,7 +170,7 @@ const requireLoneSection = (req: Highlight): Effect.Effect<void, BadRequestError
   return Effect.void;
 };
 
-const planSectionHighlight = Effect.fn(function* (board: BoardState, req: Highlight, section: Section, base: string) {
+const planSectionHighlight = Effect.fn(function* (board: Scene, req: Highlight, section: Section, base: string) {
   yield* requireLoneSection(req);
   const card = yield* findCard(board, section);
   const kind = req.shape === "ellipse" ? "ellipse" : "rect";
@@ -187,7 +188,7 @@ const requireObjects = (
 };
 
 /** A padded box, ellipse (with an optional title above it), or titled grouping frame around every target. */
-const planObjectHighlight = Effect.fn(function* (board: BoardState, req: Highlight, base: string) {
+const planObjectHighlight = Effect.fn(function* (board: Scene, req: Highlight, base: string) {
   const refs = yield* requireObjects(req.targets);
   const bounds = yield* Effect.forEach(refs, (ref) => objectBounds(board, ref));
   const box = grownBounds(unionBounds(bounds), req.padding ?? DEFAULT_PADDING);
@@ -201,15 +202,22 @@ const planObjectHighlight = Effect.fn(function* (board: BoardState, req: Highlig
   return plan;
 });
 
-const planHighlight = (board: BoardState, req: Highlight, base: string) => {
+const planHighlight = (board: Scene, req: Highlight, base: string) => {
   const [first] = req.targets;
   return first?.kind === "section"
     ? planSectionHighlight(board, req, first, base)
     : planObjectHighlight(board, req, base);
 };
 
-const takenIds = (board: BoardState): ReadonlySet<string> =>
+const takenIds = (board: Scene): ReadonlySet<string> =>
   new Set([...board.canvasShapes.map((s) => s.id), ...board.canvasFrames.map((f) => f.id)]);
+
+const annotate = Effect.fn(function* (board: Scene, req: AnnotateRequest, caller: Caller) {
+  const base = req.id ?? freshId("an-", takenIds(board));
+  const plan = req.kind === "callout" ? yield* planCallout(board, req, base) : yield* planHighlight(board, req, base);
+  const edit = yield* editCanvas(board, { upsertShapes: plan.shapes, upsertFrames: plan.frames }, caller);
+  return { ...edit, base, plan };
+});
 
 /**
  * Lays out one callout or highlight from the board's current bounds and commits it as a `mutate_canvas` edit, so
@@ -217,13 +225,18 @@ const takenIds = (board: BoardState): ReadonlySet<string> =>
  */
 export const annotateBoard = Effect.fn(function* (req: AnnotateRequest, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* BoardStore;
-  const board = yield* store.snapshot();
-  const base = req.id ?? freshId("an-", takenIds(board));
-  const plan = req.kind === "callout" ? yield* planCallout(board, req, base) : yield* planHighlight(board, req, base);
-  const view = yield* mutateCanvas({ upsertShapes: plan.shapes, upsertFrames: plan.frames }, caller);
+  const {
+    canvasShapes: ink,
+    canvasFrames: frames,
+    seq,
+    base,
+    plan,
+  } = yield* commitCanvas((latest) => annotate(latest, req, caller), "canvas", caller);
   const out: AnnotationView = {
-    ...view,
+    ink,
+    frames,
+    seq,
+    userFeedback: yield* drainUserFeedback(caller),
     annotation: {
       id: base,
       kind: req.kind,

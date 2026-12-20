@@ -3,9 +3,24 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { BoardStore, type BoardStoreShape, type MarkUpdate } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
+import { annotateBoard } from "../../control/annotate.ts";
+import { drawCanvas, mutateCanvas } from "../../control/canvas.ts";
+import { NotFoundError } from "../../ports/errors.ts";
 import { ackMark, resolveMark, submitFeedback, updateMark } from "../../control/marks.ts";
 import { agentCaller, cid, iid, mid, makeMark, makeFakeEventBus, humanCaller } from "../../../test/fakes.ts";
-import { agent, human, withTempBoard, run, open, messages, sql, input, markDraft } from "../../../test/board-store.ts";
+import {
+  agent,
+  human,
+  withTempBoard,
+  run,
+  open,
+  messages,
+  sql,
+  input,
+  markDraft,
+  race,
+  errorOf,
+} from "../../../test/board-store.ts";
 import { makeBoardStore } from "./store.ts";
 
 describe("adapters/kyber/store marks and canvas", () => {
@@ -123,10 +138,40 @@ describe("adapters/kyber/store marks and canvas", () => {
         color: "#2f3cff",
         author: agent,
       } as const;
-      expect(await run(store.setAgentPrimitives([rect], agent))).toBe(1);
+      const draw = store.updateCanvas(() => Effect.succeed({ agentPrimitives: [rect] }), "canvas draw", agent);
+      expect(await run(draw)).toEqual({ agentPrimitives: [rect], seq: 1 });
       expect((await run(store.snapshot())).agentPrimitives).toEqual([rect]);
       expect((await run((await open(dir)).snapshot())).agentPrimitives).toEqual([rect]);
       expect(await messages(dir)).toEqual(["canvas draw"]);
+    }));
+  it("keeps every agent's drawing when they edit the canvas together", () =>
+    withTempBoard(async (dir) => {
+      const rect = { kind: "rect", x1: 0, y1: 0, x2: 9, y2: 9 } as const;
+      const primitive = { kind: "rect", x: 0, y: 0, w: 9, h: 9 } as const;
+      const store = await open(dir);
+      await run(store.commitCard(input()));
+      const highlight = annotateBoard({ kind: "highlight", targets: [{ kind: "card", id: "welcome" }] }, agentCaller);
+      const results = await race<unknown, unknown>(dir, [
+        mutateCanvas({ upsertShapes: [{ id: "left", ...rect }] }, agentCaller),
+        mutateCanvas({ upsertShapes: [{ id: "right", ...rect }] }, agentCaller),
+        highlight,
+        highlight,
+        drawCanvas({ primitives: [{ id: "top", ...primitive }] }, agentCaller),
+        drawCanvas({ primitives: [{ id: "bottom", ...primitive }] }, agentCaller),
+      ]);
+      expect(results.map((result) => result._tag)).toEqual(Array.from(results, () => "Success"));
+      const board = await run(store.snapshot());
+      const ids = board.canvasShapes.map((shape) => shape.id);
+      expect(ids).toEqual(expect.arrayContaining(["left", "right"]));
+      expect(ids.filter((id) => id.startsWith("an-"))).toHaveLength(2);
+      expect(board.agentPrimitives.map((p) => p.id).toSorted()).toEqual(["bottom", "top"]);
+    }));
+  it("saves nothing when a canvas edit fails", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const error = new NotFoundError({ message: "shape s1 not found" });
+      expect(await errorOf(store.updateCanvas(() => Effect.fail(error), "canvas", agent))).toBe(error);
+      expect((await run(store.snapshot())).seq).toBe(0);
     }));
   it("stores human canvas shapes and frames in Postgres and defaults to none for older boards", () =>
     withTempBoard(async (dir) => {

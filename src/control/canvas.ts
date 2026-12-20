@@ -17,6 +17,7 @@ import {
   type CardId,
 } from "../domain/board.ts";
 import { arrangeCanvas, validateParents } from "./canvas-structure.ts";
+import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
 import { followBindings } from "../domain/canvas.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
@@ -29,7 +30,7 @@ import {
 } from "../domain/views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
-import { BoardStore } from "../ports/board-store.ts";
+import { BoardStore, type CanvasEdit } from "../ports/board-store.ts";
 import { editFrames, editShapes } from "./canvas-edit.ts";
 import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
@@ -69,6 +70,22 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
   return view;
 });
 
+/** Commits `change` to the latest canvas and broadcasts it as `canvas.updated`. */
+export const commitCanvas = Effect.fn(function* <A extends CanvasEdit>(
+  change: (latest: Scene) => Effect.Effect<A, BadRequestError | NotFoundError>,
+  message: string,
+  caller: Caller,
+) {
+  const store = yield* BoardStore;
+  return yield* commitAndPublish(
+    store.updateCanvas<A>,
+    [change, message, caller.instance],
+    "canvas.updated",
+    caller,
+    ({ seq }) => ({ seq, cardId: null, markId: null }),
+  );
+});
+
 const toPrimitive = (input: AgentPrimitiveInput, id: string, caller: Caller): AgentPrimitive => {
   const { color, ...rest } = input;
   return { ...rest, id, color: agentColorOf(color), author: caller.instance };
@@ -97,18 +114,13 @@ const clearPrimitives = (
 const nextPrimitives = (current: ReadonlyArray<AgentPrimitive>, req: typeof CanvasDrawRequest.Type, caller: Caller) =>
   req.action === "clear" ? clearPrimitives(current, req.ids) : addPrimitives(current, req.primitives ?? [], caller);
 
-/** Agent frames, shapes, arrows, and labels in cobalt, committed with the board and broadcast as `canvas.updated`. */
+/** Agent frames, shapes, arrows, and labels in cobalt. */
 export const drawCanvas = Effect.fn(function* (req: typeof CanvasDrawRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* BoardStore;
-  const board = yield* store.snapshot();
-  const primitives = nextPrimitives(board.agentPrimitives, req, caller);
-  const seq = yield* commitAndPublish(
-    store.setAgentPrimitives,
-    [primitives, caller.instance],
-    "canvas.updated",
+  const { agentPrimitives: primitives, seq } = yield* commitCanvas(
+    (latest) => Effect.succeed({ agentPrimitives: nextPrimitives(latest.agentPrimitives, req, caller) }),
+    "canvas draw",
     caller,
-    (seq) => ({ seq, cardId: null, markId: null }),
   );
   const view: CanvasView = { primitives, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;
@@ -139,28 +151,25 @@ const requireWithin = (count: number, max: number, noun: string): Effect.Effect<
         }),
       );
 
-/**
- * One atomic edit of the human canvas by any `write` caller: frames, then shapes, then every bound arrow endpoint
- * re-snapped to its target's port. Committed with the board and broadcast as `canvas.updated`.
- */
-export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, caller: Caller) {
-  yield* requireScope(caller, "write");
-  const store = yield* BoardStore;
-  const board = yield* store.snapshot();
+/** `req` applied to `board`: frames, then shapes, then every bound arrow endpoint re-snapped to its target's port. */
+export const editCanvas = Effect.fn(function* (board: Scene, req: MutateCanvasRequest, caller: Caller) {
   const nextFrames = yield* editFrames(board.canvasFrames, req);
   const shapes = yield* editShapes(board.canvasShapes, req, caller);
   yield* requireWithin(shapes.length, MAX_CANVAS_SHAPES, "shapes");
   yield* requireWithin(nextFrames.length, MAX_CANVAS_FRAMES, "frames");
   const { frames, ink: arranged } = yield* arrangeCanvas(board, nextFrames, shapes, req);
   const sized = arranged.map((s) => ("x1" in s && s.kind !== "line" && s.kind !== "arrow" ? growLabel(s) : s));
-  const ink = followBindings({ cards: board.cards, frames, ink: sized });
-  const seq = yield* commitAndPublish(
-    store.setHumanCanvas,
-    [ink, frames, caller.instance],
-    "canvas.updated",
-    caller,
-    (seq) => ({ seq, cardId: null, markId: null }),
-  );
+  return { canvasShapes: followBindings({ cards: board.cards, frames, ink: sized }), canvasFrames: frames };
+});
+
+/** One atomic edit of the human canvas by any `write` caller. */
+export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, caller: Caller) {
+  yield* requireScope(caller, "write");
+  const {
+    canvasShapes: ink,
+    canvasFrames: frames,
+    seq,
+  } = yield* commitCanvas((latest) => editCanvas(latest, req, caller), "canvas", caller);
   const view: CanvasMutationView = { ink, frames, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;
 });

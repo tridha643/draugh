@@ -1,12 +1,12 @@
 /**
- * Models two agents highlighting something at once (`src/control/annotate.ts`, `src/control/canvas.ts`) and agents
- * drawing and clearing primitives. An unnamed highlight reads the board to pick its id, `mutateCanvas` reads it again
- * to build the next shape list, and `setHumanCanvas` (`src/adapters/kyber/store.ts`) replaces the whole list in a later
- * transaction, so an edit is three steps. Draws run one at a time here, which makes each a single step.
+ * Two agents highlighting something at once (`src/control/annotate.ts`) while agents draw and clear primitives
+ * (`src/control/canvas.ts`).
+ *
+ * The store's `updateCanvas` picks the id, builds the next list and saves it while it holds the board row, so each
+ * edit is one step. Reading the board in an earlier step instead loses shapes and gives both highlights one id.
  * `freshId` is the real function.
  *
- * Left out: frames, patches, locks, two draws at once (the same read-then-replace), and the browser's whole-canvas
- * save, which replaces the canvas on purpose.
+ * Left out: frames, patches, locks, and the browser's whole-canvas save, which replaces the canvas on purpose.
  */
 import { freshId } from "../../src/domain/canvas.ts";
 
@@ -15,38 +15,18 @@ interface Shape {
   id: string;
   author: Agent;
 }
-interface Edit {
-  step: "idle" | "named" | "planned" | "saved";
-  id: string;
-  next: Shape[];
-}
-
-const IDLE: Edit = { step: "idle", id: "", next: [] };
 
 let shapes: Shape[] = [];
-let edits: { claude: Edit; codex: Edit } = { claude: IDLE, codex: IDLE };
+let highlights: Record<Agent, string> = { claude: "", codex: "" };
 let primitives: string[] = [];
 let drawn = 0;
 let cleared = 0;
 
-export const pickId = (agent: Agent) => {
-  if (edits[agent].step !== "idle") return;
+export const highlight = (agent: Agent) => {
+  if (highlights[agent] !== "") return;
   const id = freshId("an-", new Set(shapes.map((shape) => shape.id)));
-  edits = { ...edits, [agent]: { step: "named", id, next: [] } };
-};
-
-export const planShapes = (agent: Agent) => {
-  const edit = edits[agent];
-  if (edit.step !== "named") return;
-  const next = [...shapes.filter((shape) => shape.id !== edit.id), { id: edit.id, author: agent }];
-  edits = { ...edits, [agent]: { step: "planned", id: edit.id, next } };
-};
-
-export const saveShapes = (agent: Agent) => {
-  const edit = edits[agent];
-  if (edit.step !== "planned") return;
-  shapes = edit.next;
-  edits = { ...edits, [agent]: { step: "saved", id: edit.id, next: [] } };
+  shapes = [...shapes.filter((shape) => shape.id !== id), { id, author: agent }];
+  highlights = { ...highlights, [agent]: id };
 };
 
 /** `addPrimitives` numbers a new primitive past the current count. */
@@ -63,11 +43,9 @@ export const clearPrimitive = (id: "p1" | "p2" | "p3") => {
   cleared += 1;
 };
 
-const survives = (agent: Agent) => edits[agent].step !== "saved" || shapes.some((shape) => shape.author === agent);
+const survives = (agent: Agent) =>
+  highlights[agent] === "" || shapes.some((shape) => shape.id === highlights[agent] && shape.author === agent);
 
 export const everySavedShapeSurvives = () => survives("claude") && survives("codex");
-
-export const highlightsNeverShareAnId = () =>
-  edits.claude.step !== "saved" || edits.codex.step !== "saved" || edits.claude.id !== edits.codex.id;
 
 export const drawingNeverReplacesAnotherPrimitive = () => primitives.length === drawn - cleared;
