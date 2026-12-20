@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const image = "ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5";
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 const data = new URL("../data/", import.meta.url);
-const defaultConfig = new URL("kyber.url", data);
+const configFor = (directory) => new URL("kyber.url", directory);
 const name = "draugh-kyber";
 // Postgres reads POSTGRES_PASSWORD only while its volume is empty, so the volume keeps the password for later installs.
 const volumePassword = String.raw`set -eu
@@ -69,7 +69,7 @@ async function launch(temporary, name, config) {
   return { id, password };
 }
 
-export async function startKyber(temporary, container = name, config = defaultConfig) {
+export async function startKyber(temporary, container = name, config = configFor(data)) {
   const { id, password } = await launch(temporary, container, config);
   const stop = () => docker("rm", "-fv", id);
   try {
@@ -93,7 +93,7 @@ export default async function setup() {
 }
 
 export async function installKyber(directory, container) {
-  const config = new URL("kyber.url", directory);
+  const config = configFor(directory);
   const db = await startKyber(false, container, config);
   mkdirSync(directory, { recursive: true });
   writeFileSync(config, db.url + "\n", { mode: 0o600 });
