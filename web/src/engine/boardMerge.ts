@@ -100,6 +100,49 @@ export function canvasKey(board: Pick<Board, "ink" | "frames">): string {
   return JSON.stringify([board.ink.map(toInkShape), board.frames.map(toCanvasFrame)]);
 }
 
+type Canvas = Pick<Board, "ink" | "frames">;
+
+const changedItems = <T extends { readonly id: string }>(
+  base: readonly T[],
+  latest: readonly T[],
+  resend: ReadonlySet<string>,
+  wire: (item: T) => unknown,
+): readonly T[] => {
+  const known = new Map(base.map((item) => [item.id, item]));
+  return latest.filter((item) => {
+    const was = known.get(item.id);
+    if (!was || resend.has(item.id)) return true;
+    return was !== item && JSON.stringify(wire(was)) !== JSON.stringify(wire(item));
+  });
+};
+
+const removedIds = (base: readonly { readonly id: string }[], latest: readonly { readonly id: string }[], resend: ReadonlySet<string>): string[] => {
+  const kept = new Set(latest.map((item) => item.id));
+  return [...new Set([...base.map((item) => item.id), ...resend])].filter((id) => !kept.has(id));
+};
+
+/**
+ * The `PUT /v1/board/canvas` body that takes the server from `base` to `latest` and leaves everyone else's items
+ * alone, or null when nothing changed. Ids in `resend` go out even if unchanged, since the server may hold another
+ * version of them.
+ */
+export function canvasChanges(base: Canvas, latest: Canvas, resend: ReadonlySet<string>) {
+  const changes = {
+    upsertShapes: changedItems(base.ink, latest.ink, resend, toInkShape),
+    upsertFrames: changedItems(base.frames, latest.frames, resend, toCanvasFrame),
+    deleteShapeIds: removedIds(base.ink, latest.ink, resend),
+    deleteFrameIds: removedIds(base.frames, latest.frames, resend),
+  };
+  if (Object.values(changes).every((items) => items.length === 0)) return null;
+  // The server puts new items on top, so an undone delete also needs the order.
+  const had = new Set([...base.ink, ...base.frames].map((item) => item.id));
+  const restacked = [latest.ink, latest.frames].some((items) => {
+    const firstNew = items.findIndex((item) => !had.has(item.id));
+    return firstNew >= 0 && items.slice(firstNew).some((item) => had.has(item.id));
+  });
+  return restacked ? { ...changes, order: [...latest.frames, ...latest.ink].map((item) => item.id) } : changes;
+}
+
 function inboundEdges(edges: readonly Edge[]): Map<string, Edge[]> {
   const groups = new Map<string, Edge[]>();
   for (const edge of edges) {

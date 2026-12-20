@@ -18,6 +18,7 @@ export {
 } from "./wireDecode";
 export {
   applyEvent,
+  canvasChanges,
   canvasKey,
   changedIncomingEdges,
   isAgentEvent,

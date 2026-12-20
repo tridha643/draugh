@@ -288,11 +288,33 @@ type UpdateMarkRequest = typeof UpdateMarkRequest.Type;
 export const SetPaletteRequest = Schema.Struct({ palette: Palette });
 type SetPaletteRequest = typeof SetPaletteRequest.Type;
 
-/** Human-only: replaces every human canvas shape and grouping frame (`PUT /v1/board/canvas`). */
-export const SetCanvasRequest = Schema.Struct({
-  ink: Schema.Array(CanvasShape).pipe(Schema.check(Schema.isMaxLength(MAX_CANVAS_SHAPES))),
-  frames: Schema.Array(CanvasFrame).pipe(Schema.check(Schema.isMaxLength(MAX_CANVAS_FRAMES))),
+const CanvasShapes = Schema.Array(CanvasShape).pipe(Schema.check(Schema.isMaxLength(MAX_CANVAS_SHAPES)));
+const CanvasFrames = Schema.Array(CanvasFrame).pipe(Schema.check(Schema.isMaxLength(MAX_CANVAS_FRAMES)));
+const CanvasItemIds = Schema.Array(ShapeId).pipe(
+  Schema.check(Schema.isMaxLength(MAX_CANVAS_SHAPES + MAX_CANVAS_FRAMES)),
+);
+
+/**
+ * What one browser changed on the human canvas, applied to the latest one. `order` lists the browser's shapes and
+ * frames back to front, sent when a new one is not on top (an undone delete).
+ */
+const CanvasChanges = Schema.Struct({
+  upsertShapes: CanvasShapes,
+  upsertFrames: CanvasFrames,
+  deleteShapeIds: CanvasItemIds,
+  deleteFrameIds: CanvasItemIds,
+  order: Schema.optionalKey(CanvasItemIds),
 });
+export type CanvasChanges = typeof CanvasChanges.Type;
+
+/**
+ * Human-only (`PUT /v1/board/canvas`): the browser's changes, or every human canvas shape and grouping frame, which
+ * replaces the canvas and is what browser tabs from before `CanvasChanges` send.
+ */
+export const SetCanvasRequest = Schema.Union([
+  CanvasChanges,
+  Schema.Struct({ ink: CanvasShapes, frames: CanvasFrames }),
+]);
 type SetCanvasRequest = typeof SetCanvasRequest.Type;
 
 /** `GET /v1/annotations` / `read_annotations`: everything drawn on the board, optionally around one card. */
@@ -806,7 +828,12 @@ export const API_ROUTES = [
   route("DELETE", "/v1/boards/:id", "human", "Delete a board; agent tokens receive 403"),
   route("PUT", "/v1/palette", "human", "Switch the active surface palette (light, peach, black, night)"),
   route("PUT", "/v1/board/palette", "human", "Alias of PUT /v1/palette; the path the web UI calls"),
-  route("PUT", "/v1/board/canvas", "human", "Replace the human canvas shapes and grouping frames"),
+  route(
+    "PUT",
+    "/v1/board/canvas",
+    "human",
+    "Save human changes to the canvas shapes and grouping frames, or replace them all",
+  ),
   route(
     "PATCH",
     "/v1/board/canvas",
