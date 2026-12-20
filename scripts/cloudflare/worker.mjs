@@ -33,12 +33,18 @@ export class DraughWorkspaceDO extends DurableObject {
         const payload = JSON.stringify({ seq: 0, type: "workspace.updated", at: new Date().toISOString(), instance: caller.instance, authorKind: caller.kind, boardId, cardId: null, markId: null, marksOnly: Boolean(marksOnly) });
         for (const ws of this.ctx.getWebSockets("all")) sendSafe(ws, payload);
       },
-      acceptWebSocket: (boardId, replayEvents) => {
+      acceptWebSocket: (boardId, instance, replayEvents) => {
         const pair = new WebSocketPair();
         const [client, server] = Object.values(pair);
         this.ctx.acceptWebSocket(server, [boardTag(boardId), "all"]);
+        server.serializeAttachment({ instance });
         for (const ev of replayEvents) sendSafe(server, JSON.stringify(ev));
         return new Response(null, { status: 101, webSocket: client });
+      },
+      closeSockets: (instance) => {
+        for (const ws of this.ctx.getWebSockets("all")) {
+          if (ws.deserializeAttachment()?.instance === instance) ws.close(1008, "revoked");
+        }
       },
       getSocketCount: () => this.ctx.getWebSockets().length,
     });

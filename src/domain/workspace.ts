@@ -216,6 +216,8 @@ export interface WorkspaceHandlers {
   readonly updateBoard: (id: BoardId, req: UpdateBoardRequest, caller: Caller) => Promise<BoardSummaryView>;
   /** Human-only. */
   readonly deleteBoard: (id: BoardId, caller: Caller) => Promise<DeletedView>;
+  /** Deletes a revoked agent's webhooks on every board. */
+  readonly dropWebhooks: (instance: InstanceId) => Promise<void>;
   /** Workspace-wide, content-addressed; evicts unreferenced assets to stay within the asset budget. */
   readonly uploadAsset: (upload: AssetUpload, caller: Caller) => Promise<AssetView>;
   /** `/a/:id` bytes by `<id>.<ext>` name, bumping the asset's LRU clock; `null` when absent. */

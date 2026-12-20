@@ -407,6 +407,10 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
         }),
       deleteWebhook: (id, instance) =>
         Effect.sync(() => webhooks.get(id)?.instance === instance && webhooks.delete(id)),
+      dropWebhooks: (instance) =>
+        Effect.sync(() => {
+          for (const hook of webhooks.values()) if (hook.instance === instance) webhooks.delete(hook.id);
+        }),
     } satisfies EventBusShape;
   });
 

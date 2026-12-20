@@ -64,6 +64,17 @@ export class StorageError extends Error {
   }
 }
 
+/** The main server's human-only rules, checked here because HTTP and MCP both end in the store. */
+export function requireHuman(caller) {
+  if (caller?.kind !== "human") throw new StorageError(403, "forbidden", "human owner access required");
+}
+
+/** Humans edit and resolve any mark; an agent only the notes it wrote itself. */
+function requireEditor(mark, caller) {
+  if (caller.kind === "human" || (mark.authorKind === "agent" && mark.author === caller.instance)) return;
+  throw new StorageError(403, "forbidden", `only humans may change mark ${mark.id}; agents may change only their own notes`);
+}
+
 const enc = new TextEncoder();
 
 export async function sha256Hex(input) {
@@ -735,6 +746,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     deleteCard(boardId, cardId, caller) {
+      requireHuman(caller);
       return commitBoard(
         boardId,
         (state, nextSeq) => {
@@ -801,6 +813,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     restoreBoard(boardId, targetSha, caller) {
+      requireHuman(caller);
       const row = queryOne("SELECT state FROM board_snapshots WHERE board_id = ? AND sha = ?", boardId, targetSha);
       if (!row) throw new StorageError(404, "not_found", `snapshot ${targetSha} not found`);
       const snap = JSON.parse(row.state);
@@ -826,6 +839,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     setPalette(boardId, palette, caller) {
+      requireHuman(caller);
       if (!PALETTES.includes(palette)) throw new StorageError(400, "bad_request", `invalid palette: ${palette}`);
       return commitBoard(
         boardId,
@@ -845,8 +859,9 @@ export function createWorkspaceStorage(storage) {
       );
     },
 
-    setHumanCanvas: (boardId, body, caller) =>
-      commitCanvasUpdate(boardId, caller, "update canvas", (state, nextSeq) => {
+    setHumanCanvas(boardId, body, caller) {
+      requireHuman(caller);
+      return commitCanvasUpdate(boardId, caller, "update canvas", (state, nextSeq) => {
         if (Array.isArray(body?.upsertShapes)) {
           state.canvasShapes = changeItems(state.canvasShapes, body.upsertShapes, body.deleteShapeIds, body.order);
           state.canvasFrames = changeItems(state.canvasFrames, body.upsertFrames, body.deleteFrameIds, body.order);
@@ -854,7 +869,8 @@ export function createWorkspaceStorage(storage) {
         if (Array.isArray(body?.ink)) state.canvasShapes = body.ink;
         if (Array.isArray(body?.frames)) state.canvasFrames = body.frames;
         return { seq: nextSeq, ink: state.canvasShapes, frames: state.canvasFrames };
-      }),
+      });
+    },
 
     mutateCanvas: (boardId, body, caller) =>
       commitCanvasUpdate(boardId, caller, "mutate canvas", (state, nextSeq) => {
@@ -944,6 +960,7 @@ export function createWorkspaceStorage(storage) {
         boardId,
         (state, nextSeq) => {
           const mark = findMarkOrThrow(state, markId);
+          requireEditor(mark, caller);
           applyMarkPatch(mark, body);
           delete mark.feedbackSeq;
           mark.seq = nextSeq;
@@ -983,6 +1000,7 @@ export function createWorkspaceStorage(storage) {
         boardId,
         (state, nextSeq, now) => {
           const mark = findMarkOrThrow(state, markId);
+          requireEditor(mark, caller);
           mark.status = "resolved";
           mark.resolvedAt = now;
           mark.seq = nextSeq;
@@ -997,6 +1015,7 @@ export function createWorkspaceStorage(storage) {
     },
 
     submitFeedback(boardId, body, caller) {
+      requireHuman(caller);
       return commitBoard(
         boardId,
         (state, nextSeq, now) => {
@@ -1093,17 +1112,18 @@ export function createWorkspaceStorage(storage) {
     },
 
     async approveEnrollment(userCode, scopes, approver) {
-      const row = queryOne("SELECT enrollment_id, instance, scopes, status, expires_at FROM auth_enrollments WHERE user_code = ?", String(userCode ?? "").trim().toUpperCase());
-      if (!row || row.status !== "pending" || Date.parse(row.expires_at) < Date.now()) {
-        throw new StorageError(404, "not_found", "pending user code not found or expired");
-      }
-      const finalScopes = Array.isArray(scopes) && scopes.length > 0 ? scopes : JSON.parse(row.scopes);
       const bytes = new Uint8Array(32);
       crypto.getRandomValues(bytes);
       const token = `drg_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+      // Hash before reading the enrollment: a second approval or a revoke can run while this waits.
       const tokenHash = await sha256Hex(token);
       const approvedAt = new Date().toISOString();
-      storage.transactionSync(() => {
+      return storage.transactionSync(() => {
+        const row = queryOne("SELECT enrollment_id, instance, scopes, status, expires_at FROM auth_enrollments WHERE user_code = ?", String(userCode).trim().toUpperCase());
+        if (!row || row.status !== "pending" || Date.parse(row.expires_at) < Date.now()) {
+          throw new StorageError(404, "not_found", "pending user code not found or expired");
+        }
+        const finalScopes = Array.isArray(scopes) && scopes.length ? scopes : JSON.parse(row.scopes);
         sql.exec(
           "INSERT INTO auth_grants (instance, token_hash, scopes, approved_by, approved_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(instance) DO UPDATE SET token_hash = excluded.token_hash, scopes = excluded.scopes, approved_by = excluded.approved_by, approved_at = excluded.approved_at",
           row.instance,
@@ -1113,8 +1133,8 @@ export function createWorkspaceStorage(storage) {
           approvedAt,
         );
         sql.exec("UPDATE auth_enrollments SET status = 'approved', scopes = ?, token = ? WHERE enrollment_id = ?", JSON.stringify(finalScopes), token, row.enrollment_id);
+        return { instance: row.instance, scopes: finalScopes, approvedBy: approver, approvedAt };
       });
-      return { instance: row.instance, scopes: finalScopes, approvedBy: approver, approvedAt };
     },
 
     revokeGrant(instance) {

@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Effect, Schema } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { InstanceId } from "../../domain/board.ts";
@@ -205,6 +205,31 @@ describe("adapters/auth/store", () => {
     await expect(
       run(uncreated.enroll({ name: "codex", label: "vps", host: "vps", requestedScopes: ["read"] })),
     ).rejects.toThrow(/ENOENT.*no-such-dir/);
+  });
+
+  it("keeps a revoked agent out and lets the human retry when the revoke could not be saved", async () => {
+    const persistPath = tempAuthPath();
+    const { store, ticket } = await enrollAndApprove({ persistPath });
+    const claimed = await run(store.pollEnrollment(ticket.enrollmentId));
+    const token = "token" in claimed ? claimed.token : "";
+    chmodSync(dirname(persistPath), 0o500);
+    await expect(run(store.revoke(iid("codex@vps-1")))).rejects.toThrow("EACCES");
+    expect(await run(store.verifyBearer(token))).toBeNull();
+    expect(await run(store.listGrants())).toHaveLength(1);
+    chmodSync(dirname(persistPath), 0o700);
+    expect(await run(store.revoke(iid("codex@vps-1")))).toBe(true);
+    expect(await run(store.listGrants())).toEqual([]);
+    expect(await run(makeAuthStore({ persistPath }).verifyBearer(token))).toBeNull();
+  });
+
+  it("keeps the token for the next poll when claiming it could not be saved", async () => {
+    const persistPath = tempAuthPath();
+    const { store, ticket } = await enrollAndApprove({ persistPath });
+    chmodSync(dirname(persistPath), 0o500);
+    await expect(run(store.pollEnrollment(ticket.enrollmentId))).rejects.toThrow("EACCES");
+    chmodSync(dirname(persistPath), 0o700);
+    expect(await run(store.pollEnrollment(ticket.enrollmentId))).toMatchObject({ status: "approved" });
+    expect(await run(store.pollEnrollment(ticket.enrollmentId))).toEqual({ status: "claimed" });
   });
 
   it("caps active pending enrollments and prunes expired ones to free capacity", async () => {

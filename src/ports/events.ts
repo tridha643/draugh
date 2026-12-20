@@ -20,6 +20,8 @@ export interface EventBusShape {
     instance: InstanceId,
   ) => Effect.Effect<WebhookRecord, BadRequestError>;
   readonly deleteWebhook: (id: string, instance: InstanceId) => Effect.Effect<boolean>;
+  /** Deletes every webhook this instance registered. */
+  readonly dropWebhooks: (instance: InstanceId) => Effect.Effect<void>;
 }
 
 export class EventBus extends Context.Service<EventBus, EventBusShape>()("draugh/ports/events/EventBus") {}

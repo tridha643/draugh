@@ -231,7 +231,11 @@ const withReplay = async <A>(
 
 const refused = <A, E>(value: A | Refusal<E>): value is Refusal<E> => value instanceof Refusal;
 
-const openBoard = (sql: Sql, key: string): BoardStoreShape => {
+const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape => {
+  /** Call with the row locked: a write that outlives its Board must not land in a new Board with the same ID. */
+  const requireOpen = () => {
+    if (closed?.aborted) throw new Error("Board closed");
+  };
   // Lock before reading the version precondition, including across independent CLI and server processes.
   const mutate = <A, E = never>(
     fn: (m: Mutation) => Promise<A | Refusal<E>>,
@@ -241,6 +245,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
       const result = await sql.begin(async (tx) => {
         const [row] = await tx<Row[]>`select head,state,retries from draugh_boards where board=${key} for update`;
         if (!row) throw new Error("Board deleted");
+        requireOpen();
         const mutation = transaction(tx, key, row);
         const value = await fn(mutation);
         if (eventOf && !refused(value)) {
@@ -522,7 +527,9 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
     updateTrace: (update) =>
       query(async () => {
         const result = await sql.begin(async (tx) => {
-          const next = update(await readTrace(tx));
+          const trace = await readTrace(tx);
+          requireOpen();
+          const next = update(trace);
           await tx`update draugh_boards set trace=${JSON.stringify(next)} where board=${key}`;
           return { next };
         });
@@ -531,11 +538,12 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
   };
 };
 
-export const makeBoardStore = (sql: Sql, dir: string, palette: Palette = "night") =>
+/** Once `closed` aborts, the store refuses writes. */
+export const makeBoardStore = (sql: Sql, dir: string, palette: Palette = "night", closed?: AbortSignal) =>
   query(async () => {
     const key = boardKey(dir);
     await initializeBoard(sql, key, dir, palette);
-    return openBoard(sql, key);
+    return openBoard(sql, key, closed);
   });
 
 export const BoardStoreLayer = (sql: Sql, dir: string): Layer.Layer<BoardStore, InternalError> =>
