@@ -4,11 +4,48 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import postgres from "postgres";
-import { expect, onTestFinished, test } from "vitest";
-import { installKyber, startKyber } from "./kyber.mjs";
+import { expect, onTestFinished, test, vi } from "vitest";
+import setup, { installKyber, startKyber } from "./kyber.mjs";
+
+vi.mock("node:child_process", { spy: true });
 
 const script = readFileSync(new URL("kyber.mjs", import.meta.url), "utf8");
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
+
+test("setup removes only abandoned test databases before starting another", async () => {
+  vi.stubEnv("DRAUGH_TEST_DATABASE_URL", undefined);
+  const probe = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    expect(signal).toBe(0);
+    if (pid === 101) return true;
+    throw Object.assign(new Error(), { code: pid === 102 ? "EPERM" : "ESRCH" });
+  });
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    probe.mockRestore();
+    execFileSync.mockReset();
+  });
+  const removed = [];
+  execFileSync.mockImplementation((command, args) => {
+    expect(command).toBe("docker");
+    if (args[0] === "run") throw new Error("starting next database");
+    if (args[0] === "ps") {
+      expect(args).toEqual(["ps", "-a", "--filter", "label=draugh.test.pid", "--format", '{{.Names}} {{.Label "draugh.test.pid"}}']);
+      return "running 101\nprotected 102\ndraugh-kyber 103\norphan 103";
+    }
+    if (args[1] === "ls") {
+      expect(args).toEqual(["volume", "ls", "-q", "--filter", "name=^draugh-test-"]);
+      return "draugh-test-101-1\ndraugh-test-103-2\nother-draugh-test-103-2\ndraugh-test-103-2-backup";
+    }
+    removed.push(args);
+    return "";
+  });
+  await expect(setup()).rejects.toThrow("starting next database");
+  expect(removed).toEqual([
+    ["rm", "-fv", "orphan"],
+    ["rm", "-fv", "draugh-test-103-2"],
+    ["volume", "rm", "-f", "draugh-test-103-2"],
+  ]);
+});
 
 /** Installs that share one container and volume, under a name that never touches the real `draugh-kyber`. */
 function machine() {
@@ -86,6 +123,8 @@ test("an install from before the volume kept its password stays as it was", { ti
 test("temporary databases use the container credentials without persisting them", async () => {
   const db = await startKyber(true);
   onTestFinished(db.stop);
+  const ports = docker("ps", "--filter", `label=draugh.test.pid=${process.pid}`, "--format", "{{.Ports}}");
+  expect(ports).toContain(`127.0.0.1:${new URL(db.url).port}->5432/tcp`);
   const sql = postgres(db.url, { connect_timeout: 5 });
   try {
     const [row] = await sql`select pg_stat_file('/var/lib/postgresql/draugh.password', true) is null as temporary`;
