@@ -18,6 +18,7 @@ import {
   type Palette,
 } from "../../domain/board.ts";
 import { detachRemovedTargets } from "../../domain/mark-targets.ts";
+import type { Scene } from "../../domain/placement.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
 import { parseTraceContent } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
@@ -117,10 +118,20 @@ const transaction = (tx: Sql, key: string, row: Row) => {
 };
 type Mutation = ReturnType<typeof transaction>;
 
-const revisionFrame = (input: CommitCardInput, current?: StoredCard) =>
-  input.frame ?? current?.frame ?? input.placement ?? resolveFrame(input.kind, input.content, undefined);
+const sceneOf = (board: BoardFile): Scene => ({
+  canvasShapes: [],
+  canvasFrames: [],
+  agentPrimitives: [],
+  ...board,
+});
 
-const createRevision = (seq: number, input: CommitCardInput, current?: StoredCard): StoredCard => {
+const revisionFrame = (board: BoardFile, input: CommitCardInput, current?: StoredCard) =>
+  input.frame ??
+  current?.frame ??
+  input.placement?.(sceneOf(board)) ??
+  resolveFrame(input.kind, input.content, undefined);
+
+const createRevision = ({ board, seq }: Mutation, input: CommitCardInput, current?: StoredCard): StoredCard => {
   const { id, kind, content, title, author } = input;
   const kits = resolveCardKits(kind, input.kits, current?.kits);
   const meta = resolveCardMeta(kind, input.meta, current?.meta);
@@ -133,7 +144,7 @@ const createRevision = (seq: number, input: CommitCardInput, current?: StoredCar
     baseVersion: baseVersionOf(content),
     rev: (current?.rev ?? 0) + 1,
     updatedAt: new Date().toISOString(),
-    frame: revisionFrame(input, current),
+    frame: revisionFrame(board, input, current),
     ...(kits === undefined ? {} : { kits }),
     ...(meta === undefined ? {} : { meta }),
   };
@@ -165,7 +176,7 @@ const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) =>
   }
   const broken = checkIncoming(board.edges, input.id, input.edges);
   if (broken) return broken;
-  const card = createRevision(m.seq, input, current);
+  const card = createRevision(m, input, current);
   const edges = replaceIncomingEdges(board.edges, card.id, input.edges);
   await saveBody(tx, key, card.baseVersion, input.content);
   await m.commit(
@@ -457,7 +468,7 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
       }, eventOf),
     updateCanvas: (change, message, author, eventOf) =>
       mutate(async ({ board, commit, seq }) => {
-        const latest = { canvasShapes: [], canvasFrames: [], agentPrimitives: [], ...board };
+        const latest = sceneOf(board);
         const edit = await Effect.runPromise(Effect.result(change(latest)));
         if (Result.isFailure(edit)) return new Refusal(edit.failure);
         const { canvasShapes, canvasFrames, agentPrimitives } = { ...latest, ...edit.success };
