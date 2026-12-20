@@ -34,8 +34,8 @@ export interface PageRenderer {
 }
 
 export interface CaptureServiceOptions {
-  /** Starts the renderer on first use; tests inject one so vitest never spawns Chromium. */
-  readonly launch?: () => Promise<PageRenderer>;
+  /** Starts the renderer on first use, and again after `onExit`; tests inject one so vitest never spawns Chromium. */
+  readonly launch?: (onExit: () => void) => Promise<PageRenderer>;
   /** Local Draugh origins (main + sandbox) headless Chromium may fetch during card/crop capture; empty blocks all HTTP(S). */
   readonly allowedOrigins?: ReadonlySet<string>;
   /** Signed-in Chromium profile used (read-only) for X.com shots; `null` disables them. */
@@ -207,6 +207,7 @@ export interface CaptureBrowser {
     readonly viewport: { readonly width: number; readonly height: number };
     readonly deviceScaleFactor: number;
   }) => Promise<CaptureBrowserContext>;
+  readonly once: (event: "disconnected", listener: () => void) => void;
 }
 
 /** Intercepts every Playwright request on a capture page and aborts anything outside `allowedOrigins` / inline data. */
@@ -290,10 +291,13 @@ interface PlaywrightLoader {
 /** Lazily launches headless Chromium through Playwright, reusing up to `POOL_SIZE` SSRF-guarded pages across jobs. */
 export const launchPlaywright = async (
   allowedOrigins: ReadonlySet<string>,
+  onExit: () => void,
   loadPlaywright: () => Promise<PlaywrightLoader> = () => import("playwright"),
 ): Promise<PageRenderer> => {
   const { chromium } = await loadPlaywright();
-  return createPooledPageRenderer(await chromium.launch({ headless: true }), allowedOrigins);
+  const browser = await chromium.launch({ headless: true });
+  browser.once("disconnected", onExit);
+  return createPooledPageRenderer(browser, allowedOrigins);
 };
 
 const EMPTY_ORIGINS: ReadonlySet<string> = new Set();
@@ -305,21 +309,25 @@ const unavailable = (message: string) => () =>
 export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.Effect<CaptureServiceShape> =>
   Effect.gen(function* () {
     const allowedOrigins = options.allowedOrigins ?? EMPTY_ORIGINS;
-    const launch = options.launch ?? (() => launchPlaywright(allowedOrigins));
+    const launch = options.launch ?? ((onExit) => launchPlaywright(allowedOrigins, onExit));
     const pool = yield* Semaphore.make(POOL_SIZE);
     let renderer: Promise<PageRenderer> | null = null;
     let offline = false;
     let inFlight = 0;
 
+    const forget = (): void => {
+      renderer = null;
+    };
+
     const acquireRenderer = (): Promise<PageRenderer> => {
-      renderer ??= launch().then(
+      renderer ??= launch(forget).then(
         (ready) => {
           offline = false;
           return ready;
         },
         (error: unknown) => {
           offline = true;
-          renderer = null;
+          forget();
           throw error;
         },
       );

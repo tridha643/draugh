@@ -1,7 +1,7 @@
 /**
  * Models `makeCaptureService` in `src/adapters/chromium/capture.ts`: the first capture launches Chromium, later ones
- * share that promise, and only a failed launch clears it. Launching and rendering are awaits, so each ends in its own
- * step. Chromium can crash or be killed at any time after it starts.
+ * share that promise, and a failed launch or a disconnected browser clears it. Launching and rendering are awaits, so
+ * each ends in its own step. Chromium can crash or be killed at any time after it starts.
  *
  * Left out: page reuse, the two-permit pool, and X.com shots, which start their own browser.
  */
@@ -44,6 +44,7 @@ export const capture = () => {
 export const crash = () => {
   if (!chromiumAlive || crashes === 1) return;
   chromiumAlive = false;
+  renderer = "none";
   crashes += 1;
 };
 
