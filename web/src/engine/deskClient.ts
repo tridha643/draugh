@@ -196,6 +196,14 @@ interface OwedWrite {
   readonly settle: (output: unknown) => void;
 }
 
+/** A frame PATCH; `sending` stays null while it waits for the card's previous one. */
+interface FrameWrite {
+  body: Record<string, unknown>;
+  readonly start: () => Promise<unknown>;
+  sending: Promise<unknown> | null;
+  done: Promise<unknown>;
+}
+
 export class DeskClient {
   online = false;
   /** Set by `GET /v1/board` (`readonly: true`) or the host; every write becomes a no-op returning null. */
@@ -213,6 +221,9 @@ export class DeskClient {
   private readonly cardWrites = new Set<Promise<unknown>>();
   /** Card writes started so far, so a Board read can tell that one ran beside it. */
   cardWriteCount = 0;
+  /** The newest frame PATCH per card. */
+  private readonly frameWrites = new Map<string, FrameWrite>();
+  private readonly waitingFrames = new Set<FrameWrite>();
   private readonly noteUpdates = new Map<string, Promise<unknown>>();
 
   /** Every board route goes to `board`; assets stay shared across boards. */
@@ -278,18 +289,12 @@ export class DeskClient {
     if (geomChanged) {
       body = heightMode ? { x, y, w, h, zIndex, heightMode } : { x, y, w, h, zIndex };
     }
-    return this.send(`/v1/cards/${encodeURIComponent(card.id)}/frame`, "PATCH", body, undefined, true);
+    return this.sendFrame(card.id, body, true);
   }
 
   /** A settled auto-fit height: the server updates the current height without creating a revision, so Activity stays quiet. */
   patchAutoFitHeight(cardId: string, height: number, keepalive = false): Promise<unknown> {
-    return this.send(
-      `/v1/cards/${encodeURIComponent(cardId)}/frame`,
-      "PATCH",
-      { h: height, reason: "autofit" },
-      undefined,
-      keepalive,
-    );
+    return this.sendFrame(cardId, { h: height, reason: "autofit" }, keepalive);
   }
 
   /** `PUT /v1/board/canvas` (human-only): every human ink shape and grouping frame; true on 200. */
@@ -303,14 +308,7 @@ export class DeskClient {
    */
   async patchIncomingEdges(toCardId: string, edges: readonly Edge[]): Promise<boolean> {
     const wire = edges.filter((edge) => edge.to === toCardId).map(edgeWire);
-    const result = await this.send(
-      `/v1/cards/${encodeURIComponent(toCardId)}/frame`,
-      "PATCH",
-      { edges: wire },
-      undefined,
-      true,
-    );
-    return result !== null;
+    return (await this.sendFrame(toCardId, { edges: wire }, true)) !== null;
   }
 
   /** Region or pen mark (no card required); resolves to the server mark id (`m7`) or null when offline/rejected. */
@@ -579,6 +577,47 @@ export class DeskClient {
 
   // ── Internal HTTP & outbox transport ────────────────────────────────────────
 
+  /**
+   * Sends a card's frame PATCHes one at a time, so quick moves land in order. A waiting PATCH gives way to a newer one
+   * that sets all the same fields.
+   */
+  private sendFrame(cardId: string, body: Record<string, unknown>, keepalive: boolean): Promise<unknown> {
+    const path = `/v1/cards/${encodeURIComponent(cardId)}/frame`;
+    const last = this.frameWrites.get(cardId);
+    if (last?.sending === null && Object.keys(last.body).every((field) => field in body)) {
+      last.body = body;
+      return last.done;
+    }
+    const start = (): Promise<unknown> => {
+      this.waitingFrames.delete(write);
+      write.sending ??= this.send(path, "PATCH", write.body, undefined, keepalive);
+      return write.sending;
+    };
+    const write: FrameWrite = { body, start, sending: null, done: Promise.resolve() };
+    // The outbox keeps its own order, so a PATCH never waits for one that is already in it.
+    const waits = last && !(last.sending && this.owed.some((owed) => owed.path === path));
+    if (waits) this.waitingFrames.add(write);
+    write.done = waits ? last.done.then(start) : start();
+    this.frameWrites.set(cardId, write);
+    this.trackCardWrite(write.done);
+    void write.done.finally(() => {
+      if (this.frameWrites.get(cardId) === write) this.frameWrites.delete(cardId);
+    });
+    return write.done;
+  }
+
+  /** The page is closing: sends every waiting frame PATCH now instead of losing it. */
+  flushFrames(): void {
+    for (const write of this.waitingFrames) void write.start();
+  }
+
+  private trackCardWrite(pending: Promise<unknown>): void {
+    for (const writes of [this.writes, this.cardWrites]) {
+      writes.add(pending);
+      void pending.finally(() => writes.delete(pending));
+    }
+  }
+
   private async json(path: string, init?: RequestInit): Promise<unknown> {
     const url = `${this.base}${boardPath(path, this.board)}`;
     const method = init?.method ?? "GET";
@@ -619,8 +658,7 @@ export class DeskClient {
       void pending.finally(() => this.writes.delete(pending));
       if (path.startsWith("/v1/cards/")) {
         this.cardWriteCount += 1;
-        this.cardWrites.add(pending);
-        void pending.finally(() => this.cardWrites.delete(pending));
+        this.trackCardWrite(pending);
       }
     }
     return pending;

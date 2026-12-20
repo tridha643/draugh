@@ -232,6 +232,16 @@ it("lets a constrained auto card grow when the card below moves away and restore
   expect(server.sent.map((r) => r.body)).not.toContainEqual({ h: 932, reason: "autofit" });
 });
 
+it("sends a move that waits for an earlier one when the page closes", async () => {
+  const server = fakeServer();
+  const { now } = await mountBoard();
+  const at = (x: number): Card => ({ id: "a", title: "a", kind: "md", rev: 1, order: 0, frame: { x, y: 0, w: 560, h: 400 } });
+  for (const x of [0, 10, 20]) flushSync(() => now().commitBoard({ ...now().present(), cards: [at(x)] }));
+  expect(server.routes()).toEqual(["PATCH /v1/cards/a/frame"]);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(server.sent.at(-1)?.body).toMatchObject({ x: 20 });
+});
+
 it("keeps space for a deleted neighbor until its undo window closes", async () => {
   fakeServer();
   const { now } = await mountBoard();
