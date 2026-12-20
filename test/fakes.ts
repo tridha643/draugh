@@ -841,6 +841,10 @@ export const makeFakeEventBus = (): FakeEventBus => {
         return Effect.succeed(record);
       }),
     deleteWebhook: (id, instance) => Effect.sync(() => webhooks.get(id)?.instance === instance && webhooks.delete(id)),
+    dropWebhooks: (instance) =>
+      Effect.sync(() => {
+        for (const [id, hook] of webhooks) if (hook.instance === instance) webhooks.delete(id);
+      }),
   };
   return { layer: Layer.succeed(EventBus, shape), shape, log, webhooks };
 };

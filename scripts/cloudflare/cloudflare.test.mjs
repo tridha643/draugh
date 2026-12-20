@@ -1,10 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
-import { describe, it, onTestFinished } from "vitest";
+import { describe, it, onTestFinished, vi } from "vitest";
 import { createWorkspaceStorage } from "./board-storage.mjs";
 import { createR2AssetStore } from "./r2-assets.mjs";
 import { createWorkspaceRouter } from "./router.mjs";
 import { handleWorkerRequest } from "./worker-core.mjs";
+
+import { DraughWorkspaceDO } from "./worker.mjs";
+
+vi.mock("cloudflare:workers", () => ({ DurableObject: class { constructor(ctx) { this.ctx = ctx; } } }));
 
 function makeMemorySqlStorage() {
   const db = new DatabaseSync(":memory:");
@@ -65,6 +69,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   const assets = createR2AssetStore(bucket, store, budgetBytes);
   const broadcasts = [];
   const workspaceBroadcasts = [];
+  const closedSockets = [];
   const env = { DRAUGH_OWNER_TOKEN: ownerToken, DESK_PUBLIC_READ: publicRead, CF_ALLOW_ENROLLMENT: allowEnrollment };
   const router = createWorkspaceRouter({
     store,
@@ -72,6 +77,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
     env,
     broadcast: (boardId, event) => broadcasts.push({ boardId, event }),
     broadcastWorkspace: (caller, boardId, marksOnly) => workspaceBroadcasts.push({ caller, boardId, marksOnly }),
+    closeSockets: (instance) => closedSockets.push(instance),
   });
   const workerEnv = {
     ...env,
@@ -83,7 +89,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   const authHeaders = { authorization: `Bearer ${ownerToken}` };
   const req = (path, init = {}) =>
     router(new Request(`https://draugh.example.workers.dev${path}`, { ...init, headers: { ...authHeaders, ...(init.headers ?? {}) } }));
-  return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, router, workerEnv, req, ownerToken };
+  return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, closedSockets, router, workerEnv, req, ownerToken };
 }
 
 describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", () => {
@@ -319,6 +325,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
         order: ["f2", "bottom", "restored", "top"],
       });
       assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top"], ["f2"]]);
+      assert.equal(h.store.boardHistory("main")[0].message, "update canvas");
       assert.equal((await put(null)).status, 200);
       await put({ deleteShapeIds: ["bottom"] });
       await put({ upsertShapes: [{ id: "restored" }], order: ["restored", "top"] });
@@ -375,6 +382,98 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal(up2.status, 201);
       assert.equal(h.bucket.map.size, 1);
       assert.equal((await h.req(a1.url)).status, 404);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
+  it("closes only the revoked agent's sockets, even alongside sockets without an attachment", async () => {
+    const h = makeHarness({ allowEnrollment: "true" });
+    onTestFinished(() => {
+      h.sqlStorage.close();
+      vi.unstubAllGlobals();
+    });
+    const instance = "agent@mac";
+    const { userCode, enrollmentId } = h.store.enrollAgent({ instance });
+    const approval = await h.store.approveEnrollment(userCode, ["read"], "owner@cloudflare");
+    assert.deepEqual(approval.scopes, ["read"]);
+    const { token } = h.store.pollEnrollment(enrollmentId);
+    const closed = [];
+    const socket = (attachment) => ({
+      serializeAttachment(value) { attachment = value; },
+      deserializeAttachment: () => attachment,
+      close: (...args) => closed.push([attachment, ...args]),
+    });
+    const sockets = [socket(null), socket({ instance: "other" })];
+    vi.stubGlobal("WebSocketPair", class { 0 = {}; 1 = socket(null); });
+    vi.stubGlobal("Response", class extends Response {
+      constructor(body, init) {
+        if (init?.status === 101) return init;
+        super(body, init);
+      }
+    });
+    const workspace = new DraughWorkspaceDO({
+      storage: h.sqlStorage,
+      acceptWebSocket: (ws) => sockets.push(ws),
+      getWebSockets: (tag) => tag === "all" ? sockets : [],
+    }, h.workerEnv);
+    const req = (path, key, init) => workspace.fetch(new Request("https://draugh.test" + path, {
+      ...init, headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+    }));
+    assert.equal((await req("/v1/ws", token)).status, 101);
+    assert.equal((await req("/auth/revoke", h.ownerToken, { method: "POST", body: JSON.stringify({ instance }) })).status, 200);
+    assert.deepEqual(closed, [[{ instance }, 1008, "revoked"]]);
+  });
+
+  it("honors requested scopes at the deadline and rejects expired or unknown approvals", async () => {
+    const h = makeHarness({ allowEnrollment: "true" });
+    const clock = vi.spyOn(Date, "now");
+    onTestFinished(() => {
+      clock.mockRestore();
+      h.sqlStorage.close();
+    });
+    const a = h.store.enrollAgent({ instance: "one@mac", scopes: ["read"] });
+    const b = h.store.enrollAgent({ instance: "two@mac" });
+    const approve = (code) => h.store.approveEnrollment(code, [], "owner@cloudflare");
+    clock.mockReturnValue(Date.parse(a.expiresAt));
+    assert.deepEqual((await approve(a.userCode)).scopes, ["read"]);
+    clock.mockReturnValue(Date.parse(b.expiresAt) + 1);
+    for (const code of [b.userCode, undefined]) {
+      await assert.rejects(approve(code), { status: 404, code: "not_found", message: "pending user code not found or expired" });
+    }
+    assert.equal(h.store.pollEnrollment(b.enrollmentId).status, "expired");
+  });
+
+  it("approves an agent once and never after a revoke, even when approvals overlap", async () => {
+    const h = makeHarness({ allowEnrollment: "true" });
+    try {
+      const { userCode, enrollmentId } = h.store.enrollAgent({ instance: "claude@mac" });
+      const first = h.store.approveEnrollment(userCode, null, "owner@cloudflare");
+      const second = h.store.approveEnrollment(userCode, null, "owner@cloudflare");
+      const results = await Promise.allSettled([first, second]);
+      assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
+      assert.match(results.find((r) => r.status === "rejected").reason.message, /pending user code not found/);
+      const { token } = h.store.pollEnrollment(enrollmentId);
+      assert.equal((await h.store.verifyGrantToken(token)).instance, "claude@mac");
+
+      const again = h.store.enrollAgent({ instance: "claude@mac" });
+      const approved = h.store.approveEnrollment(again.userCode, null, "owner@cloudflare");
+      // Keep the second approval in flight until the first grant has been revoked.
+      const gate = Promise.withResolvers();
+      const digest = crypto.subtle.digest.bind(crypto.subtle);
+      const spy = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async (...args) => {
+        await gate.promise;
+        return digest(...args);
+      });
+      onTestFinished(() => spy.mockRestore());
+      const late = h.store.approveEnrollment(again.userCode, null, "owner@cloudflare");
+      await approved;
+      const revoke = await h.req("/auth/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ instance: "claude@mac" }) });
+      assert.deepEqual(await revoke.json(), { revoked: true });
+      gate.resolve();
+      await assert.rejects(late, /pending user code not found/);
+      assert.deepEqual(h.store.listGrants(), []);
+      assert.deepEqual(h.closedSockets, ["claude@mac"]);
     } finally {
       h.sqlStorage.close();
     }
@@ -534,6 +633,74 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal(parsed.id, "plan");
       assert.equal(parsed.userFeedback.length, 1);
       assert.equal(parsed.userFeedback[0].text, "Tighten copy");
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
+  it("lets agents change only their own notes and refuses the owner's actions", async () => {
+    const h = makeHarness({ allowEnrollment: "true" });
+    try {
+      const ticket = h.store.enrollAgent({ instance: "claude@mac" });
+      await h.store.approveEnrollment(ticket.userCode, null, "owner@cloudflare");
+      const { token } = h.store.pollEnrollment(ticket.enrollmentId);
+      const send = (method, path, body, headers) =>
+        h.req(path, { method, headers: { "content-type": "application/json", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      const agent = (method, path, body) => send(method, path, body, { authorization: `Bearer ${token}` });
+      const tool = async (name, args) =>
+        (await (await agent("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).json()).result;
+
+      await send("PUT", "/v1/cards/plan", { kind: "md", title: "Plan", content: "# Plan" });
+      await send("POST", "/v1/marks", { text: "Tighten copy" });
+      const project = await (await send("POST", "/v1/projects", { name: "Side" })).json();
+      const board = await (await send("POST", "/v1/boards", { projectId: project.id, name: "Notes" })).json();
+      const before = h.store.getBoardState("main");
+      const { sha: targetSha } = h.store.boardHistory("main").at(-1);
+
+      assert.throws(() => h.store.setHumanCanvas("main", {}), {
+        status: 403, code: "forbidden", message: "human owner access required",
+      });
+      assert.equal((await agent("POST", "/auth/revoke", { instance: "claude@mac" })).status, 403);
+      for (const path of [`/v1/projects/${project.id}`, `/v1/boards/${board.id}`]) {
+        for (const invalid of ["/prefix" + path, path + "/suffix"])
+          assert.equal((await send("DELETE", invalid)).status, 404);
+      }
+
+      const refused = [
+        ["DELETE", `/v1/projects/${project.id}`],
+        ["DELETE", `/v1/boards/${board.id}`],
+        ["DELETE", "/v1/cards/plan"],
+        ["PUT", "/v1/palette", { palette: "light" }],
+        ["PUT", "/v1/board/palette", { palette: "light" }],
+        ["PUT", "/v1/board/canvas", { ink: [], frames: [] }],
+        ["POST", "/v1/board/restore", { targetSha }],
+        ["POST", "/v1/feedback/submit", {}],
+        ["PATCH", "/v1/marks/m1", { text: "Ship it" }],
+        ["POST", "/v1/marks/m1/resolve"],
+      ];
+      for (const [method, path, body] of refused) assert.equal((await agent(method, path, body)).status, 403, `${method} ${path}`);
+      const refusedTools = [
+        ["delete_card", { id: "plan" }],
+        ["restore_board", { targetSha }],
+        ["set_palette", { palette: "light" }],
+        ["update_note", { id: "m1", text: "Ship it" }],
+        ["resolve_note", { id: "m1" }],
+      ];
+      for (const [name, args] of refusedTools) assert.equal((await tool(name, args)).isError, true, name);
+      assert.deepEqual(h.store.getBoardState("main"), before);
+      assert.equal(h.store.workspaceView().boards.length, 2);
+
+      assert.equal((await tool("create_note", { text: "Done" })).isError, undefined);
+      assert.throws(() => h.store.resolveMark("main", "m2", { kind: "agent", instance: "other@mac" }), {
+        status: 403, code: "forbidden",
+      });
+      assert.equal((await agent("PATCH", "/v1/marks/m2", { text: "All done" })).status, 200);
+      assert.equal((await agent("POST", "/v1/marks/m2/resolve")).status, 200);
+      h.workspaceBroadcasts.length = 0;
+      for (const [method, path, body] of refused.toReversed()) {
+        assert.equal((await send(method, path, body)).status, 200, `owner ${method} ${path}`);
+      }
+      assert.deepEqual(h.workspaceBroadcasts.slice(-2).map((c) => [c.boardId, c.marksOnly]), [[board.id, false], [null, false]]);
     } finally {
       h.sqlStorage.close();
     }

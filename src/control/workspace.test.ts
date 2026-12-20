@@ -165,6 +165,32 @@ describe("control/workspace", () => {
     await expect(workspace.board(board.id)).rejects.toMatchObject({ _tag: "NotFoundError" });
   });
 
+  it.each(["board", "project"])(
+    "keeps a %s whose storage can't be removed, so the delete can be retried",
+    async (kind) => {
+      const store = makeFakeWorkspaceStore();
+      let busy = true;
+      const { workspace } = harness(store, {
+        dropBoard: (id) =>
+          busy ? Effect.fail(new InternalError({ message: "disk is busy", cause: null })) : store.shape.dropBoard(id),
+      });
+      const board = await retryFlow(workspace);
+      const remove = () =>
+        kind === "board"
+          ? workspace.deleteBoard(board.id, humanCaller)
+          : workspace.deleteProject(pid("auth"), humanCaller);
+      await expect(remove()).rejects.toMatchObject({ message: "disk is busy" });
+      expect(store.registry()).toMatchObject({
+        projects: [{ id: "default" }, { id: "auth" }],
+        boards: [{ id: "main" }, { id: "retry-flow" }],
+      });
+      busy = false;
+      expect(await remove()).toEqual({ deleted: true });
+      expect(store.dropped).toEqual(["retry-flow"]);
+      expect(store.registry().boards.map((b) => b.id)).toEqual(["main"]);
+    },
+  );
+
   it("drops a board that was never opened without closing anything", async () => {
     const { workspace, store } = harness();
     await retryFlow(workspace);

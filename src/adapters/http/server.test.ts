@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { duplexPair } from "node:stream";
+import { duplexPair, PassThrough, type Duplex } from "node:stream";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  agentCaller,
+  bid,
   iid,
   makeCard,
   makeEvent,
@@ -21,6 +24,7 @@ import {
   makeFakeHydrator,
   makeFakeWorkspaceStore,
   runWorkspace,
+  humanCaller,
   makeMark,
   cid,
   makeXPostSnapshot,
@@ -35,6 +39,7 @@ import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
 import {
+  createAgentConnections,
   createDeskHttpServer,
   formatSseFrame,
   formatWsFrame,
@@ -502,6 +507,56 @@ describe("adapters/http/server auth", () => {
     const revoked = await call(base, "/auth/revoke", { method: "POST", json: { instance: "codex@vps-1" } });
     expect(await body(revoked)).toEqual({ revoked: true });
     expect((await call(base, "/v1/board", { token })).status).toBe(401);
+  });
+
+  it("forgets an agent's connection once it closes", async () => {
+    const agents = createAgentConnections();
+    const connection = new PassThrough();
+    const destroy = vi.spyOn(connection, "destroy");
+    agents.add(agentCaller.instance, connection);
+    connection.destroy();
+    await once(connection, "close");
+    agents.close(agentCaller.instance);
+    agents.add(agentCaller.instance, connection);
+    agents.close(agentCaller.instance);
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["works", "can't be saved"])("cuts off a revoked agent, and only it, when the revoke %s", async (outcome) => {
+    const { base, desk, workspace, auth } = await harness();
+    if (outcome !== "works") Object.assign(auth, { revoke: () => Promise.reject(new Error("disk full")) });
+    await call(base, "/v1/boards", { method: "POST", json: { projectId: "default", name: "Side", id: "side" } });
+    const connect = async (name: string) => {
+      const token = await enrollAgent(base, ["read", "webhooks"], name);
+      const stream = await call(base, "/v1/stream?board=side", { token });
+      const socket = await new Promise<Duplex>((done) => {
+        const upgrade = httpRequest(`${base}/v1/ws`, { headers: { ...WS_HEADERS, authorization: `Bearer ${token}` } });
+        upgrade.on("upgrade", (_res, opened) => done(opened.resume())).end();
+      });
+      const hook = await bodyAs<{ readonly id: string }>(
+        await call(base, "/v1/webhooks?board=side", {
+          method: "POST",
+          token,
+          json: { url: "http://100.101.1.2/hook", events: ["review.submitted"] },
+        }),
+      );
+      return { stream, socket, caller: { ...agentCaller, instance: iid(`${name}@vps-1`) }, hookId: hook.id };
+    };
+    const revoked = await connect("codex");
+    const kept = await connect("pi");
+    expect(desk.getHeldConnections()).toBe(4);
+    const closed = once(revoked.socket, "close");
+    await call(base, "/auth/revoke", { method: "POST", json: { instance: "codex@vps-1" } });
+    await closed;
+    await expect(revoked.stream.text()).rejects.toThrow();
+    await vi.waitFor(() => expect(desk.getHeldConnections()).toBe(2));
+    expect(kept.socket.destroyed).toBe(false);
+    const side = await workspace.board(bid("side"));
+    const deleteHook = async ({ hookId, caller }: typeof kept) =>
+      side.deleteWebhook(hookId, { ...caller, scopes: new Set(["webhooks"]) });
+    expect(await deleteHook(revoked)).toEqual({ deleted: false });
+    expect(await deleteHook(kept)).toEqual({ deleted: true });
+    kept.socket.destroy();
   });
 
   it("reports a pending enrollment immediately when wait is 0", async () => {
@@ -2825,6 +2880,21 @@ describe("adapters/http/server security hardening", () => {
     await Promise.all(waiters);
     await expect.poll(() => desk.getHeldConnections()).toBe(0);
   });
+
+  it.each(["/v1/stream", "/v1/marks?wait=60", "/v1/ws"])(
+    "holds no slot for a client that leaves %s before it is signed in",
+    async (path) => {
+      const { base, desk } = await harness({
+        authenticate: async ({ socket }) => {
+          socket.destroy();
+          await once(socket, "close");
+          return humanCaller;
+        },
+      });
+      await rawRequest(desk.server, "127.0.0.1", "GET", path, path === "/v1/ws" ? WS_HEADERS : {}).catch(() => "");
+      expect(await body(await call(base, "/health"))).toMatchObject({ heldConnections: 0 });
+    },
+  );
 
   it("caps pending /auth/enroll tickets and cleans up disconnected enrollment pollers", async () => {
     const { base, desk } = await harness();
