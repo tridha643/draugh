@@ -226,9 +226,15 @@ function requireCard(c, id) {
   return card;
 }
 
-async function handleCardWrite(c, id, status, op) {
+function preconditionFields(headers) {
+  if (headers.get("if-none-match") === "*") return { baseVersion: null };
+  const ifMatch = headers.get("if-match");
+  return ifMatch === null ? {} : { baseVersion: ifMatch.replace(/^(?:W\/)?"?([^"]*)"?$/, "$1") };
+}
+
+async function handleCardWrite(c, id, status, op, precondition = {}) {
   requireScope(c.caller, "write");
-  const body = await readJson(c.request);
+  const body = { ...(await readJson(c.request)), ...precondition };
   const idem = c.request.headers.get("idempotency-key") ?? body.idempotencyKey ?? "";
   return json(status, emit(c, await c.store[op](c.boardId, id, body, c.caller, idem), false).view);
 }
@@ -251,7 +257,7 @@ const PATTERN_ROUTES = [
       return json(200, { id: card.id, kind: card.kind, title: card.title, frame: card.frame, baseVersion: card.baseVersion, rev: card.rev, seq: card.seq, content: card.content, truncated: false, rawUrl: `/v1/cards/${encodeURIComponent(card.id)}?raw=1` });
     },
   },
-  { method: "PUT", re: /^\/v1\/cards\/([^/]+)$/, run: (c, id) => handleCardWrite(c, id, 200, "putCard") },
+  { method: "PUT", re: /^\/v1\/cards\/([^/]+)$/, run: (c, id) => handleCardWrite(c, id, 200, "putCard", preconditionFields(c.request.headers)) },
   { method: "DELETE", re: /^\/v1\/cards\/([^/]+)$/, run: (c, id) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.deleteCard(c.boardId, id, c.caller), false).value)) },
   { method: "POST", re: /^\/v1\/marks\/([^/]+)\/reply$/, run: async (c, id) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.replyMark(c.boardId, id, await readJson(c.request), c.caller)).value)) },
   { method: "POST", re: /^\/v1\/marks\/([^/]+)\/resolve$/, run: (c, id) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.resolveMark(c.boardId, id, c.caller), true).value)) },

@@ -23,18 +23,18 @@ let snapshot: Card | null = null;
 let seen: Record<Client, number | null> = { browser: null, agent: null };
 let forkedFrom = 0;
 let forkRetry: "none" | "replayed" | "rejected" = "none";
-let acceptedStaleSave = false;
+let lastSaver: Client = "agent";
 
 export const readCard = (client: Client) => {
   seen[client] = card === null ? 0 : card.content;
 };
 
-/** The router passes only the body and the idempotency key on, so the precondition headers never reach storage. */
 export const saveCard = (client: Client) => {
   const expected = seen[client];
   if (expected === null || saves === 3) return;
-  if (expected !== (card === null ? 0 : card.content)) acceptedStaleSave = true;
+  if (expected !== (card === null ? 0 : card.content)) return;
   saves += 1;
+  lastSaver = client;
   const rev = card === null ? 1 : card.rev + 1;
   if (rev === 1 || rev === 2 || rev === 3) history[rev] = saves;
   card = { rev, content: saves };
@@ -63,7 +63,12 @@ export const retryFork = () => {
   forkRetry = card.content === forkedFrom ? "replayed" : "rejected";
 };
 
-export const staleSavesAreRejected = () => !acceptedStaleSave;
+/** @always */
+export const staleSavesAreRejected = (before: {
+  saves: number;
+  card: Card | null;
+  seen: Record<Client, number | null>;
+}) => saves === before.saves || before.seen[lastSaver] === (before.card === null ? 0 : before.card.content);
 
 /** @always */
 export const savedRevisionsNeverChange = (before: { history: Record<1 | 2 | 3, number> }) =>
