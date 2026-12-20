@@ -103,6 +103,7 @@ const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequ
         message: `ingest ${post.url}`,
         author: caller.instance,
         idempotencyKey: `${req.idempotencyKey}:${post.id}`,
+        request: { post: post.id, includeThreads: req.includeThreads ?? false },
       },
     ],
     "card.written",

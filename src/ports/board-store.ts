@@ -1,5 +1,11 @@
 import { Context, type Effect } from "effect";
-import type { CardRevision, DeskEvent, PatchFrameRequest, SubmitFeedbackRequest } from "../domain/api.ts";
+import type {
+  CardRevision,
+  DeskEvent,
+  ForkCardRequest,
+  PatchFrameRequest,
+  SubmitFeedbackRequest,
+} from "../domain/api.ts";
 import type { Scene } from "../domain/placement.ts";
 import type { TraceStep } from "../domain/trace.ts";
 import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts";
@@ -43,6 +49,8 @@ export interface CommitCardInput {
   readonly message: string;
   readonly author: InstanceId;
   readonly idempotencyKey: string;
+  /** What a retry must repeat to replay, when the fields above come from outside the request. Defaults to the fields. */
+  readonly request?: unknown;
 }
 
 export interface RevertCardInput {
@@ -87,6 +95,16 @@ export interface BoardStoreShape {
     input: CommitCardInput,
     eventOf?: MutationEvent<CardRecord>,
   ) => Effect.Effect<CardRecord, BadRequestError | ConflictError | InternalError>;
+  /**
+   * Creates the card that `build` derives from the latest source. A retry with the same request replays the first
+   * result even after the source was edited or deleted.
+   */
+  readonly forkCard: (
+    request: typeof ForkCardRequest.Type,
+    author: InstanceId,
+    build: (source: CardRecord) => Omit<CommitCardInput, "author" | "idempotencyKey">,
+    eventOf?: MutationEvent<CardRecord>,
+  ) => Effect.Effect<CardRecord, BadRequestError | ConflictError | NotFoundError | InternalError>;
   readonly placeCard: (
     id: CardId,
     patch: PatchFrameRequest,

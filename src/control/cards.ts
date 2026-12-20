@@ -143,38 +143,35 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-const requireForkContent = Effect.fn(function* (source: CardRecord, content: string | undefined) {
-  if (content === undefined) return source.content;
-  yield* requireCardSize(content);
-  return content;
-});
-
 /** Copies a card (or uses `content`) beside its source, links `source -> fork`, and commits once. */
 export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
+  if (req.content !== undefined) yield* requireCardSize(req.content);
+  const { sourceId } = req;
+  const id = req.id ?? forkCardId(sourceId, caller.instance, req.idempotencyKey);
+  const build = (source: CardRecord) => ({
+    id,
+    kind: source.kind,
+    title: req.title ?? `${source.title} variant`,
+    content: req.content ?? source.content,
+    baseVersion: null,
+    frame: req.frame,
+    placement: autoPlacement(sourceId, source.frame),
+    edges: [{ from: sourceId, to: id }],
+    kits: req.kits ?? source.kits,
+    meta: req.meta ?? source.meta,
+    message: req.commitMessage ?? `fork ${sourceId} -> ${id}`,
+  });
   const store = yield* BoardStore;
-  const source = yield* store.getCard(req.sourceId);
-  if (source === null) return yield* new NotFoundError({ message: `card ${req.sourceId} not found` });
-  const id = req.id ?? forkCardId(source.id, caller.instance, req.idempotencyKey);
-  const content = yield* requireForkContent(source, req.content);
-  return yield* commitWritten(
-    {
-      id,
-      kind: source.kind,
-      title: req.title ?? `${source.title} variant`,
-      content,
-      baseVersion: null,
-      frame: req.frame,
-      placement: autoPlacement(source.id, source.frame),
-      edges: [{ from: source.id, to: id }],
-      kits: req.kits ?? source.kits,
-      meta: req.meta ?? source.meta,
-      message: req.commitMessage ?? `fork ${source.id} -> ${id}`,
-      author: caller.instance,
-      idempotencyKey: req.idempotencyKey,
-    },
+  const { seq } = yield* store.snapshot();
+  const card = yield* commitAndPublish(
+    store.forkCard,
+    [req, caller.instance, build],
+    "card.written",
     caller,
+    freshCard(seq),
   );
+  return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
 export const getCardHistory = Effect.fn(function* (id: CardId, query: typeof CardHistoryQuery.Type) {

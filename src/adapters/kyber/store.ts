@@ -274,31 +274,45 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
     getCard,
     commitCard: (input, eventOf) =>
       mutate<CardRecord, BadRequestError | ConflictError>((m) => {
-        const { author, idempotencyKey, placement: _placement, ...payload } = input;
-        return withReplay(m, author, idempotencyKey, ["commit", payload], (replay) => writeCard(m, input, replay));
+        const { author, idempotencyKey, placement: _placement, request, ...payload } = input;
+        return withReplay(m, author, idempotencyKey, ["commit", request ?? payload], (replay) =>
+          writeCard(m, input, replay),
+        );
       }, eventOf),
-    revertCard: ({ cardId, targetSha, author, idempotencyKey }, eventOf) =>
-      mutate<CardRecord | null, BadRequestError | ConflictError>(async (m) => {
-        const current = findCard(m.board, cardId);
-        if (!current) return null;
-        return withReplay(m, author, idempotencyKey, ["revert", cardId, targetSha], async (replay) => {
-          const content = await contentAt(m.tx, key, current, targetSha);
-          if (content === null) return null;
-          return writeCard(
-            m,
-            {
-              ...current,
-              content,
-              frame: undefined,
-              edges: undefined,
-              author,
-              idempotencyKey,
-              message: `revert ${cardId} to ${targetSha}`,
-            },
-            replay,
-          );
+    forkCard: (request, author, build, eventOf) =>
+      mutate<CardRecord, BadRequestError | ConflictError | NotFoundError>((m) => {
+        const { sourceId, idempotencyKey } = request;
+        return withReplay(m, author, idempotencyKey, ["fork", request], async (replay) => {
+          const stored = findCard(m.board, sourceId);
+          const [source] = stored ? await loadCards(m.tx, key, [stored]) : [];
+          if (!source) return new Refusal(new NotFoundError({ message: `card ${sourceId} not found` }));
+          return writeCard(m, { ...build(source), author, idempotencyKey }, replay);
         });
       }, eventOf),
+    revertCard: ({ cardId, targetSha, author, idempotencyKey }, eventOf) =>
+      mutate<CardRecord | null, BadRequestError | ConflictError>(
+        (m) =>
+          withReplay(m, author, idempotencyKey, ["revert", cardId, targetSha], async (replay) => {
+            const current = findCard(m.board, cardId);
+            if (!current) return null;
+            const content = await contentAt(m.tx, key, current, targetSha);
+            if (content === null) return null;
+            return writeCard(
+              m,
+              {
+                ...current,
+                content,
+                frame: undefined,
+                edges: undefined,
+                author,
+                idempotencyKey,
+                message: `revert ${cardId} to ${targetSha}`,
+              },
+              replay,
+            );
+          }),
+        eventOf,
+      ),
     placeCard: (id, patch, author, eventOf) =>
       mutate(async ({ board, seq, tx, commit }) => {
         const current = findCard(board, id);

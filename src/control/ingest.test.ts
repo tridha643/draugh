@@ -154,6 +154,22 @@ describe("control/ingest ingestXPosts", () => {
     expect(second.commits.at(-1)?.baseVersion).toBe(baseVersionOf(commits[0]?.content ?? ""));
   });
 
+  it("finishes a retried ingest whose screenshot works only the second time", async () => {
+    const posts = [makeXPostSnapshot("111"), makeXPostSnapshot("222")];
+    const { git, run } = harness([posts[0]!]);
+    const ingest = (refs: ReadonlyArray<string>) => ingestXPosts({ refs, idempotencyKey: "k" }, ingester);
+    const [first] = (await run(ingest(["111"]))).cards;
+    const retry = Layer.mergeAll(
+      git.layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator(posts).layer,
+      makeFakeCapture("ready", { width: 598, height: 860 }).layer,
+    );
+    const { cards } = await Effect.runPromise(Effect.provide(ingest(["111", "222"]), retry));
+    expect(cards.map((card) => card.id)).toEqual(["x-111", "x-222"]);
+    expect(cards[0]).toEqual(first);
+  });
+
   it("keeps the stored frame when re-ingesting an existing card", async () => {
     const { run, commits, git } = harness([makeXPostSnapshot("111", { text: "new" })], {
       cards: [makeCard("x-111", { kind: "x-post", content: "{}", frame: { x: 5, y: 6, w: 7, h: 8, zIndex: 0 } })],

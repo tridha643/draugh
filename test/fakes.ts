@@ -170,13 +170,13 @@ const incomingError = (state: GitState, id: CardId, edges: ReadonlyArray<Edge> |
     edges,
   );
 
-const idempotent = (
+const idempotent = <E>(
   state: GitState,
   author: InstanceId,
   key: string,
   fingerprint: string,
-  run: () => Effect.Effect<CardRecord, BadRequestError | ConflictError>,
-): Effect.Effect<CardRecord, BadRequestError | ConflictError> => {
+  run: () => Effect.Effect<CardRecord, E>,
+): Effect.Effect<CardRecord, E | ConflictError> => {
   const slot = `${author}\u0000${key}`;
   const prior = state.idempotency.get(slot);
   if (prior === undefined) {
@@ -316,11 +316,26 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
   getCard: (id) => Effect.sync(() => state.cards.get(id) ?? null),
   commitCard: (input) =>
     Effect.suspend(() => {
-      const { author, idempotencyKey, placement: _placement, ...payload } = input;
-      return idempotent(state, author, idempotencyKey, JSON.stringify(payload), () =>
+      const { author, idempotencyKey, placement: _placement, request, ...payload } = input;
+      return idempotent(state, author, idempotencyKey, JSON.stringify(request ?? payload), () =>
         detaching(state, () => commitCardIn(state, input)),
       );
     }),
+  forkCard: (request, author, build) =>
+    Effect.suspend(() =>
+      idempotent<BadRequestError | ConflictError | NotFoundError>(
+        state,
+        author,
+        request.idempotencyKey,
+        JSON.stringify(request),
+        () => {
+          const source = state.cards.get(request.sourceId);
+          return source === undefined
+            ? Effect.fail(new NotFoundError({ message: `card ${request.sourceId} not found` }))
+            : commitCardIn(state, { ...build(source), author, idempotencyKey: request.idempotencyKey });
+        },
+      ),
+    ),
   placeCard: (id, patch, author) =>
     Effect.suspend(() =>
       detaching(state, () => {
