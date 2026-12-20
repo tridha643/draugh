@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import { WorkspaceRegistry, seedRegistry, type BoardId } from "../../domain/workspace.ts";
 import { InternalError } from "../../ports/errors.ts";
 import { WorkspaceStore, type WorkspaceStoreShape } from "../../ports/workspace.ts";
@@ -51,13 +51,20 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
         },
         catch: (cause) => new InternalError({ message: "cannot read workspace registry", cause }),
       }),
-    write: (registry) =>
+    update: (change) =>
       Effect.tryPromise({
-        try: async () => {
-          await sql`insert into draugh_workspaces(workspace,registry) values(${key},${JSON.stringify(registry)}) on conflict(workspace) do update set registry=excluded.registry`;
-        },
+        try: () =>
+          sql.begin(async (tx) => {
+            const [row] = await tx<
+              { registry: string }[]
+            >`select registry from draugh_workspaces where workspace=${key} for update`;
+            const result = await Effect.runPromise(Effect.result(change(decodeRegistry(row?.registry))));
+            if (Result.isSuccess(result))
+              await tx`update draugh_workspaces set registry=${JSON.stringify(result.success[0])} where workspace=${key}`;
+            return { result };
+          }),
         catch: (cause) => new InternalError({ message: "cannot write workspace registry", cause }),
-      }),
+      }).pipe(Effect.flatMap(({ result }) => Effect.fromResult(result))),
     openBoard: (id, defaultPalette) =>
       Effect.all({
         store: makeBoardStore(sql, dirOf(id), defaultPalette),

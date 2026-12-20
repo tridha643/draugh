@@ -15,8 +15,13 @@ export interface BoardPorts {
 export interface WorkspaceStoreShape {
   /** The persisted registry, seeded with project `default` and board `main` on first read. */
   readonly read: () => Effect.Effect<WorkspaceRegistry, InternalError>;
-  /** Atomic replace. */
-  readonly write: (registry: WorkspaceRegistry) => Effect.Effect<void, InternalError>;
+  /**
+   * Saves the registry that `change(latest)` returns first, and returns both. The stored registry stays locked
+   * meanwhile, so processes that share a database keep each other's changes. Saves nothing when `change` fails.
+   */
+  readonly update: <A, E>(
+    change: (latest: WorkspaceRegistry) => Effect.Effect<readonly [WorkspaceRegistry, A], E>,
+  ) => Effect.Effect<readonly [WorkspaceRegistry, A], E | InternalError>;
   /** Opens (creating when absent, seeded with `defaultPalette`) a board's store and bus; both close with the scope. */
   readonly openBoard: (id: BoardId, defaultPalette?: Palette) => Effect.Effect<BoardPorts, InternalError, Scope.Scope>;
   /** Removes a closed board's storage; a no-op when nothing is stored. */

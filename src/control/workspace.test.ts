@@ -318,9 +318,31 @@ describe("control/workspace", () => {
     expect(store.closed).toEqual(["retry-flow"]);
   });
 
+  it("keeps changes another process saved to the same workspace", async () => {
+    const store = makeFakeWorkspaceStore();
+    const server = harness(store).workspace;
+    const stdio = harness(store).workspace;
+    const create = (workspace: typeof server) =>
+      workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Plan" }, humanCaller);
+    const ids = [(await create(server)).id, (await create(stdio)).id];
+    expect(ids).toEqual(["plan", "plan-2"]);
+    await server.createProject({ name: "Auth" }, humanCaller);
+    await stdio.updateBoard(bid("plan-2"), { projectId: pid("auth") }, humanCaller);
+    await stdio.updateProject(pid("auth"), { name: "Login" }, humanCaller);
+    await stdio.main.setPalette({ palette: "black" }, humanCaller);
+    await server.deleteBoard(bid("plan"), humanCaller);
+    const { projects, boards, palette } = store.registry();
+    expect(projects.map((p) => p.name)).toEqual([expect.any(String), "Login"]);
+    expect(boards.map((b) => b.id)).toEqual(["main", "plan-2"]);
+    expect(palette).toBe("black");
+    await server.deleteProject(pid("auth"), humanCaller);
+    expect(store.registry().boards.map((b) => b.id)).toEqual(["main"]);
+    expect(store.dropped).toEqual(["plan", "plan-2"]);
+  });
+
   it("keeps the registry unchanged when persisting fails", async () => {
     const { workspace } = harness(makeFakeWorkspaceStore(), {
-      write: () => Effect.fail(new InternalError({ message: "read-only", cause: null })),
+      update: () => Effect.fail(new InternalError({ message: "read-only", cause: null })),
     });
     await expect(workspace.createProject({ name: "Auth" }, humanCaller)).rejects.toMatchObject({
       _tag: "InternalError",

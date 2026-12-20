@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { bid, cid, iid, recordingFetch, webhookReg } from "../../../test/fakes.ts";
-import { seedRegistry } from "../../domain/workspace.ts";
+import { seedRegistry, type WorkspaceRegistry } from "../../domain/workspace.ts";
 import { makeWorkspaceStore } from "./workspace.ts";
 
 const dirs: string[] = [];
@@ -31,8 +31,23 @@ describe("adapters/kyber/workspace", () => {
     expect(seeded).toEqual(seedRegistry(seeded.projects[0]?.createdAt ?? ""));
     expect(existsSync(join(dir, "workspace.json"))).toBe(false);
     const next = { ...seeded, projects: [...seeded.projects, { ...seeded.projects[0]!, name: "Renamed" }] };
-    await run(store.write(next));
+    expect(await run(store.update(() => Effect.succeed([next, "renamed"])))).toEqual([next, "renamed"]);
+    expect(await run(Effect.flip(store.update(() => Effect.fail("refused"))))).toBe("refused");
     expect(await run(store.read())).toEqual(next);
+  });
+
+  it("locks the stored registry while a change is made", async () => {
+    const dir = tempBoard();
+    const store = makeWorkspaceStore({ sql, boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
+    const seeded = await run(store.read());
+    const unlocked = () =>
+      sql`select 1 from draugh_workspaces where workspace=${boardKey(dir)} for update skip locked`.then(
+        (r) => r.length,
+      );
+    expect(await unlocked()).toBe(1);
+    const change = (latest: WorkspaceRegistry) =>
+      Effect.map(Effect.promise(unlocked), (free) => [latest, free] as const);
+    expect(await run(store.update(change))).toEqual([seeded, 0]);
   });
 
   it("fails with InternalError on unreadable or unwritable registries", async () => {
@@ -50,7 +65,7 @@ describe("adapters/kyber/workspace", () => {
       fetchImpl: failing,
       allowedWebhookHosts: NO_HOSTS,
     });
-    expect(await run(Effect.flip(missing.write(seedRegistry(""))))).toMatchObject({
+    expect(await run(Effect.flip(missing.update((latest) => Effect.succeed([latest, null]))))).toMatchObject({
       message: "cannot write workspace registry",
     });
   });

@@ -825,10 +825,12 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
   const dropped: string[] = [];
   const shape: WorkspaceStoreShape = {
     read: () => Effect.sync(() => registry),
-    write: (next) =>
-      Effect.sync(() => {
-        registry = next;
-      }),
+    update: (change) =>
+      Effect.tap(change(registry), ([next]) =>
+        Effect.sync(() => {
+          registry = next;
+        }),
+      ),
     openBoard: (id, defaultPalette) =>
       Effect.gen(function* () {
         const ports = boards.get(id) ?? {

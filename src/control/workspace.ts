@@ -148,15 +148,15 @@ export const makeWorkspaceHandlers = (
     const paletteOverrides = new WeakMap<BoardState, PaletteOverride>();
     let registry: WorkspaceRegistry = yield* storage.read();
 
-    const persist = (next: WorkspaceRegistry, caller: Caller) =>
-      Effect.andThen(
-        Effect.tap(storage.write(next), () =>
-          Effect.sync(() => {
-            registry = next;
-          }),
-        ),
-        publishSignal(signals, { instance: caller.instance }),
-      );
+    const persist = Effect.fn(function* <A, E>(
+      change: (latest: WorkspaceRegistry) => Effect.Effect<readonly [WorkspaceRegistry, A], E>,
+      caller: Caller,
+    ) {
+      const [saved, result] = yield* storage.update(change);
+      registry = saved;
+      yield* publishSignal(signals, { instance: caller.instance });
+      return result;
+    });
 
     const runPromise = Effect.runPromiseWith(context);
     const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => runPromise(lock.withPermits(1)(effect));
@@ -184,7 +184,9 @@ export const makeWorkspaceHandlers = (
           boardGeneration: generation,
           setPalette: async (req, caller) => {
             const out = await handlers.setPalette(req, caller);
-            await run(Effect.suspend(() => persist({ ...registry, palette: req.palette }, caller)));
+            await run(
+              persist((latest) => Effect.succeed([{ ...latest, palette: req.palette }, null] as const), caller),
+            );
             return out;
           },
         },
@@ -251,34 +253,41 @@ export const makeWorkspaceHandlers = (
       caller: Caller,
     ) {
       yield* requireScope(caller, "write");
-      const id = req.id ?? newProjectId(req.name, idsOf(registry.projects));
-      if (idsOf(registry.projects).has(id)) return yield* conflict(`Project ${id}`);
-      const project: ProjectRecord = { id, name: req.name, createdAt: yield* nowIso };
-      yield* persist({ ...registry, projects: [...registry.projects, project] }, caller);
-      return project;
+      const add = Effect.fn(function* (latest: WorkspaceRegistry) {
+        const taken = idsOf(latest.projects);
+        const id = req.id ?? newProjectId(req.name, taken);
+        if (taken.has(id)) return yield* conflict(`Project ${id}`);
+        const project: ProjectRecord = { id, name: req.name, createdAt: yield* nowIso };
+        return [{ ...latest, projects: [...latest.projects, project] }, project] as const;
+      });
+      return yield* persist(add, caller);
     });
 
     const updateProject = Effect.fn(function* (id: ProjectId, req: { readonly name: string }, caller: Caller) {
       yield* requireScope(caller, "write");
-      const project = { ...(yield* findIn(registry.projects, id, `Project ${id}`)), name: req.name };
-      yield* persist({ ...registry, projects: replaceIn(registry.projects, project) }, caller);
-      return project;
+      const rename = Effect.fn(function* (latest: WorkspaceRegistry) {
+        const project = { ...(yield* findIn(latest.projects, id, `Project ${id}`)), name: req.name };
+        return [{ ...latest, projects: replaceIn(latest.projects, project) }, project] as const;
+      });
+      return yield* persist(rename, caller);
     });
 
     const deleteProject = Effect.fn(function* (id: ProjectId, caller: Caller) {
       yield* requireHuman(caller, "delete projects");
       if (id === DEFAULT_PROJECT_ID) return yield* badRequest("Project default cannot be deleted.");
-      yield* findIn(registry.projects, id, `Project ${id}`);
-      const owned = registry.boards.filter((board) => board.projectId === id).map((board) => board.id);
-      if (owned.includes(DEFAULT_BOARD_ID)) {
-        return yield* badRequest(`Project ${id} holds board main; move it to another project first.`);
-      }
-      const projects = registry.projects.filter((project) => project.id !== id);
-      yield* persist(
-        { ...registry, projects, boards: registry.boards.filter((board) => board.projectId !== id) },
-        caller,
-      );
-      yield* dropBoards(owned);
+      const remove = Effect.fn(function* (latest: WorkspaceRegistry) {
+        yield* findIn(latest.projects, id, `Project ${id}`);
+        const owned = latest.boards.filter((board) => board.projectId === id).map((board) => board.id);
+        if (owned.includes(DEFAULT_BOARD_ID)) {
+          return yield* badRequest(`Project ${id} holds board main; move it to another project first.`);
+        }
+        const projects = latest.projects.filter((project) => project.id !== id);
+        return [
+          { ...latest, projects, boards: latest.boards.filter((board) => board.projectId !== id) },
+          owned,
+        ] as const;
+      });
+      yield* dropBoards(yield* persist(remove, caller));
       return { deleted: true as const };
     });
 
@@ -287,22 +296,25 @@ export const makeWorkspaceHandlers = (
       caller: Caller,
     ) {
       yield* requireScope(caller, "write");
-      yield* findIn(registry.projects, req.projectId, `Project ${req.projectId}`);
-      const id = req.id ?? newBoardId(req.name, idsOf(registry.boards));
-      if (idsOf(registry.boards).has(id)) return yield* conflict(`Board ${id}`);
-      const now = yield* nowIso;
-      const board: BoardRecord = {
-        generation: `${now}/${yield* Random.nextInt}`,
-        id,
-        projectId: req.projectId,
-        name: req.name,
-        settled: false,
-        settledAt: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      yield* persist({ ...registry, boards: [...registry.boards, board] }, caller);
-      return yield* summary(board);
+      const add = Effect.fn(function* (latest: WorkspaceRegistry) {
+        yield* findIn(latest.projects, req.projectId, `Project ${req.projectId}`);
+        const taken = idsOf(latest.boards);
+        const id = req.id ?? newBoardId(req.name, taken);
+        if (taken.has(id)) return yield* conflict(`Board ${id}`);
+        const now = yield* nowIso;
+        const board: BoardRecord = {
+          generation: `${now}/${yield* Random.nextInt}`,
+          id,
+          projectId: req.projectId,
+          name: req.name,
+          settled: false,
+          settledAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        return [{ ...latest, boards: [...latest.boards, board] }, board] as const;
+      });
+      return yield* summary(yield* persist(add, caller));
     });
 
     const updateBoard = Effect.fn(function* (
@@ -311,19 +323,23 @@ export const makeWorkspaceHandlers = (
       caller: Caller,
     ) {
       yield* requireScope(caller, "write");
-      const current = yield* findIn(registry.boards, id, `Board ${id}`);
-      if (req.projectId !== undefined) yield* findIn(registry.projects, req.projectId, `Project ${req.projectId}`);
-      const board = applyBoardPatch(current, req, yield* nowIso);
-      yield* persist({ ...registry, boards: replaceIn(registry.boards, board) }, caller);
-      return yield* summary(board);
+      const patch = Effect.fn(function* (latest: WorkspaceRegistry) {
+        const current = yield* findIn(latest.boards, id, `Board ${id}`);
+        if (req.projectId !== undefined) yield* findIn(latest.projects, req.projectId, `Project ${req.projectId}`);
+        const board = applyBoardPatch(current, req, yield* nowIso);
+        return [{ ...latest, boards: replaceIn(latest.boards, board) }, board] as const;
+      });
+      return yield* summary(yield* persist(patch, caller));
     });
 
     const deleteBoard = Effect.fn(function* (id: BoardId, caller: Caller) {
       yield* requireHuman(caller, "delete boards");
       if (id === DEFAULT_BOARD_ID) return yield* badRequest("Board main cannot be deleted.");
-      yield* findIn(registry.boards, id, `Board ${id}`);
-      yield* persist({ ...registry, boards: registry.boards.filter((board) => board.id !== id) }, caller);
-      yield* dropBoards([id]);
+      const remove = Effect.fn(function* (latest: WorkspaceRegistry) {
+        yield* findIn(latest.boards, id, `Board ${id}`);
+        return [{ ...latest, boards: latest.boards.filter((board) => board.id !== id) }, [id]] as const;
+      });
+      yield* dropBoards(yield* persist(remove, caller));
       return { deleted: true as const };
     });
 
