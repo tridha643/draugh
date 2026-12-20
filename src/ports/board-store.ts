@@ -164,7 +164,10 @@ export interface BoardStoreShape {
     change: (latest: MarkRecord) => MarkRecord,
     eventOf?: MutationEvent<MarkUpdate | null>,
   ) => Effect.Effect<MarkUpdate | null, InternalError>;
-  /** Store the original submission receipt with the review, even across daemon restarts. */
+  /**
+   * Store the original submission receipt with the review, even across daemon restarts. When the request names no marks,
+   * `ids` already sent by another review are left out, and a review left with nothing to say saves nothing.
+   */
   readonly submitMarks: (
     ids: ReadonlyArray<MarkId>,
     submittedAt: string,

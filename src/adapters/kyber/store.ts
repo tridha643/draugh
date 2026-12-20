@@ -163,6 +163,9 @@ const checkIncoming = (edges: ReadonlyArray<Edge>, id: CardId, next: ReadonlyArr
     next,
   );
 
+const withoutSent = ({ marks }: BoardFile, ids: ReadonlyArray<MarkRecord["id"]>) =>
+  ids.filter((id) => !marks.some((m) => m.id === id && m.submittedAt));
+
 const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) => {
   const { key, board, tx } = m;
   const current = findCard(board, input.id);
@@ -428,13 +431,14 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         await commit({ marks: [...board.marks.filter((m) => m.id !== id), mark] }, `mark ${id}`, mark.author);
         return { mark, changed: true };
       }, eventOf),
-    submitMarks: (ids, submittedAt, author, request, eventOf) =>
+    submitMarks: (picked, submittedAt, author, request, eventOf) =>
       mutate(async ({ board, seq, commit, tx }) => {
+        const ids = request.markIds ? picked : withoutSent(board, picked);
         const token = request.idempotencyKey;
+        const fingerprint = createHash("sha256")
+          .update(JSON.stringify([request.markIds, request.message]))
+          .digest("hex");
         if (token !== undefined) {
-          const fingerprint = createHash("sha256")
-            .update(JSON.stringify([request.markIds, request.message]))
-            .digest("hex");
           const [prior] = await tx<
             { seq: string; submitted: string; ids: string[]; fingerprint: string }[]
           >`select seq,submitted,ids,fingerprint from draugh_submissions where board=${key} and author=${author} and token=${token}`;
@@ -453,10 +457,11 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
               replayed: true,
             };
           }
-          if (!ids.length && !request.message?.trim())
-            return { seq: board.seq, submittedAt, markIds: ids, replayed: true };
-          await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${author},${token},${fingerprint},${seq},${submittedAt},${tx.array([...ids])}::text[])`;
         }
+        if (!ids.length && !request.message?.trim())
+          return { seq: board.seq, submittedAt, markIds: ids, replayed: true };
+        if (token !== undefined)
+          await tx`insert into draugh_submissions(board,author,token,fingerprint,seq,submitted,ids) values(${key},${author},${token},${fingerprint},${seq},${submittedAt},${tx.array([...ids])}::text[])`;
         const targets = new Set(ids);
         await commit(
           { marks: board.marks.map((m) => (targets.has(m.id) ? { ...m, submittedAt } : m)) },

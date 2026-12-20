@@ -1,11 +1,12 @@
 import { boardKey } from "./database.ts";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
 import { BoardStore, type BoardStoreShape, type MarkUpdate } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
 import { annotateBoard } from "../../control/annotate.ts";
 import { connectCards, drawCanvas, mutateCanvas } from "../../control/canvas.ts";
 import { deleteCard, placeCard, writeCard } from "../../control/cards.ts";
+import type { SubmitFeedbackRequest } from "../../domain/api.ts";
 import { baseVersionOf, validateTreeEdgeAdditions } from "../../domain/board.ts";
 import { NotFoundError } from "../../ports/errors.ts";
 import { ackMark, resolveMark, submitFeedback, updateMark } from "../../control/marks.ts";
@@ -328,7 +329,7 @@ describe("adapters/kyber/store marks and canvas", () => {
           currentBaseVersion: null,
         });
       }
-      expect((await run(store.submitMarks(ids, later, agent, original))).seq).toBe(3);
+      expect((await run(store.submitMarks(ids, later, agent, { ...original, markIds: ids }))).seq).toBe(3);
       const next = { ...original, idempotencyKey: "next", message: " text " };
       const pair = await Promise.all([store, reopened].map((s) => run(s.submitMarks([], later, human, next))));
       expect(pair.map((x) => x.seq)).toEqual([4, 4]);
@@ -349,6 +350,22 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect(saved.markIds).toEqual(["m1"]);
       expect(await run(send)).toEqual(saved);
       expect(bus.log).toHaveLength(1);
+    }));
+
+  it("hands each mark over once when two reviews are sent together", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      await run(store.saveMark(markDraft("m1")));
+      const bus = makeFakeEventBus();
+      const send = (request: SubmitFeedbackRequest) => submitFeedback(request, humanCaller);
+      const sent = (markIds: string[]) => Exit.succeed(expect.objectContaining({ markIds, count: markIds.length }));
+      const reviews = [send({}), send({}), send({ idempotencyKey: "k" }), send({ message: "Also, shorter" })];
+      expect(await race(dir, reviews, bus)).toEqual([sent(["m1"]), sent([]), sent([]), sent([])]);
+      expect(bus.log).toMatchObject([
+        { markIds: ["m1"], marks: [{ id: "m1" }], cardId: "welcome" },
+        { markIds: [], marks: [], cardId: null, message: "Also, shorter" },
+      ]);
+      expect((await run(store.snapshot())).seq).toBe(3);
     }));
 
   it("stamps submittedAt on selected marks in one transaction and reloads cleanly", () =>
