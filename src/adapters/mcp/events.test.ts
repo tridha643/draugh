@@ -52,9 +52,11 @@ const harness = (bufferSize = 100, marks = [mark], log?: ReturnType<typeof event
   const scope = Effect.runSync(Scope.make());
   scopes.push(scope);
   const bus = Effect.runSync(
-    makeEventBus({ bufferSize, fetchImpl: recorder.fetchImpl, ...(log ? { eventLog: log } : {}) }).pipe(
-      Scope.provide(scope),
-    ),
+    makeEventBus({
+      bufferSize,
+      fetchImpl: recorder.fetchImpl,
+      ...(log ? { eventLog: { ...log, cursors: Effect.succeed([]) } } : {}),
+    }).pipe(Scope.provide(scope)),
   );
   const layer = Layer.mergeAll(
     makeFakeBoardStore({ cards: [hero], marks }).layer,

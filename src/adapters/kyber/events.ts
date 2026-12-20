@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Effect, Schema, Stream } from "effect";
 import type { Sql } from "postgres";
 import { DeskEvent } from "../../domain/api.ts";
+import type { InstanceId } from "../../domain/board.ts";
 import { boardKey } from "./database.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DeskEvent));
@@ -52,6 +53,17 @@ export const eventLog = (sql: Sql, dir: string) => {
     return rows.reverse().map((r) => decodeEvent(r.event));
   };
   return {
+    cursors: Effect.promise(async () => {
+      const rows = await sql<
+        { instance: string; seq: string }[]
+      >`select instance,seq from draugh_cursors where board=${key} order by seq`;
+      return rows.map((row) => [row.instance, Number(row.seq)] as const);
+    }),
+    /** Another process may share the board, so a save touches one agent and never moves its cursor back. */
+    saveCursor: async (instance: InstanceId, seq: number) => {
+      await sql`insert into draugh_cursors(board,instance,seq) values(${key},${instance},${seq})
+        on conflict(board,instance) do update set seq=greatest(draugh_cursors.seq,excluded.seq)`;
+    },
     append: (event: DeskEvent) =>
       Effect.promise(async () => {
         await sql`insert into draugh_events(board,seq,event) values(${key},${event.seq},${JSON.stringify(event)}) on conflict do nothing`;
