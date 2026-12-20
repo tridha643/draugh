@@ -35,8 +35,8 @@ export const saveCard = (client: Client) => {
   if (expected !== (card === null ? 0 : card.content)) return;
   saves += 1;
   lastSaver = client;
-  const rev = card === null ? 1 : card.rev + 1;
-  if (rev === 1 || rev === 2 || rev === 3) history[rev] = saves;
+  const rev = history[1] === 0 ? 1 : history[2] === 0 ? 2 : 3;
+  history[rev] = saves;
   card = { rev, content: saves };
   if (snapshot === null) snapshot = card;
   seen[client] = saves;
