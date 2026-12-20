@@ -59,17 +59,21 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
         catch: (cause) => new InternalError({ message: "cannot write workspace registry", cause }),
       }),
     openBoard: (id, defaultPalette) =>
-      Effect.all({
-        store: makeBoardStore(sql, dirOf(id), defaultPalette),
-        bus: makeEventBus({
-          eventLog: eventLog(sql, dirOf(id)),
-          boardDir: dirOf(id),
-          fetchImpl: opts.fetchImpl,
-          boardId: id,
-          allowedWebhookHosts: opts.allowedWebhookHosts,
-          blockedWebhookPorts: opts.blockedWebhookPorts,
-          lookupIp: opts.lookupIp,
-        }),
+      Effect.gen(function* () {
+        const closed = new AbortController();
+        yield* Effect.addFinalizer(() => Effect.sync(() => closed.abort()));
+        return {
+          store: yield* makeBoardStore(sql, dirOf(id), defaultPalette, closed.signal),
+          bus: yield* makeEventBus({
+            eventLog: eventLog(sql, dirOf(id)),
+            boardDir: dirOf(id),
+            fetchImpl: opts.fetchImpl,
+            boardId: id,
+            allowedWebhookHosts: opts.allowedWebhookHosts,
+            blockedWebhookPorts: opts.blockedWebhookPorts,
+            lookupIp: opts.lookupIp,
+          }),
+        };
       }),
     dropBoard: (id) =>
       Effect.tryPromise({

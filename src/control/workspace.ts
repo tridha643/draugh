@@ -39,6 +39,7 @@ const COUNT_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
 interface OpenBoard {
   readonly handlers: DeskApiHandlers & { readonly boardGeneration: string | undefined };
   readonly store: BoardStoreShape;
+  readonly bus: EventBusShape;
   /** `null` for board `main`, whose store and bus belong to the runtime. */
   readonly scope: Scope.Closeable | null;
 }
@@ -189,6 +190,7 @@ export const makeWorkspaceHandlers = (
           },
         },
         store: ports.store,
+        bus: ports.bus,
         scope,
       }));
     };
@@ -243,6 +245,7 @@ export const makeWorkspaceHandlers = (
     const summary = summaryWith(ensureOpen);
     const summaryFast = summaryWith(openOrFetch);
 
+    /** Runs before the registry forgets the boards, so a failed delete can be retried and can't leave cards behind. */
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
       Effect.forEach(ids, (id) => Effect.andThen(closeBoard(id), storage.dropBoard(id)));
 
@@ -273,12 +276,12 @@ export const makeWorkspaceHandlers = (
       if (owned.includes(DEFAULT_BOARD_ID)) {
         return yield* badRequest(`Project ${id} holds board main; move it to another project first.`);
       }
+      yield* dropBoards(owned);
       const projects = registry.projects.filter((project) => project.id !== id);
       yield* persist(
         { ...registry, projects, boards: registry.boards.filter((board) => board.projectId !== id) },
         caller,
       );
-      yield* dropBoards(owned);
       return { deleted: true as const };
     });
 
@@ -322,8 +325,8 @@ export const makeWorkspaceHandlers = (
       yield* requireHuman(caller, "delete boards");
       if (id === DEFAULT_BOARD_ID) return yield* badRequest("Board main cannot be deleted.");
       yield* findIn(registry.boards, id, `Board ${id}`);
-      yield* persist({ ...registry, boards: registry.boards.filter((board) => board.id !== id) }, caller);
       yield* dropBoards([id]);
+      yield* persist({ ...registry, boards: registry.boards.filter((board) => board.id !== id) }, caller);
       return { deleted: true as const };
     });
 
@@ -376,6 +379,9 @@ export const makeWorkspaceHandlers = (
       createBoard: (req, caller) => run(createBoard(req, caller)),
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
+      // Webhooks live in memory, so a board that isn't open has none.
+      dropWebhooks: (instance) =>
+        runPromise(Effect.forEach(boards.values(), ({ bus }) => bus.dropWebhooks(instance), { discard: true })),
       uploadAsset: (upload, caller) => runAsset(uploadAsset(upload, caller, assetPolicy)),
       readAsset: (name) => runPromise(readAsset(assetPolicy.store, name)),
       openAsset: (name) => runPromise(openAsset(assetPolicy.store, name)),

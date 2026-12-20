@@ -252,6 +252,18 @@ describe("adapters/events/bus", () => {
     expect(recorder.deliveries).toHaveLength(1);
   });
 
+  it("drops every webhook of one instance and keeps the others", async () => {
+    const recorder = recordingFetch();
+    const bus = await open({ fetchImpl: recorder.fetchImpl });
+    for (const path of ["a", "b"]) await run(bus.registerWebhook(webhookReg(`http://100.101.1.2/${path}`), agent));
+    await run(bus.registerWebhook(webhookReg("http://100.101.1.2/kept"), human));
+    await run(bus.dropWebhooks(agent));
+    const arrived = recorder.next();
+    await publishAll(bus, [markEvent(1)]);
+    expect((await arrived).url).toBe("http://100.101.1.2/kept");
+    expect(recorder.deliveries).toHaveLength(1);
+  });
+
   it("only lets the owner delete a webhook, and stops delivering once deleted", async () => {
     const recorder = recordingFetch();
     const bus = await open({ fetchImpl: recorder.fetchImpl });

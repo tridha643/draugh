@@ -1,7 +1,7 @@
 // Runtime-neutral HTTP request router for the Cloudflare Durable Object workspace.
 
 import { timingSafeEqual } from "node:crypto";
-import { DEFAULT_BOARD_ID, StorageError } from "./board-storage.mjs";
+import { DEFAULT_BOARD_ID, StorageError, requireHuman } from "./board-storage.mjs";
 import { CF_DESIGN_GUIDE, handleMcpPayload } from "./mcp.mjs";
 import { decodeBase64 } from "./r2-assets.mjs";
 import { createRenderTokenCodec, renderCardPermalink, renderSandboxHtml, sandboxCsp } from "./sandbox.mjs";
@@ -47,10 +47,6 @@ function extractToken(request) {
 
 function requireScope(caller, scope) {
   if (!caller?.scopes?.has(scope)) throw new StorageError(403, "forbidden", `missing required scope: ${scope}`);
-}
-
-function requireHuman(caller) {
-  if (caller?.kind !== "human") throw new StorageError(403, "forbidden", "human owner access required");
 }
 
 async function readJson(request) {
@@ -141,7 +137,7 @@ function handleWsUpgrade(ctx) {
   if (!ctx.acceptWebSocket) throw new StorageError(501, "unavailable", "WebSocket transport not configured");
   const since = Number(ctx.url.searchParams.get("since") ?? "0") || 0;
   const exclude = ctx.caller.kind === "human" ? null : ctx.caller.instance;
-  return ctx.acceptWebSocket(ctx.boardId, ctx.store.replayEvents(ctx.boardId, since, exclude).events);
+  return ctx.acceptWebSocket(ctx.boardId, ctx.caller.instance, ctx.store.replayEvents(ctx.boardId, since, exclude).events);
 }
 
 const EXACT_ROUTES = {
@@ -162,7 +158,13 @@ const EXACT_ROUTES = {
     const body = await readJson(c.request);
     return json(200, await c.store.approveEnrollment(body.userCode ?? body.code, body.scopes, c.caller.instance), NO_STORE);
   },
-  "POST /auth/revoke": async (c) => (requireHuman(c.caller), json(200, { revoked: c.store.revokeGrant((await readJson(c.request)).instance) }, NO_STORE)),
+  "POST /auth/revoke": async (c) => {
+    requireHuman(c.caller);
+    const { instance } = await readJson(c.request);
+    const revoked = c.store.revokeGrant(instance);
+    c.closeSockets(instance);
+    return json(200, { revoked }, NO_STORE);
+  },
   "GET /auth/grants": (c) => (requireHuman(c.caller), json(200, { grants: c.store.listGrants() }, NO_STORE)),
   "GET /v1/workspace": (c) => (requireScope(c.caller, "read"), json(200, c.store.workspaceView(), NO_STORE)),
   "GET /v1/feed": (c) => (requireScope(c.caller, "read"), json(200, c.store.recentFeed(c.url.searchParams.get("limit")), NO_STORE)),
@@ -235,9 +237,9 @@ async function handleCardWrite(c, id, status, op) {
 
 const PATTERN_ROUTES = [
   { method: "PATCH", re: /^\/v1\/projects\/([^/]+)$/, run: async (c, id) => { requireScope(c.caller, "write"); const p = c.store.updateProject(id, await readJson(c.request)); c.broadcastWorkspace(c.caller, null, false); return json(200, p); } },
-  { method: "DELETE", re: /^\/v1\/projects\/([^/]+)$/, run: (c, id) => { requireScope(c.caller, "write"); const r = c.store.deleteProject(id); c.broadcastWorkspace(c.caller, null, false); return json(200, r); } },
+  { method: "DELETE", re: /^\/v1\/projects\/([^/]+)$/, run: (c, id) => { requireHuman(c.caller); const r = c.store.deleteProject(id); c.broadcastWorkspace(c.caller, null, false); return json(200, r); } },
   { method: "PATCH", re: /^\/v1\/boards\/([^/]+)$/, run: async (c, id) => { requireScope(c.caller, "write"); const b = c.store.updateBoard(id, await readJson(c.request)); c.broadcastWorkspace(c.caller, b.id, false); return json(200, b); } },
-  { method: "DELETE", re: /^\/v1\/boards\/([^/]+)$/, run: (c, id) => { requireScope(c.caller, "write"); const r = c.store.deleteBoard(id); c.broadcastWorkspace(c.caller, id, false); return json(200, r); } },
+  { method: "DELETE", re: /^\/v1\/boards\/([^/]+)$/, run: (c, id) => { requireHuman(c.caller); const r = c.store.deleteBoard(id); c.broadcastWorkspace(c.caller, id, false); return json(200, r); } },
   { method: "PATCH", re: /^\/v1\/cards\/([^/]+)\/frame$/, run: async (c, id) => { requireScope(c.caller, "write"); const card = emit(c, c.store.patchCardFrame(c.boardId, id, await readJson(c.request), c.caller)).value; return json(200, { id: card.id, frame: card.frame, seq: card.seq }); } },
   { method: "GET", re: /^\/v1\/cards\/([^/]+)\/history$/, run: (c, id) => (requireScope(c.caller, "read"), json(200, { revisions: c.store.cardHistory(c.boardId, id, c.url.searchParams.get("limit")) }, NO_STORE)) },
   { method: "GET", re: /^\/v1\/cards\/([^/]+)\/markdown$/, run: (c, id) => text(200, cardToMarkdown(requireCard(c, id), c.origin, c.boardId), "text/markdown; charset=utf-8") },
@@ -285,6 +287,7 @@ export function createWorkspaceRouter({
   broadcast = () => {},
   broadcastWorkspace = () => {},
   acceptWebSocket = null,
+  closeSockets = () => {},
   getSocketCount = () => 0,
 }) {
   const renderTokens = createRenderTokenCodec(env.DRAUGH_RENDER_SECRET || env.DRAUGH_OWNER_TOKEN || "draugh-cf-render-secret");
@@ -329,7 +332,7 @@ export function createWorkspaceRouter({
   return async function handleRequest(request) {
     const url = new URL(request.url);
     const boardId = url.searchParams.get("board")?.trim() || DEFAULT_BOARD_ID;
-    const baseCtx = { request, url, method: request.method, origin: url.origin, boardId, store, assets, broadcast, broadcastWorkspace, acceptWebSocket, getSocketCount };
+    const baseCtx = { request, url, method: request.method, origin: url.origin, boardId, store, assets, broadcast, broadcastWorkspace, acceptWebSocket, closeSockets, getSocketCount };
     try {
       const pre = await handlePreAuth(baseCtx);
       if (pre) return pre;

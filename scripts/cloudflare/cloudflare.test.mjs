@@ -65,6 +65,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   const assets = createR2AssetStore(bucket, store, budgetBytes);
   const broadcasts = [];
   const workspaceBroadcasts = [];
+  const closedSockets = [];
   const env = { DRAUGH_OWNER_TOKEN: ownerToken, DESK_PUBLIC_READ: publicRead, CF_ALLOW_ENROLLMENT: allowEnrollment };
   const router = createWorkspaceRouter({
     store,
@@ -72,6 +73,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
     env,
     broadcast: (boardId, event) => broadcasts.push({ boardId, event }),
     broadcastWorkspace: (caller, boardId, marksOnly) => workspaceBroadcasts.push({ caller, boardId, marksOnly }),
+    closeSockets: (instance) => closedSockets.push(instance),
   });
   const workerEnv = {
     ...env,
@@ -83,7 +85,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   const authHeaders = { authorization: `Bearer ${ownerToken}` };
   const req = (path, init = {}) =>
     router(new Request(`https://draugh.example.workers.dev${path}`, { ...init, headers: { ...authHeaders, ...(init.headers ?? {}) } }));
-  return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, router, workerEnv, req, ownerToken };
+  return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, closedSockets, router, workerEnv, req, ownerToken };
 }
 
 describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", () => {
@@ -226,6 +228,31 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("approves an agent once and never after a revoke, even when approvals overlap", async () => {
+    const h = makeHarness({ allowEnrollment: "true" });
+    try {
+      const { userCode, enrollmentId } = h.store.enrollAgent({ instance: "claude@mac" });
+      const first = h.store.approveEnrollment(userCode, null, "owner@cloudflare");
+      const second = h.store.approveEnrollment(userCode, null, "owner@cloudflare");
+      await first;
+      const { token } = h.store.pollEnrollment(enrollmentId);
+      await assert.rejects(second, /pending user code not found/);
+      assert.equal((await h.store.verifyGrantToken(token)).instance, "claude@mac");
+
+      const again = h.store.enrollAgent({ instance: "claude@mac" });
+      const approved = h.store.approveEnrollment(again.userCode, null, "owner@cloudflare");
+      const late = h.store.approveEnrollment(again.userCode, null, "owner@cloudflare");
+      await approved;
+      const revoke = await h.req("/auth/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ instance: "claude@mac" }) });
+      assert.deepEqual(await revoke.json(), { revoked: true });
+      await assert.rejects(late, /pending user code not found/);
+      assert.deepEqual(h.store.listGrants(), []);
+      assert.deepEqual(h.closedSockets, ["claude@mac"]);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("supports opt-in agent enrollment, marks, delivered-once feedback, and MCP tools/call", async () => {
     const h = makeHarness({ allowEnrollment: "true" });
     try {
@@ -265,6 +292,58 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal(parsed.id, "plan");
       assert.equal(parsed.userFeedback.length, 1);
       assert.equal(parsed.userFeedback[0].text, "Tighten copy");
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
+  it("lets agents change only their own notes and refuses the owner's actions", async () => {
+    const h = makeHarness({ allowEnrollment: "true" });
+    try {
+      const ticket = h.store.enrollAgent({ instance: "claude@mac" });
+      await h.store.approveEnrollment(ticket.userCode, null, "owner@cloudflare");
+      const { token } = h.store.pollEnrollment(ticket.enrollmentId);
+      const send = (method, path, body, headers) =>
+        h.req(path, { method, headers: { "content-type": "application/json", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      const agent = (method, path, body) => send(method, path, body, { authorization: `Bearer ${token}` });
+      const tool = async (name, args) =>
+        (await (await agent("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).json()).result;
+
+      await send("PUT", "/v1/cards/plan", { kind: "md", title: "Plan", content: "# Plan" });
+      await send("POST", "/v1/marks", { text: "Tighten copy" });
+      const project = await (await send("POST", "/v1/projects", { name: "Side" })).json();
+      const board = await (await send("POST", "/v1/boards", { projectId: project.id, name: "Notes" })).json();
+      const before = h.store.getBoardState("main");
+      const { sha: targetSha } = h.store.boardHistory("main").at(-1);
+
+      const refused = [
+        ["DELETE", `/v1/projects/${project.id}`],
+        ["DELETE", `/v1/boards/${board.id}`],
+        ["DELETE", "/v1/cards/plan"],
+        ["PUT", "/v1/palette", { palette: "light" }],
+        ["PUT", "/v1/board/palette", { palette: "light" }],
+        ["PUT", "/v1/board/canvas", { ink: [], frames: [] }],
+        ["POST", "/v1/board/restore", { targetSha }],
+        ["POST", "/v1/feedback/submit", {}],
+        ["PATCH", "/v1/marks/m1", { text: "Ship it" }],
+        ["POST", "/v1/marks/m1/resolve"],
+      ];
+      for (const [method, path, body] of refused) assert.equal((await agent(method, path, body)).status, 403, `${method} ${path}`);
+      const refusedTools = [
+        ["delete_card", { id: "plan" }],
+        ["restore_board", { targetSha }],
+        ["set_palette", { palette: "light" }],
+        ["update_note", { id: "m1", text: "Ship it" }],
+        ["resolve_note", { id: "m1" }],
+      ];
+      for (const [name, args] of refusedTools) assert.equal((await tool(name, args)).isError, true, name);
+      assert.deepEqual(h.store.getBoardState("main"), before);
+      assert.equal(h.store.workspaceView().boards.length, 2);
+
+      assert.equal((await tool("create_note", { text: "Done" })).isError, undefined);
+      assert.equal((await agent("PATCH", "/v1/marks/m2", { text: "All done" })).status, 200);
+      assert.equal((await agent("POST", "/v1/marks/m2/resolve")).status, 200);
+      for (const [method, path, body] of refused.toReversed()) assert.equal((await send(method, path, body)).status, 200, `owner ${method} ${path}`);
     } finally {
       h.sqlStorage.close();
     }

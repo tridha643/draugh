@@ -120,6 +120,26 @@ describe("adapters/kyber/workspace", () => {
     await run(store.dropBoard(bid("retry-flow")));
   });
 
+  it("refuses writes from a deleted board's old store once the ID is used again", async () => {
+    const store = makeWorkspaceStore({ sql, boardDir: tempBoard(), fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
+    const open = async () => {
+      const scope = await run(Scope.make());
+      const { store: board } = await run(Scope.provide(scope)(store.openBoard(bid("plans"))));
+      return { board, close: () => run(Scope.close(scope, Exit.void)) };
+    };
+    const old = await open();
+    await old.close();
+    await run(store.dropBoard(bid("plans")));
+    const fresh = await open();
+    const refused = { _tag: "InternalError", cause: { message: "Board closed" } };
+    expect(await run(Effect.flip(old.board.setPalette("peach", iid("tri@mac"))))).toMatchObject(refused);
+    expect(await run(Effect.flip(old.board.updateTrace(() => [])))).toMatchObject(refused);
+    expect((await run(fresh.board.snapshot())).palette).toBe("night");
+    await run(fresh.board.setPalette("light", iid("tri@mac")));
+    expect((await run(fresh.board.snapshot())).palette).toBe("light");
+    await fresh.close();
+  });
+
   it("reports a board directory it cannot remove", async () => {
     const dir = tempBoard();
     writeFileSync(join(dir, "boards"), "not a directory");
