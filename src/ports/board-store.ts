@@ -26,7 +26,8 @@ import type { BadRequestError, ConflictError, InternalError, NotFoundError } fro
 export interface CommitCardInput {
   readonly id: CardId;
   readonly kind: CardKind;
-  readonly title: string;
+  /** Omitted keeps the card's latest title; a new card falls back to its id. */
+  readonly title: string | undefined;
   readonly content: string;
   /** `null` creates; a mismatch with the stored version fails with `ConflictError`. */
   readonly baseVersion: BaseVersion | null;

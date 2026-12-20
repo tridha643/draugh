@@ -84,8 +84,8 @@ const countWaiting = async (tx: typeof sql) => {
 };
 
 /**
- * Runs each write as its own process would, on its own store. The board stays locked until every write waits for it or ends,
- * so whatever a write reads before its transaction is out of date by the time it saves.
+ * Runs each write as its own process would, on its own store. The board stays locked while the writes queue up for it
+ * in order, so whatever a write reads before its transaction is out of date by the time it saves.
  */
 export const race = async <A, E>(
   dir: string,
@@ -93,19 +93,19 @@ export const race = async <A, E>(
   bus = makeFakeEventBus(),
 ): Promise<ReadonlyArray<Exit.Exit<A, E>>> => {
   const stores = await Promise.all(writes.map(() => open(dir)));
-  const { done } = await sql.begin(async (tx) => {
+  const { exits } = await sql.begin(async (tx) => {
     await tx`select board from draugh_boards where board=${boardKey(dir)} for update`;
+    const exits: Array<Promise<Exit.Exit<A, E>>> = [];
     let finished = 0;
-    const done = Promise.all(
-      stores.map(async (store, i) => {
-        const write = writes[i]!.pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer));
-        const exit = await Effect.runPromiseExit(write);
-        finished += 1;
-        return exit;
-      }),
-    );
-    while (finished + (await countWaiting(tx)) < writes.length);
-    return { done };
+    for (const [i, write] of writes.entries()) {
+      const exit = Effect.runPromiseExit(
+        write.pipe(Effect.provideService(BoardStore, stores[i]!), Effect.provide(bus.layer)),
+      );
+      exits.push(exit);
+      void exit.then(() => (finished += 1));
+      while (finished + (await countWaiting(tx)) < exits.length);
+    }
+    return { exits };
   });
-  return await done;
+  return await Promise.all(exits);
 };

@@ -1,45 +1,40 @@
 /**
  * Models Claude editing a card without sending a title, its client sending that same request twice, and Codex renaming
- * the card (`src/control/cards.ts`). `writeCard` reads the current title and the board's seq first. `commitCard`
+ * the card (`src/control/cards.ts`). `writeCard` reads the board's seq first. `commitCard`
  * (`src/adapters/kyber/store.ts`) then checks the idempotency key and `baseVersion` under the board's row lock and
- * saves, and the event follows when the returned card's seq is past the one read. That makes a write two steps.
- * Codex sends its title and the current `baseVersion`, so its write depends on no earlier read and is one step.
+ * saves with the title the card has by then, and the event follows when the returned card's seq is past the one read.
+ * That makes a write two steps. Codex's rename is one step. Filling in the title in the first step instead undoes the
+ * rename and refuses the retry.
  *
- * Left out: edges, kits, and forks, which build their payload from the source card the same way.
+ * Left out: edges, kits and forks.
  */
 type Attempt = 1 | 2;
-interface Read {
-  title: "Old" | "New";
-  seq: number;
-}
 
 let card = { content: 1, title: "Old" as "Old" | "New", seq: 1 };
-let receipt: Read | null = null;
-let reads: { 1: Read | null; 2: Read | null } = { 1: null, 2: null };
+let receiptSeq = 0;
+let reads: { 1: number; 2: number } = { 1: 0, 2: 0 };
 let answered = { 1: false, 2: false };
 let wasRenamed = false;
-let isRetryRefused = false;
 let commits = 0;
 let events = 0;
 
 export const readCard = (attempt: Attempt) => {
-  if (reads[attempt] !== null || answered[attempt]) return;
-  reads = { ...reads, [attempt]: { title: card.title, seq: card.seq } };
+  if (reads[attempt] !== 0 || answered[attempt]) return;
+  reads = { ...reads, [attempt]: card.seq };
 };
 
 export const commitEdit = (attempt: Attempt) => {
-  const read = reads[attempt];
-  if (read === null) return;
-  reads = { ...reads, [attempt]: null };
+  const seenSeq = reads[attempt];
+  if (seenSeq === 0) return;
+  reads = { ...reads, [attempt]: 0 };
   answered = { ...answered, [attempt]: true };
-  if (receipt !== null) {
-    if (receipt.title !== read.title) isRetryRefused = true;
-    else if (receipt.seq > read.seq) events += 1;
+  if (receiptSeq !== 0) {
+    if (receiptSeq > seenSeq) events += 1;
     return;
   }
   if (card.content !== 1) return;
-  card = { content: 2, title: read.title, seq: card.seq + 1 };
-  receipt = { title: card.title, seq: card.seq };
+  card = { ...card, content: 2, seq: card.seq + 1 };
+  receiptSeq = card.seq;
   commits += 1;
   events += 1;
 };
@@ -51,8 +46,6 @@ export const renameCard = () => {
 };
 
 export const retryCommitsOnce = () => commits <= 1;
-
-export const retryReplaysTheFirstResult = () => !isRetryRefused;
 
 export const eachCommitIsAnnouncedOnce = () => events === commits;
 

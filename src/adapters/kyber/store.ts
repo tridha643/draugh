@@ -7,6 +7,7 @@ import {
   replaceIncomingEdges,
   resolveCardKits,
   resolveCardMeta,
+  resolveCardTitle,
   toggledEdges,
   validateTreeEdgeAdditions,
   MarkRecord,
@@ -132,13 +133,13 @@ const revisionFrame = (board: BoardFile, input: CommitCardInput, current?: Store
   resolveFrame(input.kind, input.content, undefined);
 
 const createRevision = ({ board, seq }: Mutation, input: CommitCardInput, current?: StoredCard): StoredCard => {
-  const { id, kind, content, title, author } = input;
+  const { id, kind, content, author } = input;
   const kits = resolveCardKits(kind, input.kits, current?.kits);
   const meta = resolveCardMeta(kind, input.meta, current?.meta);
   return {
     id,
     kind,
-    title,
+    title: resolveCardTitle(id, input.title, current?.title),
     seq,
     author,
     baseVersion: baseVersionOf(content),

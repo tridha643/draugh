@@ -210,6 +210,17 @@ describe("adapters/kyber/store", () => {
       );
       expect(overlapping).toEqual([]);
     }));
+  it("keeps a rename when another agent edits the card without a title", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a"]);
+      const { content, baseVersion } = (await run(store.getCard(cid("a"))))!;
+      const write = { kind: "html", baseVersion } as const;
+      await race(dir, [
+        writeCard(cid("a"), { ...write, content, title: "Renamed", idempotencyKey: "rename" }, agentCaller),
+        writeCard(cid("a"), { ...write, content: "<main>v2</main>", idempotencyKey: "edit" }, agentCaller),
+      ]);
+      expect((await run(store.getCard(cid("a"))))?.title).toBe("Renamed");
+    }));
   it("places a card: merges the frame, replaces inbound edges, bumps seq, and keeps rev", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);

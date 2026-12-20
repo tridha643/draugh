@@ -24,6 +24,10 @@ const HtmlKit = Schema.Literals(HTML_KITS);
 export type HtmlKit = typeof HtmlKit.Type;
 export const HtmlKits = Schema.Array(HtmlKit);
 
+/** A write without a title keeps the card's current one; a new card is named after its id. */
+export const resolveCardTitle = (id: CardId, title: string | undefined, current: string | undefined): string =>
+  title ?? current ?? id;
+
 /** Resolves effective HTML kits on a write: deduplicated for HTML, preserved when omitted, cleared when empty or non-HTML. */
 export const resolveCardKits = (
   kind: CardKind,
