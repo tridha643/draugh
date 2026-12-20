@@ -1,6 +1,6 @@
 // Streamable HTTP MCP (JSON-RPC 2.0) adapter for the Cloudflare Durable Object workspace.
 
-import { DEFAULT_BOARD_ID, StorageError } from "./board-storage.mjs";
+import { StorageError } from "./board-storage.mjs";
 import { decodeBase64 } from "./r2-assets.mjs";
 
 const PROTOCOL_VERSION = "2025-03-26";
@@ -158,8 +158,9 @@ const TOOL_HANDLERS = {
   upload_asset: { scope: "write", run: (c, _b, a) => c.assets.upload(decodeBase64(a.dataBase64), a.mimeType) },
 };
 
-function resolveBoardArg(args) {
-  return typeof args.board === "string" && args.board.trim() ? args.board.trim() : DEFAULT_BOARD_ID;
+function resolveBoardArg(args, fallback) {
+  const board = args.boardId ?? args.board;
+  return typeof board === "string" && board.trim() ? board.trim() : fallback;
 }
 
 async function callTool(id, params, ctx) {
@@ -170,7 +171,7 @@ async function callTool(id, params, ctx) {
   const args = params.arguments ?? {};
   try {
     requireScope(ctx.caller, entry.scope);
-    return jsonRpcResult(id, toolOk(await entry.run(ctx, resolveBoardArg(args), args)));
+    return jsonRpcResult(id, toolOk(await entry.run(ctx, resolveBoardArg(args, ctx.boardId), args)));
   } catch (error) {
     return jsonRpcResult(id, toolErr(error instanceof Error ? error.message : String(error)));
   }

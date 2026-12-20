@@ -334,7 +334,7 @@ export function createWorkspaceRouter({
 
   return async function handleRequest(request) {
     const url = new URL(request.url);
-    const boardId = url.searchParams.get("board")?.trim() || DEFAULT_BOARD_ID;
+    const boardId = url.searchParams.get("board")?.trim() || request.headers.get("x-desk-board")?.trim() || DEFAULT_BOARD_ID;
     const baseCtx = { request, url, method: request.method, origin: url.origin, boardId, store, assets, broadcast, broadcastWorkspace, acceptWebSocket, getSocketCount };
     try {
       const pre = await handlePreAuth(baseCtx);
