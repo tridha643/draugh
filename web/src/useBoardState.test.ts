@@ -59,6 +59,52 @@ function fakeServer() {
   };
 }
 
+/** A live server. `slowRead` starts a Board read whose snapshot is taken now and answered by the returned function. */
+function liveServer(...ids: string[]) {
+  let seq = 1;
+  let cards = ids.map((id) => ({ id, title: id, kind: "html", rev: 1, frame: { x: 0, y: 0, w: 480, h: 380 } }));
+  let held: Promise<void> | null = null;
+  let emit = (_type: string, _cardId: string): void => undefined;
+  vi.stubGlobal("EventSource", class {
+    onmessage: ((message: { type: string; data: string; lastEventId: string }) => void) | null = null;
+    constructor() {
+      emit = (type, cardId) => this.onmessage?.({ type, data: JSON.stringify({ seq, type, cardId }), lastEventId: String(seq) });
+    }
+    addEventListener(): void {}
+    close(): void {}
+  });
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") {
+      seq++;
+      const frame = JSON.parse(String(init.body)) as object;
+      cards = cards.map((c) => (url.includes(`/${c.id}/`) ? { ...c, frame: { ...c.frame, ...frame } } : c));
+      return Response.json({ seq });
+    }
+    const snapshot = { cards, seq };
+    await held;
+    return Response.json(snapshot);
+  });
+  return {
+    x: (id: string) => cards.find((c) => c.id === id)?.frame.x,
+    deleted: (id: string) => {
+      seq++;
+      cards = cards.filter((c) => c.id !== id);
+      emit("card.deleted", id);
+    },
+    slowRead(): () => void {
+      let answer = (): void => undefined;
+      held = new Promise((resolve) => (answer = resolve));
+      seq++;
+      emit("card.written", "other");
+      return () => {
+        held = null;
+        answer();
+      };
+    },
+    echo: (id: string) => emit("card.placed", id),
+  };
+}
+
 let root: Root | null = null;
 
 async function mountBoard(): Promise<{ readonly now: () => BoardState }> {
@@ -112,6 +158,45 @@ it("keeps a move undoable after a save echo while accepting another editor's mov
   await now().refresh();
   flushSync(() => now().redo());
   expect(now().present().cards[0]?.frame.x).toBe(900);
+});
+
+describe("a Board read that newer changes overtake", () => {
+  const moveBy = (state: BoardState, id: string, dx: number): void => {
+    const present = state.present();
+    const cards = present.cards.map((c) => (c.id === id ? { ...c, frame: { ...c.frame, x: c.frame.x + dx } } : c));
+    flushSync(() => state.commitBoard({ ...present, cards }));
+  };
+
+  it("keeps a deleted card gone", async () => {
+    const server = liveServer("a", "b");
+    const { now } = await mountBoard();
+    const answer = server.slowRead();
+    server.deleted("a");
+    expect(now().present().cards.map((c) => c.id)).toEqual(["b"]);
+    answer();
+    await settle();
+    expect(now().present().cards.map((c) => c.id)).toEqual(["b"]);
+  });
+
+  it("keeps every nudge, and undo", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    moveBy(now(), "a", 10);
+    await settle();
+    const answer = server.slowRead();
+    await settle();
+    moveBy(now(), "a", 10);
+    await settle();
+    answer();
+    await settle();
+    moveBy(now(), "a", 10);
+    await settle();
+    server.echo("a");
+    await settle();
+    expect([server.x("a"), now().present().cards[0]?.frame.x]).toEqual([30, 30]);
+    flushSync(() => now().undo());
+    expect(now().present().cards[0]?.frame.x).toBe(20);
+  });
 });
 
 it("keeps the Board when the read after a restore fails", async () => {

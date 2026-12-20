@@ -210,6 +210,9 @@ export class DeskClient {
   private readonly sent = new Map<string, number>();
   private writeSeq = 0;
   private readonly writes = new Set<Promise<unknown>>();
+  private readonly cardWrites = new Set<Promise<unknown>>();
+  /** Card writes started so far, so a Board read can tell that one ran beside it. */
+  cardWriteCount = 0;
   private readonly noteUpdates = new Map<string, Promise<unknown>>();
 
   /** Every board route goes to `board`; assets stay shared across boards. */
@@ -614,8 +617,17 @@ export class DeskClient {
     if (method !== "GET") {
       this.writes.add(pending);
       void pending.finally(() => this.writes.delete(pending));
+      if (path.startsWith("/v1/cards/")) {
+        this.cardWriteCount += 1;
+        this.cardWrites.add(pending);
+        void pending.finally(() => this.cardWrites.delete(pending));
+      }
     }
     return pending;
+  }
+
+  async cardWritesSettled(): Promise<void> {
+    while (this.cardWrites.size > 0) await Promise.all(this.cardWrites);
   }
 
   private async performRequest(
