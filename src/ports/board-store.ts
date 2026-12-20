@@ -61,6 +61,11 @@ export interface Submission {
   readonly replayed: boolean;
 }
 
+export interface MarkUpdate {
+  readonly mark: MarkRecord;
+  readonly changed: boolean;
+}
+
 /** Board persistence: one transaction per mutation, serialized per board; the store owns `seq`. */
 export interface BoardStoreShape {
   /** Lock-free read of the latest committed board state; reflects every awaited write (read-your-writes). */
@@ -121,6 +126,15 @@ export interface BoardStoreShape {
     mark: Omit<MarkRecord, "seq">,
     eventOf?: MutationEvent<MarkRecord>,
   ) => Effect.Effect<MarkRecord, InternalError>;
+  /**
+   * Replaces a mark with `change(latest)` in the write transaction, so a change that lands first is never lost.
+   * Returning the same record saves nothing (`changed: false`); `null` when the mark is unknown.
+   */
+  readonly updateMark: (
+    id: MarkId,
+    change: (latest: MarkRecord) => MarkRecord,
+    eventOf?: MutationEvent<MarkUpdate | null>,
+  ) => Effect.Effect<MarkUpdate | null, InternalError>;
   /** Store the original submission receipt with the review, even across daemon restarts. */
   readonly submitMarks: (
     ids: ReadonlyArray<MarkId>,

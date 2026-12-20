@@ -394,6 +394,17 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       state.marks.set(saved.id, saved);
       return saved;
     }),
+  updateMark: (id, change) =>
+    Effect.sync(() => {
+      const latest = state.marks.get(id);
+      if (latest === undefined) return null;
+      const next = change(latest);
+      if (next === latest) return { mark: latest, changed: false };
+      state.seq += 1;
+      const mark: MarkRecord = { ...next, seq: state.seq };
+      state.marks.set(id, mark);
+      return { mark, changed: true };
+    }),
   submitMarks: (ids, submittedAt) =>
     Effect.sync(() => {
       state.seq += 1;

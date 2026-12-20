@@ -355,6 +355,16 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         );
         return saved;
       }, eventOf),
+    updateMark: (id, change, eventOf) =>
+      mutate(async ({ board, seq, commit }) => {
+        const latest = board.marks.find((m) => m.id === id);
+        if (!latest) return null;
+        const next = change(latest);
+        if (next === latest) return { mark: latest, changed: false };
+        const mark = { ...next, seq };
+        await commit({ marks: [...board.marks.filter((m) => m.id !== id), mark] }, `mark ${id}`, mark.author);
+        return { mark, changed: true };
+      }, eventOf),
     submitMarks: (ids, submittedAt, author, request, eventOf) =>
       mutate(async ({ board, seq, commit, tx }) => {
         const token = request.idempotencyKey;
