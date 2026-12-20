@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
-import { describe, it } from "vitest";
+import { describe, it, onTestFinished } from "vitest";
 import { createWorkspaceStorage } from "./board-storage.mjs";
 import { createR2AssetStore } from "./r2-assets.mjs";
 import { createWorkspaceRouter } from "./router.mjs";
@@ -305,6 +305,50 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     } finally {
       h.sqlStorage.close();
     }
+  });
+
+  describe("overlapping uploads when only one file fits", () => {
+    function makeUploads() {
+      const h = makeHarness({ budgetBytes: 10 });
+      onTestFinished(() => h.sqlStorage.close());
+      // R2 calls leave the Durable Object, so another request can run before each one lands.
+      for (const method of ["put", "delete"]) {
+        const act = h.bucket[method];
+        h.bucket[method] = async (...args) => {
+          await new Promise(setImmediate);
+          return act(...args);
+        };
+      }
+      const upload = (byte) =>
+        h.req("/v1/assets", { method: "POST", headers: { "content-type": "image/png" }, body: new Uint8Array(6).fill(byte) });
+      const url = async (response) => (await (await response).json()).url;
+      return { h, upload, url };
+    }
+
+    it("stays within the budget", async () => {
+      const { h, upload, url } = makeUploads();
+      const [, second] = await Promise.all([upload(1), upload(2)]);
+      assert.deepEqual([...h.bucket.map.keys()].map((name) => `/a/${name}`), [await url(second)]);
+    });
+
+    it("serves a file that another upload was evicting", async () => {
+      const { h, upload, url } = makeUploads();
+      await upload(1);
+      const [, again] = await Promise.all([upload(2), upload(1)]);
+      assert.equal((await h.req(await url(again))).status, 200);
+    });
+
+    it("carries on after one fails", async () => {
+      const { h, upload, url } = makeUploads();
+      const { put } = h.bucket;
+      h.bucket.put = async () => {
+        h.bucket.put = put;
+        throw new Error("R2 is down");
+      };
+      const [failed, next] = await Promise.all([upload(1), upload(2)]);
+      assert.equal(failed.status, 500);
+      assert.equal((await h.req(await url(next))).status, 200);
+    });
   });
 
   it("supports opt-in agent enrollment, marks, delivered-once feedback, and MCP tools/call", async () => {

@@ -1,10 +1,11 @@
 /**
- * Models two uploads at once on the Cloudflare host: `upload` and `evictLruForSize` in
- * `scripts/cloudflare/r2-assets.mjs`. R2 calls leave the Durable Object, so other requests run while one is pending.
+ * Models two uploads at once on the Cloudflare host: `upload`, `store` and `evictLruForSize` in
+ * `scripts/cloudflare/r2-assets.mjs`. R2 calls leave the Durable Object, so other requests run while one is pending. An
+ * upload waits for its turn, so it starts only when no other upload is in progress.
  * The index is SQLite and synchronous. Each R2 call takes effect in one step and returns to the upload in another.
  *
- * Every asset is the same size and the budget holds two, so two uploads always fit. The code reads the index once before it starts evicting, so
- * the model keeps that list. Left out: reads, hashing, failed R2 calls, and a Durable Object restart.
+ * Every asset is the same size and the budget holds two, so two uploads always fit. The code reads the index once before
+ * it starts evicting, so the model keeps that list. Left out: reads, hashing, failed R2 calls, and a Durable Object restart.
  */
 type Uploader = "a" | "b";
 type Asset = "x" | "y" | "z";
@@ -22,10 +23,12 @@ let uploads = 0;
 /** Assets whose upload returned a URL. */
 let returned: Record<Asset, boolean> = { x: false, y: false, z: false };
 
+const idle = () => jobs.a === null && jobs.b === null;
+
 const touched = (asset: Asset) => [...index.filter((name) => name !== asset), asset];
 
 export const startUpload = (by: Uploader, asset: Asset) => {
-  if (jobs[by] !== null || uploads === 3) return;
+  if (!idle() || uploads === 3) return;
   uploads += 1;
   if (index.includes(asset)) {
     index = touched(asset);
@@ -61,8 +64,6 @@ export const bucketAnswers = (by: Uploader) => {
     jobs[by] = null;
   }
 };
-
-const idle = () => jobs.a === null && jobs.b === null;
 
 export const storageStaysWithinBudget = () => (bucket.x ? 1 : 0) + (bucket.y ? 1 : 0) + (bucket.z ? 1 : 0) <= 2;
 
