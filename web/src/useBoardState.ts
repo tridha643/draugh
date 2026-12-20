@@ -457,6 +457,8 @@ export function useBoardState(
     stashRef.current = null;
     applyRemote((b) => restoreStash(b, stash));
     if (stash.bindings.size > 0) scheduleCanvas(historyRef.current.present);
+    // Someone else may have revised or deleted these cards while they were hidden.
+    void refreshRemoteRef.current();
     return true;
   }, [applyRemote, scheduleCanvas]);
 

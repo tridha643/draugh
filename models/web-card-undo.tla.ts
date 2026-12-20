@@ -2,12 +2,14 @@
  * Models the undo window after a human deletes card `a` (`deleteCardsLater`, `restoreCards` and `flushCardDeletes`
  * in `web/src/useBoardState.ts`). The delete waits for the toast, so an agent can revise or delete the same card
  * meanwhile. `stashCards`, `hideStash` and `restoreStash` are the real functions. A remote change is one step here,
- * because `applyRemote` hides the stash from every Board read and event.
+ * because `applyRemote` hides the stash from every Board read and event. Undo shows the hidden copy at once, then reads
+ * the Board again.
  *
- * Left out: undo history, notes and arrows on the card, slow board reads, and the DELETE request in flight.
+ * Left out: undo history, notes and arrows on the card, and the DELETE request in flight. Slow Board reads are in
+ * `web-board-reads.tla.ts`.
  */
-import { hideStash, restoreStash, stashCards, type CardStash } from "../../web/src/engine/cardStash.ts";
-import type { Board, Card } from "../../web/src/types.ts";
+import { hideStash, restoreStash, stashCards, type CardStash } from "../web/src/engine/cardStash.ts";
+import type { Board, Card } from "../web/src/types.ts";
 
 const card = (id: "a" | "b", rev: number): Card => ({
   id,
@@ -24,6 +26,8 @@ let local: Board = server;
 let stash: CardStash | null = null;
 let deleted = false;
 let restored = false;
+/** The read after an undo has not landed yet. */
+let reading = false;
 
 const find = (from: Board) => from.cards.find((entry) => entry.id === "a");
 
@@ -44,6 +48,13 @@ export const humanUndoes = () => {
   local = restoreStash(local, stash);
   stash = null;
   restored = true;
+  reading = true;
+};
+
+export const readLands = () => {
+  if (!reading) return;
+  reading = false;
+  local = hideStash(server, stash);
 };
 
 export const toastExpires = () => {
@@ -66,7 +77,8 @@ export const deletedCardStaysHidden = () => !deleted || restored || find(local) 
 
 export const undoBringsTheCardBack = () => !restored || find(server) === undefined || find(local) !== undefined;
 
-export const undoDoesNotReviveADeletedCard = () => !restored || find(server) !== undefined || find(local) === undefined;
+export const undoDoesNotReviveADeletedCard = () =>
+  !restored || reading || find(server) !== undefined || find(local) === undefined;
 
 export const undoShowsTheNewestRevision = () =>
-  !restored || find(server) === undefined || find(local) === undefined || find(local)?.rev === find(server)?.rev;
+  !restored || reading || find(server) === undefined || find(local) === undefined || find(local)?.rev === find(server)?.rev;
