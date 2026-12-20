@@ -307,6 +307,28 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("replays a retried fork after the source card changed", async () => {
+    const h = makeHarness();
+    try {
+      const save = (content) => h.req("/v1/cards/plan", { method: "PUT", body: JSON.stringify({ kind: "md", content }) });
+      const fork = (fields = {}) =>
+        h.req("/v1/cards/plan/fork", { method: "POST", headers: { "idempotency-key": "k" }, body: JSON.stringify(fields) });
+      await save("one");
+      const first = await (await fork()).json();
+      await save("two");
+      const retried = await fork();
+      assert.equal(retried.status, 201);
+      assert.deepEqual(await retried.json(), first);
+      assert.equal(h.store.getCard("main", first.id).content, "one");
+      assert.equal(h.store.cardHistory("main", first.id).length, 1);
+      for (const different of [{ title: "Other" }, { content: "other" }, { kind: "html" }, { id: "other" }]) {
+        assert.equal((await fork(different)).status, 409);
+      }
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   describe("overlapping uploads when only one file fits", () => {
     function makeUploads() {
       const h = makeHarness({ budgetBytes: 10 });
