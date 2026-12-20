@@ -1,4 +1,4 @@
-import { Duration, Effect, Option, Stream } from "effect";
+import { Duration, Effect, Stream } from "effect";
 import type {
   AckMarkRequest,
   Caller,
@@ -28,7 +28,15 @@ import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
 import { BoardStore } from "../ports/board-store.ts";
-import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
+import {
+  commitAndPublish,
+  drainUserFeedback,
+  nowIso,
+  requireHuman,
+  requireScope,
+  takeUserFeedback,
+  undeliveredMarks,
+} from "./feedback.ts";
 
 const DEFAULT_MARK_LIMIT = 50;
 
@@ -66,19 +74,19 @@ export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller:
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
   const bus = yield* EventBus;
-  const { seq } = yield* store.snapshot();
-  const ready = yield* drainUserFeedback(caller);
-  const items =
-    ready.length === 0
-      ? yield* bus.subscribe(seq, null).pipe(
-          Stream.mapEffect(() => drainUserFeedback(caller)),
-          Stream.filter((fresh) => fresh.length !== 0),
-          Stream.runHead,
-          Effect.timeoutOption(Duration.seconds(waitSeconds)),
-          Effect.map((found) => Option.getOrElse(Option.flatten(found), () => [])),
-        )
-      : ready;
-  return { items, nextSeq: (yield* store.snapshot()).seq };
+  const start = yield* store.snapshot();
+  if ((yield* undeliveredMarks(start, caller)).length === 0) {
+    yield* bus.subscribe(start.seq, null).pipe(
+      Stream.mapEffect(() => store.snapshot()),
+      Stream.mapEffect((board) => undeliveredMarks(board, caller)),
+      Stream.filter((marks) => marks.length !== 0),
+      Stream.runHead,
+      Effect.timeoutOption(Duration.seconds(waitSeconds)),
+    );
+  }
+  // The timeout only ends the wait. Taking the marks moves the cursor, so it must never be cut short.
+  const board = yield* store.snapshot();
+  return { items: yield* takeUserFeedback(board, caller), nextSeq: board.seq };
 });
 
 const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
