@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BoardStore, type BoardStoreShape, type MarkUpdate } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
 import { annotateBoard } from "../../control/annotate.ts";
-import { connectCards, drawCanvas, mutateCanvas } from "../../control/canvas.ts";
+import { connectCards, drawCanvas, mutateCanvas, setHumanCanvas } from "../../control/canvas.ts";
 import { deleteCard, placeCard, sendTestCard, writeCard } from "../../control/cards.ts";
 import type { SubmitFeedbackRequest } from "../../domain/api.ts";
 import { baseVersionOf, validateTreeEdgeAdditions } from "../../domain/board.ts";
@@ -196,9 +196,19 @@ describe("adapters/kyber/store marks and canvas", () => {
         highlight,
         drawCanvas({ primitives: [{ id: "top", ...primitive }] }, agentCaller),
         drawCanvas({ primitives: [{ id: "bottom", ...primitive }] }, agentCaller),
+        setHumanCanvas({ upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] }, humanCaller),
       ]);
       expect(results.map((result) => result._tag)).toEqual(Array.from(results, () => "Success"));
       const board = await run(store.snapshot());
+      expect((await messages(dir)).slice(0, 7).sort()).toEqual([
+        "canvas",
+        "canvas",
+        "canvas",
+        "canvas",
+        "canvas",
+        "canvas draw",
+        "canvas draw",
+      ]);
       const ids = board.canvasShapes.map((shape) => shape.id);
       expect(ids).toEqual(expect.arrayContaining(["left", "right"]));
       expect(ids.filter((id) => id.startsWith("an-"))).toHaveLength(2);

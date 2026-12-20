@@ -115,6 +115,12 @@ describe("control/canvas setHumanCanvas", () => {
     expect((await fail(setHumanCanvas(cycle, humanCaller))).message).toContain("cycle");
   });
 
+  it("leaves drawings below a reordered group when the browser has not seen them", async () => {
+    const { run, git } = harness({ canvasShapes: [box("theirs"), box("a"), box("b")] });
+    await run(setHumanCanvas({ ...changes, order: ["b", "a"] }, humanCaller));
+    expect((await run(git.shape.snapshot())).canvasShapes.map((s) => s.id)).toEqual(["theirs", "b", "a"]);
+  });
+
   it("refuses changes that take the canvas over its limits", async () => {
     const shapes = Array.from({ length: 2000 }, (_, i) => box(`s${i}`));
     const frames = Array.from({ length: 200 }, (_, i) => group(`f${i}`));

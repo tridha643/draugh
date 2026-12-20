@@ -98,6 +98,7 @@ describe("control/ingest ingestXPosts", () => {
       ["in1:111", "ingest https://x.com/alice/status/111", null],
       ["in1:222", "ingest https://x.com/alice/status/222", null],
     ]);
+    expect(commits[0]?.request).toEqual({ post: "111", includeThreads: false });
     expect(JSON.parse(commits[0]?.content ?? "")).toEqual(makeXPostSnapshot("111"));
     expect(bus.log.map((e) => [e.type, e.cardId, e.instance])).toEqual([
       ["card.written", "x-111", "codex@vps-1"],
@@ -129,9 +130,10 @@ describe("control/ingest ingestXPosts", () => {
     const thread = [{ id: tid("12"), authorHandle: "bob", text: "next" }];
     const post = makeXPostSnapshot("11", { authorHandle: null, articleTitle: "Essay", thread });
     const plain = makeXPostSnapshot("13", { authorHandle: null });
-    const { run, hydrator } = harness([post, plain]);
+    const { run, hydrator, commits } = harness([post, plain]);
     const result = await run(ingestXPosts({ refs: ["11", "13"], includeThreads: true, idempotencyKey: "k" }, ingester));
     expect(result.cards.map((c) => c.title)).toEqual(["Essay", "@unknown · 13"]);
+    expect(commits[0]?.request).toEqual({ post: "11", includeThreads: true });
     expect(hydrator.calls.map((c) => c.includeThread)).toEqual([true, true]);
   });
 

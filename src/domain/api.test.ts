@@ -30,6 +30,7 @@ import {
   RevertCardRequest,
   isCommitSha,
   RevokeRequest,
+  SetCanvasRequest,
   SetPaletteRequest,
   SubmitFeedbackRequest,
   WEBHOOK_EVENTS,
@@ -42,7 +43,7 @@ import {
 } from "./api.ts";
 import { baseVersionOf } from "./board.ts";
 import { ARROWHEADS, FILL_STYLES, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
-import { MAX_MARK_TEXT } from "./limits.ts";
+import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT } from "./limits.ts";
 import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 
 /** Every handler shared by HTTP, MCP, and the CLI; adding one without listing it here fails typecheck. */
@@ -93,6 +94,13 @@ const HANDLERS_EXHAUSTIVE: Exclude<keyof DeskApiHandlers, (typeof HANDLER_NAMES)
 describe("domain/api agent notes and annotations", () => {
   const decodes = (schema: Schema.Decoder<unknown>, value: unknown) =>
     Result.isSuccess(Schema.decodeUnknownResult(schema)(value));
+
+  it("allows an order covering every shape and frame but no more", () => {
+    const order = Array.from({ length: MAX_CANVAS_FRAMES + MAX_CANVAS_SHAPES }, (_, i) => `item-${i}`);
+    const request = { order, upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] };
+    expect(decodes(SetCanvasRequest, request)).toBe(true);
+    expect(decodes(SetCanvasRequest, { ...request, order: [...order, "extra"] })).toBe(false);
+  });
 
   it("accepts a ref-only pin, a floor anchor, or nothing on CreateMarkRequest", () => {
     const pin = { text: "n", target: { ref: { kind: "shape", id: "s1" } } };

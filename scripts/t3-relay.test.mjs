@@ -187,6 +187,9 @@ test("same slug, new board cannot deliver to the former owner even between polls
     current = session("current");
   await former("create_board", { id: "demo" });
   const stale = routes.get("demo");
+  fetch.mockClear();
+  await former("connect_board", { boardId: "demo" });
+  assert.equal(fetch.mock.calls.length, 1);
   board.generation = "instance-2";
   events.push(event("demo", 1));
   assert.equal((await former("read_submitted_review", { boardId: "demo", seq: 1 })).isError, true);
@@ -685,7 +688,9 @@ if (command === "send") {
 const { status, messages } = JSON.parse(readFileSync(__filename + ".state", "utf8"));
 const count = Number(rest[2]);
 const thread = { threadId: "a", status, pendingRequestCount: 0 };
-console.log(JSON.stringify({ thread, messages: count ? messages.slice(-count) : [] }));
+// A host can include an extra message on a full page.
+const limit = messages.length > 500 && count === 100 ? count + 1 : count;
+console.log(JSON.stringify({ thread, messages: limit ? messages.slice(-limit) : [] }));
 `,
     { mode: 0o700 },
   );

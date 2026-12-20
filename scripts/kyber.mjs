@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const image = "ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5";
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 const data = new URL("../data/", import.meta.url);
-const config = new URL("kyber.url", data);
+const defaultConfig = new URL("kyber.url", data);
 const name = "draugh-kyber";
 // Postgres reads POSTGRES_PASSWORD only while its volume is empty, so the volume keeps the password for later installs.
 const volumePassword = String.raw`set -eu
@@ -24,15 +24,16 @@ async function ready(id) {
   for (let attempt = 0; attempt < 120; attempt++) {
     try {
       docker("exec", id, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres");
-      return docker("port", id, "5432/tcp").split(":").at(-1);
     } catch {
       await delay(250);
+      continue;
     }
+    return new URL(`tcp://${docker("port", id, "5432/tcp")}`).port;
   }
   throw new Error("Postgres did not become ready");
 }
 
-async function credentials(temporary) {
+async function credentials(temporary, config) {
   if (temporary) return { password: randomBytes(24).toString("hex") };
   if (existsSync(config)) return new URL(readFileSync(config, "utf8"));
   const probe = createServer();
@@ -44,8 +45,8 @@ async function credentials(temporary) {
   return { password: randomBytes(24).toString("hex"), port };
 }
 
-async function launch(temporary) {
-  const { password, port } = await credentials(temporary);
+async function launch(temporary, name, config) {
+  const { password, port } = await credentials(temporary, config);
   const reuse = !temporary && docker("ps", "-aq", "--filter", `name=^/${name}$`);
   const options = temporary
     ? ["-p", "127.0.0.1::5432"]
@@ -57,7 +58,7 @@ async function launch(temporary) {
         "-p",
         `127.0.0.1:${port}:5432`,
         "-v",
-        "draugh-kyber:/var/lib/postgresql",
+        `${name}:/var/lib/postgresql`,
       ];
   const id = reuse
     ? docker("start", name)
@@ -68,8 +69,8 @@ async function launch(temporary) {
   return { id, password };
 }
 
-export async function startKyber(temporary) {
-  const { id, password } = await launch(temporary);
+export async function startKyber(temporary, container = name, config = defaultConfig) {
+  const { id, password } = await launch(temporary, container, config);
   const stop = () => docker("rm", "-fv", id);
   try {
     const port = await ready(id);
@@ -91,9 +92,15 @@ export default async function setup() {
   };
 }
 
-if (import.meta.main) {
-  const db = await startKyber(false);
-  mkdirSync(data, { recursive: true });
+export async function installKyber(directory, container) {
+  const config = new URL("kyber.url", directory);
+  const db = await startKyber(false, container, config);
+  mkdirSync(directory, { recursive: true });
   writeFileSync(config, db.url + "\n", { mode: 0o600 });
-  console.log(`Draugh Postgres with Kyber is ready on loopback port ${new URL(db.url).port}`);
+  return db.url;
+}
+
+if (import.meta.main) {
+  const url = await installKyber(data, name);
+  console.log(`Draugh Postgres with Kyber is ready on loopback port ${new URL(url).port}`);
 }

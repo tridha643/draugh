@@ -209,13 +209,18 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     try {
       const save = (content, headers = {}, fields = {}) =>
         h.req("/v1/cards/plan", { method: "PUT", headers, body: JSON.stringify({ kind: "md", content, ...fields }) });
-      assert.equal((await save("one", { "if-match": "gone" })).status, 409);
+      const missing = await save("one", { "if-match": "gone" });
+      assert.equal(missing.status, 409);
+      assert.deepEqual((await missing.json()).error, { code: "conflict", message: "stale baseVersion", details: { currentBaseVersion: null } });
       const { baseVersion } = await (await save("one", { "if-none-match": "*" })).json();
       const current = (await (await save("two", { "if-match": `"${baseVersion}"` })).json()).baseVersion;
 
+      const duplicate = await save("three", { "if-none-match": "*" });
+      assert.equal((await duplicate.json()).error.message, "card already exists");
       for (const stale of [
         await save("three", { "if-match": baseVersion }),
-        await save("three", { "if-none-match": "*" }),
+        await save("three", { "if-match": `"${current.slice(0, 8)}"${current.slice(8)}` }),
+        await save("three", { "if-match": `${current.slice(0, 8)}"${current.slice(8)}"` }),
         await save("three", {}, { baseVersion: null }),
       ]) {
         assert.equal(stale.status, 409);
@@ -225,6 +230,18 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     } finally {
       h.sqlStorage.close();
     }
+  });
+
+  it("normalizes omitted retry fields and rejects changes to the title or base", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const save = (fields) => h.req("/v1/cards/plan", { method: "PUT", headers: { "idempotency-key": "plan" }, body: JSON.stringify(fields) });
+    assert.equal((await save({})).status, 200);
+    assert.equal((await save({ title: "plan", baseVersion: null })).status, 200);
+    assert.equal((await save({ title: "other" })).status, 409);
+    assert.equal((await save({ baseVersion: "stale" })).status, 409);
+    for (const path of ["/extra/v1/cards/plan", "/v1/cards/plan/extra"])
+      assert.equal((await h.req(path, { method: "PUT", body: "{}" })).status, 404);
   });
 
   it("keeps a card's title when a save leaves it out", async () => {
@@ -302,6 +319,10 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
         order: ["f2", "bottom", "restored", "top"],
       });
       assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top"], ["f2"]]);
+      assert.equal((await put(null)).status, 200);
+      await put({ deleteShapeIds: ["bottom"] });
+      await put({ upsertShapes: [{ id: "restored" }], order: ["restored", "top"] });
+      assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top"], ["f2"]]);
       await put({ upsertShapes: [{ id: "new" }], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] });
       assert.deepEqual(await canvas(), [["bottom", "theirs", "restored", "top", "new"], ["f2"]]);
     } finally {
@@ -318,6 +339,12 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.deepEqual(await post("local-1", "typed since"), first);
       assert.notEqual((await post("local-2", "other")).id, first.id);
       assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "mark.created"]);
+      assert.deepEqual(h.workspaceBroadcasts.map((change) => change.marksOnly), [true, true]);
+      const fields = { tone: "blue", noteSize: { w: 120, h: 60 }, lineRange: { start: 1, end: 3 } };
+      const mark = await (await h.req("/v1/marks", { method: "POST", body: JSON.stringify(fields) })).json();
+      for (const [key, value] of Object.entries(fields)) assert.deepEqual(mark[key], value);
+      const plain = await h.req("/v1/marks", { method: "POST", body: JSON.stringify({ tone: null }) });
+      assert.equal("tone" in (await plain.json()), false);
     } finally {
       h.sqlStorage.close();
     }
@@ -331,6 +358,14 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       const a1 = await up1.json();
       assert.equal(h.bucket.map.size, 1);
 
+      assert.equal(a1.deduplicated, false);
+      const bytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
+      h.store.touchAssetIndex(a1.name, 1);
+      assert.deepEqual(await h.assets.upload(bytes, "image/png"), { ...a1, deduplicated: true });
+      assert.ok(h.store.getAssetIndex(a1.name).accessed_at > 1);
+      await assert.rejects(createR2AssetStore(null, h.store).upload(bytes, "image/png"), {
+        status: 503, code: "unavailable", message: "R2 asset bucket is not bound",
+      });
       const partial = await h.req(a1.url, { headers: { range: "bytes=1-3" } });
       assert.equal(partial.status, 206);
       assert.equal(partial.headers.get("content-range"), "bytes 1-3/6");
@@ -421,6 +456,10 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       h.store.createMark("main", { text: "first" }, human);
       h.store.createMark("main", { text: "second" }, human);
 
+      h.store.createMark("main", { text: "agent note" }, reader);
+      h.store.createMark("main", { text: "done" }, human);
+      h.store.resolveMark("main", "m4", human);
+      h.sqlStorage.sql.exec("UPDATE boards SET state = json_remove(state, '$.marks[1].replies')");
       assert.deepEqual(await delivered(replier), ["m1", "m2"]);
       h.store.replyMark("main", "m1", { status: "working" }, replier);
       assert.deepEqual(await delivered(replier), []);
@@ -449,6 +488,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal(draw().value.id, "m4");
       h.store.restoreBoard("main", newer, human);
       assert.equal(draw().value.id, "m5");
+      h.sqlStorage.sql.exec("UPDATE boards SET state = json_set(state, '$.marks[0].id', 'old-m90', '$.marks[1].id', 'm80-old')");
+      assert.equal(draw().value.id, "m6");
     } finally {
       h.sqlStorage.close();
     }
