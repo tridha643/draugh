@@ -27,7 +27,7 @@ import {
   type SnapTargetIndex,
 } from "../engine/snap";
 import { trackVelocity } from "../engine/spring";
-import { contentHeights } from "../primitives/ArtifactCard";
+import { contentHeights, heightKey } from "../primitives/ArtifactCard";
 import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
 import { autoGrow } from "../primitives/MarkNote";
 import type { Board, Card, Frame, InkShape, Point, Tool } from "../types";
@@ -333,7 +333,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     capturePointer(event.pointerId);
     const present = state.present();
     if (
-      !event.altKey && tryDoubleTapRigHandle(handle, present, selection, inkSelection, isDoubleTap, state.commitBoard)
+      !event.altKey && tryDoubleTapRigHandle(state.client.board, handle, present, selection, inkSelection, isDoubleTap, state.commitBoard)
     ) {
       return;
     }
@@ -736,7 +736,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
         setRigActive(null);
         commitRigGesture(gestureContext(), gesture);
         for (const id of gesture.cardIds) {
-          const measured = contentHeights.get(id);
+          const measured = contentHeights.get(heightKey(state.client.board, id));
           if (measured !== undefined) state.applyAutoFitHeight(id, measured);
         }
         return;

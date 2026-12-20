@@ -18,7 +18,9 @@ import { IconButton } from "../components/icons";
  * so drags and pen strokes are never swallowed by an iframe. The Deep Dive borrows the same element via Node.moveBefore.
  */
 const liveFrames = new Map<string, HTMLIFrameElement>();
+/** Last measured height of each card, under `heightKey`, since two Boards can hold the same card id. */
 export const contentHeights = new Map<string, number>();
+export const heightKey = (boardId: string, cardId: string): string => `${boardId}/${cardId}`;
 const scrollStates = new Map<string, { top: number; max: number }>();
 const anchorRectsByCard = new Map<string, Readonly<Record<string, AnchorRect | null>>>();
 const watchedAnchorsByCard = new Map<string, readonly WatchedAnchor[]>();
@@ -279,10 +281,11 @@ export const ArtifactCard = memo(function ArtifactCard({
   dimmed,
   hydrated = true,
 }: ArtifactCardProps): ReactElement {
+  const key = heightKey(client.board, card.id);
   const [forcePng, setForcePng] = useState(false);
   const [pngFailed, setPngFailed] = useState(false);
   const [pngLoaded, setPngLoaded] = useState(false);
-  const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(card.id));
+  const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(key));
   const [atBottom, setAtBottom] = useState(false);
   // Keyed by `rev`, so a new revision arriving mid-preview shows the latest again without an effect.
   const [preview, setPreview] = useState<{ readonly rev: number; readonly sha: string } | null>(null);
@@ -298,7 +301,7 @@ export const ArtifactCard = memo(function ArtifactCard({
       setMeasuredH(h);
       // Neither revision previews nor local props should resize the shared Frame.
       if (previewSha !== null || drafts.get(card.id)?.rev === card.rev) return;
-      contentHeights.set(card.id, h);
+      contentHeights.set(key, h);
       onContentHeight(card.id, h);
     },
     onScrollState: (top, max) => {
@@ -356,9 +359,9 @@ export const ArtifactCard = memo(function ArtifactCard({
   // The bridge only reports height changes, so a frame that moved for another reason (a server merge, a
   // resize gesture ending, a switch back to `auto`) re-checks against the last measured height.
   useEffect(() => {
-    const last = contentHeights.get(card.id);
+    const last = contentHeights.get(key);
     if (last !== undefined) onContentHeight(card.id, last);
-  }, [card.id, card.frame.w, card.frame.h, card.frame.heightMode, onContentHeight]);
+  }, [card.id, card.frame.w, card.frame.h, card.frame.heightMode, key, onContentHeight]);
 
   const overflow = isOverflowing(h, measuredH) && !showPng;
 
