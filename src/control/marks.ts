@@ -3,6 +3,7 @@ import type {
   AckMarkRequest,
   Caller,
   CreateMarkRequest,
+  DeskEvent,
   ListMarksQuery,
   SubmitFeedbackRequest,
   UpdateMarkRequest,
@@ -25,7 +26,7 @@ import { markSummaryView, type SubmitFeedbackView } from "../domain/views.ts";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
-import { BoardStore, type MarkUpdate } from "../ports/board-store.ts";
+import { BoardStore } from "../ports/board-store.ts";
 import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const DEFAULT_MARK_LIMIT = 50;
@@ -172,6 +173,20 @@ const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateReques
 
 const markEvent = (saved: MarkRecord) => ({ seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
 
+/** Applies `change` to the latest mark and publishes `type` when it changed something; `null` when the mark is unknown. */
+const changeMark = Effect.fn(function* (
+  id: MarkId,
+  change: (latest: MarkRecord) => MarkRecord,
+  type: DeskEvent["type"],
+  caller: Caller,
+) {
+  const store = yield* BoardStore;
+  const update = yield* commitAndPublish(store.updateMark, [id, change], type, caller, (result) =>
+    result?.changed ? markEvent(result.mark) : null,
+  );
+  return update && markSummaryView(update.mark);
+});
+
 /** Humans post red-pen marks; `write` agents post cobalt sticky notes that never come back as `userFeedback[]`. */
 export const createMark = Effect.fn(function* (req: CreateRequest, caller: Caller) {
   yield* requireScope(caller, "write");
@@ -212,7 +227,7 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
 type MarkEdit = typeof UpdateMarkRequest.Type;
 
 /** `req` merged onto `mark`: omitted keys keep their value and `noteSize: null` drops a manual resize. */
-const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkEdit): Omit<MarkRecord, "seq"> => {
+const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkEdit): MarkRecord => {
   const { noteSize: current, ...base } = { ...mark, ...rest };
   const size = noteSize === undefined ? current : noteSize;
   return size == null ? base : { ...base, noteSize: size };
@@ -237,14 +252,7 @@ export const updateMark = Effect.fn(function* (id: MarkId, req: MarkEdit, caller
   if (mark === null) return null;
   yield* requireEditor(mark, caller, "edit");
   if (req.target !== undefined) yield* requireTargetRef(req.target);
-  const saved = yield* commitAndPublish(
-    store.saveMark,
-    [mergeMarkUpdate(mark, req)],
-    "mark.updated",
-    caller,
-    markEvent,
-  );
-  return markSummaryView(saved);
+  return yield* changeMark(id, (latest) => mergeMarkUpdate(latest, req), "mark.updated", caller);
 });
 
 type AckRequest = typeof AckMarkRequest.Type;
@@ -255,12 +263,9 @@ const isRepeatAck = (mark: MarkRecord, req: AckRequest, caller: Caller): boolean
   req.commitSha === undefined &&
   mark.replies.findLast((reply) => reply.instance === caller.instance)?.status === req.status;
 
-const markUpdateEvent = (update: MarkUpdate | null) => (update?.changed ? markEvent(update.mark) : null);
-
 /** Records `seen_by` for the caller; agents never resolve, so the mark's own status is untouched. */
 export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller: Caller) {
   yield* requireScope(caller, "write");
-  const store = yield* BoardStore;
   const reply = {
     instance: caller.instance,
     status: req.status,
@@ -268,18 +273,13 @@ export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller:
     commitSha: req.commitSha ?? null,
     at: yield* nowIso,
   };
-  const acked = yield* commitAndPublish(
-    store.updateMark,
-    [
-      id,
-      (mark: MarkRecord) => (isRepeatAck(mark, req, caller) ? mark : { ...mark, replies: [...mark.replies, reply] }),
-    ],
+  const mark = yield* changeMark(
+    id,
+    (latest) => (isRepeatAck(latest, req, caller) ? latest : { ...latest, replies: [...latest.replies, reply] }),
     "mark.acked",
     caller,
-    markUpdateEvent,
   );
-  if (acked === null) return null;
-  return { mark: markSummaryView(acked.mark), userFeedback: yield* drainUserFeedback(caller) };
+  return mark && { mark, userFeedback: yield* drainUserFeedback(caller) };
 });
 
 /** Humans resolve any mark; agents resolve only their own notes and ack human marks with `addressed`. */
@@ -289,16 +289,13 @@ export const resolveMark = Effect.fn(function* (id: MarkId, caller: Caller) {
   const mark = yield* store.getMark(id);
   if (mark === null) return null;
   yield* requireEditor(mark, caller, "resolve");
-  if (mark.status === "resolved") return markSummaryView(mark);
   const resolvedAt = yield* nowIso;
-  const saved = yield* commitAndPublish(
-    store.saveMark,
-    [{ ...mark, status: "resolved", resolvedAt }],
+  return yield* changeMark(
+    id,
+    (latest) => (latest.status === "resolved" ? latest : { ...latest, status: "resolved", resolvedAt }),
     "mark.resolved",
     caller,
-    markEvent,
   );
-  return markSummaryView(saved);
 });
 
 export const getMarkCropPng = Effect.fn(function* (id: MarkId) {
