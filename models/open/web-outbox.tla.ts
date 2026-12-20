@@ -2,25 +2,26 @@
  * Models one human moving and then restacking a card while the network drops (`performRequest`, `replay` and
  * `loadBoard` in `web/src/engine/deskClient.ts`). Both edits PATCH `/v1/cards/:id/frame`, so they share one
  * `METHOD path` key. A PATCH is sent, then lands or fails, and a failed one waits in the outbox only if it is still
- * the newest write for its key. A failed board read turns `online` off, and an offline client drops every write.
- * The stream turns it back on only when it reopens.
+ * the newest write for its key. A client that isn't online drops every write. The first good board read puts it online,
+ * and a later failed read leaves it there.
  *
  * Left out: refused writes, the outbox limit, page unload, and edits from other people.
  */
 type Edit = "move" | "restack";
 
 let network: "up" | "down" = "up";
-let online = true;
+let loaded = false;
+let online = false;
 let made: Edit[] = [];
 let flying: Edit[] = [];
 let outbox: Edit[] = [];
 let saved: Edit[] = [];
 let newest: Edit | null = null;
 let outages: 0 | 1 = 0;
-let failedReads: 0 | 1 = 0;
 
+/** There is nothing to edit before the first load. */
 export const edit = (kind: Edit) => {
-  if (made.includes(kind) || (kind === "restack" && !made.includes("move"))) return;
+  if (!loaded || made.includes(kind) || (kind === "restack" && !made.includes("move"))) return;
   made = [...made, kind];
   if (!online) return;
   newest = kind;
@@ -37,7 +38,6 @@ export const networkDrops = () => {
 export const streamReopens = () => {
   if (network === "up") return;
   network = "up";
-  online = true;
 };
 
 export const writeSettles = (kind: Edit) => {
@@ -54,15 +54,15 @@ export const outboxReplays = () => {
   saved = [...saved, next];
 };
 
-/** A focus or an event reads the board. It fails in an outage, or from one 502 to 504 reply while the stream lives on. */
-export const boardReadFails = () => {
-  if (failedReads === 1) return;
-  failedReads = 1;
-  online = false;
+/** A focus or an event reads the board. It can fail while the stream lives on, for example with one 503. */
+export const boardIsRead = (succeeds: boolean) => {
+  if (!succeeds || network === "down") return;
+  loaded = true;
+  online = true;
 };
 
 const waiting = (kind: Edit) => saved.includes(kind) || flying.includes(kind) || outbox.includes(kind);
 
 export const everyEditIsSavedOrWaiting = () => made.every(waiting);
 
-export const liveClientAcceptsWrites = () => network === "down" || online;
+export const loadedClientAcceptsWrites = () => !loaded || online;

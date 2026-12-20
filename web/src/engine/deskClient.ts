@@ -232,7 +232,6 @@ export class DeskClient {
       this.readonly = this.readonly || (isObj(raw) && raw.readonly === true);
       return { board, palette, live: true, readonly: this.readonly };
     } catch {
-      this.online = false;
       return { board: FALLBACK_BOARD, palette: null, live: false, readonly: this.readonly };
     }
   }
