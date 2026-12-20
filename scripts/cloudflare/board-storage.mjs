@@ -281,7 +281,7 @@ function buildCardRecord(cardId, body, existing, baseVersion, frame, nextSeq, no
   return {
     id: cardId,
     kind: body.kind || "html",
-    title: rawTitle || cardId,
+    title: rawTitle || existing?.title || cardId,
     content: typeof body.content === "string" ? body.content : "",
     frame,
     baseVersion,
