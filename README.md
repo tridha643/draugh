@@ -1,14 +1,14 @@
 # Draugh
 
-Review an agent’s work on a shared canvas. Put a diff next to a working prototype, pin a note to an element, then click **Send to agent**. The agent can revise the same Card while you watch. Each revision stays in history.
+Draugh is a shared canvas for reviewing a coding agent’s work. Put a live HTML prototype next to a diff and pin feedback to a specific element. The agent can revise the same Card while you watch. Your notes and earlier revisions stay on the Board.
 
-[![Review a Card on the canvas](docs/draugh-demo.gif)](docs/draugh-demo.mp4)
+[![A reviewer pins a note to “Reserve seat” and sends it. The same button turns green and reads “Reserve for CHF 89”.](docs/draugh-demo.gif)](docs/draugh-demo.mp4)
 
-[Review walkthrough](docs/draugh-demo.mp4) · [Live controls and GitHub Projections](docs/draugh-props.mp4) · [Workspace and history](docs/draugh-workspace.mp4)
+[Watch the review (16s, MP4)](docs/draugh-demo.mp4) · [Live controls and GitHub Projections](docs/draugh-props.mp4) · [Workspace and history](docs/draugh-workspace.mp4)
 
 ## Install and start
 
-Run this as your regular user on macOS (Apple Silicon or Intel) or glibc Linux (ARM64 or x86-64). The installer uses an existing Node.js 24+ or downloads and verifies a private copy. It fetches pnpm for the build if needed.
+Start Docker, then run these commands as your regular user on macOS or glibc Linux (ARM64 or x86-64).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/tridha643/draugh/main/scripts/install.sh | sh
@@ -17,30 +17,53 @@ draugh kyber
 draugh serve
 ```
 
-Open [the Board](http://127.0.0.1:4242). Keep the server running. The UI and API use port 4242 and the HTML sandbox uses 4243. `draugh kyber` starts Postgres with Docker. Skip it if you set `DESK_DATABASE_URL` for an existing Kyber database.
+Open [your Board](http://127.0.0.1:4242) and leave the server running. If you already have a Kyber database, set `DESK_DATABASE_URL` and skip Docker and `draugh kyber`.
 
-The installer downloads a source archive, builds in `~/.local/share/draugh` and links the CLI in `~/.local/bin`. It leaves your shell profile alone. If needed, add the PATH line above to your profile. Choose other locations with `DRAUGH_INSTALL_DIR` and `DRAUGH_BIN_DIR`. Existing installations are never overwritten.
+<details>
+<summary>Install paths and prerequisites</summary>
 
-In a second terminal, publish your first Card.
+The installer uses Node.js 24+ or downloads and verifies a private copy. It fetches pnpm if needed, builds in `~/.local/share/draugh`, and links the CLI in `~/.local/bin`. Add the PATH line above to your shell profile to keep it across sessions.
+
+The installer refuses to overwrite an existing installation. Set `DRAUGH_INSTALL_DIR` and `DRAUGH_BIN_DIR` to choose different locations.
+
+</details>
+
+## Try a review
+
+In a second terminal, publish a booking Card.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 export DRAUGH_URL=http://127.0.0.1:4242
-curl -fsS "$DRAUGH_URL/health"
-printf '# Review plan\nCheck the dependency change.' | draugh put plan - --kind md --title Plan
+draugh put rail-demo - --kind html --title "Seat reservation" <<'HTML'
+<main style="padding:32px;font:18px system-ui">
+  <h2>Zermatt → St. Moritz</h2>
+  <p>Standard · 1 adult · CHF 89</p>
+  <button data-draugh-target="reserve" style="font:inherit;padding:12px 24px">Reserve seat</button>
+</main>
+HTML
 ```
+
+1. Hover over **Seat reservation**, choose **Inspect element**, and click **Reserve seat**.
+2. Write “Show the fare on the button and use rail green.” Click **Send to agent** to submit the review.
+3. Run `draugh marks --open --json` in the same terminal to see the note and the element it targets.
+
+The demo uses a scripted API call for the revision. Once you’ve connected your agent, ask it to update `rail-demo` using the open note. Check the result and resolve the note when you’re satisfied.
 
 ## Connect an agent
 
-Follow [agent setup](docs/connecting-agents.md) for enrollment, Claude Code, Codex, Pi or plain HTTP. An agent can ask for `board_snapshot`, read `get_design_guide` and publish with `write_card`.
+Follow the [setup guide](docs/connecting-agents.md) to enroll Claude Code, Codex, Cursor, Pi, or a plain HTTP client. MCP clients connect to `/mcp`. An agent can start with `board_snapshot`, inspect the feedback with `list_marks`, and update a Card with `write_card`.
 
-For automatic delivery in T3, run the [stdio bridge and relay](docs/agent-events.md#t3-code) with the same private `DRAUGH_RELAY_DIR` as the daemon. A saved review has reached the Board. **Accepted by T3** means the host took the message. **Read by agent** means the owning thread fetched that submission. An agent acknowledges individual Marks separately. Only a human resolves a human Mark.
+For automatic delivery to the owning T3 Code thread, follow the [bridge and relay setup](docs/agent-events.md#t3-code). **Review saved** means the Board stored the review. **Accepted by T3** means the host took the message. **Read by agent** means the thread fetched it. Only a human can resolve a human note.
 
-## Adjust a Card
+## More ways to review
 
-Select an HTML Card that declares controls. Drag a slider, toggle a setting or choose an option to preview a change. **Apply** saves a revision. **Cancel** restores the saved view. **Reset** previews the author’s defaults. Use **Inspect element** to pin a note to the current view.
+<details>
+<summary>Adjust a prototype with live controls</summary>
 
-To author controls, include a declaration and listen for the values in the sandbox.
+Select an HTML Card that declares controls. Change a value to preview it. **Apply** saves a revision, **Cancel** restores the saved view, and **Reset** previews the author’s defaults.
+
+To add a slider to a Card, declare a control and listen for its value in the sandbox.
 
 ```html
 <script type="application/json" id="draugh-props">
@@ -54,9 +77,12 @@ To author controls, include a declaration and listen for the values in the sandb
 </script>
 ```
 
-## Review GitHub Next Projections
+</details>
 
-Install the [Projections CLI](https://github.com/githubnext/projections/releases/tag/v0.7.0) as `projections` or set `PROJECTIONS_BIN` to its absolute path. From a source checkout, use `pnpm projections` in place of `draugh projections`. Replace the example paths with your repository or a saved comparison.
+<details>
+<summary>Watch a GitHub Next Projection</summary>
+
+Install the [Projections CLI](https://github.com/githubnext/projections/releases/tag/v0.7.0) as `projections` or set `PROJECTIONS_BIN` to its absolute path. Use `pnpm projections` from a checkout.
 
 ```sh
 draugh projections --board main --card deps --repo /path/to/project \
@@ -65,7 +91,9 @@ draugh projections --board main --card deps --repo /path/to/project \
 draugh projections --board main --card snapshot --file /path/to/comparison.json
 ```
 
-The watcher uses the local CLI over stdio. Each side shows up to 180 rows, with changes first. It refreshes one Card as files change and keeps the last good view if extraction fails. It runs without `--trust`. The Board stores the full JSON as a workspace asset (16 MiB limit). Its path is in the Card’s embedded projection data. Review the contents before sharing. GitHub comments and approvals stay on GitHub.
+The watcher refreshes one Card as files change and keeps the last good view if extraction fails. It runs locally over stdio without `--trust`. Each side shows up to 180 rows, changes first. The Board stores the full JSON as a workspace asset (16 MiB limit). Review it before sharing. Comments and approvals stay on GitHub.
+
+</details>
 
 ## Architecture
 
@@ -87,7 +115,7 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 38 tools share one handler contract with the HTTP API:
+The 38 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
@@ -105,28 +133,32 @@ Every write returns a response. Check `userFeedback[]` for unseen human Marks, i
 
 </details>
 
-- [API contract](docs/api-contract.md) · [Delivery and webhooks](docs/agent-events.md)
-- A running server exposes `/guide`, `/setup`, `/llms.txt` and `/v1/openapi.json`.
-- Keep both ports on loopback. For remote users, set `DESK_TAILSCALE_LOGINS` and follow [Tailscale setup](docs/connecting-agents.md). Enable `DESK_TAILSCALE_SERVE` only behind trusted Tailscale Serve.
-- [Embed the viewer](examples/embed-host/) or link directly to a Card at `/p/:id`.
+- [API contract](docs/api-contract.md) · [Events and webhooks](docs/agent-events.md) · [Embed the viewer](examples/embed-host/)
+- A running server exposes `/guide`, `/setup`, `/llms.txt`, and `/v1/openapi.json`. Link to a Card at `/p/:id`.
 
-## Hosting
+### Hosting and upgrades
 
-Use the [deployment guide](docs/deploying.md) for Linux, reverse proxies and authentication. The [Cloudflare deployment](scripts/cloudflare/README.md) runs on Workers with SQLite Durable Objects and R2. The local T3 relay and Kyber review replay require the Node server.
+Keep both ports on loopback. For remote access, follow the [Tailscale instructions](docs/connecting-agents.md#tailscale) or the [deployment guide](docs/deploying.md). The [Cloudflare deployment](scripts/cloudflare/README.md) uses Workers, SQLite Durable Objects, and R2. The local T3 relay and Kyber review replay require the Node server.
 
-## Upgrade from Git storage
+<details>
+<summary>Upgrade from Git storage</summary>
 
 Stop older writers. Back up Postgres, assets, auth and cursors. Keep the same absolute `DESK_BOARD_DIR`, then run `pnpm kyber` and `pnpm migrate`. The importer preserves settled Boards and revision links. Docker keeps the database and its password in the `draugh-kyber` volume. `data/kyber.url` is this install's copy of the address.
 
+</details>
+
 ## Develop from a checkout
+
+With Node.js 24+, pnpm, and Docker running, build and start the local app.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm web:install
-pnpm web:check
-pnpm --dir web test
-pnpm check
-pnpm mutate --allow-dirty
+pnpm --dir web install --frozen-lockfile
+pnpm web:build
+pnpm kyber
+pnpm serve
 ```
 
-Use `pnpm serve` after building the web app. Tests use temporary Boards and Docker. Read [the working agreements](AGENTS.md) and [domain glossary](CONTEXT.md) before contributing.
+[GitHub Actions](.github/workflows/ci.yml) runs `pnpm check` (including Docker-backed tests and TLA models), web tests, and both web builds. Pull requests also run mutation tests against `main` with two workers.
+
+[Working agreements](AGENTS.md) · [Domain glossary](CONTEXT.md)
