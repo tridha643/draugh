@@ -76,6 +76,7 @@ export interface MarkUpdate {
 }
 
 export interface EdgeUpdate {
+  readonly changed: boolean;
   readonly edges: ReadonlyArray<Edge>;
   readonly seq: number;
 }

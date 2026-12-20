@@ -497,9 +497,9 @@ const openBoard = (sql: Sql, key: string): BoardStoreShape => {
         const broken = connect && checkTree(board.edges, [edge]);
         if (broken) return broken;
         const edges = toggledEdges(board.edges, edge, connect);
-        if (!edges) return { edges: board.edges, seq: board.seq };
+        if (!edges) return { edges: board.edges, seq: board.seq, changed: false };
         await commit({ edges }, `${connect ? "connect" : "disconnect"} ${edge.from} -> ${edge.to}`, author);
-        return { edges, seq };
+        return { edges, seq, changed: true };
       }, eventOf),
     updateCanvas: (change, message, author, eventOf) =>
       mutate(async ({ board, commit, seq }) => {

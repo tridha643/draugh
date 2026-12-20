@@ -481,7 +481,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
           state.seq += 1;
           state.edges = edges;
         }
-        return Effect.succeed({ edges: state.edges, seq: state.seq });
+        return Effect.succeed({ edges: state.edges, seq: state.seq, changed: edges !== null });
       }),
     ),
   updateCanvas: (change) =>
