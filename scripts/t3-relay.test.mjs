@@ -580,8 +580,7 @@ test "$1" = thread
 test "$3" = a
 case "$2" in
   show) test "$4 $5" = "--json --messages"
-        test "$6" = "0" || test "$6" = "100"
-        cat "$0.state" ;;
+        if test -f "$0.$6"; then cat "$0.$6"; else cat "$0.state"; fi ;;
   send) test "$5" = "--json"; echo "$4" >> "$0.sent"; exit 1 ;;
   *) exit 1 ;;
 esac
@@ -615,9 +614,7 @@ esac
   };
   await uncertain();
   clock.mockReturnValue(started + 45000);
-  reply(Array(100).fill({ role: "assistant", text }));
-  await uncertain();
-  reply(Array(101).fill({ role: "user" }));
+  reply(Array(100).fill({ role: "assistant", text }), "running");
   await uncertain();
   reply([null, { role: "user" }], "running");
   await uncertain();
@@ -647,6 +644,51 @@ esac
       .split("\n").length,
     2,
   );
+});
+
+test("a failed send to a long thread is found or retried once older messages are read", async (t) => {
+  const { dir, routes, events } = fixture(t);
+  const cli = join(dir, "t3");
+  vi.stubEnv("T3_CLI", cli);
+  writeFileSync(
+    cli,
+    `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require("node:fs");
+const [, command, , ...rest] = process.argv.slice(2);
+if (command === "send") {
+  appendFileSync(__filename + ".sent", rest[0] + "\\n");
+  process.exit(1);
+}
+const { status, messages } = JSON.parse(readFileSync(__filename + ".state", "utf8"));
+const count = Number(rest[2]);
+const thread = { threadId: "a", status, pendingRequestCount: 0 };
+console.log(JSON.stringify({ thread, messages: count ? messages.slice(-count) : [] }));
+`,
+    { mode: 0o700 },
+  );
+  const older = Array(250).fill({ role: "user", text: "older" });
+  const thread = (messages, status = "idle") => writeFileSync(cli + ".state", JSON.stringify({ status, messages }));
+  const sent = () =>
+    readFileSync(cli + ".sent", "utf8")
+      .trimEnd()
+      .split("\n");
+  thread(older);
+  routes.connect("demo", "a", 0, "instance-1");
+  events.push(event("demo", 1));
+  const tick = () => drain(routes, routes.get("demo"), url);
+  await assert.rejects(tick());
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+
+  await tick();
+  assert.equal(routes.receipt(routes.get("demo"), 1).status, "blocked");
+  await assert.rejects(tick());
+  assert.equal(sent().length, 2);
+
+  clock.mockReturnValue(Date.now() + 60_000);
+  thread([...older, { role: "user", text: sent()[1] }, ...older]);
+  await tick();
+  assert.equal(routes.get("demo").cursor, 1);
+  assert.equal(sent().length, 2);
 });
 
 test("a completed receipt survives a crash before checkpoint and prevents a second send", async (t) => {
