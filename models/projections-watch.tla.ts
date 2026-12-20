@@ -47,8 +47,8 @@ export const writeCard = () => {
   read = null;
   const stale = watcher === "marking stale";
   if (before.version !== version) {
-    // 409. `run`'s error is caught and retried, but `markStale` rethrows everything except network errors and 5xx.
-    watcher = stale ? "exited" : "marking stale";
+    // 409. `run` then marks the Card stale, and `markStale` leaves it for the next refresh.
+    watcher = stale ? "waiting" : "marking stale";
     return;
   }
   watcher = "waiting";
