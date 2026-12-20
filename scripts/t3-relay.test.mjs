@@ -204,6 +204,28 @@ test("same slug, new board cannot deliver to the former owner even between polls
   assert.match((await current("connect_board", { boardId: "another" })).content[0].text, /Board identity unavailable/);
 });
 
+test("a slow connection to a deleted board leaves the recreated board's route alone", async (t) => {
+  const { board, routes, session } = fixture(t);
+  const respond = fetch.getMockImplementation();
+  const answered = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  fetch.mockImplementationOnce(async (...args) => {
+    const response = await respond(...args);
+    answered.resolve();
+    await released.promise;
+    return response;
+  });
+  const slow = session("slow")("connect_board", { boardId: "demo" });
+  await answered.promise;
+  board.generation = "instance-2";
+  await session("owner")("create_board", { id: "demo" });
+  const route = routes.get("demo");
+  released.resolve();
+  assert.match((await slow).content[0].text, /Board already connected/);
+  assert.deepEqual(routes.get("demo"), route);
+  assert.equal(route.thread, "owner");
+});
+
 test("missing boards retire their route, temporary errors leave delivery pending", async (t) => {
   const { routes, session } = fixture(t);
   const a = session("a");
@@ -545,6 +567,7 @@ test("does not cross a truncated history gap or accept stale receipts after reco
   await assert.rejects(drain(routes, route, url), /truncated/);
   assert.equal(routes.get("demo").cursor, 0);
   routes.read(route, 1);
+  routes.expire(route);
   routes.connect("demo", "a", 0, "v2");
   assert.equal(routes.receipt(route, 1), undefined);
   assert.equal(routes.receipt(routes.get("demo"), 1), undefined);

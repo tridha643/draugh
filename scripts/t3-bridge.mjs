@@ -51,10 +51,18 @@ export function createBridge({ thread, url, token, routes }) {
   const opts = { url, token, board: null, fetchImpl: fetch };
   const forward = forwardMcpLine(opts);
 
+  async function claim(boardId, cursor, generation) {
+    const route = routes.get(boardId);
+    // Our generation may be the old one by now, so only the live Board decides whether the route is stale.
+    if (route && route.generation !== generation && !sameBoard(route, await poll(url, boardId, null, token)))
+      routes.expire(route);
+    routes.connect(boardId, thread, cursor, generation);
+  }
+
   async function connect({ boardId }) {
     const head = await poll(url, boardId, null, token);
     if (!head) throw new Error("Board not found");
-    routes.connect(boardId, thread, Number(head.cursor), head.boardGeneration);
+    await claim(boardId, Number(head.cursor), head.boardGeneration);
     return { boardId, connected: true };
   }
 
@@ -81,7 +89,7 @@ export function createBridge({ thread, url, token, routes }) {
     await ensureRemoteBoard(opts, { id: board, projectId: "default", name: "T3 · " + board.slice(3) });
     const head = await poll(url, board, null, token);
     if (!head) throw new Error("Default board not found");
-    routes.connect(board, thread, 0, head.boardGeneration);
+    await claim(board, 0, head.boardGeneration);
   }
 
   let ready;
@@ -126,7 +134,7 @@ export function createBridge({ thread, url, token, routes }) {
     return reply(req.id, await call(args));
   }
 
-  function adapt(req, name, rpc) {
+  async function adapt(req, name, rpc) {
     const result = rpc.result;
     if (req.method === "initialize") describe(result);
     if (req.method === "tools/list")
@@ -134,7 +142,7 @@ export function createBridge({ thread, url, token, routes }) {
     if (name === "create_board") {
       const created = result.structuredContent;
       try {
-        routes.connect(created.id, thread, 0, created.generation);
+        await claim(created.id, 0, created.generation);
       } catch (error) {
         return reply(req.id, { ...created, connected: false, warning: error.message });
       }
