@@ -212,6 +212,7 @@ export type Gesture =
     }
   | {
       kind: "erase";
+      base: Board;
       result: Board;
       /** Last pointer sample already erased along; the next segment starts here. */
       last: Point;
@@ -243,14 +244,13 @@ export type Gesture =
   | {
       kind: "edge-bend";
       id: string;
-      base: Board;
       edge: Edge;
       from: Frame;
       to: Frame;
       shaftEl: SVGPathElement | null;
       arrowEl: SVGPathElement | null;
       midEl: SVGCircleElement | null;
-      result: Board | null;
+      patch: Partial<Edge> | null;
     }
   | {
       kind: "note-move";

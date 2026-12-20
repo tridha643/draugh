@@ -3,10 +3,14 @@ import { editableInk, inkParent, inside, locked, parentState } from "../engine/s
 import { edgeId } from "../engine/boardSync";
 import {
   addFrame,
+  bringToFront,
   cardAt,
   containsPoint,
+  deleteFrame,
+  deleteInk,
   lassoSelect,
   MIN_FRAME_SIZE,
+  moveFrame,
   normalizeRect,
 } from "../engine/interaction";
 import { noteKey, noteOffsetAt, notesInLasso, targetLookup } from "../engine/notes";
@@ -83,8 +87,8 @@ export function commitMoveGesture(
   ctx: GestureContext,
   gesture: Extract<Gesture, { kind: "move" }>,
 ): void {
-  const base = gesture.session?.base;
-  if (!gesture.moved || !base) return;
+  if (!gesture.moved || !gesture.session) return;
+  const base = bringToFront(ctx.state.present(), gesture.ids);
   const nudged = nudgeSelection(
     base.cards,
     base.ink,
@@ -118,6 +122,41 @@ export function commitMoveGesture(
     ),
   );
   for (const item of reconciled.reanchor) ctx.resolveAndPatchAnchor(item.shape, item.card);
+}
+
+export function commitFrameMoveGesture(
+  ctx: GestureContext,
+  gesture: Extract<Gesture, { kind: "frame-move" }>,
+): void {
+  if (!gesture.moved) return;
+  const carried = new Set(gesture.session?.cards.map((card) => card.id));
+  ctx.state.commitBoard(moveFrame(bringToFront(ctx.state.present(), carried), gesture.id, gesture.dx, gesture.dy));
+}
+
+export function commitRigGesture(
+  ctx: GestureContext,
+  { cardIds, inkIds, result }: Extract<Gesture, { kind: "rig" }>,
+): void {
+  if (!result) return;
+  const present = ctx.state.present();
+  const frames = new Map(result.cards.map((card) => [card.id, card.frame]));
+  const shapes = new Map(result.ink.map((shape) => [shape.id, shape]));
+  ctx.state.commitBoard({
+    ...present,
+    cards: present.cards.map((card) => (cardIds.has(card.id) ? { ...card, frame: frames.get(card.id) ?? card.frame } : card)),
+    ink: present.ink.map((shape) => (inkIds.has(shape.id) ? (shapes.get(shape.id) ?? shape) : shape)),
+  });
+}
+
+export function commitEraseGesture(
+  ctx: GestureContext,
+  { base, result }: Extract<Gesture, { kind: "erase" }>,
+): void {
+  const kept = new Set([...result.ink, ...result.frames].map((item) => item.id));
+  const erasedInk = base.ink.filter((shape) => !kept.has(shape.id)).map((shape) => shape.id);
+  const erasedFrames = base.frames.filter((frame) => !kept.has(frame.id));
+  const next = deleteInk(ctx.state.present(), new Set(erasedInk));
+  ctx.state.commitBoard(erasedFrames.reduce((board, frame) => deleteFrame(board, frame.id), next));
 }
 
 export function commitFrameDrawGesture(

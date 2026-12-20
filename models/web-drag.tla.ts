@@ -1,13 +1,12 @@
 /**
  * Models a human dragging card `a` while an agent moves card `b` and adds card `c` (`commitMoveGesture` in
- * `web/src/hooks/gestureFinish.ts`, `commitBoard` and `syncFrames` in `web/src/useBoardState.ts`). The gesture keeps
- * the whole Board from its first move and commits that Board, with `a` moved, on release. Board reads in between
- * update the live Board only. Picking up, each remote change and dropping each run without yielding, so each is one
- * step. `moveCards`, `commit`, `rebase` and `changedFrames` are the real functions. The drop PATCHes every card
- * `changedFrames` reports.
+ * `web/src/hooks/gestureFinish.ts`, `commitBoard` and `syncFrames` in `web/src/useBoardState.ts`). On release, the
+ * gesture moves `a` on the Board as it is then, so it keeps what Board reads brought in since the pickup. Picking up,
+ * each remote change and dropping each run without yielding, so each is one step. `moveCards`, `commit`, `rebase` and
+ * `changedFrames` are the real functions. The drop PATCHes every card `changedFrames` reports.
  *
  * Left out: snapping, bindings, and network order, because the PATCH lands in the same step. Resize, erase, edge bend,
- * frame moves and Tidy tree start from a saved Board the same way. Canvas and notes follow the cards.
+ * frame moves and Tidy tree also finish on the current Board. Canvas and notes follow the cards.
  */
 import {
   changedFrames,
@@ -16,8 +15,8 @@ import {
   moveCards,
   rebase,
   type History,
-} from "../../web/src/engine/interaction.ts";
-import type { Board, Card } from "../../web/src/types.ts";
+} from "../web/src/engine/interaction.ts";
+import type { Board, Card } from "../web/src/types.ts";
 
 const card = (id: "a" | "b" | "c", x: number, order: number): Card => ({
   id,
@@ -31,7 +30,7 @@ const card = (id: "a" | "b" | "c", x: number, order: number): Card => ({
 const start: Board = { cards: [card("a", 0, 0), card("b", 20, 1)], frames: [], edges: [], marks: [], ink: [], seq: 1 };
 
 let history: History<Board> = createHistory(start);
-let dragBase: Board | null = null;
+let dragging = false;
 let dropped = false;
 let agentMoved = false;
 let agentAdded = false;
@@ -40,8 +39,8 @@ let serverB = 20;
 const xOf = (id: "a" | "b" | "c") => history.present.cards.find((entry) => entry.id === id)?.frame.x;
 
 export const pickUp = () => {
-  if (dragBase !== null || dropped) return;
-  dragBase = history.present;
+  if (dragging || dropped) return;
+  dragging = true;
 };
 
 export const agentMovesB = () => {
@@ -61,13 +60,13 @@ export const agentAddsC = () => {
 };
 
 export const drop = () => {
-  if (dragBase === null) return;
+  if (!dragging) return;
   const before = history.present;
-  history = commit(history, moveCards(dragBase, new Set(["a"]), 5, 0));
+  history = commit(history, moveCards(before, new Set(["a"]), 5, 0));
   for (const change of changedFrames(before, history.present)) {
     if (change.card.id === "b" && change.geomChanged) serverB = change.card.frame.x;
   }
-  dragBase = null;
+  dragging = false;
   dropped = true;
 };
 

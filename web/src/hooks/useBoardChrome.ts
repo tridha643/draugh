@@ -158,13 +158,14 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
         showToast("Tree already tidy");
         return;
       }
-      const nextCards = present.cards.map((card) => {
-        const frame = layoutTargets.get(card.id);
-        return frame ? { ...card, frame } : card;
-      });
       const finish = (): void => {
         tidyAnimRef.current = null;
-        boardState.commitBoard({ ...boardState.present(), cards: nextCards });
+        const latest = boardState.present();
+        const nextCards = latest.cards.map((card) => {
+          const target = layoutTargets.get(card.id);
+          return target ? { ...card, frame: { ...card.frame, x: target.x, y: target.y } } : card;
+        });
+        boardState.commitBoard({ ...latest, cards: nextCards });
         const bounds = unionBounds(nextCards.map((card) => card.frame));
         if (bounds) camera.glideToBounds(bounds, 80, GLIDE_OMEGA_AUTO);
         showToast("Tidied into tree");

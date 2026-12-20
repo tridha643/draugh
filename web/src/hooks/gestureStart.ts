@@ -100,14 +100,13 @@ function startEdgeBend(ctx: GestureContext, id: string): void {
   ctx.beginGesture({
     kind: "edge-bend",
     id,
-    base,
     edge,
     from,
     to,
     shaftEl: groupEl?.querySelector<SVGPathElement>("path[data-edge-shaft]") ?? null,
     arrowEl: groupEl?.querySelector<SVGPathElement>("path[data-edge-arrow]") ?? null,
     midEl: groupEl?.querySelector<SVGCircleElement>("circle[data-edge-mid]") ?? null,
-    result: null,
+    patch: null,
   });
 }
 
