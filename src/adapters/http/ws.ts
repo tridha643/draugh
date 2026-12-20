@@ -73,5 +73,16 @@ export const PING_FRAME: Buffer = Buffer.from([FIN | OPCODE_PING, 0]);
 
 export const CLOSE_FRAME: Buffer = Buffer.from([FIN | OPCODE_CLOSE, 0]);
 
-/** Whether a client chunk starts with a close frame; the live feed ignores every other client frame. */
-export const isCloseFrame = (chunk: Buffer): boolean => chunk.length !== 0 && chunk.readUInt8(0) % 16 === OPCODE_CLOSE;
+/** A client frame's bytes before its payload: opcode, length and the 4-byte mask. */
+const CLIENT_HEADER_LENGTH = 6;
+
+/** Whether a client chunk holds a close frame, which may follow a pong. The live feed ignores every other frame. */
+export const hasCloseFrame = (chunk: Buffer): boolean => {
+  for (let at = 0; at < chunk.length;) {
+    if (chunk.readUInt8(at) % 16 === OPCODE_CLOSE) return true;
+    const size = (chunk[at + 1] ?? 0) % 128;
+    if (size > SHORT_LENGTH_MAX) return false;
+    at += CLIENT_HEADER_LENGTH + size;
+  }
+  return false;
+};
