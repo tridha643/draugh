@@ -6,7 +6,7 @@ import { CHANNEL_INSTRUCTIONS } from "../src/adapters/mcp/channel.ts";
 import { TOOL_LIST } from "../src/adapters/mcp/server.ts";
 import { SERVER_INSTRUCTIONS } from "../src/adapters/mcp/tools.ts";
 import { AGENT_SETUP_MARKDOWN, DESIGN_GUIDE_MARKDOWN, LLMS_TXT_CONTENT } from "../src/domain/api.ts";
-import { CARD_KINDS, PALETTES } from "../src/domain/board.ts";
+import { CARD_KINDS, EDGE_STYLES, PALETTES } from "../src/domain/board.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const read = (path: string): string => readFileSync(resolve(root, path), "utf8");
@@ -35,13 +35,14 @@ describe("card kinds stay in sync with CARD_KINDS", () => {
     expect([...rows].sort()).toEqual([...CARD_KINDS].sort());
   });
 
-  it("the Pi extension's write_card accepts every card kind", () => {
+  it("the Pi extension offers every card kind and edge style", () => {
     const tools = new Map<string, PiTool>();
     draughExtension(
       { on: () => {}, registerCommand: () => {}, registerTool: (tool) => tools.set(tool.name, tool) },
       {},
     );
     expect(tools.get("draugh_write_card")?.parameters.properties["kind"]).toMatchObject({ enum: CARD_KINDS });
+    expect(tools.get("draugh_connect_cards")?.parameters.properties["style"]).toMatchObject({ enum: EDGE_STYLES });
   });
 });
 

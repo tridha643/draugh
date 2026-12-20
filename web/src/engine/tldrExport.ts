@@ -123,7 +123,11 @@ function writeInk(s: InkShape, warnings: Set<string>) {
   const label = { font, richText, labelColor };
   const align = { align: s.align ?? "middle", verticalAlign: s.verticalAlign ?? "middle" };
   const style = strokeStyleOf(s);
-  const dash = style === "smooth" ? "solid" : style === "sketchy" ? "draw" : style;
+  if (style === "flow") {
+    meta.draughFlow = true;
+    warnings.add("Flow arrows appear dashed in tldraw");
+  }
+  const dash = style === "smooth" ? "solid" : style === "sketchy" ? "draw" : style === "flow" ? "dashed" : style;
   const fill = s.fillStyle === "hachure" || s.fillStyle === "cross-hatch" ? "pattern" : (s.fillStyle ?? "none");
   const start = { x: s.x1, y: s.y1 },
     end = { x: s.x2, y: s.y2 };

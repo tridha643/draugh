@@ -25,6 +25,15 @@ const file = (...records: unknown[]) =>
     records: [page, ...records],
   });
 
+it("exports flow as native dashes and restores the motion on import", () => {
+  const { json, warnings } = exportTldr({ ...empty, ink: [{ ...base, kind: "arrow", strokeStyle: "flow" }] });
+  expect(warnings).toContain("Flow arrows appear dashed in tldraw");
+  expect(JSON.parse(json).records).toContainEqual(expect.objectContaining({
+    type: "arrow", props: expect.objectContaining({ dash: "dashed" }),
+  }));
+  expect(importTldr(empty, json, "added").next.ink[0]).toMatchObject({ kind: "arrow", strokeStyle: "flow" });
+});
+
 it("writes real documents with frames, groups, normalized bindings and native point records", () => {
   const board: Board = {
     ...empty,

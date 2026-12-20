@@ -129,6 +129,7 @@ const ARROW_STYLES: readonly [ArrowStyle, string, string][] = [
   ["sketchy", "Sketchy", GLYPH.styleSketchy],
   ["dashed", "Dashed", "M3 10 h2.5 M8.75 10 h2.5 M14.5 10 H17"],
   ["dotted", "Dotted", "M3 10h.2 M6.5 10h.2 M10 10h.2 M13.5 10h.2 M17 10h.2"],
+  ["flow", "Flow", "M2 10h2 M7 10h2 M12 10h6 M14 6l4 4-4 4"],
   ["none", "No outline", "M3 17L17 3"],
 ];
 
@@ -187,10 +188,10 @@ function Btn({ label, tipText = label, pressed, onClick, children, kbd, variant 
   );
 }
 
-function StyleGroup({ value, onPick, allowNone }: { readonly allowNone?: boolean; readonly value: ArrowStyle | undefined; readonly onPick: (s: ArrowStyle) => void }): ReactElement {
+function StyleGroup({ value, onPick, allowNone, allowFlow }: { readonly allowNone?: boolean; readonly allowFlow?: boolean; readonly value: ArrowStyle | undefined; readonly onPick: (s: ArrowStyle) => void }): ReactElement {
   return (
     <div className="rig-tb__group" role="group" aria-label="Stroke style">
-      {ARROW_STYLES.filter(([style]) => allowNone || style !== "none").map(([st, label, d]) => (
+      {ARROW_STYLES.filter(([style]) => (allowNone || style !== "none") && (allowFlow || style !== "flow")).map(([st, label, d]) => (
         <Btn key={st} label={label} pressed={value === st} onClick={() => onPick(st)}>
           <Glyph d={d} />
         </Btn>
@@ -248,7 +249,7 @@ function DeleteBtn({ onClick }: { readonly onClick: () => void }): ReactElement 
 /** Card-to-card edge controls: style, routing, color (Ink clears the override), delete. */
 function edgeGroups(edge: NonNullable<SelectionToolbarProps["edge"]>, onLook: NonNullable<SelectionToolbarProps["onEdgeLook"]>, onDelete: (() => void) | undefined): ReactNode[] {
   const groups: ReactNode[] = [
-    <StyleGroup key="style" value={edge.style ?? "smooth"} onPick={(style) => onLook({ style })} />,
+    <StyleGroup key="style" allowFlow value={edge.style ?? "smooth"} onPick={(style) => onLook({ style })} />,
     <RoutingGroup key="routing" value={edge.routing ?? "curved"} onPick={(routing) => onLook({ routing })} />,
     <ColorGroup key="color" value={edge.color ?? DEFAULT_COLOR} onPick={(c) => onLook({ color: c === DEFAULT_COLOR ? undefined : c })} />,
   ];
@@ -495,7 +496,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   else if (noteMode) special = noteGroups(note.tone, onNoteTone, onResolve, onDelete);
   const plain = special === null && !locked;
   const groups: ReactNode[] = special ?? [];
-  if (plain && showArrowStyle) groups.push(<StyleGroup key="arrow-style" allowNone={closed.length === outlines.length} value={arrowStyle} onPick={onArrowStyle} />);
+  if (plain && showArrowStyle) groups.push(<StyleGroup key="arrow-style" allowFlow={closed.length === 0} allowNone={closed.length === outlines.length} value={arrowStyle} onPick={onArrowStyle} />);
   if (plain && showRouting) groups.push(<RoutingGroup key="routing" value={routing} onPick={onRouting} />);
   if (plain && showStyle) {
     if (texts.length > 0) groups.push(<FontGroup key="font" value={font} onPick={(fontFamily) => onStyle({ fontFamily })} />);

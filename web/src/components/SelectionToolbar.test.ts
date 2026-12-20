@@ -46,6 +46,7 @@ it("offers the dashed stroke for shapes, lines, and card connections", () => {
   const onEdgeLook = vi.fn();
   const anchor = { x: 0, y: 20, w: 100, h: 60 };
   const dashed = () => host.querySelector<HTMLButtonElement>('button[aria-label="Dashed"]')!;
+  const flow = () => host.querySelector<HTMLButtonElement>('button[aria-label="Flow"]');
   try {
     for (const kind of ["line", "cloud", "rect"] as const) {
       const shape = { id: "a", seed: 1, kind, x1: 0, y1: 0, x2: 100, y2: 60, strokeStyle: "dashed" as const };
@@ -54,11 +55,16 @@ it("offers the dashed stroke for shapes, lines, and card connections", () => {
       );
       expect(dashed().getAttribute("aria-pressed")).toBe("true");
       dashed().click();
+      if (kind === "line") flow()!.click();
+      else expect(flow()).toBeNull();
     }
-    expect(onArrowStyle.mock.calls).toEqual([["dashed"], ["dashed"], ["dashed"]]);
+    expect(onArrowStyle.mock.calls).toEqual([["dashed"], ["flow"], ["dashed"], ["dashed"]]);
     flushSync(() =>
-      root.render(createElement(SelectionToolbar, { anchor, cardCount: 0, shapes: [], edge: {}, onEdgeLook })),
+      root.render(createElement(SelectionToolbar, { anchor, cardCount: 0, shapes: [], edge: { style: "flow" }, onEdgeLook })),
     );
+    expect(flow()!.getAttribute("aria-pressed")).toBe("true");
+    flow()!.click();
+    expect(onEdgeLook).toHaveBeenCalledWith({ style: "flow" });
     dashed().click();
     expect(onEdgeLook).toHaveBeenCalledWith({ style: "dashed" });
   } finally {
@@ -83,6 +89,7 @@ it("exposes line ends, palette, and inline formatting in More styles", () => {
     flushSync(() => root.render(toolbar));
     expect(button("No outline")).toBeNull();
     expect(button("Dotted")).not.toBeNull();
+    expect(button("Flow")).not.toBeNull();
     flushSync(() => button("More styles").click());
     for (const [name, value] of [
       ["Start", "diamond"],

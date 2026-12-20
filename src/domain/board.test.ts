@@ -479,7 +479,7 @@ describe("domain/board", () => {
   });
 
   it("decodes styled edges and keeps bare edges backwards-compatible", () => {
-    expect(EDGE_STYLES).toEqual(["smooth", "sketchy", "dashed", "dotted", "none"]);
+    expect(EDGE_STYLES).toEqual(["smooth", "sketchy", "dashed", "dotted", "flow", "none"]);
     expect(LINE_ROUTINGS).toEqual(["straight", "curved", "elbow"]);
     const decode = Schema.decodeUnknownSync(Edge);
     expect(decode({ from: "a", to: "b" })).toEqual({ from: "a", to: "b" });
@@ -493,6 +493,7 @@ describe("domain/board", () => {
     };
     expect(decode(styled)).toEqual(styled);
     expect(decode({ ...styled, style: "dashed" }).style).toBe("dashed");
+    expect(decode({ ...styled, style: "flow" }).style).toBe("flow");
     expect(() => decode({ from: "a", to: "b", style: "wobbly" })).toThrow();
     expect(() => decode({ from: "a", to: "b", routing: "zigzag" })).toThrow();
     expect(() => decode({ from: "a", to: "b", color: "red" })).toThrow();

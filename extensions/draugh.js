@@ -296,7 +296,11 @@ const TOOLS = [
       from: string("Card the edge starts at."),
       to: string("Card the edge points to."),
       action: { type: "string", enum: ["connect", "disconnect"], description: "Default connect." },
-      style: { type: "string", enum: ["smooth", "sketchy"], description: "Line style." },
+      style: {
+        type: "string",
+        enum: ["smooth", "sketchy", "dashed", "dotted", "flow", "none"],
+        description: "Use flow for dashes moving from parent to child. Use smooth to stop the animation.",
+      },
       routing: { type: "string", enum: ["curved", "straight", "elbow"], description: "Path shape." },
       color: string("Hex color such as #2f3cff; omit for the board default."),
       bend: object("{dx, dy} offsets the curve's midpoint; null clears the bend."),
@@ -312,7 +316,7 @@ const TOOLS = [
     name: "mutate_canvas",
     label: "Draugh Canvas",
     description:
-      "Create, move, restyle, re-bind, or delete canvas shapes, arrows, text, and grouping frames in one atomic commit. Arrow endpoints with startBinding/endBinding snap to a card, shape, or frame port. Colors default to agent cobalt #2f3cff; the human's crimson is reserved.",
+      "Create, move, restyle, re-bind, or delete canvas shapes, arrows, text, and grouping frames in one atomic commit. Set strokeStyle to flow on lines and arrows to animate dashes, or smooth to stop. Arrow endpoints with startBinding/endBinding snap to a card, shape, or frame port. Colors default to agent cobalt #2f3cff; the human's crimson is reserved.",
     promptSnippet: "Draw shapes, arrows, labels, and frames on the Draugh canvas.",
     promptGuidelines: [
       "Use draugh_mutate_canvas for an editable diagram or a spatial relationship between cards. A named frame can stand alone. Use the shape label for centered text. Bind both ends of arrows at their actual port coordinates to keep bends in place.",

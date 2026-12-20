@@ -22,7 +22,7 @@ export const GEO_KINDS = [
 export type GeoKind = (typeof GEO_KINDS)[number];
 const CLOSED_KINDS = ["rect", "diamond", "ellipse", ...GEO_KINDS] as const;
 export type Outline = (typeof CLOSED_KINDS)[number];
-export const STROKE_STYLES = ["smooth", "sketchy", "dashed", "dotted", "none"] as const;
+export const STROKE_STYLES = ["smooth", "sketchy", "dashed", "dotted", "flow", "none"] as const;
 export const FILL_STYLES = [
   "none",
   "hachure",

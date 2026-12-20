@@ -1,5 +1,5 @@
 import rough from "roughjs";
-import { pathDash } from "./dashes";
+import { pathDashes, type PathDashes } from "./dashes";
 import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import type { Edge, Frame, MarkNoteData, Point } from "../types";
@@ -262,8 +262,7 @@ export function edgeAt(frames: ReadonlyMap<string, Frame>, edges: readonly EdgeR
 
 // ── edge rendering: smooth vector or sketchy roughjs ────────────────────────
 
-export interface EdgePaths {
-  readonly dash?: number | string;
+export interface EdgePaths extends PathDashes {
   readonly shaft: string;
   readonly head: string;
   readonly mid: Point;
@@ -399,8 +398,9 @@ export function edgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeL
   }
   edgeCacheMisses++;
   const paths = computeEdgePaths(from, to, edge, headSize);
-  const dash = pathDash(edge.style, paths.shaft, (headSize * 1.5) / 7);
-  const value = edge.style === "none" ? { ...paths, shaft: "", head: "" } : dash ? { ...paths, dash } : paths;
+  const value = edge.style === "none"
+    ? { ...paths, shaft: "", head: "" }
+    : { ...paths, ...pathDashes(edge.style, paths.shaft, (headSize * 1.5) / 7) };
   edgePathCache.set(key, value);
   if (edgePathCache.size > EDGE_PATH_CACHE_CAPACITY) {
     const oldest = edgePathCache.keys().next();

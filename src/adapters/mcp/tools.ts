@@ -865,7 +865,7 @@ const connectCardsTool = defineBoardTool({
     action: ConnectCardsRequest.fields.action.annotate({ description: "Add or remove the edge.", default: "connect" }),
     style: ConnectCardsRequest.fields.style.annotate({
       description:
-        "smooth for a clean line, sketchy for hand-drawn, dashed for spaced dashes, dotted for dots, none to hide the shaft.",
+        "smooth for a clean line, sketchy for hand-drawn, dashed for spaced dashes, dotted for dots, flow for moving dashes toward the destination, none to hide the shaft.",
       default: "smooth",
     }),
     routing: ConnectCardsRequest.fields.routing.annotate({
@@ -894,7 +894,7 @@ const canvasDrawTool = defineBoardTool({
     boardId: OptionalBoardId,
     action: CanvasDrawRequest.fields.action.annotate({ description: "Add or clear primitives.", default: "add" }),
     primitives: CanvasDrawRequest.fields.primitives.annotate({
-      description: `Up to 200 primitives to add; reusing an id replaces that primitive. Boxes (frame, rect, diamond, ellipse, text, ${GEO_KINDS.join(", ")}) span x, y, w, h; line and arrow run from (x, y) to (x + w, y + h). strokeStyle (${STROKE_STYLES.join(" | ")}) styles outlines and connectors. Set arrowheadStart/End independently and use waypoints for multipoint lines. text labels primitives; text primitives take fontFamily (${TEXT_FONT_FAMILIES.join(" | ")}, default excalidraw hand-drawn Excalifont). color defaults to agent cobalt #2f3cff; the human's crimson is reserved.`,
+      description: `Up to 200 primitives to add; reusing an id replaces that primitive. Boxes (frame, rect, diamond, ellipse, text, ${GEO_KINDS.join(", ")}) span x, y, w, h; line and arrow run from (x, y) to (x + w, y + h). strokeStyle (${STROKE_STYLES.join(" | ")}) styles outlines and connectors. Use flow for moving dashes on lines and arrows. Set arrowheadStart/End independently and use waypoints for multipoint lines. text labels primitives; text primitives take fontFamily (${TEXT_FONT_FAMILIES.join(" | ")}, default excalidraw hand-drawn Excalifont). color defaults to agent cobalt #2f3cff; the human's crimson is reserved.`,
     }),
     ids: CanvasDrawRequest.fields.ids.annotate({ description: "With action 'clear', only remove these ids." }),
   }),
@@ -931,7 +931,7 @@ const mutateCanvasTool = defineBoardTool({
   input: Schema.Struct({
     boardId: OptionalBoardId,
     upsertShapes: MutateCanvasRequest.fields.upsertShapes.annotate({
-      description: `Shapes to create or replace by id (omit id for a new sh-<n>). rect, diamond, ellipse, line, arrow and tldraw-style kinds (${GEO_KINDS.join(", ")}) span (x1, y1) to (x2, y2) and take an optional label; text sits at (x, y) baseline with size and optional fontFamily (${TEXT_FONT_FAMILIES.join(" | ")}, default excalidraw hand-drawn Excalifont); stroke is [x, y, pressure] points with size and optional highlighter. Use groupId to move together, parentId for frame containment, locked to prevent edits. Text and labels support richText runs, align, labelColor and autoSize. Outlines and connectors take strokeStyle (${STROKE_STYLES.join(" | ")}). Use fillStyle on closed shapes. Set arrowheadStart and arrowheadEnd independently. Use actual port coordinates for bound endpoints to keep bends in place. Lines and arrows take interior waypoints [{x,y}], spline (line | cubic), routing (straight | curved | elbow), curve {x, y} control point, and startBinding/endBinding {targetKind: card | shape | frame, targetId, anchor: n | ne | e | se | s | sw | w | nw}.`,
+      description: `Shapes to create or replace by id (omit id for a new sh-<n>). rect, diamond, ellipse, line, arrow and tldraw-style kinds (${GEO_KINDS.join(", ")}) span (x1, y1) to (x2, y2) and take an optional label; text sits at (x, y) baseline with size and optional fontFamily (${TEXT_FONT_FAMILIES.join(" | ")}, default excalidraw hand-drawn Excalifont); stroke is [x, y, pressure] points with size and optional highlighter. Use groupId to move together, parentId for frame containment, locked to prevent edits. Text and labels support richText runs, align, labelColor and autoSize. Outlines and connectors take strokeStyle (${STROKE_STYLES.join(" | ")}). Use flow for moving dashes on lines and arrows. Use fillStyle on closed shapes. Set arrowheadStart and arrowheadEnd independently. Use actual port coordinates for bound endpoints to keep bends in place. Lines and arrows take interior waypoints [{x,y}], spline (line | cubic), routing (straight | curved | elbow), curve {x, y} control point, and startBinding/endBinding {targetKind: card | shape | frame, targetId, anchor: n | ne | e | se | s | sw | w | nw}.`,
     }),
     patchShapes: MutateCanvasRequest.fields.patchShapes.annotate({
       description:

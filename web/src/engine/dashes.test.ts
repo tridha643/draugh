@@ -28,6 +28,7 @@ it.each(["straight", "curved", "elbow"] as const)(
     const paths = svg.match(/<path [^>]*>/g)!;
     expect(paths).toHaveLength(2);
     expect(paths[0]).toContain("stroke-dasharray");
+    expect(paths[0]).not.toContain("stroke-dashoffset");
     expect(paths[1]).not.toContain("stroke-dasharray");
     const from = { x: 0, y: 0, w: 100, h: 100, zIndex: 1 };
     const to = { ...from, x: 280, y: 70 };
@@ -36,8 +37,23 @@ it.each(["straight", "curved", "elbow"] as const)(
     expect(dashed.dash).toBeGreaterThan(0);
     expect(dashed.head).toBe(edgePaths(from, to, edge, 7).head);
     expect(edgePaths(from, to, edge, 7).dash).toBeUndefined();
+    const flow = edgePaths(from, to, { ...edge, style: "flow" }, 7);
+    expect(flow).toMatchObject({ shaft: dashed.shaft, head: dashed.head, dash: 6, dashOffset: -12 });
   },
 );
+
+it("moves one dash and gap toward the arrowhead, even when it is at the start", () => {
+  const shape = { ...arrow, strokeStyle: "flow" as const, strokeWidth: 5, waypoints: [{ x: 50, y: 40 }] };
+  for (const reverse of [false, true]) {
+    const svg = renderToStaticMarkup(createElement(InkShapeView, {
+      shape: { ...shape, arrowheadStart: reverse ? "arrow" : "none", arrowheadEnd: reverse ? "none" : "arrow" },
+    }));
+    const paths = svg.match(/<path [^>]*>/g)!;
+    expect(paths[0]).toContain('stroke-dasharray="8"');
+    expect(paths[0]).toContain(`stroke-dashoffset="${reverse ? 16 : -16}"`);
+    expect(paths[1]).not.toContain("stroke-dash");
+  }
+});
 
 it.each(["rect", "diamond", "ellipse", "cloud", "hexagon", "note", "check-box"] as const)(
   "keeps the %s fill and interior details solid",
@@ -73,9 +89,14 @@ it("clears dashes when a pooled path is reused for a continuous stroke", () => {
     ref.current!.setDraft(arrow);
     ref.current!.setPreviewShapes([arrow]);
     expect(host.querySelectorAll("[stroke-dasharray]")).toHaveLength(2);
+    const flow = applyArrowPrefs(arrow, parseArrowPrefs('{"style":"flow"}'));
+    ref.current!.setDraft(flow);
+    ref.current!.setPreviewShapes([flow]);
+    expect(host.querySelectorAll("[stroke-dashoffset]")).toHaveLength(2);
     ref.current!.setDraft({ ...arrow, strokeStyle: "smooth" });
     ref.current!.setPreviewShapes([{ ...arrow, kind: "rect", strokeStyle: "smooth" }]);
     expect(host.querySelectorAll("[stroke-dasharray]")).toHaveLength(0);
+    expect(host.querySelectorAll("[stroke-dashoffset]")).toHaveLength(0);
   } finally {
     root.unmount();
   }

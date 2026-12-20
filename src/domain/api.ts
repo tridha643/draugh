@@ -1173,13 +1173,14 @@ Number walkthrough frames. Focus the first at a readable size. It should stand a
 
 ### Arrows, annotations and fills
 
-Match the board's conventions. For a new workflow, give each route a distinct stroke.
+Follow the board's conventions. Distinguish routes by stroke.
 
 | Route | \`strokeStyle\` | Example label |
 | --- | --- | --- |
 | Main path | \`smooth\` or \`sketchy\` | Submit |
 | Return or retry | \`dashed\` | Changes requested |
 | Notification | \`dotted\` | Heads-up only |
+| Animated flow | \`flow\` | Streaming events |
 
 - Run the main path in one direction. Route returns around the outside with \`waypoints\`.
   Give branches separate ports. Bind both ends to facing anchors. Use actual port coordinates
@@ -1202,9 +1203,9 @@ For tldraw use \`fontFamily: "tldraw"\` (Shantell Sans Informal) and smooth arro
 For Excalidraw use \`fontFamily: "excalidraw"\` (Excalifont) and sketchy strokes.
 Text starts at the \`x, y\` baseline. Ink defaults to cobalt #2f3cff. Try amber #b7791f
 for returns and teal #1fa996 for notifications. Reserve crimson #f43f5e and #d62839
-for human marks. For dashed card links use \`connect_cards\` with \`style: "dashed"\`.
+for human marks.
 
-Where does a queued job go? Try this \`mutate_canvas\` example on an empty board.
+Try \`mutate_canvas\` on an empty board.
 
 \`\`\`json
 {
@@ -1219,7 +1220,18 @@ Where does a queued job go? Try this \`mutate_canvas\` example on an empty board
 }
 \`\`\`
 
-To change the style without moving anything, send this patch to \`mutate_canvas\`.
+Highlight an active path with \`strokeStyle: "flow"\` on lines and arrows in
+\`mutate_canvas\` or \`canvas_draw\`. Dashes run from start to end. A lone start marker reverses them.
+Reduced motion keeps them still.
+For card links use \`connect_cards({from:"a",to:"b",style:"flow"})\`. Use \`smooth\` to stop.
+
+Animate the bound arrow with \`mutate_canvas\`.
+
+\`\`\`json
+{"patchShapes":[{"id":"dispatch","strokeStyle":"flow"}]}
+\`\`\`
+
+Switch to static Excalidraw strokes.
 
 \`\`\`json
 {"patchShapes":[{"id":"queue","fontFamily":"excalidraw"},{"id":"worker","fontFamily":"excalidraw"},{"id":"dispatch","strokeStyle":"sketchy"}]}
@@ -1231,7 +1243,7 @@ Add an editable note beside the frame with \`mutate_canvas\`.
 {"upsertShapes":[{"id":"retry","kind":"note","x1":640,"y1":40,"x2":820,"y2":200,"label":"Retry failed jobs","color":"#f59e0b"}]}
 \`\`\`
 
-For a bound pointer, call \`add_callout\` with the following arguments.
+Add a bound pointer with \`add_callout\`.
 
 \`\`\`json
 {"id":"order","target":{"kind":"shape","id":"queue"},"side":"bottom","text":"Oldest first"}
