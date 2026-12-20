@@ -245,7 +245,7 @@ export interface ChannelNotice {
   readonly meta: Readonly<Record<string, string>>;
 }
 
-export interface ChannelMarkItem {
+interface ChannelMarkItem {
   readonly id: string;
   readonly cardId: string | null;
   readonly cardTitle: string | null;
@@ -253,7 +253,7 @@ export interface ChannelMarkItem {
 }
 
 interface ChannelInput {
-  readonly event: DeskEvent;
+  readonly event: Pick<DeskEvent, "instance" | "cardId" | "markId" | "markIds" | "message">;
   readonly boardId: string;
   readonly marks: ReadonlyArray<ChannelMarkItem>;
   readonly current?: boolean;

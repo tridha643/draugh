@@ -39,7 +39,7 @@ checking host history after an interrupted send, or blocked. Check the route if 
 
 ## 1. Claude Code channels
 
-`draugh channel` relays tools to `/mcp` and follows each board's `/v1/stream`, including new boards.
+`draugh channel` relays tools to `/mcp` and follows every board, including new ones, over one connection.
 Each human submission produces one `notifications/claude/channel` event.
 
 ```json
@@ -53,7 +53,7 @@ Each human submission produces one `notifications/claude/channel` event.
 }
 ```
 
-Agent events stay silent. The bridge reconnects each board with `?since=<last seq>`.
+Agent events stay silent. With an older Draugh, a review can take 5 seconds.
 
 Add it to the project's `.mcp.json`:
 
@@ -83,7 +83,7 @@ Flags:
 | `--url` | `DRAUGH_URL`, then `http://$DESK_HOST:$DESK_PORT` | The Draugh to follow |
 | `--token` | `DRAUGH_TOKEN` | Agent bearer token; optional for an authorized human |
 | `--board` | `DRAUGH_BOARD`, then T3 thread, else all | Follow only this board |
-| `--since` | each board's current `seq` | Replay retained events after this `seq` on the boards found at startup |
+| `--since` | each board's current `seq` | Replay reviews after this `seq` on the boards found at startup |
 
 ## 2. Codex, Cursor, and other MCP clients (SEP-3415 events)
 

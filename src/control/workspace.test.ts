@@ -239,6 +239,13 @@ describe("control/workspace", () => {
     await board.patchCardFrame(cid("a"), { x: 5 }, agentCaller);
     await board.updateMark(mark.id, { text: "edited" }, humanCaller);
     await sentinel();
+    await board.submitFeedback({}, humanCaller);
+    expect(await nextEvent(events)).toMatchObject({
+      type: "workspace.updated",
+      authorKind: "human",
+      marksOnly: true,
+      boardId: "retry-flow",
+    });
     await board.resolveMark(mark.id, humanCaller);
     expect(await nextEvent(events)).toMatchObject({ type: "workspace.updated", instance: "tri@mac" });
     const [snapshot] = await board.boardHistory({ limit: 1 }, humanCaller);

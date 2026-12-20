@@ -1,14 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Option, Schema } from "effect";
+import { Option, Schema, Struct } from "effect";
 import { DeskEvent } from "../../domain/api.ts";
-import {
-  channelNotice,
-  isChannelEvent,
-  markDigest,
-  splitSseChunk,
-  type ChannelMarkItem,
-  type ChannelNotice,
-} from "../../domain/events.ts";
+import { channelNotice, eventNameOf, splitSseChunk, type ChannelNotice } from "../../domain/events.ts";
 import { BoardId } from "../../domain/workspace.ts";
 import { decodeJsonRpcRequest, initializeResult, ok, rpcError, serveLines, withMcpBoard } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
@@ -33,10 +26,10 @@ export interface FollowOptions {
   /** Start after this seq on each board found at startup; `null` starts from each board's current seq. */
   readonly since: number | null;
   readonly fetchImpl: typeof fetch;
-  /** Stops every stream; `followReviews` resolves once they have. */
+  /** Stops following; `followReviews` resolves once the notice being written is out. */
   readonly signal: AbortSignal;
   readonly reconnectMs?: number;
-  /** How often the workspace's board list is re-read when following every board. */
+  /** The longest a review waits when no live signal announces it. */
   readonly boardRefreshMs?: number;
 }
 
@@ -72,14 +65,18 @@ const failureText = async (res: Response): Promise<string> => {
   return Option.match(body, { onNone: () => `HTTP ${res.status}`, onSome: ({ error }) => error.message });
 };
 
+const postMcp = (opts: FollowOptions, body: string, signal: AbortSignal | null = null): Promise<Response> =>
+  opts.fetchImpl(`${opts.baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(opts.token) },
+    body,
+    signal,
+  });
+
 /** Relays one JSON-RPC message to the daemon's `POST /mcp`; `null` when there is nothing to answer. */
 const relay = async (opts: FollowOptions, line: string, id: string | number | null | undefined) => {
   try {
-    const res = await opts.fetchImpl(`${opts.baseUrl}/mcp`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders(opts.token) },
-      body: line,
-    });
+    const res = await postMcp(opts, line);
     if (res.ok) return res.status === 202 ? null : await res.text();
     if (id === undefined) return null;
     return JSON.stringify(rpcError(id, -32603, `Draugh rejected the call: ${await failureText(res)}`));
@@ -106,15 +103,7 @@ const getDecoded = async <S extends Schema.Decoder<unknown>>(
   return Schema.decodeUnknownSync(schema)(await res.json());
 };
 
-const boardParam = (boardId: BoardId): string => `board=${encodeURIComponent(boardId)}`;
-
-const BoardHead = Schema.Struct({
-  seq: Schema.Int,
-  cards: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
-});
-
-const readBoard = (opts: FollowOptions, boardId: BoardId) =>
-  getDecoded(opts, `/v1/board?${boardParam(boardId)}`, BoardHead);
+const BoardCards = Schema.Struct({ cards: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })) });
 
 const WorkspaceBoards = Schema.Struct({ boards: Schema.Array(Schema.Struct({ id: BoardId })) });
 
@@ -125,62 +114,45 @@ const boardsToFollow = async (opts: FollowOptions): Promise<ReadonlyArray<BoardI
   return workspace.boards.map((board) => board.id);
 };
 
-const MarkPage = Schema.Struct({
-  marks: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      text: Schema.String,
-      status: Schema.String,
-      author: Schema.String,
-      target: Schema.Struct({
-        cardId: Schema.NullOr(Schema.String),
-        element: Schema.optionalKey(Schema.Struct({ selector: Schema.String, textSnippet: Schema.String })),
-      }),
-    }),
-  ),
+const Review = Schema.Struct({
+  ...Struct.pick(DeskEvent.fields, ["instance", "cardId", "markId", "markIds", "marks", "message"]),
+  authorKind: Schema.NullOr(Schema.String),
+  /** Set when an old review's marks were read from the current board. */
+  markSource: Schema.optionalKey(Schema.String),
 });
 
-type PageMark = (typeof MarkPage.Type)["marks"][number];
+const ReviewPage = Schema.Struct({
+  result: Schema.Struct({
+    events: Schema.Array(Schema.Struct({ data: Review })),
+    cursor: Schema.String,
+    hasMore: Schema.Boolean,
+  }),
+});
 
-const readAllMarks = async (opts: FollowOptions, boardId: BoardId): Promise<ReadonlyMap<string, PageMark>> => {
-  const page = await getDecoded(opts, `/v1/annotations?${boardParam(boardId)}&includeResolved=true`, MarkPage);
-  return new Map(page.marks.map((item) => [item.id, item]));
+/** One `events/poll` page of `boardId`'s reviews; a `null` cursor starts from now. */
+const pollReviews = async (opts: FollowOptions, boardId: BoardId, cursor: string | null) => {
+  const params = { name: eventNameOf("review.submitted"), arguments: { boardId }, cursor };
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/poll", params });
+  const res = await postMcp(opts, body, opts.signal);
+  return Schema.decodeUnknownSync(ReviewPage)(await res.json()).result;
 };
 
 const cardTitles = async (opts: FollowOptions, boardId: BoardId): Promise<ReadonlyMap<string | null, string>> => {
-  const board = await readBoard(opts, boardId);
+  const board = await getDecoded(opts, `/v1/board?board=${encodeURIComponent(boardId)}`, BoardCards);
   return new Map(board.cards.map((card) => [card.id, card.title]));
 };
 
-/** The notice for one submitted review batch; lookups are best-effort so a failed read never drops the notification. */
-const noticeFor = async (opts: FollowOptions, boardId: BoardId, event: DeskEvent): Promise<ChannelNotice> => {
-  const ids = event.markIds ?? [];
-  if (ids.length === 0) return channelNotice({ event, boardId, marks: [] });
-  if (event.marks !== undefined) {
-    const titles = await cardTitles(opts, boardId).catch(() => new Map<string | null, string>());
-    const marks = event.marks.map((mark) => ({
-      id: mark.id,
-      cardId: mark.cardId,
-      cardTitle: titles.get(mark.cardId) ?? null,
-      mark,
-    }));
-    return channelNotice({ event, boardId, marks });
-  }
-  const [byId, titles] = await Promise.all([
-    readAllMarks(opts, boardId).catch(() => new Map<string, PageMark>()),
-    cardTitles(opts, boardId).catch(() => new Map<string | null, string>()),
-  ]);
-  const marks: ReadonlyArray<ChannelMarkItem> = ids.map((id) => {
-    const found = byId.get(id);
-    const cardId = found === undefined ? event.cardId : found.target.cardId;
-    return {
-      id,
-      cardId,
-      cardTitle: titles.get(cardId) ?? null,
-      mark: found === undefined ? null : markDigest(found),
-    };
+/** The notice for one submitted review batch; a failed title lookup never drops the notification. */
+const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: typeof Review.Type): Promise<ChannelNotice> => {
+  const ids = review.markIds ?? [];
+  if (ids.length === 0) return channelNotice({ event: review, boardId, marks: [] });
+  const titles = await cardTitles(opts, boardId).catch(() => new Map<string | null, string>());
+  const marks = ids.map((id) => {
+    const mark = review.marks?.find((item) => item.id === id) ?? null;
+    const cardId = mark === null ? review.cardId : mark.cardId;
+    return { id, cardId, cardTitle: titles.get(cardId) ?? null, mark };
   });
-  return channelNotice({ event, boardId, marks, current: true });
+  return channelNotice({ event: review, boardId, marks, current: review.markSource === "current" });
 };
 
 const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
@@ -195,22 +167,26 @@ export const parseFrame = (frame: string): Option.Option<DeskEvent> => {
   return decodeEvent(data);
 };
 
-/** Reads one SSE connection to its end, handing each event to `onEvent` in order. */
-const readStream = async (
-  opts: FollowOptions,
-  board: { readonly id: BoardId; readonly since: number; readonly signal: AbortSignal },
-  onEvent: (event: DeskEvent) => Promise<void>,
-) => {
-  const res = await opts.fetchImpl(`${opts.baseUrl}/v1/stream?${boardParam(board.id)}&since=${board.since}`, {
+/** Human mark activity on any board, including a submitted review. */
+const mayBeReview = (event: DeskEvent): boolean =>
+  event.type === "workspace.updated" && event.marksOnly === true && event.authorKind !== "agent";
+
+/** Board `main`'s stream carries every board's `workspace.updated` signals; this `since` leaves out its own events. */
+const SIGNALS_PATH = `/v1/stream?since=${Number.MAX_SAFE_INTEGER}`;
+
+/** Reads one SSE connection to its end, calling `wake` once it opens and for each signal that may announce a review. */
+const readSignals = async (opts: FollowOptions, wake: () => void) => {
+  const res = await opts.fetchImpl(`${opts.baseUrl}${SIGNALS_PATH}`, {
     headers: { Accept: "text/event-stream", ...authHeaders(opts.token) },
-    signal: board.signal,
+    signal: opts.signal,
   });
   if (!res.ok || res.body === null) throw new Error(`stream: HTTP ${res.status}`);
+  wake();
   let buffer = "";
   for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
     const split = splitSseChunk(buffer, chunk);
     buffer = split.pending;
-    for (const event of split.frames.flatMap((frame) => Option.toArray(parseFrame(frame)))) await onEvent(event);
+    if (split.frames.some((frame) => Option.exists(parseFrame(frame), mayBeReview))) wake();
   }
 };
 
@@ -220,50 +196,41 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> =>
 
 type Emit = (notice: ChannelNotice) => void;
 
-/** Follows one board's SSE stream, reconnecting with `?since=<last seq>` until `signal` aborts. */
-const followBoard = async (
-  opts: FollowOptions,
-  boardId: BoardId,
-  since: number | null,
-  signal: AbortSignal,
-  emit: Emit,
-): Promise<void> => {
-  const cursor = { seq: since };
-  const onEvent = async (event: DeskEvent): Promise<void> => {
-    if (isChannelEvent(event)) emit(await noticeFor(opts, boardId, event));
-    cursor.seq = Math.max(cursor.seq ?? 0, event.seq);
-  };
-  while (!signal.aborted) {
+/** Holds the channel's only open connection, reopening it until `opts.signal` aborts. */
+const followSignals = async (opts: FollowOptions, wake: () => void): Promise<void> => {
+  while (!opts.signal.aborted) {
     try {
-      cursor.seq ??= (await readBoard(opts, boardId)).seq;
-      await readStream(opts, { id: boardId, since: cursor.seq, signal }, onEvent);
+      await readSignals(opts, wake);
     } catch {
-      // Dropped connection or daemon restart: retry from the cursor after a pause.
+      // Dropped connection, daemon restart, or no free slot: reviews still arrive on the next refresh.
     }
-    await pause(opts.reconnectMs ?? DEFAULT_RECONNECT_MS, signal);
+    await pause(opts.reconnectMs ?? DEFAULT_RECONNECT_MS, opts.signal);
   }
 };
 
-type Followers = Map<BoardId, { readonly stop: AbortController; readonly done: Promise<void> }>;
+type Cursors = Map<BoardId, string | null>;
 
-/** Stops following boards missing from `listed` and starts a follower at `since` for each new one. */
-const syncFollowers = (
-  opts: FollowOptions,
-  followers: Followers,
-  listed: ReadonlyArray<BoardId>,
-  since: number | null,
-  emit: Emit,
-): void => {
-  for (const [id, follower] of followers) {
-    if (listed.includes(id)) continue;
-    follower.stop.abort();
-    followers.delete(id);
+/** Emits every review after the board's cursor. A failed poll leaves the cursor for the next refresh. */
+const deliverReviews = async (opts: FollowOptions, cursors: Cursors, boardId: BoardId, emit: Emit): Promise<void> => {
+  try {
+    let more = true;
+    while (more) {
+      const page = await pollReviews(opts, boardId, cursors.get(boardId) ?? null);
+      for (const { data } of page.events) {
+        if (data.authorKind !== "agent") emit(await noticeFor(opts, boardId, data));
+      }
+      cursors.set(boardId, page.cursor);
+      more = page.hasMore;
+    }
+  } catch {
+    // Unreachable daemon or deleted board.
   }
-  for (const id of listed.filter((board) => !followers.has(board))) {
-    const stop = new AbortController();
-    const done = followBoard(opts, id, since, AbortSignal.any([opts.signal, stop.signal]), emit);
-    followers.set(id, { stop, done });
-  }
+};
+
+/** Forgets boards missing from `listed` and starts each new one at `since`. */
+const syncCursors = (cursors: Cursors, listed: ReadonlyArray<BoardId>, since: string | null): void => {
+  for (const id of cursors.keys()) if (!listed.includes(id)) cursors.delete(id);
+  for (const id of listed) if (!cursors.has(id)) cursors.set(id, since);
 };
 
 /**
@@ -272,17 +239,21 @@ const syncFollowers = (
  * A board that disappears stops being followed.
  */
 export const followReviews = async (opts: FollowOptions, emit: Emit): Promise<void> => {
-  const followers: Followers = new Map();
-  let since = opts.since;
+  const cursors: Cursors = new Map();
+  let since = opts.since === null ? null : String(opts.since);
+  let woken = new AbortController();
+  const signals = followSignals(opts, () => woken.abort());
   while (!opts.signal.aborted) {
+    woken = new AbortController();
     const listed = await boardsToFollow(opts).catch(() => null);
     if (listed !== null) {
-      syncFollowers(opts, followers, listed, since, emit);
-      since = 0;
+      syncCursors(cursors, listed, since);
+      since = "0";
+      await Promise.all(listed.map((id) => deliverReviews(opts, cursors, id, emit)));
     }
-    await pause(opts.boardRefreshMs ?? DEFAULT_BOARD_REFRESH_MS, opts.signal);
+    await pause(opts.boardRefreshMs ?? DEFAULT_BOARD_REFRESH_MS, AbortSignal.any([opts.signal, woken.signal]));
   }
-  await Promise.all([...followers.values()].map((follower) => follower.done));
+  await signals;
 };
 
 /** Claude Code channel over stdio: a full Draugh MCP server that also pushes submitted reviews as notifications. */

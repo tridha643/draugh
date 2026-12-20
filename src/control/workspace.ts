@@ -27,12 +27,13 @@ import { openAsset, readAsset, uploadAsset } from "./assets.ts";
 import { nowIso, requireHuman, requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 
-/** Board events that change a board's card count or open-mark count in `GET /v1/workspace`. */
-const COUNT_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
+/** Board events that change a board's counts in `GET /v1/workspace`, and the reviews that channels wait for. */
+const SIGNAL_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
   "card.written",
   "card.deleted",
   "mark.created",
   "mark.resolved",
+  "review.submitted",
   "board.restored",
 ]);
 
@@ -72,7 +73,7 @@ export interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
 const tapEvent = (tap: BoardEventTap | undefined, event: DeskEvent, boardId: BoardId): Effect.Effect<void> =>
   tap === undefined ? Effect.void : Effect.ignore(Effect.try(() => tap(event, boardId)));
 
-/** The board's own bus, plus `workspace.updated` on its stream and after every count-changing event. */
+/** The board's own bus, plus `workspace.updated` on its stream and after every signal event. */
 const linkBus = (
   bus: EventBusShape,
   signals: PubSub.PubSub<DeskEvent>,
@@ -83,11 +84,11 @@ const linkBus = (
   publish: (event, status) =>
     Effect.andThen(
       Effect.tap(bus.publish(event, status), () => tap(event)),
-      COUNT_EVENTS.has(event.type)
+      SIGNAL_EVENTS.has(event.type)
         ? publishSignal(signals, {
             ...Struct.pick(event, ["instance", "authorKind"]),
             boardId,
-            marksOnly: event.type.startsWith("mark."),
+            marksOnly: event.type.startsWith("mark.") || event.type === "review.submitted",
           })
         : Effect.void,
     ),
