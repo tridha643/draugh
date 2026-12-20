@@ -490,6 +490,15 @@ describe("adapters/kyber/store", () => {
       expect(await run(reopened.nextMarkId())).toBe("m3");
     }));
 
+  it("shows a board that another process deleted and made again", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["old"]);
+      expect(await run(store.snapshot())).toMatchObject({ seq: 1, cards: [{ id: "old" }] });
+      await sql`delete from draugh_boards where board=${boardKey(dir)}`;
+      await openWithCards(dir, ["new"]);
+      expect(await run(store.snapshot())).toMatchObject({ seq: 1, cards: [{ id: "new" }] });
+    }));
+
   it("restores empty snapshots and reuses immutable bodies on restoreBoard", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
