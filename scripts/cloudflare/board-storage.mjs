@@ -146,13 +146,9 @@ function defaultFrameFor(board, requested) {
 // A reply moves a mark's seq, so delivery follows the seq of the last human change instead.
 const markFeedbackSeq = (mark) => mark.feedbackSeq ?? mark.seq;
 
-function nextMarkId(marks) {
-  let max = 0;
-  for (const m of marks) {
-    const match = /^m(\d+)$/.exec(m.id);
-    if (match) max = Math.max(max, Number(match[1]));
-  }
-  return `m${max + 1}`;
+/** The highest mark number this board has used. A restore brings back older marks but keeps `markCounter`. */
+function lastMarkNumber({ marks, markCounter = 0 }) {
+  return Math.max(markCounter, ...marks.map((m) => Number(/^m(\d+)$/.exec(m.id)?.[1] ?? 0)));
 }
 
 function collectSeenBy(replies) {
@@ -795,6 +791,7 @@ export function createWorkspaceStorage(storage) {
       return commitBoard(
         boardId,
         (state, nextSeq) => {
+          state.markCounter = lastMarkNumber(state);
           state.cards = snap.cards ?? [];
           state.edges = snap.edges ?? [];
           state.marks = snap.marks ?? [];
@@ -892,8 +889,9 @@ export function createWorkspaceStorage(storage) {
       return commitBoard(
         boardId,
         (state, nextSeq, now) => {
+          state.markCounter = lastMarkNumber(state) + 1;
           const mark = {
-            id: nextMarkId(state.marks),
+            id: `m${state.markCounter}`,
             seq: nextSeq,
             author: caller.instance,
             authorKind,

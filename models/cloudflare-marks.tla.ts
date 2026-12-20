@@ -8,6 +8,7 @@
  * reviews, mark edits, agent notes, and several open marks.
  */
 interface Mark {
+  id: 1 | 2;
   note: "first" | "second";
   seq: number;
   /** The seq of the last human change. */
@@ -15,50 +16,53 @@ interface Mark {
 }
 
 let seq = 0;
-/** The human's open marks. Ids are `m` plus the highest number on the Board, plus one. */
-let m1: Mark | null = null;
+let mark: Mark | null = null;
+/** Survives a restore, so ids never repeat. */
+let markCounter: 0 | 1 | 2 = 0;
 let agentCursor = 0;
 let deliveries = { first: 0, second: 0 };
 let isResolved = false;
 let restored = false;
 let acks = 0;
-/** The note the agent saw when it was handed `m1`. */
-let agentMeans: "first" | "second" | null = null;
+/** The mark the agent was handed last. It replies by id. */
+let agentMeans: Mark | null = null;
 
 export const humanDraws = () => {
-  if (m1 !== null || isResolved) return;
+  if (mark !== null || isResolved) return;
   seq += 1;
-  m1 = { note: restored ? "second" : "first", seq, feedbackSeq: seq };
+  markCounter = markCounter === 0 ? 1 : 2;
+  mark = { id: markCounter, note: restored ? "second" : "first", seq, feedbackSeq: seq };
 };
 
-/** Restores the snapshot from before the mark. `nextMarkId` then counts from the marks that are left. */
+/** Restores the snapshot from before the mark. */
 export const restoreEmptyBoard = () => {
-  if (m1 === null || restored) return;
-  m1 = null;
+  if (mark === null || restored) return;
+  mark = null;
   seq += 1;
   restored = true;
 };
 
 export const agentWritesCard = () => {
-  if (m1 === null || isResolved || m1.feedbackSeq <= agentCursor) return;
-  agentCursor = m1.feedbackSeq;
-  deliveries[m1.note] += 1;
-  agentMeans = m1.note;
+  if (mark === null || isResolved || mark.feedbackSeq <= agentCursor) return;
+  agentCursor = mark.feedbackSeq;
+  deliveries[mark.note] += 1;
+  agentMeans = { ...mark };
 };
 
 /** `replyMark` gives the mark a new seq. The reply can come from any agent. */
 export const anAgentAcks = () => {
-  if (m1 === null || acks === 2) return;
+  if (mark === null || acks === 2) return;
   seq += 1;
-  m1 = { ...m1, seq };
+  mark = { ...mark, seq };
   acks += 1;
 };
 
 export const humanResolves = () => {
-  if (m1 === null) return;
+  if (mark === null) return;
   isResolved = true;
 };
 
 export const eachMarkIsDeliveredOnce = () => deliveries.first <= 1 && deliveries.second <= 1;
 
-export const markIdKeepsItsMeaning = () => m1 === null || m1.note === "first" || agentMeans !== "first";
+export const markIdKeepsItsMeaning = () =>
+  mark === null || agentMeans === null || mark.id !== agentMeans.id || mark.note === agentMeans.note;
