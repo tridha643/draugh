@@ -40,6 +40,7 @@ export const sceneHasTarget = (scene: TargetScene, ref: MarkTargetRef): boolean 
 
 const freeFloating = (mark: MarkRecord): MarkRecord => ({
   ...mark,
+  feedbackSeq: mark.feedbackSeq ?? mark.seq,
   target: { cardId: null, x: mark.anchor.x, y: mark.anchor.y, w: 0, h: 0 },
 });
 
