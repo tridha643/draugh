@@ -21,33 +21,24 @@ describe("adapters/kyber/store history", () => {
       await run(store.commitCard(input()));
       await run(store.commitCard(input({ id: cid("notes"), kind: "md", idempotencyKey: "k2" })));
       await run(store.commitCard(input({ id: cid("other"), idempotencyKey: "k3" })));
-      await run(
-        store.placeCard(
-          cid("other"),
-          {
-            edges: [
-              { from: cid("notes"), to: cid("other") },
-              { from: cid("welcome"), to: cid("other") },
-            ],
-          },
-          human,
-        ),
-      );
+      const kept = [{ from: cid("welcome"), to: cid("kept") }];
+      await run(store.commitCard(input({ id: cid("kept"), edges: kept, idempotencyKey: "k4" })));
+      await run(store.placeCard(cid("other"), { edges: [{ from: cid("notes"), to: cid("other") }] }, human));
       await run(store.placeCard(cid("notes"), { edges: [{ from: cid("welcome"), to: cid("notes") }] }, human));
       expect(await run(store.history(cid("notes"), 5))).toHaveLength(1);
 
-      expect(await run(store.deleteCard(cid("notes"), human))).toEqual({ deleted: true, seq: 6 });
+      expect(await run(store.deleteCard(cid("notes"), human))).toEqual({ deleted: true, seq: 7 });
       expect((await run(store.boardHistory(1)))[0]).toMatchObject({ message: "delete notes", author: human });
       const snap = await run(store.snapshot());
-      expect(snap.seq).toBe(6);
-      expect(snap.cards.map((c) => c.id).toSorted()).toEqual(["other", "welcome"]);
-      expect(snap.edges).toEqual([{ from: "welcome", to: "other" }]);
+      expect(snap.seq).toBe(7);
+      expect(snap.cards.map((c) => c.id).toSorted()).toEqual(["kept", "other", "welcome"]);
+      expect(snap.edges).toEqual(kept);
       expect(await run(store.getCard(cid("notes")))).toBeNull();
       expect(await run(store.history(cid("notes"), 5))).toBeNull();
 
-      expect(await run(store.deleteCard(cid("notes"), human))).toEqual({ deleted: false, seq: 6 });
+      expect(await run(store.deleteCard(cid("notes"), human))).toEqual({ deleted: false, seq: 7 });
       const reopened = await open(dir);
-      expect((await run(reopened.snapshot())).cards.map((c) => c.id).toSorted()).toEqual(["other", "welcome"]);
+      expect((await run(reopened.snapshot())).cards.map((c) => c.id).toSorted()).toEqual(["kept", "other", "welcome"]);
       expect(await run(reopened.commitCard(input({ id: cid("notes"), idempotencyKey: "k9" })))).toMatchObject({
         rev: 1,
       });
