@@ -4,18 +4,28 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      full_mutations:
+        description: Run mutations across all of src
+        type: boolean
+        default: false
+      benchmarks:
+        description: Time the check pipeline, Board storage and sandbox rendering
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.full_mutations && 360 || 90 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -33,3 +43,12 @@ jobs:
       - name: Check mutations against main
         if: github.event_name == 'pull_request'
         run: pnpm mutate --concurrency 2
+      - name: Run benchmarks
+        if: inputs.benchmarks
+        run: |
+          pnpm --silent bench | tee "$RUNNER_TEMP/bench.json"
+          jq -e 'all(.commands[]; .ok)' "$RUNNER_TEMP/bench.json"
+        shell: bash
+      - name: Check all source mutations
+        if: inputs.full_mutations
+        run: pnpm mutate:all --concurrency 2
