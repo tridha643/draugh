@@ -9,8 +9,7 @@
  */
 type Password = 0 | 1 | 2 | 3;
 
-/** `dash`, which is `/bin/sh` on Debian and Ubuntu, skips an EXIT trap when a signal kills it. `bash` runs it. */
-let shell: "bash" | "dash";
+let installing = false;
 let folder: "missing" | "partial" | "installed" = "missing";
 let passwordFile: Password = 0;
 let volume: Password = 0;
@@ -19,14 +18,23 @@ let container = false;
 /** `kyber.mjs` printed that Postgres is ready, for the current password file. */
 let saidReady = false;
 
-export const install = () => {
+export const startInstall = () => {
   if (folder !== "missing") return;
+  installing = true;
+  folder = "partial";
+};
+
+export const finishInstall = () => {
+  if (!installing) return;
+  installing = false;
   folder = "installed";
 };
 
+/** The signal traps exit, which runs the EXIT trap in every shell. */
 export const installIsInterrupted = () => {
-  if (folder !== "missing") return;
-  if (shell === "dash") folder = "partial";
+  if (!installing) return;
+  installing = false;
+  folder = "missing";
 };
 
 /** Existing installations are never overwritten, so an upgrade starts by removing the folder. */
@@ -57,4 +65,4 @@ export const startKyber = () => {
 
 export const readyMeansDraughCanConnect = () => !saidReady || (container && passwordFile === volume);
 
-export const interruptedInstallCanRunAgain = () => folder !== "partial";
+export const interruptedInstallCanRunAgain = () => installing || folder !== "partial";
