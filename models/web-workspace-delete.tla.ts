@@ -1,7 +1,7 @@
 /**
  * Models deleting a Board from the sidebar (`deleteLater` and `refresh` in `web/src/Desk.tsx`). The row hides at
- * once, and the delete runs when the Undo toast expires or the page hides. Running it sends the delete, reads the
- * workspace, then shows the row again, trusting that read to have dropped the Board. Each request waits on the
+ * once, and the delete runs when the Undo toast expires or the page hides. Running it sends the delete, drops the
+ * Board from the list, reads the workspace, then stops hiding the row. Each request waits on the
  * network. A read another read has replaced is ignored, and another Board's event can start one at any time.
  *
  * Left out: projects, several Boards, refused deletes, and failed reads.
@@ -35,6 +35,7 @@ export const toastExpires = () => {
 export const deleteLands = () => {
   if (run !== "deleting") return;
   server = "gone";
+  listed = false;
   run = "reading";
   if (eventRead !== null) eventRead = { ...eventRead, replaced: true };
   runRead = { sawBoard: false, replaced: false };
