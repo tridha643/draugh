@@ -1,18 +1,20 @@
 /**
- * Models `draugh watch --marks`, which `plugin/scripts/watch-marks.sh` keeps running: `followReviews`, `syncFollowers`
- * and `followBoard` in `src/adapters/mcp/channel.ts`. The Board list refreshes every 5 seconds and names Boards by id
- * only. A follower emits an event and moves its cursor without yielding, so reading the stream is one step.
+ * Models `draugh watch --marks`, which `plugin/scripts/watch-marks.sh` keeps running: `followReviews` in
+ * `src/adapters/mcp/channel.ts`. It lists Boards by id, then polls each one. A poll returns the Board's generation, and
+ * a new generation restarts the cursor at 0. The Board can be recreated more than once, and between the two requests.
  *
  * Every event here is a review. Left out: several Boards, failed requests (both loops retry them), and a restart of the
  * watch process itself, which starts at the current head.
  */
 let boardExists = true;
-let recreations = 0;
+let generation = 1;
 /** Highest event seq on the Board. A recreated Board starts again at 0. */
 let head = 0;
 let notified = 0;
 let following = true;
 let cursor = 0;
+/** The generation the cursor belongs to; 0 before the first poll. */
+let cursorGeneration = 0;
 
 export const humanSubmitsReview = () => {
   if (!boardExists || head === 2) return;
@@ -27,9 +29,9 @@ export const humanDeletesBoard = () => {
 };
 
 export const boardIsRecreated = () => {
-  if (boardExists || recreations === 2) return;
+  if (boardExists || generation === 3) return;
   boardExists = true;
-  recreations += 1;
+  generation += 1;
 };
 
 /** @fair */
@@ -38,17 +40,20 @@ export const refreshBoardList = () => {
   else if (!following) {
     following = true;
     cursor = 0;
+    cursorGeneration = 0;
   }
 };
 
-/**
- * `GET /v1/stream?since=<cursor>` returns only events after the cursor.
- * @fair
- */
-export const readStream = () => {
-  if (!following || !boardExists || cursor >= head) return;
-  cursor = head;
-  notified = head;
+/** @fair */
+export const poll = () => {
+  if (!following || !boardExists) return;
+  if (cursorGeneration !== 0 && cursorGeneration !== generation) {
+    cursor = 0;
+  } else if (cursor < head) {
+    cursor = head;
+    notified = head;
+  }
+  cursorGeneration = generation;
 };
 
 const everyReviewIsNotified = () => !boardExists || notified === head;
