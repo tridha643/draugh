@@ -56,8 +56,14 @@ export const commitAndPublish = <Args extends unknown[], A, E>(
       const target = subject(value);
       return target && { type, instance: caller.instance, authorKind: caller.kind, at, ...target };
     };
-    const result = yield* write(...args, eventOf);
-    const event = eventOf(result);
+    let recorded: DeskEvent | null | undefined;
+    const result = yield* write(...args, (value, nextSeq) => {
+      const candidate = eventOf(value);
+      recorded = candidate?.seq === nextSeq ? candidate : null;
+      return recorded;
+    });
+    // Stores without an event log leave the callback unused. A replay explicitly records no event.
+    const event = recorded === undefined ? eventOf(result) : recorded;
     if (event) yield* (yield* EventBus).publish(event, "committed");
     return result;
   });

@@ -61,7 +61,7 @@ export interface RevertCardInput {
 }
 
 /** The control layer supplies the event for a single write so it can commit alongside the board. */
-export type MutationEvent<A> = (value: A) => DeskEvent | null;
+export type MutationEvent<A> = (value: A, nextSeq: number) => DeskEvent | null;
 
 export interface Submission {
   readonly seq: number;
