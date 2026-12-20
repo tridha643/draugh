@@ -2,8 +2,8 @@
  * Models one new sticky note from typing to the server (`persistNote`, `syncNote` and `onReconnect` in
  * `web/src/useBoardState.ts`, `postNote` and `updateNote` in `web/src/engine/deskClient.ts`). Saving waits on the
  * network, so a create is sent, then lands, then is answered or loses its reply. PATCHes queue per note, so one
- * runs at a time. Each retry sends a new `Idempotency-Key`, and `POST /v1/marks` ignores the key, so a retry is a
- * second create. The text is a version number.
+ * runs at a time. Each retry sends the note's local id as `Idempotency-Key`, so the server answers it with the mark
+ * it already made, whose text may be older. The text is a version number.
  *
  * Left out: notes pinned to unsaved ink, position, tone, Send, undo, and board reads that bring the lost note back.
  */
@@ -14,6 +14,8 @@ let onBoard = true;
 let serverId: number | null = null;
 let server: { text: Text; resolved: boolean }[] = [];
 let create: { text: Text; landed: boolean } | null = null;
+/** A create failed, so the server may hold an older text, or a note discarded since. */
+let failed = false;
 let patch: Text | null = null;
 let resolving = false;
 let owed = true;
@@ -30,7 +32,7 @@ export const humanTypes = () => {
 export const humanDiscards = () => {
   if (!onBoard) return;
   onBoard = false;
-  owed = false;
+  owed = failed;
   if (serverId !== null) resolving = true;
 };
 
@@ -45,24 +47,26 @@ export const saveStarts = () => {
 
 export const createLands = () => {
   if (create === null || create.landed) return;
-  server = [...server, { text: create.text, resolved: false }];
+  if (server.length === 0) server = [{ text: create.text, resolved: false }];
   create = { ...create, landed: true };
 };
 
 export const createIsAnswered = () => {
   if (create === null || !create.landed) return;
-  serverId = server.length - 1;
+  serverId = 0;
   if (!onBoard) resolving = true;
-  else if (create.text !== text) owed = true;
+  else if (create.text !== text || failed) owed = true;
   create = null;
+  failed = false;
 };
 
-/** The connection drops after the commit. The note stays local, and reconnecting saves it again. */
+/** The connection drops after the commit. Reconnecting sends the create again, even if the note was discarded. */
 export const createReplyIsLost = () => {
   if (create === null || !create.landed || lostReplies === 1) return;
   lostReplies = 1;
   create = null;
-  owed = onBoard;
+  failed = true;
+  owed = true;
 };
 
 export const patchLands = () => {

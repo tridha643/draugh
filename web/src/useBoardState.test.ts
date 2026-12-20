@@ -20,13 +20,16 @@ const SHAPE: InkShape = { id: "ink-box", seed: 1, kind: "rect", x1: 0, y1: 0, x2
 function fakeServer() {
   const sent: Sent[] = [];
   const rejected = new Set<string>();
+  const lost = new Set<string>();
   const held = new Map<string, Promise<void>>();
-  let nextMark = 1;
-  const reply = (route: string, body: Record<string, unknown>): unknown => {
+  const marks = new Map<string, object>();
+  const reply = (route: string, body: Record<string, unknown>, key: string): unknown => {
     if (route === "GET /v1/board") return { cards: [], marks: [], ink: [], frames: [], seq: 1 };
     if (route === "POST /v1/marks") {
-      const id = `m${nextMark++}`;
-      return { id, label: `#${id}`, status: "open", text: body.text, target: body.target, anchor: body.anchor };
+      const id = `m${marks.size + 1}`;
+      const mark = marks.get(key) ?? { id, label: `#${id}`, status: "open", text: body.text, target: body.target, anchor: body.anchor };
+      marks.set(key, mark);
+      return mark;
     }
     if (route === "POST /v1/feedback/submit") {
       const markIds = Array.isArray(body.markIds) ? body.markIds : ["m1"];
@@ -41,11 +44,16 @@ function fakeServer() {
     sent.push({ method, path, body });
     await held.get(`${method} ${path}`);
     if (rejected.has(`${method} ${path}`)) return new Response("rejected", { status: 400 });
-    return new Response(JSON.stringify(reply(`${method} ${path}`, body)), { status: 200 });
+    const answer = JSON.stringify(reply(`${method} ${path}`, body, new Headers(init?.headers).get("Idempotency-Key") ?? ""));
+    if (lost.delete(`${method} ${path}`)) throw new TypeError("connection reset");
+    return new Response(answer, { status: 200 });
   });
   return {
     sent,
     rejected,
+    /** Routes whose next write is saved but never answered. */
+    lost,
+    marks,
     routes: (): string[] => sent.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`),
     /** Holds every reply on `route` until the returned function is called. */
     hold(route: string): () => void {
@@ -406,6 +414,47 @@ describe("a note discarded while its POST is in flight", () => {
     release();
     await vi.waitFor(() => expect(server.routes()).toContain("POST /v1/marks/:id"));
     expect(board.now().present().marks).toEqual([]);
+  });
+});
+
+describe("a note whose first save is never answered", () => {
+  it("stays one note when saved again, with the newest text", async () => {
+    const server = fakeServer();
+    const { now } = await mountBoard();
+    addNote(now(), note("local-a", "first"));
+    server.lost.add("POST /v1/marks");
+    now().persistNoteNow("local-a");
+    await settle();
+    now().syncNote("local-a", "second");
+    expect(await now().submitFeedback()).toBeTruthy();
+    expect(server.marks.size).toBe(1);
+    expect(server.sent.findLast((r) => r.path === "/v1/marks/:id")?.body).toMatchObject({ text: "second" });
+  });
+
+  it.each([
+    ["removed", []],
+    ["resolved", [{ ...note("local-a", "never mind"), status: "resolved" as const }]],
+  ])("is resolved on the server once the connection is back if it was %s meanwhile", async (_how, marks) => {
+    let reconnect = (): void => undefined;
+    vi.stubGlobal("EventSource", class {
+      onopen: (() => void) | null = null;
+      constructor() {
+        reconnect = () => this.onopen?.();
+      }
+      addEventListener(): void {}
+      close(): void {}
+    });
+    const server = fakeServer();
+    const { now } = await mountBoard();
+    reconnect();
+    addNote(now(), note("local-a", "never mind"));
+    server.lost.add("POST /v1/marks");
+    now().persistNoteNow("local-a");
+    await settle();
+    flushSync(() => now().commitBoard({ ...now().present(), marks }));
+    reconnect();
+    await vi.waitFor(() => expect(server.routes()).toContain("POST /v1/marks/:id"));
+    expect(server.marks.size).toBe(1);
   });
 });
 

@@ -370,7 +370,7 @@ export class DeskClient {
     }
   }
 
-  /** Sticky note → canonical `CreateMarkRequest` (works with or without a card). */
+  /** Sticky note → canonical `CreateMarkRequest` (works with or without a card). Its local id is the key, so a retry makes no second note. */
   async postNote(mark: Mark, frame: Bounds | null, keepalive = false): Promise<Mark | null> {
     const note = mark.note;
     if (!note) return null;
@@ -387,7 +387,7 @@ export class DeskClient {
       "/v1/marks",
       "POST",
       body,
-      { "Idempotency-Key": createIdempotencyKey() },
+      { "Idempotency-Key": mark.id },
       keepalive,
     );
     return toMark(response);

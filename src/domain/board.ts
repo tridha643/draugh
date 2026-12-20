@@ -411,6 +411,8 @@ export type LineRange = typeof LineRange.Type;
 
 export const MarkRecord = Schema.Struct({
   id: MarkId,
+  /** The create request's key, so a retry finds this mark. */
+  idempotencyKey: Schema.optionalKey(Schema.String),
   seq: Seq,
   /** The `seq` of the last human change, set once a reply or a deleted target moves `seq` past it. */
   feedbackSeq: Schema.optionalKey(Seq),
@@ -434,6 +436,14 @@ export type MarkRecord = typeof MarkRecord.Type;
 
 /** What delivery cursors compare, so only a human's change delivers a mark again. */
 export const markFeedbackSeq = (mark: Pick<MarkRecord, "seq" | "feedbackSeq">): number => mark.feedbackSeq ?? mark.seq;
+
+export const isRetryOf = (
+  request: Pick<MarkRecord, "author" | "idempotencyKey">,
+  mark: Pick<MarkRecord, "author" | "idempotencyKey">,
+): boolean =>
+  request.idempotencyKey !== undefined &&
+  request.idempotencyKey === mark.idempotencyKey &&
+  request.author === mark.author;
 
 export const markAuthorKind = (mark: Pick<MarkRecord, "authorKind">): AuthorKind => mark.authorKind ?? "human";
 

@@ -867,7 +867,7 @@ const listMarks = async (ctx: AuthedCtx): Promise<void> => {
 };
 
 const createMark = async (ctx: AuthedCtx): Promise<void> => {
-  const req = decodeOrThrow(CreateMarkRequest, await readJsonRecord(ctx.req), "mark");
+  const req = decodeOrThrow(CreateMarkRequest, await withIdempotencyHeader(ctx), "mark");
   sendJson(ctx.res, 201, await ctx.handlers.createMark(req, ctx.caller));
 };
 

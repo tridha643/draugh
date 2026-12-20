@@ -146,11 +146,14 @@ export interface BoardStoreShape {
     author: InstanceId,
     eventOf?: MutationEvent<BoardRestoreView | null>,
   ) => Effect.Effect<BoardRestoreView | null, InternalError>;
-  /** Allocates the next mark id, inserts the mark, and commits it in one atomic write. */
+  /**
+   * Allocates the next mark id, inserts the mark, and commits it in one atomic write. A repeated
+   * `(author, idempotencyKey)` saves nothing and returns the mark it made before, even if the mark was edited since.
+   */
   readonly createMark: (
     mark: Omit<MarkRecord, "id" | "seq">,
-    eventOf?: MutationEvent<MarkRecord>,
-  ) => Effect.Effect<MarkRecord, InternalError>;
+    eventOf?: MutationEvent<{ readonly mark: MarkRecord; readonly replayed: boolean }>,
+  ) => Effect.Effect<{ readonly mark: MarkRecord; readonly replayed: boolean }, InternalError>;
   /** Seeds tests: replaces the whole mark, so product code changes marks with `updateMark` instead. */
   readonly saveMark: (
     mark: Omit<MarkRecord, "seq">,

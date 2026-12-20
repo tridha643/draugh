@@ -260,6 +260,7 @@ const MarkTargetPin = Schema.Struct({ ref: MarkTargetRef, element: Schema.option
  * Only humans send `strokes` and `shapes`: mark ink is the human's crimson pen.
  */
 export const CreateMarkRequest = Schema.Struct({
+  idempotencyKey: Schema.optionalKey(IdempotencyKey),
   text: MarkText,
   tone: Schema.optionalKey(MarkTone),
   noteSize: Schema.optionalKey(NoteSize),

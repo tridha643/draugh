@@ -285,6 +285,20 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("answers a retried mark with the one it made before", async () => {
+    const h = makeHarness();
+    try {
+      const post = async (key, text) =>
+        (await h.req("/v1/marks", { method: "POST", headers: { "idempotency-key": key }, body: JSON.stringify({ text }) })).json();
+      const first = await post("local-1", "first");
+      assert.deepEqual(await post("local-1", "typed since"), first);
+      assert.notEqual((await post("local-2", "other")).id, first.id);
+      assert.deepEqual(h.broadcasts.map(({ event }) => event.type), ["mark.created", "mark.created"]);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("enforces R2 free-tier budget with LRU eviction and serves HTTP byte ranges", async () => {
     const h = makeHarness({ budgetBytes: 10 });
     try {
