@@ -114,6 +114,21 @@ it("keeps a move undoable after a save echo while accepting another editor's mov
   expect(now().present().cards[0]?.frame.x).toBe(900);
 });
 
+it("keeps the Board when the read after a restore fails", async () => {
+  const card = { id: "a", title: "A", kind: "html" as const, rev: 1, frame: { x: 0, y: 0, w: 480, h: 380 } };
+  let restored = false;
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/v1/board/restore") {
+      restored = true;
+      return Response.json({ sha: "abc1234", seq: 2 });
+    }
+    return restored ? new Response(null, { status: 503 }) : Response.json({ cards: [card], seq: 1 });
+  });
+  const { now } = await mountBoard();
+  expect(await now().restoreSnapshot("abc1234")).toBeTruthy();
+  expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+});
+
 it("lets a constrained auto card grow when the card below moves away and restores clearance on undo", async () => {
   const server = fakeServer();
   const { now } = await mountBoard();

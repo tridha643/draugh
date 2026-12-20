@@ -461,6 +461,8 @@ export function useBoardState(
 
   const reload = useCallback(async () => {
     const result = await client.loadBoard();
+    // The demo Board only stands in for one that never loaded.
+    if (!result.live && historyRef.current.present !== EMPTY) return result;
     setHistory(createHistory(resolveBindings(result.board)));
     syncedCanvasRef.current = canvasKey(result.board);
     if (result.palette) setPaletteState(result.palette);
