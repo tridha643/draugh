@@ -4,13 +4,14 @@
  * `scripts/cloudflare/board-storage.mjs`. Each runs in one `transactionSync`, and `putCard` drains feedback without
  * yielding, so each is one step.
  *
- * The rules come from `CONTEXT.md` (Mark, Delivered-Once) and `docs/api-contract.md` (Writes). Left out: a second
- * agent, whose ack is a known cause of repeat delivery, submitted reviews, mark edits, agent notes, and several open
- * marks.
+ * The rules come from `CONTEXT.md` (Mark, Delivered-Once) and `docs/api-contract.md` (Writes). Left out: submitted
+ * reviews, mark edits, agent notes, and several open marks.
  */
 interface Mark {
   note: "first" | "second";
   seq: number;
+  /** The seq of the last human change. */
+  feedbackSeq: number;
 }
 
 let seq = 0;
@@ -27,7 +28,7 @@ let agentMeans: "first" | "second" | null = null;
 export const humanDraws = () => {
   if (m1 !== null || isResolved) return;
   seq += 1;
-  m1 = { note: restored ? "second" : "first", seq };
+  m1 = { note: restored ? "second" : "first", seq, feedbackSeq: seq };
 };
 
 /** Restores the snapshot from before the mark. `nextMarkId` then counts from the marks that are left. */
@@ -39,17 +40,17 @@ export const restoreEmptyBoard = () => {
 };
 
 export const agentWritesCard = () => {
-  if (m1 === null || isResolved || m1.seq <= agentCursor) return;
-  agentCursor = m1.seq;
+  if (m1 === null || isResolved || m1.feedbackSeq <= agentCursor) return;
+  agentCursor = m1.feedbackSeq;
   deliveries[m1.note] += 1;
   agentMeans = m1.note;
 };
 
-/** `replyMark` gives the mark a new seq. */
-export const agentAcks = () => {
-  if (m1 === null || agentMeans === null || acks === 2) return;
+/** `replyMark` gives the mark a new seq. The reply can come from any agent. */
+export const anAgentAcks = () => {
+  if (m1 === null || acks === 2) return;
   seq += 1;
-  m1 = { note: m1.note, seq };
+  m1 = { ...m1, seq };
   acks += 1;
 };
 

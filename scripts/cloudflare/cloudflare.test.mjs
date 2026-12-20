@@ -351,6 +351,31 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     });
   });
 
+  it("delivers a mark once when agents reply to it, and again when a human edits it", async () => {
+    const h = makeHarness();
+    try {
+      const human = { kind: "human", instance: "owner@cloudflare" };
+      const replier = { kind: "agent", instance: "claude@mac" };
+      const reader = { kind: "agent", instance: "codex@mac" };
+      const delivered = async (caller) => (await h.store.putCard("main", "plan", {}, caller)).view.userFeedback.map(({ id }) => id);
+      h.store.createMark("main", { text: "first" }, human);
+      h.store.createMark("main", { text: "second" }, human);
+
+      assert.deepEqual(await delivered(replier), ["m1", "m2"]);
+      h.store.replyMark("main", "m1", { status: "working" }, replier);
+      assert.deepEqual(await delivered(replier), []);
+      assert.deepEqual(await delivered(reader), ["m1", "m2"]);
+      h.store.replyMark("main", "m1", { status: "addressed" }, replier);
+      assert.deepEqual(await delivered(reader), []);
+
+      h.store.updateMark("main", "m1", { text: "changed" }, human);
+      assert.deepEqual(await delivered(reader), ["m1"]);
+      assert.deepEqual(await delivered(replier), []);
+    } finally {
+      h.sqlStorage.close();
+    }
+  });
+
   it("supports opt-in agent enrollment, marks, delivered-once feedback, and MCP tools/call", async () => {
     const h = makeHarness({ allowEnrollment: "true" });
     try {

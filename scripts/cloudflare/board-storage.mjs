@@ -143,6 +143,9 @@ function defaultFrameFor(board, requested) {
   };
 }
 
+// A reply moves a mark's seq, so delivery follows the seq of the last human change instead.
+const markFeedbackSeq = (mark) => mark.feedbackSeq ?? mark.seq;
+
 function nextMarkId(marks) {
   let max = 0;
   for (const m of marks) {
@@ -455,9 +458,11 @@ export function createWorkspaceStorage(storage) {
     const state = getBoardState(boardId);
     const cursorRow = queryOne("SELECT seq FROM feedback_cursors WHERE board_id = ? AND instance = ?", boardId, instance);
     const cursor = cursorRow ? cursorRow.seq : 0;
-    const unseen = state.marks.filter((m) => m.status === "open" && m.authorKind !== "agent" && m.seq > cursor);
+    const unseen = state.marks.filter(
+      (m) => m.status === "open" && m.authorKind !== "agent" && markFeedbackSeq(m) > cursor && !m.replies?.some((r) => r.instance === instance),
+    );
     if (unseen.length > 0) {
-      const next = Math.max(...unseen.map((m) => m.seq));
+      const next = Math.max(...unseen.map(markFeedbackSeq));
       sql.exec(
         "INSERT INTO feedback_cursors (board_id, instance, seq) VALUES (?, ?, ?) ON CONFLICT(board_id, instance) DO UPDATE SET seq = excluded.seq",
         boardId,
@@ -920,6 +925,7 @@ export function createWorkspaceStorage(storage) {
         (state, nextSeq) => {
           const mark = findMarkOrThrow(state, markId);
           applyMarkPatch(mark, body);
+          delete mark.feedbackSeq;
           mark.seq = nextSeq;
           return markSummary(mark);
         },
@@ -940,6 +946,7 @@ export function createWorkspaceStorage(storage) {
           const status = ["seen", "working", "addressed"].includes(body?.status) ? body.status : "seen";
           const replyBody = typeof body?.body === "string" ? body.body : typeof body?.reply === "string" ? body.reply : "";
           mark.replies = [...(Array.isArray(mark.replies) ? mark.replies : []), { instance: caller.instance, status, body: replyBody, at: now }];
+          mark.feedbackSeq = markFeedbackSeq(mark);
           mark.seq = nextSeq;
           return markSummary(mark);
         },
