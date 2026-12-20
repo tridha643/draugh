@@ -49,7 +49,7 @@ async function launch(temporary, name, config) {
   const { password, port } = await credentials(temporary, config);
   const reuse = !temporary && docker("ps", "-aq", "--filter", `name=^/${name}$`);
   const options = temporary
-    ? ["-p", "127.0.0.1::5432"]
+    ? ["--label", `draugh.test.pid=${process.pid}`, "-p", "127.0.0.1::5432"]
     : [
         "--name",
         name,
@@ -82,8 +82,36 @@ export async function startKyber(temporary, container = name, config = configFor
   }
 }
 
+function ownerExited(pid) {
+  try {
+    process.kill(Number(pid), 0);
+    return false;
+  } catch (error) {
+    return error.code === "ESRCH";
+  }
+}
+
+// A killed Vitest process skips teardown. Other worktrees may still be running.
+function cleanTestDatabases() {
+  const containers = docker(
+    "ps", "-a", "--filter", "label=draugh.test.pid", "--format", '{{.Names}} {{.Label "draugh.test.pid"}}',
+  );
+  for (const row of containers.split("\n")) {
+    const [container, pid] = row.split(" ");
+    if (pid && container !== name && ownerExited(pid)) docker("rm", "-fv", container);
+  }
+  // Install tests keep their named volume between container restarts.
+  for (const volume of docker("volume", "ls", "-q", "--filter", "name=^draugh-test-").split("\n")) {
+    const match = /^draugh-test-(\d+)-\d+$/.exec(volume);
+    if (!match || !ownerExited(match[1])) continue;
+    docker("rm", "-fv", volume);
+    docker("volume", "rm", "-f", volume);
+  }
+}
+
 export default async function setup() {
   if (process.env.DRAUGH_TEST_DATABASE_URL) return;
+  cleanTestDatabases();
   const db = await startKyber(true);
   process.env.DRAUGH_TEST_DATABASE_URL = db.url;
   return () => {
