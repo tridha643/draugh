@@ -18,16 +18,26 @@ function pathLength(d: string): number {
   return measure.getTotalLength?.() ?? 0;
 }
 
-/** Round caps make zero-length strokes into circles. Fit a whole number of gaps to the path. */
-export function pathDash(
+export interface PathDashes {
+  readonly dash?: number | string;
+  readonly dashOffset?: number;
+}
+
+export function pathDashes(
   style: ArrowStyle | undefined,
   d: string,
   width: number,
-  closed = false,
-): number | string | undefined {
-  if (style === "dashed") return dashLength(pathLength(d), width, closed);
-  if (style !== "dotted" || width <= 0) return undefined;
+  direction: "forward" | "reverse" | "closed" = "forward",
+): PathDashes {
+  if (style === "flow" && direction !== "closed") {
+    // Move exactly one dash and gap per cycle, independent of the route length.
+    const dash = 4 * width;
+    return { dash, dashOffset: direction === "reverse" ? 2 * dash : -2 * dash };
+  }
+  if (style === "dashed" || style === "flow") return { dash: dashLength(pathLength(d), width, direction === "closed") };
+  if (style !== "dotted" || width <= 0) return {};
+  // Round caps make zero-length strokes into circles. Fit a whole number of gaps to the path.
   const length = pathLength(d);
   const gap = 3 * width;
-  return "0 " + (length ? length / Math.max(1, Math.round(length / gap)) : gap);
+  return { dash: "0 " + (length ? length / Math.max(1, Math.round(length / gap)) : gap) };
 }

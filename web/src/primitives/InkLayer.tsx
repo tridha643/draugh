@@ -4,7 +4,7 @@ import { getStroke } from "perfect-freehand";
 import rough from "roughjs";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import { forwardRef, memo, useId, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
-import { pathDash } from "../engine/dashes";
+import { pathDashes, type PathDashes } from "../engine/dashes";
 import { geoPaths } from "../engine/geo";
 import { primitiveToInk } from "../engine/agentCanvas";
 import { createInkPathCache } from "../engine/inkPathCache";
@@ -73,8 +73,7 @@ export function strokePath(points: readonly InkPoint[], size: number, highlighte
 }
 
 /** `stroke` = outline, `sketch` = hachure / cross-hatch lines, `solid` = filled wash. */
-interface RoughPath {
-  readonly dash?: number | string;
+interface RoughPath extends PathDashes {
   readonly d: string;
   readonly kind: "stroke" | "sketch" | "solid" | "semi" | "fill" | "detail";
 }
@@ -110,23 +109,23 @@ function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth
   const style = fillStyleOf(shape);
   const opts = { seed: shape.seed, stroke: INK, strokeWidth, roughness: 1.1, bowing: 1.2 };
   const paths: RoughPath[] = [];
-  const paintStroke = (d: string, closed: boolean) => {
+  const paintStroke = (d: string, direction: "forward" | "reverse" | "closed") => {
     if (stroke === "sketchy") {
       const g = roughGen();
       for (const set of g.path(d, opts).sets) paths.push({ d: g.opsToPath(set, 2), kind: "stroke" });
     } else if (stroke !== "none") {
-      paths.push({ d, kind: "stroke", dash: pathDash(stroke, d, strokeWidth, closed) });
+      paths.push({ d, kind: "stroke", ...pathDashes(stroke, d, strokeWidth, direction) });
     }
   };
   const { kind, x1, y1, x2, y2 } = shape;
   if (kind === "line" || kind === "arrow") {
     if (stroke === "none") return [];
     const { shaft, head, tail } = smoothLinePaths({ ...shape, kind });
-    paintStroke(shaft, false);
+    paintStroke(shaft, tail && !head ? "reverse" : "forward");
     for (const d of [tail, head]) {
       if (!d) continue;
       if (d.endsWith("Z")) paths.push({ d, kind: "fill" });
-      else if (stroke === "sketchy") paintStroke(d, false);
+      else if (stroke === "sketchy") paintStroke(d, "forward");
       else paths.push({ d, kind: "stroke" });
     }
     return paths;
@@ -163,7 +162,7 @@ function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth
       paths.push({ d: g.opsToPath(set, 2), kind: "sketch" });
     }
   }
-  paintStroke(outline, true);
+  paintStroke(outline, "closed");
   if (detail) paths.push({ d: detail, kind: style === "fill" ? "detail" : "stroke" });
   return paths;
 }
@@ -196,7 +195,7 @@ function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
       {roughPaths(shape).map((p, i) => {
         const s = ROUGH_STYLE[p.kind];
         const width = p.kind === "stroke" || p.kind === "detail" ? roughStrokeWidth(shape) : s.width;
-        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={width} strokeDasharray={p.dash} strokeLinecap="round" strokeLinejoin="round" opacity={s.opacity} />;
+        return <path key={i} d={p.d} fill={s.fill} stroke={s.stroke} strokeWidth={width} strokeDasharray={p.dash} strokeDashoffset={p.dashOffset} strokeLinecap="round" strokeLinejoin="round" opacity={s.opacity} />;
       })}
       {label && <InkText layout={label} />}
     </>
@@ -376,6 +375,8 @@ function paintPath(el: SVGPathElement, spec: RoughPath, strokeWidth: number): vo
   el.setAttribute("opacity", s.opacity);
   if (spec.dash === undefined) el.removeAttribute("stroke-dasharray");
   else el.setAttribute("stroke-dasharray", String(spec.dash));
+  if (spec.dashOffset === undefined) el.removeAttribute("stroke-dashoffset");
+  else el.setAttribute("stroke-dashoffset", String(spec.dashOffset));
 }
 
 function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
@@ -420,6 +421,7 @@ function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
     el.setAttribute("stroke", "none");
     el.removeAttribute("stroke-width");
     el.removeAttribute("stroke-dasharray");
+    el.removeAttribute("stroke-dashoffset");
     for (let i = 1; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
     return;
   }

@@ -76,6 +76,8 @@ Every card write creates a Postgres revision guarded by `baseVersion`.
   or a cycle with a 400.
 - `mutate_canvas` draws editable shapes, bound arrows, labels, and arrow-key-navigable layer frames
   (`upsertFrames`). `place_card` moves or resizes a card without editing its body.
+- Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`.
+  For `connect_cards`, use `style: "flow"`. Use `smooth` to stop.
 
 ## Marks
 

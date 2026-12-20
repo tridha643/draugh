@@ -149,11 +149,12 @@ function inkProps(type: string, p: Loose, meta: Loose, warnings: Set<string>): L
     const size = fontSize;
     return { ...label, kind: "text", text, x: 0, y: size, size, autoSize: p.autoSize };
   }
+  const dash = p.dash === "dashed" && meta.draughFlow === true ? "flow" : p.dash;
   const base = {
     ...label,
     label: text || undefined,
     strokeWidth,
-    strokeStyle: p.dash === "draw" ? "sketchy" : p.dash === "solid" ? "smooth" : p.dash,
+    strokeStyle: dash === "draw" ? "sketchy" : dash === "solid" ? "smooth" : dash,
     fillStyle: p.fill,
   };
   if (type === "geo" || type === "note") {

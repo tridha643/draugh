@@ -41,7 +41,7 @@ const EdgeView = memo(function EdgeView({
       strokeWidth={selected ? strokeW * 1.6 : emphasized ? strokeW * 1.25 : strokeW}
       style={edge.color ? { stroke: edge.color } : undefined}
     >
-      <path data-edge-shaft="" d={paths.shaft} strokeDasharray={paths.dash} />
+      <path data-edge-shaft="" d={paths.shaft} strokeDasharray={paths.dash} strokeDashoffset={paths.dashOffset} />
       <path data-edge-arrow="" d={paths.head} />
       {selected && <circle data-edge-mid={edge.id} className="edge-mid" cx={paths.mid.x} cy={paths.mid.y} r={MID_HANDLE_PX / z} strokeWidth={1.25 / z} />}
     </g>

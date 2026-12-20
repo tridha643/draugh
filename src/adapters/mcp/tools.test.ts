@@ -402,6 +402,19 @@ describe("adapters/mcp/tools canvas control", () => {
     );
   });
 
+  it("starts and stops flow on an overlay and a card link without losing the route", async () => {
+    const call = harness({ cards: [makeCard("a"), makeCard("b")] });
+    const link = { from: "a", to: "b", routing: "elbow" };
+    const arrow = { id: "overlay", kind: "arrow", x: 0, y: 20, w: 120, h: 30 };
+    await call("connect_cards", link);
+    for (const style of ["flow", "smooth"]) {
+      const edges = await call("connect_cards", { from: "a", to: "b", style });
+      expect(edges.structured).toMatchObject({ edges: [{ ...link, style }] });
+      const primitives = [{ ...arrow, strokeStyle: style }];
+      expect((await call("canvas_draw", { primitives })).structured).toMatchObject({ primitives });
+    }
+  });
+
   it("connect_cards bends an edge and bend: null clears it", async () => {
     const call = harness({ cards: [makeCard("a"), makeCard("b")] });
     const bent = { from: "a", to: "b", style: "smooth", routing: "curved", bend: { dx: 0, dy: -90 }, color: "#2f3cff" };
@@ -469,7 +482,7 @@ describe("adapters/mcp/tools canvas control", () => {
     const call = harness();
     const guide = await call("get_design_guide", {});
     const styles = guide.text.split("### Choose a drawing style")[1]?.split("### Canvas reference")[0] ?? "";
-    const [draw, restyle, note, callout] = [...styles.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) =>
+    const [draw, animate, restyle, note, callout] = [...styles.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) =>
       JSON.parse(m[1] ?? ""),
     );
     const created = await call("mutate_canvas", draw);
@@ -482,6 +495,19 @@ describe("adapters/mcp/tools canvas control", () => {
           strokeStyle: "smooth",
           label: "Take job",
           arrowheadEnd: "arrow",
+          startBinding: { targetId: "queue", anchor: "e" },
+          endBinding: { targetId: "worker", anchor: "w" },
+        },
+      ],
+    });
+    expect((await call("mutate_canvas", animate)).structured).toMatchObject({
+      ink: [
+        {},
+        {},
+        {
+          id: "dispatch",
+          strokeStyle: "flow",
+          label: "Take job",
           startBinding: { targetId: "queue", anchor: "e" },
           endBinding: { targetId: "worker", anchor: "w" },
         },

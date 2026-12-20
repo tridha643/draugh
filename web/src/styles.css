@@ -442,6 +442,15 @@ button {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* The shaft's SVG offset sets both the distance and direction of one seamless cycle. */
+@keyframes connector-flow {
+  from { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-ink-id], .layer--ink-draft, [data-edge-id]) path[stroke-dashoffset] {
+    animation: connector-flow 650ms linear infinite;
+  }
+}
 .cards-layer {
   position: absolute;
   left: 0;
