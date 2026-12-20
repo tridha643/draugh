@@ -225,7 +225,11 @@ function mergeServerCards(
   const nextCards: Card[] = [];
   for (const previous of localCards) {
     const card = remaining.get(previous.id);
-    if (!card) continue;
+    if (!card) {
+      // Still fetching: only this browser knows this card, and removes it once the post arrives or fails.
+      if (previous.id.startsWith("x-pending-") && previous.x?.pending) nextCards.push(previous);
+      continue;
+    }
     remaining.delete(previous.id);
     const hydrated = card.image || !previous.image ? card : { ...card, image: previous.image };
     nextCards.push(reuseCard(previous, guardDrag(hydrated, previous, dragging)));
