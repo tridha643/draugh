@@ -8,7 +8,7 @@
  *
  * Left out: frames, patches, locks, and the browser's whole-canvas save, which replaces the canvas on purpose.
  */
-import { freshId } from "../../src/domain/canvas.ts";
+import { freshId } from "../src/domain/canvas.ts";
 
 type Agent = "claude" | "codex";
 interface Shape {
@@ -29,15 +29,14 @@ export const highlight = (agent: Agent) => {
   highlights = { ...highlights, [agent]: id };
 };
 
-/** `addPrimitives` numbers a new primitive past the current count. */
 export const drawPrimitive = () => {
   if (drawn === 3) return;
-  const id = `p${primitives.length + 1}`;
+  const id = freshId("p", new Set(primitives));
   primitives = [...primitives.filter((other) => other !== id), id];
   drawn += 1;
 };
 
-export const clearPrimitive = (id: "p1" | "p2" | "p3") => {
+export const clearPrimitive = (id: "p1" | "p2" | "p3" | "p4") => {
   if (!primitives.includes(id)) return;
   primitives = primitives.filter((other) => other !== id);
   cleared += 1;

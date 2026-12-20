@@ -191,6 +191,16 @@ describe("control/canvas drawCanvas", () => {
     ]);
   });
 
+  it("gives a new primitive a free id after another one is cleared", async () => {
+    const { run } = harness();
+    const rect = { kind: "rect", x: 0, y: 0, w: 10, h: 10 } as const;
+    const idsAfter = async (req: typeof CanvasDrawRequest.Type) =>
+      (await run(drawCanvas(req, agentCaller))).primitives.map((p) => p.id);
+    expect(await idsAfter({ primitives: [rect, rect, rect] })).toEqual(["p1", "p2", "p3"]);
+    expect(await idsAfter({ action: "clear", ids: ["p1"] })).toEqual(["p2", "p3"]);
+    expect(await idsAfter({ primitives: [rect, { ...rect, id: "p5" }, rect] })).toEqual(["p2", "p3", "p4", "p5", "p6"]);
+  });
+
   it("keeps a text primitive's fontFamily and rejects unknown families", async () => {
     const { run, git } = harness();
     const out = await run(

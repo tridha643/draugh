@@ -29,7 +29,7 @@ const upsertById = <T extends { readonly id: string }>(current: ReadonlyArray<T>
 };
 
 /** Each input with its own id, or the next free `<prefix><n>`; ids stay unique across the batch. */
-const withIds = <T extends { readonly id?: string }>(
+export const withIds = <T extends { readonly id?: string }>(
   inputs: ReadonlyArray<T>,
   current: ReadonlyArray<{ readonly id: string }>,
   prefix: string,
