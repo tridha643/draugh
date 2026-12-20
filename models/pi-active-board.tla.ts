@@ -1,8 +1,8 @@
 /**
- * Models the Pi extension's active Board across one batch of parallel tool calls and a resumed session: `execute`,
- * `activate` and `lastActiveBoard` in `extensions/draugh.js`. Pi runs the calls in one assistant message at the same
- * time, then saves their results in the order the assistant wrote them (Pi's `docs/extensions.md`, parallel tool mode).
- * A call picks its Board and starts in one step, then saves the active Board in its result when it finishes.
+ * Models the Pi extension's active Board across one batch of tool calls and a resumed session: `execute`, `activate` and
+ * `lastActiveBoard` in `extensions/draugh.js`. `create_board` is a sequential tool, so Pi runs a batch that contains it
+ * one call at a time, in the order the assistant wrote them, and saves the results in that order (Pi's
+ * `docs/extensions.md`). A call saves the active Board in its result when it finishes.
  *
  * Left out: the `/draugh board` command, `/tree`, failed calls, and more than two calls.
  */
@@ -23,13 +23,13 @@ export const startBatch = () => {
 
 /** `create_board` makes the new Board active before it returns. */
 export const finishCreate = () => {
-  if (createCall !== "running") return;
+  if (createCall !== "running" || (!createIsFirst && readCall === "running")) return;
   active = "topic";
   createCall = active;
 };
 
 export const finishRead = () => {
-  if (readCall !== "running") return;
+  if (readCall !== "running" || (createIsFirst && createCall === "running")) return;
   readCall = active;
 };
 

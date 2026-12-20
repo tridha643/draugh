@@ -361,6 +361,44 @@ describe("extensions/draugh registration", () => {
 });
 
 describe("extensions/draugh HTTP wiring", () => {
+  it("resumes on a new board even when a call made beside its creation finishes first", async () => {
+    let finishRead = (): void => {};
+    const readFinished = new Promise<void>((done) => {
+      finishRead = done;
+    });
+    const server = createServer(async (req, res) => {
+      if (req.url === "/v1/boards") await readFinished;
+      res.end(JSON.stringify({ id: "retro" }));
+    });
+    listening.push(server);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const env = { DRAUGH_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+    const pi = loadExtension(env);
+    const session = makeContext("/work");
+    pi.startSession(session.ctx);
+
+    // Pi runs one message's calls together unless a tool is sequential, then saves the results in call order.
+    const creating = pi.run("draugh_create_board", { name: "Retro" }, session.ctx);
+    if (pi.tools.get("draugh_create_board")?.executionMode === "sequential") {
+      finishRead();
+      await creating;
+    }
+    const snapshot = await pi.run("draugh_board_snapshot", {}, session.ctx);
+    finishRead();
+    const saved = [
+      { toolName: "draugh_create_board", details: (await creating).details },
+      { toolName: "draugh_board_snapshot", details: snapshot.details },
+    ];
+
+    const resumed = makeContext(
+      "/work",
+      saved.map((result) => ({ type: "message", message: { role: "toolResult", ...result } })),
+    );
+    loadExtension(env).startSession(resumed.ctx);
+    expect(session.statuses.at(-1)).toContain("draugh retro @");
+    expect(resumed.statuses).toEqual([session.statuses.at(-1)]);
+  });
+
   it("fetches the design guide as text", async () => {
     const { run } = await connect();
     const guide = await run("get_design_guide");
