@@ -16,6 +16,8 @@ const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceR
 
 interface WorkspaceStoreOptions {
   readonly sql: Sql;
+  /** Dedicated pool for blocking Kyber watches; falls back to `sql` when omitted. */
+  readonly watchSql?: Sql | undefined;
   /** The main board's directory (`.board/`); other boards live under `<boardDir>/boards/<id>/`. */
   readonly boardDir: string;
   readonly fetchImpl: typeof fetch;
@@ -82,7 +84,7 @@ export const makeWorkspaceStore = (opts: WorkspaceStoreOptions): WorkspaceStoreS
         return {
           store: yield* makeBoardStore(sql, dirOf(id), defaultPalette, closed.signal),
           bus: yield* makeEventBus({
-            eventLog: eventLog(sql, dirOf(id)),
+            eventLog: eventLog(sql, dirOf(id), opts.watchSql),
             boardDir: dirOf(id),
             fetchImpl: opts.fetchImpl,
             boardId: id,

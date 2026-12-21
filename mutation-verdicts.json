@@ -295,6 +295,11 @@
       "review_key": "7d93f5d74265859e",
       "verdict": "equivalent",
       "note": "Performance cache in sandbox cachedCsp: omitting cache.set recomputes the identical deterministic sandboxCsp(...) header string."
+    },
+    {
+      "review_key": "1d626772bd7cb603",
+      "verdict": "equivalent",
+      "note": "A subscriber starts at zero and only receives versions from its own session. The version only increases, so seen can never exceed version and both comparisons detect the same changes."
     }
   ]
 }
