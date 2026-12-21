@@ -7,7 +7,7 @@ import { CARD_SIZE_POLICY } from "../domain/sizing.ts";
 import { cardWriteView } from "../domain/views.ts";
 import { CaptureService, type XSnapshotImage } from "../ports/capture.ts";
 import { BadRequestError } from "../ports/errors.ts";
-import { BoardStore } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import { XHydrator, type XPostSnapshot } from "../ports/hydrator.ts";
 import { drainUserFeedback, commitAndPublish, requireScope } from "./feedback.ts";
 
@@ -80,7 +80,7 @@ const cardTitle = (post: XPostSnapshot): string =>
 const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequest, caller: Caller) {
   const store = yield* BoardStore;
   const capture = yield* CaptureService;
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   const captureUrl = isAllowedXUrl(hydrated.url) ? hydrated.url : `https://x.com/i/status/${hydrated.id}`;
   const shot = yield* capture.captureXPost(hydrated.id, captureUrl, board.palette);
   const post = withShot(hydrated, shot);
