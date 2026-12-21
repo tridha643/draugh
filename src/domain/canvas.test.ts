@@ -244,7 +244,10 @@ describe("domain/canvas frameContents", () => {
       card("left", -11, 40, 20, 20),
     ];
     const ink = [rough("in", "rect", [10, 10, 20, 20]), rough("out", "rect", [200, 200, 220, 220])];
-    expect(frameContents(frame, cards, ink)).toEqual({ cardIds: ["top-left", "bottom-right"], shapeIds: ["in"] });
+    const bounded = ink.map((s) => ({ id: s.id, bounds: shapeBounds(s) }));
+    expect(frameContents([frame], cards, bounded)).toEqual([
+      { ...frame, cardIds: ["top-left", "bottom-right"], shapeIds: ["in"] },
+    ]);
   });
 });
 

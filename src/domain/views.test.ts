@@ -306,12 +306,31 @@ describe("domain/views", () => {
       expect(view.marks.map((m) => m.id)).toEqual(["m1", "m5", "m7", "m9"]);
       expect(view.edges).toEqual(board.edges.slice(0, 2));
       expect(view.shapes.map((s) => s.id)).toEqual(["r1", "a1", "a2"]);
-      expect(view.frames.map((f) => f.id)).toEqual(["f1"]);
+      expect(view.frames).toEqual([
+        { ...board.canvasFrames[0], cardIds: ["hero"], shapeIds: ["r1", "a1", "a2", "a3", "a4"] },
+      ]);
       expect(view.primitives).toEqual([primitive]);
       const resolved = annotationsView(board, { cardId: cid("hero"), includeResolved: true });
       expect(resolved.marks.map((m) => m.id)).toEqual(["m1", "m2", "m5", "m7", "m9"]);
       expect(annotationsView(board, { cardId: cid("notes") }).marks.map((m) => m.id)).toEqual(["m3", "m5", "m6", "m8"]);
       expect(annotationsView(board, { cardId: cid("c") }).edges).toEqual(board.edges.slice(1));
+    });
+
+    it("keeps bound shapes when no frame surrounds the card", () => {
+      const unrelated = {
+        ...arrow("unbound", {}),
+        get x1(): number {
+          throw new Error("unrelated shape bounds should be skipped");
+        },
+      };
+      const view = annotationsView(
+        { ...board, canvasFrames: [], canvasShapes: [...board.canvasShapes, unrelated] },
+        { cardId: cid("hero") },
+      );
+      expect(view.frames).toEqual([]);
+      expect(view.shapes.map((s) => s.id)).toEqual(["r1", "a1", "a2"]);
+      expect(view.shapes[0]?.bounds).toEqual({ x: 10, y: 10, w: 20, h: 40 });
+      expect(annotationsView(board, { cardId: cid("missing") }).frames).toEqual([]);
     });
 
     it("matches a naive O(M * (E + S)) reference across every card and resolved filter", () => {

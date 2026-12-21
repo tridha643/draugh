@@ -101,6 +101,9 @@ const GZIP_OPTS = { level: zlibConstants.Z_BEST_SPEED };
 const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 
+export const compressBody = (bytes: Buffer, encoding: ContentEncoding): Promise<Buffer> =>
+  encoding === "br" ? brotliCompressAsync(bytes, BROTLI_OPTS) : gzipAsync(bytes, GZIP_OPTS);
+
 /** Memoized compressed body promises keyed by `Content-Encoding`. */
 export type EncodedCache = Partial<Record<ContentEncoding, Promise<Buffer>>>;
 
@@ -108,7 +111,7 @@ export type EncodedCache = Partial<Record<ContentEncoding, Promise<Buffer>>>;
 export const compressCached = (bytes: Buffer, encoding: ContentEncoding, encoded: EncodedCache): Promise<Buffer> => {
   const cached = encoded[encoding];
   if (cached !== undefined) return cached;
-  const pending = encoding === "br" ? brotliCompressAsync(bytes, BROTLI_OPTS) : gzipAsync(bytes, GZIP_OPTS);
+  const pending = compressBody(bytes, encoding);
   encoded[encoding] = pending;
   return pending;
 };

@@ -17,7 +17,6 @@ export interface Bounds extends Size {
   readonly y: number;
 }
 
-type StrokeShape = Extract<CanvasShape, { kind: "stroke" }>;
 type TextShape = Extract<CanvasShape, { kind: "text" }>;
 type RoughShape = Extract<CanvasShape, { x1: number }>;
 type LineShape = RoughShape & { readonly kind: "line" | "arrow" };
@@ -36,16 +35,20 @@ const rotatePoint = (p: Point, c: Point, rad: number): Point => {
 };
 
 /** Bounding box of world points; no points means an empty box at the origin. */
-export const pointsBounds = (points: ReadonlyArray<readonly [number, number]>): Bounds => {
+export const pointsBounds = (points: ReadonlyArray<readonly [number, number, number?]>): Bounds => {
   if (points.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
-  const xs = points.map(([x]) => x);
-  const ys = points.map(([, y]) => y);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  let x = Infinity;
+  let y = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const [px, py] of points) {
+    x = Math.min(x, px);
+    y = Math.min(y, py);
+    right = Math.max(right, px);
+    bottom = Math.max(bottom, py);
+  }
+  return { x, y, w: right - x, h: bottom - y };
 };
-
-const strokeBounds = (s: StrokeShape): Bounds => pointsBounds(s.points.map(([x, y]) => [x, y] as const));
 
 export const textExtent = (text: string, size: number, font: TextShape["fontFamily"] = "excalidraw"): Size => {
   const lines = text.split("\n");
@@ -87,7 +90,7 @@ const roughBounds = (s: RoughShape): Bounds => {
 
 /** Unrotated world bounds: stroke point extents, the text box, or the rough shape's (curved) span. */
 export const shapeBounds = (s: CanvasShape): Bounds => {
-  if (s.kind === "stroke") return strokeBounds(s);
+  if (s.kind === "stroke") return pointsBounds(s.points);
   if (s.kind === "text") return textBounds(s);
   return roughBounds(s);
 };
@@ -237,15 +240,25 @@ export const connectorWarnings = (scene: BindingScene, changed: ReadonlyArray<Ca
 
 const contains = (f: Bounds, p: Point): boolean => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h;
 
-/** Cards and shapes whose centers lie inside `frame`. */
+export const enclosingFrames = (frames: ReadonlyArray<CanvasFrame>, bounds: Bounds) => {
+  const center = boundsCenter(bounds);
+  return frames.filter((frame) => contains(frame, center));
+};
+
+/** Compute each center once, even when many frames overlap. */
 export const frameContents = (
-  frame: CanvasFrame,
+  frames: ReadonlyArray<CanvasFrame>,
   cards: ReadonlyArray<Pick<CardRecord, "id" | "frame">>,
-  ink: ReadonlyArray<CanvasShape>,
-) => ({
-  cardIds: cards.filter((c) => contains(frame, boundsCenter(c.frame))).map((c) => c.id),
-  shapeIds: ink.filter((s) => contains(frame, boundsCenter(shapeBounds(s)))).map((s) => s.id),
-});
+  ink: ReadonlyArray<{ readonly id: string; readonly bounds: Bounds }>,
+) => {
+  const cardCenters = cards.map((c) => ({ id: c.id, center: boundsCenter(c.frame) }));
+  const shapeCenters = ink.map((s) => ({ id: s.id, center: boundsCenter(s.bounds) }));
+  return frames.map((frame) => ({
+    ...frame,
+    cardIds: cardCenters.filter((c) => contains(frame, c.center)).map((c) => c.id),
+    shapeIds: shapeCenters.filter((s) => contains(frame, s.center)).map((s) => s.id),
+  }));
+};
 
 /** Deterministic non-zero roughjs seed from a shape id (FNV-1a), so an agent shape never re-jitters. */
 export const shapeSeed = (id: string): number => {
