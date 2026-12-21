@@ -74,7 +74,7 @@ function readText(doc: unknown, warnings: Set<string>): RichTextRun[] {
       runs[runs.length - 1] = { text: last.text + run.text };
     else runs.push(run);
   };
-  function visit(node: Loose, depth: number) {
+  function visit(node: Loose, depth: number, indent = "") {
     if (depth > 32) throw Error("Text is nested too deeply");
     if (node.type === "hardBreak") append({ text: "\n" });
     const text = str(node.text);
@@ -87,9 +87,18 @@ function readText(doc: unknown, warnings: Set<string>): RichTextRun[] {
       }
       append({ text, ...flags });
     }
+    const ordered = node.type === "orderedList";
+    const isList = ordered || node.type === "bulletList" || node.type === "taskList";
+    const start = isObj(node.attrs) && isFiniteNumber(node.attrs.start) ? node.attrs.start : 1;
     list(node.content).forEach((child, i) => {
-      if (i && child.type === "paragraph") append({ text: "\n" });
-      visit(child, depth + 1);
+      if (i && (isList || ["paragraph", "heading", "codeBlock", "bulletList", "orderedList", "taskList"].includes(str(child.type))))
+        append({ text: "\n" + indent });
+      if (isList) {
+        const checked = isObj(child.attrs) && child.attrs.checked === true;
+        const marker = ordered ? `${start + i}. ` : node.type === "taskList" ? (checked ? "☑ " : "☐ ") : "• ";
+        append({ text: marker });
+      }
+      visit(child, depth + 1, isList ? indent + "  " : indent);
     });
   }
   if (isObj(doc)) visit(doc, 0);
@@ -104,7 +113,7 @@ function inkProps(type: string, p: Loose, meta: Loose, warnings: Set<string>): L
   if (!["draw", "highlight", "geo", "note", "text", "arrow", "line"].includes(type)) return null;
   const width = p.size === "s" ? 2 : p.size === "l" ? 7 : p.size === "xl" ? 12 : 4;
   const scale = number(p.scale, 1);
-  const strokeWidth = number(meta.draughStrokeWidth, width);
+  const strokeWidth = number(meta.draughStrokeWidth, width * scale);
   const inkColor =
     meta.draughPalette === p.color && /^#[a-f0-9]{6}$/i.test(str(meta.draughColor))
       ? meta.draughColor
@@ -188,8 +197,8 @@ function inkProps(type: string, p: Loose, meta: Loose, warnings: Set<string>): L
   if (type === "arrow") {
     const waypoints = list(meta.draughWaypoints).map(point);
     if (waypoints.length > 4096) throw Error("An arrow has more than 4,096 interior points");
-    const a = point(p.start),
-      b = point(p.end);
+    const a = isObj(p.start) && p.start.type === "binding" ? origin : point(p.start),
+      b = isObj(p.end) && p.end.type === "binding" ? { x: 120, y: 0 } : point(p.end);
     const dx = b.x - a.x,
       dy = b.y - a.y;
     const k = (number(p.bend, 0) * 2) / (Math.hypot(dx, dy) || 1);
@@ -233,6 +242,17 @@ function readPages(records: Loose[], prefix: string, warnings: Set<string>): Pag
     const siblings = children.get(parent) ?? [];
     siblings.push(r);
     children.set(parent, siblings);
+    // Older arrows kept each binding inside the endpoint instead of a separate record.
+    if (r.type === "arrow" && isObj(r.props)) {
+      for (const end of ["start", "end"] as const) {
+        const terminal = r.props[end];
+        if (!isObj(terminal) || terminal.type !== "binding") continue;
+        const from = ids.get(id)!;
+        const endpoints = bindings.get(from) ?? {};
+        endpoints[end] = { toId: terminal.boundShapeId, props: terminal };
+        bindings.set(from, endpoints);
+      }
+    }
   }
   for (const r of records) {
     if (r.typeName !== "binding" || r.type !== "arrow" || !isObj(r.props)) continue;
@@ -316,7 +336,7 @@ function readPages(records: Loose[], prefix: string, warnings: Set<string>): Pag
           warnings.add("Some connectors were imported unbound");
           return;
         }
-        let anchor = point(r.props.normalizedAnchor);
+        let anchor = point(r.props.normalizedAnchor ?? { x: 0.5, y: 0.5 });
         // A center binding is automatic. Face the opposite endpoint in the target's local axes.
         if (r.props.isPrecise === false || (anchor.x === 0.5 && anchor.y === 0.5)) {
           const b = target.bounds;
@@ -347,12 +367,16 @@ export function importTldr(board: Board, json: string, prefix: string) {
   }
   if (!isObj(file) || file.tldrawFileFormatVersion !== 1 || !Array.isArray(file.records) || !isObj(file.schema))
     throw Error("Unsupported .tldr file format");
+  return importRecords(board, list(file.records), prefix);
+}
+
+export function importRecords(board: Board, records: Loose[], prefix: string, center?: Point) {
   const warnings = new Set<string>();
   const existingIds = new Set([...board.ink, ...board.frames].flatMap((i) => [i.id, i.groupId]));
   if ([...existingIds].some((id) => id?.startsWith(prefix + "-"))) throw Error("Import ID conflict. Please retry.");
-  const pages = readPages(list(file.records), prefix, warnings);
+  const pages = readPages(records, prefix, warnings);
   const prim = board.primitives ?? [];
-  const current = unionBounds([
+  const current = center ? null : unionBounds([
     ...board.cards.map((c) => c.frame),
     ...board.frames,
     ...primitiveFrames(prim),
@@ -366,8 +390,8 @@ export function importTldr(board: Board, json: string, prefix: string) {
   for (const page of pages) {
     const bounds = unionBounds([...page.frames, ...page.ink.map(rotatedShapeBounds)]);
     if (!bounds) continue;
-    const dx = right === undefined ? 0 : right + 96 - bounds.x;
-    const dy = (current?.y ?? placed[0]?.y ?? bounds.y) - bounds.y;
+    const dx = center ? center.x - bounds.w / 2 - bounds.x : right === undefined ? 0 : right + 96 - bounds.x;
+    const dy = (center ? center.y - bounds.h / 2 : current?.y ?? placed[0]?.y ?? bounds.y) - bounds.y;
     for (const s of page.ink) ink.push(translateShape(s, dx, dy));
     for (const f of page.frames) frames.push({ ...f, x: f.x + dx, y: f.y + dy });
     placed.push({ ...bounds, x: bounds.x + dx, y: bounds.y + dy });

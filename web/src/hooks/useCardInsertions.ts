@@ -9,6 +9,7 @@ import { bringToFront } from "../engine/interaction";
 import type { DiagramGraph } from "../engine/mermaid";
 import { shapeBounds } from "../engine/rigging";
 import { CARD_SIZE_POLICY } from "../engine/sizing";
+import { clipboardRecords, isTldrCopy } from "../engine/tldrClipboard";
 import { parseXUrl, xUrlParts } from "../engine/xUrl";
 import type { Card, CardKind, Frame, ImageContent, Point } from "../types";
 import type { useBoardState } from "../useBoardState";
@@ -366,6 +367,27 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
 
   // Global paste: selection, media, Mermaid, X post, HTML/SVG snippet, diff, Markdown.
   useEffect(() => {
+    let active = true;
+    async function pasteTldr(copy: string) {
+      try {
+        const { importRecords } = await import("../engine/tldrImport");
+        const state = stateRef.current;
+        if (!active || readonlyRef.current || !state.loaded) return;
+        const board = state.present();
+        const { next, warnings } = importRecords(board, clipboardRecords(copy), newId("tldr"), viewCenter());
+        const ink = next.ink.slice(board.ink.length);
+        const frames = next.frames.slice(board.frames.length);
+        const frame = frames.length === 1 && ink.every((s) => s.parentId === frames[0]!.id) ? frames[0]!.id : null;
+        state.commitBoard(next);
+        setEngaged(null);
+        restoreSelectionSnapshot({
+          ink: new Set(frame ? [] : ink.map((s) => s.id)), frame, cards: new Set(), notes: new Set(), edge: null,
+        });
+        if (warnings.length) showToast(warnings.join(". "));
+      } catch (error) {
+        showToast(error instanceof Error && !(error instanceof SyntaxError) ? error.message : "Invalid tldraw selection");
+      }
+    }
     const onPaste = (event: ClipboardEvent): void => {
       if (event.defaultPrevented || isEditableTarget(event.composedPath()[0] ?? event.target) || readonlyRef.current) return;
       const token = event.clipboardData?.getData("application/x-draugh");
@@ -373,6 +395,14 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
       if (selection) {
         event.preventDefault();
         void selection.then(pasteSelection);
+        return;
+      }
+      const html = event.clipboardData?.getData("text/html") ?? "";
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      const copy = isTldrCopy(html) ? html : isTldrCopy(text) ? text : null;
+      if (copy) {
+        event.preventDefault();
+        void pasteTldr(copy);
         return;
       }
       const images = imageFiles(event.clipboardData?.files);
@@ -383,7 +413,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
         for (const video of videos) void insertVideo(video.file, video.mimeType);
         return;
       }
-      const text = event.clipboardData?.getData("text/plain") ?? "";
       const source = pastedMermaid(text);
       if (source) {
         event.preventDefault();
@@ -412,8 +441,11 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
       }
     };
     window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [ingestXUrl, insertImage, insertVideo, pasteSelection, placeDiagram, placeDocCard, placeMermaidCard, placeTextCard, readonlyRef, showToast]);
+    return () => {
+      active = false;
+      window.removeEventListener("paste", onPaste);
+    };
+  }, [ingestXUrl, insertImage, insertVideo, pasteSelection, placeDiagram, placeDocCard, placeMermaidCard, placeTextCard, readonlyRef, restoreSelectionSnapshot, setEngaged, showToast, stateRef, viewCenter]);
 
   /** Persists a card → card lineage edge; the server keys edges by their target card. */
   const connectCards = useCallback(
