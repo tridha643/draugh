@@ -92,7 +92,6 @@ export function parsePropView(v: unknown) {
     return undefined;
   const entries = Object.entries(v.props);
   if (
-    !entries.length ||
     entries.length > 16 ||
     !entries.every(([k, x]) => safeKey(k) && (finite(x) || shortText(x) || typeof x === "boolean"))
   )

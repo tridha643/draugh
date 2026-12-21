@@ -397,8 +397,8 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       const present = stateRef.current.present();
       const mark = findNote(present.marks, id);
       if (!mark) return false;
-      const cardTitle = present.cards.find((card) => card.id === mark.cardId)?.title ?? null;
-      const copied = await writeClipboard(agentPasteBlock(mark, cardTitle));
+      const card = present.cards.find((card) => card.id === mark.cardId);
+      const copied = await writeClipboard(agentPasteBlock(mark, card?.title ?? null, card?.rev));
       showToast(copied ? "Copied — paste it to your agent" : "Couldn’t copy to clipboard");
       return copied;
     },

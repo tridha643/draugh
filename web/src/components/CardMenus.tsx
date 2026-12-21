@@ -112,7 +112,7 @@ interface RevisionMenuProps {
   readonly client: DeskClient;
   /** SHA of the earlier revision the card is showing, or null for the latest. */
   readonly previewSha: string | null;
-  readonly onPreview: (sha: string | null) => void;
+  readonly onPreview: (revision: Revision | null) => void;
 }
 
 /** `v3 ▾` on a card with history: lists `vN … v1` and previews the picked one in place. */
@@ -134,7 +134,7 @@ export const RevisionMenu = memo(function RevisionMenu({ card, client, previewSh
   const shown = revs.find((r) => r.sha === previewSha);
   const pick = (rev: Revision): void => {
     close();
-    onPreview(rev === latest ? null : rev.sha);
+    onPreview(rev === latest ? null : rev);
   };
   return (
     <span ref={ref} className="card-menu card-menu--rev" data-open={open || undefined}>

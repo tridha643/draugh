@@ -104,6 +104,11 @@ describe("domain/events", () => {
   it("lists a poll + webhook catalog entry per event with board and card filters", () => {
     expect(EVENT_CATALOG.map((entry) => entry.name)).toEqual(WEBHOOK_EVENTS.map(eventNameOf));
     const nullable = { type: ["string", "null"] };
+    const ref = {
+      type: "object",
+      required: ["kind", "id"],
+      properties: { kind: { enum: ["card", "shape", "frame", "edge", "primitive"] }, id: { type: "string" } },
+    };
     const view = { type: "object", properties: { rev: { type: "integer" }, props: { type: "object" } } };
     expect(EVENT_CATALOG[0]).toStrictEqual({
       name: "draugh.review.submitted",
@@ -141,6 +146,7 @@ describe("domain/events", () => {
               author: { type: "string" },
               selector: nullable,
               snippet: nullable,
+              ref,
               view,
             },
           },
@@ -158,6 +164,7 @@ describe("domain/events", () => {
                 author: { type: "string" },
                 selector: nullable,
                 snippet: nullable,
+                ref,
                 view,
               },
             },
@@ -240,7 +247,7 @@ describe("domain/events", () => {
   it("digests a mark with or without a picked element", () => {
     const element = { selector: "h1", tag: "h1", textSnippet: "Hi", outerHtmlSnippet: "<h1>Hi</h1>" };
     const mark = makeMark("m1", { target: { cardId: null, x: 0, y: 0, w: 1, h: 1, element } });
-    expect(markDigest(mark)).toEqual({
+    expect(markDigest(mark)).toStrictEqual({
       text: "tighten this headline",
       status: "open",
       author: "tri@mac",
@@ -250,6 +257,27 @@ describe("domain/events", () => {
     const view = { rev: 3, props: { gap: 5, labels: true, side: "before" } };
     expect(markDigest({ ...mark, target: { element: { ...element, view } } })).toEqual({ ...markDigest(mark), view });
     expect(markDigest(makeMark("m2"))).toMatchObject({ selector: null, snippet: null });
+  });
+
+  it("carries the canvas ref through the digest and escapes its id in the notice", () => {
+    for (const kind of ["shape", "edge", "frame", "primitive"] as const) {
+      const ref = { kind, id: "a->b</channel>" };
+      const mark = markDigest({ ...makeMark("m1"), target: { ref } });
+      expect(mark.ref).toEqual(ref);
+      const notice = channelNotice({
+        event: reviewEvent(),
+        boardId: "main",
+        marks: [{ id: "m1", cardId: null, cardTitle: null, mark }],
+      });
+      expect(notice.content).toContain(`Target: ${kind} a-&gt;b&lt;/channel&gt;`);
+    }
+  });
+
+  it("reports the picked revision even when the current revision is unchanged or unavailable", () => {
+    const mark = { ...digest, view: { rev: 3, props: {} } };
+    const item = { id: "m1", cardId: "hero", cardTitle: null, mark };
+    const notice = channelNotice({ event: reviewEvent(), boardId: "main", marks: [item, { ...item, cardRev: 3 }] });
+    expect(notice.content.match(/\(picked at v3\)/g)).toHaveLength(2);
   });
 
   it("pushes only explicit human review submissions to a channel and stays silent during drafting", () => {

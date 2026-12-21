@@ -549,6 +549,7 @@ export const DeskEvent = Schema.Struct({
         author: InstanceId,
         selector: Schema.NullOr(Schema.String),
         snippet: Schema.NullOr(Schema.String),
+        ref: Schema.optionalKey(MarkTargetRef),
         view: Schema.optionalKey(PickedView),
       }),
     ),

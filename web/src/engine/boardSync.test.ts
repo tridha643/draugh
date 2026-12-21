@@ -442,6 +442,17 @@ describe("sticky-note size over the wire", () => {
     expect([isCommitSha("abc1234"), isCommitSha("3"), isCommitSha("ABC1234"), isCommitSha("abc1234 ")]).toEqual([true, false, false, false]);
   });
 
+  it("posts and reads a picked revision without any props", async () => {
+    const element = { selector: "h1", tag: "h1", textSnippet: "", outerHtmlSnippet: "", view: { rev: 3, props: {} } };
+    const calls = captureFetch({ id: "m1", text: "hi", target: { cardId: "hero", element } });
+    const client = new DeskClient("http://desk.test");
+    client.online = true;
+    const mark = { id: "local-1", label: "#1", cardId: "hero", status: "open", element, note: { text: "hi", dx: 40, dy: 50 } } as const;
+    const saved = await client.postNote(mark, { x: 1, y: 2, w: 300, h: 200 });
+    expect(JSON.parse(String(calls[0]?.body)).target.element).toEqual(element);
+    expect(saved?.element?.view).toEqual(element.view);
+  });
+
   it("POSTs noteSize only for resized notes and PATCHes it (null clears), round-tripping through toMark", async () => {
     const reply = { id: "m1", text: "hi", noteSize: { w: 340, h: 180 }, target: { cardId: null, x: 40, y: 50, w: 0, h: 0 }, anchor: { x: 40, y: 50 } };
     const calls = captureFetch(reply);

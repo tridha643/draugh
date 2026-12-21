@@ -4,7 +4,7 @@ import type { CardProps, PropValues } from "../engine/cardProps";
 import { memo, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { paletteTarget } from "../host";
 import { isTrustedBridgeEvent, moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
-import { cardPngUrl, cardSandboxOrigin, sandboxUrl, type DeskClient } from "../engine/boardSync";
+import { cardPngUrl, cardSandboxOrigin, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
 import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
 import { isOverflowing } from "../engine/sizing";
@@ -129,7 +129,7 @@ interface FrameHandlers {
   readonly onHeight: (h: number) => void;
   readonly onScrollState: (top: number, max: number) => void;
   readonly onAnchorRects: (scrollTop: number, rects: Readonly<Record<string, AnchorRect | null>>) => void;
-  readonly onPicked: (picked: PickedElement) => void;
+  readonly onPicked: (picked: PickedElement, switching: boolean) => void;
   readonly onInspectCancel: () => void;
   /** Escape pressed inside the live document. */
   readonly onEscape: () => void;
@@ -140,6 +140,9 @@ interface FrameHandlers {
 function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, handlers: FrameHandlers) {
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const liveRev = useRef<number | null>(null);
+  const restoreTop = useRef(0);
+  const switching = useRef(false);
   const expectedOriginRef = useRef(cardSandboxOrigin(card));
   expectedOriginRef.current = cardSandboxOrigin(card);
   const handlersRef = useRef(handlers);
@@ -163,7 +166,17 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     // A palette switch or watched-anchor list posted while the frame was loading is lost; re-send on every load.
     frame.addEventListener("load", () => {
       // Appending the frame loads `about:blank` before the source effect runs; only the card's own document counts.
-      if (frame.hasAttribute("src") || frame.hasAttribute("srcdoc")) reveal();
+      if (frameRef.current !== frame) return;
+      switching.current = false;
+      reveal();
+      const top = restoreTop.current;
+      restoreTop.current = 0;
+      if (top > 0) {
+        // A new document starts at zero. The bridge reports the actual offset if the new page is shorter.
+        const max = scrollStates.get(card.id)?.max ?? 0;
+        handlersRef.current.onScrollState(Math.min(top, max), max);
+        frame.contentWindow?.postMessage({ type: "desk:scroll", dy: top }, "*");
+      }
       frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*");
       const watched = watchedAnchorsByCard.get(card.id);
       if (watched && watched.length > 0) frame.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watched }, "*");
@@ -183,7 +196,7 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
         }
       } else if (msg?.kind === "anchor-rects") handlersRef.current.onAnchorRects(msg.scrollTop, msg.rects);
       else if (msg?.kind === "props-ready") handlersRef.current.onProps(msg.declaration, msg.spec);
-      else if (msg?.kind === "picked") handlersRef.current.onPicked(msg);
+      else if (msg?.kind === "picked") handlersRef.current.onPicked(msg, switching.current);
       else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
       else if (msg?.kind === "escape") handlersRef.current.onEscape();
       else if (msg?.kind === "prompt") handlersRef.current.onPrompt(msg.text);
@@ -203,6 +216,8 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
       previewingCards.delete(card.id);
       frame.remove();
       frameRef.current = null;
+      liveRev.current = null;
+      restoreTop.current = 0;
     };
   }, [card.id, hydrated]);
 
@@ -217,6 +232,19 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
+    // A pick queued by the outgoing document cannot be attributed to the incoming revision.
+    switching.current = frame.hasAttribute("src") || frame.hasAttribute("srcdoc");
+    const previous = liveRev.current;
+    liveRev.current = previewSha === null ? card.rev : null;
+    // Keep the original offset across overlapping writes, even if a loading document reports zero.
+    if (previous !== null && liveRev.current !== null && previous !== card.rev) {
+      restoreTop.current ||= currentCardScrollTop(card.id);
+    } else {
+      restoreTop.current = 0;
+      if (switching.current) {
+        handlersRef.current.onScrollState(0, scrollStates.get(card.id)?.max ?? 0);
+      }
+    }
     if (previewSha === null) previewingCards.delete(card.id);
     else previewingCards.add(card.id);
     const source = frameSource(latestCardRef.current, livePalette(), previewSha);
@@ -288,8 +316,9 @@ export const ArtifactCard = memo(function ArtifactCard({
   const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(key));
   const [atBottom, setAtBottom] = useState(false);
   // Keyed by `rev`, so a new revision arriving mid-preview shows the latest again without an effect.
-  const [preview, setPreview] = useState<{ readonly rev: number; readonly sha: string } | null>(null);
-  const previewSha = preview?.rev === card.rev ? preview.sha : null;
+  const [preview, setPreview] = useState<{ rev: number; revision: Revision } | null>(null);
+  const past = preview?.rev === card.rev ? preview.revision : null;
+  const previewSha = past?.sha ?? null;
   const [manifest, setManifest] = useState<{ rev: number; declaration: string; spec: CardProps } | null>(null);
   const props = manifest?.rev === card.rev && previewSha === null ? manifest : null;
   const { hostRef, frameRef } = useLiveFrame(card, previewSha, hydrated, {
@@ -315,10 +344,13 @@ export const ArtifactCard = memo(function ArtifactCard({
       anchorRectsByCard.set(card.id, rects);
       onAnchorLayout?.(card.id, { scrollTop, rects });
     },
-    onPicked: (picked) => {
-      const values = props && (drafts.get(card.id)?.values ?? props.spec.values);
-      const view = values ? { rev: card.rev, props: values } : undefined;
-      onPicked(card.id, view ? { ...picked, element: { ...picked.element, view } } : picked);
+    onPicked: (picked, switching) => {
+      const rev = past ? past.rev : card.rev;
+      if (switching || !rev) return onPicked(card.id, picked);
+      const draft = drafts.get(card.id);
+      const values = props && draft?.rev === rev ? draft.values : props?.spec.values ?? {};
+      const view = { rev, props: values };
+      onPicked(card.id, { ...picked, element: { ...picked.element, view } });
     },
     onInspectCancel: () => onInspect(null),
     onEscape: () => onEscape(card.id),
@@ -387,7 +419,7 @@ export const ArtifactCard = memo(function ArtifactCard({
             {card.rev <= 1 && <span className="card-rev">v{card.rev}</span>}
           </span>
           {card.rev > 1 && (
-            <RevisionMenu card={card} client={client} previewSha={previewSha} onPreview={(sha) => setPreview(sha === null ? null : { rev: card.rev, sha })} />
+            <RevisionMenu card={card} client={client} previewSha={previewSha} onPreview={(revision) => setPreview(revision && { rev: card.rev, revision })} />
           )}
         </span>
         <span className="card-tools">
