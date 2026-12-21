@@ -19,7 +19,7 @@ import {
 import { EventBusLayer } from "./adapters/events/bus.ts";
 import { XHydratorLayer } from "./adapters/fxtwitter/client.ts";
 import type { Sql } from "postgres";
-import { connectDatabase } from "./adapters/kyber/database.ts";
+import { connectDatabase, connectWatchDatabase } from "./adapters/kyber/database.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { BoardStoreLayer } from "./adapters/kyber/store.ts";
 import { WorkspaceStoreLayer } from "./adapters/kyber/workspace.ts";
@@ -210,12 +210,12 @@ type DeskServices =
   | DeskWorkspace;
 type DeskRuntime = ManagedRuntime.ManagedRuntime<DeskServices, InternalError>;
 
-const buildDeskLayer = (sql: Sql, env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx["held"]) =>
+const buildDeskLayer = (sql: Sql, watchSql: Sql, env: DeskEnv, fetchImpl: typeof fetch, held: RuntimeCtx["held"]) =>
   Layer.effect(DeskWorkspace, makeWorkspaceHandlers({ getHeldConnections: () => held.count() })).pipe(
-    Layer.provideMerge(buildPortsLayer(sql, env, fetchImpl)),
+    Layer.provideMerge(buildPortsLayer(sql, watchSql, env, fetchImpl)),
   );
 
-const buildPortsLayer = (sql: Sql, env: DeskEnv, fetchImpl: typeof fetch) => {
+const buildPortsLayer = (sql: Sql, watchSql: Sql, env: DeskEnv, fetchImpl: typeof fetch) => {
   const blockedWebhookPorts = new Set([env.port, env.sandboxPort]);
   const assetsDir = join(env.boardDir, "assets");
   return Layer.mergeAll(
@@ -229,7 +229,7 @@ const buildPortsLayer = (sql: Sql, env: DeskEnv, fetchImpl: typeof fetch) => {
     }),
     XHydratorLayer({ fetchImpl }),
     EventBusLayer({
-      eventLog: eventLog(sql, env.boardDir),
+      eventLog: eventLog(sql, env.boardDir, watchSql),
       boardDir: env.boardDir,
       fetchImpl,
       allowedWebhookHosts: env.webhookAllowedHosts,
@@ -242,6 +242,7 @@ const buildPortsLayer = (sql: Sql, env: DeskEnv, fetchImpl: typeof fetch) => {
     }),
     WorkspaceStoreLayer({
       sql,
+      watchSql,
       boardDir: env.boardDir,
       fetchImpl,
       allowedWebhookHosts: env.webhookAllowedHosts,
@@ -867,13 +868,15 @@ const withRuntime =
   (command: (ctx: RuntimeCtx) => Promise<number>) =>
   async (ctx: LocalCtx): Promise<number> => {
     const held = { count: () => 0 };
-    const sql = await connectDatabase(ctx.io.env["DESK_DATABASE_URL"]);
-    const runtime = ManagedRuntime.make(buildDeskLayer(sql, ctx.env, ctx.io.fetchImpl, held));
+    const url = ctx.io.env["DESK_DATABASE_URL"];
+    const sql = await connectDatabase(url);
+    const watchSql = connectWatchDatabase(url);
+    const runtime = ManagedRuntime.make(buildDeskLayer(sql, watchSql, ctx.env, ctx.io.fetchImpl, held));
     try {
       const workspace = await runtime.runPromise(Effect.service(DeskWorkspace));
       return await command({ ...ctx, runtime, workspace, handlers: workspace.main, held });
     } finally {
-      await runtime.dispose().finally(() => sql.end());
+      await runtime.dispose().finally(() => sql.end().finally(() => watchSql.end()));
     }
   };
 
