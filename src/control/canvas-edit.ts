@@ -42,15 +42,19 @@ export const withIds = <T extends { readonly id?: string }>(
   });
 };
 
-const requireIds = (
+/** Index only requested ids. Validate the whole batch before applying patches in request order. */
+const patchTargets = <P extends { readonly id: string }>(
   current: ReadonlyArray<{ readonly id: string }>,
-  ids: ReadonlyArray<string>,
+  patches: ReadonlyArray<P>,
   noun: string,
-): Effect.Effect<void, NotFoundError> => {
-  const known = new Set(current.map((c) => c.id));
-  const missing = ids.filter((id) => !known.has(id));
+) => {
+  const positions = new Map<string, number[]>();
+  for (const patch of patches) positions.set(patch.id, []);
+  current.forEach(({ id }, index) => positions.get(id)?.push(index));
+  const targets = patches.map((patch) => ({ patch, indices: positions.get(patch.id) ?? [] }));
+  const missing = targets.filter((t) => t.indices.length === 0).map((t) => t.patch.id);
   return missing.length === 0
-    ? Effect.void
+    ? Effect.succeed(targets)
     : Effect.fail(new NotFoundError({ message: `${noun} ${missing.join(", ")} not found` }));
 };
 
@@ -89,17 +93,14 @@ export const editFrames = Effect.fn(function* (current: ReadonlyArray<CanvasFram
     current,
     inputs.map(({ input, id }) => ({ ...input, id })),
   );
-  const patches = req.patchFrames ?? [];
-  yield* requireIds(
-    upserted,
-    patches.map((p) => p.id),
-    "frame",
-  );
-  const patched = patches.reduce(
-    (frames, patch) => frames.map((f) => (f.id === patch.id ? patchFrame(f, patch) : f)),
-    upserted,
-  );
-  return without(patched, req.deleteFrameIds);
+  const targets = yield* patchTargets(upserted, req.patchFrames ?? [], "frame");
+  for (const { patch, indices } of targets) {
+    for (const index of indices) {
+      const frame = upserted[index];
+      if (frame) upserted[index] = patchFrame(frame, patch);
+    }
+  }
+  return without(upserted, req.deleteFrameIds);
 });
 
 type Family = "stroke" | "text" | "rough";
@@ -212,20 +213,16 @@ export const editShapes = Effect.fn(function* (
   caller: Caller,
 ) {
   const inputs = withIds<CanvasShapeInput>(req.upsertShapes ?? [], current, "sh-");
-  let shapes = upsertById(
+  const shapes = upsertById(
     current,
     inputs.map(({ input, id }) => toShape(input, id, caller)),
   );
-  const patches = req.patchShapes ?? [];
-  yield* requireIds(
-    shapes,
-    patches.map((p) => p.id),
-    "shape",
-  );
-  for (const patch of patches) {
-    shapes = yield* Effect.forEach(shapes, (s) =>
-      s.id === patch.id ? patchShape(s, patch, caller) : Effect.succeed(s),
-    );
+  const targets = yield* patchTargets(shapes, req.patchShapes ?? [], "shape");
+  for (const { patch, indices } of targets) {
+    for (const index of indices) {
+      const shape = shapes[index];
+      if (shape) shapes[index] = yield* patchShape(shape, patch, caller);
+    }
   }
   return without(shapes, req.deleteShapeIds);
 });

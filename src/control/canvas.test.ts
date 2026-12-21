@@ -420,6 +420,29 @@ describe("control/canvas mutateCanvas", () => {
     ]);
   });
 
+  it("applies repeated patches in request order and keeps unpatched items in place", async () => {
+    const frames = [{ id: "f", name: "Frame", x: 500, y: 500, w: 300, h: 300 }];
+    const shapes = [rect("one", 0, 0, 5, 5), rect("two", 10, 10, 20, 20)];
+    const { run } = harness({ canvasShapes: shapes, canvasFrames: frames });
+    const out = await run(
+      mutateCanvas(
+        {
+          patchShapes: [
+            { id: "two", x1: 12 },
+            { id: "two", dx: 3 },
+          ],
+          patchFrames: [
+            { id: "f", x: 510 },
+            { id: "f", dx: 5 },
+          ],
+        },
+        humanCaller,
+      ),
+    );
+    expect(out.ink).toEqual([shapes[0], rect("two", 15, 10, 23, 20)]);
+    expect(out.frames).toEqual([{ ...frames[0], x: 515 }]);
+  });
+
   it("translates every shape kind, carrying curves", async () => {
     const shapes: CanvasShape[] = [
       { id: "s", seed: 1, kind: "stroke", points: [[1, 2, 0.5]], size: 4 },
