@@ -243,6 +243,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     onTestFinished(() => h.sqlStorage.close());
     const save = (fields) => h.req("/v1/cards/plan", { method: "PUT", headers: { "idempotency-key": "plan" }, body: JSON.stringify(fields) });
     assert.equal((await save({})).status, 200);
+    assert.equal((await save({ content: "" })).status, 200);
     assert.equal((await save({ title: "plan", baseVersion: null })).status, 200);
     assert.equal((await save({ title: "other" })).status, 409);
     assert.equal((await save({ baseVersion: "stale" })).status, 409);
@@ -296,7 +297,12 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       const history = () =>
         h.store.cardHistory("main", "plan").map(({ rev, sha }) => [rev, h.store.cardContentAt("main", "plan", sha)]);
       await save("one");
-      assert.equal((await save({ oldText: "one", newText: "two" })).status, 400);
+      const rejected = await save({ oldText: "one", newText: "two" });
+      assert.equal(rejected.status, 400);
+      assert.deepEqual((await rejected.json()).error, {
+        code: "bad_request",
+        message: "Cloudflare requires the full card body as a string",
+      });
       assert.equal(h.store.getBoardState("main").cards[0].content, "one");
       const targetSha = h.store.getBoardState("main").head;
       await save("two");
