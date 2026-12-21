@@ -15,7 +15,7 @@ import type { ArrowPrefs } from "../engine/arrowPrefs";
 import { MIN_FLING_SPEED, panBy, pinchCamera, screenToWorld } from "../engine/camera";
 import { createFrameBatch } from "../engine/frameBatch";
 import { moveToFrame } from "../engine/frameShortcut";
-import { cancelGesture, createDomJournal } from "../engine/gesture";
+import { cancelGesture, createDomJournal, penRest, type PenRest } from "../engine/gesture";
 import { bucketFill, eraseAt, normalizeRect } from "../engine/interaction";
 import type { NoteResizeEdge, TargetLookup } from "../engine/notes";
 import type { RigHandle } from "../engine/rigging";
@@ -39,6 +39,7 @@ import {
   FLING_STALE_MS,
   HOVER_INTENT_MS,
   isEditableTarget,
+  isShapeBigEnough,
   newId,
   NO_HITS,
   NO_NOTES,
@@ -206,6 +207,15 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     );
   };
 
+  const restRef = useRef<PenRest | null>(null);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHold = useCallback(() => {
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+    restRef.current = null;
+  }, []);
+  useEffect(() => cancelHold, [cancelHold]);
+
   const capturedPointerRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverPendingRef = useRef<string | null>(null);
@@ -269,6 +279,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
   };
 
   const beginGesture = (gesture: Gesture | null): void => {
+    cancelHold();
     if (gesture?.kind === "move") {
       shortcutBox.current = shortcutRef.current?.getBoundingClientRect() ?? null;
     }
@@ -485,6 +496,28 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     }
   };
 
+  const trackHold = (gesture: Extract<Gesture, { kind: "draw" }>, screen: Point): void => {
+    const rest = penRest(restRef.current, screen, gesture.points.length);
+    if (rest === restRef.current) return;
+    cancelHold();
+    gesture.snapped = undefined;
+    if (!rest) return;
+    restRef.current = rest;
+    holdTimer.current = setTimeout(() => {
+      holdTimer.current = null;
+      void import("../engine/shapeRecognizer").then(({ recognizeShape }) => {
+        // Moving, releasing, cancelling or switching gestures invalidates a pending import.
+        if (restRef.current !== rest) return;
+        const recognized = recognizeShape(gesture.points.slice(0, rest.samples));
+        if (!recognized) return;
+        const shape = { id: gesture.id, seed: gesture.seed, ...recognized };
+        if (!isShapeBigEnough(shape, cameraRef.current.z)) return;
+        gesture.snapped = shape;
+        activeInkRef.current?.setDraft(shape);
+      }, () => { /* Keep freehand ink if the optional recognizer can't load. */ });
+    }, 500);
+  };
+
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const gesture = gestureRef.current;
     if (!gesture) return updateIdleHover(event);
@@ -530,6 +563,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     const world = screenToWorld(cameraRef.current, screen);
     if (gesture.kind === "draw" && gesture.drawKind === "stroke") {
       gesture.points.push([world.x, world.y, event.pointerType === "pen" ? event.pressure : 0.5]);
+      if (!gesture.highlighter && !gesture.recognize) trackHold(gesture, screen);
     } else if (gesture.kind === "lasso") {
       gesture.points.push(world);
     } else if (gesture.kind === "erase") {

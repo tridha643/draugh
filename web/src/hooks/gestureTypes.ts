@@ -202,6 +202,7 @@ export type Gesture =
       fill: boolean;
       /** Draw-to-shape: snap the finished stroke to a rough primitive. */
       recognize: boolean;
+      snapped?: Extract<InkShape, { x1: number }>;
       highlighter?: boolean;
       /** Arrow tool: card the drag started on; releasing on another card connects them. */
       fromCard: string | null;
@@ -312,6 +313,7 @@ export function materializeDraw(
   gesture: Extract<Gesture, { kind: "draw" }>,
   prefs: ArrowPrefs,
 ): InkShape {
+  if (gesture.snapped) return gesture.snapped;
   if (gesture.drawKind === "stroke") {
     return {
       id: gesture.id,
