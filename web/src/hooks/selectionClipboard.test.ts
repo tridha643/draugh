@@ -155,3 +155,56 @@ it("shares only the last copy with another tab that presents its token", async (
   expect(remote?.cards).toEqual(source.cards);
   expect(remote?.ink).toEqual(source.ink);
 });
+
+it("pastes an editable tldraw selection in view as one edit, with fresh IDs and bindings", async () => {
+  const commitBoard = vi.fn();
+  const restoreSelectionSnapshot = vi.fn();
+  const showToast = vi.fn();
+  const readonlyRef = { current: false };
+  function Editor() {
+    useCardInsertions({
+      client: {}, readonlyRef, showToast,
+      stateRef: { current: { loaded: true, present: () => board, commitBoard } },
+      selectionState: { restoreSelectionSnapshot, setEngaged: vi.fn() },
+      cameraController: { viewCenter: () => ({ x: 400, y: 300 }) },
+    } as unknown as UseCardInsertionsOptions);
+    return null;
+  }
+  const shape = { type: "geo", id: "b", parentId: "outside", x: 0, y: 0,
+    props: { geo: "rectangle", w: 100, h: 80, text: "Keep </div> editable" } };
+  const data = new DataTransfer();
+  data.setData("text/plain", "https://x.com/user/status/100");
+  data.setData("text/html", `<meta charset="utf-8"><div data-tldraw>${JSON.stringify({
+    type: "application/tldraw", kind: "content", version: 2, data: {
+      shapes: [shape, { ...shape, id: "c", type: "arrow", props: { start: { x: 0, y: 0 }, end: { x: 100, y: 80 } } }],
+      bindings: [{ type: "arrow", fromId: "c", toId: "b", props: { terminal: "end", normalizedAnchor: { x: 1, y: 0.5 } } }],
+    },
+  })}</div>`);
+  const send = (target: EventTarget = window) =>
+    target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  const input = document.body.appendChild(document.createElement("input"));
+  const root = createRoot(document.createElement("div"));
+  try {
+    flushSync(() => root.render(createElement(Editor)));
+    expect(send(input)).toBe(true);
+    readonlyRef.current = true;
+    expect(send()).toBe(true);
+    readonlyRef.current = false;
+    expect(send()).toBe(false);
+    await vi.waitFor(() => expect(commitBoard).toHaveBeenCalledTimes(1));
+    const next: Board = commitBoard.mock.calls[0]![0];
+    expect(next.ink).toHaveLength(4);
+    const [box, arrow] = next.ink.slice(2);
+    expect(box).toMatchObject({ kind: "rect", label: "Keep </div> editable", x1: 350, y1: 260 });
+    expect(box!.id).not.toBe("b");
+    expect(arrow).toMatchObject({ endBinding: { targetId: box!.id } });
+    expect(restoreSelectionSnapshot).toHaveBeenCalledWith(expect.objectContaining({ ink: new Set([box!.id, arrow!.id]) }));
+    data.setData("text/html", "<div data-tldraw>bad</div>");
+    expect(send()).toBe(false);
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalled());
+    expect(commitBoard).toHaveBeenCalledTimes(1);
+  } finally {
+    flushSync(() => root.unmount());
+    input.remove();
+  }
+});

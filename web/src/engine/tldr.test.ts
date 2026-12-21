@@ -355,3 +355,41 @@ it("keeps custom text colors and grow-to-fit labels while honoring palette chang
   file.records.find((r: { type: string }) => r.type === "geo").props.labelColor = "orange";
   expect(importTldr(empty, JSON.stringify(file), "second").next.ink[0]).toMatchObject({ labelColor: "#e16919" });
 });
+
+it("keeps nested list markers, numbered starts, tasks, inline marks and scaled geometry weights", () => {
+  const paragraph = (text: string) => ({ type: "paragraph", content: [{ type: "text", text, marks: [{ type: "bold" }] }] });
+  const richText = { type: "doc", content: [
+    paragraph("Title"),
+    { type: "bulletList", content: [
+      { type: "listItem", content: [paragraph("First"), { type: "orderedList", attrs: { start: 3 }, content: [
+        { type: "listItem", content: [paragraph("Third")] },
+        { type: "listItem", content: [paragraph("Fourth")] },
+      ] }] },
+      { type: "listItem", content: [paragraph("Next")] },
+    ] },
+    { type: "taskList", content: [
+      { type: "taskItem", attrs: { checked: true }, content: [paragraph("Done")] },
+      { type: "taskItem", content: [paragraph("Later")] },
+    ] },
+  ] };
+  const source = file(
+    { ...record, props: { ...record.props, richText, scale: 2.5 } },
+    { ...record, id: "line", type: "line", props: { scale: 0.5, points: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } } } },
+    { ...record, id: "arrow", type: "arrow", props: { scale: 2, start: { x: 1, y: 1 }, end: { x: 20, y: 30 } } },
+    { ...record, id: "custom", meta: { draughStrokeWidth: 5 }, props: { ...record.props, scale: 3 } },
+  );
+  expect(importTldr(empty, source, "p").next.ink).toMatchObject([
+    { label: "Title\n• First\n  3. Third\n  4. Fourth\n• Next\n☑ Done\n☐ Later",
+      richText: expect.arrayContaining([{ text: "First", bold: true }]), strokeWidth: 10 },
+    { kind: "line", strokeWidth: 2 }, { kind: "arrow", strokeWidth: 8 }, { strokeWidth: 5 },
+  ]);
+});
+
+it("remaps legacy arrow terminals stored inline", () => {
+  const source = file(record, { ...record, type: "arrow", id: "arrow", props: {
+    start: { type: "binding", boundShapeId: record.id, normalizedAnchor: { x: 1, y: 0.5 } },
+    end: { type: "point", x: 160, y: 40 },
+  } });
+  const { next } = importTldr(empty, source, "copy");
+  expect(next.ink[1]).toMatchObject({ startBinding: { targetId: next.ink[0]!.id, anchor: "e" } });
+});
