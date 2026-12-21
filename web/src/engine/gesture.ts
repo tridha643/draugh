@@ -134,3 +134,16 @@ export function cancelGesture(kind: GestureKind, fx: GestureRevert): void {
   fx.clearOverlays();
   for (const step of CANCEL_STEPS[kind]) fx[step]();
 }
+
+/** Track a fixed screen-space rest point so small samples can't accumulate into a slow drag. */
+export interface PenRest {
+  readonly x: number;
+  readonly y: number;
+  readonly samples: number;
+}
+
+export function penRest(previous: PenRest | null, tip: { x: number; y: number }, samples: number): PenRest | null {
+  if (samples < 8) return null;
+  if (previous && Math.hypot(tip.x - previous.x, tip.y - previous.y) <= 3) return previous;
+  return { x: tip.x, y: tip.y, samples };
+}

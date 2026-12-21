@@ -63,6 +63,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   flushSync(() => root.unmount());
   vi.unstubAllGlobals();
 });
@@ -175,4 +176,77 @@ it("anchors a moved shape to the card's answer unless the move was undone first"
   move(60);
   await cardAnswers("p");
   await vi.waitFor(() => expect(server.ink).toEqual([expect.objectContaining({ sectionAnchor: expect.objectContaining({ selector: "p" }) })]));
+});
+
+function drawLine(tool = "p", samples = 8) {
+  vi.useFakeTimers();
+  press(tool);
+  point(".canvas", "pointerdown", 400, 400);
+  for (let i = 1; i < samples; i++) point(".canvas", "pointermove", 400 + i * 10, 400);
+}
+
+const preview = () => host.querySelector<SVGPathElement>(".layer--ink-draft > g:last-child path")?.style.display === "";
+
+it("previews a held pen stroke, commits on release and undoes the snap in one step", async () => {
+  drawLine();
+  await vi.advanceTimersByTimeAsync(400);
+  point(".canvas", "pointermove", 473, 400);
+  await vi.advanceTimersByTimeAsync(99);
+  expect(preview()).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.dynamicImportSettled();
+  expect(preview()).toBe(true);
+  expect(host.querySelector('[data-ink-kind="line"]')).toBeNull();
+  point(".canvas", "pointerup", 473, 400);
+  expect(preview()).toBe(false);
+  find('[data-ink-kind="line"]');
+  press("z", { metaKey: true });
+  expect(host.querySelector('[data-ink-kind="line"]')).toBeNull();
+  expect(host.querySelector('[data-ink-kind="stroke"]')).toBeNull();
+  press("z", { metaKey: true, shiftKey: true });
+  find('[data-ink-kind="line"]');
+});
+
+it("restores raw ink on movement, restarts the clock and discards a cancelled preview", async () => {
+  drawLine();
+  await vi.advanceTimersByTimeAsync(500);
+  await vi.dynamicImportSettled();
+  expect(preview()).toBe(true);
+  point(".canvas", "pointermove", 474, 400);
+  await vi.advanceTimersByTimeAsync(499);
+  expect(preview()).toBe(false);
+  expect(find(".layer--ink-draft > path").getAttribute("d")).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.dynamicImportSettled();
+  expect(preview()).toBe(true);
+  press("Escape");
+  expect(preview()).toBe(false);
+  point(".canvas", "pointerup", 474, 400);
+  expect(host.querySelectorAll("[data-ink-id]")).toHaveLength(1);
+});
+
+it.each([["p", 7, 600], ["p", 8, 499], ["m", 8, 600]] as const)(
+  "leaves %s with %i samples held for %i ms as freehand", async (tool, samples, ms) => {
+    drawLine(tool, samples);
+    await vi.advanceTimersByTimeAsync(ms);
+    await vi.dynamicImportSettled();
+    point(".canvas", "pointerup", 400 + (samples - 1) * 10, 400);
+    await vi.advanceTimersByTimeAsync(600);
+    await vi.dynamicImportSettled();
+    expect(preview()).toBe(false);
+    find('[data-ink-kind="stroke"]');
+  },
+);
+
+it("ignores a late recognizer after pointer cancellation even at the same next rest point", async () => {
+  drawLine();
+  vi.advanceTimersByTime(500);
+  point(".canvas", "pointercancel", 470, 400);
+  point(".canvas", "pointerdown", 400, 400);
+  for (let i = 1; i < 8; i++) point(".canvas", "pointermove", 400 + i * 10, 400);
+  await vi.dynamicImportSettled();
+  expect(preview()).toBe(false);
+  point(".canvas", "pointerup", 470, 400);
+  find('[data-ink-kind="stroke"]');
+  expect(host.querySelectorAll("[data-ink-id]")).toHaveLength(2);
 });

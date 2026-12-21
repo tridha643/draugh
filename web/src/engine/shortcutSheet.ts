@@ -30,7 +30,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     rows: [
       { label: "Select", keys: ["V", "1"] },
       { label: "Hand", keys: ["H"] },
-      { label: "Pen", keys: ["P", "7"] },
+      { label: "Pen (hold still to snap)", keys: ["P", "7"] },
       { label: "Highlighter", keys: ["M"] },
       { label: "Arrow", keys: ["A", "5"] },
       { label: "Line", keys: ["L", "6"] },
