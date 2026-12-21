@@ -234,14 +234,15 @@ export class DeskClient {
   ) {}
 
   /** Live board, or the realistic fallback when the Desk daemon is unreachable (standalone dev). */
-  async loadBoard(): Promise<{
+  async loadBoard(signal?: AbortSignal): Promise<{
     board: Board;
     palette: Palette | null;
     live: boolean;
     readonly: boolean;
   }> {
     try {
-      const raw = await this.json("/v1/board");
+      const raw = await this.json("/v1/board", { signal });
+      signal?.throwIfAborted();
       const { board, palette } = normalizeBoard(raw);
       this.online = true;
       this.readonly = this.readonly || (isObj(raw) && raw.readonly === true);

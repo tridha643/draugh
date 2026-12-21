@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToastStore } from "../engine/toasts";
 import { Toaster } from "./Toaster";
 
@@ -13,20 +13,34 @@ afterEach(() => {
     flushSync(() => root.unmount());
     el.remove();
   }
+  vi.useRealTimers();
 });
 
-function mount(store: ToastStore): HTMLElement {
+function mount(store: ToastStore, strict = false): HTMLElement {
   const el = document.createElement("div");
   document.body.appendChild(el);
   const root = createRoot(el);
   roots.push({ root, el });
-  flushSync(() => root.render(createElement(Toaster, { store })));
+  const toaster = createElement(Toaster, { store });
+  flushSync(() => root.render(strict ? createElement(StrictMode, null, toaster) : toaster));
   return el;
 }
 
 const live = (el: HTMLElement): string[] => [...el.querySelectorAll(".toast:not([data-leaving]) .toast__text")].map((t) => t.textContent ?? "");
 
 describe("Toaster", () => {
+  it("keeps a queued toast counting down through Strict Mode effect replay", () => {
+    vi.useFakeTimers();
+    const store = new ToastStore(() => Date.now());
+    const expire = vi.fn();
+    store.show({ text: "Saved", ms: 1000, onExpire: expire });
+    const el = mount(store, true);
+    expect(live(el)).toEqual(["Saved"]);
+    flushSync(() => vi.advanceTimersByTime(1000));
+    expect(expire).toHaveBeenCalledTimes(1);
+    expect(live(el)).toEqual([]);
+  });
+
   it("stacks a status toast under an Undo toast instead of replacing it", () => {
     const store = new ToastStore(() => 0);
     const el = mount(store);
