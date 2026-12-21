@@ -14,6 +14,7 @@ import {
   recordRemoteBoardDiff,
   recordRemoteRefresh,
   removeCards,
+  needsFullRebase,
   sameCanvas,
   type DeskEvent,
   type FocusTarget,
@@ -400,7 +401,7 @@ export function useBoardState(
   /** Cards deleted moments ago: off every snapshot and hidden from server merges until the undo window closes. */
   const stashRef = useRef<CardStash | null>(null);
 
-  /** Eagerly materialize and transform every snapshot (for layout-dependent autofit and card-delete stash ops). */
+  /** Layout-dependent changes need each snapshot's position before applying the update. */
   const applyRemoteAll = useCallback((fn: (b: Board) => Board) => {
     const stash = stashRef.current;
     const settle = (b: Board): Board => resolveBindingsFrom(b, detachOrphanNotes(b, hideStash(fn(b), stash)));
@@ -408,23 +409,27 @@ export function useBoardState(
     if (draftRef.current) setDraft(settle(draftRef.current));
   }, [setDraft, setHistory]);
 
-  /** Apply a remote board change to `present` (and `draft`) in O(1), recording a pure-data diff for dormant history. */
-  const applyRemoteLive = useCallback((fn: (b: Board) => Board) => {
+  /** Record remote changes once and reconcile dormant snapshots when undo or redo activates them. */
+  const applyRemoteLive = useCallback((fn: (b: Board) => Board, pendingNotes = EMPTY_IDS, ev?: DeskEvent) => {
     const h = historyRef.current;
     const stash = stashRef.current;
     const merged = hideStash(fn(h.present), stash);
+    if (needsFullRebase(h.present, merged, ev, draggingRef.current)) {
+      applyRemoteAll(fn);
+      return;
+    }
     const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
     const hasDormant = h.past.length > 0 || h.future.length > 0;
     const nextVersion = hasDormant ? h.version + 1 : h.version;
     const nextRemote = hasDormant
-      ? recordRemoteBoardDiff(h.remote, nextVersion, h.present, merged, EMPTY_IDS)
+      ? recordRemoteBoardDiff(h.remote, nextVersion, h.present, merged, pendingNotes)
       : h.remote;
     setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
     if (draftRef.current) {
       const d = draftRef.current;
       setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, hideStash(fn(d), stash))));
     }
-  }, [setDraft, setHistory]);
+  }, [applyRemoteAll, setDraft, setHistory]);
 
   /** Debounced auto-fit PATCHes: the newest height each card still owes the server, and its pending timer. */
   const autoFitOwedRef = useRef(new Map<string, number>());
@@ -498,10 +503,10 @@ export function useBoardState(
   const deleteCards = useCallback((ids: ReadonlySet<string>) => {
     if (ids.size === 0) return;
     const before = historyRef.current.present;
-    applyRemoteLive((b) => removeCards(b, ids));
+    applyRemoteAll((b) => removeCards(b, ids));
     syncChangedNotes(before, historyRef.current.present);
     for (const id of ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
-  }, [applyRemoteLive, client, syncChangedNotes]);
+  }, [applyRemoteAll, client, syncChangedNotes]);
 
   /** Sends the held `DELETE /v1/cards/:id` calls now; after this the delete can no longer be undone. */
   const flushCardDeletes = useCallback(() => {
@@ -612,18 +617,22 @@ export function useBoardState(
           mergeServerBoard(h.present, result.board, dragging, keepCanvas ? "local" : "server", pendingNotes),
           stash,
         );
-        const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
-        const hasDormant = h.past.length > 0 || h.future.length > 0;
-        const nextVersion = hasDormant ? h.version + 1 : h.version;
-        const nextRemote = hasDormant
-          ? recordRemoteRefresh(h.remote, nextVersion, h.present, synced, result.board, merged, keepCanvas, pendingNotes)
-          : h.remote;
         if (!keepCanvas) syncedCanvasRef.current = result.board;
-        setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
-        if (draftRef.current) {
-          const d = draftRef.current;
-          const refresh = boardRefresh(h.present, synced, result.board, keepCanvas, dragging, pendingNotes);
-          setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, hideStash(refresh(d), stash))));
+        if (needsFullRebase(h.present, merged)) {
+          applyRemoteAll(boardRefresh(h.present, synced, result.board, keepCanvas, dragging, pendingNotes));
+        } else {
+          const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
+          const hasDormant = h.past.length > 0 || h.future.length > 0;
+          const nextVersion = hasDormant ? h.version + 1 : h.version;
+          const nextRemote = hasDormant
+            ? recordRemoteRefresh(h.remote, nextVersion, h.present, synced, result.board, merged, keepCanvas, pendingNotes)
+            : h.remote;
+          setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
+          if (draftRef.current) {
+            const d = draftRef.current;
+            const refresh = boardRefresh(h.present, synced, result.board, keepCanvas, dragging, pendingNotes);
+            setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, hideStash(refresh(d), stash))));
+          }
         }
         readMissedCanvas();
         if (result.palette) {
@@ -639,7 +648,7 @@ export function useBoardState(
     } finally {
       refreshInflightRef.current = false;
     }
-  }, [canvasBusy, client, glow, pendingNoteIds, readMissedCanvas, setDraft, setHistory]);
+  }, [applyRemoteAll, canvasBusy, client, glow, pendingNoteIds, readMissedCanvas, setDraft, setHistory]);
 
   useEffect(() => {
     const timers = glowTimersRef.current;
@@ -684,22 +693,12 @@ export function useBoardState(
       return;
     }
     const pendingNotes = pendingNoteIds();
-    const stash = stashRef.current;
-    const merged = hideStash(keepLocalNotes(h.present, applied, pendingNotes), stash);
-    const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
-    const hasDormant = h.past.length > 0 || h.future.length > 0;
-    const nextVersion = hasDormant ? h.version + 1 : h.version;
-    const nextRemote = hasDormant
-      ? recordRemoteBoardDiff(h.remote, nextVersion, h.present, merged, pendingNotes)
-      : h.remote;
-    setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
-    if (draftRef.current) {
-      const d = draftRef.current;
-      const dApplied = applyEvent(d, ev, dragging) ?? d;
-      const dMerged = hideStash(keepLocalNotes(d, dApplied, pendingNotes), stash);
-      setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, dMerged)));
-    }
-  }, [glow, pendingNoteIds, refreshRemote, setDraft, setHistory]);
+    applyRemoteLive(
+      (b) => keepLocalNotes(b, b === h.present ? applied : applyEvent(b, ev, dragging) ?? b, pendingNotes),
+      pendingNotes,
+      ev,
+    );
+  }, [applyRemoteLive, glow, pendingNoteIds, refreshRemote]);
 
   const onReconnect = useCallback(() => {
     // A note whose create failed while the link was down is still local; creates are never replayed, so send it now.

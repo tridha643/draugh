@@ -25,6 +25,7 @@ export {
   EMPTY_REMOTE_REBASE,
   isAgentEvent,
   mergeServerBoard,
+  needsFullRebase,
   reconcileBoard,
   recordRemoteBoardDiff,
   recordRemoteRefresh,

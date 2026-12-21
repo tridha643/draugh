@@ -5,6 +5,7 @@ import {
   boardRefresh,
   EMPTY_REMOTE_REBASE,
   mergeServerBoard,
+  needsFullRebase,
   reconcileBoard,
   recordRemoteBoardDiff,
   recordRemoteRefresh,
@@ -17,6 +18,7 @@ import {
   createVersionedHistory,
   moveCards,
   rebase,
+  rebaseVersioned,
   redo,
   replacePresent,
   stepVersioned,
@@ -308,7 +310,7 @@ type MixedOp =
   | { readonly op: "draw"; readonly id: string }
   | { readonly op: "erase"; readonly id: string }
   | { readonly op: "remoteWrite"; readonly id: string }
-  | { readonly op: "remoteMove"; readonly id: string; readonly x: number }
+  | { readonly op: "remoteMove"; readonly id: string; readonly x: number; readonly partial: boolean }
   | { readonly op: "remoteDelete"; readonly id: string }
   | { readonly op: "remoteRefresh"; readonly addInk: string | null }
   | { readonly op: "undo" }
@@ -331,7 +333,7 @@ const mixedOp = (rng: Rng): MixedOp => {
   if (op === "undo" || op === "redo") return { op };
   if (op === "move") return { op, id: pick(rng, IDS), dx: rng.int(1, 20) };
   if (op === "draw" || op === "erase") return { op, id: `local-s-${rng.int(1, 3)}` };
-  if (op === "remoteMove") return { op, id: pick(rng, IDS), x: rng.int(0, 4) * 50 };
+  if (op === "remoteMove") return { op, id: pick(rng, IDS), x: rng.int(0, 4) * 50, partial: rng.int(0, 1) === 0 };
   if (op === "remoteRefresh") return { op, addInk: rng.int(0, 1) === 0 ? null : `agent-s-${rng.int(1, 2)}` };
   return { op, id: pick(rng, IDS) };
 };
@@ -383,20 +385,8 @@ describe("invariant: versioned dormant history matches eager rebase across live 
         expect(actual.edges).toEqual(expected.edges);
         expect(actual.primitives ?? []).toEqual(expected.primitives ?? []);
         expect(actual.seq).toEqual(expected.seq);
-        expect(actual.marks.map((m) => [m.id, m.cardId, m.targetRef, m.status, m.note?.text])).toEqual(
-          expected.marks.map((m) => [m.id, m.cardId, m.targetRef, m.status, m.note?.text]),
-        );
-        expect(actual.ink.map((s) => [s.id, s.kind, "startBinding" in s ? s.startBinding : undefined, "endBinding" in s ? s.endBinding : undefined])).toEqual(
-          expected.ink.map((s) => [s.id, s.kind, "startBinding" in s ? s.startBinding : undefined, "endBinding" in s ? s.endBinding : undefined]),
-        );
-        for (let i = 0; i < actual.ink.length; i++) {
-          const a = actual.ink[i]!;
-          const e = expected.ink[i]!;
-          if ("x1" in a && "x1" in e) {
-            if (a.startBinding) expect([a.x1, a.y1]).toEqual([e.x1, e.y1]);
-            if (a.endBinding) expect([a.x2, a.y2]).toEqual([e.x2, e.y2]);
-          }
-        }
+        expect(actual.marks).toEqual(expected.marks);
+        expect(actual.ink).toEqual(expected.ink);
         expect(resolveBindings(actual)).toBe(actual);
         const liveCards = new Set(actual.cards.map((c) => c.id));
         for (const m of actual.marks) {
@@ -412,7 +402,7 @@ describe("invariant: versioned dormant history matches eager rebase across live 
           eager = redo(eager);
           versioned = stepVersioned(versioned, "redo", reconcileBoard);
         } else if (op.op === "move") {
-          const next = settle(eager.present, moveCards(eager.present, new Set([op.id]), op.dx, 0));
+          const next = settle(eager.present, moveCards(eager.present, new Set([op.id]), op.dx, 6));
           eager = commit(eager, next);
           versioned = commitVersioned(versioned, next);
           syncedCanvas = { ink: versioned.present.ink, frames: versioned.present.frames };
@@ -435,17 +425,21 @@ describe("invariant: versioned dormant history matches eager rebase across live 
             op.op === "remoteWrite"
               ? { seq, type: "card.written", data: { card: { id: op.id, kind: "md", title: `v${seq}`, rev: seq + 1 } } }
               : op.op === "remoteMove"
-                ? { seq, type: "card.placed", data: { cardId: op.id, x: op.x } }
+                ? { seq, type: "card.placed", data: { cardId: op.id, x: op.x, ...(op.partial ? {} : { y: 0, w: 100, h: 80 }) } }
                 : { seq, type: "card.deleted", data: { cardId: op.id } };
           eager = rebase(eager, (b) => settle(b, applyEvent(b, ev, emptySet) ?? b));
           const applied = applyEvent(versioned.present, ev, emptySet) ?? versioned.present;
-          const nextPresent = settle(versioned.present, applied);
-          const hasDormant = versioned.past.length > 0 || versioned.future.length > 0;
-          const nextVersion = hasDormant ? versioned.version + 1 : versioned.version;
-          const nextRemote = hasDormant
-            ? recordRemoteBoardDiff(versioned.remote, nextVersion, versioned.present, applied, emptySet)
-            : versioned.remote;
-          versioned = replacePresent(versioned, nextPresent, nextRemote, hasDormant && nextRemote !== versioned.remote);
+          if (needsFullRebase(versioned.present, applied, ev, emptySet)) {
+            versioned = rebaseVersioned(versioned, (b) => settle(b, applyEvent(b, ev, emptySet) ?? b), reconcileBoard, EMPTY_REMOTE_REBASE);
+          } else {
+            const nextPresent = settle(versioned.present, applied);
+            const hasDormant = versioned.past.length > 0 || versioned.future.length > 0;
+            const nextVersion = hasDormant ? versioned.version + 1 : versioned.version;
+            const nextRemote = hasDormant
+              ? recordRemoteBoardDiff(versioned.remote, nextVersion, versioned.present, applied, emptySet)
+              : versioned.remote;
+            versioned = replacePresent(versioned, nextPresent, nextRemote, hasDormant && nextRemote !== versioned.remote);
+          }
         } else {
           seq += 1;
           const extraInk: InkShape | null = op.addInk
@@ -488,6 +482,6 @@ describe("invariant: versioned dormant history matches eager rebase across live 
         versioned = stepVersioned(versioned, "redo", reconcileBoard);
         checkMatch(versioned.present, eager.present);
       }
-    }, 300);
+    }, 1200);
   });
 });

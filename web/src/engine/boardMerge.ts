@@ -262,13 +262,38 @@ export function boardRefresh(present: Board, synced: Canvas, server: Board, keep
   };
 }
 
+function lostIds(before: readonly { id: string }[], after: readonly { id: string }[]): boolean {
+  if (before === after || before.length === 0) return false;
+  if (before.length > after.length) return true;
+  if (before.every((item, i) => item.id === after[i]?.id)) return false;
+  const live = new Set(after.map(item => item.id));
+  return before.some(item => !live.has(item.id));
+}
+
+// Detaching a note or arrow depends on where its target was just before removal.
+// Reconcile older snapshots while that position is still available.
+export function needsFullRebase(before: Board, after: Board, ev?: DeskEvent, dragging?: ReadonlySet<string>): boolean {
+  // Partial frame events must preserve the unspecified axes of each local undo step.
+  if (ev && (FRAME_EVENTS.has(ev.type) || CARD_EVENTS.has(ev.type))) {
+    const card = ev.data.card ?? ev.data;
+    if (isObj(card)) {
+      const frame = isObj(card.frame) ? card.frame : card;
+      const fields = [frame.x, frame.y, frame.w, frame.h];
+      if (fields.some(v => typeof v === "number") &&
+          (fields.some(v => typeof v !== "number") || dragging?.size)) return true;
+    }
+  }
+  return lostIds(before.cards, after.cards) || lostIds(before.ink, after.ink) ||
+    lostIds(before.frames, after.frames) || lostIds(before.edges, after.edges) ||
+    lostIds(before.primitives ?? [], after.primitives ?? []) || lostIds(before.marks, after.marks);
+}
+
 /**
  * Pure-data remote rebase index: tracks the latest history version at which remote updates touched
  * each entity id (bounded by current board size, never growing with event count or storing closures).
  */
 export interface RemoteRebaseState {
   readonly cardAdded: ReadonlyMap<string, number>;
-  readonly cardDeleted: ReadonlyMap<string, number>;
   readonly cardMeta: ReadonlyMap<string, number>;
   readonly cardFrame: ReadonlyMap<string, number>;
   readonly cardOrderEpoch: number;
@@ -285,7 +310,6 @@ const EMPTY_EPOCH_MAP: ReadonlyMap<string, number> = new Map();
 
 export const EMPTY_REMOTE_REBASE: RemoteRebaseState = {
   cardAdded: EMPTY_EPOCH_MAP,
-  cardDeleted: EMPTY_EPOCH_MAP,
   cardMeta: EMPTY_EPOCH_MAP,
   cardFrame: EMPTY_EPOCH_MAP,
   cardOrderEpoch: 0,
@@ -363,7 +387,6 @@ function recordBoardCoreDiff(
 ): RemoteRebaseState {
   if (before === after && !changedEdgeTargets?.size && !canvasDiff) return remote;
   let cardAdded: Map<string, number> | null = null;
-  let cardDeleted: Map<string, number> | null = null;
   let cardMeta: Map<string, number> | null = null;
   let cardFrame: Map<string, number> | null = null;
   let cardOrderEpoch = remote.cardOrderEpoch;
@@ -377,20 +400,11 @@ function recordBoardCoreDiff(
         (cardAdded ??= new Map(remote.cardAdded)).set(c.id, version);
         (cardFrame ??= new Map(remote.cardFrame)).set(c.id, version);
         (cardMeta ??= new Map(remote.cardMeta)).set(c.id, version);
-      } else {
-        beforeById.delete(c.id);
-        if (prev !== c) {
-          if (!sameFrame(prev.frame, c.frame)) (cardFrame ??= new Map(remote.cardFrame)).set(c.id, version);
-          if (prev.order !== c.order) cardOrderEpoch = version;
-          if (!sameCardMeta(prev, c)) (cardMeta ??= new Map(remote.cardMeta)).set(c.id, version);
-        }
+      } else if (prev !== c) {
+        if (!sameFrame(prev.frame, c.frame)) (cardFrame ??= new Map(remote.cardFrame)).set(c.id, version);
+        if (prev.order !== c.order) cardOrderEpoch = version;
+        if (!sameCardMeta(prev, c)) (cardMeta ??= new Map(remote.cardMeta)).set(c.id, version);
       }
-    }
-    for (const id of beforeById.keys()) {
-      (cardDeleted ??= new Map(remote.cardDeleted)).set(id, version);
-      if (remote.cardAdded.has(id) || cardAdded?.has(id)) (cardAdded ??= new Map(remote.cardAdded)).delete(id);
-      if (remote.cardFrame.has(id) || cardFrame?.has(id)) (cardFrame ??= new Map(remote.cardFrame)).delete(id);
-      if (remote.cardMeta.has(id) || cardMeta?.has(id)) (cardMeta ??= new Map(remote.cardMeta)).delete(id);
     }
   }
 
@@ -438,7 +452,6 @@ function recordBoardCoreDiff(
 
   if (
     !cardAdded &&
-    !cardDeleted &&
     !cardMeta &&
     !cardFrame &&
     cardOrderEpoch === remote.cardOrderEpoch &&
@@ -455,7 +468,6 @@ function recordBoardCoreDiff(
 
   return {
     cardAdded: cardAdded ?? remote.cardAdded,
-    cardDeleted: cardDeleted ?? remote.cardDeleted,
     cardMeta: cardMeta ?? remote.cardMeta,
     cardFrame: cardFrame ?? remote.cardFrame,
     cardOrderEpoch,
@@ -469,7 +481,7 @@ function recordBoardCoreDiff(
   };
 }
 
-/** Record remote changes applied to `present` by an SSE event, card delete, or transient card add. */
+/** Record an event or transient card addition after checking for removals with `needsFullRebase`. */
 export function recordRemoteBoardDiff(
   remote: RemoteRebaseState,
   version: number,
@@ -494,7 +506,13 @@ export function recordRemoteRefresh(
   const changedEdges = changedIncomingEdges(before, after);
   const edgeTargets = changedEdges.size > 0 ? new Set(changedEdges.keys()) : null;
   const canvasDiff = keepCanvas ? null : { synced, server };
-  return recordBoardCoreDiff(remote, version, before, after, pendingNotes, edgeTargets, canvasDiff);
+  const diff = recordBoardCoreDiff(remote, version, before, after, pendingNotes, edgeTargets, canvasDiff);
+  // A refresh also confirms server notes that already match the present. Older
+  // snapshots may still have different text, anchors or detachment positions.
+  if (!server.marks.length) return diff;
+  const markFull = new Map(diff.markFull);
+  for (const mark of server.marks) if (!pendingNotes.has(mark.id)) markFull.set(mark.id, version);
+  return { ...diff, markFull };
 }
 
 function reconcileByEpoch<T extends { readonly id: string }>(
@@ -544,7 +562,6 @@ export function reconcileBoard(
   reference: Board,
   remote: RemoteRebaseState,
 ): Board {
-  const hasCardDeletes = hasEpochAfter(remote.cardDeleted, snapshotVersion);
   const hasCardAdds = hasEpochAfter(remote.cardAdded, snapshotVersion);
   const hasCardMeta = hasEpochAfter(remote.cardMeta, snapshotVersion);
   const hasCardFrame = hasEpochAfter(remote.cardFrame, snapshotVersion);
@@ -552,7 +569,7 @@ export function reconcileBoard(
 
   let cards = snapshot.cards;
   let addedCards: Card[] | null = null;
-  if (hasCardDeletes || hasCardAdds || hasCardMeta || hasCardFrame || orderChanged) {
+  if (hasCardAdds || hasCardMeta || hasCardFrame || orderChanged) {
     const refById = new Map<string, Card>();
     for (const c of reference.cards) refById.set(c.id, c);
     const seen = hasCardAdds ? new Set<string>() : null;
@@ -560,10 +577,6 @@ export function reconcileBoard(
     const nextCards: Card[] = [];
     for (let i = 0; i < snapshot.cards.length; i++) {
       const c = snapshot.cards[i]!;
-      if ((remote.cardDeleted.get(c.id) ?? 0) > snapshotVersion) {
-        changed = true;
-        continue;
-      }
       seen?.add(c.id);
       const cur = refById.get(c.id);
       if (!cur) {
@@ -593,8 +606,7 @@ export function reconcileBoard(
     if (seen) {
       for (const cur of reference.cards) {
         const addedAt = remote.cardAdded.get(cur.id) ?? 0;
-        const deletedAt = remote.cardDeleted.get(cur.id) ?? 0;
-        if (!seen.has(cur.id) && addedAt > snapshotVersion && addedAt > deletedAt) {
+        if (!seen.has(cur.id) && addedAt > snapshotVersion) {
           (addedCards ??= []).push(cur);
         }
       }
@@ -604,39 +616,9 @@ export function reconcileBoard(
 
   const hasEdgeChanges = hasEpochAfter(remote.edgesTo, snapshotVersion);
   let edges = snapshot.edges;
-  if (hasCardDeletes || hasEdgeChanges) {
-    const liveCards = hasCardDeletes ? new Set(cards.map((c) => c.id)) : null;
-    const isLiveOld = (e: Edge): boolean => !liveCards || (liveCards.has(e.from) && liveCards.has(e.to));
-    const liveWithAdded =
-      liveCards && addedCards
-        ? new Set([...liveCards, ...addedCards.map((c) => c.id)])
-        : liveCards;
-    const isLiveNew = (e: Edge): boolean => !liveWithAdded || (liveWithAdded.has(e.from) && liveWithAdded.has(e.to));
-    let changed = false;
-    const nextEdges: Edge[] = [];
-    for (let i = 0; i < snapshot.edges.length; i++) {
-      const e = snapshot.edges[i]!;
-      if (!isLiveOld(e) || (remote.edgesTo.get(e.to) ?? 0) > snapshotVersion) {
-        changed = true;
-      } else {
-        nextEdges.push(e);
-      }
-    }
-    if (hasEdgeChanges) {
-      for (const e of reference.edges) {
-        if ((remote.edgesTo.get(e.to) ?? 0) > snapshotVersion && isLiveNew(e)) {
-          changed = true;
-          nextEdges.push(e);
-        }
-      }
-    }
-    if (changed) {
-      edges =
-        nextEdges.length === snapshot.edges.length &&
-        nextEdges.every((e, i) => sameEdge(e, snapshot.edges[i]!))
-          ? snapshot.edges
-          : nextEdges;
-    }
+  if (hasEdgeChanges) {
+    const changed = (edge: Edge) => (remote.edgesTo.get(edge.to) ?? 0) > snapshotVersion;
+    edges = [...snapshot.edges.filter(edge => !changed(edge)), ...reference.edges.filter(changed)];
   }
 
   const ink = reconcileByEpoch(snapshot.ink, reference.ink, remote.ink, snapshotVersion);
@@ -711,7 +693,7 @@ export function reconcileBoard(
     return snapshot;
   }
   const merged: Board = {
-    cards,
+    cards: addedCards ? [...cards, ...addedCards] : cards,
     frames,
     edges,
     marks,
@@ -719,8 +701,7 @@ export function reconcileBoard(
     ...(primitives !== undefined ? { primitives } : {}),
     seq,
   };
-  const settled = resolveBindingsFrom(snapshot, detachOrphanNotes(snapshot, merged));
-  return addedCards ? { ...settled, cards: [...settled.cards, ...addedCards] } : settled;
+  return resolveBindingsFrom(snapshot, detachOrphanNotes(snapshot, merged));
 }
 
 function inboundEdges(edges: readonly Edge[]): Map<string, Edge[]> {

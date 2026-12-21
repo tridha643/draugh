@@ -815,12 +815,15 @@ describe("live updates with deep undo history and active draft", () => {
     now().draggingRef.current = new Set();
     flushSync(() => now().setDraft(null));
 
+    // A dormant snapshot must detach at B's last remote position, even after undo.
+    flushSync(() => emit({ seq: ++seq, type: "card.placed", data: { cardId: "b", frame: { ...cardB.frame, x: 700 } } }));
+    expect(now().present().ink[0]).toMatchObject({ x2: 700 });
     // Remote SSE card.deleted removes card B -> note m1 detaches and arrow drops endBinding.
     seq += 1;
     serverCards = [cardA];
     flushSync(() => emit({ seq, type: "card.deleted", data: { cardId: "b" } }));
     expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
-    expect(now().present().marks[0]).toMatchObject({ id: "m1", cardId: null, note: { dx: 620, dy: 10 } });
+    expect(now().present().marks[0]).toMatchObject({ id: "m1", cardId: null, note: { dx: 920, dy: 10 } });
     expect(now().present().ink[0]).not.toHaveProperty("endBinding");
     expect(now().present().ink[0]).toMatchObject({ startBinding: { targetKind: "card", targetId: "a", anchor: "e" } });
 
@@ -829,8 +832,8 @@ describe("live updates with deep undo history and active draft", () => {
     for (let i = 0; i < 5; i++) flushSync(() => now().undo());
     expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
     expect(now().present().cards[0]).toMatchObject({ rev: 2, title: "Card A v2", frame: { x: 350 } });
-    expect(now().present().marks[0]).toMatchObject({ id: "m1", cardId: null });
-    expect(now().present().ink[0]).toMatchObject({ x1: 550, y1: 50 });
+    expect(now().present().marks[0]).toMatchObject({ id: "m1", cardId: null, note: { dx: 920, dy: 10 } });
+    expect(now().present().ink[0]).toMatchObject({ x1: 550, y1: 50, x2: 700 });
     expect(now().present().ink[0]).not.toHaveProperty("endBinding");
 
     // Redo back 5 steps: returns to x=400 with rev=2 and arrow glued at x1=600.
