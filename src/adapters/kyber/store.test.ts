@@ -27,7 +27,7 @@ import {
   race,
   markDraft,
 } from "../../../test/board-store.ts";
-import { deleteCard, forkCard, revertCard, writeCard } from "../../control/cards.ts";
+import { deleteCard, editCard, forkCard, revertCard, writeCard } from "../../control/cards.ts";
 import { BoardStore } from "../../ports/board-store.ts";
 import type { EventBus } from "../../ports/events.ts";
 import { ingestXPosts } from "../../control/ingest.ts";
@@ -248,6 +248,46 @@ describe("adapters/kyber/store", () => {
       );
       expect(results.map((r) => r._tag)).toEqual(Array(8).fill("Success"));
       expect(bus.log.map((e) => e.seq).sort()).toEqual([2, 3, 4, 5]);
+    }));
+  it("checks text under lock and replays the original edit after another write and deletion", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const first = await run(store.commitCard(input({ kits: ["slides"] })));
+      const bus = makeFakeEventBus();
+      const on = <A, E>(effect: Effect.Effect<A, E, BoardStore | EventBus>) =>
+        run(effect.pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer)));
+      const req = {
+        kind: "html",
+        baseVersion: first.baseVersion,
+        content: { oldText: "v1", newText: "$&" },
+        idempotencyKey: "replace",
+      } as const;
+      const change = editCard(first.id, req, agentCaller);
+      const saved = await on(change);
+      expect(saved).toMatchObject({
+        content: "<main>$&</main>",
+        view: { rev: 2, frame: first.frame, title: "Welcome" },
+      });
+      expect(await run(store.getCard(first.id))).toMatchObject({ kits: ["slides"] });
+      const [row] = await sql<{ retries: string }[]>`select retries from draugh_boards where board=${boardKey(dir)}`;
+      const fingerprint = createHash("sha256")
+        .update(JSON.stringify(["edit", { sourceId: first.id, ...req }]))
+        .digest("hex");
+      expect(Object.values(decodeRetries(row!.retries)).map((r) => r.fingerprint)).toContain(fingerprint);
+      const stale = editCard(first.id, { ...req, idempotencyKey: "new" }, agentCaller);
+      expect(await on(Effect.flip(stale))).toMatchObject({
+        _tag: "ConflictError",
+        message: "stale baseVersion",
+        currentBaseVersion: saved.view.baseVersion,
+      });
+      await run(
+        store.commitCard(input({ content: "later", baseVersion: saved.view.baseVersion, idempotencyKey: "later" })),
+      );
+      expect(await on(change)).toEqual(saved);
+      await run(store.deleteCard(first.id, human));
+      expect(await on(change)).toEqual(saved);
+      expect(await run(store.getCard(first.id))).toBeNull();
+      expect(bus.log.map((e) => e.type)).toEqual(["card.written"]);
     }));
   it("replays a write, fork, and revert after the cards they read changed or went away", () =>
     withTempBoard(async (dir) => {

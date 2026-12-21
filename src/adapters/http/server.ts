@@ -923,7 +923,7 @@ const putCard = async (ctx: AuthedCtx): Promise<void> => {
     });
   }
   const req = decodeOrThrow(PutCardRequest, merged, "card write");
-  sendJson(ctx.res, 200, await withCardDiagnostics(await ctx.handlers.putCard(id, req, ctx.caller), req));
+  sendJson(ctx.res, 200, await ctx.handlers.putCard(id, req, ctx.caller, withCardDiagnostics));
 };
 
 const patchFrame = async (ctx: AuthedCtx): Promise<void> => {

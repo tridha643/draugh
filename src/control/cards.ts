@@ -4,6 +4,7 @@ import type {
   BoardSnapshotQuery,
   Caller,
   CardHistoryQuery,
+  EditCardRequest,
   ForkCardRequest,
   PatchFrameRequest,
   PutCardRequest,
@@ -18,7 +19,7 @@ import { autoCardOrigin, cardObstacles, type Scene } from "../domain/placement.t
 import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
-import { NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
+import { BadRequestError, ConflictError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
 import { BoardStore, type CommitCardInput } from "../ports/board-store.ts";
 import { drainUserFeedback, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
@@ -82,15 +83,13 @@ export const readCards = Effect.fn(function* (
   return { items, missing } satisfies BatchCardsView;
 });
 
-const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeError> => {
+const cardSizeError = (content: string) => {
   const bytes = Buffer.byteLength(content);
   return bytes <= MAX_CARD_BYTES
-    ? Effect.void
-    : Effect.fail(
-        new PayloadTooLargeError({
-          message: `Card content is ${bytes} bytes; the limit is ${MAX_CARD_BYTES}. Split it across cards.`,
-        }),
-      );
+    ? null
+    : new PayloadTooLargeError({
+        message: `Card content is ${bytes} bytes; the limit is ${MAX_CARD_BYTES}. Split it across cards.`,
+      });
 };
 
 const freshCard = (before: number) => (card: CardRecord | null) =>
@@ -112,30 +111,73 @@ const autoPlacement =
     return { ...size, ...autoCardOrigin(cardObstacles(board), parent, size) };
   };
 
-/** Size check → commit → event → piggybacked feedback. PNG capture stays lazy (`getCardPng`). */
-export const writeCard = Effect.fn(function* (id: CardId, req: typeof PutCardRequest.Type, caller: Caller) {
-  yield* requireScope(caller, "write");
-  yield* requireCardSize(req.content);
+const writeInput = (
+  id: CardId,
+  req: typeof PutCardRequest.Type & { content: string },
+  caller: Caller,
+): CommitCardInput => {
   const frame = req.frame === undefined ? undefined : resolveFrame(req.kind, req.content, req.frame);
   const parentId = req.edges?.find((edge) => edge.to === id)?.from;
-  return yield* commitWritten(
-    {
-      id,
-      kind: req.kind,
-      title: req.title,
-      content: req.content,
-      baseVersion: req.baseVersion,
-      frame,
-      placement: autoPlacement(parentId, resolveFrame(req.kind, req.content, undefined)),
-      edges: req.edges,
-      kits: req.kits,
-      meta: req.meta,
-      message: req.commitMessage ?? `write ${id}`,
-      author: caller.instance,
-      idempotencyKey: req.idempotencyKey,
-    },
+  return {
+    id,
+    kind: req.kind,
+    title: req.title,
+    content: req.content,
+    baseVersion: req.baseVersion,
+    frame,
+    placement: autoPlacement(parentId, resolveFrame(req.kind, req.content, undefined)),
+    edges: req.edges,
+    kits: req.kits,
+    meta: req.meta,
+    message: req.commitMessage ?? `write ${id}`,
+    author: caller.instance,
+    idempotencyKey: req.idempotencyKey,
+  };
+};
+
+export const writeCard = Effect.fn(function* (
+  id: CardId,
+  req: typeof PutCardRequest.Type & { content: string },
+  caller: Caller,
+) {
+  yield* requireScope(caller, "write");
+  const error = cardSizeError(req.content);
+  if (error) return yield* error;
+  return yield* commitWritten(writeInput(id, req, caller), caller);
+});
+
+/** Match under the board lock, after replay lookup. Count overlapping matches too. */
+export const editCard = Effect.fn(function* (id: CardId, req: EditCardRequest, caller: Caller) {
+  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "read");
+  const build = (source: CardRecord) => {
+    if (source.baseVersion !== req.baseVersion) {
+      return new ConflictError({ message: "stale baseVersion", currentBaseVersion: source.baseVersion });
+    }
+    if (source.kind !== req.kind) {
+      return new BadRequestError({ message: "Send the full body to change card kind.", issues: [] });
+    }
+    const { oldText, newText } = req.content;
+    const start = source.content.indexOf(oldText);
+    if (start < 0 || start !== source.content.lastIndexOf(oldText)) {
+      return new BadRequestError({
+        message: "oldText must match exactly once. Include more context or read the card again.",
+        issues: [],
+      });
+    }
+    const content = source.content.replace(oldText, () => newText);
+    return cardSizeError(content) ?? writeInput(id, { ...req, content }, caller);
+  };
+  const store = yield* BoardStore;
+  const { seq } = yield* store.snapshot();
+  const card = yield* commitAndPublish(
+    store.deriveCard,
+    [{ sourceId: id, ...req }, caller.instance, build],
+    "card.written",
     caller,
+    freshCard(seq),
   );
+  return { view: cardWriteView(card, yield* drainUserFeedback(caller)), content: card.content };
 });
 
 /** A browser's settled content height: no Activity entry; an event only when the height moved. */
@@ -167,7 +209,10 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
 /** Copies a card (or uses `content`) beside its source, links `source -> fork`, and commits once. */
 export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
-  if (req.content !== undefined) yield* requireCardSize(req.content);
+  if (req.content !== undefined) {
+    const error = cardSizeError(req.content);
+    if (error) return yield* error;
+  }
   const { sourceId } = req;
   const id = req.id ?? forkCardId(sourceId, caller.instance, req.idempotencyKey);
   const build = (source: CardRecord) => ({
@@ -186,7 +231,7 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
   const store = yield* BoardStore;
   const { seq } = yield* store.snapshot();
   const card = yield* commitAndPublish(
-    store.forkCard,
+    store.deriveCard,
     [req, caller.instance, build],
     "card.written",
     caller,

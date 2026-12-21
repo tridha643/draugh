@@ -20,6 +20,7 @@ import { BoardStore } from "../ports/board-store.ts";
 import {
   WELCOME_CARD_HTML,
   deleteCard,
+  editCard,
   forkCard,
   getBoardSnapshot,
   getCardContentAt,
@@ -59,6 +60,25 @@ const put = (content: string, overrides: Partial<Parameters<typeof writeCard>[1]
 
 const CLEAN_HTML = `<style>main { padding: 16px; border-radius: 3px; color: var(--ink); }</style><main>ok</main>`;
 const DIRTY_HTML = `<style>\np { color: #123456; }\n</style><p>x</p>`;
+
+it("requires write permission and checks the UTF-8 size of the entire edited card", async () => {
+  const card = makeCard("doc", { content: "é!" });
+  const { run, fail } = harness({ cards: [card] });
+  const replace = (n: number, caller = agentCaller) =>
+    editCard(
+      card.id,
+      {
+        kind: card.kind,
+        baseVersion: card.baseVersion,
+        content: { oldText: "!", newText: "a".repeat(n) },
+        idempotencyKey: "k",
+      },
+      caller,
+    );
+  expect(await fail(replace(1, readOnly))).toMatchObject({ _tag: "ForbiddenError" });
+  expect(await fail(replace(MAX_CARD_BYTES - 1))).toMatchObject({ _tag: "PayloadTooLargeError" });
+  expect((await run(replace(MAX_CARD_BYTES - 2))).view.rev).toBe(2);
+});
 
 describe("control/cards getBoardSnapshot", () => {
   it("returns card metadata and open marks without bodies", async () => {

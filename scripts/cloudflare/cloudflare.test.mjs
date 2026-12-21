@@ -296,6 +296,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       const history = () =>
         h.store.cardHistory("main", "plan").map(({ rev, sha }) => [rev, h.store.cardContentAt("main", "plan", sha)]);
       await save("one");
+      assert.equal((await save({ oldText: "one", newText: "two" })).status, 400);
+      assert.equal(h.store.getBoardState("main").cards[0].content, "one");
       const targetSha = h.store.getBoardState("main").head;
       await save("two");
       await h.req("/v1/board/restore", { method: "POST", body: JSON.stringify({ targetSha }) });

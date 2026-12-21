@@ -1,4 +1,4 @@
-import { Context, Effect, Stream } from "effect";
+import { Context, Effect, Predicate, Stream } from "effect";
 import {
   DESIGN_GUIDE_MARKDOWN,
   registrationOf,
@@ -19,6 +19,7 @@ import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revoke
 import { connectCards, drawCanvas, focusViewport, mutateCanvas, readAnnotations, setHumanCanvas } from "./canvas.ts";
 import {
   deleteCard,
+  editCard,
   forkCard,
   getBoardSnapshot,
   getCardContentAt,
@@ -121,7 +122,13 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       getCards: (ids, readOpts, caller) => run(readCards(ids, readOpts, caller)),
       getCard: (id, readOpts, caller) => run(readCard(id, readOpts, caller)),
       getCardPng: (id) => run(getCardPng(id)),
-      putCard: (id, req, caller) => run(writeCard(id, req, caller)),
+      putCard: async (id, req, caller, diagnose) => {
+        const { content, ...fields } = req;
+        const result = Predicate.isString(content)
+          ? { view: await run(writeCard(id, { ...fields, content }, caller)), content }
+          : await run(editCard(id, { ...fields, content }, caller));
+        return diagnose ? diagnose(result.view, { kind: req.kind, content: result.content }) : result.view;
+      },
       patchCardFrame: (id, req, caller) => run(placeCard(id, req, caller)),
       cardHistory: (id, query) => run(getCardHistory(id, query)),
       cardContentAt: (id, sha) => run(getCardContentAt(id, sha)),

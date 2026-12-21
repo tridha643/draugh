@@ -199,6 +199,54 @@ describe("adapters/mcp/tools TOOLS", () => {
     await expect(stale).rejects.toThrow(/^conflict: .*Call read_card for the current baseVersion.*currentBaseVersion/);
   });
 
+  it("replaces one passage in a truncated card, keeping the rest and diagnosing the result", async () => {
+    const content = "x".repeat(PART_TEXT_CAP + 10) + "\n```mermaid\nflowchart LR\n```";
+    const card = makeCard("flow", { kind: "md", content });
+    const call = harness({ cards: [card] });
+    const req = {
+      id: card.id,
+      kind: card.kind,
+      baseVersion: card.baseVersion,
+      content: { oldText: "flowchart LR", newText: "nope" },
+      idempotencyKey: "patch",
+    };
+    await expect(call("write_card", { ...req, kind: "html" })).rejects.toThrow(/full body to change card kind/);
+    await expect(call("write_card", { ...req, baseVersion: null })).rejects.toThrow(/^conflict:/);
+    const edited = await call("write_card", req);
+    expect(edited.structured).toMatchObject({ rev: 2, diagnostics: [{ kind: "mermaid", source: "nope\n" }] });
+    expect(edited.text).not.toContain("xxxxxxxx");
+    expect((await call("read_card", { id: card.id, raw: true })).structured).toMatchObject({
+      content: content.replace("flowchart LR", "nope"),
+    });
+    expect(await call("write_card", req)).toEqual(edited);
+    await expect(call("write_card", { ...req, content: { oldText: "nope", newText: "" } })).rejects.toThrow(
+      /^conflict:/,
+    );
+    await expect(call("write_card", { ...req, idempotencyKey: "next" })).rejects.toThrow(/^conflict: .*Call read_card/);
+  });
+
+  it("rejects empty, missing and overlapping text without consuming the revision or key", async () => {
+    const card = makeCard("plan", { content: "aaa" });
+    const call = harness({ cards: [card] });
+    const replace = (oldText: string, caller = agentCaller) =>
+      call(
+        "write_card",
+        {
+          id: card.id,
+          kind: card.kind,
+          baseVersion: card.baseVersion,
+          idempotencyKey: "key",
+          content: { oldText, newText: "" },
+        },
+        caller,
+      );
+    await expect(replace("")).rejects.toThrow(/Invalid arguments/);
+    for (const value of ["b", "aa"]) await expect(replace(value)).rejects.toThrow(/oldText must match exactly once/);
+    await expect(replace("aaa", { ...agentCaller, scopes: new Set(["write"]) })).rejects.toThrow(/Missing "read"/);
+    expect((await replace("aaa")).structured).toMatchObject({ rev: 2 });
+    expect((await call("read_card", { id: card.id })).structured).toMatchObject({ content: "" });
+  });
+
   it("write_card lands a broken Mermaid fence and reports it as a non-blocking diagnostic", async () => {
     const out = await harness()("write_card", {
       id: "flow",
