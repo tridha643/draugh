@@ -185,6 +185,12 @@ export type Gesture =
       base: ReadonlySet<string>;
       baseInk: ReadonlySet<string>;
       baseNotes: ReadonlySet<string>;
+      geometry?: {
+        board: Board;
+        targets: TargetLookup;
+        shapes: { id: string; bounds: Bounds; clip: Bounds | undefined }[];
+        notes: { key: string; box: Bounds }[];
+      };
       /** Selection before the press, put back when Escape cancels the marquee. */
       prev: SelectionSnapshot;
     }

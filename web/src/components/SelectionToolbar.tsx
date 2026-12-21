@@ -350,6 +350,7 @@ function sameBoundsList(a: readonly Bounds[], b: readonly Bounds[]): boolean {
 }
 
 function selectionToolbarPropsEqual(a: SelectionToolbarProps, b: SelectionToolbarProps): boolean {
+  if (a.interacting && b.interacting) return true;
   return (
     a.anchor.x === b.anchor.x &&
     a.anchor.y === b.anchor.y &&
@@ -615,6 +616,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
         className="rig-tb-anchor"
         data-interacting={interacting || undefined}
         aria-hidden={interacting || undefined}
+        inert={interacting}
         style={{ transform: `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)` }}
       >
         <div

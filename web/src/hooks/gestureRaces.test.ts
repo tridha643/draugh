@@ -96,6 +96,18 @@ async function expectAgentEditsKept(zX = 700): Promise<void> {
   expect(host.querySelector('.card[data-card-id="c"]')).toBeTruthy();
 }
 
+it("selects new ink if a refresh arrives mid-marquee", async () => {
+  point(".canvas", "pointerdown", 50, 870);
+  point(".canvas", "pointermove", 220, 970);
+  await agentEdits();
+  point(".canvas", "pointermove", 230, 980);
+  point(".canvas", "pointerup", 230, 980);
+  await vi.waitFor(() => find('[data-rig-handle="se"]'));
+  press("Delete");
+  window.dispatchEvent(new Event("pagehide"));
+  await vi.waitFor(() => expect(server.ink.map((s) => s.id)).toEqual(["mine"]));
+});
+
 it("keeps an agent's edits when a card is dropped", async () => {
   point('.card[data-card-id="a"]', "pointerdown", 150, 150);
   point(".canvas", "pointermove", 190, 420);
