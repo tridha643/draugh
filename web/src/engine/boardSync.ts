@@ -18,6 +18,7 @@ export {
 } from "./wireDecode";
 export {
   applyEvent,
+  boardRefresh,
   canvasChanges,
   canvasKey,
   changedIncomingEdges,
