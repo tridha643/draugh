@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyEvent,
   boardPath,
+  boardRefresh,
   cardBoard,
   cardMarkdownUrl,
   cardPngUrl,
@@ -175,6 +176,21 @@ describe("boardSync", () => {
       expect(shape).not.toHaveProperty("startBinding");
       expect(shape).not.toHaveProperty("endBinding");
     }
+  });
+
+  it("replays updates and deletions without erasing earlier local frame and edge states", () => {
+    const frame = { id: "group", name: "Group", x: 10, y: 20, w: 100, h: 100 };
+    const removed = { ...frame, id: "removed" };
+    const changed = { ...frame, id: "changed" };
+    const base = normalizeBoard({ ...wire, frames: [frame, removed, changed] }).board;
+    const server = { ...base, frames: [frame, { ...changed, x: 99 }] };
+    const earlier = { ...base, frames: [{ ...frame, x: 5 }, removed, changed], edges: [] };
+    const refresh = boardRefresh(base, base, server, false, new Set(), new Set());
+    expect(refresh(earlier).frames).toEqual([{ ...frame, x: 5 }, { ...changed, x: 99 }]);
+    expect(refresh(earlier).edges).toEqual([]);
+    expect(refresh(base).frames).toEqual(server.frames);
+    const unlinked = boardRefresh(base, base, { ...server, edges: [] }, false, new Set(), new Set());
+    expect(unlinked({ ...base }).edges).toEqual([]);
   });
 
   it("keeps local canvas over a stale or echoed refresh and takes a remote one, preserving drags and stack order", () => {

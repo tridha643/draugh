@@ -8,7 +8,7 @@ import {
   DeskClient,
   focusTargetOf,
   isAgentEvent,
-  mergeServerBoard,
+  boardRefresh,
   removeCards,
   type DeskEvent,
   type FocusTarget,
@@ -560,17 +560,9 @@ export function useBoardState(
         }
         if (canvasBusy() || canvasSavesRef.current !== canvasSaves) canvasMissedRef.current = true;
         const keepCanvas = canvasMissedRef.current || canvasKey(result.board) === canvasKey(syncedCanvasRef.current);
+        const refresh = boardRefresh(historyRef.current.present, syncedCanvasRef.current, result.board, keepCanvas, draggingRef.current, pendingNoteIds());
         if (!keepCanvas) syncedCanvasRef.current = result.board;
-        const pendingNotes = pendingNoteIds();
-        // A refresh after saving ink or a frame can also echo our latest card moves.
-        // Only a different remote position should replace positions in the undo stack.
-        const positions = new Map(historyRef.current.present.cards.map((card) => [card.id, card.frame]));
-        const keepPositions = new Set(draggingRef.current);
-        for (const { id, frame } of result.board.cards) {
-          const local = positions.get(id);
-          if (local && local.x === frame.x && local.y === frame.y) keepPositions.add(id);
-        }
-        applyRemote((b) => mergeServerBoard(b, result.board, keepPositions, keepCanvas ? "local" : "server", pendingNotes));
+        applyRemote(refresh);
         readMissedCanvas();
         if (result.palette) {
           setPaletteState(result.palette);

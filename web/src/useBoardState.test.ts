@@ -189,7 +189,7 @@ afterEach(() => {
 
 it("keeps a move undoable after a save echo while accepting another editor's moves", async () => {
   const card = { id: "a", title: "A", kind: "html" as const, rev: 1, order: 0, frame: { x: 0, y: 0, w: 480, h: 380 } };
-  const moved = { ...card, frame: { ...card.frame, x: 5024, y: 3024 } };
+  const moved = { ...card, frame: { ...card.frame, x: 5024, y: 3024, w: 700, h: 500, heightMode: "fixed" as const } };
   let remote = card;
   vi.stubGlobal("fetch", async () => Response.json({ cards: [remote], seq: 1 }));
   const { now } = await mountBoard();
@@ -197,7 +197,7 @@ it("keeps a move undoable after a save echo while accepting another editor's mov
   remote = moved;
   await now().refresh();
   flushSync(() => now().undo());
-  expect(now().present().cards[0]?.frame).toMatchObject({ x: 0, y: 0 });
+  expect(now().present().cards[0]?.frame).toEqual(card.frame);
   expect(now().present().ink).toEqual([]);
   remote = { ...card, frame: { ...card.frame, x: 900 } };
   await now().refresh();
@@ -245,6 +245,26 @@ describe("saving the canvas while others draw", () => {
     const present = state.present();
     flushSync(() => state.commitBoard({ ...present, ink: [...present.ink.filter((s) => !ink.some((next) => next.id === s.id)), ...ink] }));
   };
+
+  it.each(["create", "erase", "redo"])("preserves local %s history across an unrelated agent draw", async (action) => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    draw(now(), box("mine"));
+    await vi.waitFor(() => expect(ids(server.ink())).toEqual(["mine"]));
+    if (action !== "create") {
+      flushSync(() => {
+        if (action === "erase") now().commitBoard({ ...now().present(), ink: [] });
+        else now().undo();
+      });
+      await vi.waitFor(() => expect(server.ink()).toHaveLength(0));
+    }
+    server.agentDraws(box("theirs"));
+    await vi.waitFor(() => expect(ids(now().present().ink)).toContain("theirs"));
+    flushSync(() => action === "redo" ? now().redo() : now().undo());
+    const expected = action === "create" ? ["theirs"] : ["mine", "theirs"];
+    expect(ids(now().present().ink)).toEqual(expected);
+    await vi.waitFor(() => expect(ids(server.ink())).toEqual(expected));
+  });
 
   it("keeps an agent's drawing made just before the save goes out", async () => {
     const server = liveServer("a");

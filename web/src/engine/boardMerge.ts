@@ -143,6 +143,55 @@ export function canvasChanges(base: Canvas, latest: Canvas, resend: ReadonlySet<
   return restacked ? { ...changes, order: [...latest.frames, ...latest.ink].map((item) => item.id) } : changes;
 }
 
+/** Keep each snapshot's version of untouched records, including its own additions and deletions. */
+function remoteItems<T extends { readonly id: string }>(base: readonly T[], incoming: readonly T[], equal: (a: T, b: T) => boolean) {
+  const before = new Map(base.map(item => [item.id, item]));
+  const writes = new Map(incoming.filter(item => {
+    const old = before.get(item.id);
+    return !old || !equal(old, item);
+  }).map(item => [item.id, item]));
+  const removed = new Set(before.keys());
+  for (const item of incoming) removed.delete(item.id);
+  return (items: readonly T[]) => {
+    if (!writes.size && !removed.size) return items;
+    const pending = new Map(writes);
+    const kept = items.filter(item => !removed.has(item.id)).map(item => {
+      const replacement = pending.get(item.id);
+      pending.delete(item.id);
+      return replacement ?? item;
+    });
+    return kept.concat([...pending.values()]);
+  };
+}
+
+/** Refresh the present from the server, but replay only remote edits through local undo and redo. */
+export function boardRefresh(present: Board, synced: Canvas, server: Board, keepCanvas: boolean, dragging: ReadonlySet<string>, pendingNotes: ReadonlySet<string>) {
+  const ink = keepCanvas ? undefined : remoteItems(synced.ink, server.ink, sameInkShape);
+  const frames = keepCanvas ? undefined : remoteItems(synced.frames, server.frames, sameCanvasFrame);
+  const changedEdges = changedIncomingEdges(present, server);
+  const live = new Set(server.cards.map(c => c.id));
+  const at = new Map(present.cards.map(c => [c.id, c.frame]));
+  const echoed = new Set(server.cards.filter(c => {
+    const frame = at.get(c.id);
+    return frame && sameFrame(frame, c.frame);
+  }).map(c => c.id));
+  return (snapshot: Board) => {
+    if (snapshot === present) return mergeServerBoard(snapshot, server, dragging, keepCanvas ? "local" : "server", pendingNotes);
+    const merged = mergeServerBoard(snapshot, server, dragging, "local", pendingNotes);
+    const old = new Map(snapshot.cards.map(c => [c.id, c.frame]));
+    const cards = merged.cards.map(c => {
+      const frame = old.get(c.id);
+      return frame && echoed.has(c.id) && frame !== c.frame ? { ...c, frame } : c;
+    });
+    const edges = snapshot.edges.filter(e => live.has(e.from) && live.has(e.to) && !changedEdges.has(e.to));
+    return {
+      ...merged, cards, edges: edges.concat([...changedEdges.values()].flat()),
+      ink: ink?.(snapshot.ink) ?? snapshot.ink,
+      frames: frames?.(snapshot.frames) ?? snapshot.frames,
+    };
+  };
+}
+
 function inboundEdges(edges: readonly Edge[]): Map<string, Edge[]> {
   const groups = new Map<string, Edge[]>();
   for (const edge of edges) {
