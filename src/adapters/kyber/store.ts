@@ -256,7 +256,7 @@ const coalesceReads = <A>(read: () => Promise<A>): (() => Promise<A>) => {
 
   const runLoop = async (first: Array<Waiter<A>>) => {
     let current = first;
-    while (current.length > 0) {
+    while (current.length) {
       try {
         const value = await read();
         for (const waiter of current) waiter.resolve(value);

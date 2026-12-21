@@ -396,6 +396,9 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(batch.map((c) => c.id)).toEqual([cid("card-1"), cid("card-3")]);
       expect(traced.stats.bodyQueries).toBe(1);
       expect(traced.stats.bodyVersionsRequested).toBe(1);
+      traced.reset();
+      expect(await run(reader.getCard(cid("card-3")))).toEqual(batch[1]);
+      expect(traced.stats.bodyQueries).toBe(0);
 
       // After an unrelated card is edited, an unchanged previously loaded card needs zero body queries.
       const c4 = (await run(writer.getCard(cid("card-4"))))!;
