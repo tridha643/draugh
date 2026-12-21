@@ -103,7 +103,7 @@ const openWatchSession = (watchSql: Sql, key: string, onDetach: () => void): Wat
         resume(Effect.die(failed.cause));
         return;
       }
-      if (version !== seen) {
+      if (version > seen) {
         resume(Effect.succeed(version));
         return;
       }

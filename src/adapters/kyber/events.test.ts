@@ -62,6 +62,32 @@ const waitUntil = async (events: EventEmitter, name: string, predicate: () => bo
 };
 
 describe("adapters/kyber/events shared watcher", () => {
+  it("runs one poll at a time and stops on an empty result after the last waiter cancels", async () => {
+    const pending = await run(Deferred.make<never[]>());
+    const started = await run(Deferred.make<void>());
+    let polls = 0;
+    const watch = new Proxy(sql, {
+      apply(_target, _thisArg, [parts]: [TemplateStringsArray]) {
+        const query = parts.join("?");
+        if (query.includes("kyber.subscribe")) return [{ id: "sub", epoch: "epoch" }];
+        if (query.includes("kyber.unsubscribe")) return [];
+        polls += 1;
+        Effect.runSync(Deferred.succeed(started, undefined));
+        return polls === 1 ? run(Deferred.await(pending)) : [{ seq: "1" }];
+      },
+    });
+    const log = eventLog(sql, "idle", watch);
+    const first = Effect.runFork(log.subscribe(0).pipe(Stream.runDrain));
+    const second = Effect.runFork(log.subscribe(0).pipe(Stream.runDrain));
+    await run(Deferred.await(started));
+    await run(Fiber.interrupt(first));
+    const stopped = run(Fiber.interrupt(second));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await run(Deferred.succeed(pending, []));
+    await stopped;
+    expect(polls).toBe(1);
+  });
+
   it("shares one Kyber subscription across 16 subscribers and isolates blocking polls from API reads", () =>
     withTempBoard(async (dir) => {
       await open(dir);
