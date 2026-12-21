@@ -1,15 +1,14 @@
 import { locked } from "../engine/structure";
-import { lazy, Suspense, useMemo, useRef, type CSSProperties, type ReactElement } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type ReactElement } from "react";
 import { primitiveFrames } from "../engine/agentCanvas";
 import { agentCardStates } from "../engine/agentWorking";
 import { cameraTransform, screenToWorld } from "../engine/camera";
 import { branchCardIds } from "../engine/cardOrder";
 import { normalizeRect, stackRanks } from "../engine/interaction";
 import { noteKey, notePosition, noteSendState, type TargetLookup } from "../engine/notes";
-import { intersects } from "../engine/rigging";
 import {
-  HYDRATE_OVERSCAN_RATIO,
   LARGE_BOARD_CARDS,
+  nextHydrationBatch,
   NO_HITS,
   NO_PRIMITIVES,
   ZOOM_FAR,
@@ -143,32 +142,22 @@ export function CanvasStage({
     return undefined;
   };
 
-  // Large boards (20+ cards) hydrate offscreen iframes lazily with generous overscan and stay sticky once mounted.
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
-  const hydratedIdsRef = useRef<Set<string>>(new Set());
-  const hydratedCards = useMemo(() => {
-    if (!largeBoard) return null;
-    const sticky = hydratedIdsRef.current;
-    const padX = viewport.w * HYDRATE_OVERSCAN_RATIO;
-    const padY = viewport.h * HYDRATE_OVERSCAN_RATIO;
-    const view = normalizeRect(
-      screenToWorld(camera, { x: -padX, y: -padY }),
-      screenToWorld(camera, { x: viewport.w + padX, y: viewport.h + padY }),
-    );
-    for (const card of board.cards) {
-      if (sticky.has(card.id)) continue;
-      if (
-        card.id === diveId ||
-        card.id === engaged ||
-        card.id === inspectId ||
-        selection.has(card.id) ||
-        intersects(card.frame, view)
-      ) {
-        sticky.add(card.id);
-      }
-    }
-    return sticky;
-  }, [largeBoard, board.cards, camera, viewport, diveId, engaged, inspectId, selection]);
+  const mounted = useRef<ReadonlySet<string>>(new Set());
+  const [batch, nextBatch] = useReducer((n: number) => n + 1, 0);
+  const hydration = useMemo(() => {
+    const view = normalizeRect(screenToWorld(camera, { x: 0, y: 0 }), screenToWorld(camera, { x: viewport.w, y: viewport.h }));
+    const focused = new Set(selection);
+    for (const id of [diveId, engaged, inspectId]) if (id) focused.add(id);
+    return nextHydrationBatch(board.cards, mounted.current, view, focused);
+  }, [board.cards, camera, viewport, diveId, engaged, inspectId, selection, batch]);
+
+  useLayoutEffect(() => {
+    mounted.current = hydration.ids;
+    if (!hydration.more) return;
+    const handle = requestAnimationFrame(nextBatch);
+    return () => cancelAnimationFrame(handle);
+  }, [hydration]);
 
   const liveSnap =
     tool === "arrow" ||
@@ -231,7 +220,7 @@ export function CanvasStage({
           ? viewport.w - camera.x - camera.z * (card.frame.x + card.frame.w)
           : undefined}
         dimmed={dimmed}
-        hydrated={hydratedCards === null || hydratedCards.has(card.id)}
+        hydrated={hydration.ids.has(card.id)}
         client={client}
         onExpand={onExpandCard}
         onInspect={sel.setInspectId}

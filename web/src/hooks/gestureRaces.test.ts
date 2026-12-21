@@ -32,7 +32,13 @@ const press = (key: string, init: KeyboardEventInit = {}): boolean =>
   flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { key, ...init })));
 const serverX = (id: string) => server.cards.find((c) => c.id === id)?.frame.x;
 
+const source = { postMessage: vi.fn() };
+
 beforeEach(async () => {
+  source.postMessage.mockClear();
+  vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockImplementation(function (this: HTMLIFrameElement) {
+    return this.title === "a" ? source as unknown as Window : null;
+  });
   server = {
     seq: 1,
     cards: [card("a", 100, 100), card("b", 500, 100), card("z", 100, 800)],
@@ -65,6 +71,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   flushSync(() => root.unmount());
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -155,8 +162,6 @@ it("anchors a moved shape to the card's answer unless the move was undone first"
   server = { ...server, seq: 2, ink: [{ ...box("pinned", 120), x1: 120, x2: 160, y2: 150, cardId: "a", sectionAnchor } as { id: string }] };
   window.dispatchEvent(new Event("focus"));
   await vi.waitFor(() => find('[data-ink-id="pinned"]'));
-  const source = { postMessage: vi.fn() };
-  Object.defineProperty(find('.card[data-card-id="a"] iframe'), "contentWindow", { value: source });
   const move = (dx: number): void => {
     point(".canvas", "pointerdown", 120, 135);
     point(".canvas", "pointermove", 120 + dx, 135);
