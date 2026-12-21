@@ -20,7 +20,7 @@ import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { BadRequestError, ConflictError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
-import { BoardStore, type CommitCardInput } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta, type CommitCardInput } from "../ports/board-store.ts";
 import { drainUserFeedback, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const DEFAULT_HISTORY_LIMIT = 20;
@@ -52,7 +52,7 @@ const sinceFilter = (view: BoardListView, since: number | undefined): BoardListV
 export const getBoardSnapshot = Effect.fn(function* (query: typeof BoardSnapshotQuery.Type, caller: Caller) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   return sinceFilter(boardListView(board), query.since);
 });
 
@@ -71,8 +71,10 @@ export const readCards = Effect.fn(function* (
 ) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
-  const byId = new Map(board.cards.map((card) => [card.id, card]));
+  const cards = yield* store.getCards === undefined
+    ? Effect.map(store.snapshot(), (board) => board.cards)
+    : store.getCards(ids);
+  const byId = new Map(cards.map((card) => [card.id, card]));
   const items: Array<ReturnType<typeof mcpCardDetailView>> = [];
   const missing: Array<CardId> = [];
   for (const id of new Set(ids)) {
@@ -326,7 +328,7 @@ export const getCardPng = Effect.fn(function* (id: CardId) {
   const store = yield* BoardStore;
   const card = yield* store.getCard(id);
   if (card === null) return null;
-  const { palette } = yield* store.snapshot();
+  const { palette } = yield* readBoardMeta(store);
   const capture = yield* CaptureService;
   return yield* capture.renderCard(card, palette);
 });

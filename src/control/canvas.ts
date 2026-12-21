@@ -10,7 +10,7 @@ import type {
   ReadAnnotationsQuery,
   SetCanvasRequest,
 } from "../domain/api.ts";
-import { agentColorOf, type AgentPrimitive, type BoardState, type CardId } from "../domain/board.ts";
+import { agentColorOf, type AgentPrimitive, type BoardSummary, type CardId } from "../domain/board.ts";
 import { arrangeCanvas, freeOrphan, validateParents } from "./canvas-structure.ts";
 import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
@@ -25,11 +25,11 @@ import {
 } from "../domain/views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
-import { BoardStore, type CanvasEdit } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta, type CanvasEdit } from "../ports/board-store.ts";
 import { changeItems, editFrames, editShapes, withIds } from "./canvas-edit.ts";
 import { drainUserFeedback, nowIso, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
-const requireCard = (board: BoardState, id: CardId): Effect.Effect<void, NotFoundError> =>
+const requireCard = (board: BoardSummary, id: CardId): Effect.Effect<void, NotFoundError> =>
   board.cards.some((card) => card.id === id)
     ? Effect.void
     : Effect.fail(new NotFoundError({ message: `card ${id} not found` }));
@@ -212,7 +212,7 @@ export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, calle
 export const readAnnotations = Effect.fn(function* (query: typeof ReadAnnotationsQuery.Type, caller: Caller) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
-  const view = annotationsView(yield* store.snapshot(), query);
+  const view = annotationsView(yield* readBoardMeta(store), query);
   const { ids, bounds, limit } = query;
   if (!ids && !bounds && limit === undefined) return view;
   const selected = ids && new Set(ids);
@@ -235,7 +235,7 @@ export const focusViewport = Effect.fn(function* (req: typeof FocusViewportReque
     });
   }
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   if (cardId !== null) yield* requireCard(board, cardId);
   const bus = yield* EventBus;
   const at = yield* nowIso;

@@ -1,6 +1,6 @@
 import { Context, Effect, Exit, PubSub, Random, Scope, Semaphore, Stream, Struct } from "effect";
 import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
-import type { BoardState, Palette } from "../domain/board.ts";
+import type { BoardState, BoardSummary, Palette } from "../domain/board.ts";
 import {
   DEFAULT_BOARD_ID,
   DEFAULT_PROJECT_ID,
@@ -24,7 +24,7 @@ import { decodeFeedCursor } from "../domain/projection.ts";
 import { AssetStore } from "../ports/assets.ts";
 import { BadRequestError, ConflictError, NotFoundError, type InternalError } from "../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../ports/events.ts";
-import { BoardStore, type BoardStoreShape } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta, type BoardStoreShape } from "../ports/board-store.ts";
 import { WorkspaceStore, type BoardPorts, type BoardVersion } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
 import { nowIso, requireHuman, requireScope } from "./feedback.ts";
@@ -119,33 +119,27 @@ const idsOf = (items: ReadonlyArray<{ readonly id: string }>): ReadonlySet<strin
 interface CachedBoardState {
   readonly seq: number;
   readonly head: string | null;
-  readonly state: BoardState;
+  readonly state: BoardSummary;
 }
 
 const sameBoardStates = (
-  a: ReadonlyArray<BoardState>,
-  b: ReadonlyArray<{ readonly board: BoardRecord; readonly state: BoardState }>,
+  a: ReadonlyArray<BoardSummary>,
+  b: ReadonlyArray<{ readonly board: BoardRecord; readonly state: BoardSummary }>,
 ): boolean => a.length === b.length && a.every((state, idx) => b[idx]?.state === state);
 
 const MAX_FEED_LIMIT_CACHE = 16;
 
-interface PaletteOverride {
-  readonly palette: Palette;
-  readonly state: BoardState;
-}
-
-/** Preserves `BoardState` object identity across repeated snapshots so downstream WeakMap caches stay warm. */
-const withPaletteOverride = (
-  cache: WeakMap<BoardState, PaletteOverride>,
-  state: BoardState,
-  palette: Palette | undefined,
-): BoardState => {
-  if (palette === undefined || state.palette === palette) return state;
-  const cached = cache.get(state);
-  if (cached?.palette === palette) return cached.state;
-  const next: BoardState = { ...state, palette };
-  cache.set(state, { palette, state: next });
-  return next;
+/** Preserves board snapshot object identity across repeated reads so downstream WeakMap caches stay warm. */
+const makePaletteOverride = <S extends BoardSummary>() => {
+  const cache = new WeakMap<S, { readonly palette: Palette; readonly state: S }>();
+  return (state: S, palette: Palette | undefined): S => {
+    if (palette === undefined || state.palette === palette) return state;
+    const cached = cache.get(state);
+    if (cached?.palette === palette) return cached.state;
+    const next: S = { ...state, palette };
+    cache.set(state, { palette, state: next });
+    return next;
+  };
 };
 
 /**
@@ -164,17 +158,18 @@ export const makeWorkspaceHandlers = (
     const assetLock = yield* Semaphore.make(1);
     const boards = new Map<BoardId, OpenBoard>();
     const boardStates = new Map<BoardId, CachedBoardState>();
-    const paletteOverrides = new WeakMap<BoardState, PaletteOverride>();
+    const overrideStatePalette = makePaletteOverride<BoardState>();
+    const overrideMetaPalette = makePaletteOverride<BoardSummary>();
     let registry: WorkspaceRegistry = yield* storage.read();
     let cachedWorkspace: {
       readonly registry: WorkspaceRegistry;
       readonly palette: Palette;
-      readonly states: ReadonlyArray<BoardState>;
+      readonly states: ReadonlyArray<BoardSummary>;
       readonly view: WorkspaceView;
     } | null = null;
     let cachedFeed: {
       readonly registry: WorkspaceRegistry;
-      readonly states: ReadonlyArray<BoardState>;
+      readonly states: ReadonlyArray<BoardSummary>;
       readonly byLimit: Map<number, FeedView>;
     } | null = null;
 
@@ -198,10 +193,15 @@ export const makeWorkspaceHandlers = (
       scope: Scope.Closeable | null,
       generation?: string,
     ): Effect.Effect<OpenBoard> => {
+      const { snapshotMeta } = ports.store;
       const store: BoardStoreShape = {
         ...ports.store,
-        snapshot: () =>
-          Effect.map(ports.store.snapshot(), (state) => withPaletteOverride(paletteOverrides, state, registry.palette)),
+        snapshot: () => Effect.map(ports.store.snapshot(), (state) => overrideStatePalette(state, registry.palette)),
+        ...(snapshotMeta === undefined
+          ? {}
+          : {
+              snapshotMeta: () => Effect.map(snapshotMeta(), (meta) => overrideMetaPalette(meta, registry.palette)),
+            }),
       };
       const boardContext = Context.add(
         Context.add(context, BoardStore, store),
@@ -236,7 +236,7 @@ export const makeWorkspaceHandlers = (
     const currentPalette = (): Effect.Effect<Palette, InternalError> =>
       registry.palette !== undefined
         ? Effect.succeed(registry.palette)
-        : Effect.map(main.store.snapshot(), (state) => state.palette);
+        : Effect.map(readBoardMeta(main.store), (state) => state.palette);
 
     const ensureOpen = Effect.fn(function* (id: BoardId) {
       const cached = boards.get(id);
@@ -270,21 +270,40 @@ export const makeWorkspaceHandlers = (
 
     const summary = (record: BoardRecord) =>
       Effect.flatMap(ensureOpen(record.id), (open) =>
-        Effect.map(open.store.snapshot(), (state) => boardSummaryView(record, state)),
+        Effect.map(readBoardMeta(open.store), (state) => boardSummaryView(record, state)),
+      );
+
+    const ignoreDeleted = <A>(
+      boardId: BoardId,
+      effect: Effect.Effect<ReadonlyArray<A>, NotFoundError | InternalError>,
+    ) =>
+      effect.pipe(
+        Effect.catchIf(
+          () => registry.boards.every(({ id }) => id !== boardId),
+          () => Effect.succeed([]),
+        ),
       );
 
     const readOneBoard = (board: BoardRecord, expected?: BoardVersion) =>
-      openOrFetch(board.id).pipe(
-        Effect.flatMap((open) => open.store.snapshot()),
-        Effect.map((state) => {
-          const seq = expected?.seq ?? state.seq;
-          const head = expected?.head ?? state.head;
-          boardStates.set(board.id, { seq, head, state });
-          return [{ board, state }];
-        }),
-        Effect.catchIf(
-          () => registry.boards.every(({ id }) => id !== board.id),
-          () => Effect.succeed([]),
+      ignoreDeleted(
+        board.id,
+        openOrFetch(board.id).pipe(
+          Effect.flatMap((open) => readBoardMeta(open.store)),
+          Effect.map((state) => {
+            const seq = expected?.seq ?? state.seq;
+            const head = expected?.head ?? state.head;
+            boardStates.set(board.id, { seq, head, state });
+            return [{ board, state }];
+          }),
+        ),
+      );
+
+    const readBoardContents = (board: BoardRecord) =>
+      ignoreDeleted(
+        board.id,
+        openOrFetch(board.id).pipe(
+          Effect.flatMap((open) => open.store.snapshot()),
+          Effect.map((state) => state.cards.map((card) => card.content)),
         ),
       );
 
@@ -450,7 +469,7 @@ export const makeWorkspaceHandlers = (
 
     const cachedDefaultFeed = (
       current: WorkspaceRegistry,
-      found: ReadonlyArray<{ readonly board: BoardRecord; readonly state: BoardState }>,
+      found: ReadonlyArray<{ readonly board: BoardRecord; readonly state: BoardSummary }>,
       query: FeedQuery,
     ): FeedView => {
       const limit = query.limit ?? -1;
@@ -484,8 +503,8 @@ export const makeWorkspaceHandlers = (
       store: Context.get(context, AssetStore),
       budgetBytes: opts.assetBudgetBytes ?? DEFAULT_ASSET_BUDGET_BYTES,
       cardContents: () =>
-        Effect.map(readBoards(registry.boards), (found) =>
-          found.flatMap(({ state }) => state.cards.map((card) => card.content)),
+        Effect.map(Effect.forEach(registry.boards, readBoardContents, { concurrency: "unbounded" }), (found) =>
+          found.flat(),
         ),
     };
 

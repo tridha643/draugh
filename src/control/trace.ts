@@ -3,7 +3,7 @@ import type { Caller } from "../domain/api.ts";
 import { decodeIndexCursor } from "../domain/projection.ts";
 import { mergeTraceSteps, traceView, type ReadTraceQuery, type SyncTraceRequest } from "../domain/trace.ts";
 import { BadRequestError } from "../ports/errors.ts";
-import { BoardStore } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import { publishEvent, requireScope } from "./feedback.ts";
 
 /** Timeline feed: the newest steps of the board's agent trace, oldest first. */
@@ -24,7 +24,7 @@ export const syncTrace = Effect.fn(function* (req: SyncTraceRequest, caller: Cal
   yield* requireScope(caller, "write");
   const store = yield* BoardStore;
   const steps = yield* store.updateTrace((current) => mergeTraceSteps(current, req));
-  const { seq } = yield* store.snapshot();
+  const { seq } = yield* readBoardMeta(store);
   yield* publishEvent("trace.updated", caller, { seq, cardId: null, markId: null });
   return { added: req.steps.length, count: steps.length };
 });
