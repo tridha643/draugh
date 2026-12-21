@@ -80,6 +80,8 @@ export interface SubmitFeedbackView {
  */
 export interface CardDiagnostic {
   readonly kind: "mermaid";
+  /** The renderer recovered without changing the stored source. */
+  readonly repaired?: true;
   readonly line: number;
   readonly column: number;
   readonly message: string;
