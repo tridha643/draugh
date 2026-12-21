@@ -2378,6 +2378,24 @@ describe("adapters/http/server basePath", () => {
 describe("adapters/http/server /p/:id permalinks", () => {
   const cards = [makeCard("plan", { title: "Plan <v2>" })];
 
+  it("serves the newest revision at the same permalink without granting access", async () => {
+    const humans = new Map(LOOPBACK_HUMAN);
+    const { base } = await harness({ humans, cards });
+    const token = await enrollAgent(base, ["read", "write"]);
+    humans.clear();
+    const title = async () => (await call(base, "/p/plan", { token })).text();
+    expect(await title()).toContain("<title>Plan &lt;v2&gt; · Draugh</title>");
+    const update = await call(base, "/v1/cards/plan", {
+      method: "PUT",
+      token,
+      json: { kind: "html", title: "Revised", content: "new content" },
+      headers: { "if-match": cards[0]!.baseVersion, "idempotency-key": "later" },
+    });
+    expect(update.status).toBe(200);
+    expect(await title()).toContain("<title>Revised · Draugh</title>");
+    expect((await call(base, "/p/plan")).status).toBe(401);
+  });
+
   it("renders a standalone page with OpenGraph and Twitter tags around the sandboxed card", async () => {
     const { base } = await harness({ cards });
     const res = await call(base, "/p/plan");

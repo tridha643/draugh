@@ -511,6 +511,13 @@ export class DeskClient {
     return this.send("/v1/board/palette", "PUT", { palette }, undefined, true);
   }
 
+  /** Share the latest revision through the authenticated app, without copying the iframe's render token. */
+  cardPermalink(card: Pick<Card, "id" | "url">): string {
+    const base = new URL(this.base || "/", location.href);
+    const path = boardPath(`/p/${encodeURIComponent(card.id)}`, card.url ? cardBoard(card) : this.board);
+    return base.origin + base.pathname.replace(/\/+$/, "") + path;
+  }
+
   /** The card as portable Markdown; rejects when offline or missing, so a clipboard write reports the failure. */
   async cardMarkdown(card: Pick<Card, "id" | "url">): Promise<string> {
     const response = await fetch(cardMarkdownUrl(card));
