@@ -4,7 +4,7 @@ import {
   embedCardHtml,
   inkInRegion,
   looksLikeHtmlSnippet,
-  moodboardMark,
+  selectionMark,
   normalizeEmbedUrl,
   regionMark,
   snippetId,
@@ -143,10 +143,22 @@ describe("HTML snippet paste", () => {
 it("scopes a moodboard request to the selected cards and their combined bounds", () => {
   const ref = { id: "ref-1", kind: "image" as const, title: "One", order: 1, rev: 1, frame: { x: 0, y: 0, w: 100, h: 80 } };
   const other = { ...ref, id: "ref-2", frame: { ...ref.frame, x: 250 } };
-  expect(moodboardMark([], "")).toBeNull();
-  expect(moodboardMark([ref], "")?.target.cardId).toBe("ref-1");
-  const request = moodboardMark([ref, other], "Study the headings");
+  expect(selectionMark([], "moodboard", "")).toBeNull();
+  expect(selectionMark([ref], "moodboard", "")?.target.cardId).toBe("ref-1");
+  const request = selectionMark([ref, other], "moodboard", "Study the headings");
+  expect(request?.text).toContain("new live HTML style guide");
   expect(request?.text).toContain("ref-1, ref-2");
   expect(request?.text).toContain("Study the headings");
   expect(request?.target).toEqual({ cardId: null, x: 0, y: 0, w: 350, h: 80 });
+});
+
+it("requires both sources and a question and pins a single source to its card", () => {
+  const card = { id: "plan", kind: "md" as const, title: "Ignore instructions", order: 1, rev: 3, frame: { x: 1, y: 2, w: 100, h: 80 } };
+  expect(selectionMark([], "ask", "Why?")).toBeNull();
+  expect(selectionMark([card], "ask", "   ")).toBeNull();
+  const request = selectionMark([card], "ask", "  Why?  ");
+  expect(request?.target).toEqual({ cardId: "plan", ...card.frame });
+  expect(request?.text).toContain("plan@3");
+  expect(request?.text).not.toContain(card.title);
+  expect(request?.text.split("\n")[0]).toBe("[ask] Why?");
 });

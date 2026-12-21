@@ -1,5 +1,5 @@
 import { locked } from "../engine/structure";
-import { lazy, Suspense, useMemo, type ReactElement } from "react";
+import { lazy, Suspense, useCallback, useMemo, type ReactElement } from "react";
 import { edgeGeometry } from "../engine/bindings";
 import { unionBounds, zoomLabel } from "../engine/camera";
 import type { OrderedCard } from "../engine/cardOrder";
@@ -151,8 +151,9 @@ export function BoardHud({
   const timelineOpen = drawer === "timeline";
   const menuOpen = popover === "overflow";
   const dialog = popover === "search" || popover === "overflow" ? null : popover;
+  const onAsk = useCallback(() => chrome.setPopover("ask"), [chrome.setPopover]);
   const references = useMemo(() => {
-    if (dialog !== "moodboard") return [];
+    if (dialog !== "moodboard" && dialog !== "ask") return [];
     const frame = board.frames.find((f) => f.id === sel.selectedFrame);
     const ids = frame ? new Set(frameContents(board, frame).cards) : sel.selection;
     return board.cards.filter((card) => ids.has(card.id) && !card.x?.pending);
@@ -182,6 +183,7 @@ export function BoardHud({
     isBoardEmpty(board);
 
   const activeToolbar = buildActiveToolbar({
+    onAsk,
     board,
     camera,
     viewport,
@@ -326,7 +328,7 @@ export function BoardHud({
             onMermaidCard={insertions.placeMermaidCard}
             onSend={insertions.onDialogSend}
             references={references}
-            onMoodboard={insertions.sendMoodboard}
+            onRequest={insertions.sendSelectionRequest}
             onEmbed={insertions.onDialogEmbed}
           />
         </Suspense>
@@ -430,6 +432,7 @@ export function BoardHud({
 }
 
 interface ActiveToolbarInput {
+  readonly onAsk: () => void;
   readonly board: ReturnType<typeof useBoardState>["board"];
   readonly camera: CameraController["camera"];
   readonly viewport: CameraController["viewport"];
@@ -473,6 +476,7 @@ function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
         viewport={viewport}
         interacting={interacting || rigActive !== null}
         cardCount={selectedCards.length}
+        onAsk={selectedCards.length ? input.onAsk : undefined}
         chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
         shapes={selectedShapes}
         onStructure={selectedShapes.length > 0 && !selectedCards.length ? sel.onStructure : undefined}
@@ -593,6 +597,7 @@ function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
         cardCount={0}
         shapes={NO_SHAPES}
         frame
+        onAsk={input.onAsk}
         onStructure={sel.onStructure}
         locked={locked(board.frames, frameSel)}
         clip={frameSel.clip !== false}

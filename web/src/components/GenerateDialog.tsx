@@ -2,12 +2,13 @@ import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as React
 import { Icon } from "./icons";
 import { cardPngUrl } from "../engine/boardSync";
 import type { Card } from "../types";
-import { normalizeEmbedUrl } from "../engine/generate";
+import { MAX_MARK_TEXT } from "../../../src/domain/limits";
+import { normalizeEmbedUrl, selectionMark, type RegionMark } from "../engine/generate";
 import { parseDiagram, parseMermaid, type DiagramGraph } from "../engine/mermaid";
 import { parseXUrl } from "../engine/xUrl";
 import { useOriginToward } from "./motion";
 
-export type DialogMode = "moodboard" | "mermaid" | "text-to-diagram" | "embed";
+export type DialogMode = "ask" | "moodboard" | "mermaid" | "text-to-diagram" | "embed";
 
 type PeleRenderer = (source: string) => string | null;
 let peleRenderer: PeleRenderer | null = null;
@@ -31,20 +32,21 @@ interface GenerateDialogProps {
   readonly onMermaidCard: (source: string) => void;
   readonly onSend: (prompt: string) => void;
   readonly references: readonly Card[];
-  readonly onMoodboard: (cards: readonly Card[], focus: string) => void;
+  readonly onRequest: (request: RegionMark) => Promise<boolean>;
   readonly onEmbed: (url: string) => void;
 }
 
-const TITLES: Record<DialogMode, string> = { moodboard: "Moodboard", mermaid: "Mermaid", "text-to-diagram": "Text to diagram", embed: "Web Embed" };
+const TITLES: Record<DialogMode, string> = { ask: "Ask about selection", moodboard: "Moodboard", mermaid: "Mermaid", "text-to-diagram": "Text to diagram", embed: "Web Embed" };
 
 const PLACEHOLDERS: Record<DialogMode, string> = {
+  ask: "What would you like to know about these cards?",
   moodboard: "What should the agent focus on? (optional)",
   mermaid: "flowchart TD\n  A[Sketch] --> B{Ready?}\n  B -->|yes| C((Ship))\n  B -- no --> A",
   "text-to-diagram": "Describe a diagram for your agent, or type A -> B -> C to place it now",
   embed: "https://…",
 };
 
-const IDLE_PRIMARY: Record<DialogMode, string> = { moodboard: "Send to agent", mermaid: "Insert card", "text-to-diagram": "Send to agent", embed: "Embed" };
+const IDLE_PRIMARY: Record<DialogMode, string> = { ask: "Send to agent", moodboard: "Send to agent", mermaid: "Insert card", "text-to-diagram": "Send to agent", embed: "Embed" };
 
 const describe = (g: DiagramGraph | null): string =>
   g ? `${g.nodes.length} node${g.nodes.length === 1 ? "" : "s"} · ${g.edges.length} edge${g.edges.length === 1 ? "" : "s"}` : "";
@@ -56,23 +58,29 @@ function embedStatus(text: string): string {
   return url ? new URL(url).hostname : "Not a link";
 }
 
+type DialogAction = { readonly label: string; readonly run: () => void };
+
 interface Plan {
   readonly status: string;
-  readonly primary: { readonly label: string; readonly run: () => void } | null;
-  readonly secondary: { readonly label: string; readonly run: () => void } | null;
+  readonly primary: DialogAction | { readonly label: string; readonly request: RegionMark } | null;
+  readonly secondary: DialogAction | null;
 }
 
 /** `preview` is the Pele SVG for `text` (null when it does not render), computed once per edit by the caller. */
 function planFor(mode: DialogMode, text: string, preview: string | null, loadingPele: boolean, p: GenerateDialogProps): Plan {
-  const trimmed = text.trim();
-  if (mode === "moodboard") {
+  if (mode === "ask" || mode === "moodboard") {
     const count = p.references.length;
+    const request = selectionMark(p.references, mode, text);
+    if (request && request.text.length > MAX_MARK_TEXT) {
+      return { status: "Shorten the text or select fewer cards", primary: null, secondary: null };
+    }
     return {
       status: count ? `${count} reference${count === 1 ? "" : "s"}` : "No references",
-      primary: count ? { label: "Send to agent", run: () => p.onMoodboard(p.references, trimmed) } : null,
+      primary: request ? { label: "Send to agent", request } : null,
       secondary: null,
     };
   }
+  const trimmed = text.trim();
   if (mode === "embed") {
     const ok = parseXUrl(trimmed) !== null || normalizeEmbedUrl(trimmed) !== null;
     return { status: embedStatus(text), primary: ok ? { label: "Embed", run: () => p.onEmbed(trimmed) } : null, secondary: null };
@@ -96,9 +104,11 @@ function mermaidPlan(text: string, preview: string | null, loadingPele: boolean,
   return { status: g ? describe(g) : "Rendered with Pele", primary: { label: "Insert card", run: () => p.onMermaidCard(trimmed) }, secondary: sketch };
 }
 
-/** Compact origin-aware dialog above the dock for Mermaid, Text to diagram and Web Embed. ⌘↵ runs the primary action. */
+/** Compact dialog above the dock. ⌘↵ runs the primary action. */
 export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialogProps): ReactElement {
   const { mode, onClose } = props;
+  const withReferences = mode === "ask" || mode === "moodboard";
+  const [sending, setSending] = useState(false);
   const [text, setText] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -109,7 +119,7 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
       if (e.key === "Escape") onClose();
     };
     const onDown = (e: PointerEvent): void => {
-      if (!(e.target instanceof Node) || !rootRef.current?.contains(e.target)) onClose();
+      if (rootRef.current && !e.composedPath().includes(rootRef.current)) onClose();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onDown, true);
@@ -135,13 +145,21 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
   const plan = useMemo(() => planFor(mode, text, preview, loadingPele, props), [mode, text, preview, loadingPele, props]);
 
   const run = (action: Plan["primary"]): void => {
-    if (!action) return;
-    action.run();
-    onClose();
+    if (!action || sending) return;
+    if ("run" in action) {
+      action.run();
+      onClose();
+      return;
+    }
+    setSending(true);
+    void props.onRequest(action.request).then((saved) => {
+      setSending(false);
+      if (saved && rootRef.current) onClose();
+    });
   };
 
-  // Out of its pinned dock button when it has one, else out of ⋮.
-  useOriginToward(rootRef, `[data-pinned-action="${mode}"], [data-overflow-toggle]`, true);
+  const trigger = mode === "ask" ? `button[aria-label="${TITLES.ask}"]` : `[data-pinned-action="${mode}"], [data-overflow-toggle]`;
+  useOriginToward(rootRef, trigger, true);
 
   const onKeyDown = (e: ReactKeyboardEvent): void => {
     e.stopPropagation();
@@ -153,29 +171,31 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
   };
 
   return (
-    <div ref={rootRef} className="gen-dialog" role="dialog" aria-label={TITLES[mode]} data-mode={mode} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={rootRef} className={withReferences ? "gen-dialog gen-dialog--references" : "gen-dialog"} role="dialog" aria-label={TITLES[mode]} data-mode={mode} onPointerDown={(e) => e.stopPropagation()}>
       <div className="gen-dialog__head">
-        <span className="gen-dialog__title">{mode === "moodboard" && <Icon name="moodboard" size={18} />}{TITLES[mode]}</span>
+        <span className="gen-dialog__title">{withReferences && <Icon name={mode} size={18} />}{TITLES[mode]}</span>
         <button type="button" className="gen-dialog__close" aria-label="Close" onClick={onClose}>
           Esc
         </button>
       </div>
-      {mode === "moodboard" && (
+      {withReferences && (
         <>
           <p className="moodboard-intro">
-            {props.references.length
-              ? "Ask your agent for a style guide with colors, type, spacing and a sample component."
-              : "Select cards or a frame to use as visual references."}
+            {!props.references.length
+              ? "Select cards or a frame containing cards."
+              : mode === "ask"
+                ? "Ask your agent to answer in a new card and cite these sources."
+                : "Ask your agent for a style guide with colors, type, spacing and a sample component."}
           </p>
           <div className="moodboard-refs">
             {props.references.map((card) => (
-              <figure key={card.id} title={card.title}>
+              <figure key={card.id} title={mode === "ask" ? `${card.title} (${card.id}@${card.rev})` : card.title}>
                 <div>
                   <Icon name="image" size={22} />
                   <img src={card.image?.url ?? cardPngUrl(card)} alt="" loading="lazy" referrerPolicy="no-referrer"
                     onError={(event) => { event.currentTarget.hidden = true; }} />
                 </div>
-                <figcaption>{card.title}</figcaption>
+                <figcaption>{mode === "ask" && `v${card.rev} · `}{card.title}</figcaption>
               </figure>
             ))}
           </div>
@@ -184,7 +204,7 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
       {mode === "embed" ? (
         <input ref={fieldRef} className="gen-dialog__field gen-dialog__field--line" value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
       ) : (
-        <textarea ref={fieldRef} className="gen-dialog__field" rows={mode === "moodboard" ? 2 : 6} value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
+        <textarea ref={fieldRef} className="gen-dialog__field" rows={withReferences ? 2 : 6} readOnly={sending} aria-label={TITLES[mode]} value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
       )}
       {preview && <div className="gen-dialog__preview" data-pele-preview="" dangerouslySetInnerHTML={{ __html: preview }} />}
       <div className="gen-dialog__foot">
@@ -196,9 +216,9 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
             {plan.secondary.label}
           </button>
         )}
-        <button type="button" className="gen-btn gen-btn--primary" disabled={!plan.primary} onClick={() => run(plan.primary)}>
-          {mode === "moodboard" && <Icon name="send" size={16} />}
-          {plan.primary?.label ?? IDLE_PRIMARY[mode]}
+        <button type="button" className="gen-btn gen-btn--primary" disabled={sending || !plan.primary} onClick={() => run(plan.primary)}>
+          {withReferences && <Icon name="send" size={16} />}
+          {sending ? "Sending…" : plan.primary?.label ?? IDLE_PRIMARY[mode]}
         </button>
       </div>
     </div>

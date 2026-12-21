@@ -44,6 +44,7 @@ const PATHS = {
   mermaid: "M3.5 4.5 h4.5 v3 h-4.5 Z M12 4.5 h4.5 v3 h-4.5 Z M7.8 12.5 h4.4 v3 h-4.4 Z M5.8 7.5 L10 12.5 M14.2 7.5 L10 12.5",
   compare: "M3 4h14v12H3z M10 2v16 M13 7h1 M13 10h1 M13 13h1",
   float: "M3 4h14v4 M3 4v12h5 M10 10h7v6h-7z",
+  ask: "M5 3.5h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-5l-4 3v-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z M8.3 7.4a1.8 1.8 0 1 1 2.6 1.5c-.7.4-.9.7-.9 1.2 M10 12h.01",
   moodboard: "M3 3h6v8H3z M11 3h6v5h-6z M3 13h6v4H3z M11 10h6v7h-6z",
   wireframe: "M3.5 4.5 h13 v11 h-13 Z M3.5 8 h13 M6 10.5 h4 M6 12.8 h6.5",
   pin: "M8 3.5 h4 l-0.5 4.5 l2.5 2.5 v1 h-8 v-1 l2.5 -2.5 Z M10 11.5 v5",

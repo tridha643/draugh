@@ -1,4 +1,5 @@
 import { FILL_STYLES } from "../../../src/domain/geo";
+import { Icon } from "./icons";
 import { ShapeOptions } from "./ShapeOptions";
 import type { StructureAction } from "../engine/structure";
 import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
@@ -68,6 +69,7 @@ export interface SelectionToolbarProps {
   readonly onAlign?: (mode: AlignMode) => void;
   readonly onDistribute?: (axis: DistributeAxis) => void;
   readonly onReorder?: (dir: ReorderDirection) => void;
+  readonly onAsk?: () => void;
   readonly onDuplicate?: () => void;
   readonly onDelete?: () => void;
   /** Shown for a lone line or arrow: straight / curved / elbow routing. */
@@ -366,6 +368,7 @@ function selectionToolbarPropsEqual(a: SelectionToolbarProps, b: SelectionToolba
     a.onAlign === b.onAlign &&
     a.onDistribute === b.onDistribute &&
     a.onReorder === b.onReorder &&
+    a.onAsk === b.onAsk &&
     a.onDuplicate === b.onDuplicate &&
     a.onDelete === b.onDelete &&
     a.onRouting === b.onRouting &&
@@ -396,6 +399,7 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   onAlign,
   onDistribute,
   onReorder,
+  onAsk,
   onDuplicate,
   onDelete,
   onRouting,
@@ -440,13 +444,13 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   const showOrder = inkCount > 0 && onReorder !== undefined;
   const showDuplicate = onDuplicate !== undefined && inkCount > 0;
   const showDelete = onDelete !== undefined && (itemCount > 0 || frame);
-  const visible = !!onStructure || edgeMode || noteMode || showArrowStyle || showStyle || showAlign || showOrder || showDuplicate || showDelete;
+  const visible = !!onAsk || !!onStructure || edgeMode || noteMode || showArrowStyle || showStyle || showAlign || showOrder || showDuplicate || showDelete;
 
   const vw = viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth);
   const vh = viewport?.h ?? (typeof window === "undefined" ? 1e5 : window.innerHeight);
   const selectionKey = shapes.map((s) => s.id).join(",");
   const optionsOpen = !edgeMode && !noteMode && !locked && showStyle && optionsFor === selectionKey;
-  const layoutKey = `${+optionsOpen}${+locked}${+(onStructure !== undefined)}${+grouped}${+edgeMode}${+noteMode}${+showArrowStyle}${+showRouting}${+showStyle}${+(texts.length > 0)}${+(closed.length > 0)}${+showAlign}${+showDistribute}${+showOrder}${+showDuplicate}${+showDelete}${+(onResolve !== undefined)}`;
+  const layoutKey = `${+(onAsk !== undefined)}${+optionsOpen}${+locked}${+(onStructure !== undefined)}${+grouped}${+edgeMode}${+noteMode}${+showArrowStyle}${+showRouting}${+showStyle}${+(texts.length > 0)}${+(closed.length > 0)}${+showAlign}${+showDistribute}${+showOrder}${+showDuplicate}${+showDelete}${+(onResolve !== undefined)}`;
 
   const measure = useCallback(() => {
     const el = ref.current;
@@ -497,6 +501,11 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   else if (noteMode) special = noteGroups(note.tone, onNoteTone, onResolve, onDelete);
   const plain = special === null && !locked;
   const groups: ReactNode[] = special ?? [];
+  if (onAsk) groups.push(
+    <div key="ask" className="rig-tb__group">
+      <Btn label="Ask about selection" onClick={onAsk}><Icon name="ask" size={20} /></Btn>
+    </div>,
+  );
   if (plain && showArrowStyle) groups.push(<StyleGroup key="arrow-style" allowFlow={closed.length === 0} allowNone={closed.length === outlines.length} value={arrowStyle} onPick={onArrowStyle} />);
   if (plain && showRouting) groups.push(<RoutingGroup key="routing" value={routing} onPick={onRouting} />);
   if (plain && showStyle) {
