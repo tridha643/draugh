@@ -95,6 +95,23 @@ The watcher refreshes one Card as files change and keeps the last good view if e
 
 </details>
 
+## Try the 3D marquee
+
+Drag the Cards along an arc, a wave, or an orbit. This standalone experiment uses snapshots from the Draugh demos and illustrated notes. It runs without a Board or database.
+
+![Draugh Card snapshots moving along the Arc, Wave and Orbit paths](docs/draugh-marquee.webp)
+
+From a checkout with Node.js 24+, Git and pnpm, build the example.
+
+```sh
+pnpm --dir examples/marquee install --frozen-lockfile
+pnpm --dir examples/marquee build
+```
+
+Open `examples/marquee/index.html` in a browser. Choose **Edit path** or press **D** to move the points. Use **Tune** to adjust speed, Card count and rotation. **Copy for agent** copies the path, camera, settings and image paths into a prompt. Copy it before reloading to keep your edits.
+
+The first build fetches a pinned revision of [Daniel Petho’s 3D Marquee](https://github.com/danielpetho/3d-path-carousel). The generated page works offline. Without WebGL 2, it shows a scrollable strip of Cards.
+
 ## Architecture
 
 `draugh serve` runs two local servers. The main server streams Board updates over SSE or WebSocket. The sandbox serves each HTML Card in an isolated iframe.

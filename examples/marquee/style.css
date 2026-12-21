@@ -1,0 +1,188 @@
+:root {
+  color-scheme: light dark;
+  --ink: var(--foreground, light-dark(#17171b, #f8f7f5));
+  --line: var(--border, light-dark(#e5e3de, #333339));
+  --quiet: color-mix(in srgb, var(--ink) 70%, transparent);
+  --surface: var(--secondary, light-dark(#f0efed, #24242b));
+}
+body {
+  margin: 0;
+  color: var(--ink);
+  font: 400 14px/1.4 var(--font-sans, system-ui, sans-serif);
+}
+main {
+  position: relative;
+  max-width: 1480px;
+  margin: auto;
+  text-align: center;
+  padding-block: 30px 20px;
+}
+header h1 {
+  font:
+    400 clamp(50px, 8vw, 80px)/1 Georgia,
+    serif;
+  letter-spacing: -0.072em;
+  position: relative;
+  display: inline-block;
+  margin: 0;
+}
+header h1 svg {
+  position: absolute;
+  top: 93%;
+  width: 105%;
+  left: -2%;
+}
+header p {
+  color: var(--quiet);
+  font-size: clamp(13px, 2vw, 16px);
+  margin: 22px auto 16px;
+  letter-spacing: -0.02em;
+}
+:where(main) :where(nav, footer, .manual) button {
+  cursor: pointer;
+  border: none;
+  color: inherit;
+  font: 500 13px/1 var(--font-sans, system-ui, sans-serif);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 9px;
+  padding: 0 14px;
+  min-height: 40px;
+  background: transparent;
+}
+:where(main) :where(nav, footer, .manual) button:focus-visible {
+  outline: 2px solid #647aff;
+  outline-offset: 2px;
+}
+nav,
+footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+nav button {
+  min-height: 31px;
+  color: var(--quiet);
+  padding: 0 13px;
+  border-radius: 24px;
+}
+nav button[aria-pressed="true"],
+footer button[aria-expanded="true"],
+footer button[aria-pressed="true"],
+:where(main) :where(nav, footer, .manual) button:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.stage {
+  height: clamp(280px, 49vw, 625px);
+}
+footer button {
+  border: 1px solid var(--line);
+}
+footer button[aria-label] {
+  width: 40px;
+  padding: 0;
+}
+footer button.copy {
+  color: var(--background, light-dark(white, #17171b));
+  background: var(--ink);
+  border-color: transparent;
+  min-width: 148px;
+}
+footer button.copy:hover {
+  opacity: 0.85;
+}
+
+.manual textarea {
+  width: 100%;
+  height: 110px;
+  display: block;
+}
+.gallery {
+  display: flex;
+  gap: 10px;
+  overflow: auto;
+  align-items: center;
+  height: 100%;
+  scroll-snap-type: x mandatory;
+}
+.gallery img {
+  height: 65%;
+  border-radius: 12px;
+  scroll-snap-align: center;
+}
+main .pce-bar {
+  box-shadow: none;
+}
+@media (max-width: 480px) {
+  main {
+    padding-block: 20px 12px;
+  }
+  footer {
+    gap: 4px;
+  }
+  footer button {
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  footer button.copy {
+    min-width: 116px;
+  }
+  .stage {
+    height: 245px;
+  }
+  main .pce-preview {
+    width: 126px;
+    min-width: 0;
+    height: 80px;
+    min-height: 0;
+    left: 3px;
+    top: 8px;
+  }
+}
+@media (max-width: 360px) {
+  footer button:not([aria-label]) svg {
+    display: none;
+  }
+  footer button.copy {
+    min-width: 100px;
+  }
+}
+.tuner,
+.manual {
+  position: absolute;
+  z-index: 5;
+  bottom: 66px;
+  text-align: left;
+}
+.tuner {
+  right: 2px;
+  width: min(255px, 88%);
+  max-height: 380px;
+  overflow: auto;
+  border-radius: 14px;
+}
+.manual {
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 95%);
+  padding: 16px;
+  box-sizing: border-box;
+  background: var(--background, Canvas);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+@media (max-width: 480px) {
+  .tuner {
+    max-height: 188px;
+    bottom: auto;
+    top: 0;
+  }
+  .manual {
+    bottom: 56px;
+  }
+}
