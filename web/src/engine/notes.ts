@@ -1,4 +1,4 @@
-import type { AgentPrimitive, Board, Bounds, LineRange, Mark, MarkElement, MarkNoteData, MarkTargetRef, MarkTone, Point } from "../types";
+import type { AgentPrimitive, Board, Bounds, Edge, InkShape, LineRange, Mark, MarkElement, MarkNoteData, MarkTargetRef, MarkTone, Point } from "../types";
 import { MARK_TONES } from "../types";
 import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
 import { pointInPolygon } from "./interaction";
@@ -263,19 +263,83 @@ export function notesInLasso(marks: readonly Mark[], targets: TargetLookup, poly
  */
 export function detachOrphanNotes<B extends TargetBoard & { readonly marks: readonly Mark[] }>(prev: TargetBoard, next: B): B {
   if (prev === next || next.marks.length === 0) return next;
-  const before = targetLookup(prev);
-  const after = targetLookup(next);
-  let changed = false;
-  const marks = next.marks.map((m) => {
-    if (!m.note) return m;
-    const ref = markRef(m);
-    if (!ref || after(ref)) return m;
-    const was = before(ref);
-    if (!was) return m;
-    changed = true;
-    return { ...m, cardId: null, targetRef: undefined, note: { ...m.note, ...noteAnchorPoint(was, m.note) } };
-  });
-  return changed ? { ...next, marks } : next;
+  const cardsSame = prev.cards === next.cards;
+  const inkSame = prev.ink === next.ink;
+  const framesSame = prev.frames === next.frames;
+  const edgesSame = prev.edges === next.edges && cardsSame;
+  const primsSame = prev.primitives === next.primitives;
+  if (cardsSame && inkSame && framesSame && edgesSame && primsSame) return next;
+
+  let cardIds: Set<string> | undefined;
+  let inkIds: Set<string> | undefined;
+  let frameIds: Set<string> | undefined;
+  let primIds: Set<string> | undefined;
+  let edgeById: Map<string, Edge> | undefined;
+  let before: TargetLookup | undefined;
+
+  const hasCard = (id: string): boolean => {
+    if (!cardIds) {
+      cardIds = new Set();
+      for (const c of next.cards) cardIds.add(c.id);
+    }
+    return cardIds.has(id);
+  };
+
+  const hasTarget = (ref: MarkTargetRef): boolean => {
+    switch (ref.kind) {
+      case "card":
+        return cardsSame || hasCard(ref.id);
+      case "shape":
+        if (inkSame) return true;
+        if (!inkIds) {
+          inkIds = new Set();
+          for (const s of next.ink) inkIds.add(s.id);
+        }
+        return inkIds.has(ref.id);
+      case "frame":
+        if (framesSame) return true;
+        if (!frameIds) {
+          frameIds = new Set();
+          for (const f of next.frames) frameIds.add(f.id);
+        }
+        return frameIds.has(ref.id);
+      case "primitive":
+        if (primsSame) return true;
+        if (!primIds) {
+          primIds = new Set();
+          for (const p of next.primitives ?? []) primIds.add(p.id);
+        }
+        return primIds.has(ref.id);
+      case "edge": {
+        if (edgesSame) return true;
+        if (!edgeById) {
+          edgeById = new Map();
+          for (const e of next.edges) edgeById.set(e.id, e);
+        }
+        const e = edgeById.get(ref.id);
+        return e !== undefined && hasCard(e.from) && hasCard(e.to);
+      }
+    }
+  };
+
+  let out: Mark[] | null = null;
+  for (let i = 0; i < next.marks.length; i++) {
+    const m = next.marks[i]!;
+    if (m.note) {
+      const ref = markRef(m);
+      if (ref && !hasTarget(ref)) {
+        before ??= targetLookup(prev);
+        const was = before(ref);
+        if (was) {
+          if (!out) out = next.marks.slice(0, i);
+          out.push({ ...m, cardId: null, targetRef: undefined, note: { ...m.note, ...noteAnchorPoint(was, m.note) } });
+          continue;
+        }
+      }
+    }
+    if (out) out.push(m);
+  }
+  return out ? { ...next, marks: out } : next;
 }
 
 const noteAnchorPoint = (box: Bounds, note: Pick<MarkNoteData, "dx" | "dy">): { dx: number; dy: number } => {
@@ -357,20 +421,33 @@ const adopted = (server: Mark, local: Mark): Mark => ({
 export function adoptServerMark(board: Board, localId: string | null, shapeIds: ReadonlySet<string>, mark: Mark): Board {
   const known = board.marks.some((m) => m.id === mark.id);
   const localMark = localId ? board.marks.find((m) => m.id === localId) : undefined;
-  const marks = known
-    ? board.marks.filter((m) => m.id !== localId).map((m) => (m.id === mark.id && localMark ? adopted(m, localMark) : m))
-    : localId
-      ? board.marks.map((m) => (m.id === localId ? adopted(mark, m) : m))
-      : [...board.marks, mark];
-  let inkChanged = false;
-  const ink = board.ink.map((s) => {
-    if ((shapeIds.has(s.id) || (localId && s.markId === localId)) && s.markId !== mark.id) {
-      inkChanged = true;
-      return { ...s, markId: mark.id };
+  let marks = board.marks;
+  if (known) {
+    if (localId && localMark) {
+      marks = board.marks.filter((m) => m.id !== localId).map((m) => (m.id === mark.id ? adopted(m, localMark) : m));
+    } else if (localId) {
+      const filtered = board.marks.filter((m) => m.id !== localId);
+      if (filtered.length !== board.marks.length) marks = filtered;
     }
-    return s;
-  });
-  return { ...board, marks, ink: inkChanged ? ink : board.ink };
+  } else if (localId) {
+    if (localMark) marks = board.marks.map((m) => (m.id === localId ? adopted(mark, m) : m));
+  } else {
+    marks = [...board.marks, mark];
+  }
+  let ink: InkShape[] | null = null;
+  if (shapeIds.size > 0 || localId !== null) {
+    for (let i = 0; i < board.ink.length; i++) {
+      const s = board.ink[i]!;
+      if ((shapeIds.has(s.id) || (localId && s.markId === localId)) && s.markId !== mark.id) {
+        if (!ink) ink = board.ink.slice(0, i);
+        ink.push({ ...s, markId: mark.id });
+      } else if (ink) {
+        ink.push(s);
+      }
+    }
+  }
+  if (marks === board.marks && ink === null) return board;
+  return { ...board, marks, ink: ink ?? board.ink };
 }
 
 /**

@@ -5,6 +5,7 @@ import { toMark } from "./boardSync";
 import { shapeBounds } from "./rigging";
 import { cardNear, noteTargetAt } from "./noteTargets";
 import {
+  adoptServerMark,
   detachOrphanNotes,
   movedTargetNotes,
   noteFollower,
@@ -165,6 +166,15 @@ describe("detachOrphanNotes", () => {
     expect(detachOrphanNotes(prev, prev)).toBe(prev);
     const withoutGhostHost = { ...prev, frames: [] };
     expect(detachOrphanNotes(prev, withoutGhostHost)).toBe(withoutGhostHost);
+    const marksOnly = { ...prev, marks: [...prev.marks] };
+    expect(detachOrphanNotes(prev, marksOnly)).toBe(marksOnly);
+    // Deleting an endpoint card detaches an edge note even if the edge entry itself was not dropped yet.
+    const edgePrev = { ...board, marks: [pinned({ kind: "edge", id: "hero->notes" })] };
+    const edgeOrphaned = detachOrphanNotes(edgePrev, { ...edgePrev, cards: [board.cards[0]!] });
+    expect(edgeOrphaned.marks[0]).toMatchObject({ cardId: null, targetRef: undefined, note: { dx: mid.x + 30, dy: mid.y + 10 } });
+    // adoptServerMark returns the same board reference for dormant snapshots lacking the local mark.
+    const serverMark: Mark = { id: "m99", label: "#m99", cardId: null, status: "open", note: { text: "ok", dx: 0, dy: 0 } };
+    expect(adoptServerMark(prev, "local-missing", new Set(), serverMark)).toBe(prev);
   });
 });
 

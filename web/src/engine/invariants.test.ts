@@ -1,8 +1,30 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Card, InkShape, Mark } from "../types";
-import { applyEvent, mergeServerBoard, type DeskEvent } from "./boardSync";
-import { commit, createHistory, moveCards, rebase, redo, undo, type History } from "./interaction";
+import {
+  applyEvent,
+  boardRefresh,
+  EMPTY_REMOTE_REBASE,
+  mergeServerBoard,
+  reconcileBoard,
+  recordRemoteBoardDiff,
+  recordRemoteRefresh,
+  type DeskEvent,
+} from "./boardSync";
+import {
+  commit,
+  commitVersioned,
+  createHistory,
+  createVersionedHistory,
+  moveCards,
+  rebase,
+  redo,
+  replacePresent,
+  stepVersioned,
+  undo,
+  type History,
+} from "./interaction";
 import { adoptServerMark, detachOrphanNotes, noteKey, resolveNotes } from "./notes";
+import { resolveBindings, resolveBindingsFrom } from "./snap";
 
 // ── A tiny seeded property runner (mirrors the server's test/prop.ts) ───────
 
@@ -276,5 +298,196 @@ describe("invariant: replaying an SSE event changes nothing", () => {
         }
       },
     );
+  });
+});
+
+// ── VersionedHistory matches eager rebase across live SSE, refreshes & undo/redo ──
+
+type MixedOp =
+  | { readonly op: "move"; readonly id: string; readonly dx: number }
+  | { readonly op: "draw"; readonly id: string }
+  | { readonly op: "erase"; readonly id: string }
+  | { readonly op: "remoteWrite"; readonly id: string }
+  | { readonly op: "remoteMove"; readonly id: string; readonly x: number }
+  | { readonly op: "remoteDelete"; readonly id: string }
+  | { readonly op: "remoteRefresh"; readonly addInk: string | null }
+  | { readonly op: "undo" }
+  | { readonly op: "redo" };
+
+const mixedOp = (rng: Rng): MixedOp => {
+  const op = pick(rng, [
+    "move",
+    "move",
+    "draw",
+    "erase",
+    "remoteWrite",
+    "remoteMove",
+    "remoteDelete",
+    "remoteRefresh",
+    "undo",
+    "undo",
+    "redo",
+  ] as const);
+  if (op === "undo" || op === "redo") return { op };
+  if (op === "move") return { op, id: pick(rng, IDS), dx: rng.int(1, 20) };
+  if (op === "draw" || op === "erase") return { op, id: `local-s-${rng.int(1, 3)}` };
+  if (op === "remoteMove") return { op, id: pick(rng, IDS), x: rng.int(0, 4) * 50 };
+  if (op === "remoteRefresh") return { op, addInk: rng.int(0, 1) === 0 ? null : `agent-s-${rng.int(1, 2)}` };
+  return { op, id: pick(rng, IDS) };
+};
+
+const boardWithBindingsAndNotes = (): Board => {
+  const base = emptyBoard();
+  const arrow: InkShape = {
+    id: "bound-arrow",
+    seed: 1,
+    kind: "arrow",
+    x1: 100,
+    y1: 40,
+    x2: 0,
+    y2: 40,
+    startBinding: { targetKind: "card", targetId: "a", anchor: "e" },
+    endBinding: { targetKind: "card", targetId: "b", anchor: "w" },
+  };
+  const pinnedNote: Mark = {
+    id: "m-a",
+    label: "#m-a",
+    cardId: "a",
+    targetRef: { kind: "card", id: "a" },
+    status: "open",
+    note: { text: "watch a", dx: 12, dy: 8 },
+  };
+  return resolveBindings({
+    ...base,
+    edges: [{ id: "a->b", from: "a", to: "b" }],
+    ink: [arrow],
+    marks: [pinnedNote],
+  });
+};
+
+describe("invariant: versioned dormant history matches eager rebase across live updates and undo/redo", () => {
+  it("preserves remote updates, local undo, bindings, and orphan notes identically", () => {
+    forAllOps("versioned-vs-eager", mixedOp, (ops) => {
+      const start = boardWithBindingsAndNotes();
+      let eager = createHistory(start);
+      let versioned = createVersionedHistory(start, EMPTY_REMOTE_REBASE);
+      let seq = 0;
+      const emptySet = new Set<string>();
+      let syncedCanvas = { ink: start.ink, frames: start.frames };
+
+      const settle = (prev: Board, next: Board): Board => resolveBindingsFrom(prev, detachOrphanNotes(prev, next));
+
+      const checkMatch = (actual: Board, expected: Board): void => {
+        expect(actual.cards).toEqual(expected.cards);
+        expect(actual.frames).toEqual(expected.frames);
+        expect(actual.edges).toEqual(expected.edges);
+        expect(actual.primitives ?? []).toEqual(expected.primitives ?? []);
+        expect(actual.seq).toEqual(expected.seq);
+        expect(actual.marks.map((m) => [m.id, m.cardId, m.targetRef, m.status, m.note?.text])).toEqual(
+          expected.marks.map((m) => [m.id, m.cardId, m.targetRef, m.status, m.note?.text]),
+        );
+        expect(actual.ink.map((s) => [s.id, s.kind, "startBinding" in s ? s.startBinding : undefined, "endBinding" in s ? s.endBinding : undefined])).toEqual(
+          expected.ink.map((s) => [s.id, s.kind, "startBinding" in s ? s.startBinding : undefined, "endBinding" in s ? s.endBinding : undefined]),
+        );
+        for (let i = 0; i < actual.ink.length; i++) {
+          const a = actual.ink[i]!;
+          const e = expected.ink[i]!;
+          if ("x1" in a && "x1" in e) {
+            if (a.startBinding) expect([a.x1, a.y1]).toEqual([e.x1, e.y1]);
+            if (a.endBinding) expect([a.x2, a.y2]).toEqual([e.x2, e.y2]);
+          }
+        }
+        expect(resolveBindings(actual)).toBe(actual);
+        const liveCards = new Set(actual.cards.map((c) => c.id));
+        for (const m of actual.marks) {
+          if (m.cardId !== null) expect(liveCards.has(m.cardId)).toBe(true);
+        }
+      };
+
+      for (const op of ops) {
+        if (op.op === "undo") {
+          eager = undo(eager);
+          versioned = stepVersioned(versioned, "undo", reconcileBoard);
+        } else if (op.op === "redo") {
+          eager = redo(eager);
+          versioned = stepVersioned(versioned, "redo", reconcileBoard);
+        } else if (op.op === "move") {
+          const next = settle(eager.present, moveCards(eager.present, new Set([op.id]), op.dx, 0));
+          eager = commit(eager, next);
+          versioned = commitVersioned(versioned, next);
+          syncedCanvas = { ink: versioned.present.ink, frames: versioned.present.frames };
+        } else if (op.op === "draw") {
+          const shape: InkShape = { id: op.id, seed: 2, kind: "rect", x1: 0, y1: 0, x2: 40, y2: 40 };
+          const ink = eager.present.ink.some((s) => s.id === op.id) ? eager.present.ink : [...eager.present.ink, shape];
+          const next = settle(eager.present, { ...eager.present, ink });
+          eager = commit(eager, next);
+          versioned = commitVersioned(versioned, next);
+          syncedCanvas = { ink: versioned.present.ink, frames: versioned.present.frames };
+        } else if (op.op === "erase") {
+          const ink = eager.present.ink.filter((s) => s.id !== op.id);
+          const next = settle(eager.present, { ...eager.present, ink });
+          eager = commit(eager, next);
+          versioned = commitVersioned(versioned, next);
+          syncedCanvas = { ink: versioned.present.ink, frames: versioned.present.frames };
+        } else if (op.op === "remoteWrite" || op.op === "remoteMove" || op.op === "remoteDelete") {
+          seq += 1;
+          const ev: DeskEvent =
+            op.op === "remoteWrite"
+              ? { seq, type: "card.written", data: { card: { id: op.id, kind: "md", title: `v${seq}`, rev: seq + 1 } } }
+              : op.op === "remoteMove"
+                ? { seq, type: "card.placed", data: { cardId: op.id, x: op.x } }
+                : { seq, type: "card.deleted", data: { cardId: op.id } };
+          eager = rebase(eager, (b) => settle(b, applyEvent(b, ev, emptySet) ?? b));
+          const applied = applyEvent(versioned.present, ev, emptySet) ?? versioned.present;
+          const nextPresent = settle(versioned.present, applied);
+          const hasDormant = versioned.past.length > 0 || versioned.future.length > 0;
+          const nextVersion = hasDormant ? versioned.version + 1 : versioned.version;
+          const nextRemote = hasDormant
+            ? recordRemoteBoardDiff(versioned.remote, nextVersion, versioned.present, applied, emptySet)
+            : versioned.remote;
+          versioned = replacePresent(versioned, nextPresent, nextRemote, hasDormant && nextRemote !== versioned.remote);
+        } else {
+          seq += 1;
+          const extraInk: InkShape | null = op.addInk
+            ? { id: op.addInk, seed: 3, kind: "rect", x1: 10, y1: 10, x2: 50, y2: 50 }
+            : null;
+          const serverInk =
+            extraInk && !syncedCanvas.ink.some((s) => s.id === extraInk.id)
+              ? [...syncedCanvas.ink, extraInk]
+              : syncedCanvas.ink;
+          const server: Board = {
+            ...versioned.present,
+            seq,
+            ink: serverInk,
+          };
+          const keepCanvas = extraInk === null;
+          const refresh = boardRefresh(eager.present, syncedCanvas, server, keepCanvas, emptySet, emptySet);
+          eager = rebase(eager, (b) => settle(b, refresh(b)));
+          const merged = mergeServerBoard(versioned.present, server, emptySet, keepCanvas ? "local" : "server", emptySet);
+          const nextPresent = settle(versioned.present, merged);
+          const hasDormant = versioned.past.length > 0 || versioned.future.length > 0;
+          const nextVersion = hasDormant ? versioned.version + 1 : versioned.version;
+          const nextRemote = hasDormant
+            ? recordRemoteRefresh(versioned.remote, nextVersion, versioned.present, syncedCanvas, server, merged, keepCanvas, emptySet)
+            : versioned.remote;
+          if (!keepCanvas) syncedCanvas = { ink: server.ink, frames: server.frames };
+          versioned = replacePresent(versioned, nextPresent, nextRemote, hasDormant && nextRemote !== versioned.remote);
+        }
+
+        checkMatch(versioned.present, eager.present);
+      }
+
+      // Walk all the way back through undo and forward through redo: every snapshot must match eager.
+      while (eager.past.length > 0) {
+        eager = undo(eager);
+        versioned = stepVersioned(versioned, "undo", reconcileBoard);
+        checkMatch(versioned.present, eager.present);
+      }
+      while (eager.future.length > 0) {
+        eager = redo(eager);
+        versioned = stepVersioned(versioned, "redo", reconcileBoard);
+        checkMatch(versioned.present, eager.present);
+      }
+    }, 300);
   });
 });

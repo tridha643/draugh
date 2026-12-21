@@ -1,22 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyEvent,
+  boardRefresh,
   canvasChanges,
-  canvasKey,
   CARD_EVENTS,
   changedIncomingEdges,
   DeskClient,
+  EMPTY_REMOTE_REBASE,
   focusTargetOf,
   isAgentEvent,
-  boardRefresh,
+  mergeServerBoard,
+  reconcileBoard,
+  recordRemoteBoardDiff,
+  recordRemoteRefresh,
   removeCards,
+  sameCanvas,
   type DeskEvent,
   type FocusTarget,
+  type RemoteRebaseState,
   type SubmitFeedbackRequest,
 } from "./engine/boardSync";
 import { AGENT_WRITE_GLOW_MS } from "./engine/agentWorking";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
-import { canRedo, canUndo, changedFrames, commit, createHistory, rebase, redo, undo, type History } from "./engine/interaction";
+import {
+  canRedo,
+  canUndo,
+  changedFrames,
+  commitVersioned,
+  createVersionedHistory,
+  mapVersioned,
+  rebaseVersioned,
+  replacePresent,
+  stepVersioned,
+  type VersionedHistory,
+} from "./engine/interaction";
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import {
   adoptServerMark,
@@ -30,13 +47,14 @@ import {
   submitScope,
   targetLookup,
 } from "./engine/notes";
-import { resolveBindings } from "./engine/snap";
+import { resolveBindings, resolveBindingsFrom } from "./engine/snap";
 import { boardActivityOf, type BoardActivity } from "./engine/workspace";
 import { activeHost, applyPalette, defaultLiveTransport, notifyReady, type LiveTransport } from "./host";
 import { postPalette } from "./primitives/ArtifactCard";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette, type SectionAnchor } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 const PALETTE_KEY = "desk.palette";
 /** Quiet period before a sticky-note edit (typing, drag, tone) is sent as `PATCH /v1/marks/:id`. */
 const NOTE_SYNC_MS = 350;
@@ -89,7 +107,9 @@ export function useBoardState(
     return next;
   }, [boardId]);
   const [readonly, setReadonly] = useState(() => activeHost().readonly === true);
-  const [history, setHistoryState] = useState<History<Board>>(() => createHistory(EMPTY));
+  const [history, setHistoryState] = useState<VersionedHistory<Board, RemoteRebaseState>>(
+    () => createVersionedHistory(EMPTY, EMPTY_REMOTE_REBASE),
+  );
   const historyRef = useRef(history);
   const [draft, setDraftState] = useState<Board | null>(null);
   const draftRef = useRef<Board | null>(null);
@@ -113,7 +133,7 @@ export function useBoardState(
   const [agentWrites, setAgentWrites] = useState<ReadonlySet<string>>(() => new Set());
   const glowTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
-  const setHistory = useCallback((next: History<Board>) => {
+  const setHistory = useCallback((next: VersionedHistory<Board, RemoteRebaseState>) => {
     if (next === historyRef.current) return;
     historyRef.current = next;
     setHistoryState(next);
@@ -262,7 +282,7 @@ export function useBoardState(
       // Discarded or resolved while its POST was in flight: the server copy must not come back open on the next refresh.
       if (!before || before.status === "resolved") void client.resolveMark(saved.id);
       if (!before) return undefined;
-      setHistory(rebase(historyRef.current, (b) => adoptServerMark(b, id, new Set(), saved)));
+      setHistory(mapVersioned(historyRef.current, (b) => adoptServerMark(b, id, new Set(), saved)));
       if (draftRef.current) setDraft(adoptServerMark(draftRef.current, id, new Set(), saved));
       // The open edit keeps its draft under the new id, so no server snapshot replaces what the human is typing.
       if (lateDraft !== undefined) noteDraftsRef.current.set(saved.id, lateDraft);
@@ -333,7 +353,7 @@ export function useBoardState(
    */
   const commitBoard = useCallback((next: Board) => {
     const h = historyRef.current;
-    const n = commit(h, resolveBindings(detachOrphanNotes(h.present, next)));
+    const n = commitVersioned(h, resolveBindingsFrom(h.present, detachOrphanNotes(h.present, next)));
     if (n === h) return;
     setHistory(n);
     syncFrames(h.present, n.present);
@@ -348,7 +368,7 @@ export function useBoardState(
         ...h.present,
         ink: h.present.ink.map((s) => (s.id === shapeId && s.cardId === cardId ? { ...s, sectionAnchor } : s)),
       };
-      setHistory({ ...h, present: nextPresent });
+      setHistory(replacePresent(h, nextPresent));
       scheduleCanvas(nextPresent);
     },
     [scheduleCanvas, setHistory],
@@ -360,8 +380,8 @@ export function useBoardState(
       const h = historyRef.current;
       const byId = new Map(fitted.map((s) => [s.id, s]));
       if (!h.present.ink.some((s) => byId.has(s.id))) return;
-      const nextPresent = resolveBindings({ ...h.present, ink: h.present.ink.map((s) => byId.get(s.id) ?? s) });
-      setHistory({ ...h, present: nextPresent });
+      const nextPresent = resolveBindingsFrom(h.present, { ...h.present, ink: h.present.ink.map((s) => byId.get(s.id) ?? s) });
+      setHistory(replacePresent(h, nextPresent));
       scheduleCanvas(nextPresent);
     },
     [scheduleCanvas, setHistory],
@@ -369,7 +389,7 @@ export function useBoardState(
 
   const step = useCallback((dir: "undo" | "redo") => {
     const h = historyRef.current;
-    const n = dir === "undo" ? undo(h) : redo(h);
+    const n = stepVersioned(h, dir, reconcileBoard);
     if (n === h) return;
     setHistory(n);
     syncFrames(h.present, n.present);
@@ -380,10 +400,30 @@ export function useBoardState(
   /** Cards deleted moments ago: off every snapshot and hidden from server merges until the undo window closes. */
   const stashRef = useRef<CardStash | null>(null);
 
-  const applyRemote = useCallback((fn: (b: Board) => Board) => {
-    const settle = (b: Board): Board => resolveBindings(detachOrphanNotes(b, hideStash(fn(b), stashRef.current)));
-    setHistory(rebase(historyRef.current, settle));
+  /** Eagerly materialize and transform every snapshot (for layout-dependent autofit and card-delete stash ops). */
+  const applyRemoteAll = useCallback((fn: (b: Board) => Board) => {
+    const stash = stashRef.current;
+    const settle = (b: Board): Board => resolveBindingsFrom(b, detachOrphanNotes(b, hideStash(fn(b), stash)));
+    setHistory(rebaseVersioned(historyRef.current, settle, reconcileBoard, EMPTY_REMOTE_REBASE));
     if (draftRef.current) setDraft(settle(draftRef.current));
+  }, [setDraft, setHistory]);
+
+  /** Apply a remote board change to `present` (and `draft`) in O(1), recording a pure-data diff for dormant history. */
+  const applyRemoteLive = useCallback((fn: (b: Board) => Board) => {
+    const h = historyRef.current;
+    const stash = stashRef.current;
+    const merged = hideStash(fn(h.present), stash);
+    const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
+    const hasDormant = h.past.length > 0 || h.future.length > 0;
+    const nextVersion = hasDormant ? h.version + 1 : h.version;
+    const nextRemote = hasDormant
+      ? recordRemoteBoardDiff(h.remote, nextVersion, h.present, merged, EMPTY_IDS)
+      : h.remote;
+    setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
+    if (draftRef.current) {
+      const d = draftRef.current;
+      setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, hideStash(fn(d), stash))));
+    }
   }, [setDraft, setHistory]);
 
   /** Debounced auto-fit PATCHes: the newest height each card still owes the server, and its pending timer. */
@@ -420,14 +460,17 @@ export function useBoardState(
     if (h === null) return;
     const inkBefore = historyRef.current.present.ink;
     // Undoing a move can put the obstacle back. Fit each snapshot against its own layout.
-    applyRemote((b) => ({
-      ...b,
-      cards: b.cards.map((c) => {
+    applyRemoteAll((b) => {
+      let changed = false;
+      const cards = b.cards.map((c) => {
         if (c.id !== id) return c;
         const height = fit(c, b);
-        return height === null ? c : { ...c, frame: { ...c.frame, h: height } };
-      }),
-    }));
+        if (height === null) return c;
+        changed = true;
+        return { ...c, frame: { ...c.frame, h: height } };
+      });
+      return changed ? { ...b, cards } : b;
+    });
     // Arrows bound to the card's ports re-glued to its new edge; persist them like any other canvas edit.
     const present = historyRef.current.present;
     if (present.ink !== inkBefore) scheduleCanvas(present);
@@ -435,7 +478,7 @@ export function useBoardState(
     const timers = autoFitTimersRef.current;
     clearTimeout(timers.get(id));
     timers.set(id, setTimeout(() => sendAutoFit(id, false), AUTOFIT_SYNC_MS));
-  }, [applyRemote, scheduleCanvas, sendAutoFit]);
+  }, [applyRemoteAll, scheduleCanvas, sendAutoFit]);
 
   // A neighbor moving away doesn't resize the content, so no fresh measurement will arrive.
   const retryBlockedFits = useCallback(() => {
@@ -455,10 +498,10 @@ export function useBoardState(
   const deleteCards = useCallback((ids: ReadonlySet<string>) => {
     if (ids.size === 0) return;
     const before = historyRef.current.present;
-    applyRemote((b) => removeCards(b, ids));
+    applyRemoteLive((b) => removeCards(b, ids));
     syncChangedNotes(before, historyRef.current.present);
     for (const id of ids) if (!id.startsWith(PENDING_CARD_PREFIX)) void client.deleteCard(id);
-  }, [applyRemote, client, syncChangedNotes]);
+  }, [applyRemoteLive, client, syncChangedNotes]);
 
   /** Sends the held `DELETE /v1/cards/:id` calls now; after this the delete can no longer be undone. */
   const flushCardDeletes = useCallback(() => {
@@ -479,33 +522,33 @@ export function useBoardState(
     if (!stash) return;
     stashRef.current = stash;
     const before = historyRef.current.present;
-    applyRemote((b) => b);
+    applyRemoteAll((b) => b);
     // Notes on the deleted cards are now free-floating; tell the server so an undo or reload agrees.
     syncChangedNotes(before, historyRef.current.present);
-  }, [applyRemote, flushCardDeletes, syncChangedNotes]);
+  }, [applyRemoteAll, flushCardDeletes, syncChangedNotes]);
 
   /** Puts the just-deleted cards, their edges and arrow bindings back with no server delete; false when nothing is pending. */
   const restoreCards = useCallback((): boolean => {
     const stash = stashRef.current;
     if (!stash) return false;
     stashRef.current = null;
-    applyRemote((b) => restoreStash(b, stash));
+    applyRemoteAll((b) => restoreStash(b, stash));
     if (stash.bindings.size > 0) scheduleCanvas(historyRef.current.present);
     // Someone else may have revised or deleted these cards while they were hidden.
     void refreshRemoteRef.current();
     return true;
-  }, [applyRemote, scheduleCanvas]);
+  }, [applyRemoteAll, scheduleCanvas]);
 
   /** Outside undo history: optimistic placeholders that the server's card replaces. */
   const addTransientCard = useCallback((card: Card) => {
-    applyRemote((b) => (b.cards.some((c) => c.id === card.id) ? b : { ...b, cards: [...b.cards, card] }));
-  }, [applyRemote]);
+    applyRemoteLive((b) => (b.cards.some((c) => c.id === card.id) ? b : { ...b, cards: [...b.cards, card] }));
+  }, [applyRemoteLive]);
 
   const reload = useCallback(async () => {
     const result = await client.loadBoard();
     // The demo Board only stands in for one that never loaded.
     if (!result.live && historyRef.current.present !== EMPTY) return result;
-    setHistory(createHistory(resolveBindings(result.board)));
+    setHistory(createVersionedHistory(resolveBindings(result.board), EMPTY_REMOTE_REBASE));
     syncedCanvasRef.current = result.board;
     if (result.palette) setPaletteState(result.palette);
     setReadonly(result.readonly);
@@ -559,10 +602,29 @@ export function useBoardState(
           continue;
         }
         if (canvasBusy() || canvasSavesRef.current !== canvasSaves) canvasMissedRef.current = true;
-        const keepCanvas = canvasMissedRef.current || canvasKey(result.board) === canvasKey(syncedCanvasRef.current);
-        const refresh = boardRefresh(historyRef.current.present, syncedCanvasRef.current, result.board, keepCanvas, draggingRef.current, pendingNoteIds());
+        const synced = syncedCanvasRef.current;
+        const keepCanvas = canvasMissedRef.current || sameCanvas(result.board, synced);
+        const h = historyRef.current;
+        const dragging = draggingRef.current;
+        const pendingNotes = pendingNoteIds();
+        const stash = stashRef.current;
+        const merged = hideStash(
+          mergeServerBoard(h.present, result.board, dragging, keepCanvas ? "local" : "server", pendingNotes),
+          stash,
+        );
+        const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
+        const hasDormant = h.past.length > 0 || h.future.length > 0;
+        const nextVersion = hasDormant ? h.version + 1 : h.version;
+        const nextRemote = hasDormant
+          ? recordRemoteRefresh(h.remote, nextVersion, h.present, synced, result.board, merged, keepCanvas, pendingNotes)
+          : h.remote;
         if (!keepCanvas) syncedCanvasRef.current = result.board;
-        applyRemote(refresh);
+        setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
+        if (draftRef.current) {
+          const d = draftRef.current;
+          const refresh = boardRefresh(h.present, synced, result.board, keepCanvas, dragging, pendingNotes);
+          setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, hideStash(refresh(d), stash))));
+        }
         readMissedCanvas();
         if (result.palette) {
           setPaletteState(result.palette);
@@ -577,7 +639,7 @@ export function useBoardState(
     } finally {
       refreshInflightRef.current = false;
     }
-  }, [applyRemote, canvasBusy, client, glow, pendingNoteIds, readMissedCanvas]);
+  }, [canvasBusy, client, glow, pendingNoteIds, readMissedCanvas, setDraft, setHistory]);
 
   useEffect(() => {
     const timers = glowTimersRef.current;
@@ -614,13 +676,30 @@ export function useBoardState(
       paletteChangeRef.current?.(next);
       return;
     }
-    if (applyEvent(historyRef.current.present, ev, draggingRef.current) === null) {
+    const h = historyRef.current;
+    const dragging = draggingRef.current;
+    const applied = applyEvent(h.present, ev, dragging);
+    if (applied === null) {
       void refreshRemote();
       return;
     }
     const pendingNotes = pendingNoteIds();
-    applyRemote((b) => keepLocalNotes(b, applyEvent(b, ev, draggingRef.current) ?? b, pendingNotes));
-  }, [applyRemote, glow, pendingNoteIds, refreshRemote]);
+    const stash = stashRef.current;
+    const merged = hideStash(keepLocalNotes(h.present, applied, pendingNotes), stash);
+    const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
+    const hasDormant = h.past.length > 0 || h.future.length > 0;
+    const nextVersion = hasDormant ? h.version + 1 : h.version;
+    const nextRemote = hasDormant
+      ? recordRemoteBoardDiff(h.remote, nextVersion, h.present, merged, pendingNotes)
+      : h.remote;
+    setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
+    if (draftRef.current) {
+      const d = draftRef.current;
+      const dApplied = applyEvent(d, ev, dragging) ?? d;
+      const dMerged = hideStash(keepLocalNotes(d, dApplied, pendingNotes), stash);
+      setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, dMerged)));
+    }
+  }, [glow, pendingNoteIds, refreshRemote, setDraft, setHistory]);
 
   const onReconnect = useCallback(() => {
     // A note whose create failed while the link was down is still local; creates are never replayed, so send it now.
@@ -783,11 +862,16 @@ export function useBoardState(
       );
       if (!result) return null;
       const submitted = new Set(result.markIds);
-      const stamp = (b: Board): Board => ({
-        ...b,
-        marks: b.marks.map((m) => (submitted.has(m.id) ? { ...m, submittedAt: result.submittedAt } : m)),
-      });
-      setHistory(rebase(historyRef.current, stamp));
+      const stamp = (b: Board): Board => {
+        let changed = false;
+        const marks = b.marks.map((m) => {
+          if (!submitted.has(m.id) || m.submittedAt === result.submittedAt) return m;
+          changed = true;
+          return { ...m, submittedAt: result.submittedAt };
+        });
+        return changed ? { ...b, marks } : b;
+      };
+      setHistory(mapVersioned(historyRef.current, stamp));
       if (draftRef.current) setDraft(stamp(draftRef.current));
       const remembered = new Map<string, string>();
       for (const { id } of historyRef.current.present.marks) {
@@ -807,7 +891,7 @@ export function useBoardState(
     (shapeIds: ReadonlySet<string>, markId: string) => {
       const tag = (b: Board): Board =>
         b.ink.some((s) => shapeIds.has(s.id) && s.markId !== markId) ? { ...b, ink: b.ink.map((s) => (shapeIds.has(s.id) ? { ...s, markId } : s)) } : b;
-      setHistory(rebase(historyRef.current, tag));
+      setHistory(mapVersioned(historyRef.current, tag));
       if (draftRef.current) setDraft(tag(draftRef.current));
       scheduleCanvas(historyRef.current.present);
     },

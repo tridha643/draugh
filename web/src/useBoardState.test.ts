@@ -732,3 +732,110 @@ describe("ordering and failure of writes before handoff", () => {
     expect(getItem.mock.calls.filter(([key]) => key === "desk.sent.main")).toHaveLength(1);
   });
 });
+
+describe("live updates with deep undo history and active draft", () => {
+  it("preserves local undo across deep history after SSE card writes, remote deletes, bound arrows, orphan notes, and draft updates", async () => {
+    let seq = 1;
+    let emit = (_ev: { seq: number; type: string; data: Record<string, unknown> }): void => undefined;
+    const cardA = { id: "a", title: "Card A", kind: "html", rev: 1, frame: { x: 0, y: 0, w: 200, h: 100, zIndex: 0 } };
+    const cardB = { id: "b", title: "Card B", kind: "html", rev: 1, frame: { x: 400, y: 0, w: 200, h: 100, zIndex: 1 } };
+    const boundArrow: InkShape = {
+      id: "arr-1",
+      seed: 1,
+      kind: "arrow",
+      x1: 200,
+      y1: 50,
+      x2: 400,
+      y2: 50,
+      startBinding: { targetKind: "card", targetId: "a", anchor: "e" },
+      endBinding: { targetKind: "card", targetId: "b", anchor: "w" },
+    };
+    const pinnedMark = {
+      id: "m1",
+      label: "#m1",
+      cardId: "b",
+      status: "open",
+      text: "Check B",
+      target: { cardId: "b", x: 400, y: 0, w: 200, h: 100 },
+      anchor: { x: 620, y: 10 },
+    };
+    let serverCards = [cardA, cardB];
+    let serverInk: InkShape[] = [boundArrow];
+    vi.stubGlobal("EventSource", class {
+      onmessage: ((message: { type: string; data: string; lastEventId: string }) => void) | null = null;
+      constructor() {
+        emit = (ev) => this.onmessage?.({ type: ev.type, data: JSON.stringify(ev), lastEventId: String(ev.seq) });
+      }
+      addEventListener(): void {}
+      close(): void {}
+    });
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") return Response.json({ seq: ++seq });
+      if (init?.method === "PUT") return Response.json({ seq: ++seq });
+      return Response.json({ seq, cards: serverCards, ink: serverInk, frames: [], marks: [pinnedMark], edges: [] });
+    });
+
+    const { now } = await mountBoard();
+    // Build a deep undo stack (40 local moves of card A).
+    for (let i = 1; i <= 40; i++) {
+      const p = now().present();
+      flushSync(() =>
+        now().commitBoard({
+          ...p,
+          cards: p.cards.map((c) => (c.id === "a" ? { ...c, frame: { ...c.frame, x: i * 10 } } : c)),
+        }),
+      );
+    }
+    expect(now().present().cards[0]?.frame.x).toBe(400);
+    // Bound arrow start followed card A's east port (400 + 200 = 600).
+    expect(now().present().ink[0]).toMatchObject({ x1: 600, y1: 50 });
+
+    // Start an active drag draft for card A at x=999 while remote SSE card.written arrives.
+    const dragDraft: Board = {
+      ...now().present(),
+      cards: now().present().cards.map((c) => (c.id === "a" ? { ...c, frame: { ...c.frame, x: 999 } } : c)),
+    };
+    now().draggingRef.current = new Set(["a"]);
+    flushSync(() => now().setDraft(dragDraft));
+
+    // Remote SSE card.written updates card A's rev/title (and tries to move x=0, which draggingRef guards on draft).
+    seq += 1;
+    flushSync(() =>
+      emit({
+        seq,
+        type: "card.written",
+        data: { card: { id: "a", title: "Card A v2", rev: 2 } },
+      }),
+    );
+    expect(now().present().cards[0]).toMatchObject({ rev: 2, title: "Card A v2" });
+    expect(now().present().cards[0]?.frame.x).toBe(400);
+    // Active draft received the remote rev/title update while preserving its mid-drag x=999.
+    expect(now().draft()?.cards[0]).toMatchObject({ rev: 2, title: "Card A v2", frame: { x: 999 } });
+    // Clear draft and drag state.
+    now().draggingRef.current = new Set();
+    flushSync(() => now().setDraft(null));
+
+    // Remote SSE card.deleted removes card B -> note m1 detaches and arrow drops endBinding.
+    seq += 1;
+    serverCards = [cardA];
+    flushSync(() => emit({ seq, type: "card.deleted", data: { cardId: "b" } }));
+    expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+    expect(now().present().marks[0]).toMatchObject({ id: "m1", cardId: null, note: { dx: 620, dy: 10 } });
+    expect(now().present().ink[0]).not.toHaveProperty("endBinding");
+    expect(now().present().ink[0]).toMatchObject({ startBinding: { targetKind: "card", targetId: "a", anchor: "e" } });
+
+    // Undo 5 steps: card A moves back 50px, keeps rev=2 & title="Card A v2", card B stays deleted,
+    // note m1 stays detached, and bound arrow re-glues to card A's earlier east port (350 + 200 = 550).
+    for (let i = 0; i < 5; i++) flushSync(() => now().undo());
+    expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+    expect(now().present().cards[0]).toMatchObject({ rev: 2, title: "Card A v2", frame: { x: 350 } });
+    expect(now().present().marks[0]).toMatchObject({ id: "m1", cardId: null });
+    expect(now().present().ink[0]).toMatchObject({ x1: 550, y1: 50 });
+    expect(now().present().ink[0]).not.toHaveProperty("endBinding");
+
+    // Redo back 5 steps: returns to x=400 with rev=2 and arrow glued at x1=600.
+    for (let i = 0; i < 5; i++) flushSync(() => now().redo());
+    expect(now().present().cards[0]).toMatchObject({ rev: 2, title: "Card A v2", frame: { x: 400 } });
+    expect(now().present().ink[0]).toMatchObject({ x1: 600, y1: 50 });
+  });
+});
