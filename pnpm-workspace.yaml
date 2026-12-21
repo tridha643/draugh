@@ -1,3 +1,9 @@
 allowBuilds:
   esbuild: false
   msgpackr-extract: false
+
+minimumReleaseAgeExclude:
+  - '@0no-co/react-tla@0.0.1'
+
+packages:
+  - models/react

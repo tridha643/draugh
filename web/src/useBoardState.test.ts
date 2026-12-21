@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetEngine, setEngine } from "./host";
 import { savedCanvas } from "./testCanvas";
 import type { Board, Card, InkShape, Mark } from "./types";
 import { useBoardState } from "./useBoardState";
@@ -152,14 +153,15 @@ function liveServer(...ids: string[]) {
 
 let root: Root | null = null;
 
-async function mountBoard(): Promise<{ readonly now: () => BoardState }> {
+async function mountBoard(strict = false): Promise<{ readonly now: () => BoardState }> {
   let latest: BoardState | null = null;
   function Harness(): null {
     latest = useBoardState("main", () => undefined);
     return null;
   }
   root = createRoot(document.createElement("div"));
-  flushSync(() => root?.render(createElement(Harness)));
+  const board = createElement(Harness);
+  flushSync(() => root?.render(strict ? createElement(StrictMode, null, board) : board));
   const now = (): BoardState => {
     if (!latest) throw new Error("board state not mounted");
     return latest;
@@ -185,6 +187,48 @@ afterEach(() => {
   flushSync(() => root?.unmount());
   root = null;
   vi.unstubAllGlobals();
+});
+
+it("does not signal readiness to a new viewer when the old board finishes loading", async () => {
+  const server = fakeServer();
+  const release = server.hold("GET /v1/board");
+  function Harness(): null {
+    useBoardState("main", () => undefined);
+    return null;
+  }
+  const old = createRoot(document.createElement("div"));
+  flushSync(() => old.render(createElement(Harness)));
+  old.unmount();
+  expect(server.sent).toHaveLength(1);
+  const onReady = vi.fn();
+  setEngine({ onReady }, null);
+  try {
+    release();
+    await settle();
+    expect(onReady).not.toHaveBeenCalled();
+  } finally {
+    resetEngine();
+  }
+});
+
+it("ignores the discarded Strict Mode load when it arrives after a local edit", async () => {
+  let finish!: (value: Response) => void;
+  const first = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = vi.fn(async () => Response.json({}))
+    .mockReturnValueOnce(first)
+    .mockResolvedValueOnce(Response.json({ cards: [], seq: 2 }));
+  vi.stubGlobal("fetch", fetch);
+  const { now } = await mountBoard(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
+  finish(Response.json({ cards: [], seq: 1, readonly: true }));
+  await settle();
+  expect(now().present().seq).toBe(2);
+  expect(now().present().ink).toEqual([SHAPE]);
+  expect(now().canUndo).toBe(true);
+  expect(now().client.readonly).toBe(false);
 });
 
 it("keeps a move undoable after a save echo while accepting another editor's moves", async () => {

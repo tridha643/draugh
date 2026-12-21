@@ -20,7 +20,7 @@
     "fmt": "oxfmt src test",
     "fmt:check": "oxfmt --check src test",
     "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && fallow && fallow architecture && pnpm test && pnpm tla && git diff HEAD --check",
-    "tla": "tla 'models/*.tla.ts' -noTE",
+    "tla": "tla 'models/*.tla.ts' -noTE && node models/react/check.mjs",
     "mutate": "fallow mutation --changed-since origin/main --allow-side-effects --typecheck --verdicts mutation-verdicts.json",
     "bench": "node scripts/bench.mjs",
     "perf": "node scripts/perf/run.mjs",

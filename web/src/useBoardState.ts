@@ -549,8 +549,9 @@ export function useBoardState(
     applyRemoteLive((b) => (b.cards.some((c) => c.id === card.id) ? b : { ...b, cards: [...b.cards, card] }));
   }, [applyRemoteLive]);
 
-  const reload = useCallback(async () => {
-    const result = await client.loadBoard();
+  const reload = useCallback(async (signal?: AbortSignal) => {
+    const result = await client.loadBoard(signal);
+    if (signal?.aborted) return result;
     // The demo Board only stands in for one that never loaded.
     if (!result.live && historyRef.current.present !== EMPTY) return result;
     setHistory(createVersionedHistory(resolveBindings(result.board), EMPTY_REMOTE_REBASE));
@@ -716,16 +717,16 @@ export function useBoardState(
   }, [client]);
 
   useEffect(() => {
-    let alive = true;
+    const controller = new AbortController();
     let stop = (): void => undefined;
-    void reload().then(({ board }) => {
-      if (!alive) return;
+    void reload(controller.signal).then(({ board }) => {
+      if (controller.signal.aborted) return;
       setLoaded(true);
       loadedRef.current(board);
       stop = client.subscribe(board.seq, onEvent, setStatus, onReconnect, liveTransport);
     });
     return () => {
-      alive = false;
+      controller.abort();
       stop();
     };
   }, [client, onEvent, onReconnect, reload, liveTransport]);

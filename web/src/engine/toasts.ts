@@ -126,7 +126,10 @@ export class ToastStore {
 
   /** Holds every countdown while any reason is set (`hover`, `focus`, `hidden`). */
   pause(reason: string, on: boolean): void {
-    if (this.pauses.has(reason) === on) return;
+    // Strict Mode can replay setup with unchanged visibility after cleanup stopped the timer.
+    if (this.pauses.has(reason) === on) {
+      if (this.timer !== null || nextToastDeadline(this.queue, this.pauses.size > 0) === null) return;
+    }
     const queue = this.settled();
     if (on) this.pauses.add(reason);
     else this.pauses.delete(reason);

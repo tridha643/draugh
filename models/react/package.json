@@ -1,0 +1,8 @@
+{
+  "name": "draugh-react-models",
+  "private": true,
+  "devDependencies": {
+    "@0no-co/react-tla": "0.0.1",
+    "typescript": "6.0.3"
+  }
+}
