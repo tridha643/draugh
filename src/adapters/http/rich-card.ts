@@ -4,6 +4,7 @@ import { Option, Schema } from "effect";
 import type { CardKind, CardMeta, DiffLayout } from "../../domain/board.ts";
 import type { CardDiagnostic, CardWriteView } from "../../domain/views.ts";
 import { escapeHtml } from "../../domain/views.ts";
+import { repairMermaidLabels } from "./mermaid-labels.ts";
 
 /** Runs `load` on first call and hands every later caller the same promise. */
 export const lazy = <A>(load: () => Promise<A>): (() => Promise<A>) => {
@@ -69,13 +70,24 @@ export const mermaidProblem = (error: unknown, source: string): CardDiagnostic =
   };
 };
 
-type MermaidOutcome = { readonly svg: string } | { readonly problem: CardDiagnostic };
+type MermaidOutcome =
+  | { readonly svg: string; readonly problem?: CardDiagnostic }
+  | { readonly problem: CardDiagnostic };
 
 const drawMermaid = (pele: MarkdownStack["pele"], code: string): MermaidOutcome => {
+  const draw = (source: string) => pele.render(source, { fontFamily: CARD_FONT }).svg;
   try {
-    return { svg: pele.render(code, { fontFamily: CARD_FONT }).svg };
+    return { svg: draw(code) };
   } catch (error) {
-    return { problem: mermaidProblem(error, code) };
+    const problem = mermaidProblem(error, code);
+    if (!(error instanceof pele.PeleError) || error.code !== "syntax") return { problem };
+    const repair = repairMermaidLabels(code);
+    if (!repair || repair.code === code) return { problem };
+    try {
+      return { svg: draw(repair.code), problem: { ...problem, repaired: true, message: repair.message } };
+    } catch {
+      return { problem };
+    }
   }
 };
 
@@ -132,7 +144,7 @@ export const hasMermaidFence = (markdown: string): boolean => MERMAID_FENCE_RE.t
 
 type MermaidStack = Pick<MarkdownStack, "wordsHtml" | "pele">;
 
-/** Every distinct ```` ```mermaid ```` fence in `markdown` that Pele cannot draw, in document order. */
+/** Every distinct ```` ```mermaid ```` fence in `markdown` that needed repair or failed, in document order. */
 export const mermaidDiagnostics = async (
   markdown: string,
   loadStack: () => Promise<MermaidStack> = loadMarkdownStack,
@@ -152,7 +164,7 @@ export const mermaidDiagnostics = async (
 };
 
 /**
- * Adds non-blocking `diagnostics` to a Markdown card's write view when a fence failed to render; the write has
+ * Adds non-blocking `diagnostics` to a Markdown card's write view when a fence needed repair or failed; the write has
  * already landed, and every other kind (or a clean card) returns `view` untouched.
  */
 export const withCardDiagnostics = async (

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { repairMermaidLabels } from "./mermaid-labels.ts";
 import { cardWriteView } from "../../domain/views.ts";
 import { makeCard } from "../../../test/fakes.ts";
 import {
@@ -421,6 +422,111 @@ describe("adapters/http/rich-card lazy", () => {
 describe("adapters/http/rich-card mermaid diagnostics", () => {
   const BROKEN = "flowchart TD\n  A[x] --> B{\n";
   const doc = `# Plan\n\n\`\`\`mermaid\nflowchart TD\n  A --> B\n\`\`\`\n\n\`\`\`mermaid\n${BROKEN}\`\`\`\n\n\`\`\`mermaid\nnope\n\`\`\`\n`;
+
+  const fence = (code: string) => `\`\`\`mermaid\n${code}\`\`\`\n`;
+
+  it("leaves other diagrams, comments, styles, quoted labels and compound shapes alone", () => {
+    for (const text of ["", "%% graph LR", "not graph TD\nA[x()]", "classDiagram\nclass A[x()]"]) {
+      expect(repairMermaidLabels(text)).toBeNull();
+    }
+    const source = `  %% A[comment()]
+  flowchart LR
+  subgraph S [Host (Linux)]
+    A["quoted()"] --> B[style (new)]
+    B --> C[plain]
+    C[(db)] --> D[[call()]]
+    D --> E{{keep()}}
+    subgraph "group [leave()]"
+    end
+    style S fill:rgb(0,0,0)
+    click A "https://example.org/[x()]"
+  end`;
+    expect(repairMermaidLabels(source)?.code).toBe(
+      source.replace("[Host (Linux)]", '["Host (Linux)"]').replace("[style (new)]", '["style (new)"]'),
+    );
+  });
+
+  it("joins only more deeply indented message text and preserves statement boundaries", () => {
+    const source = `sequenceDiagram
+  %% A->>B: words; more
+  participant B as Example; participant A
+    stray text after a declaration
+  A ->>+ B : retry; on error end early;
+    Note right of B: more; data
+    plain text
+  B -->>- A : response; A->B: go; end
+less indented`;
+    expect(repairMermaidLabels(source)?.code).toBe(source.replace("retry;", "retry#59;").replace("more;", "more#59;"));
+  });
+
+  it("quotes flowchart labels and reports the original source and position on write", async () => {
+    const code = 'flowchart LR\n  A[locals() & "quotes"] -->|_client()| B{ready (v1)?}\n  B --> C[(db)]\n';
+    const content = fence(code);
+    const html = await renderMarkdownCard(content, MAIN);
+    expect(html).toContain('class="pele pele-flowchart"');
+    expect(html).toContain(">locals() &amp; &quot;quotes&quot;</text>");
+    expect(html).toContain(">_client()</text>");
+    expect(html).toContain(">ready (v1)?</text>");
+    expect(html).toContain(">db</text>");
+    const view = cardWriteView(makeCard("plan", { kind: "md" }));
+    expect((await withCardDiagnostics(view, { kind: "md", content })).diagnostics).toEqual([
+      {
+        kind: "mermaid",
+        repaired: true,
+        line: 2,
+        column: 11,
+        source: code,
+        message: "Rendered after quoting flowchart labels.",
+      },
+    ]);
+  });
+
+  it("keeps wrapped sequence messages, semicolons, entities and following statements distinct", async () => {
+    const code = `sequenceDiagram
+  A->>B: BEGIN; write row; COMMIT
+  Note over B: parse; validate
+  B-->>A: status from the server
+      done; ok
+  A->>B: hi#59; there; B->>A: yo
+`;
+    const html = await renderMarkdownCard(fence(code), MAIN);
+    expect(html).toContain(">BEGIN; write row; COMMIT</text>");
+    expect(html).toContain(">parse; validate</text>");
+    expect(html).toContain(">status from the server</tspan>");
+    expect(html).toContain(">done; ok</tspan>");
+    expect(html).toContain(">hi; there</text>");
+    expect(html).toContain(">yo</text>");
+    expect(await mermaidDiagnostics(fence(code))).toMatchObject([
+      { repaired: true, source: code, message: "Rendered after escaping sequence message or note text." },
+    ]);
+  });
+
+  it("only retries changed, rejected labels once and keeps the first error if the retry fails", async () => {
+    const pele = await import("pele");
+    const wordsHtml = await import("@pierre/words/html");
+    const limited = "flowchart LR\n  A[run()]\n";
+    const attempts: unknown[] = [];
+    const render: typeof pele.render = (source, options) => {
+      attempts.push(source);
+      return pele.render(source, source === limited ? { limit: 1 } : options);
+    };
+    const valid = 'flowchart LR\n  A["ready (v1)"] --> B\n';
+    const broken = "graph TD\n  A[test()] --> B{\n";
+    const markdown = [valid, BROKEN, broken, limited].map(fence).join("\n");
+    const problems = await mermaidDiagnostics(markdown, async () => ({ wordsHtml, pele: { ...pele, render } }));
+    expect(attempts).toEqual([valid, BROKEN, broken, 'graph TD\n  A["test()"] --> B{\n', limited]);
+    expect(problems[2]?.message).toContain("longer than the limit");
+    expect(problems[1]).toEqual({
+      kind: "mermaid",
+      line: 2,
+      column: 9,
+      source: broken,
+      message: expect.stringContaining("  A[test()] --> B{"),
+    });
+    const html = await renderMarkdownCard(fence(broken), MAIN);
+    expect(html).toContain("did not render · line 2, column 9");
+    expect(html).toContain("<code>graph TD\n  A[test()] --&gt; B{\n</code>");
+  });
 
   it("lists every fence Pele rejects with its position, message, and source", async () => {
     expect(await mermaidDiagnostics(doc)).toEqual([
