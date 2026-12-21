@@ -417,4 +417,57 @@ describe("adapters/kyber/store marks and canvas", () => {
       expect((await run(reloaded.getMark(mid("m1"))))?.submittedAt).toBe("2026-01-15T12:00:00.000Z");
       expect((await messages(dir))[0]).toBe("submit review (1)");
     }));
+
+  it("frees marks pinned to removed edges and primitives and preserves canvas reorder + noop edits", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a", "b"]);
+      await run(store.setEdge({ from: cid("a"), to: cid("b") }, true, agent));
+      const prim = { id: "p1", kind: "rect" as const, x: 0, y: 0, w: 30, h: 20, color: "#2f3cff", author: agent };
+      await run(store.updateCanvas(() => Effect.succeed({ agentPrimitives: [prim] }), "draw", agent));
+
+      await run(
+        store.saveMark({
+          ...markDraft("m1"),
+          target: { cardId: null, x: 0, y: 0, w: 10, h: 10, ref: { kind: "edge", id: "a->b" } },
+          anchor: { x: 15, y: 25 },
+        }),
+      );
+      await run(
+        store.saveMark({
+          ...markDraft("m2"),
+          target: { cardId: null, x: 0, y: 0, w: 10, h: 10, ref: { kind: "primitive", id: "p1" } },
+          anchor: { x: 35, y: 45 },
+        }),
+      );
+      const beforeDisconnect = (await run(store.snapshot())).head!;
+
+      await run(store.setEdge({ from: cid("a"), to: cid("b") }, false, agent));
+      expect((await run(store.getMark(mid("m1"))))?.target).toEqual({ cardId: null, x: 15, y: 25, w: 0, h: 0 });
+      expect((await run(store.getMark(mid("m2"))))?.target.ref).toEqual({ kind: "primitive", id: "p1" });
+
+      await run(store.updateCanvas(() => Effect.succeed({ agentPrimitives: [] }), "clear", agent));
+      expect((await run(store.getMark(mid("m2"))))?.target).toEqual({ cardId: null, x: 35, y: 45, w: 0, h: 0 });
+
+      // Restoring brings back the edge, primitive, and pinned targets via delta replay.
+      await run(store.restoreBoard(beforeDisconnect, human));
+      expect((await run(store.getMark(mid("m1"))))?.target.ref).toEqual({ kind: "edge", id: "a->b" });
+      expect((await run(store.getMark(mid("m2"))))?.target.ref).toEqual({ kind: "primitive", id: "p1" });
+
+      // Removing an incoming edge through placeCard also frees the pinned edge mark.
+      await run(store.placeCard(cid("b"), { edges: [] }, human));
+      expect((await run(store.getMark(mid("m1"))))?.target).toEqual({ cardId: null, x: 15, y: 25, w: 0, h: 0 });
+
+      // Canvas reorder, modification, deletion, and no-op edits all round-trip and restore cleanly.
+      const s1 = { id: "s1", kind: "text" as const, seed: 1, x: 0, y: 0, text: "a", size: 14 };
+      const s2 = { id: "s2", kind: "text" as const, seed: 2, x: 10, y: 0, text: "b", size: 14 };
+      const s3 = { id: "s3", kind: "text" as const, seed: 3, x: 20, y: 0, text: "c", size: 14 };
+      await run(store.setHumanCanvas([s1, s2, s3], [], human));
+      await run(store.setHumanCanvas([s1, s2, s3], [], human)); // no-op delta
+      await run(store.setHumanCanvas([s3, { ...s1, text: "a2" }], [], human)); // reorder + modify + delete
+      const reorderedSha = (await run(store.snapshot())).head!;
+      expect((await run(store.snapshot())).canvasShapes).toEqual([s3, { ...s1, text: "a2" }]);
+      await run(store.setHumanCanvas([], [], human));
+      await run(store.restoreBoard(reorderedSha, human));
+      expect((await run(store.snapshot())).canvasShapes).toEqual([s3, { ...s1, text: "a2" }]);
+    }));
 });

@@ -129,7 +129,19 @@ describe("adapters/kyber/workspace", () => {
     expect(existsSync(join(dir, "board.json"))).toBe(false);
     await run(store.dropBoard(bid("retry-flow")));
     expect(existsSync(boardDir)).toBe(false);
-    for (const table of ["draugh_boards", "draugh_bodies", "draugh_history", "draugh_events"]) {
+    for (const table of [
+      "draugh_boards",
+      "draugh_bodies",
+      "draugh_history",
+      "draugh_events",
+      "draugh_cards",
+      "draugh_edges",
+      "draugh_marks",
+      "draugh_canvas_shapes",
+      "draugh_canvas_frames",
+      "draugh_agent_primitives",
+      "draugh_idempotency",
+    ]) {
       expect(await sql`select board from ${sql(table)} where board=${boardKey(boardDir)}`).toHaveLength(0);
     }
     await run(store.dropBoard(bid("retry-flow")));

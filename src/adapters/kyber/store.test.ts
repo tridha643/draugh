@@ -12,6 +12,7 @@ import {
   makeFakeEventBus,
   makeFakeHydrator,
   makeXPostSnapshot,
+  mid,
 } from "../../../test/fakes.ts";
 import {
   agent,
@@ -33,9 +34,10 @@ import type { EventBus } from "../../ports/events.ts";
 import { ingestXPosts } from "../../control/ingest.ts";
 import { baseVersionOf, type BaseVersion, type Edge } from "../../domain/board.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
-import { isValidSha, makeBoardStore } from "./store.ts";
+import { isValidSha } from "./history.ts";
+import { makeBoardStore } from "./store.ts";
 import { parseCatFileBatch } from "./import.ts";
-import { decodeRetries, putIdempotencyEntry } from "./records.ts";
+import { decodeStoredCard } from "./records.ts";
 
 describe("adapters/kyber/store", () => {
   it("uses no Git or loose files and leaves earlier configuration intact", () =>
@@ -154,6 +156,33 @@ describe("adapters/kyber/store", () => {
       );
       expect(missing).toMatchObject({ _tag: "ConflictError", currentBaseVersion: null });
     }));
+  it("round trips NUL and an escaped lookalike as distinct retry keys and canvas ids", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const key = "a\u0000b";
+      const other = "a\\u0000b";
+      const write = input({ idempotencyKey: key });
+      const first = await run(store.commitCard(write));
+      const second = await run(
+        store.commitCard(input({ baseVersion: first.baseVersion, content: "next", idempotencyKey: other })),
+      );
+      expect(second.rev).toBe(2);
+      expect(await run(store.commitCard(write))).toEqual(first);
+      const shape = { id: key, kind: "text" as const, seed: 1, x: 5, y: 6, text: "hi", size: 16 };
+      await run(store.setHumanCanvas([shape, { ...shape, id: other }], [], human));
+      const mark = {
+        ...markDraft("m1"),
+        idempotencyKey: key,
+        target: { ...markDraft("m1").target, cardId: null, ref: { kind: "shape" as const, id: key } },
+      };
+      await run(store.createMark(mark));
+      expect((await run(store.createMark(mark))).replayed).toBe(true);
+      await run(store.setHumanCanvas([{ ...shape, id: other }], [], human));
+      const snapshot = await run((await open(dir)).snapshot());
+      expect(snapshot.canvasShapes).toEqual([{ ...shape, id: other }]);
+      expect(snapshot.marks[0]?.target.ref).toBeUndefined();
+    }));
+
   it("replays a repeated idempotency key and rejects the same key with a different payload", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
@@ -269,11 +298,12 @@ describe("adapters/kyber/store", () => {
         view: { rev: 2, frame: first.frame, title: "Welcome" },
       });
       expect(await run(store.getCard(first.id))).toMatchObject({ kits: ["slides"] });
-      const [row] = await sql<{ retries: string }[]>`select retries from draugh_boards where board=${boardKey(dir)}`;
+      const rows = await sql<{ fingerprint: string }[]>`
+        select fingerprint from draugh_idempotency where board=${boardKey(dir)}`;
       const fingerprint = createHash("sha256")
         .update(JSON.stringify(["edit", { sourceId: first.id, ...req }]))
         .digest("hex");
-      expect(Object.values(decodeRetries(row!.retries)).map((r) => r.fingerprint)).toContain(fingerprint);
+      expect(rows.map((r) => r.fingerprint)).toContain(fingerprint);
       const stale = editCard(first.id, { ...req, idempotencyKey: "new" }, agentCaller);
       expect(await on(Effect.flip(stale))).toMatchObject({
         _tag: "ConflictError",
@@ -305,11 +335,12 @@ describe("adapters/kyber/store", () => {
       const fork = forkCard({ sourceId: cid("a"), idempotencyKey: "fork" }, agentCaller);
       const revert = revertCard({ cardId: cid("a"), targetSha: first.sha, idempotencyKey: "revert" }, agentCaller);
       const saved = [await on(write), await on(fork), await on(revert)];
-      const [row] = await sql<{ retries: string }[]>`select retries from draugh_boards where board=${boardKey(dir)}`;
+      const rows = await sql<{ fingerprint: string }[]>`
+        select fingerprint from draugh_idempotency where board=${boardKey(dir)}`;
       const fingerprint = createHash("sha256")
         .update(JSON.stringify(["fork", { sourceId: "a", idempotencyKey: "fork" }]))
         .digest("hex");
-      expect(Object.values(decodeRetries(row!.retries)).map((r) => r.fingerprint)).toContain(fingerprint);
+      expect(rows.map((r) => r.fingerprint)).toContain(fingerprint);
       await on(edit("<main>v3</main>", first.baseVersion, "later", "Renamed"));
       expect([await on(write), await on(fork), await on(revert)]).toEqual(saved);
       await on(deleteCard(cid("a"), humanCaller));
@@ -421,9 +452,11 @@ describe("adapters/kyber/store", () => {
       const reopened = await open(dir);
       expect((await run(reopened.getCard(cid("welcome"))))?.frame.h).toBe(876);
       await run(reopened.placeCard(cid("pinned"), { x: 5 }, human));
-      const [committed] =
-        await sql`select state from draugh_history where board=${boardKey(dir)} order by ordinal desc limit 1`;
-      expect(JSON.parse(committed!.state).cards.find((c: { id: string }) => c.id === "welcome").frame.h).toBe(876);
+      const headSha = (await run(reopened.snapshot())).head!;
+      await run(reopened.placeCard(cid("welcome"), { h: 300 }, human));
+      expect((await run(reopened.getCard(cid("welcome"))))?.frame.h).toBe(300);
+      await run(reopened.restoreBoard(headSha, human));
+      expect((await run(reopened.getCard(cid("welcome"))))?.frame.h).toBe(876);
     }));
   it("rolls back autofit on a database constraint failure", () =>
     withTempBoard(async (dir) => {
@@ -433,8 +466,9 @@ describe("adapters/kyber/store", () => {
       );
       await sql`delete from draugh_bodies where board=${boardKey(dir)}`;
       expect(await errorOf(store.syncAutoFitHeight(cid("welcome"), 400))).toMatchObject({ _tag: "InternalError" });
-      const [row] = await sql`select state from draugh_boards where board=${boardKey(dir)}`;
-      expect(JSON.parse(row!.state).cards[0].frame.h).toBe(200);
+      const [row] = await sql<{ data: string }[]>`
+        select data from draugh_cards where board=${boardKey(dir)} and id='welcome'`;
+      expect(decodeStoredCard(row!.data).frame.h).toBe(200);
     }));
   it("rejects unsafe revision lookups and incomplete bodies", () =>
     withTempBoard(async (dir) => {
@@ -448,55 +482,57 @@ describe("adapters/kyber/store", () => {
         cause: { message: "Missing card body" },
       });
     }));
-  it("validates SHA prefixes and caps idempotency entries", () => {
-    expect(isValidSha("abcdef1")).toBe(true);
-    expect(isValidSha("0123456789abcdef0123456789abcdef01234567")).toBe(true);
-    for (const bad of [
-      "abcdef",
-      "0123456789abcdef0123456789abcdef012345678",
-      "--format=%H",
-      "-n1",
-      "HEAD",
-      "ABCDEF1",
-      "abcdef1:board.json",
-    ]) {
-      expect(isValidSha(bad), bad).toBe(false);
-    }
+  it("validates SHA prefixes and caps idempotency entries", () =>
+    withTempBoard(async (dir) => {
+      expect(isValidSha("abcdef1")).toBe(true);
+      expect(isValidSha("0123456789abcdef0123456789abcdef01234567")).toBe(true);
+      for (const bad of [
+        "abcdef",
+        "0123456789abcdef0123456789abcdef012345678",
+        "--format=%H",
+        "-n1",
+        "HEAD",
+        "ABCDEF1",
+        "abcdef1:board.json",
+      ]) {
+        expect(isValidSha(bad), bad).toBe(false);
+      }
 
-    const sampleCard = {
-      id: cid("welcome"),
-      kind: "md" as const,
-      title: "W",
-      frame: { x: 0, y: 0, w: 100, h: 100, zIndex: 0 },
-      baseVersion: baseVersionOf("x"),
-      rev: 1,
-      seq: 1,
-      author: agent,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
-    const seeded = Object.fromEntries(
-      Array.from({ length: MAX_IDEMPOTENCY_ENTRIES }, (_, i) => [
-        `slot_${i}`,
-        { fingerprint: `fp_${i}`, sha: "abcdef1", card: sampleCard },
-      ]),
-    );
-    const overflowed = putIdempotencyEntry(seeded, `slot_${MAX_IDEMPOTENCY_ENTRIES}`, {
-      fingerprint: "overflow",
-      sha: "abcdef1",
-      card: sampleCard,
-    });
-    expect(Object.keys(overflowed)).toHaveLength(MAX_IDEMPOTENCY_ENTRIES);
-    expect("slot_0" in overflowed).toBe(false);
-    expect(`slot_${MAX_IDEMPOTENCY_ENTRIES}` in overflowed).toBe(true);
-    const updated = putIdempotencyEntry(overflowed, "slot_5", {
-      fingerprint: "updated",
-      sha: "abcdef1",
-      card: sampleCard,
-    });
-    expect(Object.keys(updated)).toHaveLength(MAX_IDEMPOTENCY_ENTRIES);
-    expect("slot_1" in updated).toBe(true);
-    expect(Object.keys(updated).at(-1)).toBe("slot_5");
-  });
+      const store = await open(dir);
+      const first = await run(store.commitCard(input({ idempotencyKey: "slot_0" })));
+      const key = boardKey(dir);
+      const seeded = Array.from({ length: MAX_IDEMPOTENCY_ENTRIES - 1 }, (_, i) => ({
+        board: key,
+        author: agent,
+        key: `slot_${i + 1}`,
+        fingerprint: `fp_${i + 1}`,
+        sha: "abcdef1",
+        card: JSON.stringify({
+          id: first.id,
+          kind: first.kind,
+          title: first.title,
+          frame: first.frame,
+          baseVersion: first.baseVersion,
+          rev: first.rev,
+          seq: first.seq,
+          author: first.author,
+          updatedAt: first.updatedAt,
+        }),
+      }));
+      await sql`insert into draugh_idempotency ${sql(seeded)}`;
+      expect(await sql`select key from draugh_idempotency where board=${key}`).toHaveLength(MAX_IDEMPOTENCY_ENTRIES);
+
+      await run(
+        store.commitCard(
+          input({ content: "<main>v2</main>", baseVersion: first.baseVersion, idempotencyKey: "slot_overflow" }),
+        ),
+      );
+      const remaining = await sql<{ key: string }[]>`
+        select key from draugh_idempotency where board=${key} order by ordinal asc`;
+      expect(remaining).toHaveLength(MAX_IDEMPOTENCY_ENTRIES);
+      expect(remaining[0]?.key).toBe("slot_1");
+      expect(remaining.at(-1)?.key).toBe("slot_overflow");
+    }));
 
   it("persists the mark counter across reloads and deletes without a card file", () =>
     withTempBoard(async (dir) => {
@@ -632,5 +668,23 @@ describe("adapters/kyber/store", () => {
       await sql`delete from draugh_bodies where board=${boardKey(dir)}`;
       expect(await errorOf(store.restoreBoard(twoCardsSha, human))).toMatchObject({ _tag: "InternalError" });
       expect((await run(store.snapshot())).cards).toEqual([]);
+    }));
+
+  it("reports null currentBaseVersion on idempotency conflict after card deletion and fails reads on a deleted board", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const first = await run(store.commitCard(input()));
+      await run(store.deleteCard(first.id, human));
+      expect(await errorOf(store.commitCard(input({ content: "<main>diff</main>" })))).toMatchObject({
+        _tag: "ConflictError",
+        message: "Idempotency-Key reused with a different payload",
+        currentBaseVersion: null,
+      });
+
+      await sql`delete from draugh_boards where board=${boardKey(dir)}`;
+      expect(await errorOf(store.getCard(first.id))).toMatchObject({ _tag: "InternalError" });
+      expect(await errorOf(store.getMark(mid("m1")))).toMatchObject({ _tag: "InternalError" });
+      expect(await errorOf(store.history(first.id, 5))).toMatchObject({ _tag: "InternalError" });
+      expect(await errorOf(store.contentAt(first.id, "abcdef1"))).toMatchObject({ _tag: "InternalError" });
     }));
 });
