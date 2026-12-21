@@ -115,14 +115,14 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 38 tools share one handler contract with the HTTP API.
+The 39 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
 | Board and cards | `board_snapshot`, `read_card`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide`, `delete_card` |
 | Marks and crops | `list_marks`, `wait_for_feedback`, `get_mark_crop`, `ack_mark`, `read_annotations` |
 | Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
-| Canvas, edges, forks and viewport | `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `focus_viewport` |
+| Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `focus_viewport` |
 | Assets | `upload_asset` |
 | Projects and boards | `list_projects`, `create_project`, `create_board`, `settle_board` |
 | History, feed, Timeline and palette | `board_history`, `restore_board`, `board_feed`, `read_trace`, `sync_trace`, `set_palette` |

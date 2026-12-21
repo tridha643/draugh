@@ -40,6 +40,7 @@ describe("agent packaging", () => {
       "read_annotations",
       "list_marks",
       "get_mark_crop",
+      "get_canvas_shot",
       "ack_mark",
       "focus_viewport",
       "create_board",

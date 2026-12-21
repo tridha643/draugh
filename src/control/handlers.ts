@@ -38,6 +38,7 @@ import { ingestXPosts } from "./ingest.ts";
 import {
   ackMark,
   createMark,
+  getCanvasShot,
   getMarkCropPng,
   listMarks,
   resolveMark,
@@ -134,6 +135,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       ingestX: (req, caller) => run(ingestXPosts(req, caller)),
       listMarks: (query, caller) => run(listMarks(query, caller)),
       waitForFeedback: (waitSeconds, caller, signal) => run(waitForFeedback(waitSeconds, caller), { signal }),
+      getCanvasShot: (bounds, caller) => run(getCanvasShot(bounds, caller)),
       getMarkCropPng: (id) => run(getMarkCropPng(id)),
       createMark: (req, caller) => run(createMark(req, caller)),
       updateMark: (id, req, caller) => run(updateMark(id, req, caller)),

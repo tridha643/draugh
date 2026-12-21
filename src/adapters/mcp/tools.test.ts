@@ -3,6 +3,7 @@ import { EventBusLayer } from "../events/bus.ts";
 import { describe, expect, it } from "vitest";
 import {
   agentCaller,
+  fakePng,
   humanCaller,
   iid,
   makeCard,
@@ -76,7 +77,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it("defines the 38 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 39 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -90,6 +91,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "list_marks",
       "wait_for_feedback",
       "get_mark_crop",
+      "get_canvas_shot",
       "ack_mark",
       "create_note",
       "update_note",
@@ -254,6 +256,40 @@ describe("adapters/mcp/tools TOOLS", () => {
     );
     const out = await call("ingest_x_posts", { refs: ["https://x.com/a/status/111"], idempotencyKey: "i1" }, writer);
     expect(out.structured).toMatchObject({ cards: [{ kind: "x-post" }] });
+  });
+
+  it("get_canvas_shot is a scoped, read-only PNG with world coordinates", async () => {
+    const bounds = { x: -50, y: 25, w: 400, h: 125 };
+    const call = harness({ cards: [makeCard("card")], palette: "peach" });
+    const reader: Caller = { ...agentCaller, scopes: new Set(["read"]) };
+    const before = await call("board_snapshot", {}, reader);
+    const result = await call("get_canvas_shot", { bounds }, reader);
+    expect(result.image).toEqual({
+      mimeType: "image/png",
+      data: Buffer.from(fakePng("canvas:1:peach:-50,25")).toString("base64"),
+    });
+    expect(result.structured).toEqual({
+      bounds,
+      width: 400,
+      height: 125,
+      pixelsPerUnit: 1,
+      pixelToWorld: "x = bounds.x + px / pixelsPerUnit, y = bounds.y + py / pixelsPerUnit",
+    });
+    expect(result.text).toBe(JSON.stringify(result.structured));
+    expect(await call("board_snapshot", {}, reader)).toEqual(before);
+    await expect(call("get_canvas_shot", { bounds }, { ...reader, scopes: new Set() })).rejects.toThrow(
+      "needs the 'read' scope",
+    );
+    for (const invalid of [
+      undefined,
+      { ...bounds, w: 0 },
+      { ...bounds, h: -1 },
+      { ...bounds, x: Infinity },
+      { ...bounds, y: NaN },
+    ]) {
+      await expect(call("get_canvas_shot", { bounds: invalid })).rejects.toThrow("Invalid arguments");
+    }
+    await expect(harness({}, "offline")("get_canvas_shot", { bounds })).rejects.toThrow("Draugh is busy");
   });
 
   it("list_marks, get_mark_crop, and ack_mark cover the red-pen loop", async () => {

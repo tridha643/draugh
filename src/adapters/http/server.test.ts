@@ -1431,7 +1431,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(38);
+    expect(listed.result.tools).toHaveLength(39);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",

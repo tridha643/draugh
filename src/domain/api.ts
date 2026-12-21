@@ -215,7 +215,7 @@ type CanvasDrawRequest = typeof CanvasDrawRequest.Type;
 
 const Extent = Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)));
 
-const FocusBounds = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, w: Extent, h: Extent });
+export const FocusBounds = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, w: Extent, h: Extent });
 
 /** `POST /v1/viewport/focus` / `focus_viewport`: an ephemeral camera hint for connected browsers. */
 export const FocusViewportRequest = Schema.Struct({
@@ -686,6 +686,13 @@ interface HumanCanvasView {
   readonly seq: number;
 }
 
+export interface CanvasShot {
+  readonly png: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+  readonly pixelsPerUnit: number;
+}
+
 /** One handler set behind HTTP `/v1/*`, Streamable HTTP + stdio MCP, and the `draugh` CLI. */
 export interface DeskApiHandlers {
   readonly health: () => Promise<HealthStatus>;
@@ -711,6 +718,7 @@ export interface DeskApiHandlers {
   readonly listMarks: (query: ListMarksQuery, caller: Caller) => Promise<MarkPage>;
   /** Undelivered human marks now, or the first to arrive within `waitSeconds`; `signal` abandons the wait. */
   readonly waitForFeedback: (waitSeconds: number, caller: Caller, signal?: AbortSignal) => Promise<MarkPage>;
+  readonly getCanvasShot: (bounds: typeof FocusBounds.Type, caller: Caller) => Promise<CanvasShot>;
   readonly getMarkCropPng: (id: MarkId) => Promise<Uint8Array | null>;
   /** Humans mark anything; `write` agents post cobalt sticky notes. */
   readonly createMark: (req: CreateMarkRequest, caller: Caller) => Promise<MarkSummaryView>;
@@ -1425,7 +1433,7 @@ Lead with the answer or change and why. Use \`working\` for unfinished work. Onl
 ## Uploads
 
 Use \`upload_asset\` with base64 or \`POST /v1/assets\` with raw bytes. Reuse the returned \`url\`.
-Identical bytes have the same id. The workspace evicts unreferenced assets first at 512 MiB.
+Identical bytes have the same id. At 512 MiB, unreferenced assets go first.
 
 - PNG, JPEG, GIF, WebP and AVIF images up to 16 MiB work in image, Markdown and HTML cards.
 - Embed MP4, WebM or MOV up to 64 MiB in HTML with \`<video src="/a/..." controls playsinline>\`.
@@ -1436,7 +1444,7 @@ Identical bytes have the same id. The workspace evicts unreferenced assets first
 
 Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_snapshot\`, \`read_card\`,
 \`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`ingest_x_posts\`, \`list_marks\`,
-\`wait_for_feedback\`, \`get_mark_crop\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
+\`wait_for_feedback\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
 \`fork_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
 \`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`list_projects\`,
 \`create_project\`, \`create_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
