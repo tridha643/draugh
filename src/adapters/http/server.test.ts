@@ -1916,6 +1916,15 @@ describe("adapters/http/server workspace and boards", () => {
       json: { kind: "md", content: "# hi" },
     });
 
+  it("escapes the render token after a non-default Board query", async () => {
+    const { base } = await harness({ signRenderToken: () => "a&b+c" });
+    await createRetryFlow(base);
+    expect((await putMd(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
+    expect(await body(await call(base, "/v1/board?board=retry-flow&since=0"))).toMatchObject({
+      cards: [{ url: `${SANDBOX_ORIGIN}/s/plan?board=retry-flow&rt=a%26b%2Bc` }],
+    });
+  });
+
   it("lists, creates, renames, settles, and deletes projects and boards", async () => {
     const { base } = await harness();
     await createRetryFlow(base);
@@ -3003,6 +3012,41 @@ describe("adapters/http/server security hardening", () => {
     writeFileSync(join(webDir, "index.html"), "<title>v2-updated</title>");
     expect(await (await call(base, "/")).text()).toBe("<title>v2-updated</title>");
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("compresses large incremental and projected Boards without reusing the full Board response", async () => {
+    const { base } = await harness({ cards: Array.from({ length: 12 }, (_, i) => makeCard(`card-${i}`)) });
+    for (const path of ["/v1/board?since=0", "/v1/board?fields=cards", "/v1/board?since=0&fields=cards"]) {
+      const get = (encoding: string) => call(base, path, { headers: { "accept-encoding": encoding } });
+      const plain = await get("identity");
+      expect(plain.headers.get("content-encoding")).toBeNull();
+      expect(plain.headers.get("vary")).toBe("Accept-Encoding");
+      const raw = await plain.text();
+      expect(JSON.parse(raw).cards).toHaveLength(12);
+      for (const encoding of ["gzip", "br"]) {
+        const res = await get(encoding);
+        expect(res.headers.get("content-encoding")).toBe(encoding);
+        expect(res.headers.get("vary")).toBe("Accept-Encoding");
+        expect(res.headers.get("cache-control")).toBe("private, no-cache");
+        expect(res.headers.get("etag")).toBeNull();
+        expect(Number(res.headers.get("content-length"))).toBeLessThan(Buffer.byteLength(raw));
+        expect(await res.text()).toBe(raw);
+      }
+    }
+    const small = await call(base, "/v1/board?since=999", { headers: { "accept-encoding": "gzip" } });
+    expect(small.headers.get("content-encoding")).toBeNull();
+    expect(await body(small)).toMatchObject({ cards: [] });
+  });
+
+  it("starts compressing incremental Boards at 1024 UTF-8 bytes", async () => {
+    const read = async (title: string) => {
+      const { base } = await harness({ cards: [makeCard("hero", { title })] });
+      return call(base, "/v1/board?since=0", { headers: { "accept-encoding": "gzip" } });
+    };
+    const fixed = Buffer.byteLength(await (await read("")).text());
+    const title = "é" + "a".repeat(1023 - fixed - 2);
+    expect((await read(title)).headers.get("content-encoding")).toBeNull();
+    expect((await read(title + "b")).headers.get("content-encoding")).toBe("gzip");
   });
 
   it("negotiates br and gzip on GET /v1/board and shares serialized SSE and WS frames per event", async () => {
