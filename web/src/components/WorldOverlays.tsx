@@ -28,29 +28,9 @@ const EdgeView = memo(function EdgeView({
   dimmed: boolean;
 }): ReactElement {
   const { id, routing, style, bend } = edge;
-  const fromX = from.x;
-  const fromY = from.y;
-  const fromW = from.w;
-  const fromH = from.h;
-  const toX = to.x;
-  const toY = to.y;
-  const toW = to.w;
-  const toH = to.h;
-  const bendX = bend?.x;
-  const bendY = bend?.y;
   const shaft = useMemo(
-    () =>
-      edgeShaft(
-        { x: fromX, y: fromY, w: fromW, h: fromH },
-        { x: toX, y: toY, w: toW, h: toH },
-        {
-          id,
-          routing,
-          style,
-          bend: bendX !== undefined && bendY !== undefined ? { x: bendX, y: bendY } : undefined,
-        },
-      ),
-    [fromX, fromY, fromW, fromH, toX, toY, toW, toH, id, routing, style, bendX, bendY],
+    () => edgeShaft(from, to, edge),
+    [from.x, from.y, from.w, from.h, to.x, to.y, to.w, to.h, id, routing, style, bend?.x, bend?.y],
   );
   const headSize = 7 / z;
   const head = useMemo(() => edgeHead(shaft, headSize), [shaft, headSize]);

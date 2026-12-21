@@ -1,5 +1,5 @@
 import rough from "roughjs";
-import { dashLength, type PathDashes } from "./dashes";
+import { pathDashes, pathLength, type PathDashes } from "./dashes";
 import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import type { Edge, Frame, MarkNoteData, Point } from "../types";
@@ -287,17 +287,6 @@ export interface EdgePaths extends PathDashes {
 let roughGenerator: RoughGenerator | null = null;
 const roughGen = (): RoughGenerator => (roughGenerator ??= rough.generator());
 
-let measurePathEl: SVGPathElement | undefined;
-
-function measurePathLength(d: string): number {
-  if (typeof document === "undefined" || d.length === 0) return 0;
-  if (!measurePathEl || measurePathEl.ownerDocument !== document) {
-    measurePathEl = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  }
-  measurePathEl.setAttribute("d", d);
-  return measurePathEl.getTotalLength?.() ?? 0;
-}
-
 /** Deterministic non-zero 31-bit roughjs seed from an edge id (FNV-1a), so a sketchy edge never re-jitters. */
 export function edgeSeed(id: string): number {
   let h = 0x811c9dc5;
@@ -337,17 +326,6 @@ function sketchyHead(end: Point, tangentFrom: Point, seed: number, chevron: numb
     return g.line(end.x, end.y, end.x + Math.cos(a) * headSize, end.y + Math.sin(a) * headSize, opts);
   });
   return roughD(g, barbs);
-}
-
-function edgeDashes(style: Edge["style"], length: number, width: number): PathDashes {
-  if (style === "flow") {
-    const dash = 4 * width;
-    return { dash, dashOffset: -2 * dash };
-  }
-  if (style === "dashed") return { dash: dashLength(length, width, false) };
-  if (style !== "dotted" || width <= 0) return {};
-  const gap = 3 * width;
-  return { dash: "0 " + (length ? length / Math.max(1, Math.round(length / gap)) : gap) };
 }
 
 /**
@@ -433,7 +411,7 @@ export function edgeShaft(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeL
         : c.d;
   }
 
-  const length = style === "dashed" || style === "dotted" ? measurePathLength(shaft) : 0;
+  const length = style === "dashed" || style === "dotted" ? pathLength(shaft) : 0;
   return { shaft, end, tangentFrom, mid, style, seed, length };
 }
 
@@ -444,7 +422,7 @@ export function edgeHead(shaft: EdgeShaft, headSize: number): EdgeHead {
     shaft.style === "sketchy"
       ? sketchyHead(shaft.end, shaft.tangentFrom, shaft.seed, headSize)
       : arrowHead(shaft.end, shaft.tangentFrom, headSize);
-  return { head, ...edgeDashes(shaft.style, shaft.length, (headSize * 1.5) / 7) };
+  return { head, ...pathDashes(shaft.style, shaft.length, (headSize * 1.5) / 7) };
 }
 
 const EDGE_PATH_CACHE_CAPACITY = 512;
