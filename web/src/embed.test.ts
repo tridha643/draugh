@@ -80,6 +80,53 @@ describe("shadowCss", () => {
 });
 
 describe("mountViewer", () => {
+  it("asks about selected card revisions and submits only the new mark", async () => {
+    vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(() => {});
+    const { shadow, fetchMock } = await mount({ router: memoryRouter(null).router }, {
+      cards: [
+        { id: "plan", title: "Plan", kind: "md", rev: 3, frame: { x: 0, y: 0, w: 400, h: 200 } },
+        { id: "change", title: "Change", kind: "diff", rev: 7, frame: { x: 500, y: 0, w: 400, h: 200 } },
+      ],
+    });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true }));
+    const ask = '[aria-label="Ask about selection"]';
+    await vi.waitFor(() => expect(shadow.querySelector("button" + ask)).not.toBeNull());
+    shadow.querySelector<HTMLButtonElement>("button" + ask)!.click();
+    await vi.waitFor(() => expect(shadow.querySelector("textarea" + ask)).not.toBeNull());
+    const field = shadow.querySelector<HTMLTextAreaElement>("textarea" + ask)!;
+    const send = shadow.querySelector<HTMLButtonElement>(".gen-btn--primary")!;
+    expect(Array.from(shadow.querySelectorAll("figcaption"), (el) => el.textContent)).toEqual(["v3 · Plan", "v7 · Change"]);
+    expect(send.disabled).toBe(true);
+    field.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    const type = (text: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    type("x".repeat(8000));
+    await vi.waitFor(() => expect(shadow.querySelector(".gen-dialog__status")?.textContent).toContain("Shorten"));
+    expect(send.disabled).toBe(true);
+    type("How do these differ?");
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    send.click();
+    await vi.waitFor(() => expect(shadow.querySelector(".toast__text")?.textContent).toContain("Couldn’t save"));
+    expect(field.value).toBe("How do these differ?");
+    fetchMock.mockResolvedValueOnce(Response.json({ id: "m8" }))
+      .mockResolvedValueOnce(Response.json({ markIds: ["m8"], seq: 3, submittedAt: "2026-01-01T00:00:00Z" }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    await vi.waitFor(() => expect(shadow.querySelector("textarea" + ask)).toBeNull());
+    const marks = fetchMock.mock.calls.filter(([url]) => url === "/v1/marks");
+    expect(marks).toHaveLength(2);
+    const request = JSON.parse(marks[1]![1].body);
+    expect(request.target).toEqual({ cardId: null, x: 0, y: 0, w: 900, h: 200 });
+    expect(request.text).toContain("plan@3, change@7");
+    expect(request.text).toContain("one new Markdown card");
+    expect(request.text).toContain("How do these differ?");
+    expect(fetchMock).toHaveBeenCalledWith("/v1/feedback/submit", expect.objectContaining({
+      body: JSON.stringify({ markIds: ["m8"] }),
+    }));
+  });
+
   it("keeps a confirmed card prompt as a draft when the server rejects the review", async () => {
     // Keep the sandbox local while exercising the real iframe message listener.
     vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(function (this: HTMLIFrameElement) {

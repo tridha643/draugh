@@ -5250,24 +5250,28 @@ button.trace-step__row:hover {
 .rig-options .rig-tb__btn[aria-label="strike"] { text-decoration: line-through; }
 .rig-options .rig-tb__btn[aria-label="underline"] { text-decoration: underline; }
 
-.gen-dialog[data-mode="moodboard"] {
+.gen-dialog--references {
   padding: 16px;
   gap: 12px;
   background: var(--glass-strong);
 }
-.gen-dialog[data-mode="moodboard"] :is(.gen-dialog__title, .gen-btn) {
+.gen-dialog--references :is(.gen-dialog__title, .gen-btn) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   height: 32px;
   font: 500 13px/1 var(--sans);
 }
-.gen-dialog[data-mode="moodboard"] .gen-dialog__title {
+.gen-dialog--references .gen-dialog__title {
   font-size: 16px;
   color: var(--ink);
 }
 .gen-dialog__title .icon { color: var(--accent); }
-.gen-dialog[data-mode="moodboard"] .gen-dialog__field {
+.gen-dialog--references .gen-dialog__status {
+  white-space: normal;
+  line-height: 1.4;
+}
+.gen-dialog--references .gen-dialog__field {
   font: 400 14px/1.45 var(--sans);
   min-height: 64px;
 }
@@ -5376,10 +5380,10 @@ button.trace-step__row:hover {
   .dive-compare button:hover { color: var(--ink); }
 }
 @media (pointer: coarse) {
-  .dive-compare button, .dive-toggle, .gen-dialog[data-mode="moodboard"] .gen-btn { min-height: 44px; }
+  .dive-compare button, .dive-toggle, .gen-dialog--references .gen-btn { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dive-toggle, .gen-dialog[data-mode="moodboard"], .gen-dialog[data-mode="moodboard"] .gen-btn { transition: none; }
+  .dive-toggle, .gen-dialog--references, .gen-dialog--references .gen-btn { transition: none; }
 }
 
 .card-props {

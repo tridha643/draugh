@@ -6,6 +6,7 @@ import { docCardId, docFileKind, docTitle, pastedDocKind, pastedMermaid, type Do
 import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "../engine/snippet";
 import { droppedImageUrl } from "../engine/floatingCanvas";
 import { bringToFront } from "../engine/interaction";
+import type { RegionMark } from "../engine/generate";
 import type { DiagramGraph } from "../engine/mermaid";
 import { shapeBounds } from "../engine/rigging";
 import { CARD_SIZE_POLICY } from "../engine/sizing";
@@ -51,7 +52,7 @@ export interface CardInsertionsController {
   readonly placeDiagram: (graph: DiagramGraph) => void;
   readonly placeMermaidCard: (source: string) => void;
   readonly onDialogSend: (prompt: string) => void;
-  readonly sendMoodboard: (cards: readonly Card[], focus: string) => Promise<void>;
+  readonly sendSelectionRequest: (request: RegionMark) => Promise<boolean>;
   readonly sendWireframe: () => Promise<void>;
   readonly onFork: (cardId: string) => void;
   readonly onDragOver: (event: ReactDragEvent<HTMLDivElement>) => void;
@@ -540,18 +541,17 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     [client, showToast, viewportWorld],
   );
 
-  const sendMoodboard = useCallback(async (cards: readonly Card[], focus: string) => {
-    const { moodboardMark } = await import("../engine/generate");
-    const request = moodboardMark(cards, focus);
-    if (!request || readonlyRef.current) return;
+  const sendSelectionRequest = useCallback(async (request: RegionMark) => {
+    if (readonlyRef.current) return false;
     const id = await client.postRegionMark(request);
     if (!id) {
-      showToast("Couldn’t save the moodboard request");
-      return;
+      showToast("Couldn’t save the request. Try again.");
+      return false;
     }
     const sent = await client.submitFeedback({ markIds: [id] });
     await stateRef.current.refresh();
-    showToast(sent?.markIds.includes(id) ? `Sent moodboard request (#${id})` : `Saved #${id}. Use Send to agent to retry.`);
+    showToast(sent?.markIds.includes(id) ? `Submitted request (#${id})` : `Saved #${id}. Use its Send button to retry.`);
+    return true;
   }, [client, readonlyRef, showToast, stateRef]);
 
   const sendWireframe = useCallback(async () => {
@@ -647,7 +647,7 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     placeDiagram,
     placeMermaidCard,
     onDialogSend,
-    sendMoodboard,
+    sendSelectionRequest,
     sendWireframe,
     onFork,
     onDragOver,

@@ -108,6 +108,15 @@ it("selects new ink if a refresh arrives mid-marquee", async () => {
   await vi.waitFor(() => expect(server.ink.map((s) => s.id)).toEqual(["mine"]));
 });
 
+it("limits the question to cards inside the selected frame", async () => {
+  point('[data-frame-label="f"]', "pointerdown", 80, 30);
+  point(".canvas", "pointerup", 80, 30);
+  const ask = await vi.waitFor(() => find('button[aria-label="Ask about selection"]'));
+  flushSync(() => (ask as HTMLButtonElement).click());
+  const dialog = await vi.waitFor(() => find('[role="dialog"][data-mode="ask"]'));
+  expect(Array.from(dialog.querySelectorAll("figure"), (el) => el.title)).toEqual(["a (a@1)"]);
+});
+
 it("keeps an agent's edits when a card is dropped", async () => {
   point('.card[data-card-id="a"]', "pointerdown", 150, 150);
   point(".canvas", "pointermove", 190, 420);
