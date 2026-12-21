@@ -3,11 +3,14 @@ import { createElement, memo } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Card, Mark } from "../types";
+import type { Card, Edge, Mark } from "../types";
+import { createLiveZoom } from "../engine/liveZoom";
+import { edgePaths } from "../engine/bindings";
 import { useBoardState } from "../useBoardState";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";
+import { LineageLayer, SnapOverlay } from "./WorldOverlays";
 import { TOOLTIP_DELAY_MS } from "../engine/tooltipSession";
 
 let root: Root | null = null;
@@ -204,5 +207,102 @@ describe("frontend render isolation invariants", () => {
     );
     expect(gbrSpy).not.toHaveBeenCalled();
     host.remove();
+  });
+
+  it("LineageLayer keeps shafts invariant and skips SVG path length measurement on zoom settle", () => {
+    const cards: Card[] = [
+      { id: "c1", kind: "md", title: "One", rev: 1, order: 0, frame: { x: 0, y: 0, w: 200, h: 120 } },
+      { id: "c2", kind: "md", title: "Two", rev: 1, order: 1, frame: { x: 380, y: 40, w: 200, h: 120 } },
+      { id: "c3", kind: "md", title: "Three", rev: 1, order: 2, frame: { x: 760, y: 120, w: 200, h: 120 } },
+    ];
+    const edges: Edge[] = [
+      { id: "e-sketchy", from: "c1", to: "c2", style: "sketchy", routing: "curved" },
+      { id: "e-dashed", from: "c2", to: "c3", style: "dashed", routing: "elbow" },
+      { id: "e-dotted", from: "c1", to: "c3", style: "dotted", routing: "straight" },
+      { id: "e-flow", from: "c3", to: "c1", style: "flow", routing: "curved" },
+      { id: "e-none", from: "c2", to: "c1", style: "none", routing: "curved" },
+    ];
+
+    // happy-dom lacks SVGPathElement.getTotalLength by default; stub a deterministic length to count measurements.
+    let lengthCalls = 0;
+    const origGetTotalLength = SVGPathElement.prototype.getTotalLength;
+    Object.defineProperty(SVGPathElement.prototype, "getTotalLength", {
+      configurable: true,
+      value() {
+        lengthCalls++;
+        return 420;
+      },
+    });
+
+    const host = document.createElement("div");
+    root = createRoot(host);
+    try {
+      flushSync(() => root?.render(createElement(LineageLayer, { cards, edges, z: 1 })));
+      // Only dashed and dotted edges measure SVG path length on initial render.
+      expect(lengthCalls).toBe(2);
+
+      const initialShafts = new Map(
+        edges.map((e) => [
+          e.id,
+          host.querySelector(`g[data-edge-id="${e.id}"] path[data-edge-shaft]`)?.getAttribute("d") ?? "",
+        ]),
+      );
+
+      // Zoom settle across several zoom levels: 0 path-length re-measurements, identical shafts, accurate heads & dashes.
+      for (const z of [0.5, 2, 0.35, 1.5]) {
+        const beforeRender = lengthCalls;
+        flushSync(() => root?.render(createElement(LineageLayer, { cards, edges, z })));
+        expect(lengthCalls).toBe(beforeRender);
+        for (const e of edges) {
+          const from = cards.find((c) => c.id === e.from)!.frame;
+          const to = cards.find((c) => c.id === e.to)!.frame;
+          const expected = edgePaths(from, to, e, 7 / z);
+          const group = host.querySelector(`g[data-edge-id="${e.id}"]`)!;
+          const shaftEl = group.querySelector("path[data-edge-shaft]")!;
+          const headEl = group.querySelector("path[data-edge-arrow]")!;
+          expect(shaftEl.getAttribute("d")).toBe(initialShafts.get(e.id));
+          expect(shaftEl.getAttribute("d")).toBe(expected.shaft);
+          expect(headEl.getAttribute("d")).toBe(expected.head);
+          if (expected.dash !== undefined) {
+            expect(shaftEl.getAttribute("stroke-dasharray")).toBe(String(expected.dash));
+          } else {
+            expect(shaftEl.getAttribute("stroke-dasharray")).toBeNull();
+          }
+          if (expected.dashOffset !== undefined) {
+            expect(shaftEl.getAttribute("stroke-dashoffset")).toBe(String(expected.dashOffset));
+          } else {
+            expect(shaftEl.getAttribute("stroke-dashoffset")).toBeNull();
+          }
+        }
+      }
+    } finally {
+      if (origGetTotalLength === undefined) {
+        delete (SVGPathElement.prototype as { getTotalLength?: unknown }).getTotalLength;
+      } else {
+        Object.defineProperty(SVGPathElement.prototype, "getTotalLength", {
+          configurable: true,
+          value: origGetTotalLength,
+        });
+      }
+    }
+  });
+
+  it("SnapOverlay does not subscribe to liveZoom while no snap hits are active", () => {
+    const base = createLiveZoom(1);
+    let subscribeCalls = 0;
+    const trackedZoom = {
+      get: base.get,
+      set: base.set,
+      subscribe(listener: () => void) {
+        subscribeCalls++;
+        return base.subscribe(listener);
+      },
+    };
+    const host = document.createElement("div");
+    root = createRoot(host);
+    flushSync(() => root?.render(createElement(SnapOverlay, { hits: [], zoom: trackedZoom })));
+    expect(subscribeCalls).toBe(0);
+    base.set(2);
+    expect(host.innerHTML).toBe("");
   });
 });

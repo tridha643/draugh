@@ -1,6 +1,6 @@
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useSyncExternalStore, type ReactElement } from "react";
 import { geoPaths } from "../engine/geo";
-import { edgePaths } from "../engine/bindings";
+import { edgeHead, edgeShaft } from "../engine/bindings";
 import type { Guide } from "../engine/interaction";
 import type { LiveZoom } from "../engine/liveZoom";
 import { snapPorts, type SnapHit } from "../engine/snap";
@@ -9,7 +9,7 @@ import type { Bounds, Card, Edge, Frame, Point } from "../types";
 /** Bend handle radius in screen px. */
 const MID_HANDLE_PX = 5;
 
-/** One card-bound edge: smooth vector or sketchy roughjs shaft + head, recomputed only when its frames or look change. */
+/** One card-bound edge: zoom-invariant shaft paired with a zoom-scaled head + dash pattern. */
 const EdgeView = memo(function EdgeView({
   edge,
   from,
@@ -27,8 +27,33 @@ const EdgeView = memo(function EdgeView({
   emphasized: boolean;
   dimmed: boolean;
 }): ReactElement {
+  const { id, routing, style, bend } = edge;
+  const fromX = from.x;
+  const fromY = from.y;
+  const fromW = from.w;
+  const fromH = from.h;
+  const toX = to.x;
+  const toY = to.y;
+  const toW = to.w;
+  const toH = to.h;
+  const bendX = bend?.x;
+  const bendY = bend?.y;
+  const shaft = useMemo(
+    () =>
+      edgeShaft(
+        { x: fromX, y: fromY, w: fromW, h: fromH },
+        { x: toX, y: toY, w: toW, h: toH },
+        {
+          id,
+          routing,
+          style,
+          bend: bendX !== undefined && bendY !== undefined ? { x: bendX, y: bendY } : undefined,
+        },
+      ),
+    [fromX, fromY, fromW, fromH, toX, toY, toW, toH, id, routing, style, bendX, bendY],
+  );
   const headSize = 7 / z;
-  const paths = useMemo(() => edgePaths(from, to, edge, headSize), [from, to, edge, headSize]);
+  const head = useMemo(() => edgeHead(shaft, headSize), [shaft, headSize]);
   const strokeW = 1.5 / z;
   return (
     <g
@@ -41,9 +66,9 @@ const EdgeView = memo(function EdgeView({
       strokeWidth={selected ? strokeW * 1.6 : emphasized ? strokeW * 1.25 : strokeW}
       style={edge.color ? { stroke: edge.color } : undefined}
     >
-      <path data-edge-shaft="" d={paths.shaft} strokeDasharray={paths.dash} strokeDashoffset={paths.dashOffset} />
-      <path data-edge-arrow="" d={paths.head} />
-      {selected && <circle data-edge-mid={edge.id} className="edge-mid" cx={paths.mid.x} cy={paths.mid.y} r={MID_HANDLE_PX / z} strokeWidth={1.25 / z} />}
+      <path data-edge-shaft="" d={shaft.shaft} strokeDasharray={head.dash} strokeDashoffset={head.dashOffset} />
+      <path data-edge-arrow="" d={head.head} />
+      {selected && <circle data-edge-mid={edge.id} className="edge-mid" cx={shaft.mid.x} cy={shaft.mid.y} r={MID_HANDLE_PX / z} strokeWidth={1.25 / z} />}
     </g>
   );
 });
@@ -80,13 +105,8 @@ export const LineageLayer = memo(function LineageLayer({
 const PORT_PX = 7;
 const ACTIVE_PORT_PX = 11;
 
-/**
- * Magnetic snap feedback while drawing or re-attaching a line or arrow: a calm outline around each candidate target
- * and its eight perimeter ports (screen-crisp at `1 / z`), with the port the endpoint is glued to drawn as a filled ring.
- */
-export const SnapOverlay = memo(function SnapOverlay({ hits, zoom }: { hits: readonly SnapHit[]; zoom: LiveZoom }): ReactElement | null {
+const SnapOverlayContent = memo(function SnapOverlayContent({ hits, zoom }: { hits: readonly SnapHit[]; zoom: LiveZoom }): ReactElement {
   const z = useSyncExternalStore(zoom.subscribe, zoom.get);
-  if (hits.length === 0) return null;
   return (
     <svg className="layer layer--snap" data-snap-overlay="" aria-hidden="true" strokeWidth={1.25 / z}>
       {hits.map((hit) => {
@@ -115,6 +135,15 @@ export const SnapOverlay = memo(function SnapOverlay({ hits, zoom }: { hits: rea
       })}
     </svg>
   );
+});
+
+/**
+ * Magnetic snap feedback while drawing or re-attaching a line or arrow: a calm outline around each candidate target
+ * and its eight perimeter ports (screen-crisp at `1 / z`), with the port the endpoint is glued to drawn as a filled ring.
+ */
+export const SnapOverlay = memo(function SnapOverlay({ hits, zoom }: { hits: readonly SnapHit[]; zoom: LiveZoom }): ReactElement | null {
+  if (hits.length === 0) return null;
+  return <SnapOverlayContent hits={hits} zoom={zoom} />;
 });
 
 export interface SelectionOverlayHandle {
