@@ -18,6 +18,11 @@ import { IconButton } from "../components/icons";
  * so drags and pen strokes are never swallowed by an iframe. The Deep Dive borrows the same element via Node.moveBefore.
  */
 const liveFrames = new Map<string, HTMLIFrameElement>();
+const frameMessages = new Map<MessageEventSource, (event: MessageEvent) => void>();
+function dispatchFrameMessage(event: MessageEvent) {
+  if (event.source) frameMessages.get(event.source)?.(event);
+}
+
 /** Last measured height of each card, under `heightKey`, since two Boards can hold the same card id. */
 export const contentHeights = new Map<string, number>();
 export const heightKey = (boardId: string, cardId: string): string => `${boardId}/${cardId}`;
@@ -184,31 +189,7 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     host.appendChild(frame);
     frameRef.current = frame;
     liveFrames.set(card.id, frame);
-    const onMessage = (e: MessageEvent): void => {
-      if (!isTrustedBridgeEvent(e, frame, expectedOriginRef.current)) return;
-      const msg = parseBridgeMessage(e.data);
-      if (msg?.kind === "scroll-state") handlersRef.current.onScrollState(msg.top, msg.max);
-      else if (msg?.kind === "anchor-resolved") {
-        const done = pendingAnchorResolvers.get(msg.requestId);
-        if (done) {
-          pendingAnchorResolvers.delete(msg.requestId);
-          done(msg);
-        }
-      } else if (msg?.kind === "anchor-rects") handlersRef.current.onAnchorRects(msg.scrollTop, msg.rects);
-      else if (msg?.kind === "props-ready") handlersRef.current.onProps(msg.declaration, msg.spec);
-      else if (msg?.kind === "picked") handlersRef.current.onPicked(msg, switching.current);
-      else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
-      else if (msg?.kind === "escape") handlersRef.current.onEscape();
-      else if (msg?.kind === "prompt") handlersRef.current.onPrompt(msg.text);
-      else if (msg)
-        runBridgeMessage(msg, (h) => {
-          reveal();
-          handlersRef.current.onHeight(h);
-        });
-    };
-    window.addEventListener("message", onMessage);
     return () => {
-      window.removeEventListener("message", onMessage);
       liveFrames.delete(card.id);
       scrollStates.delete(card.id);
       anchorRectsByCard.delete(card.id);
@@ -250,6 +231,43 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     const source = frameSource(latestCardRef.current, livePalette(), previewSha);
     if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
     else if (source.src) frame.src = source.src;
+  }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, hydrated]);
+
+  // Bind after setting src/srcdoc so the handler belongs to the active document's window.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const onMessage = (e: MessageEvent): void => {
+      if (!isTrustedBridgeEvent(e, frame, expectedOriginRef.current)) return;
+      const msg = parseBridgeMessage(e.data);
+      if (msg?.kind === "scroll-state") handlersRef.current.onScrollState(msg.top, msg.max);
+      else if (msg?.kind === "anchor-resolved") {
+        const done = pendingAnchorResolvers.get(msg.requestId);
+        if (done) {
+          pendingAnchorResolvers.delete(msg.requestId);
+          done(msg);
+        }
+      } else if (msg?.kind === "anchor-rects") handlersRef.current.onAnchorRects(msg.scrollTop, msg.rects);
+      else if (msg?.kind === "props-ready") handlersRef.current.onProps(msg.declaration, msg.spec);
+      else if (msg?.kind === "picked") handlersRef.current.onPicked(msg, switching.current);
+      else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
+      else if (msg?.kind === "escape") handlersRef.current.onEscape();
+      else if (msg?.kind === "prompt") handlersRef.current.onPrompt(msg.text);
+      else if (msg)
+        runBridgeMessage(msg, (h) => {
+          frame.removeAttribute("data-loading");
+          handlersRef.current.onHeight(h);
+        });
+    };
+    const source = frame.contentWindow;
+    if (source) {
+      if (frameMessages.size === 0) window.addEventListener("message", dispatchFrameMessage);
+      frameMessages.set(source, onMessage);
+    }
+    return () => {
+      if (source) frameMessages.delete(source);
+      if (frameMessages.size === 0) window.removeEventListener("message", dispatchFrameMessage);
+    };
   }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, hydrated]);
 
   return { hostRef, frameRef };

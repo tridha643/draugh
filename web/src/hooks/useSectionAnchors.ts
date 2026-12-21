@@ -5,7 +5,7 @@ import {
   fitSectionShapes,
   resolveBoardInk,
   supportsSectionAnchor,
-  watchListForCard,
+  watchListsByCard,
   type CardAnchorLayout,
 } from "../engine/sectionAnchor";
 import { resolveCardAnchor, watchCardAnchors } from "../primitives/ArtifactCard";
@@ -59,13 +59,14 @@ export function useSectionAnchors(state: BoardStateHandle): SectionAnchorsContro
 
   useEffect(() => {
     const previousSigs = watchedAnchorSigRef.current;
+    const lists = watchListsByCard(board.ink);
     const seenCardIds = new Set<string>();
     for (const card of board.cards) {
       if (!supportsSectionAnchor(card)) continue;
       seenCardIds.add(card.id);
-      const watchList = watchListForCard(board.ink, card.id);
+      const watchList = lists.get(card.id) ?? [];
       const signature = watchList.map((entry) => entry.key).join("\x1f");
-      if (previousSigs.get(card.id) !== signature) {
+      if ((previousSigs.get(card.id) ?? "") !== signature) {
         if (signature) previousSigs.set(card.id, signature);
         else previousSigs.delete(card.id);
         watchCardAnchors(card.id, watchList);

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, Mark } from "../types";
+import { nextHydrationBatch } from "../hooks/canvasHelpers";
 import { useBoardState } from "../useBoardState";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -19,6 +20,21 @@ afterEach(() => {
   }
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("hydrates visible cards in batches before overscan and retains only live frames", () => {
+  const view = { x: 0, y: 0, w: 100, h: 100 };
+  const cards: Card[] = Array.from({ length: 20 }, (_, i) => ({
+    id: String(i), kind: i === 1 ? "image" : "html", title: "", rev: 1, order: i,
+    frame: { x: i === 0 ? 110 : i < 15 ? 20 : 500, y: 10, w: 10, h: 10, heightMode: "auto" },
+  }));
+  const first = nextHydrationBatch(cards, new Set(["16", "removed"]), view, new Set(["18"]));
+  expect(first.more).toBe(true);
+  expect([...first.ids]).toEqual(["16", "18", ...cards.slice(2, 14).map(c => c.id)]);
+  const second = nextHydrationBatch(cards, first.ids, view, new Set());
+  expect(second.more).toBe(false);
+  expect(second.ids).toEqual(new Set([...first.ids, "14", "0"]));
+  expect(nextHydrationBatch(cards.slice(15), new Set(), view, new Set()).ids.size).toBe(5);
 });
 
 describe("frontend render isolation invariants", () => {

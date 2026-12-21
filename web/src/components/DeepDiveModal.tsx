@@ -23,7 +23,7 @@ import {
   anchorSamplePoint,
   buildSectionAnchor,
   resolveShapeForDeepDive,
-  watchListForCard,
+  watchListsByCard,
   type CardAnchorLayout,
   type WatchedAnchor,
 } from "../engine/sectionAnchor";
@@ -469,7 +469,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     return () => window.removeEventListener("resize", onResize);
   }, [isImage]);
 
-  const watchedAnchors = useMemo(() => (anchoredInk ? watchListForCard(anchoredInk, card.id) : []), [anchoredInk, card.id]);
+  const watchedAnchors = useMemo(() => (anchoredInk ? watchListsByCard(anchoredInk).get(card.id) ?? [] : []), [anchoredInk, card.id]);
   // Until the borrowed document reports its first layout, its scroll offset alone keeps fresh strokes where they were drawn.
   const activeAnchorLayout = borrowedStage ? (anchorLayout ?? { scrollTop: currentCardScrollTop(card.id), rects: {} }) : ownAnchorLayout;
   const resolvedDiveInk = useMemo(() => {

@@ -14,7 +14,7 @@ import {
   shapeLivesInsideCard,
   shiftSectionAnchor,
   supportsSectionAnchor,
-  watchListForCard,
+  watchListsByCard,
   type CardAnchorLayout,
 } from "./sectionAnchor";
 import { cardAt } from "./interaction";
@@ -159,7 +159,10 @@ describe("sectionAnchor", () => {
     const s1 = rectShape("s1", 120, 140, 220, 180, { cardId: "c1", sectionAnchor: a });
     const s2 = rectShape("s2", 120, 140, 220, 180, { cardId: "c1", sectionAnchor: a });
     const free = rectShape("s3", 900, 100, 980, 180);
-    expect(watchListForCard([s1, s2, free], "c1")).toHaveLength(1);
+    const lists = watchListsByCard([s1, s2, free, { ...s1, cardId: "c2" }]);
+    expect([...lists.keys()]).toEqual(["c1", "c2"]);
+    expect(lists.get("c1")).toHaveLength(1);
+    expect(lists.get("c2")).toEqual(lists.get("c1"));
 
     const layouts = new Map<string, CardAnchorLayout>([
       ["c1", { scrollTop: 300, rects: { [anchorKey(a)]: { x: 0, y: -300, w: 600, h: 1000 } } }],
