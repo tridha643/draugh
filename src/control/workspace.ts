@@ -12,17 +12,20 @@ import {
   type BoardId,
   type BoardRecord,
   type FeedQuery,
+  type FeedView,
   type ProjectId,
   type ProjectRecord,
   type WorkspaceHandlers,
   type WorkspaceRegistry,
+  type WorkspaceView,
 } from "../domain/workspace.ts";
 import { DEFAULT_ASSET_BUDGET_BYTES } from "../domain/limits.ts";
+import { decodeFeedCursor } from "../domain/projection.ts";
 import { AssetStore } from "../ports/assets.ts";
 import { BadRequestError, ConflictError, NotFoundError, type InternalError } from "../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../ports/events.ts";
 import { BoardStore, type BoardStoreShape } from "../ports/board-store.ts";
-import { WorkspaceStore, type BoardPorts } from "../ports/workspace.ts";
+import { WorkspaceStore, type BoardPorts, type BoardVersion } from "../ports/workspace.ts";
 import { openAsset, readAsset, uploadAsset } from "./assets.ts";
 import { nowIso, requireHuman, requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
@@ -113,6 +116,19 @@ const replaceIn = <A extends { readonly id: string }>(items: ReadonlyArray<A>, n
 const idsOf = (items: ReadonlyArray<{ readonly id: string }>): ReadonlySet<string> =>
   new Set(items.map((item) => item.id));
 
+interface CachedBoardState {
+  readonly seq: number;
+  readonly head: string | null;
+  readonly state: BoardState;
+}
+
+const sameBoardStates = (
+  a: ReadonlyArray<BoardState>,
+  b: ReadonlyArray<{ readonly board: BoardRecord; readonly state: BoardState }>,
+): boolean => a.length === b.length && a.every((state, idx) => b[idx]?.state === state);
+
+const MAX_FEED_LIMIT_CACHE = 16;
+
 interface PaletteOverride {
   readonly palette: Palette;
   readonly state: BoardState;
@@ -147,8 +163,20 @@ export const makeWorkspaceHandlers = (
     const lock = yield* Semaphore.make(1);
     const assetLock = yield* Semaphore.make(1);
     const boards = new Map<BoardId, OpenBoard>();
+    const boardStates = new Map<BoardId, CachedBoardState>();
     const paletteOverrides = new WeakMap<BoardState, PaletteOverride>();
     let registry: WorkspaceRegistry = yield* storage.read();
+    let cachedWorkspace: {
+      readonly registry: WorkspaceRegistry;
+      readonly palette: Palette;
+      readonly states: ReadonlyArray<BoardState>;
+      readonly view: WorkspaceView;
+    } | null = null;
+    let cachedFeed: {
+      readonly registry: WorkspaceRegistry;
+      readonly states: ReadonlyArray<BoardState>;
+      readonly byLimit: Map<number, FeedView>;
+    } | null = null;
 
     const persist = Effect.fn(function* <A, E>(
       change: (latest: WorkspaceRegistry) => Effect.Effect<readonly [WorkspaceRegistry, A], E>,
@@ -236,6 +264,7 @@ export const makeWorkspaceHandlers = (
       Effect.suspend(() => {
         const scope = boards.get(id)?.scope ?? null;
         boards.delete(id);
+        boardStates.delete(id);
         return scope === null ? Effect.void : Scope.close(scope, Exit.void);
       });
 
@@ -244,24 +273,54 @@ export const makeWorkspaceHandlers = (
         Effect.map(open.store.snapshot(), (state) => boardSummaryView(record, state)),
       );
 
-    /** Leaves out boards that are deleted while the others are read. */
-    const readBoards = (records: ReadonlyArray<BoardRecord>) =>
-      Effect.map(
-        Effect.forEach(
-          records,
-          (board) =>
-            openOrFetch(board.id).pipe(
-              Effect.flatMap((open) => open.store.snapshot()),
-              Effect.map((state) => [{ board, state }]),
-              Effect.catchIf(
-                () => registry.boards.every(({ id }) => id !== board.id),
-                () => Effect.succeed([]),
-              ),
-            ),
-          { concurrency: "unbounded" },
+    const readOneBoard = (board: BoardRecord, expected?: BoardVersion) =>
+      openOrFetch(board.id).pipe(
+        Effect.flatMap((open) => open.store.snapshot()),
+        Effect.map((state) => {
+          const seq = expected?.seq ?? state.seq;
+          const head = expected?.head ?? state.head;
+          boardStates.set(board.id, { seq, head, state });
+          return [{ board, state }];
+        }),
+        Effect.catchIf(
+          () => registry.boards.every(({ id }) => id !== board.id),
+          () => Effect.succeed([]),
         ),
-        (found) => found.flat(),
       );
+
+    /** Leaves out boards that are deleted while the others are read; probes versions in one round trip when supported. */
+    const readBoards = (records: ReadonlyArray<BoardRecord>) => {
+      if (records.length === 0) return Effect.succeed([]);
+      const probe = storage.boardVersions;
+      if (probe === undefined) {
+        return Effect.map(
+          Effect.forEach(records, (board) => readOneBoard(board), { concurrency: "unbounded" }),
+          (found) => found.flat(),
+        );
+      }
+      return Effect.flatMap(probe(records.map((board) => board.id)), (versions) =>
+        Effect.map(
+          Effect.forEach(
+            records,
+            (board) => {
+              const version = versions.get(board.id);
+              const cached = boardStates.get(board.id);
+              if (
+                cached !== undefined &&
+                version !== undefined &&
+                cached.seq === version.seq &&
+                cached.head === version.head
+              ) {
+                return Effect.succeed([{ board, state: cached.state }]);
+              }
+              return readOneBoard(board, version);
+            },
+            { concurrency: "unbounded" },
+          ),
+          (found) => found.flat(),
+        ),
+      );
+    };
 
     /** Runs before the registry forgets the boards, so a failed delete can be retried and can't leave cards behind. */
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
@@ -367,17 +426,58 @@ export const makeWorkspaceHandlers = (
     const view = Effect.fn(function* (caller: Caller) {
       yield* requireScope(caller, "read");
       const current = registry;
-      return {
+      const found = yield* readBoards(current.boards);
+      const palette =
+        current.palette ??
+        found.find(({ board }) => board.id === DEFAULT_BOARD_ID)?.state.palette ??
+        (yield* currentPalette());
+      if (
+        cachedWorkspace !== null &&
+        cachedWorkspace.registry === current &&
+        cachedWorkspace.palette === palette &&
+        sameBoardStates(cachedWorkspace.states, found)
+      ) {
+        return cachedWorkspace.view;
+      }
+      const next: WorkspaceView = {
         projects: current.projects,
-        boards: (yield* readBoards(current.boards)).map(({ board, state }) => boardSummaryView(board, state)),
-        palette: yield* currentPalette(),
+        boards: found.map(({ board, state }) => boardSummaryView(board, state)),
+        palette,
       };
+      cachedWorkspace = { registry: current, palette, states: found.map(({ state }) => state), view: next };
+      return next;
     });
+
+    const cachedDefaultFeed = (
+      current: WorkspaceRegistry,
+      found: ReadonlyArray<{ readonly board: BoardRecord; readonly state: BoardState }>,
+      query: FeedQuery,
+    ): FeedView => {
+      const limit = query.limit ?? -1;
+      if (cachedFeed !== null && cachedFeed.registry === current && sameBoardStates(cachedFeed.states, found)) {
+        const hit = cachedFeed.byLimit.get(limit);
+        if (hit !== undefined) return hit;
+        const computed = recentFeed(found, query);
+        if (cachedFeed.byLimit.size !== MAX_FEED_LIMIT_CACHE) cachedFeed.byLimit.set(limit, computed);
+        return computed;
+      }
+      const computed = recentFeed(found, query);
+      cachedFeed = {
+        registry: current,
+        states: found.map(({ state }) => state),
+        byLimit: new Map([[limit, computed]]),
+      };
+      return computed;
+    };
 
     const feed = Effect.fn(function* (query: FeedQuery, caller: Caller) {
       yield* requireScope(caller, "read");
-      const active = registry.boards.filter((board) => !board.settled);
-      return recentFeed(yield* readBoards(active), query);
+      if (query.cursor !== undefined && query.cursor !== "" && decodeFeedCursor(query.cursor) === null) {
+        return yield* badRequest("invalid pagination cursor");
+      }
+      const current = registry;
+      const found = yield* readBoards(current.boards.filter((board) => !board.settled));
+      return query.cursor === undefined ? cachedDefaultFeed(current, found, query) : recentFeed(found, query);
     });
 
     const assetPolicy = {

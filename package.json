@@ -23,6 +23,7 @@
     "tla": "tla 'models/*.tla.ts' -noTE",
     "mutate": "fallow mutation --changed-since origin/main --allow-side-effects --typecheck --verdicts mutation-verdicts.json",
     "bench": "node scripts/bench.mjs",
+    "perf": "node scripts/perf/run.mjs",
     "cloudflare:test": "vitest run scripts/cloudflare",
     "cloudflare:dev": "wrangler dev scripts/cloudflare/worker.mjs --local -c scripts/cloudflare/wrangler.jsonc",
     "cloudflare:deploy": "wrangler deploy scripts/cloudflare/worker.mjs -c scripts/cloudflare/wrangler.jsonc",

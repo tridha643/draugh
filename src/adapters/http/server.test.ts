@@ -3114,3 +3114,229 @@ describe("adapters/http/server security hardening", () => {
     expect(finiteWritten).toEqual([makeEvent(9)]);
   });
 });
+
+describe("adapters/http/server opt-in batch, projection, cursor pagination, and NDJSON", () => {
+  it("fetches multiple cards in one request via GET /v1/cards?ids= with raw, fields, and NDJSON", async () => {
+    const longContent = "x".repeat(9000);
+    const { base } = await harness({
+      cards: [
+        makeCard("alpha", { title: "Alpha", content: longContent }),
+        makeCard("beta", { title: "Beta", content: "<p>beta</p>" }),
+      ],
+    });
+
+    const batchRes = await call(base, "/v1/cards?ids=beta,alpha,missing,beta");
+    expect(batchRes.status).toBe(200);
+    const batch = await bodyAs<{ items: Array<{ id: string; truncated: boolean }>; missing: Array<string> }>(batchRes);
+    expect(batch.items.map((c) => c.id)).toEqual(["beta", "alpha"]);
+    expect(batch.items[1]?.truncated).toBe(true);
+    expect(batch.missing).toEqual(["missing"]);
+
+    const rawProjected = await bodyAs<{ items: Array<Record<string, unknown>>; missing: Array<string> }>(
+      await call(base, "/v1/cards?ids=alpha&raw=1&fields=id,truncated,totalBytes"),
+    );
+    expect(rawProjected.items).toEqual([{ id: "alpha", truncated: false, totalBytes: 9000 }]);
+
+    const ndjsonRes = await call(base, "/v1/cards?ids=alpha,beta&fields=id,title&format=ndjson");
+    expect(ndjsonRes.status).toBe(200);
+    expect(ndjsonRes.headers.get("content-type")).toBe("application/x-ndjson; charset=utf-8");
+    const lines = (await ndjsonRes.text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(lines).toEqual([
+      { id: "alpha", title: "Alpha" },
+      { id: "beta", title: "Beta" },
+    ]);
+
+    const noIds = await call(base, "/v1/cards");
+    expect(noIds.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(noIds)).toMatchObject({
+      error: {
+        message: "ids must contain between 1 and 50 card ids",
+        issues: [{ path: "ids", message: "expected 1..50 card ids" }],
+      },
+    });
+    const badId = await call(base, "/v1/cards?ids=INVALID!ID");
+    expect(badId.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(badId)).toMatchObject({
+      error: {
+        message: "invalid card id 'INVALID!ID'",
+        issues: [{ path: "ids", message: "invalid card id 'INVALID!ID'" }],
+      },
+    });
+    const exact50 = Array.from({ length: 50 }, (_, i) => `c${i}`).join(",");
+    expect((await call(base, `/v1/cards?ids=${exact50}`)).status).toBe(200);
+    const tooMany = Array.from({ length: 51 }, (_, i) => `c${i}`).join(",");
+    expect((await call(base, `/v1/cards?ids=${tooMany}`)).status).toBe(400);
+
+    // Explicit ?format=json overrides Accept: application/x-ndjson.
+    const forcedJson = await call(base, "/v1/cards?ids=alpha&format=json", {
+      headers: { accept: "application/x-ndjson" },
+    });
+    expect(forcedJson.status).toBe(200);
+    expect(forcedJson.headers.get("content-type")).toBe("application/json; charset=utf-8");
+  });
+
+  it("supports opt-in ?fields= projection without altering default responses", async () => {
+    const { base } = await harness({ cards: [makeCard("hero", { title: "Hero" })] });
+
+    const boardProj = await bodyAs<Record<string, unknown>>(await call(base, "/v1/board?fields=seq,palette"));
+    expect(Object.keys(boardProj).sort()).toEqual(["palette", "seq"]);
+
+    const cardRes = await call(base, "/v1/cards/hero?fields=id,title,rev");
+    expect(cardRes.status).toBe(200);
+    expect(cardRes.headers.get("x-desk-base-version")).toBeTruthy();
+    expect(await bodyAs<Record<string, unknown>>(cardRes)).toEqual({ id: "hero", title: "Hero", rev: 1 });
+
+    const wsProj = await bodyAs<Record<string, unknown>>(await call(base, "/v1/workspace?fields=palette"));
+    expect(Object.keys(wsProj)).toEqual(["palette"]);
+
+    const badFields = await call(base, "/v1/cards/hero?fields=bogus");
+    expect(badFields.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(badFields)).toMatchObject({
+      error: { message: "unknown field(s): bogus", issues: [{ path: "fields", message: "unknown field(s): bogus" }] },
+    });
+    expect((await call(base, "/v1/board?fields=")).status).toBe(400);
+  });
+
+  it("supports opt-in keyset cursors and NDJSON across feed, marks, trace, and histories", async () => {
+    const { base } = await harness({
+      cards: [
+        makeCard("c1", { title: "One", updatedAt: "2026-01-01T00:00:00.000Z" }),
+        makeCard("c2", { title: "Two", updatedAt: "2026-01-02T00:00:00.000Z" }),
+        makeCard("c3", { title: "Three", updatedAt: "2026-01-03T00:00:00.000Z" }),
+      ],
+    });
+    for (const i of [1, 2, 3]) {
+      await call(base, "/v1/marks", {
+        method: "POST",
+        json: { text: `mark ${i}`, anchor: { x: i * 10, y: 10 }, idempotencyKey: `mk-${i}` },
+      });
+    }
+    await call(base, "/v1/trace", {
+      method: "POST",
+      json: {
+        steps: [
+          { kind: "prompt", title: "t1" },
+          { kind: "message", title: "t2" },
+          { kind: "tool", title: "t3" },
+        ],
+      },
+    });
+
+    // Feed default omits nextCursor; ?cursor= enables keyset walking.
+    const defaultFeed = await bodyAs<Record<string, unknown>>(await call(base, "/v1/feed?limit=2"));
+    expect("nextCursor" in defaultFeed).toBe(false);
+    const f1 = await bodyAs<{ items: Array<{ cardId: string }>; nextCursor: string | null }>(
+      await call(base, "/v1/feed?limit=2&cursor=&fields=cardId"),
+    );
+    expect(f1.items).toEqual([{ cardId: "c3" }, { cardId: "c2" }]);
+    expect(f1.nextCursor).not.toBeNull();
+    const f2 = await bodyAs<{ items: Array<{ cardId: string }>; nextCursor: string | null }>(
+      await call(base, `/v1/feed?limit=2&cursor=${f1.nextCursor}&fields=cardId`),
+    );
+    expect(f2.items).toEqual([{ cardId: "c1" }]);
+    expect(f2.nextCursor).toBeNull();
+    expect((await call(base, "/v1/feed?cursor=not-valid")).status).toBe(400);
+
+    // Marks keyset cursor + NDJSON via Accept header.
+    const m1 = await bodyAs<{ items: Array<Record<string, unknown>>; nextCursor: string | null }>(
+      await call(base, "/v1/marks?limit=2&cursor=&fields=text"),
+    );
+    expect(m1.items).toHaveLength(2);
+    expect(Object.keys(m1.items[0]!)).toEqual(["text"]);
+    expect(m1.nextCursor).not.toBeNull();
+    const m2 = await bodyAs<{ items: Array<{ text: string }>; nextCursor: string | null }>(
+      await call(base, `/v1/marks?limit=2&cursor=${m1.nextCursor}&fields=text`),
+    );
+    expect(m2.items).toHaveLength(1);
+    expect(m2.nextCursor).toBeNull();
+    const badMarkCursor = await call(base, "/v1/marks?cursor=bad!");
+    expect(badMarkCursor.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(badMarkCursor)).toMatchObject({
+      error: { message: "invalid pagination cursor", issues: [{ path: "cursor", message: "invalid cursor token" }] },
+    });
+
+    const marksNdjson = await call(base, "/v1/marks?fields=text", {
+      headers: { accept: "application/x-ndjson" },
+    });
+    expect(marksNdjson.headers.get("content-type")).toBe("application/x-ndjson; charset=utf-8");
+    expect((await marksNdjson.text()).trim().split("\n")).toHaveLength(3);
+
+    const feedNdjson = await call(base, "/v1/feed?format=ndjson&fields=cardId");
+    expect(feedNdjson.headers.get("content-type")).toBe("application/x-ndjson; charset=utf-8");
+    expect(
+      (await feedNdjson.text())
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l)),
+    ).toEqual([{ cardId: "c3" }, { cardId: "c2" }, { cardId: "c1" }]);
+
+    // Trace keyset cursor + NDJSON.
+    const t1 = await bodyAs<{ steps: Array<{ title: string }>; nextCursor: string | null }>(
+      await call(base, "/v1/trace?limit=2&cursor=&fields=title"),
+    );
+    expect(t1.steps).toEqual([{ title: "t2" }, { title: "t3" }]);
+    expect(t1.nextCursor).not.toBeNull();
+    const t2 = await bodyAs<{ steps: Array<{ title: string }>; nextCursor: string | null }>(
+      await call(base, `/v1/trace?limit=2&cursor=${t1.nextCursor}&fields=title`),
+    );
+    expect(t2.steps).toEqual([{ title: "t1" }]);
+    expect(t2.nextCursor).toBeNull();
+    const badTraceCursor = await call(base, "/v1/trace?cursor=bad!");
+    expect(badTraceCursor.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(badTraceCursor)).toMatchObject({
+      error: { message: "invalid pagination cursor", issues: [{ path: "cursor", message: "invalid cursor token" }] },
+    });
+
+    const traceNdjson = await call(base, "/v1/trace?format=ndjson&fields=title");
+    expect(traceNdjson.headers.get("content-type")).toBe("application/x-ndjson; charset=utf-8");
+    expect(
+      (await traceNdjson.text())
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l)),
+    ).toEqual([{ title: "t1" }, { title: "t2" }, { title: "t3" }]);
+
+    // Unsupported ?format= fails with 400.
+    const badFmt = await call(base, "/v1/feed?format=xml");
+    expect(badFmt.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(badFmt)).toMatchObject({
+      error: {
+        message: "unsupported format 'xml'; expected 'json' or 'ndjson'",
+        issues: [{ path: "format", message: "expected 'json' or 'ndjson'" }],
+      },
+    });
+
+    // Board & card history NDJSON + head-keyed cache invalidation on write.
+    const put1 = await call(base, "/v1/cards/hist-card", {
+      method: "PUT",
+      headers: { "if-none-match": "*", "idempotency-key": "hc-1" },
+      json: { kind: "md", content: "v1" },
+    });
+    const v1 = (await bodyAs<{ baseVersion: string }>(put1)).baseVersion;
+    const h1 = await bodyAs<{ revisions: Array<{ rev: number }> }>(await call(base, "/v1/cards/hist-card/history"));
+    expect(h1.revisions).toHaveLength(1);
+    const h1Again = await bodyAs<{ revisions: Array<{ rev: number }> }>(
+      await call(base, "/v1/cards/hist-card/history"),
+    );
+    expect(h1Again).toEqual(h1);
+
+    await call(base, "/v1/cards/hist-card", {
+      method: "PUT",
+      headers: { "if-match": v1, "idempotency-key": "hc-2" },
+      json: { kind: "md", content: "v2" },
+    });
+    const h2 = await bodyAs<{ revisions: Array<{ rev: number }> }>(await call(base, "/v1/cards/hist-card/history"));
+    expect(h2.revisions).toHaveLength(2);
+
+    const cardHistNdjson = await call(base, "/v1/cards/hist-card/history?format=ndjson");
+    expect(cardHistNdjson.headers.get("content-type")).toBe("application/x-ndjson; charset=utf-8");
+    expect((await cardHistNdjson.text()).trim().split("\n")).toHaveLength(2);
+
+    const boardHistNdjson = await call(base, "/v1/board/history?format=ndjson");
+    expect(boardHistNdjson.headers.get("content-type")).toBe("application/x-ndjson; charset=utf-8");
+    expect((await boardHistNdjson.text()).trim().split("\n").length).toBeGreaterThanOrEqual(2);
+  });
+});

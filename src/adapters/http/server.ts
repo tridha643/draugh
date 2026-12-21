@@ -51,6 +51,17 @@ import { parseCardId, parseMarkId, type CardId, type InstanceId, type MarkId } f
 import { isTailnetOrLoopbackIp, normalizeBasePath, type PublicReadMode } from "../../domain/env.ts";
 import { cardMarkdown } from "../../domain/markdown-export.ts";
 import {
+  BOARD_FIELDS,
+  CARD_DETAIL_FIELDS,
+  FEED_ITEM_FIELDS,
+  MARK_SUMMARY_FIELDS,
+  TRACE_STEP_FIELDS,
+  WORKSPACE_FIELDS,
+  parseFieldMask,
+  pickEntries,
+  splitCsv,
+} from "../../domain/projection.ts";
+import {
   CreateBoardRequest,
   CreateProjectRequest,
   DEFAULT_BOARD_ID,
@@ -60,8 +71,10 @@ import {
   parseBoardId,
   parseProjectId,
   type BoardId,
+  type FeedView,
   type ProjectId,
   type WorkspaceHandlers,
+  type WorkspaceView,
 } from "../../domain/workspace.ts";
 import {
   MAX_BODY_BYTES,
@@ -71,8 +84,8 @@ import {
   isSafeInlineMime,
   mimeEssence,
 } from "../../domain/limits.ts";
-import { ReadTraceQuery, SyncTraceRequest } from "../../domain/trace.ts";
-import type { BoardListView, CardDetailView } from "../../domain/views.ts";
+import { ReadTraceQuery, SyncTraceRequest, type TraceView } from "../../domain/trace.ts";
+import type { AnnotationsView, BoardListView, CardDetailView } from "../../domain/views.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
 import {
   BadRequestError,
@@ -253,12 +266,16 @@ interface BoardSnapshotEntry {
 const BOARD_CACHE_LIMITS: LruLimits = { maxEntries: 64, maxBytes: 32 * 1024 * 1024 };
 /** Up to 64 `(boardId, head, limit)` history JSON bodies, capped at 4 MiB. */
 const HISTORY_CACHE_LIMITS: LruLimits = { maxEntries: 64, maxBytes: 4 * 1024 * 1024 };
+/** Up to 256 `(boardId, cardId, head, limit)` card history JSON bodies, capped at 4 MiB. */
+const CARD_HISTORY_CACHE_LIMITS: LruLimits = { maxEntries: 256, maxBytes: 4 * 1024 * 1024 };
 
 interface ServerCaches {
   /** Keyed by `boardId`, or `read:<boardId>` for read-only callers, so switching boards evicts nothing. */
   readonly boards: LruCache<string, BoardSnapshotEntry>;
   /** Keyed by `(boardId, head, limit)` so Activity drawer opens avoid repeated history queries. */
   readonly boardHistory: LruCache<string, Buffer>;
+  /** Keyed by `(boardId, cardId, head, limit)` so repeated card history reads skip SQL scans. */
+  readonly cardHistory: LruCache<string, Buffer>;
   readonly staticFiles: Map<string, StaticCacheEntry>;
   readonly webDistRoot: string | null;
   /** `normalizeBasePath(opts.basePath)`: `""` at the origin root. */
@@ -302,6 +319,7 @@ type Route =
 type Headers = Readonly<Record<string, string>>;
 
 const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
+const NDJSON_CONTENT_TYPE = "application/x-ndjson; charset=utf-8";
 const MARKDOWN_CONTENT_TYPE = "text/markdown; charset=utf-8";
 const OPENAPI_JSON_BUF = Buffer.from(JSON.stringify(openApiDocument()), "utf8");
 const KITS_JSON_BUF = Buffer.from(JSON.stringify(kitSummaries()), "utf8");
@@ -343,6 +361,70 @@ const sendJson = (res: ServerResponse, status: number, payload: unknown, headers
 
 const sendJsonRaw = (res: ServerResponse, status: number, body: string | Uint8Array, headers?: Headers): void =>
   sendBody(res, status, JSON_CONTENT_TYPE, body, headers);
+
+const sendNdjson = (res: ServerResponse, items: ReadonlyArray<unknown>): void => {
+  res.writeHead(200, { ...DEFAULT_SECURITY_HEADERS, "Content-Type": NDJSON_CONTENT_TYPE });
+  for (const item of items) res.write(`${JSON.stringify(item)}\n`);
+  res.end();
+};
+
+const wantsNdjson = ({ url, req }: Pick<RequestCtx, "url" | "req">): boolean => {
+  const format = url.rawQuery === "" ? null : url.searchParams().get("format");
+  if (format !== null) {
+    if (format === "ndjson") return true;
+    if (format === "json") return false;
+    throw new BadRequestError({
+      message: `unsupported format '${format}'; expected 'json' or 'ndjson'`,
+      issues: [{ path: "format", message: "expected 'json' or 'ndjson'" }],
+    });
+  }
+  const accept = headerValue(req, "accept");
+  return accept !== null && accept.toLowerCase().includes("application/x-ndjson");
+};
+
+const fieldMask = (url: ParsedUrl, allowed: ReadonlySet<string>): ReadonlyArray<string> | null => {
+  if (url.rawQuery === "") return null;
+  const raw = url.searchParams().get("fields");
+  if (raw === null) return null;
+  const parsed = parseFieldMask(raw, allowed);
+  if (!parsed.ok) {
+    throw new BadRequestError({ message: parsed.message, issues: [{ path: "fields", message: parsed.message }] });
+  }
+  return parsed.fields;
+};
+
+const projectOne = <T extends WeakKey>(item: T, fields: ReadonlyArray<string>) =>
+  pickEntries(Object.entries(item), fields);
+
+const projectList = <T extends WeakKey>(
+  items: ReadonlyArray<T>,
+  fields: ReadonlyArray<string> | null,
+): ReadonlyArray<unknown> => (fields === null ? items : items.map((item) => projectOne(item, fields)));
+
+const MAX_BATCH_CARD_IDS = 50;
+
+const parseBatchCardIds = (url: ParsedUrl): ReadonlyArray<CardId> => {
+  const raw = url.searchParams().get("ids");
+  const parts = raw === null ? [] : splitCsv(raw);
+  if (parts.length === 0 || parts.length > MAX_BATCH_CARD_IDS) {
+    throw new BadRequestError({
+      message: `ids must contain between 1 and ${MAX_BATCH_CARD_IDS} card ids`,
+      issues: [{ path: "ids", message: `expected 1..${MAX_BATCH_CARD_IDS} card ids` }],
+    });
+  }
+  const ids: Array<CardId> = [];
+  for (const part of parts) {
+    const parsed = parseCardId(part);
+    if (parsed === null) {
+      throw new BadRequestError({
+        message: `invalid card id '${part}'`,
+        issues: [{ path: "ids", message: `invalid card id '${part}'` }],
+      });
+    }
+    ids.push(parsed);
+  }
+  return ids;
+};
 
 const sendPng = (res: ServerResponse, png: Uint8Array): void => sendBody(res, 200, "image/png", png);
 
@@ -722,8 +804,14 @@ const board = async (ctx: AuthedCtx): Promise<void> => {
     url.rawQuery === ""
       ? EMPTY_BOARD_QUERY
       : decodeOrThrow(BoardSnapshotQuery, queryRecord(url, ["since"]), "board query");
+  const fields = fieldMask(url, BOARD_FIELDS);
   const view = await handlers.snapshot(query, caller);
   const readonly = !caller.scopes.has("write");
+  if (fields !== null) {
+    return sendJson(res, 200, projectOne(webBoard(view, opts, boardId, readonly), fields), {
+      "Cache-Control": BOARD_CACHE_CONTROL,
+    });
+  }
   if (query.since !== undefined) return sendJson(res, 200, webBoard(view, opts, boardId, readonly));
   const [snapshot, status] = boardSnapshot(ctx, view, readonly);
   const headers = {
@@ -742,23 +830,61 @@ const board = async (ctx: AuthedCtx): Promise<void> => {
   sendJsonRaw(res, 200, body, encoding === null ? headers : { ...headers, "Content-Encoding": encoding });
 };
 
-const cardDetailJsonCache = new WeakMap<CardDetailView, Buffer>();
+const memoJsonBuf = <T extends WeakKey>(): ((value: T) => Buffer) => {
+  const cache = new WeakMap<T, Buffer>();
+  return (value: T): Buffer => {
+    const cached = cache.get(value);
+    if (cached !== undefined) return cached;
+    const buf = Buffer.from(JSON.stringify(value), "utf8");
+    cache.set(value, buf);
+    return buf;
+  };
+};
 
-const cardDetailBuf = (detail: CardDetailView): Buffer => {
-  const cached = cardDetailJsonCache.get(detail);
+const cardDetailBuf = memoJsonBuf<CardDetailView>();
+const traceBuf = memoJsonBuf<TraceView>();
+const workspaceBuf = memoJsonBuf<WorkspaceView>();
+const feedBuf = memoJsonBuf<FeedView>();
+const annotationsBuf = memoJsonBuf<AnnotationsView>();
+const marksBuf = memoJsonBuf<Awaited<ReturnType<DeskApiHandlers["listMarks"]>>>();
+
+const MAX_MARKDOWN_URLS = 8;
+const cardMarkdownCache = new WeakMap<CardDetailView, Map<string, Buffer>>();
+
+const cardMarkdownBuf = (detail: CardDetailView, liveUrl: string): Buffer => {
+  let byUrl = cardMarkdownCache.get(detail);
+  const cached = byUrl?.get(liveUrl);
   if (cached !== undefined) return cached;
-  const buf = Buffer.from(JSON.stringify(detail), "utf8");
-  cardDetailJsonCache.set(detail, buf);
+  const buf = Buffer.from(cardMarkdown(detail, { liveUrl }), "utf8");
+  if (byUrl === undefined) {
+    byUrl = new Map();
+    cardMarkdownCache.set(detail, byUrl);
+  }
+  if (byUrl.size < MAX_MARKDOWN_URLS) byUrl.set(liveUrl, buf);
   return buf;
+};
+
+const getCards = async (ctx: AuthedCtx): Promise<void> => {
+  const ids = parseBatchCardIds(ctx.url);
+  const fields = fieldMask(ctx.url, CARD_DETAIL_FIELDS);
+  const ndjson = wantsNdjson(ctx);
+  const opts = flag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
+  const batch = await ctx.handlers.getCards(ids, opts, ctx.caller);
+  const items = projectList(batch.items, fields);
+  if (ndjson) return sendNdjson(ctx.res, items);
+  sendJson(ctx.res, 200, { items, missing: batch.missing });
 };
 
 const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   if (ctx.url.rawQuery !== "" && flag(ctx.url, "png"))
     return sendPng(ctx.res, orNotFound(await ctx.handlers.getCardPng(id), `card ${id} has no PNG`));
+  const fields = fieldMask(ctx.url, CARD_DETAIL_FIELDS);
   const opts = ctx.url.rawQuery !== "" && flag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const detail = orNotFound(await ctx.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);
-  sendJsonRaw(ctx.res, 200, cardDetailBuf(detail), { "X-Desk-Base-Version": detail.baseVersion });
+  const headers = { "X-Desk-Base-Version": detail.baseVersion };
+  if (fields !== null) return sendJson(ctx.res, 200, projectOne(detail, fields), headers);
+  sendJsonRaw(ctx.res, 200, cardDetailBuf(detail), headers);
 };
 
 /** Portable Markdown of the full card body; an `html` card links back to its live `/s/:id` render. */
@@ -766,7 +892,7 @@ const getCardMarkdown = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const detail = orNotFound(await ctx.handlers.getCard(id, RAW_CARD_OPTS, ctx.caller), `card ${id} not found`);
   const liveUrl = `${ctx.opts.sandboxOrigin}/s/${id}${boardQuery(ctx.boardId)}`;
-  sendBody(ctx.res, 200, "text/markdown; charset=utf-8", cardMarkdown(detail, { liveUrl }));
+  sendBody(ctx.res, 200, "text/markdown; charset=utf-8", cardMarkdownBuf(detail, liveUrl));
 };
 
 const ETAG_QUOTES_RE = /^(?:W\/)?"?([^"]*)"?$/;
@@ -812,8 +938,18 @@ const deleteCard = async (ctx: AuthedCtx): Promise<void> =>
 const cardHistory = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const query = decodeOrThrow(CardHistoryQuery, queryRecord(ctx.url, ["limit"]), "history query");
+  if (wantsNdjson(ctx)) {
+    const revisions = orNotFound(await ctx.handlers.cardHistory(id, query), `card ${id} not found`);
+    return sendNdjson(ctx.res, revisions);
+  }
+  const { head } = await ctx.handlers.snapshot(EMPTY_BOARD_QUERY, ctx.caller);
+  const key = `${ctx.boardId}:${id}:${String(head)}:${String(query.limit)}`;
+  const cached = ctx.caches.cardHistory.get(key);
+  if (cached !== undefined) return sendJsonRaw(ctx.res, 200, cached);
   const revisions = orNotFound(await ctx.handlers.cardHistory(id, query), `card ${id} not found`);
-  sendJson(ctx.res, 200, { id, revisions });
+  const body = Buffer.from(JSON.stringify({ id, revisions }), "utf8");
+  ctx.caches.cardHistory.set(key, body);
+  sendJsonRaw(ctx.res, 200, body);
 };
 
 const withIdempotencyHeader = async (ctx: AuthedCtx): Promise<Readonly<Record<string, unknown>>> => ({
@@ -840,6 +976,7 @@ const edgeRoute =
 
 const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
   const query = decodeOrThrow(BoardHistoryQuery, queryRecord(ctx.url, ["limit"]), "board history query");
+  if (wantsNdjson(ctx)) return sendNdjson(ctx.res, await ctx.handlers.boardHistory(query, ctx.caller));
   const { head } = await ctx.handlers.snapshot(EMPTY_BOARD_QUERY, ctx.caller);
   const key = `${ctx.boardId}:${String(head)}:${String(query.limit)}`;
   const cached = ctx.caches.boardHistory.get(key);
@@ -850,8 +987,13 @@ const boardHistory = async (ctx: AuthedCtx): Promise<void> => {
 };
 
 const readTrace = async (ctx: AuthedCtx): Promise<void> => {
-  const query = decodeOrThrow(ReadTraceQuery, queryRecord(ctx.url, ["limit"]), "trace query");
-  sendJson(ctx.res, 200, await ctx.handlers.readTrace(query, ctx.caller));
+  const query = decodeOrThrow(ReadTraceQuery, queryRecord(ctx.url, ["limit", "cursor"]), "trace query");
+  const fields = fieldMask(ctx.url, TRACE_STEP_FIELDS);
+  const ndjson = wantsNdjson(ctx);
+  const view = await ctx.handlers.readTrace(query, ctx.caller);
+  if (ndjson) return sendNdjson(ctx.res, projectList(view.steps, fields));
+  if (fields !== null) return sendJson(ctx.res, 200, { ...view, steps: projectList(view.steps, fields) });
+  sendJsonRaw(ctx.res, 200, traceBuf(view));
 };
 
 const ingestX = async (ctx: AuthedCtx): Promise<void> => {
@@ -881,14 +1023,19 @@ const waitForFeedback = async ({ res, handlers, caller, gate }: AuthedCtx, raw: 
 
 const listMarks = async (ctx: AuthedCtx): Promise<void> => {
   const { url, res, handlers, caller } = ctx;
-  const wait = url.searchParams().get("wait");
+  const wait = url.rawQuery === "" ? null : url.searchParams().get("wait");
   if (wait !== null) return waitForFeedback(ctx, wait);
   const query = decodeOrThrow(
     ListMarksQuery,
-    queryRecord(url, ["status", "cardId", "since", "limit", "authorKind"]),
+    queryRecord(url, ["status", "cardId", "since", "limit", "authorKind", "cursor"]),
     "marks query",
   );
-  sendJson(res, 200, await handlers.listMarks(query, caller));
+  const fields = fieldMask(url, MARK_SUMMARY_FIELDS);
+  const ndjson = wantsNdjson(ctx);
+  const page = await handlers.listMarks(query, caller);
+  if (ndjson) return sendNdjson(res, projectList(page.items, fields));
+  if (fields !== null) return sendJson(res, 200, { ...page, items: projectList(page.items, fields) });
+  sendJsonRaw(res, 200, marksBuf(page));
 };
 
 const createMark = async (ctx: AuthedCtx): Promise<void> => {
@@ -951,10 +1098,12 @@ const annotations = async ({ url, res, handlers, caller }: AuthedCtx): Promise<v
     ...queryRecord(url, ["cardId"]),
     ...(flag(url, "includeResolved") ? { includeResolved: true } : {}),
   };
-  sendJson(
+  sendJsonRaw(
     res,
     200,
-    await handlers.readAnnotations(decodeOrThrow(ReadAnnotationsQuery, record, "annotations query"), caller),
+    annotationsBuf(
+      await handlers.readAnnotations(decodeOrThrow(ReadAnnotationsQuery, record, "annotations query"), caller),
+    ),
   );
 };
 
@@ -987,12 +1136,21 @@ const boardIdParam = (ctx: RequestCtx): BoardId => {
   return orNotFound(parseBoardId(raw), `board ${raw} not found`);
 };
 
-const workspace = async (ctx: AuthedCtx): Promise<void> =>
-  sendJson(ctx.res, 200, await ctx.opts.workspace.view(ctx.caller));
+const workspace = async (ctx: AuthedCtx): Promise<void> => {
+  const fields = fieldMask(ctx.url, WORKSPACE_FIELDS);
+  const view = await ctx.opts.workspace.view(ctx.caller);
+  if (fields !== null) return sendJson(ctx.res, 200, projectOne(view, fields));
+  sendJsonRaw(ctx.res, 200, workspaceBuf(view));
+};
 
 const feed = async (ctx: AuthedCtx): Promise<void> => {
-  const query = decodeOrThrow(FeedQuery, queryRecord(ctx.url, ["limit"]), "feed query");
-  sendJson(ctx.res, 200, await ctx.opts.workspace.feed(query, ctx.caller));
+  const query = decodeOrThrow(FeedQuery, queryRecord(ctx.url, ["limit", "cursor"]), "feed query");
+  const fields = fieldMask(ctx.url, FEED_ITEM_FIELDS);
+  const ndjson = wantsNdjson(ctx);
+  const view = await ctx.opts.workspace.feed(query, ctx.caller);
+  if (ndjson) return sendNdjson(ctx.res, projectList(view.items, fields));
+  if (fields !== null) return sendJson(ctx.res, 200, { ...view, items: projectList(view.items, fields) });
+  sendJsonRaw(ctx.res, 200, feedBuf(view));
 };
 
 const deleteProject = async (ctx: AuthedCtx): Promise<void> =>
@@ -1499,6 +1657,7 @@ const AUTHED_HANDLERS = {
   ),
   "GET /v1/trace": readTrace,
   "POST /v1/trace": jsonRoute(200, SyncTraceRequest, (req, ctx) => ctx.handlers.syncTrace(req, ctx.caller)),
+  "GET /v1/cards": getCards,
   "GET /v1/cards/:id": getCard,
   "PUT /v1/cards/:id": putCard,
   "DELETE /v1/cards/:id": deleteCard,
@@ -1698,6 +1857,7 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
   const caches: ServerCaches = {
     boards: createLruCache(BOARD_CACHE_LIMITS, (entry) => entry.body.byteLength),
     boardHistory: createLruCache(HISTORY_CACHE_LIMITS, (body) => body.byteLength),
+    cardHistory: createLruCache(CARD_HISTORY_CACHE_LIMITS, (body) => body.byteLength),
     staticFiles: new Map(),
     webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
     basePath,

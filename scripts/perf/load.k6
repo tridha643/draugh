@@ -1,0 +1,253 @@
+// k6 fixed-arrival-rate load test across all hot read endpoints running together.
+// Rotates across 8 boards, 128 cards, multiple query shapes, palettes, and 2 users so no single-key cache can cheat.
+import http from "k6/http";
+import { check } from "k6";
+import { Rate, Trend } from "k6/metrics";
+
+const manifest = JSON.parse(open(__ENV.PERF_MANIFEST || "/work/manifest.json"));
+const RATE = Number(__ENV.PERF_RATE || "350");
+const DURATION = __ENV.PERF_DURATION || "15s";
+const WARMUP_RATE = Number(__ENV.PERF_WARMUP_RATE || "150");
+const WARMUP_DURATION = __ENV.PERF_WARMUP_DURATION || "3s";
+const PRE_VUS = Number(__ENV.PERF_PRE_VUS || "80");
+const MAX_VUS = Number(__ENV.PERF_MAX_VUS || "300");
+
+export const options = {
+  scenarios: {
+    warmup: {
+      executor: "constant-arrival-rate",
+      rate: WARMUP_RATE,
+      timeUnit: "1s",
+      duration: WARMUP_DURATION,
+      preAllocatedVUs: Math.min(20, PRE_VUS),
+      maxVUs: Math.min(60, MAX_VUS),
+      exec: "warmupHit",
+      startTime: "0s",
+    },
+    mixed_load: {
+      executor: "constant-arrival-rate",
+      rate: RATE,
+      timeUnit: "1s",
+      duration: DURATION,
+      preAllocatedVUs: PRE_VUS,
+      maxVUs: MAX_VUS,
+      exec: "measuredHit",
+      startTime: WARMUP_DURATION,
+    },
+  },
+  summaryTrendStats: ["count", "med", "p(95)", "p(99)", "max"],
+};
+
+const ENDPOINTS = [
+  "board",
+  "board_since",
+  "workspace",
+  "feed",
+  "card",
+  "card_history",
+  "card_markdown",
+  "board_history",
+  "marks",
+  "annotations",
+  "trace",
+  "kits",
+  "sandbox",
+];
+
+const trends = {};
+const errors = {};
+for (const name of ENDPOINTS) {
+  trends[name] = new Trend(`ep_${name}_ms`, true);
+  errors[name] = new Rate(`ep_${name}_err`);
+}
+const allTrend = new Trend("ep_all_ms", true);
+const allErr = new Rate("ep_all_err");
+
+// Weighted traffic mix (sums to 100) reflecting realistic Draugh board + agent + browser read load.
+const WEIGHTED_TABLE = [
+  ...Array(14).fill("board"),
+  ...Array(6).fill("board_since"),
+  ...Array(8).fill("workspace"),
+  ...Array(8).fill("feed"),
+  ...Array(12).fill("card"),
+  ...Array(6).fill("card_history"),
+  ...Array(4).fill("card_markdown"),
+  ...Array(6).fill("board_history"),
+  ...Array(10).fill("marks"),
+  ...Array(6).fill("annotations"),
+  ...Array(6).fill("trace"),
+  ...Array(4).fill("kits"),
+  ...Array(10).fill("sandbox"),
+];
+
+const PALETTES = ["night", "light", "peach", "black"];
+const MARK_STATUSES = ["open", "all", "resolved"];
+const LIMITS = [10, 20, 40];
+
+export function setup() {
+  const sandboxUrls = [];
+  for (const b of manifest.boards) {
+    const bq = b.id === "main" ? "" : `?board=${b.id}`;
+    const res = http.get(`${manifest.apiUrl}/v1/board${bq}`, {
+      headers: { Authorization: `Bearer ${manifest.rwToken}` },
+    });
+    if (res.status !== 200) {
+      throw new Error(`setup failed for board ${b.id}: status=${res.status}`);
+    }
+    const parsed = JSON.parse(res.body);
+    for (const c of parsed.cards) {
+      sandboxUrls.push(c.url);
+    }
+  }
+  return { sandboxUrls };
+}
+
+function buildRequest(ep, idx, sandboxUrls) {
+  const boards = manifest.boards;
+  const b = boards[idx % boards.length];
+  const card = b.cards[Math.floor(idx / boards.length) % b.cards.length];
+  const histCard = b.cards[Math.floor(idx / boards.length) % 4];
+  const bq = b.id === "main" ? "" : `board=${b.id}`;
+  const ampBq = bq === "" ? "" : `&${bq}`;
+  const qBq = bq === "" ? "" : `?${bq}`;
+  const token = idx % 3 === 0 ? manifest.roToken : manifest.rwToken;
+  const authHeaders = { Authorization: `Bearer ${token}` };
+
+  switch (ep) {
+    case "board":
+      return {
+        url: `${manifest.apiUrl}/v1/board${qBq}`,
+        headers: idx % 2 === 0 ? { ...authHeaders, "Accept-Encoding": "gzip" } : authHeaders,
+      };
+    case "board_since":
+      return {
+        url: `${manifest.apiUrl}/v1/board?since=${Math.max(0, b.sinceMid - (idx % 5))}${ampBq}`,
+        headers: authHeaders,
+      };
+    case "workspace":
+      return { url: `${manifest.apiUrl}/v1/workspace`, headers: authHeaders };
+    case "feed":
+      return { url: `${manifest.apiUrl}/v1/feed?limit=${LIMITS[idx % LIMITS.length]}`, headers: authHeaders };
+    case "card": {
+      const raw = idx % 2 === 0 ? "raw=1" : "";
+      const qs = [raw, bq].filter(Boolean).join("&");
+      return { url: `${manifest.apiUrl}/v1/cards/${card.id}${qs ? `?${qs}` : ""}`, headers: authHeaders };
+    }
+    case "card_history": {
+      const lim = LIMITS[idx % 2];
+      return {
+        url: `${manifest.apiUrl}/v1/cards/${histCard.id}/history?limit=${lim}${ampBq}`,
+        headers: authHeaders,
+      };
+    }
+    case "card_markdown":
+      return { url: `${manifest.apiUrl}/v1/cards/${card.id}/markdown${qBq}`, headers: authHeaders };
+    case "board_history": {
+      const lim = LIMITS[idx % LIMITS.length];
+      return { url: `${manifest.apiUrl}/v1/board/history?limit=${lim}${ampBq}`, headers: authHeaders };
+    }
+    case "marks": {
+      const status = MARK_STATUSES[idx % MARK_STATUSES.length];
+      const byCard = idx % 4 === 0 ? `&cardId=${card.id}` : "";
+      return { url: `${manifest.apiUrl}/v1/marks?status=${status}${byCard}${ampBq}`, headers: authHeaders };
+    }
+    case "annotations": {
+      const byCard = idx % 2 === 0 ? `cardId=${card.id}` : "";
+      const resFlag = idx % 3 === 0 ? "includeResolved=1" : "";
+      const qs = [byCard, resFlag, bq].filter(Boolean).join("&");
+      return { url: `${manifest.apiUrl}/v1/annotations${qs ? `?${qs}` : ""}`, headers: authHeaders };
+    }
+    case "trace": {
+      const lim = [20, 50, 100][idx % 3];
+      return { url: `${manifest.apiUrl}/v1/trace?limit=${lim}${ampBq}`, headers: authHeaders };
+    }
+    case "kits":
+      return { url: `${manifest.apiUrl}/v1/kits`, headers: authHeaders };
+    case "sandbox": {
+      const base = sandboxUrls[idx % sandboxUrls.length];
+      const pal = PALETTES[Math.floor(idx / sandboxUrls.length) % PALETTES.length];
+      const sep = base.includes("?") ? "&" : "?";
+      return { url: `${base}${sep}palette=${pal}`, headers: { "Accept-Encoding": "gzip" } };
+    }
+    default:
+      throw new Error(`Unknown endpoint ${ep}`);
+  }
+}
+
+function execute(data, record) {
+  // Combine VU + ITER for wide spread across all boards, cards, and query params
+  const idx = __VU * 997 + __ITER;
+  const ep = WEIGHTED_TABLE[idx % WEIGHTED_TABLE.length];
+  const req = buildRequest(ep, idx, data.sandboxUrls);
+  const res = http.get(req.url, { headers: req.headers, tags: { endpoint: ep } });
+  const ok = check(res, { "status is 200": (r) => r.status === 200 });
+  if (record) {
+    const ms = res.timings.duration;
+    trends[ep].add(ms);
+    errors[ep].add(!ok);
+    allTrend.add(ms);
+    allErr.add(!ok);
+  }
+}
+
+export function warmupHit(data) {
+  execute(data, false);
+}
+
+export function measuredHit(data) {
+  execute(data, true);
+}
+
+const r2 = (n) => Math.round((n || 0) * 100) / 100;
+
+export function handleSummary(data) {
+  const m = data.metrics;
+  const report = {
+    rate: RATE,
+    duration: DURATION,
+    droppedIterations: m.dropped_iterations ? m.dropped_iterations.values.count : 0,
+    totalRequests: m.ep_all_ms ? m.ep_all_ms.values.count : 0,
+    all: {
+      p50: r2(m.ep_all_ms?.values?.med),
+      p95: r2(m.ep_all_ms?.values?.["p(95)"]),
+      p99: r2(m.ep_all_ms?.values?.["p(99)"]),
+      max: r2(m.ep_all_ms?.values?.max),
+      errRate: r2((m.ep_all_err?.values?.rate || 0) * 100),
+    },
+    endpoints: {},
+  };
+  for (const name of ENDPOINTS) {
+    const t = m[`ep_${name}_ms`]?.values;
+    const e = m[`ep_${name}_err`]?.values;
+    report.endpoints[name] = {
+      count: t ? t.count : 0,
+      p50: r2(t?.med),
+      p95: r2(t?.["p(95)"]),
+      p99: r2(t?.["p(99)"]),
+      max: r2(t?.max),
+      errRate: r2((e?.rate || 0) * 100),
+    };
+  }
+  const lines = [
+    `\n=== k6 Fixed-Arrival-Rate Load Test (${RATE} req/s for ${DURATION}, dropped=${report.droppedIterations}) ===`,
+    `${"ENDPOINT".padEnd(16)} ${"COUNT".padStart(6)} ${"p50(ms)".padStart(8)} ${"p95(ms)".padStart(8)} ${"p99(ms)".padStart(8)} ${"max(ms)".padStart(8)} ${"err%".padStart(6)}`,
+    "-".repeat(66),
+  ];
+  for (const name of ENDPOINTS) {
+    const row = report.endpoints[name];
+    lines.push(
+      `${name.padEnd(16)} ${String(row.count).padStart(6)} ${row.p50.toFixed(2).padStart(8)} ${row.p95.toFixed(2).padStart(8)} ${row.p99.toFixed(2).padStart(8)} ${row.max.toFixed(2).padStart(8)} ${row.errRate.toFixed(2).padStart(6)}`,
+    );
+  }
+  lines.push("-".repeat(66));
+  lines.push(
+    `${"ALL TOGETHER".padEnd(16)} ${String(report.totalRequests).padStart(6)} ${report.all.p50.toFixed(2).padStart(8)} ${report.all.p95.toFixed(2).padStart(8)} ${report.all.p99.toFixed(2).padStart(8)} ${report.all.max.toFixed(2).padStart(8)} ${report.all.errRate.toFixed(2).padStart(6)}`,
+  );
+  lines.push("");
+
+  const out = { stdout: lines.join("\n") };
+  if (__ENV.PERF_SUMMARY_OUT) {
+    out[__ENV.PERF_SUMMARY_OUT] = `${JSON.stringify(report, null, 2)}\n`;
+  }
+  return out;
+}

@@ -11,6 +11,12 @@ export interface BoardPorts {
   readonly bus: EventBusShape;
 }
 
+/** Version tuple of one persisted board row, used to validate cached snapshots in a single round trip. */
+export interface BoardVersion {
+  readonly seq: number;
+  readonly head: string | null;
+}
+
 /** Project and board registry plus per-board storage; board `main` stays the caller's existing store. */
 export interface WorkspaceStoreShape {
   /** The persisted registry, seeded with project `default` and board `main` on first read. */
@@ -26,6 +32,10 @@ export interface WorkspaceStoreShape {
   readonly openBoard: (id: BoardId, defaultPalette?: Palette) => Effect.Effect<BoardPorts, InternalError, Scope.Scope>;
   /** Removes a closed board's storage; a no-op when nothing is stored. */
   readonly dropBoard: (id: BoardId) => Effect.Effect<void, InternalError>;
+  /** Optional single-round-trip freshness probe returning `{ seq, head }` for every requested board that exists. */
+  readonly boardVersions?: (
+    ids: ReadonlyArray<BoardId>,
+  ) => Effect.Effect<ReadonlyMap<BoardId, BoardVersion>, InternalError>;
 }
 
 export class WorkspaceStore extends Context.Service<WorkspaceStore, WorkspaceStoreShape>()(

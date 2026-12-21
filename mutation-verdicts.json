@@ -140,6 +140,161 @@
       "review_key": "3b4982e3d3b31a32",
       "verdict": "equivalent",
       "note": "Without a remote URL the guarded prefix becomes \"undefined/\", which no request URL starts with, so every request still passes through unchanged."
+    },
+    {
+      "review_key": "e95244b7558ceeb5",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in preferredEncoding: skipping the exact 'gzip' check falls through to the general Accept-Encoding parser, which returns 'gzip' identically."
+    },
+    {
+      "review_key": "f8fd51fb937ba882",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in preferredEncoding: changing 'gzip' to '' only affects empty header (already returned null on line 91) and falls through to the general parser for 'gzip'."
+    },
+    {
+      "review_key": "80a5e04731936622",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in preferredEncoding: skipping the exact 'br' check falls through to the general Accept-Encoding parser, which returns 'br' identically."
+    },
+    {
+      "review_key": "983649a721d58f70",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in preferredEncoding: changing 'br' to '' only affects empty header (already returned null on line 91) and falls through to the general parser for 'br'."
+    },
+    {
+      "review_key": "636f57a447a50217",
+      "verdict": "equivalent",
+      "note": "Performance cache in kyber/workspace keyOf: boardKey(dirOf(id)) is a pure deterministic SHA-256, so omitting boardKeys.set recomputes the exact same key."
+    },
+    {
+      "review_key": "8e934bcf10b89aca",
+      "verdict": "equivalent",
+      "note": "Performance cache in kyber/workspace dropBoard: boardKey(dirOf(id)) is a pure deterministic function of id, so retaining the entry in boardKeys produces the same key on recreate (memory only)."
+    },
+    {
+      "review_key": "970de016c90c3a97",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in kyber/workspace boardVersions: skipping the empty-array guard executes WHERE board = ANY('{}'::text[]), which returns 0 rows and the same empty Map."
+    },
+    {
+      "review_key": "98c84a41fcc66e02",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in sandbox BODY_CACHE_LIMITS: shrinking maxBytes disables body caching and falls back to rendering the identical cardBody HTML."
+    },
+    {
+      "review_key": "bf86a7be553eb544",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in sandbox BODY_CACHE_LIMITS: shrinking maxBytes disables body caching and falls back to rendering the identical cardBody HTML."
+    },
+    {
+      "review_key": "75060009c167a333",
+      "verdict": "equivalent",
+      "note": "Performance cache in sandbox cachedCardBody: omitting bodies.set recomputes cardBody(card, assetOrigin) on document cache misses and returns the exact same HTML."
+    },
+    {
+      "review_key": "8f0e13ba99138fe4",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in server CARD_HISTORY_CACHE_LIMITS: shrinking maxBytes skips caching and falls through to handlers.cardHistory, returning identical JSON."
+    },
+    {
+      "review_key": "c7c93d4da45cb13d",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in server CARD_HISTORY_CACHE_LIMITS: shrinking maxBytes skips caching and falls through to handlers.cardHistory, returning identical JSON."
+    },
+    {
+      "review_key": "413fa3cab4e62dc5",
+      "verdict": "equivalent",
+      "note": "Performance cache in server cardHistory: omitting caches.cardHistory.set falls through to handlers.cardHistory and returns the exact same JSON body and headers."
+    },
+    {
+      "review_key": "1639f1ef659ffbfd",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in server wantsNdjson: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('format') is still null."
+    },
+    {
+      "review_key": "3530f16ca54e1fae",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in server wantsNdjson: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'format' param)."
+    },
+    {
+      "review_key": "4832753c108d9032",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in server fieldMask: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('fields') is still null."
+    },
+    {
+      "review_key": "dedb28affea8817c",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in server fieldMask: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'fields' param)."
+    },
+    {
+      "review_key": "1d0fa446a2ba0dee",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in server listMarks: skipping the rawQuery === '' guard parses an empty URLSearchParams whose get('wait') is still null."
+    },
+    {
+      "review_key": "d7541a9750a3207b",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in server listMarks: comparing rawQuery to 'fallow' still yields null for both empty queries and bare 'fallow' (no 'wait' param)."
+    },
+    {
+      "review_key": "2d21591539445bdf",
+      "verdict": "equivalent",
+      "note": "Performance cache in server memoJsonBuf: omitting cache.set re-serializes Buffer.from(JSON.stringify(value), 'utf8') with identical bytes."
+    },
+    {
+      "review_key": "bda415d1b244f64f",
+      "verdict": "equivalent",
+      "note": "Performance cache in server cardMarkdownBuf: omitting cardMarkdownCache.set recomputes cardMarkdown(detail, { liveUrl }) with identical bytes."
+    },
+    {
+      "review_key": "f0ad6d3a5750c84d",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in server cardMarkdownBuf: byUrl.size starts at 0 and increments by 1 up to MAX_MARKDOWN_URLS, so < and != are equivalent (and caching does not alter HTTP output)."
+    },
+    {
+      "review_key": "f549c743e569f1dd",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in server cardMarkdownBuf: allowing 9 vs 8 cached URLs per CardDetailView changes only cache capacity, never HTTP response bytes."
+    },
+    {
+      "review_key": "50e5cce4a7ed9c89",
+      "verdict": "equivalent",
+      "note": "Performance cache in server cardMarkdownBuf: omitting byUrl.set recomputes cardMarkdown(detail, { liveUrl }) with identical bytes."
+    },
+    {
+      "review_key": "2579bb2ae9515fb9",
+      "verdict": "equivalent",
+      "note": "Performance cache bypass in server readTrace: when fields is null, projectList(view.steps, null) returns view.steps unchanged, so sendJson serializes the exact same JSON as traceBuf(view)."
+    },
+    {
+      "review_key": "61572ca502c10202",
+      "verdict": "equivalent",
+      "note": "Performance cache bypass in server listMarks: when fields is null, projectList(page.items, null) returns page.items unchanged, so sendJson serializes the exact same JSON as marksBuf(page)."
+    },
+    {
+      "review_key": "99665c3a6b9f7857",
+      "verdict": "equivalent",
+      "note": "Performance cache bypass in server feed: when fields is null, projectList(view.items, null) returns view.items unchanged, so sendJson serializes the exact same JSON as feedBuf(view)."
+    },
+    {
+      "review_key": "f8ab4ce37f42672f",
+      "verdict": "equivalent",
+      "note": "In annotationsView, openAnnotationsCache and resolvedAnnotationsCache are symmetric private WeakMaps; swapping which WeakMap holds includeResolved === true vs !== true keeps both partitions disjoint with identical behavior."
+    },
+    {
+      "review_key": "04d08f0cdddf8367",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in sandbox cachedCsp: removing the MAX_CSP_CACHE_ENTRIES cap only changes memory retention, never the pure deterministic CSP header string."
+    },
+    {
+      "review_key": "cb407f7a09b3394f",
+      "verdict": "equivalent",
+      "note": "Performance cache bound in sandbox cachedCsp: inverting !== to === disables caching on cold cache and recomputes the identical deterministic sandboxCsp(...) header string."
+    },
+    {
+      "review_key": "7d93f5d74265859e",
+      "verdict": "equivalent",
+      "note": "Performance cache in sandbox cachedCsp: omitting cache.set recomputes the identical deterministic sandboxCsp(...) header string."
     }
   ]
 }

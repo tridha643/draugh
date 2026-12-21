@@ -161,4 +161,27 @@ describe("adapters/kyber/workspace", () => {
     const store = makeWorkspaceStore({ sql, boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
     expect(await run(Effect.flip(store.dropBoard(bid("x"))))).toMatchObject({ message: "cannot remove board x" });
   });
+
+  it("probes multiple boards' seq and head in one call and drops removed boards", async () => {
+    const dir = tempBoard();
+    const store = makeWorkspaceStore({ sql, boardDir: dir, fetchImpl: failing, allowedWebhookHosts: NO_HOSTS });
+    expect(await run(store.boardVersions!([]))).toEqual(new Map());
+    const scope = await run(Scope.make());
+    const a = await run(Scope.provide(scope)(store.openBoard(bid("alpha"))));
+    const b = await run(Scope.provide(scope)(store.openBoard(bid("beta"))));
+    const v1 = await run(store.boardVersions!([bid("alpha"), bid("beta")]));
+    expect(v1.get(bid("alpha"))).toEqual({ seq: 0, head: null });
+    expect(v1.get(bid("beta"))).toEqual({ seq: 0, head: null });
+    await run(a.store.setPalette("light", iid("tri@mac")));
+    const v2 = await run(store.boardVersions!([bid("alpha"), bid("beta")]));
+    expect(v2.get(bid("alpha"))?.seq).toBe(1);
+    expect(v2.get(bid("alpha"))?.head).not.toBeNull();
+    expect(v2.get(bid("beta"))).toEqual({ seq: 0, head: null });
+    await run(Scope.close(scope, Exit.void));
+    await run(store.dropBoard(bid("beta")));
+    const v3 = await run(store.boardVersions!([bid("alpha"), bid("beta")]));
+    expect(v3.has(bid("alpha"))).toBe(true);
+    expect(v3.has(bid("beta"))).toBe(false);
+    void b;
+  });
 });

@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
@@ -157,7 +158,9 @@ export const initializeBoard = async (sql: Sql, key: string, dir: string, palett
     const trace = existsSync(join(dir, "trace.json"))
       ? parseTraceContent(await readContainedText(dir, join(dir, "trace.json"))).steps
       : [];
-    await tx`update draugh_boards set state=${JSON.stringify(board)},seq=${board.seq},head=${head},retries=${JSON.stringify(retries)},trace=${JSON.stringify(trace)} where board=${key}`;
+    const traceJson = JSON.stringify(trace);
+    const traceHash = createHash("md5").update(traceJson).digest("hex");
+    await tx`update draugh_boards set state=${JSON.stringify(board)},seq=${board.seq},head=${head},retries=${JSON.stringify(retries)},trace=${traceJson},trace_hash=${traceHash} where board=${key}`;
     const backlog = join(dir, "events.ndjson");
     if (!existsSync(backlog)) return;
     for (const event of parseBacklog(await readContainedText(dir, backlog), 1000)) {

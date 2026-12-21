@@ -17,6 +17,7 @@ export const PUBLIC_READER: Caller = {
 /** Route templates an anonymous `GET` reaches in `publicRead: "board"` mode. */
 const BOARD_PUBLIC_TEMPLATES: ReadonlySet<string> = new Set([
   "/v1/board",
+  "/v1/cards",
   "/v1/cards/:id",
   "/v1/stream",
   "/v1/ws",

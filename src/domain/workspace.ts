@@ -2,6 +2,7 @@ import { Option, Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "./api.ts";
 import type { AssetContent, AssetUpload, AssetView } from "./assets.ts";
 import { Palette, type BoardState, type CardId, type CardKind, type InstanceId } from "./board.ts";
+import { decodeFeedCursor, encodeFeedCursor, type FeedCursor } from "./projection.ts";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MAX_NAME_CHARS = 80;
@@ -149,9 +150,10 @@ export const boardSummaryView = (board: BoardRecord, state: BoardState): BoardSu
 const FEED_LIMIT_BOUNDS = { minimum: 1, maximum: 100 } as const;
 const DEFAULT_FEED_LIMIT = 30;
 
-/** `GET /v1/feed`: newest cards across every active board (default 30, max 100). */
+/** `GET /v1/feed`: newest cards across every active board (default 30, max 100); optional keyset `cursor`. */
 export const FeedQuery = Schema.Struct({
   limit: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween(FEED_LIMIT_BOUNDS)))),
+  cursor: Schema.optionalKey(Schema.String),
 });
 export type FeedQuery = typeof FeedQuery.Type;
 
@@ -169,6 +171,7 @@ export interface FeedItem {
 
 export interface FeedView {
   readonly items: ReadonlyArray<FeedItem>;
+  readonly nextCursor?: string | null;
 }
 
 /** A board and its current state, as the feed reads them. */
@@ -177,24 +180,43 @@ export interface FeedSource {
   readonly state: BoardState;
 }
 
+const compareFeedKey = (a: FeedCursor, b: FeedCursor): number =>
+  b.updatedAt.localeCompare(a.updatedAt) || a.boardId.localeCompare(b.boardId) || a.cardId.localeCompare(b.cardId);
+
+const isAfterFeedCursor = (item: FeedItem, cursor: FeedCursor): boolean => compareFeedKey(cursor, item) < 0;
+
+const feedItemsOf = (sources: ReadonlyArray<FeedSource>): Array<FeedItem> =>
+  sources.flatMap(({ board, state }) =>
+    state.cards.map((card) => ({
+      boardId: board.id,
+      boardName: board.name,
+      projectId: board.projectId,
+      cardId: card.id,
+      title: card.title,
+      kind: card.kind,
+      author: card.author,
+      updatedAt: card.updatedAt,
+    })),
+  );
+
 /** Cards from every source board, newest `updatedAt` first, capped at `limit` (default 30). */
-export const recentFeed = (sources: ReadonlyArray<FeedSource>, query: FeedQuery): FeedView => ({
-  items: sources
-    .flatMap(({ board, state }) =>
-      state.cards.map((card) => ({
-        boardId: board.id,
-        boardName: board.name,
-        projectId: board.projectId,
-        cardId: card.id,
-        title: card.title,
-        kind: card.kind,
-        author: card.author,
-        updatedAt: card.updatedAt,
-      })),
-    )
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, query.limit ?? DEFAULT_FEED_LIMIT),
-});
+export const recentFeed = (sources: ReadonlyArray<FeedSource>, query: FeedQuery): FeedView => {
+  const limit = query.limit ?? DEFAULT_FEED_LIMIT;
+  if (query.cursor === undefined) {
+    return {
+      items: feedItemsOf(sources)
+        .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, limit),
+    };
+  }
+  const decoded = decodeFeedCursor(query.cursor);
+  const sorted = feedItemsOf(sources).toSorted(compareFeedKey);
+  const filtered = decoded === null ? sorted : sorted.filter((item) => isAfterFeedCursor(item, decoded));
+  const page = filtered.slice(0, limit);
+  const last = page[page.length - 1];
+  const nextCursor = filtered.length > limit && last !== undefined ? encodeFeedCursor(last) : null;
+  return { items: page, nextCursor };
+};
 
 interface DeletedView {
   readonly deleted: true;

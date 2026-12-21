@@ -720,4 +720,31 @@ describe("control/marks submitFeedback", () => {
     });
     expect(bus.log).toEqual([]);
   });
+
+  it("memoizes default listMarks pages per BoardState and bounds the per-board query cache to 32 keys", async () => {
+    const { run } = harness({
+      marks: [
+        makeMark("m1", { seq: 1, status: "open", authorKind: "human" }),
+        makeMark("m2", { seq: 2, status: "resolved", authorKind: "agent" }),
+      ],
+    });
+    const openA = await run(listMarks({}, agentCaller));
+    const openB = await run(listMarks({ status: "open" }, agentCaller));
+    const resolved = await run(listMarks({ status: "resolved" }, agentCaller));
+    const byAuthor = await run(listMarks({ authorKind: "agent", status: "all" }, agentCaller));
+    const byCard = await run(listMarks({ cardId: cid("hero") }, agentCaller));
+    expect("nextCursor" in openA).toBe(false);
+    expect(openB).toBe(openA);
+    expect(resolved).not.toBe(openA);
+    expect(byAuthor).not.toBe(resolved);
+    expect(byCard).not.toBe(openA);
+    // Fill remaining 28 of 32 slots; 33rd distinct query is not cached.
+    const filled = await Promise.all(
+      Array.from({ length: 28 }, (_, i) => run(listMarks({ since: i + 1 }, agentCaller))),
+    );
+    expect(await run(listMarks({ since: 28 }, agentCaller))).toBe(filled[27]);
+    const extraA = await run(listMarks({ since: 99 }, agentCaller));
+    const extraB = await run(listMarks({ since: 99 }, agentCaller));
+    expect(extraB).not.toBe(extraA);
+  });
 });

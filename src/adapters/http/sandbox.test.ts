@@ -1515,3 +1515,172 @@ describe("adapters/http/sandbox rendered-document cache", () => {
     expect(posted.every(([, target]) => target === "https://devhost.tail9e2271.ts.net:4242")).toBe(true);
   });
 });
+
+describe("adapters/http/sandbox externalized immutable assets (?assets=external)", () => {
+  it("keeps default /s/:id inline and serves externalized immutable /s/_assets/* when opted in", async () => {
+    const cards = new Map([
+      [
+        "html-kit",
+        {
+          ...htmlCard("<main>hello kit</main>"),
+          id: cid("html-kit"),
+          kits: ["issues", "slides"] as const,
+        },
+      ],
+      [
+        "md-card",
+        {
+          id: cid("md-card"),
+          kind: "md" as const,
+          content: "# Heading\n\nBody text",
+          version: "v1",
+        },
+      ],
+      [
+        "trace-card",
+        {
+          id: cid("trace-card"),
+          kind: "trace" as const,
+          content: JSON.stringify({ steps: [{ kind: "prompt", title: "go" }] }),
+          version: "v1",
+        },
+      ],
+      [
+        "plain-html",
+        {
+          id: cid("plain-html"),
+          kind: "html" as const,
+          content: "<main>no kits</main>",
+          version: "v1",
+        },
+      ],
+      [
+        "shader-card",
+        {
+          id: cid("shader-card"),
+          kind: "shader" as const,
+          content: "void mainImage(out vec4 c, in vec2 u) { c = vec4(1.0); }",
+          version: "v1",
+        },
+      ],
+    ]);
+    const base = await serve(
+      createSandboxServer({
+        mainOrigin: "http://127.0.0.1:4242",
+        tailnetOnly: false,
+        publicRead: "board",
+        loadCard: async (id) => cards.get(id) ?? null,
+      }),
+    );
+
+    // Default response stays inline with unchanged CSP.
+    const inlineRes = await fetch(`${base}/s/html-kit`);
+    expect(inlineRes.status).toBe(200);
+    const inlineHtml = await inlineRes.text();
+    expect(inlineHtml).not.toContain("/s/_assets/");
+    expect(inlineRes.headers.get("content-security-policy")).not.toContain(base);
+
+    // Opt-in ?assets=external references immutable /s/_assets/* bundles and permits sandbox origin in CSP.
+    const extRes = await fetch(`${base}/s/html-kit?assets=external`);
+    expect(extRes.status).toBe(200);
+    const extHtml = await extRes.text();
+    expect(extHtml.length).toBeLessThan(inlineHtml.length);
+    expect(extRes.headers.get("content-security-policy")).toContain(`script-src 'unsafe-inline' ${base}`);
+    expect(extRes.headers.get("content-security-policy")).toContain(`style-src 'unsafe-inline' ${base}`);
+    expect(extHtml).toContain('<meta name="viewport" content="width=device-width, initial-scale=1">');
+    expect(extHtml).toContain('<script id="desk-boot" type="application/json">');
+    expect(extHtml).toContain(`<link rel="stylesheet" href="${base}/s/_assets/html-kit.`);
+    expect(extHtml).toContain(`<link rel="stylesheet" href="${base}/s/_assets/kit-issues.`);
+    expect(extHtml).toContain(`<link rel="stylesheet" href="${base}/s/_assets/kit-slides.`);
+    expect(extHtml).toContain(`<script src="${base}/s/_assets/kit-slides.`);
+    expect(extHtml).toContain(`<script src="${base}/s/_assets/bridge.`);
+    expect(extHtml).toContain(`<script src="${base}/s/_assets/palette-switch.`);
+    expect(extHtml).not.toContain("fallow");
+
+    // Every referenced /s/_assets/* URL loads with immutable caching, CORS *, security headers, ETag/304, and gzip.
+    const assetUrls = [...extHtml.matchAll(/https?:\/\/[^"'\s]+\/s\/_assets\/[a-z0-9._-]+/g)].map((m) => m[0]);
+    expect(assetUrls.length).toBeGreaterThanOrEqual(5);
+    for (const url of assetUrls) {
+      const assetRes = await fetch(url, { headers: { "Accept-Encoding": "gzip" } });
+      expect(assetRes.status).toBe(200);
+      expect(assetRes.headers.get("content-type")).toBe(
+        url.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+      );
+      expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(assetRes.headers.get("access-control-allow-origin")).toBe("*");
+      expect(assetRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(assetRes.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(assetRes.headers.get("vary")).toBe("Accept-Encoding");
+      expect((await assetRes.text()).length).toBeGreaterThan(0);
+      const etag = assetRes.headers.get("etag");
+      expect(etag).toBeTruthy();
+      const condRes = await fetch(url, { headers: { "If-None-Match": etag! } });
+      expect(condRes.status).toBe(304);
+    }
+
+    // HTML without opt-in kits, rich card, trace card, and non-rich shader card.
+    const plainHtml = await (await fetch(`${base}/s/plain-html?assets=external`)).text();
+    expect(plainHtml).toContain("/s/_assets/html-kit.");
+    expect(plainHtml).not.toContain("/s/_assets/kit-");
+    const mdHtml = await (await fetch(`${base}/s/md-card?assets=external`)).text();
+    expect(mdHtml).toContain("/s/_assets/rich-card.");
+    expect(mdHtml).not.toContain("/s/_assets/html-kit.");
+    const traceHtml = await (await fetch(`${base}/s/trace-card?assets=external`)).text();
+    expect(traceHtml).toContain("/s/_assets/trace-card.");
+    const shaderHtml = await (await fetch(`${base}/s/shader-card?assets=external`)).text();
+    expect(shaderHtml).toMatch(/<\/style><script id="desk-boot"/);
+    expect(shaderHtml).not.toContain("/s/_assets/rich-card.");
+    expect(shaderHtml).not.toContain("/s/_assets/trace-card.");
+
+    // Unknown or invalid asset paths return 404.
+    const missing = await fetch(`${base}/s/_assets/does-not-exist.js`);
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toBe("asset not found");
+    const bridgePath = new URL(assetUrls.find((u) => u.includes("/bridge."))!).pathname;
+    expect((await fetch(`${base}/prefix${bridgePath}`)).status).toBe(404);
+    expect((await fetch(`${base}${bridgePath}/extra`)).status).toBe(404);
+    expect((await fetch(`${base}/s/_assets/nested/file.js`)).status).toBe(404);
+    expect((await fetch(`${base}/s/_assets/BAD!NAME.js`)).status).toBe(404);
+
+    // Executing externalized bridge + palette-switch scripts with #desk-boot works identically to inline.
+    const bridgeUrl = assetUrls.find((u) => u.includes("/bridge."))!;
+    const paletteUrl = assetUrls.find((u) => u.includes("/palette-switch."))!;
+    const bridgeCode = await (await fetch(bridgeUrl)).text();
+    const paletteCode = await (await fetch(paletteUrl)).text();
+    const bootJson = /<script id="desk-boot" type="application\/json">([^<]+)<\/script>/.exec(extHtml)?.[1] ?? "";
+    const posted: Array<unknown> = [];
+    const paletteEl = { textContent: "" };
+    const listeners = new Map<string, (ev: unknown) => void>();
+    const win = {
+      document: {
+        readyState: "complete",
+        getElementById: (id: string) =>
+          id === "desk-boot" ? { textContent: bootJson } : id === "desk-palette" ? paletteEl : null,
+        body: { scrollHeight: 300, getBoundingClientRect: () => ({ height: 300 }), children: [] },
+        documentElement: { scrollHeight: 300, clientHeight: 300 },
+        addEventListener: () => {},
+        querySelectorAll: () => [],
+      },
+      location: { ancestorOrigins: ["http://127.0.0.1:4242"] },
+      parent: { postMessage: (msg: unknown) => posted.push(msg) },
+      addEventListener: (ev: string, fn: (e: unknown) => void) => listeners.set(ev, fn),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      ResizeObserver: class {
+        observe() {}
+      },
+      MutationObserver: class {
+        observe() {}
+      },
+    };
+    runInNewContext(bridgeCode, { ...win, window: win });
+    runInNewContext(paletteCode, { ...win, window: win });
+    expect(posted).toContainEqual({ cardId: "html-kit", type: "desk:height", height: 300 });
+    listeners.get("message")?.({
+      source: win.parent,
+      origin: "http://127.0.0.1:4242",
+      data: { type: "desk:palette", palette: "light" },
+    });
+    expect(paletteEl.textContent).toContain("--ground-light");
+  });
+});

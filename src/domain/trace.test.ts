@@ -218,8 +218,20 @@ describe("domain/trace mergeTraceSteps and traceView", () => {
 
   it("views the newest steps, 200 by default, with the total count", () => {
     const all = steps(201);
-    expect(traceView(all, {})).toEqual({ steps: all.slice(1), count: 201 });
-    expect(traceView(all, { limit: 2 })).toEqual({ steps: [step("s199"), step("s200")], count: 201 });
+    const defaultView = traceView(all, {});
+    expect(defaultView).toEqual({ steps: all.slice(1), count: 201 });
+    expect(traceView(all, {})).toBe(defaultView);
+    const limView = traceView(all, { limit: 2 });
+    expect(limView).toEqual({ steps: [step("s199"), step("s200")], count: 201 });
+    expect(traceView(all, { limit: 2 })).toBe(limView);
+    expect(traceView([...all], {})).not.toBe(defaultView);
     expect(traceView([], {})).toEqual({ steps: [], count: 0 });
+    // Bounds per-array limit cache to 16 distinct limits.
+    const fresh = steps(30);
+    const cached = Array.from({ length: 16 }, (_, i) => traceView(fresh, { limit: i + 1 }));
+    expect(traceView(fresh, { limit: 16 })).toBe(cached[15]);
+    const seventeenthA = traceView(fresh, { limit: 17 });
+    const seventeenthB = traceView(fresh, { limit: 17 });
+    expect(seventeenthB).not.toBe(seventeenthA);
   });
 });

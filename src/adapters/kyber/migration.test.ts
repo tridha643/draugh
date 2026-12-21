@@ -402,3 +402,28 @@ it("serializes competing versions across clients and streams only committed even
       await db.end();
     }
   }));
+
+it("maintains draugh_boards.trace_hash and covering indexes on draugh_history", () =>
+  withTempBoard(async (dir) => {
+    const store = await open(dir);
+    const key = boardKey(dir);
+    const [initial] = await sql<{ trace_hash: string }[]>`select trace_hash from draugh_boards where board=${key}`;
+    expect(initial?.trace_hash).toBe(createHash("md5").update("[]").digest("hex"));
+
+    const steps = [{ kind: "prompt" as const, title: "indexed trace step" }];
+    await run(store.updateTrace(() => steps));
+    const [updated] = await sql<{ trace_hash: string }[]>`select trace_hash from draugh_boards where board=${key}`;
+    expect(updated?.trace_hash).toBe(createHash("md5").update(JSON.stringify(steps)).digest("hex"));
+
+    // Repeated read hits the in-process cache via trace_hash without re-parsing.
+    const firstRead = await run(store.readTrace());
+    const secondRead = await run(store.readTrace());
+    expect(secondRead).toBe(firstRead);
+
+    // Covering indexes exist for cold boardHistory and cardHistory reads.
+    const indexes = await sql<{ indexname: string }[]>`
+      select indexname from pg_indexes where tablename = 'draugh_history' order by indexname`;
+    const names = indexes.map((r) => r.indexname);
+    expect(names).toContain("draugh_activity_cover");
+    expect(names).toContain("draugh_revisions_cover");
+  }));
