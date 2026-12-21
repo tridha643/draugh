@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { boardKey } from "./database.ts";
+import { decodeHistoryDelta } from "./records.ts";
 import { describe, expect, it } from "vitest";
 import type { CardId } from "../../domain/board.ts";
 import { cid, mid } from "../../../test/fakes.ts";
@@ -216,6 +217,99 @@ describe("adapters/kyber/store history", () => {
       expect(await run(store.history(v1.id, 10))).toMatchObject([{ rev: 3 }]);
       await run(store.restoreBoard(first, human));
       expect(await run(store.getCard(v1.id))).toEqual({ ...v1, seq: 4, rev: 4 });
+    }));
+
+  it("rejects ambiguous SHA prefixes without changing the Board", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a", "b"]);
+      const [second, first] = await run(store.boardHistory(2));
+      const prefix = "abcdef1";
+      const sha = prefix.padEnd(40, "0");
+      await sql`update draugh_history set sha=${sha} where board=${boardKey(dir)} and sha=${first!.sha}`;
+      await sql`update draugh_history set sha=${prefix.padEnd(40, "1")} where board=${boardKey(dir)} and sha=${second!.sha}`;
+      const before = await run(store.snapshot());
+      expect(await run(store.restoreBoard(prefix, human))).toBeNull();
+      expect(await run(store.contentAt(cid("a"), prefix))).toBeNull();
+      expect(await run(store.snapshot())).toEqual(before);
+      expect(await run(store.contentAt(cid("a"), sha))).toBe("<main>v1</main>");
+    }));
+
+  it("replays pending autofits in card order, including a repeated resize and a deletion", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a", "b", "c", "d"]);
+      await run(store.syncAutoFitHeight(cid("a"), 500));
+      await run(store.syncAutoFitHeight(cid("b"), 520));
+      await run(store.syncAutoFitHeight(cid("a"), 540));
+      await run(store.placeCard(cid("b"), { x: 123 }, human));
+      const placed = await run(store.snapshot());
+      expect(placed.cards.map((c) => c.id)).toEqual(["c", "d", "a", "b"]);
+      await run(store.syncAutoFitHeight(cid("d"), 580));
+      await run(store.syncAutoFitHeight(cid("c"), 600));
+      await run(store.deleteCard(cid("c"), human));
+      const deleted = await run(store.snapshot());
+      expect(deleted.cards.map((c) => c.id)).toEqual(["a", "b", "d"]);
+      for (const snap of [placed, deleted]) {
+        await run(store.restoreBoard(snap.head!, human));
+        expect((await run(store.snapshot())).cards.map(({ id, frame }) => [id, frame])).toEqual(
+          snap.cards.map(({ id, frame }) => [id, frame]),
+        );
+      }
+    }));
+
+  it("replays edge removals and mark patches without changing surviving edges or unrelated marks", () =>
+    withTempBoard(async (dir) => {
+      const store = await openWithCards(dir, ["a", "b", "c", "d", "e"]);
+      const ab = { from: cid("a"), to: cid("b") };
+      const ac = { from: cid("a"), to: cid("c") };
+      const cd = { from: cid("c"), to: cid("d") };
+      const be = { from: cid("b"), to: cid("e") };
+      for (const edge of [ab, ac, cd, be]) await run(store.setEdge(edge, true, agent));
+      await run(store.setEdge({ ...ab, style: "sketchy" }, true, agent));
+      const mark = markDraft("m1");
+      await run(store.saveMark({ ...mark, target: { ...mark.target, cardId: cid("c") } }));
+      await run(store.saveMark(markDraft("m2")));
+      await run(store.updateMark(mid("m2"), (m) => ({ ...m, text: "updated" })));
+      await run(store.submitMarks([mid("m2")], "2026-01-01T01:00:00.000Z", human, {}));
+      await run(store.setEdge(ab, false, agent));
+      const disconnected = await run(store.snapshot());
+      await run(store.deleteCard(cid("c"), human));
+      const deleted = await run(store.snapshot());
+      expect(deleted.edges).toEqual([be]);
+      expect(deleted.marks[0]?.target.cardId).toBeNull();
+      for (const snap of [disconnected, deleted]) {
+        await run(store.restoreBoard(snap.head!, human));
+        const restored = await run(store.snapshot());
+        expect(restored.edges).toEqual(snap.edges);
+        expect(restored.marks).toEqual(snap.marks);
+        expect(restored.cards.map((card) => card.id)).toEqual(snap.cards.map((card) => card.id));
+      }
+    }));
+
+  it("preserves canvas order across a batch boundary and only records the edited shape", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const shapes = Array.from({ length: 1001 }, (_, i) => ({
+        id: "s" + i,
+        kind: "text" as const,
+        seed: i + 1,
+        x: i,
+        y: 0,
+        text: "original",
+        size: 16,
+      }));
+      await run(store.setHumanCanvas(shapes, [], human));
+      const edited = { ...shapes[500]!, text: "changed" };
+      const next = shapes.with(500, edited);
+      await run(store.setHumanCanvas(next, [], human));
+      const snap = await run(store.snapshot());
+      expect(snap.canvasShapes).toEqual(next);
+      const [row] = await sql<
+        { delta: string }[]
+      >`select delta from draugh_history where board=${boardKey(dir)} and sha=${snap.head}`;
+      expect(decodeHistoryDelta(row!.delta).canvasShapes).toEqual({ upsert: [edited] });
+      await run(store.setHumanCanvas([], [], human));
+      await run(store.restoreBoard(snap.head!, human));
+      expect((await run((await open(dir)).snapshot())).canvasShapes).toEqual(next);
     }));
 
   it("writes deltas between periodic keyframes and restores accurately before and after a keyframe", () =>

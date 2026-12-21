@@ -105,15 +105,14 @@ const applyCardDelta = (
   cards: ReadonlyArray<StoredCard>,
   delta: Pick<HistoryDelta, "upsertCards" | "deleteCardIds">,
 ): ReadonlyArray<StoredCard> => {
-  let next = cards;
-  if (delta.upsertCards) {
-    for (const card of delta.upsertCards) next = [...next.filter((c) => c.id !== card.id), card];
+  if (!delta.upsertCards && !delta.deleteCardIds) return cards;
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  for (const card of delta.upsertCards ?? []) {
+    byId.delete(card.id);
+    byId.set(card.id, card);
   }
-  if (delta.deleteCardIds) {
-    const drop = new Set(delta.deleteCardIds);
-    next = next.filter((c) => !drop.has(c.id));
-  }
-  return next;
+  for (const id of delta.deleteCardIds ?? []) byId.delete(id);
+  return [...byId.values()];
 };
 
 const upsertEdgeInList = (edges: ReadonlyArray<Edge>, edge: Edge): ReadonlyArray<Edge> => {
@@ -162,37 +161,19 @@ const applyMarkDelta = (
   return next;
 };
 
-const reorderByIds = <T extends { readonly id: string }>(
-  items: ReadonlyArray<T>,
-  order: ReadonlyArray<string>,
-): ReadonlyArray<T> => {
-  const byId = new Map(items.map((item) => [item.id, item]));
-  return order.map((id) => {
-    const item = byId.get(id);
-    if (item === undefined) throw new Error(`Missing item ${id} in history delta order`);
-    return item;
-  });
-};
-
 const applyCollectionDelta = <T extends { readonly id: string }>(
   current: ReadonlyArray<T>,
   delta: CollectionDelta<T>,
 ): ReadonlyArray<T> => {
-  const removed = new Set(delta.remove ?? []);
-  const upserted = new Map((delta.upsert ?? []).map((item) => [item.id, item]));
-  const kept: Array<T> = [];
-  for (const item of current) {
-    if (removed.has(item.id)) continue;
-    const replacement = upserted.get(item.id);
-    if (replacement !== undefined) {
-      kept.push(replacement);
-      upserted.delete(item.id);
-    } else {
-      kept.push(item);
-    }
-  }
-  for (const item of upserted.values()) kept.push(item);
-  return delta.order === undefined ? kept : reorderByIds(kept, delta.order);
+  const byId = new Map(current.map((item) => [item.id, item]));
+  for (const id of delta.remove ?? []) byId.delete(id);
+  for (const item of delta.upsert ?? []) byId.set(item.id, item);
+  if (!delta.order) return [...byId.values()];
+  return delta.order.map((id) => {
+    const item = byId.get(id);
+    if (item === undefined) throw new Error(`Missing item ${id} in history delta order`);
+    return item;
+  });
 };
 
 export const applyHistoryDelta = (board: BoardFile, delta: HistoryDelta): BoardFile => ({
@@ -259,32 +240,4 @@ export const loadCards = async (
 ): Promise<ReadonlyArray<CardRecord>> => {
   const bodies = await loadBodies(sql, key, cards, previous);
   return cards.map((card) => withBody(card, bodies));
-};
-
-export const saveRevision = async (
-  tx: Sql,
-  key: string,
-  board: BoardFile,
-  sha: string,
-  author: InstanceId | null,
-  message: string,
-  at: string,
-  card?: StoredCard,
-) => {
-  await tx`insert into draugh_history(board,sha,is_keyframe,state,delta,author,message,at,card,kind,rev,version)
-    values (${key},${sha},true,${JSON.stringify(board)},null,${author},${message},${at},${card?.id ?? null},${card?.kind ?? null},${card?.rev ?? null},${card?.baseVersion ?? null})`;
-};
-
-export const saveDelta = async (
-  tx: Sql,
-  key: string,
-  delta: HistoryDelta,
-  sha: string,
-  author: InstanceId,
-  message: string,
-  at: string,
-  card?: StoredCard,
-) => {
-  await tx`insert into draugh_history(board,sha,is_keyframe,state,delta,author,message,at,card,kind,rev,version)
-    values (${key},${sha},false,null,${JSON.stringify(delta)},${author},${message},${at},${card?.id ?? null},${card?.kind ?? null},${card?.rev ?? null},${card?.baseVersion ?? null})`;
 };

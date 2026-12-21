@@ -18,11 +18,10 @@ import {
   EMPTY_BOARD,
   KEYFRAME_INTERVAL,
   saveBody,
-  saveRevision,
   type BoardFile,
   type StoredCard,
 } from "./records.ts";
-import { writeBoardRecords, writeIdempotencyEntries } from "./tables.ts";
+import { saveRevision, writeBoardRecords, writeIdempotencyEntries } from "./tables.ts";
 
 const execFileAsync = promisify(execFile);
 const GIT_ARGS_PREFIX = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] as const;
@@ -130,7 +129,7 @@ const importHistory = async (tx: Sql, key: string, dir: string) => {
       for (const c of missing) seen.add(c.baseVersion);
     }
     const card = board.cards.find((c) => c.id === id && c.rev === Number(rev));
-    await saveRevision(tx, key, board, sha, parseInstanceId(name), message, at, card);
+    await saveRevision(tx, key, { sha, author: parseInstanceId(name), message, at, card }, { state: board });
   }
   return head;
 };

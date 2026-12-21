@@ -34,7 +34,8 @@ import type { EventBus } from "../../ports/events.ts";
 import { ingestXPosts } from "../../control/ingest.ts";
 import { baseVersionOf, type BaseVersion, type Edge } from "../../domain/board.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
-import { isValidSha, makeBoardStore } from "./store.ts";
+import { isValidSha } from "./history.ts";
+import { makeBoardStore } from "./store.ts";
 import { parseCatFileBatch } from "./import.ts";
 import { decodeStoredCard } from "./records.ts";
 

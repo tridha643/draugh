@@ -1,16 +1,6 @@
-import { Schema } from "effect";
 import type { Sql } from "postgres";
-import type {
-  AgentPrimitive,
-  CanvasFrame,
-  CanvasShape,
-  CardId,
-  Edge,
-  InstanceId,
-  MarkId,
-  MarkRecord,
-  MarkTargetKind,
-} from "../../domain/board.ts";
+import type { CardId, Edge, InstanceId, MarkId, MarkRecord, MarkTargetRef } from "../../domain/board.ts";
+import type { Scene } from "../../domain/placement.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
 import { edgeTargetId, markTargetRef } from "../../domain/mark-targets.ts";
 import {
@@ -19,21 +9,23 @@ import {
   decodeMarkRecord,
   decodeStoredCard,
   type BoardFile,
-  type CollectionDelta,
+  type HistoryDelta,
   type IdempotencyEntry,
   type IdempotencyFile,
   type StoredCard,
 } from "./records.ts";
 
-const BATCH_SIZE = 1000;
+// Bound parameters per statement even on large restores and canvas edits.
+export function* batches<T>(rows: readonly T[]) {
+  const size = 1000;
+  for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
+}
 
 // These keys accept arbitrary JSON strings, including NUL, which Postgres text cannot store.
-const textKey = (value: string) => JSON.stringify(value).slice(1, -1);
-const decodeKey = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
+export const textKey = (value: string) => JSON.stringify(value).slice(1, -1);
 
 const insertBatched = async (tx: Sql, table: string, rows: ReadonlyArray<Record<string, string | number | null>>) => {
-  for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-    const chunk = rows.slice(i, i + BATCH_SIZE);
+  for (const chunk of batches(rows)) {
     await tx`insert into ${tx(table)} ${tx(chunk)}`;
   }
 };
@@ -87,36 +79,22 @@ export const writeBoardRecords = async (tx: Sql, key: string, board: BoardFile) 
     "draugh_marks",
     board.marks.map((mark) => markRowOf(key, mark)),
   );
-  await insertBatched(
-    tx,
-    "draugh_canvas_shapes",
-    (board.canvasShapes ?? []).map((shape, ord) => ({
-      board: key,
-      id: textKey(shape.id),
-      ord,
-      data: JSON.stringify(shape),
-    })),
-  );
-  await insertBatched(
-    tx,
-    "draugh_canvas_frames",
-    (board.canvasFrames ?? []).map((frame, ord) => ({
-      board: key,
-      id: textKey(frame.id),
-      ord,
-      data: JSON.stringify(frame),
-    })),
-  );
-  await insertBatched(
-    tx,
-    "draugh_agent_primitives",
-    (board.agentPrimitives ?? []).map((primitive, ord) => ({
-      board: key,
-      id: textKey(primitive.id),
-      ord,
-      data: JSON.stringify(primitive),
-    })),
-  );
+  for (const [table, items] of [
+    ["draugh_canvas_shapes", board.canvasShapes],
+    ["draugh_canvas_frames", board.canvasFrames],
+    ["draugh_agent_primitives", board.agentPrimitives],
+  ] as const) {
+    await insertBatched(
+      tx,
+      table,
+      (items ?? []).map((item, ord) => ({
+        board: key,
+        id: textKey(item.id),
+        ord,
+        data: JSON.stringify(item),
+      })),
+    );
+  }
 };
 
 /** Populates `draugh_idempotency` from a legacy `IdempotencyFile`, preserving insertion order and cap. */
@@ -185,24 +163,37 @@ export const readBoardAtomic = async (
   return { head: row.head, board: decodeBoardFile(row.state) };
 };
 
-/** Writes a full history keyframe directly from the normalized tables without round-tripping through Node. */
-export const saveKeyframeFromTables = async (
+export const readScene = async (tx: Sql, key: string): Promise<Scene> => {
+  const loaded = await readBoardAtomic(tx, key);
+  if (!loaded) throw new Error("Board deleted");
+  return { canvasShapes: [], canvasFrames: [], agentPrimitives: [], ...loaded.board };
+};
+
+interface Revision {
+  readonly sha: string;
+  readonly author: InstanceId | null;
+  readonly message: string;
+  readonly at: string;
+  readonly card?: StoredCard | undefined;
+}
+
+export const saveRevision = async (
   tx: Sql,
   key: string,
-  sha: string,
-  author: InstanceId,
-  message: string,
-  at: string,
-  card?: StoredCard,
+  { sha, author, message, at, card }: Revision,
+  data: { readonly state: BoardFile | "current" } | { readonly delta: HistoryDelta },
 ) => {
-  await tx`
-    insert into draugh_history(board,sha,is_keyframe,state,delta,author,message,at,card,kind,rev,version)
-    select
-      b.board, ${sha}, true, ${assembleBoardStateSql(tx)}, null,
-      ${author}, ${message}, ${at},
-      ${card?.id ?? null}, ${card?.kind ?? null}, ${card?.rev ?? null}, ${card?.baseVersion ?? null}
-    from draugh_boards b
-    where b.board = ${key}`;
+  // Assemble periodic keyframes in SQL. Imports and restores already have the complete Board.
+  const state =
+    "delta" in data
+      ? null
+      : data.state === "current"
+        ? tx`(select ${assembleBoardStateSql(tx)} from draugh_boards b where b.board=${key})`
+        : JSON.stringify(data.state);
+  const delta = "delta" in data ? JSON.stringify(data.delta) : null;
+  const { id, kind, rev, baseVersion } = card ?? { id: null, kind: null, rev: null, baseVersion: null };
+  await tx`insert into draugh_history(board,sha,is_keyframe,state,delta,author,message,at,card,kind,rev,version)
+    values (${key},${sha},${"state" in data},${state},${delta},${author},${message},${at},${id},${kind},${rev},${baseVersion})`;
 };
 
 export const readCardRow = async (db: Sql, key: string, id: CardId): Promise<StoredCard | null> => {
@@ -237,16 +228,9 @@ export const readCardsByIds = async (
   key: string,
   ids: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<StoredCard>> => {
-  if (ids.length === 0) return [];
-  const rows = await tx<{ id: string; data: string }[]>`
-    select id, data from draugh_cards where board=${key} and id = any(${tx.array([...ids])}::text[])`;
-  const byId = new Map(rows.map((r) => [r.id, decodeStoredCard(r.data)]));
-  const out: Array<StoredCard> = [];
-  for (const id of ids) {
-    const card = byId.get(id);
-    if (card !== undefined) out.push(card);
-  }
-  return out;
+  const rows = await tx<{ data: string }[]>`
+    select data from draugh_cards where board=${key} and id = any(${tx.array([...ids])}::text[]) order by ord`;
+  return rows.map((row) => decodeStoredCard(row.data));
 };
 
 export const readCardIdSet = async (tx: Sql, key: string, ids: ReadonlyArray<CardId>): Promise<ReadonlySet<string>> => {
@@ -270,18 +254,19 @@ export const deleteCardRow = async (tx: Sql, key: string, id: CardId) => {
   await tx`delete from draugh_cards where board=${key} and id=${id}`;
 };
 
-export interface EdgeRow {
-  readonly from_card: string;
-  readonly to_card: string;
+interface EdgeRow {
   readonly ord: number;
   readonly edge: Edge;
 }
 
 export const readEdgeRows = async (tx: Sql, key: string): Promise<ReadonlyArray<EdgeRow>> => {
-  const rows = await tx<{ from_card: string; to_card: string; ord: number; data: string }[]>`
-    select from_card, to_card, ord, data from draugh_edges where board=${key} order by ord`;
-  return rows.map((r) => ({ from_card: r.from_card, to_card: r.to_card, ord: r.ord, edge: decodeEdge(r.data) }));
+  const rows = await tx<{ ord: number; data: string }[]>`
+    select ord, data from draugh_edges where board=${key} order by ord`;
+  return rows.map((r) => ({ ord: r.ord, edge: decodeEdge(r.data) }));
 };
+
+// Edge and canvas queries return rows in ascending ordinal order.
+export const lastOrdinal = (rows: readonly { readonly ord: number }[]) => rows.at(-1)?.ord ?? -1;
 
 const edgeKeyOf = (from: string, to: string) => `${from}\u0000${to}`;
 
@@ -291,11 +276,6 @@ const dedupeEdges = (edges: ReadonlyArray<Edge>): ReadonlyArray<Edge> => {
   return [...seen.values()];
 };
 
-export interface RemovedTarget {
-  readonly kind: MarkTargetKind;
-  readonly id: string;
-}
-
 /** Applies `replaceIncomingEdges` in `draugh_edges` and returns targets of any removed edges. */
 export const replaceIncomingEdgeRows = async (
   tx: Sql,
@@ -303,16 +283,15 @@ export const replaceIncomingEdgeRows = async (
   id: CardId,
   existing: ReadonlyArray<EdgeRow>,
   next: ReadonlyArray<Edge>,
-): Promise<ReadonlyArray<RemovedTarget>> => {
+): Promise<ReadonlyArray<MarkTargetRef>> => {
   const deduped = dedupeEdges(next);
   const nextKeys = new Set(deduped.map((e) => edgeKeyOf(e.from, e.to)));
-  const removed: Array<RemovedTarget> = [];
+  const removed: Array<MarkTargetRef> = [];
   const keptOrds = new Map<string, number>();
-  let maxOrd = -1;
+  let maxOrd = lastOrdinal(existing);
   for (const row of existing) {
-    if (row.ord > maxOrd) maxOrd = row.ord;
-    const ek = edgeKeyOf(row.from_card, row.to_card);
-    if (row.to_card === id) {
+    const ek = edgeKeyOf(row.edge.from, row.edge.to);
+    if (row.edge.to === id) {
       if (!nextKeys.has(ek)) removed.push({ kind: "edge", id: edgeTargetId(row.edge) });
     } else {
       keptOrds.set(ek, row.ord);
@@ -335,12 +314,12 @@ export const replaceIncomingEdgeRows = async (
 };
 
 export const upsertEdgeRow = async (tx: Sql, key: string, edge: Edge, existing: ReadonlyArray<EdgeRow>) => {
-  const found = existing.find((r) => r.from_card === edge.from && r.to_card === edge.to);
+  const found = existing.find((r) => r.edge.from === edge.from && r.edge.to === edge.to);
   if (found !== undefined) {
     await tx`update draugh_edges set data=${JSON.stringify(edge)} where board=${key} and from_card=${edge.from} and to_card=${edge.to}`;
     return;
   }
-  const maxOrd = existing.reduce((max, r) => (r.ord > max ? r.ord : max), -1);
+  const maxOrd = lastOrdinal(existing);
   await tx`
     insert into draugh_edges(board, from_card, to_card, ord, data)
     values (${key}, ${edge.from}, ${edge.to}, ${maxOrd + 1}, ${JSON.stringify(edge)})`;
@@ -354,7 +333,7 @@ export const deleteTouchingEdgeRows = async (
   tx: Sql,
   key: string,
   id: CardId,
-): Promise<ReadonlyArray<RemovedTarget>> => {
+): Promise<ReadonlyArray<MarkTargetRef>> => {
   const rows = await tx<{ from_card: string; to_card: string }[]>`
     delete from draugh_edges where board=${key} and (from_card=${id} or to_card=${id})
     returning from_card, to_card`;
@@ -426,9 +405,9 @@ export const detachMarkTargets = async (
   tx: Sql,
   key: string,
   seq: number,
-  targets: ReadonlyArray<RemovedTarget>,
-): Promise<ReadonlyArray<MarkRecord>> => {
-  if (targets.length === 0) return [];
+  targets: ReadonlyArray<MarkTargetRef>,
+): Promise<Pick<HistoryDelta, "patchMarks">> => {
+  if (!targets.length) return {};
   const kinds = targets.map((t) => t.kind);
   const ids = targets.map((t) => textKey(t.id));
   const rows = await tx<{ data: string }[]>`
@@ -452,7 +431,7 @@ export const detachMarkTargets = async (
       update draugh_marks set target_kind=null, target_id=null, data=${JSON.stringify(next)}
       where board=${key} and id=${next.id}`;
   }
-  return freed;
+  return freed.length ? { patchMarks: freed } : {};
 };
 
 export interface IdempotencyRecord {
@@ -498,139 +477,3 @@ export const saveIdempotencyEntry = async (
         limit 1
       )`;
 };
-
-type CanvasTable = "draugh_canvas_shapes" | "draugh_canvas_frames" | "draugh_agent_primitives";
-
-interface RawCollectionRow {
-  readonly id: string;
-  readonly ord: number;
-  readonly data: string;
-}
-
-const readCollectionRows = async (tx: Sql, table: CanvasTable, key: string): Promise<ReadonlyArray<RawCollectionRow>> =>
-  (await tx<RawCollectionRow[]>`select id, ord, data from ${tx(table)} where board=${key} order by ord`).map((row) => ({
-    ...row,
-    id: decodeKey(`"${row.id}"`),
-  }));
-
-const sameIds = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean =>
-  a.length === b.length && a.every((id, index) => id === b[index]);
-
-const dedupeById = <T extends { readonly id: string }>(items: ReadonlyArray<T>): ReadonlyArray<T> => {
-  const map = new Map<string, T>();
-  for (const item of items) map.set(item.id, item);
-  return [...map.values()];
-};
-
-interface CollectionRowWrite {
-  readonly board: string;
-  readonly id: string;
-  readonly ord: number;
-  readonly data: string;
-}
-
-interface CollectionSyncPlan<T extends { readonly id: string }> {
-  readonly removed: ReadonlyArray<string>;
-  readonly upsertRows: ReadonlyArray<CollectionRowWrite>;
-  readonly reorderIds: ReadonlyArray<string>;
-  readonly reorderOrds: ReadonlyArray<number>;
-  readonly delta: CollectionDelta<T> | undefined;
-}
-
-const buildCollectionDelta = <T extends { readonly id: string }>(
-  upsert: ReadonlyArray<T>,
-  remove: ReadonlyArray<string>,
-  order: ReadonlyArray<string> | undefined,
-): CollectionDelta<T> | undefined => {
-  if (upsert.length === 0 && remove.length === 0 && order === undefined) return undefined;
-  return {
-    ...(upsert.length ? { upsert } : {}),
-    ...(remove.length ? { remove } : {}),
-    ...(order ? { order } : {}),
-  };
-};
-
-const computeRowChanges = <T extends { readonly id: string }>(
-  key: string,
-  before: ReadonlyArray<RawCollectionRow>,
-  beforeById: ReadonlyMap<string, RawCollectionRow>,
-  after: ReadonlyArray<T>,
-  reordered: boolean,
-) => {
-  let maxOrd = before.reduce((max, r) => (r.ord > max ? r.ord : max), -1);
-  const upsertItems: Array<T> = [];
-  const upsertRows: Array<CollectionRowWrite> = [];
-  const reorderIds: Array<string> = [];
-  const reorderOrds: Array<number> = [];
-
-  for (const [index, item] of after.entries()) {
-    const prior = beforeById.get(item.id);
-    const data = JSON.stringify(item);
-    const targetOrd = reordered ? index : (prior?.ord ?? ++maxOrd);
-    if (prior === undefined || prior.data !== data) {
-      upsertItems.push(item);
-      upsertRows.push({ board: key, id: textKey(item.id), ord: targetOrd, data });
-    } else if (reordered && prior.ord !== index) {
-      reorderIds.push(item.id);
-      reorderOrds.push(index);
-    }
-  }
-  return { upsertItems, upsertRows, reorderIds, reorderOrds };
-};
-
-const planCollectionSync = <T extends { readonly id: string }>(
-  key: string,
-  before: ReadonlyArray<RawCollectionRow>,
-  afterInput: ReadonlyArray<T>,
-): CollectionSyncPlan<T> => {
-  const after = dedupeById(afterInput);
-  const beforeById = new Map(before.map((r) => [r.id, r]));
-  const afterIds = new Set(after.map((item) => item.id));
-  const removed = before.filter((r) => !afterIds.has(r.id)).map((r) => r.id);
-  const defaultOrder = [
-    ...before.filter((r) => afterIds.has(r.id)).map((r) => r.id),
-    ...after.filter((item) => !beforeById.has(item.id)).map((item) => item.id),
-  ];
-  const afterOrder = after.map((item) => item.id);
-  const reordered = !sameIds(defaultOrder, afterOrder);
-  const changes = computeRowChanges(key, before, beforeById, after, reordered);
-  const delta = buildCollectionDelta(changes.upsertItems, removed, reordered ? afterOrder : undefined);
-  return { removed, ...changes, delta };
-};
-
-const applyCollectionSync = async <T extends { readonly id: string }>(
-  tx: Sql,
-  table: CanvasTable,
-  key: string,
-  after: ReadonlyArray<T>,
-): Promise<{ readonly delta: CollectionDelta<T> | undefined; readonly removed: ReadonlyArray<string> }> => {
-  const before = await readCollectionRows(tx, table, key);
-  const plan = planCollectionSync(key, before, after);
-  if (plan.removed.length > 0) {
-    await tx`delete from ${tx(table)} where board=${key} and id = any(${tx.array(plan.removed.map(textKey))}::text[])`;
-  }
-  for (let i = 0; i < plan.upsertRows.length; i += BATCH_SIZE) {
-    const chunk = plan.upsertRows.slice(i, i + BATCH_SIZE);
-    await tx`
-      insert into ${tx(table)} ${tx(chunk)}
-      on conflict (board, id) do update set
-        ord = excluded.ord,
-        data = excluded.data`;
-  }
-  if (plan.reorderIds.length > 0) {
-    await tx`
-      update ${tx(table)} as t set ord = u.ord
-      from unnest(${tx.array(plan.reorderIds.map(textKey))}::text[], ${tx.array([...plan.reorderOrds])}::int[]) as u(id, ord)
-      where t.board=${key} and t.id = u.id`;
-  }
-  return { delta: plan.delta, removed: plan.removed };
-};
-
-export const syncCanvasShapes = (tx: Sql, key: string, shapes: ReadonlyArray<CanvasShape>) =>
-  applyCollectionSync(tx, "draugh_canvas_shapes", key, shapes);
-
-export const syncCanvasFrames = (tx: Sql, key: string, frames: ReadonlyArray<CanvasFrame>) =>
-  applyCollectionSync(tx, "draugh_canvas_frames", key, frames);
-
-export const syncAgentPrimitives = (tx: Sql, key: string, primitives: ReadonlyArray<AgentPrimitive>) =>
-  applyCollectionSync(tx, "draugh_agent_primitives", key, primitives);
