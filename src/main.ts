@@ -96,14 +96,14 @@ const USAGE = `Usage: draugh <command>
   test                                    Idempotent welcome card connection check
   guide                                   Print the HTML card design guide
   board | ls [--json]                     Board snapshot without card bodies
-  marks [--open] [--json]                 Human red-pen marks
+  marks [--open] [--json|--tern]          Human red-pen marks, optionally as a native Tern table
   read <card-id> [--raw]                  Card content + base version
   put <card-id> <file|-> [-m msg]         Write a card [--kind] [--title] [--kits a,b] [--base] [--key]
   ingest <x-url-or-id...> [--threads]     Hydrate X posts onto the board
   ack <mark-id> [--commit sha] [msg]      Reply to a mark [--status seen|working|addressed]
   watch [--since seq] [--compact|--marks] Stream board events as NDJSON; --marks prints one line per Send to
                                           agent review (every board over --url unless --board is set)
-  wait [--timeout 30] [--json]            Block until undelivered human marks arrive (delivered once)
+  wait [--timeout 30] [--json|--tern]     Block until undelivered human marks arrive (delivered once)
   upload <file> [--type mime]             Upload an asset; prints its content-addressed /a/<id> URL
   asset-url <file> [--type mime]          The /a/<id> URL a file will get, without uploading
   trace-sync <transcript.jsonl>           Sync a Claude Code transcript to the running Draugh's Timeline
@@ -128,6 +128,7 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "marks",
   "open",
   "raw",
+  "tern",
   "threads",
   "hook",
   "user",
@@ -441,9 +442,33 @@ const board = async ({ cli, io, client }: BoardCtx): Promise<number> => {
   return 0;
 };
 
-const printMarks = ({ cli, io }: LocalCtx, page: typeof CliMarkPage.Type): number => {
+const printMarks = async ({ cli, io }: LocalCtx, page: typeof CliMarkPage.Type): Promise<number> => {
   if (cli.booleans.has("json")) return printJson(io, page);
-  io.log([...page.items.map(markLine), `nextSeq ${page.nextSeq}`].join("\n"));
+  const fallback = [...page.items.map(markLine), `nextSeq ${page.nextSeq}`].join("\n");
+  if (!cli.booleans.has("tern")) {
+    io.log(fallback);
+    return 0;
+  }
+  const { print, ui } = await import("@stencil-hq/tern");
+  const table = ui.table({
+    cols: [
+      { id: "mark", head: "Mark", mono: true },
+      { id: "status", head: "Status" },
+      { id: "card", head: "Card" },
+      { id: "text", head: "Feedback", grow: 1 },
+    ],
+    rows: page.items.map(({ id, status, target, text }) => ({
+      id,
+      cells: { mark: id, status, card: target.cardId ?? "Board", text },
+    })),
+  });
+  await print(ui.card({ head: "Draugh marks", meta: `nextSeq ${page.nextSeq}` }, table), {
+    app: "draugh",
+    input: io.stdin,
+    output: io.stdout,
+    env: io.env,
+    fallback,
+  });
   return 0;
 };
 

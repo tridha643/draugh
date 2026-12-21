@@ -890,6 +890,76 @@ describe("main against a Draugh behind exe.dev's login", () => {
   });
 });
 
+describe("Tern mark output", () => {
+  const page = {
+    items: [
+      { id: "m1", author: "a", status: "open", target: { cardId: "plan" }, text: "Check this" },
+      { id: "m2", author: "b", status: "resolved", target: { cardId: null }, text: "Done" },
+    ],
+    nextSeq: 7,
+  };
+  const cli = makeCli({ DRAUGH_URL: "http://desk.invalid" });
+
+  it("writes a native table with card and board marks when Tern answers", async () => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    const stdout = Object.assign(new PassThrough(), { isTTY: true });
+    const hello = {
+      r: "hello",
+      v: 1,
+      term: "tern",
+      ver: "1.0",
+      features: ["flow"],
+      kinds: ["table", "card"],
+      credits: 2,
+      apc: 65536,
+      cols: 80,
+      cell: { w: 8, h: 16 },
+      dark: true,
+      reduceMotion: false,
+    };
+    let output = "";
+    stdout.on("data", (bytes: Buffer) => {
+      output += bytes.toString();
+      if (bytes.toString().includes("\x1b[c")) stdin.write(`\x1b_tsp;r;${JSON.stringify(hello)}\x1b\\`);
+    });
+    const result = await cli.run(["marks", "--tern", "--open"], {
+      ...fakeDraugh({ "/v1/marks": () => Response.json(page) }),
+      stdin,
+      stdout,
+    });
+    expect(result).toEqual({ code: 0, out: "", err: "" });
+    for (const fragment of [
+      '"app":"draugh"',
+      '"k":"table"',
+      "Draugh marks",
+      "nextSeq 7",
+      '"id":"mark","head":"Mark","mono":true',
+      '"id":"status","head":"Status"',
+      '"id":"card","head":"Card"',
+      '"id":"text","head":"Feedback","grow":1',
+      "plan",
+      "Board",
+      "Check this",
+      "resolved",
+      "m2",
+      '"keep":true',
+    ])
+      expect(output).toContain(fragment);
+    expect(stdin.listenerCount("data")).toBe(0);
+  });
+
+  it("preserves plain text on pipes and gives JSON precedence", async () => {
+    const stdout = new PassThrough();
+    const remote = fakeDraugh({ "/v1/marks": () => Response.json(page) });
+    const plain = await cli.run(["marks"], remote);
+    expect((await cli.run(["wait", "--tern"], { ...remote, stdout })).code).toBe(0);
+    expect(stdout.read().toString()).toBe(plain.out + "\n");
+    const json = await cli.run(["marks", "--tern", "--json"], { ...remote, stdout });
+    expect(JSON.parse(json.out)).toEqual(page);
+    expect(stdout.read()).toBeNull();
+  });
+});
+
 describe("main watch against a running Draugh", () => {
   it("follows the SSE stream as NDJSON from --since, across chunk boundaries, with the bearer token", async () => {
     // The first chunk ends right after a data line; a later one ends in the middle of the two-byte "é".
