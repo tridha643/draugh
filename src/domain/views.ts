@@ -149,8 +149,11 @@ export interface FocusView {
   readonly bounds: { readonly x: number; readonly y: number; readonly w: number; readonly h: number } | null;
 }
 
-/** `mutate_canvas` result: the whole human canvas after the change. */
+/** Full canvas by default. With changesOnly, ink and frames are the changed records. */
 export interface CanvasMutationView {
+  readonly deletedShapeIds?: ReadonlyArray<string>;
+  readonly deletedFrameIds?: ReadonlyArray<string>;
+  readonly warnings?: ReadonlyArray<string>;
   readonly ink: ReadonlyArray<CanvasShape>;
   readonly frames: ReadonlyArray<CanvasFrame>;
   readonly seq: number;
@@ -180,6 +183,7 @@ export interface AnnotatedFrame extends CanvasFrame {
 
 /** `read_annotations`: every mark, lineage edge, canvas shape, frame, and agent primitive, laid out spatially. */
 export interface AnnotationsView {
+  readonly moreShapes?: number;
   readonly seq: number;
   readonly marks: ReadonlyArray<MarkSummaryView>;
   readonly edges: ReadonlyArray<Edge>;

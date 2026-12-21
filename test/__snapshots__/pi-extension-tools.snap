@@ -348,6 +348,10 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "changesOnly": {
+            "type": "boolean",
+            "description": "Return only changed shapes and frames, deleted IDs, feedback and any warnings."
+          },
           "upsertShapes": {
             "type": "array",
             "description": "Shapes to create or replace by id. rect/diamond/ellipse/line/arrow span (x1, y1) to (x2, y2); text sits at (x, y).",
@@ -398,6 +402,21 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "ids": {
+            "type": "array",
+            "description": "Filter shapes and frames by id.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bounds": {
+            "type": "object",
+            "description": "Filter shapes and frames by unrotated world bounds {x,y,w,h}."
+          },
+          "limit": {
+            "type": "number",
+            "description": "Cap returned shapes. moreShapes counts omitted matches."
+          },
           "cardId": {
             "type": "string",
             "description": "Only what is attached to, bound to, or around this card."

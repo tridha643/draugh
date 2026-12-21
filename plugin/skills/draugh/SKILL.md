@@ -77,13 +77,13 @@ Every card write creates a Postgres revision guarded by `baseVersion`.
 
 ## Marks
 
-A mark is the human's red-pen annotation on a card or the canvas: ink strokes, shapes, a sticky note, or a
-picked DOM element. `read_annotations` returns every mark, edge, shape, and frame with its position.
+Marks include ink, shapes, notes and picked elements. Filter shapes and frames in `read_annotations`
+by `ids` or `bounds`. `limit` caps shapes. Use `mutate_canvas` with `changesOnly: true` for small edits.
+Check warnings and deleted IDs.
 
-- Ack states are `seen`, `working`, and `addressed`. Resolving a mark is the human's call.
-- Every write, placement, fork, edge, canvas, and ack response carries `userFeedback[]`: marks left since
-  your last call, including drafts. Only an explicit Send starts a review. `list_marks` with `status: "open"` shows what is still waiting; pass
-  `nextSeq` back as `since`.
+- Ack states are `seen`, `working`, and `addressed`. Only the human resolves marks.
+- Write responses include `userFeedback[]` for new marks, including drafts. Only an explicit Send starts
+  a review. Use `list_marks` with `status: "open"` for pending marks. Pass `nextSeq` back as `since`.
 - `settle_board` marks a board done once its marks are answered and the human has what they asked for.
 
 ## Trust boundary

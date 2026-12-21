@@ -1374,6 +1374,55 @@
             "main"
           ]
         },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "allOf": [
+              {
+                "minLength": 1
+              },
+              {
+                "maxLength": 128
+              }
+            ]
+          },
+          "maxItems": 2200,
+          "description": "Only these shape and frame ids."
+        },
+        "bounds": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ],
+          "additionalProperties": false,
+          "description": "Filter shapes and frames by intersecting unrotated world bounds {x,y,w,h}."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "Cap shapes. moreShapes counts omitted matches. Marks, edges and primitives are unaffected."
+        },
         "cardId": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
@@ -1409,6 +1458,10 @@
           "examples": [
             "main"
           ]
+        },
+        "changesOnly": {
+          "type": "boolean",
+          "description": "Prefer true on large boards. Return only changed ink and frames, deletedShapeIds, deletedFrameIds, seq, userFeedback and any warnings."
         },
         "upsertShapes": {
           "type": "array",

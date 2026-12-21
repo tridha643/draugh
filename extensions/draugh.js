@@ -322,6 +322,7 @@ const TOOLS = [
       "Use draugh_mutate_canvas for an editable diagram or a spatial relationship between cards. A named frame can stand alone. Use the shape label for centered text. Bind both ends of arrows at their actual port coordinates to keep bends in place.",
     ],
     properties: {
+      changesOnly: boolean("Return only changed shapes and frames, deleted IDs, feedback and any warnings."),
       upsertShapes: list(
         "Shapes to create or replace by id. rect/diamond/ellipse/line/arrow span (x1, y1) to (x2, y2); text sits at (x, y).",
       ),
@@ -340,12 +341,21 @@ const TOOLS = [
       "Read everything drawn on the board, laid out spatially: marks and sticky notes with any picked DOM element, lineage edges, canvas shapes with bounds, frames with the cards inside them, and agent primitives.",
     promptSnippet: "Read every Draugh mark, edge, canvas shape, and frame with its position.",
     properties: {
+      ids: list("Filter shapes and frames by id.", { type: "string" }),
+      bounds: object("Filter shapes and frames by unrotated world bounds {x,y,w,h}."),
+      limit: number("Cap returned shapes. moreShapes counts omitted matches."),
       cardId: string("Only what is attached to, bound to, or around this card."),
       includeResolved: boolean("Also return resolved marks."),
     },
-    request: ({ cardId, includeResolved }) => ({
+    request: ({ cardId, includeResolved, ids, bounds, limit }) => ({
       path: "/v1/annotations",
-      query: { cardId, includeResolved: includeResolved ? 1 : undefined },
+      query: {
+        cardId,
+        includeResolved: includeResolved ? 1 : undefined,
+        ids: JSON.stringify(ids),
+        bounds: JSON.stringify(bounds),
+        limit,
+      },
     }),
   },
   {
