@@ -100,13 +100,15 @@ const createCanvasTables = async (tx: Sql) => {
 
 /** Upgrades legacy monolithic `draugh_boards.state` + `retries` rows into the per-record tables. */
 const migrateLegacyBoards = async (tx: Sql) => {
-  const legacy = await tx<{ board: string; state: string; retries: string }[]>`
-    select board, state, retries from draugh_boards where not normalized`;
-  for (const row of legacy) {
+  const legacy = await tx<{ board: string }[]>`select board from draugh_boards where not normalized`;
+  for (const { board: key } of legacy) {
+    const [row] = await tx<{ state: string; retries: string }[]>`
+      select state, retries from draugh_boards where board=${key} for update`;
+    if (!row) throw new Error("Missing Board during migration");
     const board = decodeBoardFile(row.state);
     const retries = decodeRetries(row.retries);
-    await writeBoardRecords(tx, row.board, board);
-    await writeIdempotencyEntries(tx, row.board, retries);
+    await writeBoardRecords(tx, key, board);
+    await writeIdempotencyEntries(tx, key, retries);
     await tx`
       update draugh_boards
       set palette=${board.palette},
@@ -116,7 +118,7 @@ const migrateLegacyBoards = async (tx: Sql) => {
           state='',
           retries='{}',
           normalized=true
-      where board=${row.board}`;
+      where board=${key}`;
   }
 };
 
@@ -126,9 +128,15 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
     await sql.begin(async (tx) => {
       await tx`select 'kyber.subscribe'::regproc, 'kyber.next'::regproc`;
       await tx`select pg_advisory_xact_lock(hashtext('draugh.schema.v1'))`;
-      for (const stmt of CORE_DDL) await tx.unsafe(stmt);
-      for (const stmt of NORMALIZED_DDL) await tx.unsafe(stmt);
-      await createCanvasTables(tx);
+      // The schema is installed atomically. Repeating ALTER TABLE on reconnect can
+      // deadlock with history readers that take the same table locks in reverse order.
+      const [schema] = await tx<[{ installed: boolean }]>`
+        select to_regclass('draugh_history_keyframes') is not null as installed`;
+      if (!schema.installed) {
+        for (const stmt of CORE_DDL) await tx.unsafe(stmt);
+        for (const stmt of NORMALIZED_DDL) await tx.unsafe(stmt);
+        await createCanvasTables(tx);
+      }
       await migrateLegacyBoards(tx);
     });
     return sql;

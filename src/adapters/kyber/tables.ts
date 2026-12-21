@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import type { Sql } from "postgres";
 import type {
   AgentPrimitive,
@@ -26,6 +27,10 @@ import {
 
 const BATCH_SIZE = 1000;
 
+// These keys accept arbitrary JSON strings, including NUL, which Postgres text cannot store.
+const textKey = (value: string) => JSON.stringify(value).slice(1, -1);
+const decodeKey = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
+
 const insertBatched = async (tx: Sql, table: string, rows: ReadonlyArray<Record<string, string | number | null>>) => {
   for (let i = 0; i < rows.length; i += BATCH_SIZE) {
     const chunk = rows.slice(i, i + BATCH_SIZE);
@@ -39,9 +44,9 @@ const markRowOf = (key: string, mark: MarkRecord) => {
     board: key,
     id: mark.id,
     author: mark.author,
-    idempotency_key: mark.idempotencyKey ?? null,
+    idempotency_key: mark.idempotencyKey === undefined ? null : textKey(mark.idempotencyKey),
     target_kind: ref?.kind ?? null,
-    target_id: ref?.id ?? null,
+    target_id: ref ? textKey(ref.id) : null,
     submitted_at: mark.submittedAt ?? null,
     data: JSON.stringify(mark),
   };
@@ -85,19 +90,29 @@ export const writeBoardRecords = async (tx: Sql, key: string, board: BoardFile) 
   await insertBatched(
     tx,
     "draugh_canvas_shapes",
-    (board.canvasShapes ?? []).map((shape, ord) => ({ board: key, id: shape.id, ord, data: JSON.stringify(shape) })),
+    (board.canvasShapes ?? []).map((shape, ord) => ({
+      board: key,
+      id: textKey(shape.id),
+      ord,
+      data: JSON.stringify(shape),
+    })),
   );
   await insertBatched(
     tx,
     "draugh_canvas_frames",
-    (board.canvasFrames ?? []).map((frame, ord) => ({ board: key, id: frame.id, ord, data: JSON.stringify(frame) })),
+    (board.canvasFrames ?? []).map((frame, ord) => ({
+      board: key,
+      id: textKey(frame.id),
+      ord,
+      data: JSON.stringify(frame),
+    })),
   );
   await insertBatched(
     tx,
     "draugh_agent_primitives",
     (board.agentPrimitives ?? []).map((primitive, ord) => ({
       board: key,
-      id: primitive.id,
+      id: textKey(primitive.id),
       ord,
       data: JSON.stringify(primitive),
     })),
@@ -114,7 +129,7 @@ export const writeIdempotencyEntries = async (tx: Sql, key: string, retries: Ide
       {
         board: key,
         author: slot.slice(0, sep),
-        key: slot.slice(sep + 1),
+        key: textKey(slot.slice(sep + 1)),
         fingerprint: entry.fingerprint,
         sha: entry.sha,
         card: JSON.stringify(entry.card),
@@ -135,16 +150,16 @@ export interface LoadedBoard {
 }
 
 const assembleBoardStateSql = (db: Sql) => db`
-  '{"seq":' || b.seq ||
-  ',"palette":' || to_json(b.palette)::text ||
-  ',"markCounter":' || b.mark_counter ||
-  ',"cards":[' || coalesce((select string_agg(data, ',' order by ord) from draugh_cards where board = b.board), '') ||
-  '],"edges":[' || coalesce((select string_agg(data, ',' order by ord) from draugh_edges where board = b.board), '') ||
-  '],"marks":[' || coalesce((select string_agg(data, ',' order by ord) from draugh_marks where board = b.board), '') ||
-  '],"canvasShapes":[' || coalesce((select string_agg(data, ',' order by ord) from draugh_canvas_shapes where board = b.board), '') ||
-  '],"canvasFrames":[' || coalesce((select string_agg(data, ',' order by ord) from draugh_canvas_frames where board = b.board), '') ||
-  '],"agentPrimitives":[' || coalesce((select string_agg(data, ',' order by ord) from draugh_agent_primitives where board = b.board), '') ||
-  ']}'`;
+  concat('{"seq":', b.seq,
+  ',"palette":', to_json(b.palette)::text,
+  ',"markCounter":', b.mark_counter,
+  ',"cards":[', coalesce((select string_agg(data, ',' order by ord) from draugh_cards where board = b.board), ''),
+  '],"edges":[', coalesce((select string_agg(data, ',' order by ord) from draugh_edges where board = b.board), ''),
+  '],"marks":[', coalesce((select string_agg(data, ',' order by ord) from draugh_marks where board = b.board), ''),
+  '],"canvasShapes":[', coalesce((select string_agg(data, ',' order by ord) from draugh_canvas_shapes where board = b.board), ''),
+  '],"canvasFrames":[', coalesce((select string_agg(data, ',' order by ord) from draugh_canvas_frames where board = b.board), ''),
+  '],"agentPrimitives":[', coalesce((select string_agg(data, ',' order by ord) from draugh_agent_primitives where board = b.board), ''),
+  ']}')`;
 
 /**
  * Reads the entire board state in one MVCC snapshot (lock-free outside a transaction).
@@ -360,7 +375,7 @@ export const findMarkRetry = async (
   if (idempotencyKey === undefined) return null;
   const [row] = await tx<{ data: string }[]>`
     select data from draugh_marks
-    where board=${key} and author=${author} and idempotency_key=${idempotencyKey}
+    where board=${key} and author=${author} and idempotency_key=${textKey(idempotencyKey)}
     order by ord limit 1`;
   return row ? decodeMarkRecord(row.data) : null;
 };
@@ -415,7 +430,7 @@ export const detachMarkTargets = async (
 ): Promise<ReadonlyArray<MarkRecord>> => {
   if (targets.length === 0) return [];
   const kinds = targets.map((t) => t.kind);
-  const ids = targets.map((t) => t.id);
+  const ids = targets.map((t) => textKey(t.id));
   const rows = await tx<{ data: string }[]>`
     select data from draugh_marks
     where board=${key}
@@ -453,7 +468,7 @@ export const findIdempotencyEntry = async (
 ): Promise<IdempotencyRecord | null> => {
   const [row] = await tx<{ fingerprint: string; card: string }[]>`
     select fingerprint, card from draugh_idempotency
-    where board=${key} and author=${author} and key=${idempotencyKey}`;
+    where board=${key} and author=${author} and key=${textKey(idempotencyKey)}`;
   return row ? { fingerprint: row.fingerprint, card: decodeStoredCard(row.card) } : null;
 };
 
@@ -466,7 +481,7 @@ export const saveIdempotencyEntry = async (
 ) => {
   await tx`
     insert into draugh_idempotency(board, author, key, fingerprint, sha, card)
-    values (${key}, ${author}, ${idempotencyKey}, ${entry.fingerprint}, ${entry.sha}, ${JSON.stringify(entry.card)})
+    values (${key}, ${author}, ${textKey(idempotencyKey)}, ${entry.fingerprint}, ${entry.sha}, ${JSON.stringify(entry.card)})
     on conflict (board, author, key) do update set
       ordinal = default,
       fingerprint = excluded.fingerprint,
@@ -493,7 +508,10 @@ interface RawCollectionRow {
 }
 
 const readCollectionRows = async (tx: Sql, table: CanvasTable, key: string): Promise<ReadonlyArray<RawCollectionRow>> =>
-  tx<RawCollectionRow[]>`select id, ord, data from ${tx(table)} where board=${key} order by ord`;
+  (await tx<RawCollectionRow[]>`select id, ord, data from ${tx(table)} where board=${key} order by ord`).map((row) => ({
+    ...row,
+    id: decodeKey(`"${row.id}"`),
+  }));
 
 const sameIds = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean =>
   a.length === b.length && a.every((id, index) => id === b[index]);
@@ -551,7 +569,7 @@ const computeRowChanges = <T extends { readonly id: string }>(
     const targetOrd = reordered ? index : (prior?.ord ?? ++maxOrd);
     if (prior === undefined || prior.data !== data) {
       upsertItems.push(item);
-      upsertRows.push({ board: key, id: item.id, ord: targetOrd, data });
+      upsertRows.push({ board: key, id: textKey(item.id), ord: targetOrd, data });
     } else if (reordered && prior.ord !== index) {
       reorderIds.push(item.id);
       reorderOrds.push(index);
@@ -589,7 +607,7 @@ const applyCollectionSync = async <T extends { readonly id: string }>(
   const before = await readCollectionRows(tx, table, key);
   const plan = planCollectionSync(key, before, after);
   if (plan.removed.length > 0) {
-    await tx`delete from ${tx(table)} where board=${key} and id = any(${tx.array([...plan.removed])}::text[])`;
+    await tx`delete from ${tx(table)} where board=${key} and id = any(${tx.array(plan.removed.map(textKey))}::text[])`;
   }
   for (let i = 0; i < plan.upsertRows.length; i += BATCH_SIZE) {
     const chunk = plan.upsertRows.slice(i, i + BATCH_SIZE);
@@ -602,7 +620,7 @@ const applyCollectionSync = async <T extends { readonly id: string }>(
   if (plan.reorderIds.length > 0) {
     await tx`
       update ${tx(table)} as t set ord = u.ord
-      from unnest(${tx.array([...plan.reorderIds])}::text[], ${tx.array([...plan.reorderOrds])}::int[]) as u(id, ord)
+      from unnest(${tx.array(plan.reorderIds.map(textKey))}::text[], ${tx.array([...plan.reorderOrds])}::int[]) as u(id, ord)
       where t.board=${key} and t.id = u.id`;
   }
   return { delta: plan.delta, removed: plan.removed };

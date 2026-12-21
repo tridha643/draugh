@@ -429,6 +429,16 @@ it("maintains draugh_boards.trace_hash and covering indexes on draugh_history", 
     expect(names).toContain("draugh_history_keyframes");
   }));
 
+it("reconnects while a history reader holds its table lock", async () => {
+  const url = new URL(process.env["DRAUGH_TEST_DATABASE_URL"] ?? "");
+  url.searchParams.set("lock_timeout", "1000");
+  await sql.begin(async (tx) => {
+    await tx`select 1 from draugh_history limit 1`;
+    const db = await connectDatabase(url.toString());
+    await db.end();
+  });
+});
+
 it("upgrades legacy monolithic draugh_boards rows into normalized tables and preserves retries and history", () =>
   withTempBoard(async (dir) => {
     const key = boardKey(dir);

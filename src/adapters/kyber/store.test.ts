@@ -155,6 +155,33 @@ describe("adapters/kyber/store", () => {
       );
       expect(missing).toMatchObject({ _tag: "ConflictError", currentBaseVersion: null });
     }));
+  it("round trips NUL and an escaped lookalike as distinct retry keys and canvas ids", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const key = "a\u0000b";
+      const other = "a\\u0000b";
+      const write = input({ idempotencyKey: key });
+      const first = await run(store.commitCard(write));
+      const second = await run(
+        store.commitCard(input({ baseVersion: first.baseVersion, content: "next", idempotencyKey: other })),
+      );
+      expect(second.rev).toBe(2);
+      expect(await run(store.commitCard(write))).toEqual(first);
+      const shape = { id: key, kind: "text" as const, seed: 1, x: 5, y: 6, text: "hi", size: 16 };
+      await run(store.setHumanCanvas([shape, { ...shape, id: other }], [], human));
+      const mark = {
+        ...markDraft("m1"),
+        idempotencyKey: key,
+        target: { ...markDraft("m1").target, cardId: null, ref: { kind: "shape" as const, id: key } },
+      };
+      await run(store.createMark(mark));
+      expect((await run(store.createMark(mark))).replayed).toBe(true);
+      await run(store.setHumanCanvas([{ ...shape, id: other }], [], human));
+      const snapshot = await run((await open(dir)).snapshot());
+      expect(snapshot.canvasShapes).toEqual([{ ...shape, id: other }]);
+      expect(snapshot.marks[0]?.target.ref).toBeUndefined();
+    }));
+
   it("replays a repeated idempotency key and rejects the same key with a different payload", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
