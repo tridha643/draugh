@@ -20,6 +20,7 @@ import {
   type MarkTargetRef,
   type Point,
 } from "../domain/board.ts";
+import type { Bounds } from "../domain/canvas.ts";
 import { markDigest } from "../domain/events.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { sceneHasTarget } from "../domain/mark-targets.ts";
@@ -363,15 +364,18 @@ export const resolveMark = Effect.fn(function* (id: MarkId, caller: Caller) {
   );
 });
 
+export const getCanvasShot = Effect.fn(function* (bounds: Bounds, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const board = yield* (yield* BoardStore).snapshot();
+  return yield* (yield* CaptureService).renderCanvas(board, bounds);
+});
+
 export const getMarkCropPng = Effect.fn(function* (id: MarkId) {
-  const store = yield* BoardStore;
-  const mark = yield* store.getMark(id);
-  if (mark === null) return null;
-  const cardId = mark.target.cardId;
-  const card = cardId === null ? null : yield* store.getCard(cardId);
-  const { palette } = yield* store.snapshot();
+  const board = yield* (yield* BoardStore).snapshot();
+  const mark = board.marks.find((item) => item.id === id);
+  if (mark === undefined) return null;
   const capture = yield* CaptureService;
-  return yield* capture.renderMarkCrop(mark, card, palette);
+  return yield* capture.renderMarkCrop(mark, board);
 });
 
 const isSubmittableHumanMark = (mark: MarkRecord): boolean =>

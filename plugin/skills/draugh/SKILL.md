@@ -66,12 +66,11 @@ Every card write creates a Postgres revision guarded by `baseVersion`.
 - Give work that needs its own review a linked native card with `edges`. Put the decision and
   next action on the parent. Give siblings distinct titles that make sense in any order.
   Aim for six or fewer cards. Use `create_board` for a separate topic.
-- Revise a card in place; history keeps the old version. Use `fork_card` when the human should compare a
-  variant side by side.
+- Revise in place. History keeps old versions. Use `fork_card` for side-by-side comparisons.
 - Lineage edges form a tree: each card has at most one parent. `connect_cards` rejects a second parent
   or a cycle with a 400.
-- `mutate_canvas` draws editable shapes, bound arrows, labels, and arrow-key-navigable layer frames
-  (`upsertFrames`). `place_card` moves or resizes a card without editing its body.
+- `mutate_canvas` edits shapes, bound arrows, labels and frames (`upsertFrames`). `place_card` moves or resizes cards.
+- Check layout with `get_canvas_shot` and world `bounds` {x, y, w, h}. It returns a PNG and pixel mapping.
 - Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`.
   For `connect_cards`, use `style: "flow"`. Use `smooth` to stop.
 

@@ -128,16 +128,16 @@ describe("test/fakes", () => {
       return [
         yield* svc.status(),
         yield* svc.renderCard(card, "night"),
-        yield* svc.renderMarkCrop(makeMark("m1"), null, "black"),
+        yield* svc.renderMarkCrop(makeMark("m1"), yield* makeFakeBoardStore({ palette: "black" }).shape.snapshot()),
       ] as const;
     });
     const [status, png, crop] = await Effect.runPromise(Effect.provide(program, capture.layer));
     expect(status).toBe("ready");
     expect(png).toEqual(fakePng("card:hero:night"));
     expect(crop).toEqual(fakePng("mark:m1:floor:black"));
-    expect(await Effect.runPromise(capture.shape.renderMarkCrop(makeMark("m2"), card, "light"))).toEqual(
-      fakePng("mark:m2:hero:light"),
-    );
+    const board = await Effect.runPromise(makeFakeBoardStore({ cards: [card], palette: "light" }).shape.snapshot());
+    const mark = makeMark("m2", { target: { ...card.frame, cardId: card.id } });
+    expect(await Effect.runPromise(capture.shape.renderMarkCrop(mark, board))).toEqual(fakePng("mark:m2:hero:light"));
     capture.status = "offline";
     expect(capture.status).toBe("offline");
     expect(Exit.isFailure(await Effect.runPromiseExit(capture.shape.renderCard(card, "night")))).toBe(true);

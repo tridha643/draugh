@@ -582,7 +582,14 @@ export const makeFakeCapture = (
   const shape: CaptureServiceShape = {
     status: () => Effect.sync(() => state.status),
     renderCard: (card, palette) => render(`card:${card.id}:${palette}`),
-    renderMarkCrop: (mark, card, palette) => render(`mark:${mark.id}:${card?.id ?? "floor"}:${palette}`),
+    renderCanvas: (board, bounds) =>
+      render(`canvas:${board.seq}:${board.palette}:${bounds.x},${bounds.y}`).pipe(
+        Effect.map((png) => ({ png, width: bounds.w, height: bounds.h, pixelsPerUnit: 1 })),
+      ),
+    renderMarkCrop: (mark, board) => {
+      const card = board.cards.find((item) => item.id === mark.target.cardId);
+      return render(`mark:${mark.id}:${card?.id ?? "floor"}:${board.palette}`);
+    },
     captureXPost: (id) =>
       Effect.sync(() => {
         xShots.push(id);

@@ -810,6 +810,61 @@
     }
   },
   {
+    "name": "get_canvas_shot",
+    "title": "Get canvas shot",
+    "description": "Inspect a world-space rectangle as a PNG of shapes, frames and labeled card outlines. Card bodies are omitted. Returns pixel dimensions and a mapping from the top left to world coordinates.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Omit for the session board. Set a board ID from list_projects for this call only.",
+          "examples": [
+            "main"
+          ]
+        },
+        "bounds": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "bounds"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Get canvas shot",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "ack_mark",
     "title": "Acknowledge mark",
     "description": "Record seen, working or addressed on a human mark. Include an optional reply or commit SHA. Acknowledging leaves the mark open for the human to resolve. Returns the updated mark and userFeedback[].",

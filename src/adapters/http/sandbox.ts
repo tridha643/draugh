@@ -609,13 +609,13 @@ const BODY_RENDERERS: ReadonlyMap<CardKind, BodyRenderer> = new Map<CardKind, Bo
   ["trace", (card, mainOrigin) => renderTraceCard(card.content, mainOrigin)],
 ]);
 
-const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<string> =>
+export const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<string> =>
   BODY_RENDERERS.get(card.kind)?.(card, mainOrigin) ?? `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
 
-const richHead = (kind: CardKind): string => HEAD_BY_KIND.get(kind) ?? "";
+export const richHead = (kind: CardKind): string => HEAD_BY_KIND.get(kind) ?? "";
 
 /** Built-in Sideshow kit plus any requested opt-in kits, injected for HTML cards only. */
-const htmlKitHead = (card: SandboxCard): string => {
+export const htmlKitHead = (card: SandboxCard): string => {
   if (card.kind !== "html") return "";
   const kit = kitAssets(card.kits);
   const optInCss = kit.css === "" ? "" : `<style id="desk-kits">${kit.css}</style>`;

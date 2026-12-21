@@ -9,6 +9,7 @@ import {
   CanvasDrawRequest,
   CardHistoryQuery,
   ConnectCardsRequest,
+  FocusBounds,
   FocusViewportRequest,
   ForkCardRequest,
   IngestXRequest,
@@ -25,6 +26,7 @@ import {
   UpdateMarkRequest,
   type ApiErrorCode,
   type Caller,
+  type CanvasShot,
   type CardRevision,
   type DeskApiHandlers,
   type WebhookView,
@@ -131,6 +133,7 @@ type StructuredResult =
   | CardHistoryResult
   | IngestXResponse
   | MarkPage
+  | CanvasShotResult
   | MarkCropResult
   | MarkSummaryView
   | AckMarkResponse
@@ -628,6 +631,30 @@ const getMarkCropTool = defineBoardTool({
     };
     const image: ToolImage = { data: Buffer.from(png).toString("base64"), mimeType: "image/png" };
     return { text: JSON.stringify(structured), structured, image };
+  },
+});
+
+interface CanvasShotResult extends Omit<CanvasShot, "png"> {
+  readonly bounds: typeof FocusBounds.Type;
+  readonly pixelToWorld: string;
+}
+
+const getCanvasShotTool = defineBoardTool({
+  name: "get_canvas_shot",
+  title: "Get canvas shot",
+  description:
+    "Inspect a world-space rectangle as a PNG of shapes, frames and labeled card outlines. Card bodies are omitted. Returns pixel dimensions and a mapping from the top left to world coordinates.",
+  hints: READ_ONLY,
+  scope: "read",
+  input: Schema.Struct({ boardId: OptionalBoardId, bounds: FocusBounds }),
+  run: async ({ bounds }, h, caller) => {
+    const { png, ...size } = await h.getCanvasShot(bounds, caller);
+    const structured = {
+      bounds,
+      ...size,
+      pixelToWorld: "x = bounds.x + px / pixelsPerUnit, y = bounds.y + py / pixelsPerUnit",
+    };
+    return { ...jsonResult(structured), image: { data: Buffer.from(png).toString("base64"), mimeType: "image/png" } };
   },
 });
 
@@ -1220,6 +1247,7 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   listMarksTool,
   waitForFeedbackTool,
   getMarkCropTool,
+  getCanvasShotTool,
   ackMarkTool,
   createNoteTool,
   updateNoteTool,

@@ -12,6 +12,7 @@ import {
   type CardRecord,
   type MarkRecord,
 } from "../../domain/board.ts";
+import { makeFakeBoardStore } from "../../../test/fakes.ts";
 import type { CaptureServiceShape } from "../../ports/capture.ts";
 import {
   cardMarkup,
@@ -21,7 +22,7 @@ import {
   isAllowedCaptureUrl,
   launchPlaywright,
   makeCaptureService,
-  markCropMarkup,
+  markCropJob,
   markOverlaySvg,
   type CaptureBrowser,
   type CaptureRoute,
@@ -48,6 +49,8 @@ const card = (overrides: Partial<CardRecord> = {}): CardRecord => ({
   updatedAt: "2026-01-15T10:00:00.000Z",
   ...overrides,
 });
+
+const board = (cards: CardRecord[] = []) => run(makeFakeBoardStore({ cards, palette: "black" }).shape.snapshot());
 
 const mark: MarkRecord = {
   id: Schema.decodeSync(MarkId)("m1"),
@@ -143,11 +146,11 @@ describe("adapters/chromium/capture", () => {
       return gate.renderer;
     };
     const capture = await run(makeCaptureService({ launch }));
-    const error = await run(Effect.flip(capture.renderMarkCrop(mark, null, "black")));
+    const error = await run(Effect.flip(capture.renderMarkCrop(mark, await board())));
     expect(error).toMatchObject({ _tag: "UnavailableError", message: "chromium capture is offline" });
     expect(await run(capture.status())).toBe("offline");
 
-    const fiber = Effect.runFork(capture.renderMarkCrop(mark, card(), "black"));
+    const fiber = Effect.runFork(capture.renderMarkCrop(mark, await board([card()])));
     await gate.started(1);
     gate.release();
     expect(decode(await run(Fiber.join(fiber)))).toBe("png:148x88");
@@ -181,18 +184,18 @@ describe("adapters/chromium/capture", () => {
     expect(await run(capture.status())).toBe("ready");
   });
 
-  it("injects palette tokens, Sideshow kit, and #arrow defs into HTML cards and escapes non-HTML cards", () => {
-    const light = cardMarkup(card(), "light");
+  it("injects palette tokens, Sideshow kit, and #arrow defs into HTML cards and renders rich cards", async () => {
+    const light = await cardMarkup(card(), "light");
     expect(light).toContain('<head><style id="desk-palette">:root{');
     expect(light).toContain("--desk-ground:var(--ground-light)");
     expect(light).toContain('<style id="desk-kit">');
     expect(light).not.toContain('id="desk-kits"');
     expect(light).not.toContain("<script>");
     expect(light).toContain('id="arrow"');
-    const issuesOnly = cardMarkup(card({ kits: ["issues"] }), "black");
+    const issuesOnly = await cardMarkup(card({ kits: ["issues"] }), "black");
     expect(issuesOnly).toContain('<style id="desk-kits">');
     expect(issuesOnly).not.toContain("<script>");
-    const peach = cardMarkup(card({ kits: ["issues", "slides"] }), "peach");
+    const peach = await cardMarkup(card({ kits: ["issues", "slides"] }), "peach");
     expect(peach).toContain("--desk-ground:var(--ground-peach)");
     expect(peach).toContain("--color-background-primary:var(--ground-peach)");
     expect(peach).toContain('<style id="desk-kits">');
@@ -200,19 +203,23 @@ describe("adapters/chromium/capture", () => {
     expect(markOverlaySvg(mark, "peach", cropBoxOf(mark.target))).toContain('stroke="#d62839"');
     expect(markOverlaySvg(mark, "black", cropBoxOf(mark.target))).toContain('stroke="#f43f5e"');
     expect(
-      cardMarkup(card({ content: '<html><head></head><body class="x"><main>hi</main></body></html>' }), "night"),
+      await cardMarkup(card({ content: '<html><head></head><body class="x"><main>hi</main></body></html>' }), "night"),
     ).toContain('<body class="x"><svg');
-    expect(cardMarkup(card({ content: "<head><title>x</title></head>" }), "night")).toContain('<style id="desk-kit">');
-    expect(cardMarkup(card({ content: "<main>bare</main>" }), "night")).toMatch(
+    expect(await cardMarkup(card({ content: "<head><title>x</title></head>" }), "night")).toContain(
+      '<style id="desk-kit">',
+    );
+    expect(await cardMarkup(card({ content: "<main>bare</main>" }), "night")).toMatch(
       /^<style id="desk-palette">.*<\/style><style id="desk-kit">.*<\/style><svg .*<\/svg><main>bare<\/main>$/s,
     );
-    const md = cardMarkup(card({ kind: "md", content: "# <script>x</script> & 'q'" }), "black");
-    expect(md).toContain("# &lt;script&gt;x&lt;/script&gt; &amp; &#39;q&#39;");
+    const md = await cardMarkup(card({ kind: "md", content: "# <script>x</script> & 'q'" }), "black");
+    expect(md).toContain('<article class="desk-md"><h1');
+    expect(md).toContain('<style id="desk-rich">');
+    expect(md).not.toContain("<script>x");
     expect(md).not.toContain("<script>");
     expect(md).not.toContain('id="desk-kit"');
     expect(md).not.toContain("desk-trace");
     const steps = [{ kind: "tool", title: "Bash <ls>", status: "ok" }];
-    const trace = cardMarkup(
+    const trace = await cardMarkup(
       card({ kind: "trace", content: JSON.stringify({ steps, assetUrl: "/a/t.json" }) }),
       "black",
     );
@@ -225,7 +232,7 @@ describe("adapters/chromium/capture", () => {
     expect(trace).not.toContain("<pre");
   });
 
-  it("composites crimson strokes and shapes over the target card in crop space", () => {
+  it("composites crimson strokes and shapes over the target card in crop space", async () => {
     const box = cropBoxOf(mark.target);
     expect(box).toEqual({ cardId: "welcome", x: 126, y: 226, w: 148, h: 88 });
     expect(cropBoxOf({ cardId: null, x: 0, y: 0, w: 0, h: 0 })).toMatchObject({ w: 49, h: 49 });
@@ -239,11 +246,11 @@ describe("adapters/chromium/capture", () => {
     expect(svg).toContain('<line x1="150" y1="250" x2="160" y2="250"/>');
     expect(svg).toContain('marker-end="url(#desk-arrow)"');
 
-    const crop = markCropMarkup(mark, card(), "night");
+    const { html: crop } = await markCropJob(mark, await board([card()]));
     expect(crop).toContain('style="left:-26px;top:-26px;width:320.5px;height:240px"');
     expect(crop).toContain('sandbox="allow-scripts" srcdoc="&lt;!doctype html&gt;');
     expect(crop).toContain('stroke="#f43f5e"');
-    expect(markCropMarkup(mark, null, "night")).not.toContain("<iframe");
+    expect((await markCropJob(mark, await board())).html).not.toContain("<iframe");
   });
 
   it("blocks external, private-IP, metadata, and file URLs while allowing local Draugh origins and inline data", async () => {
@@ -288,16 +295,19 @@ describe("adapters/chromium/capture", () => {
     expect(patterns).toEqual(["**/*"]);
     const fire = async (url: string): Promise<void> => {
       await handler?.({
-        request: () => ({ url: () => url }),
+        request: () => ({ url: () => url, resourceType: () => "image" }),
+        fulfill: async () => void actions.push(["fulfill", url]),
         continue: async () => void actions.push(["continue", url]),
         abort: async (code) => void actions.push([`abort:${code ?? ""}`, url]),
       });
     };
+    await fire("data:image/png;base64,AA==");
     await fire("http://127.0.0.1:4242/a/ok.png");
     await fire("http://169.254.169.254/latest/meta-data/");
     await fire("https://evil.example/tracker.gif");
     expect(actions).toEqual([
-      ["continue", "http://127.0.0.1:4242/a/ok.png"],
+      ["continue", "data:image/png;base64,AA=="],
+      ["abort:blockedbyclient", "http://127.0.0.1:4242/a/ok.png"],
       ["abort:blockedbyclient", "http://169.254.169.254/latest/meta-data/"],
       ["abort:blockedbyclient", "https://evil.example/tracker.gif"],
     ]);
@@ -318,7 +328,8 @@ describe("adapters/chromium/capture", () => {
     let holdOnSetContent = false;
 
     const browser: CaptureBrowser = {
-      newContext: async ({ viewport, deviceScaleFactor }) => {
+      newContext: async ({ viewport, deviceScaleFactor, ...isolation }) => {
+        expect(isolation).toEqual({ offline: true, serviceWorkers: "block", acceptDownloads: false });
         const id = ++contextSeq;
         events.push(`newContext:${id}:${viewport.width}x${viewport.height}@${deviceScaleFactor}`);
         return {
@@ -326,7 +337,8 @@ describe("adapters/chromium/capture", () => {
             route: async (pattern, handler) => {
               events.push(`route:${id}:${pattern}`);
               await handler({
-                request: () => ({ url: () => "http://169.254.169.254/" }),
+                request: () => ({ url: () => "http://169.254.169.254/", resourceType: () => "image" }),
+                fulfill: async () => void events.push(`fulfill:${id}`),
                 continue: async () => void events.push(`continue:${id}`),
                 abort: async (code) => void events.push(`abort:${id}:${code}`),
               });
