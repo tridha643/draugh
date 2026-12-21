@@ -162,11 +162,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       const world = worldRef.current;
       if (world) {
         world.style.transform = cameraTransform(nextCamera);
-        const previousZ = lastWrittenZRef.current;
-        const zoomStepRatio = Math.abs(
-          Math.log(Math.max(1e-4, nextCamera.z) / Math.max(1e-4, previousZ)),
-        );
-        if ((commitZoomVar && nextCamera.z !== previousZ) || zoomStepRatio > 0.18) {
+        if (commitZoomVar && nextCamera.z !== lastWrittenZRef.current) {
           world.style.setProperty("--z", String(nextCamera.z));
           lastWrittenZRef.current = nextCamera.z;
         }
@@ -187,8 +183,8 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
 
   /**
    * Zero-React-re-render camera fast path for pan & zoom:
-   * - Continuous gestures write `world.style.transform` only on rAF (deferring `--z` style recalcs to
-   *   settle or large zoom steps), then commit React state once after idle so hairline strokes & LOD stay crisp.
+   * - Continuous gestures write `world.style.transform` only on rAF (deferring inherited `--z` style
+   *   recalcs across `.world` until settle), then commit React state once after idle so hairline strokes & LOD stay crisp.
    * - Discrete actions (fit, keyboard/button zoom) update DOM and commit immediately.
    */
   const applyCamera = useCallback(
@@ -260,15 +256,24 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
   const motionFrameRef = useRef<number | null>(null);
   const motionLastRef = useRef<number | null>(null);
 
-  const stopCameraMotion = useCallback(() => {
+  const cancelCameraMotion = useCallback((): boolean => {
+    const active = motionRef.current !== null || motionFrameRef.current !== null;
     motionRef.current = null;
     motionLastRef.current = null;
     if (motionFrameRef.current !== null) {
       cancelAnimationFrame(motionFrameRef.current);
       motionFrameRef.current = null;
     }
+    return active;
   }, []);
-  useEffect(() => stopCameraMotion, [stopCameraMotion]);
+
+  const stopCameraMotion = useCallback(() => {
+    if (cancelCameraMotion()) {
+      // Interrupted in-flight motion ran in "hold" mode; schedule a settle so `--z` and React state catch up.
+      applyCamera(cameraRef.current, false);
+    }
+  }, [applyCamera, cancelCameraMotion]);
+  useEffect(() => () => { cancelCameraMotion(); }, [cancelCameraMotion]);
 
   const stepMotion = useCallback(
     (
@@ -316,7 +321,11 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       if (motionFrameRef.current !== null) return;
       const tick = (now: number): void => {
         const current = motionRef.current;
-        if (!current || gestureRef.current) {
+        if (!current) {
+          cancelCameraMotion();
+          return;
+        }
+        if (gestureRef.current) {
           stopCameraMotion();
           return;
         }
@@ -325,7 +334,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
         const { camera: next, next: rest, settled } = stepMotion(current, dtMs);
         applyCamera(next, settled ? true : "hold");
         if (settled) {
-          stopCameraMotion();
+          cancelCameraMotion();
           return;
         }
         motionRef.current = rest;
@@ -333,7 +342,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       };
       motionFrameRef.current = requestAnimationFrame(tick);
     },
-    [applyCamera, gestureRef, onCameraMovingChange, stepMotion, stopCameraMotion],
+    [applyCamera, cancelCameraMotion, gestureRef, onCameraMovingChange, stepMotion, stopCameraMotion],
   );
 
   /**
@@ -345,7 +354,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     (rawTarget: Camera, omega = GLIDE_OMEGA_KEY): void => {
       const target = snapCameraToDpr(rawTarget, window.devicePixelRatio || 1);
       if (prefersReducedMotion()) {
-        stopCameraMotion();
+        cancelCameraMotion();
         applyCamera(target, true);
         return;
       }
@@ -353,7 +362,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       const velocity = previous?.kind === "glide" ? previous.velocity : ZERO_GLIDE_VELOCITY;
       runCameraMotion({ kind: "glide", target, velocity, omega });
     },
-    [applyCamera, runCameraMotion, stopCameraMotion],
+    [applyCamera, cancelCameraMotion, runCameraMotion],
   );
 
   /** Where the camera is headed: an in-flight glide's target, else the live camera. Zoom steps compound from here. */
@@ -377,11 +386,11 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
         runCameraMotion({ kind: "zoom", spring });
         return;
       }
-      stopCameraMotion();
+      cancelCameraMotion();
       cameraRef.current = applyWheel(cameraRef.current, input);
       schedule();
     },
-    [runCameraMotion, stopCameraMotion],
+    [cancelCameraMotion, runCameraMotion],
   );
 
   const chromeInsetsRef = useRef<ViewportInsets>({});
@@ -483,10 +492,10 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
 
   const onMinimapCamera = useCallback(
     (nextCamera: Camera, commit: boolean) => {
-      stopCameraMotion();
+      cancelCameraMotion();
       applyCamera(nextCamera, commit || "hold");
     },
-    [applyCamera, stopCameraMotion],
+    [applyCamera, cancelCameraMotion],
   );
 
   const onZoomIn = useCallback(() => {
@@ -581,7 +590,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
 
     const onGesture = (phase: "start" | "change" | "end", scale: number, anchor: Point): void => {
       if (phase === "start") {
-        stopCameraMotion();
+        cancelCameraMotion();
         safariPinch = { start: cameraRef.current, anchor };
         return;
       }
@@ -691,7 +700,7 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
       window.removeEventListener("message", onFrameMessage);
       window.removeEventListener("resize", syncRect);
     };
-  }, [applyCamera, rootRef, stopCameraMotion, wheelCamera]);
+  }, [applyCamera, cancelCameraMotion, rootRef, wheelCamera]);
 
   return {
     camera,

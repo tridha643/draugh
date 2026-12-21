@@ -76,18 +76,22 @@ export function shiftSectionAnchor(anchor: SectionAnchor, dx: number, dy: number
   };
 }
 
-/** Deduplicated watch list for all shapes anchored to `cardId`. */
-export function watchListForCard(ink: readonly InkShape[], cardId: string): WatchedAnchor[] {
-  const seen = new Set<string>();
-  const out: WatchedAnchor[] = [];
-  for (const s of ink) {
-    if (s.cardId !== cardId || !s.sectionAnchor) continue;
-    const key = anchorKey(s.sectionAnchor);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ key, selector: s.sectionAnchor.selector, textSnippet: s.sectionAnchor.textSnippet ?? "" });
+/** Collect each card's distinct anchor selectors in drawing order, in one pass over the ink. */
+export function watchListsByCard(ink: readonly InkShape[]): Map<string, WatchedAnchor[]> {
+  const lists = new Map<string, WatchedAnchor[]>();
+  const seen = new Map<string, Set<string>>();
+  for (const { cardId, sectionAnchor } of ink) {
+    if (!cardId || !sectionAnchor) continue;
+    const key = anchorKey(sectionAnchor);
+    const keys = seen.get(cardId) ?? new Set<string>();
+    if (keys.has(key)) continue;
+    keys.add(key);
+    seen.set(cardId, keys);
+    const list = lists.get(cardId) ?? [];
+    list.push({ key, selector: sectionAnchor.selector, textSnippet: sectionAnchor.textSnippet ?? "" });
+    lists.set(cardId, list);
   }
-  return out;
+  return lists;
 }
 
 function rectsOverlap(a: Bounds, b: Bounds): boolean {

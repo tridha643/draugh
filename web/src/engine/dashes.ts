@@ -11,9 +11,10 @@ export function dashLength(length: number, width: number, closed: boolean): numb
 
 let measure: SVGPathElement | undefined;
 
-function pathLength(d: string): number {
-  if (typeof document === "undefined") return 0;
-  measure ??= document.createElementNS("http://www.w3.org/2000/svg", "path");
+export function pathLength(d: string | number): number {
+  if (typeof d === "number") return d;
+  if (typeof document === "undefined" || !d) return 0;
+  if (measure?.ownerDocument !== document) measure = document.createElementNS("http://www.w3.org/2000/svg", "path");
   measure.setAttribute("d", d);
   return measure.getTotalLength?.() ?? 0;
 }
@@ -25,7 +26,7 @@ export interface PathDashes {
 
 export function pathDashes(
   style: ArrowStyle | undefined,
-  d: string,
+  d: string | number,
   width: number,
   direction: "forward" | "reverse" | "closed" = "forward",
 ): PathDashes {

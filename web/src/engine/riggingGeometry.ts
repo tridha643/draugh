@@ -551,7 +551,7 @@ export function findTopInkAt<S extends RigShape>(
 /** Every card and shape whose (rotated) bounds touch the marquee. */
 export function selectInMarquee(
   cards: readonly RigItem[],
-  shapes: readonly RigShape[],
+  shapes: readonly { id: string; bounds: Bounds; clip: Bounds | undefined }[],
   marquee: Bounds,
 ): { readonly cardIds: string[]; readonly inkIds: string[] } {
   const cardIds: string[] = [];
@@ -560,7 +560,9 @@ export function selectInMarquee(
     if (intersects(card.frame, marquee)) cardIds.push(card.id);
   }
   for (const shape of shapes) {
-    if (intersects(rotatedShapeBounds(shape), marquee)) inkIds.push(shape.id);
+    const { clip } = shape;
+    if (clip && (clip.w <= 0 || clip.h <= 0 || !intersects(clip, marquee))) continue;
+    if (intersects(shape.bounds, marquee)) inkIds.push(shape.id);
   }
   return { cardIds, inkIds };
 }

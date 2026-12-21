@@ -409,8 +409,8 @@ describe("sticky notes in multi-selection", () => {
   });
 
   it("hits notes a marquee touches and notes whose center a lasso encloses", () => {
-    expect(notesInRect(marks, frames, { x: 100, y: 30, w: 10, h: 10 })).toEqual(["m1", "m4"]);
-    expect(notesInRect(marks, frames, { x: -50, y: -50, w: 2000, h: 2000 })).toEqual(["m1", "local-2", "m4"]);
+    expect(notesInRect(openNoteBoxes(marks, frames), { x: 100, y: 30, w: 10, h: 10 })).toEqual(["m1", "m4"]);
+    expect(notesInRect(openNoteBoxes(marks, frames), { x: -50, y: -50, w: 2000, h: 2000 })).toEqual(["m1", "local-2", "m4"]);
     const around = [{ x: -10, y: -10 }, { x: 250, y: -10 }, { x: 250, y: 100 }, { x: -10, y: 100 }];
     expect(notesInLasso(marks, frames, around)).toEqual(["m1", "m4"]);
     expect(notesInLasso(marks, frames, around.slice(0, 2))).toEqual([]);
