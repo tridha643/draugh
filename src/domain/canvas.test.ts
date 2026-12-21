@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { cid } from "../../test/fakes.ts";
 import type { CanvasFrame, CanvasShape } from "./board.ts";
-import { followBindings, frameContents, freshId, shapeBounds, shapeSeed } from "./canvas.ts";
+import {
+  connectorWarnings,
+  touches,
+  followBindings,
+  frameContents,
+  freshId,
+  shapeBounds,
+  shapeSeed,
+} from "./canvas.ts";
 
 /** Rounds every number to 6 places so rotated geometry compares exactly. */
 const rounded = (value: unknown): unknown => {
@@ -268,4 +276,21 @@ it("tracks interior knots through rotated and translated bindings", () => {
     w: 1,
     h: 1,
   });
+});
+
+it("includes every boundary and excludes boxes beyond each edge", () => {
+  const b = { x: 10, y: 12, w: 3, h: 5 };
+  for (const x of [7, 13]) for (const y of [7, 17]) expect(touches(b, { ...b, x, y })).toBe(true);
+  for (const x of [6, 14]) expect(touches(b, { ...b, x })).toBe(false);
+  for (const y of [6, 18]) expect(touches(b, { ...b, y })).toBe(false);
+});
+
+it("ignores stale and single-ended bindings in connector diagnostics", () => {
+  const startBinding = { targetKind: "card", targetId: "a", anchor: "e" } as const;
+  const endBinding = { ...startBinding, targetId: "b" };
+  const link = rough("link", "arrow", [0, 0, 10, 10], { startBinding, endBinding });
+  const loose = rough("loose", "line", [0, 0, 10, 10], { startBinding });
+  for (const id of ["a", "b"]) {
+    expect(connectorWarnings({ cards: [card(id, 0, 0, 10, 10)], frames: [], ink: [] }, [link, loose])).toEqual([]);
+  }
 });

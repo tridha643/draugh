@@ -1093,16 +1093,22 @@ const resolveMark = async (ctx: AuthedCtx): Promise<void> => {
 
 const setPalette = jsonRoute(200, SetPaletteRequest, (req, ctx: AuthedCtx) => ctx.handlers.setPalette(req, ctx.caller));
 
+const AnnotationParams = Schema.Struct({
+  ...ReadAnnotationsQuery.fields,
+  ids: Schema.optionalKey(Schema.fromJsonString(ReadAnnotationsQuery.fields.ids)),
+  bounds: Schema.optionalKey(Schema.fromJsonString(ReadAnnotationsQuery.fields.bounds)),
+});
+
 const annotations = async ({ url, res, handlers, caller }: AuthedCtx): Promise<void> => {
   const record = {
-    ...queryRecord(url, ["cardId"]),
+    ...queryRecord(url, ["cardId", "ids", "bounds", "limit"]),
     ...(flag(url, "includeResolved") ? { includeResolved: true } : {}),
   };
   sendJsonRaw(
     res,
     200,
     annotationsBuf(
-      await handlers.readAnnotations(decodeOrThrow(ReadAnnotationsQuery, record, "annotations query"), caller),
+      await handlers.readAnnotations(decodeOrThrow(AnnotationParams, record, "annotations query"), caller),
     ),
   );
 };

@@ -534,6 +534,13 @@ describe("extensions/draugh HTTP wiring", () => {
 
     const all = jsonOf<{ shapes: ReadonlyArray<{ id: string }> }>(await run("read_annotations"));
     expect(all.shapes.map((shape) => shape.id)).toEqual(["sh-box"]);
+    const area = { x: 120, y: 60, w: 10, h: 10 };
+    const scopedShapes = (args: Record<string, unknown>) =>
+      run("read_annotations", args).then((r) => jsonOf<{ shapes: unknown[] }>(r).shapes);
+    expect(await scopedShapes({ ids: ["sh-box"], bounds: area, limit: 1 })).toHaveLength(1);
+    expect(await scopedShapes({ ids: [] })).toEqual([]);
+    expect(await scopedShapes({ bounds: { ...area, x: 121 } })).toEqual([]);
+    await expect(scopedShapes({ limit: -1 })).rejects.toThrow("bad_request");
     expect(await leaveMark(url, "a", "see the box")).toBe("m1");
     const scoped = jsonOf<{ marks: ReadonlyArray<{ id: string }> }>(
       await run("read_annotations", { cardId: "a", includeResolved: true }),

@@ -910,6 +910,13 @@ const readAnnotationsTool = defineBoardTool({
   scope: "read",
   input: Schema.Struct({
     boardId: OptionalBoardId,
+    ids: ReadAnnotationsQuery.fields.ids.annotate({ description: "Only these shape and frame ids." }),
+    bounds: ReadAnnotationsQuery.fields.bounds.annotate({
+      description: "Filter shapes and frames by intersecting unrotated world bounds {x,y,w,h}.",
+    }),
+    limit: ReadAnnotationsQuery.fields.limit.annotate({
+      description: "Cap shapes. moreShapes counts omitted matches. Marks, edges and primitives are unaffected.",
+    }),
     cardId: ReadAnnotationsQuery.fields.cardId.annotate({
       description: "Only marks on this card, edges touching it, shapes on or bound to it, and frames around it.",
     }),
@@ -930,6 +937,10 @@ const mutateCanvasTool = defineBoardTool({
   scope: "write",
   input: Schema.Struct({
     boardId: OptionalBoardId,
+    changesOnly: MutateCanvasRequest.fields.changesOnly.annotate({
+      description:
+        "Prefer true on large boards. Return only changed ink and frames, deletedShapeIds, deletedFrameIds, seq, userFeedback and any warnings.",
+    }),
     upsertShapes: MutateCanvasRequest.fields.upsertShapes.annotate({
       description: `Shapes to create or replace by id (omit id for a new sh-<n>). rect, diamond, ellipse, line, arrow and tldraw-style kinds (${GEO_KINDS.join(", ")}) span (x1, y1) to (x2, y2) and take an optional label; text sits at (x, y) baseline with size and optional fontFamily (${TEXT_FONT_FAMILIES.join(" | ")}, default excalidraw hand-drawn Excalifont); stroke is [x, y, pressure] points with size and optional highlighter. Use groupId to move together, parentId for frame containment, locked to prevent edits. Text and labels support richText runs, align, labelColor and autoSize. Outlines and connectors take strokeStyle (${STROKE_STYLES.join(" | ")}). Use flow for moving dashes on lines and arrows. Use fillStyle on closed shapes. Set arrowheadStart and arrowheadEnd independently. Use actual port coordinates for bound endpoints to keep bends in place. Lines and arrows take interior waypoints [{x,y}], spline (line | cubic), routing (straight | curved | elbow), curve {x, y} control point, and startBinding/endBinding {targetKind: card | shape | frame, targetId, anchor: n | ne | e | se | s | sw | w | nw}.`,
     }),

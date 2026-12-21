@@ -424,6 +424,82 @@ describe("adapters/mcp/tools canvas control", () => {
     expect(JSON.stringify(cleared.structured)).not.toContain("bend");
   });
 
+  it("reports only effective changes and flags a collapsed connector without dropping feedback", async () => {
+    const call = harness({ marks: [makeMark("m1", { author: humanCaller.instance, seq: 1 })] });
+    const a = { id: "left", kind: "rect", x1: 0, y1: 0, x2: 100, y2: 80 };
+    const b = { ...a, id: "right", x1: 200, x2: 300 };
+    const link = {
+      id: "link",
+      kind: "arrow",
+      x1: 100,
+      y1: 40,
+      x2: 200,
+      y2: 40,
+      startBinding: { targetKind: "shape", targetId: "left", anchor: "e" },
+      endBinding: { targetKind: "shape", targetId: "right", anchor: "w" },
+    };
+    const frame = { id: "group", name: "Group", x: -20, y: -20, w: 400, h: 200 };
+    const send = (args: object) => call("mutate_canvas", { changesOnly: true, ...args });
+    const created = await send({ upsertShapes: [a, b, link], upsertFrames: [frame] });
+    expect(created.structured).toMatchObject({
+      ink: [a, b, link],
+      frames: [frame],
+      seq: 2,
+      userFeedback: [{ id: "m1" }],
+    });
+    expect(created.structured).not.toHaveProperty("warnings");
+    const moved = await send({ patchShapes: [{ id: "right", dx: -100 }] });
+    expect(moved.structured).toMatchObject({
+      ink: [
+        { id: "right", x1: 100 },
+        { id: "link", x1: 100, x2: 100 },
+      ],
+      frames: [],
+      seq: 3,
+      userFeedback: [],
+      warnings: ["Connector link may be hidden. Leave a gap between left and right."],
+    });
+    expect((await send({ patchShapes: [{ id: "right", dx: 0 }] })).structured).toEqual({
+      ink: [],
+      frames: [],
+      deletedShapeIds: [],
+      deletedFrameIds: [],
+      seq: 4,
+      userFeedback: [],
+    });
+    const read = (args: object) => call("read_annotations", args);
+    expect((await read({ ids: ["left", "group"] })).structured).toMatchObject({
+      shapes: [a],
+      frames: [frame],
+      moreShapes: 0,
+    });
+    expect((await read({ bounds: { x: 101, y: 20, w: 1, h: 1 } })).structured).toMatchObject({
+      shapes: [{ id: "right" }],
+      frames: [frame],
+    });
+    expect((await read({ limit: 1 })).structured).toMatchObject({ shapes: [a], moreShapes: 2 });
+    expect((await read({ ids: ["right"], bounds: { x: 0, y: 10, w: 10, h: 10 } })).structured).toMatchObject({
+      shapes: [],
+      frames: [],
+    });
+    expect((await read({})).structured).not.toHaveProperty("moreShapes");
+    await expect(read({ limit: 0 })).rejects.toThrow("Invalid arguments");
+    await expect(read({ limit: 2001 })).rejects.toThrow("Invalid arguments");
+    const deleted = await send({ deleteShapeIds: ["left", "missing"], deleteFrameIds: ["group"] });
+    expect(deleted.structured).toMatchObject({
+      deletedShapeIds: ["left"],
+      deletedFrameIds: ["group"],
+      ink: [{ id: "link" }],
+    });
+    expect(deleted.structured).not.toHaveProperty("warnings");
+    expect((await call("mutate_canvas", { patchShapes: [{ id: "right", dx: 5 }] })).structured).toEqual({
+      ink: [expect.objectContaining({ id: "right", x1: 105 }), expect.objectContaining({ id: "link", x2: 105 })],
+      frames: [],
+      seq: 6,
+      userFeedback: [],
+    });
+  });
+
   it("read_annotations returns marks, shapes, and frames, optionally around one card", async () => {
     const reader: Caller = { kind: "agent", instance: iid("reader@vps-1"), scopes: new Set(["read"]) };
     const call = harness({

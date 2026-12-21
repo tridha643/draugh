@@ -214,6 +214,27 @@ export const followBindings = (scene: BindingScene): ReadonlyArray<CanvasShape> 
   return scene.ink.map((s) => (isBound(s) ? followLine(s, resolve) : s));
 };
 
+/** Include the boundary so a zero-length connector and a line on the edge both count. */
+export const touches = (a: Bounds, b: Bounds): boolean =>
+  a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
+
+/** Check the final positions, including endpoints that followed moved targets. */
+export const connectorWarnings = (scene: BindingScene, changed: ReadonlyArray<CanvasShape>): string[] => {
+  const resolve = sceneTargets(scene);
+  const warnings: string[] = [];
+  for (const s of changed) {
+    if (!isLine(s) || !s.startBinding || !s.endBinding) continue;
+    const a = resolve(s.startBinding);
+    const b = resolve(s.endBinding);
+    if (a && b && touches(a.bounds, b.bounds)) {
+      warnings.push(
+        `Connector ${s.id} may be hidden. Leave a gap between ${s.startBinding.targetId} and ${s.endBinding.targetId}.`,
+      );
+    }
+  }
+  return warnings;
+};
+
 const contains = (f: Bounds, p: Point): boolean => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h;
 
 /** Cards and shapes whose centers lie inside `frame`. */

@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Equal } from "effect";
 import type {
   AgentPrimitiveInput,
   CanvasChanges,
@@ -14,7 +14,7 @@ import { agentColorOf, type AgentPrimitive, type BoardState, type CardId } from 
 import { arrangeCanvas, freeOrphan, validateParents } from "./canvas-structure.ts";
 import type { Scene } from "../domain/placement.ts";
 import { growLabel } from "../domain/text-fonts.ts";
-import { followBindings } from "../domain/canvas.ts";
+import { connectorWarnings, followBindings, touches, type Bounds } from "../domain/canvas.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../domain/limits.ts";
 import {
   annotationsView,
@@ -168,23 +168,59 @@ export const editCanvas = Effect.fn(function* (board: Scene, req: MutateCanvasRe
   return { canvasShapes: followBindings({ cards: board.cards, frames, ink: sized }), canvasFrames: frames };
 });
 
+const differences = <T extends { readonly id: string }>(before: readonly T[], after: readonly T[]) => {
+  const prior = new Map(before.map((item) => [item.id, item]));
+  const changed = after.filter((item) => {
+    const previous = prior.get(item.id);
+    prior.delete(item.id);
+    return !Equal.equals(previous, item);
+  });
+  return { changed, deleted: [...prior.keys()] };
+};
+
+/** Compute the report under the same board lock as the edit. Only the full canvas goes to storage. */
+const canvasReport = (before: Scene, edit: Pick<Scene, "canvasShapes" | "canvasFrames">, req: MutateCanvasRequest) => {
+  const { canvasShapes: ink, canvasFrames: frames } = edit;
+  const shapes = differences(before.canvasShapes, ink);
+  const warnings = connectorWarnings({ cards: before.cards, ink, frames }, shapes.changed);
+  const notes = warnings.length ? { warnings } : {};
+  if (!req.changesOnly) return { ink, frames, ...notes };
+  const groups = differences(before.canvasFrames, frames);
+  return {
+    ink: shapes.changed,
+    frames: groups.changed,
+    deletedShapeIds: shapes.deleted,
+    deletedFrameIds: groups.deleted,
+    ...notes,
+  };
+};
+
 /** One atomic edit of the human canvas by any `write` caller. */
 export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, caller: Caller) {
   yield* requireScope(caller, "write");
-  const {
-    canvasShapes: ink,
-    canvasFrames: frames,
-    seq,
-  } = yield* commitCanvas((latest) => editCanvas(latest, req, caller), "canvas", caller);
-  const view: CanvasMutationView = { ink, frames, seq, userFeedback: yield* drainUserFeedback(caller) };
+  const { report, seq } = yield* commitCanvas(
+    (latest) =>
+      Effect.map(editCanvas(latest, req, caller), (edit) => ({ ...edit, report: canvasReport(latest, edit, req) })),
+    "canvas",
+    caller,
+  );
+  const view: CanvasMutationView = { ...report, seq, userFeedback: yield* drainUserFeedback(caller) };
   return view;
 });
 
-/** Every mark, edge, canvas shape, frame, and agent primitive on the board, optionally around one card. */
+/** Scope the cached annotation view without changing its per-card cache or its feedback. */
 export const readAnnotations = Effect.fn(function* (query: typeof ReadAnnotationsQuery.Type, caller: Caller) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
-  return annotationsView(yield* store.snapshot(), query);
+  const view = annotationsView(yield* store.snapshot(), query);
+  const { ids, bounds, limit } = query;
+  if (!ids && !bounds && limit === undefined) return view;
+  const selected = ids && new Set(ids);
+  const matches = (id: string, box: Bounds) => (!selected || selected.has(id)) && (!bounds || touches(bounds, box));
+  const shapes = view.shapes.filter((s) => matches(s.id, s.bounds));
+  const frames = view.frames.filter((f) => matches(f.id, f));
+  const page = shapes.slice(0, limit);
+  return { ...view, shapes: page, frames, moreShapes: shapes.length - page.length };
 });
 
 /** Ephemeral camera hint: fanned out to live browsers, never logged or counted in `seq`. */

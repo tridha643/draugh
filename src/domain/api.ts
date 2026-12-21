@@ -321,6 +321,11 @@ type SetCanvasRequest = typeof SetCanvasRequest.Type;
 
 /** `GET /v1/annotations` / `read_annotations`: everything drawn on the board, optionally around one card. */
 export const ReadAnnotationsQuery = Schema.Struct({
+  ids: Schema.optionalKey(CanvasItemIds),
+  bounds: Schema.optionalKey(FocusBounds),
+  limit: Schema.optionalKey(
+    Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: MAX_CANVAS_SHAPES }))),
+  ),
   cardId: Schema.optionalKey(CardId),
   includeResolved: Schema.optionalKey(Schema.Boolean),
 });
@@ -410,6 +415,7 @@ const capped = <S extends Schema.Top>(item: S, max: number) =>
  * patch, delete), then shapes; bound arrow endpoints then re-snap to their targets' ports.
  */
 export const MutateCanvasRequest = Schema.Struct({
+  changesOnly: Schema.optionalKey(Schema.Boolean),
   upsertShapes: capped(CanvasShapeInput, MAX_CANVAS_SHAPES),
   patchShapes: capped(ShapePatch, MAX_CANVAS_SHAPES),
   deleteShapeIds: capped(ShapeId, MAX_CANVAS_SHAPES),
