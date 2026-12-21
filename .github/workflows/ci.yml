@@ -23,32 +23,188 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  static:
+    name: Static checks
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.full_mutations && 360 || 90 }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Typecheck, lint, format, fallow, and whitespace
+        shell: bash
+        run: |
+          pnpm typecheck &
+          p1=$!
+          pnpm lint &
+          p2=$!
+          pnpm fmt:check &
+          p3=$!
+          (pnpm exec fallow && pnpm exec fallow architecture) &
+          p4=$!
+          git diff HEAD --check &
+          p5=$!
+          rc=0
+          for p in $p1 $p2 $p3 $p4 $p5; do
+            wait "$p" || rc=1
+          done
+          exit "$rc"
+
+  test:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      kyber:
+        image: ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval=2s
+          --health-timeout=2s
+          --health-retries=30
+    env:
+      DRAUGH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Tune ephemeral test Postgres
+        run: |
+          node -e 'import("postgres").then(async ({default: pg}) => { const sql = pg(process.env.DRAUGH_TEST_DATABASE_URL); try { await sql`alter system set synchronous_commit = off`; await sql`select pg_reload_conf()`; } finally { await sql.end(); } })'
+      - run: pnpm test
+
+  tla:
+    name: TLA+ models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm tla
+
+  web:
+    name: Web tests & build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          dir: web
+          lockfile: web/pnpm-lock.yaml
+      - name: Run web tests, typecheck, and builds in parallel
+        shell: bash
+        run: |
+          pnpm --dir web test &
+          p1=$!
+          pnpm --dir web typecheck &
+          p2=$!
+          pnpm --dir web build &
+          p3=$!
+          rc=0
+          for p in $p1 $p2 $p3; do
+            wait "$p" || rc=1
+          done
+          exit "$rc"
+
+  mutate-plan:
+    name: Plan mutations
+    if: github.event_name == 'pull_request' || inputs.full_mutations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      has_mutants: ${{ steps.plan.outputs.has_mutants }}
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: ./.github/actions/setup
+      - id: plan
+        name: Plan mutation shards
+        shell: bash
+        run: |
+          if [ "${{ inputs.full_mutations }}" = "true" ]; then
+            pnpm mutate:plan --all --github-output
+          else
+            pnpm mutate:plan --changed-since origin/main --github-output
+          fi
+
+  mutate:
+    name: Mutations (${{ matrix.shard.id }}, ${{ matrix.shard.count }})
+    needs: mutate-plan
+    if: needs.mutate-plan.outputs.has_mutants == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.full_mutations && 90 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.mutate-plan.outputs.shards) }}
+    services:
+      kyber:
+        image: ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval=2s
+          --health-timeout=2s
+          --health-retries=30
+    env:
+      DRAUGH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+      SHARD_JSON: ${{ toJson(matrix.shard) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          node-version: 26
-      - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
-      - run: pnpm install --frozen-lockfile
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Tune ephemeral test Postgres
+        run: |
+          node -e 'import("postgres").then(async ({default: pg}) => { const sql = pg(process.env.DRAUGH_TEST_DATABASE_URL); try { await sql`alter system set synchronous_commit = off`; await sql`select pg_reload_conf()`; } finally { await sql.end(); } })'
+      - name: Run mutation shard
+        run: pnpm mutate:plan --run-shard --concurrency 4
+
+  benchmarks:
+    name: Benchmarks
+    if: inputs.benchmarks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      kyber:
+        image: ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval=2s
+          --health-timeout=2s
+          --health-retries=30
+    env:
+      DRAUGH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - run: pnpm --dir web install --frozen-lockfile
-      - run: pnpm check
-      - run: pnpm --dir web test
-      - run: pnpm web:check
-      - name: Check mutations against main
-        if: github.event_name == 'pull_request'
-        run: pnpm mutate --concurrency 2
       - name: Run benchmarks
-        if: inputs.benchmarks
+        shell: bash
         run: |
           pnpm --silent bench | tee "$RUNNER_TEMP/bench.json"
           jq -e 'all(.commands[]; .ok)' "$RUNNER_TEMP/bench.json"
-        shell: bash
-      - name: Check all source mutations
-        if: inputs.full_mutations
-        run: pnpm mutate:all --concurrency 2

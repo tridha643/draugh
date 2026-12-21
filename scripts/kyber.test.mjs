@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import postgres from "postgres";
-import { expect, onTestFinished, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import setup, { installKyber, startKyber } from "./kyber.mjs";
 
 vi.mock("node:child_process", { spy: true });
@@ -47,11 +47,13 @@ test("setup removes only abandoned test databases before starting another", asyn
   ]);
 });
 
+let nextMachine = 0;
+
 /** Installs that share one container and volume, under a name that never touches the real `draugh-kyber`. */
-function machine() {
+function machine(registerCleanup) {
   const dir = mkdtempSync(join(tmpdir(), "draugh-kyber-"));
-  const name = `draugh-test-${process.pid}-${Date.now()}`;
-  onTestFinished(() => {
+  const name = `draugh-test-${process.pid}-${Date.now() * 100 + ++nextMachine}`;
+  registerCleanup(() => {
     docker("rm", "-f", name);
     docker("volume", "rm", "-f", name);
     rmSync(dir, { recursive: true, force: true });
@@ -88,48 +90,50 @@ function machine() {
   };
 }
 
-test("a new install connects to the database an earlier install created", { timeout: 60_000 }, async () => {
-  const { install, removeContainer } = machine();
-  const first = install("first");
-  const url = await first.start();
+describe.concurrent("kyber containers", () => {
+  test("a new install connects to the database an earlier install created", { timeout: 60_000 }, async ({ onTestFinished: cleanup }) => {
+    const { install, removeContainer } = machine(cleanup);
+    const first = install("first");
+    const url = await first.start();
 
-  const second = install("second");
-  expect(await second.start()).toBe(url);
+    const second = install("second");
+    expect(await second.start()).toBe(url);
 
-  first.remove();
-  second.remove();
-  removeContainer();
-  const replacement = await install("replacement").start();
-  expect(new URL(replacement).password).toBe(new URL(url).password);
-});
+    first.remove();
+    second.remove();
+    removeContainer();
+    const replacement = await install("replacement").start();
+    expect(new URL(replacement).password).toBe(new URL(url).password);
+  });
 
-test("an install from before the volume kept its password stays as it was", { timeout: 60_000 }, async () => {
-  const { install, createEarlierContainer, removeContainer, forgetPassword } = machine();
-  const earlier = install("earlier");
-  const url = createEarlierContainer("earlier-password");
-  mkdirSync(join(earlier.config, ".."), { recursive: true });
-  writeFileSync(earlier.config, url + "\n");
-  expect(await earlier.start()).toBe(url);
-  removeContainer();
-  expect(await earlier.start()).toBe(url);
+  test("an install from before the volume kept its password stays as it was", { timeout: 60_000 }, async ({ onTestFinished: cleanup }) => {
+    const { install, createEarlierContainer, removeContainer, forgetPassword } = machine(cleanup);
+    const earlier = install("earlier");
+    const url = createEarlierContainer("earlier-password");
+    mkdirSync(join(earlier.config, ".."), { recursive: true });
+    writeFileSync(earlier.config, url + "\n");
+    expect(await earlier.start()).toBe(url);
+    removeContainer();
+    expect(await earlier.start()).toBe(url);
 
-  // Its folder and container are gone, so nothing but the volume's data is left.
-  earlier.remove();
-  forgetPassword();
-  removeContainer();
-  await install("replacement").start();
-});
+    // Its folder and container are gone, so nothing but the volume's data is left.
+    earlier.remove();
+    forgetPassword();
+    removeContainer();
+    await install("replacement").start();
+  });
 
-test("temporary databases use the container credentials without persisting them", async () => {
-  const db = await startKyber(true);
-  onTestFinished(db.stop);
-  const ports = docker("ps", "--filter", `label=draugh.test.pid=${process.pid}`, "--format", "{{.Ports}}");
-  expect(ports).toContain(`127.0.0.1:${new URL(db.url).port}->5432/tcp`);
-  const sql = postgres(db.url, { connect_timeout: 5 });
-  try {
-    const [row] = await sql`select pg_stat_file('/var/lib/postgresql/draugh.password', true) is null as temporary`;
-    expect(row.temporary).toBe(true);
-  } finally {
-    await sql.end();
-  }
+  test("temporary databases use the container credentials without persisting them", { timeout: 60_000 }, async ({ onTestFinished: cleanup }) => {
+    const db = await startKyber(true);
+    cleanup(db.stop);
+    const ports = docker("ps", "--filter", `label=draugh.test.pid=${process.pid}`, "--format", "{{.Ports}}");
+    expect(ports).toContain(`127.0.0.1:${new URL(db.url).port}->5432/tcp`);
+    const sql = postgres(db.url, { connect_timeout: 5 });
+    try {
+      const [row] = await sql`select pg_stat_file('/var/lib/postgresql/draugh.password', true) is null as temporary`;
+      expect(row.temporary).toBe(true);
+    } finally {
+      await sql.end();
+    }
+  });
 });

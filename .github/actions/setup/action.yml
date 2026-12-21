@@ -1,0 +1,25 @@
+name: Setup Node and pnpm
+description: Install pnpm, Node 26 with pnpm store caching, and project dependencies
+
+inputs:
+  dir:
+    description: Working directory for pnpm install ("." or "web")
+    required: false
+    default: "."
+  lockfile:
+    description: Lockfile path for cache key
+    required: false
+    default: "pnpm-lock.yaml"
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: 26
+        cache: pnpm
+        cache-dependency-path: ${{ inputs.lockfile }}
+    - name: Install dependencies
+      shell: bash
+      run: pnpm --dir "${{ inputs.dir }}" install --frozen-lockfile
