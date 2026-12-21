@@ -126,7 +126,9 @@ export const Minimap = memo(
     const t = useMemo(() => minimapTransform(minimapWorld(content, viewportWorldRect(emptyCamera ?? camRef.current, viewport))), [content, emptyCamera, viewport]);
     const tRef = useRef(t);
     tRef.current = t;
-    const inkGlyphs = useMemo(() => inkBounds.map(({ shape, bounds }) => ({ id: shape.id, glyph: minimapInk(t, shape, bounds) })), [inkBounds, t]);
+    const inkGlyphs = useMemo(() => inkBounds.map(({ shape, bounds }) => (
+      <InkGlyph key={shape.id} ink={minimapInk(t, shape, bounds)} />
+    )), [inkBounds, t]);
 
     // React's `onWheel` is passive, so the page would still scroll or browser-zoom under the map.
     useEffect(() => {
@@ -250,9 +252,7 @@ export const Minimap = memo(
                 const r = boundsToMinimap(t, f);
                 return <rect key={f.id} className="minimap__frame" x={r.x} y={r.y} width={r.w} height={r.h} />;
               })}
-              {inkGlyphs.map((i) => (
-                <InkGlyph key={i.id} ink={i.glyph} />
-              ))}
+              {inkGlyphs}
               {cards.map((c) => {
                 const r = boundsToMinimap(t, c.frame);
                 return (
