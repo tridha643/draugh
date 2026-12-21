@@ -94,10 +94,15 @@ const PutFrameInput = Schema.Struct({
   heightMode: Frame.fields.heightMode,
 });
 
+const Replacement = Schema.Struct({
+  oldText: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
+  newText: Schema.String,
+});
+
 /** `PUT /v1/cards/:id` / `write_card`. `baseVersion: null` means create-only (`If-None-Match: *`). */
 export const PutCardRequest = Schema.Struct({
   kind: CardKind,
-  content: Schema.String,
+  content: Schema.Union([Schema.String, Replacement]),
   baseVersion: Schema.NullOr(BaseVersion),
   idempotencyKey: IdempotencyKey,
   title: Schema.optionalKey(Title),
@@ -110,6 +115,8 @@ export const PutCardRequest = Schema.Struct({
   meta: Schema.optionalKey(CardMeta),
 });
 type PutCardRequest = typeof PutCardRequest.Type;
+
+export type EditCardRequest = Omit<PutCardRequest, "content"> & { readonly content: typeof Replacement.Type };
 
 const FRAME_PATCH_REASONS = ["manual", "autofit"] as const;
 
@@ -702,7 +709,12 @@ export interface DeskApiHandlers {
   readonly getCards: (ids: ReadonlyArray<CardId>, opts: ReadCardOpts, caller: Caller) => Promise<BatchCardsView>;
   readonly getCard: (id: CardId, opts: ReadCardOpts, caller: Caller) => Promise<CardDetailView | null>;
   readonly getCardPng: (id: CardId) => Promise<Uint8Array | null>;
-  readonly putCard: (id: CardId, req: PutCardRequest, caller: Caller) => Promise<CardWriteView>;
+  readonly putCard: (
+    id: CardId,
+    req: PutCardRequest,
+    caller: Caller,
+    diagnose?: (view: CardWriteView, card: { kind: CardKind; content: string }) => Promise<CardWriteView>,
+  ) => Promise<CardWriteView>;
   readonly patchCardFrame: (id: CardId, req: PatchFrameRequest, caller: Caller) => Promise<CardWriteView | null>;
   readonly cardHistory: (id: CardId, query: CardHistoryQuery) => Promise<ReadonlyArray<CardRevision> | null>;
   /** The card's content as of commit `sha`; `null` when the card or that revision is unknown. */

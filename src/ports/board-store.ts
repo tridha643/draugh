@@ -3,6 +3,7 @@ import type {
   CardRevision,
   DeskEvent,
   ForkCardRequest,
+  EditCardRequest,
   PatchFrameRequest,
   SubmitFeedbackRequest,
 } from "../domain/api.ts";
@@ -27,7 +28,7 @@ import type {
   MarkRecord,
   Palette,
 } from "../domain/board.ts";
-import type { BadRequestError, ConflictError, InternalError, NotFoundError } from "./errors.ts";
+import type { BadRequestError, ConflictError, InternalError, NotFoundError, PayloadTooLargeError } from "./errors.ts";
 
 export interface CommitCardInput {
   readonly id: CardId;
@@ -100,12 +101,17 @@ export interface BoardStoreShape {
    * Creates the card that `build` derives from the latest source. A retry with the same request replays the first
    * result even after the source was edited or deleted.
    */
-  readonly forkCard: (
-    request: typeof ForkCardRequest.Type,
+  readonly deriveCard: (
+    request: typeof ForkCardRequest.Type | (EditCardRequest & { readonly sourceId: CardId }),
     author: InstanceId,
-    build: (source: CardRecord) => Omit<CommitCardInput, "author" | "idempotencyKey">,
+    build: (
+      source: CardRecord,
+    ) => Omit<CommitCardInput, "author" | "idempotencyKey"> | BadRequestError | ConflictError | PayloadTooLargeError,
     eventOf?: MutationEvent<CardRecord>,
-  ) => Effect.Effect<CardRecord, BadRequestError | ConflictError | NotFoundError | InternalError>;
+  ) => Effect.Effect<
+    CardRecord,
+    BadRequestError | ConflictError | NotFoundError | PayloadTooLargeError | InternalError
+  >;
   readonly placeCard: (
     id: CardId,
     patch: PatchFrameRequest,

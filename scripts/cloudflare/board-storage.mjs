@@ -539,7 +539,8 @@ export function createWorkspaceStorage(storage) {
     const body = rawBody ?? {};
     const kind = body.kind || "html";
     if (!CARD_KINDS.includes(kind)) throw new StorageError(400, "bad_request", `invalid card kind: ${kind}`);
-    const content = typeof body.content === "string" ? body.content : "";
+    if (body.content !== undefined && typeof body.content !== "string") throw new StorageError(400, "bad_request", "Cloudflare requires the full card body as a string");
+    const content = body.content ?? "";
     return { body, kind, content };
   }
 

@@ -49,7 +49,13 @@ import {
   type EnrollmentTicket,
 } from "../src/ports/auth.ts";
 import { CaptureService, type CaptureServiceShape } from "../src/ports/capture.ts";
-import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../src/ports/errors.ts";
+import {
+  BadRequestError,
+  type PayloadTooLargeError,
+  ConflictError,
+  NotFoundError,
+  UnavailableError,
+} from "../src/ports/errors.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
 import { BoardStore, type CommitCardInput, type BoardStoreShape, type EdgeUpdate } from "../src/ports/board-store.ts";
 import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
@@ -322,18 +328,22 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
         detaching(state, () => commitCardIn(state, input)),
       );
     }),
-  forkCard: (request, author, build) =>
+  deriveCard: (request, author, build) =>
     Effect.suspend(() =>
-      idempotent<BadRequestError | ConflictError | NotFoundError>(
+      idempotent<BadRequestError | ConflictError | NotFoundError | PayloadTooLargeError>(
         state,
         author,
         request.idempotencyKey,
         JSON.stringify(request),
         () => {
           const source = state.cards.get(request.sourceId);
-          return source === undefined
-            ? Effect.fail(new NotFoundError({ message: `card ${request.sourceId} not found` }))
-            : commitCardIn(state, { ...build(source), author, idempotencyKey: request.idempotencyKey });
+          if (source === undefined)
+            return Effect.fail(new NotFoundError({ message: `card ${request.sourceId} not found` }));
+          const input = build(source);
+          if (input instanceof Error) return Effect.fail(input);
+          return detaching(state, () =>
+            commitCardIn(state, { ...input, author, idempotencyKey: request.idempotencyKey }),
+          );
         },
       ),
     ),

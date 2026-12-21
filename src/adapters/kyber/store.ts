@@ -24,7 +24,13 @@ import type { Scene } from "../../domain/placement.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
 import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
-import { BadRequestError, ConflictError, InternalError, NotFoundError } from "../../ports/errors.ts";
+import {
+  BadRequestError,
+  type PayloadTooLargeError,
+  ConflictError,
+  InternalError,
+  NotFoundError,
+} from "../../ports/errors.ts";
 import {
   BoardStore,
   type MutationEvent,
@@ -312,14 +318,16 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
           writeCard(m, input, replay),
         );
       }, eventOf),
-    forkCard: (request, author, build, eventOf) =>
-      mutate<CardRecord, BadRequestError | ConflictError | NotFoundError>((m) => {
+    deriveCard: (request, author, build, eventOf) =>
+      mutate<CardRecord, BadRequestError | ConflictError | NotFoundError | PayloadTooLargeError>((m) => {
         const { sourceId, idempotencyKey } = request;
-        return withReplay(m, author, idempotencyKey, ["fork", request], async (replay) => {
+        return withReplay(m, author, idempotencyKey, ["kind" in request ? "edit" : "fork", request], async (replay) => {
           const stored = findCard(m.board, sourceId);
           const [source] = stored ? await loadCards(m.tx, key, [stored]) : [];
           if (!source) return new Refusal(new NotFoundError({ message: `card ${sourceId} not found` }));
-          return writeCard(m, { ...build(source), author, idempotencyKey }, replay);
+          const input = build(source);
+          if (input instanceof Error) return new Refusal(input);
+          return writeCard(m, { ...input, author, idempotencyKey }, replay);
         });
       }, eventOf),
     revertCard: ({ cardId, targetSha, author, idempotencyKey }, eventOf) =>

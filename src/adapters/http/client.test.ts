@@ -22,6 +22,7 @@ import {
 } from "../../../test/fakes.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
 import type { Caller, DeskEvent } from "../../domain/api.ts";
+import { baseVersionOf } from "../../domain/board.ts";
 import { MAX_SSE_FRAME_BYTES } from "../../domain/limits.ts";
 import { runStdioMcp } from "../mcp/server.ts";
 import { failureMessage, forwardMcpLine, httpBoardClient, type HttpClientOptions } from "./client.ts";
@@ -101,6 +102,15 @@ describe("adapters/http/client httpBoardClient", () => {
       title: "Notes",
     });
     expect(written).toMatchObject({ id: "notes", title: "Notes", rev: 1 });
+    expect(
+      await client.putCard(cid("notes"), {
+        kind: "md",
+        content: { oldText: "hi", newText: "hello" },
+        baseVersion: baseVersionOf("# hi"),
+        idempotencyKey: "replace",
+      }),
+    ).toMatchObject({ rev: 2, title: "Notes" });
+    expect(await client.getCard(cid("notes"))).toMatchObject({ content: "# hello" });
     await expect(
       client.putCard(cid("notes"), { kind: "md", content: "# v2", baseVersion: null, idempotencyKey: "k2" }),
     ).rejects.toThrow(/^conflict: /);

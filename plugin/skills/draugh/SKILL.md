@@ -53,13 +53,10 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
 
 ## Concurrency
 
-Every card write creates a Postgres revision guarded by `baseVersion`.
-
-- **Create:** `baseVersion: null`. The write fails if the card already exists.
-- **Update:** the `baseVersion` from `read_card`, `board_snapshot`, or your last write response.
-- **Conflict (409):** the card changed. Call `read_card`, re-apply your edit to the current body, and
-  retry with the new `baseVersion` and a new `idempotencyKey`.
-- **Retry of the same write:** reuse the same `idempotencyKey`, and the server replays the first result.
+- Create with `baseVersion: null`. Update with `baseVersion` from `read_card`, `board_snapshot` or the last write.
+- For one unique literal match, pass `content: {oldText, newText}` if supported. Otherwise send the full body.
+- On conflict (409), call `read_card`, reapply the edit and use the new version and a fresh `idempotencyKey`.
+- Reuse the same key for an identical retry to replay the first result.
 
 ## Layout
 

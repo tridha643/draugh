@@ -75,7 +75,7 @@
   {
     "name": "read_card",
     "title": "Read card",
-    "description": "Read a card and its baseVersion. If truncated is true, request raw=true before editing so write_card receives the full body.",
+    "description": "Read a card and its baseVersion. If truncated, request raw=true before replacing the full body.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -117,7 +117,7 @@
   {
     "name": "write_card",
     "title": "Write card",
-    "description": "Write the full card body. Use baseVersion=null to create, or the baseVersion from read_card to revise in place. Use a fresh idempotencyKey for each change and reuse it for identical retries. Omit frame for automatic placement on create. Give a child one edge from its parent. Returns metadata and userFeedback[].",
+    "description": "Write the full body or replace one exact passage. Use baseVersion=null to create, or the baseVersion from read_card to revise in place. Use a fresh idempotencyKey for each change and reuse it for identical retries. Omit frame for automatic placement on create. Give a child one edge from its parent. Returns metadata and userFeedback[].",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -154,8 +154,29 @@
           "description": "Card kind; one primary artifact per card."
         },
         "content": {
-          "type": "string",
-          "description": "Full card body: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for x-post, image ({url, alt, caption?}), and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?})."
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "oldText": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "newText": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "oldText",
+                "newText"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "For an update with read access, pass {oldText,newText} to replace one unique literal match. Otherwise send the full body as a string: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for x-post, image ({url, alt, caption?}), and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?})."
         },
         "baseVersion": {
           "anyOf": [

@@ -378,8 +378,7 @@ const boardSnapshotTool = defineBoardTool({
 const readCardTool = defineBoardTool({
   name: "read_card",
   title: "Read card",
-  description:
-    "Read a card and its baseVersion. If truncated is true, request raw=true before editing so write_card receives the full body.",
+  description: "Read a card and its baseVersion. If truncated, request raw=true before replacing the full body.",
   hints: READ_ONLY,
   scope: "read",
   input: Schema.Struct({
@@ -400,7 +399,7 @@ const writeCardTool = defineBoardTool({
   name: "write_card",
   title: "Write card",
   description:
-    "Write the full card body. Use baseVersion=null to create, or the baseVersion from read_card to revise in place. Use a fresh idempotencyKey for each change and reuse it for identical retries. Omit frame for automatic placement on create. Give a child one edge from its parent. Returns metadata and userFeedback[].",
+    "Write the full body or replace one exact passage. Use baseVersion=null to create, or the baseVersion from read_card to revise in place. Use a fresh idempotencyKey for each change and reuse it for identical retries. Omit frame for automatic placement on create. Give a child one edge from its parent. Returns metadata and userFeedback[].",
   hints: LOCAL_UPDATE,
   scope: "write",
   input: Schema.Struct({
@@ -409,7 +408,7 @@ const writeCardTool = defineBoardTool({
     kind: PutCardRequest.fields.kind.annotate({ description: "Card kind; one primary artifact per card." }),
     content: PutCardRequest.fields.content.annotate({
       description:
-        "Full card body: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for x-post, image ({url, alt, caption?}), and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?}).",
+        "For an update with read access, pass {oldText,newText} to replace one unique literal match. Otherwise send the full body as a string: HTML, Markdown, a unified diff or JSON {files:[{filename,before,after,language?}]}, source code, terminal output (ANSI colors kept), any JSON value for json cards, GLSL, or JSON for x-post, image ({url, alt, caption?}), and trace cards (trace: {title?, steps: [{kind, title, detail?, status?, tool?, timestamp?, durationMs?, cardId?}], assetUrl?}).",
     }),
     baseVersion: PutCardRequest.fields.baseVersion.annotate({
       description: "baseVersion from read_card for an update, or null to create a card that must not exist yet.",
@@ -442,7 +441,7 @@ const writeCardTool = defineBoardTool({
   },
   run: async (a, h, caller) => {
     const { id, ...req } = a;
-    return jsonResult(await withCardDiagnostics(await h.putCard(id, req, caller), req));
+    return jsonResult(await h.putCard(id, req, caller, withCardDiagnostics));
   },
 });
 
