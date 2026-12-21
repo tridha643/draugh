@@ -11,6 +11,7 @@ import {
   portPoint,
   rebindMovedLines,
   resolveBindings,
+  resolveBindingsFrom,
   shiftTargets,
   snapLineEnds,
   snapPorts,
@@ -147,6 +148,32 @@ describe("live bindings", () => {
     expect(resolveBindings(b)).toBe(b);
     const plain = board({ ink: [rect, arrow()] });
     expect(resolveBindings(plain)).toBe(plain);
+  });
+
+  it("resolveBindingsFrom skips work when card geometry, frames, and ink are unchanged and resolves when they change", () => {
+    const metaOnly = { ...b, cards: [{ ...b.cards[0]!, rev: 2, title: "updated" }], seq: 2 };
+    expect(resolveBindingsFrom(b, metaOnly)).toBe(metaOnly);
+
+    const addedCard = { ...b, cards: [...b.cards, card("d", 700, 0)] };
+    expect(resolveBindingsFrom(b, addedCard)).toBe(addedCard);
+
+    const movedCard = { ...b, cards: [card("c", 350, -25)] };
+    expect(resolveBindingsFrom(b, movedCard).ink[1]).toMatchObject({ x1: 350, y1: 25 });
+
+    const deletedCard = { ...b, cards: [] };
+    const detached = resolveBindingsFrom(b, deletedCard);
+    expect(detached.ink[1]).not.toHaveProperty("startBinding");
+
+    const frameBound = arrow({
+      x1: 100,
+      y1: 25,
+      x2: 200,
+      y2: 25,
+      startBinding: { targetKind: "frame", targetId: "f1", anchor: "e" },
+    });
+    const withFrame = board({ frames: [{ id: "f1", name: "F", x: 0, y: 0, w: 100, h: 50 }], ink: [frameBound] });
+    const movedFrame = { ...withFrame, frames: [{ id: "f1", name: "F", x: 20, y: 0, w: 100, h: 50 }] };
+    expect(resolveBindingsFrom(withFrame, movedFrame).ink[0]).toMatchObject({ x1: 120, y1: 25 });
   });
 
   it("follows a target that moves or resizes", () => {

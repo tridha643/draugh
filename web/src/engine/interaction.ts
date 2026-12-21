@@ -69,6 +69,21 @@ export interface History<T> {
   readonly future: readonly T[];
 }
 
+export interface VersionedSnapshot<T> {
+  readonly value: T;
+  readonly version: number;
+}
+
+export interface VersionedHistory<T, R> {
+  readonly past: readonly VersionedSnapshot<T>[];
+  readonly present: T;
+  readonly future: readonly VersionedSnapshot<T>[];
+  readonly version: number;
+  readonly remote: R;
+}
+
+export type ReconcileSnapshot<T, R> = (snapshot: T, snapshotVersion: number, reference: T, remote: R) => T;
+
 export interface KeyLike {
   readonly key: string;
   readonly metaKey: boolean;
@@ -528,12 +543,162 @@ export function rebase<T>(history: History<T>, transform: (snapshot: T) => T): H
   return { past, present, future };
 }
 
-export function canUndo<T>(history: History<T>): boolean {
+export function canUndo(history: { readonly past: readonly unknown[] }): boolean {
   return history.past.length > 0;
 }
 
-export function canRedo<T>(history: History<T>): boolean {
+export function canRedo(history: { readonly future: readonly unknown[] }): boolean {
   return history.future.length > 0;
+}
+
+export function createVersionedHistory<T, R>(present: T, emptyRemote: R): VersionedHistory<T, R> {
+  return { past: [], present, future: [], version: 0, remote: emptyRemote };
+}
+
+export function commitVersioned<T, R>(
+  history: VersionedHistory<T, R>,
+  next: T,
+  limit = HISTORY_LIMIT,
+): VersionedHistory<T, R> {
+  if (next === history.present) return history;
+  return {
+    past: [...history.past, { value: history.present, version: history.version }].slice(-limit),
+    present: next,
+    future: [],
+    version: history.version,
+    remote: history.remote,
+  };
+}
+
+/**
+ * Update `present` in place (no undo step) and optionally advance the pure-data remote rebase state
+ * without touching dormant `past` or `future` snapshots.
+ */
+export function replacePresent<T, R>(
+  history: VersionedHistory<T, R>,
+  next: T,
+  nextRemote: R = history.remote,
+  bumpVersion = false,
+): VersionedHistory<T, R> {
+  const version = bumpVersion ? history.version + 1 : history.version;
+  if (next === history.present && nextRemote === history.remote && version === history.version) {
+    return history;
+  }
+  return {
+    past: history.past,
+    present: next,
+    future: history.future,
+    version,
+    remote: nextRemote,
+  };
+}
+
+/** Undo or redo one step, reconciling only the newly active snapshot when remote updates landed since it was stored. */
+export function stepVersioned<T, R>(
+  history: VersionedHistory<T, R>,
+  dir: "undo" | "redo",
+  reconcile: ReconcileSnapshot<T, R>,
+): VersionedHistory<T, R> {
+  if (dir === "undo") {
+    const entry = history.past[history.past.length - 1];
+    if (entry === undefined) return history;
+    const nextPresent =
+      entry.version === history.version
+        ? entry.value
+        : reconcile(entry.value, entry.version, history.present, history.remote);
+    return {
+      past: history.past.slice(0, -1),
+      present: nextPresent,
+      future: [{ value: history.present, version: history.version }, ...history.future],
+      version: history.version,
+      remote: history.remote,
+    };
+  }
+  const [entry, ...remainingFuture] = history.future;
+  if (entry === undefined) return history;
+  const nextPresent =
+    entry.version === history.version
+      ? entry.value
+      : reconcile(entry.value, entry.version, history.present, history.remote);
+  return {
+    past: [...history.past, { value: history.present, version: history.version }],
+    present: nextPresent,
+    future: remainingFuture,
+    version: history.version,
+    remote: history.remote,
+  };
+}
+
+/** Apply a layout-independent transform across all snapshots while keeping each snapshot's remote version intact. */
+export function mapVersioned<T, R>(
+  history: VersionedHistory<T, R>,
+  transform: (snapshot: T) => T,
+): VersionedHistory<T, R> {
+  const present = transform(history.present);
+  const mapEntry = (entry: VersionedSnapshot<T>): VersionedSnapshot<T> => {
+    const value = transform(entry.value);
+    return value === entry.value ? entry : { value, version: entry.version };
+  };
+  const past = mapPreservingIdentity(history.past, mapEntry);
+  const future = mapPreservingIdentity(history.future, mapEntry);
+  if (present === history.present && past === history.past && future === history.future) {
+    return history;
+  }
+  return { past, present, future, version: history.version, remote: history.remote };
+}
+
+/**
+ * Materialize any stale dormant snapshots in stack order against `present`, apply `transform` to every snapshot,
+ * and reset `remote` to `emptyRemote`. Used for rare layout-dependent or stash transforms.
+ */
+export function rebaseVersioned<T, R>(
+  history: VersionedHistory<T, R>,
+  transform: (snapshot: T) => T,
+  reconcile: ReconcileSnapshot<T, R>,
+  emptyRemote: R,
+): VersionedHistory<T, R> {
+  const { version, remote } = history;
+  let pastChanged = false;
+  let reference = history.present;
+  const pastOut = new Array<VersionedSnapshot<T>>(history.past.length);
+  for (let i = history.past.length - 1; i >= 0; i--) {
+    const entry = history.past[i]!;
+    const synced =
+      entry.version === version ? entry.value : reconcile(entry.value, entry.version, reference, remote);
+    reference = synced;
+    const value = transform(synced);
+    if (value !== entry.value || entry.version !== version) {
+      pastChanged = true;
+      pastOut[i] = { value, version };
+    } else {
+      pastOut[i] = entry;
+    }
+  }
+
+  let futureChanged = false;
+  reference = history.present;
+  const futureOut = new Array<VersionedSnapshot<T>>(history.future.length);
+  for (let i = 0; i < history.future.length; i++) {
+    const entry = history.future[i]!;
+    const synced =
+      entry.version === version ? entry.value : reconcile(entry.value, entry.version, reference, remote);
+    reference = synced;
+    const value = transform(synced);
+    if (value !== entry.value || entry.version !== version) {
+      futureChanged = true;
+      futureOut[i] = { value, version };
+    } else {
+      futureOut[i] = entry;
+    }
+  }
+
+  const present = transform(history.present);
+  const past = pastChanged ? pastOut : history.past;
+  const future = futureChanged ? futureOut : history.future;
+  if (present === history.present && past === history.past && future === history.future && remote === emptyRemote) {
+    return history;
+  }
+  return { past, present, future, version, remote: emptyRemote };
 }
 
 export function historyShortcut(event: KeyLike): "undo" | "redo" | null {

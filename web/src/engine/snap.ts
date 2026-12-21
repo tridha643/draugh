@@ -1,5 +1,5 @@
 import { portReach, type Outline } from "../../../src/domain/geo";
-import type { ArrowBinding, BindTargetKind, Board, Bounds, InkShape, Point, SnapAnchor } from "../types";
+import type { ArrowBinding, BindTargetKind, Board, Bounds, CanvasFrame, Card, InkShape, Point, SnapAnchor } from "../types";
 import { SNAP_ANCHORS } from "../types";
 import { boundsCenter, isClosedShape, lineEndpoints, moveEndpoint, rotatePoint, shapeBounds } from "./rigging";
 
@@ -253,17 +253,17 @@ interface EndState {
   readonly binding?: ArrowBinding;
 }
 
-type TargetGetter = (key: string) => SnapTarget | undefined;
+type BindingTargetGetter = (binding: ArrowBinding) => SnapTarget | undefined;
 
-function followEndLookup(binding: ArrowBinding | undefined, getTarget: TargetGetter, current: Point): EndState {
-  const t = binding ? getTarget(bindingKey(binding)) : undefined;
+function followEndLookup(binding: ArrowBinding | undefined, getTarget: BindingTargetGetter, current: Point): EndState {
+  const t = binding ? getTarget(binding) : undefined;
   return t && binding ? { point: portPoint(t, binding.anchor), binding } : { point: current };
 }
 
 const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 
 /** A bound line re-laid onto its targets' ports; bindings to items that no longer exist are dropped. */
-function followLineLookup(s: LineInk, getTarget: TargetGetter): LineInk {
+function followLineLookup(s: LineInk, getTarget: BindingTargetGetter): LineInk {
   if (!s.startBinding && !s.endBinding) return s;
   const ends = lineEndpoints(s);
   const a = followEndLookup(s.startBinding, getTarget, ends.start);
@@ -294,7 +294,8 @@ export function followLinesShifted(
   dx: number,
   dy: number,
 ): LineInk[] {
-  const getTarget: TargetGetter = (key) => {
+  const getTarget: BindingTargetGetter = (binding) => {
+    const key = bindingKey(binding);
     const t = baseMap.get(key);
     if (!t) return undefined;
     if (!carried.has(key) || (dx === 0 && dy === 0)) return t;
@@ -309,21 +310,35 @@ export function followLinesWithOverrides(
   baseMap: ReadonlyMap<string, SnapTarget>,
   overrides: ReadonlyMap<string, SnapTarget>,
 ): LineInk[] {
-  const getTarget: TargetGetter = (key) => overrides.get(key) ?? baseMap.get(key);
+  const getTarget: BindingTargetGetter = (binding) => {
+    const key = bindingKey(binding);
+    return overrides.get(key) ?? baseMap.get(key);
+  };
   return lines.map((line) => followLineLookup(line, getTarget));
+}
+
+function followInk(ink: readonly InkShape[], getTarget: BindingTargetGetter, skip?: ReadonlySet<string>): readonly InkShape[] {
+  let out: InkShape[] | null = null;
+  for (let i = 0; i < ink.length; i++) {
+    const s = ink[i]!;
+    if (!isLineInk(s) || skip?.has(s.id)) {
+      if (out) out.push(s);
+      continue;
+    }
+    const next = followLineLookup(s, getTarget);
+    if (next !== s) {
+      if (!out) out = ink.slice(0, i);
+      out.push(next);
+    } else if (out) {
+      out.push(s);
+    }
+  }
+  return out ?? ink;
 }
 
 /** Ink with every bound endpoint glued to its target's port; `skip` ids stay as they are. Same array when nothing moves. */
 export function followBindings(ink: readonly InkShape[], targets: ReadonlyMap<string, SnapTarget>, skip?: ReadonlySet<string>): readonly InkShape[] {
-  let changed = false;
-  const getTarget: TargetGetter = (key) => targets.get(key);
-  const out = ink.map((s) => {
-    if (!isLineInk(s) || skip?.has(s.id)) return s;
-    const next = followLineLookup(s, getTarget);
-    if (next !== s) changed = true;
-    return next;
-  });
-  return changed ? out : ink;
+  return followInk(ink, (binding) => targets.get(bindingKey(binding)), skip);
 }
 
 const isBound = (s: InkShape): boolean => isLineInk(s) && (s.startBinding !== undefined || s.endBinding !== undefined);
@@ -337,11 +352,92 @@ export function boundFollowers(ink: readonly InkShape[], carried: ReadonlySet<st
   });
 }
 
+/** Lazy per-kind lookup for `resolveBindings`: only indexes kinds actually referenced by bound lines. */
+function lazyTargetGetter(board: Pick<Board, "cards" | "frames" | "ink">): BindingTargetGetter {
+  let cards: Map<string, Card> | undefined;
+  let frames: Map<string, CanvasFrame> | undefined;
+  let shapes: Map<string, InkShape> | undefined;
+  return (binding) => {
+    if (binding.targetKind === "card") {
+      if (!cards) {
+        cards = new Map();
+        for (const c of board.cards) cards.set(c.id, c);
+      }
+      const c = cards.get(binding.targetId);
+      return c ? { kind: "card", id: c.id, bounds: c.frame, rotation: 0, outline: "rect" } : undefined;
+    }
+    if (binding.targetKind === "frame") {
+      if (!frames) {
+        frames = new Map();
+        for (const f of board.frames) frames.set(f.id, f);
+      }
+      const f = frames.get(binding.targetId);
+      return f ? { kind: "frame", id: f.id, bounds: f, rotation: 0, outline: "rect" } : undefined;
+    }
+    if (!shapes) {
+      shapes = new Map();
+      for (const s of board.ink) {
+        if (isClosedShape(s) || (s.kind === "text" && s.text.trim().length > 0)) shapes.set(s.id, s);
+      }
+    }
+    const s = shapes.get(binding.targetId);
+    if (!s) return undefined;
+    return {
+      kind: "shape",
+      id: s.id,
+      bounds: shapeBounds(s),
+      rotation: s.rotation ?? 0,
+      outline: isClosedShape(s) ? s.kind : "rect",
+    };
+  };
+}
+
 /** The board invariant: every bound endpoint sits on its target's port, and no binding points at a missing item. */
 export function resolveBindings(board: Board): Board {
   if (!board.ink.some(isBound)) return board;
-  const ink = followBindings(board.ink, targetMap(snapTargets(board)));
+  const ink = followInk(board.ink, lazyTargetGetter(board));
   return ink === board.ink ? board : { ...board, ink };
+}
+
+function cardTargetsChanged(prev: readonly Card[], next: readonly Card[]): boolean {
+  if (prev === next) return false;
+  if (next.length < prev.length) return true;
+  let fast = true;
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (a === b) continue;
+    if (a.id !== b.id) {
+      fast = false;
+      break;
+    }
+    if (a.frame !== b.frame && (a.frame.x !== b.frame.x || a.frame.y !== b.frame.y || a.frame.w !== b.frame.w || a.frame.h !== b.frame.h)) {
+      return true;
+    }
+  }
+  if (fast) return false;
+  const nextById = new Map<string, Card>();
+  for (const c of next) nextById.set(c.id, c);
+  for (const a of prev) {
+    const b = nextById.get(a.id);
+    if (!b) return true;
+    if (a.frame !== b.frame && (a.frame.x !== b.frame.x || a.frame.y !== b.frame.y || a.frame.w !== b.frame.w || a.frame.h !== b.frame.h)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Like `resolveBindings(next)` when `prev` already satisfies the binding invariant: skips scanning bindings
+ * when ink, frames, and every card from `prev` keep the exact same geometry.
+ */
+export function resolveBindingsFrom(prev: Board, next: Board): Board {
+  if (prev === next) return next;
+  if (next.ink === prev.ink && next.frames === prev.frames && !cardTargetsChanged(prev.cards, next.cards)) {
+    return next;
+  }
+  return resolveBindings(next);
 }
 
 /** Lines moved as part of a selection: endpoints glued to items that moved along keep their binding, the rest re-snap or come loose. */
