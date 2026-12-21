@@ -63,26 +63,27 @@ Every card write creates a Postgres revision guarded by `baseVersion`.
 
 ## Layout
 
-- Link related cards with `edges`. Put the decision and next action on the parent. Give siblings
-  distinct titles. Aim for six cards or fewer. Use `create_board` for another topic.
-- Revise in place. History keeps old versions. Use `fork_card` for side-by-side variants.
-- `connect_cards` rejects cycles and second parents.
-- `mutate_canvas` draws editable shapes, bound arrows, labels and navigable frames (`upsertFrames`).
-  For small edits use `changesOnly: true`. Check warnings and deleted IDs.
-- Filter `read_annotations` by `ids` or `bounds` for shapes and frames. `limit` caps shapes.
-- `place_card` moves or resizes a card without changing its body.
+- Give work that needs its own review a linked native card with `edges`. Put the decision and
+  next action on the parent. Give siblings distinct titles that make sense in any order.
+  Aim for six or fewer cards. Use `create_board` for a separate topic.
+- Revise a card in place; history keeps the old version. Use `fork_card` when the human should compare a
+  variant side by side.
+- Lineage edges form a tree: each card has at most one parent. `connect_cards` rejects a second parent
+  or a cycle with a 400.
+- `mutate_canvas` draws editable shapes, bound arrows, labels, and arrow-key-navigable layer frames
+  (`upsertFrames`). `place_card` moves or resizes a card without editing its body.
 - Animate arrows with `strokeStyle: "flow"` in `mutate_canvas` or `canvas_draw`.
   For `connect_cards`, use `style: "flow"`. Use `smooth` to stop.
 
 ## Marks
 
-A mark is the human's red-pen annotation on a card or the canvas: ink strokes, shapes, a sticky note, or a
-picked DOM element. `read_annotations` returns every mark, edge, shape, and frame with its position.
+Marks include ink, shapes, notes and picked elements. Filter shapes and frames in `read_annotations`
+by `ids` or `bounds`. `limit` caps shapes. Use `mutate_canvas` with `changesOnly: true` for small edits.
+Check warnings and deleted IDs.
 
-- Ack states are `seen`, `working`, and `addressed`. Resolving a mark is the human's call.
-- Every write, placement, fork, edge, canvas, and ack response carries `userFeedback[]`: marks left since
-  your last call, including drafts. Only an explicit Send starts a review. `list_marks` with `status: "open"` shows what is still waiting; pass
-  `nextSeq` back as `since`.
+- Ack states are `seen`, `working`, and `addressed`. Only the human resolves marks.
+- Write responses include `userFeedback[]` for new marks, including drafts. Only an explicit Send starts
+  a review. Use `list_marks` with `status: "open"` for pending marks. Pass `nextSeq` back as `since`.
 - `settle_board` marks a board done once its marks are answered and the human has what they asked for.
 
 ## Trust boundary
