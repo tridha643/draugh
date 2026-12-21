@@ -3,7 +3,8 @@ import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import rough from "roughjs";
 import { ARROWHEADS } from "../../../src/domain/geo";
 import { TOOL_KEYS } from "../components/CollapsibleDock";
 import { tryDoubleTapRigHandle } from "../hooks/gestureFinish";
@@ -145,6 +146,32 @@ it("keeps legacy wash, semi and opaque fills distinct even without an outline", 
     expect(painted.at(-1)).toContain("stroke-dasharray");
     expect(painted.slice(0, -1).join("")).not.toContain("stroke-dasharray");
     expect(painted.length).toBeGreaterThan(fillStyle === "pattern" ? 1 : 2);
+  }
+});
+
+it("bounds hatch work before rough scans rows or samples a giant ellipse", () => {
+  const prototype = Object.getPrototypeOf(rough.generator());
+  const box = { ...base, kind: "rect", fillStyle: "pattern", x2: 80, y2: 60 } as const;
+  expect(paths(box)[0]).toContain('opacity="0.38"');
+  const calls = ["rectangle", "polygon", "ellipse", "path"].map((method) =>
+    vi.spyOn(prototype, method).mockImplementation(() => { throw Error("Unbounded rough call"); }),
+  );
+  try {
+    for (const kind of ["rect", "diamond", "ellipse", "triangle"] as const) {
+      for (const fillStyle of ["hachure", "cross-hatch", "pattern", "lined-fill"] as const) {
+        const shape = { ...base, kind, fillStyle, strokeStyle: "sketchy" } as const;
+        for (const [x2, y2] of [[3000, 3000], [-1e9, 20], [20, 1e9]] as const) {
+          const painted = paths({ ...shape, x2, y2 });
+          expect(painted).toHaveLength(2);
+          expect(painted[0]).toContain('opacity="0.2"');
+          expect(painted.join("").length).toBeLessThan(1000);
+        }
+      }
+    }
+    expect(paths({ ...box, y1: 1e17, y2: 1e17 + 64, strokeStyle: "none" })).toHaveLength(1);
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+  } finally {
+    for (const call of calls) call.mockRestore();
   }
 });
 

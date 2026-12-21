@@ -104,20 +104,27 @@ const DEFAULT_STROKE_WIDTH = 4;
 const ROUGH_WIDTH_PER_UNIT = 0.4;
 export const roughStrokeWidth = (shape: InkShape): number => (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH) * ROUGH_WIDTH_PER_UNIT;
 
+// Rough scans every row after rotation, even with a large hatch gap. At extreme
+// coordinates adding one to the scanline can also stop advancing altogether.
+const MAX_ROUGH_DIAGONAL = 4096;
+
 function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth = roughStrokeWidth(shape)): RoughPath[] {
+  const { kind, x1, y1, x2, y2 } = shape;
+  const oversized = kind !== "line" && kind !== "arrow" &&
+    (Math.hypot(x2 - x1, y2 - y1) > MAX_ROUGH_DIAGONAL || Math.max(Math.abs(x1), Math.abs(y1)) > 2 ** 50);
   const stroke = strokeStyleOf(shape);
-  const style = fillStyleOf(shape);
+  const fill = fillStyleOf(shape);
+  const style = oversized && ["hachure", "cross-hatch", "pattern", "lined-fill"].includes(fill) ? "solid" : fill;
   const opts = { seed: shape.seed, stroke: INK, strokeWidth, roughness: 1.1, bowing: 1.2 };
   const paths: RoughPath[] = [];
   const paintStroke = (d: string, direction: "forward" | "reverse" | "closed") => {
-    if (stroke === "sketchy") {
+    if (!oversized && stroke === "sketchy") {
       const g = roughGen();
       for (const set of g.path(d, opts).sets) paths.push({ d: g.opsToPath(set, 2), kind: "stroke" });
     } else if (stroke !== "none") {
       paths.push({ d, kind: "stroke", ...pathDashes(stroke, d, strokeWidth, direction) });
     }
   };
-  const { kind, x1, y1, x2, y2 } = shape;
   if (kind === "line" || kind === "arrow") {
     if (stroke === "none") return [];
     const { shaft, head, tail } = smoothLinePaths({ ...shape, kind });
@@ -142,7 +149,7 @@ function computeRoughPaths(shape: Extract<InkShape, { x1: number }>, strokeWidth
   };
   // Preserve the original roughjs primitives (and their seeded jitter) for existing boards.
   const basic = kind === "rect" || kind === "diamond" || kind === "ellipse";
-  if (basic && stroke === "sketchy" && ["none", "hachure", "cross-hatch", "solid"].includes(style)) {
+  if (!oversized && basic && stroke === "sketchy" && ["none", "hachure", "cross-hatch", "solid"].includes(style)) {
     const g = roughGen();
     const drawable = kind === "rect" ? g.rectangle(b.x, b.y, b.w, b.h, sketch)
       : kind === "diamond" ? g.polygon(diamondPoints(b).map((p): [number, number] => [p.x, p.y]), sketch)
