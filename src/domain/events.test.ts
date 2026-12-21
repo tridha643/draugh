@@ -247,7 +247,7 @@ describe("domain/events", () => {
   it("digests a mark with or without a picked element", () => {
     const element = { selector: "h1", tag: "h1", textSnippet: "Hi", outerHtmlSnippet: "<h1>Hi</h1>" };
     const mark = makeMark("m1", { target: { cardId: null, x: 0, y: 0, w: 1, h: 1, element } });
-    expect(markDigest(mark)).toEqual({
+    expect(markDigest(mark)).toStrictEqual({
       text: "tighten this headline",
       status: "open",
       author: "tri@mac",
