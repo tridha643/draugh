@@ -53,6 +53,7 @@ import {
 } from "./records.ts";
 
 export const isValidSha = (sha: string) => /^[0-9a-f]{7,40}$/.test(sha);
+const decodeMarks = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(MarkRecord)));
 const decodeMarkId = Schema.decodeSync(MarkRecord.fields.id);
 const query = <A>(fn: () => Promise<A>) =>
   Effect.tryPromise({
@@ -437,6 +438,14 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         );
         return { sha, seq, restoredFrom: prior.sha };
       }, eventOf),
+    readMarks: () =>
+      query(async () => {
+        const [row] = await sql<
+          { marks: string }[]
+        >`select (state::json->'marks')::text as marks from draugh_boards where board=${key}`;
+        if (!row) throw new Error("Board deleted");
+        return decodeMarks(row.marks);
+      }),
     getMark: (id) => Effect.map(snapshot(), (state) => state.marks.find((mark) => mark.id === id) ?? null),
     nextMarkId: () =>
       mutate(async ({ board, save }) => {

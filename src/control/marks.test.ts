@@ -1,6 +1,6 @@
 import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   agentCaller,
   cid,
@@ -356,7 +356,9 @@ describe("control/marks agent notes", () => {
 
   it("pins a cobalt note to an object by ref and places it beside the target", async () => {
     const { run, git, bus } = harness({ cards: [cardA] });
+    const reads = vi.spyOn(git.shape, "snapshot");
     const view = await run(createMark(note(), agentCaller));
+    expect(reads).toHaveBeenCalledTimes(1);
     expect(view).toMatchObject({
       id: "m1",
       author: "codex@vps-1",

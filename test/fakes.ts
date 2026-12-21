@@ -57,7 +57,13 @@ import {
   UnavailableError,
 } from "../src/ports/errors.ts";
 import { EventBus, type EventBusShape } from "../src/ports/events.ts";
-import { BoardStore, type CommitCardInput, type BoardStoreShape, type EdgeUpdate } from "../src/ports/board-store.ts";
+import {
+  BoardStore,
+  type CommitCardInput,
+  type BoardStoreShape,
+  type EdgeUpdate,
+  type MutationEvent,
+} from "../src/ports/board-store.ts";
 import { XHydrator, type XHydratorShape, type XPostSnapshot } from "../src/ports/hydrator.ts";
 import { WorkspaceStore, type BoardPorts, type WorkspaceStoreShape } from "../src/ports/workspace.ts";
 import {
@@ -182,6 +188,7 @@ const idempotent = <E>(
   author: InstanceId,
   key: string,
   fingerprint: string,
+  eventOf: MutationEvent<CardRecord> | undefined,
   run: () => Effect.Effect<CardRecord, E>,
 ): Effect.Effect<CardRecord, E | ConflictError> => {
   const slot = `${author}\u0000${key}`;
@@ -190,7 +197,10 @@ const idempotent = <E>(
     return run().pipe(Effect.tap((card) => Effect.sync(() => state.idempotency.set(slot, { fingerprint, card }))));
   }
   return prior.fingerprint === fingerprint
-    ? Effect.succeed(prior.card)
+    ? Effect.sync(() => {
+        eventOf?.(prior.card, state.seq + 1);
+        return prior.card;
+      })
     : Effect.fail(
         new ConflictError({
           message: "Idempotency-Key reused with a different payload",
@@ -321,20 +331,21 @@ const memoSnapshot = (state: GitState): (() => FakeSnapshot) => {
 const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardStoreShape => ({
   snapshot: () => Effect.sync(snapshot),
   getCard: (id) => Effect.sync(() => state.cards.get(id) ?? null),
-  commitCard: (input) =>
+  commitCard: (input, eventOf) =>
     Effect.suspend(() => {
       const { author, idempotencyKey, placement: _placement, request, ...payload } = input;
-      return idempotent(state, author, idempotencyKey, JSON.stringify(request ?? payload), () =>
+      return idempotent(state, author, idempotencyKey, JSON.stringify(request ?? payload), eventOf, () =>
         detaching(state, () => commitCardIn(state, input)),
       );
     }),
-  deriveCard: (request, author, build) =>
+  deriveCard: (request, author, build, eventOf) =>
     Effect.suspend(() =>
       idempotent<BadRequestError | ConflictError | NotFoundError | PayloadTooLargeError>(
         state,
         author,
         request.idempotencyKey,
         JSON.stringify(request),
+        eventOf,
         () => {
           const source = state.cards.get(request.sourceId);
           if (source === undefined)
@@ -392,13 +403,13 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       return revisions === undefined ? null : revisions.toReversed().slice(0, limit).map(toCardRevision);
     }),
   contentAt: (id, sha) => Effect.sync(() => state.revisions.get(id)?.find((r) => r.sha === sha)?.card.content ?? null),
-  revertCard: (input) =>
+  revertCard: (input, eventOf) =>
     Effect.suspend(() => {
       const target = state.revisions.get(input.cardId)?.find((r) => r.sha === input.targetSha);
       const current = state.cards.get(input.cardId);
       if (target === undefined || current === undefined) return Effect.succeed(null);
       const fingerprint = JSON.stringify([input.cardId, input.targetSha]);
-      return idempotent(state, input.author, input.idempotencyKey, fingerprint, () =>
+      return idempotent(state, input.author, input.idempotencyKey, fingerprint, eventOf, () =>
         commitCardIn(state, {
           ...target.card,
           baseVersion: current.baseVersion,
@@ -470,6 +481,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       }
       return { seq: state.seq, submittedAt, markIds: ids, replayed: false };
     }),
+  readMarks: () => Effect.sync(() => [...state.marks.values()]),
   getMark: (id) => Effect.sync(() => state.marks.get(id) ?? null),
   nextMarkId: () =>
     Effect.sync(() => {
