@@ -584,7 +584,7 @@ export function elementBadge(selector: string): string {
  * What "Copy for agent" puts on the clipboard: the mark id, the card (title and id) or other target, the picked
  * element if any, and the note text, so an agent handed the block alone can find and act on the mark.
  */
-export function agentPasteBlock(mark: Pick<Mark, "id" | "cardId" | "targetRef" | "note" | "element">, cardTitle: string | null): string {
+export function agentPasteBlock(mark: Pick<Mark, "id" | "cardId" | "targetRef" | "note" | "element">, cardTitle: string | null, cardRev?: number): string {
   const ref = markRef(mark);
   const target = ref ? `Target: ${ref.kind} ${ref.id}` : "Target: free-floating note";
   const where = mark.cardId === null ? target : `Card: ${cardTitle ?? mark.cardId} (card id: ${mark.cardId})`;
@@ -592,7 +592,11 @@ export function agentPasteBlock(mark: Pick<Mark, "id" | "cardId" | "targetRef" |
   const snippet = el?.textSnippet ? ` — “${el.textSnippet}”` : "";
   const lines = [`Draugh mark ${mark.id}`, where];
   if (el) lines.push(`Element: ${el.selector}${snippet}`);
-  if (el?.view) lines.push(`Visible props at v${el.view.rev}: ${JSON.stringify(el.view.props)}`);
+  if (el?.view) {
+    const { rev, props } = el.view;
+    lines.push(`Picked at v${rev}${cardRev !== undefined && cardRev !== rev ? `, now v${cardRev}` : ""}`);
+    if (Object.keys(props).length) lines.push(`Visible props at v${rev}: ${JSON.stringify(props)}`);
+  }
   lines.push(`Note:\n${(mark.note?.text ?? "").trim()}`);
   return lines.join("\n");
 }

@@ -1,5 +1,5 @@
 import { WEBHOOK_EVENTS, type DeskEvent, type WebhookEvent } from "./api.ts";
-import type { PickedView } from "./board.ts";
+import { MARK_TARGET_KINDS, type MarkTargetRef, type PickedView } from "./board.ts";
 import { MAX_SSE_FRAME_BYTES } from "./limits.ts";
 import { escapeHtml } from "./views.ts";
 
@@ -61,6 +61,12 @@ const FILTER_SCHEMA = {
 
 const NULLABLE_STRING = { type: ["string", "null"] } as const;
 
+const REF_SCHEMA = {
+  type: "object",
+  required: ["kind", "id"],
+  properties: { kind: { enum: MARK_TARGET_KINDS }, id: { type: "string" } },
+} as const;
+
 const VIEW_SCHEMA = {
   type: "object",
   properties: { rev: { type: "integer" }, props: { type: "object" } },
@@ -89,6 +95,7 @@ const PAYLOAD_SCHEMA = {
         author: { type: "string" },
         selector: NULLABLE_STRING,
         snippet: NULLABLE_STRING,
+        ref: REF_SCHEMA,
         view: VIEW_SCHEMA,
       },
     },
@@ -106,6 +113,7 @@ const PAYLOAD_SCHEMA = {
           author: { type: "string" },
           selector: NULLABLE_STRING,
           snippet: NULLABLE_STRING,
+          ref: REF_SCHEMA,
           view: VIEW_SCHEMA,
         },
       },
@@ -149,6 +157,7 @@ export interface MarkDigest {
   readonly author: string;
   readonly selector: string | null;
   readonly snippet: string | null;
+  readonly ref?: MarkTargetRef;
   readonly view?: typeof PickedView.Type;
 }
 
@@ -163,6 +172,7 @@ interface MarkFields {
   readonly status: string;
   readonly author: string;
   readonly target: {
+    readonly ref?: MarkTargetRef;
     readonly element?: {
       readonly selector: string;
       readonly textSnippet: string;
@@ -178,6 +188,7 @@ export const markDigest = (mark: MarkFields): MarkDigest => ({
   author: mark.author,
   selector: mark.target.element?.selector ?? null,
   snippet: mark.target.element?.textSnippet ?? null,
+  ...(mark.target.ref ? { ref: mark.target.ref } : {}),
   ...(mark.target.element?.view ? { view: mark.target.element.view } : {}),
 });
 
@@ -249,6 +260,7 @@ interface ChannelMarkItem {
   readonly id: string;
   readonly cardId: string | null;
   readonly cardTitle: string | null;
+  readonly cardRev?: number | undefined;
   readonly mark: MarkDigest | null;
 }
 
@@ -262,12 +274,17 @@ interface ChannelInput {
 /** Escapes XML-special characters (`&`, `<`, `>`, `"`, `'`) to prevent `<channel>` tag/attribute breakout. */
 export const escapeChannelXml = (value: string): string => escapeHtml(value);
 
-const targetLine = (mark: MarkDigest): string => {
-  if (mark.selector === null) return "Target: a region of the board (see the crop).";
-  const selector = escapeChannelXml(mark.selector);
-  return mark.snippet === null || mark.snippet === ""
-    ? `Target element: ${selector}`
-    : `Target element: ${selector} ("${escapeChannelXml(mark.snippet)}")`;
+const targetLine = (mark: MarkDigest, cardRev: number | undefined): string => {
+  if (mark.selector === null) {
+    return mark.ref
+      ? `Target: ${mark.ref.kind} ${escapeChannelXml(mark.ref.id)}`
+      : "Target: a region of the board (see the crop).";
+  }
+  const snippet = mark.snippet ? ` ("${escapeChannelXml(mark.snippet)}")` : "";
+  const target = `Target element: ${escapeChannelXml(mark.selector)}${snippet}`;
+  if (!mark.view) return target;
+  const now = cardRev !== undefined && cardRev !== mark.view.rev ? `, now v${cardRev}` : "";
+  return `${target} (picked at v${mark.view.rev}${now})`;
 };
 
 const itemPlace = ({ cardId, cardTitle }: ChannelMarkItem): string => {
@@ -279,7 +296,7 @@ const itemPlace = ({ cardId, cardTitle }: ChannelMarkItem): string => {
 const formatMarkItem = (item: ChannelMarkItem): string => {
   const safeId = escapeChannelXml(item.id);
   if (item.mark === null) return `- ${safeId} (${itemPlace(item)}): could not read back; call list_marks.`;
-  return `- ${safeId} (${itemPlace(item)}): ${JSON.stringify(escapeChannelXml(item.mark.text))} · ${targetLine(item.mark)}`;
+  return `- ${safeId} (${itemPlace(item)}): ${JSON.stringify(escapeChannelXml(item.mark.text))} · ${targetLine(item.mark, item.cardRev)}`;
 };
 
 /** `notifications/claude/channel` params for one submitted human review batch, XML-escaped against tag breakout. */

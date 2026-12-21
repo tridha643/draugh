@@ -437,6 +437,8 @@ describe("agentPasteBlock", () => {
     expect(agentPasteBlock(mark, "Hero card")).toBe(
       ["Draugh mark m7", "Card: Hero card (card id: hero)", "Element: main > h1.title — “Retry flow”", "Note:", "tighten this headline", "and the subhead"].join("\n"),
     );
+    const empty = { ...mark.element, view: { rev: 3, props: {} } };
+    expect(agentPasteBlock({ ...mark, element: empty }, null, 4)).toContain("Picked at v3, now v4\nNote:");
     const element = { ...mark.element, view: { rev: 2, props: { gap: 22, labels: false } } };
     expect(agentPasteBlock({ ...mark, element }, null)).toContain('Visible props at v2: {"gap":22,"labels":false}');
   });

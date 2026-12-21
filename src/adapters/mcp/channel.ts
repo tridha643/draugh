@@ -108,7 +108,8 @@ const getDecoded = async <S extends Schema.Decoder<unknown>>(
   return Schema.decodeUnknownSync(schema)(await res.json());
 };
 
-const BoardCards = Schema.Struct({ cards: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })) });
+const BoardCard = Schema.Struct({ id: Schema.String, title: Schema.String, rev: Schema.optionalKey(Schema.Int) });
+const BoardCards = Schema.Struct({ cards: Schema.Array(BoardCard) });
 
 const WorkspaceBoards = Schema.Struct({ boards: Schema.Array(Schema.Struct({ id: BoardId })) });
 
@@ -143,20 +144,21 @@ const pollReviews = async (opts: FollowOptions, boardId: BoardId, cursor: string
   return Schema.decodeUnknownSync(ReviewPage)(await res.json()).result;
 };
 
-const cardTitles = async (opts: FollowOptions, boardId: BoardId): Promise<ReadonlyMap<string | null, string>> => {
+const boardCards = async (opts: FollowOptions, boardId: BoardId) => {
   const board = await getDecoded(opts, `/v1/board?board=${encodeURIComponent(boardId)}`, BoardCards);
-  return new Map(board.cards.map((card) => [card.id, card.title]));
+  return new Map<string | null, typeof BoardCard.Type>(board.cards.map((card) => [card.id, card]));
 };
 
 /** The notice for one submitted review batch; a failed title lookup never drops the notification. */
 const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: typeof Review.Type): Promise<ChannelNotice> => {
   const ids = review.markIds ?? [];
   if (ids.length === 0) return channelNotice({ event: review, boardId, marks: [] });
-  const titles = await cardTitles(opts, boardId).catch(() => new Map<string | null, string>());
+  const cards = await boardCards(opts, boardId).catch(() => null);
   const marks = ids.map((id) => {
     const mark = review.marks?.find((item) => item.id === id) ?? null;
     const cardId = mark === null ? review.cardId : mark.cardId;
-    return { id, cardId, cardTitle: titles.get(cardId) ?? null, mark };
+    const card = cards?.get(cardId);
+    return { id, cardId, cardTitle: card?.title ?? null, cardRev: card?.rev, mark };
   });
   return channelNotice({ event: review, boardId, marks, current: review.markSource === "current" });
 };

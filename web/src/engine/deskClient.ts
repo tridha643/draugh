@@ -38,6 +38,7 @@ export interface SubmitFeedbackRequest {
 }
 
 export interface Revision {
+  readonly rev?: number;
   readonly label: string;
   readonly sha: string;
   readonly at?: string;
@@ -533,6 +534,7 @@ export class DeskClient {
       : null;
     const list = isObj(raw) ? toArray(raw.revisions ?? raw.history) : toArray(raw);
     const revisions = list.filter(isObj).map((entry, index) => ({
+      rev: typeof entry.rev === "number" && Number.isSafeInteger(entry.rev) && entry.rev > 0 ? entry.rev : undefined,
       label: readString(entry.label, `v${list.length - index}`),
       sha: readString(entry.sha ?? entry.commit, String(index + 1)),
       at: optionalString(entry.at ?? entry.timestamp),
