@@ -73,12 +73,17 @@ export const ShareMenu = memo(function ShareMenu({ card, client, getShareUrl, ur
       <IconButton icon="share" label="Share / export" active={open} onClick={toggle} />
       {open && (
         <div className="card-menu__list" role="menu" aria-label="Share and export" onPointerDown={(e) => e.stopPropagation()}>
+          {urlNoun === "artifact" && !card.srcdoc && (
+            <MenuItem icon="copy" onPick={() => copy(client.cardPermalink(card), "link to latest")}>
+              Copy link to latest
+            </MenuItem>
+          )}
           {/* The fetch starts inside the click so Safari still honors the clipboard write when it resolves. */}
           <MenuItem icon="copy" onPick={() => copy(client.cardMarkdown(card), "as Markdown")}>
             Copy as Markdown
           </MenuItem>
           <MenuItem icon="copy" onPick={() => copy(getShareUrl(), `${urlNoun} URL`)}>
-            Copy {urlNoun} URL
+            Copy {urlNoun === "artifact" ? "preview" : urlNoun} URL
           </MenuItem>
           <MenuItem icon="external" onPick={() => openTab(getShareUrl())}>
             Open in new tab
