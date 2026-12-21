@@ -11,13 +11,18 @@ import {
   canvasKey,
   changedIncomingEdges,
   edgeWire,
+  EMPTY_REMOTE_REBASE,
   isAgentEvent,
   isCommitSha,
   mergeServerBoard,
   normalizeBoard,
   oldestFirst,
   parseStreamMessage,
+  reconcileBoard,
+  recordRemoteBoardDiff,
+  recordRemoteRefresh,
   removeCards,
+  sameCanvas,
   sandboxUrl,
   toInkShape,
   toCard,
@@ -226,8 +231,62 @@ describe("boardSync", () => {
   it("fingerprints canvases identically for a local board and its server round-trip", () => {
     const rect = { id: "r1", seed: 1, kind: "rect" as const, y2: 4, x1: 0, y1: 0, x2: 4, color: "#000000" };
     const local = { ink: [rect], frames: [] };
-    expect(canvasKey(normalizeBoard(JSON.parse(JSON.stringify(local))).board)).toBe(canvasKey(local));
+    const decoded = normalizeBoard(JSON.parse(JSON.stringify(local))).board;
+    expect(canvasKey(decoded)).toBe(canvasKey(local));
     expect(canvasKey({ ink: [{ ...rect, x2: 5 }], frames: [] })).not.toBe(canvasKey(local));
+    expect(sameCanvas(decoded, local)).toBe(true);
+    expect(sameCanvas({ ink: [{ ...rect, x2: 5 }], frames: [] }, local)).toBe(false);
+    // Order differences (restacking) and richText / waypoints changes are detected structurally.
+    const r2 = { ...rect, id: "r2", x1: 10, x2: 20 };
+    expect(sameCanvas({ ink: [rect, r2], frames: [] }, { ink: [r2, rect], frames: [] })).toBe(false);
+    const arrowA = { id: "a1", seed: 2, kind: "arrow" as const, x1: 0, y1: 0, x2: 10, y2: 10, waypoints: [{ x: 5, y: 2 }] };
+    const arrowB = { ...arrowA, waypoints: [{ x: 5, y: 2 }] };
+    const arrowC = { ...arrowA, waypoints: [{ x: 5, y: 3 }] };
+    expect(sameCanvas({ ink: [arrowA], frames: [] }, { ink: [arrowB], frames: [] })).toBe(true);
+    expect(sameCanvas({ ink: [arrowA], frames: [] }, { ink: [arrowC], frames: [] })).toBe(false);
+    const textA = { id: "t1", seed: 3, kind: "text" as const, x: 0, y: 0, text: "hi", size: 16, richText: [{ text: "hi", bold: true }] };
+    expect(sameCanvas({ ink: [textA], frames: [] }, { ink: [{ ...textA, richText: [{ text: "hi", bold: true }] }], frames: [] })).toBe(true);
+    expect(sameCanvas({ ink: [textA], frames: [] }, { ink: [{ ...textA, richText: [{ text: "hi", italic: true }] }], frames: [] })).toBe(false);
+  });
+
+  it("preserves board identity on boardRefresh when a dormant snapshot has no remote changes", () => {
+    const base = normalizeBoard(wire).board;
+    const sameServer = normalizeBoard(wire).board;
+    const earlier = { ...base, cards: [{ ...base.cards[0]!, frame: { ...base.cards[0]!.frame, x: 99 } }, base.cards[1]!] };
+    const refresh = boardRefresh(base, base, sameServer, true, new Set(), new Set());
+    expect(refresh(earlier)).toBe(earlier);
+  });
+
+  it("reconciles dormant snapshots from pure-data remote diffs without losing local undo or remote overrides", () => {
+    const base = normalizeBoard(wire).board;
+    const b0 = { ...base, cards: [{ ...base.cards[0]!, frame: { ...base.cards[0]!.frame, x: 10 } }, base.cards[1]!] };
+    const b1 = { ...base, cards: [{ ...base.cards[0]!, frame: { ...base.cards[0]!.frame, x: 100 } }, base.cards[1]!] };
+    const b2 = { ...base, cards: [{ ...base.cards[0]!, frame: { ...base.cards[0]!.frame, x: 200 } }, base.cards[1]!] };
+    // Remote moves hero to x=100 (matching b1's x) and bumps rev to 4; both b1 and b0 must keep x=100 and rev=4.
+    const placed = applyEvent(b2, { seq: 5, type: "card.written", data: { card: { id: "hero", rev: 4, frame: { x: 100, y: 20, w: 300, h: 200 } } } }, new Set())!;
+    const remote = recordRemoteBoardDiff(EMPTY_REMOTE_REBASE, 1, b2, placed, new Set());
+    const rec1 = reconcileBoard(b1, 0, placed, remote);
+    const rec0 = reconcileBoard(b0, 0, rec1, remote);
+    expect(rec1.cards[0]?.frame.x).toBe(100);
+    expect(rec1.cards[0]?.rev).toBe(4);
+    expect(rec0.cards[0]?.frame.x).toBe(100);
+    expect(rec0.cards[0]?.rev).toBe(4);
+
+    // Remote meta-only update (same frame as present) preserves b0's local frame while updating rev.
+    const metaOnly = applyEvent(b2, { seq: 6, type: "card.written", data: { card: { id: "hero", rev: 5 } } }, new Set())!;
+    const remoteMeta = recordRemoteBoardDiff(EMPTY_REMOTE_REBASE, 1, b2, metaOnly, new Set());
+    const rec0Meta = reconcileBoard(b0, 0, metaOnly, remoteMeta);
+    expect(rec0Meta.cards[0]?.frame.x).toBe(10);
+    expect(rec0Meta.cards[0]?.rev).toBe(5);
+    expect(rec0Meta.ink).toBe(b0.ink);
+
+    // Remote refresh with server canvas delta keeps local shapes while adding remote ones.
+    const serverWithInk = { ...b2, seq: 7, ink: [...b2.ink, { id: "agent-rect", seed: 9, kind: "rect" as const, x1: 0, y1: 0, x2: 50, y2: 50 }] };
+    const mergedPresent = mergeServerBoard(b2, serverWithInk, new Set(), "server", new Set());
+    const remoteRef = recordRemoteRefresh(EMPTY_REMOTE_REBASE, 1, b2, b2, serverWithInk, mergedPresent, false, new Set());
+    const rec0Ref = reconcileBoard(b0, 0, mergedPresent, remoteRef);
+    expect(rec0Ref.ink.map((s) => s.id)).toEqual(["s1", "agent-rect"]);
+    expect(rec0Ref.cards[0]?.frame.x).toBe(10);
   });
 
   it("lists the target cards whose inbound edges an undo or redo changed", () => {

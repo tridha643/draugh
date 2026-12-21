@@ -122,8 +122,12 @@ const migrateLegacyBoards = async (tx: Sql) => {
   }
 };
 
+/** Dedicated pool for blocking Kyber `kyber.next` watches so live subscribers never contend with API queries. */
+export const connectWatchDatabase = (url: string | undefined): Sql =>
+  postgres(url ?? localUrl(), { onnotice: () => {}, connect_timeout: 5 });
+
 export const connectDatabase = async (url: string | undefined): Promise<Sql> => {
-  const sql = postgres(url ?? localUrl(), { onnotice: () => {}, connect_timeout: 5 });
+  const sql = connectWatchDatabase(url);
   try {
     await sql.begin(async (tx) => {
       await tx`select 'kyber.subscribe'::regproc, 'kyber.next'::regproc`;

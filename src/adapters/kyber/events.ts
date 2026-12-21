@@ -13,7 +13,23 @@ interface Subscription {
   epoch: string;
 }
 
-const changes = async (sql: Sql, key: string) => {
+interface ChangeFeed {
+  readonly next: () => Promise<boolean>;
+  readonly close: () => Promise<void>;
+}
+
+interface Waiter {
+  readonly wake: (version: number) => void;
+  readonly fail: (cause: unknown) => void;
+}
+
+interface WatchSession {
+  readonly wait: (seen: number) => Effect.Effect<number>;
+  readonly close: () => Promise<void>;
+  subscribers: number;
+}
+
+const changes = async (sql: Sql, key: string): Promise<ChangeFeed> => {
   const channel = randomBytes(6).readUIntBE(0, 6);
   const [sub] = await sql<
     Subscription[]
@@ -33,9 +49,113 @@ const changes = async (sql: Sql, key: string) => {
   };
 };
 
+/**
+ * One shared Kyber watch session for a board. Demand-driven polling ensures at most one `kyber.next`
+ * runs at a time, stops polling when no subscriber is waiting, and preserves a monotonic `version` so
+ * notifications arriving while a subscriber is reading `draugh_events` are never missed.
+ */
+const openWatchSession = (watchSql: Sql, key: string, onDetach: () => void): WatchSession => {
+  let version = 0;
+  let polling = false;
+  let failed: { readonly cause: unknown } | null = null;
+  let subPromise: Promise<ChangeFeed> | null = null;
+  let pollPromise: Promise<void> = Promise.resolve();
+  const waiters = new Set<Waiter>();
+
+  const drainWaiters = (): Waiter[] => {
+    const pending = [...waiters];
+    waiters.clear();
+    return pending;
+  };
+
+  const failSession = (cause: unknown): void => {
+    failed = { cause };
+    onDetach();
+    for (const waiter of drainWaiters()) waiter.fail(cause);
+  };
+
+  const runPoll = async (): Promise<void> => {
+    try {
+      subPromise ??= changes(watchSql, key);
+      const sub = await subPromise;
+      while (waiters.size !== 0) {
+        if (await sub.next()) {
+          version += 1;
+          for (const waiter of drainWaiters()) waiter.wake(version);
+        }
+      }
+    } catch (cause) {
+      failSession(cause);
+    } finally {
+      polling = false;
+    }
+  };
+
+  const ensurePolling = (): void => {
+    if (polling) return;
+    polling = true;
+    pollPromise = runPoll();
+  };
+
+  const wait = (seen: number): Effect.Effect<number> =>
+    Effect.callback<number>((resume) => {
+      if (failed !== null) {
+        resume(Effect.die(failed.cause));
+        return;
+      }
+      if (version > seen) {
+        resume(Effect.succeed(version));
+        return;
+      }
+      const waiter: Waiter = {
+        wake: (next) => resume(Effect.succeed(next)),
+        fail: (cause) => resume(Effect.die(cause)),
+      };
+      waiters.add(waiter);
+      ensurePolling();
+      return Effect.sync(() => {
+        waiters.delete(waiter);
+      });
+    });
+
+  const close = async (): Promise<void> => {
+    onDetach();
+    await pollPromise;
+    const sub = subPromise === null ? null : await subPromise.catch(() => null);
+    if (sub !== null) await sub.close().catch(() => undefined);
+  };
+
+  return { wait, close, subscribers: 0 };
+};
+
+/** Shares one active Kyber watch session per board across all live subscribers and tears it down at zero. */
+const sharedWatcher = (watchSql: Sql, key: string) => {
+  let active: WatchSession | null = null;
+  return {
+    attach: () => {
+      if (active === null) {
+        const created = openWatchSession(watchSql, key, () => {
+          if (active === created) active = null;
+        });
+        active = created;
+      }
+      const session = active;
+      session.subscribers += 1;
+      return {
+        wait: session.wait,
+        release: (): Promise<void> => {
+          session.subscribers -= 1;
+          return session.subscribers === 0 ? session.close() : Promise.resolve();
+        },
+      };
+    },
+  };
+};
+
 /** Kyber signals a changed head. Drain durable rows in board sequence order even if several edits coalesced. */
-export const eventLog = (sql: Sql, dir: string) => {
+export const eventLog = (sql: Sql, dir: string, watchSql: Sql = sql) => {
   const key = boardKey(dir);
+  const watcher = sharedWatcher(watchSql, key);
   const reviews = async (since: number) => {
     // Read the page and its high-water mark in one database snapshot.
     const [row] = await sql<[{ head: string; items: string[] }]>`select
@@ -92,16 +212,17 @@ export const eventLog = (sql: Sql, dir: string) => {
     subscribe: (since: number) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const sub = yield* Effect.acquireRelease(
-            Effect.promise(() => changes(sql, key)),
-            (s) => Effect.promise(s.close),
+          const lease = yield* Effect.acquireRelease(
+            Effect.sync(() => watcher.attach()),
+            (l) => Effect.promise(() => l.release()),
           );
           let seq = since;
           let behind = false;
+          let seen = 0;
           return Stream.fromIterableEffectRepeat(
-            Effect.promise(async () => {
-              if (!behind && !(await sub.next())) return [];
-              const events = await after(seq);
+            Effect.gen(function* () {
+              if (!behind) seen = yield* lease.wait(seen);
+              const events = yield* Effect.promise(() => after(seq));
               behind = events.length === STREAM_PAGE;
               seq = events.at(-1)?.seq ?? seq;
               return events;

@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { humanCaller, makeCard, makeEvent, makeMark, mid, pid } from "../test/fakes.ts";
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
+import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board.ts";
 import { parseCliArgs, shellQuote, start } from "./main.ts";
@@ -159,6 +160,19 @@ describe("main start", () => {
     const sessions = () => observer`select pid from pg_stat_activity where application_name=${name}`;
     try {
       expect((await makeCli({ DESK_DATABASE_URL: url.href }).run(["migrate"])).code).toBe(0);
+      expect(await sessions()).toHaveLength(0);
+      const watcher = makeCli({ DESK_DATABASE_URL: url.href });
+      expect((await watcher.run(["test"])).code).toBe(0);
+      await Effect.runPromise(eventLog(observer, watcher.env.DESK_BOARD_DIR).append(makeEvent(2)));
+      const stop = new AbortController();
+      expect(
+        (
+          await watcher.run(["watch", "--since", "0"], {
+            signal: stop.signal,
+            log: () => stop.abort(),
+          })
+        ).code,
+      ).toBe(0);
       expect(await sessions()).toHaveLength(0);
       url.searchParams.set("options", "-c default_transaction_read_only=on");
       expect((await makeCli({ DESK_DATABASE_URL: url.href }).run(["migrate"])).code).toBe(1);
