@@ -1,5 +1,5 @@
 import rough from "roughjs";
-import { pathDashes, type PathDashes } from "./dashes";
+import { pathDashes, pathLength, type PathDashes } from "./dashes";
 import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import type { Edge, Frame, MarkNoteData, Point } from "../types";
@@ -262,6 +262,22 @@ export function edgeAt(frames: ReadonlyMap<string, Frame>, edges: readonly EdgeR
 
 // ── edge rendering: smooth vector or sketchy roughjs ────────────────────────
 
+export interface EdgeShaft {
+  readonly shaft: string;
+  readonly end: Point;
+  readonly tangentFrom: Point;
+  readonly mid: Point;
+  readonly style: Edge["style"];
+  /** Deterministic roughjs seed for sketchy arrowheads (0 for non-sketchy styles). */
+  readonly seed: number;
+  /** Pre-measured SVG shaft length for dashed/dotted styles (0 when not needed). */
+  readonly length: number;
+}
+
+export interface EdgeHead extends PathDashes {
+  readonly head: string;
+}
+
 export interface EdgePaths extends PathDashes {
   readonly shaft: string;
   readonly head: string;
@@ -289,25 +305,124 @@ const CURVE_KNOTS: readonly number[] = [0, 0.25, 0.5, 0.75, 1];
 /** Rough barbs read smaller than a crisp chevron of the same length, so sketchy heads draw larger. */
 const SKETCHY_HEAD_SCALE = 1.6;
 
-function sketchyPathsFromKnots(
-  pts: [number, number][],
-  curved: boolean,
-  end: Point,
-  tangentFrom: Point,
-  mid: Point,
-  seed: number,
-  chevron: number,
-): EdgePaths {
+function sketchyOpts(seed: number): Options {
+  return { seed, roughness: 1.1, bowing: 1.2, stroke: "currentColor" };
+}
+
+function sketchyShaftFromKnots(pts: [number, number][], curved: boolean, seed: number): string {
+  const g = roughGen();
+  const opts = sketchyOpts(seed);
+  const shaft = curved ? g.curve(pts, opts) : g.linearPath(pts, opts);
+  return roughD(g, [shaft]);
+}
+
+function sketchyHead(end: Point, tangentFrom: Point, seed: number, chevron: number): string {
   const g = roughGen();
   const headSize = chevron * SKETCHY_HEAD_SCALE;
-  const opts: Options = { seed, roughness: 1.1, bowing: 1.2, stroke: "currentColor" };
+  const opts = sketchyOpts(seed);
   const angle = Math.atan2(end.y - tangentFrom.y, end.x - tangentFrom.x);
   const barbs = [-1, 1].map((sign) => {
     const a = angle + Math.PI - (sign * Math.PI) / 7;
     return g.line(end.x, end.y, end.x + Math.cos(a) * headSize, end.y + Math.sin(a) * headSize, opts);
   });
-  const shaft = curved ? g.curve(pts, opts) : g.linearPath(pts, opts);
-  return { shaft: roughD(g, [shaft]), head: roughD(g, barbs), mid };
+  return roughD(g, barbs);
+}
+
+/**
+ * Zoom-invariant shaft path, endpoint tangent, midpoint, and (for dashed/dotted styles) measured path length.
+ * Pair with `edgeHead(shaft, headSize)` so zoom changes never regenerate roughjs shafts or re-measure SVG length.
+ */
+export function edgeShaft(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook): EdgeShaft {
+  const routing = edge.routing ?? "curved";
+  const style = edge.style;
+  const sketchy = style === "sketchy";
+  const hidden = style === "none";
+  const seed = sketchy ? edgeSeed(edge.id) : 0;
+
+  let shaft: string;
+  let end: Point;
+  let tangentFrom: Point;
+  let mid: Point;
+
+  if (routing === "straight") {
+    const geo = straightEdge(from, to);
+    end = geo.end;
+    tangentFrom = geo.tangentFrom;
+    mid = geo.mid;
+    shaft = hidden
+      ? ""
+      : sketchy
+        ? sketchyShaftFromKnots(
+            [
+              [geo.start.x, geo.start.y],
+              [geo.end.x, geo.end.y],
+            ],
+            false,
+            seed,
+          )
+        : geo.d;
+  } else if (routing === "elbow") {
+    const geo = elbowEdge(from, to, edge.bend ?? { x: 0, y: 0 });
+    end = geo.end;
+    tangentFrom = geo.tangentFrom;
+    mid = geo.mid;
+    shaft = hidden
+      ? ""
+      : sketchy
+        ? sketchyShaftFromKnots(
+            geo.samples.map((p): [number, number] => [p.x, p.y]),
+            false,
+            seed,
+          )
+        : geo.d;
+  } else if (edge.bend) {
+    const core = bentEdgeCore(from, to, edge.bend);
+    end = core.end;
+    tangentFrom = core.tangentFrom;
+    mid = core.mid;
+    shaft = hidden
+      ? ""
+      : sketchy
+        ? sketchyShaftFromKnots(
+            CURVE_KNOTS.map((t): [number, number] => {
+              const p = quadAt(core.start, core.control, core.end, t);
+              return [p.x, p.y];
+            }),
+            true,
+            seed,
+          )
+        : core.d;
+  } else {
+    const c = lineagePath(from, to);
+    end = c.end;
+    tangentFrom = c.c2;
+    mid = cubicAt(c, 0.5);
+    shaft = hidden
+      ? ""
+      : sketchy
+        ? sketchyShaftFromKnots(
+            CURVE_KNOTS.map((t): [number, number] => {
+              const p = cubicAt(c, t);
+              return [p.x, p.y];
+            }),
+            true,
+            seed,
+          )
+        : c.d;
+  }
+
+  const length = style === "dashed" || style === "dotted" ? pathLength(shaft) : 0;
+  return { shaft, end, tangentFrom, mid, style, seed, length };
+}
+
+/** Zoom-dependent arrowhead and dash metrics derived from an invariant `EdgeShaft`. */
+export function edgeHead(shaft: EdgeShaft, headSize: number): EdgeHead {
+  if (shaft.style === "none") return { head: "" };
+  const head =
+    shaft.style === "sketchy"
+      ? sketchyHead(shaft.end, shaft.tangentFrom, shaft.seed, headSize)
+      : arrowHead(shaft.end, shaft.tangentFrom, headSize);
+  return { head, ...pathDashes(shaft.style, shaft.length, (headSize * 1.5) / 7) };
 }
 
 const EDGE_PATH_CACHE_CAPACITY = 512;
@@ -333,54 +448,8 @@ function edgeCacheKey(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook,
 }
 
 function computeEdgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeLook, headSize: number): EdgePaths {
-  const routing = edge.routing ?? "curved";
-  const sketchy = edge.style === "sketchy";
-  if (routing === "straight") {
-    const geo = straightEdge(from, to);
-    if (!sketchy) return { shaft: geo.d, head: arrowHead(geo.end, geo.tangentFrom, headSize), mid: geo.mid };
-    return sketchyPathsFromKnots(
-      [
-        [geo.start.x, geo.start.y],
-        [geo.end.x, geo.end.y],
-      ],
-      false,
-      geo.end,
-      geo.tangentFrom,
-      geo.mid,
-      edgeSeed(edge.id),
-      headSize,
-    );
-  }
-  if (routing === "elbow") {
-    const geo = elbowEdge(from, to, edge.bend ?? { x: 0, y: 0 });
-    if (!sketchy) return { shaft: geo.d, head: arrowHead(geo.end, geo.tangentFrom, headSize), mid: geo.mid };
-    return sketchyPathsFromKnots(
-      geo.samples.map((p): [number, number] => [p.x, p.y]),
-      false,
-      geo.end,
-      geo.tangentFrom,
-      geo.mid,
-      edgeSeed(edge.id),
-      headSize,
-    );
-  }
-  if (edge.bend) {
-    const core = bentEdgeCore(from, to, edge.bend);
-    if (!sketchy) return { shaft: core.d, head: arrowHead(core.end, core.tangentFrom, headSize), mid: core.mid };
-    const knots = CURVE_KNOTS.map((t): [number, number] => {
-      const p = quadAt(core.start, core.control, core.end, t);
-      return [p.x, p.y];
-    });
-    return sketchyPathsFromKnots(knots, true, core.end, core.tangentFrom, core.mid, edgeSeed(edge.id), headSize);
-  }
-  const c = lineagePath(from, to);
-  const mid = cubicAt(c, 0.5);
-  if (!sketchy) return { shaft: c.d, head: arrowHead(c.end, c.c2, headSize), mid };
-  const knots = CURVE_KNOTS.map((t): [number, number] => {
-    const p = cubicAt(c, t);
-    return [p.x, p.y];
-  });
-  return sketchyPathsFromKnots(knots, true, c.end, c.c2, mid, edgeSeed(edge.id), headSize);
+  const shaft = edgeShaft(from, to, edge);
+  return { shaft: shaft.shaft, mid: shaft.mid, ...edgeHead(shaft, headSize) };
 }
 
 /**
@@ -397,10 +466,7 @@ export function edgePaths(from: Frame, to: Frame, edge: Pick<Edge, "id"> & EdgeL
     return cached;
   }
   edgeCacheMisses++;
-  const paths = computeEdgePaths(from, to, edge, headSize);
-  const value = edge.style === "none"
-    ? { ...paths, shaft: "", head: "" }
-    : { ...paths, ...pathDashes(edge.style, paths.shaft, (headSize * 1.5) / 7) };
+  const value = computeEdgePaths(from, to, edge, headSize);
   edgePathCache.set(key, value);
   if (edgePathCache.size > EDGE_PATH_CACHE_CAPACITY) {
     const oldest = edgePathCache.keys().next();

@@ -8,8 +8,8 @@ import {
   snapMoveIndexed,
   SNAP_THRESHOLD_PX,
 } from "../engine/interaction";
-import { notesInRect } from "../engine/notes";
-import { intersects, moveEndpoint, selectInMarquee } from "../engine/rigging";
+import { notesInRect, openNoteBoxes } from "../engine/notes";
+import { moveEndpoint, rotatedShapeBounds, selectInMarquee } from "../engine/rigging";
 import {
   findSnapIndexed,
   lineEnd,
@@ -299,16 +299,25 @@ export function applyMarqueeFrame(
   if (!gesture.moved) return;
   const rect = normalizeRect(gesture.origin, world);
   ctx.selectionOverlay?.setMarquee(rect);
-  const visible = visibleInk(ctx.board).filter((s) => {
-    const clip = parentState(ctx.board.frames, s).clip;
-    return !clip || (clip.w > 0 && clip.h > 0 && intersects(clip, rect));
-  });
-  const hit = selectInMarquee(ctx.board.cards, visible, rect);
+  // A remote edit or a new anchor layout can arrive mid-drag.
+  if (gesture.geometry?.board !== ctx.board || gesture.geometry.targets !== ctx.targets) {
+    gesture.geometry = {
+      board: ctx.board,
+      targets: ctx.targets,
+      shapes: visibleInk(ctx.board).map((shape) => ({
+        id: shape.id,
+        bounds: rotatedShapeBounds(shape),
+        clip: parentState(ctx.board.frames, shape).clip,
+      })),
+      notes: openNoteBoxes(ctx.board.marks, ctx.targets),
+    };
+  }
+  const hit = selectInMarquee(ctx.board.cards, gesture.geometry.shapes, rect);
   const nextCards = new Set([...gesture.base, ...hit.cardIds]);
   const nextInk = editableInk(ctx.board, new Set([...gesture.baseInk, ...hit.inkIds]));
   const nextNotes = new Set([
     ...gesture.baseNotes,
-    ...notesInRect(ctx.board.marks, ctx.targets, rect),
+    ...notesInRect(gesture.geometry.notes, rect),
   ]);
   const current = ctx.selection.selectionRef.current;
   if (!sameSet(current.selection, nextCards)) ctx.selection.setSelection(nextCards);

@@ -188,7 +188,13 @@ describe("hitTestInkShape", () => {
 
 describe("selectInMarquee", () => {
   it("collects touching cards and ink", () => {
-    const r = selectInMarquee([card("c1", 0, 0, 50, 50), card("c2", 500, 500, 50, 50)], [rect("s1", 60, 60, 80, 80), rect("s2", 900, 900, 950, 950)], { x: 40, y: 40, w: 30, h: 30 });
+    const bounds = rotatedShapeBounds(rect("s1", 60, 60, 80, 80));
+    const r = selectInMarquee([card("c1", 0, 0, 50, 50), card("c2", 500, 500, 50, 50)], [
+      { id: "s1", bounds, clip: undefined },
+      { id: "s2", bounds: rotatedShapeBounds(rect("s2", 900, 900, 950, 950)), clip: undefined },
+      { id: "clipped", bounds, clip: { x: 72, y: 72, w: 8, h: 8 } },
+      { id: "empty", bounds, clip: { x: 60, y: 60, w: 0, h: 8 } },
+    ], { x: 40, y: 40, w: 30, h: 30 });
     expect(r).toEqual({ cardIds: ["c1"], inkIds: ["s1"] });
   });
 });

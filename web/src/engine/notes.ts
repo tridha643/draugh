@@ -248,8 +248,11 @@ export function openNoteBoxes(marks: readonly Mark[], targets: TargetLookup): { 
 }
 
 /** Keys of the open notes a marquee rect touches. */
-export const notesInRect = (marks: readonly Mark[], targets: TargetLookup, rect: Bounds): string[] =>
-  openNoteBoxes(marks, targets).flatMap((n) => (intersects(n.box, rect) ? [n.key] : []));
+export function notesInRect(notes: ReturnType<typeof openNoteBoxes>, rect: Bounds): string[] {
+  const keys: string[] = [];
+  for (const note of notes) if (intersects(note.box, rect)) keys.push(note.key);
+  return keys;
+}
 
 /** Keys of the open notes whose center falls inside a lasso polygon. */
 export function notesInLasso(marks: readonly Mark[], targets: TargetLookup, poly: readonly Point[]): string[] {

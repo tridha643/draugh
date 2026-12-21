@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchorOnBoundary, arrowHead, clearEdgePathCache, edgeAt, edgeBendAt, edgeGeometry, edgePathCacheStats, edgePaths, edgeSeed, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset, polylineDistance } from "./bindings";
+import { anchorOnBoundary, arrowHead, clearEdgePathCache, edgeAt, edgeBendAt, edgeGeometry, edgeHead, edgePathCacheStats, edgePaths, edgeSeed, edgeShaft, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset, polylineDistance } from "./bindings";
 
 const a = { x: 0, y: 0, w: 200, h: 100 };
 const right = { x: 400, y: 20, w: 100, h: 100 };
@@ -312,5 +312,62 @@ describe("edgePaths LRU cache", () => {
     const smooth1 = edgePaths(a, right, { id: "s1", routing: "curved" }, 7);
     const smooth2 = edgePaths(a, right, { id: "s2", routing: "curved" }, 7);
     expect(smooth2).toBe(smooth1);
+  });
+});
+
+describe("edgeShaft + edgeHead zoom separation", () => {
+  const styles = [undefined, "smooth", "sketchy", "dashed", "dotted", "flow", "none"] as const;
+  const routings = ["curved", "straight", "elbow"] as const;
+
+  it("matches edgePaths output across every style, routing, bend, and zoom headSize", () => {
+    clearEdgePathCache();
+    for (const style of styles) {
+      for (const routing of routings) {
+        const edge = {
+          id: `e-${style ?? "default"}-${routing}`,
+          style,
+          routing,
+          bend: routing === "curved" ? { x: 12, y: -30 } : undefined,
+        };
+        const shaft = edgeShaft(a, right, edge);
+        for (const headSize of [3.5, 7, 14, 28]) {
+          const combined = { shaft: shaft.shaft, mid: shaft.mid, ...edgeHead(shaft, headSize) };
+          expect(combined).toEqual(edgePaths(a, right, edge, headSize));
+        }
+      }
+    }
+  });
+
+  it("keeps shaft invariant and updates head and dashes across zoom levels without mutating the shaft", () => {
+    const sketchyShaft = edgeShaft(a, right, { id: "s-zoom", style: "sketchy", routing: "curved" });
+    const nearHead = edgeHead(sketchyShaft, 7 / 2);
+    const farHead = edgeHead(sketchyShaft, 7 / 0.5);
+    expect(nearHead.head).not.toBe(farHead.head);
+    expect(sketchyShaft.shaft.length).toBeGreaterThan(0);
+
+    const dashedShaft = edgeShaft(a, right, { id: "d-zoom", style: "dashed", routing: "curved" });
+    const dashedNear = edgeHead(dashedShaft, 7 / 2);
+    const dashedFar = edgeHead(dashedShaft, 7 / 0.5);
+    expect(dashedNear.dash).not.toBe(dashedFar.dash);
+
+    const dottedShaft = edgeShaft(a, right, { id: "dot-zoom", style: "dotted", routing: "straight" });
+    const dottedNear = edgeHead(dottedShaft, 7 / 2);
+    const dottedFar = edgeHead(dottedShaft, 7 / 0.5);
+    expect(dottedNear.dash).toMatch(/^0 /);
+    expect(dottedFar.dash).toMatch(/^0 /);
+    expect(dottedNear.dash).not.toBe(dottedFar.dash);
+
+    const flowShaft = edgeShaft(a, right, { id: "f-zoom", style: "flow", routing: "elbow" });
+    const flowNear = edgeHead(flowShaft, 7 / 2);
+    const flowFar = edgeHead(flowShaft, 7 / 0.5);
+    expect(flowNear.dash).toBeCloseTo(3);
+    expect(flowNear.dashOffset).toBeCloseTo(-6);
+    expect(flowFar.dash).toBeCloseTo(12);
+    expect(flowFar.dashOffset).toBeCloseTo(-24);
+
+    const noneShaft = edgeShaft(a, right, { id: "n-zoom", style: "none", routing: "curved" });
+    expect(noneShaft.shaft).toBe("");
+    expect(noneShaft.mid).toEqual({ x: 300, y: 60 });
+    expect(edgeHead(noneShaft, 7)).toEqual({ head: "" });
   });
 });

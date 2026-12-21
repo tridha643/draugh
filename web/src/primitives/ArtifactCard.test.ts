@@ -26,30 +26,48 @@ const noop = (): void => undefined;
 
 const onContentHeight = vi.fn();
 const onPicked = vi.fn();
-function open(boardId: string, rev = 1, client = new DeskClient("", boardId)) {
-  flushSync(() =>
-    root.render(
-      createElement(ArtifactCard, {
-        key: boardId,
-        card: { ...PLAN, rev },
-        rank: 0,
-        selected: false,
-        engaged: false,
-        inspecting: false,
-        client,
-        onExpand: noop,
-        onInspect: noop,
-        onPicked,
-        onFork: noop,
-        onEscape: noop,
-        onPrompt: noop,
-        onNotify: noop,
-        onApplied: noop,
-        onContentHeight,
-      }),
-    ),
-  );
+function renderCard(client: DeskClient, id: string, rev: number) {
+  return createElement(ArtifactCard, {
+    key: client.board + "/" + id,
+    card: { ...PLAN, id, rev },
+    rank: 0,
+    selected: false,
+    engaged: false,
+    inspecting: false,
+    client,
+    onExpand: noop,
+    onInspect: noop,
+    onPicked,
+    onFork: noop,
+    onEscape: noop,
+    onPrompt: noop,
+    onNotify: noop,
+    onApplied: noop,
+    onContentHeight,
+  });
 }
+
+function open(boardId: string, rev = 1, client = new DeskClient("", boardId)) {
+  flushSync(() => root.render(renderCard(client, "plan", rev)));
+}
+
+it("routes messages only to the sending frame and ignores foreign origins and removed frames", () => {
+  const client = new DeskClient("", "routing");
+  const first = renderCard(client, "first", 1);
+  flushSync(() => root.render([first, renderCard(client, "second", 1)]));
+  const source = host.querySelectorAll("iframe")[1]!.contentWindow;
+  const send = (origin: string) => flushSync(() => window.dispatchEvent(new MessageEvent("message", {
+    source, origin, data: { type: "desk:scroll-state", top: 80, max: 150 },
+  })));
+  send("https://unrelated.example");
+  expect(cardScrollState("second")).toEqual({ top: 0, max: 0 });
+  send("null");
+  expect(cardScrollState("second")).toEqual({ top: 80, max: 150 });
+  expect(cardScrollState("first")).toEqual({ top: 0, max: 0 });
+  flushSync(() => root.render([first]));
+  send("null");
+  expect(cardScrollState("second")).toBeUndefined();
+});
 
 function bridge(data: unknown) {
   const source = host.querySelector("iframe")!.contentWindow;

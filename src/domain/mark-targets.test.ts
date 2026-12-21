@@ -48,6 +48,21 @@ describe("domain/mark-targets", () => {
     expect(sceneHasTarget(scene, { kind: "edge", id: "notes->hero" })).toBe(false);
   });
 
+  it("skips unchanged collections and keeps pins on retained ids across replacements", () => {
+    const canvasShapes = [
+      {
+        get id(): string {
+          throw new Error("unchanged shapes should not be scanned");
+        },
+      },
+    ];
+    const before = { ...scene, canvasShapes };
+    const after = { ...before, cards: [{ id: "notes" }, { id: "new" }] };
+    const marks = [pinned("m1", { kind: "card", id: "notes" }), pinned("m2", { kind: "card", id: "hero" })];
+    expect(detachRemovedTargets(before, after, marks).map((m) => m.id)).toEqual(["m2"]);
+    expect(sceneHasTarget(before, { kind: "card", id: "hero" })).toBe(true);
+  });
+
   it("frees marks whose object was removed at their world anchor and leaves every other mark alone", () => {
     const marks = [
       { ...pinned("m1", { kind: "shape", id: "s1" }), feedbackSeq: 2 },
