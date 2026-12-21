@@ -426,4 +426,123 @@ it("maintains draugh_boards.trace_hash and covering indexes on draugh_history", 
     const names = indexes.map((r) => r.indexname);
     expect(names).toContain("draugh_activity_cover");
     expect(names).toContain("draugh_revisions_cover");
+    expect(names).toContain("draugh_history_keyframes");
+  }));
+
+it("upgrades legacy monolithic draugh_boards rows into normalized tables and preserves retries and history", () =>
+  withTempBoard(async (dir) => {
+    const key = boardKey(dir);
+    const content = "<main>legacy-v1</main>";
+    const version = baseVersionOf(content);
+    const card = {
+      id: cid("welcome"),
+      kind: "html" as const,
+      title: "Legacy",
+      frame: { x: 10, y: 20, w: 640, h: 400, zIndex: 0, heightMode: "auto" as const },
+      baseVersion: version,
+      rev: 1,
+      seq: 1,
+      author: agent,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const other = { ...card, id: cid("child"), seq: 2 };
+    const edge = { from: card.id, to: other.id };
+    const mark = {
+      id: "m1" as const,
+      idempotencyKey: "mk-1",
+      seq: 3,
+      author: human,
+      status: "open" as const,
+      text: "legacy mark",
+      target: { cardId: card.id, x: 10, y: 20, w: 100, h: 50 },
+      anchor: { x: 50, y: 60 },
+      strokes: [],
+      shapes: [],
+      replies: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      submittedAt: "2026-01-01T00:05:00.000Z",
+      resolvedAt: null,
+    };
+    const shape = { id: "s1", kind: "text" as const, seed: 1, x: 5, y: 6, text: "hi", size: 16 };
+    const frame = { id: "f1", name: "Group", x: 0, y: 0, w: 200, h: 100 };
+    const primitive = { id: "p1", kind: "rect" as const, x: 0, y: 0, w: 40, h: 20, color: "#2f3cff", author: agent };
+    const legacyBoard = {
+      seq: 4,
+      palette: "peach" as const,
+      markCounter: 5,
+      cards: [card, other],
+      edges: [edge],
+      marks: [mark],
+      canvasShapes: [shape],
+      canvasFrames: [frame],
+      agentPrimitives: [primitive],
+    };
+    const reqInput = input({ content, title: "Legacy" });
+    const { author: _a, idempotencyKey: _k, placement: _p, ...payload } = reqInput;
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify(["commit", payload]))
+      .digest("hex");
+    const sha = "a".repeat(40);
+    const legacyRetries = {
+      [`${agent}\u0000${reqInput.idempotencyKey}`]: { fingerprint, sha, card },
+      invalidSlotWithoutSeparator: { fingerprint: "ignored", sha, card },
+    };
+
+    await sql`
+      insert into draugh_boards(board, head, seq, state, retries, normalized)
+      values (${key}, ${sha}, 4, ${JSON.stringify(legacyBoard)}, ${JSON.stringify(legacyRetries)}, false)`;
+    await sql`insert into draugh_bodies(board, version, body) values (${key}, ${version}, ${Buffer.from(content)})`;
+    await sql`
+      insert into draugh_history(board, sha, is_keyframe, state, author, message, at, card, kind, rev, version)
+      values (${key}, ${sha}, true, ${JSON.stringify(legacyBoard)}, ${agent}, 'legacy seed', '2026-01-01T00:00:00.000Z', 'welcome', 'html', 1, ${version})`;
+
+    const upgraded = await connectDatabase(process.env["DRAUGH_TEST_DATABASE_URL"]);
+    try {
+      const [header] = await upgraded<
+        { normalized: boolean; state: string; retries: string; palette: string; mark_counter: number }[]
+      >`select normalized, state, retries, palette, mark_counter from draugh_boards where board=${key}`;
+      expect(header).toEqual({ normalized: true, state: "", retries: "{}", palette: "peach", mark_counter: 5 });
+
+      const store = await run(makeBoardStore(upgraded, dir));
+      const snap = await run(store.snapshot());
+      expect(snap).toMatchObject({
+        head: sha,
+        seq: 4,
+        palette: "peach",
+        edges: [edge],
+        canvasShapes: [shape],
+        canvasFrames: [frame],
+        agentPrimitives: [primitive],
+      });
+      expect(snap.cards.map((c) => c.id)).toEqual(["welcome", "child"]);
+      expect(snap.marks).toEqual([mark]);
+
+      // Legacy idempotency replay and conflict detection survive upgrade.
+      expect(await run(store.commitCard(reqInput))).toEqual({ ...card, content });
+      expect(await run(Effect.flip(store.commitCard({ ...reqInput, content: "<main>other</main>" })))).toMatchObject({
+        _tag: "ConflictError",
+        currentBaseVersion: version,
+      });
+
+      // Next commit writes a keyframe, and the one after writes a delta.
+      await run(store.setPalette("light", human));
+      await run(store.setPalette("night", human));
+      const hist = await upgraded<{ is_keyframe: boolean; state: string | null; delta: string | null }[]>`
+        select is_keyframe, state, delta from draugh_history where board=${key} order by ordinal asc`;
+      expect(hist.map((h) => [h.is_keyframe, h.state !== null, h.delta !== null])).toEqual([
+        [true, true, false],
+        [true, true, false],
+        [false, false, true],
+      ]);
+
+      // Running connectDatabase again is an idempotent no-op.
+      const again = await connectDatabase(process.env["DRAUGH_TEST_DATABASE_URL"]);
+      try {
+        expect((await run((await run(makeBoardStore(again, dir))).snapshot())).seq).toBe(6);
+      } finally {
+        await again.end();
+      }
+    } finally {
+      await upgraded.end();
+    }
   }));

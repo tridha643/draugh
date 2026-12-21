@@ -12,13 +12,17 @@ import {
   Frame,
   HtmlKits,
   InstanceId,
+  MarkId,
   MarkRecord,
   Palette,
   Seq,
+  replaceIncomingEdges,
   type BoardState,
   type CardRecord,
 } from "../../domain/board.ts";
-import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
+
+/** Number of commits between full board keyframes in `draugh_history`. */
+export const KEYFRAME_INTERVAL = 64;
 
 const StoredCard = Schema.Struct({
   id: CardId,
@@ -49,27 +53,167 @@ const BoardFile = Schema.Struct({
   canvasFrames: Schema.optionalKey(Schema.Array(CanvasFrame)),
 });
 export type BoardFile = typeof BoardFile.Type;
+
+export const decodeStoredCard = Schema.decodeUnknownSync(Schema.fromJsonString(StoredCard));
+export const decodeEdge = Schema.decodeUnknownSync(Schema.fromJsonString(Edge));
+export const decodeMarkRecord = Schema.decodeUnknownSync(Schema.fromJsonString(MarkRecord));
+export const decodePalette = Schema.decodeUnknownSync(Palette);
 export const decodeBoardFile = Schema.decodeUnknownSync(Schema.fromJsonString(BoardFile));
 
 /** Replay record: the card as committed by `sha`; the body is addressed by its SHA-256 version. */
 const IdempotencyEntry = Schema.Struct({ fingerprint: Schema.String, sha: Schema.String, card: StoredCard });
-type IdempotencyEntry = typeof IdempotencyEntry.Type;
+export type IdempotencyEntry = typeof IdempotencyEntry.Type;
 
 const IdempotencyFile = Schema.Record(Schema.String, IdempotencyEntry);
 export type IdempotencyFile = typeof IdempotencyFile.Type;
 
 export const decodeRetries = Schema.decodeUnknownSync(Schema.fromJsonString(IdempotencyFile));
 export const EMPTY_BOARD: BoardFile = { seq: 0, palette: "night", markCounter: 0, cards: [], edges: [], marks: [] };
-/** Upserts one idempotency replay record while capping the table to the newest `MAX_IDEMPOTENCY_ENTRIES`. */
-export const putIdempotencyEntry = (
-  current: IdempotencyFile,
-  slot: string,
-  entry: IdempotencyEntry,
-): IdempotencyFile => {
-  const entries = Object.entries(current).filter(([key]) => key !== slot);
-  entries.push([slot, entry]);
-  return Object.fromEntries(entries.slice(-MAX_IDEMPOTENCY_ENTRIES));
+
+const collectionDeltaSchema = <S extends Schema.Top>(item: S) =>
+  Schema.Struct({
+    upsert: Schema.optionalKey(Schema.Array(item)),
+    remove: Schema.optionalKey(Schema.Array(Schema.String)),
+    order: Schema.optionalKey(Schema.Array(Schema.String)),
+  });
+
+export interface CollectionDelta<T extends { readonly id: string }> {
+  readonly upsert?: ReadonlyArray<T>;
+  readonly remove?: ReadonlyArray<string>;
+  readonly order?: ReadonlyArray<string>;
+}
+
+const HistoryDelta = Schema.Struct({
+  seq: Seq,
+  markCounter: Schema.Int,
+  palette: Schema.optionalKey(Palette),
+  upsertCards: Schema.optionalKey(Schema.Array(StoredCard)),
+  deleteCardIds: Schema.optionalKey(Schema.Array(CardId)),
+  replaceIncoming: Schema.optionalKey(Schema.Struct({ id: CardId, edges: Schema.Array(Edge) })),
+  upsertEdge: Schema.optionalKey(Edge),
+  removeEdge: Schema.optionalKey(Schema.Struct({ from: CardId, to: CardId })),
+  upsertMarks: Schema.optionalKey(Schema.Array(MarkRecord)),
+  patchMarks: Schema.optionalKey(Schema.Array(MarkRecord)),
+  submitMarks: Schema.optionalKey(Schema.Struct({ ids: Schema.Array(MarkId), submittedAt: Schema.String })),
+  canvasShapes: Schema.optionalKey(collectionDeltaSchema(CanvasShape)),
+  canvasFrames: Schema.optionalKey(collectionDeltaSchema(CanvasFrame)),
+  agentPrimitives: Schema.optionalKey(collectionDeltaSchema(AgentPrimitive)),
+});
+export type HistoryDelta = typeof HistoryDelta.Type;
+export const decodeHistoryDelta = Schema.decodeUnknownSync(Schema.fromJsonString(HistoryDelta));
+
+const applyCardDelta = (
+  cards: ReadonlyArray<StoredCard>,
+  delta: Pick<HistoryDelta, "upsertCards" | "deleteCardIds">,
+): ReadonlyArray<StoredCard> => {
+  let next = cards;
+  if (delta.upsertCards) {
+    for (const card of delta.upsertCards) next = [...next.filter((c) => c.id !== card.id), card];
+  }
+  if (delta.deleteCardIds) {
+    const drop = new Set(delta.deleteCardIds);
+    next = next.filter((c) => !drop.has(c.id));
+  }
+  return next;
 };
+
+const upsertEdgeInList = (edges: ReadonlyArray<Edge>, edge: Edge): ReadonlyArray<Edge> => {
+  const index = edges.findIndex((e) => e.from === edge.from && e.to === edge.to);
+  if (index === -1) return [...edges, edge];
+  return edges.map((e, i) => (i === index ? edge : e));
+};
+
+const applyEdgeDelta = (
+  edges: ReadonlyArray<Edge>,
+  delta: Pick<HistoryDelta, "deleteCardIds" | "replaceIncoming" | "upsertEdge" | "removeEdge">,
+): ReadonlyArray<Edge> => {
+  let next = edges;
+  if (delta.deleteCardIds) {
+    const drop = new Set(delta.deleteCardIds);
+    next = next.filter((e) => !drop.has(e.from) && !drop.has(e.to));
+  }
+  if (delta.replaceIncoming) {
+    next = replaceIncomingEdges(next, delta.replaceIncoming.id, delta.replaceIncoming.edges);
+  }
+  if (delta.upsertEdge) next = upsertEdgeInList(next, delta.upsertEdge);
+  if (delta.removeEdge) {
+    const { from, to } = delta.removeEdge;
+    next = next.filter((e) => !(e.from === from && e.to === to));
+  }
+  return next;
+};
+
+const applyMarkDelta = (
+  marks: ReadonlyArray<MarkRecord>,
+  delta: Pick<HistoryDelta, "upsertMarks" | "patchMarks" | "submitMarks">,
+): ReadonlyArray<MarkRecord> => {
+  let next = marks;
+  if (delta.upsertMarks) {
+    for (const mark of delta.upsertMarks) next = [...next.filter((m) => m.id !== mark.id), mark];
+  }
+  if (delta.patchMarks) {
+    const byId = new Map(delta.patchMarks.map((m) => [m.id, m]));
+    next = next.map((m) => byId.get(m.id) ?? m);
+  }
+  if (delta.submitMarks) {
+    const targets = new Set(delta.submitMarks.ids);
+    const { submittedAt } = delta.submitMarks;
+    next = next.map((m) => (targets.has(m.id) ? { ...m, submittedAt } : m));
+  }
+  return next;
+};
+
+const reorderByIds = <T extends { readonly id: string }>(
+  items: ReadonlyArray<T>,
+  order: ReadonlyArray<string>,
+): ReadonlyArray<T> => {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  return order.map((id) => {
+    const item = byId.get(id);
+    if (item === undefined) throw new Error(`Missing item ${id} in history delta order`);
+    return item;
+  });
+};
+
+const applyCollectionDelta = <T extends { readonly id: string }>(
+  current: ReadonlyArray<T>,
+  delta: CollectionDelta<T>,
+): ReadonlyArray<T> => {
+  const removed = new Set(delta.remove ?? []);
+  const upserted = new Map((delta.upsert ?? []).map((item) => [item.id, item]));
+  const kept: Array<T> = [];
+  for (const item of current) {
+    if (removed.has(item.id)) continue;
+    const replacement = upserted.get(item.id);
+    if (replacement !== undefined) {
+      kept.push(replacement);
+      upserted.delete(item.id);
+    } else {
+      kept.push(item);
+    }
+  }
+  for (const item of upserted.values()) kept.push(item);
+  return delta.order === undefined ? kept : reorderByIds(kept, delta.order);
+};
+
+export const applyHistoryDelta = (board: BoardFile, delta: HistoryDelta): BoardFile => ({
+  ...board,
+  seq: delta.seq,
+  markCounter: delta.markCounter,
+  palette: delta.palette ?? board.palette,
+  cards: applyCardDelta(board.cards, delta),
+  edges: applyEdgeDelta(board.edges, delta),
+  marks: applyMarkDelta(board.marks, delta),
+  ...(delta.canvasShapes === undefined
+    ? {}
+    : { canvasShapes: applyCollectionDelta(board.canvasShapes ?? [], delta.canvasShapes) }),
+  ...(delta.canvasFrames === undefined
+    ? {}
+    : { canvasFrames: applyCollectionDelta(board.canvasFrames ?? [], delta.canvasFrames) }),
+  ...(delta.agentPrimitives === undefined
+    ? {}
+    : { agentPrimitives: applyCollectionDelta(board.agentPrimitives ?? [], delta.agentPrimitives) }),
+});
 
 export const saveBody = async (tx: Sql, key: string, version: BaseVersion, content: string) => {
   await tx`insert into draugh_bodies(board,version,body) values (${key},${version},${Buffer.from(content)}) on conflict do nothing`;
@@ -108,6 +252,20 @@ export const saveRevision = async (
   at: string,
   card?: StoredCard,
 ) => {
-  await tx`insert into draugh_history(board,sha,state,author,message,at,card,kind,rev,version)
-    values (${key},${sha},${JSON.stringify(board)},${author},${message},${at},${card?.id ?? null},${card?.kind ?? null},${card?.rev ?? null},${card?.baseVersion ?? null})`;
+  await tx`insert into draugh_history(board,sha,is_keyframe,state,delta,author,message,at,card,kind,rev,version)
+    values (${key},${sha},true,${JSON.stringify(board)},null,${author},${message},${at},${card?.id ?? null},${card?.kind ?? null},${card?.rev ?? null},${card?.baseVersion ?? null})`;
+};
+
+export const saveDelta = async (
+  tx: Sql,
+  key: string,
+  delta: HistoryDelta,
+  sha: string,
+  author: InstanceId,
+  message: string,
+  at: string,
+  card?: StoredCard,
+) => {
+  await tx`insert into draugh_history(board,sha,is_keyframe,state,delta,author,message,at,card,kind,rev,version)
+    values (${key},${sha},false,null,${JSON.stringify(delta)},${author},${message},${at},${card?.id ?? null},${card?.kind ?? null},${card?.rev ?? null},${card?.baseVersion ?? null})`;
 };

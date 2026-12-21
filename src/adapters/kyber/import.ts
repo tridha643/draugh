@@ -16,11 +16,13 @@ import {
   decodeBoardFile,
   decodeRetries,
   EMPTY_BOARD,
+  KEYFRAME_INTERVAL,
   saveBody,
   saveRevision,
   type BoardFile,
   type StoredCard,
 } from "./records.ts";
+import { writeBoardRecords, writeIdempotencyEntries } from "./tables.ts";
 
 const execFileAsync = promisify(execFile);
 const GIT_ARGS_PREFIX = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] as const;
@@ -136,9 +138,10 @@ const importHistory = async (tx: Sql, key: string, dir: string) => {
 /** Only the transaction that creates a board may read the legacy files. Failure rolls back the entire import. */
 export const initializeBoard = async (sql: Sql, key: string, dir: string, palette: Palette) => {
   await sql.begin(async (tx) => {
-    const inserted =
-      await tx`insert into draugh_boards(board,seq,state) values (${key},0,${JSON.stringify({ ...EMPTY_BOARD, palette })})
-        on conflict do nothing returning board`;
+    const inserted = await tx`
+      insert into draugh_boards(board,seq,palette,normalized)
+      values (${key},0,${palette},true)
+      on conflict do nothing returning board`;
     if (!inserted.length) return;
     const read = async (name: string, fallback: string) =>
       existsSync(join(dir, name)) ? readContainedText(dir, join(dir, name)) : fallback;
@@ -160,7 +163,19 @@ export const initializeBoard = async (sql: Sql, key: string, dir: string, palett
       : [];
     const traceJson = JSON.stringify(trace);
     const traceHash = createHash("md5").update(traceJson).digest("hex");
-    await tx`update draugh_boards set state=${JSON.stringify(board)},seq=${board.seq},head=${head},retries=${JSON.stringify(retries)},trace=${traceJson},trace_hash=${traceHash} where board=${key}`;
+    await writeBoardRecords(tx, key, board);
+    await writeIdempotencyEntries(tx, key, retries);
+    const commitsSinceKeyframe = head === null ? 0 : KEYFRAME_INTERVAL;
+    await tx`
+      update draugh_boards
+      set seq=${board.seq},
+          head=${head},
+          palette=${board.palette},
+          mark_counter=${board.markCounter},
+          commits_since_keyframe=${commitsSinceKeyframe},
+          trace=${traceJson},
+          trace_hash=${traceHash}
+      where board=${key}`;
     const backlog = join(dir, "events.ndjson");
     if (!existsSync(backlog)) return;
     for (const event of parseBacklog(await readContainedText(dir, backlog), 1000)) {
