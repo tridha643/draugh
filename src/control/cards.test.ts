@@ -1,5 +1,5 @@
 import { Effect, Layer } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   agentCaller,
   cid,
@@ -276,6 +276,17 @@ describe("control/cards writeCard", () => {
     const { fail } = harness({ cards: [makeCard("doc")] });
     const error = await fail(writeCard(cid("doc"), put("v2", { baseVersion: baseVersionOf("old") }), agentCaller));
     expect(error).toMatchObject({ _tag: "ConflictError", currentBaseVersion: baseVersionOf("<main>doc</main>") });
+  });
+
+  it("delivers feedback on a write and retry without reading a full Board", async () => {
+    const { run, git, bus } = harness({ marks: [makeMark("m1")] });
+    const reads = vi.spyOn(git.shape, "snapshot");
+    const request = put("initial");
+    expect((await run(writeCard(cid("doc"), request, agentCaller))).userFeedback).toMatchObject([{ id: "m1" }]);
+    await run(git.shape.saveMark(makeMark("m2")));
+    expect((await run(writeCard(cid("doc"), request, agentCaller))).userFeedback).toMatchObject([{ id: "m2" }]);
+    expect(bus.log.map((e) => e.type)).toEqual(["card.written"]);
+    expect(reads).not.toHaveBeenCalled();
   });
 
   it("replays an Idempotency-Key with the same payload and 409s on a different payload", async () => {

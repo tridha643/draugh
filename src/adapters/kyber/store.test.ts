@@ -586,6 +586,20 @@ describe("adapters/kyber/store", () => {
       expect(await run(store.snapshot())).toMatchObject({ seq: 1, cards: [{ id: "new" }] });
     }));
 
+  it("reads current marks across writers and rejects a deleted Board", () =>
+    withTempBoard(async (dir) => {
+      const reader = await open(dir);
+      const writer = await open(dir);
+      expect(await run(reader.readMarks())).toEqual([]);
+      const mark = await run(writer.saveMark({ ...markDraft("m1"), text: "Edit → here" }));
+      expect(await run(reader.readMarks())).toEqual([mark]);
+      await sql`delete from draugh_boards where board=${boardKey(dir)}`;
+      expect(await errorOf(reader.readMarks())).toMatchObject({
+        _tag: "InternalError",
+        cause: new Error("Board deleted"),
+      });
+    }));
+
   it("makes one mark per author and key, also after a restart and an edit", () =>
     withTempBoard(async (dir) => {
       const unkeyed = markDraft("m1");

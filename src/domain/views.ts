@@ -25,7 +25,7 @@ import {
   type Palette,
   type Point,
 } from "./board.ts";
-import { frameContents, shapeBounds, type Bounds } from "./canvas.ts";
+import { enclosingFrames, frameContents, shapeBounds, type Bounds } from "./canvas.ts";
 import { edgeTargetId, markTargetRef } from "./mark-targets.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
 import type { Side } from "./placement.ts";
@@ -389,6 +389,22 @@ const MAX_ANNOTATIONS_CACHE_KEYS = 32;
 const openAnnotationsCache = new WeakMap<BoardSummary, Map<CardId | undefined, AnnotationsView>>();
 const resolvedAnnotationsCache = new WeakMap<BoardSummary, Map<CardId | undefined, AnnotationsView>>();
 
+const framesAroundCard = (board: BoardSummary, cardId: CardId) => {
+  const target = board.cards.find((c) => c.id === cardId);
+  return target ? enclosingFrames(board.canvasFrames, target.frame) : [];
+};
+
+const annotatedCanvas = (board: BoardSummary, cardId: CardId | undefined) => {
+  const frames = cardId === undefined ? board.canvasFrames : framesAroundCard(board, cardId);
+  const withBounds = (shape: CanvasShape) => ({ ...shape, bounds: shapeBounds(shape) });
+  if (frames.length === 0 && cardId !== undefined) {
+    return { shapes: board.canvasShapes.filter((s) => touchesCard(s, cardId)).map(withBounds), frames: [] };
+  }
+  const bounded = board.canvasShapes.map(withBounds);
+  const shapes = cardId === undefined ? bounded : bounded.filter((s) => touchesCard(s, cardId));
+  return { shapes, frames: frameContents(frames, board.cards, bounded) };
+};
+
 const computeAnnotationsView = (
   board: BoardSummary,
   cardId: CardId | undefined,
@@ -396,12 +412,8 @@ const computeAnnotationsView = (
 ): AnnotationsView => {
   const scopedMarks = includeResolved === true ? board.marks : board.marks.filter((m) => m.status === "open");
   const edges = cardId === undefined ? board.edges : board.edges.filter((e) => touchesEdge(e, cardId));
-  const rawShapes =
-    cardId === undefined ? board.canvasShapes : board.canvasShapes.filter((s) => touchesCard(s, cardId));
-  const shapes = rawShapes.map((s) => ({ ...s, bounds: shapeBounds(s) }));
+  const { shapes, frames } = annotatedCanvas(board, cardId);
   const marks = cardId === undefined ? scopedMarks : marksAroundCard(scopedMarks, cardId, edges, shapes);
-  const allFrames = board.canvasFrames.map((f) => ({ ...f, ...frameContents(f, board.cards, board.canvasShapes) }));
-  const frames = cardId === undefined ? allFrames : allFrames.filter((f) => f.cardIds.includes(cardId));
   return {
     seq: board.seq,
     marks: marks.map(markSummaryView),

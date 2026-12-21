@@ -179,6 +179,7 @@ const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
   if (!sceneHasTarget(board, ref)) {
     return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
   }
+  return board;
 });
 
 type CreateRequest = typeof CreateMarkRequest.Type;
@@ -197,7 +198,8 @@ const requireNoAgentInk = (req: CreateRequest, caller: Caller): Effect.Effect<vo
 /** A `{ ref }` pin filled in with its object's `cardId` and current world bounds. */
 const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarget["element"]) {
   const store = yield* BoardStore;
-  const box = refBounds(yield* readBoardMeta(store), ref);
+  const board = yield* readBoardMeta(store);
+  const box = refBounds(board, ref);
   if (box === null) return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
   const target: MarkTarget = {
     cardId: ref.kind === "card" ? parseCardId(ref.id) : null,
@@ -205,14 +207,13 @@ const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarge
     ...(element === undefined ? {} : { element }),
     ref,
   };
-  return target;
+  return { target, board };
 });
 
 /** The stored target: a full box as sent, a `{ ref }` pin filled in from the board, or the floor at `anchor`. */
 const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anchor: Point | undefined) {
   if (target !== undefined && "cardId" in target) {
-    yield* requireTargetRef(target);
-    return target;
+    return { target, board: yield* requireTargetRef(target) };
   }
   if (target !== undefined) return yield* pinnedTarget(target.ref, target.element);
   if (anchor === undefined) {
@@ -222,14 +223,18 @@ const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anch
     });
   }
   const floor: MarkTarget = { cardId: null, ...anchor, w: 0, h: 0 };
-  return floor;
+  return { target: floor, board: undefined };
 });
 
 /** The note's world top-left: as sent, or beside its target clear of cards, shapes, and open notes. */
-const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateRequest) {
+const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateRequest, board: BoardSummary | undefined) {
   if (req.anchor !== undefined) return req.anchor;
   const store = yield* BoardStore;
-  const { box } = placeBeside(target, req.noteSize ?? NOTE_BOX, placementObstacles(yield* readBoardMeta(store)));
+  const { box } = placeBeside(
+    target,
+    req.noteSize ?? NOTE_BOX,
+    placementObstacles(board ?? (yield* readBoardMeta(store))),
+  );
   const anchor: Point = { x: box.x, y: box.y };
   return anchor;
 });
@@ -256,8 +261,8 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
   yield* requireNoAgentInk(req, caller);
   yield* requireMarkText(req.text);
   yield* requireLineRange(req.lineRange);
-  const target = yield* resolveTarget(req.target, req.anchor);
-  const anchor = yield* resolveAnchor(target, req);
+  const { target, board } = yield* resolveTarget(req.target, req.anchor);
+  const anchor = yield* resolveAnchor(target, req, board);
   const store = yield* BoardStore;
   const createdAt = yield* nowIso;
   const saved = yield* commitAndPublish(

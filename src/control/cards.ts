@@ -94,24 +94,21 @@ const cardSizeError = (content: string) => {
       });
 };
 
-const freshCard = (before: number) => (card: CardRecord | null) =>
-  card && card.seq > before ? { seq: card.seq, cardId: card.id, markId: null } : null;
+// commitAndPublish checks the transaction's next sequence to suppress idempotent replays.
+const cardEvent = (card: CardRecord | null) => card && { seq: card.seq, cardId: card.id, markId: null };
 
 /** Commit → `card.written` (fresh writes only) → piggybacked feedback. */
 const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
   const store = yield* BoardStore;
-  const { seq } = yield* readBoardMeta(store);
-  const card = yield* commitAndPublish(store.commitCard, [input], "card.written", caller, freshCard(seq));
+  const card = yield* commitAndPublish(store.commitCard, [input], "card.written", caller, cardEvent);
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
 /** Puts `size` in `parentId`'s fan-out column, or at the end of the top row when it has no parent on the board. */
-const autoPlacement =
-  (parentId: CardId | undefined, size: Frame) =>
-  (board: Scene): Frame => {
-    const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
-    return { ...size, ...autoCardOrigin(cardObstacles(board), parent, size) };
-  };
+const autoPlacement = (board: Scene, parentId: CardId | undefined, size: Frame): Frame => {
+  const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
+  return { ...size, ...autoCardOrigin(cardObstacles(board), parent, size) };
+};
 
 const writeInput = (
   id: CardId,
@@ -127,7 +124,7 @@ const writeInput = (
     content: req.content,
     baseVersion: req.baseVersion,
     frame,
-    placement: autoPlacement(parentId, resolveFrame(req.kind, req.content, undefined)),
+    placement: (board) => autoPlacement(board, parentId, resolveFrame(req.kind, req.content, undefined)),
     edges: req.edges,
     kits: req.kits,
     meta: req.meta,
@@ -171,13 +168,12 @@ export const editCard = Effect.fn(function* (id: CardId, req: EditCardRequest, c
     return cardSizeError(content) ?? writeInput(id, { ...req, content }, caller);
   };
   const store = yield* BoardStore;
-  const { seq } = yield* readBoardMeta(store);
   const card = yield* commitAndPublish(
     store.deriveCard,
     [{ sourceId: id, ...req }, caller.instance, build],
     "card.written",
     caller,
-    freshCard(seq),
+    cardEvent,
   );
   return { view: cardWriteView(card, yield* drainUserFeedback(caller)), content: card.content };
 });
@@ -197,13 +193,7 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
   const { reason, ...patch } = req;
   if (reason === "autofit") return yield* syncAutoFit(id, patch.h, caller);
   const store = yield* BoardStore;
-  const card = yield* commitAndPublish(
-    store.placeCard,
-    [id, patch, caller.instance],
-    "card.placed",
-    caller,
-    (card) => card && { seq: card.seq, cardId: id, markId: null },
-  );
+  const card = yield* commitAndPublish(store.placeCard, [id, patch, caller.instance], "card.placed", caller, cardEvent);
   if (card === null) return null;
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
@@ -224,20 +214,19 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
     content: req.content ?? source.content,
     baseVersion: null,
     frame: req.frame,
-    placement: autoPlacement(sourceId, source.frame),
+    placement: (board: Scene) => autoPlacement(board, sourceId, source.frame),
     edges: [{ from: sourceId, to: id }],
     kits: req.kits ?? source.kits,
     meta: req.meta ?? source.meta,
     message: req.commitMessage ?? `fork ${sourceId} -> ${id}`,
   });
   const store = yield* BoardStore;
-  const { seq } = yield* readBoardMeta(store);
   const card = yield* commitAndPublish(
     store.deriveCard,
     [req, caller.instance, build],
     "card.written",
     caller,
-    freshCard(seq),
+    cardEvent,
   );
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
@@ -257,7 +246,6 @@ export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
 export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   const store = yield* BoardStore;
-  const { seq } = yield* readBoardMeta(store);
   const card = yield* commitAndPublish(
     store.revertCard,
     [
@@ -270,7 +258,7 @@ export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Typ
     ],
     "card.reverted",
     caller,
-    freshCard(seq),
+    cardEvent,
   );
   if (card === null) {
     return yield* new NotFoundError({
@@ -310,7 +298,7 @@ export const sendTestCard = Effect.fn(
         content: WELCOME_CARD_HTML,
         baseVersion: null,
         frame: undefined,
-        placement: autoPlacement(undefined, resolveFrame("html", WELCOME_CARD_HTML, undefined)),
+        placement: (board) => autoPlacement(board, undefined, resolveFrame("html", WELCOME_CARD_HTML, undefined)),
         edges: undefined,
         message: "send test card",
         author: caller.instance,

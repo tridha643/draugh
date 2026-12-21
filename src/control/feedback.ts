@@ -3,7 +3,7 @@ import type { Caller, DeskEvent } from "../domain/api.ts";
 import {
   markAuthorKind,
   markFeedbackSeq,
-  type BoardSummary,
+  type BoardState,
   type CardId,
   type MarkId,
   type MarkRecord,
@@ -12,7 +12,7 @@ import {
 import { markSummaryView } from "../domain/views.ts";
 import { ForbiddenError } from "../ports/errors.ts";
 import { EventBus } from "../ports/events.ts";
-import { BoardStore, readBoardMeta, type MutationEvent } from "../ports/board-store.ts";
+import { BoardStore, type MutationEvent } from "../ports/board-store.ts";
 
 export const requireScope = (caller: Caller, scope: Scope): Effect.Effect<void, ForbiddenError> =>
   caller.scopes.has(scope)
@@ -81,7 +81,7 @@ const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolea
   !mark.replies.some((reply) => reply.instance === caller.instance);
 
 /** The board's marks the caller has not been handed, oldest first. */
-export const undeliveredMarks = Effect.fn(function* (board: BoardSummary, caller: Caller) {
+export const undeliveredMarks = Effect.fn(function* (board: Pick<BoardState, "marks">, caller: Caller) {
   const cursor = yield* (yield* EventBus).feedbackCursor(caller.instance);
   return board.marks
     .filter((mark) => isUndelivered(mark, caller, cursor))
@@ -89,7 +89,7 @@ export const undeliveredMarks = Effect.fn(function* (board: BoardSummary, caller
 });
 
 /** Hands the caller its undelivered marks and advances its cursor so each lands once. */
-export const takeUserFeedback = Effect.fn(function* (board: BoardSummary, caller: Caller) {
+export const takeUserFeedback = Effect.fn(function* (board: Pick<BoardState, "marks">, caller: Caller) {
   const fresh = yield* undeliveredMarks(board, caller);
   const last = fresh.at(-1);
   if (last !== undefined) yield* (yield* EventBus).advanceFeedbackCursor(caller.instance, markFeedbackSeq(last));
@@ -99,5 +99,5 @@ export const takeUserFeedback = Effect.fn(function* (board: BoardSummary, caller
 /** Piggybacks undelivered human marks onto a mutation response. */
 export const drainUserFeedback = Effect.fn(function* (caller: Caller) {
   const store = yield* BoardStore;
-  return yield* takeUserFeedback(yield* readBoardMeta(store), caller);
+  return yield* takeUserFeedback({ marks: yield* store.readMarks() }, caller);
 });

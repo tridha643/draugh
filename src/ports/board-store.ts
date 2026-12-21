@@ -193,6 +193,7 @@ export interface BoardStoreShape {
     request: SubmitFeedbackRequest,
     eventOf?: MutationEvent<Submission>,
   ) => Effect.Effect<Submission, InternalError | ConflictError>;
+  readonly readMarks: () => Effect.Effect<ReadonlyArray<MarkRecord>, InternalError>;
   readonly getMark: (id: MarkId) => Effect.Effect<MarkRecord | null, InternalError>;
   readonly nextMarkId: () => Effect.Effect<MarkId, InternalError>;
   readonly setPalette: (
