@@ -117,6 +117,7 @@ import { permalinkCsp, permalinkHtml } from "./permalink.ts";
 import { DEFAULT_RENDER_TOKEN_TTL_MS, type RenderTokenScope } from "./render-token.ts";
 import { kitSummaries } from "./surface-kit.ts";
 import {
+  compressBody,
   compressCached,
   createLruCache,
   etagMatches,
@@ -743,11 +744,11 @@ const sandboxCardUrl = (
   cardId: CardId,
   signRenderToken: DeskHttpServerOptions["signRenderToken"],
 ): string => {
-  const params = new URLSearchParams();
-  if (boardId !== DEFAULT_BOARD_ID) params.set("board", boardId);
-  if (signRenderToken !== undefined) params.set("rt", signRenderToken({ boardId, cardId }));
-  const query = params.toString();
-  return `${sandboxOrigin}/s/${cardId}${query === "" ? "" : `?${query}`}`;
+  const query = boardQuery(boardId);
+  const url = `${sandboxOrigin}/s/${cardId}${query}`;
+  if (!signRenderToken) return url;
+  const token = signRenderToken({ boardId, cardId });
+  return `${url}${query ? "&" : "?"}rt=${encodeURIComponent(token)}`;
 };
 
 /** Web UI shape: cards point at their `/s/:id` render URL (`apiUrl` keeps the API path) and `marks` mirrors `openMarks`. */
@@ -798,6 +799,15 @@ const boardSnapshot = (
 /** `private`: the body depends on the caller's scopes; `no-cache`: revalidate with `If-None-Match` every load. */
 const BOARD_CACHE_CONTROL = "private, no-cache";
 
+/** Incremental reads still include the canvas. Compress large replies without retaining per-cursor bodies. */
+const sendPartialBoard = async ({ req, res }: AuthedCtx, payload: unknown) => {
+  const body = Buffer.from(JSON.stringify(payload));
+  const headers = { "Cache-Control": BOARD_CACHE_CONTROL, Vary: "Accept-Encoding" };
+  const encoding = body.length < 1024 ? null : preferredEncoding(headerValue(req, "accept-encoding"));
+  if (encoding === null) return sendJsonRaw(res, 200, body, headers);
+  sendJsonRaw(res, 200, await compressBody(body, encoding), { ...headers, "Content-Encoding": encoding });
+};
+
 const board = async (ctx: AuthedCtx): Promise<void> => {
   const { url, req, res, opts, caller, handlers, boardId } = ctx;
   const query =
@@ -807,12 +817,10 @@ const board = async (ctx: AuthedCtx): Promise<void> => {
   const fields = fieldMask(url, BOARD_FIELDS);
   const view = await handlers.snapshot(query, caller);
   const readonly = !caller.scopes.has("write");
-  if (fields !== null) {
-    return sendJson(res, 200, projectOne(webBoard(view, opts, boardId, readonly), fields), {
-      "Cache-Control": BOARD_CACHE_CONTROL,
-    });
+  if (fields !== null || query.since !== undefined) {
+    const payload = webBoard(view, opts, boardId, readonly);
+    return sendPartialBoard(ctx, fields === null ? payload : projectOne(payload, fields));
   }
-  if (query.since !== undefined) return sendJson(res, 200, webBoard(view, opts, boardId, readonly));
   const [snapshot, status] = boardSnapshot(ctx, view, readonly);
   const headers = {
     ETag: snapshot.etag,
