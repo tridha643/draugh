@@ -1,5 +1,6 @@
 import { Effect, Random, Schema } from "effect";
 import type {
+  BatchCardsView,
   BoardSnapshotQuery,
   Caller,
   CardHistoryQuery,
@@ -59,6 +60,26 @@ export const readCard = Effect.fn(function* (id: CardId, opts: typeof ReadCardOp
   const store = yield* BoardStore;
   const card = yield* store.getCard(id);
   return card === null ? null : mcpCardDetailView(card, opts);
+});
+
+/** Reads multiple cards in a single board snapshot, preserving requested order (deduplicated) and reporting missing ids. */
+export const readCards = Effect.fn(function* (
+  ids: ReadonlyArray<CardId>,
+  opts: typeof ReadCardOpts.Type,
+  caller: Caller,
+) {
+  yield* requireScope(caller, "read");
+  const store = yield* BoardStore;
+  const board = yield* store.snapshot();
+  const byId = new Map(board.cards.map((card) => [card.id, card]));
+  const items: Array<ReturnType<typeof mcpCardDetailView>> = [];
+  const missing: Array<CardId> = [];
+  for (const id of new Set(ids)) {
+    const card = byId.get(id);
+    if (card === undefined) missing.push(id);
+    else items.push(mcpCardDetailView(card, opts));
+  }
+  return { items, missing } satisfies BatchCardsView;
 });
 
 const requireCardSize = (content: string): Effect.Effect<void, PayloadTooLargeError> => {

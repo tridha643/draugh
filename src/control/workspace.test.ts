@@ -22,6 +22,7 @@ import type { Caller, DeskApiHandlers, DeskEvent } from "../domain/api.ts";
 import { boardListView } from "../domain/views.ts";
 import { DEFAULT_BOARD_ID, DEFAULT_PROJECT_ID, type WorkspaceHandlers } from "../domain/workspace.ts";
 import { AssetStore } from "../ports/assets.ts";
+import { BoardStore } from "../ports/board-store.ts";
 import { InternalError } from "../ports/errors.ts";
 import { WorkspaceStore, type WorkspaceStoreShape } from "../ports/workspace.ts";
 
@@ -601,5 +602,121 @@ describe("control/workspace assets", () => {
     await uploading;
     expect(order).toEqual(["board", "view", "feed", "upload"]);
     expect(await workspace.openAsset("missing.png")).toBeNull();
+  });
+
+  it("memoizes view() and feed() via boardVersions probes and bounds feed limit cache to 16", async () => {
+    let mainSnapshots = 0;
+    const baseMain = makeFakeBoardStore();
+    const countedMain = {
+      ...baseMain.shape,
+      snapshot: () =>
+        Effect.suspend(() => {
+          mainSnapshots += 1;
+          return baseMain.shape.snapshot();
+        }),
+    };
+    let probeCalls = 0;
+    const ws = makeFakeWorkspaceStore();
+    const probedWorkspace = {
+      ...ws.shape,
+      boardVersions: (ids: ReadonlyArray<typeof DEFAULT_BOARD_ID>) =>
+        Effect.gen(function* () {
+          probeCalls += 1;
+          const out = new Map<typeof DEFAULT_BOARD_ID, { readonly seq: number; readonly head: string | null }>();
+          for (const id of ids) {
+            const store = id === DEFAULT_BOARD_ID ? baseMain.shape : ws.boards.get(id)?.store;
+            if (store === undefined) continue;
+            const snap = yield* store.snapshot();
+            out.set(id, { seq: snap.seq, head: snap.head });
+          }
+          return out;
+        }),
+    };
+    const layer = Layer.mergeAll(
+      Layer.succeed(BoardStore, countedMain),
+      makeFakeCapture().layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      Layer.succeed(WorkspaceStore, probedWorkspace),
+    );
+    const { workspace } = runWorkspace(layer);
+
+    const v1 = await workspace.view(reader);
+    const snapCountAfterFirst = mainSnapshots;
+    const v2 = await workspace.view(reader);
+    expect(v2).toBe(v1);
+    expect(mainSnapshots).toBe(snapCountAfterFirst);
+
+    const f1 = await workspace.feed({}, reader);
+    const f2 = await workspace.feed({}, reader);
+    expect(f2).toBe(f1);
+    expect(mainSnapshots).toBe(snapCountAfterFirst);
+
+    // Writing invalidates cached board state, view, and feed.
+    await write(workspace.main, "c1");
+    const v3 = await workspace.view(reader);
+    expect(v3).not.toBe(v1);
+    expect(v3.boards[0]?.cardCount).toBe(1);
+    const f3 = await workspace.feed({ limit: 1 }, reader);
+    expect(f3).not.toBe(f1);
+
+    // Changing palette invalidates cached WorkspaceView.
+    await workspace.main.setPalette({ palette: "light" }, humanCaller);
+    const v4 = await workspace.view(reader);
+    expect(v4.palette).toBe("light");
+    expect(v4).not.toBe(v3);
+
+    // Feed limit cache holds 16 distinct limits; 17th is not cached.
+    const cachedLimits = await Promise.all(
+      Array.from({ length: 16 }, (_, i) => workspace.feed({ limit: i + 1 }, reader)),
+    );
+    expect(await workspace.feed({ limit: 16 }, reader)).toBe(cachedLimits[15]);
+    const extraA = await workspace.feed({ limit: 17 }, reader);
+    const extraB = await workspace.feed({ limit: 17 }, reader);
+    expect(extraB).not.toBe(extraA);
+
+    // Invalid cursor rejects with BadRequestError message.
+    await expect(workspace.feed({ cursor: "not-valid" }, reader)).rejects.toMatchObject({
+      _tag: "BadRequestError",
+      message: "invalid pagination cursor",
+    });
+
+    // Empty active boards (all boards settled) short-circuits readBoards without calling boardVersions.
+    const b = await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Temp" }, humanCaller);
+    const vWithB = await workspace.view(reader);
+    expect(vWithB.boards).toHaveLength(2);
+    await (
+      await workspace.board(b.id)
+    ).putCard(
+      cid("temp-card"),
+      { kind: "md", title: "Old Title", content: "# same", baseVersion: null, idempotencyKey: "k-old" },
+      agentCaller,
+    );
+    const vTempCard = await workspace.view(reader);
+    expect(vTempCard.boards.find((x) => x.id === b.id)?.cardCount).toBe(1);
+    await workspace.deleteBoard(b.id, humanCaller);
+    const vAfterDel = await workspace.view(reader);
+    expect(vAfterDel.boards).toHaveLength(1);
+    // Recreating the same board id starts with a fresh BoardState (never serves the deleted board's cached state).
+    const recreated = await workspace.createBoard(
+      { projectId: DEFAULT_PROJECT_ID, name: "Temp", id: b.id },
+      humanCaller,
+    );
+    expect(recreated.cardCount).toBe(0);
+    await (
+      await workspace.board(b.id)
+    ).putCard(
+      cid("temp-card"),
+      { kind: "md", title: "New Title", content: "# same", baseVersion: null, idempotencyKey: "k-new" },
+      agentCaller,
+    );
+    const recreatedFeed = await workspace.feed({}, reader);
+    expect(recreatedFeed.items.find((item) => item.boardId === b.id)?.title).toBe("New Title");
+    await workspace.deleteBoard(b.id, humanCaller);
+    await workspace.updateBoard(DEFAULT_BOARD_ID, { settled: true }, humanCaller);
+    const probesBeforeEmpty = probeCalls;
+    expect((await workspace.feed({}, reader)).items).toEqual([]);
+    expect(probeCalls).toBe(probesBeforeEmpty);
   });
 });

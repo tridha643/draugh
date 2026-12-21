@@ -22,7 +22,7 @@ import {
 import { detachRemovedTargets } from "../../domain/mark-targets.ts";
 import type { Scene } from "../../domain/placement.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
-import { parseTraceContent } from "../../domain/trace.ts";
+import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
 import type { BoardSnapshotSummary } from "../../domain/views.ts";
 import { BadRequestError, ConflictError, InternalError, NotFoundError } from "../../ports/errors.ts";
 import {
@@ -283,12 +283,23 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
       cached = view;
       return view;
     });
-  const readTrace = async (db: Sql) => {
-    const [row] = await db<
-      { trace: string }[]
-    >`select trace from draugh_boards where board=${key} ${db === sql ? db`` : db`for update`}`;
+  let cachedTrace: { readonly hash: string; readonly steps: ReadonlyArray<TraceStep> } | undefined;
+  const readTraceRow = async (db: Sql) => {
+    if (db !== sql) {
+      const [row] = await db<{ trace: string }[]>`select trace from draugh_boards where board=${key} for update`;
+      if (!row) throw new Error("Board deleted");
+      return parseTraceContent(row.trace).steps;
+    }
+    const prior = cachedTrace;
+    const priorHash = prior?.hash ?? null;
+    const [row] = await sql<
+      { trace: string | null; hash: string }[]
+    >`select trace,hash from (select case when trace_hash is distinct from ${priorHash} then trace end as trace,trace_hash as hash from draugh_boards where board=${key}) t`;
     if (!row) throw new Error("Board deleted");
-    return parseTraceContent(row.trace).steps;
+    if (row.trace === null && prior !== undefined) return prior.steps;
+    const steps = parseTraceContent(row.trace ?? "[]").steps;
+    cachedTrace = { hash: row.hash, steps };
+    return steps;
   };
   const getCard = (id: CardId) => Effect.map(snapshot(), (state) => state.cards.find((c) => c.id === id) ?? null);
   return {
@@ -523,16 +534,19 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         await commit({ canvasShapes, canvasFrames }, "canvas", author);
         return seq;
       }, eventOf),
-    readTrace: () => query(() => readTrace(sql)),
+    readTrace: () => query(() => readTraceRow(sql)),
     updateTrace: (update) =>
       query(async () => {
         const result = await sql.begin(async (tx) => {
-          const trace = await readTrace(tx);
+          const trace = await readTraceRow(tx);
           requireOpen();
           const next = update(trace);
-          await tx`update draugh_boards set trace=${JSON.stringify(next)} where board=${key}`;
-          return { next };
+          const json = JSON.stringify(next);
+          const hash = createHash("md5").update(json).digest("hex");
+          await tx`update draugh_boards set trace=${json},trace_hash=${hash} where board=${key}`;
+          return { next, hash };
         });
+        cachedTrace = { hash: result.hash, steps: result.next };
         return result.next;
       }),
   };

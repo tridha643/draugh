@@ -1,5 +1,6 @@
 import { Option, Predicate, Schema } from "effect";
 import { CardId } from "./board.ts";
+import { decodeIndexCursor, encodeIndexCursor } from "./projection.ts";
 
 /** `prompt` is the human's turn; `message`, `reasoning`, and `tool` are the agent's replies, thinking, and tool calls. */
 export const TRACE_STEP_KINDS = ["prompt", "message", "reasoning", "tool"] as const;
@@ -126,8 +127,11 @@ export const parseTraceContent = (content: string): TraceContent =>
 
 const TraceLimit = Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: MAX_TRACE_STEPS })));
 
-/** `GET /v1/trace`: the newest `limit` steps of the board's agent trace (default 200). */
-export const ReadTraceQuery = Schema.Struct({ limit: Schema.optionalKey(TraceLimit) });
+/** `GET /v1/trace`: the newest `limit` steps of the board's agent trace (default 200); optional keyset `cursor`. */
+export const ReadTraceQuery = Schema.Struct({
+  limit: Schema.optionalKey(TraceLimit),
+  cursor: Schema.optionalKey(Schema.String),
+});
 export type ReadTraceQuery = typeof ReadTraceQuery.Type;
 
 /**
@@ -154,12 +158,35 @@ const DEFAULT_TRACE_LIMIT = 200;
 export interface TraceView {
   readonly steps: ReadonlyArray<TraceStep>;
   readonly count: number;
+  readonly nextCursor?: string | null;
 }
 
-export const traceView = (steps: ReadonlyArray<TraceStep>, query: ReadTraceQuery): TraceView => ({
-  steps: steps.slice(-(query.limit ?? DEFAULT_TRACE_LIMIT)),
-  count: steps.length,
-});
+const MAX_TRACE_VIEW_LIMITS = 16;
+const traceViewCache = new WeakMap<ReadonlyArray<TraceStep>, Map<number, TraceView>>();
+
+export const traceView = (steps: ReadonlyArray<TraceStep>, query: ReadTraceQuery): TraceView => {
+  const limit = query.limit ?? DEFAULT_TRACE_LIMIT;
+  if (query.cursor !== undefined) {
+    const before = decodeIndexCursor(query.cursor) ?? steps.length;
+    const end = Math.min(before, steps.length);
+    const start = Math.max(0, end - limit);
+    return {
+      steps: steps.slice(start, end),
+      count: steps.length,
+      nextCursor: start !== 0 ? encodeIndexCursor(start) : null,
+    };
+  }
+  let byLimit = traceViewCache.get(steps);
+  const cached = byLimit?.get(limit);
+  if (cached !== undefined) return cached;
+  const view: TraceView = { steps: steps.slice(-limit), count: steps.length };
+  if (byLimit === undefined) {
+    byLimit = new Map();
+    traceViewCache.set(steps, byLimit);
+  }
+  if (byLimit.size !== MAX_TRACE_VIEW_LIMITS) byLimit.set(limit, view);
+  return view;
+};
 
 /** `POST /v1/trace` result: steps accepted from this request and the board's new total. */
 export interface TraceSyncView {

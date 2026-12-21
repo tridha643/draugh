@@ -99,6 +99,8 @@ describe("adapters/http/http-cache static compression", () => {
 
   it("prefers br over gzip and ignores zero-quality or unknown tokens", () => {
     expect(preferredEncoding(null)).toBeNull();
+    expect(preferredEncoding("gzip")).toBe("gzip");
+    expect(preferredEncoding("br")).toBe("br");
     expect(preferredEncoding("gzip, deflate, br")).toBe("br");
     expect(preferredEncoding("br, gzip")).toBe("br");
     expect(preferredEncoding("gzip, deflate")).toBe("gzip");

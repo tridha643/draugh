@@ -132,6 +132,7 @@ const BUDGET_BYTES: Readonly<Record<string, number>> = {
   "AGENTS.md": 700,
   "CLAUDE.md": 16,
   "CONTEXT.md": 3_700,
+  "PERF.md": 18_000,
   "README.md": 11_100,
   "docs/agent-events.md": 8_900,
   "docs/api-contract.md": 6_100,

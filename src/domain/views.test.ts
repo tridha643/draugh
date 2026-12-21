@@ -339,11 +339,28 @@ describe("domain/views", () => {
       };
       for (const id of [cid("hero"), cid("notes"), cid("c")]) {
         for (const includeResolved of [false, true]) {
-          expect(annotationsView(board, { cardId: id, includeResolved }).marks.map((m) => m.id)).toEqual(
-            naiveMarksForCard(id, includeResolved),
-          );
+          const first = annotationsView(board, { cardId: id, includeResolved });
+          expect(first.marks.map((m) => m.id)).toEqual(naiveMarksForCard(id, includeResolved));
+          expect(annotationsView(board, { cardId: id, includeResolved })).toBe(first);
         }
       }
+      expect(annotationsView({ ...board }, { cardId: cid("hero") })).not.toBe(
+        annotationsView(board, { cardId: cid("hero") }),
+      );
+      // Distinct keys for board-wide vs card-scoped and resolved vs open, bounded at 32 entries per cache.
+      const freshBoard: BoardState = { ...board };
+      const allOpen = annotationsView(freshBoard, {});
+      const allResolved = annotationsView(freshBoard, { includeResolved: true });
+      expect(annotationsView(freshBoard, {})).toBe(allOpen);
+      expect(annotationsView(freshBoard, { includeResolved: true })).toBe(allResolved);
+      expect(allResolved).not.toBe(allOpen);
+      const cachedKeys = Array.from({ length: 31 }, (_, i) =>
+        annotationsView(freshBoard, { cardId: cid(`card-${i}`) }),
+      );
+      expect(annotationsView(freshBoard, { cardId: cid("card-30") })).toBe(cachedKeys[30]);
+      const overflowA = annotationsView(freshBoard, { cardId: cid("card-overflow") });
+      const overflowB = annotationsView(freshBoard, { cardId: cid("card-overflow") });
+      expect(overflowB).not.toBe(overflowA);
     });
   });
 

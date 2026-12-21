@@ -12,8 +12,9 @@ import {
 import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
 import { isTailnetOrLoopbackIp, type PublicReadMode } from "../../domain/env.ts";
 import { escapeHtml } from "../../domain/views.ts";
-import { validatedHost } from "./access.ts";
+import { publicOrigin, validatedHost } from "./access.ts";
 import type { RenderTokenScope } from "./render-token.ts";
+import { createSandboxAssetCatalog, type SandboxStaticAsset } from "./sandbox-assets.ts";
 import {
   CARD_FONT_LINK,
   RICH_CARD_CSS,
@@ -63,13 +64,18 @@ export const allowedParentOrigins = (
  * explicitly configured embed host origins. `sandbox allow-scripts` keeps a card opened directly in a tab
  * as isolated as it is inside the board's sandboxed iframe.
  */
-export const sandboxCsp = (mainOrigin: string, extraParentOrigins: ReadonlyArray<string> = []): string => {
+export const sandboxCsp = (
+  mainOrigin: string,
+  extraParentOrigins: ReadonlyArray<string> = [],
+  externalAssetOrigin?: string,
+): string => {
   const cdns = CDN_ALLOWLIST.join(" ");
+  const scriptAndStyle = externalAssetOrigin === undefined ? cdns : `${externalAssetOrigin} ${cdns}`;
   const ancestors = allowedParentOrigins(mainOrigin, extraParentOrigins).join(" ");
   return [
     "default-src 'none'",
-    `script-src 'unsafe-inline' ${cdns}`,
-    `style-src 'unsafe-inline' ${cdns}`,
+    `script-src 'unsafe-inline' ${scriptAndStyle}`,
+    `style-src 'unsafe-inline' ${scriptAndStyle}`,
     `font-src ${cdns} data:`,
     `img-src https: ${ancestors} data: blob:`,
     `media-src https: ${ancestors} data: blob:`,
@@ -534,6 +540,9 @@ export const paletteSwitchJs = (mainOrigin: string, extraParentOrigins: Readonly
     jsonForScript(allowedParentOrigins(mainOrigin, extraParentOrigins)),
   );
 
+/** Immutable content-hashed `/s/_assets/*` bundles served when a caller opts in via `?assets=external`. */
+const SANDBOX_ASSETS = createSandboxAssetCatalog(BRIDGE_TEMPLATE, PALETTE_SWITCH_TEMPLATE);
+
 export interface SandboxCard {
   readonly id: CardId;
   readonly kind: CardKind;
@@ -614,6 +623,65 @@ const htmlKitHead = (card: SandboxCard): string => {
   return `<style id="desk-kit">${HTML_KIT_CSS}</style>${optInCss}${optInJs}`;
 };
 
+const stylesheetLink = (origin: string, asset: SandboxStaticAsset): string =>
+  `<link rel="stylesheet" href="${origin}${asset.path}">`;
+
+const scriptTag = (origin: string, asset: SandboxStaticAsset): string =>
+  `<script src="${origin}${asset.path}"></script>`;
+
+const externalRichHead = (kind: CardKind, origin: string): string => {
+  if (kind === "trace") return `${CARD_FONT_LINK}${stylesheetLink(origin, SANDBOX_ASSETS.traceCardCss)}`;
+  return HEAD_BY_KIND.has(kind) ? `${CARD_FONT_LINK}${stylesheetLink(origin, SANDBOX_ASSETS.richCardCss)}` : "";
+};
+
+const externalHtmlKitHead = (card: SandboxCard, origin: string): string => {
+  if (card.kind !== "html") return "";
+  const parts = [stylesheetLink(origin, SANDBOX_ASSETS.htmlKitCss)];
+  for (const kit of new Set(card.kits ?? [])) {
+    const css = SANDBOX_ASSETS.kitCss.get(kit);
+    if (css !== undefined) parts.push(stylesheetLink(origin, css));
+    const js = SANDBOX_ASSETS.kitJs.get(kit);
+    if (js !== undefined) parts.push(scriptTag(origin, js));
+  }
+  return parts.join("");
+};
+
+const wrapSandboxDocument = (
+  card: SandboxCard,
+  body: string,
+  palette: Palette,
+  mainOrigin: string,
+  extraParentOrigins: ReadonlyArray<string>,
+  externalAssetOrigin?: string,
+): string => {
+  const baseHead = [
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<style id="desk-palette">${paletteCss(palette)}</style>`,
+  ];
+  const tailHead =
+    externalAssetOrigin === undefined
+      ? [
+          htmlKitHead(card),
+          richHead(card.kind),
+          `<script>${bridgeJs(card.id, mainOrigin, extraParentOrigins)}</script>`,
+          `<script>${paletteSwitchJs(mainOrigin, extraParentOrigins)}</script>`,
+        ]
+      : [
+          externalHtmlKitHead(card, externalAssetOrigin),
+          externalRichHead(card.kind, externalAssetOrigin),
+          `<script id="desk-boot" type="application/json">${jsonForScript({
+            cardId: card.id,
+            allowedOrigins: allowedParentOrigins(mainOrigin, extraParentOrigins),
+          })}</script>`,
+          scriptTag(externalAssetOrigin, SANDBOX_ASSETS.bridge),
+          scriptTag(externalAssetOrigin, SANDBOX_ASSETS.paletteSwitch),
+        ];
+  const head = [...baseHead, ...tailHead].join("");
+  if (card.kind === "html" && HTML_OPEN_RE.test(body)) return injectIntoDocument(body, head, ARROW_DEFS);
+  return `<!doctype html><html><head>${head}</head><body>${ARROW_DEFS}${body}</body></html>`;
+};
+
 /**
  * Full `/s/:id` document: palette variables, Sideshow HTML kit, `#arrow` defs, and the parent bridge around
  * the card. HTML and Markdown `/a/:id` images and videos, and a trace's `/a/:id` download, are rewritten onto
@@ -625,20 +693,16 @@ export const renderSandboxDocument = async (
   mainOrigin: string,
   extraParentOrigins: ReadonlyArray<string> = [],
   assetOrigin = mainOrigin,
-): Promise<string> => {
-  const head = [
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<style id="desk-palette">${paletteCss(palette)}</style>`,
-    htmlKitHead(card),
-    richHead(card.kind),
-    `<script>${bridgeJs(card.id, mainOrigin, extraParentOrigins)}</script>`,
-    `<script>${paletteSwitchJs(mainOrigin, extraParentOrigins)}</script>`,
-  ].join("");
-  const body = await cardBody(card, assetOrigin);
-  if (card.kind === "html" && HTML_OPEN_RE.test(body)) return injectIntoDocument(body, head, ARROW_DEFS);
-  return `<!doctype html><html><head>${head}</head><body>${ARROW_DEFS}${body}</body></html>`;
-};
+  externalAssetOrigin?: string,
+): Promise<string> =>
+  wrapSandboxDocument(
+    card,
+    await cardBody(card, assetOrigin),
+    palette,
+    mainOrigin,
+    extraParentOrigins,
+    externalAssetOrigin,
+  );
 
 /** A rendered `/s/:id` document: immutable UTF-8 bytes, strong `ETag`, and lazy compressed variants. */
 interface RenderedDocument {
@@ -649,8 +713,24 @@ interface RenderedDocument {
 
 /** Rendered-document cache bounds: up to 128 documents and 16 MiB of HTML. */
 const RENDER_CACHE_LIMITS: LruLimits = { maxEntries: 128, maxBytes: 16 * 1024 * 1024 };
+/** Palette-independent card-body cache bounds: avoids re-running highlighting/diff/Markdown across palettes. */
+const BODY_CACHE_LIMITS: LruLimits = { maxEntries: 512, maxBytes: 16 * 1024 * 1024 };
 
 type RenderCache = LruCache<string, RenderedDocument>;
+
+interface SandboxCaches {
+  readonly docs: RenderCache;
+  readonly bodies: LruCache<string, string>;
+  readonly csp: Map<string, string>;
+}
+
+const contentIdentity = (card: SandboxCard, prefix: string): string =>
+  card.version !== undefined
+    ? `${prefix}:${card.version}:${card.content.length}`
+    : createHash("sha256").update(prefix).update(card.content).digest("base64url");
+
+const bodyKey = (card: SandboxCard, assetOrigin: string): string =>
+  contentIdentity(card, JSON.stringify([card.kind, card.title, card.meta, assetOrigin]));
 
 /**
  * Cache key for a rendered document. Uses `(id, kind, title, kits, meta, palette, origins, version, content.length)`
@@ -662,36 +742,53 @@ const renderKey = (
   palette: Palette,
   mainOrigin: string,
   extraParentOrigins: ReadonlyArray<string>,
-): string => {
-  const prefix = JSON.stringify([
-    card.id,
-    card.kind,
-    card.title,
-    card.kits,
-    card.meta,
-    palette,
-    mainOrigin,
-    extraParentOrigins,
-  ]);
-  if (card.version !== undefined) return `${prefix}:${card.version}:${card.content.length}`;
-  return createHash("sha256").update(prefix).update(card.content).digest("base64url");
+  externalAssetOrigin?: string,
+): string =>
+  contentIdentity(
+    card,
+    JSON.stringify([
+      card.id,
+      card.kind,
+      card.title,
+      card.kits,
+      card.meta,
+      palette,
+      mainOrigin,
+      extraParentOrigins,
+      externalAssetOrigin,
+    ]),
+  );
+
+const cachedCardBody = async (
+  bodies: LruCache<string, string>,
+  card: SandboxCard,
+  assetOrigin: string,
+): Promise<string> => {
+  const key = bodyKey(card, assetOrigin);
+  const cached = bodies.get(key);
+  if (cached !== undefined) return cached;
+  const rendered = await cardBody(card, assetOrigin);
+  bodies.set(key, rendered);
+  return rendered;
 };
 
 /** `renderSandboxDocument` behind the cache; a hit skips Markdown, highlighting, Mermaid, and diff rendering. */
 const renderCachedDocument = async (
-  cache: RenderCache,
+  caches: SandboxCaches,
   card: SandboxCard,
   palette: Palette,
   { mainOrigin, assetOrigin }: Pick<SandboxServerDeps, "mainOrigin" | "assetOrigin">,
   extraParentOrigins: ReadonlyArray<string>,
+  externalAssetOrigin?: string,
 ): Promise<readonly [RenderedDocument, CacheStatus]> => {
-  const key = renderKey(card, palette, mainOrigin, extraParentOrigins);
-  const cached = cache.get(key);
+  const key = renderKey(card, palette, mainOrigin, extraParentOrigins, externalAssetOrigin);
+  const cached = caches.docs.get(key);
   if (cached !== undefined) return [cached, "hit"];
-  const html = await renderSandboxDocument(card, palette, mainOrigin, extraParentOrigins, assetOrigin);
+  const bodyHtml = await cachedCardBody(caches.bodies, card, assetOrigin ?? mainOrigin);
+  const html = wrapSandboxDocument(card, bodyHtml, palette, mainOrigin, extraParentOrigins, externalAssetOrigin);
   const body = Buffer.from(html, "utf8");
   const doc: RenderedDocument = { body, etag: strongEtag(body), encoded: {} };
-  cache.set(key, doc);
+  caches.docs.set(key, doc);
   return [doc, "miss"];
 };
 
@@ -736,7 +833,7 @@ const sendPlain = (
 
 interface SandboxRequest {
   readonly deps: SandboxServerDeps;
-  readonly cache: RenderCache;
+  readonly caches: SandboxCaches;
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
 }
@@ -802,14 +899,32 @@ export const requestParentOrigins = (
   return allowedParentOrigins(deps.mainOrigin, extra).slice(1);
 };
 
+const MAX_CSP_CACHE_ENTRIES = 64;
+
+const cachedCsp = (
+  cache: Map<string, string>,
+  mainOrigin: string,
+  extraParentOrigins: ReadonlyArray<string>,
+  externalAssetOrigin?: string,
+): string => {
+  const key = JSON.stringify([mainOrigin, externalAssetOrigin, extraParentOrigins]);
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const csp = sandboxCsp(mainOrigin, extraParentOrigins, externalAssetOrigin);
+  if (cache.size !== MAX_CSP_CACHE_ENTRIES) cache.set(key, csp);
+  return csp;
+};
+
 /** `no-cache` lets the browser keep the bytes but revalidate every load; `private` when auth-gated. */
 const documentHeaders = (
   deps: SandboxServerDeps,
+  cspCache: Map<string, string>,
   extraParentOrigins: ReadonlyArray<string>,
   etag: string,
   status: CacheStatus,
+  externalAssetOrigin?: string,
 ) => ({
-  "Content-Security-Policy": sandboxCsp(deps.mainOrigin, extraParentOrigins),
+  "Content-Security-Policy": cachedCsp(cspCache, deps.mainOrigin, extraParentOrigins, externalAssetOrigin),
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "Cache-Control": (deps.publicRead ?? "off") === "off" ? "private, no-cache" : "no-cache",
@@ -819,11 +934,12 @@ const documentHeaders = (
 });
 
 const sendDocument = async (
-  { req, res, deps }: SandboxRequest,
+  { req, res, deps, caches }: SandboxRequest,
   extraParentOrigins: ReadonlyArray<string>,
   [doc, status]: readonly [RenderedDocument, CacheStatus],
+  externalAssetOrigin?: string,
 ): Promise<void> => {
-  const headers = documentHeaders(deps, extraParentOrigins, doc.etag, status);
+  const headers = documentHeaders(deps, caches.csp, extraParentOrigins, doc.etag, status, externalAssetOrigin);
   if (etagMatches(req.headers["if-none-match"] ?? null, doc.etag)) {
     res.writeHead(304, headers);
     res.end();
@@ -841,6 +957,34 @@ const sendDocument = async (
 };
 
 const SANDBOX_PATH_RE = /^\/s\/(?<id>[^/]+)$/;
+const SANDBOX_ASSET_RE = /^\/s\/_assets\/(?<file>[a-z0-9._-]+)$/;
+
+const serveSandboxAsset = async ({ req, res }: SandboxRequest, filename: string): Promise<void> => {
+  const asset = SANDBOX_ASSETS.byFilename.get(filename);
+  if (asset === undefined) return sendPlain(res, 404, "asset not found");
+  const baseHeaders = {
+    "Cache-Control": "public, max-age=31536000, immutable",
+    "Access-Control-Allow-Origin": "*",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    ETag: asset.etag,
+    Vary: "Accept-Encoding",
+  };
+  if (etagMatches(req.headers["if-none-match"] ?? null, asset.etag)) {
+    res.writeHead(304, baseHeaders);
+    res.end();
+    return;
+  }
+  const encoding = preferredEncoding(req.headers["accept-encoding"] ?? null);
+  const body = encoding === null ? asset.body : await compressCached(asset.body, encoding, asset.encoded);
+  res.writeHead(200, {
+    ...baseHeaders,
+    "Content-Type": asset.contentType,
+    "Content-Length": body.byteLength,
+    ...(encoding === null ? {} : { "Content-Encoding": encoding }),
+  });
+  res.end(body);
+};
 
 const isAuthorizedCardRequest = (deps: SandboxServerDeps, url: URL, scope: RenderTokenScope): boolean => {
   if ((deps.publicRead ?? "off") !== "off") return true;
@@ -849,7 +993,7 @@ const isAuthorizedCardRequest = (deps: SandboxServerDeps, url: URL, scope: Rende
 };
 
 const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
-  const { deps, cache, req, res } = request;
+  const { deps, caches, req, res } = request;
   const rawId = SANDBOX_PATH_RE.exec(url.pathname)?.groups?.["id"];
   const id = rawId === undefined ? null : parseCardId(rawId);
   const board = parseBoardId(url.searchParams.get("board") ?? DEFAULT_BOARD_ID);
@@ -862,10 +1006,13 @@ const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
   if (card === null) return sendPlain(res, 404, "card not found");
   const palette = parsePalette(url.searchParams.get("palette"));
   const extraParentOrigins = requestParentOrigins(req, deps);
+  const externalAssetOrigin =
+    url.searchParams.get("assets") === "external" ? publicOrigin(req, deps.trustProxy) : undefined;
   await sendDocument(
     request,
     extraParentOrigins,
-    await renderCachedDocument(cache, card, palette, deps, extraParentOrigins),
+    await renderCachedDocument(caches, card, palette, deps, extraParentOrigins, externalAssetOrigin),
+    externalAssetOrigin,
   );
 };
 
@@ -877,13 +1024,19 @@ const routeSandbox = async (request: SandboxRequest): Promise<void> => {
   if (req.method !== "GET") return sendPlain(res, 405, "method not allowed");
   const url = new URL(req.url ?? "/", "http://sandbox.invalid");
   if (url.pathname === "/health") return sendPlain(res, 200, "ok");
+  const assetFile = SANDBOX_ASSET_RE.exec(url.pathname)?.groups?.["file"];
+  if (assetFile !== undefined) return serveSandboxAsset(request, assetFile);
   return serveCard(request, url);
 };
 
 /** Isolated `/s/:id` server for the sandbox port (`:4243`), with its own rendered-document cache. */
 export const createSandboxServer = (deps: SandboxServerDeps): Server => {
-  const cache: RenderCache = createLruCache(RENDER_CACHE_LIMITS, (doc) => doc.body.byteLength);
+  const caches: SandboxCaches = {
+    docs: createLruCache(RENDER_CACHE_LIMITS, (doc) => doc.body.byteLength),
+    bodies: createLruCache(BODY_CACHE_LIMITS, (html) => Buffer.byteLength(html)),
+    csp: new Map(),
+  };
   return createServer((req, res) => {
-    routeSandbox({ deps, cache, req, res }).catch(() => sendPlain(res, 500, "internal error"));
+    routeSandbox({ deps, caches, req, res }).catch(() => sendPlain(res, 500, "internal error"));
   });
 };

@@ -240,6 +240,8 @@ export const ListMarksQuery = Schema.Struct({
   limit: Schema.optionalKey(PageLimit),
   /** Only the human's red-pen marks (`human`) or only agent sticky notes (`agent`); absent returns both. */
   authorKind: Schema.optionalKey(AuthorKind),
+  /** Opt-in keyset pagination cursor (`""` starts cursor mode; opaque token resumes the next page). */
+  cursor: Schema.optionalKey(Schema.String),
 });
 type ListMarksQuery = typeof ListMarksQuery.Type;
 
@@ -600,6 +602,12 @@ interface IngestXResponse {
 interface MarkPage {
   readonly items: ReadonlyArray<MarkSummaryView>;
   readonly nextSeq: number;
+  readonly nextCursor?: string | null;
+}
+
+export interface BatchCardsView {
+  readonly items: ReadonlyArray<CardDetailView>;
+  readonly missing: ReadonlyArray<CardId>;
 }
 
 interface AckMarkResponse {
@@ -677,6 +685,7 @@ export interface DeskApiHandlers {
   readonly designGuide: () => Promise<DesignGuideDoc>;
   readonly sendTestCard: (caller: Caller) => Promise<CardWriteView>;
   readonly snapshot: (query: BoardSnapshotQuery, caller: Caller) => Promise<BoardListView>;
+  readonly getCards: (ids: ReadonlyArray<CardId>, opts: ReadCardOpts, caller: Caller) => Promise<BatchCardsView>;
   readonly getCard: (id: CardId, opts: ReadCardOpts, caller: Caller) => Promise<CardDetailView | null>;
   readonly getCardPng: (id: CardId) => Promise<Uint8Array | null>;
   readonly putCard: (id: CardId, req: PutCardRequest, caller: Caller) => Promise<CardWriteView>;
@@ -865,6 +874,12 @@ export const API_ROUTES = [
     "/v1/trace",
     "write",
     "Append agent trace steps; with source, replace the steps synced from that source",
+  ),
+  route(
+    "GET",
+    "/v1/cards",
+    "read",
+    "Batch fetch up to 50 cards by comma-separated ?ids= (supports ?raw=1, ?fields=, and NDJSON)",
   ),
   route("GET", "/v1/cards/:id", "read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
   route(

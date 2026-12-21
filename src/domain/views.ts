@@ -379,11 +379,15 @@ const marksAroundCard = (
   });
 };
 
-/**
- * With `cardId`: marks pinned to it or to an edge or shape around it, edges touching it, shapes on or bound to
- * it, and frames around it. Agent primitives stay unfiltered.
- */
-export const annotationsView = (board: BoardState, { cardId, includeResolved }: AnnotationsFilter): AnnotationsView => {
+const MAX_ANNOTATIONS_CACHE_KEYS = 32;
+const openAnnotationsCache = new WeakMap<BoardState, Map<CardId | undefined, AnnotationsView>>();
+const resolvedAnnotationsCache = new WeakMap<BoardState, Map<CardId | undefined, AnnotationsView>>();
+
+const computeAnnotationsView = (
+  board: BoardState,
+  cardId: CardId | undefined,
+  includeResolved: boolean | undefined,
+): AnnotationsView => {
   const scopedMarks = includeResolved === true ? board.marks : board.marks.filter((m) => m.status === "open");
   const edges = cardId === undefined ? board.edges : board.edges.filter((e) => touchesEdge(e, cardId));
   const rawShapes =
@@ -400,6 +404,24 @@ export const annotationsView = (board: BoardState, { cardId, includeResolved }: 
     frames,
     primitives: board.agentPrimitives,
   };
+};
+
+/**
+ * With `cardId`: marks pinned to it or to an edge or shape around it, edges touching it, shapes on or bound to
+ * it, and frames around it. Agent primitives stay unfiltered.
+ */
+export const annotationsView = (board: BoardState, { cardId, includeResolved }: AnnotationsFilter): AnnotationsView => {
+  const cache = includeResolved === true ? resolvedAnnotationsCache : openAnnotationsCache;
+  let byCard = cache.get(board);
+  const cached = byCard?.get(cardId);
+  if (cached !== undefined) return cached;
+  const view = computeAnnotationsView(board, cardId, includeResolved);
+  if (byCard === undefined) {
+    byCard = new Map();
+    cache.set(board, byCard);
+  }
+  if (byCard.size !== MAX_ANNOTATIONS_CACHE_KEYS) byCard.set(cardId, view);
+  return view;
 };
 
 const cardDetailCappedCache = new WeakMap<CardRecord, CardDetailView>();

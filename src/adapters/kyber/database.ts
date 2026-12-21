@@ -22,7 +22,10 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
       await tx`create table if not exists draugh_workspaces (workspace text primary key, registry text not null)`;
       await tx`create table if not exists draugh_boards (
         board text primary key, head text, seq bigint not null, state text not null,
-        trace text not null default '[]', retries text not null default '{}')`;
+        trace text not null default '[]', trace_hash text not null default md5('[]'), retries text not null default '{}')`;
+      await tx`alter table draugh_boards add column if not exists trace_hash text`;
+      await tx`update draugh_boards set trace_hash = md5(trace) where trace_hash is null`;
+      await tx`alter table draugh_boards alter column trace_hash set default md5('[]'), alter column trace_hash set not null`;
       await tx`create table if not exists draugh_bodies (
         board text references draugh_boards on delete cascade, version text, body bytea not null,
         primary key (board, version))`;
@@ -32,6 +35,8 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
         card text, kind text, rev int, version text, primary key(board,sha))`;
       await tx`create index if not exists draugh_activity on draugh_history(board, ordinal desc)`;
       await tx`create index if not exists draugh_revisions on draugh_history(board, card, ordinal desc) where card is not null`;
+      await tx`create index if not exists draugh_activity_cover on draugh_history(board, ordinal desc) include (sha, author, message, at) where author is not null`;
+      await tx`create index if not exists draugh_revisions_cover on draugh_history(board, card, kind, ordinal desc) include (sha, rev, version, author, message, at) where card is not null and author is not null`;
       await tx`create table if not exists draugh_submissions (
         board text references draugh_boards on delete cascade, author text, token text, fingerprint text not null,
         seq bigint not null, submitted text not null, ids text[] not null, primary key(board,author,token))`;

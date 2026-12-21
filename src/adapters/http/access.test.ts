@@ -26,7 +26,7 @@ describe("adapters/http/access", () => {
   });
 
   it("opens board reads in board mode, every GET in full mode, and nothing when off or not a GET", () => {
-    for (const template of ["/v1/board", "/v1/cards/:id", "/v1/stream", "/v1/ws", "/a/:id", "/p/:id"]) {
+    for (const template of ["/v1/board", "/v1/cards", "/v1/cards/:id", "/v1/stream", "/v1/ws", "/a/:id", "/p/:id"]) {
       expect(isPublicReadable("board", "GET", template)).toBe(true);
       expect(isPublicReadable("off", "GET", template)).toBe(false);
     }

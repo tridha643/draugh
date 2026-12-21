@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 
@@ -54,8 +54,7 @@ export const createLruCache = <K, V>(limits: LruLimits, sizeOf: (value: V) => nu
 };
 
 /** Strong `ETag` for exact response bytes: a quoted 128-bit SHA-256 prefix. */
-export const strongEtag = (body: Uint8Array): string =>
-  `"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`;
+export const strongEtag = (body: Uint8Array): string => `"${hash("sha256", body, "base64url").slice(0, 22)}"`;
 
 const opaqueTag = (tag: string): string => (tag.startsWith("W/") ? tag.slice(2) : tag);
 
@@ -90,12 +89,15 @@ const acceptsToken = (header: string, token: ContentEncoding): boolean =>
 /** Prefers brotli over gzip when `Accept-Encoding` advertises it with a non-zero quality. */
 export const preferredEncoding = (header: string | null): ContentEncoding | null => {
   if (header === null) return null;
+  if (header === "gzip") return "gzip";
+  if (header === "br") return "br";
   if (acceptsToken(header, "br")) return "br";
   if (acceptsToken(header, "gzip")) return "gzip";
   return null;
 };
 
-const BROTLI_OPTS = { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 6 } };
+const BROTLI_OPTS = { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } };
+const GZIP_OPTS = { level: zlibConstants.Z_BEST_SPEED };
 const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 
@@ -106,7 +108,7 @@ export type EncodedCache = Partial<Record<ContentEncoding, Promise<Buffer>>>;
 export const compressCached = (bytes: Buffer, encoding: ContentEncoding, encoded: EncodedCache): Promise<Buffer> => {
   const cached = encoded[encoding];
   if (cached !== undefined) return cached;
-  const pending = encoding === "br" ? brotliCompressAsync(bytes, BROTLI_OPTS) : gzipAsync(bytes);
+  const pending = encoding === "br" ? brotliCompressAsync(bytes, BROTLI_OPTS) : gzipAsync(bytes, GZIP_OPTS);
   encoded[encoding] = pending;
   return pending;
 };

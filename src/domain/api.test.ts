@@ -52,6 +52,7 @@ const HANDLER_NAMES = [
   "designGuide",
   "sendTestCard",
   "snapshot",
+  "getCards",
   "getCard",
   "getCardPng",
   "putCard",
@@ -154,7 +155,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(39);
+    expect(new Set(HANDLER_NAMES).size).toBe(40);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -444,6 +445,7 @@ describe("domain/api", () => {
       "POST /v1/board/restore human",
       "GET /v1/trace read",
       "POST /v1/trace write",
+      "GET /v1/cards read",
       "GET /v1/cards/{id} read",
       "PUT /v1/cards/{id} write",
       "DELETE /v1/cards/{id} human",
