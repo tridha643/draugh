@@ -20,7 +20,7 @@ import { resolveFrame } from "../domain/sizing.ts";
 import { boardListView, cardWriteView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { BadRequestError, ConflictError, NotFoundError, PayloadTooLargeError } from "../ports/errors.ts";
-import { BoardStore, type CommitCardInput } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta, type CommitCardInput } from "../ports/board-store.ts";
 import { drainUserFeedback, commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const DEFAULT_HISTORY_LIMIT = 20;
@@ -52,7 +52,7 @@ const sinceFilter = (view: BoardListView, since: number | undefined): BoardListV
 export const getBoardSnapshot = Effect.fn(function* (query: typeof BoardSnapshotQuery.Type, caller: Caller) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   return sinceFilter(boardListView(board), query.since);
 });
 
@@ -71,8 +71,10 @@ export const readCards = Effect.fn(function* (
 ) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
-  const byId = new Map(board.cards.map((card) => [card.id, card]));
+  const cards = yield* store.getCards === undefined
+    ? Effect.map(store.snapshot(), (board) => board.cards)
+    : store.getCards(ids);
+  const byId = new Map(cards.map((card) => [card.id, card]));
   const items: Array<ReturnType<typeof mcpCardDetailView>> = [];
   const missing: Array<CardId> = [];
   for (const id of new Set(ids)) {
@@ -98,7 +100,7 @@ const freshCard = (before: number) => (card: CardRecord | null) =>
 /** Commit → `card.written` (fresh writes only) → piggybacked feedback. */
 const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
   const store = yield* BoardStore;
-  const { seq } = yield* store.snapshot();
+  const { seq } = yield* readBoardMeta(store);
   const card = yield* commitAndPublish(store.commitCard, [input], "card.written", caller, freshCard(seq));
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
@@ -169,7 +171,7 @@ export const editCard = Effect.fn(function* (id: CardId, req: EditCardRequest, c
     return cardSizeError(content) ?? writeInput(id, { ...req, content }, caller);
   };
   const store = yield* BoardStore;
-  const { seq } = yield* store.snapshot();
+  const { seq } = yield* readBoardMeta(store);
   const card = yield* commitAndPublish(
     store.deriveCard,
     [{ sourceId: id, ...req }, caller.instance, build],
@@ -229,7 +231,7 @@ export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, c
     message: req.commitMessage ?? `fork ${sourceId} -> ${id}`,
   });
   const store = yield* BoardStore;
-  const { seq } = yield* store.snapshot();
+  const { seq } = yield* readBoardMeta(store);
   const card = yield* commitAndPublish(
     store.deriveCard,
     [req, caller.instance, build],
@@ -255,7 +257,7 @@ export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
 export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   const store = yield* BoardStore;
-  const { seq } = yield* store.snapshot();
+  const { seq } = yield* readBoardMeta(store);
   const card = yield* commitAndPublish(
     store.revertCard,
     [
@@ -338,7 +340,7 @@ export const getCardPng = Effect.fn(function* (id: CardId) {
   const store = yield* BoardStore;
   const card = yield* store.getCard(id);
   if (card === null) return null;
-  const { palette } = yield* store.snapshot();
+  const { palette } = yield* readBoardMeta(store);
   const capture = yield* CaptureService;
   return yield* capture.renderCard(card, palette);
 });

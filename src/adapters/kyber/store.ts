@@ -12,7 +12,9 @@ import {
   toggledEdges,
   validateTreeEdgeAdditions,
   MarkRecord,
+  type BaseVersion,
   type BoardState,
+  type BoardSummary,
   type CardId,
   type CardRecord,
   type Edge,
@@ -43,6 +45,7 @@ import { initializeBoard } from "./import.ts";
 import {
   decodeBoardFile,
   decodeRetries,
+  loadCard,
   loadCards,
   saveBody,
   saveRevision,
@@ -237,6 +240,161 @@ const withReplay = async <A>(
 
 const refused = <A, E>(value: A | Refusal<E>): value is Refusal<E> => value instanceof Refusal;
 
+interface Waiter<A> {
+  readonly resolve: (value: A) => void;
+  readonly reject: (error: unknown) => void;
+}
+
+/**
+ * Serializes reads into waves: the first caller starts immediately, and any callers arriving while it is in flight
+ * share a single follow-up read that starts after the active wave settles so every caller sees earlier commits.
+ */
+const coalesceReads = <A>(read: () => Promise<A>): (() => Promise<A>) => {
+  let running = false;
+  let waiting: Array<Waiter<A>> = [];
+
+  const runLoop = async (first: Array<Waiter<A>>) => {
+    let current = first;
+    while (current.length > 0) {
+      try {
+        const value = await read();
+        for (const waiter of current) waiter.resolve(value);
+      } catch (error) {
+        for (const waiter of current) waiter.reject(error);
+      }
+      current = waiting;
+      waiting = [];
+    }
+    running = false;
+  };
+
+  return () =>
+    new Promise<A>((resolve, reject) => {
+      const waiter: Waiter<A> = { resolve, reject };
+      if (!running) {
+        running = true;
+        void runLoop([waiter]);
+        return;
+      }
+      waiting.push(waiter);
+    });
+};
+
+interface SnapshotEntry {
+  readonly meta: BoardSummary;
+  readonly loadedCards: Map<CardId, CardRecord>;
+  readonly loadingCards: Map<CardId, Promise<CardRecord>>;
+  full: BoardState | undefined;
+  hydrating: Promise<BoardState> | undefined;
+}
+
+const carryLoadedCards = (
+  cards: ReadonlyArray<StoredCard>,
+  prior: SnapshotEntry | undefined,
+): Map<CardId, CardRecord> => {
+  const loaded = new Map<CardId, CardRecord>();
+  const bodies = new Map<BaseVersion, string>();
+  for (const card of prior?.loadedCards.values() ?? []) bodies.set(card.baseVersion, card.content);
+  for (const card of cards) {
+    const content = bodies.get(card.baseVersion);
+    if (content !== undefined) loaded.set(card.id, { ...card, content });
+  }
+  return loaded;
+};
+
+const toBoardSummary = (head: string | null, state: BoardFile): BoardSummary => ({
+  head,
+  seq: state.seq,
+  palette: state.palette,
+  cards: state.cards,
+  marks: state.marks,
+  edges: state.edges,
+  agentPrimitives: state.agentPrimitives ?? [],
+  canvasShapes: state.canvasShapes ?? [],
+  canvasFrames: state.canvasFrames ?? [],
+});
+
+const makeSnapshotReader = (sql: Sql, key: string) => {
+  let cached: SnapshotEntry | undefined;
+
+  const readEntry = coalesceReads(async (): Promise<SnapshotEntry> => {
+    const prior = cached;
+    const { seq, head } = prior?.meta ?? { seq: null, head: null };
+    const [row] = await sql<
+      { head: string | null; state: string | null }[]
+    >`select head,case when seq is distinct from ${seq} or head is distinct from ${head} then state end as state from draugh_boards where board=${key}`;
+    if (!row) {
+      cached = undefined;
+      throw new Error("Board deleted");
+    }
+    if (row.state === null && prior) return prior;
+    const state = decodeBoardFile(row.state);
+    const entry: SnapshotEntry = {
+      meta: toBoardSummary(row.head, state),
+      loadedCards: carryLoadedCards(state.cards, prior),
+      loadingCards: new Map(),
+      full: undefined,
+      hydrating: undefined,
+    };
+    cached = entry;
+    return entry;
+  });
+
+  const hydrateAll = (entry: SnapshotEntry): Promise<BoardState> => {
+    if (entry.full !== undefined) return Promise.resolve(entry.full);
+    if (entry.hydrating !== undefined) return entry.hydrating;
+    const promise = loadCards(sql, key, entry.meta.cards, entry.loadedCards.values())
+      .then((cards) => {
+        for (const card of cards) entry.loadedCards.set(card.id, card);
+        const state: BoardState = { ...entry.meta, cards };
+        entry.full = state;
+        return state;
+      })
+      .finally(() => {
+        entry.hydrating = undefined;
+      });
+    entry.hydrating = promise;
+    return promise;
+  };
+
+  const hydrateCard = (entry: SnapshotEntry, card: StoredCard): Promise<CardRecord> => {
+    const existing = entry.loadedCards.get(card.id);
+    if (existing !== undefined) return Promise.resolve(existing);
+    const inflight = entry.loadingCards.get(card.id);
+    if (inflight !== undefined) return inflight;
+    const promise = loadCard(sql, key, card, entry.loadedCards.values())
+      .then((loaded) => {
+        entry.loadedCards.set(card.id, loaded);
+        return loaded;
+      })
+      .finally(() => {
+        entry.loadingCards.delete(card.id);
+      });
+    entry.loadingCards.set(card.id, promise);
+    return promise;
+  };
+
+  const snapshotMeta = () => query(async () => (await readEntry()).meta);
+  const snapshot = () => query(async () => hydrateAll(await readEntry()));
+  const getCard = (id: CardId) =>
+    query(async () => {
+      const entry = await readEntry();
+      const card = entry.meta.cards.find((c) => c.id === id);
+      return card === undefined ? null : hydrateCard(entry, card);
+    });
+  const getCards = (ids: ReadonlyArray<CardId>) =>
+    query(async () => {
+      const entry = await readEntry();
+      const requested = new Set(ids);
+      const wanted = entry.meta.cards.filter((c) => requested.has(c.id));
+      const loaded = await loadCards(sql, key, wanted, entry.loadedCards.values());
+      for (const card of loaded) entry.loadedCards.set(card.id, card);
+      return loaded;
+    });
+
+  return { snapshot, snapshotMeta, getCard, getCards };
+};
+
 const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape => {
   /** Call with the row locked: a write that outlives its Board must not land in a new Board with the same ID. */
   const requireOpen = () => {
@@ -264,31 +422,9 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
       return result.value;
     }).pipe(Effect.flatMap((value) => (refused(value) ? Effect.fail(value.error) : Effect.succeed(value))));
 
-  let cached: BoardState | undefined;
-  const snapshot = () =>
-    query(async () => {
-      const prior = cached;
-      const { seq, head } = prior ?? { seq: null, head: null };
-      const [row] = await sql<
-        { head: string | null; state: string | null }[]
-      >`select head,case when seq is distinct from ${seq} or head is distinct from ${head} then state end as state from draugh_boards where board=${key}`;
-      if (!row) throw new Error("Board deleted");
-      if (row.state === null && prior) return prior;
-      const state = decodeBoardFile(row.state);
-      const view: BoardState = {
-        head: row.head,
-        seq: state.seq,
-        palette: state.palette,
-        cards: await loadCards(sql, key, state.cards, prior),
-        marks: state.marks,
-        edges: state.edges,
-        agentPrimitives: state.agentPrimitives ?? [],
-        canvasShapes: state.canvasShapes ?? [],
-        canvasFrames: state.canvasFrames ?? [],
-      };
-      cached = view;
-      return view;
-    });
+  const { snapshot, snapshotMeta, getCard, getCards } = makeSnapshotReader(sql, key);
+  const findCardMeta = (id: CardId) =>
+    Effect.map(snapshotMeta(), (meta) => meta.cards.find((c) => c.id === id) ?? null);
   let cachedTrace: { readonly hash: string; readonly steps: ReadonlyArray<TraceStep> } | undefined;
   const readTraceRow = async (db: Sql) => {
     if (db !== sql) {
@@ -307,10 +443,11 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
     cachedTrace = { hash: row.hash, steps };
     return steps;
   };
-  const getCard = (id: CardId) => Effect.map(snapshot(), (state) => state.cards.find((c) => c.id === id) ?? null);
   return {
     snapshot,
+    snapshotMeta,
     getCard,
+    getCards,
     commitCard: (input, eventOf) =>
       mutate<CardRecord, BadRequestError | ConflictError>((m) => {
         const { author, idempotencyKey, placement: _placement, request, ...payload } = input;
@@ -396,11 +533,11 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         return { deleted: true, seq };
       }, eventOf),
     contentAt: (id, sha) =>
-      Effect.flatMap(getCard(id), (card) =>
+      Effect.flatMap(findCardMeta(id), (card) =>
         card ? query(() => contentAt(sql, key, card, sha)) : Effect.succeed(null),
       ),
     history: (id, limit) =>
-      Effect.flatMap(getCard(id), (card) =>
+      Effect.flatMap(findCardMeta(id), (card) =>
         card
           ? query(
               async () =>
@@ -437,7 +574,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         );
         return { sha, seq, restoredFrom: prior.sha };
       }, eventOf),
-    getMark: (id) => Effect.map(snapshot(), (state) => state.marks.find((mark) => mark.id === id) ?? null),
+    getMark: (id) => Effect.map(snapshotMeta(), (state) => state.marks.find((mark) => mark.id === id) ?? null),
     nextMarkId: () =>
       mutate(async ({ board, save }) => {
         const markCounter = board.markCounter + 1;

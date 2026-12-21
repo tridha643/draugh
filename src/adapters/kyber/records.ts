@@ -15,7 +15,6 @@ import {
   MarkRecord,
   Palette,
   Seq,
-  type BoardState,
   type CardRecord,
 } from "../../domain/board.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
@@ -75,14 +74,15 @@ export const saveBody = async (tx: Sql, key: string, version: BaseVersion, conte
   await tx`insert into draugh_bodies(board,version,body) values (${key},${version},${Buffer.from(content)}) on conflict do nothing`;
 };
 
-export const loadCards = async (
+const loadBodies = async (
   sql: Sql,
   key: string,
   cards: ReadonlyArray<StoredCard>,
-  previous?: BoardState,
-): Promise<ReadonlyArray<CardRecord>> => {
+  previous?: Iterable<CardRecord>,
+): Promise<Map<BaseVersion, string>> => {
   // Bodies are immutable by hash. Always take metadata and ordering from the new snapshot.
-  const bodies = new Map(previous?.cards.map((card) => [card.baseVersion, card.content]));
+  const bodies = new Map<BaseVersion, string>();
+  for (const card of previous ?? []) bodies.set(card.baseVersion, card.content);
   const missing = new Set<BaseVersion>();
   for (const card of cards) if (!bodies.has(card.baseVersion)) missing.add(card.baseVersion);
   if (missing.size) {
@@ -91,11 +91,30 @@ export const loadCards = async (
     >`select version,body from draugh_bodies where board=${key} and version = any(${sql.array([...missing])}::text[])`;
     for (const row of rows) bodies.set(row.version, row.body.toString("utf8"));
   }
-  return cards.map((card) => {
-    const content = bodies.get(card.baseVersion);
-    if (content === undefined) throw new Error("Missing card body");
-    return { ...card, content };
-  });
+  return bodies;
+};
+
+const withBody = (card: StoredCard, bodies: ReadonlyMap<BaseVersion, string>): CardRecord => {
+  const content = bodies.get(card.baseVersion);
+  if (content === undefined) throw new Error("Missing card body");
+  return { ...card, content };
+};
+
+export const loadCard = async (
+  sql: Sql,
+  key: string,
+  card: StoredCard,
+  previous?: Iterable<CardRecord>,
+): Promise<CardRecord> => withBody(card, await loadBodies(sql, key, [card], previous));
+
+export const loadCards = async (
+  sql: Sql,
+  key: string,
+  cards: ReadonlyArray<StoredCard>,
+  previous?: Iterable<CardRecord>,
+): Promise<ReadonlyArray<CardRecord>> => {
+  const bodies = await loadBodies(sql, key, cards, previous);
+  return cards.map((card) => withBody(card, bodies));
 };
 
 export const saveRevision = async (

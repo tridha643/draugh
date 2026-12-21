@@ -12,7 +12,7 @@ import {
   markAuthorKind,
   markFeedbackSeq,
   parseCardId,
-  type BoardState,
+  type BoardSummary,
   type LineRange,
   type MarkId,
   type MarkRecord,
@@ -30,7 +30,7 @@ import { markSummaryView, type MarkSummaryView, type SubmitFeedbackView } from "
 import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
-import { BoardStore } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import {
   commitAndPublish,
   drainUserFeedback,
@@ -52,7 +52,7 @@ interface CachedMarkPage {
   readonly nextCursor?: string | null;
 }
 
-const markPageCache = new WeakMap<BoardState, Map<string, CachedMarkPage>>();
+const markPageCache = new WeakMap<BoardSummary, Map<string, CachedMarkPage>>();
 
 const markQueryKey = (query: MarkQuery, limit: number): string =>
   JSON.stringify([query.status ?? "open", query.cardId, query.authorKind, query.since ?? 0, limit]);
@@ -82,7 +82,7 @@ const resolveMarkSince = (query: MarkQuery): Effect.Effect<number, BadRequestErr
   return Effect.succeed(decoded);
 };
 
-const computeMarkPage = (board: BoardState, query: MarkQuery, since: number, limit: number): CachedMarkPage => {
+const computeMarkPage = (board: BoardSummary, query: MarkQuery, since: number, limit: number): CachedMarkPage => {
   const matched = board.marks.filter((mark) => matchesQuery(mark, query, since)).toSorted((a, b) => a.seq - b.seq);
   const page = matched.slice(0, limit);
   const overflow = matched[limit];
@@ -94,7 +94,7 @@ const computeMarkPage = (board: BoardState, query: MarkQuery, since: number, lim
   };
 };
 
-const cachedMarkPage = (board: BoardState, query: MarkQuery, since: number, limit: number): CachedMarkPage => {
+const cachedMarkPage = (board: BoardSummary, query: MarkQuery, since: number, limit: number): CachedMarkPage => {
   const key = markQueryKey(query, limit);
   let byQuery = markPageCache.get(board);
   const cached = byQuery?.get(key);
@@ -113,7 +113,7 @@ export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) 
   yield* requireScope(caller, "read");
   const since = yield* resolveMarkSince(query);
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   const limit = query.limit ?? DEFAULT_MARK_LIMIT;
   return query.cursor === undefined
     ? cachedMarkPage(board, query, since, limit)
@@ -128,10 +128,10 @@ export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller:
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
   const bus = yield* EventBus;
-  const start = yield* store.snapshot();
+  const start = yield* readBoardMeta(store);
   if ((yield* undeliveredMarks(start, caller)).length === 0) {
     yield* bus.subscribe(start.seq, null).pipe(
-      Stream.mapEffect(() => store.snapshot()),
+      Stream.mapEffect(() => readBoardMeta(store)),
       Stream.mapEffect((board) => undeliveredMarks(board, caller)),
       Stream.filter((marks) => marks.length !== 0),
       Stream.runHead,
@@ -139,7 +139,7 @@ export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller:
     );
   }
   // The timeout only ends the wait. Taking the marks moves the cursor, so it must never be cut short.
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   return { items: yield* takeUserFeedback(board, caller), nextSeq: board.seq };
 });
 
@@ -175,7 +175,7 @@ const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
     });
   }
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   if (!sceneHasTarget(board, ref)) {
     return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
   }
@@ -197,7 +197,7 @@ const requireNoAgentInk = (req: CreateRequest, caller: Caller): Effect.Effect<vo
 /** A `{ ref }` pin filled in with its object's `cardId` and current world bounds. */
 const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarget["element"]) {
   const store = yield* BoardStore;
-  const box = refBounds(yield* store.snapshot(), ref);
+  const box = refBounds(yield* readBoardMeta(store), ref);
   if (box === null) return yield* new NotFoundError({ message: `${ref.kind} ${ref.id} not found on the board.` });
   const target: MarkTarget = {
     cardId: ref.kind === "card" ? parseCardId(ref.id) : null,
@@ -229,7 +229,7 @@ const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anch
 const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateRequest) {
   if (req.anchor !== undefined) return req.anchor;
   const store = yield* BoardStore;
-  const { box } = placeBeside(target, req.noteSize ?? NOTE_BOX, placementObstacles(yield* store.snapshot()));
+  const { box } = placeBeside(target, req.noteSize ?? NOTE_BOX, placementObstacles(yield* readBoardMeta(store)));
   const anchor: Point = { x: box.x, y: box.y };
   return anchor;
 });
@@ -422,7 +422,7 @@ const commonCardId = (marks: ReadonlyArray<MarkRecord>) => {
 export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller) {
   yield* requireHuman(caller, "submit feedback");
   const store = yield* BoardStore;
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   const selected = yield* resolveSubmittedMarks(board.marks, req.markIds);
   const trimmed = req.message?.trim();
   const message = trimmed === "" ? undefined : trimmed;

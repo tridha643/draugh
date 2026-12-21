@@ -4,7 +4,7 @@ import {
   type AgentPrimitive,
   type AuthorKind,
   type BaseVersion,
-  type BoardState,
+  type BoardSummary,
   type CanvasFrame,
   type CanvasShape,
   type CardId,
@@ -315,10 +315,10 @@ const countOpenMarksByCard = (marks: ReadonlyArray<MarkRecord>): Map<string, num
   return counts;
 };
 
-const boardListCache = new WeakMap<BoardState, BoardListView>();
+const boardListCache = new WeakMap<BoardSummary, BoardListView>();
 
 /** Board metadata for `board_snapshot`; card bodies stay out because `/s/:id` serves its own bytes. */
-export const boardListView = (board: BoardState): BoardListView => {
+export const boardListView = (board: BoardSummary): BoardListView => {
   const cached = boardListCache.get(board);
   if (cached !== undefined) return cached;
   const openCounts = countOpenMarksByCard(board.marks);
@@ -386,11 +386,11 @@ const marksAroundCard = (
 };
 
 const MAX_ANNOTATIONS_CACHE_KEYS = 32;
-const openAnnotationsCache = new WeakMap<BoardState, Map<CardId | undefined, AnnotationsView>>();
-const resolvedAnnotationsCache = new WeakMap<BoardState, Map<CardId | undefined, AnnotationsView>>();
+const openAnnotationsCache = new WeakMap<BoardSummary, Map<CardId | undefined, AnnotationsView>>();
+const resolvedAnnotationsCache = new WeakMap<BoardSummary, Map<CardId | undefined, AnnotationsView>>();
 
 const computeAnnotationsView = (
-  board: BoardState,
+  board: BoardSummary,
   cardId: CardId | undefined,
   includeResolved: boolean | undefined,
 ): AnnotationsView => {
@@ -416,7 +416,10 @@ const computeAnnotationsView = (
  * With `cardId`: marks pinned to it or to an edge or shape around it, edges touching it, shapes on or bound to
  * it, and frames around it. Agent primitives stay unfiltered.
  */
-export const annotationsView = (board: BoardState, { cardId, includeResolved }: AnnotationsFilter): AnnotationsView => {
+export const annotationsView = (
+  board: BoardSummary,
+  { cardId, includeResolved }: AnnotationsFilter,
+): AnnotationsView => {
   const cache = includeResolved === true ? resolvedAnnotationsCache : openAnnotationsCache;
   let byCard = cache.get(board);
   const cached = byCard?.get(cardId);

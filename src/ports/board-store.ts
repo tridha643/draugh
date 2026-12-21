@@ -13,6 +13,7 @@ import type { BoardRestoreView, BoardSnapshotSummary } from "../domain/views.ts"
 import type {
   BaseVersion,
   BoardState,
+  BoardSummary,
   CanvasFrame,
   CanvasShape,
   CardId,
@@ -88,7 +89,14 @@ export type CanvasEdit = Partial<Pick<BoardState, "canvasShapes" | "canvasFrames
 export interface BoardStoreShape {
   /** Lock-free read of the latest committed board state; reflects every awaited write (read-your-writes). */
   readonly snapshot: () => Effect.Effect<BoardState, InternalError>;
+  /**
+   * Optional body-free board read for callers that only need metadata (board list, marks, annotations, workspace).
+   * Reflects every awaited write with the same freshness guarantees as `snapshot`.
+   */
+  readonly snapshotMeta?: () => Effect.Effect<BoardSummary, InternalError>;
   readonly getCard: (id: CardId) => Effect.Effect<CardRecord | null, InternalError>;
+  /** Optional batch card read that loads only the requested cards' bodies from one consistent board snapshot. */
+  readonly getCards?: (ids: ReadonlyArray<CardId>) => Effect.Effect<ReadonlyArray<CardRecord>, InternalError>;
   /**
    * Replays the stored result for a repeated `(author, idempotencyKey)` with the same payload. Edges that break the
    * tree fail with `BadRequestError`, here and in `placeCard` and `setEdge`.
@@ -226,5 +234,9 @@ export interface BoardStoreShape {
     update: (current: ReadonlyArray<TraceStep>) => ReadonlyArray<TraceStep>,
   ) => Effect.Effect<ReadonlyArray<TraceStep>, InternalError>;
 }
+
+/** Reads board metadata without loading card bodies when the store supports `snapshotMeta`. */
+export const readBoardMeta = (store: BoardStoreShape): Effect.Effect<BoardSummary, InternalError> =>
+  store.snapshotMeta === undefined ? store.snapshot() : store.snapshotMeta();
 
 export class BoardStore extends Context.Service<BoardStore, BoardStoreShape>()("draugh/ports/board-store/BoardStore") {}

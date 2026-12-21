@@ -12,7 +12,7 @@ import {
 import { AuthStore, type AuthHandlers } from "../ports/auth.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { EventBus } from "../ports/events.ts";
-import { BoardStore } from "../ports/board-store.ts";
+import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import { XHydrator } from "../ports/hydrator.ts";
 import { annotateBoard } from "./annotate.ts";
 import { approveAgent, enrollAgent, listAgentGrants, pollAgentEnrollment, revokeAgent } from "./auth.ts";
@@ -61,7 +61,7 @@ export interface DeskApiHandlerOptions {
 const health = Effect.fn(function* (heldConnections: number) {
   const store = yield* BoardStore;
   const capture = yield* CaptureService;
-  const board = yield* store.snapshot();
+  const board = yield* readBoardMeta(store);
   const status: HealthStatus = {
     status: "ok",
     head: board.head,

@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "./api.ts";
 import type { AssetContent, AssetUpload, AssetView } from "./assets.ts";
-import { Palette, type BoardState, type CardId, type CardKind, type InstanceId } from "./board.ts";
+import { Palette, type BoardSummary, type CardId, type CardKind, type InstanceId } from "./board.ts";
 import { decodeFeedCursor, encodeFeedCursor, type FeedCursor } from "./projection.ts";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -135,7 +135,7 @@ export const applyBoardPatch = (board: BoardRecord, patch: UpdateBoardRequest, n
 
 const settleFields = (settled: boolean, now: string) => ({ settled, settledAt: settled ? now : null });
 
-export const boardSummaryView = (board: BoardRecord, state: BoardState): BoardSummaryView => ({
+export const boardSummaryView = (board: BoardRecord, state: BoardSummary): BoardSummaryView => ({
   ...(board.generation === undefined ? {} : { generation: board.generation }),
   id: board.id,
   projectId: board.projectId,
@@ -177,7 +177,7 @@ export interface FeedView {
 /** A board and its current state, as the feed reads them. */
 export interface FeedSource {
   readonly board: BoardRecord;
-  readonly state: BoardState;
+  readonly state: BoardSummary;
 }
 
 const compareFeedKey = (a: FeedCursor, b: FeedCursor): number =>
