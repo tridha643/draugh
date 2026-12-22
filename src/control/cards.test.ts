@@ -242,15 +242,12 @@ describe("control/cards writeCard", () => {
   it("rejects non-tree edges on writeCard and placeCard while allowing reparenting", async () => {
     const { run, fail, git } = harness({ cards: [makeCard("a"), makeCard("b"), makeCard("c")] });
     await run(placeCard(cid("b"), { edges: [{ from: cid("a"), to: cid("b") }] }, agentCaller));
-    // Cycle via placeCard: a -> b exists, trying to give a parent b fails.
     expect(await fail(placeCard(cid("a"), { edges: [{ from: cid("b"), to: cid("a") }] }, agentCaller))).toMatchObject({
       _tag: "BadRequestError",
       message: "lineage edges must form a tree: adding b -> a creates a cycle",
     });
-    // Reparenting b from a -> b to c -> b replaces b's incoming edge cleanly.
     await run(placeCard(cid("b"), { edges: [{ from: cid("c"), to: cid("b") }] }, agentCaller));
     expect((await run(git.shape.snapshot())).edges).toEqual([{ from: "c", to: "b" }]);
-    // Two parents in writeCard fails before commit.
     const current = await run(git.shape.getCard(cid("a")));
     expect(
       await fail(
@@ -283,7 +280,7 @@ describe("control/cards writeCard", () => {
     const reads = vi.spyOn(git.shape, "snapshot");
     const request = put("initial");
     expect((await run(writeCard(cid("doc"), request, agentCaller))).userFeedback).toMatchObject([{ id: "m1" }]);
-    await run(git.shape.saveMark(makeMark("m2")));
+    await run(git.shape.seedMark(makeMark("m2")));
     expect((await run(writeCard(cid("doc"), request, agentCaller))).userFeedback).toMatchObject([{ id: "m2" }]);
     expect(bus.log.map((e) => e.type)).toEqual(["card.written"]);
     expect(reads).not.toHaveBeenCalled();
@@ -352,7 +349,7 @@ describe("control/cards delivered-once userFeedback", () => {
     expect(await run(bus.shape.feedbackCursor(agentCaller.instance))).toBe(1);
     const second = await run(writeCard(cid("b"), put("2", { idempotencyKey: "w2" }), agentCaller));
     expect(second.userFeedback).toEqual([]);
-    await run(git.shape.saveMark(makeMark("m2")));
+    await run(git.shape.seedMark(makeMark("m2")));
     const third = await run(writeCard(cid("c"), put("3", { idempotencyKey: "w3" }), agentCaller));
     expect(third.userFeedback?.map((m) => m.id)).toEqual(["m2"]);
     const other = await run(writeCard(cid("d"), put("4"), { ...agentCaller, instance: iid("claude@mac") }));

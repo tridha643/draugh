@@ -1,13 +1,4 @@
-/**
- * Models the undo window after a human deletes card `a` (`deleteCardsLater`, `restoreCards` and `flushCardDeletes`
- * in `web/src/useBoardState.ts`). The delete waits for the toast, so an agent can revise or delete the same card
- * meanwhile. `stashCards`, `hideStash` and `restoreStash` are the real functions. A remote change is one step here,
- * because `applyRemote` hides the stash from every Board read and event. Undo shows the hidden copy at once, then reads
- * the Board again.
- *
- * Left out: undo history, notes and arrows on the card, and the DELETE request in flight. Slow Board reads are in
- * `web-board-reads.tla.ts`.
- */
+// why: `applyRemote` hides the stash from every Board read and event, so a remote change is one step. Not checked: undo history, notes and arrows on the card and the DELETE in flight.
 import { hideStash, restoreStash, stashCards, type CardStash } from "../web/src/engine/cardStash.ts";
 import type { Board, Card } from "../web/src/types.ts";
 
@@ -26,7 +17,6 @@ let local: Board = server;
 let stash: CardStash | null = null;
 let deleted = false;
 let restored = false;
-/** The read after an undo has not landed yet. */
 let reading = false;
 
 const find = (from: Board) => from.cards.find((entry) => entry.id === "a");

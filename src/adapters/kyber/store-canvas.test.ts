@@ -33,9 +33,9 @@ describe("adapters/kyber/store marks and canvas", () => {
       const store = await open(dir);
       expect(await run(store.nextMarkId())).toBe("m1");
       expect(await run(store.nextMarkId())).toBe("m2");
-      const saved = await run(store.saveMark(markDraft("m1")));
+      const saved = await run(store.seedMark(markDraft("m1")));
       expect(saved.seq).toBe(1);
-      const resolved = await run(store.saveMark({ ...markDraft("m1"), status: "resolved" }));
+      const resolved = await run(store.seedMark({ ...markDraft("m1"), status: "resolved" }));
       expect(resolved.seq).toBe(2);
       expect(await run(store.getMark(mid("m1")))).toEqual(resolved);
       expect(await run(store.getMark(mid("m9")))).toBeNull();
@@ -57,10 +57,10 @@ describe("adapters/kyber/store marks and canvas", () => {
         target: { cardId: null, x: 0, y: 0, w: 10, h: 10, ref: { kind, id: refId } },
         anchor: { x: 40, y: 5 },
       });
-      await run(store.saveMark(pinned("m1", "shape", "s1")));
-      const onFrame = await run(store.saveMark(pinned("m2", "frame", "f1")));
-      const ghost = await run(store.saveMark(pinned("m3", "shape", "ghost")));
-      await run(store.saveMark({ ...markDraft("m4"), anchor: { x: 70, y: 9 } }));
+      await run(store.seedMark(pinned("m1", "shape", "s1")));
+      const onFrame = await run(store.seedMark(pinned("m2", "frame", "f1")));
+      const ghost = await run(store.seedMark(pinned("m3", "shape", "ghost")));
+      await run(store.seedMark({ ...markDraft("m4"), anchor: { x: 70, y: 9 } }));
 
       expect(await run(store.setHumanCanvas([], frames, human))).toBe(7);
       const freed = { cardId: null, x: 40, y: 5, w: 0, h: 0 };
@@ -82,7 +82,7 @@ describe("adapters/kyber/store marks and canvas", () => {
   it("keeps a sticky note's manual size across a reopen", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
-      const saved = await run(store.saveMark({ ...markDraft("m1"), noteSize: { w: 340, h: 180 } }));
+      const saved = await run(store.seedMark({ ...markDraft("m1"), noteSize: { w: 340, h: 180 } }));
       const reopened = await open(dir);
       expect(await run(reopened.getMark(mid("m1")))).toEqual(saved);
       expect((await run(reopened.getMark(mid("m1"))))?.noteSize).toEqual({ w: 340, h: 180 });
@@ -239,7 +239,7 @@ describe("adapters/kyber/store marks and canvas", () => {
       const order: Array<string> = [];
       const write = store.setHumanCanvas(ink, [], human).pipe(Effect.tap(() => Effect.sync(() => order.push("write"))));
       const read = store.snapshot().pipe(Effect.tap(() => Effect.sync(() => order.push("read"))));
-      // Hold the row until the read finishes so TCP connection startup cannot decide which operation wins.
+      // why: hold the row until the read finishes, so TCP connection startup cannot decide which operation wins.
       const { done, during } = await sql.begin(async (tx) => {
         await tx`select board from draugh_boards where board=${boardKey(dir)} for update`;
         const done = run(write);
@@ -270,7 +270,7 @@ describe("adapters/kyber/store marks and canvas", () => {
       const stores = await Promise.all(callers.map(() => open(dir)));
       const bus = makeFakeEventBus();
       for (const id of ["m1", "m2", "m3", "m4"]) {
-        await run(stores[0]!.saveMark(markDraft(id)));
+        await run(stores[0]!.seedMark(markDraft(id)));
         await Promise.all(
           callers.map((caller, i) =>
             run(
@@ -293,7 +293,7 @@ describe("adapters/kyber/store marks and canvas", () => {
       const on = <A, E>(store: BoardStoreShape, effect: Effect.Effect<A, E, BoardStore | EventBus>) =>
         run(effect.pipe(Effect.provideService(BoardStore, store), Effect.provide(bus.layer)));
       for (const id of [mid("m1"), mid("m2"), mid("m3"), mid("m4")]) {
-        await run(stores[0].saveMark(markDraft(id)));
+        await run(stores[0].seedMark(markDraft(id)));
         await Promise.all([
           on(stores[0], ackMark(id, { status: "seen" }, agentCaller)),
           on(stores[1], resolveMark(id, humanCaller)),
@@ -309,8 +309,8 @@ describe("adapters/kyber/store marks and canvas", () => {
   it("updates the latest mark, saves nothing for an unchanged one, and returns null for an unknown one", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
-      await run(store.saveMark(markDraft("m1")));
-      const other = await run(store.saveMark(markDraft("m2")));
+      await run(store.seedMark(markDraft("m1")));
+      const other = await run(store.seedMark(markDraft("m2")));
       const mark = { ...markDraft("m1"), text: "looser", seq: 3 };
       const seen: unknown[] = [];
       const events = (update: MarkUpdate | null) => {
@@ -330,7 +330,7 @@ describe("adapters/kyber/store marks and canvas", () => {
       const store = await open(dir);
       const original = { idempotencyKey: "send" };
       const ids = [mid("m1")];
-      await run(store.saveMark(markDraft("m1")));
+      await run(store.seedMark(markDraft("m1")));
       const at = "2026-01-15T12:00:00.000Z";
       const later = "2026-01-15T12:00:01.000Z";
       const saved = await run(store.submitMarks(ids, at, human, original));
@@ -362,7 +362,7 @@ describe("adapters/kyber/store marks and canvas", () => {
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const bus = makeFakeEventBus();
-      await run(store.saveMark(markDraft("m1")));
+      await run(store.seedMark(markDraft("m1")));
       const send = submitFeedback({ idempotencyKey: "review-1" }, humanCaller).pipe(
         Effect.provideService(BoardStore, store),
         Effect.provide(bus.layer),
@@ -376,7 +376,7 @@ describe("adapters/kyber/store marks and canvas", () => {
   it("hands each mark over once when two reviews are sent together", () =>
     withTempBoard(async (dir) => {
       const store = await open(dir);
-      await run(store.saveMark(markDraft("m1")));
+      await run(store.seedMark(markDraft("m1")));
       const bus = makeFakeEventBus();
       const send = (request: SubmitFeedbackRequest) => submitFeedback(request, humanCaller);
       const sent = (markIds: string[]) => Exit.succeed(expect.objectContaining({ markIds, count: markIds.length }));
@@ -407,8 +407,8 @@ describe("adapters/kyber/store marks and canvas", () => {
       const store = await open(dir);
       const { seq: _s1, ...m1 } = makeMark("m1", { author: human });
       const { seq: _s2, ...m2 } = makeMark("m2", { author: human });
-      await run(store.saveMark(m1));
-      await run(store.saveMark(m2));
+      await run(store.seedMark(m1));
+      await run(store.seedMark(m2));
       const { seq } = await run(store.submitMarks([mid("m1")], "2026-01-15T12:00:00.000Z", human, {}));
       expect(seq).toBe(3);
       expect((await run(store.getMark(mid("m1"))))?.submittedAt).toBe("2026-01-15T12:00:00.000Z");
@@ -426,14 +426,14 @@ describe("adapters/kyber/store marks and canvas", () => {
       await run(store.updateCanvas(() => Effect.succeed({ agentPrimitives: [prim] }), "draw", agent));
 
       await run(
-        store.saveMark({
+        store.seedMark({
           ...markDraft("m1"),
           target: { cardId: null, x: 0, y: 0, w: 10, h: 10, ref: { kind: "edge", id: "a->b" } },
           anchor: { x: 15, y: 25 },
         }),
       );
       await run(
-        store.saveMark({
+        store.seedMark({
           ...markDraft("m2"),
           target: { cardId: null, x: 0, y: 0, w: 10, h: 10, ref: { kind: "primitive", id: "p1" } },
           anchor: { x: 35, y: 45 },
@@ -448,22 +448,19 @@ describe("adapters/kyber/store marks and canvas", () => {
       await run(store.updateCanvas(() => Effect.succeed({ agentPrimitives: [] }), "clear", agent));
       expect((await run(store.getMark(mid("m2"))))?.target).toEqual({ cardId: null, x: 35, y: 45, w: 0, h: 0 });
 
-      // Restoring brings back the edge, primitive, and pinned targets via delta replay.
       await run(store.restoreBoard(beforeDisconnect, human));
       expect((await run(store.getMark(mid("m1"))))?.target.ref).toEqual({ kind: "edge", id: "a->b" });
       expect((await run(store.getMark(mid("m2"))))?.target.ref).toEqual({ kind: "primitive", id: "p1" });
 
-      // Removing an incoming edge through placeCard also frees the pinned edge mark.
       await run(store.placeCard(cid("b"), { edges: [] }, human));
       expect((await run(store.getMark(mid("m1"))))?.target).toEqual({ cardId: null, x: 15, y: 25, w: 0, h: 0 });
 
-      // Canvas reorder, modification, deletion, and no-op edits all round-trip and restore cleanly.
       const s1 = { id: "s1", kind: "text" as const, seed: 1, x: 0, y: 0, text: "a", size: 14 };
       const s2 = { id: "s2", kind: "text" as const, seed: 2, x: 10, y: 0, text: "b", size: 14 };
       const s3 = { id: "s3", kind: "text" as const, seed: 3, x: 20, y: 0, text: "c", size: 14 };
       await run(store.setHumanCanvas([s1, s2, s3], [], human));
-      await run(store.setHumanCanvas([s1, s2, s3], [], human)); // no-op delta
-      await run(store.setHumanCanvas([s3, { ...s1, text: "a2" }], [], human)); // reorder + modify + delete
+      await run(store.setHumanCanvas([s1, s2, s3], [], human));
+      await run(store.setHumanCanvas([s3, { ...s1, text: "a2" }], [], human));
       const reorderedSha = (await run(store.snapshot())).head!;
       expect((await run(store.snapshot())).canvasShapes).toEqual([s3, { ...s1, text: "a2" }]);
       await run(store.setHumanCanvas([], [], human));

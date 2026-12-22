@@ -1,18 +1,4 @@
-/**
- * Models batched snapshot reads and the snapshot cache in `src/adapters/kyber/store.ts`. At most one Postgres read
- * runs at a time (`querying` -> `loaded`); any number of callers arriving after a read started queue in a single
- * follow-up wave whose `SELECT` starts only after the active read settles, so every caller sees every write
- * committed before it arrived (including cross-process writes). Another process may also delete the board and
- * recreate it under the same id, which restarts seq.
- *
- * `version` stands for the board's contents and only grows. `activeMin` and `waitingMin` track the highest board
- * version already committed when any caller in the active or queued wave arrived (0 when that wave is empty), which
- * summarizes an arbitrary number of concurrent callers without symmetry blowup. Each commit gets a new head, while
- * fitting a card's height only raises seq.
- *
- * Left out: card bodies, which are immutable by hash and lazily hydrated on the current snapshot entry, and the mark
- * counter, which is not in a snapshot.
- */
+// why: `activeMin` and `waitingMin` hold the highest version committed before any caller in that wave arrived, which stands for any number of callers. Not checked: card bodies and the mark counter.
 type ReadPhase = "idle" | "querying" | "loaded";
 
 interface Board {

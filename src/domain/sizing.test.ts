@@ -22,11 +22,9 @@ describe("domain/sizing estimateInitialHeight", () => {
 
   it("estimates Markdown from wrapped 25px lines plus 64px of padding", () => {
     expect(estimateInitialHeight("md", lines(10), 560)).toBe(316);
-    // 560px fits 60 characters a line, so 61 characters wrap to two lines.
     expect(estimateInitialHeight("md", `${lines(9)}\n${"x".repeat(61)}`, 560)).toBe(340);
     expect(estimateInitialHeight("md", `${lines(9)}\n${"x".repeat(60)}`, 560)).toBe(316);
     expect(estimateInitialHeight("md", `${lines(9)}\n${"x".repeat(61)}`, 576)).toBe(316);
-    // Blank lines still take a line.
     expect(estimateInitialHeight("md", "a\n\n\n\n\nb", 560)).toBe(216);
   });
 

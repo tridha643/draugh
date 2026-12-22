@@ -1,7 +1,6 @@
 import { parseTraceContent, type TraceStep } from "../../domain/trace.ts";
 import { escapeHtml } from "../../domain/views.ts";
 
-/** Step rows on the live `--desk-*` palette roles; the dot colour is the step's status. */
 export const TRACE_CARD_CSS = `
 .desk-trace{box-sizing:border-box;padding:14px 16px 16px;font:400 13px/1.45 var(--font-sans);color:var(--desk-ink)}
 .desk-trace__head{display:flex;align-items:baseline;gap:10px;margin:0 0 10px}
@@ -24,7 +23,6 @@ details>.desk-trace__row{cursor:pointer}
 .desk-trace__empty{margin:0;color:var(--desk-soft)}
 `;
 
-/** `850ms` under a second, then seconds to one decimal. */
 export const formatTraceDuration = (ms: number): string =>
   ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
 
@@ -41,10 +39,6 @@ const stepRow = (step: TraceStep): string => {
   return `<li class="desk-trace__step" data-kind="${step.kind}">${body}</li>`;
 };
 
-/**
- * `trace` card body for `/s/:id` and PNG captures: a header with the step count, one row per inline step
- * (expandable when it has a detail), and a download link for `assetUrl`, with `/a/:id` on Draugh's main origin.
- */
 export const renderTraceCard = (content: string, mainOrigin: string): string => {
   const { title, steps, assetUrl } = parseTraceContent(content);
   const href = assetUrl?.startsWith("/") === true ? `${mainOrigin}${assetUrl}` : assetUrl;

@@ -43,7 +43,6 @@ export const publishEvent = Effect.fn(function* (type: DeskEvent["type"], caller
   yield* bus.publish({ type, instance: caller.instance, authorKind: caller.kind, at, ...subject });
 });
 
-/** Record the event in the write transaction. Local listeners and webhooks run only after commit. */
 export const commitAndPublish = <Args extends unknown[], A, E>(
   write: (...args: [...Args, eventOf?: MutationEvent<A>]) => Effect.Effect<A, E>,
   args: NoInfer<Args>,
@@ -63,16 +62,11 @@ export const commitAndPublish = <Args extends unknown[], A, E>(
       recorded = candidate?.seq === nextSeq ? candidate : null;
       return recorded;
     });
-    // Stores without an event log leave the callback unused. A replay explicitly records no event.
     const event = recorded === undefined ? eventOf(result) : recorded;
     if (event) yield* (yield* EventBus).publish(event, "committed");
     return result;
   });
 
-/**
- * A human mark this caller has not seen: open, newer than its cursor, and neither authored nor already acked by
- * it. Agent sticky notes never count, so one agent's notes cannot start a feedback loop in any agent.
- */
 const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolean =>
   markAuthorKind(mark) === "human" &&
   mark.status === "open" &&
@@ -80,7 +74,6 @@ const isUndelivered = (mark: MarkRecord, caller: Caller, cursor: number): boolea
   mark.author !== caller.instance &&
   !mark.replies.some((reply) => reply.instance === caller.instance);
 
-/** The board's marks the caller has not been handed, oldest first. */
 export const undeliveredMarks = Effect.fn(function* (board: Pick<BoardState, "marks">, caller: Caller) {
   const cursor = yield* (yield* EventBus).feedbackCursor(caller.instance);
   return board.marks
@@ -88,7 +81,6 @@ export const undeliveredMarks = Effect.fn(function* (board: Pick<BoardState, "ma
     .toSorted((a, b) => markFeedbackSeq(a) - markFeedbackSeq(b));
 });
 
-/** Hands the caller its undelivered marks and advances its cursor so each lands once. */
 export const takeUserFeedback = Effect.fn(function* (board: Pick<BoardState, "marks">, caller: Caller) {
   const fresh = yield* undeliveredMarks(board, caller);
   const last = fresh.at(-1);
@@ -96,7 +88,6 @@ export const takeUserFeedback = Effect.fn(function* (board: Pick<BoardState, "ma
   return fresh.map(markSummaryView);
 });
 
-/** Piggybacks undelivered human marks onto a mutation response. */
 export const drainUserFeedback = Effect.fn(function* (caller: Caller) {
   const store = yield* BoardStore;
   return yield* takeUserFeedback({ marks: yield* store.readMarks() }, caller);

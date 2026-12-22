@@ -23,7 +23,6 @@ import {
 } from "./http-cache.ts";
 import { ARROW_DEFS, paletteCss } from "../card-render/surface-kit.ts";
 
-/** Script, style, and font CDNs an `/s/:id` card may load from; matches Sideshow's allowlist. */
 export const CDN_ALLOWLIST = [
   "https://cdnjs.cloudflare.com",
   "https://esm.sh",
@@ -33,19 +32,11 @@ export const CDN_ALLOWLIST = [
   "https://fonts.gstatic.com",
 ] as const;
 
-/** Unique parent origins allowed to frame `/s/:id` and exchange `postMessage` with it. */
 export const allowedParentOrigins = (
   mainOrigin: string,
   extraParentOrigins: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> => [...new Set([mainOrigin, ...extraParentOrigins])];
 
-/**
- * Opaque-origin iframe policy: inline + allowlisted CDN scripts/styles/fonts (including Tabler icons),
- * no network reads (`connect-src 'none'`), https + Draugh's main origin for `/a/:id` images and videos,
- * nested http(s) frames for web embed cards, and `frame-ancestors` pinned to Draugh's main origin plus any
- * explicitly configured embed host origins. `sandbox allow-scripts` keeps a card opened directly in a tab
- * as isolated as it is inside the board's sandboxed iframe.
- */
 export const sandboxCsp = (
   mainOrigin: string,
   extraParentOrigins: ReadonlyArray<string> = [],
@@ -70,24 +61,18 @@ export const sandboxCsp = (
   ].join("; ");
 };
 
-/** Flip window for detecting an `A -> B -> A` height 2-cycle (scrollbar reflow thrash). */
 export const OSCILLATION_WINDOW_MS = 250;
-/** Quiet period after the last resize before a settled re-measure. */
 export const TRAILING_MEASURE_MS = 350;
 
-/** How long one wheel gesture stays with the surface it started on (card scroll vs board); mirrors the board's lock. */
 export const WHEEL_LOCK_MS = 350;
 
-/** Hairline inspect overlay: agent cobalt (`--blue`). */
 const INSPECT_COLOR = "#2f3cff";
 const MAX_SELECTOR_CHARS = 240;
 const MAX_TAG_CHARS = 40;
 const MAX_TEXT_SNIPPET_CHARS = 240;
 const MAX_OUTER_HTML_CHARS = 600;
 const MAX_STYLE_VALUE_CHARS = 160;
-/** Longest `sendPrompt` text a card may post; the board prefixes it and stores it as a mark note. */
 export const MAX_PROMPT_CHARS = 4000;
-/** Layout and type properties a picked element reports from `getComputedStyle`, so agents see its live CSS. */
 const PICKED_STYLE_PROPS = [
   "display",
   "position",
@@ -107,22 +92,9 @@ const PICKED_STYLE_PROPS = [
   "borderRadius",
   "opacity",
 ];
-/** Computed values that say nothing about the element. */
 const STYLE_NOISE = ["", "none", "normal", "0px"];
 
-/**
- * Parent bridge: oscillation-guarded height reports measured from `<body>` (never the viewport-sized
- * `<html>`, so a card can shrink), `openLink` / `copyToClipboard` / `sendPrompt`, the
- * `desk:inspect` element picker that answers with `desk:element-picked`, `desk:escape` so
- * Escape pressed inside an engaged card hands the keyboard back to the board, and `desk:switch-board` so the
- * board-switch shortcut (Cmd+Option+Up/Down, or Alt+[ / Alt+]) works while focus is inside the card.
- * Board gestures never die inside an engaged card: `desk:wheel` forwards pinch-zoom and any wheel tick the card
- * cannot scroll (horizontal without overflow, or vertical past an edge), `desk:gesture` forwards Safari pinch, and
- * `desk:key` forwards Space and the canvas shortcuts (⌘/Ctrl + − 0 K anywhere; Space, Shift+1, ? outside text fields).
- * An `/a/:id` image, video or poster that fails to load is requested with `desk:asset`: browsers may withhold the
- * reader's `SameSite` login cookie from this opaque origin, so the board fetches the file and posts it back.
- * `__CARD_ID__` is replaced with the JSON-encoded card id.
- */
+// why: browsers may withhold the `SameSite` login cookie from this opaque origin, so `desk:asset` asks the board for the file.
 const BRIDGE_TEMPLATE = `(() => {
   const cardId = __CARD_ID__;
   const allowedOrigins = __ALLOWED_ORIGINS__;
@@ -504,7 +476,6 @@ const PALETTE_SHEETS_JSON = jsonForScript(
   Object.fromEntries(PALETTES.map((palette) => [palette, paletteCss(palette)])),
 );
 
-/** Live palette switch: the board posts `desk:palette` and the card swaps its `#desk-palette` sheet without reloading. */
 const PALETTE_SWITCH_TEMPLATE = `(() => {
   const sheets = ${PALETTE_SHEETS_JSON};
   const allowedOrigins = __ALLOWED_ORIGINS__;
@@ -522,7 +493,6 @@ export const paletteSwitchJs = (mainOrigin: string, extraParentOrigins: Readonly
     jsonForScript(allowedParentOrigins(mainOrigin, extraParentOrigins)),
   );
 
-/** Immutable content-hashed `/s/_assets/*` bundles served when a caller opts in via `?assets=external`. */
 const SANDBOX_ASSETS = createSandboxAssetCatalog(BRIDGE_TEMPLATE, PALETTE_SWITCH_TEMPLATE);
 
 const insertAfter = (html: string, pattern: RegExp, insert: string): string | null => {
@@ -536,7 +506,6 @@ const HEAD_OPEN_RE = /<head\b[^>]*>/i;
 const HTML_OPEN_RE = /<html\b[^>]*>/i;
 const BODY_OPEN_RE = /<body\b[^>]*>/i;
 
-/** Splices Draugh's head and body preludes into a full HTML document the card authored itself. */
 const injectIntoDocument = (html: string, head: string, body: string): string => {
   const withHead = insertAfter(html, HEAD_OPEN_RE, head) ?? insertAfter(html, HTML_OPEN_RE, `<head>${head}</head>`);
   const doc = withHead ?? `${head}${html}`;
@@ -602,11 +571,6 @@ const wrapSandboxDocument = (
   return `<!doctype html><html><head>${head}</head><body>${ARROW_DEFS}${body}</body></html>`;
 };
 
-/**
- * Full `/s/:id` document: palette variables, Sideshow HTML kit, `#arrow` defs, and the parent bridge around
- * the card. HTML and Markdown `/a/:id` images and videos, and a trace's `/a/:id` download, are rewritten onto
- * `assetOrigin`; `""` keeps them relative to the document.
- */
 export const renderSandboxDocument = async (
   card: SandboxCard,
   palette: Palette,
@@ -624,16 +588,13 @@ export const renderSandboxDocument = async (
     externalAssetOrigin,
   );
 
-/** A rendered `/s/:id` document: immutable UTF-8 bytes, strong `ETag`, and lazy compressed variants. */
 interface RenderedDocument {
   readonly body: Buffer;
   readonly etag: string;
   readonly encoded: EncodedCache;
 }
 
-/** Rendered-document cache bounds: up to 128 documents and 16 MiB of HTML. */
 const RENDER_CACHE_LIMITS: LruLimits = { maxEntries: 128, maxBytes: 16 * 1024 * 1024 };
-/** Palette-independent card-body cache bounds: avoids re-running highlighting/diff/Markdown across palettes. */
 const BODY_CACHE_LIMITS: LruLimits = { maxEntries: 512, maxBytes: 16 * 1024 * 1024 };
 
 type RenderCache = LruCache<string, RenderedDocument>;
@@ -652,11 +613,6 @@ const contentIdentity = (card: SandboxCard, prefix: string): string =>
 const bodyKey = (card: SandboxCard, assetOrigin: string): string =>
   contentIdentity(card, JSON.stringify([card.kind, card.title, card.meta, assetOrigin]));
 
-/**
- * Cache key for a rendered document. Uses `(id, kind, title, kits, meta, palette, origins, version, content.length)`
- * directly when `card.version` is known (`baseVersion` or revision SHA), avoiding a full-body SHA-256 on every hit, and
- * falls back to hashing `card.content` only when `version` is absent.
- */
 const renderKey = (
   card: SandboxCard,
   palette: Palette,
@@ -692,7 +648,6 @@ const cachedCardBody = async (
   return rendered;
 };
 
-/** `renderSandboxDocument` behind the cache; a hit skips Markdown, highlighting, Mermaid, and diff rendering. */
 const renderCachedDocument = async (
   caches: SandboxCaches,
   card: SandboxCard,
@@ -713,20 +668,13 @@ const renderCachedDocument = async (
 };
 
 interface SandboxServerDeps {
-  /** Loads the card bytes at `rev` (a revision number or commit SHA), or the latest when `rev` is null. */
   readonly loadCard: (id: CardId, rev: string | null, board: BoardId) => Promise<SandboxCard | null>;
-  /** Draugh's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets and in `frame-ancestors`. */
   readonly mainOrigin: string;
-  /** Where cards load `/a/:id` assets from (default `mainOrigin`); `""` when Draugh's own server also serves `/s/:id`. */
   readonly assetOrigin?: string;
   readonly tailnetOnly: boolean;
-  /** Additional origins explicitly allowed to frame `/s/:id` and exchange `postMessage` with it. */
   readonly allowedParentOrigins?: ReadonlyArray<string>;
-  /** Trust `X-Forwarded-Host` / `X-Forwarded-Proto` from a reverse proxy (default `false`). */
   readonly trustProxy?: boolean;
-  /** Anonymous read mode; `"off"` (default) requires a valid signed `?rt=` render token on `/s/:id`. */
   readonly publicRead?: PublicReadMode;
-  /** Verifies `?rt=` HMAC-SHA256 render tokens when `publicRead === "off"`. */
   readonly verifyRenderToken?: (token: string, scope: RenderTokenScope) => boolean;
 }
 
@@ -780,7 +728,6 @@ const forwardedHttps = (req: SandboxOriginRequest, trustProxy: boolean): boolean
 const loopbackSiblings = (main: URL, portSuffix: string): ReadonlyArray<string> =>
   LOOPBACK_HOSTS.map((alias) => `${main.protocol}//${alias}${portSuffix}`);
 
-/** The proxied page on Draugh's own port, plus the default HTTPS port where Tailscale Serve and exe.dev publish it. */
 const requestSiblingOrigins = (
   req: SandboxOriginRequest,
   main: URL,
@@ -795,11 +742,6 @@ const requestSiblingOrigins = (
   return [`https://${hostUrl.hostname}${portSuffix}`, `https://${hostUrl.hostname}`];
 };
 
-/**
- * Extra parent origins allowed for one `/s/:id` request without trusting client `Origin`/`Referer`.
- * Active when Draugh binds loopback (covering `localhost` and an HTTPS proxy publishing `https://<host>:4243`)
- * or when `trustProxy` is explicitly enabled; explicit non-loopback `mainOrigin` without `trustProxy` stays pinned.
- */
 export const requestParentOrigins = (
   req: SandboxOriginRequest,
   deps: Pick<SandboxServerDeps, "mainOrigin" | "allowedParentOrigins" | "trustProxy">,
@@ -835,7 +777,6 @@ const cachedCsp = (
   return csp;
 };
 
-/** `no-cache` lets the browser keep the bytes but revalidate every load; `private` when auth-gated. */
 const documentHeaders = (
   deps: SandboxServerDeps,
   cspCache: Map<string, string>,
@@ -950,7 +891,6 @@ const routeSandbox = async (request: SandboxRequest): Promise<void> => {
   return serveCard(request, url);
 };
 
-/** Isolated `/s/:id` server for the sandbox port (`:4243`), with its own rendered-document cache. */
 export const createSandboxServer = (deps: SandboxServerDeps): Server => {
   const caches: SandboxCaches = {
     docs: createLruCache(RENDER_CACHE_LIMITS, (doc) => doc.body.byteLength),

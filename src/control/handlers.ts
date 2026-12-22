@@ -54,7 +54,6 @@ export type DeskPorts = BoardStore | CaptureService | XHydrator | AuthStore | Ev
 type HealthStatus = Awaited<ReturnType<DeskApiHandlers["health"]>>;
 
 export interface DeskApiHandlerOptions {
-  /** Held SSE streams + enrollment long-polls, owned by the HTTP adapter. */
   readonly getHeldConnections: () => number;
 }
 
@@ -75,7 +74,6 @@ const health = Effect.fn(function* (heldConnections: number) {
 
 const designGuide = () => Promise.resolve({ markdown: DESIGN_GUIDE_MARKDOWN });
 
-/** Backlog after `since`, then live events; skips the caller's own unless `includeSelf` is set. */
 const subscribeEvents = (since: number, caller: Caller, includeSelf = false) =>
   Stream.unwrap(
     Effect.andThen(
@@ -84,7 +82,6 @@ const subscribeEvents = (since: number, caller: Caller, includeSelf = false) =>
     ),
   );
 
-/** Retained events after `since`; humans see their own events too, as on the SSE stream. */
 const replayEvents = Effect.fn(function* (since: number, caller: Caller, mode?: "reviews") {
   yield* requireScope(caller, "read");
   const bus = yield* EventBus;
@@ -108,10 +105,6 @@ const deleteWebhook = Effect.fn(function* (id: string, caller: Caller) {
   return { deleted: yield* bus.deleteWebhook(id, caller.instance) };
 });
 
-/**
- * Binds the control layer to its ports once. Every handler rejects with the tagged `DeskError` itself,
- * so HTTP, MCP, and CLI adapters map failures through `toApiErrorEnvelope`.
- */
 export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<DeskApiHandlers, never, DeskPorts> =>
   Effect.map(Effect.context<DeskPorts>(), (context) => {
     const run = Effect.runPromiseWith(context);

@@ -1,4 +1,3 @@
-/** Shared fixtures for the `BoardStore` adapter tests. */
 import { afterAll } from "vitest";
 import { connectDatabase } from "../src/adapters/kyber/database.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,7 +19,6 @@ afterAll(() => sql.end());
 export const agent = iid("codex@vps-1");
 export const human = iid("tri@mac");
 
-/** Runs `fn` against its own fresh temp board directory and removes it afterwards, so no test shares or leaks a board. */
 export const withTempBoard = async <A>(fn: (dir: string) => Promise<A>): Promise<A> => {
   const dir = mkdtempSync(join(tmpdir(), "desk-kyber-"));
   try {
@@ -49,7 +47,6 @@ export const input = (overrides: Partial<CommitCardInput> = {}): CommitCardInput
   ...overrides,
 });
 
-/** A board that already holds cards `ids`, so the next write gets seq `ids.length + 1`. */
 export const openWithCards = async (dir: string, ids: ReadonlyArray<string>): Promise<BoardStoreShape> => {
   const store = await open(dir);
   for (const id of ids) await run(store.commitCard(input({ id: cid(id), idempotencyKey: id })));
@@ -72,7 +69,6 @@ export const markDraft = (id: string): Omit<MarkRecord, "seq"> => ({
 
 export const errorOf = <A, E>(effect: Effect.Effect<A, E>): Promise<E> => run(Effect.flip(effect));
 
-/** Transactions queued behind the board row that `tx` holds, directly or behind each other. */
 const countWaiting = async (tx: typeof sql) => {
   await tx`select pg_stat_clear_snapshot()`;
   const [row] = await tx<{ waiting: number }[]>`
@@ -83,10 +79,6 @@ const countWaiting = async (tx: typeof sql) => {
   return row?.waiting ?? 0;
 };
 
-/**
- * Runs each write as its own process would, on its own store. The board stays locked while the writes queue up for it
- * in order, so whatever a write reads before its transaction is out of date by the time it saves.
- */
 export const race = async <A, E>(
   dir: string,
   writes: ReadonlyArray<Effect.Effect<A, E, BoardStore | EventBus>>,

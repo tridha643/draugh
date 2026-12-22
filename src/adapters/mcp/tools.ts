@@ -69,7 +69,6 @@ import {
 import { isDeskError, toApiErrorEnvelope, type DeskError } from "../../ports/errors.ts";
 import { withCardDiagnostics } from "../card-render/rich-card.ts";
 
-/** A tool failure the calling model can act on; its message is returned verbatim with `isError: true`. */
 export class ToolError extends Error {}
 
 export const SERVER_INSTRUCTIONS =
@@ -119,7 +118,6 @@ interface CardHistoryResult {
 }
 
 interface MarkCropsResult {
-  /** Requested order; a crop that failed has `error` instead of its image fields. */
   readonly crops: ReadonlyArray<MarkCropResult | { readonly id: MarkId; readonly error: string }>;
 }
 
@@ -128,9 +126,7 @@ interface MarkCropResult {
   readonly mimeType: "image/png";
   readonly bytes: number;
   readonly cropUrl: string;
-  /** Null when the mark is not in the first pages of `list_marks` (status 'all'). */
   readonly mark: MarkSummaryView | null;
-  /** The card's version now. The ink may not line up when it differs from `mark.cardRev`. */
   readonly currentCardRev: number | null;
 }
 
@@ -179,11 +175,9 @@ export interface ToolOutput {
   readonly text: string;
   readonly structured: StructuredResult;
   readonly image?: ToolImage;
-  /** Replaces the default `image` then `text` content, for results that interleave several images. */
   readonly blocks?: ReadonlyArray<ContentBlock>;
 }
 
-/** Optional transport-level controls passed into tool execution (e.g. HTTP HoldGate + disconnect abort). */
 export interface McpCallContext {
   readonly acquireHold?: () => () => void;
   readonly signal?: AbortSignal;
@@ -203,7 +197,6 @@ export interface McpTool {
   ) => Promise<ToolOutput>;
 }
 
-/** `R` is what `run` receives: the decoded input `A`, minus `boardId` for board tools. */
 interface ToolSpec<A, R = A> {
   readonly name: string;
   readonly title: string;
@@ -211,9 +204,7 @@ interface ToolSpec<A, R = A> {
   readonly hints: ToolHints;
   readonly scope: Scope | "write-or-edit";
   readonly input: Schema.Decoder<A>;
-  /** Recovery advice appended to a `DeskError` of this code, overriding `DEFAULT_RECOVERY`. */
   readonly recover?: Partial<Record<ApiErrorCode, string>>;
-  /** Runs on the raw arguments before decoding, to turn a predictable mistake into a specific `ToolError`. */
   readonly guard?: (rawArgs: unknown) => void;
   readonly run: (
     args: R,
@@ -283,7 +274,6 @@ const buildTool = <A, R>(spec: ToolSpec<A, R>, route: (decoded: A) => RoutedArgs
 
 const defineTool = <A>(spec: ToolSpec<A>): McpTool => buildTool(spec, (args) => ({ boardId: DEFAULT_BOARD_ID, args }));
 
-/** `boardId` routes the call to that board's handlers (board `main` when omitted) and never reaches `run`'s args. */
 const defineBoardTool = <A extends { readonly boardId?: BoardId }>(spec: ToolSpec<A, Omit<A, "boardId">>): McpTool =>
   buildTool(spec, ({ boardId = DEFAULT_BOARD_ID, ...args }) => ({ boardId, args }));
 
@@ -598,7 +588,6 @@ const waitForFeedbackTool = defineBoardTool({
 const MARK_SCAN_PAGE = 50;
 const MARK_SCAN_MAX_PAGES = 20;
 
-/** Pages through every mark until each of `ids` appears; marks are few, so this stays a handful of calls. */
 const findMarks = async (h: DeskApiHandlers, ids: ReadonlyArray<MarkId>, caller: Caller) => {
   const found = new Map<MarkId, MarkSummaryView>();
   let since = 0;
@@ -627,7 +616,6 @@ interface RenderedCrop {
 
 type Crop = RenderedCrop | FailedCrop;
 
-/** Renders one crop, or says why it could not, so one bad mark never costs the agent the others. */
 const tryCrop = async (
   h: DeskApiHandlers,
   id: MarkId,
@@ -641,7 +629,6 @@ const tryCrop = async (
   }
 };
 
-/** Each mark's crop with its details and its card's current version, in the order asked for. */
 const cropMarks = async (h: DeskApiHandlers, ids: ReadonlyArray<MarkId>, caller: Caller) => {
   const tries = await Promise.all(ids.map((id) => tryCrop(h, id)));
   const marks = await findMarks(h, ids, caller);

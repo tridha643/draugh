@@ -172,7 +172,6 @@ interface RenderedArticle {
   readonly urls: ReadonlyArray<string>;
 }
 
-/** Draft.js X Article payload (FxTwitter `article`) to Markdown plus every outbound URL. */
 export const renderArticleMarkdown = (articleInput: unknown): RenderedArticle => {
   const decoded = Schema.decodeUnknownOption(ArticleSchema)(articleInput);
   if (Option.isNone(decoded)) return { title: null, markdown: null, urls: [] };

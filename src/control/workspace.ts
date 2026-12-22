@@ -30,7 +30,6 @@ import { openAsset, readAsset, uploadAsset } from "./assets.ts";
 import { nowIso, requireHuman, requireScope } from "./feedback.ts";
 import { makeDeskApiHandlers, type DeskApiHandlerOptions, type DeskPorts } from "./handlers.ts";
 
-/** Board events that change a board's counts in `GET /v1/workspace`, and the reviews that channels wait for. */
 const SIGNAL_EVENTS: ReadonlySet<DeskEvent["type"]> = new Set([
   "card.written",
   "card.deleted",
@@ -44,14 +43,11 @@ interface OpenBoard {
   readonly handlers: DeskApiHandlers & { readonly boardGeneration: string | undefined };
   readonly store: BoardStoreShape;
   readonly bus: EventBusShape;
-  /** `null` for board `main`, whose store and bus belong to the runtime. */
   readonly scope: Scope.Closeable | null;
 }
 
-/** Who changed the workspace and, for board activity, which board and whether a human or an agent did it. */
 type WorkspaceSignal = Pick<DeskEvent, "instance" | "authorKind" | "boardId" | "marksOnly">;
 
-/** Ephemeral and board-independent: `seq: 0` keeps it out of every board's SSE `id:` cursor. */
 const workspaceEvent = (signal: WorkspaceSignal, at: string): DeskEvent => ({
   ...signal,
   seq: 0,
@@ -64,20 +60,16 @@ const workspaceEvent = (signal: WorkspaceSignal, at: string): DeskEvent => ({
 const publishSignal = (signals: PubSub.PubSub<DeskEvent>, signal: WorkspaceSignal): Effect.Effect<void> =>
   Effect.flatMap(nowIso, (at) => PubSub.publish(signals, workspaceEvent(signal, at))).pipe(Effect.asVoid);
 
-/** Live-feed tap for hosts with their own transport (for example a hibernatable WebSocket Durable Object). */
 export type BoardEventTap = (event: DeskEvent, boardId: BoardId) => void;
 
 interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
-  /** Workspace-wide asset byte budget; defaults to `DEFAULT_ASSET_BUDGET_BYTES`. */
   readonly assetBudgetBytes?: number;
-  /** Sees every published board event after it is logged; a throwing tap never fails the write. */
   readonly onEvent?: BoardEventTap;
 }
 
 const tapEvent = (tap: BoardEventTap | undefined, event: DeskEvent, boardId: BoardId): Effect.Effect<void> =>
   tap === undefined ? Effect.void : Effect.ignore(Effect.try(() => tap(event, boardId)));
 
-/** The board's own bus, plus `workspace.updated` on its stream and after every signal event. */
 const linkBus = (
   bus: EventBusShape,
   signals: PubSub.PubSub<DeskEvent>,
@@ -129,7 +121,6 @@ const sameBoardStates = (
 
 const MAX_FEED_LIMIT_CACHE = 16;
 
-/** Preserves board snapshot object identity across repeated reads so downstream WeakMap caches stay warm. */
 const makePaletteOverride = <S extends BoardSummary>() => {
   const cache = new WeakMap<S, { readonly palette: Palette; readonly state: S }>();
   return (state: S, palette: Palette | undefined): S => {
@@ -142,10 +133,6 @@ const makePaletteOverride = <S extends BoardSummary>() => {
   };
 };
 
-/**
- * Binds one `DeskApiHandlers` per board over the shared ports. Board `main` keeps the runtime's store and bus;
- * every other board opens its own on first use and closes when deleted or when the caller's scope closes.
- */
 export const makeWorkspaceHandlers = (
   opts: WorkspaceHandlerOptions,
 ): Effect.Effect<WorkspaceHandlers, InternalError, DeskPorts | WorkspaceStore | AssetStore | Scope.Scope> =>
@@ -253,7 +240,6 @@ export const makeWorkspaceHandlers = (
       return open;
     });
 
-    /** Fast lock-free map lookup for already-open boards; acquires the registry lock only on cold open. */
     const openOrFetch = (id: BoardId): Effect.Effect<OpenBoard, NotFoundError | InternalError> =>
       Effect.suspend(() => {
         const open = boards.get(id);
@@ -307,7 +293,6 @@ export const makeWorkspaceHandlers = (
         ),
       );
 
-    /** Leaves out boards that are deleted while the others are read; probes versions in one round trip when supported. */
     const readBoards = (records: ReadonlyArray<BoardRecord>) => {
       if (records.length === 0) return Effect.succeed([]);
       const probe = storage.boardVersions;
@@ -341,7 +326,6 @@ export const makeWorkspaceHandlers = (
       );
     };
 
-    /** Runs before the registry forgets the boards, so a failed delete can be retried and can't leave cards behind. */
     const dropBoards = (ids: ReadonlyArray<BoardId>) =>
       Effect.forEach(ids, (id) => Effect.andThen(closeBoard(id), storage.dropBoard(id)));
 
@@ -524,7 +508,7 @@ export const makeWorkspaceHandlers = (
       createBoard: (req, caller) => run(createBoard(req, caller)),
       updateBoard: (id, req, caller) => run(updateBoard(id, req, caller)),
       deleteBoard: (id, caller) => run(deleteBoard(id, caller)),
-      // Webhooks live in memory, so a board that isn't open has none.
+      // why: webhooks live in memory, so a board that isn't open has none.
       dropWebhooks: (instance) =>
         runPromise(Effect.forEach(boards.values(), ({ bus }) => bus.dropWebhooks(instance), { discard: true })),
       uploadAsset: (upload, caller) => runAsset(uploadAsset(upload, caller, assetPolicy)),

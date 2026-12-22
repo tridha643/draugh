@@ -7,7 +7,6 @@ import { InternalError } from "../../ports/errors.ts";
 import { decodeBoardFile, decodeRetries, KEYFRAME_INTERVAL } from "./records.ts";
 import { writeBoardRecords, writeIdempotencyEntries } from "./tables.ts";
 
-/** Runs a database promise as an Effect; any rejection becomes an `InternalError`. */
 export const runDatabaseCall = <A>(fn: () => Promise<A>) =>
   Effect.tryPromise({
     try: fn,
@@ -107,7 +106,6 @@ const createCanvasTables = async (tx: Sql) => {
   }
 };
 
-/** Upgrades legacy monolithic `draugh_boards.state` + `retries` rows into the per-record tables. */
 const migrateLegacyBoards = async (tx: Sql) => {
   const legacy = await tx<{ board: string }[]>`select board from draugh_boards where not normalized`;
   for (const { board: key } of legacy) {
@@ -131,7 +129,7 @@ const migrateLegacyBoards = async (tx: Sql) => {
   }
 };
 
-/** Dedicated pool for blocking Kyber `kyber.next` watches so live subscribers never contend with API queries. */
+// why: `kyber.next` blocks its connection, so watches need a pool of their own.
 export const connectWatchDatabase = (url: string | undefined): Sql =>
   postgres(url ?? localUrl(), { onnotice: () => {}, connect_timeout: 5 });
 
@@ -141,8 +139,7 @@ export const connectDatabase = async (url: string | undefined): Promise<Sql> => 
     await sql.begin(async (tx) => {
       await tx`select 'kyber.subscribe'::regproc, 'kyber.next'::regproc`;
       await tx`select pg_advisory_xact_lock(hashtext('draugh.schema.v1'))`;
-      // The schema is installed atomically. Repeating ALTER TABLE on reconnect can
-      // deadlock with history readers that take the same table locks in reverse order.
+      // why: repeating ALTER TABLE on reconnect can deadlock with history readers that take the locks in reverse order.
       const [schema] = await tx<[{ installed: boolean }]>`
         select to_regclass('draugh_history_keyframes') is not null as installed`;
       if (!schema.installed) {

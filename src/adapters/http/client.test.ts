@@ -41,7 +41,6 @@ afterEach(async () => {
   );
 });
 
-/** A real Draugh on loopback, where the tokenless caller is the human `tri@mac`. */
 const serve = async () => {
   const layer = Layer.mergeAll(
     makeFakeBoardStore({ cards: [makeCard("hero", { content: "x".repeat(9000) })], marks: [makeMark("m1")] }).layer,

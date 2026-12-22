@@ -1,13 +1,5 @@
-/**
- * Models two readers of `eventLog` in `src/adapters/kyber/events.ts` that fall behind: `events/poll`
- * (`src/adapters/mcp/events.ts`) and a live stream. Both read at most 1,000 events after a cursor. A poll takes the
- * newest ones. A stream takes the oldest ones and waits for Kyber's next signal only after a page that isn't full. Each
- * read is one SQL statement, so it sees one snapshot and is one step.
- *
- * Left out: review polls, which page through the whole log (see `review-poll.tla.ts`), and event filters.
- */
+// why: each read is one SQL statement, so it sees one snapshot and is one step. `WINDOW` scales down the 1,000-event limit. Not checked: review polls and event filters.
 const LAST_SEQ = 5;
-/** The 1,000-event limit in both queries, scaled down. */
 const WINDOW = 2;
 
 let head = 0;
@@ -15,7 +7,6 @@ let pollCursor = 0;
 let pollMissed = false;
 let pollSaidTruncated = false;
 let streamState: "waiting" | "reading" = "waiting";
-/** The head Kyber last signalled to the stream. */
 let signalledHead = 0;
 let streamed: number[] = [];
 
@@ -54,9 +45,8 @@ export const readStreamPage = () => {
 
 export const pollReportsEveryGap = () => !pollMissed || pollSaidTruncated;
 
-/** A stream has no `truncated` flag, so a gap would be invisible to the client. */
 export const streamSkipsNothing = () => streamed.every((seq, index) => seq === index + 1);
 
-/** Kyber won't signal again until another event is saved, so nothing may be left unread. */
+// why: Kyber won't signal again until another event is saved, so nothing may be left unread.
 export const streamWaitsOnlyWhenCaughtUp = () =>
   streamState !== "waiting" || signalledHead !== head || streamCursor() === head;

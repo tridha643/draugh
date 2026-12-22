@@ -6,14 +6,12 @@ import { commitAndPublish, requireHuman, requireScope } from "./feedback.ts";
 
 const DEFAULT_BOARD_HISTORY_LIMIT = 40;
 
-/** Activity drawer feed: board-level snapshots, newest first. */
 export const getBoardHistory = Effect.fn(function* (query: BoardHistoryQuery, caller: Caller) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
   return yield* store.boardHistory(query.limit ?? DEFAULT_BOARD_HISTORY_LIMIT);
 });
 
-/** Human-only: restores the whole board to `targetSha` in a new commit, so the restore itself can be undone. */
 export const restoreBoard = Effect.fn(function* (req: RestoreBoardRequest, caller: Caller) {
   yield* requireHuman(caller, "restore board snapshots");
   const store = yield* BoardStore;

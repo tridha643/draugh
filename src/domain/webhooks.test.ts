@@ -77,7 +77,6 @@ describe("domain/webhooks classifyIp", () => {
     for (const pub of ["2606:2800:220:1:248:1893:25c8:1946", "fbff::1", "fe7f::1", "fec0::1", "0:0:0:0:1::1"]) {
       expect(classifyIp(pub), pub).toBe("public");
     }
-    // IPv4-mapped IPv6 in both dotted-quad and canonical WHATWG hex forms.
     expect(classifyIp("::ffff:127.0.0.1")).toBe("loopback");
     expect(classifyIp("::ffff:7f00:1")).toBe("loopback");
     expect(classifyIp("0:0:0:0:0:ffff:7f00:1")).toBe("loopback");
@@ -116,7 +115,6 @@ describe("domain/webhooks isAllowedWebhookUrl", () => {
     expect(isAllowedWebhookUrl("http://sub.localhost/hook", allowLoopback)).toBe(true);
     expect(isAllowedWebhookUrl("https://localhost/hook", allowLoopback)).toBe(true);
     expect(isAllowedWebhookUrl("http://[::1]:9000/hook", allowLoopback)).toBe(true);
-    // Draugh's own API & sandbox ports are always refused on loopback, even when allowlisted.
     expect(isAllowedWebhookUrl("http://127.0.0.1:4242/auth/approve", allowLoopback)).toBe(false);
     expect(isAllowedWebhookUrl("http://localhost:4243/s/card", allowLoopback)).toBe(false);
     expect(isAllowedWebhookUrl("http://localhost:5050/hook", allowLoopback, new Set([5050]))).toBe(false);

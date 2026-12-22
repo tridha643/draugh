@@ -1,11 +1,4 @@
-/**
- * Models one X post ingest whose client sends it twice with one idempotency key (`commitPost` in
- * `src/control/ingest.ts`). The server screenshots the post, reads the card, then commits in a later transaction, so a
- * send is two steps. The saved body holds the screenshot only when the capture worked. The stored key remembers the
- * request, not the body, so a second send gets the first card. Only the transaction that saves the card publishes an event.
- *
- * Left out: several posts per call, which commit one at a time under one key each, and edits to the post on X.
- */
+// why: the server takes the screenshot and reads the card before a later commit, so a send is two steps. Not checked: several posts per call and edits to the post on X.
 type Send = 1 | 2;
 type Body = "with shot" | "text only";
 

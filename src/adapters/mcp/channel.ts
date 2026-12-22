@@ -6,7 +6,6 @@ import { BoardId } from "../../domain/workspace.ts";
 import { decodeJsonRpcRequest, initializeResult, rpcError, rpcResult, serveLines, withMcpBoard } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
-/** Claude Code's channel capability and notification method. */
 const CLAUDE_CHANNEL = "claude/channel";
 const CHANNEL_METHOD = "notifications/claude/channel";
 
@@ -17,19 +16,13 @@ const DEFAULT_RECONNECT_MS = 3_000;
 const DEFAULT_BOARD_REFRESH_MS = 5_000;
 
 interface FollowOptions {
-  /** A running Draugh, e.g. `http://127.0.0.1:4242`, without a trailing slash. */
   readonly baseUrl: string;
-  /** Agent bearer token; `null` relies on loopback/tailnet WhoIs auth. */
   readonly token: string | null;
-  /** One board to follow; `null` follows every board in the workspace, including boards created later. */
   readonly boardId: BoardId | null;
-  /** Start after this seq on each board found at startup; `null` starts from each board's current seq. */
   readonly since: number | null;
   readonly fetchImpl: typeof fetch;
-  /** Stops following; `followReviews` resolves once the notice being written is out. */
   readonly signal: AbortSignal;
   readonly reconnectMs?: number;
-  /** The longest a review waits when no live signal announces it. */
   readonly boardRefreshMs?: number;
 }
 
@@ -73,7 +66,6 @@ const postMcp = (opts: FollowOptions, body: string, signal: AbortSignal | null =
     signal,
   });
 
-/** Relays one JSON-RPC message to the daemon's `POST /mcp`; `null` when there is nothing to answer. */
 const relay = async (
   opts: FollowOptions,
   line: string,
@@ -92,7 +84,6 @@ const relay = async (
   }
 };
 
-/** `initialize` answers locally with the channel capability; everything else goes to the daemon. */
 export const answerLine = async (opts: ChannelOptions, line: string, signal?: AbortSignal): Promise<string | null> => {
   const request = requestOf(line);
   if (request?.method === "initialize") return JSON.stringify(rpcResult(request.id, channelInitResult(request.params)));
@@ -113,7 +104,6 @@ const BoardCards = Schema.Struct({ cards: Schema.Array(BoardCard) });
 
 const WorkspaceBoards = Schema.Struct({ boards: Schema.Array(Schema.Struct({ id: BoardId })) });
 
-/** The boards to follow right now: the pinned one, or every board the workspace lists. */
 const boardsToFollow = async (opts: FollowOptions): Promise<ReadonlyArray<BoardId>> => {
   if (opts.boardId !== null) return [opts.boardId];
   const workspace = await getDecoded(opts, "/v1/workspace", WorkspaceBoards);
@@ -123,7 +113,6 @@ const boardsToFollow = async (opts: FollowOptions): Promise<ReadonlyArray<BoardI
 const Review = Schema.Struct({
   ...Struct.pick(DeskEvent.fields, ["instance", "cardId", "markId", "markIds", "marks", "message"]),
   authorKind: Schema.NullOr(Schema.String),
-  /** Set when an old review's marks were read from the current board. */
   markSource: Schema.optionalKey(Schema.String),
 });
 
@@ -136,7 +125,6 @@ const ReviewPage = Schema.Struct({
   }),
 });
 
-/** One `events/poll` page of `boardId`'s reviews; a `null` cursor starts from now. */
 const pollReviews = async (opts: FollowOptions, boardId: BoardId, cursor: string | null) => {
   const params = { name: eventNameOf("review.submitted"), arguments: { boardId }, cursor };
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/poll", params });
@@ -149,7 +137,6 @@ const boardCards = async (opts: FollowOptions, boardId: BoardId) => {
   return new Map<string | null, typeof BoardCard.Type>(board.cards.map((card) => [card.id, card]));
 };
 
-/** The notice for one submitted review batch; a failed title lookup never drops the notification. */
 const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: typeof Review.Type): Promise<ChannelNotice> => {
   const ids = review.markIds ?? [];
   if (ids.length === 0) return channelNotice({ event: review, boardId, marks: [] });
@@ -165,7 +152,6 @@ const noticeFor = async (opts: FollowOptions, boardId: BoardId, review: typeof R
 
 const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
 
-/** The `DeskEvent` in one SSE frame, if it carries one. */
 export const parseFrame = (frame: string): Option.Option<DeskEvent> => {
   const data = frame
     .split("\n")
@@ -175,14 +161,12 @@ export const parseFrame = (frame: string): Option.Option<DeskEvent> => {
   return decodeEvent(data);
 };
 
-/** Human mark activity on any board, including a submitted review. */
 const mayBeReview = (event: DeskEvent): boolean =>
   event.type === "workspace.updated" && event.marksOnly === true && event.authorKind !== "agent";
 
-/** Board `main`'s stream carries every board's `workspace.updated` signals; this `since` leaves out its own events. */
+// why: board main's stream carries every board's signals, and this `since` leaves out main's own events.
 const SIGNALS_PATH = `/v1/stream?since=${Number.MAX_SAFE_INTEGER}`;
 
-/** Reads one SSE connection to its end, calling `wake` once it opens and for each signal that may announce a review. */
 const readSignals = async (opts: FollowOptions, wake: () => void) => {
   const res = await opts.fetchImpl(`${opts.baseUrl}${SIGNALS_PATH}`, {
     headers: { Accept: "text/event-stream", ...authHeaders(opts.token) },
@@ -198,39 +182,32 @@ const readSignals = async (opts: FollowOptions, wake: () => void) => {
   }
 };
 
-/** Waits `ms`, or less once `signal` aborts. */
 const pause = (ms: number, signal: AbortSignal): Promise<void> =>
   sleep(ms, undefined, { signal }).catch(() => undefined);
 
 type Emit = (notice: ChannelNotice) => void;
 
-/** Holds the channel's only open connection, reopening it until `opts.signal` aborts. */
 const followSignals = async (opts: FollowOptions, wake: () => void): Promise<void> => {
   while (!opts.signal.aborted) {
     try {
       await readSignals(opts, wake);
-    } catch {
-      // Dropped connection, daemon restart, or no free slot: reviews still arrive on the next refresh.
-    }
+    } catch {}
     await pause(opts.reconnectMs ?? DEFAULT_RECONNECT_MS, opts.signal);
   }
 };
 
-/** How far one board was read; a different `generation` means it was deleted and recreated under the same id. */
 interface Cursor {
   readonly seq: string | null;
   readonly generation?: string | undefined;
 }
 type Cursors = Map<BoardId, Cursor>;
 
-/** The page after `last`, or the board's first page when the board was recreated. */
 const nextPage = async (opts: FollowOptions, boardId: BoardId, last: Cursor | undefined) => {
   const page = await pollReviews(opts, boardId, last?.seq ?? null);
   const recreated = last?.generation !== undefined && last.generation !== page.boardGeneration;
   return recreated ? pollReviews(opts, boardId, "0") : page;
 };
 
-/** Emits every review after the board's cursor. A failed poll leaves the cursor for the next refresh. */
 const deliverReviews = async (opts: FollowOptions, cursors: Cursors, boardId: BoardId, emit: Emit): Promise<void> => {
   try {
     let more = true;
@@ -242,22 +219,14 @@ const deliverReviews = async (opts: FollowOptions, cursors: Cursors, boardId: Bo
       cursors.set(boardId, { seq: page.cursor, generation: page.boardGeneration });
       more = page.hasMore;
     }
-  } catch {
-    // Unreachable daemon or deleted board.
-  }
+  } catch {}
 };
 
-/** Forgets boards missing from `listed` and starts each new one at `since`. */
 const syncCursors = (cursors: Cursors, listed: ReadonlyArray<BoardId>, since: string | null): void => {
   for (const id of cursors.keys()) if (!listed.includes(id)) cursors.delete(id);
   for (const id of listed) if (!cursors.has(id)) cursors.set(id, { seq: since });
 };
 
-/**
- * Emits one notice per human review submitted on any followed board. Boards found at startup start at `since`;
- * a board that appears later replays from its first event, so a review sent before the next refresh still lands.
- * A board that disappears stops being followed.
- */
 export const followReviews = async (opts: FollowOptions, emit: Emit): Promise<void> => {
   const cursors: Cursors = new Map();
   let since = opts.since === null ? null : String(opts.since);
@@ -276,7 +245,6 @@ export const followReviews = async (opts: FollowOptions, emit: Emit): Promise<vo
   await signals;
 };
 
-/** Claude Code channel over stdio: a full Draugh MCP server that also pushes submitted reviews as notifications. */
 export const runChannel = async (opts: ChannelOptions): Promise<void> => {
   serveLines(opts.input, opts.output, (line, signal) => answerLine(opts, line, signal));
   await followReviews(opts, (params) => {

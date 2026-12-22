@@ -4,7 +4,6 @@ interface Identified {
   readonly id: string;
 }
 
-/** Every canvas object a mark can pin to, as held in the board state. */
 export interface TargetScene {
   readonly cards: ReadonlyArray<Identified>;
   readonly edges: ReadonlyArray<{ readonly from: string; readonly to: string }>;
@@ -13,13 +12,11 @@ export interface TargetScene {
   readonly agentPrimitives?: ReadonlyArray<Identified>;
 }
 
-/** `edge` ref id of a lineage edge: `<from>-><to>`. */
 export const edgeTargetId = (edge: { readonly from: string; readonly to: string }): string =>
   `${edge.from}->${edge.to}`;
 
 const idOf = (item: Identified) => item.id;
 
-/** Unchanged collections cannot lose a target, even when other parts of the scene change. */
 const removedIds = <T>(
   before: ReadonlyArray<T> | undefined,
   after: ReadonlyArray<T> | undefined,
@@ -31,7 +28,6 @@ const removedIds = <T>(
   return removed;
 };
 
-/** The object a mark pins to: its `ref`, else its card, else `null` for a free-floating note. */
 export const markTargetRef = (target: MarkTarget): MarkTargetRef | null =>
   target.ref ?? (target.cardId === null ? null : { kind: "card", id: target.cardId });
 
@@ -52,10 +48,6 @@ const freeFloating = (mark: MarkRecord): MarkRecord => ({
   target: { cardId: null, x: mark.anchor.x, y: mark.anchor.y, w: 0, h: 0 },
 });
 
-/**
- * Marks pinned to an object that `before` held and `after` dropped, turned into free-floating notes at their
- * world `anchor` so no note points at a deleted object. Marks on objects `before` never held are left alone.
- */
 export const detachRemovedTargets = (
   before: TargetScene,
   after: TargetScene,

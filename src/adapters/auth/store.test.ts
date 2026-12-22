@@ -218,7 +218,6 @@ describe("adapters/auth/store", () => {
     await run(resumed.approve(second.userCode, ["read"], human));
     state.ms += 600000;
     expect(await run(resumed.pollEnrollment(second.enrollmentId))).toEqual({ status: "expired" });
-    // Nobody collected it, so nothing is left to revoke and the name is free.
     expect(await run(resumed.listGrants())).toEqual([]);
     expect(await run(resumed.enroll(request))).toBeDefined();
   });
@@ -362,10 +361,8 @@ describe("adapters/auth/store", () => {
       instance: "tri.v@macbook-pro",
       scopes: new Set(["read", "write", "edit", "ingest", "webhooks"]),
     });
-    // Cached within TTL: repeat lookup avoids spawning tailscale whois again.
     expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(calls).toEqual([["tailscale", "whois", "--json", "100.101.102.103"]]);
-    // At exact TTL expiry (expiresAt === now), refreshes via tailscale whois.
     state.ms += 30_000;
     expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
     expect(await run(store.whois("100.64.0.9"))).toBeNull();
@@ -463,12 +460,10 @@ describe("adapters/auth/store", () => {
       retryAfterSeconds: 60,
     });
 
-    // Approving one frees a pending slot immediately.
     await run(store.approve(first.userCode, ["read"], human));
     await run(store.enroll({ ...request, label: "c" }));
     expect((await run(Effect.flip(store.enroll({ ...request, label: "d" }))))._tag).toBe("UnavailableError");
 
-    // Expiring all pending enrollments prunes them from memory and disk, freeing capacity again.
     state.ms += 10 * 60 * 1000;
     const fresh = await run(store.enroll({ ...request, label: "d" }));
     expect(fresh.enrollmentId).toBeDefined();
@@ -476,17 +471,15 @@ describe("adapters/auth/store", () => {
     const persisted = JSON.parse(readFileSync(persistPath, "utf8")) as { enrollments: Array<{ enrollmentId: string }> };
     expect(persisted.enrollments.map((e) => e.enrollmentId)).toEqual([fresh.enrollmentId]);
 
-    // Approving an active enrollment also prunes expired enrollments from auth.json.
     state.ms += 5 * 60 * 1000;
     const active = await run(store.enroll({ ...request, label: "e" }));
-    state.ms += 5 * 60 * 1000; // `fresh` is now expired, `active` still has 5 minutes left
+    state.ms += 5 * 60 * 1000;
     await run(store.approve(active.userCode, ["read"], human));
     const afterApprove = JSON.parse(readFileSync(persistPath, "utf8")) as {
       enrollments: Array<{ enrollmentId: string }>;
     };
     expect(afterApprove.enrollments.map((e) => e.enrollmentId)).toEqual([active.enrollmentId]);
 
-    // Reloading with a lower cap than existing active pending enrollments still blocks new enrollments (> maxPending).
     await run(store.enroll({ ...request, label: "f" }));
     await run(store.enroll({ ...request, label: "g" }));
     const tighter = makeAuthStore({ now, persistPath, maxPendingEnrollments: 1 });
@@ -524,7 +517,6 @@ describe("adapters/auth/store", () => {
     for (const caller of resolved) expect(caller).toMatchObject({ kind: "human", instance: "tri@mac" });
     expect(calls).toBe(1);
 
-    // Failed lookup clears in-flight tracking so a subsequent lookup retries and succeeds.
     failNext = true;
     expect(await run(store.whois("100.64.1.11"))).toBeNull();
     expect(calls).toBe(2);

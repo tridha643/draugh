@@ -1,6 +1,5 @@
 import { Option, Schema } from "effect";
 
-/** Marks Draugh's own Stop hook inside a Claude Code settings file, whatever path it was installed from. */
 const TRACE_HOOK_MARKER = "trace-sync --hook";
 
 const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
@@ -19,16 +18,10 @@ const isTraceHookGroup = (group: unknown): boolean =>
   });
 
 interface StopHookInstall {
-  /** The settings to write back: the input plus Draugh's Stop hook, with every other key untouched. */
   readonly settings: JsonObject;
   readonly status: "installed" | "already-installed";
 }
 
-/**
- * Adds a Claude Code `Stop` hook running `command` to parsed settings JSON without touching any other key or
- * hook. `already-installed` when a `trace-sync --hook` command is present; `None` when `settings`, its `hooks`,
- * or `hooks.Stop` has a shape Claude Code would not accept, so the caller never overwrites a file it cannot read.
- */
 export const installStopHook = (settings: unknown, command: string): Option.Option<StopHookInstall> =>
   Option.gen(function* () {
     const root = yield* decodeObject(settings);

@@ -1,9 +1,5 @@
 import type { CardKind, HeightMode } from "./board-values.ts";
 
-/**
- * Per-kind card size envelope. `w` is the default width; `mode` is the height mode a card gets when its writer
- * omits `frame.h`; `auto` cards keep their height inside `[minH, maxH]`.
- */
 interface SizePolicy {
   readonly w: number;
   readonly seedH: number;
@@ -25,13 +21,11 @@ export const CARD_SIZE_POLICY = {
   json: { w: 560, seedH: 320, minH: 96, maxH: 880, mode: "auto" },
 } as const satisfies Record<CardKind, SizePolicy>;
 
-/** Auto-fit ignores height changes smaller than this, so 1-2px font reflows never ping-pong between tabs. */
+// why: font reflows of 1-2px would make tabs resize a card back and forth.
 export const AUTOFIT_HYSTERESIS_PX = 4;
 
-/** Heights snap up to Draugh's 4px rhythm. */
 export const snapHeight = (h: number): number => Math.ceil(h / 4) * 4;
 
-/** A measured content height as an auto card height: snapped to 4px, then held inside the kind's envelope. */
 export const clampAutoHeight = (kind: CardKind, h: number): number => {
   const { minH, maxH } = CARD_SIZE_POLICY[kind];
   return Math.min(maxH, Math.max(minH, snapHeight(h)));

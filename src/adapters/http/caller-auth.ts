@@ -37,7 +37,6 @@ const isAllowedOrigin = (req: IncomingMessage, origin: string, extraOrigins: Rea
   return extraOrigins.includes(parsed.origin);
 };
 
-/** Rejects mismatched cross-origin `Origin` headers on WebSocket upgrades and live event streams. */
 export const rejectCrossOriginStream = (
   req: IncomingMessage,
   extraOrigins: ReadonlyArray<string> | undefined,
@@ -47,7 +46,7 @@ export const rejectCrossOriginStream = (
   if (origin !== null && !isAllowedOrigin(req, origin, extraOrigins)) throw new ForbiddenError({ message });
 };
 
-/** WhoIs auth rides on the source IP, so a cross-site page in the human's browser must not reuse it to write. */
+// why: WhoIs and the cookie ride along on any browser request, so a hostile page could write as the human.
 export const rejectCrossSite = (req: IncomingMessage, extraOrigins?: ReadonlyArray<string>): void => {
   const origin = headerValue(req, "origin");
   if (SAFE_METHODS.has(req.method ?? "GET") || origin === null) return;
@@ -61,7 +60,6 @@ export const bearerCaller = async (ctx: CallerCtx, token: string, oauthMcp = fal
   return agent;
 };
 
-/** WhoIs and the `draugh_key` cookie both ride along on any browser request, so both get the cross-site check. */
 const ambientCaller = async (ctx: CallerCtx): Promise<Caller | null> => {
   const { headers, socket } = ctx.req;
   const serve = viaServe(socket);
@@ -80,7 +78,6 @@ const ambientCaller = async (ctx: CallerCtx): Promise<Caller | null> => {
 const hookCaller = (ctx: CallerCtx): Promise<Caller | null> =>
   ctx.opts.authenticate === undefined ? Promise.resolve(null) : ctx.opts.authenticate(ctx.req);
 
-/** Hook, then bearer, then WhoIs / cookie; an anonymous `publicRead` GET falls back to `PUBLIC_READER`. */
 export const authenticateCaller = async (ctx: CallerCtx, method: string, template: string): Promise<Caller> => {
   const hooked = await hookCaller(ctx);
   if (hooked !== null) return hooked;
@@ -108,10 +105,6 @@ export const rejectForeignClient = ({ opts, req }: CallerCtx): void => {
   }
 };
 
-/**
- * `GET ...?key=<token>` trades a valid bearer token for an `HttpOnly; SameSite=Lax` `draugh_key` cookie, then
- * redirects to the same URL without `key` so the token never lingers in history or a `Referer`.
- */
 export const keyBootstrap = async ({ req, res, url, opts, caches }: BaseCtx, method: string): Promise<boolean> => {
   const key = method === "GET" ? url.searchParams().get("key") : null;
   if (key === null) return false;

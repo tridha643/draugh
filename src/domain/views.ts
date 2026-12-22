@@ -42,14 +42,12 @@ export interface MarkSummaryView {
   readonly seq: number;
   readonly status: MarkStatus;
   readonly author: InstanceId;
-  /** `agent` for a cobalt agent sticky note, which never lands in any agent's `userFeedback[]`. */
   readonly authorKind: AuthorKind;
   readonly text: string;
   readonly textTruncated: boolean;
   readonly tone?: MarkTone;
   readonly noteSize?: NoteSize;
   readonly target: MarkTarget;
-  /** The target card's version when the mark was drawn. */
   readonly cardRev?: number;
   readonly lineRange?: LineRange;
   readonly anchor: Point;
@@ -57,18 +55,14 @@ export interface MarkSummaryView {
   readonly shapeCount: number;
   readonly seenBy: Readonly<Record<string, AckStatus>>;
   readonly replyCount: number;
-  /** Most recent reply carrying non-empty body text. */
   readonly latestReply?: MarkReplySummary;
-  /** Every reply carrying non-empty body text, oldest first: the conversation thread under the sticky note. */
   readonly replies?: ReadonlyArray<MarkReplySummary>;
   readonly cropUrl: string;
   readonly createdAt: string;
-  /** When the human last explicitly submitted this mark to an agent (`POST /v1/feedback/submit`). */
   readonly submittedAt?: string | null;
   readonly resolvedAt: string | null;
 }
 
-/** `POST /v1/feedback/submit`: one explicit human review handoff batch. */
 export interface SubmitFeedbackView {
   readonly seq: number;
   readonly submittedAt: string;
@@ -76,13 +70,8 @@ export interface SubmitFeedbackView {
   readonly count: number;
 }
 
-/**
- * Non-blocking authoring problem found while rendering a card, e.g. a ```` ```mermaid ```` fence Pele cannot
- * parse. `line` / `column` are 1-based inside the fence (0 when Pele cannot place it); `source` echoes the fence.
- */
 export interface CardDiagnostic {
   readonly kind: "mermaid";
-  /** The renderer recovered without changing the stored source. */
   readonly repaired?: true;
   readonly line: number;
   readonly column: number;
@@ -90,7 +79,6 @@ export interface CardDiagnostic {
   readonly source: string;
 }
 
-/** Returned by every card mutation; never echoes the uploaded body back into agent context. */
 export interface CardWriteView {
   readonly id: CardId;
   readonly kind: CardKind;
@@ -101,7 +89,6 @@ export interface CardWriteView {
   readonly seq: number;
   readonly frame: Frame;
   readonly userFeedback?: ReadonlyArray<MarkSummaryView>;
-  /** Present on `write_card` only when the card rendered with problems; the write itself always lands. */
   readonly diagnostics?: ReadonlyArray<CardDiagnostic>;
 }
 
@@ -124,36 +111,29 @@ export interface BoardListView {
   readonly cards: ReadonlyArray<CardListItem>;
   readonly edges: ReadonlyArray<Edge>;
   readonly openMarks: ReadonlyArray<MarkSummaryView>;
-  /** Agent canvas primitives from `canvas_draw`, drawn in cobalt over the board. */
   readonly primitives: ReadonlyArray<AgentPrimitive>;
-  /** Human canvas shapes (pen, boxes, arrows, text) from the web UI. */
   readonly ink: ReadonlyArray<CanvasShape>;
-  /** Human-named grouping frames from the web UI. */
   readonly frames: ReadonlyArray<CanvasFrame>;
 }
 
-/** `connect_cards` result: every lineage edge after the change. */
 export interface EdgesView {
   readonly edges: ReadonlyArray<Edge>;
   readonly seq: number;
   readonly userFeedback: ReadonlyArray<MarkSummaryView>;
 }
 
-/** `canvas_draw` result: every agent primitive after the change. */
 export interface CanvasView {
   readonly primitives: ReadonlyArray<AgentPrimitive>;
   readonly seq: number;
   readonly userFeedback: ReadonlyArray<MarkSummaryView>;
 }
 
-/** `focus_viewport` result: what connected browsers were asked to frame. */
 export interface FocusView {
   readonly focused: true;
   readonly cardId: CardId | null;
   readonly bounds: { readonly x: number; readonly y: number; readonly w: number; readonly h: number } | null;
 }
 
-/** Full canvas by default. With changesOnly, ink and frames are the changed records. */
 export interface CanvasMutationView {
   readonly deletedShapeIds?: ReadonlyArray<string>;
   readonly deletedFrameIds?: ReadonlyArray<string>;
@@ -164,28 +144,23 @@ export interface CanvasMutationView {
   readonly userFeedback: ReadonlyArray<MarkSummaryView>;
 }
 
-/** `add_callout` / `add_highlight` result: the whole canvas plus the ids of the parts this annotation laid out. */
 export interface AnnotationView extends CanvasMutationView {
   readonly annotation: {
     readonly id: string;
     readonly kind: "callout" | "highlight";
-    /** Side of the target a callout landed on. */
     readonly side?: Side;
     readonly shapeIds: ReadonlyArray<string>;
     readonly frameIds: ReadonlyArray<string>;
   };
 }
 
-/** A canvas shape plus its unrotated world `bounds`. */
 type AnnotatedShape = CanvasShape & { readonly bounds: Bounds };
 
-/** A grouping frame plus the cards and shapes whose centers lie inside it. */
 interface AnnotatedFrame extends CanvasFrame {
   readonly cardIds: ReadonlyArray<CardId>;
   readonly shapeIds: ReadonlyArray<string>;
 }
 
-/** `read_annotations`: every mark, lineage edge, canvas shape, frame, and agent primitive, laid out spatially. */
 export interface AnnotationsView {
   readonly moreShapes?: number;
   readonly seq: number;
@@ -212,7 +187,6 @@ export interface CardDetailView {
   readonly meta?: CardMeta;
 }
 
-/** One board snapshot in the Activity drawer (`GET /v1/board/history`), newest first. */
 export interface BoardSnapshotSummary {
   readonly sha: string;
   readonly shortSha: string;
@@ -222,7 +196,6 @@ export interface BoardSnapshotSummary {
   readonly isHead: boolean;
 }
 
-/** `POST /v1/board/restore` result: the forward commit that brought `restoredFrom` back. */
 export interface BoardRestoreView {
   readonly sha: string;
   readonly seq: number;
@@ -237,7 +210,6 @@ const cardUrl = (id: CardId): string => `/v1/cards/${id}`;
 
 const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
 
-/** Cuts at `cap` UTF-16 units without splitting a surrogate pair. */
 const truncateText = (text: string, cap: number): string => {
   if (text.length <= cap) return text;
   const end = isHighSurrogate(text.charCodeAt(cap - 1)) ? cap - 1 : cap;
@@ -320,7 +292,6 @@ const countOpenMarksByCard = (marks: ReadonlyArray<MarkRecord>): Map<string, num
 
 const boardListCache = new WeakMap<BoardSummary, BoardListView>();
 
-/** Board metadata for `board_snapshot`; card bodies stay out because `/s/:id` serves its own bytes. */
 export const boardListView = (board: BoardSummary): BoardListView => {
   const cached = boardListCache.get(board);
   if (cached !== undefined) return cached;
@@ -362,7 +333,6 @@ const touchesCard = (shape: CanvasShape, cardId: CardId): boolean =>
 
 const touchesEdge = (edge: Edge, cardId: CardId): boolean => edge.from === cardId || edge.to === cardId;
 
-/** Precomputed target keys around `cardId` (the card itself, touching edges, and touching shapes). */
 const cardAroundTargets = (
   cardId: CardId,
   edges: ReadonlyArray<Edge>,
@@ -374,7 +344,6 @@ const cardAroundTargets = (
   return targets;
 };
 
-/** Marks pinned to `cardId`, to an edge touching it, or to a shape on or bound to it, in O(M + E + S). */
 const marksAroundCard = (
   marks: ReadonlyArray<MarkRecord>,
   cardId: CardId,
@@ -427,10 +396,6 @@ const computeAnnotationsView = (
   };
 };
 
-/**
- * With `cardId`: marks pinned to it or to an edge or shape around it, edges touching it, shapes on or bound to
- * it, and frames around it. Agent primitives stay unfiltered.
- */
 export const annotationsView = (
   board: BoardSummary,
   { cardId, includeResolved }: AnnotationsFilter,
@@ -451,7 +416,6 @@ export const annotationsView = (
 const cardDetailCappedCache = new WeakMap<CardRecord, CardDetailView>();
 const cardDetailRawCache = new WeakMap<CardRecord, CardDetailView>();
 
-/** `read_card` projection: caps content at `PART_TEXT_CAP` chars unless `raw: true`. */
 export const mcpCardDetailView = (card: CardRecord, opts: CardDetailOpts): CardDetailView => {
   const isRaw = opts.raw === true;
   const cache = isRaw ? cardDetailRawCache : cardDetailCappedCache;
@@ -485,5 +449,4 @@ const HTML_ESCAPES: ReadonlyMap<string, string> = new Map([
   ["'", "&#39;"],
 ]);
 
-/** Escapes text for HTML element content and quoted attribute values. */
 export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (ch) => HTML_ESCAPES.get(ch) ?? ch);

@@ -21,7 +21,6 @@ import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from 
 const execFileAsync = promisify(execFile);
 
 const ENROLL_RETRY_AFTER_SECONDS = 60;
-/** Tailscale WhoIs identity cache TTL for positive lookups. */
 const WHOIS_CACHE_TTL_MS = 30 * 1000;
 
 const HUMAN_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
@@ -57,7 +56,6 @@ type StoredGrant = typeof StoredGrant.Type;
 
 const AuthFile = Schema.Struct({ enrollments: Schema.Array(Enrollment), grants: Schema.Array(StoredGrant) });
 type AuthFile = typeof AuthFile.Type;
-/** Requests last ten minutes, so an upgrade drops any the current shape cannot read. Grants must always load. */
 const StoredFile = Schema.Struct({ enrollments: Schema.Array(Schema.Unknown), grants: Schema.Array(StoredGrant) });
 const isStoredEnrollment = Schema.is(Enrollment);
 
@@ -76,15 +74,11 @@ type WhoisPayload = typeof WhoisPayload.Type;
 export type CommandRunner = (file: string, args: ReadonlyArray<string>) => Promise<string>;
 
 export interface AuthStoreOptions {
-  /** `<boardDir>/auth.json`; omit to keep enrollments and grants in memory only. */
   readonly persistPath?: string;
-  /** Origin prefixed to `/login?code=...`, e.g. `http://desk.tailnet.ts.net:4242`. */
   readonly approveBaseUrl?: string;
-  /** Maximum active pending enrollments kept in memory / `auth.json` (default `MAX_PENDING_ENROLLMENTS`). */
   readonly maxPendingEnrollments?: number;
   readonly tailscaleLogins?: LoginAllowlist;
   readonly tailscaleServe?: boolean;
-  /** exe.dev accounts accepted from its HTTPS proxy; non-empty makes loopback require one, like `tailscaleServe`. */
   readonly exeDevEmails?: LoginAllowlist;
   readonly runCommand?: CommandRunner;
   readonly now?: () => number;
@@ -137,7 +131,6 @@ const slug = (raw: string, max: number): string =>
 
 const nodeNameOf = (node: WhoisPayload["Node"]): string => node?.ComputedName ?? node?.Hostinfo?.Hostname ?? "tailnet";
 
-/** `alice@github` on node `macbook-pro.tail1234.ts.net` becomes `alice@macbook-pro`; tagged devices are not humans. */
 export const instanceFromWhois = (payload: WhoisPayload): InstanceId | null => {
   const login = payload.UserProfile?.LoginName ?? "";
   if (login === "tagged-devices" || payload.Node?.Tags?.length) return null;
@@ -160,7 +153,6 @@ const loadFile = (path: string | undefined): AuthFile => {
   return { grants: file.grants, enrollments: file.enrollments.filter(isStoredEnrollment) };
 };
 
-/** Device-code enrollment, one-time token delivery, hashed bearer grants, and Tailscale WhoIs humans. */
 export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape => {
   const now = options.now ?? Date.now;
   const runCommand = options.runCommand ?? defaultRunner;
@@ -189,7 +181,6 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   const isOpenFor = (instance: InstanceId) => (e: Enrollment) =>
     e.instance === instance && (e.status === "approved" || e.status === "pending");
 
-  /** Changing an identity's grant closes its other requests, so none can replace the new one unseen. */
   const retireRequests = (instance: InstanceId) => {
     const next = new Map(enrollments);
     for (const entry of [...next.values()].filter(isOpenFor(instance)))
@@ -211,7 +202,6 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     return toAgentGrant(grant);
   };
 
-  /** Also cancels an approval nobody collected. The token stops working at once. The grant stays listed until the save lands, so a failed revoke can be retried. */
   const deleteGrant = (instance: InstanceId): boolean => {
     const existing = grants.get(instance);
     if (existing === undefined && ![...enrollments.values()].some(isOpenFor(instance))) return false;
@@ -251,7 +241,6 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     return { status: "approved", token, instance, scopes };
   };
 
-  /** Only the latest approval for an identity can be collected. */
   const approveDelivery = (enrollment: Enrollment, { scopes, approvedBy }: Approval) => {
     const next = retireRequests(enrollment.instance);
     next.set(enrollment.enrollmentId, { ...enrollment, requestedScopes: scopes, approvedBy, status: "approved" });

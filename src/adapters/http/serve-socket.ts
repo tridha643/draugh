@@ -16,7 +16,6 @@ export const listenPrivate = async (listener: NetServer, path: string) => {
   return listener;
 };
 
-/** Preserve the ingress on keepalive and upgrade, independently of all client headers. */
 export const listenForServe = async (http: Server, path: string | undefined) => {
   if (!path) return undefined;
   const listener = createServer((socket) => {

@@ -107,7 +107,6 @@ const getCard = async (ctx: AuthedCtx): Promise<void> => {
   sendJsonRaw(ctx.res, 200, cardDetailBuf(detail), headers);
 };
 
-/** Portable Markdown of the full card body; an `html` card links back to its live `/s/:id` render. */
 const getCardMarkdown = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const detail = orNotFound(await ctx.handlers.getCard(id, RAW_CARD_OPTS, ctx.caller), `card ${id} not found`);
@@ -117,7 +116,6 @@ const getCardMarkdown = async (ctx: AuthedCtx): Promise<void> => {
 
 const ETAG_QUOTES_RE = /^(?:W\/)?"?([^"]*)"?$/;
 
-/** `If-None-Match: *` means create-only; `If-Match` carries the baseVersion (optionally ETag-quoted). */
 const preconditionFields = (req: IncomingMessage) => {
   if (headerValue(req, "if-none-match") === "*") return { baseVersion: null };
   const ifMatch = headerValue(req, "if-match");
@@ -182,7 +180,6 @@ const ingestX = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, await ctx.handlers.ingestX(req, ctx.caller));
 };
 
-/** `GET /p/:id`: standalone, link-preview-ready page around one card's sandboxed render. */
 const permalink = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   const card = orNotFound(await ctx.handlers.getCard(id, EMPTY_CARD_OPTS, ctx.caller), `card ${id} not found`);

@@ -1,11 +1,4 @@
-/**
- * Models deleting a Board from the sidebar (`deleteLater` in `web/src/useWorkspaceEdits.ts`, `refresh` in
- * `web/src/Desk.tsx`). The row hides at once, and the delete runs when the Undo toast expires or the page hides. Running
- * it sends the delete, drops the Board from the list, reads the workspace, then stops hiding the row. Each request waits
- * on the network. A read another read has replaced is ignored, and another Board's event can start one at any time.
- *
- * Left out: projects, several Boards, refused deletes, and failed reads.
- */
+// why: each request waits on the network, and another Board's event can start a read at any time. Not checked: projects, several Boards, refused deletes and failed reads.
 let server: "kept" | "gone" = "kept";
 let listed = true;
 let hidden = false;

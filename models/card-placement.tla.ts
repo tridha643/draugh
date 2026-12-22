@@ -1,12 +1,4 @@
-/**
- * Models two agents creating cards without a frame (`autoPlacement` in `src/control/cards.ts`). Each agent may put its
- * card beside the board's first card or in the top row. `autoCardOrigin` is the real function.
- *
- * The store (`src/adapters/kyber/store.ts`) picks the spot in the transaction that saves the card, so a create is one
- * step. Picking it from a snapshot in an earlier step instead stacks both cards on one spot.
- *
- * Left out: drawings and frames, and X ingest, which picks its spot in the same transaction with its own rule.
- */
+// why: the store picks the spot in the transaction that saves the card, so a create is one step. Not checked: drawings, frames and X ingest.
 import { autoCardOrigin } from "../src/domain/placement.ts";
 
 type Agent = "claude" | "codex";

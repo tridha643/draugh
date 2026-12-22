@@ -43,6 +43,7 @@ export default {
     "anti-slop/no-unknown-returns": "error",
     "anti-slop/no-unknown-type-aliases": "error",
     "anti-slop/no-widen-then-assert": "error",
+    "conventions/no-comments": "error",
     "conventions/no-re-export": "error",
     "conventions/searchable-export-name": "error",
     "typescript/no-restricted-types": ["error", { types: { "{}": shapeless, object: shapeless, Object: shapeless } }],
@@ -89,6 +90,16 @@ export default {
     {
       files: ["test/**"],
       rules: { "conventions/searchable-export-name": "off" },
+    },
+    {
+      files: ["models/**"],
+      rules: {
+        "anti-slop/no-known-value-widening": "off",
+        "conventions/searchable-export-name": "off",
+        "gdp-ts/no-type-assertion": "off",
+        "no-unassigned-vars": "off",
+        "no-unused-vars": "off",
+      },
     },
   ],
 };

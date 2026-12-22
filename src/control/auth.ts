@@ -10,7 +10,6 @@ export const enrollAgent = Effect.fn(function* (req: EnrollRequest) {
   return yield* auth.enroll(req);
 });
 
-/** Long-polls while the enrollment is `pending`, re-checking once a second for up to `waitSeconds`. */
 export const pollAgentEnrollment = Effect.fn(function* (enrollmentId: string, waitSeconds = 0) {
   const auth = yield* AuthStore;
   let status = yield* auth.pollEnrollment(enrollmentId);

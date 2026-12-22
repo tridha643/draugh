@@ -74,10 +74,8 @@ const harness = (bufferSize = 100, marks = [mark], log?: ReturnType<typeof event
 
 type Harness = ReturnType<typeof harness>;
 
-/** The JSON-RPC error code of a response, or `undefined` when it succeeded. */
 const code = (res: JsonRpcResponse | null): number | undefined => res?.error?.code;
 
-/** A string field of a JSON-RPC result. */
 const field = (res: JsonRpcResponse | null, key: string): string =>
   String((res?.result as Record<string, unknown> | undefined)?.[key]);
 

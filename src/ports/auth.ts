@@ -38,20 +38,16 @@ export interface AgentGrant {
 
 export type Approval = Pick<AgentGrant, "instance" | "scopes" | "approvedBy">;
 
-/** Device-code enrollment, Tailscale WhoIs humans, and `timingSafeEqual` scoped bearer tokens. */
 export interface AuthStoreShape {
   readonly pending: () => Effect.Effect<ReadonlyArray<PendingRequest>>;
   readonly deny: (code: string) => Effect.Effect<boolean>;
   readonly enroll: (req: EnrollRequest) => Effect.Effect<EnrollmentTicket, ConflictError | UnavailableError>;
-  /** Creates the grant and returns its bearer token exactly once; later polls report `claimed`. */
   readonly pollEnrollment: (enrollmentId: string) => Effect.Effect<EnrollmentStatus, NotFoundError>;
-  /** Permits one collection. Any current grant keeps working until then. */
   readonly approve: (
     userCode: string,
     scopes: ReadonlyArray<Scope>,
     approver: InstanceId,
   ) => Effect.Effect<Approval, BadRequestError | NotFoundError>;
-  /** Records an approved OAuth delivery in one step. `replace` must name the current grant, if any. */
   readonly approveOAuth: (
     deliveryId: string,
     req: IssueGrantRequest,
@@ -64,18 +60,15 @@ export interface AuthStoreShape {
   readonly revoke: (instance: InstanceId) => Effect.Effect<boolean>;
   readonly listGrants: () => Effect.Effect<ReadonlyArray<AgentGrant>>;
   readonly verifyBearer: (token: string, oauthMcp?: boolean) => Effect.Effect<Caller | null>;
-  /** Resolves a tailnet source IP to a human caller via `tailscale whois`. */
   readonly whois: (ip: string, proxyLogin?: string | null, viaServeSocket?: boolean) => Effect.Effect<Caller | null>;
 }
 
 export class AuthStore extends Context.Service<AuthStore, AuthStoreShape>()("draugh/ports/auth/AuthStore") {}
 
-/** Promise-facing `/auth/*` handlers: device-code enrollment, human approve/revoke, and caller resolution. */
 export interface AuthHandlers {
   readonly pending: () => Promise<ReadonlyArray<PendingRequest>>;
   readonly deny: (code: string) => Promise<boolean>;
   readonly enroll: (req: EnrollRequest) => Promise<EnrollmentTicket>;
-  /** Resolves once approved, expired, or claimed, or after `waitSeconds`; returns the token exactly once. */
   readonly pollEnrollment: (
     enrollmentId: string,
     waitSeconds?: number,
@@ -87,6 +80,5 @@ export interface AuthHandlers {
   readonly revoke: (req: typeof RevokeRequest.Type, caller: Caller) => Promise<{ readonly revoked: boolean }>;
   readonly listGrants: (caller: Caller) => Promise<ReadonlyArray<AgentGrant>>;
   readonly verifyBearer: (token: string, oauthMcp?: boolean) => Promise<Caller | null>;
-  /** Tailscale WhoIs for a source IP; null when the IP is not a known human. */
   readonly whois: (ip: string, proxyLogin?: string | null, viaServeSocket?: boolean) => Promise<Caller | null>;
 }

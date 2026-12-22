@@ -1,12 +1,4 @@
-/**
- * Models two browser tabs pressing Send, each retrying after a lost response (`submitFeedback` in
- * `src/control/marks.ts`). A send picks the unsubmitted marks from a snapshot, then `submitMarks`
- * (`src/adapters/kyber/store.ts`) looks up the idempotency key, leaves out marks already sent, stamps the rest and
- * saves the receipt and event in one transaction, so it is two steps. Receipts are in the database, so a server restart
- * changes nothing here.
- *
- * Left out: cover messages, explicit mark ids, resolving marks, and delivery of the event.
- */
+// why: a send picks its marks from a snapshot before `submitMarks` saves them, so it is two steps. Not checked: cover messages, explicit mark ids, resolving marks and delivery of the event.
 type Tab = "left" | "right";
 interface Marks {
   m1: boolean;
@@ -14,7 +6,6 @@ interface Marks {
 }
 const NONE: Marks = { m1: false, m2: false };
 
-/** `null` is a mark not drawn yet, and `true` one already submitted. */
 let marks: { m1: boolean; m2: boolean | null } = { m1: false, m2: null };
 let picked: { left: Marks | null; right: Marks | null } = { left: null, right: null };
 let receipts: { left: Marks | null; right: Marks | null } = { left: null, right: null };

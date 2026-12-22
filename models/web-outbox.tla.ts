@@ -1,12 +1,4 @@
-/**
- * Models one human moving and restacking a card while the network drops (`sendFrame`, `performRequest`, `replay` and
- * `loadBoard` in `web/src/engine/server-sync/deskClient.ts`). A card's frame PATCHes go out one at a time. A waiting PATCH gives
- * way to a newer one that sets the same fields. One that fails goes to the outbox, which replays in order, and the
- * PATCH waiting behind it goes next. A client that isn't online drops every write. The first good board read puts it
- * online, and a later failed read leaves it there.
- *
- * Left out: refused writes, the outbox limit, page unload, other cards, and edits from other people.
- */
+// why: a card's PATCHes go out one at a time, and one that fails moves to the outbox while the next goes out. Not checked: refused writes, the outbox limit, page unload, other cards and other people's edits.
 type Write = { field: "x" | "z"; value: number };
 
 let network: "up" | "down" = "up";
@@ -28,7 +20,6 @@ const startNext = () => {
   waiting = waiting.slice(1);
 };
 
-/** There is nothing to edit before the first load. */
 export const edit = (field: "x" | "z") => {
   const value = local[field] + 1;
   if (!loaded || value > 2) return;
@@ -70,7 +61,7 @@ export const outboxReplays = () => {
   if (outbox.length === 0) startNext();
 };
 
-/** A focus or an event reads the board. It can fail while the stream lives on, for example with one 503. */
+// why: a read can fail while the stream lives on, for example with one 503.
 export const boardIsRead = (succeeds: boolean) => {
   if (!succeeds || network === "down") return;
   loaded = true;
