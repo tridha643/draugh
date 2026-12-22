@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { request, Server } from "node:http";
 import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
@@ -118,6 +119,11 @@ describe("main parseCliArgs", () => {
 });
 
 describe("main startCli", () => {
+  it("runs the command line when executed as a program", () => {
+    const usage = execFileSync(process.execPath, [join(import.meta.dirname, "main.ts"), "help"], { encoding: "utf8" });
+    expect(usage).toContain("Usage: draugh <command>");
+  });
+
   it("prints usage for help (exit 0) and for unknown commands (exit 1)", async () => {
     const cli = makeCli();
     const help = await cli.run([]);
