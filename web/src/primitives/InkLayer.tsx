@@ -15,8 +15,9 @@ const WORLD_SVG = {
   style: { left: -WORLD_HALF_PX, top: -WORLD_HALF_PX, width: 2 * WORLD_HALF_PX, height: 2 * WORLD_HALF_PX, overflow: "hidden" },
 } as const;
 
-// why: WebKit allocates tiles for both world-sized SVGs as a phone pans, even when there's no ink.
-const inkViewport = () => isTouchScreen() ? undefined : WORLD_SVG;
+// why: Safari allocates tiles for both world-sized SVGs as the Board pans, even when there's no ink, until the tab crashes.
+const isSafari = () => "GestureEvent" in window;
+const inkViewport = () => isSafari() || isTouchScreen() ? undefined : WORLD_SVG;
 
 interface InkLayerProps {
   readonly frames?: readonly CanvasFrame[];
