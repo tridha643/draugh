@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { PALETTES } from "../../domain/board-values.ts";
 import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, kitSummaries, paletteCss } from "./surface-kit.ts";
 
-describe("adapters/http/surface-kit", () => {
+describe("adapters/card-render/surface-kit", () => {
   it("summarizes the built-in kit and each opt-in kit for discovery, without payloads", () => {
     expect(kitSummaries()).toEqual([
       {

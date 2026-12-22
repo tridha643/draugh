@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cid } from "../../../test/fakes.ts";
 import type { CardId } from "../../domain/board.ts";
 import type { BoardId } from "../../domain/workspace.ts";
+import type { SandboxCard } from "../card-render/card-html.ts";
+import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "../card-render/surface-kit.ts";
 import {
   CDN_ALLOWLIST,
   MAX_PROMPT_CHARS,
@@ -20,11 +22,9 @@ import {
   renderSandboxDocument,
   requestParentOrigins,
   sandboxCsp,
-  type SandboxCard,
 } from "./sandbox.ts";
-import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
-import { TRACE_CARD_CSS } from "./trace-card.ts";
+import { TRACE_CARD_CSS } from "../card-render/trace-card.ts";
 
 const MAIN_ORIGIN = "http://desk.tail1234.ts.net:4242";
 

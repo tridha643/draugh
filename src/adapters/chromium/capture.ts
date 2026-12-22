@@ -21,9 +21,9 @@ import type {
 import { escapeHtml } from "../../domain/views.ts";
 import { CaptureService, type CaptureServiceShape, type XSnapshotImage } from "../../ports/capture.ts";
 import { UnavailableError } from "../../ports/errors.ts";
-import { ARROW_DEFS, paletteCss } from "../http/surface-kit.ts";
-import { cardBody, htmlKitHead, richHead } from "../http/sandbox.ts";
-import { CARD_FONT_LINK } from "../http/rich-card.ts";
+import { ARROW_DEFS, paletteCss } from "../card-render/surface-kit.ts";
+import { cardBody, htmlKitHead, richHead } from "../card-render/card-html.ts";
+import { CARD_FONT_LINK } from "../card-render/rich-card.ts";
 import { canvasSvg, canvasShapeSvg } from "./canvas-shot.ts";
 import { shootXPost, type XShot } from "./x-snapshot.ts";
 

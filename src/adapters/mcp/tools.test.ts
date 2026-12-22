@@ -22,9 +22,9 @@ import type { Caller } from "../../domain/api.ts";
 import { GEO_KINDS } from "../../domain/geo.ts";
 import { TEXT_FONT_FAMILIES } from "../../domain/text-fonts.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
-import { ConflictError, NotFoundError, UnauthorizedError } from "../../ports/errors.ts";
+import { UnauthorizedError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
-import { SERVER_INSTRUCTIONS, TOOLS, ToolError, isDeskError } from "./tools.ts";
+import { SERVER_INSTRUCTIONS, TOOLS, ToolError } from "./tools.ts";
 
 const harness = (
   seed: Parameters<typeof makeFakeBoardStore>[0] = {},
@@ -1029,16 +1029,6 @@ describe("adapters/mcp/tools workspace", () => {
     expect(JSON.parse(listed.text)).toEqual(listed.structured);
     await expect(call("settle_board", { boardId: "nope" }, writer)).rejects.toThrow(/^not_found: Board nope/);
     await expect(call("settle_board", {}, writer)).rejects.toThrow("Invalid arguments for settle_board");
-  });
-});
-
-describe("adapters/mcp/tools isDeskError", () => {
-  it("recognizes tagged port errors only", () => {
-    expect(isDeskError(new NotFoundError({ message: "x" }))).toBe(true);
-    expect(isDeskError(new ConflictError({ message: "x", currentBaseVersion: null }))).toBe(true);
-    expect(isDeskError(new Error("x"))).toBe(false);
-    expect(isDeskError({ _tag: "SomethingElse" })).toBe(false);
-    expect(isDeskError(null)).toBe(false);
   });
 });
 

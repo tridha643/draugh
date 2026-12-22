@@ -18,7 +18,6 @@ import {
   TweetId,
   baseVersionOf,
   resolveCardKits,
-  isRetryOf,
   resolveCardMeta,
   resolveCardTitle,
   replaceIncomingEdges,
@@ -335,6 +334,14 @@ const memoSnapshot = (state: GitState): (() => FakeSnapshot) => {
     return next;
   };
 };
+
+const isRetryOf = (
+  request: Pick<MarkRecord, "author" | "idempotencyKey">,
+  mark: Pick<MarkRecord, "author" | "idempotencyKey">,
+): boolean =>
+  request.idempotencyKey !== undefined &&
+  request.idempotencyKey === mark.idempotencyKey &&
+  request.author === mark.author;
 
 const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardStoreShape => ({
   snapshot: () => Effect.sync(snapshot),

@@ -24,7 +24,8 @@ import { eventLog } from "./adapters/kyber/events.ts";
 import { BoardStoreLayer } from "./adapters/kyber/store.ts";
 import { WorkspaceStoreLayer } from "./adapters/kyber/workspace.ts";
 import { createRenderTokenCodec } from "./adapters/http/render-token.ts";
-import { createSandboxServer, type SandboxCard } from "./adapters/http/sandbox.ts";
+import type { SandboxCard } from "./adapters/card-render/card-html.ts";
+import { createSandboxServer } from "./adapters/http/sandbox.ts";
 import {
   ensureRemoteBoard,
   failureMessage,
@@ -36,7 +37,6 @@ import { listenForServe, listenPrivate } from "./adapters/http/serve-socket.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
 import { followReviews, runChannel } from "./adapters/mcp/channel.ts";
 import { localMcpHandler, runStdioMcp, withMcpBoard } from "./adapters/mcp/server.ts";
-import { isDeskError } from "./adapters/mcp/tools.ts";
 import { localBoardClient } from "./control/client.ts";
 import { makeAuthHandlers } from "./control/handlers.ts";
 import { makeWorkspaceHandlers } from "./control/workspace.ts";
@@ -73,6 +73,7 @@ import {
   BadRequestError,
   ConflictError,
   NotFoundError,
+  isDeskError,
   toApiErrorEnvelope,
   type InternalError,
 } from "./ports/errors.ts";

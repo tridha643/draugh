@@ -263,9 +263,6 @@ const pickCodeLanguage = (highlights: HighlightsModule, meta: CardMeta | undefin
   return lang !== undefined && highlights.isSupportedLanguage(lang) ? lang : null;
 };
 
-export const codeLanguage = async (meta: CardMeta | undefined): Promise<string | null> =>
-  pickCodeLanguage(await loadHighlights(), meta);
-
 const codeLineHtml = (highlights: HighlightsModule, code: string, lang: string | null): ReadonlyArray<string> =>
   lang === null
     ? code.split("\n").map(escapeHtml)

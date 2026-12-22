@@ -32,7 +32,7 @@ import {
 } from "../request-params.ts";
 import type { ParsedUrl } from "../request-url.ts";
 import { memoJsonBuf, sendJson, sendJsonRaw, sendNdjson, sendPng, sendResponseBody } from "../responses.ts";
-import { withCardDiagnostics } from "../rich-card.ts";
+import { withCardDiagnostics } from "../../card-render/rich-card.ts";
 import type { AuthedRouteHandlers } from "../route-handlers.ts";
 import { EMPTY_BOARD_QUERY } from "./board.ts";
 

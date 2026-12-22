@@ -1,8 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { httpStatusForError } from "../../domain/api.ts";
-import { type DeskError, InternalError, toApiErrorEnvelope } from "../../ports/errors.ts";
+import { type DeskError, InternalError, isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
 import { oauthChallenge } from "../auth/oauth.ts";
-import { isDeskError } from "../mcp/tools.ts";
 
 export type ResponseHeaders = Readonly<Record<string, string>>;
 
