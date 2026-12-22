@@ -493,6 +493,29 @@ describe("adapters/http/server auth", () => {
     expect((await call(base, "/v1/boards", { ...create, token })).status).toBe(403);
     expect((await call(base, "/auth/approve", { ...approve, token })).status).toBe(403);
   });
+  it("logs a browser report for a human, with the browser it came from, and refuses agents", async () => {
+    const logged = vi.spyOn(console, "error");
+    const { base } = await harness({ authOptions: {} });
+    const page = { doing: "touch from 200,142", cards: 5, build: "index-a.js" };
+    const entry = {
+      event: "opened",
+      board: "main",
+      screen: "402x714@3",
+      page: { ...page, doing: "idle" },
+      previousPage: { ...page, secondsAgo: 1, killedByBrowser: true },
+    };
+    const report = { method: "POST", json: entry, headers: { "user-agent": "iPhone Safari" } };
+    expect((await call(base, "/v1/browser-log", report)).status).toBe(202);
+    const line = String(logged.mock.calls[0]?.[0]);
+    expect(JSON.parse(line.replace("browser ", ""))).toMatchObject({ ...entry, userAgent: "iPhone Safari" });
+    const grant = { method: "POST", json: { instance: "codex@vm", scopes: ["read"] } };
+    const { token } = await (await call(base, "/auth/grants", grant)).json();
+    expect((await call(base, "/v1/browser-log", { ...report, token })).status).toBe(403);
+    const tooLong = { ...entry, message: "x".repeat(2_001) };
+    expect((await call(base, "/v1/browser-log", { ...report, json: tooLong })).status).toBe(400);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
   it("reads only the configured proxy's identity header", async () => {
     const emails = new Set(["owner@example.org"]);
     const exe = { "x-exedev-email": "owner@example.org", "x-forwarded-for": "203.0.113.9" };
@@ -3721,7 +3744,7 @@ describe("adapters/http/server security hardening", () => {
     expect(await cachedBundle.text()).toContain("export const v = 1;");
 
     const index = await call(base, "/");
-    expect(index.headers.get("cache-control")).toBeNull();
+    expect(index.headers.get("cache-control")).toBe("no-store");
     expect(await index.text()).toBe("<title>v1</title>");
     writeFileSync(join(webDir, "index.html"), "<title>v2-updated</title>");
     expect(await (await call(base, "/")).text()).toBe("<title>v2-updated</title>");

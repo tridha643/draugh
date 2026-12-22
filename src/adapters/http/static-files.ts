@@ -96,7 +96,8 @@ const UI_FRAME_HEADERS = {
 const staticHeaders = (entry: StaticCacheEntry, encoding: ContentEncoding | null) => ({
   ...UI_FRAME_HEADERS,
   ETag: entry.etag,
-  ...(entry.immutable ? { "Cache-Control": IMMUTABLE_PUBLIC_CACHE } : {}),
+  // why: Safari can reopen a crashed or discarded tab from its cache, which would bring back an old build.
+  "Cache-Control": entry.immutable ? IMMUTABLE_PUBLIC_CACHE : "no-store",
   ...(entry.compressible ? { Vary: "Accept-Encoding" } : {}),
   ...(encoding === null ? {} : { "Content-Encoding": encoding }),
 });

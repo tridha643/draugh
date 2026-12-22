@@ -428,6 +428,7 @@ describe("domain/api", () => {
       "POST /auth/grants human",
       "GET /auth/grants human",
       "GET /v1/openapi.json read",
+      "POST /v1/browser-log human",
       "GET /v1/kits read",
       "POST /v1/test-card write",
       "GET /v1/board read",

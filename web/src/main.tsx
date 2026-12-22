@@ -1,3 +1,4 @@
+import { logToServer, startBrowserLog } from "./browserLog";
 import { LoginGate } from "./components/LoginGate";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -6,7 +7,11 @@ import { trackSoftKeyboard } from "./softKeyboard";
 import { reloadOnStaleBuild } from "./staleBuild";
 import "./styles.css";
 
-reloadOnStaleBuild();
+startBrowserLog();
+reloadOnStaleBuild(() => {
+  logToServer("stale-build");
+  location.reload();
+});
 trackSoftKeyboard();
 
 const root = document.getElementById("root");

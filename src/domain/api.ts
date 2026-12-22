@@ -421,6 +421,21 @@ export const SubmitFeedbackRequest = Schema.Struct({
 });
 export type SubmitFeedbackRequest = typeof SubmitFeedbackRequest.Type;
 
+const LogText = Schema.String.pipe(Schema.check(Schema.isMaxLength(2_000)));
+const PageActivity = Schema.Struct({ doing: LogText, cards: Schema.Number, build: LogText });
+const EndedPage = Schema.Struct({ ...PageActivity.fields, secondsAgo: Schema.Number, killedByBrowser: Schema.Boolean });
+
+export const BrowserLogEntry = Schema.Struct({
+  event: Schema.Literals(["opened", "error", "stale-build"]),
+  board: LogText,
+  screen: LogText,
+  page: PageActivity,
+  navigation: Schema.optionalKey(LogText),
+  previousPage: Schema.optionalKey(EndedPage),
+  message: Schema.optionalKey(LogText),
+  stack: Schema.optionalKey(LogText),
+});
+
 const WEBHOOK_FORMATS = ["draugh", "grok-routine"] as const;
 
 export const RegisterWebhookRequest = Schema.Struct({
@@ -742,6 +757,7 @@ export const API_ROUTES = [
   route("POST", "/auth/grants", "human", "Issue or rotate a named agent token, returned once"),
   route("GET", "/auth/grants", "human", "List every agent grant; agent tokens receive 403"),
   route("GET", "/v1/openapi.json", "read", "OpenAPI 3.1 contract document"),
+  route("POST", "/v1/browser-log", "human", "Write a browser error, page open or crashed tab to the server log"),
   route(
     "GET",
     "/v1/kits",

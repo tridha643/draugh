@@ -199,6 +199,11 @@ const EXACT_ROUTES = {
   },
   "GET /auth/grants": (c) => (requireHuman(c.caller), json(200, { grants: c.store.listGrants() }, NO_STORE)),
   "GET /v1/workspace": (c) => (requireScope(c.caller, "read"), json(200, c.store.workspaceView(), NO_STORE)),
+  "POST /v1/browser-log": async (c) => {
+    requireHuman(c.caller);
+    console.error("browser", JSON.stringify({ ...(await readJson(c.request)), userAgent: c.request.headers.get("user-agent") }));
+    return json(202, { logged: true });
+  },
   "GET /v1/feed": (c) => (requireScope(c.caller, "read"), json(200, c.store.recentFeed(c.url.searchParams.get("limit")), NO_STORE)),
   "POST /v1/projects": async (c) => {
     requireScope(c.caller, "write");
