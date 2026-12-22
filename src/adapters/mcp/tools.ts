@@ -613,13 +613,12 @@ const MARK_SCAN_MAX_PAGES = 20;
 
 /** Pages through every mark until each of `ids` appears; marks are few, so this stays a handful of calls. */
 const findMarks = async (h: DeskApiHandlers, ids: ReadonlyArray<MarkId>, caller: Caller) => {
-  const wanted = new Set(ids);
   const found = new Map<MarkId, MarkSummaryView>();
   let since = 0;
   for (let page = 0; page < MARK_SCAN_MAX_PAGES; page += 1) {
     const { items, nextSeq } = await h.listMarks({ status: "all", since, limit: MARK_SCAN_PAGE }, caller);
-    for (const mark of items) if (wanted.has(mark.id)) found.set(mark.id, mark);
-    if (found.size === wanted.size || items.length < MARK_SCAN_PAGE || nextSeq <= since) break;
+    for (const mark of items) found.set(mark.id, mark);
+    if (ids.every((id) => found.has(id)) || items.length < MARK_SCAN_PAGE || nextSeq <= since) break;
     since = nextSeq;
   }
   return found;
