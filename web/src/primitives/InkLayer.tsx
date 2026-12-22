@@ -16,6 +16,16 @@ import type { AgentPrimitive, Bounds, CanvasFrame, Frame, InkPoint, InkShape, Ma
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
 
+/**
+ * Committed ink sits in an SVG that spans the world and clips to it. Each shape carries its own `transform`, and
+ * under `overflow: visible` Chrome re-layerizes all of them on every pan frame (about 50 ms for 2000 shapes).
+ */
+const WORLD_HALF_PX = 1_000_000;
+const WORLD_SVG = {
+  viewBox: `${-WORLD_HALF_PX} ${-WORLD_HALF_PX} ${2 * WORLD_HALF_PX} ${2 * WORLD_HALF_PX}`,
+  style: { left: -WORLD_HALF_PX, top: -WORLD_HALF_PX, width: 2 * WORLD_HALF_PX, height: 2 * WORLD_HALF_PX, overflow: "hidden" },
+} as const;
+
 let generator: RoughGenerator | null = null;
 /** rough.svg's generator, created lazily against a detached <svg> so paths render through React. */
 function roughGen(): RoughGenerator {
@@ -323,7 +333,7 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
   }, [ink, hidden, cardFrames, clippedIds]);
 
   return (
-    <svg className="layer layer--ink" aria-hidden="true">
+    <svg className="layer layer--ink" aria-hidden="true" {...WORLD_SVG}>
       {masks.size > 0 && (
         <defs>
           {[...masks].map(([frameId, { id, box }]) => (
@@ -367,7 +377,7 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
 export const AgentInkLayer = memo(function AgentInkLayer({ primitives }: { readonly primitives: readonly AgentPrimitive[] }): ReactElement {
   const shapes = useMemo(() => primitives.flatMap((p) => primitiveToInk(p) ?? []), [primitives]);
   return (
-    <svg className="layer layer--ink layer--agent" aria-hidden="true">
+    <svg className="layer layer--ink layer--agent" aria-hidden="true" {...WORLD_SVG}>
       {shapes.map((s) => (
         <InkShapeView key={s.id} shape={s} />
       ))}
