@@ -448,10 +448,7 @@ const errorHeaders = (err: DeskError): Headers | undefined => {
 };
 
 const sendFailure = (res: ServerResponse, err: unknown, noStore: boolean, resource?: string): void => {
-  if (res.headersSent) {
-    res.destroy();
-    return;
-  }
+  if (res.headersSent) return;
   const deskError = isDeskError(err) ? err : new InternalError({ message: "unhandled route error", cause: err });
   const envelope = toApiErrorEnvelope(deskError);
   const extra =
@@ -2026,14 +2023,20 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
     basePath,
     rewriteIndex: indexRewriter(basePath, opts.sandbox !== undefined, Boolean(opts.proxyLogin)),
   };
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const url = routedUrl(req, basePath);
     if (opts.sandbox !== undefined && url.pathname.startsWith("/s/")) {
       opts.sandbox.emit("request", req, res);
       return;
     }
     const noStore = url.pathname.startsWith("/auth/") || url.pathname === "/mcp/enroll";
-    dispatch({ req, res, url, opts, gate, agents, caches }).catch((err: unknown) => sendFailure(res, err, noStore));
+    try {
+      await dispatch({ req, res, url, opts, gate, agents, caches });
+    } catch (err) {
+      sendFailure(res, err, noStore);
+    } finally {
+      if (!res.writableEnded) res.destroy();
+    }
   });
   const track = trackLiveSockets(server);
   server.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
@@ -2043,11 +2046,15 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
     );
   });
   const endpoint = opts.mcpUrl
-    ? createServer((req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        remoteAgent({ req, res, opts, gate, agents, caches, url: routedUrl(req, "/agent") }).catch((err: unknown) =>
-          sendFailure(res, err, true, req.url === "/mcp" ? opts.oauth?.resource : undefined),
-        );
+    ? createServer(async (req, res) => {
+        try {
+          res.setHeader("Cache-Control", "no-store");
+          await remoteAgent({ req, res, opts, gate, agents, caches, url: routedUrl(req, "/agent") });
+        } catch (err) {
+          sendFailure(res, err, true, req.url === "/mcp" ? opts.oauth?.resource : undefined);
+        } finally {
+          if (!res.writableEnded) res.destroy();
+        }
       })
     : undefined;
   return { server, remoteMcp: endpoint, getHeldConnections: gate.count };

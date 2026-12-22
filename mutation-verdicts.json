@@ -457,7 +457,7 @@
       "note": "Both isTailnetOrLoopbackIp('') and isTailnetOrLoopbackIp('fallow') return false when socket.remoteAddress is undefined."
     },
     {
-      "review_key": "d6a2b8a505ed72ce",
+      "review_key": "8e412cbb9e270e20",
       "verdict": "equivalent",
       "note": "The remoteMcp server already calls res.setHeader('Cache-Control', 'no-store') before dispatching, and sendJson preserves it via writeHead merge regardless of sendFailure's noStore flag."
     }
