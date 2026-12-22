@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, type ReactElement } from "react";
 import { shortcutLabel } from "../hooks/shortcutLabels";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { Presence } from "./motion";
 import type { BoardHudProps } from "./boardHudProps";
 

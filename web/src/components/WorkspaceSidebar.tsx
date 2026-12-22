@@ -3,7 +3,7 @@ import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type Re
 import { DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
 import { isEditableTarget } from "../hooks/editableTarget";
 import { isNewBoardKey, settledBoards, type ProjectGroup } from "../engine/workspace";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { usePresence, useSwipeDismiss } from "./motion";
 import { BoardFilter } from "./BoardFilter";
 import { type ProjectListProps, ProjectSection } from "./ProjectSection";

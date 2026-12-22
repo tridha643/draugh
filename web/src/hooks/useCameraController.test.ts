@@ -3,7 +3,7 @@ import { createElement, useRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MinimapHandle } from "../components/Minimap";
+import type { MinimapHandle } from "./canvasHandles";
 import { IDENTITY, type Camera } from "../engine/camera";
 import type { Board } from "../types";
 import { CAMERA_SETTLE_MS } from "./useAppliedCamera";

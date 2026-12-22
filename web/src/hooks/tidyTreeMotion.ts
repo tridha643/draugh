@@ -1,4 +1,4 @@
-import { prefersReducedMotion } from "../components/motion";
+import { prefersReducedMotion } from "../engine/device";
 import { criticallyDampedGlide, GLIDE_OMEGA_AUTO } from "../engine/cameraMotion";
 import { unionBoundsOrNull } from "../engine/planeGeometry";
 import { queryCardEl } from "./canvasElements";

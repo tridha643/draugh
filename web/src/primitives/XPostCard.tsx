@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { isSafeHref } from "../engine/safeLinks";
 import { isAutoHeight } from "../engine/sizing";
 import type { Card, XMedia, XPost } from "../types";
-import { IconButton } from "../components/icons";
+import { IconButton } from "./icons";
 import { XReader } from "./XReader";
 import { useXPost } from "./useXPost";
 

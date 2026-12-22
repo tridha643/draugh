@@ -1,8 +1,7 @@
 import { memo, type ReactElement } from "react";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import type { IconName } from "../engine/iconPaths";
-
-export type WelcomeAction = "note" | "pen" | "text-to-diagram" | "image" | "palette" | "shortcuts";
+import type { WelcomeAction } from "../hooks/boardPanels";
 
 interface Starter {
   readonly action: WelcomeAction;

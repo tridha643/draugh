@@ -3,8 +3,8 @@ import type { OverflowAction, PinSpec } from "../engine/dockPins";
 import { shortcutLabel } from "../hooks/shortcutLabels";
 import type { Tool } from "../types";
 import { DockActionButton, DockKeyHint, DockLockBadge, DockToolButton } from "./DockButtons";
-import { CORE_TOOLS, dockToolOf, type DockToolSpec } from "./dockTools";
-import { IconButton } from "./icons";
+import { CORE_TOOLS, dockToolOf, type DockToolSpec } from "../engine/dockTools";
+import { IconButton } from "../primitives/icons";
 import { TooltipBubble, type TooltipGroup } from "./Tooltip";
 
 interface DockToolsProps {

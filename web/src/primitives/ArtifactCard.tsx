@@ -8,14 +8,14 @@ import type { Revision } from "../engine/server-sync/cardRevisions";
 import type { CardAnchorLayout } from "../engine/anchoredInk";
 import { isOverflowing } from "../engine/sizing";
 import type { Card } from "../types";
-import { RevisionMenu, ShareMenu } from "../components/CardMenus";
-import { IconButton } from "../components/icons";
+import { RevisionMenu, ShareMenu } from "./CardMenus";
+import { IconButton } from "./icons";
 import { heightKey, contentHeights, propsDrafts, scrollStates, watchedAnchorsByCard, anchorRectsByCard, livePalette } from "./liveCardFrames";
 import { useCardSnapshot, type CardSnapshots } from "./useCardSnapshot";
 import { useLiveFrame } from "./useLiveFrame";
 import { useShownProps } from "./useShownProps";
 
-const CardPropsPanel = lazy(() => import("../components/CardPropsPanel").then((mod) => ({ default: mod.CardPropsPanel })));
+const CardPropsPanel = lazy(() => import("./CardPropsPanel").then((mod) => ({ default: mod.CardPropsPanel })));
 
 interface ArtifactCardProps {
   readonly card: Card;

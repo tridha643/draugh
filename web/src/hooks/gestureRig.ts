@@ -1,4 +1,4 @@
-import type { RigReadout } from "../components/RiggingBox";
+import type { RigReadout } from "./canvasHandles";
 import type { DomJournal } from "../engine/gesture";
 import {
   isLineInk,

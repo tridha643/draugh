@@ -1,6 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
-import type { RiggingBoxHandle } from "../components/RiggingBox";
-import type { SelectionOverlayHandle } from "../components/WorldOverlays";
+import type { RiggingBoxHandle, SelectionOverlayHandle } from "./canvasHandles";
 import type { Guide, SnapIndex } from "../engine/alignmentGuides";
 import type { CardAnchorLayout } from "../engine/anchoredInk";
 import type { ArrowPrefs } from "../engine/arrowPrefs";
@@ -15,7 +14,7 @@ import type { PointerSample } from "../engine/spring";
 import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
 import type { Board, Card, Edge, Frame, InkPoint, InkShape, RoughKind, Tool } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
-import type { useBoardState } from "../useBoardState";
+import type { useBoardState } from "./useBoardState";
 import type { FollowPlan } from "./dragFollowers";
 import type { DragNoteBinding } from "./dragNotes";
 import type { MoveSession } from "./moveSession";

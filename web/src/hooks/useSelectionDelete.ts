@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { ToastStore } from "../engine/toasts";
 import type { Board } from "../types";
-import { CARD_UNDO_MS } from "../useBoardState";
+import { CARD_UNDO_MS } from "./useBoardState";
 import type { BoardStateHandle } from "./boardStateHandle";
 import { planSelectionDeletion } from "./selectionDeletion";
 import type { SelectAllSnapshot, SelectionPicks } from "./selectionSnapshot";

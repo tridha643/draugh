@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import rough from "roughjs";
 import { ARROWHEADS } from "../../../src/domain/geo";
-import { TOOL_KEYS } from "../components/dockTools";
+import { TOOL_KEYS } from "./dockTools";
 import { tryDoubleTapRigHandle } from "../hooks/rigDoubleTap";
 import { materializeDraw } from "../hooks/gestureDraw";
 import { ActiveInkOverlay, type ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";

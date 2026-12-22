@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactElement } from "react";
 import type { IconName } from "../engine/iconPaths";
 import { flickOffset, type FlickSlot } from "../engine/toolFlick";
-import { PIN_BY_ID } from "./dockTools";
-import { Icon } from "./icons";
+import { PIN_BY_ID } from "../engine/dockTools";
+import { Icon } from "../primitives/icons";
 import { useToolFlick, type ToolFlick } from "./useToolFlick";
 
 interface FlickButtonProps {

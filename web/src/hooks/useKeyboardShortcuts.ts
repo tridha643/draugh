@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { TOOL_KEYS } from "../components/dockTools";
+import { TOOL_KEYS } from "../engine/dockTools";
 import { resetZoom, zoomStep } from "../engine/camera";
 import { historyShortcut, zoomShortcut, navShortcut, type NavShortcut } from "../engine/shortcuts";
 import { isEditableTarget } from "./editableTarget";

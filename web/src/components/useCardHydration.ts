@@ -2,12 +2,12 @@ import { useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { screenToWorld } from "../engine/camera";
 import { normalizeRect } from "../engine/planeGeometry";
 import { HYDRATE_IDLE_BATCH, livePagesInView, livePagesZoomedOut, nextHydrationBatch } from "../hooks/cardHydration";
-import { useMissingSnapshots } from "../hooks/missingSnapshots";
+import { useMissingSnapshots } from "../primitives/missingSnapshots";
 import { ZOOM_FAR } from "../hooks/screenScale";
 import type { CameraController } from "../hooks/useCameraController";
 import type { SelectionController } from "../hooks/useSelectionState";
 import type { Card } from "../types";
-import { isSafari } from "./motion";
+import { isSafari } from "../engine/device";
 
 export function useCardHydration(cards: readonly Card[], { camera, viewport }: CameraController, { selection, engaged, inspectId }: SelectionController, diveId: string | null, interacting: boolean): ReadonlySet<string> {
   const mounted = useRef<ReadonlySet<string>>(new Set());

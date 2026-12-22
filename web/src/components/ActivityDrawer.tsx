@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { relativeTime, snapshotLabel, type BoardSnapshot } from "../engine/activity";
 import type { DeskClient } from "../engine/server-sync/deskClient";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { staggerStyle, useSwipeDismiss } from "./motion";
 
 interface ActivityDrawerProps {

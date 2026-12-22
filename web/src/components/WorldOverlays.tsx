@@ -7,6 +7,7 @@ import { snapPorts } from "../engine/snapTargets";
 import type { SnapHit } from "../engine/snap";
 import type { Card, Edge, Frame } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
+import type { SelectionOverlayHandle } from "../hooks/canvasHandles";
 
 const MID_HANDLE_PX = 5;
 const MID_TOUCH_PX = 22;
@@ -122,13 +123,6 @@ export const SnapOverlay = memo(function SnapOverlay({ hits, zoom }: { hits: rea
   if (hits.length === 0) return null;
   return <SnapOverlayContent hits={hits} zoom={zoom} />;
 });
-
-export interface SelectionOverlayHandle {
-  setGuides(guides: readonly Guide[]): void;
-  setMarquee(rect: Bounds | null): void;
-  setLasso(points: readonly Point[] | null): void;
-  setFramePreview(rect: Bounds | null): void;
-}
 
 function setRect(el: SVGRectElement | null, rect: Bounds | null): void {
   if (!el) return;

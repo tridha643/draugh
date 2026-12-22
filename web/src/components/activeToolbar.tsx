@@ -17,7 +17,7 @@ import type { NoteActionsController } from "../hooks/useNoteActions";
 import type { SelectionController } from "../hooks/useSelectionState";
 import type { Card, Edge, Frame, InkShape, Mark, Tool } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
-import type { useBoardState } from "../useBoardState";
+import type { useBoardState } from "../hooks/useBoardState";
 import { loadSelectionToolbar } from "./panelLoaders";
 
 const SelectionToolbar = lazy(loadSelectionToolbar);

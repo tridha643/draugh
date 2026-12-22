@@ -1,6 +1,6 @@
 import { frameIndex } from "../engine/structure";
 import { memo, useId, useMemo, type ReactElement } from "react";
-import { isSafari, isTouchScreen } from "../components/motion";
+import { isSafari, isTouchScreen } from "../engine/device";
 import { primitiveToInk } from "../engine/agentCanvas";
 import { leaderPath } from "../engine/noteLeader";
 import { noteTargetBounds, type TargetLookup } from "../engine/noteTargetBounds";

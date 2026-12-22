@@ -3,7 +3,7 @@ import { containBox } from "../engine/diveInk";
 import type { Card, ImageContent } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 import { cardImageWorldBox, isOpenableImage } from "../primitives/ImageCard";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 
 export function DiveImageStage({
   card,

@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import type { NoteActionsController } from "../hooks/useNoteActions";
-import { MorphIcon } from "./icons";
+import { MorphIcon } from "../primitives/icons";
 
 export function SendReviewButton({ notes }: { readonly notes: NoteActionsController }): ReactElement {
   const unsubmittedCount = notes.unsubmittedMarks.length;

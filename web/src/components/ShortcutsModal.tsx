@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactElement } from "react";
 import { rowCombos, SHORTCUT_SECTIONS } from "../engine/shortcutSheet";
 import { isApplePlatform } from "../engine/shortcuts";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 
 interface ShortcutsModalProps {
   readonly onClose: () => void;

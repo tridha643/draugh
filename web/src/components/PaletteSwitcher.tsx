@@ -2,8 +2,8 @@ import { memo, type ReactElement } from "react";
 import type { ConnectionStatus } from "../types";
 import { PALETTES, type Palette } from "../../../src/domain/board-values";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";
+import { PALETTE_LABELS } from "../engine/paletteLabels";
 
-export const PALETTE_LABELS: Record<Palette, string> = { light: "Light", peach: "Cream Peach", black: "Pure Black", night: "Night Indigo" };
 const STATUS_LABELS: Record<ConnectionStatus, string> = {
   live: "Live — synced with Draugh",
   connecting: "Connecting to Draugh…",

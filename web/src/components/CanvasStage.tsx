@@ -17,7 +17,7 @@ import { FrameShortcut } from "./FrameShortcut";
 import { LineageLayer, SelectionOverlay, SnapOverlay } from "./WorldOverlays";
 import { NotesLayer } from "./NotesLayer";
 import type { CanvasStageProps } from "./canvasStageProps";
-import { isSafari } from "./motion";
+import { isSafari } from "../engine/device";
 import { useBranchHighlight } from "./useBranchHighlight";
 import { useCardHydration } from "./useCardHydration";
 import { useSafariSnapshots } from "./useSafariSnapshots";

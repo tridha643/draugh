@@ -1,5 +1,5 @@
 import { memo, type ReactElement, type RefObject } from "react";
-import { IconButton } from "./icons";
+import { IconButton } from "../primitives/icons";
 import { shortcutLabel } from "../hooks/shortcutLabels";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";
 

@@ -1,5 +1,5 @@
 import type { PropValues } from "../../../src/domain/card-props";
-import { isSafari } from "../components/motion";
+import { isSafari } from "../engine/device";
 import { paletteTarget } from "../host";
 import { moveNodePreserving, supportsMoveBefore } from "../engine/moveNode";
 import type { ResolvedAnchor } from "../engine/bridge";

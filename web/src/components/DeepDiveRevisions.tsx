@@ -5,7 +5,7 @@ import type { Revision } from "../engine/server-sync/cardRevisions";
 import { isCommitSha } from "../../../src/domain/identifiers";
 import type { Card } from "../types";
 import type { Palette } from "../../../src/domain/board-values";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 
 function useRevisions(client: DeskClient, card: Card): Revision[] {
   const key = `${card.id}:${card.rev}`;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import type { IconName } from "../engine/iconPaths";
 import { useRovingMenu } from "./useRovingMenu";
 import { SIDEBAR_ROWS } from "./sidebarRowKeys";

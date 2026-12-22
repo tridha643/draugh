@@ -7,7 +7,7 @@ import type { Card, Edge, Mark } from "../types";
 import { createLiveZoom } from "../engine/liveZoom";
 import { edgePaths } from "../engine/edgePaths";
 import { livePagesInView, livePagesZoomedOut, nextHydrationBatch } from "../hooks/cardHydration";
-import { useBoardState } from "../useBoardState";
+import { useBoardState } from "../hooks/useBoardState";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";

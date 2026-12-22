@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
-import { IconButton } from "../components/icons";
+import { IconButton } from "./icons";
 import { cardRawUrl } from "../engine/server-sync/cardUrls";
 import { parseImageContent } from "../engine/server-sync/cardContent";
 import { isSafeMediaUrl } from "../engine/safeLinks";

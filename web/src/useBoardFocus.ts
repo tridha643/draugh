@@ -10,7 +10,7 @@ import type { TextDraft } from "./hooks/textDraft";
 import type { Gesture } from "./hooks/gestureTypes";
 import type { CameraController } from "./hooks/useCameraController";
 import type { SelectionController } from "./hooks/useSelectionState";
-import type { useBoardState } from "./useBoardState";
+import type { useBoardState } from "./hooks/useBoardState";
 
 const isSameCamera = (a: Camera, b: Camera): boolean => Math.hypot(a.x - b.x, a.y - b.y) < 1 && Math.abs(a.z - b.z) < 0.001;
 

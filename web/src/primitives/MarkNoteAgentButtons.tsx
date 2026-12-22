@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { MorphIcon } from "../components/icons";
+import { MorphIcon } from "./icons";
 import type { NoteSendState } from "../engine/sentNotes";
 
 export type NoteSendProgress = "idle" | "busy" | "done";

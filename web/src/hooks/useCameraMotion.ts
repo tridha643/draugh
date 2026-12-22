@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { prefersReducedMotion } from "../components/motion";
+import { prefersReducedMotion } from "../engine/device";
 import {
   applyWheel,
   isDiscreteWheel,

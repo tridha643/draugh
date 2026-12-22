@@ -1,10 +1,10 @@
 import { memo, type ReactElement } from "react";
 import type { Tool } from "../types";
-import { Icon, IconButton } from "./icons";
+import { Icon, IconButton } from "../primitives/icons";
 import type { OverflowAction, PinSpec } from "../engine/dockPins";
 import { shortcutLabel } from "../hooks/shortcutLabels";
 import { TooltipBubble, type TooltipGroup } from "./Tooltip";
-import type { DockToolSpec } from "./dockTools";
+import type { DockToolSpec } from "../engine/dockTools";
 
 interface DockToolButtonProps {
   readonly spec: DockToolSpec;

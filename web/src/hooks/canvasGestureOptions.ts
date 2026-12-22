@@ -1,6 +1,4 @@
-import type { LaserOverlayHandle } from "../components/LaserOverlay";
-import type { RiggingBoxHandle } from "../components/RiggingBox";
-import type { SelectionOverlayHandle } from "../components/WorldOverlays";
+import type { LaserOverlayHandle, RiggingBoxHandle, SelectionOverlayHandle } from "./canvasHandles";
 import type { ArrowPrefs } from "../engine/arrowPrefs";
 import type { TargetLookup } from "../engine/noteTargetBounds";
 import type { SnapTargetIndex } from "../engine/snap";

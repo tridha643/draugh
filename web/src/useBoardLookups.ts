@@ -7,7 +7,7 @@ import { NO_PRIMITIVES } from "./hooks/emptyCollections";
 import type { SectionAnchorsController } from "./hooks/useSectionAnchors";
 import type { SelectionController } from "./hooks/useSelectionState";
 import type { Tool } from "./types";
-import type { useBoardState } from "./useBoardState";
+import type { useBoardState } from "./hooks/useBoardState";
 
 export function useBoardLookups({
   board,

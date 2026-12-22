@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { relativeAge, type FeedItem } from "../engine/workspace";
 import type { WorkspaceClient } from "../engine/workspaceClient";
-import { Icon } from "./icons";
+import { Icon } from "../primitives/icons";
 import { staggerStyle } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
 
