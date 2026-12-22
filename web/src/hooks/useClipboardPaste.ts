@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { pastedDocKind, pastedMermaid } from "../engine/docCards";
 import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "../engine/snippet";
-import { clipboardRecords, isTldrCopy } from "../engine/tldrClipboard";
+import { isTldrCopy } from "../engine/tldrCopyCheck";
 import { parseXUrl } from "../engine/xUrl";
 import type { Board } from "../types";
 import { isEditableTarget } from "./editableTarget";
@@ -50,7 +50,10 @@ export function useClipboardPaste(options: CardInsertionOptions, pastes: Clipboa
     let active = true;
     async function pasteTldr(copy: string) {
       try {
-        const { importRecords } = await import("../engine/tldrImport");
+        const [{ importRecords }, { clipboardRecords }] = await Promise.all([
+          import("../engine/tldrImport"),
+          import("../engine/tldrClipboard"),
+        ]);
         const state = stateRef.current;
         if (!active || readonlyRef.current || !state.loaded) return;
         const board = state.present();

@@ -1,5 +1,6 @@
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES } from "../../../src/domain/limits";
 import { isObj, type Loose } from "./loose";
+import { TLDR_COPY_TAG } from "./tldrCopyCheck";
 
 const MAX_UNITS = 2 * 1024 * 1024;
 const MAX_ENTRIES = 256 * 1024;
@@ -51,15 +52,9 @@ function unpack(input: string): string {
   }
 }
 
-const wrapper = /<div\s+data-tldraw(?=[\s=>])/i;
-
-export function isTldrCopy(text: string): boolean {
-  return wrapper.test(text) || (text.trimStart().startsWith("{") && text.includes('"application/tldraw"') && /"kind"\s*:\s*"content"/.test(text));
-}
-
 export function clipboardRecords(text: string): Loose[] {
   if (text.length > MAX_UNITS) throw Error("tldraw selection is too large");
-  const tag = wrapper.exec(text);
+  const tag = TLDR_COPY_TAG.exec(text);
   let payload = text.trim();
   if (tag) {
     const start = text.indexOf(">", tag.index);
