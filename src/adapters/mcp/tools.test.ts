@@ -411,6 +411,16 @@ describe("adapters/mcp/tools TOOLS", () => {
     }
   });
 
+  it("get_mark_crop still returns a crop whose mark is past the scan limit", async () => {
+    const marks = Array.from({ length: 1001 }, (_, i) => makeMark(`m${i + 1}`, { seq: i + 1 }));
+    const { blocks, structured } = await harness({ marks })("get_mark_crop", { ids: ["m1001"] });
+    expect(blocks).toMatchObject([
+      { type: "text", text: "- m1001: details are past the scan limit; use the submitted review." },
+      { type: "image" },
+    ]);
+    expect(structured).toMatchObject({ crops: [{ id: "m1001", mark: null, currentCardRev: null }] });
+  });
+
   it("get_mark_crop takes one of id or ids, caps a batch at 6 and fails when no crop renders", async () => {
     const seed = { marks: [makeMark("m1")] };
     const call = harness(seed);
@@ -424,6 +434,9 @@ describe("adapters/mcp/tools TOOLS", () => {
       crops: [{ id: "m1", currentCardRev: null }],
     });
     await expect(harness(seed, "offline")("get_mark_crop", { ids: ["m1"] })).rejects.toThrow("Draugh is busy");
+    await expect(call("get_mark_crop", { ids: ["m8", "m9"] })).rejects.toThrow(
+      /^Mark m8 not found.*\nMark m9 not found/,
+    );
   });
 
   it("get_mark_crop tells the agent to retry while the capture pool is offline", async () => {

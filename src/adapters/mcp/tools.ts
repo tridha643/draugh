@@ -618,7 +618,7 @@ const findMarks = async (h: DeskApiHandlers, ids: ReadonlyArray<MarkId>, caller:
   for (let page = 0; page < MARK_SCAN_MAX_PAGES; page += 1) {
     const { items, nextSeq } = await h.listMarks({ status: "all", since, limit: MARK_SCAN_PAGE }, caller);
     for (const mark of items) found.set(mark.id, mark);
-    if (ids.every((id) => found.has(id)) || items.length < MARK_SCAN_PAGE || nextSeq <= since) break;
+    if (ids.every((id) => found.has(id)) || items.length !== MARK_SCAN_PAGE) break;
     since = nextSeq;
   }
   return found;

@@ -334,7 +334,8 @@ describe("control/marks cardRev", () => {
     expect(await revOf({ ...onCard("a"), element })).toBe(4);
     expect(await revOf({ ...onCard("a"), element: { ...element, view: { rev: 2, props: {} } } })).toBe(2);
     expect(await revOf(onCard("gone"))).toBeUndefined();
-    expect(await revOf({ ...onCard("a"), cardId: null })).toBeUndefined();
+    const picked = { ...element, view: { rev: 2, props: {} } };
+    expect(await revOf({ ...onCard("a"), cardId: null, element: picked })).toBeUndefined();
   });
 
   it("keeps the version through note edits and moves, and restamps only a new pin", async () => {
