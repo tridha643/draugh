@@ -17,7 +17,7 @@ import { resizeSelection } from "../engine/resizeSelection";
 import { rotateSelection } from "../engine/rotateSelection";
 import { translateShape } from "../engine/translateSelection";
 import { isClosedShape } from "../engine/rigShapes";
-import { isWaypoint } from "../engine/rigHandles";
+import { isWaypoint, type EndpointHandle, type RigHandle } from "../engine/rigHandles";
 import { rotatedShapeBounds, inkShapeBounds } from "../engine/inkShapeBounds";
 import { resolveBoardInk, type CardAnchorLayout } from "../engine/anchoredInk";
 import { lockResizedHeights } from "../engine/sizing";
@@ -26,7 +26,7 @@ import { createSnapTargetIndex, SNAP_RADIUS_PX, type SnapHit, type SnapTargetInd
 import { isLineInk, snapLineEnds, type LineEnd, type LineInk } from "../engine/lineBindings";
 import { snapTargets, targetKey, type SnapTarget } from "../engine/snapTargets";
 import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
-import type { Board, Card, Frame, InkShape } from "../types";
+import type { Board, Card, Frame, InkShape, Mark } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { carriedKeys, withRig } from "./canvasHelpers";
 import {
@@ -38,6 +38,10 @@ import {
   type FollowPlan,
   type Gesture,
   type MoveSession,
+  type EdgeElements,
+  type PinnedShapeNote,
+  type RigPinnedNote,
+  inkElementsOf,
   type PendingMove,
   type RigDomBindings,
 } from "./gestureTypes";
@@ -83,6 +87,17 @@ export function noteBindingsFor(
   });
 }
 
+export function moveNoteDom(
+  journal: DomJournal,
+  binding: { readonly el: HTMLElement | null; readonly leaderEl: SVGPathElement | null },
+  note: NonNullable<Mark["note"]>,
+  box: Bounds,
+): void {
+  const anchor = noteAnchor(box, note);
+  if (binding.el) journal.style(binding.el, "transform", `translate3d(${anchor.x}px, ${anchor.y}px, 0)`);
+  if (binding.leaderEl) journal.attr(binding.leaderEl, "d", leaderPath(box, note));
+}
+
 export function flushNoteDom(
   journal: DomJournal,
   notes: readonly DragNoteBinding[],
@@ -91,12 +106,23 @@ export function flushNoteDom(
 ): void {
   for (const binding of notes) {
     if (!binding.mark.note) continue;
-    const box = binding.boundsAt(dx, dy);
-    const anchor = noteAnchor(box, binding.mark.note);
-    if (binding.el) {
-      journal.style(binding.el, "transform", `translate3d(${anchor.x}px, ${anchor.y}px, 0)`);
-    }
-    if (binding.leaderEl) journal.attr(binding.leaderEl, "d", leaderPath(box, binding.mark.note));
+    moveNoteDom(journal, binding, binding.mark.note, binding.boundsAt(dx, dy));
+  }
+}
+
+export function writeEdgePaths(
+  journal: DomJournal,
+  elements: EdgeElements,
+  paths: ReturnType<typeof edgePaths>,
+): void {
+  if (elements.shaftEl) {
+    journal.attr(elements.shaftEl, "d", paths.shaft);
+    if (paths.dash !== undefined) journal.attr(elements.shaftEl, "stroke-dasharray", String(paths.dash));
+  }
+  if (elements.arrowEl) journal.attr(elements.arrowEl, "d", paths.head);
+  if (elements.midEl) {
+    journal.attr(elements.midEl, "cx", String(paths.mid.x));
+    journal.attr(elements.midEl, "cy", String(paths.mid.y));
   }
 }
 
@@ -110,16 +136,11 @@ export function flushEdgeBindingsDom(
   if (bindings.length === 0) return;
   const headSize = 7 / zoom;
   for (const binding of bindings) {
-    const paths = edgePaths(resolveFrom(binding), resolveTo(binding), binding.edge, headSize);
-    if (binding.shaftEl) {
-      journal.attr(binding.shaftEl, "d", paths.shaft);
-      if (paths.dash !== undefined) journal.attr(binding.shaftEl, "stroke-dasharray", String(paths.dash));
-    }
-    if (binding.arrowEl) journal.attr(binding.arrowEl, "d", paths.head);
-    if (binding.midEl) {
-      journal.attr(binding.midEl, "cx", String(paths.mid.x));
-      journal.attr(binding.midEl, "cy", String(paths.mid.y));
-    }
+    writeEdgePaths(
+      journal,
+      binding,
+      edgePaths(resolveFrom(binding), resolveTo(binding), binding.edge, headSize),
+    );
   }
 }
 
@@ -256,6 +277,20 @@ export function createMoveSession(input: CreateMoveSessionInput): MoveSession | 
   };
 }
 
+function previewPinnedNotes(
+  journal: DomJournal,
+  pinnedNotes: readonly PinnedShapeNote[],
+  preview: readonly InkShape[],
+): void {
+  if (pinnedNotes.length === 0) return;
+  const previewById = new Map(preview.map((shape) => [shape.id, shape]));
+  for (const note of pinnedNotes) {
+    if (!note.mark.note) continue;
+    const shape = previewById.get(note.shapeId);
+    if (shape) moveNoteDom(journal, note, note.mark.note, inkShapeBounds(shape));
+  }
+}
+
 export function previewFollow(
   journal: DomJournal,
   plan: FollowPlan,
@@ -283,19 +318,7 @@ export function previewFollow(
     showSnap(snapped.hits);
   }
   activeInk?.setPreviewShapes(preview);
-  if (plan.pinnedNotes.length === 0) return;
-  const previewById = new Map(preview.map((shape) => [shape.id, shape]));
-  for (const note of plan.pinnedNotes) {
-    if (!note.mark.note) continue;
-    const shape = previewById.get(note.shapeId);
-    if (!shape) continue;
-    const box = inkShapeBounds(shape);
-    const anchor = noteAnchor(box, note.mark.note);
-    if (note.el) {
-      journal.style(note.el, "transform", `translate3d(${anchor.x}px, ${anchor.y}px, 0)`);
-    }
-    if (note.leaderEl) journal.attr(note.leaderEl, "d", leaderPath(box, note.mark.note));
-  }
+  previewPinnedNotes(journal, plan.pinnedNotes, preview);
 }
 
 export interface FlushDragDomContext {
@@ -343,6 +366,27 @@ export function flushDragDom(
   if (session.follow) previewFollow(journal, session.follow, dx, dy, camera.z, activeInk, showSnap);
 }
 
+function rigPinnedNotes(
+  worldEl: HTMLElement | null,
+  marks: readonly Mark[],
+  affectedIds: Partial<Record<RigPinnedNote["ref"]["kind"], ReadonlySet<string>>>,
+): RigPinnedNote[] {
+  const pinned: RigPinnedNote[] = [];
+  for (const mark of marks) {
+    if (!mark.note || mark.status === "resolved") continue;
+    const ref = markRef(mark);
+    if (!ref) continue;
+    if (!affectedIds[ref.kind]?.has(ref.id)) continue;
+    pinned.push({
+      mark,
+      ref,
+      el: queryNoteEl(worldEl, mark.id),
+      leaderEl: queryLeaderEl(worldEl, mark.id),
+    });
+  }
+  return pinned;
+}
+
 export function buildRigDomBindings(
   worldEl: HTMLElement | null,
   present: Board,
@@ -366,45 +410,69 @@ export function buildRigDomBindings(
     (shape): shape is LineInk => followerIds.has(shape.id) && isLineInk(shape),
   );
   const previewIds = new Set([...inkIds, ...followerIds]);
-  const hiddenInkEls: SVGElement[] = [];
-  for (const id of previewIds) {
-    const element = queryInkEl(worldEl, id);
-    if (element) hiddenInkEls.push(element);
-  }
+  const hiddenInkEls = inkElementsOf(worldEl, previewIds);
   const affectedEdgeIds = new Set(edgeBindings.map((binding) => binding.edge.id));
-  const pinnedNotes: RigDomBindings["pinnedNotes"][number][] = [];
-  for (const mark of present.marks) {
-    if (!mark.note || mark.status === "resolved") continue;
-    const ref = markRef(mark);
-    if (!ref) continue;
-    const isAffected =
-      (ref.kind === "card" && cardIds.has(ref.id)) ||
-      (ref.kind === "shape" && previewIds.has(ref.id)) ||
-      (ref.kind === "edge" && affectedEdgeIds.has(ref.id));
-    if (!isAffected) continue;
-    pinnedNotes.push({
-      mark,
-      ref,
-      el: queryNoteEl(worldEl, mark.id),
-      leaderEl: queryLeaderEl(worldEl, mark.id),
-    });
-  }
+  const pinnedNotes = rigPinnedNotes(worldEl, present.marks, {
+    card: cardIds,
+    shape: previewIds,
+    edge: affectedEdgeIds,
+  });
   return { targetIndex, cardEls, edgeBindings, followers, hiddenInkEls, pinnedNotes };
+}
+
+type DragLineEnd = (
+  line: LineInk,
+  end: LineEnd,
+  world: Point,
+  shiftKey: boolean,
+  targetIndex: SnapTargetIndex,
+) => LineInk;
+
+interface RigStep {
+  readonly next: Board;
+  readonly readout: RigReadout | null;
+}
+
+const isLineHandle = (handle: RigHandle): handle is EndpointHandle =>
+  handle === "start" || handle === "end" || handle === "mid" || isWaypoint(handle);
+
+function computeLineStep(
+  gesture: Extract<Gesture, { kind: "rig" }>,
+  handle: EndpointHandle,
+  world: Point,
+  shiftKey: boolean,
+  dragLineEnd: DragLineEnd,
+): RigStep | null {
+  const base = gesture.base;
+  const line = base.ink.find((shape) => gesture.inkIds.has(shape.id));
+  if (!line || !isLineInk(line)) return null;
+  const bends = handle === "mid" || isWaypoint(handle);
+  const moved = gesture.insertPoint
+    ? editWaypoint(line, handle, world, true)
+    : bends
+      ? moveEndpoint(line, handle, world, shiftKey)
+      : dragLineEnd(line, handle, world, shiftKey, gesture.dom.targetIndex);
+  const next: Board = {
+    ...base,
+    ink: base.ink.map((shape) => (shape.id === line.id ? moved : shape)),
+  };
+  const readout: RigReadout | null =
+    gesture.insertPoint || bends
+      ? null
+      : { kind: "angle", rad: Math.atan2(moved.y2 - moved.y1, moved.x2 - moved.x1) };
+  return { next, readout };
 }
 
 export function computeRigStep(
   gesture: Extract<Gesture, { kind: "rig" }>,
   world: Point,
   move: PendingMove,
-  dragLineEnd: (
-    line: LineInk,
-    end: LineEnd,
-    world: Point,
-    shiftKey: boolean,
-    targetIndex: SnapTargetIndex,
-  ) => LineInk,
-): { readonly next: Board; readonly readout: RigReadout | null } | null {
+  dragLineEnd: DragLineEnd,
+): RigStep | null {
   const base = gesture.base;
+  if (isLineHandle(gesture.handle)) {
+    return computeLineStep(gesture, gesture.handle, world, move.shiftKey, dragLineEnd);
+  }
   const selectionInput = {
     cards: base.cards,
     shapes: base.ink,
@@ -416,24 +484,6 @@ export function computeRigStep(
   if (gesture.handle === "rotate") {
     const rotated = rotateSelection({ ...selectionInput, shiftKey: move.shiftKey });
     return { next: withRig(base, rotated), readout: { kind: "angle", rad: rotated.angle } };
-  }
-  if (gesture.handle === "start" || gesture.handle === "end" || gesture.handle === "mid" || isWaypoint(gesture.handle)) {
-    const line = base.ink.find((shape) => gesture.inkIds.has(shape.id));
-    if (!line || !isLineInk(line)) return null;
-    const moved = gesture.insertPoint
-      ? editWaypoint(line, gesture.handle, world, true)
-      : gesture.handle === "mid" || isWaypoint(gesture.handle)
-        ? moveEndpoint(line, gesture.handle, world, move.shiftKey)
-        : dragLineEnd(line, gesture.handle, world, move.shiftKey, gesture.dom.targetIndex);
-    const next: Board = {
-      ...base,
-      ink: base.ink.map((shape) => (shape.id === line.id ? moved : shape)),
-    };
-    const readout: RigReadout | null =
-      gesture.insertPoint || gesture.handle === "mid" || isWaypoint(gesture.handle)
-        ? null
-        : { kind: "angle", rad: Math.atan2(moved.y2 - moved.y1, moved.x2 - moved.x1) };
-    return { next, readout };
   }
   const resized = resizeSelection({
     ...selectionInput,
@@ -485,6 +535,36 @@ export function computeRigFollowers(
   return followLinesWithOverrides(dom.followers, dom.targetIndex.byKey, overrides);
 }
 
+export function movedEdgeStart(binding: DragEdgeBinding, movedFrames: ReadonlyMap<string, Frame>): Frame {
+  return binding.fromMoved ? (movedFrames.get(binding.edge.from) ?? binding.fromBase) : binding.fromBase;
+}
+
+export function movedEdgeEnd(binding: DragEdgeBinding, movedFrames: ReadonlyMap<string, Frame>): Frame {
+  return binding.toMoved ? (movedFrames.get(binding.edge.to) ?? binding.toBase) : binding.toBase;
+}
+
+function rigNoteBox(
+  dom: RigDomBindings,
+  ref: RigPinnedNote["ref"],
+  movedCardFrames: ReadonlyMap<string, Frame>,
+  shapeById: ReadonlyMap<string, InkShape>,
+): Bounds | null {
+  if (ref.kind === "card") return movedCardFrames.get(ref.id) ?? null;
+  if (ref.kind === "shape") {
+    const shape = shapeById.get(ref.id);
+    return shape ? inkShapeBounds(shape) : null;
+  }
+  if (ref.kind !== "edge") return null;
+  const binding = dom.edgeBindings.find((candidate) => candidate.edge.id === ref.id);
+  if (!binding) return null;
+  const { mid } = edgeGeometry(
+    movedEdgeStart(binding, movedCardFrames),
+    movedEdgeEnd(binding, movedCardFrames),
+    binding.edge,
+  );
+  return { x: mid.x, y: mid.y, w: 0, h: 0 };
+}
+
 export function flushRigPinnedNotes(
   dom: RigDomBindings,
   movedCardFrames: ReadonlyMap<string, Frame>,
@@ -498,30 +578,7 @@ export function flushRigPinnedNotes(
   for (const shape of updatedFollowers) shapeById.set(shape.id, shape);
   for (const note of dom.pinnedNotes) {
     if (!note.mark.note) continue;
-    let box: Bounds | null = null;
-    if (note.ref.kind === "card") {
-      box = movedCardFrames.get(note.ref.id) ?? null;
-    } else if (note.ref.kind === "shape") {
-      const shape = shapeById.get(note.ref.id);
-      if (shape) box = inkShapeBounds(shape);
-    } else if (note.ref.kind === "edge") {
-      const edgeBinding = dom.edgeBindings.find((binding) => binding.edge.id === note.ref.id);
-      if (edgeBinding) {
-        const fromFrame = edgeBinding.fromMoved
-          ? (movedCardFrames.get(edgeBinding.edge.from) ?? edgeBinding.fromBase)
-          : edgeBinding.fromBase;
-        const toFrame = edgeBinding.toMoved
-          ? (movedCardFrames.get(edgeBinding.edge.to) ?? edgeBinding.toBase)
-          : edgeBinding.toBase;
-        const mid = edgeGeometry(fromFrame, toFrame, edgeBinding.edge).mid;
-        box = { x: mid.x, y: mid.y, w: 0, h: 0 };
-      }
-    }
-    if (!box) continue;
-    const anchor = noteAnchor(box, note.mark.note);
-    if (note.el) {
-      journal.style(note.el, "transform", `translate3d(${anchor.x}px, ${anchor.y}px, 0)`);
-    }
-    if (note.leaderEl) journal.attr(note.leaderEl, "d", leaderPath(box, note.mark.note));
+    const box = rigNoteBox(dom, note.ref, movedCardFrames, shapeById);
+    if (box) moveNoteDom(journal, note, note.mark.note, box);
   }
 }

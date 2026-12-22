@@ -22,7 +22,7 @@ import { fitToContent, isAutoFitKind } from "../engine/sizing";
 import { rebindMovedLines } from "../engine/lineBindings";
 import { SNAP_RADIUS_PX } from "../engine/snap";
 import { contentHeights, currentCardScrollTop, heightKey } from "../primitives/ArtifactCard";
-import type { Board, InkShape } from "../types";
+import type { Board, Card, InkShape } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import {
   carriedKeys,
@@ -37,6 +37,19 @@ import {
 } from "./canvasHelpers";
 import { materializeDraw, type Gesture, type GestureContext } from "./gestureTypes";
 
+function placeOnBoard(present: Board, shape: InkShape, hostCard: Card | null): InkShape {
+  if (!hostCard) {
+    const parentId = inkParent(present.frames, shape);
+    return parentId ? { ...shape, parentId } : shape;
+  }
+  if (!supportsSectionAnchor(hostCard)) return { ...shape, cardId: hostCard.id };
+  return {
+    ...shape,
+    cardId: hostCard.id,
+    sectionAnchor: buildDocumentAnchor(shape, hostCard.frame, currentCardScrollTop(hostCard.id)),
+  };
+}
+
 export function commitFinishedShape(ctx: GestureContext, shape: InkShape): void {
   const { state, camera, selection, activeInk, afterCreate, resolveAndPatchAnchor } = ctx;
   activeInk?.setDraft(null);
@@ -48,21 +61,7 @@ export function commitFinishedShape(ctx: GestureContext, shape: InkShape): void 
     y: bounds.y + bounds.h / 2,
   });
   const hostCard = hitCard && shapeLivesInsideCard(shape, hitCard.frame) ? hitCard : null;
-  const parentId = hostCard ? undefined : inkParent(present.frames, shape);
-  let placed: InkShape = parentId ? { ...shape, parentId } : shape;
-  if (hostCard) {
-    placed = supportsSectionAnchor(hostCard)
-      ? {
-          ...shape,
-          cardId: hostCard.id,
-          sectionAnchor: buildDocumentAnchor(
-            shape,
-            hostCard.frame,
-            currentCardScrollTop(hostCard.id),
-          ),
-        }
-      : { ...shape, cardId: hostCard.id };
-  }
+  const placed = placeOnBoard(present, shape, hostCard);
   state.commitBoard({ ...present, ink: [...present.ink, placed] });
   if (hostCard && supportsSectionAnchor(hostCard)) resolveAndPatchAnchor(placed, hostCard);
   if (afterCreate() && placed.kind !== "text") {
@@ -278,6 +277,17 @@ export function commitNoteMoveGesture(
   });
 }
 
+function commitTextEdit(ctx: GestureContext, editId: string, text: string): void {
+  const present = ctx.state.present();
+  const current = present.ink.find((shape) => shape.id === editId);
+  if (!current || current.kind !== "text" || isItemLocked(present.frames, current) || current.text === text) return;
+  const ink = text.trim()
+    ? present.ink.map((shape) => (shape.id === editId ? { ...current, text, richText: editRuns(current.richText, text) } : shape))
+    : present.ink.filter((shape) => shape.id !== editId);
+  if (!text.trim()) ctx.selection.setInkSelection(new Set());
+  ctx.state.commitBoard({ ...present, ink });
+}
+
 export function commitTextDraft(
   ctx: GestureContext,
   draft: TextDraft | null,
@@ -286,14 +296,7 @@ export function commitTextDraft(
   if (!draft || raw === null) return;
   const text = raw.trimEnd();
   if (draft.editId) {
-    const present = ctx.state.present();
-    const current = present.ink.find((shape) => shape.id === draft.editId);
-    if (!current || current.kind !== "text" || isItemLocked(present.frames, current) || current.text === text) return;
-    const ink = text.trim()
-      ? present.ink.map((shape) => (shape.id === draft.editId ? { ...current, text, richText: editRuns(current.richText, text) } : shape))
-      : present.ink.filter((shape) => shape.id !== draft.editId);
-    if (!text.trim()) ctx.selection.setInkSelection(new Set());
-    ctx.state.commitBoard({ ...present, ink });
+    commitTextEdit(ctx, draft.editId, text);
     return;
   }
   if (!text.trim()) return;
@@ -309,6 +312,38 @@ export function commitTextDraft(
   });
 }
 
+function fitTappedCard(
+  boardId: string,
+  present: Board,
+  selection: ReadonlySet<string>,
+  isDoubleTap: (key: string) => boolean,
+): Board | null {
+  const card = present.cards.find((candidate) => selection.has(candidate.id));
+  if (!card || !isAutoFitKind(card.kind) || !isDoubleTap(`fit:${card.id}`)) return null;
+  return {
+    ...present,
+    cards: present.cards.map((candidate) =>
+      candidate.id === card.id
+        ? fitToContent(candidate, contentHeights.get(heightKey(boardId, card.id)), present)
+        : candidate,
+    ),
+  };
+}
+
+function straightenTappedLine(
+  handle: "mid" | `waypoint-${number}`,
+  present: Board,
+  inkSelection: ReadonlySet<string>,
+  isDoubleTap: (key: string) => boolean,
+): Board | null {
+  const loneShape = present.ink.find((shape) => inkSelection.has(shape.id));
+  if (!loneShape || !isLineShape(loneShape) || !isDoubleTap(`${handle}:${loneShape.id}`)) return null;
+  const next = handle === "mid"
+    ? setLineRouting(loneShape, "straight")
+    : editWaypoint(loneShape, handle, null);
+  return { ...present, ink: present.ink.map((shape) => shape === loneShape ? next : shape) };
+}
+
 export function tryDoubleTapRigHandle(
   boardId: string,
   handle: RigHandle,
@@ -318,29 +353,13 @@ export function tryDoubleTapRigHandle(
   isDoubleTap: (key: string) => boolean,
   commitBoard: (board: Board) => void,
 ): boolean {
+  let next: Board | null = null;
   if ((handle === "s" || handle === "n") && selection.size === 1 && inkSelection.size === 0) {
-    const card = present.cards.find((candidate) => selection.has(candidate.id));
-    if (card && isAutoFitKind(card.kind) && isDoubleTap(`fit:${card.id}`)) {
-      commitBoard({
-        ...present,
-        cards: present.cards.map((candidate) =>
-          candidate.id === card.id
-            ? fitToContent(candidate, contentHeights.get(heightKey(boardId, card.id)), present)
-            : candidate,
-        ),
-      });
-      return true;
-    }
+    next = fitTappedCard(boardId, present, selection, isDoubleTap);
+  } else if ((handle === "mid" || isWaypoint(handle)) && inkSelection.size === 1 && selection.size === 0) {
+    next = straightenTappedLine(handle, present, inkSelection, isDoubleTap);
   }
-  if ((handle === "mid" || isWaypoint(handle)) && inkSelection.size === 1 && selection.size === 0) {
-    const loneShape = present.ink.find((shape) => inkSelection.has(shape.id));
-    if (loneShape && isLineShape(loneShape) && isDoubleTap(`${handle}:${loneShape.id}`)) {
-      const next = handle === "mid"
-        ? setLineRouting(loneShape, "straight")
-        : editWaypoint(loneShape, handle, null);
-      commitBoard({ ...present, ink: present.ink.map((shape) => shape === loneShape ? next : shape) });
-      return true;
-    }
-  }
-  return false;
+  if (!next) return false;
+  commitBoard(next);
+  return true;
 }

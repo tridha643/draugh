@@ -75,15 +75,18 @@ export interface DragNoteBinding {
   readonly boundsAt: (dx: number, dy: number) => Bounds;
 }
 
-export interface DragEdgeBinding {
+export interface EdgeElements {
+  readonly shaftEl: SVGPathElement | null;
+  readonly arrowEl: SVGPathElement | null;
+  readonly midEl: SVGCircleElement | null;
+}
+
+export interface DragEdgeBinding extends EdgeElements {
   readonly edge: Edge;
   readonly fromMoved: boolean;
   readonly toMoved: boolean;
   readonly fromBase: Frame;
   readonly toBase: Frame;
-  readonly shaftEl: SVGPathElement | null;
-  readonly arrowEl: SVGPathElement | null;
-  readonly midEl: SVGCircleElement | null;
 }
 
 export interface PinnedShapeNote {
@@ -320,6 +323,31 @@ export function materializeDraw(
   );
 }
 
+export function edgeElementsOf(groupEl: SVGGElement | null): EdgeElements {
+  return {
+    shaftEl: groupEl?.querySelector<SVGPathElement>("path[data-edge-shaft]") ?? null,
+    arrowEl: groupEl?.querySelector<SVGPathElement>("path[data-edge-arrow]") ?? null,
+    midEl: groupEl?.querySelector<SVGCircleElement>("circle[data-edge-mid]") ?? null,
+  };
+}
+
+function bindMovedEdge(
+  world: HTMLElement,
+  edge: Edge,
+  movingCardIds: ReadonlySet<string>,
+  frameMap: ReadonlyMap<string, Frame>,
+): DragEdgeBinding | null {
+  const fromMoved = movingCardIds.has(edge.from);
+  const toMoved = movingCardIds.has(edge.to);
+  if (!fromMoved && !toMoved) return null;
+  const fromBase = frameMap.get(edge.from);
+  const toBase = frameMap.get(edge.to);
+  if (!fromBase || !toBase) return null;
+  const groupEl = world.querySelector<SVGGElement>(`g[data-edge-id="${CSS.escape(edge.id)}"]`);
+  if (!groupEl) return null;
+  return { edge, fromMoved, toMoved, fromBase, toBase, ...edgeElementsOf(groupEl) };
+}
+
 export function collectEdgeBindings(
   world: HTMLElement | null,
   edges: readonly Edge[],
@@ -327,28 +355,36 @@ export function collectEdgeBindings(
   frameMap: ReadonlyMap<string, Frame>,
 ): DragEdgeBinding[] {
   if (!world || movingCardIds.size === 0) return [];
-  const bindings: DragEdgeBinding[] = [];
-  for (const edge of edges) {
-    const fromMoved = movingCardIds.has(edge.from);
-    const toMoved = movingCardIds.has(edge.to);
-    if (!fromMoved && !toMoved) continue;
-    const fromBase = frameMap.get(edge.from);
-    const toBase = frameMap.get(edge.to);
-    if (!fromBase || !toBase) continue;
-    const groupEl = world.querySelector<SVGGElement>(`g[data-edge-id="${CSS.escape(edge.id)}"]`);
-    if (!groupEl) continue;
-    bindings.push({
-      edge,
-      fromMoved,
-      toMoved,
-      fromBase,
-      toBase,
-      shaftEl: groupEl.querySelector<SVGPathElement>("path[data-edge-shaft]"),
-      arrowEl: groupEl.querySelector<SVGPathElement>("path[data-edge-arrow]"),
-      midEl: groupEl.querySelector<SVGCircleElement>("circle[data-edge-mid]"),
+  return edges.flatMap((edge) => bindMovedEdge(world, edge, movingCardIds, frameMap) ?? []);
+}
+
+export function inkElementsOf(world: HTMLElement | null, ids: Iterable<string>): SVGElement[] {
+  const elements: SVGElement[] = [];
+  for (const id of ids) {
+    const element = world?.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
+    if (element) elements.push(element);
+  }
+  return elements;
+}
+
+function pinnedShapeNotes(
+  world: HTMLElement | null,
+  marks: readonly Mark[],
+  shapeIds: ReadonlySet<string>,
+): PinnedShapeNote[] {
+  const pinned: PinnedShapeNote[] = [];
+  for (const mark of marks) {
+    if (!mark.note || mark.status === "resolved") continue;
+    const ref = markRef(mark);
+    if (!ref || ref.kind !== "shape" || !shapeIds.has(ref.id)) continue;
+    pinned.push({
+      shapeId: ref.id,
+      mark,
+      el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(mark.id)}"]`) ?? null,
+      leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(mark.id)}"]`) ?? null,
     });
   }
-  return bindings;
+  return pinned;
 }
 
 export function planFollow(
@@ -360,11 +396,7 @@ export function planFollow(
 ): FollowPlan | null {
   const followerIds = new Set(boundFollowers(base.ink, carried, skip));
   const loneLine =
-    loneLineId === null
-      ? null
-      : ((base.ink.find((shape) => shape.id === loneLineId && isLineInk(shape)) as
-          | LineInk
-          | undefined) ?? null);
+    base.ink.find((shape): shape is LineInk => shape.id === loneLineId && isLineInk(shape)) ?? null;
   if (loneLine === null && followerIds.size === 0) return null;
 
   const followers = base.ink.filter(
@@ -373,33 +405,12 @@ export function planFollow(
   const hiddenIds = new Set(followerIds);
   if (loneLine) hiddenIds.add(loneLine.id);
 
-  const hiddenEls: SVGElement[] = [];
-  if (world) {
-    for (const id of hiddenIds) {
-      const element = world.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
-      if (element) hiddenEls.push(element);
-    }
-  }
-
-  const pinnedNotes: PinnedShapeNote[] = [];
-  for (const mark of base.marks) {
-    if (!mark.note || mark.status === "resolved") continue;
-    const ref = markRef(mark);
-    if (!ref || ref.kind !== "shape" || !hiddenIds.has(ref.id)) continue;
-    pinnedNotes.push({
-      shapeId: ref.id,
-      mark,
-      el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(mark.id)}"]`) ?? null,
-      leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(mark.id)}"]`) ?? null,
-    });
-  }
-
   return {
     targetIndex: createSnapTargetIndex(snapTargets(base)),
     carried,
     followers,
     loneLine,
-    hiddenEls,
-    pinnedNotes,
+    hiddenEls: inkElementsOf(world, hiddenIds),
+    pinnedNotes: pinnedShapeNotes(world, base.marks, hiddenIds),
   };
 }

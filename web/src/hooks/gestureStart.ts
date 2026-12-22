@@ -5,9 +5,9 @@ import { edgeAt } from "../engine/edgeGeometry";
 import { frameEdgeAt } from "../engine/canvasFrames";
 import { findTopInkAt } from "../engine/inkHitTest";
 import { selectionBounds } from "../engine/inkShapeBounds";
-import { createSnapTargetIndex, findSnapIndexed, SNAP_RADIUS_PX } from "../engine/snap";
+import { createSnapTargetIndex, findSnapIndexed, SNAP_RADIUS_PX, type SnapHit } from "../engine/snap";
 import { snapTargets } from "../engine/snapTargets";
-import type { InkShape } from "../types";
+import type { InkShape, RoughKind, Tool } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import {
   EDGE_HIT_PX,
@@ -25,7 +25,7 @@ import {
   type SelectionSnapshot,
 } from "./canvasHelpers";
 import { queryEdgeGroupEl } from "./gestureDom";
-import { materializeDraw, type Gesture, type GestureContext } from "./gestureTypes";
+import { edgeElementsOf, materializeDraw, type Gesture, type GestureContext } from "./gestureTypes";
 
 function beginMove(
   ctx: GestureContext,
@@ -84,10 +84,14 @@ function startFrameDrag(
   });
 }
 
+function straightenEdge(ctx: GestureContext, id: string): void {
+  const next = patchEdge(ctx.state.present(), id, { bend: undefined });
+  if (next) ctx.selection.commitEdge(next, id);
+}
+
 function startEdgeBend(ctx: GestureContext, id: string): void {
   if (ctx.isDoubleTap(`edge-mid:${id}`)) {
-    const next = patchEdge(ctx.state.present(), id, { bend: undefined });
-    if (next) ctx.selection.commitEdge(next, id);
+    straightenEdge(ctx, id);
     return;
   }
   const base = ctx.state.present();
@@ -95,16 +99,13 @@ function startEdgeBend(ctx: GestureContext, id: string): void {
   const from = edge && ctx.frames.get(edge.from);
   const to = edge && ctx.frames.get(edge.to);
   if (!edge || !from || !to) return;
-  const groupEl = queryEdgeGroupEl(ctx.worldEl, id);
   ctx.beginGesture({
     kind: "edge-bend",
     id,
     edge,
     from,
     to,
-    shaftEl: groupEl?.querySelector<SVGPathElement>("path[data-edge-shaft]") ?? null,
-    arrowEl: groupEl?.querySelector<SVGPathElement>("path[data-edge-arrow]") ?? null,
-    midEl: groupEl?.querySelector<SVGCircleElement>("circle[data-edge-mid]") ?? null,
+    ...edgeElementsOf(queryEdgeGroupEl(ctx.worldEl, id)),
     patch: null,
   });
 }
@@ -262,14 +263,25 @@ export function startSelectGesture(
   });
 }
 
+const canFillShape = (kind: RoughKind | undefined): boolean =>
+  kind === "rect" || kind === "ellipse" || kind === "diamond";
+
+const connectableCard = (kind: RoughKind | undefined, hit: SnapHit | null): string | null =>
+  kind === "arrow" && hit?.target.kind === "card" ? hit.target.id : null;
+
+const strokeWidth = (tool: Tool): number => (tool === "highlighter" ? 18 : PEN_PX);
+
+const snapsEnds = (kind: RoughKind | undefined): boolean => kind === "line" || kind === "arrow";
+
 export function startDrawGesture(
   ctx: GestureContext,
   event: ReactPointerEvent,
   world: Point,
 ): void {
   const roughKind = SHAPE_TOOLS[ctx.tool];
-  const isLinear = roughKind === "line" || roughKind === "arrow";
-  const targetIndex = isLinear ? createSnapTargetIndex(snapTargets(ctx.state.present())) : null;
+  const targetIndex = snapsEnds(roughKind)
+    ? createSnapTargetIndex(snapTargets(ctx.state.present()))
+    : null;
   const startHit = targetIndex
     ? findSnapIndexed(world, targetIndex, SNAP_RADIUS_PX / ctx.camera.z)
     : null;
@@ -282,18 +294,14 @@ export function startDrawGesture(
     drawKind: roughKind ?? "stroke",
     recognize: ctx.tool === "autoshape",
     highlighter: ctx.tool === "highlighter",
-    size: (ctx.tool === "highlighter" ? 18 : PEN_PX) / ctx.camera.z,
+    size: strokeWidth(ctx.tool) / ctx.camera.z,
     points: roughKind ? [] : [[world.x, world.y, pressure]],
     x1: start.x,
     y1: start.y,
     x2: start.x,
     y2: start.y,
-    fill: Boolean(
-      roughKind &&
-        event.altKey &&
-        (roughKind === "rect" || roughKind === "ellipse" || roughKind === "diamond"),
-    ),
-    fromCard: roughKind === "arrow" && startHit?.target.kind === "card" ? startHit.target.id : null,
+    fill: event.altKey && canFillShape(roughKind),
+    fromCard: connectableCard(roughKind, startHit),
     targetIndex,
     startHit,
     endHit: null,

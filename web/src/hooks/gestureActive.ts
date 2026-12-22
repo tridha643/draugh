@@ -1,7 +1,7 @@
 import { frameDescendants, editableInk, parentState } from "../engine/structure";
 import { edgeBendAt } from "../engine/edgeGeometry";
 import { edgePaths } from "../engine/edgePaths";
-import { withoutCarried } from "../engine/gesture";
+import { withoutCarried, type DomJournal } from "../engine/gesture";
 import { eraseAt } from "../engine/eraseInk";
 import { itemsInFrame } from "../engine/canvasFrames";
 import { normalizeRect } from "../engine/planeGeometry";
@@ -13,7 +13,7 @@ import { selectInMarquee } from "../engine/areaSelection";
 import { findSnapIndexed, SNAP_RADIUS_PX, type SnapHit, type SnapTargetIndex } from "../engine/snap";
 import { lineEnd, otherEndKey, placeEndpoint, type LineEnd, type LineInk } from "../engine/lineBindings";
 import { targetKey } from "../engine/snapTargets";
-import type { Card, Frame } from "../types";
+import type { Board, Card, Frame } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import {
   carriedKeys,
@@ -33,70 +33,81 @@ import {
   flushRigPinnedNotes,
   noteBindingsFor,
   previewFollow,
+  movedEdgeEnd,
+  movedEdgeStart,
   queryFrameEl,
-  queryInkEl,
+  writeEdgePaths,
 } from "./gestureDom";
 import {
   materializeDraw,
+  inkElementsOf,
   planFollow,
   type Gesture,
   type GestureContext,
   type PendingMove,
 } from "./gestureTypes";
 
+type FrameMove = Extract<Gesture, { kind: "frame-move" }>;
+
+function frameElementsOf(
+  worldEl: HTMLElement | null,
+  frames: Board["frames"],
+  moving: ReadonlySet<string>,
+): FrameMove["frameEls"] {
+  return frames.flatMap((frame) => {
+    const el = moving.has(frame.id) ? queryFrameEl(worldEl, frame.id) : null;
+    if (!el) return [];
+    const clip = worldEl?.querySelector<SVGRectElement>(`[data-frame-clip="${CSS.escape(frame.id)}"]`) ?? null;
+    return [{ el, base: frame, clip }];
+  });
+}
+
+function liftFrame(ctx: GestureContext, gesture: FrameMove): void {
+  const { state, worldEl, journal, anchorLayouts } = ctx;
+  gesture.moved = true;
+  ctx.markDragging();
+  const moving = frameDescendants(gesture.base.frames, gesture.id);
+  const inside = itemsInFrame(gesture.base, gesture.frameBase, moving);
+  const cardIds = new Set(inside.cards);
+  gesture.session =
+    cardIds.size > 0
+      ? createMoveSession({
+          world: worldEl,
+          journal,
+          present: state.present(),
+          anchorLayouts,
+          cardIds,
+          follow: false,
+        })
+      : null;
+  const baseBoard = gesture.session?.base ?? gesture.base;
+  gesture.follow = planFollow(
+    worldEl,
+    baseBoard,
+    carriedKeys(cardIds, inside.ink, moving),
+    new Set(inside.ink),
+    null,
+  );
+  gesture.frameEls = frameElementsOf(worldEl, gesture.base.frames, moving);
+  gesture.inkEls = withoutCarried(inkElementsOf(worldEl, inside.ink), gesture.session?.ink ?? []);
+  gesture.notes = noteBindingsFor(worldEl, baseBoard, {
+    cards: new Set(),
+    ink: new Set(inside.ink),
+    frames: moving,
+  });
+  state.draggingRef.current = cardIds;
+}
+
 export function applyFrameMove(
   ctx: GestureContext,
-  gesture: Extract<Gesture, { kind: "frame-move" }>,
+  gesture: FrameMove,
   world: Point,
 ): void {
-  const { state, camera, worldEl, journal, anchorLayouts, activeInk, rig, selectionOverlay, showSnap, markDragging } =
-    ctx;
+  const { camera, journal, activeInk, rig, selectionOverlay, showSnap } = ctx;
   const dx = world.x - gesture.origin.x;
   const dy = world.y - gesture.origin.y;
   if (!gesture.moved && Math.hypot(dx, dy) * camera.z < DRAG_SLOP_PX) return;
-  if (!gesture.moved) {
-    gesture.moved = true;
-    markDragging();
-    const moving = frameDescendants(gesture.base.frames, gesture.id);
-    const inside = itemsInFrame(gesture.base, gesture.frameBase, moving);
-    const cardIds = new Set(inside.cards);
-    gesture.session =
-      cardIds.size > 0
-        ? createMoveSession({
-            world: worldEl,
-            journal,
-            present: state.present(),
-            anchorLayouts,
-            cardIds,
-            follow: false,
-          })
-        : null;
-    const baseBoard = gesture.session?.base ?? gesture.base;
-    gesture.follow = planFollow(
-      worldEl,
-      baseBoard,
-      carriedKeys(cardIds, inside.ink, moving),
-      new Set(inside.ink),
-      null,
-    );
-    for (const frame of gesture.base.frames) {
-      if (!moving.has(frame.id)) continue;
-      const el = queryFrameEl(worldEl, frame.id);
-      const clip = worldEl?.querySelector<SVGRectElement>(`[data-frame-clip="${CSS.escape(frame.id)}"]`) ?? null;
-      if (el) gesture.frameEls.push({ el, base: frame, clip });
-    }
-    const inkEls = inside.ink.flatMap((id) => {
-      const element = queryInkEl(worldEl, id);
-      return element ? [element] : [];
-    });
-    gesture.inkEls = withoutCarried(inkEls, gesture.session?.ink ?? []);
-    gesture.notes = noteBindingsFor(worldEl, baseBoard, {
-      cards: new Set(),
-      ink: new Set(inside.ink),
-      frames: moving,
-    });
-    state.draggingRef.current = cardIds;
-  }
+  if (!gesture.moved) liftFrame(ctx, gesture);
   gesture.dx = dx;
   gesture.dy = dy;
   flushNoteDom(journal, gesture.notes, dx, dy);
@@ -137,15 +148,14 @@ export function applyEdgeBend(
     { ...gesture.edge, ...patch },
     7 / ctx.camera.z,
   );
-  if (gesture.shaftEl) {
-    ctx.journal.attr(gesture.shaftEl, "d", paths.shaft);
-    if (paths.dash !== undefined) ctx.journal.attr(gesture.shaftEl, "stroke-dasharray", String(paths.dash));
-  }
-  if (gesture.arrowEl) ctx.journal.attr(gesture.arrowEl, "d", paths.head);
-  if (gesture.midEl) {
-    ctx.journal.attr(gesture.midEl, "cx", String(paths.mid.x));
-    ctx.journal.attr(gesture.midEl, "cy", String(paths.mid.y));
-  }
+  writeEdgePaths(ctx.journal, gesture, paths);
+}
+
+function placeRigCard(journal: DomJournal, element: HTMLElement | undefined, frame: Frame): void {
+  if (!element) return;
+  journal.style(element, "transform", `translate3d(${frame.x}px, ${frame.y}px, 0)`);
+  journal.style(element, "width", `${frame.w}px`);
+  journal.style(element, "height", `${frame.h}px`);
 }
 
 export function applyRigFrame(
@@ -184,12 +194,7 @@ export function applyRigFrame(
     if (!gesture.cardIds.has(card.id)) continue;
     nextSelectedCards.push(card);
     movedCardFrames.set(card.id, card.frame);
-    const element = gesture.dom.cardEls.get(card.id);
-    if (element) {
-      ctx.journal.style(element, "transform", `translate3d(${card.frame.x}px, ${card.frame.y}px, 0)`);
-      ctx.journal.style(element, "width", `${card.frame.w}px`);
-      ctx.journal.style(element, "height", `${card.frame.h}px`);
-    }
+    placeRigCard(ctx.journal, gesture.dom.cardEls.get(card.id), card.frame);
   }
 
   const nextSelectedShapes = next.ink.filter((shape) => gesture.inkIds.has(shape.id));
@@ -199,12 +204,8 @@ export function applyRigFrame(
     ctx.journal,
     gesture.dom.edgeBindings,
     ctx.camera.z,
-    (binding) =>
-      binding.fromMoved
-        ? (movedCardFrames.get(binding.edge.from) ?? binding.fromBase)
-        : binding.fromBase,
-    (binding) =>
-      binding.toMoved ? (movedCardFrames.get(binding.edge.to) ?? binding.toBase) : binding.toBase,
+    (binding) => movedEdgeStart(binding, movedCardFrames),
+    (binding) => movedEdgeEnd(binding, movedCardFrames),
   );
 
   if (gesture.dom.hiddenInkEls.length > 0) {
