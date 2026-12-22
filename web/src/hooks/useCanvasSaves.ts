@@ -103,3 +103,5 @@ export function useCanvasSaves(client: DeskClient, rereadBoard: () => void) {
     [flushCanvas, keepLocalCanvas, rereadMissedCanvas, scheduleCanvas],
   );
 }
+
+export type CanvasSaves = ReturnType<typeof useCanvasSaves>;

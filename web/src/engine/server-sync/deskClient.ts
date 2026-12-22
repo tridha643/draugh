@@ -4,7 +4,7 @@ import type { CardKind, Palette } from "../../../../src/domain/board-values";
 import type { Bounds } from "../../../../src/domain/geo";
 import { DEFAULT_BOARD_SLUG } from "../../../../src/domain/identifiers";
 import type { BoardSnapshot } from "../activity";
-import { FALLBACK_BOARD } from "../fallbackBoard";
+import { loadSampleBoard } from "../sampleBoard";
 import type { RegionMark } from "../generate";
 import { updateProps, type CardProps, type PropValues } from "../cardProps";
 import { isObj } from "../loose";
@@ -69,7 +69,7 @@ export class DeskClient {
       return { board, palette, live: true, readonly: this.readonly };
     } catch (error) {
       this.#denied = error instanceof DeniedError;
-      return { board: FALLBACK_BOARD, palette: null, live: false, readonly: this.readonly };
+      return { board: await loadSampleBoard(), palette: null, live: false, readonly: this.readonly };
     }
   }
 

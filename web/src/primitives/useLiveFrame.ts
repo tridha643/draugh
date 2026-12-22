@@ -4,7 +4,7 @@ import { isTrustedBridgeEvent } from "../engine/frameTrust";
 import { parseBridgeMessage, runBridgeMessage, type BridgeMessage, type PickedElement } from "../engine/bridge";
 import type { AnchorRect } from "../engine/elementCaps";
 import { cardSandboxOrigin, sandboxUrl } from "../engine/server-sync/cardUrls";
-import { withPalette } from "../engine/fallbackBoard";
+import { withPalette } from "../engine/srcdocPalette";
 import type { Card } from "../types";
 import type { Palette } from "../../../src/domain/board-values";
 import {
