@@ -4,7 +4,7 @@ import { primitiveFrames, primitiveToInk } from "./agentCanvas";
 import { edgeAt } from "./bindings";
 import { cardAt, containsPoint, frameEdgeAt, hitTestShape } from "./interaction";
 import type { TargetBoard } from "./notes";
-import { isClosedShape, shapeBounds } from "./rigging";
+import { isClosedShape, inkShapeBounds } from "./riggingGeometry";
 
 /** Topmost shape whose stroke (or fill) passes within `tolerance` of `p`. */
 const shapeOnStroke = (ink: readonly InkShape[], p: Point, tolerance: number): InkShape | undefined =>
@@ -12,7 +12,7 @@ const shapeOnStroke = (ink: readonly InkShape[], p: Point, tolerance: number): I
 
 /** Topmost closed shape or text whose bounds hold `p`, even when it is unfilled. */
 const shapeAround = (ink: readonly InkShape[], p: Point): InkShape | undefined =>
-  ink.findLast((sh) => (sh.kind === "text" || isClosedShape(sh)) && containsPoint(shapeBounds(sh), p));
+  ink.findLast((sh) => (sh.kind === "text" || isClosedShape(sh)) && containsPoint(inkShapeBounds(sh), p));
 
 /** `outer` holds all of `inner`. */
 const encloses = (outer: Bounds, inner: Bounds): boolean =>
@@ -42,7 +42,7 @@ function primitiveHit(p: AgentPrimitive, at: Point, tolerance: number): boolean 
 function frameAt(frames: readonly CanvasFrame[], board: Pick<TargetBoard, "cards" | "ink">, p: Point, tolerance: number): string | null {
   const edge = frameEdgeAt(frames, p, tolerance);
   if (edge !== null) return edge;
-  const empty = (f: CanvasFrame): boolean => !board.cards.some((c) => encloses(f, c.frame)) && !board.ink.some((sh) => encloses(f, shapeBounds(sh)));
+  const empty = (f: CanvasFrame): boolean => !board.cards.some((c) => encloses(f, c.frame)) && !board.ink.some((sh) => encloses(f, inkShapeBounds(sh)));
   return frames.findLast((f) => containsPoint(f, p) && empty(f))?.id ?? null;
 }
 

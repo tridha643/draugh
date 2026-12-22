@@ -3,7 +3,8 @@ import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type Re
 import { DEFAULT_BOARD_SLUG, DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
 import { isEditableTarget, MOD_KEY } from "../hooks/canvasHelpers";
 import { isNewBoardKey, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
-import { Icon, type IconName } from "./icons";
+import { Icon } from "./icons";
+import type { IconName } from "../engine/iconPaths";
 import { usePresence, useSwipeDismiss } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
 

@@ -2,7 +2,7 @@ import { AUTOFIT_HYSTERESIS_PX, CARD_SIZE_POLICY, clampAutoHeight } from "../../
 import type { Board, Card } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 import type { CardKind, HeightMode } from "../../../src/domain/board-values";
-import { rotatedShapeBounds, type RigHandle } from "./rigging";
+import { rotatedShapeBounds, type RigHandle } from "./riggingGeometry";
 import { primitiveBounds } from "./notes";
 
 /** A settled auto-fit height reaches the server this long after the last change. */

@@ -3,13 +3,14 @@ import { edgeBendAt, edgePaths } from "../engine/bindings";
 import { withoutCarried } from "../engine/gesture";
 import {
   eraseAt,
-  frameContents,
+  itemsInFrame,
   normalizeRect,
   snapMoveIndexed,
   SNAP_THRESHOLD_PX,
 } from "../engine/interaction";
 import { notesInRect, openNoteBoxes } from "../engine/notes";
-import { moveEndpoint, rotatedShapeBounds, selectInMarquee } from "../engine/rigging";
+import { moveEndpoint } from "../engine/rigging";
+import { rotatedShapeBounds, selectInMarquee } from "../engine/riggingGeometry";
 import {
   findSnapIndexed,
   lineEnd,
@@ -67,7 +68,7 @@ export function applyFrameMove(
     gesture.moved = true;
     markDragging();
     const moving = frameDescendants(gesture.base.frames, gesture.id);
-    const inside = frameContents(gesture.base, gesture.frameBase, moving);
+    const inside = itemsInFrame(gesture.base, gesture.frameBase, moving);
     const cardIds = new Set(inside.cards);
     gesture.session =
       cardIds.size > 0

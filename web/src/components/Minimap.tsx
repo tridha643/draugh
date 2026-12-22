@@ -1,6 +1,6 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import { type Camera, type Viewport, unionBounds } from "../engine/camera";
-import { shapeBounds } from "../engine/rigging";
+import { type Camera, type Viewport, unionBoundsOrNull } from "../engine/camera";
+import { inkShapeBounds } from "../engine/riggingGeometry";
 import {
   boundsToMinimap,
   clampViewRect,
@@ -116,9 +116,9 @@ export const Minimap = memo(
         }) : [],
       [open, targets, marks],
     );
-    const inkBounds = useMemo(() => open ? ink.map((shape) => ({ shape, bounds: shapeBounds(shape) })) : [], [open, ink]);
+    const inkBounds = useMemo(() => open ? ink.map((shape) => ({ shape, bounds: inkShapeBounds(shape) })) : [], [open, ink]);
     const content = useMemo(
-      () => open ? unionBounds([...cards.map((c) => c.frame), ...frames, ...inkBounds.map((i) => i.bounds), ...dots.map((d) => ({ x: d.x, y: d.y, w: 1, h: 1 }))]) : null,
+      () => open ? unionBoundsOrNull([...cards.map((c) => c.frame), ...frames, ...inkBounds.map((i) => i.bounds), ...dots.map((d) => ({ x: d.x, y: d.y, w: 1, h: 1 }))]) : null,
       [open, cards, dots, frames, inkBounds],
     );
     // The camera only matters for an empty board; with content the transform is camera-independent.

@@ -119,7 +119,7 @@ const negotiateVersion = (params: unknown): string => {
   return requested !== undefined && INIT_RESULTS.has(requested) ? requested : MCP_PROTOCOL_VERSION;
 };
 
-export const ok = (id: JsonRpcId, result: McpResult): JsonRpcResponse => ({ jsonrpc: "2.0", id, result });
+export const rpcResult = (id: JsonRpcId, result: McpResult): JsonRpcResponse => ({ jsonrpc: "2.0", id, result });
 
 export const rpcError = (id: JsonRpcId, code: number, message: string): JsonRpcResponse => ({
   jsonrpc: "2.0",
@@ -128,7 +128,7 @@ export const rpcError = (id: JsonRpcId, code: number, message: string): JsonRpcR
 });
 
 const fromOutcome = (id: JsonRpcId, outcome: EventsOutcome): JsonRpcResponse =>
-  "result" in outcome ? ok(id, outcome.result) : { jsonrpc: "2.0", id, error: outcome.error };
+  "result" in outcome ? rpcResult(id, outcome.result) : { jsonrpc: "2.0", id, error: outcome.error };
 
 const wrapOkJson = (id: JsonRpcId, resultJson: string): string =>
   id === undefined

@@ -9,7 +9,7 @@ import { primitiveFrames } from "../engine/agentCanvas";
 import {
   criticallyDampedGlide,
   GLIDE_OMEGA_AUTO,
-  unionBounds,
+  unionBoundsOrNull,
 } from "../engine/camera";
 import { floatCanvas } from "../engine/floatingCanvas";
 import { DRAWER_MAX_PX } from "../engine/workspace";
@@ -167,7 +167,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
           return target ? { ...card, frame: { ...card.frame, x: target.x, y: target.y } } : card;
         });
         boardState.commitBoard({ ...latest, cards: nextCards });
-        const bounds = unionBounds(nextCards.map((card) => card.frame));
+        const bounds = unionBoundsOrNull(nextCards.map((card) => card.frame));
         if (bounds) camera.glideToBounds(bounds, 80, GLIDE_OMEGA_AUTO);
         showToast("Tidied into tree");
       };
@@ -441,7 +441,7 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
       const cards = stateRef.current.present().cards;
       const hits = filterCardIds(cards, nextQuery);
       if (!hits || hits.size === 0) return;
-      const bounds = unionBounds(cards.filter((card) => hits.has(card.id)).map((card) => card.frame));
+      const bounds = unionBoundsOrNull(cards.filter((card) => hits.has(card.id)).map((card) => card.frame));
       if (bounds) camera.glideToBounds(bounds, 72, GLIDE_OMEGA_AUTO);
     },
     [camera, setSearchQuery, stateRef],

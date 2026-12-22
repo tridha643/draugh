@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsrs --noEmit",
     "imports": "depcruise --output-type err-long src vite.config.ts vite.embed.config.ts",
-    "complexity": "fallow health --complexity --baseline-mode identity",
+    "complexity": "gate() { fallow health --complexity --baseline-mode identity \"$@\" || { echo 'Simplify the function that failed. If you moved or renamed one listed in complexity-baseline.json, simplify it now; the baseline may only shrink, so do not add entries.' >&2; return 1; }; }; gate",
     "test": "vitest run"
   },
   "dependencies": {

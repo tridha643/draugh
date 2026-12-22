@@ -5,7 +5,7 @@ import {
   createSnapTargetIndex,
   findSnap,
   findSnapIndexed,
-  followBindings,
+  followInkBindings,
   followLinesShifted,
   placeEndpoint,
   portPoint,
@@ -200,8 +200,8 @@ describe("live bindings", () => {
 
   it("previews followers against shifted targets and leaves skipped ink alone", () => {
     const targets = targetMap(shiftTargets(snapTargets(b), new Set([targetKey("card", "c")]), 10, 0));
-    expect(followBindings(b.ink, targets)[1]).toMatchObject({ x1: 310 });
-    expect(followBindings(b.ink, targets, new Set(["a"]))).toBe(b.ink);
+    expect(followInkBindings(b.ink, targets)[1]).toMatchObject({ x1: 310 });
+    expect(followInkBindings(b.ink, targets, new Set(["a"]))).toBe(b.ink);
     expect(boundFollowers(b.ink, new Set([targetKey("card", "c")]), new Set())).toEqual(["a"]);
     expect(boundFollowers(b.ink, new Set([targetKey("card", "c")]), new Set(["a"]))).toEqual([]);
     expect(boundFollowers(b.ink, new Set([targetKey("frame", "c")]), new Set())).toEqual([]);
@@ -248,7 +248,7 @@ describe("live bindings", () => {
     const baseIndex = createSnapTargetIndex(snapTargets(b));
     const carried = new Set([targetKey("card", "c")]);
     const shifted = followLinesShifted([bound], baseIndex.byKey, carried, 25, -15);
-    const expected = followBindings(b.ink, targetMap(shiftTargets(snapTargets(b), carried, 25, -15)))[1];
+    const expected = followInkBindings(b.ink, targetMap(shiftTargets(snapTargets(b), carried, 25, -15)))[1];
     expect(shifted[0]).toEqual(expected);
   });
 });

@@ -16,20 +16,13 @@ import { minimapInk } from "./minimap";
 import { edgePaths } from "./bindings";
 import { normalizeBoard } from "./server-sync/wireDecode";
 import {
-  arrowTangentFrom,
-  hitTestInkShape,
   editWaypoint,
-  lineEndpoints,
-  lineMidpoint,
-  linePolyline,
   moveEndpoint,
   resizeSelection,
-  setLineRouting,
-  shapeBounds,
-  smoothLinePaths,
   translateShape,
   worldWaypoints,
 } from "./rigging";
+import { arrowTangentFrom, hitTestInkShape, lineEndpoints, lineMidpoint, linePolyline, setLineRouting, inkShapeBounds, smoothLinePaths } from "./riggingGeometry";
 
 const base = { id: "edge", kind: "line", seed: 4, x1: 0, y1: 0, x2: 100, y2: 0, strokeStyle: "smooth" } as const;
 const middle = { x: 50, y: 80 };
@@ -60,7 +53,7 @@ it("uses the actual spline for labels, picking and erasing and stays within the 
   const curve = setLineRouting(line, "curved");
   expect(smoothLinePaths(line).shaft).toBe("M 0 0 L 50 80 L 100 0");
   expect(smoothLinePaths(curve).shaft.split(" C ")).toHaveLength(3);
-  expect(shapeBounds(curve)).toEqual({ x: 0, y: 0, w: 100, h: 80 });
+  expect(inkShapeBounds(curve)).toEqual({ x: 0, y: 0, w: 100, h: 80 });
   expect(lineMidpoint(curve).x).toBeCloseTo(middle.x);
   expect(lineMidpoint(curve).y).toBeCloseTo(middle.y);
   expect(linePolyline(curve).every((p) => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 80)).toBe(true);
@@ -77,7 +70,7 @@ it("keeps a segment outside a card visible and follows its points on the minimap
   expect(shapeLivesInsideCard(base, card)).toBe(true);
   expect(shapeLivesInsideCard(line, card)).toBe(false);
   const transform = { scale: 1, originX: 0, originY: 0, offsetX: 0, offsetY: 0 };
-  expect(minimapInk(transform, line, shapeBounds(line))).toEqual({
+  expect(minimapInk(transform, line, inkShapeBounds(line))).toEqual({
     kind: "path",
     points: "0.0,0.0 50.0,80.0 100.0,0.0",
   });

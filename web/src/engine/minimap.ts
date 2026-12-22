@@ -1,4 +1,5 @@
-import { isLineShape, lineVertices } from "./rigging";
+import { lineVertices } from "./rigging";
+import { isLineShape } from "./riggingGeometry";
 import type { InkShape } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { screenToWorld, type Camera, type Viewport } from "./camera";

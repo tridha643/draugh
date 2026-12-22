@@ -46,7 +46,7 @@ import type {
   LineStyle,
   SectionAnchor,
 } from "../../types";
-import { TEXT_FONT_FAMILIES } from "../../types";
+import { TEXT_FONT_FAMILIES } from "../../../../src/domain/text-fonts";
 
 const DISPLAY_STATUSES: readonly MarkDisplayStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 const ACK_PRECEDENCE: readonly MarkDisplayStatus[] = ["seen", "working", "addressed"];

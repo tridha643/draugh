@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { writeClipboard } from "../engine/clipboard";
 import { apiBase } from "../host";
-import { auth, type Identity } from "./accountApi";
+import { authRequest, type Identity } from "./accountApi";
 
 type Grant = {
   apiOnly?: boolean;
@@ -169,7 +169,7 @@ export function OAuthReview({ request, user }: { request: string; user: Identity
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    void Promise.all([auth("oauth", { action: "review", request }), auth("grants")])
+    void Promise.all([authRequest("oauth", { action: "review", request }), authRequest("grants")])
       .then(([reply, connected]: [Consent, { grants: Grant[] }]) => {
         if (!active) return;
         setInstance(suggestedName(reply.name));
@@ -188,7 +188,7 @@ export function OAuthReview({ request, user }: { request: string; user: Identity
     setBusy(true);
     setError("");
     try {
-      const result = await auth("oauth", {
+      const result = await authRequest("oauth", {
         request,
         action,
         instance,
@@ -892,7 +892,7 @@ export function AccountPanel({ user, code, onClose }: { user: Identity; code?: s
   const [busy, setBusy] = useState(false);
   const human = user.kind === "human";
   const refresh = useCallback(async () => {
-    const [pending, connected] = await Promise.all([auth("pending"), auth("grants")]);
+    const [pending, connected] = await Promise.all([authRequest("pending"), authRequest("grants")]);
     setRequests(pending.pending);
     setGrants(connected.grants);
   }, []);
@@ -912,7 +912,7 @@ export function AccountPanel({ user, code, onClose }: { user: Identity; code?: s
   };
   const issue = (request: GrantRequest) =>
     manage(async () => {
-      const result: Issued = await auth("grants", request);
+      const result: Issued = await authRequest("grants", request);
       if (!isValidIssuedGrant(result, request)) throw new Error("Refresh and check the grant before retrying.");
       const { token: _token, ...grant } = result;
       setGrants((all) => [grant, ...all.filter((g) => g.instance !== grant.instance)]);
@@ -921,7 +921,7 @@ export function AccountPanel({ user, code, onClose }: { user: Identity; code?: s
     });
   const run: RunAction = async (action, body, success) => {
     await manage(async () => {
-      const result = await auth(action, body);
+      const result = await authRequest(action, body);
       if (action === "logout") return location.replace(`${apiBase()}/`);
       if (action === "revoke") setGrants((all) => all.filter((g) => g.instance !== body.instance));
       setMessage(result.denied === false ? "This request is no longer pending." : success);

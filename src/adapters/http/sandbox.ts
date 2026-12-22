@@ -37,10 +37,8 @@ import {
   type LruLimits,
 } from "./http-cache.ts";
 import { renderShaderCard } from "./shader-card.ts";
-import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
+import { ARROW_DEFS, HTML_KIT_CSS, kitAssets, paletteCss } from "./surface-kit.ts";
 import { TRACE_CARD_CSS, renderTraceCard } from "./trace-card.ts";
-
-export { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss };
 
 /** Script, style, and font CDNs an `/s/:id` card may load from; matches Sideshow's allowlist. */
 export const CDN_ALLOWLIST = [

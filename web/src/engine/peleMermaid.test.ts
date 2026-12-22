@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { mermaidCardMarkdown as peleFreeCardMarkdown } from "./mermaid";
-import { mermaidCardMarkdown, renderMermaidSvg } from "./peleMermaid";
+import { mermaidCardMarkdown as peleFreeCardMarkdown, mermaidCardMarkdown } from "./mermaid";
+import { renderMermaidSvg } from "./peleMermaid";
 
 describe("peleMermaid", () => {
   it("renders flowcharts and other diagram types as themeable Pele SVG", () => {

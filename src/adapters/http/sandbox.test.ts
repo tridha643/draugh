@@ -8,25 +8,21 @@ import { cid } from "../../../test/fakes.ts";
 import type { CardId } from "../../domain/board.ts";
 import type { BoardId } from "../../domain/workspace.ts";
 import {
-  ARROW_DEFS,
   CDN_ALLOWLIST,
-  HTML_KIT_CSS,
   MAX_PROMPT_CHARS,
   OSCILLATION_WINDOW_MS,
-  PALETTE_TOKENS,
   TRAILING_MEASURE_MS,
   WHEEL_LOCK_MS,
   allowedParentOrigins,
   bridgeJs,
   createSandboxServer,
-  kitAssets,
-  paletteCss,
   paletteSwitchJs,
   renderSandboxDocument,
   requestParentOrigins,
   sandboxCsp,
   type SandboxCard,
 } from "./sandbox.ts";
+import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
 import { TRACE_CARD_CSS } from "./trace-card.ts";
 

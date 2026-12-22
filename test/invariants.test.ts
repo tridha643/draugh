@@ -1,7 +1,8 @@
 import { PassThrough } from "node:stream";
 import { Effect, Exit, Layer, Scope } from "effect";
 import { describe, expect, it } from "vitest";
-import { isAllowedWebhookUrl, makeEventBus } from "../src/adapters/events/bus.ts";
+import { makeEventBus } from "../src/adapters/events/bus.ts";
+import { isAllowedWebhookUrl } from "../src/domain/webhooks.ts";
 import { httpBoardClient } from "../src/adapters/http/client.ts";
 import { runChannel } from "../src/adapters/mcp/channel.ts";
 import { serveLines } from "../src/adapters/mcp/server.ts";

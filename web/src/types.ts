@@ -1,7 +1,6 @@
 import type { BindTargetKind, CardKind, HeightMode, LineRouting, MarkTargetKind, MarkTone, SnapAnchor } from "../../src/domain/board-values";
 import type { ARROWHEADS, Bounds, FILL_STYLES, TEXT_ALIGNS, Point, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../src/domain/geo";
 import type { TextFontFamily } from "../../src/domain/text-fonts";
-export { TEXT_FONT_FAMILIES, type TextFontFamily } from "../../src/domain/text-fonts";
 
 export interface Frame extends Bounds {
   readonly heightMode?: HeightMode;

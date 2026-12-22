@@ -317,7 +317,7 @@ export function lineMidpoint(shape: RigLineShape): Point {
       }
     : { x: (shape.x1 + shape.x2) / 2, y: (shape.y1 + shape.y2) / 2 };
   const rotation = shape.rotation ?? 0;
-  return rotation === 0 ? midpoint : rotatePoint(midpoint, boundsCenter(shapeBounds(shape)), rotation);
+  return rotation === 0 ? midpoint : rotatePoint(midpoint, boundsCenter(inkShapeBounds(shape)), rotation);
 }
 
 /** Control point that makes the quadratic pass through `midpoint` at t = 0.5: `C = 2m − ½(P0 + P2)`. */
@@ -353,7 +353,7 @@ export function setLineRouting<S extends RigLineShape>(shape: S, routing: LineRo
 // ── bounds ──────────────────────────────────────────────────────────────────
 
 /** Unrotated geometric bounds: stroke point extents, rough-shape endpoints, or the text box (baseline at `y`). */
-export function shapeBounds(shape: RigShape): Bounds {
+export function inkShapeBounds(shape: RigShape): Bounds {
   switch (shape.kind) {
     case "stroke":
       return strokeBounds(shape.points);
@@ -366,7 +366,7 @@ export function shapeBounds(shape: RigShape): Bounds {
 
 /** Axis-aligned world bounds of the shape after its rotation is applied. */
 export function rotatedShapeBounds(shape: RigShape): Bounds {
-  const bounds = shapeBounds(shape);
+  const bounds = inkShapeBounds(shape);
   const rotation = shape.rotation ?? 0;
   if (rotation === 0) return bounds;
   const center = boundsCenter(bounds);
@@ -407,7 +407,7 @@ export function selectionBounds(
 export function rigFrame(cards: readonly RigItem[], shapes: readonly RigShape[]): RigFrame | null {
   if (cards.length === 0 && shapes.length === 1) {
     const loneShape = shapes[0]!;
-    return { bounds: shapeBounds(loneShape), rotation: loneShape.rotation ?? 0 };
+    return { bounds: inkShapeBounds(loneShape), rotation: loneShape.rotation ?? 0 };
   }
   const bounds = selectionBounds(cards, shapes);
   return bounds ? { bounds, rotation: 0 } : null;
@@ -435,7 +435,7 @@ export function lineEndpoints(shape: RigLineShape): {
   const start = { x: shape.x1, y: shape.y1 };
   const end = { x: shape.x2, y: shape.y2 };
   if (rotation === 0) return { start, end };
-  const center = boundsCenter(shapeBounds(shape));
+  const center = boundsCenter(inkShapeBounds(shape));
   return {
     start: rotatePoint(start, center, rotation),
     end: rotatePoint(end, center, rotation),
@@ -479,7 +479,7 @@ export function hitTestInkSegment(
   to: Point,
   tolerance: number,
 ): boolean {
-  const bounds = shapeBounds(shape);
+  const bounds = inkShapeBounds(shape);
   const rotation = shape.rotation ?? 0;
   const center = boundsCenter(bounds);
   const localFrom = rotation === 0 ? from : rotatePoint(from, center, -rotation);

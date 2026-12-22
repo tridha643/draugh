@@ -3,18 +3,16 @@ import type { Board, InkShape } from "../types";
 import {
   embedCardHtml,
   inkInRegion,
-  looksLikeHtmlSnippet,
   selectionMark,
   normalizeEmbedUrl,
   regionMark,
-  snippetId,
-  snippetTitle,
   textToDiagramPrompt,
   penMark,
   toEmbedSrc,
   videoCardHtml,
   wireframePrompt,
 } from "./generate";
+import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "./snippet";
 
 const diamond: InkShape = { id: "d", seed: 10, kind: "diamond", x1: 0, y1: 0, x2: 100, y2: 60, fillStyle: "cross-hatch" };
 const stroke: InkShape = { id: "s", seed: 1, kind: "stroke", size: 4, points: [[1, 2, 0.5], [3, 4, 1.4]] };

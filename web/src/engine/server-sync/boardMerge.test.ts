@@ -38,7 +38,7 @@ import {
 } from "./wireDecode";
 import { toXPost } from "./xPostDecode";
 import { stackRanks } from "../interaction";
-import { parseXUrl } from "../../primitives/XPostCard";
+import { parseXUrl } from "../xUrl";
 
 const wire = {
   seq: 4,

@@ -2,7 +2,7 @@ import type { ArrowStyle, Board, CanvasFrame, InkShape, RichTextRun, TextStyle }
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { primitiveFrames, primitiveToInk } from "./agentCanvas";
 import type { Loose } from "./loose";
-import { boundsCenter, linePolyline, lineRouting, rotatePoint, shapeBounds, strokeStyleOf } from "./rigging";
+import { boundsCenter, linePolyline, lineRouting, rotatePoint, inkShapeBounds, strokeStyleOf } from "./riggingGeometry";
 import { TLDRAW_COLORS } from "./tldrawColors";
 
 // Native tldraw v5.7 record versions. Draw and highlight use their portable point-array
@@ -87,7 +87,7 @@ function sizeName(strokeWidth: number): Size {
 }
 
 function writeInk(s: InkShape, warnings: Set<string>) {
-  const bounds = shapeBounds(s);
+  const bounds = inkShapeBounds(s);
   const visibleColor = s.kind === "text" ? (s.labelColor ?? s.color) : s.color;
   const color = paletteName(visibleColor);
   const base = { color, size: sizeName(s.strokeWidth ?? 4), scale: 1 };
