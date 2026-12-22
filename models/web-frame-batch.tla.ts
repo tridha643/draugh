@@ -1,10 +1,4 @@
-/**
- * Runs the real `createFrameBatch` (`web/src/engine/frameBatch.ts`), which folds a burst of pointer or wheel events
- * into one run per animation frame. The browser clock is a fake that keeps every queued callback, so a frame can
- * arrive between any two calls. Each call runs without yielding, so it is one step.
- *
- * Left out: what `run` draws.
- */
+// why: the fake clock keeps every queued callback, so a frame can arrive between any two calls. Not checked: what `run` draws.
 import { createFrameBatch } from "../web/src/engine/frameBatch.ts";
 
 let queued: { handle: number; run: () => void }[] = [];

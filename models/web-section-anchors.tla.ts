@@ -1,12 +1,4 @@
-/**
- * Models one shape drawn over a card's content (`resolveAndPatchAnchor` in `web/src/hooks/useSectionAnchors.ts`,
- * `patchShapeAnchor` in `web/src/useBoardState.ts`). After each move the page asks the card's iframe which element
- * sits under the shape. The answer arrives later, or never, and stores an anchor built from the shape as it was when
- * asked, unless the shape has another anchor by then. The anchor decides where the shape is drawn. Answers from one
- * iframe keep their order. `commitHistory` and `undoHistory` are the real functions, and a spot is a position number.
- *
- * Left out: scrolling, reflow, other cards, and the canvas save, which sends whatever the Board holds.
- */
+// why: the iframe answers later or never, but its answers keep their order. Not checked: scrolling, reflow, other cards and the canvas save.
 import { commitHistory, createHistory, type History, undoHistory } from "../web/src/engine/boardHistory.reference.ts";
 
 type Spot = 0 | 1 | 2;

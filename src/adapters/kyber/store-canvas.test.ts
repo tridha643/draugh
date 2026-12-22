@@ -239,7 +239,7 @@ describe("adapters/kyber/store marks and canvas", () => {
       const order: Array<string> = [];
       const write = store.setHumanCanvas(ink, [], human).pipe(Effect.tap(() => Effect.sync(() => order.push("write"))));
       const read = store.snapshot().pipe(Effect.tap(() => Effect.sync(() => order.push("read"))));
-      // Hold the row until the read finishes so TCP connection startup cannot decide which operation wins.
+      // why: hold the row until the read finishes, so TCP connection startup cannot decide which operation wins.
       const { done, during } = await sql.begin(async (tx) => {
         await tx`select board from draugh_boards where board=${boardKey(dir)} for update`;
         const done = run(write);
@@ -448,22 +448,19 @@ describe("adapters/kyber/store marks and canvas", () => {
       await run(store.updateCanvas(() => Effect.succeed({ agentPrimitives: [] }), "clear", agent));
       expect((await run(store.getMark(mid("m2"))))?.target).toEqual({ cardId: null, x: 35, y: 45, w: 0, h: 0 });
 
-      // Restoring brings back the edge, primitive, and pinned targets via delta replay.
       await run(store.restoreBoard(beforeDisconnect, human));
       expect((await run(store.getMark(mid("m1"))))?.target.ref).toEqual({ kind: "edge", id: "a->b" });
       expect((await run(store.getMark(mid("m2"))))?.target.ref).toEqual({ kind: "primitive", id: "p1" });
 
-      // Removing an incoming edge through placeCard also frees the pinned edge mark.
       await run(store.placeCard(cid("b"), { edges: [] }, human));
       expect((await run(store.getMark(mid("m1"))))?.target).toEqual({ cardId: null, x: 15, y: 25, w: 0, h: 0 });
 
-      // Canvas reorder, modification, deletion, and no-op edits all round-trip and restore cleanly.
       const s1 = { id: "s1", kind: "text" as const, seed: 1, x: 0, y: 0, text: "a", size: 14 };
       const s2 = { id: "s2", kind: "text" as const, seed: 2, x: 10, y: 0, text: "b", size: 14 };
       const s3 = { id: "s3", kind: "text" as const, seed: 3, x: 20, y: 0, text: "c", size: 14 };
       await run(store.setHumanCanvas([s1, s2, s3], [], human));
-      await run(store.setHumanCanvas([s1, s2, s3], [], human)); // no-op delta
-      await run(store.setHumanCanvas([s3, { ...s1, text: "a2" }], [], human)); // reorder + modify + delete
+      await run(store.setHumanCanvas([s1, s2, s3], [], human));
+      await run(store.setHumanCanvas([s3, { ...s1, text: "a2" }], [], human));
       const reorderedSha = (await run(store.snapshot())).head!;
       expect((await run(store.snapshot())).canvasShapes).toEqual([s3, { ...s1, text: "a2" }]);
       await run(store.setHumanCanvas([], [], human));

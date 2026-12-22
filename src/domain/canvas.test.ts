@@ -11,7 +11,6 @@ import {
   shapeSeed,
 } from "./canvas.ts";
 
-/** Rounds every number to 6 places so rotated geometry compares exactly. */
 const rounded = (value: unknown): unknown => {
   if (typeof value === "number") return Math.round(value * 1e6) / 1e6 + 0;
   if (Array.isArray(value)) return value.map(rounded);

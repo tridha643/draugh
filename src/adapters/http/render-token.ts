@@ -3,7 +3,6 @@ import { Option, Schema } from "effect";
 import { CardId } from "../../domain/board.ts";
 import { BoardId } from "../../domain/workspace.ts";
 
-/** Default signed render-token lifetime: 10 minutes. */
 export const DEFAULT_RENDER_TOKEN_TTL_MS = 10 * 60 * 1000;
 
 export interface RenderTokenScope {
@@ -29,9 +28,7 @@ interface RenderTokenCodec {
 }
 
 interface RenderTokenOptions {
-  /** 256-bit HMAC secret; defaults to a fresh per-process CSPRNG secret. */
   readonly secret?: Buffer;
-  /** Token lifetime in milliseconds; defaults to 10 minutes. */
   readonly ttlMs?: number;
   readonly now?: () => number;
 }
@@ -51,10 +48,6 @@ const scopeMatches = (payload: RenderTokenPayload, expected: RenderTokenScope, n
   return payload.r === undefined || payload.r === expected.rev;
 };
 
-/**
- * Short-lived HMAC-SHA256 render tokens scoping `/s/:id` access to `{ boardId, cardId, rev?, exp }`
- * when `publicRead === "off"`, verified with constant-time signature comparison.
- */
 export const createRenderTokenCodec = (options: RenderTokenOptions = {}): RenderTokenCodec => {
   const secret = options.secret ?? randomBytes(32);
   const ttlMs = options.ttlMs ?? DEFAULT_RENDER_TOKEN_TTL_MS;

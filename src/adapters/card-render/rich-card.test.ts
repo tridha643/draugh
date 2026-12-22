@@ -398,7 +398,6 @@ describe("adapters/card-render/rich-card RICH_CARD_CSS", () => {
     expect(RICH_CARD_CSS).toContain(
       ".pele-edge-label text{paint-order:stroke;stroke:var(--desk-ground);stroke-width:6px;stroke-linejoin:round}",
     );
-    // The selectors above must hit Pele's real markup: label groups holding a pill rect and its text.
     const html = await renderMarkdownCard("```mermaid\nflowchart TD\n  A -->|yes| B\n```\n", "http://main");
     expect(html).toMatch(/<g class="pele-edge-label"[^>]*><rect [^>]*\/><text [^>]*>yes<\/text><\/g>/);
   });

@@ -1,7 +1,6 @@
 import { Option, Schema } from "effect";
 import type { CardKind } from "./board.ts";
 
-/** The card fields `GET /v1/cards/:id/markdown` flattens. */
 export interface MarkdownCard {
   readonly kind: CardKind;
   readonly title: string;
@@ -9,14 +8,11 @@ export interface MarkdownCard {
 }
 
 interface MarkdownExportOptions {
-  /** Absolute `/s/:id` URL an `html` card links back to, because markup has no Markdown form. */
   readonly liveUrl: string;
 }
 
-/** Longest text summary an `html` card contributes, in chars. */
 export const HTML_SUMMARY_CHARS = 600;
 
-/** The opening fence must be longer than any backtick run inside the body. */
 const fence = (body: string, info: string): string => {
   const longest = Math.max(0, ...[...body.matchAll(/`+/g)].map((run) => run[0].length));
   const ticks = "`".repeat(Math.max(3, longest + 1));
@@ -32,7 +28,6 @@ const ENTITIES: ReadonlyMap<string, string> = new Map([
   ["&nbsp;", " "],
 ]);
 
-/** Visible text of an HTML card: scripts, styles, and tags dropped, whitespace collapsed. */
 const htmlText = (html: string): string =>
   html
     .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ")
@@ -52,7 +47,6 @@ const decodeImage = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ url: Schema.String, alt: Schema.optionalKey(Schema.String) })),
 );
 
-/** Square brackets would end the image's alt text early. */
 const altText = (text: string): string => text.replace(/[[\]]/g, "");
 
 const imageBlock = (card: MarkdownCard): string =>
@@ -101,7 +95,6 @@ type Flatten = (card: MarkdownCard, opts: MarkdownExportOptions) => ReadonlyArra
 
 const heading = (card: MarkdownCard): string => `## ${card.title}`;
 
-/** A `md` card is already the document; every other kind gets its title as a heading. */
 const FLATTEN = {
   md: (card) => [card.content],
   diff: (card) => [heading(card), fence(card.content, "diff")],
@@ -115,7 +108,6 @@ const FLATTEN = {
   "x-post": (card) => [heading(card), ...xPostBlocks(card)],
 } satisfies Record<CardKind, Flatten>;
 
-/** Portable Markdown for one card: blank-line separated blocks ending in one newline. */
 export const cardMarkdown = (card: MarkdownCard, opts: MarkdownExportOptions): string => {
   const blocks = FLATTEN[card.kind](card, opts)
     .map((block) => (block ?? "").trim())

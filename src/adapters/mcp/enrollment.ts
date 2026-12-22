@@ -76,7 +76,6 @@ const call = async (params: (typeof Rpc.Type)["params"], host: EnrollmentHost) =
   return result(approved, { token });
 };
 
-/** Separate from the Board MCP server so enrollment can never dispatch a workspace tool. */
 export const enrollmentRpc = async (body: unknown, host: EnrollmentHost) => {
   const jsonrpc = "2.0";
   const rpc = validRpc(body) ? body : null;

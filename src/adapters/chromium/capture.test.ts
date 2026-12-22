@@ -82,7 +82,6 @@ const mark: MarkRecord = {
   resolvedAt: null,
 };
 
-/** Renderer whose jobs stay pending until `release()`; `started(n)` resolves once n jobs are in flight. */
 const gatedRenderer = () => {
   const jobs: RenderJob[] = [];
   const pending: Array<() => void> = [];
@@ -381,7 +380,6 @@ describe("adapters/chromium/capture", () => {
 
     const renderer = createPooledPageRenderer(browser, allowed);
     expect(decode(await renderer.render({ html: "<p>1</p>", width: 100, height: 80 }))).toBe("shot-1");
-    // Second render reuses page 1 without resizing when dimensions match, then resizes on change.
     expect(decode(await renderer.render({ html: "<p>2</p>", width: 100, height: 80 }))).toBe("shot-1");
     expect(decode(await renderer.render({ html: "<p>3</p>", width: 200, height: 90 }))).toBe("shot-1");
     expect(events).toContain("route:1:**/*");
@@ -390,7 +388,6 @@ describe("adapters/chromium/capture", () => {
     expect(events).toContain("goto:1:about:blank");
     expect(events).toContain("clearCookies:1");
 
-    // Failed render closes context and rethrows; failed recycle closes context cleanly.
     failNextSetContent = true;
     await expect(renderer.render({ html: "<p>bad</p>", width: 200, height: 90 })).rejects.toThrow("render boom");
     expect(events).toContain("close:1");
@@ -399,7 +396,6 @@ describe("adapters/chromium/capture", () => {
     expect(decode(await renderer.render({ html: "<p>4</p>", width: 120, height: 60 }))).toBe("shot-2");
     expect(events).toContain("close:2");
 
-    // Concurrent renders exceeding POOL_SIZE close overflow contexts once POOL_SIZE slots are already idle.
     holdOnSetContent = true;
     const p1 = renderer.render({ html: "<p>a</p>", width: 50, height: 50 });
     const p2 = renderer.render({ html: "<p>b</p>", width: 50, height: 50 });
@@ -412,7 +408,6 @@ describe("adapters/chromium/capture", () => {
     await p3;
     expect(events.filter((e) => e.startsWith("close:")).length).toBe(3);
 
-    // launchPlaywright always launches Chromium in headless mode and binds the SSRF-guarded pooled renderer.
     let launchOpts: { readonly headless: boolean } | null = null;
     holdOnSetContent = false;
     const onExit = () => void events.push("exit");

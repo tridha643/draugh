@@ -1,12 +1,4 @@
-/**
- * Models two T3 threads connecting to one Board id while a human deletes and recreates that Board: `claim` and its
- * callers in `scripts/t3-bridge.mjs`, and `connect`, `disconnect` and `expire` in `scripts/t3-routes.mjs`. Draugh
- * answers with the Board's generation, the bridge drops a route Draugh no longer knows, then it saves its own, so
- * connecting is three steps. `expire` deletes by binding and a generation never comes back, so asking Draugh and
- * expiring is one step.
- *
- * Left out: cursors, the thread's private default Board, and delivery (`t3-review-delivery.tla.ts`).
- */
+// why: Draugh answers, the bridge drops a dead route, then it saves its own, so connecting is three steps. A generation never comes back, so expiring is one. Not checked: cursors, the private default Board and delivery.
 type Thread = "a" | "b";
 type Generation = 0 | 1 | 2 | 3;
 interface Route {
@@ -17,10 +9,8 @@ interface Route {
 let live: Generation = 1;
 let newest: Generation = 1;
 let route: Route | null = null;
-/** The generation each thread holds between Draugh's answer and its SQLite write. */
 let answered: Record<Thread, Generation> = { a: 0, b: 0 };
 let staleRouteDropped: Record<Thread, boolean> = { a: false, b: false };
-/** The generation each thread was last told it is connected to. */
 let told: Record<Thread, Generation> = { a: 0, b: 0 };
 
 export const askToConnect = (thread: Thread) => {
@@ -41,7 +31,6 @@ export const dropStaleRoute = (thread: Thread) => {
   if (route !== null && route.generation !== answered[thread] && route.generation !== live) route = null;
 };
 
-/** `INSERT OR IGNORE`, then the owner check. */
 export const saveRoute = (thread: Thread) => {
   if (!staleRouteDropped[thread]) return;
   if (route === null) route = { thread, generation: answered[thread] };

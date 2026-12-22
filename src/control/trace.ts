@@ -6,7 +6,6 @@ import { BadRequestError } from "../ports/errors.ts";
 import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import { publishEvent, requireScope } from "./feedback.ts";
 
-/** Timeline feed: the newest steps of the board's agent trace, oldest first. */
 export const readTrace = Effect.fn(function* (query: ReadTraceQuery, caller: Caller) {
   yield* requireScope(caller, "read");
   if (query.cursor !== undefined && query.cursor !== "" && decodeIndexCursor(query.cursor) === null) {
@@ -19,7 +18,6 @@ export const readTrace = Effect.fn(function* (query: ReadTraceQuery, caller: Cal
   return traceView(yield* store.readTrace(), query);
 });
 
-/** Merges synced steps into the board's trace, then tells open Timelines with an ephemeral `trace.updated`. */
 export const syncTrace = Effect.fn(function* (req: SyncTraceRequest, caller: Caller) {
   yield* requireScope(caller, req.source === undefined ? "write" : "edit");
   const store = yield* BoardStore;

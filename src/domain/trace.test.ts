@@ -224,7 +224,6 @@ describe("domain/trace mergeTraceSteps and traceView", () => {
     expect(traceView(all, { limit: 2 })).toBe(limView);
     expect(traceView([...all], {})).not.toBe(defaultView);
     expect(traceView([], {})).toEqual({ steps: [], count: 0 });
-    // Bounds per-array limit cache to 16 distinct limits.
     const fresh = steps(30);
     const cached = Array.from({ length: 16 }, (_, i) => traceView(fresh, { limit: i + 1 }));
     expect(traceView(fresh, { limit: 16 })).toBe(cached[15]);

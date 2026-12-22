@@ -39,7 +39,6 @@ const parseBatchBlob = (
   return { content: raw.subarray(start, end).toString("utf8"), nextOffset: end + 1 };
 };
 
-/** Parses `git cat-file --batch` stdout for `count` expected blob entries. */
 export const parseCatFileBatch = (raw: Buffer, count: number): ReadonlyArray<string> | null => {
   const out: Array<string> = [];
   let offset = 0;
@@ -52,7 +51,6 @@ export const parseCatFileBatch = (raw: Buffer, count: number): ReadonlyArray<str
   return out.length === count ? out : null;
 };
 
-/** Reads all requested `<sha>:<path>` blobs in one `git cat-file --batch` subprocess. */
 const readGitBlobsBatch = async (boardDir: string, specs: ReadonlyArray<string>) => {
   const child = spawn("git", ["-C", boardDir, ...GIT_ARGS_PREFIX, "cat-file", "--batch"], {
     stdio: ["pipe", "pipe", "ignore"],
@@ -134,7 +132,6 @@ const importHistory = async (tx: Sql, key: string, dir: string) => {
   return head;
 };
 
-/** Only the transaction that creates a board may read the legacy files. Failure rolls back the entire import. */
 export const initializeBoard = async (sql: Sql, key: string, dir: string, palette: Palette) => {
   await sql.begin(async (tx) => {
     const inserted = await tx`

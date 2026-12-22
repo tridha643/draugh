@@ -2,7 +2,6 @@ import type { Caller, DeskApiHandlers } from "../domain/api.ts";
 import type { WorkspaceHandlers } from "../domain/workspace.ts";
 import type { BoardClient } from "../ports/client.ts";
 
-/** One board's in-process handlers, acting as `caller`. */
 export const localBoardClient = (
   workspace: WorkspaceHandlers,
   handlers: DeskApiHandlers,

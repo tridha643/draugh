@@ -6,7 +6,6 @@ import { makeXHydrator, syndicationToken } from "./client.ts";
 
 type Route = { readonly status: number; readonly body: unknown } | "network-error";
 
-/** Offline fetch: answers from a URL-prefix route table and records every request. */
 const offlineFetch = (routes: Record<string, Route>) => {
   const requested: string[] = [];
   const fetchImpl = async (input: RequestInfo | URL): Promise<Response> => {
@@ -251,7 +250,6 @@ describe("adapters/fxtwitter/client", () => {
     expect(seenInit[0]?.signal).toBeInstanceOf(AbortSignal);
     expect(new Headers(seenInit[0]?.headers).get("accept")).toBe("application/json");
 
-    // Non-OK response with a valid JSON body must still cancel its body and fall back (never treated as OK).
     let errorBodyCancelled = false;
     const safeVx = await Effect.runPromise(
       makeXHydrator({
@@ -280,7 +278,6 @@ describe("adapters/fxtwitter/client", () => {
     expect(safeVx.source).toBe("vxtwitter");
     expect(errorBodyCancelled).toBe(true);
 
-    // Exact MAX_X_RESPONSE_BYTES response (both declared Content-Length and streamed bytes) succeeds and releases lock.
     const baseJson = JSON.stringify({ code: 200, status: { ...fxPost.status, id: "444" } });
     const exactBody = `${" ".repeat(MAX_X_RESPONSE_BYTES - Buffer.byteLength(baseJson, "utf8"))}${baseJson}`;
     const exactResponses: Response[] = [];
@@ -299,7 +296,6 @@ describe("adapters/fxtwitter/client", () => {
     expect(exactOk.source).toBe("fxtwitter");
     expect(exactResponses[0]?.body?.locked).toBe(false);
 
-    // Oversized Content-Length header and oversized chunked stream both cancel and fall back cleanly.
     let headerCancelled = false;
     let streamCancelled = false;
     const hydrated = await Effect.runPromise(
@@ -336,7 +332,6 @@ describe("adapters/fxtwitter/client", () => {
     expect(headerCancelled).toBe(true);
     expect(streamCancelled).toBe(true);
 
-    // Non-JSON / null-body responses fall back cleanly too.
     expect(
       (
         await Effect.runPromise(

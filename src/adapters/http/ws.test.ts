@@ -15,7 +15,6 @@ const req = (headers: IncomingMessage["headers"]): IncomingMessage => ({ headers
 
 describe("adapters/http/ws", () => {
   it("computes the RFC 6455 accept key and handshake", () => {
-    // RFC 6455 §1.3 worked example.
     expect(websocketAccept("dGhlIHNhbXBsZSBub25jZQ==")).toBe("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
     expect(handshakeResponse("dGhlIHNhbXBsZSBub25jZQ==")).toBe(
       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +

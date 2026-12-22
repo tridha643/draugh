@@ -23,7 +23,6 @@ const remoteCaller = async (ctx: CallerCtx, token: string) => {
   return caller;
 };
 
-/** The remote listener never serves the UI or authenticates a cookie, proxy header or URL key. */
 const REMOTE_API_ROUTES = new Set([
   "GET /auth/me",
   "GET /v1/board",

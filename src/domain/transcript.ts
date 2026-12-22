@@ -2,9 +2,8 @@ import { Option, Predicate, Schema } from "effect";
 import { parseCardId, type CardId } from "./board.ts";
 import { clipText, coerceTraceStep, type TraceStep } from "./trace.ts";
 
-/** Longest step detail a transcript sync sends, so a 2000-step sync stays a few MiB. */
+// why: keeps a 2,000-step sync to a few MiB.
 const TRANSCRIPT_DETAIL_CHARS = 1800;
-/** Longest tool output appended to its call's detail. */
 const TOOL_OUTPUT_CHARS = 1200;
 
 const Block = Schema.Struct({
@@ -20,7 +19,6 @@ const Block = Schema.Struct({
 });
 type Block = typeof Block.Type;
 
-/** One Claude Code transcript line that carries a chat message; every other line type is skipped. */
 const Entry = Schema.Struct({
   timestamp: Schema.optionalKey(Schema.String),
   isMeta: Schema.optionalKey(Schema.Boolean),
@@ -32,7 +30,6 @@ type Entry = typeof Entry.Type;
 const decodeEntry = Schema.decodeUnknownOption(Schema.fromJsonString(Entry));
 const decodeBlock = Schema.decodeUnknownOption(Block);
 
-/** Message content as blocks: a bare string is one text block, and malformed blocks are dropped. */
 const blocksOf = (content: unknown): ReadonlyArray<Block> => {
   if (Predicate.isString(content)) return [{ type: "text", text: content }];
   return Array.isArray(content) ? content.flatMap((block) => Option.toArray(decodeBlock(block))) : [];
@@ -45,7 +42,6 @@ const firstLine = (text: string): string => text.replace(/\n[\s\S]*/, "");
 
 const stamp = (timestamp: string | undefined) => (timestamp === undefined ? {} : { timestamp });
 
-/** A step whose title is the text's first line; the full text is the detail only when it says more. */
 const textStep = (kind: "prompt" | "message" | "reasoning", text: string, timestamp: string | undefined) => {
   const title = firstLine(text);
   return {
@@ -61,7 +57,6 @@ const stringField = (input: unknown, key: string): string => {
   return Predicate.isString(value) ? value : "";
 };
 
-/** The one input field worth showing in a tool step's title. */
 const TOOL_TITLE_ARGS: ReadonlyMap<string, string> = new Map([
   ["Read", "file_path"],
   ["Edit", "file_path"],
@@ -77,7 +72,6 @@ const TOOL_TITLE_ARGS: ReadonlyMap<string, string> = new Map([
   ["Agent", "description"],
 ]);
 
-/** `Read board.ts`, `Bash pnpm check`, or `draugh write_card` for `mcp__draugh__write_card`. */
 const titleArg = (name: string, input: unknown): string => {
   const key = TOOL_TITLE_ARGS.get(name);
   if (key === undefined) return "";
@@ -91,7 +85,6 @@ const toolTitle = (name: string, input: unknown): string => {
   return arg === "" ? label : `${label} ${arg}`;
 };
 
-/** Draugh MCP tools that act on one card, e.g. `mcp__draugh__write_card`. */
 const CARD_TOOL_RE = /__(?:write|read|place|fork|revert)_card$/;
 
 const cardIdOf = (name: string, input: unknown) => {
@@ -100,7 +93,6 @@ const cardIdOf = (name: string, input: unknown) => {
   return cardId === null ? {} : { cardId };
 };
 
-/** A step before `coerceTraceStep` clips and validates it. */
 interface DraftStep {
   readonly kind: string;
   readonly title: string;
@@ -111,7 +103,6 @@ interface DraftStep {
   readonly cardId?: CardId;
 }
 
-/** A draft step, plus the `tool_use` id its `tool_result` will name. */
 interface Draft {
   readonly callId?: string | undefined;
   readonly step: DraftStep;
@@ -126,7 +117,6 @@ const sayDraft = (
   return said === "" ? [] : [{ step: textStep(kind, said, timestamp) }];
 };
 
-/** `TodoWrite` is bookkeeping noise, not work. */
 const toolDraft = (block: Block, timestamp: string | undefined): ReadonlyArray<Draft> => {
   const name = block.name ?? "";
   if (name === "" || name === "TodoWrite") return [];
@@ -152,10 +142,6 @@ const ASSISTANT_DRAFTS: ReadonlyMap<string, (block: Block, timestamp: string | u
 const assistantDrafts = (blocks: ReadonlyArray<Block>, timestamp: string | undefined): ReadonlyArray<Draft> =>
   blocks.flatMap((block) => ASSISTANT_DRAFTS.get(block.type)?.(block, timestamp) ?? []);
 
-/**
- * Text the human typed. A user entry that only returns a `tool_result`, or whose text starts with `<` (a
- * slash-command wrapper or system reminder), is not a prompt.
- */
 const promptDrafts = (blocks: ReadonlyArray<Block>, timestamp: string | undefined): ReadonlyArray<Draft> => {
   const text = blocks.some((block) => block.type === "tool_result") ? "" : textOf(blocks, "\n").trim();
   return text === "" || text.startsWith("<") ? [] : [{ step: textStep("prompt", text, timestamp) }];
@@ -191,13 +177,11 @@ const entryResults = (entry: Entry): ReadonlyArray<readonly [string | undefined,
       : [],
   );
 
-/** Elapsed time when both ends carry a parseable timestamp; `NaN` fails the comparison. */
 const durationOf = (start: string | undefined, end: string | undefined) => {
   const durationMs = Date.parse(String(end)) - Date.parse(String(start));
   return durationMs >= 0 ? { durationMs } : {};
 };
 
-/** The call's step with its result folded in: final status, the output under the input, and the elapsed time. */
 const settle = ({ step }: Draft, result: ToolResult) => {
   const output = clipText(result.output.trim(), TOOL_OUTPUT_CHARS);
   return {
@@ -208,11 +192,6 @@ const settle = ({ step }: Draft, result: ToolResult) => {
   };
 };
 
-/**
- * A Claude Code JSONL transcript as concise trace steps: the human's prompts, the agent's replies and
- * reasoning, and each tool call paired with its result. Meta and sidechain (subagent) entries, `TodoWrite`
- * calls, and unparseable lines (a partial last line) are skipped.
- */
 export const parseClaudeTranscript = (text: string): ReadonlyArray<TraceStep> => {
   const entries = text
     .split("\n")

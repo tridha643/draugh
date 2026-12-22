@@ -20,7 +20,6 @@ const backticked = (text: string): ReadonlyArray<string> => [...text.matchAll(/`
 const toolMentions = (text: string): ReadonlyArray<string> =>
   backticked(text).filter((word) => /^[a-z]+(?:_[a-z]+)+$/.test(word));
 
-/** The markdown under `## <heading>`, up to the next `## ` heading. */
 const section = (markdown: string, heading: string): string => {
   const start = markdown.indexOf(`\n## ${heading}\n`);
   if (start === -1) throw new Error(`no section "${heading}"`);
@@ -125,10 +124,7 @@ describe("docs and prompts name the live tool surface", () => {
   });
 });
 
-/**
- * Byte ceilings for every agent-facing text surface (tokens are roughly bytes / 4). A surface that outgrows its
- * ceiling fails here: cut the text, or raise the number in the same change so the growth is reviewed.
- */
+// why: raise a ceiling only in the change that grows the text, so the growth is reviewed.
 const BUDGET_BYTES: Readonly<Record<string, number>> = {
   "AGENTS.md": 700,
   "CLAUDE.md": 16,

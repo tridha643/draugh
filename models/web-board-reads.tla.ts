@@ -1,13 +1,4 @@
-/**
- * Models one browser and the server sharing one card (`web/src/useBoardState.ts`, `web/src/engine/server-sync/boardMerge.ts`).
- * Board events carry no card body, so most make the browser read the whole board (`refreshRemote`). A read is two
- * steps, because the server takes its snapshot and the reply lands later. Reads are single-flight, and one more
- * runs if an event arrived meanwhile. A read waits for the browser's own card writes, and runs again when a card write
- * or a newer event overtook it. `card.deleted` applies without a read. A move is a local commit, then a PATCH that
- * lands later. `rebaseHistory`, `commitHistory` and `undoHistory` run the real code on the card's position, or `null` once it is gone.
- *
- * Left out: the merge of other fields, failed requests, notes, canvas saves, and drags (see the other `web-*` models).
- */
+// why: the server takes its snapshot before the reply lands, so a read is two steps. Not checked: the merge of other fields, failed requests, notes, canvas saves and drags.
 import { commitHistory, createHistory, type History, rebaseHistory, undoHistory } from "../web/src/engine/boardHistory.reference.ts";
 
 type Position = 0 | 100 | null;
@@ -83,7 +74,6 @@ export const readLands = () => {
     readWanted = true;
     return;
   }
-  // `keepPositions`: an unchanged position leaves every undo step alone.
   if (snapshot.card.x !== history.present.x) history = rebaseHistory(history, () => ({ x: snapshot.card.x }));
   localNote = snapshot.note;
   localSeq = Math.max(localSeq, snapshot.seq);

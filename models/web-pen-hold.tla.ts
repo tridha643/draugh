@@ -1,8 +1,4 @@
-/**
- * One pen stroke in useCanvasGestures. A timer can fire before the recognizer finishes loading.
- * Start at eight samples, allow a little jitter and a move, then release or cancel and undo.
- * Use the real rest detection, recognizer and history. Omit DOM rendering and persistence.
- */
+// why: a timer can fire before the recognizer finishes loading, so each is its own step. Not checked: DOM rendering and persistence.
 import { penRest, type PenRest } from "../web/src/engine/gesture.ts";
 import { commitHistory, createHistory, type History, undoHistory } from "../web/src/engine/boardHistory.reference.ts";
 import { recognizeShape } from "../web/src/engine/shapeRecognizer.ts";
@@ -41,7 +37,7 @@ export const endGesture = (cancel: boolean) => {
   if (cancel) phase = "cancelled";
   else {
     phase = "released";
-    released = preview ?? 0; // zero represents a raw stroke
+    released = preview ?? 0;
     history = commitHistory(history, released);
   }
   rest = null;

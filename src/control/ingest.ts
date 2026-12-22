@@ -20,7 +20,6 @@ interface ParsedRefs {
   readonly invalid: ReadonlyArray<string>;
 }
 
-/** Splits raw refs into parsed tweets (deduped by id) and the raw strings that did not parse. */
 const parseRefs = (refs: ReadonlyArray<string>): ParsedRefs => {
   const valid = new Map<string, TweetRef>();
   const invalid: string[] = [];
@@ -43,10 +42,8 @@ const noValidRefs = (refs: ReadonlyArray<string>): BadRequestError =>
 
 const PLACE_GAP = 32;
 const CARD_WIDTH = CARD_SIZE_POLICY["x-post"].w;
-/** Reader-only posts (no shot) auto-fit their text inside the x-post envelope. */
 const FALLBACK_SIZE = { w: CARD_WIDTH, h: CARD_SIZE_POLICY["x-post"].seedH, heightMode: "auto" } as const;
 
-/** Card height follows the shot's aspect ratio, clamped so tall threads stay readable on the floor. */
 const sizeFor = (shot: XSnapshotImage | null): Pick<Frame, "w" | "h" | "heightMode"> =>
   shot === null
     ? FALLBACK_SIZE
@@ -59,7 +56,6 @@ const sizeFor = (shot: XSnapshotImage | null): Pick<Frame, "w" | "h" | "heightMo
         heightMode: "fixed",
       };
 
-/** New posts land right of the rightmost card or drawing. */
 export const placeNewCard = (obstacles: ReadonlyArray<Bounds>, shot: XSnapshotImage | null): Frame => {
   const size = sizeFor(shot);
   if (obstacles.length === 0) return { x: 60, y: 60, ...size, zIndex: 0 };
@@ -73,10 +69,6 @@ const withShot = (post: XPostSnapshot, shot: XSnapshotImage | null): XPostSnapsh
 const cardTitle = (post: XPostSnapshot): string =>
   post.articleTitle ?? `@${post.authorHandle ?? "unknown"} · ${post.id}`;
 
-/**
- * Commits one hydrated post as `x-<tweetId>` with its 2x X.com shot when capture succeeds; an unchanged re-ingest
- * returns the stored card without a new commit.
- */
 const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequest, caller: Caller) {
   const store = yield* BoardStore;
   const capture = yield* CaptureService;
@@ -112,7 +104,6 @@ const commitPost = Effect.fn(function* (hydrated: XPostSnapshot, req: IngestRequ
   );
 });
 
-/** Hydrates every valid ref first, so an X outage fails the call before any card is committed. */
 export const ingestXPosts = Effect.fn(function* (req: IngestRequest, caller: Caller) {
   yield* requireScope(caller, "ingest");
   const { valid, invalid } = parseRefs(req.refs);

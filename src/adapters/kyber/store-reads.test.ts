@@ -121,7 +121,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(traced.stats.bodyQueries).toBe(1);
       expect(traced.stats.bodyVersionsRequested).toBe(6);
 
-      // Update a single card from a separate store (another process) and fire 16 concurrent reads.
       const card1 = cold[0]!.cards.find((card) => card.id === cid("card-1"))!;
       await run(
         writer.commitCard(
@@ -145,7 +144,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(traced.stats.bodyQueries).toBe(1);
       expect(traced.stats.bodyVersionsRequested).toBe(1);
 
-      // Concurrent full snapshots hitting the same snapshot entry while body hydration is in flight share one body query.
       const bodyStarted = makeDeferred();
       const bodyGate = makeDeferred();
       const gated = instrumentSql(sql, {
@@ -201,11 +199,9 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       const reader = await run(makeBoardStore(traced.sql, dir));
       traced.reset();
 
-      // Wave 1 executes SELECT against Postgres (seeing v1), then pauses before resolving.
       const wave1 = run(reader.snapshot());
       await firstSelectRan.promise;
 
-      // Cross-process commit finishes while Wave 1 is still in flight.
       await run(
         writer.commitCard(
           input({
@@ -218,7 +214,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
         ),
       );
 
-      // Waiters arriving after the commit must get Wave 2 (which sees v2) and share one follow-up SELECT.
       const wave2a = run(reader.snapshot());
       const wave2b = run(reader.snapshotMeta!());
       releaseFirst.resolve();
@@ -231,7 +226,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(r2b.seq).toBe(2);
       expect(traced.stats.boardQueries).toBe(2);
 
-      // Same race for syncAutoFitHeight (raises seq without changing head).
       traced.reset();
       firstSelectRan = makeDeferred();
       releaseFirst = makeDeferred();
@@ -272,7 +266,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       const reader = await run(makeBoardStore(traced.sql, dir));
       traced.reset();
 
-      // Wave 1 fails transiently; Wave 2 waiting behind it still runs and succeeds.
       const failingWave = errorOf(reader.snapshot());
       await gateEntered.promise;
       const recoveringWave = run(reader.snapshot());
@@ -281,7 +274,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(await failingWave).toMatchObject({ _tag: "InternalError", cause: { message: "transient db failure" } });
       expect((await recoveringWave).cards[0]?.content).toBe("<main>ok</main>");
 
-      // Two waiters queued in Wave 2 both observe a deletion error if the board vanishes before Wave 2 runs.
       await withTempBoard(async (delDir) => {
         const w1Started = makeDeferred();
         const w1Gate = makeDeferred();
@@ -308,7 +300,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
         expect(await wave2b).toMatchObject({ _tag: "InternalError", cause: { message: "Board deleted" } });
       });
 
-      // Board deletion clears cached entry so recreating an empty board at seq 0 / head null never returns stale cache.
       await withTempBoard(async (recreateDir) => {
         const emptyStore = await run(makeBoardStore(sql, recreateDir, "peach"));
         expect((await run(emptyStore.snapshotMeta!())).palette).toBe("peach");
@@ -321,7 +312,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
         expect((await run(emptyStore.snapshotMeta!())).palette).toBe("light");
       });
 
-      // Missing body failure is not cached on hydrating/loadingCards, so restoring the body recovers.
       const fresh = await open(dir);
       const version = baseVersionOf(card.content);
       await sql`delete from draugh_bodies where board=${boardKey(dir)} and version=${version}`;
@@ -346,7 +336,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       const reader = await run(makeBoardStore(traced.sql, dir));
       traced.reset();
 
-      // Metadata-only reads load zero card bodies.
       const meta = await run(reader.snapshotMeta!());
       expect(meta.cards).toHaveLength(6);
       expect(await run(reader.getMark(mid("m1")))).not.toBeNull();
@@ -354,7 +343,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(await run(reader.getCard(cid("ghost")))).toBeNull();
       expect(traced.stats.bodyQueries).toBe(0);
 
-      // Single card read loads only that 1 card's body, then reuses object identity on warm reads.
       const firstC1 = await run(reader.getCard(cid("card-1")));
       expect(firstC1?.content).toContain("body-1");
       expect(traced.stats.bodyQueries).toBe(1);
@@ -365,7 +353,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(secondC1).toBe(firstC1);
       expect(traced.stats.bodyQueries).toBe(0);
 
-      // Concurrent cold getCard calls for the same card share one body load.
       const bodyGate = makeDeferred();
       const bodyStarted = makeDeferred();
       const gated = instrumentSql(sql, {
@@ -390,7 +377,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(gated.stats.bodyQueries).toBe(1);
       expect(gated.stats.bodyVersionsRequested).toBe(1);
 
-      // Batch getCards loads only requested missing bodies and reuses already-loaded ones.
       traced.reset();
       const batch = await run(reader.getCards!([cid("card-1"), cid("card-3"), cid("ghost")]));
       expect(batch.map((c) => c.id)).toEqual([cid("card-1"), cid("card-3")]);
@@ -400,7 +386,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect(await run(reader.getCard(cid("card-3")))).toEqual(batch[1]);
       expect(traced.stats.bodyQueries).toBe(0);
 
-      // After an unrelated card is edited, an unchanged previously loaded card needs zero body queries.
       const c4 = (await run(writer.getCard(cid("card-4"))))!;
       await run(
         writer.commitCard(
@@ -416,7 +401,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       expect((await run(reader.getCard(cid("card-1"))))?.content).toContain("body-1");
       expect(traced.stats.bodyQueries).toBe(0);
 
-      // contentAt checks metadata without loading current card bodies, then loads only the revision's body.
       const freshTraced = instrumentSql(sql);
       const freshReader = await run(makeBoardStore(freshTraced.sql, dir));
       freshTraced.reset();
@@ -459,7 +443,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
       const first = await openWorkspace();
       let cold: Awaited<ReturnType<typeof openWorkspace>> | undefined;
       try {
-        // Create a second board with cards so workspace.view and feed read multiple boards.
         const second = await first.workspace.createBoard(
           { projectId: DEFAULT_PROJECT_ID, name: "Second" },
           humanCaller,
@@ -471,11 +454,9 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
           agentCaller,
         );
 
-        // Fresh workspace over the same database so every board store starts cold.
         cold = await openWorkspace();
         traced.reset();
 
-        // Workspace view, feed, board list, marks, and annotations must load zero card bodies.
         const wsView = await cold.workspace.view(agentCaller);
         expect(wsView.boards).toHaveLength(2);
         expect((await cold.workspace.feed({}, agentCaller)).items).toHaveLength(6);
@@ -487,7 +468,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
         expect((await cold.workspace.main.readAnnotations({}, agentCaller)).marks).toHaveLength(1);
         expect(traced.stats.bodyQueries).toBe(0);
 
-        // Workspace palette override applies to body-free board reads and preserves view identity.
         await (await cold.workspace.board(second.id)).setPalette({ palette: "black" }, humanCaller);
         traced.reset();
         const overA = await cold.workspace.main.snapshot({}, agentCaller);
@@ -496,7 +476,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
         expect(overA).toBe(overB);
         expect(traced.stats.bodyQueries).toBe(0);
 
-        // Direct control functions also stay body-free on a fresh Kyber store.
         const controlStore = await run(makeBoardStore(traced.sql, dir));
         const runOn = <A, E>(effect: Effect.Effect<A, E, BoardStore>) =>
           run(effect.pipe(Effect.provideService(BoardStore, controlStore)));
@@ -506,7 +485,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
         expect((await runOn(readAnnotations({}, agentCaller))).marks).toHaveLength(1);
         expect(traced.stats.bodyQueries).toBe(0);
 
-        // Single and batch card reads load only the requested bodies.
         expect((await runOn(readCard(cid("card-2"), {}, agentCaller)))?.content).toContain("body-2");
         expect(traced.stats.bodyQueries).toBe(1);
         expect(traced.stats.bodyVersionsRequested).toBe(1);
@@ -517,7 +495,6 @@ describe("adapters/kyber/store batched reads and lazy body loading", () => {
         expect(traced.stats.bodyQueries).toBe(1);
         expect(traced.stats.bodyVersionsRequested).toBe(1);
 
-        // Asset upload eviction still reads full card bodies so referenced assets are preserved.
         const kept = await cold.workspace.uploadAsset(
           { contentType: "text/plain", bytes: Buffer.from("keep") },
           agentCaller,

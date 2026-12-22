@@ -59,7 +59,6 @@ const createRevision = async (m: Mutation, input: CommitCardInput, current?: Sto
   };
 };
 
-/** Refuses edges that would give a card a second parent or close a cycle. */
 const checkTree = (base: ReadonlyArray<Edge>, added: ReadonlyArray<Pick<Edge, "from" | "to">>) => {
   const violation = validateTreeEdgeAdditions(base, added);
   return violation && new Refusal(new BadRequestError({ message: violation.message, issues: [violation.issue] }));

@@ -66,7 +66,6 @@ export const orNotFound = <A>(value: A | null, message: string): A => {
 
 const NUMERIC_QUERY_KEYS: ReadonlySet<string> = new Set(["since", "limit"]);
 
-/** Query string as a decodable record: `since` / `limit` become numbers, other keys stay strings. */
 export const queryRecord = (url: ParsedUrl, keys: ReadonlyArray<string>) => {
   const params = url.searchParams();
   return Object.fromEntries(

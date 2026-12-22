@@ -1,9 +1,7 @@
 import { isIPv4, isIPv6 } from "node:net";
 
-/** Classification of an IP literal for SSRF and webhook egress gating. */
 type IpClass = "loopback" | "tailnet" | "private" | "public" | "invalid";
 
-/** Default Draugh API (`4242`) and sandbox (`4243`) ports; loopback webhooks may never target them. */
 export const DEFAULT_SELF_PORTS: ReadonlySet<number> = new Set([4242, 4243]);
 
 const normalizeHost = (raw: string): string => {
@@ -11,7 +9,6 @@ const normalizeHost = (raw: string): string => {
   return lowered.startsWith("[") && lowered.endsWith("]") ? lowered.slice(1, -1) : lowered;
 };
 
-/** Extracts the normalized hostname (brackets stripped, lowercased) from a valid URL string. */
 export const webhookHostOf = (rawUrl: string): string => normalizeHost(new URL(rawUrl).hostname);
 
 const isRfc1918V4 = (a: number, b: number): boolean =>
@@ -75,7 +72,6 @@ const classifyIpv6 = (ip: string): Exclude<IpClass, "invalid"> => {
   return isNonPublicV6(groups) ? "private" : "public";
 };
 
-/** Classifies an IPv4 or IPv6 literal (including IPv4-mapped IPv6), or `"invalid"` for DNS names and junk. */
 export const classifyIp = (raw: string): IpClass => {
   const ip = normalizeHost(raw);
   if (isIPv4(ip)) return classifyIpv4(ip);
@@ -91,11 +87,7 @@ const isLoopbackHost = (host: string, ipClass: IpClass): boolean =>
 
 const isTailnetHost = (host: string, ipClass: IpClass): boolean => host.endsWith(".ts.net") || ipClass === "tailnet";
 
-/**
- * Tailnet destinations (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`) over http(s), plus HTTPS DNS names in
- * `allowedHosts`. Loopback targets are rejected by default to prevent Self-SSRF against Draugh's loopback WhoIs;
- * they pass only when explicitly named in `allowedHosts` and never on Draugh's own `blockedPorts`.
- */
+// why: Draugh treats loopback callers as the human, so a loopback webhook could act as them.
 export const isAllowedWebhookUrl = (
   raw: string,
   allowedHosts: ReadonlySet<string> = new Set(),
@@ -112,12 +104,7 @@ export const isAllowedWebhookUrl = (
   return url.protocol === "https:" && ipClass === "invalid" && allowedHosts.has(host);
 };
 
-/**
- * Verifies one DNS-resolved IP address for a webhook hostname before connecting:
- * - allowlisted `localhost` / `*.localhost` must resolve to loopback;
- * - `*.ts.net` must resolve to Tailscale tailnet addresses;
- * - external allowlisted HTTPS hosts must resolve strictly to public IPs (blocking DNS rebinding to loopback/private/metadata).
- */
+// why: an allowed name can resolve to a private address (DNS rebinding).
 export const isAllowedResolvedWebhookIp = (
   rawHost: string,
   resolvedIp: string,

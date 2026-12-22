@@ -83,7 +83,6 @@ const decodeVx = Schema.decodeUnknownOption(VxPayload);
 const decodeSyndication = Schema.decodeUnknownOption(SyndicationPayload);
 const decodeTweetId = Schema.decodeUnknownOption(TweetId);
 
-/** Snapshot fields a provider parsed; `id` and the canonical `url` come from the request. */
 type Parsed = Omit<XPostSnapshot, "id" | "thread">;
 
 interface HttpOutcome {
@@ -114,7 +113,6 @@ const parseOutcome = (status: number, chunks: ReadonlyArray<Uint8Array>, total: 
   }
 };
 
-/** Reads up to `maxBytes` from `res.body`, cancelling the stream and yielding `null` payload past the cap. */
 const readBoundedOutcome = async (res: Response, maxBytes: number): Promise<HttpOutcome> => {
   if (declaredLengthExceeds(res, maxBytes)) {
     await res.body?.cancel();
@@ -157,7 +155,7 @@ const fetchJson = async (doFetch: typeof fetch, url: string): Promise<HttpOutcom
   }
 };
 
-/** Same token X's own embed uses for `cdn.syndication.twimg.com`. */
+// why: X's own embed computes this token for `cdn.syndication.twimg.com`.
 export const syndicationToken = (id: string): string =>
   ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
 
@@ -173,7 +171,6 @@ const toMediaItem = (m: MediaItem): ReadonlyArray<XMediaItem> => {
   return [poster === null ? { type: "video", url: m.url } : { type: "video", url: m.url, poster }];
 };
 
-/** Typed media from `media.all`; omitted when FxTwitter returned none, so other providers' snapshots stay unchanged. */
 const mediaOf = (tweet: FxTweet): { readonly media?: ReadonlyArray<XMediaItem> } => {
   const media = (tweet.media?.all ?? []).flatMap(toMediaItem);
   return media.length === 0 ? {} : { media };
@@ -257,11 +254,9 @@ const classifyFx = (outcome: HttpOutcome, ref: TweetRef): FxResult => {
 };
 
 interface XHydratorOptions {
-  /** Injected in tests so hydration never touches the network. */
   readonly fetchImpl?: typeof fetch;
 }
 
-/** FxTwitter v2 first; vxtwitter, then X syndication, when FxTwitter is down or unparseable. */
 export const makeXHydrator = (options: XHydratorOptions = {}): XHydratorShape => {
   const doFetch = options.fetchImpl ?? fetch;
   const get = (url: string): Effect.Effect<HttpOutcome> => Effect.promise(() => fetchJson(doFetch, url));

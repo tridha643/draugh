@@ -38,7 +38,7 @@ const error = (error: string) => Response.json({ error }, { status: 400 });
 const parseRegistration = Schema.decodeUnknownOption(Schema.fromJsonString(Registration));
 const parseConsent = Schema.decodeUnknownOption(Schema.fromJsonString(Consent));
 
-// Public registration never writes a row. Bind the exact callback list and client name to this issuer.
+// why: registration is public, so the client_id carries its own signed data instead of filling the database.
 const sign = (config: OAuthConfig, kind: string, value: string) =>
   createHmac("sha256", config.secret)
     .update(JSON.stringify(["draugh.oauth", config.resource, kind, value]))
@@ -60,7 +60,6 @@ const open = (config: OAuthConfig, kind: string, value: string) => {
   return Buffer.from(payload, "base64url").toString("utf8");
 };
 
-/** Desktop clients listen on their own machine. Plain HTTP never leaves it. */
 const isLoopback = (url: URL) => url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
 
 const validCallback = (raw: string) => {
@@ -70,7 +69,7 @@ const validCallback = (raw: string) => {
   return !/[^!-~]|[\\#]/.test(raw) && !["code", "state", "error", "iss"].some((key) => url.searchParams.has(key));
 };
 
-/** RFC 8252 lets a client pick a new port on a loopback IP for each run. `localhost` and the rest must match exactly. */
+// why: RFC 8252 lets a client pick a new port on a loopback IP for each run, but not on `localhost`.
 const sameCallback = (registered: string, requested: string) => {
   if (registered === requested) return true;
   const [a, b] = [new URL(registered), URL.parse(requested)];
@@ -146,7 +145,6 @@ const redirectToReview = (
   return new Response(null, { status: 302, headers: { location: config.approvalBase + "/login?oauth=" + request } });
 };
 
-// A code is only a random nonce. Only the right PKCE verifier can reconstruct the one-time claim key.
 const claimKey = (config: OAuthConfig, code: string, client: string, redirect: string, challenge: string) =>
   oauthDelivery(sign(config, "claim", JSON.stringify([code, client, redirect, challenge])));
 

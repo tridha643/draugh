@@ -5,17 +5,14 @@ import type { AgentGrant } from "../../ports/auth.ts";
 
 export const REMOTE_SCOPES: ReadonlySet<string> = new Set(AGENT_SCOPES);
 
-/** The verified grant identifies the connector. Thread IDs and client metadata never select an identity. */
 export const callerIdentity = ({ instance, kind, scopes }: Caller) => ({ instance, kind, scopes: [...scopes] });
 
-/** PUT accepts either permission until the store knows whether the card exists. */
 export const hasScope = (scopes: ReadonlySet<string>, scope: string, current?: string | null) => {
   if (scope !== "write-or-edit") return scopes.has(scope);
   if (current !== undefined) return scopes.has(cardScope(current));
   return scopes.has("write") || scopes.has("edit");
 };
 
-/** A review can narrow a request but never add access. */
 export const reviewedGrant = (
   instance: InstanceId,
   requested: readonly Scope[],
@@ -27,7 +24,7 @@ export const reviewedGrant = (
   return directGrant({ instance, write: scopes.includes("write"), edit: scopes.includes("edit") }, approver, undefined);
 };
 
-/** Compare against the current grant inside the storage transaction, after any async hashing. */
+// why: hashing is async, so compare inside the storage transaction or a newer grant gets overwritten.
 export const directGrant = (
   req: IssueGrantRequest,
   approver: InstanceId,
@@ -43,6 +40,5 @@ export const directGrant = (
   };
 };
 
-/** approvedAt is also the version checked by a replacement, even for two approvals in one tick. */
 export const approvalTime = (now: number, current: string | undefined) =>
   new Date(current ? Math.max(now, Date.parse(current) + 1) : now).toISOString();

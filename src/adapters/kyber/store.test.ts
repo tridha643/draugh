@@ -203,7 +203,6 @@ describe("adapters/kyber/store", () => {
       const reopened = await open(dir);
       expect(await run(reopened.commitCard(input()))).toEqual(first);
 
-      // Replaying an older key after the card moved on reads the historical content.
       const v2 = await run(
         reopened.commitCard(
           input({ content: "<main>v2</main>", baseVersion: first.baseVersion, idempotencyKey: "k-v2" }),

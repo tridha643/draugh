@@ -39,7 +39,6 @@ const IDS = ["a", "b", "c", "d", "e"] as const;
 const cardId = oneOf(IDS);
 const otherAgent: Caller = { ...agentCaller, instance: iid("claude@mac") };
 
-/** Fake board store + chosen bus + capture, with a runner that turns failures into `Result`s. */
 const board = (bus: Layer.Layer<EventBus> = makeFakeEventBus().layer, cards: ReadonlyArray<string> = IDS) => {
   const git = makeFakeBoardStore({ cards: cards.map((id) => makeCard(id, { seq: 0 })) });
   const layer = Layer.mergeAll(git.layer, bus, makeFakeCapture().layer);
@@ -48,8 +47,6 @@ const board = (bus: Layer.Layer<EventBus> = makeFakeEventBus().layer, cards: Rea
   const snapshot = () => Effect.runPromise(git.shape.snapshot());
   return { git, attempt, snapshot };
 };
-
-// ── Tree-edge forest ────────────────────────────────────────────────────────
 
 type EdgeOp =
   | { readonly op: "connect" | "disconnect"; readonly from: string; readonly to: string }
@@ -67,7 +64,6 @@ const edgeOp: Arb<EdgeOp> = arb<EdgeOp>((rng) => {
 const toEdges = (pairs: ReadonlyArray<readonly [string, string]>): ReadonlyArray<Edge> =>
   pairs.map(([from, to]) => ({ from: cid(from), to: cid(to) }));
 
-/** No self-loops, no duplicate `from -> to`, at most one parent per card, and no cycles. */
 const assertForest = (edges: ReadonlyArray<Edge>): void => {
   const keys = edges.map((e) => `${e.from}->${e.to}`);
   expect(new Set(keys).size, `duplicate edge in ${keys.join(", ")}`).toBe(keys.length);
@@ -123,8 +119,6 @@ describe("invariant: lineage edges stay a forest", () => {
   });
 });
 
-// ── Monotonic seq + optimistic concurrency ──────────────────────────────────
-
 const pickOf = <T>(xs: ReadonlyArray<T>, i: number): T | undefined => xs[i % Math.max(1, xs.length)];
 
 const SEQ_KINDS = [
@@ -157,7 +151,6 @@ interface Sent {
   readonly view: unknown;
 }
 
-/** A model of what the property has sent so far: the last fresh write (to replay) and every version seen per card. */
 interface SeqModel {
   last: Sent | null;
   readonly versions: Map<string, string[]>;
@@ -188,7 +181,6 @@ const freshWrite = async (ctx: SeqStep) => {
   ctx.model.versions.set(ctx.id, [...(ctx.model.versions.get(ctx.id) ?? []), result.success.baseVersion]);
 };
 
-/** A write with `baseVersion` and `key` must fail with a 409 and leave the board untouched. */
 const expectConflict = async (ctx: SeqStep, baseVersion: string | null, key: string) => {
   const req = { kind: "md", content: `other${ctx.step}`, baseVersion, idempotencyKey: key };
   const result = await ctx.b.attempt(writeCard(ctx.id, req as Parameters<typeof writeCard>[1], agentCaller));
@@ -285,8 +277,6 @@ describe("invariant: seq is monotonic and baseVersion + Idempotency-Key guard ev
   });
 });
 
-// ── Review batch gate + agent-loop safety ───────────────────────────────────
-
 const REVIEW_KINDS = [
   "mark",
   "note",
@@ -312,7 +302,6 @@ const reviewOp: Arb<ReviewOp> = arb((rng) => ({ op: oneOf(REVIEW_KINDS).gen(rng)
 interface ReviewModel {
   readonly human: MarkId[];
   readonly notes: MarkId[];
-  /** Agent-delivered feedback ids, per agent instance. */
   readonly delivered: Map<string, string[]>;
 }
 
@@ -349,7 +338,6 @@ const draft =
     if (made._tag === "Success") model[into].push(made.success.id);
   };
 
-/** Runs `act` on the human mark or agent note the op picks, when one exists. */
 const onPicked =
   (
     from: "human" | "notes",
@@ -379,7 +367,6 @@ const REVIEW_HANDLERS: Record<ReviewOp["op"], (ctx: ReviewStep) => Promise<void>
   otherWrite: drain(otherAgent),
 };
 
-/** A review batch is human, non-empty, duplicate-free, and never carries an agent note. */
 const checkBatch = (event: DeskEvent, notes: ReadonlySet<string>): void => {
   const ids = event.markIds ?? [];
   expect(event.authorKind).toBe("human");
@@ -444,8 +431,6 @@ describe("invariant: the review batch gate never lets agent notes or raw drafts 
   });
 });
 
-// ── AssetStore LRU budget ───────────────────────────────────────────────────
-
 type AssetOp =
   | { readonly op: "upload"; readonly size: number; readonly salt: number }
   | { readonly op: "read"; readonly pick: number }
@@ -476,7 +461,6 @@ const spell = (url: string, spelling: "plain" | "json" | "upper"): string => {
 
 interface AssetWorld {
   readonly store: ReturnType<typeof makeFakeAssetStore>;
-  /** Card bodies across boards, keyed `board:step`. */
   readonly cards: Map<string, string>;
   readonly uploaded: string[];
   readonly policy: AssetPolicy;
@@ -488,7 +472,6 @@ interface StoredFile {
   readonly at: number;
 }
 
-/** Names a card body still points at, by any spelling the server must honor. */
 const referencedNow = ({ store, cards, uploaded }: AssetWorld): ReadonlySet<string> => {
   const bodies = [...cards.values()].map((c) => c.toLowerCase().replaceAll("\\/", "/"));
   return new Set(uploaded.filter((n) => store.files.has(n) && bodies.some((c) => c.includes(`/a/${n}`))));
@@ -496,7 +479,6 @@ const referencedNow = ({ store, cards, uploaded }: AssetWorld): ReadonlySet<stri
 
 const sizeOf = (files: ReadonlyArray<StoredFile>): number => files.reduce((sum, f) => sum + f.size, 0);
 
-/** Evicted files are the least recently used unreferenced ones, and no more of them than the upload needed. */
 const checkEvictions = (
   before: ReadonlyArray<StoredFile>,
   world: AssetWorld,
@@ -565,8 +547,6 @@ describe("invariant: the asset budget never evicts a referenced asset and evicts
   });
 });
 
-// ── Webhook SSRF + host allowlist ───────────────────────────────────────────
-
 const HOSTS = [
   "127.0.0.1",
   "2130706433",
@@ -620,7 +600,6 @@ const ALLOWLIST: ReadonlySet<string> = decodeDeskEnv(
   "/tmp",
 ).webhookAllowedHosts;
 
-/** Independent spec: the destination fetch would dial, by WHATWG URL rules. */
 const safeDestination = (url: URL): boolean => {
   const host = url.hostname;
   if (host.startsWith("[fd7a:115c:a1e0:") || host.endsWith(".ts.net")) return true;
@@ -657,12 +636,9 @@ describe("invariant: webhook destinations stay tailnet or allowlisted HTTPS name
   });
 });
 
-// ── UTF-8 chunk splitting: SSE client, channel stream, stdio JSON-RPC ───────
-
 const TEXT_PIECES = ["a", "é", "ß", "€", "草", "稿", "🖍️", "🚢", "👩‍💻", "\\", '"', " ", " ", "𝄞"] as const;
 const unicodeText = arb((rng) => Array.from({ length: rng.int(0, 12) }, () => oneOf(TEXT_PIECES).gen(rng)).join(""));
 
-/** Splits `bytes` at random offsets, including mid-character and 1-byte chunks. */
 const chunked = (bytes: Uint8Array, cuts: ReadonlyArray<number>): Uint8Array[] => {
   const points = [...new Set(cuts.map((c) => c % (bytes.length + 1)))].toSorted((x, y) => x - y);
   return [0, ...points].map((start, i) => bytes.slice(start, points[i] ?? bytes.length)).filter((c) => c.length > 0);
@@ -723,7 +699,7 @@ describe("invariant: UTF-8 frames survive any byte-boundary split", () => {
         output.on("data", (chunk: Buffer) => {
           text += chunk.toString("utf8");
         });
-        // The channel polls at startup and once its stream opens. Only the signal brings the third poll.
+        // why: the channel polls at startup and once its stream opens, so only the third poll comes from the signal.
         let polls = 0;
         let sendSignal = (): void => undefined;
         const fetchImpl = async (input: RequestInfo | URL): Promise<Response> => {

@@ -241,7 +241,6 @@ const sceneOf = (state: GitState): Scene => ({
   agentPrimitives: state.agentPrimitives,
 });
 
-/** Same precedence as the real store: the requested frame, the card's current one, its placement, then the origin. */
 const committedFrame = (state: GitState, input: CommitCardInput, current: CardRecord | undefined): Frame =>
   input.frame ??
   current?.frame ??
@@ -278,7 +277,6 @@ const commitCardIn = (
   return Effect.succeed(commitRevision(state, card, input.message));
 };
 
-/** Runs `mutate`, then frees every mark pinned to an object it removed, as the board store's commit does. */
 const detaching = <A>(state: GitState, mutate: () => A): A => {
   const before = sceneOf(state);
   const out = mutate();
@@ -314,7 +312,6 @@ const sameSnapshot = (a: FakeSnapshot, b: FakeSnapshot): boolean =>
   a.canvasShapes === b.canvasShapes &&
   a.canvasFrames === b.canvasFrames;
 
-/** Like the real store, hands back the same snapshot object until something in the board changes. */
 const memoSnapshot = (state: GitState): (() => FakeSnapshot) => {
   let last: FakeSnapshot | null = null;
   return () => {
@@ -550,7 +547,6 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
     }),
 });
 
-/** In-memory git board: sha256 baseVersion preconditions, per-author idempotency, revisions, and seq. */
 export const makeFakeBoardStore = (
   seed: {
     readonly cards?: ReadonlyArray<CardRecord>;
@@ -587,7 +583,6 @@ export const makeFakeBoardStore = (
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-/** PNG signature followed by the UTF-8 label, so assertions can tell renders apart. */
 export const fakePng = (label: string): Uint8Array =>
   Uint8Array.from([...PNG_SIGNATURE, ...new TextEncoder().encode(label)]);
 
@@ -595,12 +590,10 @@ interface FakeCapture {
   readonly layer: Layer.Layer<CaptureService>;
   readonly shape: CaptureServiceShape;
   readonly renders: string[];
-  /** Tweet ids passed to `captureXPost`. */
   readonly xShots: string[];
   status: CaptureStatus;
 }
 
-/** `xShot` sizes every X capture; `null` makes capture miss like a signed-out or offline profile. */
 export const makeFakeCapture = (
   initial: CaptureStatus = "ready",
   xShot: { readonly width: number; readonly height: number } | null = null,
@@ -669,7 +662,6 @@ interface FakeHydrator {
   readonly calls: Array<{ readonly id: TweetId; readonly includeThread: boolean }>;
 }
 
-/** Serves the given snapshots by tweet id; unknown ids fail with `NotFoundError`. */
 export const makeFakeHydrator = (snapshots: ReadonlyArray<XPostSnapshot>): FakeHydrator => {
   const byId = new Map(snapshots.map((s) => [s.id, s]));
   const calls: Array<{ readonly id: TweetId; readonly includeThread: boolean }> = [];
@@ -737,7 +729,6 @@ const approveIn = (
   return Effect.succeed({ instance: enrollment.instance, scopes, approvedBy: approver });
 };
 
-/** Device-code flow in memory; `humans` maps tailnet IPs to WhoIs identities. */
 export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new Map()): FakeAuthStore => {
   const state: AuthState = {
     counter: 0,
@@ -868,7 +859,6 @@ interface RecordedDelivery {
   readonly headers: Record<string, string>;
 }
 
-/** A `fetch` that records webhook POSTs; `next()` resolves with the next one, `count(n)` once `n` have arrived. */
 export const recordingFetch = (fail = false) => {
   const deliveries: RecordedDelivery[] = [];
   const waiters: Array<() => void> = [];
@@ -894,7 +884,6 @@ export const recordingFetch = (fail = false) => {
   return { fetchImpl, deliveries, next, count };
 };
 
-/** A `draugh`-format `mark.created` webhook registration for `url`, with `overrides` on top. */
 export const webhookReg = (url: string, overrides: Partial<WebhookRegistration> = {}): WebhookRegistration => ({
   ...registrationOf({ url, events: ["mark.created"] }),
   ...overrides,
@@ -912,7 +901,6 @@ const webhookHostAllowed = (url: string): boolean => {
   return host !== "" && (isTailnetOrLoopbackIp(host) || host === "localhost" || host.endsWith(".ts.net"));
 };
 
-/** Seq log + PubSub fan-out; `subscribe` replays the backlog after `since`, then follows live events. */
 export const makeFakeEventBus = (): FakeEventBus => {
   const log: DeskEvent[] = [];
   const cursors = new Map<string, number>();
@@ -977,14 +965,12 @@ export interface FakeWorkspaceStore {
   readonly layer: Layer.Layer<WorkspaceStore>;
   readonly shape: WorkspaceStoreShape;
   readonly registry: () => WorkspaceRegistry;
-  /** Ports of every board opened and not dropped; reopening a board returns the same ones. */
   readonly boards: Map<string, BoardPorts>;
   readonly opened: string[];
   readonly closed: string[];
   readonly dropped: string[];
 }
 
-/** In-memory registry plus in-memory per-board board stores and buses. */
 export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FIXED_NOW)): FakeWorkspaceStore => {
   let registry = seed;
   const boards = new Map<string, BoardPorts>();
@@ -1030,7 +1016,6 @@ export const makeFakeWorkspaceStore = (seed: WorkspaceRegistry = seedRegistry(FI
 interface FakeAssetFile {
   readonly bytes: Uint8Array;
   accessedMs: number;
-  /** Size `list` reports, so budget tests need not allocate huge buffers. */
   readonly size: number;
 }
 
@@ -1038,11 +1023,9 @@ interface FakeAssetStore {
   readonly layer: Layer.Layer<AssetStore>;
   readonly shape: AssetStoreShape;
   readonly files: Map<string, FakeAssetFile>;
-  /** Advances on every read, touch, and write, standing in for file mtimes. */
   readonly clock: { now: number };
 }
 
-/** In-memory asset files keyed by `<id>.<ext>` name; a seed entry may claim a larger `size` than its bytes. */
 export const makeFakeAssetStore = (
   seed: ReadonlyArray<readonly [name: string, bytes: Uint8Array, accessedMs: number, size?: number]> = [],
 ): FakeAssetStore => {
@@ -1088,7 +1071,6 @@ export const makeFakeAssetStore = (
   return { layer: Layer.succeed(AssetStore, shape), shape, files, clock };
 };
 
-/** Workspace handlers over fake ports; closing `scope` closes every non-main board, as runtime disposal does. */
 export const runWorkspace = (
   layer: Layer.Layer<DeskPorts | WorkspaceStore>,
   getHeldConnections: () => number = () => 0,

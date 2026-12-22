@@ -13,7 +13,6 @@ import {
   type LaunchdRuntime,
 } from "./launchd.ts";
 
-/** Real filesystem under a temp HOME; launchctl answers come from `answers` and every call is recorded. */
 const sandbox = (answers: Partial<Record<string, LaunchctlResult>> = {}) => {
   const homeDir = mkdtempSync(join(tmpdir(), "desk-launchd-"));
   const calls: Array<ReadonlyArray<string>> = [];

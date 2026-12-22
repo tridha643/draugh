@@ -17,14 +17,12 @@ import {
 import { BoardId, DEFAULT_BOARD_ID, type WorkspaceHandlers } from "../../domain/workspace.ts";
 import { isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
 
-/** SEP-3415 extension identifier, advertised under `capabilities.extensions` and `capabilities.experimental`. */
 export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 
 const DEFAULT_POLL_EVENTS = 50;
 const NEXT_POLL_MS = 5_000;
 const DEFAULT_TTL_MS = 3_600_000;
 const MIN_TTL_MS = 60_000;
-/** Webhook subscriptions live in memory, so every grant is finite, even for `ttlMs: null`. */
 const MAX_TTL_MS = 86_400_000;
 
 type EventsResult = Readonly<Record<string, unknown>>;
@@ -56,7 +54,6 @@ const PollParams = Schema.Struct({
 
 const WHSEC_RE = /^whsec_[A-Za-z0-9+/]+={0,2}$/;
 
-/** A Standard Webhooks secret: `whsec_` and base64 of 24 to 64 bytes. */
 const isWebhookSecret = (raw: string): boolean => {
   if (!WHSEC_RE.test(raw)) return false;
   const bytes = Buffer.from(raw.slice("whsec_".length), "base64").length;
@@ -103,7 +100,6 @@ const RPC_CODES: ReadonlyMap<ApiErrorCode, number> = new Map([
   ["forbidden", -32024],
 ]);
 
-/** SEP-3415 error codes: InvalidParams, NotFound, Forbidden; anything else is an internal error. */
 export const outcomeOf = (err: unknown): EventsOutcome => {
   if (err instanceof EventsFailure) return err.outcome;
   if (!isDeskError(err)) return failure(-32603, err instanceof Error ? err.message : String(err));
@@ -140,7 +136,6 @@ const EMPTY_LOOKUPS = {
 const liveMarkIds = (event: DeskEvent): ReadonlyArray<string> =>
   event.marks === undefined ? (event.markIds ?? (event.markId === null ? [] : [event.markId])) : [];
 
-/** Only older reviews and raw events need current marks. */
 const currentMarks = async (handlers: DeskApiHandlers, wanted: Set<string>, caller: Caller) => {
   const marks = new Map<string | null, ReviewMarkDigest>();
   let since = 0;
@@ -216,7 +211,6 @@ const pollWindow = async (
   };
 };
 
-/** `events/poll`: cursor = last seq seen; `null` starts from now. */
 const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Caller): Promise<EventsResult> => {
   const req = decodeParams(PollParams, "events/poll", params);
   const name = requireEvent(req.name);
@@ -249,13 +243,11 @@ const poll = async (params: unknown, workspace: WorkspaceHandlers, caller: Calle
   };
 };
 
-/** Deterministic over SEP-3415's subscription key `(principal, url, name, arguments)`. */
 const subscriptionIdOf = (caller: Caller, url: string, name: string, args: EventArgs): string => {
   const key = JSON.stringify([caller.instance, url, name, args.boardId ?? DEFAULT_BOARD_ID, args.cardId ?? null]);
   return `sub_${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
 };
 
-/** Suggested TTL clamped to 1 minute .. 1 day; omitted means 1 hour, `null` (no expiry) gets the 1-day cap. */
 const grantTtlMs = (suggested: number | null | undefined): number => {
   if (suggested === undefined) return DEFAULT_TTL_MS;
   return Math.min(Math.max(suggested ?? MAX_TTL_MS, MIN_TTL_MS), MAX_TTL_MS);
@@ -266,7 +258,6 @@ const requireHttps = (url: string): void => {
   throw new EventsFailure(failure(-32602, "delivery.url must be an https URL."));
 };
 
-/** `events/subscribe`: webhook delivery only, starting from now (`cursor: null`, no replay). */
 const subscribe = async (params: unknown, workspace: WorkspaceHandlers, caller: Caller): Promise<EventsResult> => {
   const req = decodeParams(SubscribeParams, "events/subscribe", params);
   const event = requireEvent(req.name);
@@ -312,7 +303,6 @@ const settle =
     }
   };
 
-/** SEP-3415 methods that touch the workspace; `events/list` is static and answered with the other simple methods. */
 export const EVENTS_METHODS: ReadonlyMap<
   string,
   (params: unknown, workspace: WorkspaceHandlers, caller: Caller) => Promise<EventsOutcome>

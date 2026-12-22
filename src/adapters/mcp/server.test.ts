@@ -241,7 +241,6 @@ describe("adapters/mcp/server runStdioMcp", () => {
 
     runStdioMcp(localMcpHandler(workspace, agentCaller), input, output);
 
-    // 1. Complete line exceeding MAX_STDIO_LINE_BYTES in one chunk.
     input.write(`${"x".repeat(MAX_STDIO_LINE_BYTES + 1)}\n`);
     expect(await nextLine()).toEqual({
       jsonrpc: "2.0",
@@ -249,7 +248,6 @@ describe("adapters/mcp/server runStdioMcp", () => {
       error: { code: -32600, message: `Request line exceeds ${MAX_STDIO_LINE_BYTES} byte limit` },
     });
 
-    // 2. Unterminated oversized stream across multiple chunks: emits one error, discards until newline, then answers next ping.
     const half = "y".repeat(MAX_STDIO_LINE_BYTES / 2 + 1);
     input.write(half);
     input.write(half);
@@ -262,7 +260,6 @@ describe("adapters/mcp/server runStdioMcp", () => {
     input.write('end-of-bad-line\n{"jsonrpc":"2.0","id":99,"method":"ping"}\n');
     expect(await nextLine()).toEqual({ jsonrpc: "2.0", id: 99, result: {} });
 
-    // 3. Exact boundary line (<= MAX_STDIO_LINE_BYTES) split before its newline is buffered and answered cleanly.
     const ping = '{"jsonrpc":"2.0","id":42,"method":"ping"}';
     const exactPing = `${" ".repeat(MAX_STDIO_LINE_BYTES - Buffer.byteLength(ping, "utf8"))}${ping}`;
     expect(Buffer.byteLength(exactPing, "utf8")).toBe(MAX_STDIO_LINE_BYTES);

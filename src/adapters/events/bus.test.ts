@@ -40,7 +40,6 @@ const open = (options: EventBusOptions = {}): Promise<EventBusShape> => {
   scopes.push(scope);
   return openIn(scope, options);
 };
-/** This process's open file descriptors (macOS `/dev/fd`, Linux `/proc/self/fd`). */
 const openFds = (): number => readdirSync(process.platform === "linux" ? "/proc/self/fd" : "/dev/fd").length;
 const publishAll = (bus: EventBusShape, events: ReadonlyArray<DeskEvent>) =>
   run(Effect.forEach(events, (event) => bus.publish(event), { discard: true }));
@@ -176,7 +175,6 @@ describe("adapters/events/bus", () => {
     expect(readFileSync(join(boardDir, "events.ndjson"), "utf8").trim().split("\n")).toHaveLength(2);
 
     expect(await run(bus.feedbackCursor(agent))).toBe(0);
-    // Returns before the save, so a cancelled caller cannot be cut off after its cursor moved.
     Effect.runSync(bus.advanceFeedbackCursor(agent, 5));
     Effect.runSync(bus.advanceFeedbackCursor(agent, 3));
     expect(await run(bus.feedbackCursor(agent))).toBe(5);
@@ -595,11 +593,9 @@ describe("adapters/events/bus", () => {
         ),
       );
     }
-    // Upserting an existing id while full succeeds.
     await expect(
       run(bus.registerWebhook(webhookReg("http://100.101.1.2/updated", { id: "wh_1" }), agent)),
     ).resolves.toMatchObject({ id: "wh_1" });
-    // Registering a 33rd unique webhook fails.
     const fullErr = await run(
       Effect.flip(bus.registerWebhook(webhookReg("http://100.101.1.2/overflow", { id: "wh_extra" }), agent)),
     );
@@ -607,13 +603,11 @@ describe("adapters/events/bus", () => {
       _tag: "BadRequestError",
       message: `maximum of ${MAX_WEBHOOKS_PER_BOARD} webhooks per board reached`,
     });
-    // Expiring one frees its slot.
     clock += 100;
     await expect(
       run(bus.registerWebhook(webhookReg("http://100.101.1.2/freed", { id: "wh_extra" }), agent)),
     ).resolves.toMatchObject({ id: "wh_extra" });
 
-    // Feedback cursors cap at MAX_FEEDBACK_CURSORS, refreshing active instances and evicting the oldest.
     for (let i = 0; i < MAX_FEEDBACK_CURSORS; i += 1) {
       await run(bus.advanceFeedbackCursor(iid(`bot${i}@vps`), i + 1));
     }

@@ -303,20 +303,15 @@ interface BridgeHarness {
   readonly heights: () => ReadonlyArray<number>;
   readonly messages: Array<Record<string, unknown>>;
   readonly targetOrigins: Array<string>;
-  /** Changes the document height and fires the ResizeObserver callback. */
   readonly resize: (height: number) => void;
-  /** Changes the height without a ResizeObserver callback (e.g. a late font swap). */
   readonly drift: (height: number) => void;
   readonly window: Record<string, unknown>;
   readonly parent: object;
-  /** Dispatches to the bridge's capture-phase document listeners. */
   readonly fire: (type: string, event: Record<string, unknown>) => void;
-  /** Delivers a `message` event to the bridge's window listener. */
   readonly message: (source: unknown, data: unknown, origin?: string) => void;
   readonly root: FakeElement;
 }
 
-/** Just enough DOM for the inspect picker: tags, classes, ids, parents, attributes, and a fixed rect. */
 class FakeElement {
   readonly style: Record<string, string> = {};
   readonly children: FakeElement[] = [];
@@ -364,11 +359,9 @@ const NOISY_STYLE: Record<string, string> = {
   color: "x".repeat(200),
 };
 let computedStyle: Record<string, string> = NOISY_STYLE;
-/** Elements the bridge's ResizeObserver watches, and its window-level (non-message) listeners. */
 const observed: unknown[] = [];
 const windowEvents = new Map<string, (event: Record<string, unknown>) => void>();
 
-/** A `<body>` whose scroll and box heights the test drives separately from the viewport-sized `<html>`. */
 interface FakeBody {
   scrollHeight: number;
   boxHeight: number;
@@ -553,7 +546,6 @@ describe("adapters/http/sandbox bridge", () => {
     expect([video.src, twin.src, wrapper.src]).toEqual(["blob:video/mp4", "blob:video/mp4", "blob:video/webm"]);
     expect(poster.poster).toBe("blob:image/png");
 
-    // A video keeps the first source that arrives, and a later failure of the same file asks again.
     bridge.fire("error", { target: source });
     send("/a/alt.webm", "video/ogg");
     expect(wrapper.src).toBe("blob:video/webm");
@@ -764,7 +756,6 @@ describe("adapters/http/sandbox bridge", () => {
       if (!fn) throw new Error(`no ${type} listener`);
       return fn;
     };
-    /** Dispatches a wheel tick; returns whether the bridge called preventDefault. */
     const wheel = (event: Record<string, unknown>): boolean => {
       let prevented = false;
       windowListener("wheel")({
@@ -822,17 +813,14 @@ describe("adapters/http/sandbox bridge", () => {
 
     it("lets the card scroll while it has room, then hands a fresh gesture past the edge to the board", () => {
       const bridge = runBridge(cid("hero"));
-      bridge.resize(300); // max scroll 240 with a 60px viewport
+      bridge.resize(300);
       expect(wheel({ deltaY: 30, timeStamp: 1000 })).toBe(false);
       bridge.window["scrollY"] = 240;
-      // Inertia within the lock stays with the card even at its bottom edge.
       expect(wheel({ deltaY: 30, timeStamp: 1000 + WHEEL_LOCK_MS })).toBe(false);
       expect(wheelPosts(bridge)).toEqual([]);
-      // A new gesture after the lock lapses goes to the board, and its own inertia stays there.
       expect(wheel({ deltaY: 30, timeStamp: 1001 + 2 * WHEEL_LOCK_MS })).toBe(true);
       expect(wheel({ deltaY: -30, timeStamp: 1001 + 3 * WHEEL_LOCK_MS })).toBe(true);
       expect(wheelPosts(bridge)).toHaveLength(2);
-      // Scrolling back up from the bottom is the card's again once the board lock lapses.
       expect(wheel({ deltaY: -30, timeStamp: 1002 + 4 * WHEEL_LOCK_MS })).toBe(false);
       bridge.window["scrollY"] = 0;
       expect(wheel({ deltaY: -30, timeStamp: 1003 + 5 * WHEEL_LOCK_MS })).toBe(true);
@@ -854,7 +842,7 @@ describe("adapters/http/sandbox bridge", () => {
 
     it("lets an inner scroll pane with room keep the wheel", () => {
       const bridge = runBridge(cid("hero"));
-      bridge.window["innerHeight"] = 100; // the document itself fits: only the pane can scroll
+      bridge.window["innerHeight"] = 100;
       const pane = Object.assign(new FakeElement("DIV"), {
         scrollTop: 0,
         scrollHeight: 400,
@@ -1081,7 +1069,6 @@ describe("adapters/http/sandbox bridge", () => {
     bridge.message(bridge.parent, { type: "desk:inspect", enabled: true }, MAIN_ORIGIN);
     expect(bridge.root.style["cursor"]).toBe("crosshair");
 
-    // Multi-origin embed mode targets only the explicitly allowlisted parent origins, then locks on verified origin.
     const multi = runBridge(cid("hero"), null, ["https://embed.example"]);
     expect(multi.targetOrigins).toEqual([MAIN_ORIGIN, "https://embed.example"]);
     multi.targetOrigins.length = 0;
@@ -1185,13 +1172,11 @@ describe("adapters/http/sandbox createSandboxServer", () => {
       }),
     );
 
-    // /health stays public even when publicRead is off.
     const health = await fetch(`${base}/health`);
     expect([health.status, await health.text()]).toEqual([200, "ok"]);
     expect(health.headers.get("referrer-policy")).toBe("no-referrer");
     expect(health.headers.get("x-frame-options")).toBe("DENY");
 
-    // Direct unauthenticated, forged, wrong-scope, and expired requests are rejected with 401.
     const unauth = await fetch(`${base}/s/hero`);
     expect([unauth.status, await unauth.text(), unauth.headers.get("cache-control")]).toEqual([
       401,
@@ -1218,11 +1203,9 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     expect(html).toContain(JSON.stringify([MAIN_ORIGIN, "https://embed.example"]));
     expect(html).not.toContain('parent.postMessage(Object.assign({ cardId }, msg), "*")');
 
-    // Expired token is rejected with 401.
     nowMs += 60_000;
     expect((await fetch(`${base}/s/hero?rt=${validToken}`)).status).toBe(401);
 
-    // Without a verifier when publicRead is off, fails closed with 401.
     const noVerifier = await serve(
       createSandboxServer({ mainOrigin: MAIN_ORIGIN, tailnetOnly: false, loadCard: async () => htmlCard("x") }),
     );
@@ -1271,7 +1254,6 @@ describe("adapters/http/sandbox rendered-document cache", () => {
     const original = htmlCard("<main>hero</main>");
     const { state, get } = await cacheServer(original);
     const seen = new Set([(await get()).etag]);
-    /** `title` and `meta` do not change an HTML card's bytes, so only its cache key moves, not its ETag. */
     const variants: ReadonlyArray<readonly [string, SandboxCard, boolean]> = [
       ["?palette=black", original, true],
       ["", { ...original, content: "<main>edited</main>" }, true],
@@ -1318,17 +1300,14 @@ describe("adapters/http/sandbox rendered-document cache", () => {
     expect(first.cache).toBe("miss");
     expect((await get()).cache).toBe("hit");
 
-    // Changing version invalidates cache even when content length is identical.
     state.card = { ...versioned, content: "<main>hero v2</main>", version: "ver-2" };
     const v2 = await get();
     expect(v2.cache).toBe("miss");
     expect(v2.text).toContain("hero v2");
 
-    // Changing content length invalidates even with the same version string.
     state.card = { ...versioned, content: "<main>hero v2 extended</main>", version: "ver-2" };
     expect((await get()).cache).toBe("miss");
 
-    // Negotiates br and gzip with Vary: Accept-Encoding on a fresh sandbox server.
     const base = await serve(
       createSandboxServer({
         mainOrigin: MAIN_ORIGIN,
@@ -1374,7 +1353,6 @@ describe("adapters/http/sandbox rendered-document cache", () => {
       socket: { remoteAddress },
     });
 
-    // Loopback mainOrigin includes localhost sibling on the same port, plus Tailscale HTTPS sibling from loopback proxy.
     expect(
       requestParentOrigins(
         fakeReq({ host: "devhost.tail9e2271.ts.net:4243", "x-forwarded-proto": "https, http" }, "::ffff:127.0.0.1"),
@@ -1382,14 +1360,12 @@ describe("adapters/http/sandbox rendered-document cache", () => {
       ),
     ).toEqual(["http://localhost:4242", "https://devhost.tail9e2271.ts.net:4242", "https://devhost.tail9e2271.ts.net"]);
 
-    // IPv6 loopback peer also trusts X-Forwarded-Proto (including array header form).
     expect(
       requestParentOrigins(fakeReq({ host: "devhost.tail9e2271.ts.net:4243", "x-forwarded-proto": ["https"] }, "::1"), {
         mainOrigin: "http://127.0.0.1:4242",
       }),
     ).toContain("https://devhost.tail9e2271.ts.net:4242");
 
-    // Non-loopback peer cannot spoof X-Forwarded-Proto or X-Forwarded-Host when trustProxy is false.
     expect(
       requestParentOrigins(
         fakeReq(
@@ -1406,7 +1382,6 @@ describe("adapters/http/sandbox rendered-document cache", () => {
       ),
     ).toEqual(["http://localhost:4242", "http://100.80.1.2:4242"]);
 
-    // Explicit non-loopback mainOrigin stays strictly pinned when trustProxy is false.
     expect(
       requestParentOrigins(fakeReq({ host: "100.80.1.2:4243", "x-forwarded-proto": "https" }, "127.0.0.1"), {
         mainOrigin: "http://desk.tail1234.ts.net:4242",
@@ -1414,8 +1389,6 @@ describe("adapters/http/sandbox rendered-document cache", () => {
       }),
     ).toEqual(["https://embed.example"]);
 
-    // trustProxy: true honors validated X-Forwarded-Host and X-Forwarded-Proto even from a non-loopback proxy IP,
-    // and omits port suffix when mainOrigin uses the default port.
     expect(
       requestParentOrigins(
         fakeReq(
@@ -1426,7 +1399,6 @@ describe("adapters/http/sandbox rendered-document cache", () => {
       ),
     ).toEqual(["https://embed.example", "https://proxy.example"]);
 
-    // Unparseable mainOrigin or invalid/missing Host falls back cleanly.
     expect(requestParentOrigins(fakeReq({ host: "evil/path" }, "127.0.0.1"), { mainOrigin: "not-a-url" })).toEqual([]);
     expect(
       requestParentOrigins(fakeReq({ host: "bad host/path" }, "127.0.0.1"), {
@@ -1441,7 +1413,6 @@ describe("adapters/http/sandbox rendered-document cache", () => {
       }),
     ).toEqual([]);
 
-    // End-to-end HTTP check: sandbox server emits the Tailscale HTTPS sibling in CSP and bridgeJs.
     const base = await serve(
       createSandboxServer({
         mainOrigin: "http://127.0.0.1:4242",
@@ -1570,14 +1541,12 @@ describe("adapters/http/sandbox externalized immutable assets (?assets=external)
       }),
     );
 
-    // Default response stays inline with unchanged CSP.
     const inlineRes = await fetch(`${base}/s/html-kit`);
     expect(inlineRes.status).toBe(200);
     const inlineHtml = await inlineRes.text();
     expect(inlineHtml).not.toContain("/s/_assets/");
     expect(inlineRes.headers.get("content-security-policy")).not.toContain(base);
 
-    // Opt-in ?assets=external references immutable /s/_assets/* bundles and permits sandbox origin in CSP.
     const extRes = await fetch(`${base}/s/html-kit?assets=external`);
     expect(extRes.status).toBe(200);
     const extHtml = await extRes.text();
@@ -1594,7 +1563,6 @@ describe("adapters/http/sandbox externalized immutable assets (?assets=external)
     expect(extHtml).toContain(`<script src="${base}/s/_assets/palette-switch.`);
     expect(extHtml).not.toContain("fallow");
 
-    // Every referenced /s/_assets/* URL loads with immutable caching, CORS *, security headers, ETag/304, and gzip.
     const assetUrls = [...extHtml.matchAll(/https?:\/\/[^"'\s]+\/s\/_assets\/[a-z0-9._-]+/g)].map((m) => m[0]);
     expect(assetUrls.length).toBeGreaterThanOrEqual(5);
     for (const url of assetUrls) {
@@ -1615,7 +1583,6 @@ describe("adapters/http/sandbox externalized immutable assets (?assets=external)
       expect(condRes.status).toBe(304);
     }
 
-    // HTML without opt-in kits, rich card, trace card, and non-rich shader card.
     const plainHtml = await (await fetch(`${base}/s/plain-html?assets=external`)).text();
     expect(plainHtml).toContain("/s/_assets/html-kit.");
     expect(plainHtml).not.toContain("/s/_assets/kit-");
@@ -1629,7 +1596,6 @@ describe("adapters/http/sandbox externalized immutable assets (?assets=external)
     expect(shaderHtml).not.toContain("/s/_assets/rich-card.");
     expect(shaderHtml).not.toContain("/s/_assets/trace-card.");
 
-    // Unknown or invalid asset paths return 404.
     const missing = await fetch(`${base}/s/_assets/does-not-exist.js`);
     expect(missing.status).toBe(404);
     expect(await missing.text()).toBe("asset not found");
@@ -1639,7 +1605,6 @@ describe("adapters/http/sandbox externalized immutable assets (?assets=external)
     expect((await fetch(`${base}/s/_assets/nested/file.js`)).status).toBe(404);
     expect((await fetch(`${base}/s/_assets/BAD!NAME.js`)).status).toBe(404);
 
-    // Executing externalized bridge + palette-switch scripts with #desk-boot works identically to inline.
     const bridgeUrl = assetUrls.find((u) => u.includes("/bridge."))!;
     const paletteUrl = assetUrls.find((u) => u.includes("/palette-switch."))!;
     const bridgeCode = await (await fetch(bridgeUrl)).text();

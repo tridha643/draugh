@@ -338,7 +338,6 @@ describe("adapters/kyber/store history", () => {
       const s2 = { id: "s2", kind: "text" as const, seed: 2, x: 10, y: 0, text: "two", size: 16 };
       const f1 = { id: "f1", name: "Frame 1", x: 0, y: 0, w: 100, h: 100 };
       await run(store.setHumanCanvas([s1, s2], [f1], human));
-      // Reorder shapes in place without changing payloads, and also mutate canvas via updateCanvas.
       await run(store.setHumanCanvas([s2, s1], [f1], human));
       await run(
         store.updateCanvas(
@@ -351,7 +350,6 @@ describe("adapters/kyber/store history", () => {
         ),
       );
 
-      // Fold an uncommitted autofit height into a non-card commit (setPalette), then delete another autofitted card.
       await run(store.syncAutoFitHeight(cid("a"), 520));
       await run(store.setPalette("light", human));
       const midSha = (await run(store.snapshot())).head!;
@@ -360,7 +358,6 @@ describe("adapters/kyber/store history", () => {
       await run(store.syncAutoFitHeight(cid("b"), 480));
       await run(store.deleteCard(cid("b"), human));
 
-      // Push past KEYFRAME_INTERVAL (64) to exercise periodic keyframe generation and post-keyframe deltas.
       let bv = a.baseVersion;
       for (let i = 0; i < 60; i++) {
         const next = await run(
@@ -383,7 +380,6 @@ describe("adapters/kyber/store history", () => {
       expect(await run(store.contentAt(cid("a"), midSha))).toBe("<main>v1</main>");
       expect(await run(store.contentAt(cid("a"), afterKeyframeSha))).toBe("<main>v61</main>");
 
-      // Restore to delta commit before the periodic keyframe: verifies autofit fold-in, reorder, submitMarks, edges.
       await run(store.restoreBoard(midSha, human));
       const restored = await run(store.snapshot());
       expect(restored.palette).toBe("light");
@@ -394,7 +390,6 @@ describe("adapters/kyber/store history", () => {
       expect(restored.cards.find((c) => c.id === "a")?.frame.h).toBe(520);
       expect(restored.marks[0]?.submittedAt).toBe("2026-01-01T01:00:00.000Z");
 
-      // Restore to delta commit after the periodic keyframe.
       await run(store.restoreBoard(afterKeyframeSha, human));
       expect((await run(store.getCard(cid("a"))))?.content).toBe("<main>v61</main>");
       expect(await run(store.getCard(cid("b")))).toBeNull();
@@ -408,16 +403,13 @@ describe("adapters/kyber/store history", () => {
       await run(store.setPalette("light", human));
       const deltaSha = (await run(store.snapshot())).head!;
 
-      // Corrupt delta JSON fails restoreBoard and contentAt.
       await sql`update draugh_history set delta='{}' where board=${boardKey(dir)} and sha=${deltaSha}`;
       expect(await errorOf(store.restoreBoard(deltaSha, human))).toMatchObject({ _tag: "InternalError" });
       expect(await errorOf(store.contentAt(cid("welcome"), deltaSha))).toMatchObject({ _tag: "InternalError" });
 
-      // Missing delta text fails restoreBoard.
       await sql`update draugh_history set delta=null where board=${boardKey(dir)} and sha=${deltaSha}`;
       expect(await errorOf(store.restoreBoard(deltaSha, human))).toMatchObject({ _tag: "InternalError" });
 
-      // Missing keyframe state fails restoreBoard on both keyframe and descendant delta.
       await sql`update draugh_history set state=null where board=${boardKey(dir)} and sha=${keyframeSha}`;
       expect(await errorOf(store.restoreBoard(keyframeSha, human))).toMatchObject({ _tag: "InternalError" });
       expect(await errorOf(store.restoreBoard(deltaSha, human))).toMatchObject({ _tag: "InternalError" });

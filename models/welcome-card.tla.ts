@@ -1,11 +1,4 @@
-/**
- * Models `send_test_card` (`sendTestCard` in `src/control/cards.ts`) from two agents while a human may delete the
- * welcome card. The call looks for the card, then creates it in a later transaction, so a first send is two steps.
- * Finding the card and answering is one. If another agent created the card in between, the create is refused and the
- * call looks again.
- *
- * Left out: edits to the card, which a reuse returns unchanged.
- */
+// why: the call looks for the card before a later transaction creates it, so a first send is two steps. Not checked: edits to the card.
 type Agent = "claude" | "codex";
 
 let isOnBoard = false;

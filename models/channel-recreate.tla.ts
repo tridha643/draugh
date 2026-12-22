@@ -1,19 +1,10 @@
-/**
- * Models `syncCursors` and `nextPage` in `src/adapters/mcp/channel.ts` while a board is deleted and created again
- * under the same id. Listing boards and polling one are separate requests, so the board can change between them. A poll
- * returns the board's generation with the reviews after the cursor, and a new generation restarts the cursor at 0.
- *
- * Left out: several boards, failed requests, and `--since`.
- */
+// why: listing Boards and polling one are separate requests, so the Board can change between them. Not checked: several Boards, failed requests and `--since`.
 const LAST_SEQ = 3;
 
 let exists = true;
 let generation: 1 | 2 = 1;
-/** Seq of the newest review on the current board; a new board starts again at 0. */
 let head = 2;
-/** The board's entry in `Cursors`, or `null` while it is not followed. */
 let cursor: { seq: number; generation: 0 | 1 | 2 } | null = { seq: 2, generation: 1 };
-/** Reviews heard on the new board. */
 let heard: number[] = [];
 
 export const deleteBoard = () => {

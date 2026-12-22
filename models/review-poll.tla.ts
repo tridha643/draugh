@@ -1,18 +1,10 @@
-/**
- * Models `events/poll` for reviews: `pollWindow` and `poll` in `src/adapters/mcp/events.ts` over `reviews` in
- * `src/adapters/kyber/events.ts`. The page and its head come from one SQL statement, so a poll is one step. Other clients
- * save reviews and card edits between polls.
- *
- * Left out: `maxAgeMs`, mark lookups, and board recreation, which `boardGeneration` reports.
- */
+// why: the page and its head come from one SQL statement, so a poll is one step. `PAGE` scales down the 50 reviews per page. Not checked: `maxAgeMs`, mark lookups and Board recreation.
 const LAST_SEQ = 5;
 
-/** `true` marks a review, `false` any other event. The seq is the index plus one. */
 let log: boolean[] = [];
 let cursor = 0;
 let heard: number[] = [];
 
-/** Page size in SQL (50), and the caller's smaller `maxEvents`. */
 const PAGE = 2;
 
 export const save = (isReview: boolean) => {

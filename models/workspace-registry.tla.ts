@@ -1,13 +1,4 @@
-/**
- * Models two Draugh processes on one database, such as `draugh serve` and a stdio `draugh mcp`, each creating a board
- * (`src/control/workspace.ts`). Each process keeps a copy of the registry from its startup or its own last change.
- *
- * A change takes one step, because the store's `update` (`src/adapters/kyber/workspace.ts`) holds the stored registry
- * while it applies the change to it. Starting from the process's own copy instead drops the other process's board.
- *
- * Left out: renames, settles, deletes and the palette, which are saved the same way. A process still lists boards from
- * its copy, so another process's board shows up there only after its next change or restart.
- */
+// why: the store holds the stored registry while it applies a change, so a change is one step. Not checked: renames, settles, deletes and the palette, which are saved the same way.
 type Process = "server" | "stdio";
 
 let stored: Process[] = [];
