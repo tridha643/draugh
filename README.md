@@ -4,7 +4,7 @@ Draugh is a shared canvas for reviewing a coding agent’s work. Put a live HTML
 
 [![A reviewer pins a note to “Reserve seat” and sends it. The same button turns green and reads “Reserve for CHF 89”.](docs/draugh-demo.gif)](docs/draugh-demo.mp4)
 
-[Watch the review (16s, MP4)](docs/draugh-demo.mp4) · [Live controls and GitHub Projections](docs/draugh-props.mp4) · [Workspace and history](docs/draugh-workspace.mp4)
+[Watch the review (16s, MP4)](docs/draugh-demo.mp4) · [Live controls and GitHub Projections](docs/draugh-props.mp4) · [Workspace and history](docs/draugh-workspace.mp4) · [On a phone](docs/draugh-phone.mp4)
 
 ## Install and start
 
@@ -55,6 +55,12 @@ The demo uses a scripted API call for the revision. Once you’ve connected your
 Follow the [setup guide](docs/connecting-agents.md) to enroll Claude Code, Codex, Cursor, Pi, or a plain HTTP client. MCP clients connect to `/mcp`. An agent can start with `board_snapshot`, inspect the feedback with `list_marks`, and update a Card with `write_card`.
 
 For automatic delivery to the owning T3 Code thread, follow the [bridge and relay setup](docs/agent-events.md#t3-code). **Review saved** means the Board stored the review. **Accepted by T3** means the host took the message. **Read by agent** means the thread fetched it. Only a human can resolve a human note.
+
+## On a phone
+
+<a href="docs/draugh-phone.mp4"><img src="docs/draugh-phone.gif" width="402" alt="A finger slides from the Shape button to Oval, then from the All tools button to Erase, Lasso and Text. It opens a grid of every tool and picks Highlighter."></a>
+
+Hold a toolbar button with a small corner triangle and slide to switch tools. Tap the last button, **⋮**, to see them all.
 
 ## More ways to review
 
