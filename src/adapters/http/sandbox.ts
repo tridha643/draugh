@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
-  PALETTES,
   parseCardId,
   type CardId,
   type CardKind,
@@ -9,6 +8,7 @@ import {
   type HtmlKit,
   type Palette,
 } from "../../domain/board.ts";
+import { PALETTES } from "../../domain/board-values.ts";
 import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
 import { viaServe } from "./serve-socket.ts";
 import { isTailnetOrLoopbackIp, type PublicReadMode } from "../../domain/env.ts";

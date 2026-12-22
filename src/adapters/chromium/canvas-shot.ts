@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { HexColor, type AgentPrimitive, type BoardState, type CanvasShape } from "../../domain/board.ts";
-import { shapeBounds, type Bounds } from "../../domain/canvas.ts";
-import { OUTLINES } from "../../domain/geo.ts";
+import { shapeBounds } from "../../domain/canvas.ts";
+import { type Bounds, OUTLINES } from "../../domain/geo.ts";
 import { escapeHtml } from "../../domain/views.ts";
 
 type Rough = Extract<CanvasShape, { x1: number }>;

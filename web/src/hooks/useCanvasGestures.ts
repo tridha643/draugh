@@ -30,7 +30,8 @@ import { trackVelocity } from "../engine/spring";
 import { contentHeights, heightKey } from "../primitives/ArtifactCard";
 import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
 import { autoGrow } from "../primitives/MarkNote";
-import type { Board, Card, Frame, InkShape, Point, Tool } from "../types";
+import type { Board, Card, Frame, InkShape, Tool } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../useBoardState";
 import {
   ANIMATION_FRAMES,

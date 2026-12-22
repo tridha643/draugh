@@ -22,7 +22,8 @@ import {
   type SnapHit,
   type SnapTargetIndex,
 } from "../engine/snap";
-import type { Card, Frame, Point } from "../types";
+import type { Card, Frame } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import {
   carriedKeys,
   DRAG_SLOP_PX,

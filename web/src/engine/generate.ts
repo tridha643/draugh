@@ -1,5 +1,6 @@
 import { geoPoints } from "./geo";
-import type { Board, Bounds, Card, InkShape } from "../types";
+import type { Board, Card, InkShape } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
 import { diamondPoints, fillStyleOf } from "./interaction";
 import { boundsIntersect, selectionBounds, shapeBounds } from "./rigging";
 

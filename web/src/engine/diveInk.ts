@@ -1,4 +1,5 @@
-import type { Bounds, Card, InkPoint, InkShape } from "../types";
+import type { Card, InkPoint, InkShape } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
 import { buildDocumentAnchor, supportsSectionAnchor } from "./sectionAnchor";
 
 /** The card Deep Dive shows: `diveId` while that card is on the board, `null` once it is deleted. */

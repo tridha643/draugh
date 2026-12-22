@@ -1,5 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
-import { PALETTES, type ConnectionStatus, type Palette, type Tool } from "../types";
+import { type ConnectionStatus, type Tool } from "../types";
+import { PALETTES, type Palette } from "../../../src/domain/board-values";
 import { Icon, IconButton, type IconName } from "./icons";
 import { ALL_PINS, CORE_PINS, DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
 import { shortcutLabel } from "../hooks/canvasHelpers";

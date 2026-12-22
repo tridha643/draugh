@@ -35,7 +35,8 @@ import {
 import { fitToContent, isAutoFitKind } from "../engine/sizing";
 import { rebindMovedLines, SNAP_RADIUS_PX } from "../engine/snap";
 import { contentHeights, currentCardScrollTop, heightKey } from "../primitives/ArtifactCard";
-import type { Board, InkShape, Point } from "../types";
+import type { Board, InkShape } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import {
   carriedKeys,
   isShapeBigEnough,

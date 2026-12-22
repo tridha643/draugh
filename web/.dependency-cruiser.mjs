@@ -47,6 +47,14 @@ export default {
       to: { path: "^\\.\\./", pathNot: "^\\.\\./src/domain/" },
     },
     {
+      name: "domain-files-browser-safe",
+      comment:
+        "Web code reached a domain file that needs effect, node: or another package, which must stay out of the browser bundle. Move the shared value or type into a dependency-free file such as src/domain/board-values.ts and import it from there on both sides. Do not copy it into web/src.",
+      severity: "error",
+      from: { path: "^\\.\\./src/domain/" },
+      to: { pathNot: "^\\.\\./src/domain/" },
+    },
+    {
       name: "engine-without-ui",
       comment:
         "models/ runs the engine in Node, so it must not import React components or app state. Pass the value in as an argument, or move the shared part into src/engine.",

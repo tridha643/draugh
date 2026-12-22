@@ -2,20 +2,21 @@ import { AGENT_SCOPES } from "./permissions.ts";
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "./geo.ts";
+import {
+  AGENT_COLOR,
+  BIND_TARGET_KINDS,
+  CARD_KINDS,
+  HEIGHT_MODES,
+  HEX_COLOR_RE,
+  LINE_ROUTINGS,
+  MARK_TARGET_KINDS,
+  MARK_TONES,
+  NOTE_SIZE_BOUNDS,
+  PALETTES,
+  SNAP_ANCHORS,
+} from "./board-values.ts";
 import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 
-export const CARD_KINDS = [
-  "html",
-  "md",
-  "diff",
-  "shader",
-  "x-post",
-  "image",
-  "code",
-  "terminal",
-  "json",
-  "trace",
-] as const;
 export const CardKind = Schema.Literals(CARD_KINDS);
 export type CardKind = typeof CardKind.Type;
 
@@ -90,7 +91,6 @@ export const resolveCardMeta = (
   return Object.keys(kept).length === 0 ? undefined : kept;
 };
 
-export const PALETTES = ["light", "peach", "black", "night"] as const;
 export const Palette = Schema.Literals(PALETTES);
 export type Palette = typeof Palette.Type;
 
@@ -103,8 +103,6 @@ export const MARK_STATUSES = ["open", "resolved"] as const;
 const MarkStatus = Schema.Literals(MARK_STATUSES);
 export type MarkStatus = typeof MarkStatus.Type;
 
-/** Sticky-note paper tone; absent means `default`. */
-export const MARK_TONES = ["default", "butter", "rose", "mist", "sage"] as const;
 export const MarkTone = Schema.Literals(MARK_TONES);
 export type MarkTone = typeof MarkTone.Type;
 
@@ -154,10 +152,7 @@ export const Seq = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)
 
 const Extent = Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)));
 
-/** `auto` cards grow and shrink to their content; `fixed` (and an absent mode on older boards) keep their height. */
-const HEIGHT_MODES = ["auto", "fixed"] as const;
 export const HeightMode = Schema.Literals(HEIGHT_MODES);
-export type HeightMode = typeof HeightMode.Type;
 
 export const Frame = Schema.Struct({
   x: Schema.Finite,
@@ -169,10 +164,8 @@ export const Frame = Schema.Struct({
 });
 export type Frame = typeof Frame.Type;
 
-export const LINE_ROUTINGS = ["straight", "curved", "elbow"] as const;
 export const EDGE_STYLES = STROKE_STYLES;
 
-const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 export const HexColor = Schema.String.pipe(Schema.check(Schema.isPattern(HEX_COLOR_RE)));
 
 /**
@@ -307,10 +300,6 @@ export const validateTreeEdgeAdditions = (
 };
 
 export const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
-export type Point = typeof Point.Type;
-
-/** World-unit bounds a human may drag a sticky note to; the web UI clamps to the same box. */
-const NOTE_SIZE_BOUNDS = { w: { minimum: 140, maximum: 720 }, h: { minimum: 64, maximum: 900 } } as const;
 
 /** Manually resized sticky-note box; absent means the note keeps its default width and grows with its text. */
 export const NoteSize = Schema.Struct({
@@ -369,7 +358,6 @@ export const MarkElement = Schema.Struct({
   rect: Schema.optionalKey(Schema.Struct({ x: Schema.Finite, y: Schema.Finite, w: Schema.Finite, h: Schema.Finite })),
 });
 
-export const MARK_TARGET_KINDS = ["card", "shape", "frame", "edge", "primitive"] as const;
 export const MarkTargetKind = Schema.Literals(MARK_TARGET_KINDS);
 export type MarkTargetKind = typeof MarkTargetKind.Type;
 
@@ -492,8 +480,6 @@ export const LineStyleFields = {
   spline: Schema.optionalKey(Schema.Literals(["line", "cubic"])),
 };
 
-/** Agent cobalt; human crimson (`--mark-human`, `--mark-human-light`) is reserved for the human's pen. */
-export const AGENT_COLOR = "#2f3cff";
 const HUMAN_COLORS: ReadonlySet<string> = new Set(["#f43f5e", "#d62839"]);
 /** Requested color, or agent cobalt when absent or when it would impersonate the human's crimson pen. */
 export const agentColorOf = (color: string | undefined): string =>
@@ -570,12 +556,9 @@ export const CanvasStroke = Schema.Struct({
   size: Schema.Finite,
 });
 
-const SNAP_ANCHORS = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
-export type SnapAnchor = (typeof SNAP_ANCHORS)[number];
-
 /** Line / arrow endpoint glued to one of the eight perimeter ports of a card, frame, or closed shape. */
 export const ArrowBinding = Schema.Struct({
-  targetKind: Schema.Literals(["card", "shape", "frame"]),
+  targetKind: Schema.Literals(BIND_TARGET_KINDS),
   targetId: ShapeId,
   anchor: Schema.Literals(SNAP_ANCHORS),
 });

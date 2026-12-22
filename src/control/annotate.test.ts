@@ -12,7 +12,8 @@ import {
   makeMark,
 } from "../../test/fakes.ts";
 import type { AnnotateRequest, Caller } from "../domain/api.ts";
-import { AGENT_COLOR, type CanvasShape } from "../domain/board.ts";
+import { type CanvasShape } from "../domain/board.ts";
+import { AGENT_COLOR } from "../domain/board-values.ts";
 import { annotateBoard } from "./annotate.ts";
 
 const harness = (canvasShapes: ReadonlyArray<CanvasShape> = []) => {

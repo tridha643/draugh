@@ -1,4 +1,4 @@
-import { PALETTES, type Palette } from "../types";
+import { PALETTES, type Palette } from "../../../src/domain/board-values";
 
 /** A JSON object off the wire or a `postMessage`, before its fields are checked. */
 export type Loose = Record<string, unknown>;

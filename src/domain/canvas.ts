@@ -1,22 +1,13 @@
 import { waypointBounds } from "./spline.ts";
-import { portReach, type Outline } from "./geo.ts";
-import type { ArrowBinding, CanvasFrame, CanvasShape, CardRecord, Point, SnapAnchor } from "./board.ts";
+import { portReach, type Bounds, type Outline, type Point, type Size } from "./geo.ts";
+import type { ArrowBinding, CanvasFrame, CanvasShape, CardRecord } from "./board.ts";
+import type { SnapAnchor } from "./board-values.ts";
 import { TEXT_ADVANCE } from "./text-fonts.ts";
 
 /**
  * Server-side twin of the web canvas geometry (`web/src/engine/rigging.ts` bounds and `web/src/engine/snap.ts`
  * ports), so agent mutations land bound arrow endpoints exactly where the browser would.
  */
-export interface Size {
-  readonly w: number;
-  readonly h: number;
-}
-
-export interface Bounds extends Size {
-  readonly x: number;
-  readonly y: number;
-}
-
 type TextShape = Extract<CanvasShape, { kind: "text" }>;
 type RoughShape = Extract<CanvasShape, { x1: number }>;
 type LineShape = RoughShape & { readonly kind: "line" | "arrow" };

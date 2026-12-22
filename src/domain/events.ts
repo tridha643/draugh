@@ -1,5 +1,6 @@
 import { WEBHOOK_EVENTS, type DeskEvent, type WebhookEvent } from "./api.ts";
-import { MARK_TARGET_KINDS, type MarkTargetRef, type PickedView } from "./board.ts";
+import type { MarkTargetRef, PickedView } from "./board.ts";
+import { MARK_TARGET_KINDS } from "./board-values.ts";
 import { MAX_SSE_FRAME_BYTES } from "./limits.ts";
 import { escapeHtml } from "./views.ts";
 

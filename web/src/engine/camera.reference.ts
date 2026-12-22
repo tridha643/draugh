@@ -1,5 +1,5 @@
 /** Closed-form camera math that tests check `screenToWorld` and `stepPanInertia` against. */
-import type { Point } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import { PAN_DECELERATION, type Camera } from "./camera";
 
 export const worldToScreen = (cam: Camera, p: Point): Point => ({ x: p.x * cam.z + cam.x, y: p.y * cam.z + cam.y });

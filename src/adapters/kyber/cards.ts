@@ -12,7 +12,8 @@ import {
   type InstanceId,
 } from "../../domain/board.ts";
 import { edgeTargetId } from "../../domain/mark-targets.ts";
-import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
+import { resolveFrame } from "../../domain/sizing.ts";
+import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight } from "../../domain/card-sizing.ts";
 import type { BoardStoreShape, CommitCardInput, EdgeUpdate } from "../../ports/board-store.ts";
 import { BadRequestError, ConflictError, NotFoundError, type PayloadTooLargeError } from "../../ports/errors.ts";
 import { contentAt, Refusal, isRefusal, type Mutate, type Mutation, type Replay } from "./history.ts";

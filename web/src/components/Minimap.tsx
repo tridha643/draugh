@@ -1,6 +1,5 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import type { Camera, Viewport } from "../engine/camera";
-import { unionBounds } from "../engine/camera";
+import { type Camera, type Viewport, unionBounds } from "../engine/camera";
 import { shapeBounds } from "../engine/rigging";
 import {
   boundsToMinimap,
@@ -19,7 +18,8 @@ import {
   type MinimapTransform,
 } from "../engine/minimap";
 import { notePosition, type TargetLookup } from "../engine/notes";
-import type { Card, CanvasFrame, InkShape, Mark, Point } from "../types";
+import type { Card, CanvasFrame, InkShape, Mark } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import { Icon } from "./icons";
 
 const OPEN_KEY = "desk.minimap.open";

@@ -1,6 +1,6 @@
-import { portReach, type Outline } from "../../../src/domain/geo";
-import type { ArrowBinding, BindTargetKind, Board, Bounds, CanvasFrame, Card, InkShape, Point, SnapAnchor } from "../types";
-import { SNAP_ANCHORS } from "../types";
+import { portReach, type Outline, type Bounds, type Point } from "../../../src/domain/geo";
+import type { ArrowBinding, Board, CanvasFrame, Card, InkShape } from "../types";
+import { type BindTargetKind, type SnapAnchor, SNAP_ANCHORS } from "../../../src/domain/board-values";
 import { boundsCenter, isClosedShape, lineEndpoints, moveEndpoint, rotatePoint, shapeBounds } from "./rigging";
 
 /** Magnetic reach around a target's outline, in screen px (divide by zoom for world units). */

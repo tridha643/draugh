@@ -1,4 +1,4 @@
-import type { Bounds } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
 import { createSnapIndex, snapMoveIndexed, type SnapResult } from "./interaction";
 
 /** `snapMoveIndexed` with a fresh index per call, so nothing carries over between drag frames. */

@@ -14,7 +14,9 @@ import {
 import { withPalette } from "../engine/fallbackBoard";
 import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
 import { isOverflowing } from "../engine/sizing";
-import type { Card, Palette, Point } from "../types";
+import type { Card } from "../types";
+import type { Palette } from "../../../src/domain/board-values";
+import type { Point } from "../../../src/domain/geo";
 import { RevisionMenu, ShareMenu } from "../components/CardMenus";
 import { IconButton } from "../components/icons";
 

@@ -1,26 +1,7 @@
-import type { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../src/domain/geo";
+import type { BindTargetKind, CardKind, HeightMode, LineRouting, MarkTargetKind, MarkTone, SnapAnchor } from "../../src/domain/board-values";
+import type { ARROWHEADS, Bounds, FILL_STYLES, TEXT_ALIGNS, Point, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../src/domain/geo";
 import type { TextFontFamily } from "../../src/domain/text-fonts";
 export { TEXT_FONT_FAMILIES, type TextFontFamily } from "../../src/domain/text-fonts";
-
-export type Palette = "light" | "peach" | "black" | "night";
-export const PALETTES: readonly Palette[] = ["light", "peach", "black", "night"];
-
-export type CardKind = "html" | "md" | "diff" | "shader" | "x-post" | "image" | "code" | "terminal" | "json" | "trace";
-
-export interface Point {
-  readonly x: number;
-  readonly y: number;
-}
-
-export interface Bounds {
-  readonly x: number;
-  readonly y: number;
-  readonly w: number;
-  readonly h: number;
-}
-
-/** `auto` cards grow and shrink to their content; `fixed` (and an absent mode on older boards) keep their height. */
-export type HeightMode = "auto" | "fixed";
 
 export interface Frame extends Bounds {
   readonly heightMode?: HeightMode;
@@ -103,10 +84,8 @@ export interface Edge {
   readonly bend?: Point;
 }
 
-export type MarkStatus = "open" | "seen" | "working" | "addressed" | "resolved";
-
-export type MarkTone = "default" | "butter" | "rose" | "mist" | "sage";
-export const MARK_TONES: readonly MarkTone[] = ["default", "butter", "rose", "mist", "sage"];
+/** The wire's `open | resolved` merged with the agents' latest acknowledgement. */
+export type MarkDisplayStatus = "open" | "seen" | "working" | "addressed" | "resolved";
 
 export interface MarkNoteData {
   readonly text: string;
@@ -133,9 +112,6 @@ export interface MarkElement {
   readonly rect?: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 }
 
-/** Canvas object kinds a sticky note can pin to. */
-export type MarkTargetKind = "card" | "shape" | "frame" | "edge" | "primitive";
-
 /** The object a sticky note pins to; an `edge` id is `<from>-><to>`. */
 export interface MarkTargetRef {
   readonly kind: MarkTargetKind;
@@ -158,7 +134,7 @@ export interface Mark {
   readonly cardId: string | null;
   /** Wire `target.ref`, or `{ kind: "card", id: cardId }` for card notes; absent on free-floating notes. */
   readonly targetRef?: MarkTargetRef;
-  readonly status: MarkStatus;
+  readonly status: MarkDisplayStatus;
   readonly note?: MarkNoteData;
   /** Stable React key that survives the local → server id swap, so a focused note never remounts. */
   readonly clientKey?: string;
@@ -245,14 +221,6 @@ interface InkBase extends CanvasMembership {
 
 export type RoughKind = (typeof ROUGH_KINDS)[number];
 
-/** The eight perimeter snap ports of a bindable item, clockwise from the top. */
-export const SNAP_ANCHORS = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
-export type SnapAnchor = (typeof SNAP_ANCHORS)[number];
-
-/** What a line or arrow endpoint is glued to: a card, a grouping frame, or a closed ink shape. */
-export type BindTargetKind = "card" | "shape" | "frame";
-export const BIND_TARGET_KINDS: readonly BindTargetKind[] = ["card", "shape", "frame"];
-
 /** A line / arrow endpoint glued to one perimeter port; the endpoint follows the target when it moves or resizes. */
 export interface ArrowBinding {
   readonly targetKind: BindTargetKind;
@@ -260,7 +228,6 @@ export interface ArrowBinding {
   readonly anchor: SnapAnchor;
 }
 export type FillStyle = (typeof FILL_STYLES)[number];
-export type LineRouting = "straight" | "curved" | "elbow";
 
 export type InkShape =
   | (InkBase & { readonly kind: "stroke"; readonly points: readonly InkPoint[]; readonly size: number; readonly highlighter?: boolean })

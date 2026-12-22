@@ -19,7 +19,8 @@ import {
 } from "../engine/rigging";
 import { resolveBindings } from "../engine/snap";
 import type { ToastStore } from "../engine/toasts";
-import type { ArrowStyle, Board, Edge, LineRouting } from "../types";
+import type { ArrowStyle, Board, Edge } from "../types";
+import type { LineRouting } from "../../../src/domain/board-values";
 import { CARD_UNDO_MS, type useBoardState } from "../useBoardState";
 import {
   newId,

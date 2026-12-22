@@ -28,7 +28,9 @@ import {
   type CardAnchorLayout,
   type WatchedAnchor,
 } from "../engine/sectionAnchor";
-import type { Bounds, Card, ImageContent, InkPoint, InkShape, Palette, Point, SectionAnchor } from "../types";
+import type { Card, ImageContent, InkPoint, InkShape, SectionAnchor } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
+import type { Palette } from "../../../src/domain/board-values";
 import { borrowLiveFrame, canBorrowLiveFrame, currentCardScrollTop, resolveCardAnchor, restorePropsPreview } from "../primitives/ArtifactCard";
 import { cardImageWorldBox, isOpenableImage, useImageContent } from "../primitives/ImageCard";
 import { useXPost, XReader } from "../primitives/XPostCard";
