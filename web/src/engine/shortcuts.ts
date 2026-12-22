@@ -1,4 +1,4 @@
-import type { NavDirection } from "./cardOrder";
+import type { NavDirection } from "./boardNavigation";
 
 export type NavShortcut = "palette" | "shortcuts" | "search" | "fit" | "escape" | "open" | NavDirection;
 
@@ -32,3 +32,35 @@ export const pcKey = (cap: string): string => PC_KEYS[cap] ?? cap;
 export const keyLabel = (mac: string, apple: boolean): string => (apple ? mac : mac.replace(/[⌘⌥⇧]/g, (cap) => `${pcKey(cap)}+`));
 
 export const isApplePlatform = (platform: string): boolean => /mac|iphone|ipad|ipod/i.test(platform);
+
+export interface KeyLike {
+  readonly key: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+}
+
+export function historyShortcut(event: KeyLike): "undo" | "redo" | null {
+  if (!(event.metaKey || event.ctrlKey)) return null;
+  const key = event.key.toLowerCase();
+  if (key === "z") return event.shiftKey ? "redo" : "undo";
+  if (key === "y" && event.ctrlKey) return "redo";
+  return null;
+}
+
+const ZOOM_SHORTCUTS = [
+  { step: 1, keys: ["+", "="], codes: ["Equal", "NumpadAdd"] },
+  { step: -1, keys: ["-", "_"], codes: ["Minus", "NumpadSubtract"] },
+  { step: 0, keys: ["0"], codes: ["Digit0", "Numpad0"] },
+] as const;
+
+export function zoomShortcut(
+  event: Omit<KeyLike, "shiftKey"> & { readonly code: string },
+): 1 | -1 | 0 | null {
+  if (!(event.metaKey || event.ctrlKey)) return null;
+  const pressed = ZOOM_SHORTCUTS.find(
+    ({ keys, codes }: { keys: readonly string[]; codes: readonly string[] }) =>
+      keys.includes(event.key) || codes.includes(event.code),
+  );
+  return pressed?.step ?? null;
+}

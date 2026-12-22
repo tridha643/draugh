@@ -1,5 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
-import { cardPngUrl, type DeskClient, type Revision } from "../engine/server-sync/deskClient";
+import { cardPngUrl } from "../engine/server-sync/cardUrls";
+import type { DeskClient } from "../engine/server-sync/deskClient";
+import type { Revision } from "../engine/server-sync/cardRevisions";
 import { writeClipboard } from "../engine/clipboard";
 import type { Card } from "../types";
 import { Icon, IconButton } from "./icons";

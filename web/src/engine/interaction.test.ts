@@ -1,34 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Card, InkShape } from "../types";
-import {
-  addFrame,
-  bucketFill,
-  bringToFront,
-  deleteFrame,
-  deleteInk,
-  itemsInFrame,
-  insideClosedShape,
-  lassoSelect,
-  moveFrame,
-  nextFillStyle,
-  nextFrameName,
-  pointInPolygon,
-  renameFrame,
-  cardAt,
-  changedFrames,
-  createSnapIndex,
-  eraseAt,
-  frameEdgeAt,
-  hitTestShape,
-  historyShortcut,
-  zoomShortcut,
-  moveCards,
-  normalizeRect,
-  snapMoveIndexed,
-  stackRanks,
-} from "./interaction";
-import { snapMove } from "./interaction.reference";
-import { fillStyleOf } from "./riggingGeometry";
+import { addFrame, deleteFrame, itemsInFrame, moveFrame, nextFrameName, renameFrame, frameEdgeAt } from "./canvasFrames";
+import { bucketFill, insideClosedShape, nextFillStyle } from "./bucketFill";
+import { bringToFront, cardAt, changedFrames, moveCards, stackRanks } from "./cardMoves";
+import { deleteInk, eraseAt } from "./eraseInk";
+import { lassoSelect } from "./areaSelection";
+import { pointInPolygon, normalizeRect } from "./planeGeometry";
+import { createSnapIndex, snapMoveIndexed } from "./alignmentGuides";
+import { hitTestShape } from "./inkHitTest";
+import { historyShortcut, zoomShortcut } from "./shortcuts";
+import { snapMove } from "./alignmentGuides.reference";
+import { fillStyleOf } from "./inkStyle";
 
 const card = (id: string, x: number, y: number, w = 100, h = 100, order = 0): Card => ({ id, kind: "html", title: id, rev: 1, order, frame: { x, y, w, h } });
 const board = (cards: Card[], ink: InkShape[] = []): Board => ({ cards, frames: [], edges: [], marks: [], ink, seq: 0 });

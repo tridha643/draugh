@@ -1,7 +1,8 @@
 import { LINE_ROUTINGS, type LineRouting } from "../../../src/domain/board-values";
 import { STROKE_STYLES } from "../../../src/domain/geo";
 import type { ArrowStyle, Edge, InkShape } from "../types";
-import { isLineShape, setLineRouting } from "./riggingGeometry";
+import { isLineShape } from "./rigShapes";
+import { setLineRouting } from "./lineRouting";
 
 export interface ArrowPrefs {
   readonly style?: ArrowStyle;

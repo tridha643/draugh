@@ -1,5 +1,5 @@
 import type { ImageContent, XPost } from "../../types";
-import { toImage } from "./wireDecode";
+import { toImage } from "./cardDecode";
 import { toXPost } from "./xPostDecode";
 
 export const parseImageContent = (content: string): ImageContent | undefined => toImage(JSON.parse(content));

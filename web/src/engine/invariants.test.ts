@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Card, InkShape, Mark } from "../types";
-import { applyEvent, boardRefresh, mergeServerBoard } from "./server-sync/boardMerge";
-import {
-  EMPTY_REMOTE_REBASE,
-  needsFullRebase,
-  reconcileBoard,
-  recordRemoteBoardDiff,
-  recordRemoteRefresh,
-  type RemoteRebaseState,
-} from "./server-sync/boardRebase";
+import { applyEvent } from "./server-sync/applyDeskEvent";
+import { boardRefresh } from "./server-sync/boardRefresh";
+import { mergeServerBoard } from "./server-sync/boardMerge";
+import { EMPTY_REMOTE_REBASE, recordRemoteBoardDiff, recordRemoteRefresh, type RemoteRebaseState } from "./server-sync/remoteEpochs";
+import { needsFullRebase, reconcileBoard } from "./server-sync/boardRebase";
 import { type DeskEvent } from "./server-sync/deskEvents";
 import {
   commitVersioned,
@@ -18,9 +14,10 @@ import {
   stepVersioned,
 } from "./boardHistory";
 import { commitHistory, createHistory, type History, rebaseHistory, redoHistory, undoHistory } from "./boardHistory.reference";
-import { moveCards } from "./interaction";
-import { adoptServerMark, detachOrphanNotes, noteKey, resolveNotes } from "./notes";
-import { resolveBindings, resolveBindingsFrom } from "./snap";
+import { moveCards } from "./cardMoves";
+import { adoptServerMark, noteKey, resolveNotes } from "./notes";
+import { detachOrphanNotes } from "./noteFollowing";
+import { resolveBindings, resolveBindingsFrom } from "./followBindings";
 
 interface Rng {
   readonly int: (lo: number, hi: number) => number;

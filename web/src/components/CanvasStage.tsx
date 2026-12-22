@@ -4,8 +4,11 @@ import { primitiveFrames } from "../engine/agentCanvas";
 import { agentCardStates } from "../engine/agentWorking";
 import { cameraTransform, screenToWorld } from "../engine/camera";
 import { branchCardIds } from "../engine/cardOrder";
-import { normalizeRect, stackRanks } from "../engine/interaction";
-import { noteKey, notePosition, noteSendState, type TargetLookup } from "../engine/notes";
+import { normalizeRect } from "../engine/planeGeometry";
+import { stackRanks } from "../engine/cardMoves";
+import { noteKey } from "../engine/notes";
+import { notePosition, type TargetLookup } from "../engine/noteTargetBounds";
+import { noteSendState } from "../engine/sentNotes";
 import {
   LARGE_BOARD_CARDS,
   nextHydrationBatch,

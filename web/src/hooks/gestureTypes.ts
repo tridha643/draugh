@@ -1,23 +1,20 @@
 import type { RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import { applyArrowPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
-import type { Camera, PanVelocity } from "../engine/camera";
+import type { Camera } from "../engine/camera";
+import type { PanVelocity } from "../engine/cameraMotion";
 import type { DomJournal } from "../engine/gesture";
-import type { Guide, SnapIndex } from "../engine/interaction";
-import { markRef, type NoteResizeEdge, type NoteSize, type TargetLookup } from "../engine/notes";
+import type { Guide, SnapIndex } from "../engine/alignmentGuides";
+import { markRef } from "../engine/notes";
+import type { NoteResizeEdge, NoteSize } from "../engine/notePlacement";
+import type { TargetLookup } from "../engine/noteTargetBounds";
 import { TLDRAW_COLORS } from "../engine/tldrawColors";
-import type { RigHandle } from "../engine/riggingGeometry";
-import type { CardAnchorLayout } from "../engine/sectionAnchor";
-import {
-  bindingFor,
-  boundFollowers,
-  createSnapTargetIndex,
-  isLineInk,
-  snapTargets,
-  type LineInk,
-  type SnapHit,
-  type SnapTargetIndex,
-} from "../engine/snap";
+import type { RigHandle } from "../engine/rigHandles";
+import type { CardAnchorLayout } from "../engine/anchoredInk";
+import { bindingFor, isLineInk, type LineInk } from "../engine/lineBindings";
+import { boundFollowers } from "../engine/followBindings";
+import { createSnapTargetIndex, type SnapHit, type SnapTargetIndex } from "../engine/snap";
+import { snapTargets } from "../engine/snapTargets";
 import type { PointerSample } from "../engine/spring";
 import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
 import type {

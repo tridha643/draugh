@@ -1,19 +1,16 @@
 import { isItemLocked } from "../engine/structure";
 import { lazy, Suspense, useCallback, useMemo, type ReactElement } from "react";
-import { edgeGeometry } from "../engine/bindings";
-import { unionBoundsOrNull, zoomLabel } from "../engine/camera";
+import { edgeGeometry } from "../engine/edgeGeometry";
+import { unionBoundsOrNull } from "../engine/planeGeometry";
+import { zoomLabel } from "../engine/camera";
 import type { OrderedCard } from "../engine/cardOrder";
 import { isBoardEmpty } from "../engine/chrome";
-import { FRAME_LABEL_H, itemsInFrame } from "../engine/interaction";
-import {
-  findNote,
-  notePosition,
-  noteSizeOf,
-  openNoteBoxes,
-  sharedNoteTone,
-  type TargetLookup,
-} from "../engine/notes";
-import { selectionBounds } from "../engine/riggingGeometry";
+import { FRAME_LABEL_H, itemsInFrame } from "../engine/canvasFrames";
+import { findNote } from "../engine/notes";
+import { notePosition, openNoteBoxes, type TargetLookup } from "../engine/noteTargetBounds";
+import { noteSizeOf } from "../engine/notePlacement";
+import { sharedNoteTone } from "../engine/noteTone";
+import { selectionBounds } from "../engine/inkShapeBounds";
 import {
   EDGE_TOOLBAR_GAP_PX,
   IMAGE_ACCEPT,

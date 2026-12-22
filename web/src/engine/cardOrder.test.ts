@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasFrame, Card, Edge } from "../types";
-import {
-  branchCardIds,
-  cardNeighborhood,
-  excalidrawLayerFrames,
-  filterCardIds,
-  findDirectionalStop,
-  orderBoardStops,
-  orderCards,
-} from "./cardOrder";
+import { branchCardIds, cardNeighborhood, filterCardIds, orderCards } from "./cardOrder";
+import { excalidrawLayerFrames, findDirectionalStop, orderBoardStops } from "./boardNavigation";
 
 const card = (id: string, title: string, x: number, y = 60): Card => ({
   id,

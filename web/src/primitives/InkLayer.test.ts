@@ -5,9 +5,10 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import rough from "roughjs";
-import { nudgeSelection, translateShape } from "../engine/rigging";
-import { hitTestInkShape, inkShapeBounds } from "../engine/riggingGeometry";
-import { resolveBindings } from "../engine/snap";
+import { nudgeSelection, translateShape } from "../engine/translateSelection";
+import { hitTestInkShape } from "../engine/inkHitTest";
+import { inkShapeBounds } from "../engine/inkShapeBounds";
+import { resolveBindings } from "../engine/followBindings";
 import type { Board, InkShape } from "../types";
 import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView, inkRotateTransform, ROUGH_STYLE, strokePath } from "./InkLayer";
 

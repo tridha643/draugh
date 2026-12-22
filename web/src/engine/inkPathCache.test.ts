@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InkShape } from "../types";
 import { createInkPathCache, inkPathKey, inkPathOrigin, localizeInkShape } from "./inkPathCache";
-import { translateShape } from "./rigging";
+import { translateShape } from "./translateSelection";
 
 const rect = (over: Partial<Extract<InkShape, { x1: number }>> = {}): InkShape => ({ id: "r1", seed: 7, kind: "rect", x1: 0, y1: 0, x2: 40, y2: 20, ...over });
 const strokeShape = (over: Partial<Extract<InkShape, { kind: "stroke" }>> = {}): Extract<InkShape, { kind: "stroke" }> => ({

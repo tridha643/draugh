@@ -1,12 +1,5 @@
-import { apiBase, hostSandboxOrigin, websocketUrl, type LiveTransport } from "../../host";
-import type {
-  Board,
-  Card,
-  ConnectionStatus,
-  Edge,
-  Frame,
-  Mark,
-} from "../../types";
+import { apiBase, websocketUrl, type LiveTransport } from "../../host";
+import type { Board, Card, ConnectionStatus, Edge, Frame, Mark } from "../../types";
 import type { CardKind, Palette } from "../../../../src/domain/board-values";
 import type { Bounds } from "../../../../src/domain/geo";
 import { DEFAULT_BOARD_SLUG } from "../../../../src/domain/identifiers";
@@ -15,25 +8,22 @@ import { FALLBACK_BOARD } from "../fallbackBoard";
 import type { RegionMark } from "../generate";
 import { updateProps, type CardProps, type PropValues } from "../cardProps";
 import { isObj } from "../loose";
-import { noteSizeWire, noteWire } from "../notes";
+import { noteSizeWire, noteWire } from "../noteWire";
 import { toTraceSteps, type TraceStep } from "../trace";
 import { optionalString, readNumber, readString, toArray } from "./wireFields";
 import { parseStreamMessage, STREAM_EVENT_TYPES, type DeskEvent } from "./deskEvents";
-import { edgeWire, normalizeBoard, toMark } from "./wireDecode";
+import { edgeWire } from "./edgeDecode";
+import { normalizeBoard } from "./boardDecode";
+import { toMark } from "./markDecode";
+import { type Revision, oldestFirst } from "./cardRevisions";
+import { boardPath, cardBoard, cardMarkdownUrl } from "./cardUrls";
+import { linkStatus, type LiveFeed, type LiveLink } from "./liveFeed";
 
 export interface SubmitFeedbackRequest {
   readonly markIds?: readonly string[];
   readonly message?: string;
 }
 
-export interface Revision {
-  readonly rev?: number;
-  readonly label: string;
-  readonly sha: string;
-  readonly at?: string;
-}
-
-const env = import.meta.env as Record<string, string | undefined>;
 const DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set(["PUT", "PATCH", "DELETE"]);
@@ -41,125 +31,8 @@ const REPLAY_RETRY_MS = 2000;
 const OUTBOX_MAX = 200;
 const JSON_HEADERS = { "content-type": "application/json" };
 
-export function sandboxOrigin(): string {
-  const hostOrigin = hostSandboxOrigin();
-  if (hostOrigin) return hostOrigin;
-  if (env.VITE_DESK_SANDBOX) return env.VITE_DESK_SANDBOX.replace(/\/+$/, "");
-  if (typeof location === "undefined") return "";
-  return `${location.protocol}//${location.hostname}:4243`;
-}
-
-export function boardPath(path: string, board: string): string {
-  if (board === DEFAULT_BOARD_SLUG) return path;
-  const separator = path.includes("?") ? "&" : "?";
-  return `${path}${separator}board=${encodeURIComponent(board)}`;
-}
-
-export function cardBoard(card: Pick<Card, "url">): string {
-  if (!card.url) return DEFAULT_BOARD_SLUG;
-  return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") || DEFAULT_BOARD_SLUG;
-}
-
-function cardRenderToken(card: Pick<Card, "url">): string | null {
-  if (!card.url) return null;
-  return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("rt") || null;
-}
-
-function isLoopbackCardUrl(url: string): boolean {
-  return /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(url);
-}
-
-function shouldUseBrowserOrigin(cardUrl: string | undefined): boolean {
-  const isRemoteBrowser =
-    typeof location !== "undefined" &&
-    location.hostname !== "127.0.0.1" &&
-    location.hostname !== "localhost";
-  return isRemoteBrowser && (!cardUrl || isLoopbackCardUrl(cardUrl));
-}
-
-export function cardSandboxOrigin(card: Pick<Card, "url">): string {
-  const hostOrigin = hostSandboxOrigin();
-  if (hostOrigin) return hostOrigin;
-  if (!shouldUseBrowserOrigin(card.url) && card.url) {
-    const parsed = URL.parse(card.url);
-    if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) return parsed.origin;
-  }
-  return sandboxOrigin();
-}
-
-export function cardRawUrl(card: Pick<Card, "id" | "url">, board = cardBoard(card)): string {
-  const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, board);
-  return `${apiBase()}${path}`;
-}
-
-export function sandboxUrl(
-  card: Pick<Card, "id" | "rev" | "url">,
-  palette: Palette,
-  revSha?: string,
-): string {
-  const useBrowserOrigin = shouldUseBrowserOrigin(card.url);
-  const fallbackBase = boardPath(
-    `${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`,
-    cardBoard(card),
-  );
-  const base = !useBrowserOrigin && card.url ? card.url : fallbackBase;
-  const params = new URLSearchParams({ palette, rev: revSha ?? String(card.rev) });
-  if (useBrowserOrigin) {
-    const rt = cardRenderToken(card);
-    if (rt) params.set("rt", rt);
-  }
-  const separator = base.includes("?") ? "&" : "?";
-  return `${base}${separator}${params.toString()}`;
-}
-
-export function cardMarkdownUrl(card: Pick<Card, "id" | "url">): string {
-  const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}/markdown`, cardBoard(card));
-  return `${apiBase()}${path}`;
-}
-
-export function cardPngUrl(card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string {
-  if (card.pngUrl) return card.pngUrl;
-  const path = boardPath(
-    `/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`,
-    cardBoard(card),
-  );
-  return `${apiBase()}${path}`;
-}
-
-export function oldestFirst(revisions: readonly Revision[]): Revision[] {
-  const reversed = revisions.toReversed();
-  const allNumbered = reversed.every((revision) => Number.isFinite(revisionNumber(revision)));
-  if (!allNumbered) return reversed;
-  return reversed.toSorted((left, right) => revisionNumber(left) - revisionNumber(right));
-}
-
-export function linkStatus(
-  previous: ConnectionStatus,
-  signal: "open" | "drop",
-  boardLoaded: boolean,
-  denied = false,
-): ConnectionStatus {
-  if (signal === "open") return "live";
-  const wasReachable = previous === "live" || previous === "reconnecting" || boardLoaded;
-  if (wasReachable) return "reconnecting";
-  return denied ? "denied" : "offline";
-}
-
 class UnreachableError extends Error {}
 class DeniedError extends Error {}
-
-interface LiveFeed {
-  readonly since: number;
-  readonly onEvent: (event: DeskEvent) => void;
-  readonly onStatus: (status: ConnectionStatus) => void;
-  readonly onReconnect?: () => void;
-}
-
-interface LiveLink {
-  readonly opened: () => void;
-  readonly message: (type: string, data: string, lastEventId: string) => void;
-  readonly lost: (closedForGood: boolean) => void;
-}
 
 interface OwedWrite {
   readonly path: string;
@@ -741,10 +614,6 @@ export class DeskClient {
       activeSource = null;
     };
   }
-}
-
-function revisionNumber(revision: Revision): number {
-  return Number(/\d+/.exec(revision.label)?.[0] ?? Number.NaN);
 }
 
 function createIdempotencyKey(): string {

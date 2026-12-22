@@ -9,12 +9,13 @@ import type { SelectionOverlayHandle } from "./components/WorldOverlays";
 import { loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import { primitiveFrames } from "./engine/agentCanvas";
 import type { FocusTarget } from "./engine/server-sync/deskEvents";
-import { GLIDE_OMEGA_AUTO } from "./engine/camera";
+import { GLIDE_OMEGA_AUTO } from "./engine/cameraMotion";
 import { orderCards } from "./engine/cardOrder";
 import { liveDiveId } from "./engine/diveInk";
-import { FRAME_LABEL_H } from "./engine/interaction";
-import { targetLookup, type TargetLookup } from "./engine/notes";
-import { createSnapTargetIndex, snapTargets } from "./engine/snap";
+import { FRAME_LABEL_H } from "./engine/canvasFrames";
+import { targetLookup, type TargetLookup } from "./engine/noteTargetBounds";
+import { createSnapTargetIndex } from "./engine/snap";
+import { snapTargets } from "./engine/snapTargets";
 import type { ToastStore } from "./engine/toasts";
 import type { BoardActivity } from "./engine/workspace";
 import {

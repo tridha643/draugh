@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { anchorOnBoundary, clearEdgePathCacheForTests, edgeAt, edgeBendAt, edgeGeometry, edgeHead, edgePathCacheStatsForTests, edgePaths, edgeSeed, edgeShaft, facingSides, lineagePath, noteAnchor, noteLeader, polylineDistance } from "./bindings";
+import { anchorOnBoundary, edgeAt, edgeBendAt, edgeGeometry, facingSides, lineagePath, polylineDistance } from "./edgeGeometry";
+import { clearEdgePathCacheForTests, edgeHead, edgePathCacheStatsForTests, edgePaths, edgeSeed, edgeShaft } from "./edgePaths";
+import { noteAnchor } from "./notePlacement";
+import { noteLeader } from "./noteLeader";
 import { arrowHead } from "./linePath";
 
 const a = { x: 0, y: 0, w: 200, h: 100 };

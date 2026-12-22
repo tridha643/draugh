@@ -1,25 +1,9 @@
-import { boundsCenter, rotatedShapeBounds } from "./riggingGeometry";
+import { boundsCenter, boundsIntersection, isInsideBox, boundsEnclose } from "./planeGeometry";
+import { rotatedShapeBounds } from "./inkShapeBounds";
 import type { ArrowBinding, Board, CanvasFrame, InkShape } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 
 type Item = InkShape | CanvasFrame;
-
-export function boundsIntersection(a: Bounds, b: Bounds): Bounds {
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  return {
-    x,
-    y,
-    w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x),
-    h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y),
-  };
-}
-
-export function isInsideBox(box: Bounds | undefined, p: Point): boolean {
-  return (
-    !box || (box.w > 0 && box.h > 0 && p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h)
-  );
-}
 
 interface FrameState {
   readonly clip?: Bounds;
@@ -82,12 +66,6 @@ export function parentAt(
     }
   }
   return parent;
-}
-
-export function boundsEnclose(frame: Bounds, box: Bounds): boolean {
-  return (
-    box.x >= frame.x && box.y >= frame.y && box.x + box.w <= frame.x + frame.w && box.y + box.h <= frame.y + frame.h
-  );
 }
 
 export function inkParent(frames: readonly CanvasFrame[], shape: InkShape): string | undefined {

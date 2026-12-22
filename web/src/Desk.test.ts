@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Desk } from "./Desk";
 import type { App } from "./App";
 import type { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { SEED_WORKSPACE, WorkspaceClient, type Workspace } from "./engine/workspace";
+import { SEED_WORKSPACE, type Workspace } from "./engine/workspace";
+import { WorkspaceClient } from "./engine/workspaceClient";
 
 let app: ComponentProps<typeof App>;
 let sidebar: ComponentProps<typeof WorkspaceSidebar>;

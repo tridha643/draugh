@@ -6,14 +6,12 @@ import type { WelcomeAction } from "../components/BoardWelcome";
 import { PALETTE_LABELS } from "../components/CollapsibleDock";
 import type { BoardSnapshot } from "../engine/activity";
 import { primitiveFrames } from "../engine/agentCanvas";
-import {
-  criticallyDampedGlide,
-  GLIDE_OMEGA_AUTO,
-  unionBoundsOrNull,
-} from "../engine/camera";
+import { criticallyDampedGlide, GLIDE_OMEGA_AUTO } from "../engine/cameraMotion";
+import { unionBoundsOrNull } from "../engine/planeGeometry";
 import { floatCanvas } from "../engine/floatingCanvas";
 import { DRAWER_MAX_PX } from "../engine/workspace";
-import { filterCardIds, orderBoardStops, type OrderedCard } from "../engine/cardOrder";
+import { filterCardIds, type OrderedCard } from "../engine/cardOrder";
+import { orderBoardStops } from "../engine/boardNavigation";
 import {
   bottomRowStacks,
   connectionNotice,

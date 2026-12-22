@@ -1,4 +1,4 @@
-import { OUTLINES, type GeoKind, type Outline, type Bounds } from "../../../src/domain/geo";
+import { OUTLINES, type GeoKind, type Outline, type Bounds, type Point } from "../../../src/domain/geo";
 
 export function geoPoints(kind: GeoKind, b: Bounds): [number, number][] {
   return OUTLINES[kind].map(([x, y]) => [b.x + (x * b.w) / 100, b.y + (y * b.h) / 100]);
@@ -39,4 +39,15 @@ export function geoPaths(kind: Outline, b: Bounds): { outline: string; detail: s
   if (kind === "check-box") detail = `M${at(0.18, 0.51)}L${at(0.42, 0.76)}L${at(0.84, 0.22)}`;
   if (kind === "x-box") detail = `M${at(0.18, 0.18)}L${at(0.82, 0.82)}M${at(0.18, 0.82)}L${at(0.82, 0.18)}`;
   return { outline, detail };
+}
+
+export function diamondPoints(bounds: Bounds): [Point, Point, Point, Point] {
+  const centerX = bounds.x + bounds.w / 2;
+  const centerY = bounds.y + bounds.h / 2;
+  return [
+    { x: centerX, y: bounds.y },
+    { x: bounds.x + bounds.w, y: centerY },
+    { x: centerX, y: bounds.y + bounds.h },
+    { x: bounds.x, y: centerY },
+  ];
 }

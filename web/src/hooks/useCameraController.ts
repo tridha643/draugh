@@ -1,42 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MinimapHandle } from "../components/Minimap";
 import { prefersReducedMotion } from "../components/motion";
-import { cardSandboxOrigin, sandboxOrigin } from "../engine/server-sync/deskClient";
-import { findTrustedSourceFrame, parseBridgeMessage } from "../engine/bridge";
+import { cardSandboxOrigin, sandboxOrigin } from "../engine/server-sync/cardUrls";
+import { findTrustedSourceFrame } from "../engine/frameTrust";
+import { parseBridgeMessage } from "../engine/bridge";
 import {
   applyWheel,
   cameraTransform,
   fitBounds,
   frameToHostPoint,
   gestureCamera,
-  GLIDE_OMEGA_KEY,
-  hasScrollRoom,
   IDENTITY,
   isDiscreteWheel,
-  loadSavedCamera,
   resetZoom,
-  resolveWheelTarget,
-  retargetZoomSpring,
-  saveCamera,
   screenToWorld,
   snapCameraToDpr,
-  stepPanInertia,
-  stepSpringCamera,
-  stepZoomSpring,
   wheelZoomFactor,
-  ZERO_GLIDE_VELOCITY,
   zoomStep,
   type Camera,
-  type GlideVelocity,
-  type PanVelocity,
   type Viewport,
   type ViewportInsets,
   type WheelInput,
-  type WheelLockState,
-  type ZoomSpring,
 } from "../engine/camera";
+import {
+  GLIDE_OMEGA_KEY,
+  retargetZoomSpring,
+  stepPanInertia,
+  stepSpringCamera,
+  stepZoomSpring,
+  ZERO_GLIDE_VELOCITY,
+  type GlideVelocity,
+  type PanVelocity,
+  type ZoomSpring,
+} from "../engine/cameraMotion";
+import { hasScrollRoom, resolveWheelTarget, type WheelLockState } from "../engine/wheelTarget";
+import { loadSavedCamera, saveCamera } from "../engine/savedCamera";
 import { createFrameBatch } from "../engine/frameBatch";
-import { normalizeRect } from "../engine/interaction";
+import { normalizeRect } from "../engine/planeGeometry";
 import { createLiveZoom, type LiveZoom } from "../engine/liveZoom";
 import { DRAWER_MAX_PX } from "../engine/workspace";
 import { cardScrollState, LOD_ZOOM, scrollCard } from "../primitives/ArtifactCard";

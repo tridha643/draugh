@@ -1,10 +1,14 @@
 import type { AgentPrimitive, Card, CanvasFrame, InkShape, MarkTargetRef } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { primitiveFrames, primitiveToInk } from "./agentCanvas";
-import { edgeAt } from "./bindings";
-import { cardAt, containsPoint, frameEdgeAt, hitTestShape } from "./interaction";
-import type { TargetBoard } from "./notes";
-import { isClosedShape, inkShapeBounds } from "./riggingGeometry";
+import { edgeAt } from "./edgeGeometry";
+import { cardAt } from "./cardMoves";
+import { containsPoint } from "./planeGeometry";
+import { frameEdgeAt } from "./canvasFrames";
+import { hitTestShape } from "./inkHitTest";
+import type { TargetBoard } from "./noteTargetBounds";
+import { isClosedShape } from "./rigShapes";
+import { inkShapeBounds } from "./inkShapeBounds";
 
 const shapeOnStroke = (ink: readonly InkShape[], p: Point, tolerance: number): InkShape | undefined =>
   ink.findLast((sh) => hitTestShape(sh, p, tolerance));

@@ -1,43 +1,30 @@
 import type { RigReadout, RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
-import { edgeGeometry, edgePaths, noteAnchor } from "../engine/bindings";
-import { type Camera, unionBoundsOrNull } from "../engine/camera";
+import { edgeGeometry } from "../engine/edgeGeometry";
+import { edgePaths } from "../engine/edgePaths";
+import { noteAnchor } from "../engine/notePlacement";
+import type { Camera } from "../engine/camera";
+import { unionBoundsOrNull } from "../engine/planeGeometry";
 import type { DomJournal } from "../engine/gesture";
-import { bringToFront, createSnapIndex, stackRanks, type Guide } from "../engine/interaction";
-import {
-  leaderPath,
-  markRef,
-  noteFollower,
-  openNoteBoxes,
-  targetLookup,
-  type DragCarry,
-} from "../engine/notes";
-import {
-  moveEndpoint,
-  editWaypoint,
-  resizeSelection,
-  rotateSelection,
-  translateShape,
-} from "../engine/rigging";
-import { isClosedShape, isWaypoint, rotatedShapeBounds, inkShapeBounds } from "../engine/riggingGeometry";
-import { resolveBoardInk, type CardAnchorLayout } from "../engine/sectionAnchor";
+import { bringToFront, stackRanks } from "../engine/cardMoves";
+import { createSnapIndex, type Guide } from "../engine/alignmentGuides";
+import { leaderPath } from "../engine/noteLeader";
+import { markRef } from "../engine/notes";
+import { noteFollower, type DragCarry } from "../engine/noteFollowing";
+import { openNoteBoxes, targetLookup } from "../engine/noteTargetBounds";
+import { moveEndpoint, editWaypoint } from "../engine/lineHandles";
+import { resizeSelection } from "../engine/resizeSelection";
+import { rotateSelection } from "../engine/rotateSelection";
+import { translateShape } from "../engine/translateSelection";
+import { isClosedShape } from "../engine/rigShapes";
+import { isWaypoint } from "../engine/rigHandles";
+import { rotatedShapeBounds, inkShapeBounds } from "../engine/inkShapeBounds";
+import { resolveBoardInk, type CardAnchorLayout } from "../engine/anchoredInk";
 import { lockResizedHeights } from "../engine/sizing";
-import {
-  boundFollowers,
-  createSnapTargetIndex,
-  followLinesShifted,
-  followLinesWithOverrides,
-  isLineInk,
-  SNAP_RADIUS_PX,
-  snapLineEnds,
-  snapTargets,
-  targetKey,
-  type LineEnd,
-  type LineInk,
-  type SnapHit,
-  type SnapTarget,
-  type SnapTargetIndex,
-} from "../engine/snap";
+import { boundFollowers, followLinesShifted, followLinesWithOverrides } from "../engine/followBindings";
+import { createSnapTargetIndex, SNAP_RADIUS_PX, type SnapHit, type SnapTargetIndex } from "../engine/snap";
+import { isLineInk, snapLineEnds, type LineEnd, type LineInk } from "../engine/lineBindings";
+import { snapTargets, targetKey, type SnapTarget } from "../engine/snapTargets";
 import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
 import type { Board, Card, Frame, InkShape } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";

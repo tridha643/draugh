@@ -1,9 +1,9 @@
-import { geoPoints } from "./geo";
+import { geoPoints, diamondPoints } from "./geo";
 import type { Board, Card, InkShape } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
-import { diamondPoints } from "./interaction";
-import { fillStyleOf } from "./riggingGeometry";
-import { boundsIntersect, selectionBounds, inkShapeBounds } from "./riggingGeometry";
+import { fillStyleOf } from "./inkStyle";
+import { boundsIntersect } from "./planeGeometry";
+import { selectionBounds, inkShapeBounds } from "./inkShapeBounds";
 
 type RoughShape = Extract<InkShape, { x1: number }>;
 

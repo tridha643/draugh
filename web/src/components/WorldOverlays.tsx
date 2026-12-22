@@ -1,9 +1,10 @@
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useSyncExternalStore, type ReactElement } from "react";
 import { geoPaths } from "../engine/geo";
-import { edgeHead, edgeShaft } from "../engine/bindings";
-import type { Guide } from "../engine/interaction";
+import { edgeHead, edgeShaft } from "../engine/edgePaths";
+import type { Guide } from "../engine/alignmentGuides";
 import type { LiveZoom } from "../engine/liveZoom";
-import { snapPorts, type SnapHit } from "../engine/snap";
+import { snapPorts } from "../engine/snapTargets";
+import type { SnapHit } from "../engine/snap";
 import type { Card, Edge, Frame } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 

@@ -3,27 +3,22 @@ import {
   MAX_PROMPT_CHARS,
   PROMPT_MUTE_MS,
   cleanPrompt,
-  externalHref,
+  isPromptMuted,
+  mutePrompts,
+  promptConfirmText,
+  promptNoteText,
+  type PromptMutes,
+} from "./cardPrompts";
+import { externalHref, isSafeHref, isSafeMediaUrl, openExternalLink, openLinkConfirmText } from "./safeLinks";
+import {
   findSourceFrame,
   findTrustedSourceFrame,
   frameExpectedOrigin,
-  isForwardedShortcut,
   isOpaqueSandboxFrame,
-  isPromptMuted,
-  isSafeHref,
-  isSafeMediaUrl,
   isTrustedBridgeEvent,
   isTrustedBridgeOrigin,
-  mutePrompts,
-  openExternalLink,
-  openLinkConfirmText,
-  parseBridgeMessage,
-  promptConfirmText,
-  promptNoteText,
-  runBridgeMessage,
-  sendCardAsset,
-  type PromptMutes,
-} from "./bridge";
+} from "./frameTrust";
+import { isForwardedShortcut, parseBridgeMessage, runBridgeMessage, sendCardAsset } from "./bridge";
 
 describe("sendPrompt bridge messages", () => {
   it("parses desk:send-prompt into a cleaned, capped prompt", () => {

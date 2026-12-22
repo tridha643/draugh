@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  anchorSamplePoint,
-  buildSectionAnchor,
-  fitSectionShapes,
-  resolveBoardInk,
-  supportsSectionAnchor,
-  watchListsByCard,
-  type CardAnchorLayout,
-} from "../engine/sectionAnchor";
+import { anchorSamplePoint, buildSectionAnchor, supportsSectionAnchor, watchListsByCard } from "../engine/sectionAnchor";
+import { fitSectionShapes, resolveBoardInk, type CardAnchorLayout } from "../engine/anchoredInk";
 import { resolveCardAnchor, watchCardAnchors } from "../primitives/ArtifactCard";
 import type { Board, Card, InkShape, SectionAnchor } from "../types";
 import type { useBoardState } from "../useBoardState";
