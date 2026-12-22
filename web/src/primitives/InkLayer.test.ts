@@ -11,9 +11,30 @@ import { inkShapeBounds } from "../engine/inkShapeBounds";
 import { resolveBindings } from "../engine/followBindings";
 import type { Board, InkShape } from "../types";
 import { ActiveInkOverlay, type ActiveInkOverlayHandle } from "./ActiveInkOverlay";
+import { AgentInkLayer, InkLayer } from "./InkLayer";
 import { InkShapeView, inkRotateTransform } from "./InkShapeView";
 import { ROUGH_STYLE } from "./roughInkPaths";
 import { strokePath } from "./inkStrokePath";
+
+it.each([true, false])("uses world-sized clipping only on desktop for both ink layers (touch: %s)", (touch) => {
+  vi.stubGlobal("matchMedia", () => ({ matches: touch }));
+  try {
+    const layers = [
+      createElement(InkLayer, { ink: [], marks: [], targets: () => null }),
+      createElement(AgentInkLayer, { primitives: [] }),
+    ];
+    for (const layer of layers) {
+      const host = document.createElement("div");
+      host.innerHTML = renderToStaticMarkup(layer);
+      const svg = host.querySelector("svg")!;
+      expect(svg.style.width).toBe(touch ? "" : "2000000px");
+      expect(svg.style.overflow).toBe(touch ? "" : "hidden");
+      expect(svg.hasAttribute("viewBox")).toBe(!touch);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 function renderShape(shape: InkShape): SVGElement {
   const host = document.createElement("div");
