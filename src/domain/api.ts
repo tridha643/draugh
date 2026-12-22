@@ -517,7 +517,7 @@ export const RegisterWebhookRequest = Schema.Struct({
     Schema.String.pipe(Schema.check(Schema.isMinLength(1)), Schema.check(Schema.isMaxLength(4_096))),
   ),
 });
-export type RegisterWebhookRequest = typeof RegisterWebhookRequest.Type;
+type RegisterWebhookRequest = typeof RegisterWebhookRequest.Type;
 
 export const EnrollRequest = Schema.Struct({
   name: InstancePart,
@@ -631,7 +631,7 @@ interface AckMarkResponse {
 }
 
 /** `mcp-events` posts SEP-3415 `EventOccurrence` bodies signed with Standard Webhooks headers. */
-export type WebhookFormat = (typeof WEBHOOK_FORMATS)[number] | "mcp-events";
+type WebhookFormat = (typeof WEBHOOK_FORMATS)[number] | "mcp-events";
 
 /** What a caller asks the event bus to deliver, from `POST /v1/webhooks` or MCP `events/subscribe`. */
 export interface WebhookRegistration {
@@ -783,7 +783,7 @@ export type ApiErrorCode =
   | "unavailable"
   | "internal";
 
-export interface ApiErrorDetails {
+interface ApiErrorDetails {
   readonly issues?: ReadonlyArray<ValidationIssue>;
   readonly currentBaseVersion?: BaseVersion | null;
 }
@@ -817,7 +817,7 @@ interface OpenApiOperation {
   readonly "x-desk-auth": RouteAuth;
 }
 
-export interface OpenApiSpec {
+interface OpenApiSpec {
   readonly openapi: "3.1.0";
   readonly info: { readonly title: string; readonly version: string };
   readonly paths: Record<string, Record<string, OpenApiOperation>>;

@@ -18,7 +18,7 @@ const isTraceHookGroup = (group: unknown): boolean =>
     onSome: ({ hooks }) => hooks.some((hook) => hook.command.includes(TRACE_HOOK_MARKER)),
   });
 
-export interface StopHookInstall {
+interface StopHookInstall {
   /** The settings to write back: the input plus Draugh's Stop hook, with every other key untouched. */
   readonly settings: JsonObject;
   readonly status: "installed" | "already-installed";

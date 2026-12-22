@@ -204,7 +204,7 @@ export interface CardDigest {
   readonly kind: string;
 }
 
-export interface EventData {
+interface EventData {
   readonly boardId: string;
   readonly seq: number;
   readonly type: DeskEvent["type"];
@@ -353,7 +353,7 @@ const assertSseSize = (text: string, maxBytes: number): void => {
   }
 };
 
-export interface SseChunkSplit {
+interface SseChunkSplit {
   readonly frames: ReadonlyArray<string>;
   readonly pending: string;
 }

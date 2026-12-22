@@ -256,7 +256,7 @@ const classifyFx = (outcome: HttpOutcome, ref: TweetRef): FxResult => {
   return tweet === null ? { kind: "not-found" } : { kind: "ok", parsed: parseFxTweet(tweet, ref) };
 };
 
-export interface XHydratorOptions {
+interface XHydratorOptions {
   /** Injected in tests so hydration never touches the network. */
   readonly fetchImpl?: typeof fetch;
 }

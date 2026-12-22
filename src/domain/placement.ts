@@ -118,7 +118,7 @@ const besideBox = (target: Bounds, size: Size, side: Side, distance: number): Bo
   };
 };
 
-export interface Placement {
+interface Placement {
   readonly side: Side;
   readonly box: Bounds;
 }

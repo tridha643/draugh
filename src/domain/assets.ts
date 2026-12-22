@@ -35,7 +35,7 @@ export interface AssetView {
   readonly sha256: string;
 }
 
-export interface AssetAddress {
+interface AssetAddress {
   readonly id: string;
   readonly name: string;
   readonly sha256: string;

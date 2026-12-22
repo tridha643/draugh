@@ -67,7 +67,7 @@ const publishSignal = (signals: PubSub.PubSub<DeskEvent>, signal: WorkspaceSigna
 /** Live-feed tap for hosts with their own transport (for example a hibernatable WebSocket Durable Object). */
 export type BoardEventTap = (event: DeskEvent, boardId: BoardId) => void;
 
-export interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
+interface WorkspaceHandlerOptions extends DeskApiHandlerOptions {
   /** Workspace-wide asset byte budget; defaults to `DEFAULT_ASSET_BUDGET_BYTES`. */
   readonly assetBudgetBytes?: number;
   /** Sees every published board event after it is logged; a throwing tap never fails the write. */

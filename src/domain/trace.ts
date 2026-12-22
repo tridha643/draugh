@@ -53,7 +53,7 @@ export const TraceDocument = Schema.Struct({
 });
 
 /** A `trace` card's content as read for rendering: absent or malformed fields are `null` or empty. */
-export interface TraceContent {
+interface TraceContent {
   readonly title: string | null;
   readonly steps: ReadonlyArray<TraceStep>;
   readonly assetUrl: string | null;

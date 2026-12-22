@@ -152,7 +152,7 @@ interface GitState {
   readonly idempotency: Map<string, IdempotentResult>;
 }
 
-export interface FakeGitStore {
+interface FakeGitStore {
   readonly layer: Layer.Layer<BoardStore>;
   readonly shape: BoardStoreShape;
 }
@@ -576,7 +576,7 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 export const fakePng = (label: string): Uint8Array =>
   Uint8Array.from([...PNG_SIGNATURE, ...new TextEncoder().encode(label)]);
 
-export interface FakeCapture {
+interface FakeCapture {
   readonly layer: Layer.Layer<CaptureService>;
   readonly shape: CaptureServiceShape;
   readonly renders: string[];
@@ -648,7 +648,7 @@ export const makeXPostSnapshot = (id: string, overrides: Partial<Omit<XPostSnaps
   ...overrides,
 });
 
-export interface FakeHydrator {
+interface FakeHydrator {
   readonly layer: Layer.Layer<XHydrator>;
   readonly shape: XHydratorShape;
   readonly calls: Array<{ readonly id: TweetId; readonly includeThread: boolean }>;
@@ -687,7 +687,7 @@ interface AuthState {
   readonly humansByIp: ReadonlyMap<string, InstanceId>;
 }
 
-export interface FakeAuthStore {
+interface FakeAuthStore {
   readonly layer: Layer.Layer<AuthStore>;
   readonly shape: AuthStoreShape;
 }
@@ -781,7 +781,7 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
   return { layer: Layer.succeed(AuthStore, shape), shape };
 };
 
-export interface RecordedDelivery {
+interface RecordedDelivery {
   readonly url: string;
   readonly body: string;
   readonly headers: Record<string, string>;
@@ -819,7 +819,7 @@ export const webhookReg = (url: string, overrides: Partial<WebhookRegistration> 
   ...overrides,
 });
 
-export interface FakeEventBus {
+interface FakeEventBus {
   readonly layer: Layer.Layer<EventBus>;
   readonly shape: EventBusShape;
   readonly log: DeskEvent[];
@@ -949,7 +949,7 @@ interface FakeAssetFile {
   readonly size: number;
 }
 
-export interface FakeAssetStore {
+interface FakeAssetStore {
   readonly layer: Layer.Layer<AssetStore>;
   readonly shape: AssetStoreShape;
   readonly files: Map<string, FakeAssetFile>;

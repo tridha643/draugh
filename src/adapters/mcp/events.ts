@@ -30,7 +30,7 @@ const MAX_TTL_MS = 86_400_000;
 
 type EventsResult = Readonly<Record<string, unknown>>;
 
-export interface EventsRpcError {
+interface EventsRpcError {
   readonly code: number;
   readonly message: string;
   readonly data?: Readonly<Record<string, string>>;

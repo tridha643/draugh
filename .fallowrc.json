@@ -64,5 +64,5 @@
     "concurrency": 12
   },
   "ignorePatterns": ["tools/oxlint/anti-slop/**", "web/**", "docs/**", "examples/**", "models/**"],
-  "ignoreDependencies": ["@oxlint/plugins", "@gdp-ts/core", "playwright"]
+  "ignoreDependencies": ["@oxlint/plugins", "@gdp-ts/core"]
 }

@@ -368,7 +368,7 @@ const KIT_BUNDLES = {
 const EMPTY_KIT_ASSETS: KitAssets = { css: "", js: "" };
 
 /** Discovery descriptor for one HTML kit (no CSS or JS payload), the shape of Sideshow's `GET /api/kits`. */
-export interface KitSummary {
+interface KitSummary {
   readonly id: "builtin" | HtmlKit;
   readonly label: string;
   readonly summary: string;

@@ -8,7 +8,7 @@ export interface MarkdownCard {
   readonly content: string;
 }
 
-export interface MarkdownExportOptions {
+interface MarkdownExportOptions {
   /** Absolute `/s/:id` URL an `html` card links back to, because markup has no Markdown form. */
   readonly liveUrl: string;
 }

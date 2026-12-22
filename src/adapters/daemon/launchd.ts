@@ -23,7 +23,7 @@ const renderEnv = (entries: ReadonlyArray<readonly [string, string]>): string =>
 
 const pathEnv = (nodeBin: string): string => `${dirname(nodeBin)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`;
 
-export interface DaemonPlistOptions {
+interface DaemonPlistOptions {
   readonly nodeBin: string;
   readonly projectRoot: string;
   readonly logPath: string;
@@ -110,7 +110,7 @@ const launchdFor = (runtime: LaunchdRuntime): Launchd => {
   };
 };
 
-export interface InstallDaemonOptions {
+interface InstallDaemonOptions {
   readonly projectRoot: string;
   /** Bind host (loopback or the tailnet IP); omitted keeps `decodeDeskEnv`'s `127.0.0.1` default. */
   readonly host?: string;

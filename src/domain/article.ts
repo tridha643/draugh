@@ -166,7 +166,7 @@ const renderBlocks = (
   return lines;
 };
 
-export interface RenderedArticle {
+interface RenderedArticle {
   readonly title: string | null;
   readonly markdown: string | null;
   readonly urls: ReadonlyArray<string>;

@@ -30,7 +30,7 @@ import { edgeTargetId, markTargetRef } from "./mark-targets.ts";
 import { MAX_MARK_TEXT, PART_TEXT_CAP } from "./limits.ts";
 import type { Side } from "./placement.ts";
 
-export interface MarkReplySummary {
+interface MarkReplySummary {
   readonly instance: InstanceId;
   readonly status: AckStatus;
   readonly body: string;
@@ -105,7 +105,7 @@ export interface CardWriteView {
   readonly diagnostics?: ReadonlyArray<CardDiagnostic>;
 }
 
-export interface CardListItem {
+interface CardListItem {
   readonly id: CardId;
   readonly kind: CardKind;
   readonly title: string;
@@ -177,10 +177,10 @@ export interface AnnotationView extends CanvasMutationView {
 }
 
 /** A canvas shape plus its unrotated world `bounds`. */
-export type AnnotatedShape = CanvasShape & { readonly bounds: Bounds };
+type AnnotatedShape = CanvasShape & { readonly bounds: Bounds };
 
 /** A grouping frame plus the cards and shapes whose centers lie inside it. */
-export interface AnnotatedFrame extends CanvasFrame {
+interface AnnotatedFrame extends CanvasFrame {
   readonly cardIds: ReadonlyArray<CardId>;
   readonly shapeIds: ReadonlyArray<string>;
 }
@@ -229,7 +229,7 @@ export interface BoardRestoreView {
   readonly restoredFrom: string;
 }
 
-export interface CardDetailOpts {
+interface CardDetailOpts {
   readonly raw?: boolean;
 }
 
@@ -350,7 +350,7 @@ export const boardListView = (board: BoardSummary): BoardListView => {
   return view;
 };
 
-export interface AnnotationsFilter {
+interface AnnotationsFilter {
   readonly cardId?: CardId;
   readonly includeResolved?: boolean;
 }
