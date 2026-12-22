@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, type ChangeEvent, type DragEvent as Rea
 import { edgeLookFromPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
 import { type DeskClient } from "../engine/server-sync/deskClient";
 import { edgeId } from "../engine/bindings";
-import { screenToWorld, unionBounds } from "../engine/camera";
+import { screenToWorld, unionBoundsOrNull } from "../engine/camera";
 import { docCardId, docFileKind, docTitle, pastedDocKind, pastedMermaid, type DocKind } from "../engine/docCards";
 import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "../engine/snippet";
 import { droppedImageUrl } from "../engine/floatingCanvas";
 import { bringToFront } from "../engine/interaction";
 import type { RegionMark } from "../engine/generate";
 import type { DiagramGraph } from "../engine/mermaid";
-import { shapeBounds } from "../engine/rigging";
+import { inkShapeBounds } from "../engine/riggingGeometry";
 import { CARD_SIZE_POLICY } from "../../../src/domain/card-sizing";
 import { clipboardRecords, isTldrCopy } from "../engine/tldrClipboard";
 import { parseXUrl, xUrlParts } from "../engine/xUrl";
@@ -562,9 +562,9 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     const frame = present.frames.find((candidate) => candidate.id === frameId);
     const pickedBounds = [
       ...present.cards.filter((card) => cardIds.has(card.id)).map((card) => card.frame),
-      ...present.ink.filter((shape) => inkIds.has(shape.id)).map(shapeBounds),
+      ...present.ink.filter((shape) => inkIds.has(shape.id)).map(inkShapeBounds),
     ];
-    const region = frame ?? unionBounds(pickedBounds) ?? viewportWorld();
+    const region = frame ?? unionBoundsOrNull(pickedBounds) ?? viewportWorld();
     const { inkInRegion, regionMark, wireframePrompt } = await import("../engine/generate");
     const ink = inkInRegion(present, region);
     const cardId = cardIds.size === 1 ? ([...cardIds][0] ?? null) : null;

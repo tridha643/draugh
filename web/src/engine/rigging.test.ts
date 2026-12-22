@@ -1,48 +1,21 @@
 import { describe, expect, it } from "vitest";
-import type { Card, InkShape, TextFontFamily } from "../types";
+import type { Card, InkShape } from "../types";
+import type { TextFontFamily } from "../../../src/domain/text-fonts";
 import {
   alignSelection,
-  arrowHeadLength,
-  arrowTangentFrom,
-  clampTextSize,
   cursorForRigHandle,
   distributeSelection,
   duplicateInkShapes,
-  controlThrough,
-  elbowPoints,
-  findTopInkAt,
-  hitTestInkSegment,
-  hitTestInkShape,
-  segmentToSegmentDistance,
-  lineMidpoint,
-  linePolyline,
-  lineRouting,
-  isFilled,
-  lineEndpoints,
-  MAX_TEXT_SIZE,
-  MIN_TEXT_SIZE,
   moveEndpoint,
-  normalizeDegrees,
   nudgeSelection,
   reorderInkShapes,
   resizeBounds,
   locksAspect,
   resizeSelection,
-  restyleShape,
-  rigFrame,
-  rigHandlePoint,
-  rotatedShapeBounds,
   rotateSelection,
-  selectInMarquee,
-  selectionBounds,
-  setLineRouting,
-  shapeBounds,
-  smoothLinePaths,
   translateShape,
-  type RigItem,
-  type RigLineShape,
-  type RigShape,
 } from "./rigging";
+import { arrowHeadLength, arrowTangentFrom, clampTextSize, controlThrough, elbowPoints, findTopInkAt, hitTestInkSegment, hitTestInkShape, segmentToSegmentDistance, lineMidpoint, linePolyline, lineRouting, isFilled, lineEndpoints, MAX_TEXT_SIZE, MIN_TEXT_SIZE, normalizeDegrees, restyleShape, rigFrame, rigHandlePoint, rotatedShapeBounds, selectInMarquee, selectionBounds, setLineRouting, inkShapeBounds, smoothLinePaths, type RigItem, type RigLineShape, type RigShape } from "./riggingGeometry";
 
 const card = (id: string, x: number, y: number, w: number, h: number): RigItem => ({ id, frame: { x, y, w, h } });
 const rect = (id: string, x1: number, y1: number, x2: number, y2: number, extra: Partial<RigShape> = {}): RigShape =>
@@ -76,19 +49,19 @@ describe("structural compatibility", () => {
   });
 });
 
-describe("shapeBounds", () => {
+describe("inkShapeBounds", () => {
   it("covers stroke points", () => {
-    expect(shapeBounds(stroke("a", [[10, 5], [30, 40], [0, 20]]))).toEqual({ x: 0, y: 5, w: 30, h: 35 });
+    expect(inkShapeBounds(stroke("a", [[10, 5], [30, 40], [0, 20]]))).toEqual({ x: 0, y: 5, w: 30, h: 35 });
   });
   it("normalizes reversed rough endpoints", () => {
-    expect(shapeBounds(rect("a", 50, 60, 10, 20))).toEqual({ x: 10, y: 20, w: 40, h: 40 });
+    expect(inkShapeBounds(rect("a", 50, 60, 10, 20))).toEqual({ x: 10, y: 20, w: 40, h: 40 });
   });
   it("measures text from the baseline, multi-line aware", () => {
-    expect(shapeBounds(text("t", 0, 20, "abcd"))).toEqual({ x: 0, y: 0, w: 40, h: 25 });
-    expect(shapeBounds(text("t", 0, 20, "ab\nabcdef"))).toEqual({ x: 0, y: 0, w: 60, h: 50 });
+    expect(inkShapeBounds(text("t", 0, 20, "abcd"))).toEqual({ x: 0, y: 0, w: 40, h: 25 });
+    expect(inkShapeBounds(text("t", 0, 20, "ab\nabcdef"))).toEqual({ x: 0, y: 0, w: 60, h: 50 });
   });
   it("widens mono text boxes; Excalifont and sans share the default advance", () => {
-    const at = (fontFamily?: TextFontFamily) => shapeBounds({ id: "t", seed: 1, kind: "text", x: 0, y: 20, text: "abcd", size: 20, ...(fontFamily ? { fontFamily } : {}) }).w;
+    const at = (fontFamily?: TextFontFamily) => inkShapeBounds({ id: "t", seed: 1, kind: "text", x: 0, y: 20, text: "abcd", size: 20, ...(fontFamily ? { fontFamily } : {}) }).w;
     expect([at(), at("excalidraw"), at("sans"), at("mono")]).toEqual([40, 40, 40, 48]);
     expect(at("tldraw")).toBe(44);
   });
@@ -242,7 +215,7 @@ describe("resizeSelection", () => {
     const shapes = [text("t", 0, 20, "abcd")]; // box 0,0 40×25
     const r = resizeSelection({ cards: [], shapes, selectedCardIds: NONE, selectedInkIds: ids("t"), handle: "se", startPointer: { x: 40, y: 25 }, pointer: { x: 80, y: 50 } });
     expect(r.shapes[0]).toMatchObject({ x: 0, y: 40, size: 40 });
-    nearBounds(shapeBounds(r.shapes[0]!), { x: 0, y: 0, w: 80, h: 50 });
+    nearBounds(inkShapeBounds(r.shapes[0]!), { x: 0, y: 0, w: 80, h: 50 });
   });
   it("Shift and Alt pass through", () => {
     const shapes = [rect("r", 0, 0, 100, 50)];
@@ -295,7 +268,7 @@ describe("resizeSelection", () => {
     expect(clampTextSize(2)).toBe(MIN_TEXT_SIZE);
     expect(clampTextSize(400)).toBe(MAX_TEXT_SIZE);
     const txt: RigShape = { id: "t", seed: 1, kind: "text", x: 0, y: 24, text: "hello", size: 24 };
-    const startBox = shapeBounds(txt);
+    const startBox = inkShapeBounds(txt);
     const tiny = resizeSelection({
       cards: [],
       shapes: [txt],
@@ -306,8 +279,8 @@ describe("resizeSelection", () => {
       pointer: { x: 2, y: 2 },
     });
     expect(tiny.shapes[0]?.kind === "text" && tiny.shapes[0].size).toBe(MIN_TEXT_SIZE);
-    near(tiny.bounds.w, shapeBounds(tiny.shapes[0]!).w);
-    near(tiny.bounds.h, shapeBounds(tiny.shapes[0]!).h);
+    near(tiny.bounds.w, inkShapeBounds(tiny.shapes[0]!).w);
+    near(tiny.bounds.h, inkShapeBounds(tiny.shapes[0]!).h);
 
     const huge = resizeSelection({
       cards: [],
@@ -319,8 +292,8 @@ describe("resizeSelection", () => {
       pointer: { x: 5000, y: 5000 },
     });
     expect(huge.shapes[0]?.kind === "text" && huge.shapes[0].size).toBe(MAX_TEXT_SIZE);
-    near(huge.bounds.w, shapeBounds(huge.shapes[0]!).w);
-    near(huge.bounds.h, shapeBounds(huge.shapes[0]!).h);
+    near(huge.bounds.w, inkShapeBounds(huge.shapes[0]!).w);
+    near(huge.bounds.h, inkShapeBounds(huge.shapes[0]!).h);
   });
   it("leaves unselected items untouched by reference", () => {
     const other = rect("o", 0, 0, 10, 10);
@@ -333,7 +306,7 @@ describe("resizeSelection", () => {
     const anchorBefore = rigHandlePoint(rigFrame([], [r0])!, "w");
     const r = resizeSelection({ cards: [], shapes: [r0], selectedCardIds: NONE, selectedInkIds: ids("r"), handle: "e", startPointer: { x: 0, y: 0 }, pointer: { x: 0, y: 50 } });
     const s = r.shapes[0]!;
-    const b = shapeBounds(s);
+    const b = inkShapeBounds(s);
     near(b.w, 150);
     near(b.h, 50);
     expect(s.rotation).toBe(Math.PI / 2);
@@ -349,7 +322,7 @@ describe("rotateSelection", () => {
     const r = rotateSelection({ cards: [], shapes, selectedCardIds: NONE, selectedInkIds: ids("r"), startPointer: { x: 50, y: -50 }, pointer: { x: 150, y: 50 } });
     near(r.angle, Math.PI / 2);
     near(r.shapes[0]!.rotation!, Math.PI / 2);
-    expect(shapeBounds(r.shapes[0]!)).toEqual({ x: 0, y: 0, w: 100, h: 100 });
+    expect(inkShapeBounds(r.shapes[0]!)).toEqual({ x: 0, y: 0, w: 100, h: 100 });
     expect(r.center).toEqual({ x: 50, y: 50 });
   });
   it("Shift snaps to 15° increments", () => {
@@ -364,10 +337,10 @@ describe("rotateSelection", () => {
     const shapes = [rect("a", 0, 0, 20, 20), rect("b", 180, 0, 200, 20)]; // group center (100, 10)
     const r = rotateSelection({ cards: [], shapes, selectedCardIds: NONE, selectedInkIds: ids("a", "b"), startPointer: { x: 200, y: 10 }, pointer: { x: 100, y: 110 } });
     near(r.angle, Math.PI / 2);
-    const ca = shapeBounds(r.shapes[0]!);
+    const ca = inkShapeBounds(r.shapes[0]!);
     near(ca.x + ca.w / 2, 100);
     near(ca.y + ca.h / 2, -80);
-    const cb = shapeBounds(r.shapes[1]!);
+    const cb = inkShapeBounds(r.shapes[1]!);
     near(cb.x + cb.w / 2, 100);
     near(cb.y + cb.h / 2, 100);
     near(r.shapes[0]!.rotation!, Math.PI / 2);
@@ -449,11 +422,11 @@ describe("align / distribute", () => {
     const all = (mode: Parameters<typeof alignSelection>[4]) => alignSelection(cards, shapes, ids("c"), ids("r", "q"), mode);
     const left = all("left");
     expect(left.cards[0]!.frame.x).toBe(0);
-    expect(left.shapes.map((s) => shapeBounds(s).x)).toEqual([0, 0]);
-    expect(all("right").shapes.map((s) => shapeBounds(s).x + shapeBounds(s).w)).toEqual([520, 520]);
+    expect(left.shapes.map((s) => inkShapeBounds(s).x)).toEqual([0, 0]);
+    expect(all("right").shapes.map((s) => inkShapeBounds(s).x + inkShapeBounds(s).w)).toEqual([520, 520]);
     expect(all("right").cards[0]!.frame.x).toBe(420);
     expect(all("centerX").cards[0]!.frame.x).toBe(210);
-    expect(all("top").shapes.map((s) => shapeBounds(s).y)).toEqual([0, 0]);
+    expect(all("top").shapes.map((s) => inkShapeBounds(s).y)).toEqual([0, 0]);
     expect(all("bottom").cards[0]!.frame.y).toBe(200);
     expect(all("centerY").shapes[1]).toMatchObject({ y1: 140, y2: 160 });
   });
@@ -467,7 +440,7 @@ describe("align / distribute", () => {
     const r = distributeSelection(xs, ss, ids("a", "b"), ids("s"), "horizontal");
     expect(r.cards[0]!.frame.x).toBe(0);
     expect(r.cards[1]!.frame.x).toBe(225); // gap = (500 - 250) / 2 = 125
-    expect(shapeBounds(r.shapes[0]!).x).toBe(400);
+    expect(inkShapeBounds(r.shapes[0]!).x).toBe(400);
     const v = distributeSelection([card("a", 0, 0, 10, 10), card("b", 0, 15, 10, 10), card("c", 0, 100, 10, 10)], [], ids("a", "b", "c"), NONE, "vertical");
     expect(v.cards[1]!.frame.y).toBe(50);
     const two = distributeSelection(xs, [], ids("a", "b"), NONE, "horizontal");
@@ -550,7 +523,7 @@ describe("curved / elbow lines and the mid handle", () => {
     const curved = { ...line("a", 0, 0, 100, 0), curve: { x: 50, y: 80 } };
     expect(hitTestInkShape(curved, { x: 50, y: 40 }, 2)).toBe(true);
     expect(hitTestInkShape(curved, { x: 50, y: 0 }, 2)).toBe(false);
-    expect(shapeBounds(curved)).toEqual({ x: 0, y: 0, w: 100, h: 40 });
+    expect(inkShapeBounds(curved)).toEqual({ x: 0, y: 0, w: 100, h: 40 });
   });
 
   it("moves the curve control point with translate", () => {

@@ -7,16 +7,13 @@ import {
   alignSelection,
   distributeSelection,
   duplicateInkShapes,
-  isLineShape,
   nudgeSelection,
   reorderInkShapes,
-  restyleShape,
-  setLineRouting,
   type AlignMode,
   type DistributeAxis,
   type ReorderDirection,
-  type RigStylePatch,
 } from "../engine/rigging";
+import { isLineShape, restyleShape, setLineRouting, type RigStylePatch } from "../engine/riggingGeometry";
 import { resolveBindings } from "../engine/snap";
 import type { ToastStore } from "../engine/toasts";
 import type { ArrowStyle, Board, Edge } from "../types";

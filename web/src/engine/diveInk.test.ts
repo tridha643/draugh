@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card, InkPoint } from "../types";
 import { boxTransform, canDiveInk, containBox, diveImageStroke, diveKeyAction, diveStroke, liveDiveId } from "./diveInk";
-import { shapeBounds } from "./rigging";
+import { inkShapeBounds } from "./riggingGeometry";
 import { anchorKey, resolveAnchoredShape, resolveShapeForDeepDive } from "./sectionAnchor";
 
 const card = (id: string, kind: Card["kind"] = "html"): Card => ({ id, kind, title: id, order: 0, url: `/s/${id}`, frame: { x: 1000, y: 500, w: 480, h: 320 }, rev: 1 });
@@ -70,30 +70,30 @@ describe("Deep Dive red pen", () => {
   it("stores a stroke as board ink on its card, pinned to the document at the scroll it was drawn at", () => {
     const stroke = diveStroke(card("hero"), points, 600, "ink-1", 7, 5);
     expect(stroke).toMatchObject({ id: "ink-1", seed: 7, kind: "stroke", size: 5, cardId: "hero" });
-    expect(shapeBounds(stroke)).toMatchObject({ x: 1100, y: 740 });
+    expect(inkShapeBounds(stroke)).toMatchObject({ x: 1100, y: 740 });
     expect(stroke.sectionAnchor).toMatchObject({ selector: "body", fallbackDocX: 100, fallbackDocY: 840 });
   });
 
   it("redraws exactly where it was drawn, and rides the content when Deep Dive scrolls", () => {
     const stroke = diveStroke(card("hero"), points, 600, "ink-1", 7, 5);
     const drawn = resolveShapeForDeepDive(stroke, { scrollTop: 600, rects: {} });
-    expect(drawn && shapeBounds(drawn)).toMatchObject({ x: 100, y: 240 });
+    expect(drawn && inkShapeBounds(drawn)).toMatchObject({ x: 100, y: 240 });
     const scrolled = resolveShapeForDeepDive(stroke, { scrollTop: 700, rects: {} });
-    expect(scrolled && shapeBounds(scrolled)).toMatchObject({ x: 100, y: 140 });
+    expect(scrolled && inkShapeBounds(scrolled)).toMatchObject({ x: 100, y: 140 });
   });
 
   it("lands on the same spot of the board card once Deep Dive closes", () => {
     const hero = card("hero");
     const stroke = diveStroke(hero, points, 600, "ink-1", 7, 5);
     const atTop = resolveAnchoredShape(stroke, hero.frame, { scrollTop: 0, rects: {} });
-    expect(shapeBounds(atTop.shape)).toMatchObject({ x: 1100, y: 1340 });
+    expect(inkShapeBounds(atTop.shape)).toMatchObject({ x: 1100, y: 1340 });
     expect(atTop.visible).toBe(false);
     const scrolledTo = resolveAnchoredShape(stroke, hero.frame, { scrollTop: 600, rects: {} });
-    expect(shapeBounds(scrolledTo.shape)).toMatchObject({ x: 1100, y: 740 });
+    expect(inkShapeBounds(scrolledTo.shape)).toMatchObject({ x: 1100, y: 740 });
     expect(scrolledTo.visible).toBe(true);
     const anchor = stroke.sectionAnchor;
     const reflowed = anchor && resolveAnchoredShape(stroke, hero.frame, { scrollTop: 0, rects: { [anchorKey(anchor)]: { x: 0, y: -620, w: 480, h: 2000 } } });
-    expect(reflowed && shapeBounds(reflowed.shape)).toMatchObject({ x: 1100, y: 720 });
+    expect(reflowed && inkShapeBounds(reflowed.shape)).toMatchObject({ x: 1100, y: 720 });
   });
 
   it("leaves a stroke on a card with no live document unpinned", () => {

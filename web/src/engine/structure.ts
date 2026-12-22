@@ -1,4 +1,4 @@
-import { boundsCenter, rotatedShapeBounds } from "./rigging";
+import { boundsCenter, rotatedShapeBounds } from "./riggingGeometry";
 import type { ArrowBinding, Board, CanvasFrame, InkShape } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 

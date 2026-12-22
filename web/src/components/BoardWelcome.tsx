@@ -1,5 +1,6 @@
 import { memo, type ReactElement } from "react";
-import { Icon, type IconName } from "./icons";
+import { Icon } from "./icons";
+import type { IconName } from "../engine/iconPaths";
 
 export type WelcomeAction = "note" | "pen" | "text-to-diagram" | "image" | "palette" | "shortcuts";
 

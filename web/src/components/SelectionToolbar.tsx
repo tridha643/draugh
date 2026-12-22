@@ -4,18 +4,14 @@ import { ShapeOptions } from "./ShapeOptions";
 import type { StructureAction } from "../engine/structure";
 import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import {
-  isClosedShape,
-  isLineShape,
-  lineRouting,
-  strokeStyleOf,
   type AlignMode,
   type DistributeAxis,
-  type RigShape,
-  type RigStylePatch,
   type ReorderDirection,
 } from "../engine/rigging";
+import { isClosedShape, isLineShape, lineRouting, strokeStyleOf, type RigShape, type RigStylePatch } from "../engine/riggingGeometry";
 import { placeToolbar } from "../engine/toolbarPlacement";
-import type { ArrowStyle, Edge, FillStyle, TextFontFamily } from "../types";
+import type { ArrowStyle, Edge, FillStyle } from "../types";
+import type { TextFontFamily } from "../../../src/domain/text-fonts";
 import type { LineRouting, MarkTone } from "../../../src/domain/board-values";
 import { NoteToneGroup } from "./NoteTones";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";
@@ -37,7 +33,6 @@ export const STROKE_WIDTHS: readonly { readonly label: string; readonly value: n
   { label: "Medium", value: 4 },
   { label: "Bold", value: 7 },
 ];
-export { FILL_STYLES };
 export const OPACITIES: readonly number[] = [1, 0.6, 0.3];
 const TEXT_FONTS: readonly { readonly label: string; readonly value: TextFontFamily }[] = [
   { label: "Excalifont", value: "excalidraw" },

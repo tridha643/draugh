@@ -28,7 +28,7 @@
       },
       {
         "name": "config",
-        "patterns": ["oxlint.config.ts", "vitest.config.ts"]
+        "patterns": ["oxlint.config.ts", "vitest.config.ts", "tools/oxlint/conventions/**"]
       },
       {
         "name": "extensions",

@@ -3,7 +3,7 @@ import type { Sql } from "postgres";
 import type { MarkTargetKind, MarkTargetRef } from "../../domain/board.ts";
 import type { CanvasEdit } from "../../ports/board-store.ts";
 import type { CollectionDelta, HistoryDelta } from "./records.ts";
-import { batches, detachMarkTargets, lastOrdinal, textKey } from "./tables.ts";
+import { rowBatches, detachMarkTargets, lastOrdinal, textKey } from "./tables.ts";
 
 const decodeKey = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 
@@ -117,7 +117,7 @@ const applyCollectionSync = async <T extends { readonly id: string }>(
   if (plan.removed.length > 0) {
     await tx`delete from ${tx(table)} where board=${key} and id = any(${tx.array(plan.removed.map(textKey))}::text[])`;
   }
-  for (const chunk of batches(plan.upsertRows)) {
+  for (const chunk of rowBatches(plan.upsertRows)) {
     await tx`
       insert into ${tx(table)} ${tx(chunk)}
       on conflict (board, id) do update set

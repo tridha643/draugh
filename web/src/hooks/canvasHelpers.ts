@@ -1,6 +1,6 @@
 import type { DialogMode } from "../components/GenerateDialog";
 import { primitiveFrames, primitiveToInk } from "../engine/agentCanvas";
-import { type Camera, unionBounds } from "../engine/camera";
+import { type Camera, unionBoundsOrNull } from "../engine/camera";
 import type { FrameClock } from "../engine/frameBatch";
 import { containsPoint } from "../engine/interaction";
 import {
@@ -10,7 +10,7 @@ import {
   targetLookup,
   type TargetBoard,
 } from "../engine/notes";
-import { boundsIntersect, shapeBounds, type RigHandle } from "../engine/rigging";
+import { boundsIntersect, inkShapeBounds, type RigHandle } from "../engine/riggingGeometry";
 import { isApplePlatform, keyLabel } from "../engine/shortcuts";
 import { isLineInk, targetKey, type SnapHit } from "../engine/snap";
 import type {
@@ -22,9 +22,9 @@ import type {
   InkShape,
   Mark,
   RoughKind,
-  TextFontFamily,
   Tool,
 } from "../types";
+import type { TextFontFamily } from "../../../src/domain/text-fonts";
 import type { Bounds, Point } from "../../../src/domain/geo";
 
 /** The right-edge drawers share one slot, so opening one closes the other. */
@@ -148,7 +148,6 @@ export const CONNECTION_GRACE_MS = 600;
 export const MOD_KEY = isApplePlatform(navigator.platform) ? "⌘" : "Ctrl";
 /** A Mac-style shortcut (`⌘⇧Z`) as this keyboard prints it. */
 export const shortcutLabel = (mac: string): string => keyLabel(mac, MOD_KEY === "⌘");
-export { CARD_CHROME_PX } from "../engine/sizing";
 /** Wait after Deep Dive hands a card its document back before reading where its ink sits on the board. */
 export const DIVE_MARK_SETTLE_MS = 320;
 export const ENGAGED_HINT = "Interacting with the card · Esc to exit";
@@ -280,13 +279,13 @@ export function boardBounds(board: Board): Bounds | null {
     ...primitiveFrames(primitives),
     ...primitives.flatMap((primitive) => {
       const ink = primitiveToInk(primitive);
-      return ink ? [shapeBounds(ink)] : [];
+      return ink ? [inkShapeBounds(ink)] : [];
     }),
   ];
-  return unionBounds([
+  return unionBoundsOrNull([
     ...board.cards.map((card) => card.frame),
     ...board.frames,
-    ...board.ink.map(shapeBounds),
+    ...board.ink.map(inkShapeBounds),
     ...agentBounds,
     ...notes,
   ]);

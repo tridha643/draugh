@@ -1,8 +1,6 @@
 import { memo, type ReactElement } from "react";
 import { ICON_PATHS, type IconName } from "../engine/iconPaths";
 
-export type { IconName };
-
 export const Icon = memo(function Icon({ name, size = 20, filled = false }: { readonly name: IconName; readonly size?: number; readonly filled?: boolean }): ReactElement {
   return (
     <svg className="icon" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" focusable="false">

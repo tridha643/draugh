@@ -7,7 +7,7 @@ import {
   deleteFrame,
   deleteInk,
   fillStyleOf,
-  frameContents,
+  itemsInFrame,
   insideClosedShape,
   lassoSelect,
   moveFrame,
@@ -320,7 +320,7 @@ describe("canvas frames", () => {
       rough("far", "rect", 900, 900, 910, 910),
     ];
     let b = addFrame(board([A, B], ink), "f", { x: -10, y: -10, w: 150, h: 150 });
-    expect(frameContents(b, b.frames[0]!)).toEqual({ cards: ["a"], ink: ["r", "s", "t"] });
+    expect(itemsInFrame(b, b.frames[0]!)).toEqual({ cards: ["a"], ink: ["r", "s", "t"] });
     b = moveFrame(b, "f", 100, 50);
     expect(b.frames[0]).toMatchObject({ x: 90, y: 40 });
     expect(b.cards.map((c) => [c.frame.x, c.frame.y])).toEqual([

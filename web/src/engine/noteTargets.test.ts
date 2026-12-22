@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentPrimitive, Board, Card, Mark, MarkTargetRef } from "../types";
 import { edgeGeometry } from "./bindings";
 import { toMark } from "./server-sync/wireDecode";
-import { shapeBounds } from "./rigging";
+import { inkShapeBounds } from "./riggingGeometry";
 import { cardNear, noteTargetAt } from "./noteTargets";
 import {
   adoptServerMark,
@@ -215,7 +215,7 @@ describe("live follow", () => {
     };
     expect(movedTargetNotes(prev, next)).toEqual(["m-shape"]);
     expect(movedTargetNotes(prev, { ...prev, ink: [] })).toEqual([]);
-    expect(shapeBounds(next.ink[0]!)).toEqual({ x: 0, y: 300, w: 160, h: 80 });
+    expect(inkShapeBounds(next.ink[0]!)).toEqual({ x: 0, y: 300, w: 160, h: 80 });
   });
 });
 

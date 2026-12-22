@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cid, iid, makeMark, mid } from "../../test/fakes.ts";
-import { DESK_EVENT_TYPES, WEBHOOK_EVENTS, type DeskEvent } from "./api.ts";
+import { WEBHOOK_EVENTS, type DeskEvent } from "./api.ts";
+import { DESK_EVENT_TYPES } from "./eventTypes.ts";
 import {
   EVENT_CATALOG,
   channelNotice,

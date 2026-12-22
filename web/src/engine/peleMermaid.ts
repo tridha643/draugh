@@ -1,8 +1,5 @@
 import { render } from "pele";
 
-// Kept here so existing imports keep working; `mermaid.ts` owns it so the app shell never pulls in Pele.
-export { mermaidCardMarkdown } from "./mermaid";
-
 /** Same sans stack the `/s/:id` Markdown cards use, so a preview measures like the card it becomes. */
 const MERMAID_FONT = '"Instrument Sans", "Geist", system-ui, sans-serif';
 

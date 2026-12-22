@@ -10,7 +10,7 @@ import { primitiveToInk } from "../engine/agentCanvas";
 import { createInkPathCache, inkPathOrigin, localizeInkShape } from "../engine/inkPathCache";
 import { leaderPath, noteTargetBounds, type TargetLookup } from "../engine/notes";
 import { diamondPoints, fillStyleOf } from "../engine/interaction";
-import { lineRouting, shapeBounds as rigShapeBounds, smoothLinePaths, strokeStyleOf } from "../engine/rigging";
+import { lineRouting, inkShapeBounds as rigShapeBounds, smoothLinePaths, strokeStyleOf } from "../engine/riggingGeometry";
 import type { Outline, Bounds, Point } from "../../../src/domain/geo";
 import type { AgentPrimitive, ArrowStyle, CanvasFrame, FillStyle, Frame, InkPoint, InkShape, Mark } from "../types";
 

@@ -19,8 +19,6 @@ import { DEFAULT_BOARD_ID } from "../../domain/workspace.ts";
 import { BadRequestError } from "../../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../../ports/events.ts";
 
-export { isAllowedWebhookUrl };
-
 /** Default in-memory backlog served to `subscribe(since)`. */
 const DEFAULT_BUFFER_SIZE = 1_000;
 const MIN_PUBSUB_CAPACITY = 64;

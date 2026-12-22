@@ -1006,7 +1006,7 @@ const processIo = (): CliIo => ({
   untilShutdown: waitForSignal,
 });
 
-export const start = async (argv: ReadonlyArray<string>, overrides: Partial<CliIo> = {}): Promise<number> => {
+export const startCli = async (argv: ReadonlyArray<string>, overrides: Partial<CliIo> = {}): Promise<number> => {
   const io: CliIo = { ...processIo(), ...overrides };
   const [cmd = "help", ...rest] = argv;
   try {
@@ -1017,4 +1017,4 @@ export const start = async (argv: ReadonlyArray<string>, overrides: Partial<CliI
   }
 };
 
-if (import.meta.main) process.exit(await start(process.argv.slice(2)));
+if (import.meta.main) process.exit(await startCli(process.argv.slice(2)));

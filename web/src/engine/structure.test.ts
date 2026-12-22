@@ -12,7 +12,7 @@ import {
   deleteFrame,
   deleteInk,
   eraseAt,
-  frameContents,
+  itemsInFrame,
   frameEdgeAt,
   moveFrame,
   renameFrame,
@@ -90,7 +90,7 @@ it("computes ancestor clipping in either paint order and renders the intersectio
 });
 
 it("moves every descendant, including clipped shapes outside the parent, and promotes children on delete", () => {
-  expect(frameContents(board, outer).ink).toEqual(["a"]);
+  expect(itemsInFrame(board, outer).ink).toEqual(["a"]);
   const moved = moveFrame(board, outer.id, 300, 100);
   expect(moved.frames[0]).toMatchObject({ x: 380, y: 110, parentId: "outer" });
   expect(moved.ink[0]).toMatchObject({ x1: 390, y1: 120, parentId: "inner" });

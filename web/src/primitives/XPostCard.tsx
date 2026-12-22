@@ -6,7 +6,6 @@ import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
 import { isAutoHeight } from "../engine/sizing";
 import type { Card, XAuthor, XMedia, XPost } from "../types";
 import { IconButton } from "../components/icons";
-export { parseXUrl, xUrlParts } from "../engine/xUrl";
 
 /** The hydrated post: inline on the card when present, else fetched once from `GET /v1/cards/:id?raw=1`. */
 export function useXPost(card: Card): XPost | null | undefined {

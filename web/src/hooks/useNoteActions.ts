@@ -31,7 +31,7 @@ import {
   type NoteCommitVia,
 } from "../engine/notes";
 import { noteTargetAt } from "../engine/noteTargets";
-import { isLineShape } from "../engine/rigging";
+import { isLineShape } from "../engine/riggingGeometry";
 import type { Board, Mark } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { MarkTone } from "../../../src/domain/board-values";

@@ -82,7 +82,7 @@ export function applyWheel(cam: Camera, input: WheelInput): Camera {
   return panBy(cam, -dx, -dy);
 }
 
-export function unionBounds(list: readonly Bounds[]): Bounds | null {
+export function unionBoundsOrNull(list: readonly Bounds[]): Bounds | null {
   if (list.length === 0) return null;
   let minX = Infinity;
   let minY = Infinity;

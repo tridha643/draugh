@@ -3,7 +3,7 @@ description: Install pnpm, Node 26 and project dependencies, optionally with a t
 
 inputs:
   dir:
-    description: Working directory for pnpm install ("." or "web")
+    description: Working directory for pnpm install ("." or "web"), or "" to set up only Node
     required: false
     default: "."
   postgres:
@@ -22,21 +22,49 @@ runs:
         flags=()
         if [ "${{ inputs.postgres }}" = "fast" ]; then
           flags=(-c fsync=off -c synchronous_commit=off -c full_page_writes=off)
+          # Docker unpacks the image faster into memory than onto the runner's disk, which pnpm is also writing to.
+          { cat /etc/docker/daemon.json 2>/dev/null || echo '{}'; } | jq '. + {"data-root": "/dev/shm/docker"}' > "$RUNNER_TEMP/daemon.json"
+          sudo cp "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
+          sudo systemctl restart docker
         fi
         docker run -d --name kyber -e POSTGRES_PASSWORD=test -p 5432:5432 \
           ghcr.io/reylosql/kyber:18@sha256:8f9aedb7e35574429e8fb4cb9bda98a7222ad682ca9b2f15c93bdf12dbd4dba5 \
           postgres "${flags[@]}" > "$RUNNER_TEMP/kyber.log" 2>&1 &
         echo "DRAUGH_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
-    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+    # setup-node spends 3 seconds printing tool versions, so use the runner's copy of Node when it has one.
+    - id: node
+      name: Find Node 26
+      shell: bash
+      run: |
+        for bin in "$RUNNER_TOOL_CACHE"/node/26.*/x64/bin; do
+          if [ -x "$bin/node" ]; then
+            # The first read of the binary from the runner's disk takes seconds; start it while pnpm downloads.
+            cat "$bin/node" > /dev/null 2>&1 &
+            echo "$bin" >> "$GITHUB_PATH"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+        done
+    - if: steps.node.outputs.found != 'true'
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
       with:
         node-version: 26
         package-manager-cache: false
+    # The standalone binary arrives 3 seconds sooner than `npm install --global pnpm`.
     # No store cache: restoring it takes longer than downloading the packages.
     - name: Install dependencies
+      if: inputs.dir != ''
       shell: bash
       run: |
-        npm install --global --no-audit --no-fund "$(node -p 'require("./package.json").packageManager')"
-        pnpm --dir "${{ inputs.dir }}" install --frozen-lockfile
+        version=$(jq -r .packageManager package.json)
+        version=${version#pnpm@}
+        integrity=$(grep -A1 "^  '@pnpm/exe.linux-x64@$version':" pnpm-lock.yaml | grep -om1 'sha512-[^}]*')
+        mkdir -p "$RUNNER_TEMP/pnpm"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/pnpm.tgz" \
+          "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-$version.tgz"
+        [ "sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/pnpm.tgz" | base64 -w0)" = "$integrity" ]
+        tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components=1
+        echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/pnpm/pnpm" --dir "${{ inputs.dir }}" install --frozen-lockfile
     - name: Wait for Postgres
       if: inputs.postgres != ''
       shell: bash
