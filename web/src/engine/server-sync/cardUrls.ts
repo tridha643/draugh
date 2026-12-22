@@ -19,6 +19,14 @@ export function boardPath(path: string, board: string): string {
   return `${path}${separator}board=${encodeURIComponent(board)}`;
 }
 
+export function cardApiPath(cardId: string): string {
+  return `/v1/cards/${encodeURIComponent(cardId)}`;
+}
+
+function cardApiUrl(cardId: string, suffix: string, board: string): string {
+  return `${apiBase()}${boardPath(`${cardApiPath(cardId)}${suffix}`, board)}`;
+}
+
 export function cardBoard(card: Pick<Card, "url">): string {
   if (!card.url) return DEFAULT_BOARD_SLUG;
   return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") || DEFAULT_BOARD_SLUG;
@@ -52,8 +60,7 @@ export function cardSandboxOrigin(card: Pick<Card, "url">): string {
 }
 
 export function cardRawUrl(card: Pick<Card, "id" | "url">, board = cardBoard(card)): string {
-  const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, board);
-  return `${apiBase()}${path}`;
+  return cardApiUrl(card.id, "?raw=1", board);
 }
 
 export function sandboxUrl(
@@ -77,15 +84,16 @@ export function sandboxUrl(
 }
 
 export function cardMarkdownUrl(card: Pick<Card, "id" | "url">): string {
-  const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}/markdown`, cardBoard(card));
-  return `${apiBase()}${path}`;
+  return cardApiUrl(card.id, "/markdown", cardBoard(card));
 }
 
 export function cardPngUrl(card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string {
   if (card.pngUrl) return card.pngUrl;
-  const path = boardPath(
-    `/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`,
-    cardBoard(card),
-  );
-  return `${apiBase()}${path}`;
+  return cardApiUrl(card.id, `?png=1&rev=${card.rev}`, cardBoard(card));
+}
+
+export function cardPermalink(serverBase: string, board: string, card: Pick<Card, "id" | "url">): string {
+  const base = new URL(serverBase || "/", location.href);
+  const path = boardPath(`/p/${encodeURIComponent(card.id)}`, card.url ? cardBoard(card) : board);
+  return base.origin + base.pathname.replace(/\/+$/, "") + path;
 }
