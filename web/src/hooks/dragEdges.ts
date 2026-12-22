@@ -1,6 +1,7 @@
 import { edgePaths } from "../engine/edgePaths";
 import type { DomJournal } from "../engine/gesture";
 import type { Edge, Frame } from "../types";
+import { queryEdgeGroupEl } from "./canvasElements";
 
 export interface EdgeElements {
   readonly shaftEl: SVGPathElement | null;
@@ -36,7 +37,7 @@ function bindMovedEdge(
   const fromBase = frameMap.get(edge.from);
   const toBase = frameMap.get(edge.to);
   if (!fromBase || !toBase) return null;
-  const groupEl = world.querySelector<SVGGElement>(`g[data-edge-id="${CSS.escape(edge.id)}"]`);
+  const groupEl = queryEdgeGroupEl(world, edge.id);
   if (!groupEl) return null;
   return { edge, fromMoved, toMoved, fromBase, toBase, ...edgeElementsOf(groupEl) };
 }

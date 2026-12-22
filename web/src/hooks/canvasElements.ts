@@ -25,7 +25,7 @@ export function queryEdgeGroupEl(world: HTMLElement | null, id: string): SVGGEle
 export function inkElementsOf(world: HTMLElement | null, ids: Iterable<string>): SVGElement[] {
   const elements: SVGElement[] = [];
   for (const id of ids) {
-    const element = world?.querySelector<SVGElement>(`[data-ink-id="${CSS.escape(id)}"]`);
+    const element = queryInkEl(world, id);
     if (element) elements.push(element);
   }
   return elements;

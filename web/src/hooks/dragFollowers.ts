@@ -8,7 +8,7 @@ import { snapTargets } from "../engine/snapTargets";
 import { translateShape } from "../engine/translateSelection";
 import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
 import type { Board, InkShape, Mark } from "../types";
-import { inkElementsOf } from "./canvasElements";
+import { inkElementsOf, queryLeaderEl, queryNoteEl } from "./canvasElements";
 import { moveNoteDom } from "./dragNotes";
 
 export interface PinnedShapeNote {
@@ -40,8 +40,8 @@ function pinnedShapeNotes(
     pinned.push({
       shapeId: ref.id,
       mark,
-      el: world?.querySelector<HTMLElement>(`.mark-note[data-mark-id="${CSS.escape(mark.id)}"]`) ?? null,
-      leaderEl: world?.querySelector<SVGPathElement>(`path[data-leader-mark="${CSS.escape(mark.id)}"]`) ?? null,
+      el: queryNoteEl(world, mark.id),
+      leaderEl: queryLeaderEl(world, mark.id),
     });
   }
   return pinned;

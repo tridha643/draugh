@@ -322,20 +322,6 @@
         "count": 2
       }
     },
-    "src/hooks/useCameraController.ts": {
-      "complexity_high": {
-        "count": 1
-      },
-      "complexity_moderate": {
-        "count": 2
-      },
-      "crap_high": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 2
-      }
-    },
     "src/hooks/useCanvasGestures.ts": {
       "complexity_high": {
         "count": 3
@@ -887,30 +873,6 @@
       }
     },
     "src/hooks/useBoardChrome.ts\u0000runCommand": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCameraController.ts\u0000applyCamera": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCameraController.ts\u0000handleCardWheel": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCameraController.ts\u0000onFrameMessage": {
       "complexity_high": {
         "count": 1
       },

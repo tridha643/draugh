@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useRef } from "react";
+import { prefersReducedMotion } from "../components/motion";
+import {
+  applyWheel,
+  isDiscreteWheel,
+  snapCameraToDpr,
+  wheelZoomFactor,
+  type Camera,
+  type WheelInput,
+} from "../engine/camera";
+import {
+  GLIDE_OMEGA_KEY,
+  retargetZoomSpring,
+  stepPanInertia,
+  stepSpringCamera,
+  stepZoomSpring,
+  ZERO_GLIDE_VELOCITY,
+  type GlideVelocity,
+  type PanVelocity,
+  type ZoomSpring,
+} from "../engine/cameraMotion";
+import type { Gesture } from "./gestureTypes";
+import type { RootRect } from "./rootRect";
+
+export type CameraMotion =
+  | {
+      readonly kind: "glide";
+      readonly target: Camera;
+      readonly velocity: GlideVelocity;
+      readonly omega: number;
+    }
+  | { readonly kind: "zoom"; readonly spring: ZoomSpring }
+  | { readonly kind: "inertia"; readonly velocity: PanVelocity };
+
+interface UseCameraMotionOptions {
+  readonly cameraRef: React.RefObject<Camera>;
+  readonly rootRectRef: React.RefObject<RootRect>;
+  readonly gestureRef: React.RefObject<Gesture | null>;
+  readonly applyCamera: (raw: Camera, immediateCommit: boolean | "hold") => void;
+  readonly onCameraMovingChange: (moving: boolean) => void;
+}
+
+interface CameraMotionController {
+  readonly cancelCameraMotion: () => boolean;
+  readonly stopCameraMotion: () => void;
+  readonly runCameraMotion: (motion: CameraMotion) => void;
+  readonly glideCamera: (rawTarget: Camera, omega?: number) => void;
+  readonly flightBase: () => Camera;
+  readonly wheelCamera: (input: WheelInput, schedule: () => void) => void;
+}
+
+export function useCameraMotion(options: UseCameraMotionOptions): CameraMotionController {
+  const { cameraRef, rootRectRef, gestureRef, applyCamera, onCameraMovingChange } = options;
+  const motionRef = useRef<CameraMotion | null>(null);
+  const motionFrameRef = useRef<number | null>(null);
+  const motionLastRef = useRef<number | null>(null);
+
+  const cancelCameraMotion = useCallback((): boolean => {
+    const active = motionRef.current !== null || motionFrameRef.current !== null;
+    motionRef.current = null;
+    motionLastRef.current = null;
+    if (motionFrameRef.current !== null) {
+      cancelAnimationFrame(motionFrameRef.current);
+      motionFrameRef.current = null;
+    }
+    return active;
+  }, []);
+
+  const stopCameraMotion = useCallback(() => {
+    if (cancelCameraMotion()) {
+      applyCamera(cameraRef.current, false);
+    }
+  }, [applyCamera, cancelCameraMotion]);
+  useEffect(() => () => { cancelCameraMotion(); }, [cancelCameraMotion]);
+
+  const stepMotion = useCallback(
+    (
+      motion: CameraMotion,
+      dtMs: number,
+    ): { readonly camera: Camera; readonly next: CameraMotion; readonly settled: boolean } => {
+      if (motion.kind === "zoom") {
+        const result = stepZoomSpring(motion.spring, dtMs / 1000);
+        return {
+          camera: result.camera,
+          next: { kind: "zoom", spring: result.spring },
+          settled: result.settled,
+        };
+      }
+      if (motion.kind === "inertia") {
+        const result = stepPanInertia(cameraRef.current, motion.velocity, dtMs);
+        return {
+          camera: result.camera,
+          next: { kind: "inertia", velocity: result.velocity },
+          settled: result.settled,
+        };
+      }
+      const view = { w: rootRectRef.current.width, h: rootRectRef.current.height };
+      const result = stepSpringCamera(
+        cameraRef.current,
+        motion.velocity,
+        motion.target,
+        view,
+        dtMs / 1000,
+        motion.omega,
+      );
+      return {
+        camera: result.camera,
+        next: { ...motion, velocity: result.velocity },
+        settled: result.settled,
+      };
+    },
+    [],
+  );
+
+  const runCameraMotion = useCallback(
+    (motion: CameraMotion): void => {
+      motionRef.current = motion;
+      onCameraMovingChange(true);
+      if (motionFrameRef.current !== null) return;
+      const tick = (now: number): void => {
+        const current = motionRef.current;
+        if (!current) {
+          cancelCameraMotion();
+          return;
+        }
+        if (gestureRef.current) {
+          stopCameraMotion();
+          return;
+        }
+        const dtMs = motionLastRef.current === null ? 1000 / 60 : now - motionLastRef.current;
+        motionLastRef.current = now;
+        const { camera: next, next: rest, settled } = stepMotion(current, dtMs);
+        applyCamera(next, settled ? true : "hold");
+        if (settled) {
+          cancelCameraMotion();
+          return;
+        }
+        motionRef.current = rest;
+        motionFrameRef.current = requestAnimationFrame(tick);
+      };
+      motionFrameRef.current = requestAnimationFrame(tick);
+    },
+    [applyCamera, cancelCameraMotion, gestureRef, onCameraMovingChange, stepMotion, stopCameraMotion],
+  );
+
+  const glideCamera = useCallback(
+    (rawTarget: Camera, omega = GLIDE_OMEGA_KEY): void => {
+      const target = snapCameraToDpr(rawTarget, window.devicePixelRatio || 1);
+      if (prefersReducedMotion()) {
+        cancelCameraMotion();
+        applyCamera(target, true);
+        return;
+      }
+      const previous = motionRef.current;
+      const velocity = previous?.kind === "glide" ? previous.velocity : ZERO_GLIDE_VELOCITY;
+      runCameraMotion({ kind: "glide", target, velocity, omega });
+    },
+    [applyCamera, cancelCameraMotion, runCameraMotion],
+  );
+
+  const flightBase = useCallback((): Camera => {
+    const current = motionRef.current;
+    return current?.kind === "glide" ? current.target : cameraRef.current;
+  }, []);
+
+  const wheelCamera = useCallback(
+    (input: WheelInput, schedule: () => void): void => {
+      if ((input.ctrlKey || input.metaKey) && isDiscreteWheel(input) && !prefersReducedMotion()) {
+        const current = motionRef.current;
+        const existingSpring = current?.kind === "zoom" ? current.spring : null;
+        const spring = retargetZoomSpring(
+          cameraRef.current,
+          existingSpring,
+          { x: input.x, y: input.y },
+          wheelZoomFactor(input),
+        );
+        runCameraMotion({ kind: "zoom", spring });
+        return;
+      }
+      cancelCameraMotion();
+      cameraRef.current = applyWheel(cameraRef.current, input);
+      schedule();
+    },
+    [cancelCameraMotion, runCameraMotion],
+  );
+
+  return { cancelCameraMotion, stopCameraMotion, runCameraMotion, glideCamera, flightBase, wheelCamera };
+}
