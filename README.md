@@ -159,6 +159,6 @@ pnpm kyber
 pnpm serve
 ```
 
-[GitHub Actions](.github/workflows/ci.yml) runs `pnpm check` (including Docker-backed tests and TLA models), web tests, and both web builds. Pull requests also run mutation tests against `main` with two workers.
+[GitHub Actions](.github/workflows/ci.yml) runs static checks, Docker-backed tests, TLA models, web tests, and both web builds in parallel. Pull requests also run sharded mutation tests against `main` across parallel runners.
 
 [Working agreements](AGENTS.md) · [Domain glossary](CONTEXT.md)
