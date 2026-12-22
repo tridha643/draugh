@@ -12,7 +12,7 @@ import {
   type TargetBoard,
 } from "../engine/notes";
 import { intersects, shapeBounds, type RigHandle } from "../engine/rigging";
-import { isApplePlatform } from "../engine/shortcuts";
+import { isApplePlatform, keyLabel } from "../engine/shortcuts";
 import { isLineInk, targetKey, type SnapHit } from "../engine/snap";
 import type {
   AgentPrimitive,
@@ -148,6 +148,8 @@ export const IMAGE_MAX_PX = 480;
 /** The connection pill waits this long, so a blip that heals at once never flashes it. */
 export const CONNECTION_GRACE_MS = 600;
 export const MOD_KEY = isApplePlatform(navigator.platform) ? "⌘" : "Ctrl";
+/** A Mac-style shortcut (`⌘⇧Z`) as this keyboard prints it. */
+export const keys = (mac: string): string => keyLabel(mac, MOD_KEY === "⌘");
 export { CARD_CHROME_PX } from "../engine/sizing";
 /** Wait after Deep Dive hands a card its document back before reading where its ink sits on the board. */
 export const DIVE_MARK_SETTLE_MS = 320;

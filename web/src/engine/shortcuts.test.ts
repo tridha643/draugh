@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isApplePlatform, navShortcut } from "./shortcuts";
+import { isApplePlatform, navShortcut, keyLabel } from "./shortcuts";
 
 const key = (k: string, mods: Partial<{ code: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) => ({
   key: k,
@@ -61,5 +61,14 @@ describe("isApplePlatform", () => {
   it("recognises Apple devices by platform string", () => {
     expect(["MacIntel", "macOS", "iPhone", "iPad"].map(isApplePlatform)).toEqual([true, true, true, true]);
     expect(["Win32", "Linux x86_64", ""].map(isApplePlatform)).toEqual([false, false, false]);
+  });
+});
+
+describe("keyLabel", () => {
+  it("keeps Mac glyphs on Apple keyboards and names the keys elsewhere", () => {
+    expect(keyLabel("⌘⇧Z", true)).toBe("⌘⇧Z");
+    expect(keyLabel("⌘⇧Z", false)).toBe("Ctrl+Shift+Z");
+    expect(keyLabel("⇧1", false)).toBe("Shift+1");
+    expect(keyLabel("P", false)).toBe("P");
   });
 });
