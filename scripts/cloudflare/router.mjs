@@ -3,6 +3,7 @@ import { REMOTE_SCOPES, callerIdentity, hasScope } from "../../src/adapters/auth
 
 import { oauthChallenge, oauthPaths, publicOAuth, reviewOAuth } from "../../src/adapters/auth/oauth.ts";
 import { enrollmentRpc } from "../../src/adapters/mcp/enrollment.ts";
+import { decodeBrowserLog, writeBrowserLog } from "../../src/adapters/http/browser-log.ts";
 import { extractRequestToken } from "./worker-core.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { DEFAULT_BOARD_ID, StorageError, requireHuman } from "./board-storage.mjs";
@@ -43,7 +44,7 @@ function requireScope(caller, scope) {
   if (!hasScope(caller.scopes, scope)) throw new StorageError(403, "forbidden", `missing required scope: ${scope}`);
 }
 
-/** Anyone can call the enrollment and OAuth routes, so stop reading before a large body costs memory. */
+/** For routes anyone can call and for logged bodies: stop reading before a large one costs memory. */
 async function readPublicText(request) {
   const chunks = [];
   let size = 0;
@@ -199,6 +200,13 @@ const EXACT_ROUTES = {
   },
   "GET /auth/grants": (c) => (requireHuman(c.caller), json(200, { grants: c.store.listGrants() }, NO_STORE)),
   "GET /v1/workspace": (c) => (requireScope(c.caller, "read"), json(200, c.store.workspaceView(), NO_STORE)),
+  "POST /v1/browser-log": async (c) => {
+    requireHuman(c.caller);
+    const entry = decodeBrowserLog(parseJson(await readPublicText(c.request)));
+    if (entry === null) throw new StorageError(400, "bad_request", "invalid browser log entry");
+    writeBrowserLog(entry, c.caller.instance, c.request.headers.get("user-agent"));
+    return json(202, { logged: true });
+  },
   "GET /v1/feed": (c) => (requireScope(c.caller, "read"), json(200, c.store.recentFeed(c.url.searchParams.get("limit")), NO_STORE)),
   "POST /v1/projects": async (c) => {
     requireScope(c.caller, "write");

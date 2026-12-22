@@ -1,15 +1,17 @@
 import type { IncomingMessage } from "node:http";
 import {
   AGENT_SETUP_MARKDOWN,
+  BrowserLogEntry,
   DEFAULT_DRAUGH_ORIGIN,
   LLMS_TXT_CONTENT,
   openApiDocument,
   withOrigin,
 } from "../../../domain/api.ts";
 import { requestScheme, validatedHost } from "../access.ts";
+import { writeBrowserLog } from "../browser-log.ts";
 import type { RequestCtx } from "../request-context.ts";
 import { MARKDOWN_CONTENT_TYPE, sendJson, sendJsonRaw, sendResponseBody } from "../responses.ts";
-import type { AuthedRouteHandlers, OpenRouteHandlers } from "../route-handlers.ts";
+import { type AuthedRouteHandlers, jsonBodyRoute, type OpenRouteHandlers } from "../route-handlers.ts";
 import { kitSummaries } from "../../card-render/kit-assets.ts";
 
 const OPENAPI_JSON_BUF = Buffer.from(JSON.stringify(openApiDocument()), "utf8");
@@ -43,6 +45,10 @@ export const openServiceInfoRoutes = {
 } satisfies OpenRouteHandlers;
 
 export const serviceInfoRoutes = {
+  "POST /v1/browser-log": jsonBodyRoute(202, BrowserLogEntry, async (entry, { req, caller }) => {
+    writeBrowserLog(entry, caller.instance, req.headers["user-agent"]);
+    return { logged: true };
+  }),
   "GET /v1/openapi.json": async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF),
   "GET /v1/kits": async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF),
 } satisfies AuthedRouteHandlers;

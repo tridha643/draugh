@@ -973,6 +973,16 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       for (const [method, path, body] of refused.toReversed()) {
         assert.equal((await send(method, path, body)).status, 200, `owner ${method} ${path}`);
       }
+      const opened = { event: "opened", board: "main", screen: "402x714@3", page: { doing: "idle", cards: 0, build: "a.js" } };
+      assert.equal((await agent("POST", "/v1/browser-log", opened)).status, 403);
+      const logged = vi.spyOn(console, "error");
+      onTestFinished(() => logged.mockRestore());
+      const accepted = await send("POST", "/v1/browser-log", opened);
+      assert.deepEqual([accepted.status, await accepted.json()], [202, { logged: true }]);
+      assert.match(String(logged.mock.calls[0]?.[0]), /^browser .*"event":"opened"/);
+      const invalid = await send("POST", "/v1/browser-log", {});
+      assert.deepEqual([invalid.status, await invalid.json()], [400, { error: { code: "bad_request", message: "invalid browser log entry" } }]);
+      assert.equal((await send("POST", "/v1/browser-log", { ...opened, message: "x".repeat(20_000) })).status, 413);
       assert.deepEqual(h.workspaceBroadcasts.slice(-2).map((c) => [c.boardId, c.marksOnly]), [[board.id, false], [null, false]]);
     } finally {
       h.sqlStorage.close();

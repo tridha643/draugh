@@ -70,6 +70,10 @@ export const errorResponseHeaders = (err: DeskError): ResponseHeaders | undefine
 export const sendErrorResponse = (res: ServerResponse, err: unknown, noStore: boolean, resource?: string): void => {
   if (res.headersSent) return;
   const deskError = isDeskError(err) ? err : new InternalError({ message: "unhandled route error", cause: err });
+  if (deskError._tag === "InternalError") {
+    // why: the query can hold a login key.
+    console.error(`request failed: ${res.req.method} ${res.req.url?.split("?")[0]}`, err);
+  }
   const envelope = toApiErrorEnvelope(deskError);
   const extra =
     resource && deskError._tag === "UnauthorizedError"
