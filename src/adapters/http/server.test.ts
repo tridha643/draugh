@@ -3638,6 +3638,20 @@ describe("adapters/http/server security hardening", () => {
     },
   );
 
+  it("holds no slot for an enrollment poller that leaves while its body is read", async () => {
+    const { base, desk } = await harness();
+    const ticket = await enrollmentData<Ticket>(
+      await requestAccess(base, { name: "p", label: "0", host: "h", requestedScopes: ["read"] }),
+    );
+    desk.server.prependOnceListener("request", (req, res) => req.once("end", () => res.emit("close")));
+    const abort = new AbortController();
+    const polling = claimAccess(base, ticket.enrollmentId, 60, abort.signal).catch(() => null);
+    const left = await Promise.race([polling, new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting"))]);
+    abort.abort();
+    expect(left).not.toBe("still waiting");
+    expect(desk.getHeldConnections()).toBe(0);
+  });
+
   it("caps pending MCP enrollment tickets and cleans up disconnected enrollment pollers", async () => {
     const { base, desk } = await harness();
     const first = await enrollmentData<Ticket>(

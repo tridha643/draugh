@@ -15,13 +15,13 @@ const MCP_NO_STREAM_BUF = Buffer.from(
 );
 
 const mcpEnrollment = async (ctx: RequestCtx): Promise<void> => {
+  const abandoned = new AbortController();
+  ctx.res.once("close", () => abandoned.abort());
   rejectCrossSite(ctx.req, ctx.opts.allowedOrigins);
   const reply = await enrollmentRpc(await readJsonRecord(ctx.req), {
     enroll: ctx.opts.auth.enroll,
     pollEnrollment: async (id, wait = 0) => {
       const release = wait > 0 ? ctx.gate.acquire() : () => undefined;
-      const abandoned = new AbortController();
-      ctx.res.once("close", () => abandoned.abort());
       try {
         return await collectAgentGrant(ctx, id, wait, abandoned.signal);
       } finally {
