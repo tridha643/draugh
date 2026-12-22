@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { Agent, createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -37,10 +46,12 @@ import { AssetStoreLayer } from "../fs/assets.ts";
 import { kitSummaries } from "./surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
+import { DEFAULT_PROJECT_ID } from "../../domain/workspace.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
-import { createAgentConnections } from "./held-connections.ts";
+import { createAgentConnections, createHoldGate } from "./held-connections.ts";
 import { formatSseFrame, formatWsFrame, pumpEvents } from "./live-events.ts";
 import type { DeskHttpServerOptions } from "./request-context.ts";
+import { sendErrorResponse } from "./responses.ts";
 import { createDeskHttpServer, type DeskHttpServer } from "./server.ts";
 
 const SANDBOX_ORIGIN = "http://127.0.0.1:4243";
@@ -341,6 +352,34 @@ describe("adapters/http/server public routes", () => {
     const res = await call(base, "/v2/nope");
     expect(res.status).toBe(404);
     expect(await body(res)).toEqual({ error: { code: "not_found", message: "route not found: GET /v2/nope" } });
+  });
+
+  it("answers 404 for a method that has no routes", async () => {
+    const { base } = await harness();
+    const res = await call(base, "/v1/board", { method: "OPTIONS" });
+    expect(res.status).toBe(404);
+    expect(await body(res)).toMatchObject({ error: { message: "route not found: OPTIONS /v1/board" } });
+  });
+
+  it.each([
+    ["http://desk/v1/cards?ids=hero", 200],
+    ["http://desk/v1/cards", 400],
+    ["http://desk/health///", 200],
+    ["http://[bad/health", 404],
+  ])("routes the absolute-form target %s with its query", async (target, status) => {
+    const { desk } = await harness({ cards: [makeCard("hero")] });
+    expect(await rawGet(desk.server, target, ["Host: desk"])).toMatch(new RegExp(`^HTTP/1\\.1 ${status} `));
+  });
+
+  it("drops the connection when a route fails after its response started", async () => {
+    const server = createServer((_req, res) => {
+      res.write("partial");
+      sendErrorResponse(res, new Error("late"), false);
+    });
+    listening.push(server);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as AddressInfo;
+    await expect(fetch(`http://127.0.0.1:${port}/`).then((res) => res.text())).rejects.toThrow(TypeError);
   });
 
   it("serves the OpenAPI contract derived from API_ROUTES and routes every entry in it", async () => {
@@ -814,6 +853,40 @@ describe("adapters/http/server auth", () => {
     const revoked = await call(base, "/auth/revoke", { method: "POST", json: { instance: "codex@vps-1" } });
     expect(await body(revoked)).toEqual({ revoked: true });
     expect((await call(base, "/v1/board", { token })).status).toBe(401);
+  });
+
+  it.each([
+    ["Bearer TOKEN", "agent"],
+    ["bearer TOKEN", "agent"],
+    ["Bearer    TOKEN", "agent"],
+    ["NotBearer TOKEN", "human"],
+    ["Bearer TOKEN extra", "human"],
+    ["Bearer", "human"],
+  ])("reads 'Authorization: %s' as a request from the %s", async (authorization, kind) => {
+    const { base } = await harness();
+    const token = await enrollAgent(base, ["read"]);
+    const me = await call(base, "/auth/me", { headers: { authorization: authorization.replace("TOKEN", token) } });
+    expect(await body(me)).toMatchObject({ kind });
+  });
+
+  it("frees a held slot once however often it is released", () => {
+    const gate = createHoldGate(2);
+    const release = gate.acquire();
+    gate.acquire();
+    release();
+    release();
+    expect(gate.count()).toBe(1);
+  });
+
+  it("keeps a human's connections open when their instance is revoked", async () => {
+    const { base, bus } = await harness();
+    const { ws, waitFor, closed } = await openWs(`${base.replace("http", "ws")}/v1/ws?since=0`);
+    const revoke = await call(base, "/auth/revoke", { method: "POST", json: { instance: "tri@mac" } });
+    expect(await body(revoke)).toEqual({ revoked: false });
+    Effect.runSync(bus.shape.publish(makeEvent(3)));
+    expect(await waitFor(1)).toEqual([makeEvent(3)]);
+    ws.close();
+    await closed;
   });
 
   it("forgets an agent's connection once it closes", async () => {
@@ -1639,6 +1712,34 @@ describe("adapters/http/server edge bounds", () => {
     });
   });
 
+  it("treats an array body as empty and names the request when validation fails", async () => {
+    const { base } = await harness();
+    expect((await call(base, "/v1/feedback/submit", { method: "POST", json: [{ message: 1 }] })).status).toBe(200);
+    for (const text of ["", " ", "[]"]) {
+      const res = await call(base, "/auth/deny", { method: "POST", body: text });
+      expect(res.status).toBe(400);
+      expect(await body(res)).toMatchObject({ error: { message: "POST /auth/deny body failed validation" } });
+    }
+  });
+
+  it("ignores a blank Idempotency-Key header and keeps the key in the body", async () => {
+    const { base } = await harness({ cards: [makeCard("hero")] });
+    const write = () =>
+      call(base, "/v1/ingest/x", {
+        method: "POST",
+        headers: { "Idempotency-Key": " " },
+        json: { refs: ["111"], idempotencyKey: "body-key" },
+      });
+    expect((await write()).status).toBe(200);
+  });
+
+  it.each(["-1", "1.5", "abc", ""])("rejects ?seq=%s as a review seq", async (seq) => {
+    const { base } = await harness();
+    const res = await call(base, `/v1/feedback/status?seq=${seq}`);
+    expect(res.status).toBe(400);
+    expect(await body(res)).toMatchObject({ error: { message: "expected positive review seq" } });
+  });
+
   it("caps held SSE streams and enrollment long-polls at MAX_HOLD_CONNECTIONS with 503 + Retry-After", async () => {
     const { base, desk } = await harness();
     const controllers = Array.from({ length: MAX_HOLD_CONNECTIONS }, () => new AbortController());
@@ -1682,6 +1783,50 @@ describe("adapters/http/server SSE stream", () => {
     expect(resumed).toContain("event: mark.created");
 
     expect(await readUntil(await call(base, "/v1/stream?since=6"), ": heartbeat")).toContain(": heartbeat\n\n");
+  });
+
+  it("resumes from Last-Event-ID when ?since= is not a number", async () => {
+    const { base, bus } = await harness();
+    Effect.runSync(bus.shape.publish(makeEvent(5)));
+    Effect.runSync(bus.shape.publish(makeEvent(6)));
+    const res = await call(base, "/v1/stream?since=abc", { headers: { "last-event-id": "5" } });
+    expect(await readUntil(res, "id: 6")).not.toContain("id: 5\n");
+  });
+
+  it("ends the response, frees its slot and stops its heartbeat when the event feed ends", async () => {
+    const { workspace, auth } = await harness();
+    const finite = createDeskHttpServer({
+      workspace: {
+        ...workspace,
+        main: {
+          ...workspace.main,
+          subscribeEvents: () => ({
+            async *[Symbol.asyncIterator]() {
+              yield makeEvent(1);
+            },
+          }),
+        },
+      },
+      auth,
+      tailnetOnly: true,
+      sandboxOrigin: SANDBOX_ORIGIN,
+      heartbeatMs: 54_321,
+    });
+    listening.push(finite.server);
+    await new Promise<void>((done) => finite.server.listen(0, "127.0.0.1", done));
+    const started = vi.spyOn(globalThis, "setInterval");
+    const cleared = vi.spyOn(globalThis, "clearInterval");
+    try {
+      const { port } = finite.server.address() as AddressInfo;
+      expect(await (await call(`http://127.0.0.1:${port}`, "/v1/stream")).text()).toContain("id: 1\n");
+      expect(finite.getHeldConnections()).toBe(0);
+      const heartbeat = started.mock.results.find((_result, i) => started.mock.calls[i]?.[1] === 54_321);
+      expect(heartbeat).toBeDefined();
+      expect(cleared).toHaveBeenCalledWith(heartbeat?.value);
+    } finally {
+      started.mockRestore();
+      cleared.mockRestore();
+    }
   });
 
   it("streams live events published after subscribing", async () => {
@@ -1735,6 +1880,13 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     expect(await post("/mcp", { ...poll, params: { ...poll.params, arguments: { boardId: "main" } } })).toMatchObject({
       result: { events: [] },
     });
+  });
+
+  it("tells GET /mcp callers which method to use", async () => {
+    const { base } = await harness();
+    const res = await call(base, "/mcp");
+    expect([res.status, res.headers.get("allow")]).toEqual([405, "POST"]);
+    expect(await body(res)).toMatchObject({ error: { message: "Draugh MCP is stateless; use POST /mcp" } });
   });
 
   it("serves JSON-RPC over POST /mcp for enrolled agents", async () => {
@@ -2165,6 +2317,82 @@ describe("adapters/http/server assets and static UI", () => {
     expect(await rawFrom(desk.server, "127.0.0.1", "/../etc/passwd")).toMatch(/^HTTP\/1\.1 404 /);
   });
 
+  it.each([
+    ["png", "image/png"],
+    ["jpg", "image/jpeg"],
+    ["jpeg", "image/jpeg"],
+    ["gif", "image/gif"],
+    ["webp", "image/webp"],
+    ["avif", "image/avif"],
+    ["svg", "image/svg+xml"],
+    ["ico", "image/x-icon"],
+    ["html", "text/html; charset=utf-8"],
+    ["css", "text/css; charset=utf-8"],
+    ["js", "text/javascript; charset=utf-8"],
+    ["json", "application/json; charset=utf-8"],
+    ["jsonl", "application/x-ndjson; charset=utf-8"],
+    ["map", "application/json; charset=utf-8"],
+    ["txt", "text/plain; charset=utf-8"],
+    ["csv", "text/csv; charset=utf-8"],
+    ["ndjson", "application/x-ndjson"],
+    ["woff2", "font/woff2"],
+    ["mp4", "video/mp4"],
+    ["webm", "video/webm"],
+    ["mov", "video/quicktime"],
+    ["pdf", "application/pdf"],
+    ["PDF", "application/pdf"],
+    ["bin", "application/octet-stream"],
+  ])("serves .%s files as %s", async (ext, mime) => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-web-mime-"));
+    writeFileSync(join(dir, `file.${ext}`), "x");
+    const { base } = await harness({ webDistDir: dir });
+    expect((await call(base, `/file.${ext}`)).headers.get("content-type")).toBe(mime);
+  });
+
+  it("never serves paths outside the web directory, devices or unreadable files", async () => {
+    const parent = mkdtempSync(join(tmpdir(), "desk-web-escape-"));
+    const dir = join(parent, "web");
+    for (const name of [dir, `${dir}-secret`]) mkdirSync(name);
+    for (const path of ["secret.txt", "web-secret/key.txt", "web/open.txt", "web/locked.txt"])
+      writeFileSync(join(parent, path), "contents");
+    symlinkSync("/dev/null", join(dir, "device.txt"));
+    chmodSync(join(dir, "locked.txt"), 0);
+    const { desk } = await harness({ webDistDir: dir });
+    const status = async (path: string) => (await rawGet(desk.server, path, ["Host: desk"])).slice(9, 12);
+    expect(await status("/open.txt")).toBe("200");
+    for (const path of ["/../secret.txt", "/../web-secret/key.txt", "/device.txt", "/locked.txt"])
+      expect(await status(path), path).toBe("404");
+  });
+
+  it("reloads a page when its size or modification time changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-web-reload-"));
+    const { base } = await harness({ webDistDir: dir });
+    const served = async (text: string, mtime: number) => {
+      writeFileSync(join(dir, "page.txt"), text);
+      utimesSync(join(dir, "page.txt"), mtime, mtime);
+      return (await call(base, "/page.txt")).text();
+    };
+    expect(await served("one", 1_000)).toBe("one");
+    expect(await served("two", 2_000)).toBe("two");
+    expect(await served("three", 2_000)).toBe("three");
+    expect(await served("THREE", 2_000)).toBe("three");
+  });
+
+  it("keeps the 64 most recently loaded files in memory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-web-cache-"));
+    const assets = join(dir, "assets");
+    mkdirSync(assets);
+    const paths = Array.from({ length: 65 }, (_, i) => `/assets/${i}.txt`);
+    for (const path of paths) writeFileSync(join(dir, path), path);
+    const { base } = await harness({ webDistDir: dir });
+    const statusOf = async (path: string) => (await call(base, path)).status;
+    for (const path of paths.slice(0, 64)) expect(await statusOf(path)).toBe(200);
+    for (const path of paths.slice(0, 64)) rmSync(join(dir, path));
+    for (const path of paths) expect(await statusOf(path), path).toBe(200);
+    expect(await statusOf("/assets/0.txt")).toBe(404);
+    expect(await statusOf("/assets/1.txt")).toBe(200);
+  });
+
   it("serves brotli/gzip static assets with Vary: Accept-Encoding and skips binary files", async () => {
     const dir = mkdtempSync(join(tmpdir(), "desk-web-compress-"));
     mkdirSync(join(dir, "assets"));
@@ -2278,6 +2506,45 @@ describe("adapters/http/server workspace and boards", () => {
     }
     expect((await call(base, "/v1/projects", { method: "POST", json: { name: " padded" } })).status).toBe(400);
     expect((await call(base, "/v1/boards", { method: "POST", json: { name: "X" } })).status).toBe(400);
+  });
+
+  it.each([
+    ["GET", "/v1/board?board=nope!", undefined, "board nope! not found"],
+    ["PATCH", "/v1/projects/Bad%20Id", { name: "X" }, "project Bad Id not found"],
+    ["PATCH", "/v1/boards/Bad%20Id", { name: "X" }, "board Bad Id not found"],
+    ["GET", "/v1/cards/ghost", undefined, "card ghost not found"],
+    ["GET", "/v1/cards/ghost?png=1", undefined, "card ghost has no PNG"],
+    ["GET", "/v1/cards/ghost/history", undefined, "card ghost not found"],
+    ["GET", "/v1/cards/ghost/history?format=ndjson", undefined, "card ghost not found"],
+    ["PATCH", "/v1/cards/ghost/frame", { x: 1 }, "card ghost not found"],
+    ["GET", "/p/ghost", undefined, "card ghost not found"],
+    ["GET", "/v1/marks/m9/crop.png", undefined, "mark m9 not found"],
+    ["PATCH", "/v1/marks/m9", { text: "x" }, "mark m9 not found"],
+    ["POST", "/v1/marks/m9/reply", { status: "seen" }, "mark m9 not found"],
+    ["POST", "/v1/marks/m9/resolve", undefined, "mark m9 not found"],
+    ["DELETE", "/v1/webhooks/w9", undefined, "webhook w9 not found"],
+    ["GET", "/a/gone.png", undefined, "asset gone.png not found"],
+  ])("%s %s names what it couldn't find", async (method, path, json, message) => {
+    const { base } = await harness();
+    const res = await call(base, path, { method, json });
+    expect(res.status).toBe(404);
+    expect((await bodyAs<ErrorBody>(res)).error.message).toBe(message);
+  });
+
+  it("names the board query it couldn't read", async () => {
+    const { base } = await harness();
+    const res = await call(base, "/v1/board?since=abc");
+    expect(res.status).toBe(400);
+    expect((await bodyAs<ErrorBody>(res)).error.message).toBe("board query failed validation");
+  });
+
+  it("caches read-only Board bodies per board", async () => {
+    const { base, workspace } = await harness({ humans: new Map(), publicRead: "board" });
+    await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Side" }, humanCaller);
+    const cache = async (path: string) => (await call(base, path)).headers.get("x-desk-cache");
+    expect(await cache("/v1/board")).toBe("miss");
+    expect(await cache("/v1/board?board=side")).toBe("miss");
+    expect(await cache("/v1/board")).toBe("hit");
   });
 
   it("scopes board routes with ?board= or X-Desk-Board, defaulting to main", async () => {
