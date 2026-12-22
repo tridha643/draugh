@@ -1,6 +1,6 @@
 /**
  * Models a human sending a review while an agent writes a card (`submitFeedback` and `onEvent` in
- * `web/src/useBoardState.ts`, `applyEvent` in `web/src/engine/boardMerge.ts`). The reply and the event stream use
+ * `web/src/useBoardState.ts`, `applyEvent` in `web/src/engine/server-sync/boardMerge.ts`). The reply and the event stream use
  * separate connections, so the reply can land before older events. `applyEvent` skips any event at or below the
  * browser's `seq`, so only events and board reads raise it, never the reply. A board read is one step here, because
  * only a skipped event matters.

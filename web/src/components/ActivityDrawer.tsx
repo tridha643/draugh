@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { relativeTime, snapshotLabel, type BoardSnapshot } from "../engine/activity";
-import type { DeskClient } from "../engine/deskClient";
+import type { DeskClient } from "../engine/server-sync/deskClient";
 import { Icon } from "./icons";
 import { staggerStyle } from "./motion";
 

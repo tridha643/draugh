@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Card, InkShape, Mark } from "../types";
-import { applyEvent, boardRefresh, mergeServerBoard } from "./boardMerge";
+import { applyEvent, boardRefresh, mergeServerBoard } from "./server-sync/boardMerge";
 import {
   EMPTY_REMOTE_REBASE,
   needsFullRebase,
@@ -8,21 +8,16 @@ import {
   recordRemoteBoardDiff,
   recordRemoteRefresh,
   type RemoteRebaseState,
-} from "./boardRebase";
-import { type DeskEvent } from "./wireDecode";
+} from "./server-sync/boardRebase";
+import { type DeskEvent } from "./server-sync/deskEvents";
 import {
-  commitHistory,
   commitVersioned,
-  createHistory,
   createVersionedHistory,
-  type History,
-  rebaseHistory,
   rebaseVersioned,
-  redoHistory,
   replacePresent,
   stepVersioned,
-  undoHistory,
 } from "./boardHistory";
+import { commitHistory, createHistory, type History, rebaseHistory, redoHistory, undoHistory } from "./boardHistory.reference";
 import { moveCards } from "./interaction";
 import { adoptServerMark, detachOrphanNotes, noteKey, resolveNotes } from "./notes";
 import { resolveBindings, resolveBindingsFrom } from "./snap";

@@ -1,4 +1,4 @@
-import { cardRawUrl, DEFAULT_BOARD_ID } from "../engine/deskClient";
+import { cardRawUrl, DEFAULT_BOARD_ID } from "../engine/server-sync/deskClient";
 import { apiBase } from "../host";
 import { frameContents } from "../engine/interaction";
 import { selectionBounds, translateShape } from "../engine/rigging";

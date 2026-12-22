@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CardProps, PropValues } from "../engine/cardProps";
-import type { DeskClient } from "../engine/deskClient";
+import type { DeskClient } from "../engine/server-sync/deskClient";
 import type { Card } from "../types";
 
 interface InspectorProps {

@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { relativeTime } from "../engine/activity";
-import type { DeskClient } from "../engine/deskClient";
+import type { DeskClient } from "../engine/server-sync/deskClient";
 import { groupTurns, tallyLabel, tallyTrace, type TraceStep } from "../engine/trace";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { Icon } from "./icons";

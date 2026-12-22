@@ -2,7 +2,7 @@
  * Models `draugh projections --watch` refreshing one Card while a human applies new control values: `projections`,
  * `run` and `markStale` in `scripts/projections-runner.mjs`, and `publish` in `scripts/projections-card.mjs`. `publish`
  * reads the Card, then writes it with `If-Match`, so it is two steps and the human can save in between. The human's
- * Apply (`applyCardProps` in `web/src/engine/deskClient.ts`) is also a guarded write, so it is one step here.
+ * Apply (`applyCardProps` in `web/src/engine/server-sync/deskClient.ts`) is also a guarded write, so it is one step here.
  *
  * Left out: the comparison itself, generations and cancelled jobs, a second watcher, and a Board that is down.
  */

@@ -131,14 +131,6 @@
         "count": 1
       }
     },
-    "src/engine/boardMerge.ts": {
-      "complexity_moderate": {
-        "count": 3
-      },
-      "crap_moderate": {
-        "count": 2
-      }
-    },
     "src/engine/bridge.ts": {
       "complexity_high": {
         "count": 1
@@ -177,14 +169,6 @@
     "src/engine/commands.ts": {
       "complexity_moderate": {
         "count": 2
-      }
-    },
-    "src/engine/deskClient.ts": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
       }
     },
     "src/engine/diveInk.ts": {
@@ -253,14 +237,6 @@
     "src/engine/linePath.ts": {
       "complexity_moderate": {
         "count": 1
-      }
-    },
-    "src/engine/liveSocket.test.ts": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 2
       }
     },
     "src/engine/markdown.ts": {
@@ -356,14 +332,6 @@
       },
       "crap_moderate": {
         "count": 5
-      }
-    },
-    "src/engine/wireDecode.ts": {
-      "complexity_moderate": {
-        "count": 4
-      },
-      "crap_moderate": {
-        "count": 2
       }
     },
     "src/engine/workspace.ts": {
@@ -733,27 +701,6 @@
         "count": 1
       }
     },
-    "src/engine/boardMerge.ts\u0000<arrow>": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000mergeServerCards": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/boardMerge.ts\u0000reuseById": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/engine/bridge.ts\u0000frameExpectedOrigin": {
       "complexity_moderate": {
         "count": 1
@@ -820,14 +767,6 @@
     },
     "src/engine/commands.ts\u0000tokenScore": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/deskClient.ts\u0000performRequest": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -935,19 +874,6 @@
     },
     "src/engine/linePath.ts\u0000markerPath": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/liveSocket.test.ts\u0000it(\"opens the board's socket on the host bas...\")": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/liveSocket.test.ts\u0000it(\"resumes from the last seq, backs off 1s...\")": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -1161,34 +1087,6 @@
       },
       "crap_moderate": {
         "count": 2
-      }
-    },
-    "src/engine/wireDecode.ts\u0000toCard": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/wireDecode.ts\u0000toFrame": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/wireDecode.ts\u0000toInkShape": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/wireDecode.ts\u0000toMark": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/wireDecode.ts\u0000toNote": {
-      "crap_moderate": {
-        "count": 1
       }
     },
     "src/engine/workspace.ts\u0000boardSwitchStep": {

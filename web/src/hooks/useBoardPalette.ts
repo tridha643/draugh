@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DeskClient } from "../engine/deskClient";
+import type { DeskClient } from "../engine/server-sync/deskClient";
 import { applyPalette } from "../host";
 import { postPalette } from "../primitives/ArtifactCard";
 import { PALETTES, type Palette } from "../types";

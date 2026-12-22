@@ -1,5 +1,5 @@
 /**
- * Models one browser and the server sharing one card (`web/src/useBoardState.ts`, `web/src/engine/boardMerge.ts`).
+ * Models one browser and the server sharing one card (`web/src/useBoardState.ts`, `web/src/engine/server-sync/boardMerge.ts`).
  * Board events carry no card body, so most make the browser read the whole board (`refreshRemote`). A read is two
  * steps, because the server takes its snapshot and the reply lands later. Reads are single-flight, and one more
  * runs if an event arrived meanwhile. A read waits for the browser's own card writes, and runs again when a card write
@@ -8,7 +8,7 @@
  *
  * Left out: the merge of other fields, failed requests, notes, canvas saves, and drags (see the other `web-*` models).
  */
-import { commitHistory, createHistory, type History, rebaseHistory, undoHistory } from "../web/src/engine/boardHistory.ts";
+import { commitHistory, createHistory, type History, rebaseHistory, undoHistory } from "../web/src/engine/boardHistory.reference.ts";
 
 type Position = 0 | 100 | null;
 type BoardEvent = { seq: number; type: "changed" | "deleted" };

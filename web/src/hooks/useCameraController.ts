@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MinimapHandle } from "../components/Minimap";
 import { prefersReducedMotion } from "../components/motion";
-import { cardSandboxOrigin, sandboxOrigin } from "../engine/deskClient";
+import { cardSandboxOrigin, sandboxOrigin } from "../engine/server-sync/deskClient";
 import { findTrustedSourceFrame, parseBridgeMessage } from "../engine/bridge";
 import {
   applyWheel,
