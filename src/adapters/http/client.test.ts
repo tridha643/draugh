@@ -177,6 +177,19 @@ describe("adapters/http/client httpBoardClient", () => {
     expect(seen).toEqual([event]);
   });
 
+  it("asks for JSON", async () => {
+    const accepts: Array<string | null> = [];
+    const recording = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      accepts.push(new Headers(init?.headers).get("accept"));
+      return Response.json({ error: { code: "not_found", message: "gone" } }, { status: 404 });
+    };
+    const client = httpBoardClient(options("http://draugh.invalid", { fetchImpl: recording }));
+    await expect(
+      client.putCard(cid("x"), { kind: "md", content: "", baseVersion: null, idempotencyKey: "k" }),
+    ).rejects.toThrow("gone");
+    expect(accepts).toEqual(["application/json"]);
+  });
+
   it("labels JSON request bodies as application/json", async () => {
     const types: Array<string | null> = [];
     const recording = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {

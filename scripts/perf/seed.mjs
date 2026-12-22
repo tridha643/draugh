@@ -353,22 +353,12 @@ const createBoards = async (apiUrl) => {
   return specs.filter((b) => !b.settled).map((b) => b.id);
 };
 
-const enrollAgent = async (apiUrl, name, label, scopes) => {
-  const started = await jsonReq(apiUrl, "POST", "/auth/enroll", {
-    name,
-    label,
-    host: "perf.local",
-    requestedScopes: scopes,
-  });
-  await jsonReq(apiUrl, "POST", "/auth/approve", { userCode: started.userCode, scopes });
-  const polled = await jsonReq(apiUrl, "GET", `/auth/enroll/${started.enrollmentId}`);
-  if (!polled?.token) throw new Error(`Enrollment did not return token for ${name}@${label}`);
-  return polled.token;
-};
+const issueToken = async (apiUrl, instance, permissions) =>
+  (await jsonReq(apiUrl, "POST", "/auth/grants", { instance, ...permissions })).token;
 
 export const seedServer = async ({ apiUrl, sandboxUrl, manifestPath }) => {
-  const rwToken = await enrollAgent(apiUrl, "agent-rw", "perf", ["read", "write"]);
-  const roToken = await enrollAgent(apiUrl, "agent-ro", "perf", ["read"]);
+  const rwToken = await issueToken(apiUrl, "agent-rw@perf", { write: true, edit: true });
+  const roToken = await issueToken(apiUrl, "agent-ro@perf", {});
   const activeBoards = await createBoards(apiUrl);
   const boards = [];
   for (let bIdx = 0; bIdx < activeBoards.length; bIdx += 1) {

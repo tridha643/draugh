@@ -1,10 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Effect, Schema } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { InstanceId } from "../../domain/board.ts";
 import type { EnrollmentTicket } from "../../ports/auth.ts";
+import { createTicket, oauthDelivery } from "./enrollment.ts";
 import { instanceFromWhois, makeAuthStore, type AuthStoreOptions, type CommandRunner } from "./store.ts";
 
 const iid = Schema.decodeSync(InstanceId);
@@ -35,6 +36,10 @@ const enrollAndApprove = async (options: AuthStoreOptions = {}) => {
 };
 
 describe("adapters/auth/store", () => {
+  it("always pads user codes to four digits", () => {
+    for (let n = 0; n < 500; n++) expect(createTicket("http://b", 0).userCode).toMatch(/^[A-HJ-NP-Z]{4}-\d{4}$/);
+  });
+
   it("checks full logins for direct peers and never trusts proxy identities from remote peers", async () => {
     const owner = "owner@example.org";
     const tailscaleLogins = new Set([owner]);
@@ -75,7 +80,7 @@ describe("adapters/auth/store", () => {
     const ticket = await run(store.enroll(request));
     expect(ticket.userCode).toMatch(/^[A-HJ-NP-Z]{4}-\d{4}$/);
     expect(ticket.enrollmentId).toMatch(/^[0-9a-f]{32}$/);
-    expect(ticket.approveUrl).toBe(`http://desk.tail.ts.net:4242/approve?code=${ticket.userCode}`);
+    expect(ticket.approveUrl).toBe(`http://desk.tail.ts.net:4242/login?code=${ticket.userCode}`);
     expect(ticket.expiresAt).toBe("2026-01-15T10:10:00.000Z");
     expect(await run(store.pollEnrollment(ticket.enrollmentId))).toEqual({ status: "pending" });
   });
@@ -95,22 +100,209 @@ describe("adapters/auth/store", () => {
     expect(await run(store.enroll(request))).toBeDefined();
   });
 
+  it("lists and restores what each grant allows", async () => {
+    const persistPath = tempAuthPath();
+    const store = makeAuthStore({ persistPath });
+    const plain = await run(store.issue({ instance: iid("codex@mac") }, human));
+    const http = await run(store.issue({ instance: iid("http@only"), apiOnly: true }, human));
+    const remote = await run(store.issue({ instance: iid("grok@bot"), remoteMcp: true }, human));
+    for (const current of [store, makeAuthStore({ persistPath })]) {
+      const flags = (await run(current.listGrants())).map(({ instance, apiOnly, remoteMcp }) => [
+        instance,
+        apiOnly,
+        remoteMcp,
+      ]);
+      expect(flags).toEqual([
+        ["codex@mac", undefined, undefined],
+        ["http@only", true, undefined],
+        ["grok@bot", undefined, true],
+      ]);
+      const who = async (token: string) => {
+        const caller = await run(current.verifyBearer(token));
+        return [caller?.apiOnly, caller?.remoteMcp];
+      };
+      expect(await who(plain.token)).toEqual([undefined, undefined]);
+      expect(await who(http.token)).toEqual([true, undefined]);
+      expect(await who(remote.token)).toEqual([undefined, true]);
+    }
+  });
+
+  it("explains refused reviews and acts only on the code given", async () => {
+    const { state, now } = clock();
+    const store = makeAuthStore({ now });
+    const first = await run(store.enroll(request));
+    const second = await run(store.enroll({ ...request, name: "pi" }));
+    expect(await run(store.deny(` ${second.userCode.toLowerCase()} `))).toBe(true);
+    expect((await run(store.pending())).map((p) => p.instance)).toEqual(["codex@vps-1"]);
+    expect(await run(store.deny("none"))).toBe(false);
+    const refused = (code: string, scopes: ReadonlyArray<"read" | "edit">) =>
+      run(Effect.flip(store.approve(code, scopes, human)));
+    expect(await refused(" none ", ["read"])).toMatchObject({ message: "no pending enrollment for code NONE" });
+    expect(await refused(first.userCode, ["read", "edit"])).toMatchObject({
+      message: "Reserved identity or invalid requested scopes",
+    });
+    expect(await run(Effect.flip(store.pollEnrollment("none")))).toMatchObject({
+      message: "Unknown or expired enrollment",
+    });
+    state.ms += 10 * 60 * 1000;
+    await run(store.approveOAuth("oauth:key", { instance: iid("grok@bot") }, human));
+    expect(await run(Effect.flip(store.pollEnrollment(first.enrollmentId)))).toMatchObject({ _tag: "NotFoundError" });
+  });
+
+  it("reads approvals and requests saved without optional fields", async () => {
+    const { now } = clock();
+    const persistPath = tempAuthPath();
+    const saved = { instance: "codex@mac", expiresAt: "2026-01-15T10:05:00.000Z" };
+    const enrollments = [
+      { ...saved, enrollmentId: "a", userCode: "A", status: "approved" },
+      { ...saved, enrollmentId: "p", userCode: "P", status: "pending" },
+    ];
+    writeFileSync(persistPath, JSON.stringify({ enrollments, grants: [] }));
+    const store = makeAuthStore({ now, persistPath });
+    expect(await run(store.pending())).toEqual([{ ...saved, userCode: "P", host: "unknown", requestedScopes: [] }]);
+    expect(await run(store.pollEnrollment("a"))).toEqual({ status: "denied" });
+    expect(await run(store.listGrants())).toEqual([]);
+  });
+
+  it("preserves the previous delivery until another MCP request is approved", async () => {
+    const store = makeAuthStore();
+    const start = () => run(store.enroll(request));
+    const first = await start();
+    await run(store.approve(first.userCode, ["read"], human));
+    const second = await start();
+    await run(store.approve(second.userCode, ["read"], human));
+    expect(await run(store.pollEnrollment(first.enrollmentId))).toEqual({ status: "denied" });
+    expect(await run(store.pollEnrollment(second.enrollmentId))).toMatchObject({ status: "approved" });
+  });
+
   it("delivers the bearer token exactly once, then reports claimed", async () => {
     const { store, ticket, grant } = await enrollAndApprove();
     expect(grant).toEqual({
       instance: "codex@vps-1",
       scopes: ["read", "write"],
       approvedBy: human,
-      approvedAt: expect.any(String),
     });
     const approved = await run(store.pollEnrollment(ticket.enrollmentId));
     expect(approved).toMatchObject({ status: "approved", instance: "codex@vps-1", scopes: ["read", "write"] });
-    expect(approved.status === "approved" && approved.token).toMatch(/^[0-9a-f]{64}$/);
+    expect(approved.status === "approved" && approved.token).toMatch(/^drg_[0-9a-f]{64}$/);
     expect(await run(store.pollEnrollment(ticket.enrollmentId))).toEqual({ status: "claimed" });
     expect(await run(Effect.flip(store.approve(ticket.userCode, ["read"], human)))).toMatchObject({
       _tag: "NotFoundError",
     });
     expect(await run(Effect.flip(store.pollEnrollment("nope")))).toMatchObject({ _tag: "NotFoundError" });
+  });
+
+  it("keeps claim secrets out of human review and enforces denial, scope and expiry", async () => {
+    const { state, now } = clock();
+    const persistPath = tempAuthPath();
+    const store = makeAuthStore({ now, persistPath });
+    const first = await run(store.enroll(request));
+    const resumed = makeAuthStore({ now, persistPath });
+    expect(await run(resumed.pending())).toEqual([
+      {
+        userCode: first.userCode,
+        instance: "codex@vps-1",
+        host: request.host,
+        requestedScopes: request.requestedScopes,
+        expiresAt: first.expiresAt,
+      },
+    ]);
+    expect(await run(Effect.flip(resumed.approve(first.userCode, ["webhooks"], human)))).toMatchObject({
+      _tag: "BadRequestError",
+    });
+    expect(await run(resumed.deny(first.userCode))).toBe(true);
+    expect(await run(resumed.deny(first.userCode))).toBe(false);
+    expect(await run(resumed.pollEnrollment(first.enrollmentId))).toEqual({ status: "denied" });
+    expect(await run(resumed.pending())).toEqual([]);
+    const second = await run(resumed.enroll(request));
+    await run(resumed.approve(second.userCode, ["read"], human));
+    state.ms += 600000;
+    expect(await run(resumed.pollEnrollment(second.enrollmentId))).toEqual({ status: "expired" });
+    // Nobody collected it, so nothing is left to revoke and the name is free.
+    expect(await run(resumed.listGrants())).toEqual([]);
+    expect(await run(resumed.enroll(request))).toBeDefined();
+  });
+
+  it("replaces an OAuth connection only once collected, after a review of the current grant", async () => {
+    const { state, now } = clock();
+    const persistPath = tempAuthPath();
+    const store = makeAuthStore({ now, persistPath, maxPendingEnrollments: 0 });
+    const instance = iid("grok@review");
+    const approve = (key: string, replace?: string) =>
+      run(store.approveOAuth(oauthDelivery(key), { instance, edit: true, ...(replace && { replace }) }, human));
+    const collect = async (key: string, from = store) => {
+      const reply = await run(from.pollEnrollment(oauthDelivery(key)));
+      return reply.status === "approved" ? reply.token : reply.status;
+    };
+    const current = async () => (await run(store.listGrants()))[0]!;
+    await approve("a");
+    expect(await run(store.pending())).toEqual([]);
+    expect(await run(store.listGrants())).toEqual([]);
+    const first = await collect("a", store);
+    expect(first).toMatch(/^mcp_drg_/);
+    expect(await current()).toMatchObject({ remoteMcp: true, scopes: ["read", "edit"], approvedBy: human });
+    await expect(approve("b")).rejects.toThrow(/Refresh before replacing/);
+    await expect(approve("b", "stale")).rejects.toThrow(/Refresh before replacing/);
+
+    await approve("lost", (await current()).approvedAt);
+    state.ms += 600000;
+    expect(await collect("lost")).toBe("expired");
+    expect(await run(store.verifyBearer(first, true))).toMatchObject({ instance });
+
+    await approve("b", (await current()).approvedAt);
+    expect(await run(store.verifyBearer(first, true))).toMatchObject({ instance });
+    const second = await collect("b", makeAuthStore({ now, persistPath }));
+    const resumed = makeAuthStore({ now, persistPath });
+    expect(await run(resumed.verifyBearer(first, true))).toBeNull();
+    expect(await run(resumed.verifyBearer(second, true))).toMatchObject({ instance });
+    expect(await run(resumed.verifyBearer(second))).toBeNull();
+    expect(readFileSync(persistPath, "utf8")).not.toMatch(/drg_/);
+  });
+
+  it("keeps grants and drops requests saved in an older format", async () => {
+    const persistPath = tempAuthPath();
+    const { store, ticket } = await enrollAndApprove({ persistPath });
+    const reply = await run(store.pollEnrollment(ticket.enrollmentId));
+    const token = reply.status === "approved" ? reply.token : "";
+    const saved = JSON.parse(readFileSync(persistPath, "utf8"));
+    saved.enrollments = [{ ...saved.enrollments[0], status: "invited" }];
+    writeFileSync(persistPath, JSON.stringify(saved));
+    const upgraded = makeAuthStore({ persistPath });
+    expect(await run(upgraded.verifyBearer(token))).toMatchObject({ instance: "codex@vps-1" });
+    expect((await run(Effect.flip(upgraded.pollEnrollment(ticket.enrollmentId))))._tag).toBe("NotFoundError");
+  });
+
+  it("retires pending MCP approvals on direct issue and revoke, including across restarts", async () => {
+    const persistPath = tempAuthPath();
+    const store = makeAuthStore({ persistPath });
+    const first = await run(store.enroll(request));
+    const grant = await run(store.issue({ instance: iid("codex@vps-1"), apiOnly: true }, human));
+    const resumed = makeAuthStore({ persistPath });
+    expect(await run(resumed.verifyBearer(grant.token))).toMatchObject({ apiOnly: true });
+    expect(await run(resumed.pollEnrollment(first.enrollmentId))).toEqual({ status: "denied" });
+    expect((await run(Effect.flip(resumed.approve(first.userCode, ["read"], human))))._tag).toBe("NotFoundError");
+    const second = await run(resumed.enroll(request));
+    await run(resumed.revoke(grant.instance));
+    expect(await run(resumed.pollEnrollment(second.enrollmentId))).toEqual({ status: "denied" });
+  });
+
+  it("persists only the hash of a named token and keeps stale approvals from replacing it", async () => {
+    const persistPath = tempAuthPath();
+    const store = makeAuthStore({ persistPath });
+    const req = { instance: iid("codex@laptop"), write: false, remoteMcp: true };
+    const first = await run(store.issue(req, human));
+    expect(readFileSync(persistPath, "utf8")).not.toContain(first.token);
+    const resumed = makeAuthStore({ persistPath });
+    expect(await run(resumed.verifyBearer(first.token))).toMatchObject({
+      instance: req.instance,
+      remoteMcp: true,
+      scopes: new Set(["read"]),
+    });
+    expect((await run(Effect.flip(resumed.issue(req, human))))._tag).toBe("ConflictError");
+    expect((await run(Effect.flip(resumed.issue({ ...req, replace: "stale" }, human))))._tag).toBe("ConflictError");
+    const updated = await run(resumed.issue({ ...req, remoteMcp: false, replace: first.approvedAt }, human));
+    expect(await run(resumed.verifyBearer(first.token))).toBeNull();
+    expect((await run(resumed.verifyBearer(updated.token)))?.remoteMcp).toBeUndefined();
   });
 
   it("verifies bearer tokens by hash and stops accepting them after revoke", async () => {
@@ -161,14 +353,14 @@ describe("adapters/auth/store", () => {
     expect(local).toEqual({
       kind: "human",
       instance: "local@loopback",
-      scopes: new Set(["read", "write", "ingest", "webhooks"]),
+      scopes: new Set(["read", "write", "edit", "ingest", "webhooks"]),
     });
     expect(await run(store.whois("::1"))).toEqual(local);
 
     expect(await run(store.whois("100.101.102.103"))).toEqual({
       kind: "human",
       instance: "tri.v@macbook-pro",
-      scopes: new Set(["read", "write", "ingest", "webhooks"]),
+      scopes: new Set(["read", "write", "edit", "ingest", "webhooks"]),
     });
     // Cached within TTL: repeat lookup avoids spawning tailscale whois again.
     expect(await run(store.whois("100.101.102.103"))).toMatchObject({ instance: "tri.v@macbook-pro" });
@@ -220,6 +412,32 @@ describe("adapters/auth/store", () => {
     expect(await run(store.revoke(iid("codex@vps-1")))).toBe(true);
     expect(await run(store.listGrants())).toEqual([]);
     expect(await run(makeAuthStore({ persistPath }).verifyBearer(token))).toBeNull();
+  });
+
+  it("retires an uncollected approval on revoke and a same-tick direct replacement", async () => {
+    const { now } = clock();
+    const persistPath = tempAuthPath();
+    const { store, ticket } = await enrollAndApprove({ persistPath, now });
+    await run(store.pollEnrollment(ticket.enrollmentId));
+    const [grant] = await run(store.listGrants());
+    if (!grant) throw new Error("expected a grant");
+    const req = { instance: grant.instance, write: false, replace: grant.approvedAt };
+    const next = await run(store.issue(req, human));
+    expect(next.approvedAt).not.toBe(grant.approvedAt);
+    expect((await run(Effect.flip(store.issue(req, human))))._tag).toBe("ConflictError");
+    expect(await run(store.pollEnrollment(ticket.enrollmentId))).toEqual({ status: "claimed" });
+    const pending = await run(store.enroll(request));
+    await run(store.approve(pending.userCode, ["read"], human));
+    await run(store.revoke(grant.instance));
+    expect(await run(store.revoke(grant.instance))).toBe(false);
+    const uncollected = await run(store.enroll(request));
+    await run(store.approve(uncollected.userCode, ["read"], human));
+    expect(await run(store.revoke(grant.instance))).toBe(true);
+    expect(await run(store.pollEnrollment(uncollected.enrollmentId))).toEqual({ status: "denied" });
+    expect(await run(makeAuthStore({ persistPath, now }).pollEnrollment(pending.enrollmentId))).toEqual({
+      status: "denied",
+    });
+    expect(readFileSync(persistPath, "utf8")).not.toContain(next.token);
   });
 
   it("keeps the token for the next poll when claiming it could not be saved", async () => {

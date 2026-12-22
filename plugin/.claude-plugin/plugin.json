@@ -41,7 +41,7 @@
     "api_token": {
       "type": "string",
       "title": "Draugh token",
-      "description": "Bearer token printed by `draugh enroll <name@label> --url <draugh-url>`. Leave blank only for a Draugh on this machine's loopback.",
+      "description": "Scoped bearer token from Draugh Account or MCP enrollment. Leave blank only for a Draugh on this machine's loopback.",
       "sensitive": true
     },
     "exe_dev_token": {

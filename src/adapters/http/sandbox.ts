@@ -10,6 +10,7 @@ import {
   type Palette,
 } from "../../domain/board.ts";
 import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
+import { viaServe } from "./serve-socket.ts";
 import { isTailnetOrLoopbackIp, type PublicReadMode } from "../../domain/env.ts";
 import { escapeHtml } from "../../domain/views.ts";
 import { publicOrigin, validatedHost } from "./access.ts";
@@ -1016,11 +1017,12 @@ const serveCard = async (request: SandboxRequest, url: URL): Promise<void> => {
   );
 };
 
+const fromTailnet = ({ socket }: IncomingMessage) =>
+  viaServe(socket) || isTailnetOrLoopbackIp(socket.remoteAddress ?? "");
+
 const routeSandbox = async (request: SandboxRequest): Promise<void> => {
   const { deps, req, res } = request;
-  if (deps.tailnetOnly && !isTailnetOrLoopbackIp(req.socket.remoteAddress ?? "")) {
-    return sendPlain(res, 401, "tailnet or loopback only");
-  }
+  if (deps.tailnetOnly && !fromTailnet(req)) return sendPlain(res, 401, "tailnet or loopback only");
   if (req.method !== "GET") return sendPlain(res, 405, "method not allowed");
   const url = new URL(req.url ?? "/", "http://sandbox.invalid");
   if (url.pathname === "/health") return sendPlain(res, 200, "ok");

@@ -22,7 +22,7 @@ import type { Caller } from "../../domain/api.ts";
 import { GEO_KINDS } from "../../domain/geo.ts";
 import { TEXT_FONT_FAMILIES } from "../../domain/text-fonts.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
-import { ConflictError, NotFoundError } from "../../ports/errors.ts";
+import { ConflictError, NotFoundError, UnauthorizedError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
 import { SERVER_INSTRUCTIONS, TOOLS, ToolError, isDeskError } from "./tools.ts";
 
@@ -48,7 +48,11 @@ const harness = (
   return Object.assign(call, { workspace });
 };
 
-const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
+const writer: Caller = {
+  kind: "agent",
+  instance: iid("codex@vps-1"),
+  scopes: new Set(["read", "write", "edit", "ingest"]),
+};
 
 describe("adapters/mcp/tools TOOLS", () => {
   it("keeps the workflow guidance in the server instructions and names only real tools", () => {
@@ -106,6 +110,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "canvas_draw",
       "focus_viewport",
       "upload_asset",
+      "get_identity",
       "list_projects",
       "create_project",
       "create_board",
@@ -139,6 +144,15 @@ describe("adapters/mcp/tools TOOLS", () => {
       openWorldHint: true,
     });
     expect(hints["sync_trace"]).toMatchObject({ readOnlyHint: false, idempotentHint: false, openWorldHint: false });
+  });
+
+  it("returns the verified connector identity only and rejects caller overrides", async () => {
+    const call = harness();
+    const caller = { ...writer, instance: iid("grok@review"), remoteMcp: true };
+    const result = await call("get_identity", {}, caller);
+    expect(result.structured).toEqual({ instance: "grok@review", kind: "agent", scopes: [...writer.scopes] });
+    expect(JSON.parse(result.text)).toEqual(result.structured);
+    await expect(call("get_identity", { instance: "other@bot" }, caller)).rejects.toThrow("Invalid arguments");
   });
 
   it("get_design_guide returns the markdown as text and the doc as structured content", async () => {
@@ -202,6 +216,14 @@ describe("adapters/mcp/tools TOOLS", () => {
     await expect(stale).rejects.toThrow(/^conflict: .*Call read_card for the current baseVersion.*currentBaseVersion/);
   });
 
+  it("sends an agent whose token stopped working back to enrollment", async () => {
+    const tool = TOOLS.find((t) => t.name === "board_snapshot")!;
+    const refuse = { board: async () => Promise.reject(new UnauthorizedError({ message: "gone" })) };
+    await expect(tool.call({}, refuse as never, writer)).rejects.toThrow(
+      "unauthorized: gone. The bearer token is missing or revoked; request access via /mcp/enroll.",
+    );
+  });
+
   it("replaces one passage in a truncated card, keeping the rest and diagnosing the result", async () => {
     const content = "x".repeat(PART_TEXT_CAP + 10) + "\n```mermaid\nflowchart LR\n```";
     const card = makeCard("flow", { kind: "md", content });
@@ -245,7 +267,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       );
     await expect(replace("")).rejects.toThrow(/Invalid arguments/);
     for (const value of ["b", "aa"]) await expect(replace(value)).rejects.toThrow(/oldText must match exactly once/);
-    await expect(replace("aaa", { ...agentCaller, scopes: new Set(["write"]) })).rejects.toThrow(/Missing "read"/);
+    await expect(replace("aaa", { ...agentCaller, scopes: new Set(["edit"]) })).rejects.toThrow(/Missing "read"/);
     expect((await replace("aaa")).structured).toMatchObject({ rev: 2 });
     expect((await call("read_card", { id: card.id })).structured).toMatchObject({ content: "" });
   });
@@ -1190,7 +1212,7 @@ describe("adapters/mcp/tools HTTP parity", () => {
       count: 2,
     });
     await expect(call("sync_trace", { steps: [step("e")] }, reader)).rejects.toThrow(
-      "sync_trace needs the 'write' scope",
+      "sync_trace needs the 'write-or-edit' scope",
     );
   });
 

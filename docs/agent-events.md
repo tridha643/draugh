@@ -63,7 +63,7 @@ Add it to the project's `.mcp.json`:
     "draugh": {
       "command": "node",
       "args": ["/path/to/draugh/src/main.ts", "channel", "--url", "http://127.0.0.1:4242"],
-      "env": { "DRAUGH_TOKEN": "<agent token from draugh enroll>" }
+      "env": { "DRAUGH_TOKEN": "<agent token from Account>" }
     }
   }
 }

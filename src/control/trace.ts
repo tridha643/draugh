@@ -21,7 +21,7 @@ export const readTrace = Effect.fn(function* (query: ReadTraceQuery, caller: Cal
 
 /** Merges synced steps into the board's trace, then tells open Timelines with an ephemeral `trace.updated`. */
 export const syncTrace = Effect.fn(function* (req: SyncTraceRequest, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, req.source === undefined ? "write" : "edit");
   const store = yield* BoardStore;
   const steps = yield* store.updateTrace((current) => mergeTraceSteps(current, req));
   const { seq } = yield* readBoardMeta(store);

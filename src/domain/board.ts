@@ -1,3 +1,4 @@
+import { AGENT_SCOPES } from "./permissions.ts";
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "./geo.ts";
@@ -93,7 +94,7 @@ export const PALETTES = ["light", "peach", "black", "night"] as const;
 export const Palette = Schema.Literals(PALETTES);
 export type Palette = typeof Palette.Type;
 
-export const SCOPES = ["read", "write", "ingest", "webhooks"] as const;
+export const SCOPES = [...AGENT_SCOPES, "ingest", "webhooks"] as const;
 export const Scope = Schema.Literals(SCOPES);
 export type Scope = typeof Scope.Type;
 

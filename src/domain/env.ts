@@ -1,6 +1,7 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { resolve } from "node:path";
 import { Schema } from "effect";
+import { InstanceId } from "./board.ts";
 
 const Port = Schema.NumberFromString.pipe(
   Schema.check(Schema.isInt()),
@@ -15,6 +16,11 @@ const BindHost = Schema.String.pipe(
 );
 
 const RawEnvSchema = Schema.Struct({
+  DESK_MCP_LISTEN: Schema.optional(Schema.String),
+  DESK_MCP_URL: Schema.optional(Schema.String),
+  DESK_IDENTITIES: Schema.optional(Schema.String),
+  DESK_TAILSCALE_SOCKET: Schema.optional(Schema.String),
+  DESK_APPROVE_URL: Schema.optional(Schema.String),
   DESK_HOST: Schema.optional(BindHost),
   DESK_PORT: Schema.optional(Port),
   DESK_SANDBOX_PORT: Schema.optional(Port),
@@ -41,7 +47,82 @@ export type PublicReadMode = "off" | "board" | "full";
 /** The x-bookmarks signed-in Chromium profile, used when `DESK_X_PROFILE_DIR` is unset and it exists. */
 export const DEFAULT_X_PROFILE_DIR = "/Users/composio/x-bookmarks/data/browser-profile";
 
+const Identities = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      instance: InstanceId,
+      tailscale: Schema.String,
+      exeDev: Schema.String,
+    }),
+  ),
+);
+
+/** A full login either uses its provider identity or maps to a shared Board instance. */
+export type LoginAllowlist = ReadonlySet<string> | ReadonlyMap<string, InstanceId>;
+
+const addLogin = (map: Map<string, InstanceId>, raw: string, instance: InstanceId) => {
+  const login = raw.trim().toLowerCase();
+  if (!/^[^@,\s]+@[^@,\s]+$/.test(login) || map.has(login))
+    throw new Error("Each provider requires unique, full logins in DESK_IDENTITIES");
+  map.set(login, instance);
+};
+
+const checkDualSettings = (raw: typeof RawEnvSchema.Type): void => {
+  if (raw.DESK_TAILSCALE_SERVE || raw.DESK_EXE_DEV_EMAILS || raw.DESK_TAILSCALE_LOGINS)
+    throw new Error("DESK_IDENTITIES replaces the single-provider settings");
+  if ((raw.DESK_HOST?.trim() ?? "127.0.0.1") !== "127.0.0.1" || (raw.DESK_PUBLIC_READ ?? "off") !== "off")
+    throw new Error("Dual access requires loopback and DESK_PUBLIC_READ=off");
+  if (!raw.DESK_APPROVE_URL) throw new Error("Dual access requires DESK_APPROVE_URL");
+};
+
+const loginAllowLists = (raw: typeof RawEnvSchema.Type) => {
+  const socket = raw.DESK_TAILSCALE_SOCKET;
+  if (socket === undefined && raw.DESK_IDENTITIES === undefined)
+    return { tailscaleLogins: hostList(raw.DESK_TAILSCALE_LOGINS), exeDevEmails: hostList(raw.DESK_EXE_DEV_EMAILS) };
+  if (!socket?.startsWith("/") || !raw.DESK_IDENTITIES)
+    throw new Error("Set DESK_IDENTITIES and an absolute DESK_TAILSCALE_SOCKET together");
+  checkDualSettings(raw);
+  const tailscale = new Map<string, InstanceId>();
+  const exeDev = new Map<string, InstanceId>();
+  for (const row of Schema.decodeUnknownSync(Identities)(raw.DESK_IDENTITIES)) {
+    addLogin(tailscale, row.tailscale, row.instance);
+    addLogin(exeDev, row.exeDev, row.instance);
+  }
+  if (!tailscale.size || new Set(tailscale.values()).size !== tailscale.size)
+    throw new Error("DESK_IDENTITIES requires at least one person and unique instances");
+  return { tailscaleLogins: tailscale, exeDevEmails: exeDev };
+};
+
+const approvalOrigin = (raw: string | undefined): string | undefined => {
+  if (raw === undefined) return undefined;
+  const url = URL.parse(raw);
+  if (url?.protocol !== "https:" || url.origin !== raw.replace(/\/$/, ""))
+    throw new Error("DESK_APPROVE_URL must be an HTTPS origin");
+  return url.origin;
+};
+
+const mcpAddress = (listen: string, serveSocket?: string) => {
+  if (!listen.startsWith("/")) return Schema.decodeUnknownSync(Port)(listen);
+  if (serveSocket && resolve(listen) === resolve(serveSocket)) throw new Error("MCP needs its own socket");
+  return resolve(listen);
+};
+
+/** A separate, bearer-only endpoint behind a dedicated HTTPS proxy. */
+const remoteMcp = (raw: typeof RawEnvSchema.Type) => {
+  const listen = raw.DESK_MCP_LISTEN;
+  const url = raw.DESK_MCP_URL;
+  if (listen === undefined && url === undefined) return undefined;
+  if (!listen || !url) throw new Error("Set DESK_MCP_LISTEN and DESK_MCP_URL together");
+  const parsed = URL.parse(url);
+  if (parsed?.protocol !== "https:" || url !== `${parsed.origin}/mcp`)
+    throw new Error("DESK_MCP_URL must be an HTTPS origin followed by /mcp");
+  return { url, listen: mcpAddress(listen, raw.DESK_TAILSCALE_SOCKET) };
+};
+
 export interface DeskEnv {
+  readonly remoteMcp: ReturnType<typeof remoteMcp>;
+  readonly tailscaleSocket: string | undefined;
+  readonly approvalOrigin: string | undefined;
   readonly host: string;
   readonly port: number;
   readonly sandboxPort: number;
@@ -57,10 +138,10 @@ export interface DeskEnv {
   readonly basePath: string;
   /** Whether to trust `X-Forwarded-Proto` / `X-Forwarded-Host` from a reverse proxy (default `false`, or `true` on exe.dev). */
   readonly trustProxy: boolean;
-  readonly tailscaleLogins: ReadonlySet<string>;
+  readonly tailscaleLogins: LoginAllowlist;
   readonly tailscaleServe: boolean;
   /** exe.dev accounts allowed human access; non-empty trusts the `X-ExeDev-Email` its HTTPS proxy sets. */
-  readonly exeDevEmails: ReadonlySet<string>;
+  readonly exeDevEmails: LoginAllowlist;
   /** Additional origins allowed to embed `/s/:id` cards and open cross-origin streams/WebSockets. */
   readonly allowedOrigins: ReadonlyArray<string>;
 }
@@ -102,17 +183,31 @@ const xProfileDirOf = (raw: string | undefined, projectRoot: string, exists: (pa
 const boolFlag = (raw: string | undefined, fallback: boolean): boolean =>
   raw === undefined ? fallback : raw === "true" || raw === "1";
 
+const proxySettings = (parsed: typeof RawEnvSchema.Type) => {
+  const { tailscaleLogins, exeDevEmails } = loginAllowLists(parsed);
+  const approve = approvalOrigin(parsed.DESK_APPROVE_URL);
+  const tailscaleServe = boolFlag(parsed.DESK_TAILSCALE_SERVE, false);
+  if (tailscaleServe && exeDevEmails.size)
+    throw new Error("set DESK_TAILSCALE_SERVE or DESK_EXE_DEV_EMAILS, not both: each trusts a different proxy header");
+  return {
+    tailscaleLogins,
+    tailscaleSocket: parsed.DESK_TAILSCALE_SOCKET,
+    approvalOrigin: approve,
+    tailscaleServe,
+    exeDevEmails,
+    trustProxy: boolFlag(parsed.DESK_TRUST_PROXY, exeDevEmails.size > 0),
+  };
+};
+
 export const decodeDeskEnv = (
   raw: Record<string, string | undefined>,
   projectRoot: string,
   exists: (path: string) => boolean = () => false,
 ): DeskEnv => {
   const parsed = Schema.decodeUnknownSync(RawEnvSchema)(raw);
-  const tailscaleServe = boolFlag(parsed.DESK_TAILSCALE_SERVE, false);
-  const exeDevEmails = hostList(parsed.DESK_EXE_DEV_EMAILS);
-  if (tailscaleServe && exeDevEmails.size)
-    throw new Error("set DESK_TAILSCALE_SERVE or DESK_EXE_DEV_EMAILS, not both: each trusts a different proxy header");
   return {
+    ...proxySettings(parsed),
+    remoteMcp: remoteMcp(parsed),
     host: parsed.DESK_HOST?.trim() ?? "127.0.0.1",
     port: parsed.DESK_PORT ?? 4242,
     sandboxPort: parsed.DESK_SANDBOX_PORT ?? 4243,
@@ -123,10 +218,6 @@ export const decodeDeskEnv = (
     webhookAllowedHosts: hostList(parsed.DESK_WEBHOOK_ALLOWED_HOSTS),
     publicRead: parsed.DESK_PUBLIC_READ ?? "off",
     basePath: normalizeBasePath(parsed.DESK_BASE_PATH),
-    tailscaleLogins: hostList(parsed.DESK_TAILSCALE_LOGINS),
-    tailscaleServe,
-    exeDevEmails,
-    trustProxy: boolFlag(parsed.DESK_TRUST_PROXY, Boolean(exeDevEmails.size)),
     allowedOrigins: originList(parsed.DESK_ALLOWED_ORIGINS),
   };
 };

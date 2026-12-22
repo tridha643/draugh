@@ -91,6 +91,7 @@ describe("control/auth", () => {
     const { run } = harness();
     const ticket = await run(enrollAgent(request));
     await run(approveAgent({ userCode: ticket.userCode, scopes: ["read"] }, humanCaller));
+    await run(pollAgentEnrollment(ticket.enrollmentId));
     expect((await run(listAgentGrants(humanCaller))).map((g) => g.instance)).toEqual(["codex@vps-1"]);
     expect(await run(revokeAgent({ instance: iid("codex@vps-1") }, humanCaller))).toEqual({ revoked: true });
     expect(await run(revokeAgent({ instance: iid("codex@vps-1") }, humanCaller))).toEqual({ revoked: false });

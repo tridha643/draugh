@@ -1,6 +1,6 @@
 # Draugh on Cloudflare (Workers + SQLite Durable Objects + R2)
 
-Self-contained, free-tier Cloudflare deployment for Draugh. It keeps the local Node + Postgres/Kyber server untouched and packages an independent edge backend under `scripts/cloudflare/`.
+The Worker hosts its own workspace in a Durable Object. It shares the browser UI, MCP enrollment tools, grant policy and approval codes with the Node server. Each deployment stores its own grants and Board data.
 
 ## Architecture
 
@@ -14,9 +14,10 @@ Self-contained, free-tier Cloudflare deployment for Draugh. It keeps the local N
 ## Security (owner-only by default)
 
 - `DESK_PUBLIC_READ="off"` blocks **every** anonymous request to the UI (`/`), static assets, API (`/v1/*`), `/health`, `/mcp`, `/a/*`, `/p/*`, and `/s/*` (without a valid short-lived `?rt=` render token) with `401 Unauthorized` + `X-Robots-Tag: noindex, nofollow`.
-- `CF_ALLOW_ENROLLMENT="false"` disables unauthenticated `/auth/enroll` on the public internet.
+- `CF_ALLOW_ENROLLMENT="false"` disables unauthenticated `/mcp/enroll` on the public internet.
 - `DRAUGH_OWNER_TOKEN` is stored exclusively as a Cloudflare Worker Secret (`wrangler secret put DRAUGH_OWNER_TOKEN`).
-- Opening `https://<worker>.workers.dev/?key=<DRAUGH_OWNER_TOKEN>` trades the key for an `HttpOnly; Secure; SameSite=Lax` `draugh_key` cookie and redirects `302` to `/` with `?key=` stripped.
+- Open the Worker URL and enter your owner key. The Worker sets an `HttpOnly; Secure; SameSite=Lax` cookie for 30 days. **Account → Sign out** clears it. Existing owner links still work.
+- Enable `CF_ALLOW_ENROLLMENT` for MCP requests at `/mcp/enroll`. Compare the code and approve the requested permissions in Account. Disable it again after the client claims the grant. Owner-issued Instinct Vault tokens work on the HTTP API with enrollment disabled.
 - Agents (Claude Code, Codex, T3 Code) authenticate over HTTPS with `Authorization: Bearer <token>` against `POST /mcp` or `/v1/*`.
 
 ## Commands
@@ -29,11 +30,11 @@ pnpm web:build
 pnpm cloudflare:test
 
 # 3. Run locally with Miniflare SQLite DO + local R2
-pnpm cloudflare:dev --var DRAUGH_OWNER_TOKEN:local-dev-secret
+pnpm cloudflare:dev --var DRAUGH_OWNER_TOKEN:local-dev-secret --var CF_ALLOW_ENROLLMENT:true
 
 # 4. Provision the R2 bucket once and set your owner secret
 pnpm dlx wrangler r2 bucket create draugh-assets
-openssl rand -hex 32 | pnpm dlx wrangler secret put DRAUGH_OWNER_TOKEN -c scripts/cloudflare/wrangler.jsonc
+pnpm dlx wrangler secret put DRAUGH_OWNER_TOKEN -c scripts/cloudflare/wrangler.jsonc
 
 # 5. Deploy to Cloudflare Workers
 pnpm cloudflare:deploy
@@ -44,5 +45,6 @@ pnpm cloudflare:deploy
 | Variable | Default | Purpose |
 |---|---|---|
 | `DESK_PUBLIC_READ` | `"off"` | Keep `"off"` for owner-only access; `"board"` or `"full"` enables anonymous read-only viewing. |
-| `CF_ALLOW_ENROLLMENT` | `"false"` | Keep `"false"` to block public `/auth/enroll`; set `"true"` only when enrolling a new agent device code. |
+| `CF_ALLOW_ENROLLMENT` | `"false"` | Keep `"false"` to block public `/mcp/enroll`; set `"true"` only when enrolling a new agent device code. |
+| `DESK_OAUTH_SECRET` | unset | Worker Secret of 32+ random characters. Turns on OAuth for MCP clients, independently of `CF_ALLOW_ENROLLMENT`. |
 | `CF_ASSET_BUDGET_BYTES` | `"536870912"` (512 MiB) | Total R2 byte budget before oldest assets are LRU-evicted (hard-capped at 8 GiB to stay within R2's 10 GB free allowance). |

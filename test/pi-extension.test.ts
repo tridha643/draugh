@@ -19,6 +19,7 @@ import { AssetStoreLayer } from "../src/adapters/fs/assets.ts";
 import { createDeskHttpServer } from "../src/adapters/http/server.ts";
 import { makeAuthHandlers } from "../src/control/handlers.ts";
 import {
+  humanCaller,
   iid,
   makeFakeAuthStore,
   makeFakeCapture,
@@ -58,16 +59,17 @@ const startDraugh = async () => {
     makeFakeWorkspaceStore().layer,
   );
   const { workspace } = runWorkspace(layer, () => 0, { layer: AssetStoreLayer(assetsDir) });
+  const auth = Effect.runSync(Effect.provide(makeAuthHandlers, layer));
   const desk = createDeskHttpServer({
     workspace,
-    auth: Effect.runSync(Effect.provide(makeAuthHandlers, layer)),
+    auth,
     tailnetOnly: true,
     sandboxOrigin: "http://127.0.0.1:4243",
   });
   listening.push(desk.server);
   await new Promise<void>((done) => desk.server.listen(0, "127.0.0.1", done));
   const url = `http://127.0.0.1:${(desk.server.address() as AddressInfo).port}`;
-  return { url, assetsDir };
+  return { url, assetsDir, auth };
 };
 
 interface SeenRequest {
@@ -113,14 +115,13 @@ const requestLine = (request: SeenRequest): string =>
 const postJson = (url: string, json: unknown): Promise<Response> =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(json) });
 
-/** Device-code enrollment approved by the loopback human, as `draugh enroll` + `draugh auth approve` do. */
-const enrollAgent = async (url: string): Promise<string> => {
-  const scopes = ["read", "write", "ingest"];
-  const ticket = (await (
-    await postJson(`${url}/auth/enroll`, { name: "pi", label: "test", host: "test", requestedScopes: scopes })
-  ).json()) as { enrollmentId: string; userCode: string };
-  await postJson(`${url}/auth/approve`, { userCode: ticket.userCode, scopes });
-  const claimed = (await (await fetch(`${url}/auth/enroll/${ticket.enrollmentId}?wait=5`)).json()) as { token: string };
+/** The Pi integration fixture includes the specialized ingest scope. */
+const enrollAgent = async (auth: Awaited<ReturnType<typeof startDraugh>>["auth"]) => {
+  const scopes = ["read", "write", "edit", "ingest"] as const;
+  const ticket = await auth.enroll({ name: "pi", label: "test", host: "test", requestedScopes: scopes });
+  await auth.approve({ userCode: ticket.userCode, scopes }, humanCaller);
+  const claimed = await auth.pollEnrollment(ticket.enrollmentId);
+  if (claimed.status !== "approved") throw new Error("missing test grant");
   return claimed.token;
 };
 
@@ -195,7 +196,7 @@ const jsonOf = <T>(result: PiToolResult): T => JSON.parse(textOf(result).split("
 /** A connected extension: enrolled token, temp working directory, session started. */
 const connect = async (extraEnv: Record<string, string> = {}) => {
   const draugh = await startDraugh();
-  const token = await enrollAgent(draugh.url);
+  const token = await enrollAgent(draugh.auth);
   const pi = loadExtension({ DRAUGH_URL: `${draugh.url}/`, DRAUGH_TOKEN: token, ...extraEnv });
   const cwd = tempDir();
   const session = makeContext(cwd);

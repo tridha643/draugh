@@ -1,3 +1,4 @@
+import { AccountButton } from "./LoginGate";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { DEFAULT_BOARD_ID } from "../engine/deskClient";
 import { isEditableTarget, MOD_KEY } from "../hooks/canvasHelpers";
@@ -891,6 +892,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
           </button>
           <kbd className="ws-foot__kbd" aria-hidden="true">{TOGGLE_HINT}</kbd>
         </footer>
+        <AccountButton />
       </nav>
     </>
   );

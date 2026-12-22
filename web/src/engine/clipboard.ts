@@ -15,7 +15,9 @@ export async function writeClipboard(text: string | Promise<string>): Promise<bo
     if (Item && typeof clipboard.write === "function") {
       try {
         const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
-        await clipboard.write([new Item({ "text/plain": blob })]);
+        // Some implementations reject or ignore the item without consuming its promise.
+        void blob.catch(() => undefined);
+        await Promise.all([blob, clipboard.write([new Item({ "text/plain": blob })])]);
         return true;
       } catch {
         // Older Chromium rejects a promise-valued ClipboardItem; awaiting the same promise below still works.

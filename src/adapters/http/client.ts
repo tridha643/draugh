@@ -7,7 +7,7 @@ import { CliAck, CliAsset, CliBoard, CliCard, CliMarkPage, CliRecord, type Board
 export interface HttpClientOptions {
   /** A running Draugh's origin, e.g. `http://127.0.0.1:4242`. */
   readonly url: string;
-  /** Agent bearer token from `draugh enroll`; without one, loopback and tailnet callers act as the human. */
+  /** Agent bearer token from Account or MCP enrollment; without one, loopback and tailnet callers act as the human. */
   readonly token: string | null;
   /** Sent as `X-Desk-Board`; `null` means board `main`. */
   readonly board: string | null;
@@ -54,7 +54,12 @@ const makeSend = (opts: HttpClientOptions): Send => {
     ...(opts.token === null ? {} : { authorization: `Bearer ${opts.token}` }),
     ...(opts.board === null ? {} : { "x-desk-board": opts.board }),
   };
-  return (path, init = {}) => opts.fetchImpl(`${base}${path}`, { ...init, headers: { ...init.headers, ...auth } });
+  return (path, init = {}) =>
+    opts.fetchImpl(`${base}${path}`, {
+      ...init,
+      redirect: "error",
+      headers: { accept: "application/json", ...init.headers, ...auth },
+    });
 };
 
 /** Concurrent bridges may already have created this thread's board. */

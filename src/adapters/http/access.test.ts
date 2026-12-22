@@ -39,12 +39,14 @@ describe("adapters/http/access", () => {
 
   it("reads the draugh_key cookie among others and ignores empty or missing values", () => {
     expect(KEY_COOKIE).toBe("draugh_key");
-    expect(cookieToken(req({ cookie: "a=1; draugh_key=tok-1 ; b=2" }))).toBe("tok-1");
-    expect(cookieToken(req({ cookie: "draugh_key=" }))).toBeNull();
-    expect(cookieToken(req({ cookie: "draugh_key= " }))).toBeNull();
-    expect(cookieToken(req({ cookie: "draugh_key" }))).toBeNull();
-    expect(cookieToken(req({ cookie: "other=tok" }))).toBeNull();
-    expect(cookieToken(req({}))).toBeNull();
+    expect(cookieToken("a=1; draugh_key=tok-1 ; b=2")).toBe("tok-1");
+    expect(cookieToken("draugh_key=")).toBeNull();
+    expect(cookieToken("draugh_key= ")).toBeNull();
+    expect(cookieToken("draugh_key")).toBeNull();
+    expect(cookieToken("other=tok")).toBeNull();
+    expect(cookieToken(undefined)).toBeNull();
+    expect(cookieToken(`${KEY_COOKIE}=${encodeURIComponent("a b")}`)).toBe("a b");
+    expect(cookieToken(`${KEY_COOKIE}=%`)).toBeNull();
   });
 
   it("sets an HttpOnly SameSite=Lax cookie scoped to the base path, Secure only over HTTPS", () => {

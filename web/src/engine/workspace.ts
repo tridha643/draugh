@@ -225,6 +225,7 @@ export class WorkspaceClient {
   private async call(path: string, method = "GET", body?: unknown): Promise<unknown> {
     try {
       const res = await fetch(`${this.base}${path}`, { method, headers: JSON_HEADERS, keepalive: true, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      if (res.status === 401) window.dispatchEvent(new Event("draugh:unauthorized"));
       return res.ok ? ((await res.json()) as unknown) : null;
     } catch {
       return null;

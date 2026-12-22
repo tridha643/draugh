@@ -3645,6 +3645,22 @@
     }
   },
   {
+    "name": "get_identity",
+    "title": "Get identity",
+    "description": "Check this connection’s authenticated Draugh instance, caller kind and granted scopes before acting.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Get identity",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "list_projects",
     "title": "List projects",
     "description": "Find project and board IDs across the workspace, including settled boards, card counts and open mark counts. Pass boardId on a board tool to target that board for one call.",

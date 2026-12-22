@@ -643,6 +643,7 @@ export class DeskClient {
     }).catch(() => {
       throw new UnreachableError(`${method} ${path}`);
     });
+    if (response.status === 401) window.dispatchEvent(new Event("draugh:unauthorized"));
     if (GATEWAY_STATUSES.has(response.status)) {
       throw new UnreachableError(`${method} ${path} → ${response.status}`);
     }

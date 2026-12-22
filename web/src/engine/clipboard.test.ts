@@ -49,6 +49,14 @@ describe("writeClipboard", () => {
     expect(written).toEqual(["one", "two"]);
   });
 
+  it("handles a failed fetch even if the clipboard never reads the item", async () => {
+    vi.stubGlobal("ClipboardItem", FakeItem);
+    const writeText = vi.fn();
+    vi.stubGlobal("navigator", { clipboard: { writeText, write: async () => undefined } });
+    expect(await writeClipboard(Promise.reject(new Error("export failed")))).toBe(false);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
   it("reports false when the pending text itself fails", async () => {
     vi.stubGlobal("ClipboardItem", undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText: async () => undefined } });

@@ -1,3 +1,4 @@
+import { callerIdentity, hasScope } from "../../src/adapters/auth/grant.ts";
 // Streamable HTTP MCP (JSON-RPC 2.0) adapter for the Cloudflare Durable Object workspace.
 
 import { StorageError } from "./board-storage.mjs";
@@ -39,6 +40,11 @@ const TOOLS = [
   toolSpec("canvas_draw", "Merge, replace, or clear cobalt agent canvas primitives.", { mode: { type: "string" }, primitives: { type: "array" }, ids: { type: "array" }, board: { type: "string" } }),
   toolSpec("mutate_canvas", "Upsert or delete canvas shapes and frames.", { upsertShapes: { type: "array" }, deleteShapes: { type: "array" }, upsertFrames: { type: "array" }, deleteFrames: { type: "array" }, board: { type: "string" } }),
   toolSpec("focus_viewport", "Smoothly glide connected browsers to a card or bounds.", { cardId: { type: "string" }, bounds: { type: "object" }, board: { type: "string" } }),
+  {
+    ...toolSpec("get_identity", "Check this connection’s authenticated Draugh instance, caller kind and granted scopes before acting."),
+    inputSchema: { type: "object", additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
   toolSpec("list_projects", "List workspace projects and boards."),
   toolSpec("create_project", "Create a workspace project.", { name: { type: "string" } }, ["name"]),
   toolSpec("create_board", "Create a new board inside a project.", { name: { type: "string" }, projectId: { type: "string" } }, ["name"]),
@@ -58,7 +64,7 @@ const toolOk = (data) => ({ content: [{ type: "text", text: typeof data === "str
 const toolErr = (message) => ({ isError: true, content: [{ type: "text", text: message }] });
 
 function requireScope(caller, scope) {
-  if (!caller?.scopes?.has(scope)) throw new StorageError(403, "forbidden", `caller lacks required scope: ${scope}`);
+  if (!hasScope(caller.scopes, scope)) throw new StorageError(403, "forbidden", `caller lacks required scope: ${scope}`);
 }
 
 function emitBoardResult(ctx, boardId, res, workspaceFlag = null) {
@@ -70,6 +76,13 @@ function emitBoardResult(ctx, boardId, res, workspaceFlag = null) {
 }
 
 const TOOL_HANDLERS = {
+  get_identity: {
+    scope: "read",
+    run: (c, _board, args) => {
+      if (Object.keys(args).length) throw new Error("Invalid arguments for get_identity");
+      return callerIdentity(c.caller);
+    },
+  },
   get_design_guide: { scope: "read", run: () => ({ markdown: CF_DESIGN_GUIDE }) },
   board_snapshot: { scope: "read", run: (c, b) => c.store.boardView(b, { sandboxOrigin: c.origin, signRenderToken: c.signRenderToken }) },
   read_card: {
@@ -81,9 +94,9 @@ const TOOL_HANDLERS = {
       return { id: card.id, kind: card.kind, title: card.title, frame: card.frame, baseVersion: card.baseVersion, rev: card.rev, seq: card.seq, content, truncated: content.length < card.content.length, rawUrl: `/v1/cards/${encodeURIComponent(card.id)}?raw=1` };
     },
   },
-  write_card: { scope: "write", run: async (c, b, a) => emitBoardResult(c, b, await c.store.putCard(b, a.id, a, c.caller, a.idempotencyKey), false) },
+  write_card: { scope: "write-or-edit", run: async (c, b, a) => emitBoardResult(c, b, await c.store.putCard(b, a.id, a, c.caller, a.idempotencyKey), false) },
   place_card: {
-    scope: "write",
+    scope: "edit",
     run: (c, b, a) => {
       const card = emitBoardResult(c, b, c.store.patchCardFrame(b, a.id, a, c.caller));
       return { id: card.id, frame: card.frame, seq: card.seq };
@@ -91,17 +104,17 @@ const TOOL_HANDLERS = {
   },
   delete_card: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.deleteCard(b, a.id, c.caller), false) },
   card_history: { scope: "read", run: (c, b, a) => ({ revisions: c.store.cardHistory(b, a.id, a.limit) }) },
-  revert_card: { scope: "write", run: async (c, b, a) => emitBoardResult(c, b, await c.store.revertCard(b, a, c.caller)) },
+  revert_card: { scope: "edit", run: async (c, b, a) => emitBoardResult(c, b, await c.store.revertCard(b, a, c.caller)) },
   fork_card: { scope: "write", run: async (c, b, a) => emitBoardResult(c, b, await c.store.forkCard(b, a.sourceId, a, c.caller, a.idempotencyKey), false) },
   send_test_card: { scope: "write", run: async (c, b) => emitBoardResult(c, b, await c.store.sendTestCard(b, c.caller), false) },
   list_marks: { scope: "read", run: (c, b, a) => c.store.listMarks(b, a) },
   ack_mark: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.replyMark(b, a.id, { status: a.status, reply: a.reply }, c.caller)) },
   create_note: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.createMark(b, { text: a.text, target: { cardId: a.cardId ?? null, x: 0, y: 0, w: 0, h: 0 }, anchor: a.anchor }, c.caller)) },
-  update_note: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.updateMark(b, a.id, { text: a.text }, c.caller)) },
-  resolve_note: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.resolveMark(b, a.id, c.caller), true) },
-  connect_cards: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.setEdge(b, { from: a.from, to: a.to }, !a.disconnect, c.caller)) },
-  canvas_draw: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.setAgentPrimitives(b, a, c.caller)) },
-  mutate_canvas: { scope: "write", run: (c, b, a) => emitBoardResult(c, b, c.store.mutateCanvas(b, a, c.caller)) },
+  update_note: { scope: "edit", run: (c, b, a) => emitBoardResult(c, b, c.store.updateMark(b, a.id, { text: a.text }, c.caller)) },
+  resolve_note: { scope: "edit", run: (c, b, a) => emitBoardResult(c, b, c.store.resolveMark(b, a.id, c.caller), true) },
+  connect_cards: { scope: "edit", run: (c, b, a) => emitBoardResult(c, b, c.store.setEdge(b, { from: a.from, to: a.to }, !a.disconnect, c.caller)) },
+  canvas_draw: { scope: "edit", run: (c, b, a) => emitBoardResult(c, b, c.store.setAgentPrimitives(b, a, c.caller)) },
+  mutate_canvas: { scope: "edit", run: (c, b, a) => emitBoardResult(c, b, c.store.mutateCanvas(b, a, c.caller)) },
   focus_viewport: {
     scope: "write",
     run: (c, b, a) => {
@@ -128,7 +141,7 @@ const TOOL_HANDLERS = {
     },
   },
   settle_board: {
-    scope: "write",
+    scope: "edit",
     run: (c, _b, a) => {
       const board = c.store.updateBoard(a.boardId, { settled: Boolean(a.settled) });
       c.broadcastWorkspace(c.caller, board.id, false);
@@ -147,9 +160,9 @@ const TOOL_HANDLERS = {
   board_feed: { scope: "read", run: (c, _b, a) => c.store.recentFeed(a.limit) },
   read_trace: { scope: "read", run: (c, b, a) => c.store.readTrace(b, a.limit) },
   sync_trace: {
-    scope: "write",
+    scope: "write-or-edit",
     run: (c, b, a) => {
-      const res = c.store.syncTrace(b, a);
+      const res = c.store.syncTrace(b, a, c.caller);
       c.broadcast(b, { seq: 0, type: "trace.updated", at: new Date().toISOString(), instance: c.caller.instance, authorKind: c.caller.kind, boardId: b, cardId: null, markId: null });
       return res;
     },
@@ -171,7 +184,8 @@ async function callTool(id, params, ctx) {
   const args = params.arguments ?? {};
   try {
     requireScope(ctx.caller, entry.scope);
-    return jsonRpcResult(id, toolOk(await entry.run(ctx, resolveBoardArg(args, ctx.boardId), args)));
+    const data = await entry.run(ctx, resolveBoardArg(args, ctx.boardId), args);
+    return jsonRpcResult(id, name === "get_identity" ? { ...toolOk(data), structuredContent: data } : toolOk(data));
   } catch (error) {
     return jsonRpcResult(id, toolErr(error instanceof Error ? error.message : String(error)));
   }

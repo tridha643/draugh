@@ -186,7 +186,7 @@ describe("control/canvas connectCards", () => {
     ]);
   });
 
-  it("400s on a self edge, 404s on an unknown card, and 403s without write", async () => {
+  it("400s on a self edge, 404s on an unknown card, and 403s without edit", async () => {
     const { fail, bus } = harness();
     expect(await fail(connectCards({ from: cid("a"), to: cid("a") }, agentCaller))).toMatchObject({
       _tag: "BadRequestError",
@@ -195,7 +195,7 @@ describe("control/canvas connectCards", () => {
     });
     expect((await fail(connectCards({ from: cid("x"), to: cid("b") }, agentCaller))).message).toBe("card x not found");
     expect((await fail(connectCards({ from: cid("a"), to: cid("y") }, agentCaller))).message).toBe("card y not found");
-    expect((await fail(connectCards({ from: cid("a"), to: cid("b") }, readOnly))).message).toContain(`"write"`);
+    expect((await fail(connectCards({ from: cid("a"), to: cid("b") }, readOnly))).message).toContain(`"edit"`);
     expect(bus.log).toEqual([]);
   });
 
@@ -310,7 +310,7 @@ describe("control/canvas drawCanvas", () => {
     ).toBe("Success");
   });
 
-  it("clears selected ids or everything, and 403s without write", async () => {
+  it("clears selected ids or everything, and 403s without edit", async () => {
     const { run, fail } = harness();
     await run(
       drawCanvas(
@@ -327,7 +327,7 @@ describe("control/canvas drawCanvas", () => {
     expect(some.primitives.map((p) => p.id)).toEqual(["a2"]);
     const all = await run(drawCanvas({ action: "clear" }, agentCaller));
     expect(all.primitives).toEqual([]);
-    expect((await fail(drawCanvas({ action: "clear" }, readOnly))).message).toContain(`"write"`);
+    expect((await fail(drawCanvas({ action: "clear" }, readOnly))).message).toContain(`"edit"`);
   });
 });
 
@@ -812,7 +812,7 @@ describe("control/canvas mutateCanvas", () => {
     expect(out.ink).toEqual([{ ...arrow, x2: 160, y2: 20 }]);
   });
 
-  it("enforces the board caps and the write scope", async () => {
+  it("enforces the board caps and the edit scope", async () => {
     const many = Array.from({ length: 2000 }, (_, i) => rect(`r${i}`, 0, 0, 1, 1));
     const frames = Array.from({ length: 200 }, (_, i) => ({ id: `f${i}`, name: "F", x: 0, y: 0, w: 1, h: 1 }));
     const { run, fail, bus } = harness({ canvasShapes: many, canvasFrames: frames });
@@ -829,7 +829,7 @@ describe("control/canvas mutateCanvas", () => {
       mutateCanvas({ upsertFrames: [{ name: "x", x: 0, y: 0, w: 1, h: 1 }] }, humanCaller),
     );
     expect(tooManyFrames.message).toBe("a board holds at most 200 canvas frames");
-    expect((await fail(mutateCanvas({}, readOnly))).message).toContain(`"write"`);
+    expect((await fail(mutateCanvas({}, readOnly))).message).toContain(`"edit"`);
     expect(bus.log).toHaveLength(1);
   });
 

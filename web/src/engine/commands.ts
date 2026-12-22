@@ -145,7 +145,7 @@ export function boardCommands(ctx: CommandContext): Command[] {
     ...(ctx.frames ?? []).map(
       (f): Command => ({ id: `frame:${f.id}`, group: "Frames", title: f.name || f.id, keywords: `frame excalidraw layer ${f.id}`, hint: "frame", run: () => ctx.run({ kind: "frame", id: f.id }) }),
     ),
-    ...(workspace ? (ctx.boards ?? []) : []).map(
+    ...(workspace ? ctx.boards : []).map(
       (b): Command => ({ id: `board:${b.id}`, group: "Boards", title: b.name, keywords: b.project, hint: b.project, current: b.id === ctx.boardId, run: () => ctx.run({ kind: "board", id: b.id }) }),
     ),
     ...ctx.palettes.map(

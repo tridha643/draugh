@@ -23,11 +23,12 @@ export function parseInline(text: string): Inline[] {
   const out: Inline[] = [];
   let last = 0;
   for (const m of text.matchAll(INLINE_RE)) {
-    const at = m.index ?? 0;
+    const at = m.index;
     if (at > last) out.push({ kind: "text", text: text.slice(last, at) });
     const [, strong, em, em2, code, label, href] = m;
+    const emphasis = em ?? em2;
     if (strong !== undefined) out.push({ kind: "strong", text: strong });
-    else if (em !== undefined || em2 !== undefined) out.push({ kind: "em", text: em ?? em2 ?? "" });
+    else if (emphasis !== undefined) out.push({ kind: "em", text: emphasis });
     else if (code !== undefined) out.push({ kind: "code", text: code });
     else if (label !== undefined && href !== undefined && SAFE_HREF.test(href)) out.push({ kind: "link", text: label, href });
     else out.push({ kind: "text", text: label ?? m[0] });

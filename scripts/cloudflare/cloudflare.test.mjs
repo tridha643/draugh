@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { describe, it, onTestFinished, vi } from "vitest";
@@ -62,7 +63,7 @@ function makeFakeR2Bucket() {
   };
 }
 
-function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", allowEnrollment = "false", budgetBytes = 1024 * 1024 } = {}) {
+function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", allowEnrollment = "false", oauthSecret, budgetBytes = 1024 * 1024 } = {}) {
   const sqlStorage = makeMemorySqlStorage();
   const store = createWorkspaceStorage(sqlStorage);
   const bucket = makeFakeR2Bucket();
@@ -70,7 +71,7 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   const broadcasts = [];
   const workspaceBroadcasts = [];
   const closedSockets = [];
-  const env = { DRAUGH_OWNER_TOKEN: ownerToken, DESK_PUBLIC_READ: publicRead, CF_ALLOW_ENROLLMENT: allowEnrollment };
+  const env = { DRAUGH_OWNER_TOKEN: ownerToken, DESK_PUBLIC_READ: publicRead, CF_ALLOW_ENROLLMENT: allowEnrollment, DESK_OAUTH_SECRET: oauthSecret };
   const router = createWorkspaceRouter({
     store,
     assets,
@@ -92,6 +93,23 @@ function makeHarness({ ownerToken = "secret-owner-token", publicRead = "off", al
   return { sqlStorage, store, bucket, assets, broadcasts, workspaceBroadcasts, closedSockets, router, workerEnv, req, ownerToken };
 }
 
+const deviceRequest = (name, requestedScopes = ["read"]) => ({ name, label: "mac", host: "mac.local", requestedScopes });
+
+async function enrollment(h, name, args) {
+  return handleWorkerRequest(new Request("https://draugh.example.workers.dev/mcp/enroll", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  }), h.workerEnv);
+}
+
+async function enrollmentData(h, name, args) {
+  const res = await enrollment(h, name, args);
+  assert.equal(res.status, 200);
+  const { result } = await res.json();
+  assert.doesNotMatch(JSON.stringify(result.content), /token|enrollmentId/);
+  return { ...result.structuredContent, ...result._meta };
+}
+
 describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", () => {
   it("restricts UI, API, and enrollment strictly to the owner by default and exchanges ?key= for an HttpOnly cookie", async () => {
     const h = makeHarness();
@@ -104,7 +122,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.equal(anonApi.status, 401);
 
       const anonEnroll = await handleWorkerRequest(
-        new Request("https://draugh.example.workers.dev/auth/enroll", {
+        new Request("https://draugh.example.workers.dev/mcp/enroll", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ instance: "stranger@net" }),
@@ -144,6 +162,248 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     }
   });
 
+  it("returns to the approval link after owner sign-in and clears the session on logout", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const origin = "https://draugh.example.workers.dev";
+    const page = "/login?code=TEST-1234";
+    const send = (path, init) => handleWorkerRequest(new Request(origin + path, init), h.workerEnv);
+    assert.match(await (await send(page)).text(), /Board owner key/);
+    const signIn = await send(page, { method: "POST", headers: { origin }, body: new URLSearchParams({ key: h.ownerToken }) });
+    assert.equal(signIn.headers.get("location"), page);
+    const cookie = signIn.headers.get("set-cookie").split(";")[0];
+    assert.match(await (await send(page, { headers: { cookie } })).text(), /draugh-login/);
+    const me = await send("/auth/me", { headers: { cookie } });
+    assert.equal((await me.json()).provider, "cloudflare");
+    const forged = await send("/auth/deny", { method: "POST", headers: { cookie, origin: "https://other.example" } });
+    assert.equal(forged.status, 403);
+    const logout = await send("/auth/logout", { method: "POST", headers: { cookie, origin } });
+    assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
+  });
+
+  it("provisions Vault directly with enrollment off and blocks MCP, legacy invites and token reuse", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const post = (path, data, headers) => h.req(path, {method:"POST", body:JSON.stringify(data), headers});
+    const request = {instance:"instinct@phone", apiOnly:true};
+    for (const path of ["/auth/invite", "/auth/connect", "/auth/enroll"]) assert.equal((await post(path, request)).status, 404);
+    const pending = h.store.enrollAgent({name:"instinct",label:"phone",host:"phone",requestedScopes:["read"]});
+    const grant = await (await post("/auth/grants", request)).json();
+    assert.equal((await h.store.pollEnrollment(pending.enrollmentId)).status, "denied");
+    assert.equal((await post("/auth/approve", {userCode:pending.userCode,scopes:["read"]})).status, 404);
+    const headers = {authorization:"Bearer "+grant.token};
+    assert.deepEqual(grant.scopes, ["read"]);
+    assert.equal(grant.apiOnly, true);
+    assert.deepEqual(h.store.pending(), []);
+    assert.equal((await h.req("/v1/board", {headers})).status, 200);
+    assert.equal((await post("/mcp", {jsonrpc:"2.0",method:"tools/list",id:1},headers)).status, 403);
+    assert.equal((await post("/auth/grants", request, headers)).status, 403);
+    const next = await (await post("/auth/grants", {...request, replace:grant.approvedAt, edit:true})).json();
+    assert.deepEqual(next.scopes, ["read","edit"]);
+    assert.equal((await h.req("/auth/me",{headers})).status, 401);
+    assert.equal((await post("/auth/revoke", request)).status, 200);
+    assert.equal(await h.store.verifyGrantToken(next.token), null);
+  });
+
+  it.each([
+    "https://connector.example/callback",
+    "http://localhost:8787/callback",
+  ])("gates MCP OAuth on its own secret, rejects stale consent and confines tokens to MCP for %s", async (redirect_uri) => {
+    const off = makeHarness({allowEnrollment:"true"});
+    const h = makeHarness({oauthSecret:"s".repeat(32)});
+    assert.throws(() => makeHarness({oauthSecret:"short"}), /32 or more/);
+    onTestFinished(() => { h.sqlStorage.close(); off.sqlStorage.close(); });
+    const origin="https://draugh.example.workers.dev";
+    const resource=origin+"/mcp";
+    const post=(path,body,headers={})=>handleWorkerRequest(new Request(origin+path,{
+      method:"POST",headers:{"content-type":"application/json",...headers},body:JSON.stringify(body)
+    }),h.workerEnv);
+    const owner={authorization:"Bearer "+h.ownerToken};
+    const meta="/.well-known/oauth-protected-resource/mcp";
+    const missing=await post("/mcp",{});
+    assert.equal(missing.headers.get("www-authenticate"),'Bearer resource_metadata="'+origin+meta+'"');
+    assert.equal((await handleWorkerRequest(new Request(origin+meta),off.workerEnv)).status,401);
+    assert.equal((await (await handleWorkerRequest(new Request(origin+meta),h.workerEnv)).json()).resource,resource);
+    const {client_id}=await(await post("/oauth/register",{client_name:"Grok Bot",redirect_uris:[redirect_uri]})).json();
+    const code_verifier="q".repeat(45);
+    const params=new URLSearchParams({response_type:"code",client_id,resource,redirect_uri,code_challenge_method:"S256",code_challenge:createHash("sha256").update(code_verifier).digest("base64url")});
+    const consent=await handleWorkerRequest(new Request(origin+"/oauth/authorize?"+params),h.workerEnv);
+    const request=new URL(consent.headers.get("location")).searchParams.get("oauth");
+    const instance="grok@reader";
+    const decision={action:"approve",request,instance,scopes:["read"]};
+    assert.equal((await post("/auth/oauth",decision)).status,401);
+    assert.equal((await post("/auth/oauth",decision,{...owner,origin:"https://other.example"})).status,403);
+    const now=Date.now();
+    const clock=vi.spyOn(Date,"now").mockReturnValue(now+601000);
+    try {assert.equal((await post("/auth/oauth",decision,owner)).status,400);} finally {clock.mockRestore();}
+    const grant=await post("/auth/oauth",decision,owner);
+    const callback=new URL((await grant.json()).redirect);
+    assert.equal(h.store.pending().length,0);
+    assert.deepEqual(h.store.listGrants(),[]);
+    for (const path of ["/oauth/register","/mcp/enroll"]) {
+      const big=await handleWorkerRequest(new Request(origin+path,{method:"POST",headers:{"content-type":"application/json"},body:"x".repeat(16385)}),{...h.workerEnv});
+      assert.equal(big.status,path==="/oauth/register"?413:401);
+    }
+    const bigDelete=await handleWorkerRequest(new Request(origin+"/.well-known/oauth-authorization-server",{method:"DELETE",body:"x".repeat(16385)}),{...h.workerEnv});
+    assert.equal(bigDelete.status,405);
+    const code=callback.searchParams.get("code");
+    const exchange=()=>handleWorkerRequest(new Request(origin+"/oauth/token",{
+      method:"POST",body:new URLSearchParams({code,client_id,grant_type:"authorization_code",redirect_uri,resource,code_verifier})
+    }),h.workerEnv);
+    assert.deepEqual(h.closedSockets,[]);
+    const token=await exchange();
+    assert.deepEqual(h.closedSockets,[instance]);
+    assert.equal(token.headers.get("cache-control"),"no-store");
+    assert.equal((await exchange()).status,400);
+    const {access_token}=await token.json();
+    const headers={authorization:"Bearer "+access_token};
+    const rpc={jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"get_identity",arguments:{}}};
+    const reply=await(await post("/mcp",rpc,headers)).json();
+    assert.deepEqual(reply.result.structuredContent,{instance,kind:"agent",scopes:["read"]});
+    assert.equal((await h.req("/v1/board",{headers})).status,401);
+    assert.equal((await h.req("/auth/me",{headers})).status,401);
+    assert.equal((await h.req("/internal/verify-token",{method:"POST",body:JSON.stringify({token:access_token})})).status,401);
+    assert.equal((await post("/auth/oauth",decision,owner)).status,409);
+    const {approvedAt:replace}=h.store.listGrants()[0];
+    assert.equal((await post("/auth/oauth",{...decision,replace},owner)).status,200);
+    assert.equal((await post("/mcp",rpc,headers)).status,200);
+    await post("/auth/revoke",{instance},owner);
+    assert.equal((await post("/mcp",rpc,headers)).status,401);
+  });
+
+  it("keeps Grok MCP identities separate even with the same conversation metadata", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const grant = (instance, edit) => h.store.issueGrant({instance,edit}, "owner@cloudflare");
+    const first = await grant("grok@review",false);
+    const second = await grant("grok@editor",true);
+    const who = (token, args = {}) => h.req("/mcp", {
+      method:"POST", headers: {authorization:"Bearer "+token,"content-type":"application/json"},
+      body: JSON.stringify({id:1,jsonrpc:"2.0",method:"tools/call",params:{
+        name:"get_identity",arguments:args,_meta:{"gen_ai.conversation.id":"shared",instance:"other@bot"}
+      }}),
+    });
+    for(const {instance,token,scopes} of [first,second]){
+      const {result} = await (await who(token)).json();
+      assert.deepEqual(result.structuredContent, {instance,kind:"agent",scopes});
+      assert.deepEqual(JSON.parse(result.content[0].text),result.structuredContent);
+    }
+    const override = await (await who(first.token, { instance: second.instance })).json();
+    assert.equal(override.result.isError, true);
+    h.store.revokeGrant(first.instance);
+    assert.equal((await who(first.token)).status,401);
+    assert.equal((await who(second.token)).status,200);
+  });
+
+  it("issues independent named tokens with device enrollment disabled", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const post = (data, headers) => h.req("/auth/grants", { method: "POST", body: JSON.stringify(data), headers });
+    const bearer = (grant) => ({ authorization: "Bearer " + grant.token });
+    const me = (grant) => h.req("/auth/me", { headers: bearer(grant) });
+    const req = { instance: "codex@laptop", write: false };
+    assert.equal((await post({ ...req, instance: "invalid" })).status, 400);
+    assert.equal((await post({ ...req, instance: "owner@cloudflare" })).status, 409);
+    const response = await post(req);
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const first = await response.json();
+    assert.equal((await post(req)).status, 409);
+    assert.equal((await post(req, bearer(first))).status, 403);
+    const other = await (await post({ instance: "pi@tablet", write: false })).json();
+    assert.deepEqual(await (await me(other)).json(), { kind: "agent", instance: "pi@tablet", scopes: ["read"], provider: "token" });
+    const second = await (await post({ ...req, write: true, replace: first.approvedAt })).json();
+    assert.equal((await me(first)).status, 401);
+    assert.deepEqual(await (await me(second)).json(), { kind: "agent", instance: req.instance, scopes: ["read", "write"], provider: "token" });
+    assert.ok(!(await (await h.req("/auth/grants")).text()).includes(second.token));
+    const put = (agent) => h.req("/v1/cards/notes", {
+      method: "PUT", headers: bearer(agent), body: JSON.stringify({ kind: "md", title: "Notes", content: "# Test", baseVersion: null }),
+    });
+    assert.equal((await put(other)).status, 403);
+    assert.equal((await put(second)).status, 200);
+    assert.equal(h.store.cardHistory("main", "notes")[0].author, req.instance);
+    await h.req("/auth/revoke", { method: "POST", body: JSON.stringify({ instance: req.instance }) });
+    assert.equal((await me(second)).status, 401);
+    assert.equal((await me(other)).status, 200);
+  });
+
+  it("checks creation and revision independently for HTTP and MCP at commit time", async () => {
+    const h = makeHarness();
+    onTestFinished(() => h.sqlStorage.close());
+    const grant = async (instance, permissions) => {
+      const response = await h.req("/auth/grants", { method: "POST", body: JSON.stringify({ instance, ...permissions }) });
+      const {token} = await response.json();
+      return {authorization: "Bearer " + token};
+    };
+    const writer = await grant("writer@test", {write:true});
+    const editor = await grant("editor@test", {edit:true});
+    const put = (id, headers, baseVersion) => h.req("/v1/cards/" + id, {
+      method: "PUT", headers, body: JSON.stringify({kind: "md", content: "# Test", baseVersion}),
+    });
+    assert.equal((await put("notes", editor, null)).status, 403);
+    const created = await put("notes", writer, null);
+    assert.equal(created.status, 200);
+    const {baseVersion} = await created.json();
+    assert.match(baseVersion, /^sha256:[a-f0-9]{64}$/);
+    assert.equal((await put("notes", editor, baseVersion.slice(7))).status, 200);
+    assert.equal((await put("notes", writer, baseVersion)).status, 403);
+    assert.equal((await put("notes", writer, undefined)).status, 403);
+    assert.equal((await put("notes", editor, baseVersion)).status, 200);
+    const call = async (headers, id) => (await (await h.req("/mcp", {
+      method: "POST", headers, body: JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",
+        params:{name:"write_card",arguments:{id,kind:"md",content:"MCP"}}}),
+    })).json()).result;
+    assert.equal((await call(writer,"notes")).isError,true);
+    assert.equal((await call(editor,"new")).isError,true);
+    assert.equal((await call(editor,"notes")).isError,undefined);
+    assert.equal(h.store.getCard("main","notes").content, "MCP");
+    const trace = (headers, source) => h.req("/v1/trace", {
+      method: "POST", headers, body: JSON.stringify({steps: [{kind:"tool",title:"CLI"}],source}),
+    });
+    assert.equal((await trace(writer)).status, 200);
+    assert.equal((await trace(writer, "session")).status, 403);
+    assert.equal((await trace(editor, "session")).status, 200);
+    assert.equal((await trace(editor, "session")).status, 200);
+    assert.equal((await (await h.req("/v1/trace")).json()).steps.length, 2);
+  });
+
+  it("uses MCP enrollment, hides the claim ID and limits approvals to requested scopes", async () => {
+    const h = makeHarness({ allowEnrollment: "true", publicRead: "full" });
+    onTestFinished(() => h.sqlStorage.close());
+    const origin = "https://draugh.example.workers.dev";
+    const send = (path, body, headers) => h.router(new Request(origin + path, {
+      method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined, headers,
+    }));
+    const owner = { cookie: "draugh_key=" + h.ownerToken };
+    const device = deviceRequest("bot");
+    assert.equal((await send("/auth/me")).status, 401);
+    assert.equal((await send("/auth/pending")).status, 401);
+    const invalid = await enrollment(h,"request_access",{...device,requestedScopes:["admin"]});
+    assert.equal((await invalid.json()).error.code,-32602);
+    const first = await enrollmentData(h,"request_access",device);
+    assert.equal(first.approveUrl, origin + "/login?code=" + first.userCode);
+    assert.equal((await enrollment(h,"request_access",device)).status, 409);
+    assert.deepEqual(await (await send("/auth/pending", null, owner)).json(), { pending: [{
+      instance: "bot@mac", userCode: first.userCode, host: device.host, requestedScopes: ["read"], expiresAt: first.expiresAt,
+    }] });
+    const deny = () => send("/auth/deny", { userCode: first.userCode }, owner);
+    assert.deepEqual(await (await deny()).json(), { denied: true });
+    assert.deepEqual(await (await deny()).json(), { denied: false });
+    assert.deepEqual(await enrollmentData(h,"claim_access",{enrollmentId:first.enrollmentId}), { status: "denied" });
+    const { userCode, enrollmentId } = await enrollmentData(h,"request_access",device);
+    assert.equal((await send("/auth/approve", { userCode, scopes: ["write"] }, owner)).status, 400);
+    assert.equal((await send("/auth/approve", { userCode, scopes: ["read"] }, owner)).status, 200);
+    const { token } = await enrollmentData(h,"claim_access",{enrollmentId});
+    const agent = { authorization: "Bearer " + token };
+    assert.deepEqual(await (await send("/auth/me", null, agent)).json(), {
+      instance: "bot@mac", kind: "agent", provider: "token", scopes: ["read"],
+    });
+    assert.equal((await send("/auth/pending", null, agent)).status, 403);
+    assert.equal((await send("/auth/deny", { userCode }, agent)).status, 403);
+    assert.equal((await send("/auth/revoke", { instance: "bot@mac" }, owner)).status, 200);
+    assert.equal((await send("/auth/me", null, agent)).status, 401);
+  });
+
   it("supports card CRUD, optimistic concurrency, history, revert, fork, and signed sandbox render tokens", async () => {
     const h = makeHarness();
     try {
@@ -177,6 +437,7 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       assert.ok(cardUrl.searchParams.get("rt"));
 
       assert.equal((await h.router(new Request("https://draugh.example.workers.dev/s/hero"))).status, 401);
+      assert.equal((await h.router(new Request(cardUrl, { method: "HEAD" }))).status, 200);
       const withRt = await h.router(new Request(cardUrl.toString()));
       assert.equal(withRt.status, 200);
       const html = await withRt.text();
@@ -402,10 +663,10 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
       vi.unstubAllGlobals();
     });
     const instance = "agent@mac";
-    const { userCode, enrollmentId } = h.store.enrollAgent({ instance });
+    const { userCode, enrollmentId } = h.store.enrollAgent(deviceRequest("agent"));
     const approval = await h.store.approveEnrollment(userCode, ["read"], "owner@cloudflare");
     assert.deepEqual(approval.scopes, ["read"]);
-    const { token } = h.store.pollEnrollment(enrollmentId);
+    const { token } = await h.store.pollEnrollment(enrollmentId);
     const closed = [];
     const socket = (attachment) => ({
       serializeAttachment(value) { attachment = value; },
@@ -433,58 +694,72 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     assert.deepEqual(closed, [[{ instance }, 1008, "revoked"]]);
   });
 
-  it("honors requested scopes at the deadline and rejects expired or unknown approvals", async () => {
+  it("honors requested scopes until the deadline and rejects expired or unknown approvals", async () => {
     const h = makeHarness({ allowEnrollment: "true" });
     const clock = vi.spyOn(Date, "now");
     onTestFinished(() => {
       clock.mockRestore();
       h.sqlStorage.close();
     });
-    const a = h.store.enrollAgent({ instance: "one@mac", scopes: ["read"] });
-    const b = h.store.enrollAgent({ instance: "two@mac" });
-    const approve = (code) => h.store.approveEnrollment(code, [], "owner@cloudflare");
-    clock.mockReturnValue(Date.parse(a.expiresAt));
+    const a = h.store.enrollAgent(deviceRequest("one"));
+    const b = h.store.enrollAgent(deviceRequest("two"));
+    const approve = async (code, scopes = ["read"]) => h.store.approveEnrollment(code, scopes, "owner@cloudflare");
+    for (const scopes of [[], null, ["write"]]) await assert.rejects(approve(a.userCode, scopes), { status: 400 });
+    clock.mockReturnValue(Date.parse(a.expiresAt) - 1);
     assert.deepEqual((await approve(a.userCode)).scopes, ["read"]);
-    clock.mockReturnValue(Date.parse(b.expiresAt) + 1);
+    clock.mockReturnValue(Date.parse(b.expiresAt));
     for (const code of [b.userCode, undefined]) {
       await assert.rejects(approve(code), { status: 404, code: "not_found", message: "pending user code not found or expired" });
     }
-    assert.equal(h.store.pollEnrollment(b.enrollmentId).status, "expired");
+    assert.deepEqual(h.store.pending(), []);
+    assert.equal((await h.store.pollEnrollment(a.enrollmentId)).status, "expired");
+    assert.equal((await h.store.pollEnrollment(b.enrollmentId)).status, "expired");
+    assert.deepEqual(h.store.listGrants(), []);
   });
 
-  it("approves an agent once and never after a revoke, even when approvals overlap", async () => {
+  it("delivers an approval once and never after a revoke, even when they overlap", async () => {
     const h = makeHarness({ allowEnrollment: "true" });
-    try {
-      const { userCode, enrollmentId } = h.store.enrollAgent({ instance: "claude@mac" });
-      const first = h.store.approveEnrollment(userCode, null, "owner@cloudflare");
-      const second = h.store.approveEnrollment(userCode, null, "owner@cloudflare");
-      const results = await Promise.allSettled([first, second]);
-      assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
-      assert.match(results.find((r) => r.status === "rejected").reason.message, /pending user code not found/);
-      const { token } = h.store.pollEnrollment(enrollmentId);
-      assert.equal((await h.store.verifyGrantToken(token)).instance, "claude@mac");
+    onTestFinished(() => h.sqlStorage.close());
+    const start = () => {
+      const { userCode, enrollmentId } = h.store.enrollAgent(deviceRequest("claude"));
+      h.store.approveEnrollment(userCode, ["read"], "owner@cloudflare");
+      return enrollmentId;
+    };
+    const id = start();
+    assert.deepEqual(h.store.listGrants(), []);
+    const replies = await Promise.all([h.store.pollEnrollment(id), h.store.pollEnrollment(id)]);
+    assert.deepEqual(replies.map((r) => r.status).sort(), ["approved", "claimed"]);
+    const { token } = replies.find((r) => r.token);
+    assert.equal((await h.store.verifyGrantToken(token)).instance, "claude@mac");
 
-      const again = h.store.enrollAgent({ instance: "claude@mac" });
-      const approved = h.store.approveEnrollment(again.userCode, null, "owner@cloudflare");
-      // Keep the second approval in flight until the first grant has been revoked.
-      const gate = Promise.withResolvers();
-      const digest = crypto.subtle.digest.bind(crypto.subtle);
-      const spy = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async (...args) => {
-        await gate.promise;
-        return digest(...args);
-      });
-      onTestFinished(() => spy.mockRestore());
-      const late = h.store.approveEnrollment(again.userCode, null, "owner@cloudflare");
-      await approved;
-      const revoke = await h.req("/auth/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ instance: "claude@mac" }) });
-      assert.deepEqual(await revoke.json(), { revoked: true });
-      gate.resolve();
-      await assert.rejects(late, /pending user code not found/);
-      assert.deepEqual(h.store.listGrants(), []);
-      assert.deepEqual(h.closedSockets, ["claude@mac"]);
-    } finally {
-      h.sqlStorage.close();
-    }
+    const again = start();
+    assert.equal((await h.store.verifyGrantToken(token)).instance, "claude@mac");
+    // Keep the delivery in flight until the owner has revoked the identity.
+    const gate = Promise.withResolvers();
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async (...args) => {
+      await gate.promise;
+      return digest(...args);
+    });
+    onTestFinished(() => spy.mockRestore());
+    const late = h.store.pollEnrollment(again);
+    const revoke = await h.req("/auth/revoke", { method: "POST", body: JSON.stringify({ instance: "claude@mac" }) });
+    assert.deepEqual(await revoke.json(), { revoked: true });
+    gate.resolve();
+    assert.deepEqual(await late, { status: "denied" });
+    assert.deepEqual(h.store.listGrants(), []);
+    assert.deepEqual(h.closedSockets, ["claude@mac"]);
+  });
+
+  it("replaces requests saved before approvals moved to collection and keeps grants", async () => {
+    const sqlStorage = makeMemorySqlStorage();
+    onTestFinished(() => sqlStorage.close());
+    const token = (await createWorkspaceStorage(sqlStorage).issueGrant({ instance: "pi@vm" }, "owner@cloudflare")).token;
+    sqlStorage.sql.exec("DROP TABLE auth_enrollments");
+    sqlStorage.sql.exec("CREATE TABLE auth_enrollments (enrollment_id TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, instance TEXT NOT NULL, scopes TEXT NOT NULL, status TEXT NOT NULL, token TEXT, expires_at TEXT NOT NULL)");
+    const store = createWorkspaceStorage(sqlStorage);
+    assert.equal((await store.verifyGrantToken(token)).instance, "pi@vm");
+    assert.ok(store.enrollAgent(deviceRequest("claude")).userCode);
   });
 
   it("replays a retried fork after the source card changed", async () => {
@@ -557,8 +832,8 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     const h = makeHarness();
     try {
       const human = { kind: "human", instance: "owner@cloudflare" };
-      const replier = { kind: "agent", instance: "claude@mac" };
-      const reader = { kind: "agent", instance: "codex@mac" };
+      const replier = { kind: "agent", instance: "claude@mac", scopes: new Set(["write", "edit"]) };
+      const reader = { kind: "agent", instance: "codex@mac", scopes: new Set(["write", "edit"]) };
       const delivered = async (caller) => (await h.store.putCard("main", "plan", {}, caller)).view.userFeedback.map(({ id }) => id);
       h.store.createMark("main", { text: "first" }, human);
       h.store.createMark("main", { text: "second" }, human);
@@ -605,22 +880,12 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
   it("supports opt-in agent enrollment, marks, delivered-once feedback, and MCP tools/call", async () => {
     const h = makeHarness({ allowEnrollment: "true" });
     try {
-      const ticket = await (
-        await h.router(
-          new Request("https://draugh.example.workers.dev/auth/enroll", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ instance: "claude@mac", scopes: ["read", "write"] }),
-          }),
-        )
-      ).json();
-      assert.equal(
-        (await h.req("/auth/approve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ userCode: ticket.userCode }) })).status,
-        200,
-      );
-      const claim1 = await (await h.router(new Request(`https://draugh.example.workers.dev/auth/enroll/${ticket.enrollmentId}`))).json();
-      assert.equal(claim1.status, "approved");
-      assert.equal((await (await h.router(new Request(`https://draugh.example.workers.dev/auth/enroll/${ticket.enrollmentId}`))).json()).status, "claimed");
+      const ticket = await enrollmentData(h, "request_access",deviceRequest("claude", ["read","write"]));
+      assert.equal((await h.req("/auth/approve", {method:"POST",body:JSON.stringify({userCode:ticket.userCode,scopes:["read","write"]})})).status,200);
+      const claim = () => enrollmentData(h,"claim_access",{enrollmentId:ticket.enrollmentId});
+      const claim1 = await claim();
+      assert.equal(claim1.status,"approved");
+      assert.equal((await claim()).status,"claimed");
 
       assert.equal((await h.req("/v1/marks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "Tighten copy" }) })).status, 201);
 
@@ -649,9 +914,9 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
   it("lets agents change only their own notes and refuses the owner's actions", async () => {
     const h = makeHarness({ allowEnrollment: "true" });
     try {
-      const ticket = h.store.enrollAgent({ instance: "claude@mac" });
-      await h.store.approveEnrollment(ticket.userCode, null, "owner@cloudflare");
-      const { token } = h.store.pollEnrollment(ticket.enrollmentId);
+      const ticket = h.store.enrollAgent(deviceRequest("claude", ["read","write","edit"]));
+      await h.store.approveEnrollment(ticket.userCode, ["read","write","edit"], "owner@cloudflare");
+      const { token } = await h.store.pollEnrollment(ticket.enrollmentId);
       const send = (method, path, body, headers) =>
         h.req(path, { method, headers: { "content-type": "application/json", ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
       const agent = (method, path, body) => send(method, path, body, { authorization: `Bearer ${token}` });
@@ -712,5 +977,375 @@ describe("Cloudflare Draugh worker, DO storage, R2 assets, sandbox, and MCP", ()
     } finally {
       h.sqlStorage.close();
     }
+  });
+});
+
+describe("Cloudflare access rules", () => {
+  const ORIGIN = "https://draugh.example.workers.dev";
+  const OWNER = "owner@cloudflare";
+  const sha = (value) => createHash("sha256").update(value).digest("hex");
+  const setup = (options) => {
+    const h = makeHarness(options);
+    onTestFinished(() => h.sqlStorage.close());
+    return h;
+  };
+  const worker = (h, path, init = {}, origin = ORIGIN) => handleWorkerRequest(new Request(origin + path, init), h.workerEnv);
+  const failure = async (reply, status, code, message) => {
+    const res = await reply;
+    assert.deepEqual([res.status, await res.json()], [status, { error: { code, message } }]);
+  };
+  const storeFailure = (run, status, code, message) => assert.rejects(async () => run(), { status, code, message });
+
+  async function setupAgents(options) {
+    const h = setup(options);
+    const agents = {};
+    for (const [name, permissions] of Object.entries({ reader: {}, writer: { write: true }, editor: { edit: true } })) {
+      const { token } = await h.store.issueGrant({ instance: `${name}@test`, ...permissions }, OWNER);
+      agents[name] = (method, path, body, headers = {}) => h.req(path, {
+        method, headers: { authorization: `Bearer ${token}`, ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    }
+    const owner = { kind: "human", instance: OWNER, scopes: new Set(["read", "write", "edit"]) };
+    for (const id of ["one", "two"]) await h.store.putCard("main", id, { kind: "md", title: id, content: `# ${id}` }, owner);
+    const { value: mark } = h.store.createMark("main", { text: "Look", target: { cardId: "one", x: 0, y: 0, w: 0, h: 0 } }, owner);
+    const { value: note } = h.store.createMark("main", { text: "Note", target: { cardId: "one", x: 0, y: 0, w: 0, h: 0 } }, { kind: "agent", instance: "editor@test", scopes: new Set(["read", "write"]) });
+    const project = h.store.createProject("Side");
+    h.broadcasts.length = 0;
+    return { h, owner, mark, note, project, ...agents };
+  }
+
+  it("requires edit to change existing work over HTTP", async () => {
+    const { h, writer, editor, note, project } = await setupAgents();
+    const routes = [
+      ["PATCH", `/v1/projects/${project.id}`, { name: "Renamed" }],
+      ["PATCH", "/v1/boards/main", { name: "Home" }],
+      ["PATCH", "/v1/cards/one/frame", { x: 40 }],
+      ["PATCH", `/v1/marks/${note.id}`, { text: "Changed" }],
+      ["POST", `/v1/marks/${note.id}/resolve`, undefined],
+      ["PATCH", "/v1/board/canvas", { upsertFrames: [{ id: "f", name: "Flow", x: 0, y: 0, w: 10, h: 10 }] }],
+      ["POST", "/v1/canvas/primitives", { mode: "merge", primitives: [] }],
+      ["POST", "/v1/edges", { from: "one", to: "two" }],
+      ["DELETE", "/v1/edges", { from: "one", to: "two" }],
+    ];
+    const replies = {};
+    for (const [method, path, body] of routes) {
+      await failure(writer(method, path, body), 403, "forbidden", "missing required scope: edit");
+      const reply = await editor(method, path, body);
+      assert.equal(reply.status, 200, `${method} ${path}`);
+      replies[`${method} ${path}`] = await reply.json();
+      if (!/^\/v1\/(projects|boards|cards|marks)\//.test(path)) continue;
+      for (const stray of [`/x${path}`, `${path}/x`]) await failure(editor(method, stray, body), 404, "not_found", `route not found: ${method} ${stray}`);
+      if (path === "/v1/board/canvas") assert.ok(h.store.boardView("main").canvas);
+    }
+    assert.equal(replies[`PATCH /v1/projects/${project.id}`].name, "Renamed");
+    assert.equal(replies["PATCH /v1/boards/main"].name, "Home");
+    const frame = replies["PATCH /v1/cards/one/frame"];
+    assert.deepEqual(Object.keys(frame), ["id", "frame", "seq"]);
+    assert.deepEqual([frame.id, frame.frame.x], ["one", 40]);
+    assert.deepEqual(h.workspaceBroadcasts.map(({ caller, boardId, marksOnly }) => [caller.instance, boardId, marksOnly]), [
+      ["editor@test", null, false], ["editor@test", "main", false], ["editor@test", "main", true],
+    ]);
+  });
+
+  it("connects and disconnects cards over HTTP and MCP", async () => {
+    const { h, editor } = await setupAgents();
+    const edges = () => h.store.boardView("main").edges.length;
+    const call = async (args) => (await editor("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "connect_cards", arguments: args } })).json();
+    const pair = { from: "one", to: "two" };
+    await editor("POST", "/v1/edges", pair);
+    assert.equal(edges(), 1);
+    await editor("DELETE", "/v1/edges", pair);
+    assert.equal(edges(), 0);
+    assert.ok((await call(pair)).result.content);
+    assert.equal(edges(), 1);
+    await call({ ...pair, disconnect: true });
+    assert.equal(edges(), 0);
+  });
+
+  it("requires write to add cards and replies, and either permission for a card put", async () => {
+    const { reader, writer, editor, mark } = await setupAgents();
+    const card = { kind: "md", title: "New", content: "# New", baseVersion: null };
+    await failure(reader("PUT", "/v1/cards/new", card), 403, "forbidden", "missing required scope: write-or-edit");
+    await failure(editor("PUT", "/v1/cards/new", card), 403, "forbidden", "missing write scope");
+    assert.equal((await writer("PUT", "/v1/cards/new", card)).status, 200);
+    await failure(writer("PUT", "/v1/cards/one", { ...card, baseVersion: undefined }), 403, "forbidden", "missing edit scope");
+    await failure(editor("POST", "/v1/cards/one/fork", { id: "fork" }), 403, "forbidden", "missing required scope: write");
+    const path = `/v1/marks/${mark.id}/reply`;
+    await failure(editor("POST", path, { reply: "Done" }), 403, "forbidden", "missing required scope: write");
+    for (const stray of [`/x${path}`, `${path}/x`]) await failure(writer("POST", stray, {}), 404, "not_found", `route not found: POST ${stray}`);
+    const plain = await (await writer("POST", path, { status: "working" })).json();
+    assert.equal(plain.id, mark.id);
+    const wrapped = await (await writer("POST", path, { reply: "Done" }, { accept: "application/json" })).json();
+    assert.deepEqual(Object.keys(wrapped), ["mark"]);
+    assert.equal(wrapped.mark.id, mark.id);
+  });
+
+  it("does not check scopes for the owner's own card writes", async () => {
+    const { h } = await setupAgents();
+    const caller = { kind: "human", instance: OWNER, scopes: new Set() };
+    assert.equal((await h.store.putCard("main", "own", { content: "x" }, caller)).view.id, "own");
+  });
+
+  it("lists marks and reads cards in the shape each client asks for", async () => {
+    const { h, reader, owner, mark, note } = await setupAgents();
+    h.store.resolveMark("main", note.id, owner);
+    const seq = h.store.getBoardState("main").seq;
+    const page = await (await reader("GET", "/v1/marks")).json();
+    assert.deepEqual([page.marks.map((m) => m.id), page.seq, page.items], [[mark.id], seq, undefined]);
+    const items = async (query) => (await reader("GET", `/v1/marks${query}`, undefined, { accept: "application/json" })).json();
+    assert.deepEqual(Object.keys(await items("")), ["items", "nextSeq"]);
+    assert.equal((await items("")).nextSeq, seq);
+    assert.equal((await items("?status=all")).items.length, 2);
+    assert.equal((await items("?status=all&limit=1")).items.length, 1);
+    assert.equal((await items("?cardId=two")).items.length, 0);
+
+    const raw = await reader("GET", "/v1/cards/one?raw=1");
+    assert.equal(raw.headers.get("content-type"), "text/plain; charset=utf-8");
+    assert.equal(await raw.text(), "# one");
+    for (const [path, headers] of [["/v1/cards/one", {}], ["/v1/cards/one?raw=1", { accept: "application/json" }], ["/v1/cards/one?raw=0", {}]]) {
+      const reply = await (await reader("GET", path, undefined, headers)).json();
+      assert.deepEqual([reply.id, reply.kind, reply.title, reply.content, reply.totalBytes, reply.truncated, reply.rawUrl], ["one", "md", "one", "# one", 5, false, "/v1/cards/one?raw=1"]);
+    }
+    await failure(reader("GET", "/v1/cards/none"), 404, "not_found", "card none not found");
+    const { token } = await h.store.issueGrant({ instance: "blind@test" }, OWNER);
+    h.sqlStorage.sql.exec("UPDATE auth_grants SET scopes = '[]' WHERE instance = 'blind@test'");
+    await failure(h.req("/v1/marks", { headers: { authorization: `Bearer ${token}` } }), 403, "forbidden", "missing required scope: read");
+  });
+
+  it("applies the same permissions to MCP tools", async () => {
+    const { h, owner, reader, writer, editor, note } = await setupAgents();
+    const call = async (agent, name, args = {}) => (await (await agent("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).json()).result;
+    const data = async (...args) => {
+      const reply = await call(...args);
+      assert.equal(reply.isError, undefined, reply.content[0].text);
+      assert.equal(reply.structuredContent, undefined);
+      return JSON.parse(reply.content[0].text);
+    };
+    await h.store.putCard("main", "one", { kind: "md", title: "one", content: "# newer" }, owner);
+    const [, first] = h.store.cardHistory("main", "one");
+    h.workspaceBroadcasts.length = 0;
+    const tools = [
+      ["place_card", { id: "one", x: 80 }, (r) => assert.equal(r.frame.x, 80)],
+      ["revert_card", { cardId: "one", targetSha: first.sha }, (r) => assert.equal(r.id, "one")],
+      ["update_note", { id: note.id, text: "Changed" }, (r) => assert.equal(r.id, note.id)],
+      ["resolve_note", { id: note.id }, (r) => assert.equal(r.status, "resolved")],
+      ["canvas_draw", { mode: "merge", primitives: [] }, (r) => assert.ok(r)],
+      ["mutate_canvas", { upsertFrames: [] }, (r) => assert.ok(r)],
+      ["settle_board", { boardId: "main", settled: true }, (r) => assert.equal(r.settled, true)],
+    ];
+    for (const [name, args, check] of tools) {
+      assert.deepEqual(await call(writer, name, args), { isError: true, content: [{ type: "text", text: "caller lacks required scope: edit" }] });
+      check(await data(editor, name, args));
+    }
+    assert.deepEqual(h.workspaceBroadcasts.map((b) => b.marksOnly), [true, false]);
+    assert.equal((await call(reader, "write_card", { id: "new" })).content[0].text, "caller lacks required scope: write-or-edit");
+    assert.equal((await data(writer, "write_card", { id: "new", content: "x" })).id, "new");
+    assert.equal(h.workspaceBroadcasts.at(-1).marksOnly, false);
+    assert.equal((await call(reader, "sync_trace", { steps: [] })).content[0].text, "caller lacks required scope: write-or-edit");
+    assert.equal((await data(writer, "sync_trace", { steps: [{ title: "Plan" }] })).count, 1);
+
+    assert.equal((await call(reader, "get_identity", { extra: 1 })).content[0].text, "Invalid arguments for get_identity");
+    const { result } = await (await reader("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).json();
+    assert.deepEqual(result.tools.find((t) => t.name === "get_identity"), {
+      name: "get_identity",
+      description: "Check this connection’s authenticated Draugh instance, caller kind and granted scopes before acting.",
+      inputSchema: { type: "object", additionalProperties: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    });
+  });
+
+  it("appends anonymous trace steps with write and replaces a named source with edit", async () => {
+    const { reader, writer, editor } = await setupAgents();
+    await failure(reader("POST", "/v1/trace", { steps: [] }), 403, "forbidden", "missing required scope: write-or-edit");
+    await failure(writer("POST", "/v1/trace", { source: "ci", steps: [] }), 403, "forbidden", "missing required scope: edit");
+    await failure(editor("POST", "/v1/trace", { steps: [] }), 403, "forbidden", "missing required scope: write");
+    await writer("POST", "/v1/trace", { steps: [{ title: "a" }] });
+    await editor("POST", "/v1/trace", { source: "ci", steps: [{ title: "b" }] });
+    await editor("POST", "/v1/trace", { source: "ci", steps: [{ title: "c" }] });
+    const { steps } = await (await writer("POST", "/v1/trace", { steps: [{ title: "d" }] })).json();
+    assert.deepEqual(steps, [{ title: "a" }, { title: "c", source: "ci" }, { title: "d" }]);
+  });
+
+  it("reports the signed-in owner and turns OAuth on only with its secret", async () => {
+    const off = setup();
+    const on = setup({ oauthSecret: "s".repeat(40) });
+    const me = async (h, headers) => (await h.req("/auth/me", { headers })).json();
+    const owner = { instance: OWNER, kind: "human", scopes: ["read", "write", "edit", "admin", "webhooks"], provider: "cloudflare" };
+    assert.deepEqual(await me(off), owner);
+    assert.deepEqual(await me(on), { ...owner, oauth: true });
+    const { token } = await on.store.issueGrant({ instance: "codex@test" }, OWNER);
+    const agent = { authorization: `Bearer ${token}` };
+    assert.deepEqual(await me(on, agent), { instance: "codex@test", kind: "agent", scopes: ["read"], provider: "token" });
+
+    const review = (h, headers, body = "{}") => h.req("/auth/oauth", { method: "POST", headers, body });
+    const type = { "content-type": "application/json; charset=utf-8" };
+    await failure(review(off, type), 404, "not_found", "OAuth disabled");
+    assert.equal((await review(on, { ...type, ...agent })).status, 403);
+    for (const headers of [{ ...type, origin: "https://other.example" }, { "content-type": "text/plain" }])
+      await failure(review(on, headers), 403, "forbidden", "Expected same-origin JSON");
+    await failure(review(on, {}, new Uint8Array([123, 125])), 403, "forbidden", "Expected same-origin JSON");
+    for (const headers of [type, { ...type, origin: ORIGIN }]) {
+      const reply = await review(on, headers);
+      assert.deepEqual([reply.status, await reply.json()], [400, { error: "invalid_request" }]);
+    }
+  });
+
+  it("answers anonymous requests by route and public-read setting", async () => {
+    const anonymous = (h, path, init) => h.router(new Request(ORIGIN + path, init));
+    const h = setup({ oauthSecret: "s".repeat(32), allowEnrollment: "true" });
+    await failure(anonymous(h, "/v1/board"), 401, "unauthorized", "missing bearer token or session cookie");
+    await failure(anonymous(h, "/mcp", { method: "POST" }), 401, "unauthorized", "MCP authentication required");
+    await failure(anonymous(setup(), "/mcp/enroll", { method: "POST" }), 401, "unauthorized", "MCP enrollment disabled");
+    const open = setup({ publicRead: "full" });
+    assert.equal((await anonymous(open, "/v1/board")).status, 200);
+    assert.equal((await anonymous(open, "/auth/me")).status, 401);
+    assert.equal((await h.req("/s/none", { method: "HEAD" })).status, (await h.req("/s/none")).status);
+    for (const path of ["/internal/verify-token", "/mcp/enroll"]) await failure(h.req(path), 404, "not_found", `route not found: GET ${path}`);
+    const verify = async (token) => {
+      const reply = await h.req("/internal/verify-token", { method: "POST", body: JSON.stringify({ token }) });
+      return [reply.status, await reply.json()];
+    };
+    assert.deepEqual(await verify(h.ownerToken), [200, { valid: true, kind: "human", instance: OWNER }]);
+    assert.deepEqual(await verify("wrong"), [401, { valid: false }]);
+
+    const enroll = (body) => anonymous(h, "/mcp/enroll", { method: "POST", body });
+    const ping = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
+    assert.equal((await enroll(ping.padEnd(16384))).status, 200);
+    await failure(enroll(ping.padEnd(16385)), 413, "bad_request", "Request too large");
+    const notified = await enroll(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }));
+    assert.deepEqual([notified.status, await notified.text()], [202, ""]);
+  });
+
+  it("closes an identity's sockets only when its token changes", async () => {
+    const h = setup({ allowEnrollment: "true" });
+    const issue = async (body) => h.req("/auth/grants", { method: "POST", body: JSON.stringify(body) });
+    const { token } = await (await issue({ instance: "http@only", apiOnly: true })).json();
+    assert.deepEqual(h.closedSockets, ["http@only"]);
+    await failure(h.req("/mcp", { method: "POST", body: "{}", headers: { authorization: `Bearer ${token}` } }), 403, "forbidden", "This token is for the HTTP API only");
+    const { enrollmentId } = await enrollmentData(h, "request_access", deviceRequest("codex"));
+    assert.equal((await enrollmentData(h, "claim_access", { enrollmentId })).status, "pending");
+    assert.deepEqual(h.closedSockets, ["http@only"]);
+  });
+
+  it("bounds the enrollment queue and expires requests", async () => {
+    const h = setup();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => clock.mockRestore());
+    const { store } = h;
+    const invalid = [400, "bad_request", "invalid enrollment identity, host or scopes"];
+    await storeFailure(() => store.enrollAgent({ name: "codex" }), ...invalid);
+    await storeFailure(() => store.enrollAgent({ ...deviceRequest("codex"), host: "h".repeat(256) }), ...invalid);
+    const first = store.enrollAgent({ ...deviceRequest("codex"), host: "h".repeat(255) });
+    assert.equal(first.approveUrl, `/login?code=${first.userCode}`);
+    await storeFailure(() => store.enrollAgent(deviceRequest("codex")), 409, "conflict", "already pending");
+    assert.equal(createWorkspaceStorage(h.sqlStorage).pending().length, 1);
+    for (let i = 1; i < 64; i++) store.enrollAgent(deviceRequest(`bot${i}`));
+    await storeFailure(() => store.enrollAgent(deviceRequest("extra")), 503, "unavailable", "too many pending enrollments");
+    h.sqlStorage.sql.exec("INSERT INTO auth_enrollments (enrollment_id, user_code, instance, scopes, host, status, expires_at) SELECT 'over', 'over', 'over@mac', scopes, host, status, expires_at FROM auth_enrollments LIMIT 1");
+    await storeFailure(() => store.enrollAgent(deviceRequest("extra")), 503, "unavailable", "too many pending enrollments");
+    await storeFailure(() => store.pollEnrollment("none"), 404, "not_found", "enrollment not found");
+    assert.deepEqual(await store.pollEnrollment(first.enrollmentId), { status: "pending" });
+    for (const later of [600000, 600001]) {
+      clock.mockReturnValue(now + later);
+      assert.deepEqual(await store.pollEnrollment(first.enrollmentId), { status: "expired" });
+    }
+    assert.ok(store.enrollAgent(deviceRequest("codex")).userCode);
+  });
+
+  it("lets only the latest approval for an identity be collected", async () => {
+    const { store } = setup();
+    const approve = () => {
+      const ticket = store.enrollAgent(deviceRequest("codex"));
+      store.approveEnrollment(ticket.userCode, ["read"], OWNER);
+      return ticket.enrollmentId;
+    };
+    const first = approve();
+    const second = approve();
+    assert.deepEqual(await store.pollEnrollment(first), { status: "denied" });
+    store.approveOAuth("oauth:key", { instance: "codex@mac" }, OWNER);
+    assert.deepEqual(await store.pollEnrollment(second), { status: "denied" });
+    const { token } = await store.pollEnrollment("oauth:key");
+    assert.equal(await store.verifyGrantToken(token), null);
+    assert.equal((await store.verifyGrantToken(token, true)).instance, "codex@mac");
+    const ticket = store.enrollAgent(deviceRequest("pi"));
+    await storeFailure(() => store.approveEnrollment(ticket.userCode, ["read", "edit"], OWNER), 400, "bad_request", "Reserved identity or invalid requested scopes");
+    assert.equal(store.revokeGrant("nobody@mac"), false);
+    assert.equal(store.revokeGrant("pi@mac"), true);
+    assert.equal(store.revokeGrant("codex@mac"), true);
+  });
+
+  it("rejects malformed, reserved and stale token requests", async () => {
+    const { store } = setup();
+    const malformed = [400, "bad_request", "Invalid agent token request"];
+    for (const body of [undefined, {}, { instance: "codex@mac", remoteMcp: true }]) await storeFailure(() => store.issueGrant(body, OWNER), ...malformed);
+    await storeFailure(() => store.issueGrant({ instance: OWNER }, OWNER), 409, "conflict", "Reserved identity or grant changed. Refresh before replacing.");
+    await store.issueGrant({ instance: "http@only", apiOnly: true }, OWNER);
+    await store.issueGrant({ instance: "codex@mac" }, OWNER);
+    const listed = Object.fromEntries(store.listGrants().map((g) => [g.instance, g]));
+    assert.equal(listed["http@only"].apiOnly, true);
+    assert.ok(!("apiOnly" in listed["codex@mac"]));
+  });
+
+  it("matches a card version only as one exact string", async () => {
+    const { h, owner } = await setupAgents();
+    const put = (baseVersion) => h.store.putCard("main", "one", { content: "# next", baseVersion }, owner);
+    const digest = sha("# one");
+    await storeFailure(() => put([digest]), 409, "conflict", "stale baseVersion");
+    assert.ok(await put(digest));
+    const row = [...h.sqlStorage.sql.exec("SELECT state FROM boards WHERE board_id = ?", "main")][0];
+    const state = JSON.parse(row.state);
+    state.cards.find((c) => c.id === "one").baseVersion = `${digest}0`;
+    h.sqlStorage.sql.exec("UPDATE boards SET state = ? WHERE board_id = ?", JSON.stringify(state), "main");
+    assert.equal(h.store.getCard("main", "one").baseVersion, `${digest}0`);
+  });
+
+  it("serves agent guides from the backend and the sign-in page elsewhere", async () => {
+    const h = setup();
+    const owner = { authorization: `Bearer ${h.ownerToken}` };
+    for (const path of ["/guide", "/llms.txt", "/setup"]) assert.doesNotMatch(await (await worker(h, path, { headers: owner })).text(), /<html/);
+    const app = await worker(h, "/", { headers: owner });
+    assert.equal(app.headers.get("x-frame-options"), "DENY");
+    assert.match(await app.text(), /draugh-login/);
+    assert.match(await (await worker(setup({ publicRead: "board" }), "/")).text(), /<head><script>/);
+
+    const page = await worker(h, "/");
+    assert.equal(page.status, 401);
+    assert.deepEqual(Object.fromEntries(page.headers), {
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+      "content-type": "text/html; charset=utf-8",
+      "referrer-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "x-robots-tag": "noindex, nofollow",
+    });
+    const html = await page.text();
+    assert.doesNotMatch(html, /alert|fallow/);
+    const wrong = await (await worker(h, "/?key=wrong")).text();
+    assert.equal(wrong.replace('<p role="alert">That key didn’t work. Check your key and try again.</p>', ""), html);
+    assert.notEqual(wrong, html);
+  });
+
+  it("signs the owner in and out with a cookie scoped to the connection", async () => {
+    const h = setup();
+    const key = `key=${h.ownerToken}`;
+    const form = { "content-type": "application/x-www-form-urlencoded" };
+    for (const [origin, secure] of [[ORIGIN, "; Secure"], ["http://localhost:8787", ""]]) {
+      const signedIn = await worker(h, "/", { method: "POST", headers: form, body: key }, origin);
+      assert.equal(signedIn.status, 302);
+      assert.equal(signedIn.headers.get("set-cookie"), `draugh_key=${h.ownerToken}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax${secure}`);
+      const out = await worker(h, "/auth/logout", { method: "POST" }, origin);
+      assert.equal(out.headers.get("set-cookie"), `draugh_key=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
+      assert.equal(out.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await out.json(), { signedOut: true });
+    }
+    assert.equal((await worker(h, "/auth/logout")).headers.get("set-cookie"), null);
+    for (const init of [{ headers: form, body: "other=1" }, { headers: { "content-type": "text/plain" }, body: key }, { body: new TextEncoder().encode(key) }])
+      assert.equal((await worker(h, "/", { method: "POST", ...init })).status, 401);
+    const other = { origin: "https://other.example" };
+    const refused = await worker(h, "/v1/boards", { method: "POST", headers: other, body: "{}" });
+    assert.deepEqual([refused.status, await refused.text()], [403, "Cross-origin request denied"]);
+    const bearer = { ...other, authorization: `Bearer ${h.ownerToken}` };
+    assert.equal((await worker(h, "/v1/boards", { method: "POST", headers: bearer, body: JSON.stringify({ name: "Side" }) })).status, 201);
   });
 });

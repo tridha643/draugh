@@ -1,0 +1,157 @@
+.account-button {
+  justify-content: space-between;
+  margin-top: 6px;
+  flex-shrink: 0;
+}
+.account-button span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-page {
+  height: 100%;
+  display: grid;
+  justify-items: center;
+  align-items: safe center;
+  overflow: auto;
+  padding: 16px;
+}
+.account-dialog {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 48px);
+  border-radius: var(--overlay-radius);
+}
+.account-dialog::backdrop {
+  background: var(--scrim);
+}
+.account-panel {
+  display: grid;
+  gap: 14px;
+  width: min(430px, 100%);
+  min-width: 0;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-radius);
+  font: 400 14px/1.45 var(--sans);
+  overflow-wrap: anywhere;
+  padding: 24px;
+}
+.account-dialog .account-panel {
+  width: min(430px, calc(100vw - 24px));
+}
+.account-panel :is(h1, h2, p) {
+  margin: 0;
+}
+.account-panel h1 {
+  font: 500 22px/1.25 var(--sans);
+}
+.account-panel h2,
+.account-panel strong {
+  font-size: 15px;
+  font-weight: 500;
+}
+.account-panel p {
+  color: var(--soft);
+}
+.account-panel code {
+  font: 500 22px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+}
+.account-panel article {
+  border-block-start: 1px solid var(--rule);
+  padding-block: 12px;
+  display: grid;
+  gap: 8px;
+}
+.account-panel header,
+.account-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.account-actions {
+  justify-content: start;
+  margin-top: 6px;
+}
+.account-panel a,
+.account-panel [role="status"] {
+  color: var(--accent);
+}
+.account-panel :is(a.account-primary, button) {
+  cursor: pointer;
+  border: 1px solid var(--rule);
+  border-radius: var(--overlay-inner-radius);
+  background: var(--ground);
+  padding: 7px 12px;
+  font-size: 13px;
+}
+.account-panel button:hover {
+  border-color: var(--accent);
+}
+.account-panel button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+.account-panel :is(a, button).account-primary {
+  color: var(--ground);
+  background: var(--accent);
+}
+
+.account-panel a.account-primary {
+  text-align: center;
+  text-decoration: none;
+  font-weight: 500;
+  padding: 10px 12px;
+}
+.account-panel summary {
+  cursor: pointer;
+}
+.account-panel details {
+  border-block: 1px solid var(--rule);
+  padding-block: 14px;
+}
+.account-panel details p,
+.account-panel pre {
+  margin: 10px 0 0;
+}
+.account-panel pre {
+  padding: 10px;
+  border-radius: var(--overlay-inner-radius);
+  background: var(--ground);
+  white-space: pre-wrap;
+  user-select: all;
+  font: 400 13px/1.5 var(--mono);
+}
+.account-panel select,
+.account-panel input:is([readonly], [type="text"]) {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  background: var(--ground);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  padding: 8px;
+  font: 400 13px/1.5 var(--mono);
+}
+.account-panel form {
+  display: grid;
+  gap: 12px;
+}
+.account-panel article details {
+  border: 0;
+  padding-block: 2px;
+}
+.account-panel ol {
+  color: var(--soft);
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+}
+.account-panel .account-warning {
+  border: 1px solid var(--accent);
+  border-radius: var(--overlay-inner-radius);
+  padding: 10px;
+}
