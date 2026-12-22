@@ -4,6 +4,8 @@ import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STR
 import { cappedStyles, isSafeMediaUrl, toRect } from "./bridge";
 import { isObj, type Loose } from "./loose";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, type NoteSize } from "./notes";
+import { isFiniteNumber, isInkPoint, isPoint, optionalNumberField, optionalString, optionalStringField, pickFrom, readNumber, readString, toArray } from "./wireFields";
+import { toXPost } from "./xPostDecode";
 import type {
   AgentPrimitive,
   AgentPrimitiveKind,
@@ -19,7 +21,6 @@ import type {
   Frame,
   HeightMode,
   ImageContent,
-  InkPoint,
   InkShape,
   LineRange,
   LineRouting,
@@ -31,16 +32,12 @@ import type {
   MarkTargetKind,
   MarkTargetRef,
   Palette,
-  Point,
   RoughKind,
   RichTextRun,
   TextStyle,
   LineStyle,
   SectionAnchor,
   SnapAnchor,
-  XMedia,
-  XPost,
-  XSnapshot,
 } from "../types";
 import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from "../types";
 
@@ -182,51 +179,6 @@ export function parseStreamMessage(
   } catch {
     return null;
   }
-}
-
-/** First lines of an X Article as plain text: Markdown markers and link targets dropped. */
-function articleExcerpt(markdown: string): string {
-  return markdown
-    .replace(/^#{1,6}\s+|^[-*>]\s+|^\d+[.)]\s+/gm, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[*_`]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 240);
-}
-
-export function toXPost(value: unknown): XPost | undefined {
-  if (!isObj(value)) return undefined;
-  const authorObj = isObj(value.author) ? value.author : {};
-  const quoteObj = isObj(value.quote) ? value.quote : null;
-  const quoteAuthor = quoteObj && isObj(quoteObj.author) ? quoteObj.author : {};
-  const articleObj = isObj(value.article) ? value.article : null;
-  const handle = readString(authorObj.handle ?? authorObj.screen_name ?? value.authorHandle, "");
-  const name = readString(authorObj.name ?? value.authorName, handle);
-  const articleTitle = articleObj ? readString(articleObj.title, "") : optionalString(value.articleTitle);
-  const articleMarkdown = articleObj ? optionalString(articleObj.markdown) : optionalString(value.articleMarkdown);
-  const excerpt = articleObj
-    ? readString(articleObj.excerpt ?? articleObj.preview_text, "")
-    : articleExcerpt(articleMarkdown ?? "");
-  const snapshot = toXSnapshot(value);
-  const media = toArray(value.media).flatMap(toXMedia);
-  const quoteText = quoteObj ? readString(quoteObj.text, "") : optionalString(value.quoteText);
-  const rawText = readString(value.text, "");
-
-  const rawAvatar = optionalString(authorObj.avatarUrl ?? authorObj.avatar_url);
-  const avatarUrl = rawAvatar !== undefined && isSafeMediaUrl(rawAvatar) ? rawAvatar : undefined;
-
-  return {
-    url: readString(value.url, ""),
-    author: { name, handle, avatarUrl },
-    text: articleTitle ? withoutArticleLink(rawText) : rawText,
-    createdAt: optionalString(value.createdAt ?? value.created_at),
-    quote: quoteText ? buildQuote(quoteAuthor, quoteText) : undefined,
-    article: articleTitle ? buildArticle(articleTitle, excerpt, articleMarkdown) : undefined,
-    mediaUrls: toArray(value.mediaUrls).filter(isHttpUrl),
-    ...(media.length > 0 ? { media } : {}),
-    ...(snapshot ? { snapshot } : {}),
-  };
 }
 
 /** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
@@ -415,56 +367,6 @@ export function toCanvasFrame(value: unknown): CanvasFrame | null {
   };
 }
 
-// ── Primitive wire guards & field decoders ──────────────────────────────────
-
-export function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-export function readNumber(value: unknown, fallback: number): number {
-  return isFiniteNumber(value) ? value : fallback;
-}
-
-export function readString(value: unknown, fallback: string): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-export function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
-export function toArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function pickFrom<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
-  return allowed.includes(value as T) ? (value as T) : fallback;
-}
-
-function isHttpUrl(value: unknown): value is string {
-  return typeof value === "string" && isSafeMediaUrl(value);
-}
-
-function isHttpsUrl(value: unknown): value is string {
-  return typeof value === "string" && /^https:\/\//.test(value);
-}
-
-function isInkPoint(point: unknown): point is InkPoint {
-  return Array.isArray(point) && point.length === 3 && point.every(isFiniteNumber);
-}
-
-function isPoint(value: unknown): value is Point {
-  return isObj(value) && isFiniteNumber(value.x) && isFiniteNumber(value.y);
-}
-
-function optionalStringField<K extends string>(key: K, value: unknown): Partial<Record<K, string>> {
-  return typeof value === "string" ? ({ [key]: value } as Record<K, string>) : {};
-}
-
-function optionalNumberField<K extends string>(key: K, value: unknown): Partial<Record<K, number>> {
-  return isFiniteNumber(value) ? ({ [key]: value } as Record<K, number>) : {};
-}
-
 function membership(value: Loose) {
   return {
     ...(typeof value.groupId === "string" && value.groupId ? { groupId: value.groupId } : {}),
@@ -525,44 +427,6 @@ function toBounds(value: unknown): Bounds | null {
   const h = readNumber(value.h, 0);
   if (w <= 0 || h <= 0) return null;
   return { x: readNumber(value.x, 0), y: readNumber(value.y, 0), w, h };
-}
-
-/** `snapshotUrl` must be a same-origin `/a/` asset so a hostile card cannot point the board at another origin. */
-function toXSnapshot(value: Loose): XSnapshot | undefined {
-  const url = optionalString(value.snapshotUrl);
-  const width = readNumber(value.snapshotWidth, 0);
-  const height = readNumber(value.snapshotHeight, 0);
-  if (!url || !/^\/a\/[\w.-]+$/.test(url) || width <= 0 || height <= 0) return undefined;
-  return { url, width, height };
-}
-
-/** Typed media: only https URLs, so a hostile card can never point a `<video>` at a script or data URL. */
-function toXMedia(value: unknown): XMedia[] {
-  if (!isObj(value) || !isHttpsUrl(value.url)) return [];
-  if (value.type === "video") {
-    const posterField = isHttpsUrl(value.poster) ? { poster: value.poster } : {};
-    return [{ type: "video", url: value.url, ...posterField }];
-  }
-  return value.type === "photo" ? [{ type: "photo", url: value.url }] : [];
-}
-
-/** A post that only carries its X Article reads better without the bare `x.com/i/article/<id>` link. */
-function withoutArticleLink(text: string): string {
-  return text.replace(/\s*https?:\/\/(?:x|twitter)\.com\/i\/article\/\d+\s*/g, " ").trim();
-}
-
-function buildQuote(quoteAuthor: Loose, text: string) {
-  return {
-    author: {
-      name: readString(quoteAuthor.name, "Quoted post"),
-      handle: readString(quoteAuthor.handle ?? quoteAuthor.screen_name, "x"),
-    },
-    text,
-  };
-}
-
-function buildArticle(title: string, excerpt: string, markdown: string | undefined) {
-  return markdown ? { title, excerpt, markdown } : { title, excerpt };
 }
 
 /** Server marks carry a world `anchor` + `target` box; local/fallback marks carry `note: { dx, dy }` directly. */

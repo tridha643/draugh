@@ -1,0 +1,4 @@
+{
+  "score_cap": 88,
+  "exclude_filenames": ["*.test.ts", "*.test.tsx", "server.ts"]
+}

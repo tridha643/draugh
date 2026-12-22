@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyEvent,
   boardRefresh,
-  canvasChanges,
   CARD_EVENTS,
   changedIncomingEdges,
   DeskClient,
@@ -15,18 +14,15 @@ import {
   recordRemoteRefresh,
   removeCards,
   needsFullRebase,
-  sameCanvas,
   type DeskEvent,
   type FocusTarget,
   type RemoteRebaseState,
   type SubmitFeedbackRequest,
 } from "./engine/boardSync";
-import { AGENT_WRITE_GLOW_MS } from "./engine/agentWorking";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import {
   canRedo,
   canUndo,
-  changedFrames,
   commitVersioned,
   createVersionedHistory,
   mapVersioned,
@@ -34,7 +30,8 @@ import {
   replacePresent,
   stepVersioned,
   type VersionedHistory,
-} from "./engine/interaction";
+} from "./engine/boardHistory";
+import { changedFrames } from "./engine/interaction";
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
 import {
   adoptServerMark,
@@ -50,26 +47,21 @@ import {
 } from "./engine/notes";
 import { resolveBindings, resolveBindingsFrom } from "./engine/snap";
 import { boardActivityOf, type BoardActivity } from "./engine/workspace";
-import { activeHost, applyPalette, defaultLiveTransport, notifyReady, type LiveTransport } from "./host";
-import { postPalette } from "./primitives/ArtifactCard";
+import { useAgentWriteGlow } from "./hooks/useAgentWriteGlow";
+import { useBoardPalette } from "./hooks/useBoardPalette";
+import { useCanvasSaves } from "./hooks/useCanvasSaves";
+import { activeHost, defaultLiveTransport, notifyReady, type LiveTransport } from "./host";
 import { PALETTES, type Board, type Card, type ConnectionStatus, type InkShape, type Mark, type Palette, type SectionAnchor } from "./types";
 
 const EMPTY: Board = { cards: [], frames: [], edges: [], marks: [], ink: [], seq: 0 };
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-const PALETTE_KEY = "desk.palette";
 /** Quiet period before a sticky-note edit (typing, drag, tone) is sent as `PATCH /v1/marks/:id`. */
 const NOTE_SYNC_MS = 350;
-/** Quiet period before human ink / frame edits are sent as one `PUT /v1/board/canvas`. */
-const CANVAS_SYNC_MS = 200;
-/** Browsers cap the summed body of in-flight `keepalive` requests at 64 KiB; bigger saves use a plain fetch. */
-const KEEPALIVE_MAX_BYTES = 60 * 1024;
 const PENDING_CARD_PREFIX = "x-pending-";
 /** Minimum interval between focus/visibility catch-up refreshes. */
 const FOCUS_REFRESH_MS = 1000;
 /** How long a card delete's Undo toast lasts; when it times out, `flushCardDeletes` sends the `DELETE /v1/cards/:id`. */
 export const CARD_UNDO_MS = 5000;
-
-const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
 /** Notes pinned to human ink or frames wait for the canvas save, so the server can find their object. */
 const pinsToCanvas = (mark: Mark): boolean => {
@@ -78,15 +70,6 @@ const pinsToCanvas = (mark: Mark): boolean => {
 };
 /** Rounds of flush-and-wait a submit gives note saves that queue further saves (a canvas PUT, then a POST, then a PATCH). */
 const SETTLE_ROUNDS = 6;
-
-function storedPalette(): Palette {
-  try {
-    const v = localStorage.getItem(PALETTE_KEY);
-    return PALETTES.includes(v as Palette) ? (v as Palette) : "night";
-  } catch {
-    return "night";
-  }
-}
 
 /**
  * Board state: an undoable snapshot stack plus a transient `draft` used mid-gesture.
@@ -114,7 +97,7 @@ export function useBoardState(
   const historyRef = useRef(history);
   const [draft, setDraftState] = useState<Board | null>(null);
   const draftRef = useRef<Board | null>(null);
-  const [palette, setPaletteState] = useState<Palette>(() => workspacePalette ?? storedPalette());
+  const { palette, setPalette, adoptServerPalette, choosePalette } = useBoardPalette(client, workspacePalette, onPaletteChange);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   /** False until the first `GET /v1/board` settles, so an unloaded board is never mistaken for an empty one. */
   const [loaded, setLoaded] = useState(false);
@@ -128,11 +111,7 @@ export function useBoardState(
   focusRef.current = onFocus;
   const workspaceRef = useRef(onWorkspaceChange);
   workspaceRef.current = onWorkspaceChange;
-  const paletteChangeRef = useRef(onPaletteChange);
-  paletteChangeRef.current = onPaletteChange;
-  /** Cards an agent wrote in the last `AGENT_WRITE_GLOW_MS`; SSE never echoes this browser's own writes. */
-  const [agentWrites, setAgentWrites] = useState<ReadonlySet<string>>(() => new Set());
-  const glowTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const { agentWrites, glowAgentWrite, restartGlowAfterRead } = useAgentWriteGlow();
 
   const setHistory = useCallback((next: VersionedHistory<Board, RemoteRebaseState>) => {
     if (next === historyRef.current) return;
@@ -153,75 +132,9 @@ export function useBoardState(
   const failedCreatesRef = useRef(new Map<string, Mark>());
   const notePromisesRef = useRef(new Map<string, Promise<void>>());
 
-  /** Human canvas save state: the newest ink/frames, whether they still need a PUT, and how many PUTs are in flight. */
-  const canvasLatestRef = useRef<Pick<Board, "ink" | "frames">>(EMPTY);
-  const canvasFailedRef = useRef(false);
-  const canvasDirtyRef = useRef(false);
-  const canvasInflightRef = useRef(0);
-  const canvasTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const canvasChainRef = useRef<Promise<void>>(Promise.resolve());
-  /** The canvas the server holds as far as this browser knows (loaded or last saved). */
-  const syncedCanvasRef = useRef<Pick<Board, "ink" | "frames">>(EMPTY);
-  /** Shapes and frames whose last save failed or may land late; the next save sends them again. */
-  const resendCanvasRef = useRef(new Set<string>());
-  /** Goes up when a canvas save starts or ends, so a Board read can tell that one ran beside it. */
-  const canvasSavesRef = useRef(0);
-  /** A Board read left its canvas out because of a save, so the Board is read again once saves are done. */
-  const canvasMissedRef = useRef(false);
-
-  const canvasBusy = useCallback(() => canvasFailedRef.current || canvasDirtyRef.current || canvasInflightRef.current > 0, []);
-
-  const readMissedCanvas = useCallback(() => {
-    if (!canvasMissedRef.current || canvasBusy()) return;
-    canvasMissedRef.current = false;
-    void refreshRemoteRef.current();
-  }, [canvasBusy]);
-
-  /** Sends the canvas changes now. Saves go one at a time, except that a closing page also sends its changes at once. */
-  const flushCanvas = useCallback((keepalive: boolean) => {
-    if (canvasTimerRef.current !== null) clearTimeout(canvasTimerRef.current);
-    canvasTimerRef.current = null;
-    if (!canvasDirtyRef.current) return;
-    canvasDirtyRef.current = false;
-    const queued = canvasInflightRef.current > 0;
-    canvasInflightRef.current += 1;
-    canvasSavesRef.current += 1;
-    const put = () => {
-      const latest = canvasLatestRef.current;
-      const changes = canvasChanges(syncedCanvasRef.current, latest, resendCanvasRef.current);
-      if (!changes) return { latest, ids: [], saved: Promise.resolve(true) };
-      const body = JSON.stringify(changes);
-      const ids = [...changes.upsertShapes, ...changes.upsertFrames].map((item) => item.id).concat(changes.deleteShapeIds, changes.deleteFrameIds);
-      return { latest, ids, saved: client.saveCanvas(body, keepalive && byteLength(body) < KEEPALIVE_MAX_BYTES) };
-    };
-    const send = async (resend: readonly string[] = []): Promise<void> => {
-      for (const id of resend) resendCanvasRef.current.add(id);
-      const { latest, ids, saved } = put();
-      const ok = await saved;
-      canvasInflightRef.current -= 1;
-      canvasSavesRef.current += 1;
-      canvasFailedRef.current = !ok;
-      if (ok) {
-        syncedCanvasRef.current = latest;
-        resendCanvasRef.current.clear();
-      } else for (const id of ids) resendCanvasRef.current.add(id);
-      readMissedCanvas();
-    };
-    if (!queued) canvasChainRef.current = send();
-    else if (!keepalive) canvasChainRef.current = canvasChainRef.current.then(() => send());
-    else {
-      const early = put();
-      canvasChainRef.current = Promise.all([canvasChainRef.current, early.saved]).then(() => send(early.ids));
-    }
-  }, [client, readMissedCanvas]);
-
-  const scheduleCanvas = useCallback((next: Board) => {
-    if (!client.online) return;
-    canvasLatestRef.current = { ink: next.ink, frames: next.frames };
-    canvasDirtyRef.current = true;
-    if (canvasTimerRef.current !== null) clearTimeout(canvasTimerRef.current);
-    canvasTimerRef.current = setTimeout(() => flushCanvas(false), CANVAS_SYNC_MS);
-  }, [client, flushCanvas]);
+  const rereadBoard = useCallback(() => void refreshRemoteRef.current(), []);
+  const canvas = useCanvasSaves(client, rereadBoard);
+  const { flushCanvas, scheduleCanvas } = canvas;
 
   /** Registers a note save so a submit can wait for it; the entry clears itself unless a newer save replaced it. */
   const trackSave = useCallback((id: string, save: Promise<void>): Promise<void> => {
@@ -242,10 +155,10 @@ export function useBoardState(
     const shown = present.marks.find((m) => m.id === id);
     const found = shown && shown.status !== "resolved" ? shown : failedCreatesRef.current.get(id);
     if (!client.online || !found?.note) return Promise.resolve();
-    if (!keepalive && pinsToCanvas(found) && (canvasDirtyRef.current || canvasInflightRef.current > 0)) {
+    if (!keepalive && pinsToCanvas(found) && (canvas.hasUnsentEdits() || canvas.isSaveInFlight())) {
       flushCanvas(false);
-      return trackSave(id, canvasChainRef.current.then(() => {
-        if (canvasFailedRef.current) {
+      return trackSave(id, canvas.savesSettled().then(() => {
+        if (canvas.lastSaveFailed()) {
           failedNotesRef.current.add(id);
           return;
         }
@@ -292,7 +205,7 @@ export function useBoardState(
       return stale ? persistNoteRef.current(saved.id) : undefined;
     });
     return trackSave(id, create);
-  }, [client, flushCanvas, setDraft, setHistory, trackSave]);
+  }, [canvas, client, flushCanvas, setDraft, setHistory, trackSave]);
   const persistNoteRef = useRef(persistNote);
   persistNoteRef.current = persistNote;
 
@@ -555,28 +468,13 @@ export function useBoardState(
     // The demo Board only stands in for one that never loaded.
     if (!result.live && historyRef.current.present !== EMPTY) return result;
     setHistory(createVersionedHistory(resolveBindings(result.board), EMPTY_REMOTE_REBASE));
-    syncedCanvasRef.current = result.board;
-    if (result.palette) setPaletteState(result.palette);
+    canvas.setServerCanvas(result.board);
+    if (result.palette) setPalette(result.palette);
     setReadonly(result.readonly);
     notifyReady();
     return result;
-  }, [client, setHistory]);
+  }, [canvas, client, setHistory, setPalette]);
 
-  const glow = useCallback((id: string) => {
-    const timers = glowTimersRef.current;
-    clearTimeout(timers.get(id));
-    setAgentWrites((was) => (was.has(id) ? was : new Set([...was, id])));
-    timers.set(
-      id,
-      setTimeout(() => {
-        timers.delete(id);
-        setAgentWrites((was) => new Set([...was].filter((k) => k !== id)));
-      }, AGENT_WRITE_GLOW_MS),
-    );
-  }, []);
-
-  /** Cards whose recent agent write arrived before `refreshRemote` landed, so the glow starts fresh once visible. */
-  const pendingGlowRef = useRef(new Set<string>());
   const refreshInflightRef = useRef(false);
   const refreshQueuedRef = useRef(false);
   const lastFocusRefreshRef = useRef(0);
@@ -592,14 +490,9 @@ export function useBoardState(
       const latestSeq = historyRef.current.present.seq;
       return client.cardWriteCount !== writes || (latestSeq !== seq && server.seq < latestSeq);
     };
-    /** The local canvas wins while a save raced this read (until `readMissedCanvas`) or when the server's matches it. */
-    const keepLocalCanvas = (canvasSaves: number, server: Board): boolean => {
-      if (canvasBusy() || canvasSavesRef.current !== canvasSaves) canvasMissedRef.current = true;
-      return canvasMissedRef.current || sameCanvas(server, syncedCanvasRef.current);
-    };
     /** Merges a fresh read into the present (and any draft), rebasing all of undo history when ids vanished. */
     const applyServerBoard = (server: Board, keepCanvas: boolean): void => {
-      const synced = syncedCanvasRef.current;
+      const synced = canvas.serverCanvas();
       const h = historyRef.current;
       const dragging = draggingRef.current;
       const pendingNotes = pendingNoteIds();
@@ -608,7 +501,7 @@ export function useBoardState(
         mergeServerBoard(h.present, server, dragging, keepCanvas ? "local" : "server", pendingNotes),
         stash,
       );
-      if (!keepCanvas) syncedCanvasRef.current = server;
+      if (!keepCanvas) canvas.setServerCanvas(server);
       if (needsFullRebase(h.present, merged)) {
         applyRemoteAll(boardRefresh(h.present, synced, server, keepCanvas, dragging, pendingNotes));
         return;
@@ -626,14 +519,6 @@ export function useBoardState(
         setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, hideStash(refresh(d), stash))));
       }
     };
-    /** Restarts the glow of agent writes that arrived before this read, now that it shows them. */
-    const glowPending = (): void => {
-      if (pendingGlowRef.current.size === 0) return;
-      const ids = [...pendingGlowRef.current];
-      pendingGlowRef.current.clear();
-      for (const id of ids) glow(id);
-    };
-
     if (refreshInflightRef.current) {
       refreshQueuedRef.current = true;
       return;
@@ -644,7 +529,7 @@ export function useBoardState(
         refreshQueuedRef.current = false;
         await client.cardWritesSettled();
         const writes = client.cardWriteCount;
-        const canvasSaves = canvasSavesRef.current;
+        const canvasSaves = canvas.saveCount();
         const { seq } = historyRef.current.present;
         const result = await client.loadBoard();
         if (!result.live) continue;
@@ -652,34 +537,20 @@ export function useBoardState(
           refreshQueuedRef.current = true;
           continue;
         }
-        applyServerBoard(result.board, keepLocalCanvas(canvasSaves, result.board));
-        readMissedCanvas();
-        if (result.palette) {
-          setPaletteState(result.palette);
-          paletteChangeRef.current?.(result.palette);
-        }
-        glowPending();
+        applyServerBoard(result.board, canvas.keepLocalCanvas(canvasSaves, result.board));
+        canvas.rereadMissedCanvas();
+        if (result.palette) adoptServerPalette(result.palette);
+        restartGlowAfterRead();
       } while (refreshQueuedRef.current);
     } finally {
       refreshInflightRef.current = false;
     }
-  }, [applyRemoteAll, canvasBusy, client, glow, pendingNoteIds, readMissedCanvas, setDraft, setHistory]);
-
-  useEffect(() => {
-    const timers = glowTimersRef.current;
-    return () => {
-      for (const t of timers.values()) clearTimeout(t);
-      timers.clear();
-    };
-  }, []);
+  }, [adoptServerPalette, applyRemoteAll, canvas, client, pendingNoteIds, restartGlowAfterRead, setDraft, setHistory]);
 
   const onEvent = useCallback((ev: DeskEvent) => {
     if (CARD_EVENTS.has(ev.type) && isAgentEvent(ev)) {
       const id = ev.data.cardId ?? ev.data.id;
-      if (typeof id === "string" && id !== "") {
-        glow(id);
-        pendingGlowRef.current.add(id);
-      }
+      if (typeof id === "string" && id !== "") glowAgentWrite(id);
     }
     if (ev.type === "workspace.updated") {
       workspaceRef.current?.(boardActivityOf(ev));
@@ -695,9 +566,7 @@ export function useBoardState(
       return;
     }
     if ((ev.type === "board.palette" || ev.type === "palette.changed") && PALETTES.includes(ev.data.palette as Palette)) {
-      const next = ev.data.palette as Palette;
-      setPaletteState(next);
-      paletteChangeRef.current?.(next);
+      adoptServerPalette(ev.data.palette as Palette);
       return;
     }
     const h = historyRef.current;
@@ -713,7 +582,7 @@ export function useBoardState(
       pendingNotes,
       ev,
     );
-  }, [applyRemoteLive, glow, pendingNoteIds, refreshRemote]);
+  }, [adoptServerPalette, applyRemoteLive, glowAgentWrite, pendingNoteIds, refreshRemote]);
 
   const onReconnect = useCallback(() => {
     // A note whose create failed while the link was down is still local; creates are never replayed, so send it now.
@@ -744,26 +613,6 @@ export function useBoardState(
       stop();
     };
   }, [client, onEvent, onReconnect, reload, liveTransport]);
-
-  useEffect(() => {
-    if (workspacePalette) setPaletteState(workspacePalette);
-  }, [workspacePalette]);
-
-  useEffect(() => {
-    applyPalette(palette);
-    postPalette(palette);
-    try {
-      localStorage.setItem(PALETTE_KEY, palette);
-    } catch {
-      /* private mode: palette just won't persist */
-    }
-  }, [palette]);
-
-  const choosePalette = useCallback((p: Palette) => {
-    setPaletteState(p);
-    paletteChangeRef.current?.(p);
-    void client.setPalette(p);
-  }, [client]);
 
   /** Sends every debounced edit now (canvas PUT, sticky-note POST / PATCH, auto-fit) so a reload drops nothing. */
   const flushPending = useCallback((keepalive: boolean) => {
@@ -824,7 +673,7 @@ export function useBoardState(
     const targeted = (mark: Mark) => !requested || requested.includes(mark.id) || (mark.clientKey !== undefined && requested.includes(mark.clientKey));
     const unsaved = (mark: Mark) => mark.status === "open" && targeted(mark) && failedNotesRef.current.has(mark.id);
     // Retry failed writes once per explicit Send or Restore. Keep rejected text visible for another attempt.
-    if (canvasFailedRef.current) canvasDirtyRef.current = true;
+    canvas.retryFailedSave();
     for (const mark of historyRef.current.present.marks) {
       if (unsaved(mark) && !isLocalId(mark.id) && !noteTimersRef.current.has(mark.id) && !notePromisesRef.current.has(mark.id)) {
         void persistNoteRef.current(mark.id);
@@ -835,13 +684,13 @@ export function useBoardState(
       for (const m of historyRef.current.present.marks) {
         if (isLocalId(m.id) && targeted(m) && !notePromisesRef.current.has(m.id)) void persistNoteRef.current(m.id);
       }
-      await Promise.all([canvasChainRef.current, ...notePromisesRef.current.values()]);
-      if (noteTimersRef.current.size === 0 && notePromisesRef.current.size === 0 && !canvasDirtyRef.current) {
-        return !canvasFailedRef.current && !historyRef.current.present.marks.some(unsaved);
+      await Promise.all([canvas.savesSettled(), ...notePromisesRef.current.values()]);
+      if (noteTimersRef.current.size === 0 && notePromisesRef.current.size === 0 && !canvas.hasUnsentEdits()) {
+        return !canvas.lastSaveFailed() && !historyRef.current.present.marks.some(unsaved);
       }
     }
     return false;
-  }, []);
+  }, [canvas]);
 
   const restoreSnapshot = useCallback(async (sha: string) => {
     flushDeletesRef.current();

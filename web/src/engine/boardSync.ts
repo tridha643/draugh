@@ -1,3 +1,4 @@
+export { toXPost } from "./xPostDecode";
 export {
   CARD_EVENTS,
   edgeId,
@@ -12,7 +13,6 @@ export {
   toLineRange,
   toMark,
   toPrimitive,
-  toXPost,
   type DeskEvent,
   type FocusTarget,
 } from "./wireDecode";
