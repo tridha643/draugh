@@ -39,7 +39,7 @@ import { CompareBar, CompareLayers, RevisionControls, useCompareSplit, useRevisi
 import { Icon, IconButton } from "./icons";
 import { useDeferredClose } from "./motion";
 
-type ViewportMode = "desktop" | "mobile";
+type DiveViewport = "desktop" | "mobile";
 const FOCUSABLE = "button:not([disabled]), input[type=range], a[href], video[controls]";
 const KEY_SCROLL_PX = 80;
 const ANCHOR_TIMEOUT_MS = 400;
@@ -51,12 +51,14 @@ const isTextEntry = (target: EventTarget | null): boolean =>
 
 const newStrokeId = (): string => `ink-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 
-function useFocusTrap(ref: RefObject<HTMLElement | null>): void {
+const focusStopsIn = (root: HTMLElement | null): HTMLElement[] => [...(root?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+
+function useDiveFocusTrap(ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     ref.current?.querySelector<HTMLElement>("[data-dive-close] button")?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent): void => {
-      const stops = [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+      const stops = focusStopsIn(ref.current);
       const first = stops[0];
       const last = stops.at(-1);
       if (e.key !== "Tab" || !first || !last) return;
@@ -93,12 +95,12 @@ interface DeepDiveModalProps {
   readonly onReverted: () => void;
 }
 
-function XStage({ card }: { readonly card: Card }): ReactElement {
+function DivePostStage({ card }: { readonly card: Card }): ReactElement {
   const post = useXPost(card);
   return <div className="dive-x">{post ? <XReader post={post} full /> : <p className="x-pending">{post === null ? "Couldn’t load this post." : `Loading ${card.title}…`}</p>}</div>;
 }
 
-function ImageStage({
+function DiveImageStage({
   card,
   image,
   imgRef,
@@ -146,41 +148,10 @@ function ImageStage({
   );
 }
 
-function Stage({
-  card,
-  palette,
-  revSha,
-  latest,
-  watchedAnchors,
-  onOwnAnchorLayout,
-  onBorrowedChange,
-  onPrompt,
-  resolverRef,
-}: {
-  card: Card;
-  palette: Palette;
-  revSha: string | null;
-  latest: boolean;
-  watchedAnchors: readonly WatchedAnchor[];
-  onOwnAnchorLayout: (layout: CardAnchorLayout) => void;
-  onBorrowedChange: (borrowed: boolean) => void;
-  onPrompt: (text: string) => void;
-  resolverRef: MutableRefObject<AnchorResolver | null>;
-}): ReactElement {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const stageKey = `${card.id}:${latest ? "live" : "rev"}`;
-  const [outcome, setOutcome] = useState<{ readonly key: string; readonly borrowed: boolean } | null>(null);
-  const ownRef = useRef<HTMLIFrameElement>(null);
-  const watchedRef = useRef(watchedAnchors);
-  watchedRef.current = watchedAnchors;
-  const ownRectsRef = useRef<CardAnchorLayout["rects"]>({});
-  const onOwnAnchorLayoutRef = useRef(onOwnAnchorLayout);
-  onOwnAnchorLayoutRef.current = onOwnAnchorLayout;
-  const onPromptRef = useRef(onPrompt);
-  onPromptRef.current = onPrompt;
-  const expectedOriginRef = useRef(cardSandboxOrigin(card));
-  expectedOriginRef.current = cardSandboxOrigin(card);
-  const pendingAnchorsRef = useRef(new Map<string, (res: ResolvedAnchor | null) => void>());
+type PendingAnchors = Map<string, (res: ResolvedAnchor | null) => void>;
+
+function useOwnAnchorResolver(ownRef: RefObject<HTMLIFrameElement | null>, resolverRef: MutableRefObject<AnchorResolver | null>): RefObject<PendingAnchors> {
+  const pendingAnchorsRef = useRef<PendingAnchors>(new Map());
 
   useEffect(() => {
     const pending = pendingAnchorsRef.current;
@@ -206,7 +177,15 @@ function Stage({
     };
   }, [resolverRef]);
 
-  const borrowed = latest && (outcome?.key === stageKey ? outcome.borrowed : canBorrowLiveFrame(card.id));
+  return pendingAnchorsRef;
+}
+
+function useBorrowedFrame(cardId: string, latest: boolean, onBorrowedChange: (borrowed: boolean) => void) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const stageKey = `${cardId}:${latest ? "live" : "rev"}`;
+  const [outcome, setOutcome] = useState<{ readonly key: string; readonly borrowed: boolean } | null>(null);
+
+  const borrowed = latest && (outcome?.key === stageKey ? outcome.borrowed : canBorrowLiveFrame(cardId));
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -215,7 +194,7 @@ function Stage({
       onBorrowedChange(false);
       return;
     }
-    const restore = borrowLiveFrame(card.id, host);
+    const restore = borrowLiveFrame(cardId, host);
     const isBorrowed = restore !== null;
     setOutcome({ key: stageKey, borrowed: isBorrowed });
     onBorrowedChange(isBorrowed);
@@ -223,12 +202,31 @@ function Stage({
       restore?.();
       onBorrowedChange(false);
     };
-  }, [card.id, latest, stageKey, onBorrowedChange]);
+  }, [cardId, latest, stageKey, onBorrowedChange]);
 
-  useEffect(() => {
-    if (borrowed) return;
-    ownRef.current?.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watchedAnchors }, "*");
-  }, [borrowed, watchedAnchors]);
+  return { hostRef, borrowed };
+}
+
+function useOwnFrameMessages({
+  card,
+  ownRef,
+  pendingAnchorsRef,
+  onOwnAnchorLayout,
+  onPrompt,
+}: {
+  readonly card: Card;
+  readonly ownRef: RefObject<HTMLIFrameElement | null>;
+  readonly pendingAnchorsRef: RefObject<PendingAnchors>;
+  readonly onOwnAnchorLayout: (layout: CardAnchorLayout) => void;
+  readonly onPrompt: (text: string) => void;
+}): void {
+  const ownRectsRef = useRef<CardAnchorLayout["rects"]>({});
+  const onOwnAnchorLayoutRef = useRef(onOwnAnchorLayout);
+  onOwnAnchorLayoutRef.current = onOwnAnchorLayout;
+  const onPromptRef = useRef(onPrompt);
+  onPromptRef.current = onPrompt;
+  const expectedOriginRef = useRef(cardSandboxOrigin(card));
+  expectedOriginRef.current = cardSandboxOrigin(card);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent): void => {
@@ -253,6 +251,41 @@ function Stage({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+}
+
+function DiveFrameStage({
+  card,
+  palette,
+  revSha,
+  latest,
+  watchedAnchors,
+  onOwnAnchorLayout,
+  onBorrowedChange,
+  onPrompt,
+  resolverRef,
+}: {
+  card: Card;
+  palette: Palette;
+  revSha: string | null;
+  latest: boolean;
+  watchedAnchors: readonly WatchedAnchor[];
+  onOwnAnchorLayout: (layout: CardAnchorLayout) => void;
+  onBorrowedChange: (borrowed: boolean) => void;
+  onPrompt: (text: string) => void;
+  resolverRef: MutableRefObject<AnchorResolver | null>;
+}): ReactElement {
+  const ownRef = useRef<HTMLIFrameElement>(null);
+  const watchedRef = useRef(watchedAnchors);
+  watchedRef.current = watchedAnchors;
+  const pendingAnchorsRef = useOwnAnchorResolver(ownRef, resolverRef);
+  const { hostRef, borrowed } = useBorrowedFrame(card.id, latest, onBorrowedChange);
+
+  useEffect(() => {
+    if (borrowed) return;
+    ownRef.current?.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watchedAnchors }, "*");
+  }, [borrowed, watchedAnchors]);
+
+  useOwnFrameMessages({ card, ownRef, pendingAnchorsRef, onOwnAnchorLayout, onPrompt });
 
   const showOwn = !borrowed;
   const srcdoc = card.srcdoc ? withPalette(card.srcdoc, palette) : undefined;
@@ -290,13 +323,13 @@ function shareUrlOf(card: Card, kind: DiveKind, image: ImageContent | undefined,
   return xUrl ?? imageUrl ?? sandboxUrl(card, palette, revSha);
 }
 
-type ImageLayout = { readonly from: Bounds; readonly to: Bounds };
+type DiveImageLayout = { readonly from: Bounds; readonly to: Bounds };
 
 const unscaledBoxOf = (el: HTMLElement): Bounds => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
 
 function useImageLayout(card: Card, isImage: boolean, imgRef: RefObject<HTMLImageElement | null>) {
-  const [imageLayout, setImageLayout] = useState<ImageLayout | null>(null);
-  const measureImage = useCallback((): ImageLayout | null => {
+  const [imageLayout, setImageLayout] = useState<DiveImageLayout | null>(null);
+  const measureImage = useCallback((): DiveImageLayout | null => {
     const img = imgRef.current;
     const to = img && img.naturalWidth > 0 ? cardImageWorldBox(card) : null;
     const next = img && to ? { from: containBox(unscaledBoxOf(img), { w: img.naturalWidth, h: img.naturalHeight }), to } : null;
@@ -477,8 +510,8 @@ function DiveTools({
   onClose,
 }: {
   readonly kind: DiveKind;
-  readonly viewport: ViewportMode;
-  readonly setViewport: (mode: ViewportMode) => void;
+  readonly viewport: DiveViewport;
+  readonly setViewport: (mode: DiveViewport) => void;
   readonly pen: PenState | null;
   readonly card: Card;
   readonly client: DeskClient;
@@ -505,7 +538,7 @@ function DiveTools({
   );
 }
 
-function AnchoredInkLayers({ ink, imageLayout }: { readonly ink: AnchoredInk; readonly imageLayout: ImageLayout | null }): ReactElement {
+function AnchoredInkLayers({ ink, imageLayout }: { readonly ink: AnchoredInk; readonly imageLayout: DiveImageLayout | null }): ReactElement {
   const { resolvedDiveInk, imageInk } = ink;
   return (
     <>
@@ -554,17 +587,17 @@ function DiveArtifact({
   readonly view: RevisionView;
   readonly split: CompareSplit;
   readonly ink: AnchoredInk;
-  readonly imageLayout: ImageLayout | null;
-  readonly stage: Pick<Parameters<typeof Stage>[0], "onOwnAnchorLayout" | "onBorrowedChange" | "onPrompt" | "resolverRef">;
+  readonly imageLayout: DiveImageLayout | null;
+  readonly stage: Pick<Parameters<typeof DiveFrameStage>[0], "onOwnAnchorLayout" | "onBorrowedChange" | "onPrompt" | "resolverRef">;
   readonly pen: PenState | null;
 }): ReactElement {
   const { compare } = view;
   return (
     <div ref={artifactRef} className="dive-artifact" data-compare={compare !== null || undefined} data-kind={kind}>
-      {kind === "x-post" && <XStage card={card} />}
-      {kind === "image" && <ImageStage card={card} image={image} imgRef={imgRef} onLayout={onImageLayout} />}
+      {kind === "x-post" && <DivePostStage card={card} />}
+      {kind === "image" && <DiveImageStage card={card} image={image} imgRef={imgRef} onLayout={onImageLayout} />}
       {kind === "frame" && (
-        <Stage
+        <DiveFrameStage
           key={compare ? "compare-" + compare.baseline.sha : "single"}
           card={card}
           palette={palette}
@@ -605,7 +638,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   const view = useRevisionView(client, card, isFrame && !card.srcdoc);
   const split = useCompareSplit();
   const [reverting, setReverting] = useState(false);
-  const [viewport, setViewport] = useState<ViewportMode>("desktop");
+  const [viewport, setViewport] = useState<DiveViewport>("desktop");
   const [penOn, setPenOn] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
@@ -679,7 +712,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     }
   };
 
-  useFocusTrap(rootRef);
+  useDiveFocusTrap(rootRef);
 
   const revert = (target: Revision): void => {
     if (!window.confirm(`Revert “${card.title}” to ${target.label}?\n\nThis writes ${target.label}'s content as a new version. No history is lost.`)) return;

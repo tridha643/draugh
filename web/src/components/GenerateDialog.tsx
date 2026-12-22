@@ -23,6 +23,24 @@ function loadPeleRenderer(): Promise<PeleRenderer> {
   return pelePromise;
 }
 
+function useMermaidPreview(active: boolean, text: string) {
+  const [renderSvg, setRenderSvg] = useState<PeleRenderer | null>(() => peleRenderer);
+  const wantsMermaid = active && text.trim().length > 0;
+  useEffect(() => {
+    if (!wantsMermaid || renderSvg !== null) return;
+    let alive = true;
+    void loadPeleRenderer().then((fn) => {
+      if (alive) setRenderSvg(() => fn);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [wantsMermaid, renderSvg]);
+  const loadingPele = wantsMermaid && renderSvg === null;
+  const preview = useMemo(() => (wantsMermaid && renderSvg ? renderSvg(text) : null), [wantsMermaid, renderSvg, text]);
+  return { preview, loadingPele };
+}
+
 interface GenerateDialogProps {
   readonly mode: DialogMode;
   readonly onClose: () => void;
@@ -122,20 +140,7 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
       window.removeEventListener("pointerdown", onDown, true);
     };
   }, [onClose]);
-  const [renderSvg, setRenderSvg] = useState<PeleRenderer | null>(() => peleRenderer);
-  const wantsMermaid = mode === "mermaid" && text.trim().length > 0;
-  useEffect(() => {
-    if (!wantsMermaid || renderSvg !== null) return;
-    let alive = true;
-    void loadPeleRenderer().then((fn) => {
-      if (alive) setRenderSvg(() => fn);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [wantsMermaid, renderSvg]);
-  const loadingPele = wantsMermaid && renderSvg === null;
-  const preview = useMemo(() => (wantsMermaid && renderSvg ? renderSvg(text) : null), [wantsMermaid, renderSvg, text]);
+  const { preview, loadingPele } = useMermaidPreview(mode === "mermaid", text);
   const plan = useMemo(() => planFor(mode, text, preview, loadingPele, props), [mode, text, preview, loadingPele, props]);
 
   const run = (action: Plan["primary"]): void => {

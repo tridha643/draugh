@@ -54,6 +54,111 @@ const XPostCard = lazy(() =>
   import("../primitives/XPostCard").then((mod) => ({ default: mod.XPostCard })),
 );
 
+function NotesLayer({
+  state,
+  selection: sel,
+  notes,
+  gestures,
+  targets,
+  textDraft,
+  z,
+}: Pick<CanvasStageProps, "state" | "selection" | "notes" | "gestures" | "targets" | "textDraft"> & { readonly z: number }): ReactElement {
+  const { board, readonly: readonlyBoard, sentTexts } = state;
+  const noteItems = useMemo(
+    () =>
+      board.marks.flatMap((mark) => {
+        const position = notePosition(mark, targets);
+        return position ? [{ mark, at: position }] : [];
+      }),
+    [board.marks, targets],
+  );
+  return (
+    <div className="notes-layer">
+      {noteItems.map(({ mark, at }) => (
+        <MarkNote
+          key={mark.clientKey ?? mark.id}
+          mark={mark}
+          at={at}
+          autoFocus={sel.focusMark === mark.id}
+          selected={sel.selectedNotes.has(noteKey(mark))}
+          sendState={noteSendState(mark, sentTexts.get(mark.id))}
+          onInput={notes.onNoteInput}
+          onCommit={notes.onNoteCommit}
+          onEditing={notes.onNoteEditing}
+          onResolve={notes.onResolve}
+          onCopyForAgent={notes.onCopyForAgent}
+          onSend={readonlyBoard ? undefined : notes.onSendMark}
+          onHeadPointerDown={gestures.onNoteHead}
+          onResizePointerDown={gestures.onNoteResize}
+        />
+      ))}
+      {textDraft && (
+        <Suspense fallback={null}>
+          <TextDraftInput
+            key={textDraft.key}
+            at={textDraft}
+            z={z}
+            onDone={gestures.onTextDone}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+}
+
+function useCardHydration(cards: readonly Card[], { camera, viewport }: CameraController, { selection, engaged, inspectId }: SelectionController, diveId: string | null): ReadonlySet<string> {
+  const mounted = useRef<ReadonlySet<string>>(new Set());
+  const [batch, nextBatch] = useReducer((n: number) => n + 1, 0);
+  const hydration = useMemo(() => {
+    const view = normalizeRect(screenToWorld(camera, { x: 0, y: 0 }), screenToWorld(camera, { x: viewport.w, y: viewport.h }));
+    const focused = new Set(selection);
+    for (const id of [diveId, engaged, inspectId]) if (id) focused.add(id);
+    return nextHydrationBatch(cards, mounted.current, view, focused);
+  }, [cards, camera, viewport, diveId, engaged, inspectId, selection, batch]);
+
+  useLayoutEffect(() => {
+    mounted.current = hydration.ids;
+    if (!hydration.more) return;
+    const handle = requestAnimationFrame(nextBatch);
+    return () => cancelAnimationFrame(handle);
+  }, [hydration]);
+
+  return hydration.ids;
+}
+
+const hasVisibleTree = (board: CanvasStageProps["state"]["board"], tool: Tool): boolean =>
+  (tool === "select" || tool === "hand") && board.cards.length >= 2 && board.edges.length > 0;
+
+const soleSelectedCard = (selection: ReadonlySet<string>): string | null => (selection.size === 1 ? ([...selection][0] ?? null) : null);
+
+function useBranchHighlight({
+  board,
+  selection,
+  engaged,
+  diveId,
+  hoverCardId,
+  searchMatches,
+  tool,
+}: Pick<CanvasStageProps, "diveId" | "hoverCardId" | "searchMatches" | "tool"> &
+  Pick<SelectionController, "selection" | "engaged"> & { readonly board: CanvasStageProps["state"]["board"] }) {
+  const activeCardId = diveId ?? engaged ?? soleSelectedCard(selection);
+  const canHighlightTree = searchMatches === null && hasVisibleTree(board, tool);
+  const edgeFocusId = canHighlightTree ? (activeCardId ?? hoverCardId) : null;
+  const branchFocusId = canHighlightTree ? activeCardId : null;
+  const activeBranch = useMemo(
+    () => (branchFocusId ? branchCardIds(board.cards, board.edges, branchFocusId) : null),
+    [board.cards, board.edges, branchFocusId],
+  );
+
+  const dimOf = (cardId: string): "search" | "branch" | undefined => {
+    if (searchMatches !== null) return searchMatches.has(cardId) ? undefined : "search";
+    if (activeBranch !== null) return activeBranch.has(cardId) ? undefined : "branch";
+    return undefined;
+  };
+
+  return { activeCardId, edgeFocusId, dimOf };
+}
+
 export interface CanvasStageProps {
   readonly state: ReturnType<typeof useBoardState>;
   readonly refs: CanvasRefs;
@@ -105,7 +210,7 @@ export function CanvasStage({
   onNotify,
   onContentHeight,
 }: CanvasStageProps): ReactElement {
-  const { board, client, palette, readonly: readonlyBoard, sentTexts } = state;
+  const { board, client, palette, readonly: readonlyBoard } = state;
   const { camera, viewport, liveZoom } = cam;
   const { selection, engaged, inspectId } = sel;
 
@@ -116,51 +221,10 @@ export function CanvasStage({
     () => agentCardStates(board.cards, board.marks, state.agentWrites, board.ink, board.edges),
     [board.cards, board.marks, state.agentWrites, board.ink, board.edges],
   );
-  const noteItems = useMemo(
-    () =>
-      board.marks.flatMap((mark) => {
-        const position = notePosition(mark, targets);
-        return position ? [{ mark, at: position }] : [];
-      }),
-    [board.marks, targets],
-  );
-
-  const activeCardId =
-    diveId ?? engaged ?? (selection.size === 1 ? ([...selection][0] ?? null) : null);
-  const canHighlightTree =
-    searchMatches === null &&
-    (tool === "select" || tool === "hand") &&
-    board.cards.length >= 2 &&
-    board.edges.length > 0;
-  const edgeFocusId = canHighlightTree ? (activeCardId ?? hoverCardId) : null;
-  const branchFocusId = canHighlightTree ? activeCardId : null;
-  const activeBranch = useMemo(
-    () => (branchFocusId ? branchCardIds(board.cards, board.edges, branchFocusId) : null),
-    [board.cards, board.edges, branchFocusId],
-  );
-
-  const dimOf = (cardId: string): "search" | "branch" | undefined => {
-    if (searchMatches !== null) return searchMatches.has(cardId) ? undefined : "search";
-    if (activeBranch !== null) return activeBranch.has(cardId) ? undefined : "branch";
-    return undefined;
-  };
+  const { activeCardId, edgeFocusId, dimOf } = useBranchHighlight({ board, selection, engaged, diveId, hoverCardId, searchMatches, tool });
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
-  const mounted = useRef<ReadonlySet<string>>(new Set());
-  const [batch, nextBatch] = useReducer((n: number) => n + 1, 0);
-  const hydration = useMemo(() => {
-    const view = normalizeRect(screenToWorld(camera, { x: 0, y: 0 }), screenToWorld(camera, { x: viewport.w, y: viewport.h }));
-    const focused = new Set(selection);
-    for (const id of [diveId, engaged, inspectId]) if (id) focused.add(id);
-    return nextHydrationBatch(board.cards, mounted.current, view, focused);
-  }, [board.cards, camera, viewport, diveId, engaged, inspectId, selection, batch]);
-
-  useLayoutEffect(() => {
-    mounted.current = hydration.ids;
-    if (!hydration.more) return;
-    const handle = requestAnimationFrame(nextBatch);
-    return () => cancelAnimationFrame(handle);
-  }, [hydration]);
+  const hydratedIds = useCardHydration(board.cards, cam, sel, diveId);
 
   const liveSnap =
     tool === "arrow" ||
@@ -223,7 +287,7 @@ export function CanvasStage({
           ? viewport.w - camera.x - camera.z * (card.frame.x + card.frame.w)
           : undefined}
         dimmed={dimmed}
-        hydrated={hydration.ids.has(card.id)}
+        hydrated={hydratedIds.has(card.id)}
         client={client}
         onExpand={onExpandCard}
         onInspect={sel.setInspectId}
@@ -308,36 +372,7 @@ export function CanvasStage({
         />
         <AgentInkLayer primitives={primitives} />
         <ActiveInkOverlay ref={refs.activeInkRef} />
-        <div className="notes-layer">
-          {noteItems.map(({ mark, at }) => (
-            <MarkNote
-              key={mark.clientKey ?? mark.id}
-              mark={mark}
-              at={at}
-              autoFocus={sel.focusMark === mark.id}
-              selected={sel.selectedNotes.has(noteKey(mark))}
-              sendState={noteSendState(mark, sentTexts.get(mark.id))}
-              onInput={notes.onNoteInput}
-              onCommit={notes.onNoteCommit}
-              onEditing={notes.onNoteEditing}
-              onResolve={notes.onResolve}
-              onCopyForAgent={notes.onCopyForAgent}
-              onSend={readonlyBoard ? undefined : notes.onSendMark}
-              onHeadPointerDown={gestures.onNoteHead}
-              onResizePointerDown={gestures.onNoteResize}
-            />
-          ))}
-          {textDraft && (
-            <Suspense fallback={null}>
-              <TextDraftInput
-                key={textDraft.key}
-                at={textDraft}
-                z={camera.z}
-                onDone={gestures.onTextDone}
-              />
-            </Suspense>
-          )}
-        </div>
+        <NotesLayer state={state} selection={sel} notes={notes} gestures={gestures} targets={targets} textDraft={textDraft} z={camera.z} />
         <SelectionOverlay ref={refs.selectionOverlayRef} zoom={liveZoom} />
         <SnapOverlay hits={liveSnap} zoom={liveZoom} />
         <div className="rig-wrap">

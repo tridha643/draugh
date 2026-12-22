@@ -33,6 +33,7 @@ import type { Card, Edge, Frame, InkShape, Mark, Tool } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../useBoardState";
 import { CollapsibleDock, PaletteSwitcher, ViewControls } from "./CollapsibleDock";
+import type { DialogMode } from "./GenerateDialog";
 import { Icon, MorphIcon } from "./icons";
 import { Minimap, type MinimapHandle } from "./Minimap";
 import { Presence } from "./motion";
@@ -137,35 +138,12 @@ export function BoardHud({
   onNotify,
   onReverted,
 }: BoardHudProps): ReactElement {
-  const { board, client, loaded, readonly: readonlyBoard, palette, status, traceRev } = state;
+  const { board, loaded, readonly: readonlyBoard, palette, status } = state;
   const { camera, viewport } = cam;
   const { popover, overlay, searchQuery, searchMatches, searchOpen } = chrome;
-  const activityOpen = drawer === "activity";
-  const timelineOpen = drawer === "timeline";
   const menuOpen = popover === "overflow";
   const dialog = popover === "search" || popover === "overflow" ? null : popover;
   const onAsk = useCallback(() => chrome.setPopover("ask"), [chrome.setPopover]);
-  const references = useMemo(() => {
-    if (dialog !== "moodboard" && dialog !== "ask") return [];
-    const frame = board.frames.find((f) => f.id === sel.selectedFrame);
-    const ids = frame ? new Set(itemsInFrame(board, frame).cards) : sel.selection;
-    return board.cards.filter((card) => ids.has(card.id) && !card.x?.pending);
-  }, [board, dialog, sel.selectedFrame, sel.selection]);
-  const unsubmittedCount = notes.unsubmittedMarks.length;
-
-  const cardIdSet = useMemo(() => new Set(board.cards.map((card) => card.id)), [board.cards]);
-  const openMarksByCard = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const mark of board.marks) {
-      if (mark.status !== "open" || !mark.cardId) continue;
-      counts.set(mark.cardId, (counts.get(mark.cardId) ?? 0) + 1);
-    }
-    return counts;
-  }, [board.marks]);
-  const diveCard = useMemo(
-    () => (diveId ? board.cards.find((card) => card.id === diveId) : undefined),
-    [board.cards, diveId],
-  );
   const welcome =
     loaded &&
     overlay === null &&
@@ -215,87 +193,9 @@ export function BoardHud({
         </Suspense>
       )}
 
-      {!readonlyBoard && unsubmittedCount === 0 && notes.reviewStatus && (
-        <output className="send-agent-btn review-status" aria-live="polite">{notes.reviewStatus}</output>
-      )}
-      {!readonlyBoard && unsubmittedCount > 0 && (
-        <button
-          type="button"
-          className="send-agent-btn"
-          data-send-agent=""
-          data-sending={notes.sendingReview || undefined}
-          disabled={notes.sendingReview}
-          aria-busy={notes.sendingReview}
-          title="Send open review notes to subscribed agents (Claude Channels, Codex, Grok Bot)"
-          aria-label={`Send ${unsubmittedCount} ${unsubmittedCount === 1 ? "note" : "notes"} to agent`}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={() => void notes.onSubmitReview()}
-        >
-          <MorphIcon
-            name={notes.sendingReview ? "spinner" : "send"}
-            names={["send", "spinner"]}
-            size={14}
-          />
-          <span>{notes.sendingReview ? "Sending…" : "Send to agent"}</span>
-          <span className="send-agent-btn__count">{unsubmittedCount}</span>
-        </button>
-      )}
+      {!readonlyBoard && <SendReviewButton notes={notes} />}
 
-      <button
-        type="button"
-        hidden={readonlyBoard}
-        className="activity-toggle"
-        data-activity-toggle=""
-        title={`Activity (${shortcutLabel("⌘⇧H")})`}
-        aria-label="Activity"
-        aria-expanded={activityOpen}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => chrome.onToggleDrawer("activity")}
-      >
-        <Icon name="history" size={16} />
-      </button>
-
-      {!readonlyBoard && (
-        <button
-          type="button"
-          className="activity-toggle timeline-toggle"
-          data-timeline-toggle=""
-          title="Agent timeline"
-          aria-label="Agent timeline"
-          aria-expanded={timelineOpen}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={() => chrome.onToggleDrawer("timeline")}
-        >
-          <Icon name="timeline" size={16} />
-        </button>
-      )}
-
-      <Suspense fallback={null}>
-        <Presence show={timelineOpen && !readonlyBoard}>
-          {(leaving) => (
-            <TraceTimeline
-              client={client}
-              rev={traceRev}
-              cardIds={cardIdSet}
-              onFocusCard={onFocusCard}
-              onClose={chrome.closeTimeline}
-              leaving={leaving}
-            />
-          )}
-        </Presence>
-        <Presence show={activityOpen && !readonlyBoard}>
-          {(leaving) => (
-            <ActivityDrawer
-              client={client}
-              seq={board.seq}
-              revision={state.present()}
-              onClose={chrome.closeActivity}
-              onRestore={chrome.onRestoreSnapshot}
-              leaving={leaving}
-            />
-          )}
-        </Presence>
-      </Suspense>
+      <BoardDrawers state={state} chrome={chrome} drawer={drawer} onFocusCard={onFocusCard} />
 
       {!readonlyBoard && (
         <CollapsibleDock
@@ -311,21 +211,7 @@ export function BoardHud({
         />
       )}
 
-      {dialog && !readonlyBoard && (
-        <Suspense fallback={null}>
-          <GenerateDialog
-            key={dialog}
-            mode={dialog}
-            onClose={chrome.closeDialog}
-            onPlace={insertions.placeDiagram}
-            onMermaidCard={insertions.placeMermaidCard}
-            onSend={insertions.onDialogSend}
-            references={references}
-            onRequest={insertions.sendSelectionRequest}
-            onEmbed={insertions.onDialogEmbed}
-          />
-        </Suspense>
-      )}
+      <BoardDialog state={state} selection={sel} insertions={insertions} chrome={chrome} dialog={dialog} />
 
       {chrome.notice && (
         <div className="conn-pill" role="status" data-tone={chrome.notice.tone} data-conn-pill="">
@@ -398,28 +284,202 @@ export function BoardHud({
         </Presence>
       </Suspense>
 
-      {diveCard && (
-        <Suspense fallback={null}>
-          <DeepDiveModal
-            card={diveCard}
-            ordered={orderedCards}
-            openMarks={openMarksByCard}
-            anchoredInk={board.ink}
-            anchorLayout={anchors.anchorLayouts.get(diveCard.id)}
-            palette={palette}
-            client={client}
-            onNavigate={onNavigateDive}
-            onClose={onCloseDive}
-            onStroke={anchors.onDiveStroke}
-            onStrokeAnchor={anchors.onDiveStrokeAnchor}
-            onUndoStroke={anchors.onDiveUndoStroke}
-            onMark={anchors.onDiveMark}
-            onPrompt={notes.onCardPrompt}
-            onNotify={onNotify}
-            onReverted={onReverted}
-          />
-        </Suspense>
+      <BoardDeepDive
+        state={state}
+        anchors={anchors}
+        notes={notes}
+        diveId={diveId}
+        orderedCards={orderedCards}
+        onNavigateDive={onNavigateDive}
+        onCloseDive={onCloseDive}
+        onNotify={onNotify}
+        onReverted={onReverted}
+      />
+    </>
+  );
+}
+
+function BoardDialog({
+  state,
+  selection: sel,
+  insertions,
+  chrome,
+  dialog,
+}: Pick<BoardHudProps, "state" | "selection" | "insertions" | "chrome"> & { readonly dialog: DialogMode | null }): ReactElement | null {
+  const { board, readonly: readonlyBoard } = state;
+  const references = useMemo(() => {
+    if (dialog !== "moodboard" && dialog !== "ask") return [];
+    const frame = board.frames.find((f) => f.id === sel.selectedFrame);
+    const ids = frame ? new Set(itemsInFrame(board, frame).cards) : sel.selection;
+    return board.cards.filter((card) => ids.has(card.id) && !card.x?.pending);
+  }, [board, dialog, sel.selectedFrame, sel.selection]);
+  if (!dialog || readonlyBoard) return null;
+  return (
+    <Suspense fallback={null}>
+      <GenerateDialog
+        key={dialog}
+        mode={dialog}
+        onClose={chrome.closeDialog}
+        onPlace={insertions.placeDiagram}
+        onMermaidCard={insertions.placeMermaidCard}
+        onSend={insertions.onDialogSend}
+        references={references}
+        onRequest={insertions.sendSelectionRequest}
+        onEmbed={insertions.onDialogEmbed}
+      />
+    </Suspense>
+  );
+}
+
+type BoardDeepDiveProps = Pick<
+  BoardHudProps,
+  "state" | "anchors" | "notes" | "diveId" | "orderedCards" | "onNavigateDive" | "onCloseDive" | "onNotify" | "onReverted"
+>;
+
+function BoardDeepDive({
+  state,
+  anchors,
+  notes,
+  diveId,
+  orderedCards,
+  onNavigateDive,
+  onCloseDive,
+  onNotify,
+  onReverted,
+}: BoardDeepDiveProps): ReactElement | null {
+  const { board, client, palette } = state;
+  const openMarksByCard = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const mark of board.marks) {
+      if (mark.status !== "open" || !mark.cardId) continue;
+      counts.set(mark.cardId, (counts.get(mark.cardId) ?? 0) + 1);
+    }
+    return counts;
+  }, [board.marks]);
+  const diveCard = useMemo(
+    () => (diveId ? board.cards.find((card) => card.id === diveId) : undefined),
+    [board.cards, diveId],
+  );
+  if (!diveCard) return null;
+  return (
+    <Suspense fallback={null}>
+      <DeepDiveModal
+        card={diveCard}
+        ordered={orderedCards}
+        openMarks={openMarksByCard}
+        anchoredInk={board.ink}
+        anchorLayout={anchors.anchorLayouts.get(diveCard.id)}
+        palette={palette}
+        client={client}
+        onNavigate={onNavigateDive}
+        onClose={onCloseDive}
+        onStroke={anchors.onDiveStroke}
+        onStrokeAnchor={anchors.onDiveStrokeAnchor}
+        onUndoStroke={anchors.onDiveUndoStroke}
+        onMark={anchors.onDiveMark}
+        onPrompt={notes.onCardPrompt}
+        onNotify={onNotify}
+        onReverted={onReverted}
+      />
+    </Suspense>
+  );
+}
+
+function SendReviewButton({ notes }: { readonly notes: NoteActionsController }): ReactElement {
+  const unsubmittedCount = notes.unsubmittedMarks.length;
+  return (
+    <>
+      {unsubmittedCount === 0 && notes.reviewStatus && (
+        <output className="send-agent-btn review-status" aria-live="polite">{notes.reviewStatus}</output>
       )}
+      {unsubmittedCount > 0 && (
+        <button
+          type="button"
+          className="send-agent-btn"
+          data-send-agent=""
+          data-sending={notes.sendingReview || undefined}
+          disabled={notes.sendingReview}
+          aria-busy={notes.sendingReview}
+          title="Send open review notes to subscribed agents (Claude Channels, Codex, Grok Bot)"
+          aria-label={`Send ${unsubmittedCount} ${unsubmittedCount === 1 ? "note" : "notes"} to agent`}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => void notes.onSubmitReview()}
+        >
+          <MorphIcon
+            name={notes.sendingReview ? "spinner" : "send"}
+            names={["send", "spinner"]}
+            size={14}
+          />
+          <span>{notes.sendingReview ? "Sending…" : "Send to agent"}</span>
+          <span className="send-agent-btn__count">{unsubmittedCount}</span>
+        </button>
+      )}
+    </>
+  );
+}
+
+function BoardDrawers({ state, chrome, drawer, onFocusCard }: Pick<BoardHudProps, "state" | "chrome" | "drawer" | "onFocusCard">): ReactElement {
+  const { board, client, readonly: readonlyBoard, traceRev } = state;
+  const activityOpen = drawer === "activity";
+  const timelineOpen = drawer === "timeline";
+  const cardIdSet = useMemo(() => new Set(board.cards.map((card) => card.id)), [board.cards]);
+  return (
+    <>
+      <button
+        type="button"
+        hidden={readonlyBoard}
+        className="activity-toggle"
+        data-activity-toggle=""
+        title={`Activity (${shortcutLabel("⌘⇧H")})`}
+        aria-label="Activity"
+        aria-expanded={activityOpen}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={() => chrome.onToggleDrawer("activity")}
+      >
+        <Icon name="history" size={16} />
+      </button>
+
+      {!readonlyBoard && (
+        <button
+          type="button"
+          className="activity-toggle timeline-toggle"
+          data-timeline-toggle=""
+          title="Agent timeline"
+          aria-label="Agent timeline"
+          aria-expanded={timelineOpen}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => chrome.onToggleDrawer("timeline")}
+        >
+          <Icon name="timeline" size={16} />
+        </button>
+      )}
+
+      <Suspense fallback={null}>
+        <Presence show={timelineOpen && !readonlyBoard}>
+          {(leaving) => (
+            <TraceTimeline
+              client={client}
+              rev={traceRev}
+              cardIds={cardIdSet}
+              onFocusCard={onFocusCard}
+              onClose={chrome.closeTimeline}
+              leaving={leaving}
+            />
+          )}
+        </Presence>
+        <Presence show={activityOpen && !readonlyBoard}>
+          {(leaving) => (
+            <ActivityDrawer
+              client={client}
+              seq={board.seq}
+              revision={state.present()}
+              onClose={chrome.closeActivity}
+              onRestore={chrome.onRestoreSnapshot}
+              leaving={leaving}
+            />
+          )}
+        </Presence>
+      </Suspense>
     </>
   );
 }

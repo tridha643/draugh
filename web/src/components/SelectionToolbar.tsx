@@ -41,8 +41,8 @@ const TEXT_FONTS: readonly { readonly label: string; readonly value: TextFontFam
   { label: "IBM Plex Serif", value: "serif" },
 ];
 
-const DEFAULT_COLOR = "currentColor";
-const DEFAULT_WIDTH = 4;
+const DEFAULT_INK_COLOR = "currentColor";
+const DEFAULT_INK_WIDTH = 4;
 const STEM_CLEARANCE_PX = 32;
 const AVOID_SELECTOR = "[data-toolbar-avoid]";
 
@@ -74,7 +74,7 @@ export interface SelectionToolbarProps {
   readonly frame?: boolean;
 }
 
-function shared<S extends RigShape, T>(shapes: readonly S[], read: (s: S) => T): T | undefined {
+function sharedInkValue<S extends RigShape, T>(shapes: readonly S[], read: (s: S) => T): T | undefined {
   const first = shapes[0];
   if (!first) return undefined;
   const v = read(first);
@@ -84,7 +84,7 @@ function shared<S extends RigShape, T>(shapes: readonly S[], read: (s: S) => T):
 
 const next = <T,>(list: readonly T[], current: T | undefined): T => list[(Math.max(-1, current === undefined ? -1 : list.indexOf(current)) + 1) % list.length]!;
 
-const GLYPH = {
+const TOOLBAR_GLYPHS = {
   alignLeft: "M4 3.5 v13 M7 6.5 h8 M7 13.5 h5",
   alignCenterX: "M10 3.5 v13 M5 6.5 h10 M7 13.5 h6",
   alignRight: "M16 3.5 v13 M5 6.5 h8 M8 13.5 h5",
@@ -109,8 +109,8 @@ const GLYPH = {
 } as const;
 
 const ARROW_STYLES: readonly [ArrowStyle, string, string][] = [
-  ["smooth", "Clean", GLYPH.styleClean],
-  ["sketchy", "Sketchy", GLYPH.styleSketchy],
+  ["smooth", "Clean", TOOLBAR_GLYPHS.styleClean],
+  ["sketchy", "Sketchy", TOOLBAR_GLYPHS.styleSketchy],
   ["dashed", "Dashed", "M3 10 h2.5 M8.75 10 h2.5 M14.5 10 H17"],
   ["dotted", "Dotted", "M3 10h.2 M6.5 10h.2 M10 10h.2 M13.5 10h.2 M17 10h.2"],
   ["flow", "Flow", "M2 10h2 M7 10h2 M12 10h6 M14 6l4 4-4 4"],
@@ -118,14 +118,14 @@ const ARROW_STYLES: readonly [ArrowStyle, string, string][] = [
 ];
 
 const ROUTINGS: readonly [LineRouting, string, string][] = [
-  ["straight", "Straight", GLYPH.routeStraight],
-  ["curved", "Curved", GLYPH.routeCurved],
-  ["elbow", "Elbow", GLYPH.routeElbow],
+  ["straight", "Straight", TOOLBAR_GLYPHS.routeStraight],
+  ["curved", "Curved", TOOLBAR_GLYPHS.routeCurved],
+  ["elbow", "Elbow", TOOLBAR_GLYPHS.routeElbow],
 ];
 
-const FILL_GLYPH: Record<FillStyle, string> = { none: GLYPH.fillNone, hachure: GLYPH.fillHachure, "cross-hatch": GLYPH.fillCross, solid: GLYPH.fillNone, semi: GLYPH.fillNone, pattern: GLYPH.fillCross, fill: GLYPH.fillNone, "lined-fill": GLYPH.fillHachure };
+const FILL_GLYPH: Record<FillStyle, string> = { none: TOOLBAR_GLYPHS.fillNone, hachure: TOOLBAR_GLYPHS.fillHachure, "cross-hatch": TOOLBAR_GLYPHS.fillCross, solid: TOOLBAR_GLYPHS.fillNone, semi: TOOLBAR_GLYPHS.fillNone, pattern: TOOLBAR_GLYPHS.fillCross, fill: TOOLBAR_GLYPHS.fillNone, "lined-fill": TOOLBAR_GLYPHS.fillHachure };
 
-function Glyph({ d, solid = false }: { readonly d: string; readonly solid?: boolean }): ReactElement {
+function ToolbarGlyph({ d, solid = false }: { readonly d: string; readonly solid?: boolean }): ReactElement {
   return (
     <svg className="rig-tb__icon" width={20} height={20} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <path d={d} fill={solid ? "currentColor" : "none"} fillOpacity={solid ? 0.85 : undefined} stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
@@ -133,7 +133,7 @@ function Glyph({ d, solid = false }: { readonly d: string; readonly solid?: bool
   );
 }
 
-interface BtnProps {
+interface ToolbarButtonProps {
   readonly label: string;
   readonly tipText?: string;
   readonly pressed?: boolean;
@@ -143,7 +143,7 @@ interface BtnProps {
   readonly variant?: "dot" | "danger";
 }
 
-function Btn({ label, tipText = label, pressed, onClick, children, kbd, variant }: BtnProps): ReactElement {
+function ToolbarButton({ label, tipText = label, pressed, onClick, children, kbd, variant }: ToolbarButtonProps): ReactElement {
   const tip = useTooltipGroup();
   const id = `rig:${label}`;
   const show = (): void => tip.enter(id, tipText, kbd);
@@ -174,9 +174,9 @@ function StyleGroup({ value, onPick, allowNone, allowFlow }: { readonly allowNon
   return (
     <div className="rig-tb__group" role="group" aria-label="Stroke style">
       {ARROW_STYLES.filter(([style]) => (allowNone || style !== "none") && (allowFlow || style !== "flow")).map(([st, label, d]) => (
-        <Btn key={st} label={label} pressed={value === st} onClick={() => onPick(st)}>
-          <Glyph d={d} />
-        </Btn>
+        <ToolbarButton key={st} label={label} pressed={value === st} onClick={() => onPick(st)}>
+          <ToolbarGlyph d={d} />
+        </ToolbarButton>
       ))}
     </div>
   );
@@ -186,9 +186,9 @@ function RoutingGroup({ value, onPick }: { readonly value: LineRouting | undefin
   return (
     <div className="rig-tb__group" role="group" aria-label="Line routing">
       {ROUTINGS.map(([r, label, d]) => (
-        <Btn key={r} label={label} pressed={value === r} onClick={() => onPick(r)}>
-          <Glyph d={d} />
-        </Btn>
+        <ToolbarButton key={r} label={label} pressed={value === r} onClick={() => onPick(r)}>
+          <ToolbarGlyph d={d} />
+        </ToolbarButton>
       ))}
     </div>
   );
@@ -198,11 +198,11 @@ function FontGroup({ value, onPick }: { readonly value: TextFontFamily | undefin
   return (
     <div className="rig-tb__group" role="group" aria-label="Font family">
       {TEXT_FONTS.map((f) => (
-        <Btn key={f.value} label={`${f.label} font`} pressed={value === f.value} onClick={() => onPick(f.value)}>
+        <ToolbarButton key={f.value} label={`${f.label} font`} pressed={value === f.value} onClick={() => onPick(f.value)}>
           <span className="rig-tb__font" data-font={f.value} aria-hidden="true">
             Aa
           </span>
-        </Btn>
+        </ToolbarButton>
       ))}
     </div>
   );
@@ -212,19 +212,19 @@ function ColorGroup({ value, onPick }: { readonly value: string | undefined; rea
   return (
     <div className="rig-tb__group" role="group" aria-label="Stroke color">
       {INK_COLORS.map((c) => (
-        <Btn key={c.label} variant="dot" label={`${c.label} stroke`} tipText={c.label} pressed={value === c.value} onClick={() => onPick(c.value)}>
+        <ToolbarButton key={c.label} variant="dot" label={`${c.label} stroke`} tipText={c.label} pressed={value === c.value} onClick={() => onPick(c.value)}>
           <span className="rig-tb__dot" style={{ "--dot": c.value === "currentColor" ? "var(--ink)" : c.value } as CSSProperties} />
-        </Btn>
+        </ToolbarButton>
       ))}
     </div>
   );
 }
 
-function DeleteBtn({ onClick }: { readonly onClick: () => void }): ReactElement {
+function ToolbarDeleteButton({ onClick }: { readonly onClick: () => void }): ReactElement {
   return (
-    <Btn variant="danger" label="Delete" kbd="⌫" onClick={onClick}>
-      <Glyph d={GLYPH.delete} />
-    </Btn>
+    <ToolbarButton variant="danger" label="Delete" kbd="⌫" onClick={onClick}>
+      <ToolbarGlyph d={TOOLBAR_GLYPHS.delete} />
+    </ToolbarButton>
   );
 }
 
@@ -232,12 +232,12 @@ function edgeGroups(edge: NonNullable<SelectionToolbarProps["edge"]>, onLook: No
   const groups: ReactNode[] = [
     <StyleGroup key="style" allowFlow value={edge.style ?? "smooth"} onPick={(style) => onLook({ style })} />,
     <RoutingGroup key="routing" value={edge.routing ?? "curved"} onPick={(routing) => onLook({ routing })} />,
-    <ColorGroup key="color" value={edge.color ?? DEFAULT_COLOR} onPick={(c) => onLook({ color: c === DEFAULT_COLOR ? undefined : c })} />,
+    <ColorGroup key="color" value={edge.color ?? DEFAULT_INK_COLOR} onPick={(c) => onLook({ color: c === DEFAULT_INK_COLOR ? undefined : c })} />,
   ];
   if (onDelete) {
     groups.push(
       <div key="actions" className="rig-tb__group" role="group" aria-label="Arrange">
-        <DeleteBtn onClick={onDelete} />
+        <ToolbarDeleteButton onClick={onDelete} />
       </div>,
     );
   }
@@ -250,17 +250,17 @@ function noteGroups(tone: MarkTone | undefined, onTone: (tone: MarkTone) => void
   groups.push(
     <div key="actions" className="rig-tb__group" role="group" aria-label="Note">
       {onResolve && (
-        <Btn label="Resolve" onClick={onResolve}>
-          <Glyph d={GLYPH.resolve} />
-        </Btn>
+        <ToolbarButton label="Resolve" onClick={onResolve}>
+          <ToolbarGlyph d={TOOLBAR_GLYPHS.resolve} />
+        </ToolbarButton>
       )}
-      {onDelete && <DeleteBtn onClick={onDelete} />}
+      {onDelete && <ToolbarDeleteButton onClick={onDelete} />}
     </div>,
   );
   return groups;
 }
 
-const CSS = `
+const SELECTION_TOOLBAR_CSS = `
 .rig-tb-anchor { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; transition: opacity 120ms var(--ease-out); }
 .rig-tb-anchor[data-interacting] { opacity: 0; transition-duration: 0ms; }
 .rig-tb-anchor[data-interacting] .rig-tb { pointer-events: none; }
@@ -375,15 +375,15 @@ function inkFactsOf(shapes: readonly RigShape[], cardCount: number) {
   const loneLine = cardCount === 0 && shapes.length === 1 && shapes[0] && isLineShape(shapes[0]) ? shapes[0] : undefined;
   return {
     count: shapes.length,
-    color: shared(shapes, (s) => s.color ?? DEFAULT_COLOR),
-    width: shared(shapes, (s) => s.strokeWidth ?? DEFAULT_WIDTH),
-    opacity: shared(shapes, (s) => s.opacity ?? 1),
+    color: sharedInkValue(shapes, (s) => s.color ?? DEFAULT_INK_COLOR),
+    width: sharedInkValue(shapes, (s) => s.strokeWidth ?? DEFAULT_INK_WIDTH),
+    opacity: sharedInkValue(shapes, (s) => s.opacity ?? 1),
     closed,
-    fill: shared(closed, (s) => s.fillStyle ?? (s.kind === "note" ? "solid" : "none")),
+    fill: sharedInkValue(closed, (s) => s.fillStyle ?? (s.kind === "note" ? "solid" : "none")),
     texts,
-    font: shared(texts, (s) => s.fontFamily ?? "excalidraw"),
+    font: sharedInkValue(texts, (s) => s.fontFamily ?? "excalidraw"),
     outlines,
-    arrowStyle: shared(outlines, strokeStyleOf),
+    arrowStyle: sharedInkValue(outlines, strokeStyleOf),
     loneLine,
     routing: loneLine ? lineRouting(loneLine) : undefined,
   };
@@ -526,21 +526,21 @@ function specialGroups(p: SelectionToolbarProps): ReactNode[] | null {
 function extrasGroup(ink: InkFacts, onStyle: (patch: RigStylePatch) => void, optionsOpen: boolean, onToggleOptions: () => void): ReactNode {
   const { fill, opacity } = ink;
   const extras: ReactNode[] = [
-    <Btn key="options" label="More styles" pressed={optionsOpen} onClick={onToggleOptions}>
-      <Glyph d="M3 5H9 M13 5H17 M3 10H5 M9 10H17 M3 15H11 M15 15H17 M10.9 3v4 M7 8v4 M13 13v4" />
-    </Btn>
+    <ToolbarButton key="options" label="More styles" pressed={optionsOpen} onClick={onToggleOptions}>
+      <ToolbarGlyph d="M3 5H9 M13 5H17 M3 10H5 M9 10H17 M3 15H11 M15 15H17 M10.9 3v4 M7 8v4 M13 13v4" />
+    </ToolbarButton>
   ];
   if (ink.closed.length > 0) {
     extras.push(
-      <Btn key="fill" label={`Fill: ${fill ?? "mixed"}`} onClick={() => onStyle({ fillStyle: next(FILL_STYLES, fill) })}>
-        <Glyph d={FILL_GLYPH[fill ?? "none"]} solid={fill === "solid" || fill === "fill" || fill === "semi"} />
-      </Btn>,
+      <ToolbarButton key="fill" label={`Fill: ${fill ?? "mixed"}`} onClick={() => onStyle({ fillStyle: next(FILL_STYLES, fill) })}>
+        <ToolbarGlyph d={FILL_GLYPH[fill ?? "none"]} solid={fill === "solid" || fill === "fill" || fill === "semi"} />
+      </ToolbarButton>,
     );
   }
   extras.push(
-    <Btn key="opacity" label={`Opacity ${opacity === undefined ? "mixed" : `${Math.round(opacity * 100)}%`}`} onClick={() => onStyle({ opacity: next(OPACITIES, opacity) })}>
+    <ToolbarButton key="opacity" label={`Opacity ${opacity === undefined ? "mixed" : `${Math.round(opacity * 100)}%`}`} onClick={() => onStyle({ opacity: next(OPACITIES, opacity) })}>
       <span className="rig-tb__mono">{opacity === undefined ? "–" : `${Math.round(opacity * 100)}%`}</span>
-    </Btn>,
+    </ToolbarButton>,
   );
   return (
     <div key="extras" className="rig-tb__group">
@@ -556,11 +556,11 @@ function styleGroups(ink: InkFacts, onStyle: (patch: RigStylePatch) => void, opt
     <ColorGroup key="color" value={ink.color} onPick={(c) => onStyle({ color: c })} />,
     <div key="width" className="rig-tb__group" role="group" aria-label="Stroke width">
       {STROKE_WIDTHS.map((sw, i) => (
-        <Btn key={sw.label} label={`${sw.label} stroke`} pressed={ink.width === sw.value} onClick={() => onStyle({ strokeWidth: sw.value })}>
+        <ToolbarButton key={sw.label} label={`${sw.label} stroke`} pressed={ink.width === sw.value} onClick={() => onStyle({ strokeWidth: sw.value })}>
           <svg className="rig-tb__icon" width={20} height={20} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
             <path d="M4.5 10 h11" stroke="currentColor" strokeWidth={1 + i * 1.25} strokeLinecap="round" />
           </svg>
-        </Btn>
+        </ToolbarButton>
       ))}
     </div>,
     extrasGroup(ink, onStyle, optionsOpen, onToggleOptions),
@@ -569,30 +569,30 @@ function styleGroups(ink: InkFacts, onStyle: (patch: RigStylePatch) => void, opt
 }
 
 const ALIGN_BUTTONS: readonly [AlignMode, string, string][] = [
-  ["left", "Align left", GLYPH.alignLeft],
-  ["centerX", "Align center horizontally", GLYPH.alignCenterX],
-  ["right", "Align right", GLYPH.alignRight],
-  ["top", "Align top", GLYPH.alignTop],
-  ["centerY", "Align center vertically", GLYPH.alignCenterY],
-  ["bottom", "Align bottom", GLYPH.alignBottom],
+  ["left", "Align left", TOOLBAR_GLYPHS.alignLeft],
+  ["centerX", "Align center horizontally", TOOLBAR_GLYPHS.alignCenterX],
+  ["right", "Align right", TOOLBAR_GLYPHS.alignRight],
+  ["top", "Align top", TOOLBAR_GLYPHS.alignTop],
+  ["centerY", "Align center vertically", TOOLBAR_GLYPHS.alignCenterY],
+  ["bottom", "Align bottom", TOOLBAR_GLYPHS.alignBottom],
 ];
 
 function alignGroup(onAlign: (mode: AlignMode) => void, onDistribute: ((axis: DistributeAxis) => void) | undefined): ReactNode {
   return (
     <div key="align" className="rig-tb__group" role="group" aria-label="Align">
       {ALIGN_BUTTONS.map(([mode, label, d]) => (
-        <Btn key={mode} label={label} onClick={() => onAlign(mode)}>
-          <Glyph d={d} />
-        </Btn>
+        <ToolbarButton key={mode} label={label} onClick={() => onAlign(mode)}>
+          <ToolbarGlyph d={d} />
+        </ToolbarButton>
       ))}
       {onDistribute && (
         <>
-          <Btn label="Distribute horizontally" onClick={() => onDistribute("horizontal")}>
-            <Glyph d={GLYPH.distributeH} />
-          </Btn>
-          <Btn label="Distribute vertically" onClick={() => onDistribute("vertical")}>
-            <Glyph d={GLYPH.distributeV} />
-          </Btn>
+          <ToolbarButton label="Distribute horizontally" onClick={() => onDistribute("horizontal")}>
+            <ToolbarGlyph d={TOOLBAR_GLYPHS.distributeH} />
+          </ToolbarButton>
+          <ToolbarButton label="Distribute vertically" onClick={() => onDistribute("vertical")}>
+            <ToolbarGlyph d={TOOLBAR_GLYPHS.distributeV} />
+          </ToolbarButton>
         </>
       )}
     </div>
@@ -620,18 +620,18 @@ function structureGroup({ locked, grouped, frame, clip }: SelectionToolbarProps,
   return (
     <div key="structure" className="rig-tb__group" role="group" aria-label="Structure">
       {!locked && (inkCount > 1 || grouped) && (
-        <Btn label={toggle.label} kbd={toggle.kbd} onClick={() => onStructure(groupAction)}>
-          <Glyph d={toggle.glyph} />
-        </Btn>
+        <ToolbarButton label={toggle.label} kbd={toggle.kbd} onClick={() => onStructure(groupAction)}>
+          <ToolbarGlyph d={toggle.glyph} />
+        </ToolbarButton>
       )}
       {!locked && frame && (
-        <Btn label="Clip frame contents" pressed={clip} onClick={() => onStructure("clip")}>
-          <Glyph d="M2 5h13v13M5 2v13h13" />
-        </Btn>
+        <ToolbarButton label="Clip frame contents" pressed={clip} onClick={() => onStructure("clip")}>
+          <ToolbarGlyph d="M2 5h13v13M5 2v13h13" />
+        </ToolbarButton>
       )}
-      <Btn label={locked ? "Unlock" : "Lock"} kbd="⌘⇧L" onClick={() => onStructure("lock")}>
-        <Glyph d={LOCK_GLYPH[locked ? "locked" : "unlocked"]} />
-      </Btn>
+      <ToolbarButton label={locked ? "Unlock" : "Lock"} kbd="⌘⇧L" onClick={() => onStructure("lock")}>
+        <ToolbarGlyph d={LOCK_GLYPH[locked ? "locked" : "unlocked"]} />
+      </ToolbarButton>
     </div>
   );
 }
@@ -642,20 +642,20 @@ function arrangeGroup({ reorder, duplicate, delete: onDelete }: SectionHandlers)
     <div key="actions" className="rig-tb__group" role="group" aria-label="Arrange">
       {reorder && (
         <>
-          <Btn label="Send backward" kbd="[" onClick={() => reorder("backward")}>
-            <Glyph d={GLYPH.backward} />
-          </Btn>
-          <Btn label="Bring forward" kbd="]" onClick={() => reorder("forward")}>
-            <Glyph d={GLYPH.forward} />
-          </Btn>
+          <ToolbarButton label="Send backward" kbd="[" onClick={() => reorder("backward")}>
+            <ToolbarGlyph d={TOOLBAR_GLYPHS.backward} />
+          </ToolbarButton>
+          <ToolbarButton label="Bring forward" kbd="]" onClick={() => reorder("forward")}>
+            <ToolbarGlyph d={TOOLBAR_GLYPHS.forward} />
+          </ToolbarButton>
         </>
       )}
       {duplicate && (
-        <Btn label="Duplicate" kbd="⌘D" onClick={duplicate}>
-          <Glyph d={GLYPH.duplicate} />
-        </Btn>
+        <ToolbarButton label="Duplicate" kbd="⌘D" onClick={duplicate}>
+          <ToolbarGlyph d={TOOLBAR_GLYPHS.duplicate} />
+        </ToolbarButton>
       )}
-      {onDelete && <DeleteBtn onClick={onDelete} />}
+      {onDelete && <ToolbarDeleteButton onClick={onDelete} />}
     </div>
   );
 }
@@ -664,7 +664,7 @@ function controlGroups(p: SelectionToolbarProps, m: ToolbarModel, onToggleOption
   const groups: ReactNode[] = specialGroups(p) ?? [];
   if (p.onAsk) groups.push(
     <div key="ask" className="rig-tb__group">
-      <Btn label="Ask about selection" onClick={p.onAsk}><Icon name="ask" size={20} /></Btn>
+      <ToolbarButton label="Ask about selection" onClick={p.onAsk}><Icon name="ask" size={20} /></ToolbarButton>
     </div>,
   );
   if (m.plain) groups.push(...inkGroups(m, onToggleOptions));
@@ -690,7 +690,7 @@ export const SelectionToolbar = memo(function SelectionToolbar(props: SelectionT
   return (
     <>
       <style href="desk-selection-toolbar" precedence="default">
-        {CSS}
+        {SELECTION_TOOLBAR_CSS}
       </style>
       <div
         className="rig-tb-anchor"

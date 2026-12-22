@@ -8,43 +8,49 @@ import type { IconName } from "../engine/iconPaths";
 import { usePresence, useSwipeDismiss } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";
 
-type Editing =
+type SidebarEdit =
   | { readonly kind: "new-project" }
   | { readonly kind: "new-board"; readonly projectId: string }
   | { readonly kind: "rename-project"; readonly id: string }
   | { readonly kind: "rename-board"; readonly id: string };
 
-type OpenMenu =
+type SidebarMenu =
   | { readonly kind: "board"; readonly id: string }
   | { readonly kind: "project"; readonly id: string };
 
-export interface WorkspaceSidebarProps {
-  readonly groups: readonly ProjectGroup[];
+interface BoardListProps {
   readonly activeBoardId: string;
   readonly unread: ReadonlySet<string>;
-  readonly open: boolean;
-  readonly onToggle: () => void;
   readonly onSelect: (boardId: string) => void;
-  readonly onCreateProject: (name: string) => void;
-  readonly onRenameProject: (id: string, name: string) => void;
-  readonly onDeleteProject: (id: string) => void;
-  readonly onCreateBoard: (projectId: string, name: string) => void;
   readonly onRenameBoard: (id: string, name: string) => void;
   readonly onSettle: (id: string, settled: boolean) => void;
   readonly onDeleteBoard: (id: string) => void;
+}
+
+interface ProjectListProps extends BoardListProps {
+  readonly onRenameProject: (id: string, name: string) => void;
+  readonly onDeleteProject: (id: string) => void;
+  readonly onCreateBoard: (projectId: string, name: string) => void;
+}
+
+export interface WorkspaceSidebarProps extends ProjectListProps {
+  readonly groups: readonly ProjectGroup[];
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  readonly onCreateProject: (name: string) => void;
   readonly hideBrand?: boolean;
   readonly onOpenFeed: () => void;
 }
 
 const APPLE = MOD_KEY === "⌘";
-const chord = (modifier: string, key: string): string => (APPLE ? `${modifier}${key}` : `${modifier === "⌘" ? "Ctrl" : "Alt"}+${key}`);
-const TOGGLE_HINT = chord("⌘", "B");
-const NEW_BOARD_HINT = chord("⌥", "N");
-const TOGGLE_LABEL = `Toggle sidebar (${TOGGLE_HINT})`;
-const FOCUS_ROWS = ".ws-project__toggle, .ws-board__open, .ws-settled__toggle";
+const shortcutHint = (modifier: string, key: string): string => (APPLE ? `${modifier}${key}` : `${modifier === "⌘" ? "Ctrl" : "Alt"}+${key}`);
+const SIDEBAR_TOGGLE_HINT = shortcutHint("⌘", "B");
+const NEW_BOARD_HINT = shortcutHint("⌥", "N");
+const SIDEBAR_TOGGLE_LABEL = `Toggle sidebar (${SIDEBAR_TOGGLE_HINT})`;
+const SIDEBAR_ROWS = ".ws-project__toggle, .ws-board__open, .ws-settled__toggle";
 const MAX_NAME = 80;
 
-const renameTarget = (row: HTMLElement): Editing | null => {
+const sidebarRenameTarget = (row: HTMLElement): SidebarEdit | null => {
   const boardId = row.closest<HTMLElement>("[data-board-id]")?.dataset.boardId;
   if (boardId) return { kind: "rename-board", id: boardId };
   const projectId = row.closest<HTMLElement>("[data-project-id]")?.dataset.projectId;
@@ -52,10 +58,10 @@ const renameTarget = (row: HTMLElement): Editing | null => {
   return null;
 };
 
-const shortcutRow = (e: KeyboardEvent<HTMLElement>): HTMLElement | null =>
-  e.target instanceof HTMLElement && e.target.matches(FOCUS_ROWS) && !e.altKey && !e.metaKey && !e.ctrlKey ? e.target : null;
+const sidebarKeyRow = (e: KeyboardEvent<HTMLElement>): HTMLElement | null =>
+  e.target instanceof HTMLElement && e.target.matches(SIDEBAR_ROWS) && !e.altKey && !e.metaKey && !e.ctrlKey ? e.target : null;
 
-function stepRow(row: HTMLElement, key: "ArrowLeft" | "ArrowRight"): void {
+function toggleSidebarRow(row: HTMLElement, key: "ArrowLeft" | "ArrowRight"): void {
   if (row.matches(".ws-board__open")) {
     if (key === "ArrowLeft") row.closest("section")?.querySelector<HTMLElement>(".ws-project__toggle, .ws-settled__toggle")?.focus();
     return;
@@ -65,12 +71,21 @@ function stepRow(row: HTMLElement, key: "ArrowLeft" | "ArrowRight"): void {
   if (expanded !== wantExpanded) row.click();
 }
 
-const ROW_STEP = new Map<string, 1 | -1>([
+function focusSidebarRow(container: HTMLElement | null, delta: 1 | -1): void {
+  if (!container) return;
+  const buttons = [...container.querySelectorAll<HTMLButtonElement>(SIDEBAR_ROWS)];
+  if (buttons.length === 0) return;
+  const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const next = current === -1 ? (delta > 0 ? 0 : buttons.length - 1) : (current + delta + buttons.length) % buttons.length;
+  buttons[next]?.focus();
+}
+
+const SIDEBAR_ROW_STEP = new Map<string, 1 | -1>([
   ["ArrowDown", 1],
   ["ArrowUp", -1],
 ]);
 
-function InlineName({
+function SidebarNameInput({
   initial = "",
   label,
   onCommit,
@@ -88,7 +103,7 @@ function InlineName({
   useEffect(() => {
     const row = inputRef.current?.parentElement;
     return () => {
-      if (keyedRef.current && row?.isConnected) row.querySelector<HTMLElement>(FOCUS_ROWS)?.focus({ preventScroll: true });
+      if (keyedRef.current && row?.isConnected) row.querySelector<HTMLElement>(SIDEBAR_ROWS)?.focus({ preventScroll: true });
     };
   }, []);
   const finish = (commit: boolean): void => {
@@ -122,7 +137,7 @@ function InlineName({
   );
 }
 
-function RowButton({
+function SidebarIconButton({
   icon,
   label,
   onClick,
@@ -153,7 +168,7 @@ function RowButton({
   );
 }
 
-interface ActionMenuProps {
+interface SidebarActionMenuProps {
   readonly label: string;
   readonly settleAction?: { readonly settled: boolean; readonly onToggle: () => void };
   readonly onRename: () => void;
@@ -161,7 +176,7 @@ interface ActionMenuProps {
   readonly onClose: () => void;
 }
 
-function ActionMenu({ label, settleAction, onRename, onDelete, onClose }: ActionMenuProps): ReactElement {
+function SidebarActionMenu({ label, settleAction, onRename, onDelete, onClose }: SidebarActionMenuProps): ReactElement {
   const [armedDelete, setArmedDelete] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const onMenuKey = useRovingMenu(menuRef);
@@ -170,7 +185,7 @@ function ActionMenu({ label, settleAction, onRename, onDelete, onClose }: Action
     const rail = menuRef.current?.closest("nav");
     return () => {
       if (document.activeElement !== document.body) return;
-      const next = opener?.isConnected ? opener : (rail?.querySelector<HTMLElement>('.ws-board__open[aria-current="page"]') ?? rail?.querySelector<HTMLElement>(FOCUS_ROWS));
+      const next = opener?.isConnected ? opener : (rail?.querySelector<HTMLElement>('.ws-board__open[aria-current="page"]') ?? rail?.querySelector<HTMLElement>(SIDEBAR_ROWS));
       next?.focus({ preventScroll: true });
     };
   }, []);
@@ -241,6 +256,16 @@ function ActionMenu({ label, settleAction, onRename, onDelete, onClose }: Action
   );
 }
 
+function BoardRowLabel({ board, projectLabel, unread }: Pick<BoardRowProps, "board" | "projectLabel" | "unread">): ReactElement {
+  return (
+    <span className="ws-board__label">
+      {unread && <span className="ws-unread-dot" role="img" aria-label="New agent activity" />}
+      <span className="ws-board__name">{board.name}</span>
+      {projectLabel && <span className="ws-board__project">{projectLabel}</span>}
+    </span>
+  );
+}
+
 interface BoardRowProps {
   readonly board: BoardSummary;
   readonly projectLabel?: string;
@@ -275,7 +300,7 @@ function BoardRow({
   if (renaming) {
     return (
       <li className="ws-board" data-editing="">
-        <InlineName
+        <SidebarNameInput
           initial={board.name}
           label="Board name"
           onCommit={(name) => onCommitRename(board.id, name)}
@@ -307,18 +332,14 @@ function BoardRow({
           onRename(board.id);
         }}
       >
-        <span className="ws-board__label">
-          {unread && <span className="ws-unread-dot" role="img" aria-label="New agent activity" />}
-          <span className="ws-board__name">{board.name}</span>
-          {projectLabel && <span className="ws-board__project">{projectLabel}</span>}
-        </span>
+        <BoardRowLabel board={board} projectLabel={projectLabel} unread={unread} />
       </button>
       <span className="ws-board__tail">
         <span className="ws-board__count" aria-label={`${board.cardCount} cards, ${board.openMarks} open marks`}>
           {board.cardCount}
           {board.openMarks > 0 && <span className="ws-board__marks">{board.openMarks}</span>}
         </span>
-        <RowButton
+        <SidebarIconButton
           icon="more"
           label={`Actions for ${board.name}`}
           expanded={menuOpen}
@@ -327,7 +348,7 @@ function BoardRow({
         />
       </span>
       {menuOpen && (
-        <ActionMenu
+        <SidebarActionMenu
           label={`Actions for ${board.name}`}
           settleAction={{ settled: board.settled, onToggle: () => onSettle(board.id, !board.settled) }}
           onRename={() => onRename(board.id)}
@@ -339,22 +360,21 @@ function BoardRow({
   );
 }
 
-interface ProjectSectionProps
-  extends Omit<WorkspaceSidebarProps, "groups" | "open" | "onToggle" | "onCreateProject" | "onOpenFeed"> {
+interface ProjectSectionProps extends ProjectListProps {
   readonly group: ProjectGroup;
   readonly defaultCollapsed: boolean;
   readonly filtering: boolean;
-  readonly editing: Editing | null;
-  readonly setEditing: (next: Editing | null) => void;
-  readonly openMenu: OpenMenu | null;
-  readonly setOpenMenu: (next: OpenMenu | null) => void;
+  readonly editing: SidebarEdit | null;
+  readonly setEditing: (next: SidebarEdit | null) => void;
+  readonly openMenu: SidebarMenu | null;
+  readonly setOpenMenu: (next: SidebarMenu | null) => void;
 }
 
-const editTarget = (editing: Editing): string | undefined =>
+const editTarget = (editing: SidebarEdit): string | undefined =>
   editing.kind === "new-project" ? undefined : editing.kind === "new-board" ? editing.projectId : editing.id;
-const isEditing = (editing: Editing | null, kind: Editing["kind"], id: string): boolean =>
+const isSidebarEditing = (editing: SidebarEdit | null, kind: SidebarEdit["kind"], id: string): boolean =>
   editing !== null && editing.kind === kind && editTarget(editing) === id;
-const isMenuOpen = (openMenu: OpenMenu | null, kind: OpenMenu["kind"], id: string): boolean =>
+const isSidebarMenuOpen = (openMenu: SidebarMenu | null, kind: SidebarMenu["kind"], id: string): boolean =>
   openMenu !== null && openMenu.kind === kind && openMenu.id === id;
 
 interface ProjectHeaderProps {
@@ -363,8 +383,8 @@ interface ProjectHeaderProps {
   readonly collapsed: boolean;
   readonly renaming: boolean;
   readonly menuOpen: boolean;
-  readonly setEditing: (next: Editing | null) => void;
-  readonly setOpenMenu: (next: OpenMenu | null) => void;
+  readonly setEditing: (next: SidebarEdit | null) => void;
+  readonly setOpenMenu: (next: SidebarMenu | null) => void;
   readonly onToggle: () => void;
   readonly onNewBoard: () => void;
   readonly onRenameProject: (id: string, name: string) => void;
@@ -389,7 +409,7 @@ function ProjectHeader({
   if (renaming) {
     return (
       <div className="ws-project__row" data-editing="">
-        <InlineName
+        <SidebarNameInput
           initial={project.name}
           label="Project name"
           onCommit={(name) => {
@@ -417,20 +437,20 @@ function ProjectHeader({
         {activeCount > 0 && <span className="ws-project__count">{activeCount}</span>}
       </button>
       <span className="ws-project__actions">
-        <RowButton
+        <SidebarIconButton
           icon="more"
           label={`Actions for ${project.name}`}
           expanded={menuOpen}
           onClick={() => setOpenMenu(menuOpen ? null : { kind: "project", id: project.id })}
         />
-        <RowButton
+        <SidebarIconButton
           icon="plus"
           label={`New board in ${project.name} (${NEW_BOARD_HINT})`}
           onClick={onNewBoard}
         />
       </span>
       {menuOpen && (
-        <ActionMenu
+        <SidebarActionMenu
           label={`Actions for ${project.name}`}
           onRename={() => setEditing({ kind: "rename-project", id: project.id })}
           onDelete={project.id !== DEFAULT_PROJECT_SLUG ? () => onDeleteProject(project.id) : undefined}
@@ -459,7 +479,7 @@ function ProjectBoards({
       <ul className="ws-boards">{boards.map(renderRow)}</ul>
       {adding && (
         <div className="ws-board" data-editing="">
-          <InlineName label="Board name" onCommit={onCreate} onCancel={onCancel} />
+          <SidebarNameInput label="Board name" onCommit={onCreate} onCancel={onCancel} />
         </div>
       )}
       {boards.length === 0 && !adding && <p className="ws-empty">No active boards</p>}
@@ -488,21 +508,21 @@ function ProjectSection({
   const { project, active } = group;
   const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null);
   const collapsed = userCollapsed ?? defaultCollapsed;
-  const addingBoard = isEditing(editing, "new-board", project.id);
+  const addingBoard = isSidebarEditing(editing, "new-board", project.id);
   const effectiveCollapsed = filtering || addingBoard ? false : collapsed;
-  const projectMenuOpen = isMenuOpen(openMenu, "project", project.id);
+  const projectMenuOpen = isSidebarMenuOpen(openMenu, "project", project.id);
   const done = (): void => setEditing(null);
   const closeMenu = (): void => setOpenMenu(null);
 
   const row = (board: BoardSummary): ReactElement => {
-    const isBoardMenuOpen = isMenuOpen(openMenu, "board", board.id);
+    const isBoardMenuOpen = isSidebarMenuOpen(openMenu, "board", board.id);
     return (
       <BoardRow
         key={board.id}
         board={board}
         active={board.id === activeBoardId}
         unread={unread.has(board.id)}
-        renaming={isEditing(editing, "rename-board", board.id)}
+        renaming={isSidebarEditing(editing, "rename-board", board.id)}
         menuOpen={isBoardMenuOpen}
         onToggleMenu={() => setOpenMenu(isBoardMenuOpen ? null : { kind: "board", id: board.id })}
         onCloseMenu={closeMenu}
@@ -524,7 +544,7 @@ function ProjectSection({
         project={project}
         activeCount={active.length}
         collapsed={effectiveCollapsed}
-        renaming={isEditing(editing, "rename-project", project.id)}
+        renaming={isSidebarEditing(editing, "rename-project", project.id)}
         menuOpen={projectMenuOpen}
         setEditing={setEditing}
         setOpenMenu={setOpenMenu}
@@ -553,7 +573,121 @@ function ProjectSection({
   );
 }
 
-function orderedGroups(groups: readonly ProjectGroup[]): readonly ProjectGroup[] {
+interface SettledBoardsProps extends BoardListProps {
+  readonly boards: ReturnType<typeof settledBoards>;
+  readonly open: boolean;
+  readonly onToggleOpen: () => void;
+  readonly showProjectTag: boolean;
+  readonly editing: SidebarEdit | null;
+  readonly setEditing: (next: SidebarEdit | null) => void;
+  readonly openMenu: SidebarMenu | null;
+  readonly setOpenMenu: (next: SidebarMenu | null) => void;
+}
+
+function SettledBoards({
+  boards,
+  open,
+  onToggleOpen,
+  showProjectTag,
+  editing,
+  setEditing,
+  openMenu,
+  setOpenMenu,
+  activeBoardId,
+  unread,
+  onSelect,
+  onRenameBoard,
+  onSettle,
+  onDeleteBoard,
+}: SettledBoardsProps): ReactElement {
+  const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
+  return (
+    <section className="ws-settled" data-settled-section="">
+      <button
+        type="button"
+        className="ws-settled__toggle"
+        aria-expanded={open}
+        onClick={onToggleOpen}
+      >
+        <span className="ws-chevron" data-collapsed={!open || undefined}>
+          <Icon name="tuck" size={11} />
+        </span>
+        <span className="ws-settled__label">Settled</span>
+        <span className="ws-project__count">{boards.length}</span>
+      </button>
+      {open && (
+        <ul className="ws-boards">
+          {boards.map(({ board, projectName }) => {
+            const isBoardMenuOpen = openMenu?.kind === "board" && openMenu.id === board.id;
+            return (
+              <BoardRow
+                key={board.id}
+                board={board}
+                projectLabel={showProjectTag ? projectName : undefined}
+                active={board.id === activeBoardId}
+                unread={unread.has(board.id)}
+                renaming={renamingBoard === board.id}
+                menuOpen={isBoardMenuOpen}
+                onToggleMenu={() => setOpenMenu(isBoardMenuOpen ? null : { kind: "board", id: board.id })}
+                onCloseMenu={() => setOpenMenu(null)}
+                onSelect={onSelect}
+                onRename={(id) => setEditing(id === null ? null : { kind: "rename-board", id })}
+                onCommitRename={(id, name) => {
+                  setEditing(null);
+                  onRenameBoard(id, name);
+                }}
+                onSettle={onSettle}
+                onDelete={onDeleteBoard}
+              />
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function BoardFilter({
+  query,
+  filtering,
+  setQuery,
+}: {
+  readonly query: string;
+  readonly filtering: boolean;
+  readonly setQuery: (query: string) => void;
+}): ReactElement {
+  return (
+    <div className="ws-search">
+      <span className="ws-search__icon" aria-hidden="true">
+        <Icon name="search" size={13} />
+      </span>
+      <input
+        type="search"
+        className="ws-search__input"
+        value={query}
+        placeholder="Filter boards…"
+        aria-label="Filter boards"
+        spellCheck={false}
+        onChange={(e) => setQuery(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Escape") e.stopPropagation();
+        }}
+      />
+      {filtering && (
+        <button
+          type="button"
+          className="ws-search__clear"
+          aria-label="Clear filter"
+          onClick={() => setQuery("")}
+        >
+          <Icon name="close" size={11} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function orderProjectGroups(groups: readonly ProjectGroup[]): readonly ProjectGroup[] {
   const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_SLUG && g.active.length > 0);
   if (!hasNonDefaultActive) return groups;
   const primary: ProjectGroup[] = [];
@@ -565,44 +699,32 @@ function orderedGroups(groups: readonly ProjectGroup[]): readonly ProjectGroup[]
   return [...primary, ...trailing];
 }
 
-function matchesQuery(query: string, boardName: string, projectName: string): boolean {
+function matchesBoardQuery(query: string, boardName: string, projectName: string): boolean {
   return boardName.toLowerCase().includes(query) || projectName.toLowerCase().includes(query);
 }
 
 export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceSidebarProps): ReactElement {
-  const {
-    groups,
-    activeBoardId,
-    unread,
-    open,
-    onToggle,
-    onCreateProject,
-    onSelect,
-    onRenameBoard,
-    onSettle,
-    onDeleteBoard,
-    onOpenFeed,
-  } = props;
-  const [editing, setEditing] = useState<Editing | null>(null);
-  const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
+  const { groups, activeBoardId, unread, open, onToggle, onCreateProject, onOpenFeed } = props;
+  const [editing, setEditing] = useState<SidebarEdit | null>(null);
+  const [openMenu, setOpenMenu] = useState<SidebarMenu | null>(null);
   const [query, setQuery] = useState("");
   const trimmedQuery = query.trim().toLowerCase();
   const filtering = trimmedQuery.length > 0;
 
-  const sortedGroups = useMemo(() => orderedGroups(groups), [groups]);
+  const sortedGroups = useMemo(() => orderProjectGroups(groups), [groups]);
   const visibleGroups = useMemo(() => {
     if (!filtering) return sortedGroups;
     return sortedGroups
       .map((g) => ({
         ...g,
-        active: g.active.filter((b) => matchesQuery(trimmedQuery, b.name, g.project.name)),
+        active: g.active.filter((b) => matchesBoardQuery(trimmedQuery, b.name, g.project.name)),
       }))
       .filter((g) => g.active.length > 0 || g.project.name.toLowerCase().includes(trimmedQuery));
   }, [sortedGroups, filtering, trimmedQuery]);
 
   const allSettled = useMemo(() => settledBoards(groups), [groups]);
   const visibleSettled = useMemo(
-    () => (filtering ? allSettled.filter(({ board, projectName }) => matchesQuery(trimmedQuery, board.name, projectName)) : allSettled),
+    () => (filtering ? allSettled.filter(({ board, projectName }) => matchesBoardQuery(trimmedQuery, board.name, projectName)) : allSettled),
     [allSettled, filtering, trimmedQuery],
   );
 
@@ -642,23 +764,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
   }, [open, onToggle, activeProjectId]);
 
   const showProjectTag = groups.length > 1;
-  const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
   const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_SLUG && g.active.length > 0);
   const railShown = usePresence(open);
   const railRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const swipe = useSwipeDismiss(railRef, onToggle);
   const leaving = !open;
-
-  const moveFocus = (delta: 1 | -1): void => {
-    const container = scrollRef.current;
-    if (!container) return;
-    const buttons = [...container.querySelectorAll<HTMLButtonElement>(FOCUS_ROWS)];
-    if (buttons.length === 0) return;
-    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const next = current === -1 ? (delta > 0 ? 0 : buttons.length - 1) : (current + delta + buttons.length) % buttons.length;
-    buttons[next]?.focus();
-  };
 
   const dismissTop = (): void => {
     if (openMenu) setOpenMenu(null);
@@ -668,7 +779,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
 
   const onRowKey = (e: KeyboardEvent<HTMLElement>, row: HTMLElement): boolean => {
     if (e.key === "F2") {
-      const next = renameTarget(row);
+      const next = sidebarRenameTarget(row);
       if (next) {
         e.preventDefault();
         e.stopPropagation();
@@ -680,7 +791,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return false;
     e.preventDefault();
     e.stopPropagation();
-    stepRow(row, e.key);
+    toggleSidebarRow(row, e.key);
     return true;
   };
 
@@ -691,13 +802,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
       return;
     }
     if (editing) return;
-    const row = shortcutRow(e);
+    const row = sidebarKeyRow(e);
     if (row && onRowKey(e, row)) return;
-    const delta = ROW_STEP.get(e.key);
+    const delta = SIDEBAR_ROW_STEP.get(e.key);
     if (delta === undefined) return;
     e.preventDefault();
     e.stopPropagation();
-    moveFocus(delta);
+    focusSidebarRow(scrollRef.current, delta);
   };
 
   const toggle = (
@@ -705,8 +816,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
       type="button"
       className="ws-toggle"
       data-sidebar-toggle=""
-      title={TOGGLE_LABEL}
-      aria-label={unread.size > 0 ? `${TOGGLE_LABEL}, ${unread.size} boards with new activity` : TOGGLE_LABEL}
+      title={SIDEBAR_TOGGLE_LABEL}
+      aria-label={unread.size > 0 ? `${SIDEBAR_TOGGLE_LABEL}, ${unread.size} boards with new activity` : SIDEBAR_TOGGLE_LABEL}
       aria-expanded={false}
       onClick={onToggle}
     >
@@ -744,13 +855,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
       >
         <header className="ws-head">
           {!props.hideBrand && <span className="ws-brand">Draugh</span>}
-          <RowButton icon="history" label="Recent across boards" onClick={onOpenFeed} />
+          <SidebarIconButton icon="history" label="Recent across boards" onClick={onOpenFeed} />
           <button
             type="button"
             className="ws-icon-btn"
             data-sidebar-toggle=""
-            title={TOGGLE_LABEL}
-            aria-label={TOGGLE_LABEL}
+            title={SIDEBAR_TOGGLE_LABEL}
+            aria-label={SIDEBAR_TOGGLE_LABEL}
             aria-expanded
             onClick={onToggle}
           >
@@ -758,38 +869,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
           </button>
         </header>
 
-        <div className="ws-search">
-          <span className="ws-search__icon" aria-hidden="true">
-            <Icon name="search" size={13} />
-          </span>
-          <input
-            type="search"
-            className="ws-search__input"
-            value={query}
-            placeholder="Filter boards…"
-            aria-label="Filter boards"
-            spellCheck={false}
-            onChange={(e) => setQuery(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Escape") e.stopPropagation();
-            }}
-          />
-          {filtering && (
-            <button
-              type="button"
-              className="ws-search__clear"
-              aria-label="Clear filter"
-              onClick={() => setQuery("")}
-            >
-              <Icon name="close" size={11} />
-            </button>
-          )}
-        </div>
+        <BoardFilter query={query} filtering={filtering} setQuery={setQuery} />
 
         <div ref={scrollRef} className="ws-scroll">
           {editing?.kind === "new-project" && (
             <div className="ws-project__row" data-editing="">
-              <InlineName
+              <SidebarNameInput
                 label="Project name"
                 onCommit={(name) => {
                   setEditing(null);
@@ -813,48 +898,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
             />
           ))}
           {visibleSettled.length > 0 && (
-            <section className="ws-settled" data-settled-section="">
-              <button
-                type="button"
-                className="ws-settled__toggle"
-                aria-expanded={effectiveSettledOpen}
-                onClick={() => setSettledOpen((o) => !o)}
-              >
-                <span className="ws-chevron" data-collapsed={!effectiveSettledOpen || undefined}>
-                  <Icon name="tuck" size={11} />
-                </span>
-                <span className="ws-settled__label">Settled</span>
-                <span className="ws-project__count">{visibleSettled.length}</span>
-              </button>
-              {effectiveSettledOpen && (
-                <ul className="ws-boards">
-                  {visibleSettled.map(({ board, projectName }) => {
-                    const isBoardMenuOpen = openMenu?.kind === "board" && openMenu.id === board.id;
-                    return (
-                      <BoardRow
-                        key={board.id}
-                        board={board}
-                        projectLabel={showProjectTag ? projectName : undefined}
-                        active={board.id === activeBoardId}
-                        unread={unread.has(board.id)}
-                        renaming={renamingBoard === board.id}
-                        menuOpen={isBoardMenuOpen}
-                        onToggleMenu={() => setOpenMenu(isBoardMenuOpen ? null : { kind: "board", id: board.id })}
-                        onCloseMenu={() => setOpenMenu(null)}
-                        onSelect={onSelect}
-                        onRename={(id) => setEditing(id === null ? null : { kind: "rename-board", id })}
-                        onCommitRename={(id, name) => {
-                          setEditing(null);
-                          onRenameBoard(id, name);
-                        }}
-                        onSettle={onSettle}
-                        onDelete={onDeleteBoard}
-                      />
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
+            <SettledBoards
+              {...props}
+              boards={visibleSettled}
+              open={effectiveSettledOpen}
+              onToggleOpen={() => setSettledOpen((o) => !o)}
+              showProjectTag={showProjectTag}
+              editing={editing}
+              setEditing={setEditing}
+              openMenu={openMenu}
+              setOpenMenu={setOpenMenu}
+            />
           )}
           {noMatches && <p className="ws-empty ws-empty--filter">No boards match “{query.trim()}”</p>}
         </div>
@@ -871,7 +925,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
             <Icon name="plus" size={13} />
             <span>New project</span>
           </button>
-          <kbd className="ws-foot__kbd" aria-hidden="true">{TOGGLE_HINT}</kbd>
+          <kbd className="ws-foot__kbd" aria-hidden="true">{SIDEBAR_TOGGLE_HINT}</kbd>
         </footer>
         <AccountButton />
       </nav>

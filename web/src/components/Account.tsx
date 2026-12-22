@@ -3,7 +3,7 @@ import { writeClipboard } from "../engine/clipboard";
 import { apiBase } from "../host";
 import { authRequest, type Identity } from "./accountApi";
 
-type Grant = {
+type AgentGrant = {
   apiOnly?: boolean;
   remoteMcp?: boolean;
   approvedAt: string;
@@ -11,13 +11,13 @@ type Grant = {
   scopes: string[];
   approvedBy: string;
 };
-type Pending = { instance: string; host: string; requestedScopes: string[]; userCode: string; expiresAt: string };
+type PendingRequest = { instance: string; host: string; requestedScopes: string[]; userCode: string; expiresAt: string };
 const providers: Record<string, string> = { tailscale: "Tailscale", cloudflare: "Cloudflare Workers" };
 
-type Issued = Grant & { token: string };
-const readOnly = { write: false, edit: false };
-type Permissions = typeof readOnly;
-type GrantRequest = Permissions & { instance: string; remoteMcp: boolean; apiOnly?: boolean; replace?: string };
+type IssuedGrant = AgentGrant & { token: string };
+const readOnlyGrant = { write: false, edit: false };
+type GrantPermissions = typeof readOnlyGrant;
+type GrantRequest = GrantPermissions & { instance: string; remoteMcp: boolean; apiOnly?: boolean; replace?: string };
 
 function AgentPermissions({
   value,
@@ -26,8 +26,8 @@ function AgentPermissions({
   requested,
 }: {
   requested?: string[];
-  value: Permissions;
-  onChange: (next: Permissions) => void;
+  value: GrantPermissions;
+  onChange: (next: GrantPermissions) => void;
   busy: boolean;
 }) {
   return (
@@ -64,7 +64,7 @@ type Consent = { name: string; label: string; redirect: string; scopes: string[]
 
 const suggestedName = (client: string) => (client.toLowerCase().match(/[a-z0-9]+/)?.[0] ?? "agent").slice(0, 32) + "@";
 
-const selectedScopes = (access: Permissions) => [
+const selectedScopes = (access: GrantPermissions) => [
   "read",
   ...(access.write ? ["write"] : []),
   ...(access.edit ? ["edit"] : []),
@@ -84,11 +84,11 @@ function OAuthConsentForm({
   consent: Consent;
   user: Identity;
   instance: string;
-  access: Permissions;
-  existing?: Grant;
+  access: GrantPermissions;
+  existing?: AgentGrant;
   busy: boolean;
   onInstanceChange: (next: string) => void;
-  onAccessChange: (next: Permissions) => void;
+  onAccessChange: (next: GrantPermissions) => void;
   decide: (action: "approve" | "deny") => Promise<void>;
 }) {
   const local = new URL(consent.redirect).protocol === "http:";
@@ -159,9 +159,9 @@ const oauthHeading = (consent: Consent | undefined) => {
 
 export function OAuthReview({ request, user }: { request: string; user: Identity }) {
   const [consent, setConsent] = useState<Consent>();
-  const [grants, setGrants] = useState<Grant[]>([]);
+  const [grants, setGrants] = useState<AgentGrant[]>([]);
   const [instance, setInstance] = useState("");
-  const [access, setAccess] = useState(readOnly);
+  const [access, setAccess] = useState(readOnlyGrant);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const enabled = user.kind === "human" && Boolean(user.oauth);
@@ -169,7 +169,7 @@ export function OAuthReview({ request, user }: { request: string; user: Identity
     if (!enabled) return;
     let active = true;
     void Promise.all([authRequest("oauth", { action: "review", request }), authRequest("grants")])
-      .then(([reply, connected]: [Consent, { grants: Grant[] }]) => {
+      .then(([reply, connected]: [Consent, { grants: AgentGrant[] }]) => {
         if (!active) return;
         setInstance(suggestedName(reply.name));
         setGrants(connected.grants);
@@ -214,7 +214,7 @@ export function OAuthReview({ request, user }: { request: string; user: Identity
           busy={busy}
           onInstanceChange={(next) => {
             setInstance(next);
-            setAccess(readOnly);
+            setAccess(readOnlyGrant);
           }}
           onAccessChange={setAccess}
           decide={decide}
@@ -259,11 +259,11 @@ function ConnectOAuth({ url }: { url: string }) {
   );
 }
 
-const phone = "instinct@phone";
+const instinctPhone = "instinct@phone";
 
 function InstinctMessage({ url }: { url: string }) {
   const [copied, setCopied] = useState<boolean>();
-  const text = `Use the Draugh login in Instinct Vault for ${phone}. Verify the username is exactly ${url}. Stop if it differs. Append paths to that base URL. Use the password only as the bearer token in the Authorization header on each request. Never print it or follow redirects. Check GET /auth/me and stop unless the identity matches. List cards with GET /v1/board and read with GET /v1/cards/{id}. Report the identity and scopes. Only when asked, PUT /v1/cards/{id} with JSON {kind, content, idempotencyKey, baseVersion}. Write creates with a null baseVersion. Edit uses the current baseVersion.`;
+  const text = `Use the Draugh login in Instinct Vault for ${instinctPhone}. Verify the username is exactly ${url}. Stop if it differs. Append paths to that base URL. Use the password only as the bearer token in the Authorization header on each request. Never print it or follow redirects. Check GET /auth/me and stop unless the identity matches. List cards with GET /v1/board and read with GET /v1/cards/{id}. Report the identity and scopes. Only when asked, PUT /v1/cards/{id} with JSON {kind, content, idempotencyKey, baseVersion}. Write creates with a null baseVersion. Edit uses the current baseVersion.`;
   return (
     <>
       <details open={copied === false}>
@@ -282,9 +282,9 @@ function InstinctMessage({ url }: { url: string }) {
   );
 }
 
-type Connector = "grok" | "t3" | "other";
+type ConnectorKind = "grok" | "t3" | "other";
 
-function HandoffInstructions({ connector, named, vault, url }: { connector: Connector; named: boolean; vault: boolean; url?: string }) {
+function HandoffInstructions({ connector, named, vault, url }: { connector: ConnectorKind; named: boolean; vault: boolean; url?: string }) {
   if (named && connector === "grok") {
     return (
       <p>
@@ -345,7 +345,7 @@ function TokenVerification({
   vault,
 }: {
   instance: string;
-  connector: Connector;
+  connector: ConnectorKind;
   named: boolean;
   vault?: string;
 }) {
@@ -415,10 +415,10 @@ function TokenHandoff({
   done,
   connector,
 }: {
-  issued: Issued;
+  issued: IssuedGrant;
   url?: string;
   done: () => void;
-  connector: Connector;
+  connector: ConnectorKind;
 }) {
   const [message, setMessage] = useState("");
   const vault = issued.apiOnly ? url : undefined;
@@ -449,7 +449,7 @@ function TokenHandoff({
   );
 }
 
-const CONNECTOR_FIELDS: Record<Connector, { kind: string; placeholder: string; pattern: string; title: string }> = {
+const CONNECTOR_FIELDS: Record<ConnectorKind, { kind: string; placeholder: string; pattern: string; title: string }> = {
   other: {
     kind: "name@label",
     placeholder: "codex@laptop",
@@ -477,22 +477,22 @@ function InstinctVaultCard({
   onCreate,
 }: {
   vaultUrl?: string;
-  existingVault?: Grant;
+  existingVault?: AgentGrant;
   busy: boolean;
-  onCreate: (access: Permissions) => Promise<void>;
+  onCreate: (access: GrantPermissions) => Promise<void>;
 }) {
-  const [vaultPermissions, setVaultPermissions] = useState(readOnly);
+  const [vaultPermissions, setVaultPermissions] = useState(readOnlyGrant);
   if (!vaultUrl) {
     return <p>Instinct needs a reachable agent API. Configure the remote listener before creating its Vault token.</p>;
   }
   const submit = async () => {
     await onCreate(vaultPermissions);
-    setVaultPermissions(readOnly);
+    setVaultPermissions(readOnlyGrant);
   };
   return (
     <article>
       <strong>Instinct Vault</strong>
-      <p>Give {phone} direct API access to every Board. Save its token in Vault.</p>
+      <p>Give {instinctPhone} direct API access to every Board. Save its token in Vault.</p>
       {existingVault?.apiOnly && <InstinctMessage url={vaultUrl} />}
       <AgentPermissions value={vaultPermissions} onChange={setVaultPermissions} busy={busy} />
       <button className="account-primary" disabled={busy} onClick={() => void submit()}>
@@ -502,7 +502,7 @@ function InstinctVaultCard({
   );
 }
 
-function ConnectorNotes({ connector, unavailable }: { connector: Connector; unavailable: boolean }) {
+function ConnectorNotes({ connector, unavailable }: { connector: ConnectorKind; unavailable: boolean }) {
   return (
     <>
       <p>Give each connector its own {CONNECTOR_FIELDS[connector].kind}. It can read every Board in this workspace.</p>
@@ -520,8 +520,8 @@ function ConnectorNotes({ connector, unavailable }: { connector: Connector; unav
   );
 }
 
-const connectorPrefix = (connector: Connector) => (connector === "other" ? "" : connector + "@");
-const isGrokUnavailable = (connector: Connector, user: Identity) =>
+const connectorPrefix = (connector: ConnectorKind) => (connector === "other" ? "" : connector + "@");
+const isGrokUnavailable = (connector: ConnectorKind, user: Identity) =>
   connector === "grok" && !user.mcpUrl && user.provider !== "cloudflare";
 
 function ConnectorTokenForm({
@@ -533,15 +533,15 @@ function ConnectorTokenForm({
   onCreate,
 }: {
   user: Identity;
-  connector: Connector;
-  setConnector: (next: Connector) => void;
+  connector: ConnectorKind;
+  setConnector: (next: ConnectorKind) => void;
   hasGrant: (id: string) => boolean;
   busy: boolean;
-  onCreate: (instance: string, access: Permissions, remote: boolean) => Promise<void>;
+  onCreate: (instance: string, access: GrantPermissions, remote: boolean) => Promise<void>;
 }) {
   const [name, setName] = useState("");
   const [remote, setRemote] = useState(false);
-  const [permissions, setPermissions] = useState(readOnly);
+  const [permissions, setPermissions] = useState(readOnlyGrant);
   const fields = CONNECTOR_FIELDS[connector];
   const prefix = connectorPrefix(connector);
   const instance = prefix + name.trim().toLowerCase();
@@ -551,12 +551,12 @@ function ConnectorTokenForm({
   const changeName = (value: string) => {
     setName(value);
     setRemote(false);
-    setPermissions(readOnly);
+    setPermissions(readOnlyGrant);
   };
   const submit = async () => {
     if (unavailable) return;
     await onCreate(instance, permissions, grok ? Boolean(user.mcpUrl) : remote);
-    setPermissions(readOnly);
+    setPermissions(readOnlyGrant);
   };
   return (
     <details>
@@ -572,7 +572,7 @@ function ConnectorTokenForm({
           value={connector}
           disabled={busy}
           onChange={(e) => {
-            setConnector(e.target.value as Connector);
+            setConnector(e.target.value as ConnectorKind);
             changeName("");
           }}
         >
@@ -618,13 +618,13 @@ const resolveVaultUrl = (user: Identity) => {
   return user.provider === "cloudflare" ? location.origin + apiBase() : undefined;
 };
 
-const resolveHandoffUrl = (issued: Issued, user: Identity, vaultUrl?: string) => {
+const resolveHandoffUrl = (issued: IssuedGrant, user: Identity, vaultUrl?: string) => {
   if (issued.apiOnly) return vaultUrl;
   if (issued.remoteMcp) return user.mcpUrl;
   return user.provider === "exe.dev" ? undefined : location.origin + apiBase() + "/mcp";
 };
 
-function confirmReplace(grant: Grant | undefined, instance: string): boolean {
+function confirmReplace(grant: AgentGrant | undefined, instance: string): boolean {
   if (!grant) return true;
   return window.confirm("Replace the token for " + instance + "? The previous token will stop working immediately.");
 }
@@ -636,14 +636,14 @@ function AgentTokens({
   issue,
 }: {
   user: Identity;
-  grants: Grant[];
+  grants: AgentGrant[];
   busy: boolean;
-  issue: (request: GrantRequest) => Promise<Issued | undefined>;
+  issue: (request: GrantRequest) => Promise<IssuedGrant | undefined>;
 }) {
-  const [connector, setConnector] = useState<Connector>("other");
-  const [issued, setIssued] = useState<Issued>();
+  const [connector, setConnector] = useState<ConnectorKind>("other");
+  const [issued, setIssued] = useState<IssuedGrant>();
   const existing = (id: string) => grants.find((g) => g.instance === id);
-  const create = async (instance: string, access: Permissions, remoteMcp: boolean, apiOnly = false) => {
+  const create = async (instance: string, access: GrantPermissions, remoteMcp: boolean, apiOnly = false) => {
     const grant = existing(instance);
     if (!confirmReplace(grant, instance)) return;
     const request: GrantRequest = { instance, ...access, remoteMcp, replace: grant?.approvedAt };
@@ -669,9 +669,9 @@ function AgentTokens({
       {user.oauth && <ConnectOAuth url={user.mcpUrl ?? location.origin + apiBase() + "/mcp"} />}
       <InstinctVaultCard
         vaultUrl={vaultUrl}
-        existingVault={existing(phone)}
+        existingVault={existing(instinctPhone)}
         busy={busy}
-        onCreate={(access) => create(phone, access, Boolean(user.mcpUrl), true)}
+        onCreate={(access) => create(instinctPhone, access, Boolean(user.mcpUrl), true)}
       />
       <ConnectorTokenForm
         user={user}
@@ -719,8 +719,8 @@ function PendingSection({
   onRefresh,
   run,
 }: {
-  visible?: Pending[];
-  grants: Grant[];
+  visible?: PendingRequest[];
+  grants: AgentGrant[];
   code?: string;
   busy: boolean;
   message: string;
@@ -764,7 +764,7 @@ function ConnectedAgentsSection({
   run,
 }: {
   loaded: boolean;
-  grants: Grant[];
+  grants: AgentGrant[];
   busy: boolean;
   run: RunAction;
 }) {
@@ -836,7 +836,7 @@ function AccountFooter({
   return null;
 }
 
-const isValidIssuedGrant = (result: Issued, request: GrantRequest) =>
+const isValidIssuedGrant = (result: IssuedGrant, request: GrantRequest) =>
   Boolean(result.token) &&
   result.instance === request.instance &&
   Boolean(result.approvedAt) &&
@@ -856,12 +856,12 @@ function HumanManagement({
 }: {
   user: Identity;
   fullView: boolean;
-  requests?: Pending[];
-  grants: Grant[];
+  requests?: PendingRequest[];
+  grants: AgentGrant[];
   code?: string;
   busy: boolean;
   message: string;
-  issue: (request: GrantRequest) => Promise<Issued | undefined>;
+  issue: (request: GrantRequest) => Promise<IssuedGrant | undefined>;
   onRefresh: () => void;
   run: RunAction;
 }) {
@@ -885,8 +885,8 @@ function HumanManagement({
 }
 
 export function AccountPanel({ user, code, onClose }: { user: Identity; code?: string; onClose?: () => void }) {
-  const [requests, setRequests] = useState<Pending[]>();
-  const [grants, setGrants] = useState<Grant[]>([]);
+  const [requests, setRequests] = useState<PendingRequest[]>();
+  const [grants, setGrants] = useState<AgentGrant[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const human = user.kind === "human";
@@ -911,7 +911,7 @@ export function AccountPanel({ user, code, onClose }: { user: Identity; code?: s
   };
   const issue = (request: GrantRequest) =>
     manage(async () => {
-      const result: Issued = await authRequest("grants", request);
+      const result: IssuedGrant = await authRequest("grants", request);
       if (!isValidIssuedGrant(result, request)) throw new Error("Refresh and check the grant before retrying.");
       const { token: _token, ...grant } = result;
       setGrants((all) => [grant, ...all.filter((g) => g.instance !== grant.instance)]);
@@ -971,13 +971,13 @@ function ReviewRequest({
   approve,
   deny,
 }: {
-  item: Pending;
+  item: PendingRequest;
   busy: boolean;
   existing: boolean;
   approve: (scopes: string[]) => void;
   deny: () => void;
 }) {
-  const [permissions, setPermissions] = useState(readOnly);
+  const [permissions, setPermissions] = useState(readOnlyGrant);
   return (
     <article>
       <strong>{item.instance}</strong>

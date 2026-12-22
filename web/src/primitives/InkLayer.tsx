@@ -17,7 +17,7 @@ import type { Outline, Bounds, Point } from "../../../src/domain/geo";
 import type { AgentPrimitive, ArrowStyle, CanvasFrame, FillStyle, Frame, InkPoint, InkShape, Mark } from "../types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const INK = "currentColor";
+const INK_COLOR = "currentColor";
 
 // why: under `overflow: visible` Chrome re-layerizes every shape on each pan frame (about 50 ms for 2000 shapes).
 const WORLD_HALF_PX = 1_000_000;
@@ -32,18 +32,20 @@ function roughGen(): RoughGenerator {
   return generator;
 }
 
+const coordOf = (point: readonly number[] | undefined, axis: 0 | 1): number => point?.[axis] ?? 0;
+
 export function outlinePath(outline: readonly (readonly number[])[]): string {
   if (outline.length < 2) return "";
   const first = outline[0];
   if (!first) return "";
   const parts: string[] = new Array(outline.length + 2);
-  parts[0] = `M ${(first[0] ?? 0).toFixed(2)} ${(first[1] ?? 0).toFixed(2)} Q`;
+  parts[0] = `M ${coordOf(first, 0).toFixed(2)} ${coordOf(first, 1).toFixed(2)} Q`;
   for (let i = 0; i < outline.length; i++) {
     const a = outline[i];
     const b = outline[(i + 1) % outline.length];
-    const ax = a?.[0] ?? 0;
-    const ay = a?.[1] ?? 0;
-    parts[i + 1] = `${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + (b?.[0] ?? 0)) * 0.5).toFixed(2)} ${((ay + (b?.[1] ?? 0)) * 0.5).toFixed(2)}`;
+    const ax = coordOf(a, 0);
+    const ay = coordOf(a, 1);
+    parts[i + 1] = `${ax.toFixed(2)} ${ay.toFixed(2)} ${((ax + coordOf(b, 0)) * 0.5).toFixed(2)} ${((ay + coordOf(b, 1)) * 0.5).toFixed(2)}`;
   }
   parts[outline.length + 1] = "Z";
   return parts.join(" ");
@@ -88,12 +90,12 @@ const PATH_KINDS: Readonly<Record<string, RoughPath["kind"]>> = { fillSketch: "s
 const pathKind = (type: string): RoughPath["kind"] => PATH_KINDS[type] ?? "stroke";
 
 export const ROUGH_STYLE: Record<RoughPath["kind"], { fill: string; stroke: string; width: string; opacity: string }> = {
-  stroke: { fill: "none", stroke: INK, width: "1.6", opacity: "1" },
+  stroke: { fill: "none", stroke: INK_COLOR, width: "1.6", opacity: "1" },
   detail: { fill: "none", stroke: "var(--ground, white)", width: "1.6", opacity: "1" },
-  sketch: { fill: "none", stroke: INK, width: "0.7", opacity: "0.38" },
-  solid: { fill: INK, stroke: "none", width: "0", opacity: "0.2" },
-  semi: { fill: INK, stroke: "none", width: "0", opacity: "0.45" },
-  fill: { fill: INK, stroke: "none", width: "0", opacity: "1" },
+  sketch: { fill: "none", stroke: INK_COLOR, width: "0.7", opacity: "0.38" },
+  solid: { fill: INK_COLOR, stroke: "none", width: "0", opacity: "0.2" },
+  semi: { fill: INK_COLOR, stroke: "none", width: "0", opacity: "0.45" },
+  fill: { fill: INK_COLOR, stroke: "none", width: "0", opacity: "1" },
 };
 
 const PATH_CACHE_CAPACITY = 2048;
@@ -151,7 +153,7 @@ function connectorPaths(shape: RoughShape, kind: "line" | "arrow", pen: RoughPen
 function sketchOptions(opts: RoughPen["opts"], style: FillStyle) {
   return {
     ...opts,
-    fill: style === "none" ? undefined : INK,
+    fill: style === "none" ? undefined : INK_COLOR,
     fillStyle: style === "none" ? "hachure" : style,
     hachureGap: style === "cross-hatch" ? 9 : 7,
     hachureAngle: -41,
@@ -207,7 +209,7 @@ function computeRoughPaths(shape: RoughShape, strokeWidth = roughStrokeWidth(sha
     oversized: isOversized(shape),
     stroke: strokeStyleOf(shape),
     strokeWidth,
-    opts: { seed: shape.seed, stroke: INK, strokeWidth, roughness: 1.1, bowing: 1.2 },
+    opts: { seed: shape.seed, stroke: INK_COLOR, strokeWidth, roughness: 1.1, bowing: 1.2 },
   };
   if (kind === "line" || kind === "arrow") return connectorPaths(shape, kind, pen);
   return closedShapePaths(shape, kind, pen);
@@ -243,7 +245,7 @@ function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
       <path
         d={strokeCache.get(shape, () => freehandPath(localizeInkShape(shape)))}
         transform={translateTransform(origin)}
-        fill={INK}
+        fill={INK_COLOR}
         stroke="none"
         opacity={shape.highlighter ? HIGHLIGHT_OPACITY : undefined}
       />
@@ -273,8 +275,10 @@ export function inkRotateTransform(shape: InkShape): string | undefined {
   return `rotate(${(rad * 180) / Math.PI} ${b.x + b.w / 2} ${b.y + b.h / 2})`;
 }
 
+const inkColorOf = (shape: InkShape): string | undefined => (shape.color && shape.color !== "currentColor" ? shape.color : undefined);
+
 export const InkShapeView = memo(function InkShapeView({ shape }: { readonly shape: InkShape }): ReactElement | null {
-  const color = shape.color && shape.color !== "currentColor" ? shape.color : undefined;
+  const color = inkColorOf(shape);
   return (
     <g
       data-ink-id={shape.id}
@@ -418,7 +422,7 @@ function setTransformAttr(el: SVGElement, transform: string | undefined): void {
   else el.removeAttribute("transform");
 }
 
-function paintPath(el: SVGPathElement, spec: RoughPath, strokeWidth: number): void {
+function paintRoughPath(el: SVGPathElement, spec: RoughPath, strokeWidth: number): void {
   const s = ROUGH_STYLE[spec.kind];
   el.style.display = "";
   el.setAttribute("d", spec.d);
@@ -456,36 +460,67 @@ function paintRoughDraft(roughEl: SVGGElement, pool: SVGPathElement[], shape: Ro
     if (!el) {
       el = document.createElementNS(SVG_NS, "path");
       el.setAttribute("fill", "none");
-      el.setAttribute("stroke", INK);
+      el.setAttribute("stroke", INK_COLOR);
       roughEl.appendChild(el);
       pool.push(el);
     }
-    paintPath(el, spec, roughStrokeWidth(shape));
+    paintRoughPath(el, spec, roughStrokeWidth(shape));
   }
   hidePooledPaths(pool, paths.length);
 }
 
-function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
-  const color = shape.color && shape.color !== "currentColor" ? shape.color : "";
-  slot.outer.style.display = "";
-  slot.outer.style.color = color;
-  if (shape.opacity === undefined || shape.opacity === 1) slot.outer.removeAttribute("opacity");
-  else slot.outer.setAttribute("opacity", String(shape.opacity));
-  setTransformAttr(slot.inner, inkRotateTransform(shape));
+function previewPathAt(slot: PreviewSlot, index: number): SVGPathElement {
+  let el = slot.paths[index];
+  if (!el) {
+    el = document.createElementNS(SVG_NS, "path");
+    slot.pathGroup.appendChild(el);
+    slot.paths.push(el);
+  }
+  return el;
+}
 
+function paintPreviewText(slot: PreviewSlot, shape: InkShape): void {
   const layout = shape.kind === "stroke" ? null : textLayout(shape);
   if (layout) {
     let textEl = slot.text;
     if (!textEl) {
       textEl = document.createElementNS(SVG_NS, "text");
       textEl.setAttribute("class", "ink-text");
-      textEl.setAttribute("fill", INK);
+      textEl.setAttribute("fill", INK_COLOR);
       slot.text = textEl;
     }
     textEl.style.display = "";
     if (slot.inner.lastChild !== textEl) slot.inner.appendChild(textEl);
     paintText(textEl, layout);
   } else if (slot.text) slot.text.style.display = "none";
+}
+
+function paintPreviewStroke(slot: PreviewSlot, shape: Extract<InkShape, { kind: "stroke" }>): void {
+  const el = previewPathAt(slot, 0);
+  el.style.display = "";
+  paintFreehand(el, localizeInkShape(shape));
+  el.setAttribute("fill", INK_COLOR);
+  el.setAttribute("stroke", "none");
+  el.removeAttribute("stroke-width");
+  el.removeAttribute("stroke-dasharray");
+  el.removeAttribute("stroke-dashoffset");
+  for (let i = 1; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
+}
+
+function paintPreviewOutline(slot: PreviewSlot, shape: RoughShape): void {
+  const paths = computeRoughPaths(localizeInkShape(shape));
+  const strokeW = roughStrokeWidth(shape);
+  for (let i = 0; i < paths.length; i++) paintRoughPath(previewPathAt(slot, i), paths[i]!, strokeW);
+  for (let i = paths.length; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
+}
+
+function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
+  slot.outer.style.display = "";
+  slot.outer.style.color = inkColorOf(shape) ?? "";
+  if (shape.opacity === undefined || shape.opacity === 1) slot.outer.removeAttribute("opacity");
+  else slot.outer.setAttribute("opacity", String(shape.opacity));
+  setTransformAttr(slot.inner, inkRotateTransform(shape));
+  paintPreviewText(slot, shape);
 
   if (shape.kind === "text") {
     slot.pathGroup.removeAttribute("transform");
@@ -494,38 +529,8 @@ function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
   }
 
   setTransformAttr(slot.pathGroup, translateTransform(inkPathOrigin(shape)));
-
-  if (shape.kind === "stroke") {
-    let el = slot.paths[0];
-    if (!el) {
-      el = document.createElementNS(SVG_NS, "path");
-      slot.pathGroup.appendChild(el);
-      slot.paths.push(el);
-    }
-    el.style.display = "";
-    paintFreehand(el, localizeInkShape(shape));
-    el.setAttribute("fill", INK);
-    el.setAttribute("stroke", "none");
-    el.removeAttribute("stroke-width");
-    el.removeAttribute("stroke-dasharray");
-    el.removeAttribute("stroke-dashoffset");
-    for (let i = 1; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
-    return;
-  }
-
-  const paths = computeRoughPaths(localizeInkShape(shape));
-  const strokeW = roughStrokeWidth(shape);
-  for (let i = 0; i < paths.length; i++) {
-    const spec = paths[i]!;
-    let el = slot.paths[i];
-    if (!el) {
-      el = document.createElementNS(SVG_NS, "path");
-      slot.pathGroup.appendChild(el);
-      slot.paths.push(el);
-    }
-    paintPath(el, spec, strokeW);
-  }
-  for (let i = paths.length; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
+  if (shape.kind === "stroke") paintPreviewStroke(slot, shape);
+  else paintPreviewOutline(slot, shape);
 }
 
 export const ActiveInkOverlay = memo(
@@ -595,7 +600,7 @@ export const ActiveInkOverlay = memo(
     return (
       <svg className="layer layer--ink layer--ink-draft" aria-hidden="true">
         <g ref={previewRef} />
-        <path ref={strokeRef} fill={INK} stroke="none" />
+        <path ref={strokeRef} fill={INK_COLOR} stroke="none" />
         <g ref={roughRef} />
       </svg>
     );

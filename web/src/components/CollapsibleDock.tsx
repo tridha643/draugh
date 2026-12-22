@@ -12,17 +12,17 @@ import { TooltipBubble, useTooltipGroup, type TooltipGroup } from "./Tooltip";
 const loadOverflowMenu = () => import("./OverflowMenu").then((m) => ({ default: m.OverflowMenu }));
 const OverflowMenu = lazy(loadOverflowMenu);
 
-interface ToolSpec {
+interface DockToolSpec {
   readonly tool: Tool;
   readonly icon: IconName;
   readonly label: string;
   readonly key: string;
 }
 
-const SELECT_SPEC: ToolSpec = { tool: "select", icon: "select", label: "Select", key: "V" };
-const toolSpecOf = (pin: PinSpec): ToolSpec | null => (pin.tool ? { tool: pin.tool, icon: pin.icon, label: pin.label, key: pin.key ?? "" } : null);
-const TOOL_SPECS: readonly ToolSpec[] = [SELECT_SPEC, ...ALL_PINS.flatMap((p) => toolSpecOf(p) ?? [])];
-const CORE_TOOLS: readonly ToolSpec[] = [SELECT_SPEC, ...CORE_PINS.flatMap((p) => toolSpecOf(p) ?? [])];
+const SELECT_SPEC: DockToolSpec = { tool: "select", icon: "select", label: "Select", key: "V" };
+const dockToolOf = (pin: PinSpec): DockToolSpec | null => (pin.tool ? { tool: pin.tool, icon: pin.icon, label: pin.label, key: pin.key ?? "" } : null);
+const TOOL_SPECS: readonly DockToolSpec[] = [SELECT_SPEC, ...ALL_PINS.flatMap((p) => dockToolOf(p) ?? [])];
+const CORE_TOOLS: readonly DockToolSpec[] = [SELECT_SPEC, ...CORE_PINS.flatMap((p) => dockToolOf(p) ?? [])];
 const CORE_IDS: ReadonlySet<string> = new Set(CORE_PINS.map((p) => p.id));
 
 const NUMBER_TOOL_KEYS: readonly (readonly [string, Tool])[] = [
@@ -63,8 +63,8 @@ function useDockPins() {
   return { pins, toggle, reset };
 }
 
-interface ToolButtonProps {
-  readonly spec: ToolSpec;
+interface DockToolButtonProps {
+  readonly spec: DockToolSpec;
   readonly active: boolean;
   readonly locked: boolean;
   readonly instant: boolean;
@@ -72,20 +72,20 @@ interface ToolButtonProps {
   readonly tip: TooltipGroup;
 }
 
-const LockBadge = (): ReactElement => (
+const DockLockBadge = (): ReactElement => (
   <span className="dock-lock" aria-hidden="true">
     <Icon name="lock" size={10} />
   </span>
 );
 
-const KeyHint = ({ shortcut }: { readonly shortcut: string }): ReactElement | null =>
+const DockKeyHint = ({ shortcut }: { readonly shortcut: string }): ReactElement | null =>
   shortcut.length === 1 ? (
     <span className="dock-key" aria-hidden="true">
       {shortcut}
     </span>
   ) : null;
 
-const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onTool, tip }: ToolButtonProps): ReactElement {
+const DockToolButton = memo(function DockToolButton({ spec, active, locked, instant, onTool, tip }: DockToolButtonProps): ReactElement {
   return (
     <span className="dock-slot" data-dock-tool={spec.tool} data-locked={locked || undefined}>
       <IconButton
@@ -101,13 +101,13 @@ const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onT
         onTooltipEnter={() => (locked ? tip.enter(spec.tool, `${spec.label} · locked`, "Q unlocks") : tip.enter(spec.tool, spec.label, shortcutLabel(spec.key)))}
         onTooltipLeave={() => tip.leave(spec.tool)}
       />
-      {locked ? <LockBadge /> : <KeyHint shortcut={spec.key} />}
+      {locked ? <DockLockBadge /> : <DockKeyHint shortcut={spec.key} />}
       <TooltipBubble id={spec.tool} />
     </span>
   );
 });
 
-const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { readonly spec: PinSpec; readonly onAction: (a: OverflowAction) => void; readonly tip: TooltipGroup }): ReactElement {
+const DockActionButton = memo(function DockActionButton({ spec, onAction, tip }: { readonly spec: PinSpec; readonly onAction: (a: OverflowAction) => void; readonly tip: TooltipGroup }): ReactElement {
   return (
     <span className="dock-slot" data-pinned-action={spec.id}>
       <IconButton
@@ -203,12 +203,12 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
       <div ref={dockRef} className={`dock${tucked ? " dock--hidden" : ""}`} role="toolbar" aria-label="Tools" aria-hidden={tucked || undefined} inert={tucked}>
         <span ref={pillRef} className="dock-indicator" data-tone={tool === "pen" ? "pen" : undefined} aria-hidden="true" />
         {CORE_TOOLS.map((spec) => (
-          <ToolButton key={spec.tool} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
+          <DockToolButton key={spec.tool} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
         ))}
         {extras.map((pin) => {
-          const spec = toolSpecOf(pin);
-          if (!spec) return <ActionButton key={pin.id} spec={pin} onAction={onAction} tip={tip} />;
-          return <ToolButton key={pin.id} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />;
+          const spec = dockToolOf(pin);
+          if (!spec) return <DockActionButton key={pin.id} spec={pin} onAction={onAction} tip={tip} />;
+          return <DockToolButton key={pin.id} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />;
         })}
         {armed && (
           <span className="dock-slot dock-slot--armed" data-armed-tool={armed.tool} data-dock-tool={armed.tool} data-locked={locked || undefined}>
@@ -225,7 +225,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
               onTooltipEnter={() => (locked ? tip.enter("armed", `${armed.label} · locked`, "Q unlocks") : tip.enter("armed", armed.label, shortcutLabel(armed.key) || undefined))}
               onTooltipLeave={() => tip.leave("armed")}
             />
-            {locked ? <LockBadge /> : <KeyHint shortcut={armed.key} />}
+            {locked ? <DockLockBadge /> : <DockKeyHint shortcut={armed.key} />}
             <TooltipBubble id="armed" />
           </span>
         )}

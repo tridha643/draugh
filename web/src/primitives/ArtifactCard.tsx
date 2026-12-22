@@ -34,10 +34,10 @@ const anchorRectsByCard = new Map<string, Readonly<Record<string, AnchorRect | n
 const watchedAnchorsByCard = new Map<string, readonly WatchedAnchor[]>();
 const pendingAnchorResolvers = new Map<string, (res: ResolvedAnchor | null) => void>();
 const previewingCards = new Set<string>();
-const drafts = new Map<string, { rev: number; declaration: string; values: PropValues }>();
+const propsDrafts = new Map<string, { rev: number; declaration: string; values: PropValues }>();
 
 export function restorePropsPreview(card: Card, frame: HTMLIFrameElement | null) {
-  const draft = drafts.get(card.id);
+  const draft = propsDrafts.get(card.id);
   if (draft?.rev === card.rev) frame?.contentWindow?.postMessage({ type: "desk:props", ...draft }, "*");
 }
 let nextAnchorReqId = 1;
@@ -49,6 +49,8 @@ export function currentCardScrollTop(cardId: string): number {
 }
 
 export const cardScrollState = (cardId: string): { readonly top: number; readonly max: number } | undefined => scrollStates.get(cardId);
+
+const maxCardScroll = (cardId: string): number => scrollStates.get(cardId)?.max ?? 0;
 
 export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400): Promise<ResolvedAnchor | null> {
   const frame = liveFrames.get(cardId);
@@ -97,6 +99,11 @@ export function postPalette(palette: Palette): void {
   for (const frame of liveFrames.values()) frame.contentWindow?.postMessage({ type: "desk:palette", palette }, "*");
 }
 
+function markCardPreviewing(cardId: string, previewing: boolean): void {
+  if (previewing) previewingCards.add(cardId);
+  else previewingCards.delete(cardId);
+}
+
 export function canBorrowLiveFrame(cardId: string): boolean {
   const frame = liveFrames.get(cardId);
   return Boolean(frame && frame.parentElement && supportsMoveBefore() && !previewingCards.has(cardId));
@@ -120,6 +127,11 @@ const livePalette = (): Palette =>
 
 function frameSource(card: Card, palette: Palette, previewSha: string | null): { src?: string; srcdoc?: string } {
   return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette, previewSha ?? undefined) };
+}
+
+function loadFrameSource(frame: HTMLIFrameElement, source: ReturnType<typeof frameSource>): void {
+  if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
+  else if (source.src) frame.src = source.src;
 }
 
 function stableCardUrlKey(url: string | undefined): string {
@@ -198,7 +210,7 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
       const top = restoreTop.current;
       restoreTop.current = 0;
       if (top > 0) {
-        const max = scrollStates.get(card.id)?.max ?? 0;
+        const max = maxCardScroll(card.id);
         handlersRef.current.onScrollState(Math.min(top, max), max);
         frame.contentWindow?.postMessage({ type: "desk:scroll", dy: top }, "*");
       }
@@ -240,14 +252,11 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     } else {
       restoreTop.current = 0;
       if (switching.current) {
-        handlersRef.current.onScrollState(0, scrollStates.get(card.id)?.max ?? 0);
+        handlersRef.current.onScrollState(0, maxCardScroll(card.id));
       }
     }
-    if (previewSha === null) previewingCards.delete(card.id);
-    else previewingCards.add(card.id);
-    const source = frameSource(latestCardRef.current, livePalette(), previewSha);
-    if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
-    else if (source.src) frame.src = source.src;
+    markCardPreviewing(card.id, previewSha !== null);
+    loadFrameSource(frame, frameSource(latestCardRef.current, livePalette(), previewSha));
   }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, hydrated]);
 
   useEffect(() => {
@@ -335,7 +344,7 @@ export const ArtifactCard = memo(function ArtifactCard({
     },
     onHeight: (h) => {
       setMeasuredH(h);
-      if (previewSha !== null || drafts.get(card.id)?.rev === card.rev) return;
+      if (previewSha !== null || propsDrafts.get(card.id)?.rev === card.rev) return;
       contentHeights.set(key, h);
       onContentHeight(card.id, h);
     },
@@ -353,7 +362,7 @@ export const ArtifactCard = memo(function ArtifactCard({
     onPicked: (picked, switching) => {
       const rev = past ? past.rev : card.rev;
       if (switching || !rev) return onPicked(card.id, picked);
-      const draft = drafts.get(card.id);
+      const draft = propsDrafts.get(card.id);
       const values = props && draft?.rev === rev ? draft.values : props?.spec.values ?? {};
       const view = { rev, props: values };
       onPicked(card.id, { ...picked, element: { ...picked.element, view } });
@@ -365,8 +374,8 @@ export const ArtifactCard = memo(function ArtifactCard({
   const previewProps = useCallback((values: PropValues) => {
     if (!props) return;
     const { rev, declaration, spec } = props;
-    if (spec.controls.some(c => values[c.key] !== spec.values[c.key])) drafts.set(card.id, { rev, declaration, values });
-    else drafts.delete(card.id);
+    if (spec.controls.some(c => values[c.key] !== spec.values[c.key])) propsDrafts.set(card.id, { rev, declaration, values });
+    else propsDrafts.delete(card.id);
     frameRef.current?.contentWindow?.postMessage({ type: "desk:props", declaration, values }, "*");
   }, [card.id, frameRef, props]);
   const panelHost = propsRoom !== undefined && props ? hostRef.current?.closest(".app") : null;

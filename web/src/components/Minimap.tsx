@@ -35,6 +35,19 @@ function storedOpen(): boolean {
   return typeof window !== "undefined" && window.innerWidth >= WIDE_VIEWPORT_PX;
 }
 
+function useMinimapOpen() {
+  const [open, setOpen] = useState(storedOpen);
+  const toggle = (): void => {
+    setOpen((v) => {
+      try {
+        localStorage.setItem(OPEN_KEY, v ? "0" : "1");
+      } catch {}
+      return !v;
+    });
+  };
+  return { open, toggle };
+}
+
 export interface MinimapHandle {
   syncCamera: (cam: Camera) => void;
 }
@@ -74,7 +87,7 @@ interface MinimapDrag {
   jumped: boolean;
 }
 
-function InkGlyph({ ink }: { readonly ink: MinimapInk }): ReactElement {
+function MinimapInkGlyph({ ink }: { readonly ink: MinimapInk }): ReactElement {
   if (ink.kind === "segment") return <line className="minimap__ink" x1={ink.x1} y1={ink.y1} x2={ink.x2} y2={ink.y2} />;
   if (ink.kind === "path") return <polyline className="minimap__ink" points={ink.points} />;
   if (ink.kind === "ellipse") return <ellipse className="minimap__ink" cx={ink.cx} cy={ink.cy} rx={Math.max(0.75, ink.rx)} ry={Math.max(0.75, ink.ry)} />;
@@ -83,7 +96,7 @@ function InkGlyph({ ink }: { readonly ink: MinimapInk }): ReactElement {
 
 export const Minimap = memo(
   forwardRef<MinimapHandle, MinimapProps>(function Minimap({ cards, frames, ink, marks, targets, selection, camera, viewport, onCamera, onGlide, onWheel }, ref): ReactElement {
-    const [open, setOpen] = useState(storedOpen);
+    const { open, toggle } = useMinimapOpen();
     const [dragging, setDragging] = useState(false);
     const viewRef = useRef<SVGSVGElement>(null);
     const mapRef = useRef<HTMLDivElement>(null);
@@ -111,7 +124,7 @@ export const Minimap = memo(
     const tRef = useRef(t);
     tRef.current = t;
     const inkGlyphs = useMemo(() => inkBounds.map(({ shape, bounds }) => (
-      <InkGlyph key={shape.id} ink={minimapInk(t, shape, bounds)} />
+      <MinimapInkGlyph key={shape.id} ink={minimapInk(t, shape, bounds)} />
     )), [inkBounds, t]);
 
     useEffect(() => {
@@ -185,15 +198,6 @@ export const Minimap = memo(
       if (!d) return;
       if (!d.jumped) moveCamera(d, cameraAt(d, pointOf(d, e)), true);
       endDrag();
-    };
-
-    const toggle = (): void => {
-      setOpen((v) => {
-        try {
-          localStorage.setItem(OPEN_KEY, v ? "0" : "1");
-        } catch {}
-        return !v;
-      });
     };
 
     const view = clampViewRect(boundsToMinimap(t, viewportWorldRect(camera, viewport)));
