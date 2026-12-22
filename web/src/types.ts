@@ -351,6 +351,6 @@ export type Tool =
 
 /**
  * `connecting` is the first attempt; `reconnecting` is a link that worked (or a board that loaded) and dropped;
- * `offline` is a board that never loaded and cannot reach the server.
+ * `offline` is a board that never loaded and cannot reach the server; `denied` is one the server refused to show.
  */
-export type ConnectionStatus = "connecting" | "live" | "reconnecting" | "offline";
+export type ConnectionStatus = "connecting" | "live" | "reconnecting" | "offline" | "denied";

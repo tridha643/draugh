@@ -444,8 +444,9 @@ const STATUS_LABELS: Record<ConnectionStatus, string> = {
   connecting: "Connecting to Draugh…",
   reconnecting: "Reconnecting to Draugh…",
   offline: "Offline — local sample board",
+  denied: "No access — sign in with an account this server allows",
 };
-const STATUS_WORDS: Record<ConnectionStatus, string> = { live: "Live", connecting: "Connecting", reconnecting: "Retrying", offline: "Offline" };
+const STATUS_WORDS: Record<ConnectionStatus, string> = { live: "Live", connecting: "Connecting", reconnecting: "Retrying", offline: "Offline", denied: "No access" };
 
 export const PaletteSwitcher = memo(function PaletteSwitcher({
   palette,

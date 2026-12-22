@@ -197,6 +197,22 @@ describe("connection status", () => {
     expect(linkStatus("offline", "drop", true)).toBe("reconnecting");
   });
 
+  it.each([
+    [401, "denied"],
+    [500, "offline"],
+  ])("after the first Board read answers %i, a dead stream is %s", async (code, expected) => {
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: code }));
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const client = new DeskClient("https://desk.example");
+    await client.loadBoard();
+    const { statuses, stop } = dial(client);
+    const stream = FakeEventSource.opened[0]!;
+    stream.readyState = FakeEventSource.CLOSED;
+    stream.onerror?.();
+    expect(statuses.at(-1)).toBe(expected);
+    stop();
+  });
+
   it("stays reconnecting across every failed retry, then returns to live", () => {
     vi.useFakeTimers();
     vi.stubGlobal("EventSource", FakeEventSource);
