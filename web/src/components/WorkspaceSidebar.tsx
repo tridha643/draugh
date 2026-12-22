@@ -13,7 +13,7 @@ import { SidebarNameInput } from "./SidebarNameInput";
 import type { SidebarEdit, SidebarMenu } from "./sidebarEdit";
 import { orderProjectGroups, matchesBoardQuery } from "./sidebarGroups";
 import { sidebarRenameTarget, toggleSidebarRow, sidebarKeyRow, SIDEBAR_ROW_STEP, focusSidebarRow } from "./sidebarRowKeys";
-import { SIDEBAR_TOGGLE_LABEL, SIDEBAR_TOGGLE_HINT } from "./sidebarShortcuts";
+import { SIDEBAR_TOGGLE_LABEL } from "./sidebarShortcuts";
 
 export interface WorkspaceSidebarProps extends ProjectListProps {
   readonly groups: readonly ProjectGroup[];
@@ -246,7 +246,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
             <Icon name="plus" size={13} />
             <span>New project</span>
           </button>
-          <kbd className="ws-foot__kbd" aria-hidden="true">{SIDEBAR_TOGGLE_HINT}</kbd>
         </footer>
         <AccountButton />
       </nav>
