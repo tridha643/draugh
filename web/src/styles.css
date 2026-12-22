@@ -4438,9 +4438,36 @@ button.trace-step__row:hover {
   .ws-menu__item {
     min-height: 36px;
   }
-  .ws-toggle {
+  .ws-toggle,
+  .activity-toggle {
     width: 40px;
     height: 40px;
+  }
+  .activity-toggle {
+    top: calc(10px + env(safe-area-inset-top));
+  }
+  .timeline-toggle {
+    right: 52px;
+  }
+  .send-agent-btn {
+    top: calc(12px + env(safe-area-inset-top));
+    right: 100px;
+    height: 36px;
+  }
+  .activity {
+    top: calc(54px + env(safe-area-inset-top));
+  }
+  /* Key hints mean nothing without a keyboard. */
+  .dock-key,
+  .overflow-item__kbd,
+  .ws-foot__kbd,
+  .app .board-welcome kbd,
+  .board-welcome__hint[data-welcome-action="shortcuts"] {
+    display: none;
+  }
+  .board-welcome__starter,
+  .board-welcome__hint {
+    min-height: 40px;
   }
   .ws-board__open,
   .ws-project__toggle,
@@ -4466,6 +4493,19 @@ button.trace-step__row:hover {
   }
   .ws-board[data-active] .ws-board__count {
     opacity: 0;
+  }
+}
+
+@media (hover: none) {
+  /* Touch controls are taller, so the row above the dock steps up to keep its gap. */
+  .desk:has(> .app[data-stacked]) {
+    --hud-side-bottom: calc(70px + env(safe-area-inset-bottom));
+    --hud-lift: 54px;
+  }
+}
+@media (hover: none) and (max-width: 1000px) {
+  .desk {
+    --hud-top: calc(58px + env(safe-area-inset-top));
   }
 }
 

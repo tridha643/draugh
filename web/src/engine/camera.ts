@@ -35,6 +35,8 @@ export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 8;
 export const ZOOM_STEP = 1.25;
 export const FIT_PADDING = 80;
+/** Below 1000px the margin shrinks with the viewport, or a phone would give 40% of its width to it. */
+const FIT_PADDING_RATIO = 0.08;
 const PINCH_SENSITIVITY = 0.0075;
 const PINCH_DELTA_CAP = 40;
 const LINE_HEIGHT_PX = 16;
@@ -98,7 +100,7 @@ export function unionBounds(list: readonly Bounds[]): Bounds | null {
 }
 
 /** Camera that centers `bounds` inside the unobstructed viewport (respecting chrome insets), never zooming past `maxZ`. */
-export function fitBounds(bounds: Bounds, viewport: Viewport, padding = FIT_PADDING, maxZ = 1, insets?: ViewportInsets): Camera {
+export function fitBounds(bounds: Bounds, viewport: Viewport, padding = Math.min(FIT_PADDING, viewport.w * FIT_PADDING_RATIO), maxZ = 1, insets?: ViewportInsets): Camera {
   const left = insets?.left ?? 0;
   const right = insets?.right ?? 0;
   const top = insets?.top ?? 0;
