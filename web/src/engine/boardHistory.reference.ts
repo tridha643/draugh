@@ -1,4 +1,3 @@
-/** The plain undo stack: it rebases every snapshot eagerly, so tests and models can check `VersionedHistory` against it. */
 import { HISTORY_LIMIT } from "./boardHistory";
 import { mapPreservingIdentity } from "./mapPreservingIdentity";
 
@@ -37,7 +36,6 @@ export function redoHistory<T>(history: History<T>): History<T> {
   };
 }
 
-/** Apply a remote (non-undoable) change to every snapshot so undo never reverts someone else's edit. */
 export function rebaseHistory<T>(history: History<T>, transform: (snapshot: T) => T): History<T> {
   const present = transform(history.present);
   const past = mapPreservingIdentity(history.past, transform);

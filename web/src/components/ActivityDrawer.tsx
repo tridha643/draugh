@@ -6,20 +6,15 @@ import { staggerStyle } from "./motion";
 
 interface ActivityDrawerProps {
   readonly client: DeskClient;
-  /** Board `seq`: the list refetches whenever it moves while the drawer is open. */
   readonly seq: number;
-  /** Local board identity: this browser's own edits (which SSE never echoes) refetch once their save has settled. */
   readonly revision: unknown;
   readonly onClose: () => void;
   readonly onRestore: (snapshot: BoardSnapshot) => Promise<void>;
-  /** Playing its exit: inert, sliding back out to the right. */
   readonly leaving?: boolean;
 }
 
 type Feed = { readonly status: "loading" } | { readonly status: "offline" } | { readonly status: "ready"; readonly snapshots: readonly BoardSnapshot[] };
 
-/** Right-side Activity drawer: board snapshots newest first, each prior one restorable in one click. */
-/** Debounced saves (canvas, notes) reach the server about a second after a local edit. */
 const LOCAL_EDIT_SETTLE_MS = 1200;
 
 export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revision, onClose, onRestore, leaving = false }: ActivityDrawerProps): ReactElement {
@@ -31,7 +26,6 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
   const seqRef = useRef<number | null>(null);
   useEffect(() => {
     let alive = true;
-    // First open and server `seq` moves fetch now; a local edit waits for its debounced save.
     const delay = seqRef.current === seq ? LOCAL_EDIT_SETTLE_MS : 0;
     seqRef.current = seq;
     const timer = setTimeout(() => {

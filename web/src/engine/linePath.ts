@@ -5,7 +5,6 @@ import { arrowHead } from "./bindings";
 const fmt = (n: number) => Math.round(n * 100) / 100;
 export const pathPoint = (p: Point) => `${fmt(p.x)} ${fmt(p.y)}`;
 
-/** Monotone Hermite tangents. The per-axis limit keeps the spline inside its knots' bounds. */
 function handle(before: number, after: number): number {
   if (before * after <= 0) return 0;
   return (2 * before * after) / (3 * (before + after));
@@ -46,7 +45,6 @@ export function cubicPath(points: readonly Point[]): string {
   return d;
 }
 
-/** Sample the same Bézier segments for erasing, selection and labels. */
 export function sampleCubic(points: readonly Point[]): Point[] {
   const path = [points[0]!];
   for (const { start, c1, c2, end } of cubics(points)) {
@@ -77,7 +75,6 @@ export function pathMidpoint(points: readonly Point[]): Point {
   return points[0]!;
 }
 
-/** Coordinates measured backwards and across the tangent from the outermost tip. */
 export function markerPath(style: Arrowhead, tip: Point, from: Point, size: number): string {
   if (style === "none" || size === 0) return "";
   if (style === "arrow") return arrowHead(tip, from, size);

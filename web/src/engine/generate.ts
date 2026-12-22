@@ -23,7 +23,6 @@ interface WireRough {
   readonly hachure: boolean;
 }
 
-/** `CreateMarkRequest` body: a world-space target region (optionally on a card) plus the ink inside it. */
 export interface RegionMark {
   readonly text: string;
   readonly target: { readonly cardId: string | null } & Bounds;
@@ -32,10 +31,6 @@ export interface RegionMark {
   readonly shapes: WireRough[];
 }
 
-/**
- * Mark ink knows rect / ellipse / line / arrow with a boolean hachure. Other closed shapes travel as rough
- * edges and any fill style as hachure, so `/v1/marks/:id/crop.png` still shows them.
- */
 function toWireRoughs(s: RoughShape): WireRough[] {
   if (s.kind === "rect" || s.kind === "ellipse" || s.kind === "line" || s.kind === "arrow") {
     return [{ id: s.id, shape: s.kind, x: s.x1, y: s.y1, w: s.x2 - s.x1, h: s.y2 - s.y1, seed: Math.round(s.seed), hachure: fillStyleOf(s) !== "none" }];
@@ -71,7 +66,6 @@ export function regionMark(text: string, region: Bounds, cardId: string | null, 
   };
 }
 
-/** Red-pen ink on one card: the target box is the ink's extent and the note anchors at its top-right corner. */
 export function penMark(cardId: string, ink: readonly InkShape[]): RegionMark {
   const box = selectionBounds([], ink) ?? { x: 0, y: 0, w: 0, h: 0 };
   return {
@@ -121,11 +115,8 @@ export const wireframePrompt = (region: Bounds, count: number): string =>
   `${WIREFRAME_TAG} Turn the ${count}-element sketch inside this region (crop.png) into a live HTML card following the Draugh design guide. ` +
   `Place it right beside the wireframe at x=${Math.round(region.x + region.w + 48)}, y=${Math.round(region.y)}.`;
 
-// ── web embed card ──────────────────────────────────────────────────────────
-
 const escapeHtmlNumeric = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** Normalizes user input to an http(s) URL, or null. Bare domains get https://. */
 export function normalizeEmbedUrl(raw: string): string | null {
   const text = raw.trim();
   if (!text || /\s/.test(text)) return null;
@@ -148,10 +139,6 @@ const youtubeId = (url: URL, path: readonly string[]): string | null => {
   return path[0] === "shorts" || path[0] === "embed" || path[0] === "live" ? (path[1] ?? null) : null;
 };
 
-/**
- * The iframe URL for a pasted link: YouTube, Vimeo, Loom, and Figma share links become their player / embed
- * URLs; every other http(s) URL loads as-is (sites that refuse framing still get the card's Open ↗ link).
- */
 export function toEmbedSrc(href: string): string {
   const url = new URL(href);
   const host = url.hostname.replace(/^www\./, "");
@@ -166,11 +153,6 @@ export function toEmbedSrc(href: string): string {
 
 const EMBED_ALLOW = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen";
 
-/**
- * Live web embed: a full-bleed iframe under a slim 28px bar with the host and an Open ↗ escape hatch for sites
- * that refuse framing. The sandbox bridge turns the link click into `desk:open`; offline `srcdoc` cards post it
- * themselves. `strict-origin` sends only the sandbox origin, which YouTube's player requires.
- */
 export function embedCardHtml(href: string): string {
   const url = new URL(href);
   const host = escapeHtmlNumeric(url.hostname.replace(/^www\./, ""));
@@ -198,7 +180,6 @@ export function embedCardHtml(href: string): string {
 `;
 }
 
-/** Native HTML `<video>` card for an uploaded `/a/:id` recording (MP4, WebM, MOV). */
 export function videoCardHtml(src: string, title: string): string {
   const safeSrc = escapeHtmlNumeric(src);
   const safeTitle = escapeHtmlNumeric(title);

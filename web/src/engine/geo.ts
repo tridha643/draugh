@@ -4,7 +4,6 @@ export function geoPoints(kind: GeoKind, b: Bounds): [number, number][] {
   return OUTLINES[kind].map(([x, y]) => [b.x + (x * b.w) / 100, b.y + (y * b.h) / 100]);
 }
 
-/** Round the sampled contour, preserving the cleft and tip of the heart. */
 function curvedPath(points: [number, number][], heart: boolean): string {
   const ends = points.map(([x, y], i) => {
     const [nx, ny] = points[(i + 1) % points.length]!;

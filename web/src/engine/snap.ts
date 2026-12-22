@@ -4,10 +4,8 @@ import { type BindTargetKind, type SnapAnchor, SNAP_ANCHORS } from "../../../src
 import { moveEndpoint } from "./rigging";
 import { boundsCenter, isClosedShape, lineEndpoints, rotatePoint, inkShapeBounds } from "./riggingGeometry";
 
-/** Magnetic reach around a target's outline, in screen px (divide by zoom for world units). */
 export const SNAP_RADIUS_PX = 28;
 
-/** Anything a line or arrow endpoint can glue to, in world space; `bounds` is unrotated. */
 export interface SnapTarget {
   readonly kind: BindTargetKind;
   readonly id: string;
@@ -29,7 +27,6 @@ export const isLineInk = (s: InkShape): s is LineInk => s.kind === "line" || s.k
 
 const BINDING_KEY = { start: "startBinding", end: "endBinding" } as const;
 
-/** Direction of each anchor from the center, in half-extents. */
 const ANCHOR_DIR: Readonly<Record<SnapAnchor, Point>> = {
   n: { x: 0, y: -1 },
   ne: { x: 1, y: -1 },
@@ -45,7 +42,6 @@ export const targetKey = (kind: BindTargetKind, id: string): string => `${kind}:
 const keyOf = (t: Pick<SnapTarget, "kind" | "id">): string => targetKey(t.kind, t.id);
 const bindingKey = (b: ArrowBinding): string => targetKey(b.targetKind, b.targetId);
 
-/** World point of one perimeter port, honoring the target's rotation. */
 export function portPoint(t: SnapTarget, anchor: SnapAnchor): Point {
   const dir = ANCHOR_DIR[anchor];
   const reach = portReach(t.outline, dir);
@@ -57,7 +53,6 @@ export function portPoint(t: SnapTarget, anchor: SnapAnchor): Point {
 export const snapPorts = (t: SnapTarget): readonly { readonly anchor: SnapAnchor; readonly point: Point }[] =>
   SNAP_ANCHORS.map((anchor) => ({ anchor, point: portPoint(t, anchor) }));
 
-/** Distance from `p` to the target: 0 inside a card or shape; frames only bind from their outline. */
 function distanceTo(t: SnapTarget, p: Point): number {
   const b = t.bounds;
   let qx = p.x;
@@ -91,7 +86,6 @@ function nearestPort(t: SnapTarget, p: Point): SnapHit {
   return { target: t, anchor: bestAnchor, point: bestPoint };
 }
 
-/** Pre-indexed snap targets with flat AABBs and lookup map, built once per drag instead of per pointer frame. */
 export interface SnapTargetIndex {
   readonly targets: readonly SnapTarget[];
   readonly byKey: ReadonlyMap<string, SnapTarget>;
@@ -125,7 +119,6 @@ export function createSnapTargetIndex(targets: readonly SnapTarget[]): SnapTarge
       minY[i] = b.y;
       maxY[i] = b.y + b.h;
     } else {
-      // Conservative bounding radius for rotated targets so AABB rejection is exact and allocation-free.
       const cx = b.x + b.w * 0.5;
       const cy = b.y + b.h * 0.5;
       const r = Math.hypot(b.w, b.h) * 0.5;
@@ -138,7 +131,6 @@ export function createSnapTargetIndex(targets: readonly SnapTarget[]): SnapTarge
   return { targets, byKey, minX, maxX, minY, maxY, area, keys };
 }
 
-/** Fast indexed counterpart of `findSnap`: skips distant targets via flat AABB bounds with zero allocations. */
 export function findSnapIndexed(p: Point, index: SnapTargetIndex, threshold: number, exclude: string | null = null): SnapHit | null {
   let best: SnapTarget | null = null;
   let bestD = Infinity;
@@ -161,10 +153,6 @@ export function findSnapIndexed(p: Point, index: SnapTargetIndex, threshold: num
   return best ? nearestPort(best, p) : null;
 }
 
-/**
- * The nearest target within `threshold` world units of `p` (ties go to the smaller item, so a card beats the
- * frame around it) and its port closest to `p`; null when nothing is in range. `exclude` is a `targetKey`.
- */
 export function findSnap(p: Point, targets: readonly SnapTarget[], threshold: number, exclude: string | null = null): SnapHit | null {
   let best: SnapTarget | null = null;
   let bestD = Infinity;
@@ -186,7 +174,6 @@ export function findSnap(p: Point, targets: readonly SnapTarget[], threshold: nu
   return best ? nearestPort(best, p) : null;
 }
 
-/** Every card, grouping frame, closed ink shape, and non-empty textbox on the board, as snap targets. */
 export function snapTargets(board: Pick<Board, "cards" | "frames" | "ink">): SnapTarget[] {
   const out: SnapTarget[] = board.cards.map((c) => ({ kind: "card", id: c.id, bounds: c.frame, rotation: 0, outline: "rect" }));
   for (const f of board.frames) out.push({ kind: "frame", id: f.id, bounds: f, rotation: 0, outline: "rect" });
@@ -205,23 +192,17 @@ export const bindingFor = (hit: SnapHit): ArrowBinding => ({ targetKind: hit.tar
 
 export const lineEnd = (line: LineInk, end: LineEnd): Point => lineEndpoints(line)[end];
 
-/** Line with one endpoint at the hit's port (or `p` when nothing is in range), glued to that port or loose. */
 export function placeEndpoint<S extends LineInk>(line: S, end: LineEnd, p: Point, hit: SnapHit | null): S {
   const placed: LineInk = moveEndpoint(line, end, hit ? hit.point : p);
   const { [BINDING_KEY[end]]: _old, ...moved } = placed;
   return (hit ? { ...moved, [BINDING_KEY[end]]: bindingFor(hit) } : moved) as S;
 }
 
-/** Target key the other endpoint is glued to, so one line never binds both ends to the same item. */
 export const otherEndKey = (line: LineInk, end: LineEnd): string | null => {
   const other = line[BINDING_KEY[end === "start" ? "end" : "start"]];
   return other ? bindingKey(other) : null;
 };
 
-/**
- * A line that moved on its own: each endpoint re-snaps to a port in range or comes loose, except endpoints glued to
- * an item in `carried` (it moved along, so the binding holds). Returns the new line and the live hits.
- */
 export function snapLineEnds<S extends LineInk>(
   line: S,
   targets: readonly SnapTarget[] | SnapTargetIndex,
@@ -258,14 +239,12 @@ function followEndLookup(binding: ArrowBinding | undefined, getTarget: BindingTa
 
 const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 
-/** A bound line re-laid onto its targets' ports; bindings to items that no longer exist are dropped. */
 function followLineLookup(s: LineInk, getTarget: BindingTargetGetter): LineInk {
   if (!s.startBinding && !s.endBinding) return s;
   const ends = lineEndpoints(s);
   const a = followEndLookup(s.startBinding, getTarget, ends.start);
   const b = followEndLookup(s.endBinding, getTarget, ends.end);
   if (a.binding === s.startBinding && b.binding === s.endBinding && samePoint(a.point, ends.start) && samePoint(b.point, ends.end)) return s;
-  // Bake any rotation into the endpoints (and curve) first, then shift the curve by the mean endpoint motion.
   const unrotated: LineInk = s.rotation ? moveEndpoint(s, "start", ends.start) : s;
   const { startBinding: _a, endBinding: _b, ...baked } = unrotated;
   const shift = { x: (a.point.x - ends.start.x + b.point.x - ends.end.x) / 2, y: (a.point.y - ends.start.y + b.point.y - ends.end.y) / 2 };
@@ -282,7 +261,6 @@ function followLineLookup(s: LineInk, getTarget: BindingTargetGetter): LineInk {
   };
 }
 
-/** Re-lay only a pre-filtered list of bound lines against a pre-indexed target map with an inline (dx, dy) shift for `carried`. */
 export function followLinesShifted(
   lines: readonly LineInk[],
   baseMap: ReadonlyMap<string, SnapTarget>,
@@ -300,7 +278,6 @@ export function followLinesShifted(
   return lines.map((line) => followLineLookup(line, getTarget));
 }
 
-/** Re-lay only a pre-filtered list of bound lines against a target map (with optional overrides for resized/rotated targets). */
 export function followLinesWithOverrides(
   lines: readonly LineInk[],
   baseMap: ReadonlyMap<string, SnapTarget>,
@@ -332,14 +309,12 @@ function followInk(ink: readonly InkShape[], getTarget: BindingTargetGetter, ski
   return out ?? ink;
 }
 
-/** Ink with every bound endpoint glued to its target's port; `skip` ids stay as they are. Same array when nothing moves. */
 export function followInkBindings(ink: readonly InkShape[], targets: ReadonlyMap<string, SnapTarget>, skip?: ReadonlySet<string>): readonly InkShape[] {
   return followInk(ink, (binding) => targets.get(bindingKey(binding)), skip);
 }
 
 const isBound = (s: InkShape): boolean => isLineInk(s) && (s.startBinding !== undefined || s.endBinding !== undefined);
 
-/** Ids of lines not in `skip` with an endpoint glued to one of the `carried` target keys. */
 export function boundFollowers(ink: readonly InkShape[], carried: ReadonlySet<string>, skip: ReadonlySet<string>): string[] {
   return ink.flatMap((s) => {
     if (!isLineInk(s) || skip.has(s.id)) return [];
@@ -348,7 +323,6 @@ export function boundFollowers(ink: readonly InkShape[], carried: ReadonlySet<st
   });
 }
 
-/** Lazy per-kind lookup for `resolveBindings`: only indexes kinds actually referenced by bound lines. */
 function lazyTargetGetter(board: Pick<Board, "cards" | "frames" | "ink">): BindingTargetGetter {
   let cards: Map<string, Card> | undefined;
   let frames: Map<string, CanvasFrame> | undefined;
@@ -388,7 +362,6 @@ function lazyTargetGetter(board: Pick<Board, "cards" | "frames" | "ink">): Bindi
   };
 }
 
-/** The board invariant: every bound endpoint sits on its target's port, and no binding points at a missing item. */
 export function resolveBindings(board: Board): Board {
   if (!board.ink.some(isBound)) return board;
   const ink = followInk(board.ink, lazyTargetGetter(board));
@@ -401,7 +374,6 @@ const cardMoved = ({ frame: a }: Card, { frame: b }: Card): boolean =>
 function cardTargetsChanged(prev: readonly Card[], next: readonly Card[]): boolean {
   if (prev === next) return false;
   if (next.length < prev.length) return true;
-  // Ids usually line up by position, which saves building the map.
   if (prev.every((card, i) => card.id === next[i]!.id)) return prev.some((card, i) => cardMoved(card, next[i]!));
   const nextById = new Map(next.map((card) => [card.id, card]));
   return prev.some((card) => {
@@ -410,10 +382,6 @@ function cardTargetsChanged(prev: readonly Card[], next: readonly Card[]): boole
   });
 }
 
-/**
- * Like `resolveBindings(next)` when `prev` already satisfies the binding invariant: skips scanning bindings
- * when ink, frames, and every card from `prev` keep the exact same geometry.
- */
 export function resolveBindingsFrom(prev: Board, next: Board): Board {
   if (prev === next) return next;
   if (next.ink === prev.ink && next.frames === prev.frames && !cardTargetsChanged(prev.cards, next.cards)) {
@@ -422,7 +390,6 @@ export function resolveBindingsFrom(prev: Board, next: Board): Board {
   return resolveBindings(next);
 }
 
-/** Lines moved as part of a selection: endpoints glued to items that moved along keep their binding, the rest re-snap or come loose. */
 export function rebindMovedLines(board: Board, lineIds: ReadonlySet<string>, carried: ReadonlySet<string>, threshold: number): Board {
   if (lineIds.size === 0) return board;
   const targets = snapTargets(board);

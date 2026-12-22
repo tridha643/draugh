@@ -1,11 +1,8 @@
 import { pcKey } from "./shortcuts";
 
-/** One row of the shortcut sheet: what it does and the keys that do it (alternatives are separate entries). */
 export interface ShortcutRow {
   readonly label: string;
-  /** Each entry is one way to trigger it; `Mod` stands for ⌘ on Apple keyboards and Ctrl elsewhere. */
   readonly keys: readonly string[];
-  /** The keys off Apple keyboards, where they differ by more than `Mod`. */
   readonly pcKeys?: readonly string[];
 }
 
@@ -14,7 +11,6 @@ export interface ShortcutSection {
   readonly rows: readonly ShortcutRow[];
 }
 
-/** Every keyboard shortcut the board answers to, grouped the way the `?` sheet shows them. */
 export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   {
     title: "Canvas",
@@ -104,7 +100,6 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   },
 ];
 
-/** One way to trigger a row, as the key caps to draw, for the platform's keyboard. */
 export function rowCombos(row: ShortcutRow, apple: boolean): string[][] {
   const keys = apple ? row.keys : (row.pcKeys ?? row.keys);
   return keys.map((combo) => combo.split(" ").map((k) => (k === "Mod" ? "⌘" : k)).map((k) => (apple ? k : pcKey(k))));

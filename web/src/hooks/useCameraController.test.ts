@@ -98,7 +98,6 @@ describe("useCameraController zoom DOM updates", () => {
     vi.useFakeTimers();
     const h = mountCameraController();
 
-    // Simulate a large continuous zoom sweep (1.0 -> 0.25 -> 2.4) that would previously trigger many --z writes.
     const steps: Camera[] = [
       { x: -20, y: -10, z: 0.75 },
       { x: -40, y: -20, z: 0.5 },
@@ -110,7 +109,6 @@ describe("useCameraController zoom DOM updates", () => {
       h.getController().applyCamera(cam, false);
     }
 
-    // Mid-gesture: transform, liveZoom, minimap, and zoom readout all update live, with 0 --z style writes.
     expect(h.getZVarWrites()).toEqual([]);
     expect(h.worldEl.style.transform).toContain("scale(2.4)");
     expect(h.getController().liveZoom.get()).toBe(2.4);
@@ -118,7 +116,6 @@ describe("useCameraController zoom DOM updates", () => {
     expect(h.syncCamera).toHaveBeenCalledTimes(steps.length);
     expect(h.onMovingChange).toHaveBeenLastCalledWith(true);
 
-    // After settle idle window: --z is written exactly once with the settled zoom and React state catches up.
     flushSync(() => {
       vi.advanceTimersByTime(CAMERA_SETTLE_MS);
     });
@@ -153,7 +150,6 @@ describe("useCameraController zoom DOM updates", () => {
     const h = mountCameraController();
     h.getController().glideCamera({ x: -120, y: -80, z: 2.5 });
 
-    // Run rAF ticks until the spring settles.
     let now = 0;
     let ticks = 0;
     while (rafQueue.length > 0 && ticks < 200) {
@@ -162,7 +158,6 @@ describe("useCameraController zoom DOM updates", () => {
       ticks++;
       flushSync(() => cb(now));
       if (rafQueue.length > 0) {
-        // Still in flight: 0 --z writes!
         expect(h.getZVarWrites()).toEqual([]);
       }
     }
@@ -186,7 +181,6 @@ describe("useCameraController zoom DOM updates", () => {
     const h = mountCameraController();
     h.getController().glideCamera({ x: -120, y: -80, z: 2.5 });
 
-    // Advance two mid-flight frames, then interrupt (as pointerdown does).
     const frame1 = rafQueue.shift()!;
     flushSync(() => frame1(16));
     const frame2 = rafQueue.shift()!;

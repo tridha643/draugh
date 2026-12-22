@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { applyWheel, IDENTITY, type Camera } from "./camera";
 import { createFrameBatch, type FrameClock } from "./frameBatch";
 
-/** A hand-stepped animation clock: `frame()` runs every callback queued since the last frame. */
 function manualClock(): FrameClock & { readonly frame: () => void; readonly pending: () => number; readonly cancelled: number[] } {
   let next = 1;
   const queue = new Map<number, () => void>();

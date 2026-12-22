@@ -8,7 +8,6 @@ import {
 import { boundsCenter, hitTestInkSegment, isClosedShape, rotatePoint, rotatedShapeBounds, segmentToSegmentDistance, inkShapeBounds } from "./riggingGeometry";
 
 export const SNAP_THRESHOLD_PX = 6;
-/** World-space title band above a frame's top edge: one 11px mono line, a 6px gap, ~7px per character. */
 export const FRAME_LABEL_H = 17;
 export const MIN_FRAME_SIZE = 24;
 export const FILL_CYCLE: readonly FillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
@@ -17,7 +16,6 @@ const FRAME_LABEL_CHAR_W = 7;
 
 export interface Guide {
   readonly axis: "x" | "y";
-  /** World coordinate of the guide line. */
   readonly at: number;
   readonly from: number;
   readonly to: number;
@@ -39,11 +37,6 @@ export interface SnapIndex {
   readonly yMaxX: Float64Array;
 }
 
-/**
- * Where an eraser or bucket press tests ink. `from` is the previous pointer sample, so a fast swipe erases everything
- * the segment between samples crosses. `visual` is the ink as drawn (card-anchored shapes resolved to their scrolled
- * spot, hidden ones left out); hits are matched back to `board.ink` by id.
- */
 export interface InkProbe {
   readonly from?: Point;
   readonly visual?: readonly InkShape[];
@@ -63,8 +56,6 @@ export interface KeyLike {
 
 type RoughShape = Extract<InkShape, { x1: number }>;
 
-// ── geometry ────────────────────────────────────────────────────────────────
-
 export function normalizeRect(start: Point, end: Point): Bounds {
   return {
     x: Math.min(start.x, end.x),
@@ -83,9 +74,6 @@ export function containsPoint(bounds: Bounds, point: Point): boolean {
   );
 }
 
-// ── selection & move ────────────────────────────────────────────────────────
-
-/** Topmost card whose frame contains the point. */
 export function cardAt(cards: readonly Card[], point: Point): Card | null {
   let topCard: Card | null = null;
   for (const card of cards) {
@@ -105,7 +93,6 @@ export function moveCards(board: Board, ids: ReadonlySet<string>, dx: number, dy
   return { ...board, cards };
 }
 
-/** Raise the cards above everything else, keeping their relative order (no-op when already on top). */
 export function bringToFront(board: Board, ids: ReadonlySet<string>): Board {
   const chosen = board.cards.filter((card) => ids.has(card.id)).sort(compareByOrder);
   const highestUnselected = board.cards.reduce<number | null>((maxOrder, card) => {
@@ -129,17 +116,11 @@ export function bringToFront(board: Board, ids: ReadonlySet<string>): Board {
   };
 }
 
-/** Stack rank per card id, used as CSS z-index so DOM order (and live iframes) never move. */
 export function stackRanks(cards: readonly Card[]): Map<string, number> {
   const sorted = [...cards].sort(compareByOrder);
   return new Map(sorted.map((card, index) => [card.id, index + 1]));
 }
 
-// ── resize ──────────────────────────────────────────────────────────────────
-
-// ── alignment snapping ──────────────────────────────────────────────────────
-
-/** Pre-index stationary card bounds once at drag start so each pointermove does a zero-allocation flat scan. */
 export function createSnapIndex(targets: readonly Bounds[]): SnapIndex {
   const count = targets.length * 3;
   const xs = new Float64Array(count);
@@ -170,10 +151,6 @@ export function createSnapIndex(targets: readonly Bounds[]): SnapIndex {
   return { count, xs, xMinY, xMaxY, ys, yMinX, yMaxX };
 }
 
-/**
- * Snap a moving box's edges/centers to the nearest target edge/center within `threshold` world units.
- * Pass SNAP_THRESHOLD_PX / camera.z so the snap distance stays 6 screen pixels at any zoom.
- */
 export function snapMoveIndexed(moving: Bounds, index: SnapIndex, threshold: number): SnapResult {
   const snapX = findBestAxisSnap(
     moving.x,
@@ -216,9 +193,6 @@ export function snapMoveIndexed(moving: Bounds, index: SnapIndex, threshold: num
   return { dx: snapX.delta, dy: snapY.delta, guides };
 }
 
-// ── ink hit-testing & scrub eraser ──────────────────────────────────────────
-
-/** Diamond vertices (top, right, bottom, left) inscribed in the bounds. */
 export function diamondPoints(bounds: Bounds): [Point, Point, Point, Point] {
   const centerX = bounds.x + bounds.w / 2;
   const centerY = bounds.y + bounds.h / 2;
@@ -234,7 +208,6 @@ export function fillStyleOf(shape: RoughShape): FillStyle {
   return shape.fillStyle ?? (shape.kind === "note" ? "solid" : "none");
 }
 
-/** Point inside the closed outline (rect, diamond via L1, ellipse via L2), in the shape's own unrotated frame. */
 export function insideClosedShape(shape: InkShape, point: Point): boolean {
   if (!isClosedShape(shape)) return false;
   const bounds = inkShapeBounds(shape);
@@ -248,12 +221,10 @@ export function insideClosedShape(shape: InkShape, point: Point): boolean {
   return hitTestInkSegment({ ...shape, fillStyle: "solid" }, point, point, 0);
 }
 
-/** Point hit on the drawn shape (rotation, curves and elbows included); text only counts inside its box. */
 export function hitTestShape(shape: InkShape, point: Point, radius: number): boolean {
   return hitTestInkSegment(shape, point, point, shape.kind === "text" ? 0 : radius);
 }
 
-/** The topmost frame whose outline passes within `tolerance` of `point` or whose title is under it; a press deeper inside misses. */
 export function frameEdgeAt(
   frames: readonly CanvasFrame[],
   point: Point,
@@ -262,7 +233,6 @@ export function frameEdgeAt(
   return frames.findLast((frame) => isInsideBox(parentState(frames, frame).clip, point) && isOnFrameEdge(frame, point, tolerance))?.id ?? null;
 }
 
-/** A fast eraser swipe can cross a clipped child with both samples outside the frame. */
 function visibleSegment(from: Point, to: Point, clip: Bounds): [Point, Point] | null {
   if (clip.w <= 0 || clip.h <= 0) return null;
   let start = 0;
@@ -283,7 +253,6 @@ function visibleSegment(from: Point, to: Point, clip: Bounds): [Point, Point] | 
   return [at(start), at(end)];
 }
 
-/** Erases every ink shape the pointer path touches, and the topmost frame whose outline or title it touches. */
 export function eraseAt(board: Board, point: Point, radius: number, probe: InkProbe = {}): Board {
   const from = probe.from ?? point;
   const hitIds = new Set<string>();
@@ -300,13 +269,10 @@ export function eraseAt(board: Board, point: Point, radius: number, probe: InkPr
   return hitFrameId === null ? next : deleteFrame(next, hitFrameId);
 }
 
-// ── bucket fill ─────────────────────────────────────────────────────────────
-
 export function nextFillStyle(style: FillStyle): FillStyle {
   return FILL_CYCLE[(FILL_CYCLE.indexOf(style) + 1) % FILL_CYCLE.length] ?? "none";
 }
 
-/** Bucket fill: cycle none → hachure → cross-hatch → solid on the topmost closed shape under the point, as drawn. */
 export function bucketFill(
   board: Board,
   point: Point,
@@ -323,9 +289,6 @@ export function bucketFill(
   };
 }
 
-// ── lasso ───────────────────────────────────────────────────────────────────
-
-/** Even-odd ray casting. */
 export function pointInPolygon(point: Point, polygon: readonly Point[]): boolean {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -341,7 +304,6 @@ export function pointInPolygon(point: Point, polygon: readonly Point[]): boolean
   return inside;
 }
 
-/** Cards and ink whose center falls inside the freehand lasso polygon. */
 export function lassoSelect(board: Board, polygon: readonly Point[]): LassoHit {
   if (polygon.length < 3) return { cards: [], ink: [] };
   return {
@@ -362,8 +324,6 @@ export function deleteInk(board: Board, ids: ReadonlySet<string>): Board {
   const ink = board.ink.filter((shape) => !selected.has(shape.id));
   return ink.length === board.ink.length ? board : { ...board, ink };
 }
-
-// ── canvas frames ───────────────────────────────────────────────────────────
 
 export function nextFrameName(frames: readonly CanvasFrame[]): string {
   const highestNumber = frames.reduce(
@@ -407,7 +367,6 @@ export function deleteFrame(board: Board, id: string): Board {
   };
 }
 
-/** Explicit parentage takes priority over the center test used by legacy boards. */
 export function itemsInFrame(board: Board, frame: Bounds & { id?: string }, moving = frame.id ? frameDescendants(board.frames, frame.id) : new Set<string>()): LassoHit {
   const ids: string[] = [];
   for (const shape of board.ink) {
@@ -449,7 +408,6 @@ export function historyShortcut(event: KeyLike): "undo" | "redo" | null {
   return null;
 }
 
-/** ⌘/Ctrl `+` `=` (or numpad Add) zooms in, `-` `_` (numpad Subtract) out, `0` resets to 100%; plain keys never match. */
 export function zoomShortcut(
   event: Omit<KeyLike, "shiftKey"> & { readonly code: string },
 ): 1 | -1 | 0 | null {
@@ -469,12 +427,6 @@ export function zoomShortcut(
   return null;
 }
 
-/**
- * Cards whose frame geometry or stack rank changed between two snapshots, each with its dense integer `zIndex`
- * (0 = bottom) for `PATCH /v1/cards/:id/frame`. Raising one card shifts the ranks of the cards it passes, so
- * those are reported too (`geomChanged: false`) and the client sends only `{ zIndex }` without clobbering
- * concurrent remote moves.
- */
 export function changedFrames(
   previous: Board,
   next: Board,
@@ -500,8 +452,6 @@ export function changedFrames(
     return geomChanged || rankChanged ? [{ card, zIndex: rank - 1, geomChanged }] : [];
   });
 }
-
-// ── private helpers ─────────────────────────────────────────────────────────
 
 function compareByOrder(left: Card, right: Card): number {
   return left.order - right.order;
@@ -579,7 +529,6 @@ function isOnFrameEdge(frame: CanvasFrame, point: Point, tolerance: number): boo
   return onVerticalEdge || onHorizontalEdge || onLabel;
 }
 
-/** The topmost frame whose outline the pointer path `from` → `to` crosses, or whose title is under `to`. */
 function frameEdgeAlong(
   frames: readonly CanvasFrame[],
   from: Point,

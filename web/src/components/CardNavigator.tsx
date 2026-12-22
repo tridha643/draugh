@@ -10,7 +10,6 @@ interface CardPickerMenuProps {
   readonly onClose: () => void;
 }
 
-/** Tree-indented card switcher popover inside Deep Dive with parent/children jumps and ordered reading list. */
 export const CardPickerMenu = memo(function CardPickerMenu({ ordered, activeId, openMarks, onSelect, onClose }: CardPickerMenuProps): ReactElement {
   const nav = cardNeighborhood(ordered, activeId);
   const hasLinks = nav.parent !== null || nav.children.length > 0;

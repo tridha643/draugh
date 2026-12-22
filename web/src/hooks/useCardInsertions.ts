@@ -31,7 +31,7 @@ import {
   SNIPPET_H_PX,
   SNIPPET_W_PX,
   videoFiles,
-  X_SLOT,
+  SERVER_X_CARD_SLOT,
 } from "./canvasHelpers";
 import type { CameraController } from "./useCameraController";
 import { captureSelection, findSelection, makeCopies, rememberSelection } from "./selectionClipboard";
@@ -39,7 +39,6 @@ import type { SelectionController } from "./useSelectionState";
 
 type BoardStateHandle = ReturnType<typeof useBoardState>;
 
-/** A tldraw copy, from the clipboard's HTML first, then its plain text. */
 const tldrCopy = (html: string, text: string): string | null =>
   isTldrCopy(html) ? html : isTldrCopy(text) ? text : null;
 
@@ -92,10 +91,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     [stateRef],
   );
 
-  /**
-   * ⌘V / Embed of an x.com link: an optimistic "Fetching…" card appears at once in the slot the server will
-   * use (right of the rightmost card), centered in view, then the hydrated card with its 2× X shot replaces it.
-   */
   const ingestXUrl = useCallback(
     (url: string) => {
       const boardState = stateRef.current;
@@ -109,8 +104,8 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
           : Math.max(...existingCards.map((card) => card.frame.x + card.frame.w));
       const frame =
         rightmostX === null
-          ? { x: 60, y: 60, w: X_SLOT.w, h: X_SLOT.h }
-          : { x: rightmostX + X_SLOT.gap, y: 40, w: X_SLOT.w, h: X_SLOT.h };
+          ? { x: 60, y: 60, w: SERVER_X_CARD_SLOT.w, h: SERVER_X_CARD_SLOT.h }
+          : { x: rightmostX + SERVER_X_CARD_SLOT.gap, y: 40, w: SERVER_X_CARD_SLOT.w, h: SERVER_X_CARD_SLOT.h };
       const pendingId = newId("x-pending");
       const handle = parts?.handle ?? "x";
       const placeholder: Card = {
@@ -128,7 +123,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
         return;
       }
       boardState.addTransientCard(placeholder);
-      // SSE never echoes this browser's own writes, so merge the hydrated card in directly.
       void client.ingestX(url).then(async (ids) => {
         if (ids) await boardState.refresh();
         boardState.deleteCards(new Set([pendingId]));
@@ -208,10 +202,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     [cameraRef, client, revealFrame, setSelection, showToast, stateRef, viewCenter],
   );
 
-  /**
-   * A pasted or dropped text card (HTML / SVG snippet, Markdown, diff) lands in the first free slot right of
-   * `at` (view center by default). Offline, only HTML renders locally; Markdown and diffs need the server.
-   */
   const placeTextCard = useCallback(
     async (
       card: {
@@ -223,7 +213,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
       at?: Point,
     ) => {
       const zoom = cameraRef.current.z;
-      // Markdown and diffs take their kind width; pasted HTML keeps the snippet width. All three auto-fit height.
       const width = (card.kind === "html" ? SNIPPET_W_PX : CARD_SIZE_POLICY[card.kind].w) / zoom;
       const height = SNIPPET_H_PX / zoom;
       const cards = stateRef.current.present().cards;
@@ -373,7 +362,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     [placeTextCard, readonlyRef],
   );
 
-  // Global paste: selection, media, Mermaid, X post, HTML/SVG snippet, diff, Markdown.
   useEffect(() => {
     let active = true;
     async function pasteTldr(copy: string) {
@@ -396,7 +384,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
         showToast(error instanceof Error && !(error instanceof SyntaxError) ? error.message : "Invalid tldraw selection");
       }
     }
-    /** Pasted text in priority order: Mermaid, X post, HTML/SVG snippet, diff or Markdown. */
     const textPaste = (text: string): (() => void) | null => {
       const source = pastedMermaid(text);
       if (source) {
@@ -415,7 +402,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
       if (!docKind) return null;
       return () => void placeDocCard(docKind, text.trim(), docKind === "md" ? "Notes" : "Diff");
     };
-    /** Pasted images and videos, each inserted as its own card. */
     const mediaPaste = (files: FileList | undefined): (() => void) | null => {
       const images = imageFiles(files);
       const videos = videoFiles(files);
@@ -425,7 +411,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
         for (const video of videos) void insertVideo(video.file, video.mimeType);
       };
     };
-    /** What a paste inserts, or null to leave it to the browser: a Draugh selection, a tldraw copy, media, then text. */
     const clipboardPaste = (data: DataTransfer | null): (() => void) | null => {
       const token = data?.getData("application/x-draugh");
       const selection = token && findSelection(token);
@@ -450,7 +435,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     };
   }, [ingestXUrl, insertImage, insertVideo, pasteSelection, placeDiagram, placeDocCard, placeMermaidCard, placeTextCard, readonlyRef, restoreSelectionSnapshot, setEngaged, showToast, stateRef, viewCenter]);
 
-  /** Persists a card → card lineage edge; the server keys edges by their target card. */
   const connectCards = useCallback(
     (from: string, to: string) => {
       const boardState = stateRef.current;
@@ -487,7 +471,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
       const width = Math.min(EMBED_PX.w, rect.width * 0.8) / zoom;
       const height = Math.min(EMBED_PX.h, rect.height * 0.7) / zoom;
       const center = viewCenter();
-      // A web embed is a fixed viewport onto another page; its height never follows content.
       const frame: Frame = {
         x: center.x - width / 2,
         y: center.y - height / 2,
@@ -574,7 +557,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     showToast(id ? `Sent wireframe to agent (#${id})` : "Offline — wireframe not sent");
   }, [client, selectionRef, showToast, stateRef, viewportWorld]);
 
-  /** Human 1-click fork: the server places the variant and its lineage edge; SSE skips our own write, so refresh. */
   const onFork = useCallback(
     (cardId: string) => {
       const boardState = stateRef.current;
@@ -593,7 +575,6 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
     if (event.dataTransfer.types.some((type) => ["Files", "text/html", "text/uri-list"].includes(type))) event.preventDefault();
   }, []);
 
-  /** Images become image cards; MP4/WebM/MOV become video cards; `.md` / `.markdown` become Markdown cards and `.diff` / `.patch` diff cards. */
   const onDrop = useCallback(
     (event: ReactDragEvent<HTMLDivElement>) => {
       event.preventDefault();

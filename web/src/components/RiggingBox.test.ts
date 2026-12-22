@@ -36,7 +36,6 @@ describe("live-zoom selection chrome", () => {
     expect(markSize(el)).toBe(8);
     for (const z of [0.25, 0.5, 2, 3]) {
       flushSync(() => zoom.set(z));
-      // 8 screen px at every zoom: world size × zoom is constant.
       expect(markSize(el) * z).toBeCloseTo(8, 6);
       expect(Number(el.querySelector("svg.rig-layer")?.getAttribute("stroke-width")) * z).toBeCloseTo(1, 6);
     }

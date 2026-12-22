@@ -7,10 +7,8 @@ import { snapPorts, type SnapHit } from "../engine/snap";
 import type { Card, Edge, Frame } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 
-/** Bend handle radius in screen px. */
 const MID_HANDLE_PX = 5;
 
-/** One card-bound edge: zoom-invariant shaft paired with a zoom-scaled head + dash pattern. */
 const EdgeView = memo(function EdgeView({
   edge,
   from,
@@ -54,7 +52,6 @@ const EdgeView = memo(function EdgeView({
   );
 });
 
-/** System lineage connectors, drawn under the cards. Stroke widths are divided by zoom to stay hairline. */
 export const LineageLayer = memo(function LineageLayer({
   cards,
   edges,
@@ -118,10 +115,6 @@ const SnapOverlayContent = memo(function SnapOverlayContent({ hits, zoom }: { hi
   );
 });
 
-/**
- * Magnetic snap feedback while drawing or re-attaching a line or arrow: a calm outline around each candidate target
- * and its eight perimeter ports (screen-crisp at `1 / z`), with the port the endpoint is glued to drawn as a filled ring.
- */
 export const SnapOverlay = memo(function SnapOverlay({ hits, zoom }: { hits: readonly SnapHit[]; zoom: LiveZoom }): ReactElement | null {
   if (hits.length === 0) return null;
   return <SnapOverlayContent hits={hits} zoom={zoom} />;
@@ -148,11 +141,9 @@ function setRect(el: SVGRectElement | null, rect: Bounds | null): void {
 }
 
 interface SelectionOverlayProps {
-  /** Painted camera zoom: marquee, lasso and snap-guide hairlines stay 1 screen px through a live zoom. */
   readonly zoom: LiveZoom;
 }
 
-/** Marquee, lasso, frame preview and snap guides, driven imperatively; the RiggingBox is the only selection box. */
 export const SelectionOverlay = memo(
   forwardRef<SelectionOverlayHandle, SelectionOverlayProps>(function SelectionOverlay({ zoom }, ref): ReactElement {
     const z = useSyncExternalStore(zoom.subscribe, zoom.get);

@@ -3,6 +3,7 @@ import { geoPoints } from "./geo";
 import { growLabel, TEXT_ADVANCE } from "../../../src/domain/text-fonts";
 import type {
   ArrowStyle,
+  ClockwiseRadians,
   FillStyle,
   InkPoint,
   LineStyle,
@@ -12,10 +13,6 @@ import type {
 import type { LineRouting } from "../../../src/domain/board-values";
 import { waypointBounds } from "../../../src/domain/spline";
 import { cubicPath, markerPath, pathMidpoint, pathPoint, sampleCubic } from "./linePath";
-
-// ── structural types ────────────────────────────────────────────────────────
-// Structural subsets of `Card` and `InkShape`: every transform is generic over the caller's
-// concrete type and returns that same type.
 
 export type BoxHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 export type RigHandle = BoxHandle | "rotate" | EndpointHandle;
@@ -28,8 +25,7 @@ export const CORNER_HANDLES: readonly BoxHandle[] = ["nw", "ne", "se", "sw"];
 export const EDGE_HANDLES: readonly BoxHandle[] = ["n", "e", "s", "w"];
 
 export interface RigStyle {
-  /** Radians, clockwise, around the shape's own bounds center. */
-  readonly rotation?: number;
+  readonly rotation?: ClockwiseRadians;
   readonly color?: string;
   readonly strokeWidth?: number;
   readonly fillStyle?: FillStyle;
@@ -60,10 +56,8 @@ export type RigRoughShape = RigShapeBase & LineStyle & TextStyle & {
   readonly y1: number;
   readonly x2: number;
   readonly y2: number;
-  /** Line / arrow only: quadratic Bezier control point. */
   readonly curve?: Point;
   readonly routing?: LineRouting;
-  /** Connectors default to sketchy. The additional geo shapes default to smooth. */
   readonly strokeStyle?: ArrowStyle;
 };
 
@@ -82,14 +76,12 @@ export type RigLineShape = RigRoughShape & { readonly kind: "line" | "arrow" };
 export interface RigItem {
   readonly id: string;
   readonly frame: Bounds;
-  /** Card kind; `image` cards shrink further and keep their aspect on corner drags. */
   readonly kind?: string;
 }
 
 export interface RigFrame {
   readonly bounds: Bounds;
-  /** Non-zero only when a single rotated ink shape is selected; the box is drawn rotated around its center. */
-  readonly rotation: number;
+  readonly rotation: ClockwiseRadians;
 }
 
 export const MIN_SHAPE_SIZE = 24;
@@ -107,13 +99,9 @@ export const EMPTY_BOUNDS: Bounds = { x: 0, y: 0, w: 0, h: 0 };
 
 const TAU = Math.PI * 2;
 const CURVE_SAMPLES = 24;
-/** Most probes a swept ellipse test samples; a probe this long already spans the whole screen. */
 const MAX_SWEEP_SAMPLES = 256;
 const TEXT_LEADING = 1.25;
 
-// ── small geometry & shape predicates ───────────────────────────────────────
-
-/** Enforces readable canvas textbox font-size bounds in world px. */
 export function clampTextSize(size: number): number {
   const clamped = Math.min(MAX_TEXT_SIZE, Math.max(MIN_TEXT_SIZE, size));
   return Math.round(clamped * 10) / 10;
@@ -135,7 +123,6 @@ export function rotatePoint(point: Point, center: Point, radians: number): Point
   };
 }
 
-/** Whether two boxes overlap or touch. */
 export function boundsIntersect(first: Bounds, second: Bounds): boolean {
   return (
     first.x <= second.x + second.w &&
@@ -150,7 +137,6 @@ export function normalizeRadians(radians: number): number {
   return remainder < 0 ? remainder + TAU : remainder;
 }
 
-/** Whole degrees in [0, 360) for the live angle badge. */
 export function normalizeDegrees(radians: number): number {
   const degrees = Math.round((radians * 180) / Math.PI) % 360;
   return degrees < 0 ? degrees + 360 : degrees;
@@ -175,7 +161,6 @@ export function isLineShape(shape: RigShape): shape is RigLineShape {
   return shape.kind === "line" || shape.kind === "arrow";
 }
 
-/** Apply only the fields supported by each member of a mixed selection. */
 export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch): S {
   const { fillStyle, arrowheadStart, arrowheadEnd, highlighter, label, fontFamily, align, verticalAlign, labelColor, richText, autoSize, ...shared } = patch;
   const styled = { ...shape, ...shared };
@@ -194,15 +179,11 @@ export function restyleShape<S extends RigShape>(shape: S, patch: RigStylePatch)
   return { ...styled, ...growLabel({ ...updated, ...(fillStyle && { fillStyle }) }) };
 }
 
-/** A closed shape counts as filled when its fill style is anything but "none". */
 export function isFilled(shape: RigShape): boolean {
   if (shape.kind === "stroke" || shape.kind === "text") return false;
   return (shape.fillStyle ?? (shape.kind === "note" ? "solid" : "none")) !== "none";
 }
 
-// ── line routing ────────────────────────────────────────────────────────────
-
-/** Effective routing: an explicit `routing` wins; a bare `curve` means curved. */
 export function lineRouting(shape: RigRoughShape): LineRouting {
   if (shape.routing === "elbow") return "elbow";
   if (shape.waypoints?.length) return shape.spline === "cubic" || shape.routing === "curved" ? "curved" : "straight";
@@ -210,12 +191,10 @@ export function lineRouting(shape: RigRoughShape): LineRouting {
   return shape.curve ? "curved" : "straight";
 }
 
-/** Unrotated quadratic control point of a curved line, or null when it is not curved. */
 export function curveControl(shape: RigRoughShape): Point | null {
   return !shape.waypoints?.length && lineRouting(shape) === "curved" && shape.curve ? shape.curve : null;
 }
 
-/** Unrotated orthogonal route: horizontal, vertical through the x-midpoint, horizontal. */
 export function elbowPoints(
   shape: Pick<RigRoughShape, "x1" | "y1" | "x2" | "y2">,
 ): readonly Point[] {
@@ -241,7 +220,6 @@ function lineKnots(shape: RigRoughShape): Point[] {
   return points;
 }
 
-/** Skip repeated knots and collapsed elbow segments to find the first nonzero tangent. */
 export function arrowTangentFrom(shape: RigRoughShape, atStart = false): Point {
   const tip = atStart ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 };
   const different = (p: Point) => p.x !== tip.x || p.y !== tip.y;
@@ -251,14 +229,12 @@ export function arrowTangentFrom(shape: RigRoughShape, atStart = false): Point {
   return (atStart ? knots.find(different) : knots.findLast(different)) ?? tip;
 }
 
-/** Limit heads to 35% of their adjacent segment so short runs can carry two markers. */
 export function arrowHeadLength(shape: RigRoughShape, atStart = false): number {
   const adjacent = shape.waypoints?.length ? arrowTangentFrom(shape, atStart) : { x: shape.x1, y: shape.y1 };
   const tip = shape.waypoints?.length && atStart ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 };
   return Math.min(18, Math.hypot(tip.x - adjacent.x, tip.y - adjacent.y) * 0.35);
 }
 
-/** Each terminal paints independently of the shaft so dashes never break a marker. */
 export function smoothLinePaths(shape: RigLineShape) {
   const routing = lineRouting(shape);
   const control = curveControl(shape);
@@ -282,7 +258,6 @@ export function smoothLinePaths(shape: RigLineShape) {
   return { shaft, head, tail };
 }
 
-/** Unrotated polyline that traces the line as drawn: 2 points straight, 4 elbow, sampled Bezier curved. */
 export function linePolyline(shape: RigRoughShape): readonly Point[] {
   if (shape.waypoints?.length) {
     const knots = lineKnots(shape);
@@ -307,7 +282,6 @@ export function linePolyline(shape: RigRoughShape): readonly Point[] {
   return sampled;
 }
 
-/** Point on the drawn line at its middle: `0.25·P0 + 0.5·C + 0.25·P2` when curved, the elbow's center, else the chord midpoint. Rotation applied. */
 export function lineMidpoint(shape: RigLineShape): Point {
   const control = curveControl(shape);
   const midpoint: Point = shape.waypoints?.length ? pathMidpoint(linePolyline(shape)) : control
@@ -320,7 +294,6 @@ export function lineMidpoint(shape: RigLineShape): Point {
   return rotation === 0 ? midpoint : rotatePoint(midpoint, boundsCenter(inkShapeBounds(shape)), rotation);
 }
 
-/** Control point that makes the quadratic pass through `midpoint` at t = 0.5: `C = 2m − ½(P0 + P2)`. */
 export function controlThrough(midpoint: Point, start: Point, end: Point): Point {
   return {
     x: 2 * midpoint.x - 0.5 * (start.x + end.x),
@@ -328,7 +301,6 @@ export function controlThrough(midpoint: Point, start: Point, end: Point): Point
   };
 }
 
-/** Switches a line's routing. Curved without a control point bows 20% of its length to the left of travel. */
 export function setLineRouting<S extends RigLineShape>(shape: S, routing: LineRouting): S {
   if (shape.waypoints?.length) {
     return { ...shape, curve: undefined, routing, spline: routing === "curved" ? "cubic" : "line" };
@@ -350,9 +322,6 @@ export function setLineRouting<S extends RigLineShape>(shape: S, routing: LineRo
   };
 }
 
-// ── bounds ──────────────────────────────────────────────────────────────────
-
-/** Unrotated geometric bounds: stroke point extents, rough-shape endpoints, or the text box (baseline at `y`). */
 export function inkShapeBounds(shape: RigShape): Bounds {
   switch (shape.kind) {
     case "stroke":
@@ -364,7 +333,6 @@ export function inkShapeBounds(shape: RigShape): Bounds {
   }
 }
 
-/** Axis-aligned world bounds of the shape after its rotation is applied. */
 export function rotatedShapeBounds(shape: RigShape): Bounds {
   const bounds = inkShapeBounds(shape);
   const rotation = shape.rotation ?? 0;
@@ -391,7 +359,6 @@ export function unionInto(extents: Extents, bounds: Bounds): void {
   if (bounds.y + bounds.h > extents.maxY) extents.maxY = bounds.y + bounds.h;
 }
 
-/** Combined axis-aligned bounds of any mix of cards and ink shapes; null when both are empty. */
 export function selectionBounds(
   cards: readonly RigItem[],
   shapes: readonly RigShape[],
@@ -403,7 +370,6 @@ export function selectionBounds(
   return { x: extents.minX, y: extents.minY, w: extents.maxX - extents.minX, h: extents.maxY - extents.minY };
 }
 
-/** The oriented box the rig draws: a lone shape keeps its own rotation, anything else gets the axis-aligned union. */
 export function rigFrame(cards: readonly RigItem[], shapes: readonly RigShape[]): RigFrame | null {
   if (cards.length === 0 && shapes.length === 1) {
     const loneShape = shapes[0]!;
@@ -413,7 +379,6 @@ export function rigFrame(cards: readonly RigItem[], shapes: readonly RigShape[])
   return bounds ? { bounds, rotation: 0 } : null;
 }
 
-/** World point of a box handle, honoring the box rotation. */
 export function rigHandlePoint(frame: RigFrame, handle: BoxHandle): Point {
   const { bounds, rotation } = frame;
   const x = handleAxisCoordinate(bounds.x, bounds.w, handle.includes("w"), handle.includes("e"));
@@ -426,7 +391,6 @@ export function rigHandlePoint(frame: RigFrame, handle: BoxHandle): Point {
   return rotatePoint({ x, y }, boundsCenter(bounds), rotation);
 }
 
-/** World start/end points of a line or arrow, with its rotation applied. */
 export function lineEndpoints(shape: RigLineShape): {
   readonly start: Point;
   readonly end: Point;
@@ -442,9 +406,6 @@ export function lineEndpoints(shape: RigLineShape): {
   };
 }
 
-// ── hit-testing ─────────────────────────────────────────────────────────────
-
-/** Shortest distance between segments `ab` and `cd`: 0 when they cross. A zero-length `ab` is a point test. */
 export function segmentToSegmentDistance(
   start: Point,
   end: Point,
@@ -468,11 +429,6 @@ export function segmentToSegmentDistance(
   );
 }
 
-/**
- * True when the pointer's path from `from` to `to` passes over the shape: within `tolerance` world units of its
- * drawn outline (rotation, curve and elbow routing included), or anywhere inside a filled shape or text box. Fast
- * eraser swipes test the whole segment, so a thin line between two pointer samples is never skipped.
- */
 export function hitTestInkSegment(
   shape: RigShape,
   from: Point,
@@ -529,12 +485,10 @@ export function hitTestInkSegment(
   }
 }
 
-/** True when `worldPoint` lands on the shape, within `tolerance` world units of its outline (or anywhere inside a filled shape or text box). */
 export function hitTestInkShape(shape: RigShape, worldPoint: Point, tolerance: number): boolean {
   return hitTestInkSegment(shape, worldPoint, worldPoint, tolerance);
 }
 
-/** Topmost (last-painted) shape under the point. */
 export function findTopInkAt<S extends RigShape>(
   shapes: readonly S[],
   worldPoint: Point,
@@ -547,7 +501,6 @@ export function findTopInkAt<S extends RigShape>(
   return null;
 }
 
-/** Every card and shape whose (rotated) bounds touch the marquee. */
 export function selectInMarquee(
   cards: readonly RigItem[],
   shapes: readonly { id: string; bounds: Bounds; clip: Bounds | undefined }[],
@@ -565,8 +518,6 @@ export function selectInMarquee(
   }
   return { cardIds, inkIds };
 }
-
-// ── private geometry & hit-test helpers ─────────────────────────────────────
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
@@ -764,7 +715,6 @@ function hitEllipse(bounds: Bounds, point: Point, tolerance: number, filled: boo
   return Math.abs(distance - 1) * Math.min(radiusX, radiusY) <= tolerance;
 }
 
-/** Ellipse outline (or filled body) against a segment, sampled every half tolerance so a thin ring is never stepped over. */
 function hitEllipseAlong(
   bounds: Bounds,
   from: Point,

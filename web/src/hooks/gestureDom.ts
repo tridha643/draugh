@@ -55,7 +55,6 @@ import {
   type RigDomBindings,
 } from "./gestureTypes";
 
-/** Shared DOM lookups inside `.world` so every gesture & layout effect uses one selector definition. */
 export function queryCardEl(world: HTMLElement | null, id: string): HTMLElement | null {
   return world?.querySelector<HTMLElement>(`.card[data-card-id="${CSS.escape(id)}"]`) ?? null;
 }
@@ -80,7 +79,6 @@ export function queryEdgeGroupEl(world: HTMLElement | null, id: string): SVGGEle
   return world?.querySelector<SVGGElement>(`g[data-edge-id="${CSS.escape(id)}"]`) ?? null;
 }
 
-/** DOM bindings of every open note pinned to an object `carry` moves (or to an edge whose endpoint card it moves). */
 export function noteBindingsFor(
   world: HTMLElement | null,
   base: Board,
@@ -98,7 +96,6 @@ export function noteBindingsFor(
   });
 }
 
-/** Mid-drag fast path: pinned notes and their dashed leaders ride their object without a React render. */
 export function flushNoteDom(
   journal: DomJournal,
   notes: readonly DragNoteBinding[],
@@ -150,17 +147,14 @@ export interface CreateMoveSessionInput {
   readonly follow?: boolean;
 }
 
-/** A lone line renders through the draft instead of a CSS transform, so its ends can magnet-snap mid-drag. */
 function loneLineOf(base: Board, cardIds: ReadonlySet<string>, inkIds: ReadonlySet<string>): string | null {
   if (cardIds.size !== 0 || inkIds.size !== 1) return null;
   return base.ink.find((shape) => inkIds.has(shape.id) && isLineInk(shape))?.id ?? null;
 }
 
-/** Closed shapes and non-empty text are snap targets; open lines and blank text are not. */
 const isSnapOutline = (shape: InkShape): boolean =>
   isClosedShape(shape) || (shape.kind === "text" && shape.text.trim().length > 0);
 
-/** What a drag snaps to: every card, frame, outlined shape and open note box that stays put. */
 function snapTargetFrames(
   base: Board,
   visualInk: readonly InkShape[],
@@ -177,7 +171,6 @@ function snapTargetFrames(
   return targets;
 }
 
-/** Each moving card's group of section-anchored ink, keyed by card id. */
 function cardInkGroups(world: HTMLElement, base: Board, cardIds: ReadonlySet<string>): Map<string, SVGElement> {
   const groups = new Map<string, SVGElement>();
   for (const card of base.cards) {
@@ -188,11 +181,9 @@ function cardInkGroups(world: HTMLElement, base: Board, cardIds: ReadonlySet<str
   return groups;
 }
 
-/** A moving shape rides its card's ink group when it is section-anchored to a carried card. */
 const ridesCardGroup = (shape: InkShape, groups: ReadonlyMap<string, SVGElement>): boolean =>
   !!shape.cardId && !!shape.sectionAnchor && groups.has(shape.cardId);
 
-/** Raises each moving card that has an element and readies it for transforms. */
 function bindMovingCards(
   world: HTMLElement,
   journal: DomJournal,
@@ -278,7 +269,6 @@ export function createMoveSession(input: CreateMoveSessionInput): MoveSession | 
   };
 }
 
-/** Imperative preview of bound arrows following a drag (and of a lone line's magnet-snapped ends): 0 setDraft renders. */
 export function previewFollow(
   journal: DomJournal,
   plan: FollowPlan,

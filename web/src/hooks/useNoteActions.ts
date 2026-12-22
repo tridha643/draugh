@@ -86,7 +86,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
   const { board, stateRef, worldRef, cameraRef, revealFrame, selectionState, afterCreate, showToast } = options;
   const { setEditingNote, setFocusMark, setInspectId, setSelectedNotes, selectionRef } = selectionState;
 
-  /** Paper tone new sticky notes start with (`desk.note.tone`); picked in the Note tool's sub-bar or a selected note's toolbar. */
   const [noteTone, setNoteTone] = useState<MarkTone>(loadNoteTone);
   const noteToneRef = useRef(noteTone);
   const rememberNoteTone = useCallback((tone: MarkTone) => {
@@ -134,10 +133,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [board.marks],
   );
 
-  /**
-   * On or near any canvas object (ink shape, card, edge, agent primitive, frame): a note pinned to it with a dashed
-   * leader. On empty floor: a free-floating sticky note.
-   */
   const startNote = useCallback(
     (world: Point) => {
       const boardState = stateRef.current;
@@ -183,11 +178,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [stateRef],
   );
 
-  /**
-   * An edit ended. Save, Tab and blur keep the text (an empty unsaved note goes, except on a blur after typing);
-   * Escape puts the last committed text back, or discards a note that never had any. Tab also spawns the next sticky
-   * note beside this one (or below when that spot is taken), same tone, focused.
-   */
   const onNoteCommit = useCallback(
     (id: string, raw: string, via: NoteCommitVia, touched: boolean) => {
       const boardState = stateRef.current;
@@ -245,7 +235,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [setEditingNote],
   );
 
-  /** Recolors the note being edited (its caret stays put), else every selected note; the tone also becomes the default for the next note. */
   const onNoteTonePick = useCallback(
     (tone: MarkTone) => {
       rememberNoteTone(tone);
@@ -259,7 +248,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [rememberNoteTone, selectionRef, stateRef],
   );
 
-  /** The Note tool's sub-bar sets the tone for new notes, and recolors a note while it is being written. */
   const onNoteBarTone = useCallback(
     (tone: MarkTone) => {
       rememberNoteTone(tone);
@@ -295,10 +283,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     if (mark) onResolve(mark.id);
   }, [onResolve, selectionRef, setSelectedNotes, stateRef]);
 
-  /**
-   * A picked element becomes a card-anchored `#mN` note at the element's height (nudged down past any neighbouring
-   * card or note), posted right away with `target.element`.
-   */
   const onPicked = useCallback(
     (cardId: string, picked: PickedElement) => {
       setInspectId(null);
@@ -327,7 +311,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [revealFrame, setFocusMark, setInspectId, stateRef],
   );
 
-  /** Per-note Send: waits for the note's own save, then sends that one mark. An unsaved note sends nothing, never the board. */
   const onSendMark = useCallback(
     async (id: string, message?: string): Promise<boolean> => {
       const boardState = stateRef.current;
@@ -344,10 +327,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [showToast, stateRef],
   );
 
-  /**
-   * A card script called `sendPrompt(text)`. Card content is untrusted, so nothing reaches the agent until the
-   * human confirms the exact text; a decline mutes that card's prompts so a script cannot nag with dialogs.
-   */
   const onCardPrompt = useCallback(
     (cardId: string, text: string) => {
       const boardState = stateRef.current;

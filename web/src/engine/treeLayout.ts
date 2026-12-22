@@ -1,11 +1,8 @@
 import type { Card, Edge, Frame } from "../types";
 import { orderCards } from "./cardOrder";
 
-/** Horizontal gap between sibling cards and columns in world units. */
 export const TREE_COL_GAP = 120;
-/** Vertical gap between parent row and child branch row in world units. */
 export const TREE_ROW_GAP = 140;
-/** Top-left origin for a tidied board layout. */
 export const TREE_ORIGIN_X = 40;
 export const TREE_ORIGIN_Y = 60;
 
@@ -14,13 +11,6 @@ interface TreeNode {
   readonly children: TreeNode[];
 }
 
-/**
- * Computes a clean, deterministic horizontal-spine tree layout:
- * - Each node's primary (first) child continues to its right along the same row (a readable horizontal spine).
- * - Secondary children (branches) hang cleanly below their parent, offset so sibling subtrees never overlap.
- * - Multiple roots stack vertically as separate clean bands.
- * Card widths and heights stay untouched; only `(x, y)` coordinates move.
- */
 export function computeTreeLayout(cards: readonly Card[], edges: readonly Edge[]): ReadonlyMap<string, Frame> {
   if (cards.length === 0) return new Map();
   const nodes = new Map<string, TreeNode>();
@@ -43,7 +33,6 @@ export function computeTreeLayout(cards: readonly Card[], edges: readonly Edge[]
     return pushBottom;
   };
 
-  /** Places a subtree anchored at `(x, y)` and returns its total bounding box `(w, h)`. */
   const placeSubtree = (node: TreeNode, x: number, y: number): { readonly w: number; readonly h: number } => {
     const f = node.card.frame;
     let cy = y;
@@ -56,7 +45,6 @@ export function computeTreeLayout(cards: readonly Card[], edges: readonly Edge[]
 
     if (node.children.length === 0) return { w: f.w, h: cy - y + f.h };
 
-    // First child continues the horizontal spine to the right; remaining children hang below as clean branches.
     const [spineChild, ...branchChildren] = node.children;
     let spineW = f.w;
     let spineH = cy - y + f.h;
@@ -84,7 +72,6 @@ export function computeTreeLayout(cards: readonly Card[], edges: readonly Edge[]
     return { w: maxRight - x, h: maxBranchBottom - y };
   };
 
-  // Unlinked root-only boards lay out cleanly in a single horizontal row (up to 5 per row) instead of a vertical stack.
   const allIsolated = roots.every((r) => r.children.length === 0) && roots.length > 1;
   if (allIsolated) {
     let curX = TREE_ORIGIN_X;

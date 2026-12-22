@@ -31,7 +31,6 @@ export interface ProjectGroup {
   readonly settled: readonly BoardSummary[];
 }
 
-/** What the sidebar shows before `GET /v1/workspace` answers, and in standalone dev with no daemon. */
 export const SEED_WORKSPACE: Workspace = {
   projects: [{ id: DEFAULT_PROJECT_SLUG, name: "Default" }],
   boards: [{ id: DEFAULT_BOARD_SLUG, projectId: DEFAULT_PROJECT_SLUG, name: "Main", settled: false, cardCount: 0, openMarks: 0 }],
@@ -54,7 +53,6 @@ function toBoard(v: unknown): BoardSummary[] {
   return [{ id, projectId, name: str(v.name) ?? id, settled: v.settled === true, cardCount: count(v.cardCount), openMarks: count(v.openMarks) }];
 }
 
-/** `GET /v1/workspace` body, or null when it is not a workspace at all. */
 export function toWorkspace(v: unknown): Workspace | null {
   if (!isObj(v) || !Array.isArray(v.projects) || !Array.isArray(v.boards)) return null;
   const palette = isPalette(v.palette) ? v.palette : null;
@@ -70,7 +68,6 @@ export interface SettledBoardItem {
   readonly projectName: string;
 }
 
-/** Projects in registry order, each with its active and settled boards; `hidden` boards (pending delete) drop out. */
 export function projectGroups(ws: Workspace, hidden: ReadonlySet<string> = new Set()): ProjectGroup[] {
   const visible = ws.boards.filter((b) => !hidden.has(b.id));
   return ws.projects
@@ -81,7 +78,6 @@ export function projectGroups(ws: Workspace, hidden: ReadonlySet<string> = new S
     });
 }
 
-/** Every settled board across all visible projects, flattened into one list in project order. */
 export function settledBoards(groups: readonly ProjectGroup[]): SettledBoardItem[] {
   return groups.flatMap(({ project, settled }) => settled.map((board) => ({ board, projectName: project.name })));
 }
@@ -91,7 +87,6 @@ export const patchBoard = (ws: Workspace, id: string, patch: Partial<BoardSummar
   boards: ws.boards.map((b) => (b.id === id ? { ...b, ...patch } : b)),
 });
 
-/** One card from `GET /v1/feed`: the newest cards across every active board. */
 export interface FeedItem {
   readonly boardId: string;
   readonly boardName: string;
@@ -120,45 +115,37 @@ function toFeedItem(v: unknown): FeedItem[] {
   ];
 }
 
-/** `GET /v1/feed` body, or null when it is not a feed. */
 export function toFeed(v: unknown): FeedItem[] | null {
   return isObj(v) && Array.isArray(v.items) ? v.items.flatMap(toFeedItem) : null;
 }
 
-/** Board activity carried by a `workspace.updated` event: which board changed and whether an agent did it. */
 export interface BoardActivity {
   readonly marksOnly?: boolean;
   readonly boardId: string;
   readonly agent: boolean;
 }
 
-/** The board a `workspace.updated` event reports activity on, or null for registry-only changes. */
 export function boardActivityOf(ev: DeskEvent): BoardActivity | null {
   if (ev.type !== "workspace.updated" || typeof ev.data.boardId !== "string" || ev.data.boardId === "") return null;
   return { boardId: ev.data.boardId, agent: isAgentEvent(ev), ...(ev.data.marksOnly === true ? { marksOnly: true } : {}) };
 }
 
-/** Boards with agent activity the human has not looked at: background boards gain a badge, the open board never does. */
 export function nextUnread(unread: ReadonlySet<string>, activity: BoardActivity, activeBoardId: string): ReadonlySet<string> {
   if (!activity.agent || activity.boardId === activeBoardId || unread.has(activity.boardId)) return unread;
   return new Set([...unread, activity.boardId]);
 }
 
-/** `unread` without `boardId`, or the same set when it was not there. */
 export function markSeen(unread: ReadonlySet<string>, boardId: string): ReadonlySet<string> {
   if (!unread.has(boardId)) return unread;
   return new Set([...unread].filter((id) => id !== boardId));
 }
 
-/** Tab title with Sideshow's unread counter: `(2) Draugh`. */
 export const unreadTitle = (base: string, count: number): string => (count > 0 ? `(${count}) ${base}` : base);
 
-/** Boards in sidebar order: every project's active boards, then the settled section. */
 export function boardOrder(groups: readonly ProjectGroup[]): string[] {
   return [...groups.flatMap((g) => g.active), ...settledBoards(groups).map(({ board }) => board)].map((b) => b.id);
 }
 
-/** The board `step` places from `activeId` in sidebar order, or null at either end (or with no boards). */
 export function adjacentBoardId(groups: readonly ProjectGroup[], activeId: string, step: -1 | 1): string | null {
   const order = boardOrder(groups);
   const at = order.indexOf(activeId);
@@ -174,36 +161,30 @@ interface SwitchKey {
   readonly shiftKey: boolean;
 }
 
-/** Cmd+Option+Up/Down (Sideshow's session switch), or Alt+[ / Alt+] where Cmd is unavailable: -1 or 1, else 0. */
 export function boardSwitchStep(e: SwitchKey): -1 | 0 | 1 {
   if (!e.altKey || e.ctrlKey || e.shiftKey) return 0;
   if (e.metaKey) return e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
   return e.code === "BracketLeft" ? -1 : e.code === "BracketRight" ? 1 : 0;
 }
 
-/** Alt+1..9 jumps to the board at that sidebar position; matched by physical key because Option rewrites the character on macOS. */
 export function boardJumpIndex(e: SwitchKey): number | null {
   if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return null;
   const digit = /^Digit([1-9])$/.exec(e.code);
   return digit ? Number(digit[1]) - 1 : null;
 }
 
-/** Alt+N starts a new board in the active board's project (plain N is the sticky-note tool). */
 export const isNewBoardKey = (e: SwitchKey): boolean => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === "KeyN";
 
 export const SIDEBAR_KEY = "desk.sidebar.open";
 export const ACTIVE_BOARD_KEY = "desk.board.active";
 const WIDE_VIEWPORT_PX = 1024;
-/** At or below this width the sidebar is a slide-out drawer over a scrim, closed after picking a board. */
 export const DRAWER_MAX_PX = 768;
 
-/** Closed on drawer-width viewports (the drawer would cover the board), else the saved choice, else open when wide. */
 export const sidebarOpenDefault = (stored: string | null, viewportWidth: number): boolean => {
   if (viewportWidth <= DRAWER_MAX_PX) return false;
   return stored === null ? viewportWidth >= WIDE_VIEWPORT_PX : stored === "1";
 };
 
-/** Short age for feed rows: `just now`, `5m ago`, `3h ago`, `2d ago`; empty for an unreadable timestamp. */
 export function relativeAge(iso: string, nowMs: number): string {
   const ms = nowMs - Date.parse(iso);
   if (!Number.isFinite(ms)) return "";
@@ -216,7 +197,6 @@ export function relativeAge(iso: string, nowMs: number): string {
 
 const JSON_HEADERS = { "content-type": "application/json" };
 
-/** `/v1/workspace`, `/v1/projects`, and `/v1/boards`; every call resolves to null when offline or rejected. `keepalive` lets a delete flushed on `pagehide` finish. */
 export class WorkspaceClient {
   constructor(private readonly base = apiBase()) {}
 

@@ -5,7 +5,6 @@ interface PictureInPicture {
   requestWindow(options: { width: number; height: number }): Promise<Window>;
 }
 
-/** Keep the original editor mounted. A second live view owns its own animation loop and input. */
 export async function floatCanvas(boardId: string, notify: (message: string) => void): Promise<void> {
   if (paletteTarget() !== document.documentElement || window.top !== window) {
     notify("Open the standalone board to float the canvas");
@@ -41,7 +40,6 @@ export async function floatCanvas(boardId: string, notify: (message: string) => 
   }
 }
 
-/** HTML drags from other tabs often carry an image URL instead of a File. Never insert the source HTML. */
 export function droppedImageUrl(transfer: DataTransfer): string | null {
   const markup = transfer.getData("text/html");
   const template = document.createElement("template");

@@ -48,8 +48,6 @@ export function captureSelection(
 
 type CopiedSelection = NonNullable<ReturnType<typeof captureSelection>>;
 
-// Desk remounts the editor on board switches. Keep only the last copy in memory.
-// Other tabs on this host must have the opaque clipboard token to request it.
 let latest: CopiedSelection | null = null;
 let sender: BroadcastChannel | undefined;
 const channelName = (token: string) => `draugh:copy:${apiBase()}:${token}`;

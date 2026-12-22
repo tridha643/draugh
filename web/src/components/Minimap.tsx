@@ -30,14 +30,11 @@ function storedOpen(): boolean {
   try {
     const v = localStorage.getItem(OPEN_KEY);
     if (v !== null) return v === "1";
-  } catch {
-    /* private mode */
-  }
+  } catch {}
   return typeof window !== "undefined" && window.innerWidth >= WIDE_VIEWPORT_PX;
 }
 
 export interface MinimapHandle {
-  /** rAF-path camera sync from pan/zoom: moves the viewport rect by DOM write, no React commit. */
   syncCamera: (cam: Camera) => void;
 }
 
@@ -46,17 +43,12 @@ interface MinimapProps {
   readonly frames: readonly CanvasFrame[];
   readonly ink: readonly InkShape[];
   readonly marks: readonly Mark[];
-  /** Bounds of every object a note can pin to, so anchored note dots ride their object. */
   readonly targets: TargetLookup;
   readonly selection: ReadonlySet<string>;
-  /** Last committed camera; drives the layout transform between gestures. */
   readonly camera: Camera;
   readonly viewport: Viewport;
-  /** `commit: false` while dragging (DOM-only camera), `true` once on pointerup. */
   readonly onCamera: (cam: Camera, commit: boolean) => void;
-  /** A press outside the viewport rect: fly the board camera there (interruptible, like every other camera flight). */
   readonly onGlide: (cam: Camera) => void;
-  /** A wheel over the map, already `preventDefault`ed: the board zooms instead of the page scrolling. */
   readonly onWheel?: (e: WheelEvent) => void;
 }
 
@@ -75,12 +67,9 @@ function writeRect(el: SVGSVGElement | null, t: MinimapTransform, cam: Camera, v
 interface MinimapDrag {
   readonly t: MinimapTransform;
   readonly rect: DOMRect;
-  /** Map-px point of the press, so click jitter never cancels a jump. */
   readonly start: Point;
-  /** Map-px offset of the pointer from the view's center, held for the drag; null until a jump turns into one. */
   grab: Point | null;
   last: Camera;
-  /** Pressed outside the rect and flying there; a release before any drag leaves the flight to land on its own. */
   jumped: boolean;
 }
 
@@ -91,10 +80,6 @@ function InkGlyph({ ink }: { readonly ink: MinimapInk }): ReactElement {
   return <rect className="minimap__ink" x={ink.x} y={ink.y} width={Math.max(1.5, ink.w)} height={Math.max(1.5, ink.h)} rx={1} />;
 }
 
-/**
- * Bottom-right spatial radar: frames, cards, open sticky notes, and the live viewport rect. Its scale is anchored to the
- * padded board content, so it never jumps while you pan. Drag the viewport rect where you grabbed it; press elsewhere to glide there.
- */
 export const Minimap = memo(
   forwardRef<MinimapHandle, MinimapProps>(function Minimap({ cards, frames, ink, marks, targets, selection, camera, viewport, onCamera, onGlide, onWheel }, ref): ReactElement {
     const [open, setOpen] = useState(storedOpen);
@@ -102,7 +87,6 @@ export const Minimap = memo(
     const viewRef = useRef<SVGSVGElement>(null);
     const mapRef = useRef<HTMLDivElement>(null);
     const camRef = useRef(camera);
-    /** The camera on screen right now: the last imperative sync, until React commits a newer one. */
     const liveRef = useRef(camera);
     if (camRef.current !== camera) liveRef.current = camera;
     camRef.current = camera;
@@ -121,7 +105,6 @@ export const Minimap = memo(
       () => open ? unionBoundsOrNull([...cards.map((c) => c.frame), ...frames, ...inkBounds.map((i) => i.bounds), ...dots.map((d) => ({ x: d.x, y: d.y, w: 1, h: 1 }))]) : null,
       [open, cards, dots, frames, inkBounds],
     );
-    // The camera only matters for an empty board; with content the transform is camera-independent.
     const emptyCamera = content ? null : camera;
     const t = useMemo(() => minimapTransform(minimapWorld(content, viewportWorldRect(emptyCamera ?? camRef.current, viewport))), [content, emptyCamera, viewport]);
     const tRef = useRef(t);
@@ -130,7 +113,6 @@ export const Minimap = memo(
       <InkGlyph key={shape.id} ink={minimapInk(t, shape, bounds)} />
     )), [inkBounds, t]);
 
-    // React's `onWheel` is passive, so the page would still scroll or browser-zoom under the map.
     useEffect(() => {
       const map = mapRef.current;
       if (!map || !onWheel) return;
@@ -149,8 +131,7 @@ export const Minimap = memo(
       },
     }), [viewport]);
 
-    // `syncCamera` can run with the previous commit's transform (first load, a board that just grew), and React
-    // skips attributes it believes are unchanged. Re-writing after every commit keeps the rect true.
+    // why: React skips attributes it believes are unchanged, so every commit rewrites the rect that `syncCamera` moved behind its back.
     useLayoutEffect(() => {
       if (!dragRef.current) writeRect(viewRef.current, t, liveRef.current, viewport);
     });
@@ -168,7 +149,6 @@ export const Minimap = memo(
 
     const pointOf = (d: MinimapDrag, e: ReactPointerEvent<HTMLDivElement>): Point => ({ x: e.clientX - d.rect.left, y: e.clientY - d.rect.top });
 
-    /** The zoom is read live: a pinch forwarded mid-drag must not be undone by the next move. */
     const cameraAt = (d: MinimapDrag, p: Point): Camera => minimapPointToCamera(d.t, p, liveRef.current, viewport, d.grab ?? undefined);
 
     const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
@@ -176,13 +156,11 @@ export const Minimap = memo(
       e.currentTarget.setPointerCapture(e.pointerId);
       const rect = e.currentTarget.getBoundingClientRect();
       const start = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-      // The camera on screen, not the last React commit: a wheel pan settles into state only after a pause.
       const cam = liveRef.current;
       const grab = minimapGrabOffset(tRef.current, start, cam, viewport);
       const d: MinimapDrag = { t: tRef.current, rect, start, grab, last: cam, jumped: grab === null };
       dragRef.current = d;
       setDragging(true);
-      // Inside the viewport rect the press only grabs it; outside, the view flies to center the pressed point.
       if (d.jumped) {
         d.last = cameraAt(d, start);
         onGlide(d.last);
@@ -194,10 +172,8 @@ export const Minimap = memo(
       if (!d) return;
       const p = pointOf(d, e);
       if (d.jumped) {
-        // A click always carries a pixel or two of jitter; it must not cancel the flight it just started.
         if (!exceedsSlop(d.start, p)) return;
         d.jumped = false;
-        // Take over from wherever the flight has reached, so the view never jumps under the pointer.
         d.grab = viewCenterOffset(d.t, p, liveRef.current, viewport);
       }
       moveCamera(d, cameraAt(d, p), false);
@@ -214,9 +190,7 @@ export const Minimap = memo(
       setOpen((v) => {
         try {
           localStorage.setItem(OPEN_KEY, v ? "0" : "1");
-        } catch {
-          /* private mode */
-        }
+        } catch {}
         return !v;
       });
     };

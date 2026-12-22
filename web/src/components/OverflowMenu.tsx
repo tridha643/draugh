@@ -19,7 +19,6 @@ interface OverflowMenuProps {
   readonly canPin: boolean;
   readonly customized: boolean;
   readonly locked: boolean;
-  /** Distance in px from the dock anchor's right edge to the ⋮ button's, so the menu grows from its trigger. */
   readonly right: number;
   readonly onPick: (spec: PinSpec) => void;
   readonly onTogglePin: (id: PinId) => void;
@@ -50,7 +49,6 @@ function MenuRow({ spec, tool, pinned, canPin, onPick, onTogglePin }: MenuRowPro
         data-active={checked || undefined}
         className="overflow-item"
         onPointerEnter={(e) => {
-          // Direction-aware wash: sweep the hover fill in from whichever edge the pointer crossed.
           const r = e.currentTarget.getBoundingClientRect();
           e.currentTarget.dataset.enter = e.clientY - r.top < r.height / 2 ? "top" : "bottom";
         }}
@@ -76,7 +74,6 @@ function MenuRow({ spec, tool, pinned, canPin, onPick, onTogglePin }: MenuRowPro
   );
 }
 
-/** ⋮ popover above the dock: every tool and action the dock does not already show, two per line, each with a pin toggle. */
 export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, customized, locked, right, onPick, onTogglePin, onToggleLock, onReset, onClose }: OverflowMenuProps): ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   const onMenuKey = useRovingMenu(ref, '[role="menuitemradio"][aria-checked="true"]');

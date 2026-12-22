@@ -1,9 +1,7 @@
 import type { RichTextRun } from "../types";
 
-/** The text styles one run of rich text can carry. */
 export const richTextMarks = ["bold", "italic", "underline", "strike", "code"] as const;
 
-/** Split only at the selection boundaries. A collapsed selection formats the entire label. */
 export function toggleFormat(runs: readonly RichTextRun[], mark: (typeof richTextMarks)[number], from: number, to: number) {
   let offset = 0;
   const pieces = runs.flatMap((run) => {
@@ -25,7 +23,6 @@ export function toggleFormat(runs: readonly RichTextRun[], mark: (typeof richTex
   return pieces.map(({ run, selected }) => (selected ? { ...run, [mark]: enabled } : run));
 }
 
-/** Preserve formatting outside a replaced range. Insertions inherit the preceding character's style. */
 export function editRuns(runs: readonly RichTextRun[] | undefined, text: string) {
   if (!runs?.length || !text) return undefined;
   const before = runs.map((run) => run.text).join("");

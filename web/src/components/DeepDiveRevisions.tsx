@@ -1,4 +1,3 @@
-/** Deep Dive's revision history: picking a version, comparing one with the latest, and offering a revert. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { sandboxUrl, type DeskClient, type Revision } from "../engine/server-sync/deskClient";
 import { isCommitSha } from "../../../src/domain/identifiers";
@@ -6,7 +5,6 @@ import type { Card } from "../types";
 import type { Palette } from "../../../src/domain/board-values";
 import { Icon } from "./icons";
 
-/** Revisions oldest → newest (`v1 … vN`), keyed by `card.id:card.rev` so switching cards never flashes stale pills. */
 function useRevisions(client: DeskClient, card: Card): Revision[] {
   const key = `${card.id}:${card.rev}`;
   const [state, setState] = useState<{ key: string; revs: Revision[] }>({ key: "", revs: [] });
@@ -27,7 +25,6 @@ interface ComparePair {
   readonly latest: Revision;
 }
 
-/** The earlier revision and the latest, when both are commits the sandbox can render side by side. */
 function comparePair(revisions: readonly Revision[], current: number, comparable: boolean): ComparePair | null {
   const latestIndex = revisions.length - 1;
   const baseline = revisions[current === latestIndex ? current - 1 : current];
@@ -44,19 +41,15 @@ function revisionView(revisions: readonly Revision[], revIndex: number | null, c
     latestIndex,
     current,
     canCompare: pair !== null,
-    /** The pair on screen while comparing, else null. */
     compare,
     rev: compare ? compare.latest : revisions[current],
     viewingOlder: revisions.length > 0 && current !== latestIndex,
-    /** The Stage shows the latest revision, so it may borrow the board's live iframe. */
     stageLatest: !compare && (revIndex === null || (revisions.length > 0 && current === latestIndex)),
   };
 }
 
-/** Which revision Deep Dive shows, and whether it compares an earlier one with the latest. */
 export function useRevisionView(client: DeskClient, card: Card, comparable: boolean) {
   const revisions = useRevisions(client, card);
-  // Keyed by card and `rev`, so a revert (a new revision) or another card lands back on the latest.
   const [revPick, setRevPick] = useState<{ readonly key: string; readonly index: number } | null>(null);
   const revKey = `${card.id}:${card.rev}`;
   const revIndex = revPick?.key === revKey ? revPick.index : null;
@@ -65,7 +58,6 @@ export function useRevisionView(client: DeskClient, card: Card, comparable: bool
   const view = revisionView(revisions, revIndex, comparable, compareKey === revKey);
   const { current, latestIndex } = view;
 
-  // The picked revision stays in view however long the strip is.
   useLayoutEffect(() => {
     const strip = revsRef.current;
     const pill = strip?.querySelector<HTMLElement>("[data-active]");
@@ -92,7 +84,6 @@ export function useRevisionView(client: DeskClient, card: Card, comparable: bool
 }
 export type RevisionView = ReturnType<typeof useRevisionView>;
 
-/** Changes (difference blend) or Split; dragging the split moves the baseline's clip and divider without a render. */
 export function useCompareSplit() {
   const [difference, setDifference] = useState(true);
   const split = useRef(50);
@@ -115,8 +106,8 @@ function RevisionStrip({ view }: { readonly view: RevisionView }): ReactElement 
       className="dive-revs"
       aria-label="Revisions"
       onWheel={(e) => {
-        // A plain mouse wheel walks the strip sideways; a trackpad's own sideways swipe is left alone.
-        if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
+        const isPlainMouseWheel = e.deltaX === 0;
+        if (isPlainMouseWheel) e.currentTarget.scrollLeft += e.deltaY;
       }}
     >
       {revisions.map((r, i) => {
@@ -139,13 +130,11 @@ function RevisionStrip({ view }: { readonly view: RevisionView }): ReactElement 
   );
 }
 
-/** The revision an online viewer may revert to: an older commit of a live artifact, never while comparing. */
 function revertTarget(view: RevisionView, isFrame: boolean, online: boolean): Revision | null {
   const { compare, viewingOlder, rev } = view;
   return !compare && isFrame && viewingOlder && rev !== undefined && online && isCommitSha(rev.sha) ? rev : null;
 }
 
-/** The revision strip, the Compare toggle, and Revert to this version. */
 export function RevisionControls({
   view,
   isFrame,
@@ -197,7 +186,6 @@ export function CompareBar({ pair, split }: { readonly pair: ComparePair; readon
   );
 }
 
-/** The earlier revision laid over the live one: difference-blended, or clipped at the split with a divider. */
 export function CompareLayers({ card, palette, baseline, split }: { readonly card: Card; readonly palette: Palette; readonly baseline: Revision; readonly split: CompareSplit }): ReactElement {
   const { difference, earlierRef, dividerRef } = split;
   return (

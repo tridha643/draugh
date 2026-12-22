@@ -1,22 +1,18 @@
 import type { Tool } from "../types";
 import type { IconName } from "./iconPaths";
 
-/** Everything the ⋮ menu can pin onto the hotpath: canvas tools plus one-shot insert / generate actions. */
 export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe" | "moodboard" | "float" | "tidy-tree" | "import-tldr" | "export-tldr";
 
 export type OverflowAction = "image" | "frame" | "embed" | "autoshape" | "laser" | "bucket" | "lasso" | "text-to-diagram" | "mermaid" | "wireframe" | "moodboard" | "float" | "tidy-tree" | "import-tldr" | "export-tldr";
 
-/** One dock entry: a canvas tool (armed on pick) or a one-shot action. */
 export interface PinSpec {
   readonly id: PinId;
   readonly icon: IconName;
   readonly label: string;
   readonly key?: string;
-  /** Present for canvas tools: picking arms the tool and the row shows checked while it is active. */
   readonly tool?: Exclude<Tool, "select">;
 }
 
-/** Always on the dock beside Select, so the ⋮ menu never repeats them. */
 export const CORE_PINS: readonly PinSpec[] = [
   { id: "pen", icon: "pen", label: "Pen", key: "P", tool: "pen" },
   { id: "arrow", icon: "arrow", label: "Arrow", key: "A", tool: "arrow" },
@@ -68,7 +64,6 @@ export const MAX_PINS = 10;
 const isPinList = (v: unknown, valid: ReadonlySet<string>): v is PinId[] =>
   Array.isArray(v) && v.every((id) => typeof id === "string" && valid.has(id));
 
-/** Stored pins, or the defaults when nothing (or garbage) is stored. Dedupes and caps at `MAX_PINS`. */
 export function parsePins(raw: string | null, valid: ReadonlySet<string>): PinId[] {
   if (raw === null) return [...DEFAULT_PINS];
   try {
@@ -79,7 +74,6 @@ export function parsePins(raw: string | null, valid: ReadonlySet<string>): PinId
   }
 }
 
-/** Pin appends to the hotpath (no-op at `MAX_PINS`); unpin removes. */
 export function togglePin(pins: readonly PinId[], id: PinId): PinId[] {
   if (pins.includes(id)) return pins.filter((p) => p !== id);
   return pins.length >= MAX_PINS ? [...pins] : [...pins, id];
@@ -98,12 +92,9 @@ export function loadPins(storage: PinStorage | null, valid: ReadonlySet<string>)
   }
 }
 
-/** Defaults are stored as "nothing stored", so a reset leaves `localStorage` clean. */
 export function savePins(storage: PinStorage | null, pins: readonly PinId[]): void {
   try {
     if (isCustomized(pins)) storage?.setItem(DOCK_PINS_KEY, JSON.stringify(pins));
     else storage?.removeItem(DOCK_PINS_KEY);
-  } catch {
-    /* private mode: pins just won't persist */
-  }
+  } catch {}
 }

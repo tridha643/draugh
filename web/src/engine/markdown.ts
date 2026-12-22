@@ -1,8 +1,3 @@
-/**
- * Tiny X Article Markdown reader: the subset `renderArticleMarkdown` emits (headings, quotes, lists, code
- * fences, images, links, emphasis). Output is plain data so React renders it as text — never raw HTML.
- */
-
 export type Inline =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "strong" | "em" | "code"; readonly text: string }

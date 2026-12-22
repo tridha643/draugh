@@ -8,25 +8,17 @@ import { staggerStyle } from "./motion";
 
 interface TraceTimelineProps {
   readonly client: DeskClient;
-  /** Bumps on every `trace.updated` event; the feed refetches when it moves. */
   readonly rev: number;
-  /** Cards on the board right now: only their steps get a jump link. */
   readonly cardIds: ReadonlySet<string>;
   readonly onFocusCard: (cardId: string) => void;
   readonly onClose: () => void;
-  /** Playing its exit: inert, sliding back out to the right. */
   readonly leaving?: boolean;
 }
 
 type Feed = { readonly status: "loading" } | { readonly status: "offline" } | { readonly status: "ready"; readonly steps: readonly TraceStep[] };
 
-/** Stays pinned to the newest step unless the reader has scrolled further up than this. */
 const PIN_SLACK_PX = 48;
 
-/**
- * Right-side Timeline drawer: the board's agent trace in order, one group per human prompt, with each step's
- * reasoning, replies, and tool calls expandable and linked to the cards they touched. Separate from Activity.
- */
 export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds, onFocusCard, onClose, leaving = false }: TraceTimelineProps): ReactElement {
   const [feed, setFeed] = useState<Feed>({ status: "loading" });
   const [open, toggle] = useOpenRows();
@@ -95,7 +87,6 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
       {steps.length > 0 && (
         <div ref={listRef} className="timeline__list" onScroll={onScroll}>
           {turns.map((turn, t) => (
-            // Pinned to the newest turn at the bottom, so the stagger runs upward from it.
             <section key={t} className="timeline__turn" style={staggerStyle(turns.length - 1 - t)}>
               {turn.prompt && (
                 <header className="timeline__prompt">

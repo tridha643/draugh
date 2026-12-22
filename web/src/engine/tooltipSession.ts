@@ -1,10 +1,3 @@
-/**
- * One hover session for every chrome tooltip (dock, view controls, selection toolbar). The first tooltip waits
- * `delayMs` so a pointer passing over the chrome never pops one by accident. Once one has shown, the session is warm:
- * gliding to any other chrome button shows its tooltip at once with `instant` set (0ms delay, 0ms transition). The
- * warmth outlives a leave by `graceMs`, so the gap between two buttons, or between two toolbars, does not cool it.
- */
-
 export interface TooltipTip {
   readonly id: string;
   readonly text: string;
@@ -12,7 +5,6 @@ export interface TooltipTip {
 }
 
 export interface ShownTooltip extends TooltipTip {
-  /** Shown while the session was warm: render with no entrance transition. */
   readonly instant: boolean;
 }
 
@@ -24,15 +16,10 @@ export interface TooltipTimers {
 export interface TooltipSession {
   readonly current: () => ShownTooltip | null;
   readonly subscribe: (listener: () => void) => () => void;
-  /** Snapshot for one button id: the shown tooltip when it belongs to `id`, else null. */
   readonly currentFor: (id: string) => ShownTooltip | null;
-  /** Narrow subscription: fires only when `id` becomes active, updates, or stops being active. */
   readonly subscribeFor: (id: string, listener: () => void) => () => void;
-  /** Pointer or focus arrived on the button that owns `tip`. */
   readonly enter: (tip: TooltipTip) => void;
-  /** Pointer or focus left the button with this id; a stale leave for another id changes nothing. */
   readonly leave: (id: string) => void;
-  /** A click or press: hide at once and cool the session, so the next hover waits again. */
   readonly dismiss: () => void;
 }
 

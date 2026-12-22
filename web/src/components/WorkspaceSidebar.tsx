@@ -21,7 +21,6 @@ type OpenMenu =
 export interface WorkspaceSidebarProps {
   readonly groups: readonly ProjectGroup[];
   readonly activeBoardId: string;
-  /** Background boards with agent activity the human has not opened yet. */
   readonly unread: ReadonlySet<string>;
   readonly open: boolean;
   readonly onToggle: () => void;
@@ -33,7 +32,6 @@ export interface WorkspaceSidebarProps {
   readonly onRenameBoard: (id: string, name: string) => void;
   readonly onSettle: (id: string, settled: boolean) => void;
   readonly onDeleteBoard: (id: string) => void;
-  /** Omit the Draugh wordmark when an embedding host brands the chrome. */
   readonly hideBrand?: boolean;
   readonly onOpenFeed: () => void;
 }
@@ -43,11 +41,9 @@ const chord = (modifier: string, key: string): string => (APPLE ? `${modifier}${
 const TOGGLE_HINT = chord("⌘", "B");
 const NEW_BOARD_HINT = chord("⌥", "N");
 const TOGGLE_LABEL = `Toggle sidebar (${TOGGLE_HINT})`;
-/** Rows the arrow keys visit: project headers, boards, and the Settled header. */
 const FOCUS_ROWS = ".ws-project__toggle, .ws-board__open, .ws-settled__toggle";
 const MAX_NAME = 80;
 
-/** F2 on a focused row: rename its board, or its project when the row is a project header. */
 const renameTarget = (row: HTMLElement): Editing | null => {
   const boardId = row.closest<HTMLElement>("[data-board-id]")?.dataset.boardId;
   if (boardId) return { kind: "rename-board", id: boardId };
@@ -56,11 +52,9 @@ const renameTarget = (row: HTMLElement): Editing | null => {
   return null;
 };
 
-/** The focused row a rail shortcut acts on, or null when focus is elsewhere or a modifier is held. */
 const shortcutRow = (e: KeyboardEvent<HTMLElement>): HTMLElement | null =>
   e.target instanceof HTMLElement && e.target.matches(FOCUS_ROWS) && !e.altKey && !e.metaKey && !e.ctrlKey ? e.target : null;
 
-/** Left / Right: a board row's Left jumps to its header; a header's arrows collapse or expand it. */
 function stepRow(row: HTMLElement, key: "ArrowLeft" | "ArrowRight"): void {
   if (row.matches(".ws-board__open")) {
     if (key === "ArrowLeft") row.closest("section")?.querySelector<HTMLElement>(".ws-project__toggle, .ws-settled__toggle")?.focus();
@@ -71,13 +65,11 @@ function stepRow(row: HTMLElement, key: "ArrowLeft" | "ArrowRight"): void {
   if (expanded !== wantExpanded) row.click();
 }
 
-/** Up / Down move focus one row. */
 const ROW_STEP = new Map<string, 1 | -1>([
   ["ArrowDown", 1],
   ["ArrowUp", -1],
 ]);
 
-/** One-line name field: Enter (or blur) commits a changed, non-empty name; Escape cancels. */
 function InlineName({
   initial = "",
   label,
@@ -93,7 +85,6 @@ function InlineName({
   const doneRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const keyedRef = useRef(false);
-  // The row takes the field's place, so Enter and Escape leave focus on it for the next key.
   useEffect(() => {
     const row = inputRef.current?.parentElement;
     return () => {
@@ -121,7 +112,7 @@ function InlineName({
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key !== "Enter" && e.key !== "Escape") return;
-        // The row takes focus before this key finishes, so an unprevented Enter would press it too.
+        // why: the row takes focus before this key finishes, so an unprevented Enter would press it too.
         e.preventDefault();
         keyedRef.current = true;
         finish(e.key === "Enter");
@@ -170,13 +161,10 @@ interface ActionMenuProps {
   readonly onClose: () => void;
 }
 
-/** Compact floating menu with two-step delete confirmation so a single misclick never removes a board or project. */
 function ActionMenu({ label, settleAction, onRename, onDelete, onClose }: ActionMenuProps): ReactElement {
   const [armedDelete, setArmedDelete] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const onMenuKey = useRovingMenu(menuRef);
-  // Closing drops focus to the page, so it goes back to the ⋯ button, or to the open board when Settle or Delete
-  // took the row away. Rename has already moved it to its field.
   useEffect(() => {
     const opener = menuRef.current?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"]');
     const rail = menuRef.current?.closest("nav");
@@ -362,7 +350,6 @@ interface ProjectSectionProps
   readonly setOpenMenu: (next: OpenMenu | null) => void;
 }
 
-/** The project or board an edit is about: `id`, or `projectId` for a new board. */
 const editTarget = (editing: Editing): string | undefined =>
   editing.kind === "new-project" ? undefined : editing.kind === "new-board" ? editing.projectId : editing.id;
 const isEditing = (editing: Editing | null, kind: Editing["kind"], id: string): boolean =>
@@ -384,7 +371,6 @@ interface ProjectHeaderProps {
   readonly onDeleteProject: (id: string) => void;
 }
 
-/** A project's header row: collapse toggle, board count, ⋯ menu and New board, or its inline rename field. */
 function ProjectHeader({
   project,
   activeCount,
@@ -455,7 +441,6 @@ function ProjectHeader({
   );
 }
 
-/** An expanded project's active boards, its inline New board field, or its empty-state line. */
 function ProjectBoards({
   boards,
   adding,
@@ -568,7 +553,6 @@ function ProjectSection({
   );
 }
 
-/** Moves an empty Default project below projects with active boards so real workspaces lead the rail. */
 function orderedGroups(groups: readonly ProjectGroup[]): readonly ProjectGroup[] {
   const hasNonDefaultActive = groups.some((g) => g.project.id !== DEFAULT_PROJECT_SLUG && g.active.length > 0);
   if (!hasNonDefaultActive) return groups;
@@ -585,7 +569,6 @@ function matchesQuery(query: string, boardName: string, projectName: string): bo
   return boardName.toLowerCase().includes(query) || projectName.toLowerCase().includes(query);
 }
 
-/** Left rail of projects and boards: live filter, active workspaces up top, settled archive below, and safe row menus. */
 export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceSidebarProps): ReactElement {
   const {
     groups,
@@ -629,7 +612,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
     if (activeIsSettled) setSettledOpen(true);
   }, [activeBoardId, activeIsSettled]);
 
-  // Dismiss any open row menu when clicking outside the menu or closing the rail.
   useEffect(() => {
     if (!openMenu) return;
     if (!open) {
@@ -678,14 +660,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
     buttons[next]?.focus();
   };
 
-  /** Escape closes the open row menu, else clears the filter, else hands focus back to the canvas. */
   const dismissTop = (): void => {
     if (openMenu) setOpenMenu(null);
     else if (filtering) setQuery("");
     else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   };
 
-  /** F2 renames the row's board or project; Left / Right step it. True when the key was the row's. */
   const onRowKey = (e: KeyboardEvent<HTMLElement>, row: HTMLElement): boolean => {
     if (e.key === "F2") {
       const next = renameTarget(row);

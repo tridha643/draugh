@@ -22,13 +22,10 @@ import { moveCards } from "./interaction";
 import { adoptServerMark, detachOrphanNotes, noteKey, resolveNotes } from "./notes";
 import { resolveBindings, resolveBindingsFrom } from "./snap";
 
-// ── A tiny seeded property runner (mirrors the server's test/prop.ts) ───────
-
 interface Rng {
   readonly int: (lo: number, hi: number) => number;
 }
 
-/** mulberry32: identical sequences for identical seeds. */
 const makeRng = (seed: number): Rng => {
   let state = seed >>> 0;
   const next = (): number => {
@@ -41,7 +38,6 @@ const makeRng = (seed: number): Rng => {
   return { int: (lo, hi) => lo + Math.floor(next() * (hi - lo + 1)) };
 };
 
-/** Runs `prop` over `runs` seeded op lists; on failure, drops ops one at a time while it still fails, then throws. */
 function forAllOps<Op>(name: string, gen: (rng: Rng) => Op, prop: (ops: readonly Op[]) => void, runs = 150, seed = 0xd4a66801): void {
   const rng = makeRng(seed);
   const fails = (ops: readonly Op[]): unknown => {
@@ -67,8 +63,6 @@ function forAllOps<Op>(name: string, gen: (rng: Rng) => Op, prop: (ops: readonly
 
 const pick = <T>(rng: Rng, xs: readonly T[]): T => xs[rng.int(0, xs.length - 1)] as T;
 
-// ── Fixtures ────────────────────────────────────────────────────────────────
-
 const IDS = ["a", "b", "c", "d"] as const;
 
 const card = (id: string): Card => ({ id, kind: "md", title: id, rev: 1, frame: { x: 0, y: 0, w: 100, h: 80 }, order: 0 });
@@ -77,10 +71,7 @@ const emptyBoard = (): Board => ({ cards: IDS.map(card), frames: [], edges: [], 
 
 const snapshots = <T>(h: History<T>): readonly T[] => [...h.past, h.present, ...h.future];
 
-/** What `useBoardState.applyRemote` does to every snapshot for one SSE event. */
 const applyRemote = (h: History<Board>, ev: DeskEvent): History<Board> => rebaseHistory(h, (b) => detachOrphanNotes(b, applyEvent(b, ev, new Set()) ?? b));
-
-// ── Agent card writes survive local undo / redo ─────────────────────────────
 
 type CardOp =
   | { readonly op: "move"; readonly id: string }
@@ -99,7 +90,6 @@ describe("invariant: undo / redo never lose an agent's card write", () => {
     forAllOps("remote-write-undo", cardOp, (ops) => {
       let h = createHistory(emptyBoard());
       let seq = 0;
-      /** Latest remote rev per card id; `null` once remotely deleted. */
       const remote = new Map<string, number | null>();
       for (const op of ops) {
         if (op.op === "undo") h = undoHistory(h);
@@ -123,8 +113,6 @@ describe("invariant: undo / redo never lose an agent's card write", () => {
     });
   });
 });
-
-// ── Local notes, server adoption, echoes, refetches ─────────────────────────
 
 type NoteOp =
   | { readonly op: "create"; readonly on: string | null }
@@ -153,7 +141,6 @@ interface NoteWorld {
   h: History<Board>;
   seq: number;
   local: number;
-  /** POSTed notes the server committed, in id order; `responded` once the client adopted the reply. */
   readonly server: ServerNote[];
   readonly responded: Set<string>;
   readonly echoed: Set<string>;
@@ -175,7 +162,6 @@ const createNote = (world: NoteWorld, on: string | null): void => {
   world.server.push({ localId: id, mark: { ...mark, id: `m${world.server.length + 1}` } });
 };
 
-/** The server's reply to a POST: the committed mark, detached if its card was deleted meanwhile. */
 const serverMark = (note: ServerNote, world: NoteWorld): Mark => {
   const cardId = serverWire(note, world).cardId as string | null;
   const { targetRef: _ref, ...rest } = note.mark;
@@ -186,7 +172,6 @@ const respond = (world: NoteWorld, i: number): void => {
   const note = world.server.filter((n) => !world.responded.has(n.localId))[i % 4];
   if (note === undefined) return;
   world.responded.add(note.localId);
-  // The reply is the mark as committed, so it may still pin a card another tab deleted before the reply landed.
   world.h = rebaseHistory(world.h, (b) => adoptServerMark(b, note.localId, new Set(), note.mark));
 };
 
@@ -227,7 +212,6 @@ const runNoteOp = (world: NoteWorld, op: NoteOp): void => {
   }
 };
 
-/** Pending = POSTed but not yet answered: its local id may still sit beside the server's copy until adoption. */
 const assertNotes = (world: NoteWorld): void => {
   const pending = new Set(world.server.filter((n) => !world.responded.has(n.localId)).flatMap((n) => [n.localId, n.mark.id]));
   for (const snap of snapshots(world.h)) {
@@ -273,8 +257,6 @@ describe("invariant: local → server note adoption never orphans or duplicates 
   });
 });
 
-// ── applyEvent is idempotent and order-safe per seq ─────────────────────────
-
 describe("invariant: replaying an SSE event changes nothing", () => {
   it("applies each card or mark event once, whatever is replayed", () => {
     forAllOps(
@@ -296,8 +278,6 @@ describe("invariant: replaying an SSE event changes nothing", () => {
     );
   });
 });
-
-// ── VersionedHistory matches eager rebase across live SSE, refreshes & undo/redo ──
 
 type MixedOp =
   | { readonly op: "move"; readonly id: string; readonly dx: number }
@@ -361,7 +341,6 @@ const boardWithBindingsAndNotes = (): Board => {
   });
 };
 
-/** The same edits applied through eager rebasing and through versioned, lazily reconciled history. */
 interface TwinWorld {
   eager: History<Board>;
   versioned: ReturnType<typeof createVersionedHistory<Board, RemoteRebaseState>>;
@@ -385,12 +364,10 @@ const commitLocal = (world: TwinWorld, edited: Board): void => {
 };
 
 const draw = (board: Board, id: string): Board => {
-  // Always a new board: both histories must record the step even when the shape already exists.
   if (board.ink.some((s) => s.id === id)) return { ...board };
   return { ...board, ink: [...board.ink, { id, seed: 2, kind: "rect", x1: 0, y1: 0, x2: 40, y2: 40 }] };
 };
 
-/** Replace the versioned present, recording what changed only when undo or redo snapshots could need it. */
 const landRemote = (world: TwinWorld, applied: Board, record: (remote: RemoteRebaseState, version: number) => RemoteRebaseState): void => {
   const { versioned } = world;
   const hasDormant = versioned.past.length > 0 || versioned.future.length > 0;
@@ -486,7 +463,6 @@ describe("invariant: versioned dormant history matches eager rebase across live 
         assertTwins(world);
       }
 
-      // Walk all the way back through undo and forward through redo: every snapshot must match eager.
       while (world.eager.past.length > 0) {
         step(world, "undo");
         assertTwins(world);
