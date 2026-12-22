@@ -13,7 +13,7 @@ export interface SandboxStaticAsset {
   readonly encoded: EncodedCache;
 }
 
-export interface SandboxAssetCatalog {
+interface SandboxAssetCatalog {
   readonly bridge: SandboxStaticAsset;
   readonly paletteSwitch: SandboxStaticAsset;
   readonly htmlKitCss: SandboxStaticAsset;

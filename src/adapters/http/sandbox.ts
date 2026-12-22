@@ -792,7 +792,7 @@ const renderCachedDocument = async (
   return [doc, "miss"];
 };
 
-export interface SandboxServerDeps {
+interface SandboxServerDeps {
   /** Loads the card bytes at `rev` (a revision number or commit SHA), or the latest when `rev` is null. */
   readonly loadCard: (id: CardId, rev: string | null, board: BoardId) => Promise<SandboxCard | null>;
   /** Draugh's main origin, allowed in `img-src` / `media-src` for `/a/:id` assets and in `frame-ancestors`. */
@@ -845,7 +845,7 @@ const isLoopbackPeer = (rawIp: string | undefined): boolean => {
   return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
 };
 
-export interface SandboxOriginRequest {
+interface SandboxOriginRequest {
   readonly headers: IncomingMessage["headers"];
   readonly socket: { readonly remoteAddress?: string | undefined };
 }

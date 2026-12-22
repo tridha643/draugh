@@ -3,7 +3,7 @@
  * shrinks a failing case to a minimal counterexample and report it with the seed that replays it.
  */
 
-export interface Rng {
+interface Rng {
   /** Uniform float in `[0, 1)`. */
   readonly next: () => number;
   /** Uniform integer in `[lo, hi]`. */
@@ -83,7 +83,7 @@ export const pair = <A, B>(left: Arb<A>, right: Arb<B>): Arb<readonly [A, B]> =>
     },
   );
 
-export interface CheckOptions {
+interface CheckOptions {
   readonly runs?: number;
   readonly seed?: number;
 }

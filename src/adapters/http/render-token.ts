@@ -22,13 +22,13 @@ type RenderTokenPayload = typeof RenderTokenPayloadSchema.Type;
 
 const decodePayload = Schema.decodeUnknownOption(Schema.fromJsonString(RenderTokenPayloadSchema));
 
-export interface RenderTokenCodec {
+interface RenderTokenCodec {
   readonly sign: (scope: RenderTokenScope) => string;
   readonly verify: (token: string, expected: RenderTokenScope) => boolean;
   readonly ttlMs: number;
 }
 
-export interface RenderTokenOptions {
+interface RenderTokenOptions {
   /** 256-bit HMAC secret; defaults to a fresh per-process CSPRNG secret. */
   readonly secret?: Buffer;
   /** Token lifetime in milliseconds; defaults to 10 minutes. */

@@ -1209,7 +1209,7 @@ const streamSince = (ctx: Pick<RequestCtx, "url" | "req">): number => {
 };
 
 /** One live feed (SSE or WebSocket): what it subscribes to and how it writes each event. */
-export interface LiveFeed {
+interface LiveFeed {
   readonly handlers: Pick<DeskApiHandlers, "subscribeEvents">;
   readonly caller: Caller;
   readonly since: number;

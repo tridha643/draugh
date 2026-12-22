@@ -10,7 +10,7 @@ import { writeAtomicFile } from "./atomic.ts";
 /** Minimum interval between LRU `utimes()` bumps on repeated reads of the same asset. */
 const DEFAULT_TOUCH_DEBOUNCE_MS = 60_000;
 
-export interface AssetStoreOptions {
+interface AssetStoreOptions {
   readonly now?: () => number;
   readonly touchDebounceMs?: number;
 }

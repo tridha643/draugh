@@ -55,7 +55,7 @@ export interface CommitCardInput {
   readonly request?: unknown;
 }
 
-export interface RevertCardInput {
+interface RevertCardInput {
   readonly cardId: CardId;
   readonly targetSha: string;
   readonly author: InstanceId;
@@ -65,7 +65,7 @@ export interface RevertCardInput {
 /** The control layer supplies the event for a single write so it can commit alongside the board. */
 export type MutationEvent<A> = (value: A, nextSeq: number) => DeskEvent | null;
 
-export interface Submission {
+interface Submission {
   readonly seq: number;
   readonly submittedAt: string;
   readonly markIds: readonly MarkId[];

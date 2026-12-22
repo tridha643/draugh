@@ -49,7 +49,7 @@ export interface PageRenderer {
   readonly render: (job: RenderJob) => Promise<Uint8Array>;
 }
 
-export interface CaptureServiceOptions {
+interface CaptureServiceOptions {
   /** Starts the renderer on first use, and again after `onExit`; tests inject one so vitest never spawns Chromium. */
   readonly launch?: (onExit: () => void) => Promise<PageRenderer>;
   /** Local Draugh origins whose absolute /a/ image URLs may resolve from disk. */
@@ -268,7 +268,7 @@ export interface CaptureRoute {
   readonly abort: (errorCode?: string) => Promise<void>;
 }
 
-export interface CapturePage {
+interface CapturePage {
   readonly route: (
     pattern: string,
     handler: (route: CaptureRoute) => Promise<void>,
@@ -279,7 +279,7 @@ export interface CapturePage {
   readonly screenshot: (options: { readonly type: "png" }) => Promise<Uint8Array>;
 }
 
-export interface CaptureBrowserContext {
+interface CaptureBrowserContext {
   readonly newPage: () => Promise<CapturePage>;
   readonly clearCookies: () => Promise<void>;
   readonly close: () => Promise<void>;

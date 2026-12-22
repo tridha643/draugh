@@ -237,7 +237,7 @@ export const replaceIncomingEdges = (
   return out;
 };
 
-export interface TreeEdgeViolation {
+interface TreeEdgeViolation {
   readonly message: string;
   readonly issue: { readonly path: string; readonly message: string };
 }
@@ -641,7 +641,7 @@ export const BoardState = Schema.Struct({
 export type BoardState = typeof BoardState.Type;
 
 /** Card metadata stored in the board row without its `draugh_bodies` content. */
-export type CardSummary = Omit<CardRecord, "content">;
+type CardSummary = Omit<CardRecord, "content">;
 
 /** Board state without card bodies: everything needed for lists, marks, annotations, workspace, and feed views. */
 export interface BoardSummary extends Omit<BoardState, "cards"> {

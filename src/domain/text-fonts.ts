@@ -1,5 +1,6 @@
 /** Wire values shared by the canvas schema and the browser. Omitted fonts use Excalifont. */
 export const TEXT_FONT_FAMILIES = ["excalidraw", "sans", "mono", "tldraw", "serif"] as const;
+/** @public Imported by web/src/types.ts (web/** is excluded from Fallow's graph). */
 export type TextFontFamily = (typeof TEXT_FONT_FAMILIES)[number];
 
 /** Approximate glyph widths in em. Selection and bound arrows must agree even before fonts load. */

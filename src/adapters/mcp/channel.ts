@@ -16,7 +16,7 @@ export const CHANNEL_INSTRUCTIONS =
 const DEFAULT_RECONNECT_MS = 3_000;
 const DEFAULT_BOARD_REFRESH_MS = 5_000;
 
-export interface FollowOptions {
+interface FollowOptions {
   /** A running Draugh, e.g. `http://127.0.0.1:4242`, without a trailing slash. */
   readonly baseUrl: string;
   /** Agent bearer token; `null` relies on loopback/tailnet WhoIs auth. */

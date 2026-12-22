@@ -122,7 +122,7 @@ interface AtomicBoardRow {
   readonly state: string | null;
 }
 
-export interface LoadedBoard {
+interface LoadedBoard {
   readonly head: string | null;
   readonly board: BoardFile;
 }
@@ -434,7 +434,7 @@ export const detachMarkTargets = async (
   return freed.length ? { patchMarks: freed } : {};
 };
 
-export interface IdempotencyRecord {
+interface IdempotencyRecord {
   readonly fingerprint: string;
   readonly card: StoredCard;
 }

@@ -88,7 +88,7 @@ export const UpdateBoardRequest = Schema.Struct({
   projectId: Schema.optionalKey(ProjectId),
   settled: Schema.optionalKey(Schema.Boolean),
 });
-export type UpdateBoardRequest = typeof UpdateBoardRequest.Type;
+type UpdateBoardRequest = typeof UpdateBoardRequest.Type;
 
 export const seedRegistry = (now: string): WorkspaceRegistry => ({
   projects: [{ id: DEFAULT_PROJECT_ID, name: "Default", createdAt: now }],

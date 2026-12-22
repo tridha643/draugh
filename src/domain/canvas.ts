@@ -130,7 +130,7 @@ const portPoint = (t: SnapTarget, anchor: SnapAnchor): Point => {
 };
 
 /** What bound endpoints can glue to: cards, grouping frames, and closed canvas shapes. */
-export interface BindingScene {
+interface BindingScene {
   readonly cards: ReadonlyArray<Pick<CardRecord, "id" | "frame">>;
   readonly frames: ReadonlyArray<CanvasFrame>;
   readonly ink: ReadonlyArray<CanvasShape>;

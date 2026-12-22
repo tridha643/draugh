@@ -1,7 +1,7 @@
 import { isIPv4, isIPv6 } from "node:net";
 
 /** Classification of an IP literal for SSRF and webhook egress gating. */
-export type IpClass = "loopback" | "tailnet" | "private" | "public" | "invalid";
+type IpClass = "loopback" | "tailnet" | "private" | "public" | "invalid";
 
 /** Default Draugh API (`4242`) and sandbox (`4243`) ports; loopback webhooks may never target them. */
 export const DEFAULT_SELF_PORTS: ReadonlySet<number> = new Set([4242, 4243]);

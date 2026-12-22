@@ -90,7 +90,7 @@ export const TRACE_STEP_FIELDS: ReadonlySet<string> = new Set([
   "source",
 ] as const satisfies ReadonlyArray<keyof TraceStep>);
 
-export type FieldMaskResult =
+type FieldMaskResult =
   | { readonly ok: true; readonly fields: ReadonlyArray<string> }
   | { readonly ok: false; readonly message: string };
 

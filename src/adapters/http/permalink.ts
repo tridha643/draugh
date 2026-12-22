@@ -1,6 +1,6 @@
 import { escapeHtml } from "../../domain/views.ts";
 
-export interface PermalinkInput {
+interface PermalinkInput {
   readonly id: string;
   readonly title: string;
   readonly kind: string;
