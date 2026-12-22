@@ -261,4 +261,29 @@ describe("WorkspaceSidebar", () => {
     expect(el.querySelector(".ws-input")).toBeNull();
     expect(callbacks.onToggle).not.toHaveBeenCalled();
   });
+
+  it("moves through a row menu with the arrow keys and returns to its button on Escape", async () => {
+    const { el } = mount();
+    const more = el.querySelector<HTMLButtonElement>('[data-board-id="b-second"] .ws-board__more');
+    if (!more) throw new Error("missing row menu trigger");
+    flushSync(() => more.click());
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Settle board"));
+    press(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toBe("Rename");
+    press(document.activeElement!, { key: "ArrowUp" });
+    press(document.activeElement!, { key: "ArrowUp" });
+    expect(document.activeElement?.textContent).toBe("Delete");
+    press(document.activeElement!, { key: "Escape" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(more));
+    expect(el.querySelector(".ws-menu")).toBeNull();
+  });
+
+  it("keeps focus on the row after a rename ends from the keyboard", async () => {
+    const { el } = mount();
+    const row = () => el.querySelector<HTMLButtonElement>('[data-board-id="b-second"] .ws-board__open');
+    row()?.focus();
+    press(row()!, { key: "F2" });
+    expect(press(el.querySelector(".ws-input")!, { key: "Escape" }).defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(row()));
+  });
 });

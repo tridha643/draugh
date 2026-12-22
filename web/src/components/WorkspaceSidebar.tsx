@@ -4,6 +4,7 @@ import { isEditableTarget, MOD_KEY } from "../hooks/canvasHelpers";
 import { DEFAULT_PROJECT_ID, isNewBoardKey, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
 import { Icon, type IconName } from "./icons";
 import { usePresence, useSwipeDismiss } from "./motion";
+import { useRovingMenu } from "./useRovingMenu";
 
 type Editing =
   | { readonly kind: "new-project" }
@@ -67,6 +68,15 @@ function InlineName({
 }): ReactElement {
   const [value, setValue] = useState(initial);
   const doneRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const keyedRef = useRef(false);
+  // The row takes the field's place, so Enter and Escape leave focus on it for the next key.
+  useEffect(() => {
+    const row = inputRef.current?.parentElement;
+    return () => {
+      if (keyedRef.current && row?.isConnected) row.querySelector<HTMLElement>(FOCUS_ROWS)?.focus({ preventScroll: true });
+    };
+  }, []);
   const finish = (commit: boolean): void => {
     if (doneRef.current) return;
     doneRef.current = true;
@@ -76,6 +86,7 @@ function InlineName({
   };
   return (
     <input
+      ref={inputRef}
       className="ws-input"
       autoFocus
       value={value}
@@ -86,8 +97,11 @@ function InlineName({
       onChange={(e) => setValue(e.currentTarget.value)}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Enter") finish(true);
-        else if (e.key === "Escape") finish(false);
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        // The row takes focus before this key finishes, so an unprevented Enter would press it too.
+        e.preventDefault();
+        keyedRef.current = true;
+        finish(e.key === "Enter");
       }}
       onBlur={() => finish(true)}
     />
@@ -136,8 +150,22 @@ interface ActionMenuProps {
 /** Compact floating menu with two-step delete confirmation so a single misclick never removes a board or project. */
 function ActionMenu({ label, settleAction, onRename, onDelete, onClose }: ActionMenuProps): ReactElement {
   const [armedDelete, setArmedDelete] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const onMenuKey = useRovingMenu(menuRef);
+  // Closing drops focus to the page, so it goes back to the ⋯ button, or to the open board when Settle or Delete
+  // took the row away. Rename has already moved it to its field.
+  useEffect(() => {
+    const opener = menuRef.current?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"]');
+    const rail = menuRef.current?.closest("nav");
+    return () => {
+      if (document.activeElement !== document.body) return;
+      const next = opener?.isConnected ? opener : (rail?.querySelector<HTMLElement>('.ws-board__open[aria-current="page"]') ?? rail?.querySelector<HTMLElement>(FOCUS_ROWS));
+      next?.focus({ preventScroll: true });
+    };
+  }, []);
   return (
     <div
+      ref={menuRef}
       className="ws-menu"
       role="menu"
       aria-label={label}
@@ -146,7 +174,7 @@ function ActionMenu({ label, settleAction, onRename, onDelete, onClose }: Action
         if (e.key === "Escape") {
           e.stopPropagation();
           onClose();
-        }
+        } else onMenuKey(e);
       }}
     >
       {settleAction && (
