@@ -354,14 +354,6 @@
         "count": 1
       }
     },
-    "src/hooks/useSelectionState.ts": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
     "src/primitives/ArtifactCard.tsx": {
       "complexity_high": {
         "count": 2
@@ -913,14 +905,6 @@
     },
     "src/hooks/useSectionAnchors.ts\u0000<arrow>": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useSelectionState.ts\u0000deleteSelection": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
         "count": 1
       }
     },
