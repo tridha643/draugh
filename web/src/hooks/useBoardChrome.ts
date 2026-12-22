@@ -448,6 +448,8 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
 
   const onSearchSubmit = useCallback(() => {
     const hits = filterCardIds(stateRef.current.present().cards, searchQuery);
+    // Enter on a typo keeps the query to fix instead of closing the search.
+    if (hits?.size === 0) return;
     const firstCard = hits
       ? orderedCards.find((entry) => hits.has(entry.card.id))?.card
       : orderedCards[0]?.card;
