@@ -88,6 +88,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      # Some models import web/src, which needs web's own dependencies.
+      - run: pnpm --dir web install --frozen-lockfile
       - run: pnpm tla
 
   web:
@@ -102,20 +104,9 @@ jobs:
         with:
           dir: web
           lockfile: web/pnpm-lock.yaml
-      - name: Run web tests, typecheck, and builds in parallel
-        shell: bash
-        run: |
-          pnpm --dir web test &
-          p1=$!
-          pnpm --dir web typecheck &
-          p2=$!
-          pnpm --dir web build &
-          p3=$!
-          rc=0
-          for p in $p1 $p2 $p3; do
-            wait "$p" || rc=1
-          done
-          exit "$rc"
+      # Tests run alone: sharing cores with the builds times out the property tests.
+      - run: pnpm --dir web test
+      - run: pnpm web:check
 
   mutate-plan:
     name: Plan mutations
