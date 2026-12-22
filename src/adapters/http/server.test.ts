@@ -272,6 +272,31 @@ const readUntil = async (res: Response, needle: string): Promise<string> => {
 };
 
 describe("adapters/http/server public routes", () => {
+  it("keeps complete replies reusable and cuts off a partial reply on a route error", async () => {
+    const { desk, base } = await harness({ mcpUrl: "https://m.test/mcp" });
+    const remote = desk.remoteMcp!;
+    listening.push(remote);
+    await new Promise<void>((done) => remote.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${(remote.address() as AddressInfo).port}`;
+    for (const [server, url] of [
+      [desk.server, base],
+      [remote, origin],
+    ] as const) {
+      const next = once(server, "request");
+      expect((await call(url, "/missing")).status).toBe(404);
+      const [req] = await next;
+      expect(req.socket.destroyed).toBe(false);
+
+      server.prependOnceListener("request", (_req, res) => res.write("partial"));
+      const interrupted = call(url, "/missing")
+        .then((res) => res.text())
+        .catch((err: unknown) => err);
+      const [request] = await once(server, "request");
+      await expect.poll(() => request.socket.destroyed).toBe(true);
+      expect(await interrupted).toBeInstanceOf(TypeError);
+    }
+  });
+
   it("serves health with held connections, llms.txt, guide, and openapi", async () => {
     const { base } = await harness();
     expect(await body(await call(base, "/health"))).toMatchObject({ status: "ok", heldConnections: 0 });
@@ -672,10 +697,11 @@ describe("adapters/http/server auth", () => {
 
     expect((await call(base, "/agent/v1/marks?wait=1", { token: "ro" })).status).toBe(200);
     const heldApi = call(base, "/agent/v1/marks?wait=30", { token: "ro" });
-    const cutApi = expect(heldApi).rejects.toThrow();
+    const cutApi = heldApi.catch((err: unknown) => err);
     await expect.poll(() => desk.getHeldConnections()).toBe(1);
     await call(app, "/auth/revoke", { method: "POST", json: { instance: "ro@vm" } });
-    await cutApi;
+    await expect.poll(() => desk.getHeldConnections()).toBe(0);
+    expect(await cutApi).toBeInstanceOf(TypeError);
 
     const args = { name: "wait_for_feedback", arguments: { timeoutSec: 30 } };
     const held = call(base, "/mcp", {
@@ -683,10 +709,11 @@ describe("adapters/http/server auth", () => {
       json: { jsonrpc: "2.0", id: 1, method: "tools/call", params: args },
       token: "good",
     });
-    const cut = expect(held).rejects.toThrow();
+    const cut = held.catch((err: unknown) => err);
     await expect.poll(() => desk.getHeldConnections()).toBe(1);
     await call(app, "/auth/revoke", { method: "POST", json: { instance: "good@vm" } });
-    await cut;
+    await expect.poll(() => desk.getHeldConnections()).toBe(0);
+    expect(await cut).toBeInstanceOf(TypeError);
 
     const layer = Layer.mergeAll(
       makeFakeBoardStore().layer,
@@ -723,7 +750,7 @@ describe("adapters/http/server auth", () => {
   });
 
   it("ends an identity's open connections when a new token replaces its old one", async () => {
-    const { base } = await harness({ authOptions: {} });
+    const { base, desk } = await harness({ authOptions: {} });
     const access = { name: "codex", label: "vm", host: "vm" };
     const collect = async () => {
       const ticket = await enrollmentData<Ticket>(await requestAccess(base, access));
@@ -732,14 +759,18 @@ describe("adapters/http/server auth", () => {
       return (await enrollmentData<{ token: string }>(await claimAccess(base, ticket.enrollmentId))).token;
     };
     const stream = async (token: string) => (await call(base, "/v1/stream", { token })).text();
-    const first = expect(stream(await collect())).rejects.toThrow();
+    const first = stream(await collect()).catch((err: unknown) => err);
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
     const second = await collect();
-    await first;
-    const replaced = expect(stream(second)).rejects.toThrow();
+    await expect.poll(() => desk.getHeldConnections()).toBe(0);
+    expect(await first).toBeInstanceOf(TypeError);
+    const replaced = stream(second).catch((err: unknown) => err);
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
     const { grants } = await (await call(base, "/auth/grants")).json();
     const json = { instance: "codex@vm", replace: grants[0].approvedAt };
     expect((await call(base, "/auth/grants", { method: "POST", json })).status).toBe(201);
-    await replaced;
+    await expect.poll(() => desk.getHeldConnections()).toBe(0);
+    expect(await replaced).toBeInstanceOf(TypeError);
   });
 
   it("serves the app at its sign-in paths and marks pages that need a login", async () => {
