@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/fallow/schema.json",
+  "health": {
+    "maxCyclomatic": 10,
+    "maxCognitive": 10
+  },
+  "baselines": {
+    "health": "complexity-baseline.json"
+  }
+}
