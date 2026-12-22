@@ -1452,6 +1452,10 @@ h4.x-md__heading {
   border-radius: 99px;
   animation: send-spin 700ms linear infinite;
 }
+/* why: every note keeps a hidden spinner, and spinning it would redraw an idle Board on every frame. */
+.icon-morph__item:not([data-on]) .icon-morph__spinner {
+  animation: none;
+}
 .mark-dot {
   width: 8px;
   height: 8px;
@@ -3820,6 +3824,10 @@ h4.x-md__heading {
   background: transparent;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 46%, transparent);
   animation: agent-updated-settle 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.agent-working[data-offscreen],
+.agent-working[data-offscreen] * {
+  animation-play-state: paused;
 }
 .agent-working__dither {
   position: absolute;

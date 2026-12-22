@@ -109,8 +109,16 @@ function initDither(canvas: HTMLCanvasElement, dpr: number): DitherRuntime | nul
   };
 }
 
-function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: number; readonly palette: Palette }): ReactElement {
+interface DitherCanvasProps {
+  readonly w: number;
+  readonly h: number;
+  readonly palette: Palette;
+  readonly running: boolean;
+}
+
+function DitherCanvas({ w, h, palette, running }: DitherCanvasProps): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const runtimeRef = useRef<DitherRuntime | null>(null);
   const paletteRef = useRef(palette);
   paletteRef.current = palette;
   const [fallback, setFallback] = useState(false);
@@ -127,6 +135,16 @@ function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: numbe
       return;
     }
     setFallback(false);
+    runtimeRef.current = rt;
+    return () => {
+      runtimeRef.current = null;
+      rt.dispose();
+    };
+  }, [w, h]);
+
+  useEffect(() => {
+    const rt = runtimeRef.current;
+    if (!rt || !running) return;
     const start = performance.now();
     let last = -Infinity;
     let raf = 0;
@@ -137,16 +155,53 @@ function DitherCanvas({ w, h, palette }: { readonly w: number; readonly h: numbe
       rt.draw((now - start) / 1000, DITHER_RGB[paletteRef.current]);
     };
     raf = requestAnimationFrame(frame);
-    return () => {
-      cancelAnimationFrame(raf);
-      rt.dispose();
-    };
-  }, [w, h]);
+    return () => cancelAnimationFrame(raf);
+  }, [w, h, running]);
 
   return fallback ? (
     <div className="agent-working__sweep" aria-hidden="true" />
   ) : (
     <canvas ref={canvasRef} className="agent-working__dither" aria-hidden="true" />
+  );
+}
+
+interface AgentWorkingCardProps {
+  readonly card: Card;
+  readonly mode: AgentCardState;
+  readonly rank: number;
+  readonly palette: Palette;
+}
+
+function AgentWorkingCard({ card, mode, rank, palette }: AgentWorkingCardProps): ReactElement {
+  const { x, y, w, h } = card.frame;
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [onScreen, setOnScreen] = useState(true);
+
+  // why: browsers keep running animation frames for a visible page, even when the Card is outside the view.
+  useEffect(() => {
+    const element = cardRef.current;
+    if (!element) return;
+    const observer = new IntersectionObserver((entries) => setOnScreen(entries.at(-1)?.isIntersecting ?? true));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={cardRef}
+      className="agent-working"
+      data-agent-working={card.id}
+      data-agent-state={mode}
+      data-offscreen={!onScreen || undefined}
+      style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
+    >
+      {mode !== "working" && <div className="agent-working__arrival" aria-hidden="true" />}
+      {mode === "working" && !isSafari() && <DitherCanvas w={w} h={h} palette={palette} running={onScreen} />}
+      <span className="agent-working__pill">
+        <span className="agent-working__dot" aria-hidden="true" />
+        {mode === "working" ? "Working" : "Updated"}
+      </span>
+    </div>
   );
 }
 
@@ -162,25 +217,9 @@ export const AgentWorkingLayer = memo(function AgentWorkingLayer({ cards, states
     <>
       {cards
         .filter((card) => states.has(card.id))
-        .map(({ id, frame: { x, y, w, h } }) => {
-          const mode = states.get(id) ?? "working";
-          return (
-            <div
-              key={id}
-              className="agent-working"
-              data-agent-working={id}
-              data-agent-state={mode}
-              style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: ranks.get(id) ?? 0 }}
-            >
-              {mode !== "working" && <div className="agent-working__arrival" aria-hidden="true" />}
-              {mode === "working" && !isSafari() && <DitherCanvas w={w} h={h} palette={palette} />}
-              <span className="agent-working__pill">
-                <span className="agent-working__dot" aria-hidden="true" />
-                {mode === "working" ? "Working" : "Updated"}
-              </span>
-            </div>
-          );
-        })}
+        .map((card) => (
+          <AgentWorkingCard key={card.id} card={card} mode={states.get(card.id) ?? "working"} rank={ranks.get(card.id) ?? 0} palette={palette} />
+        ))}
     </>
   );
 });

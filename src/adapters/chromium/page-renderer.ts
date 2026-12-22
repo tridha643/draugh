@@ -8,6 +8,8 @@ import { type CardFonts, createCardFonts, isFontType, MAX_FONTS_PER_RENDER } fro
 import { type RenderJob, ASSET_ORIGIN, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
 
 export const POOL_SIZE = 2;
+// why: Playwright keeps every request of a page in memory until its context closes.
+const MAX_RENDERS_PER_PAGE = 100;
 
 export interface PageRenderer {
   readonly render: (job: RenderJob) => Promise<Uint8Array>;
@@ -109,6 +111,7 @@ export const createPooledPageRenderer = (
     readonly fonts: { left: number };
     width: number;
     height: number;
+    renders: number;
   }
   const idle: PooledPage[] = [];
 
@@ -134,11 +137,12 @@ export const createPooledPageRenderer = (
     await installCaptureRouteGuard(page, allowedOrigins, assetsDir, async (url, resourceType) =>
       isFontType(resourceType) && fonts.left-- > 0 ? cardFont(url, resourceType) : undefined,
     );
-    return { context, page, fonts, width: job.width, height: job.height };
+    return { context, page, fonts, width: job.width, height: job.height, renders: 0 };
   };
 
   const recycleOrClose = async (slot: PooledPage): Promise<void> => {
-    if (idle.length >= POOL_SIZE) {
+    slot.renders += 1;
+    if (idle.length >= POOL_SIZE || slot.renders === MAX_RENDERS_PER_PAGE) {
       await slot.context.close().catch(() => undefined);
       return;
     }
