@@ -263,6 +263,24 @@ describe("Card pictures in Safari", () => {
     expect(onApplied).toHaveBeenCalledOnce();
   });
 
+  it("never refreshes the Board for a local page, which has no address", () => {
+    const onApplied = vi.fn();
+    show({ onApplied, card: { ...base, url: undefined, srcdoc: "<p>Local</p>" } });
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    wait(5_000);
+    expect(onApplied).not.toHaveBeenCalled();
+  });
+
+  it("asks for a fresh address again when an older page never answers", () => {
+    const onApplied = vi.fn();
+    show({ onApplied });
+    answer();
+    show({ onApplied, card: { ...base, rev: 2 } });
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    wait(1_500);
+    expect(onApplied).toHaveBeenCalledOnce();
+  });
+
   it("leaves a page alone once it has answered, however late", () => {
     const onApplied = vi.fn();
     show({ onApplied });
@@ -296,6 +314,22 @@ describe("Card pictures in Safari", () => {
     expect(src()).toContain("attempt=1");
     wait(1);
     expect(src()).toContain("attempt=2");
+    pictureEvent("load");
+    expect([shown(), page()]).toEqual([true, null]);
+  });
+
+  it("keeps the live page while the sharp picture fails, without asking for either one again early", () => {
+    show();
+    answer({ type: "desk:layers", needed: true });
+    const sharp = src();
+    pictureEvent("error");
+    expect([shown(), page() !== null, src()]).toEqual([false, true, sharp]);
+    answer();
+    expect([shown(), src()]).toEqual([false, sharp]);
+    wait(2_999);
+    expect(src()).toBe(sharp);
+    wait(1);
+    expect(src()).toBe(`${sharp}&attempt=1`);
     pictureEvent("load");
     expect([shown(), page()]).toEqual([true, null]);
   });

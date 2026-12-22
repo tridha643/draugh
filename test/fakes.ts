@@ -612,6 +612,7 @@ export const fakePng = (label: string): Uint8Array =>
   Uint8Array.from([...PNG_SIGNATURE, ...new TextEncoder().encode(label)]);
 
 interface FakeCapture {
+  readonly cardSizes: string[];
   readonly layer: Layer.Layer<CaptureService>;
   readonly shape: CaptureServiceShape;
   readonly renders: string[];
@@ -625,6 +626,7 @@ export const makeFakeCapture = (
 ): FakeCapture => {
   const renders: string[] = [];
   const xShots: string[] = [];
+  const cardSizes: string[] = [];
   const state = { status: initial };
   const render = (label: string): Effect.Effect<Uint8Array, UnavailableError> =>
     Effect.suspend(() => {
@@ -636,7 +638,10 @@ export const makeFakeCapture = (
     });
   const shape: CaptureServiceShape = {
     status: () => Effect.sync(() => state.status),
-    renderCard: (card, palette, scale) => render(`card:${card.id}:${palette}${scale ? `@${scale}` : ""}`),
+    renderCard: (card, palette, scale) => {
+      cardSizes.push(`${card.frame.w}x${card.frame.h}`);
+      return render(`card:${card.id}:${palette}${scale ? `@${scale}` : ""}`);
+    },
     renderCanvas: (board, bounds) =>
       render(`canvas:${board.seq}:${board.palette}:${bounds.x},${bounds.y}`).pipe(
         Effect.map((png) => ({ png, width: bounds.w, height: bounds.h, pixelsPerUnit: 1 })),
@@ -655,6 +660,7 @@ export const makeFakeCapture = (
     layer: Layer.succeed(CaptureService, shape),
     shape,
     renders,
+    cardSizes,
     xShots,
     get status() {
       return state.status;

@@ -2,10 +2,9 @@ import { useEffect, useRef } from "react";
 import { isTrustedBridgeEvent } from "../engine/frameTrust";
 import { parseBridgeMessage, runBridgeMessage, type BridgeMessage, type PageProps, type PickedElement } from "../engine/bridge";
 import type { AnchorRect } from "../engine/elementCaps";
-import { cardSandboxOrigin, sandboxUrl } from "../engine/server-sync/cardUrls";
-import { withPalette } from "../engine/srcdocPalette";
+import { cardSandboxOrigin } from "../engine/server-sync/cardUrls";
 import type { Card } from "../types";
-import type { Palette } from "../../../src/domain/board-values";
+import { frameSource, loadFrameSource, stableCardUrlKey } from "./frameSource";
 import {
   settleAnchorRequest,
   maxCardScroll,
@@ -25,23 +24,6 @@ const ANSWER_MS = 1_500;
 const frameMessages = new Map<MessageEventSource, (event: MessageEvent) => void>();
 function dispatchFrameMessage(event: MessageEvent) {
   if (event.source) frameMessages.get(event.source)?.(event);
-}
-
-function frameSource(card: Card, palette: Palette, previewSha: string | null): { src?: string; srcdoc?: string } {
-  return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette, previewSha ?? undefined) };
-}
-
-function loadFrameSource(frame: HTMLIFrameElement, source: ReturnType<typeof frameSource>): void {
-  if (source.srcdoc !== undefined) frame.srcdoc = source.srcdoc;
-  else if (source.src) frame.src = source.src;
-}
-
-function stableCardUrlKey(url: string | undefined): string {
-  if (!url) return "";
-  const parsed = URL.parse(url, "http://desk.invalid");
-  if (!parsed) return url;
-  parsed.searchParams.delete("rt");
-  return `${parsed.origin}${parsed.pathname}${parsed.search}`;
 }
 
 interface FrameHandlers {
@@ -121,8 +103,6 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
     frame.title = card.title;
     frame.className = "artifact-frame";
     frame.dataset.loading = "";
-    answered.current = false;
-    askedForUrl.current = false;
     let answerTimer: ReturnType<typeof setTimeout> | undefined;
     const reveal = (): void => frame.removeAttribute("data-loading");
     frame.addEventListener("load", () => {
@@ -133,7 +113,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
       clearTimeout(answerTimer);
       // why: the address of a private Card stops working after ten minutes, and the error page never answers.
       answerTimer = setTimeout(() => {
-        if (answered.current || askedForUrl.current) return;
+        if (answered.current || askedForUrl.current || latestCardRef.current.srcdoc) return;
         askedForUrl.current = true;
         handlersRef.current.onUnanswered();
       }, ANSWER_MS);
@@ -201,6 +181,8 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
       }
     }
     markCardPreviewing(card.id, previewSha !== null);
+    answered.current = false;
+    askedForUrl.current = false;
     loadFrameSource(frame, frameSource(latestCardRef.current, livePalette(), previewSha));
   }, [card.id, card.rev, mainRev, stableUrlKey, card.srcdoc, previewSha, live]);
 

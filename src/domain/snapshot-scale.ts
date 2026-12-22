@@ -7,6 +7,7 @@ export type SnapshotScale = (typeof SNAPSHOT_SCALES)[number];
 export interface SnapshotView {
   readonly palette?: Palette | undefined;
   readonly scale?: SnapshotScale | undefined;
+  readonly size?: { readonly w: number; readonly h: number } | undefined;
 }
 
 export const snapshotScaleFor = (pixelsPerUnit: number): SnapshotScale =>

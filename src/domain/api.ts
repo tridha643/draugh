@@ -857,7 +857,7 @@ export const API_ROUTES = [
     "GET",
     "/v1/cards/:id",
     "read",
-    "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG, or a smaller one with ?scale=1, 0.5 or 0.3, in the Board's palette unless ?palette= names another",
+    "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG, or a smaller one with ?scale=1, 0.5 or 0.3, in the Board's palette unless ?palette= names another, at the Card's size unless ?size=640x480 gives one",
   ),
   route(
     "PUT",

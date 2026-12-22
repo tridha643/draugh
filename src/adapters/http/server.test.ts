@@ -113,9 +113,10 @@ const harness = async ({
 }: HarnessOptions = {}) => {
   const bus = makeFakeEventBus();
   const workspaceStore = makeFakeWorkspaceStore();
+  const capture = makeFakeCapture();
   const layer = Layer.mergeAll(
     makeFakeBoardStore({ cards, marks }).layer,
-    makeFakeCapture().layer,
+    capture.layer,
     bus.layer,
     makeFakeHydrator([makeXPostSnapshot("111")]).layer,
     authOptions ? AuthStoreLayer(authOptions) : makeFakeAuthStore(humans).layer,
@@ -140,7 +141,7 @@ const harness = async ({
   listening.push(desk.server);
   await new Promise<void>((done) => desk.server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(desk.server.address() as AddressInfo).port}`;
-  return { base, desk, bus, workspaceStore, workspace, auth };
+  return { base, desk, bus, capture, workspaceStore, workspace, auth };
 };
 
 interface CallInit extends RequestInit {
@@ -1240,7 +1241,7 @@ describe("adapters/http/server cards", () => {
   });
 
   it("serves raw content, PNGs, history, and validates ids", async () => {
-    const { base } = await harness({ cards: [makeCard("hero", { content: "y".repeat(9_000) })] });
+    const { base, capture } = await harness({ cards: [makeCard("hero", { content: "y".repeat(9_000) })] });
     expect(await body(await call(base, "/v1/cards/hero"))).toMatchObject({ truncated: true });
     for (const [flag, truncated] of [
       ["1", false],
@@ -1265,6 +1266,12 @@ describe("adapters/http/server cards", () => {
       400,
       expect.stringContaining("palette must be one of light, peach, black, night"),
     ]);
+    for (const size of ["", "640", "x480", "1234567x1", "1x1234567", "640x480px", "a640x480"]) {
+      const refused = await call(base, `/v1/cards/hero?png=1&size=${size}`);
+      expect([refused.status, await refused.text()]).toEqual([400, expect.stringContaining("size must be")]);
+    }
+    expect((await call(base, "/v1/cards/hero?png=1&size=123x45")).status).toBe(200);
+    expect(capture.cardSizes.at(-1)).toBe("123x45");
     for (const scale of ["3", "", "big"]) {
       const refused = await call(base, `/v1/cards/hero?png=1&scale=${scale}`);
       expect(refused.status).toBe(400);
