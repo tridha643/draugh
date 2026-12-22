@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "../components/BoardHud";
+import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "../components/panelLoaders";
 import { prefersReducedMotion } from "../components/motion";
 import { loadRiggingBox } from "../components/CanvasStage";
 import type { WelcomeAction } from "../components/BoardWelcome";

@@ -1,5 +1,5 @@
 import type { Tool } from "../types";
-import type { IconName } from "../components/icons";
+import type { IconName } from "./iconPaths";
 
 /** Everything the ⋮ menu can pin onto the hotpath: canvas tools plus one-shot insert / generate actions. */
 export type PinId = Exclude<Tool, "select"> | "image" | "embed" | "text-to-diagram" | "mermaid" | "wireframe" | "moodboard" | "float" | "tidy-tree" | "import-tldr" | "export-tldr";
