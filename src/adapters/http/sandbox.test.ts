@@ -5,24 +5,24 @@ import { runInNewContext } from "node:vm";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cid } from "../../../test/fakes.ts";
-import type { CardId } from "../../domain/board.ts";
+import type { CardId } from "../../domain/board-ids.ts";
 import type { BoardId } from "../../domain/workspace.ts";
 import type { SandboxCard } from "../card-render/card-html.ts";
-import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "../card-render/surface-kit.ts";
+import { ARROW_DEFS, HTML_KIT_CSS } from "../card-render/surface-kit.ts";
+import { PALETTE_TOKENS, paletteCss } from "../card-render/palette-tokens.ts";
+import { kitAssets } from "../card-render/kit-assets.ts";
+import { CDN_ALLOWLIST, allowedParentOrigins, sandboxCsp } from "./sandbox-csp.ts";
 import {
-  CDN_ALLOWLIST,
   MAX_PROMPT_CHARS,
   OSCILLATION_WINDOW_MS,
   TRAILING_MEASURE_MS,
   WHEEL_LOCK_MS,
-  allowedParentOrigins,
   bridgeJs,
-  createSandboxServer,
   paletteSwitchJs,
-  renderSandboxDocument,
-  requestParentOrigins,
-  sandboxCsp,
-} from "./sandbox.ts";
+} from "./sandbox-bridge.ts";
+import { createSandboxServer } from "./sandbox.ts";
+import { renderSandboxDocument } from "./sandbox-document.ts";
+import { requestParentOrigins } from "./sandbox-origins.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
 import { TRACE_CARD_CSS } from "../card-render/trace-card.ts";
 import { WHEEL_LOCK_MS as BOARD_WHEEL_LOCK_MS } from "../../../web/src/engine/wheelTarget.ts";

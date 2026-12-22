@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { parseTweetRef, type TweetRef } from "../../domain/board.ts";
+import { parseTweetRef, type TweetRef } from "../../domain/tweet-ref.ts";
 import { MAX_X_RESPONSE_BYTES } from "../../domain/limits.ts";
-import { makeXHydrator, syndicationToken } from "./client.ts";
+import { makeXHydrator } from "./client.ts";
+import { syndicationToken } from "./fallback-posts.ts";
 
 type Route = { readonly status: number; readonly body: unknown } | "network-error";
 

@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Caller } from "../../domain/api.ts";
-import { InstanceId } from "../../domain/board.ts";
+import { InstanceId } from "../../domain/board-ids.ts";
 import { AGENT_SCOPES } from "../../domain/permissions.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
 import { oauthChallenge, publicOAuth, reviewOAuth } from "./oauth.ts";

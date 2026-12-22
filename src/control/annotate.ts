@@ -13,7 +13,7 @@ import {
   type Scene,
   type Side,
 } from "../domain/placement.ts";
-import type { AnnotationView } from "../domain/views.ts";
+import type { AnnotationView } from "../domain/annotation-views.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { commitCanvas, editCanvas } from "./canvas.ts";
 import { drainUserFeedback, requireScope } from "./feedback.ts";

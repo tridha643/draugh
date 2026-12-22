@@ -1,16 +1,8 @@
 import { createHash } from "node:crypto";
-import {
-  baseVersionOf,
-  resolveCardKits,
-  resolveCardMeta,
-  resolveCardTitle,
-  toggledEdges,
-  validateTreeEdgeAdditions,
-  type CardId,
-  type CardRecord,
-  type Edge,
-  type InstanceId,
-} from "../../domain/board.ts";
+import { baseVersionOf, type InstanceId } from "../../domain/board-ids.ts";
+import { resolveCardKits, resolveCardMeta, resolveCardTitle } from "../../domain/card-meta.ts";
+import { toggledEdges } from "../../domain/card-edges.ts";
+import type { CardRecord } from "../../domain/board.ts";
 import { edgeTargetId } from "../../domain/mark-targets.ts";
 import { resolveFrame } from "../../domain/sizing.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight } from "../../domain/card-sizing.ts";
@@ -18,20 +10,12 @@ import type { BoardStoreShape, CommitCardInput, EdgeUpdate } from "../../ports/b
 import { BadRequestError, ConflictError, NotFoundError, type PayloadTooLargeError } from "../../ports/errors.ts";
 import { contentAt, Refusal, isRefusal, type Mutate, type Mutation, type Replay } from "./history.ts";
 import { loadCard, saveBody, type StoredCard } from "./records.ts";
-import {
-  deleteCardRow,
-  deleteEdgeRow,
-  deleteTouchingEdgeRows,
-  detachMarkTargets,
-  findIdempotencyEntry,
-  readCardIdSet,
-  readCardRow,
-  readEdgeRows,
-  readScene,
-  replaceIncomingEdgeRows,
-  upsertCardRow,
-  upsertEdgeRow,
-} from "./tables.ts";
+import { deleteCardRow, readCardIdSet, readCardRow, upsertCardRow } from "./card-rows.ts";
+import { deleteEdgeRow, deleteTouchingEdgeRows, readEdgeRows, upsertEdgeRow } from "./edge-rows.ts";
+import { detachMarkTargets } from "./mark-rows.ts";
+import { findIdempotencyEntry } from "./idempotency-rows.ts";
+import { readScene } from "./tables.ts";
+import { prepareIncomingEdges, checkTree } from "./incoming-edges.ts";
 
 const revisionFrame = async (m: Mutation, input: CommitCardInput, current?: StoredCard) => {
   const known = input.frame ?? current?.frame;
@@ -56,32 +40,6 @@ const createRevision = async (m: Mutation, input: CommitCardInput, current?: Sto
     frame: await revisionFrame(m, input, current),
     ...(kits === undefined ? {} : { kits }),
     ...(meta === undefined ? {} : { meta }),
-  };
-};
-
-const checkTree = (base: ReadonlyArray<Edge>, added: ReadonlyArray<Pick<Edge, "from" | "to">>) => {
-  const violation = validateTreeEdgeAdditions(base, added);
-  return violation && new Refusal(new BadRequestError({ message: violation.message, issues: [violation.issue] }));
-};
-
-const checkIncoming = (edges: ReadonlyArray<Edge>, id: CardId, next: ReadonlyArray<Edge>) =>
-  checkTree(
-    edges.filter((e) => e.to !== id),
-    next,
-  );
-
-const prepareIncomingEdges = async (m: Mutation, id: CardId, edges: ReadonlyArray<Edge> | undefined) => {
-  if (edges === undefined) return async () => ({});
-  const existing = await readEdgeRows(m.tx, m.key);
-  const broken = checkIncoming(
-    existing.map((r) => r.edge),
-    id,
-    edges,
-  );
-  if (broken) return broken;
-  return async () => {
-    const removed = await replaceIncomingEdgeRows(m.tx, m.key, id, existing, edges);
-    return { replaceIncoming: { id, edges }, ...(await detachMarkTargets(m.tx, m.key, m.seq, removed)) };
   };
 };
 

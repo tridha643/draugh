@@ -1,6 +1,7 @@
 import { ForbiddenError } from "../../../ports/errors.ts";
 import { enrollmentRpc } from "../../mcp/enrollment.ts";
-import { handleMcpLineJson, withMcpBoard } from "../../mcp/server.ts";
+import { handleMcpLineJson } from "../../mcp/server.ts";
+import { withMcpBoard } from "../../mcp/board-calls.ts";
 import { rejectCrossSite } from "../caller-auth.ts";
 import { readBodyText, readJsonRecord } from "../request-body.ts";
 import type { AuthedCtx, RequestCtx } from "../request-context.ts";

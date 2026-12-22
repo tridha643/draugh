@@ -1,4 +1,6 @@
-import type { BoardState, CanvasShape, CardRecord, MarkRecord, MarkTargetRef } from "./board.ts";
+import type { BoardState, CardRecord } from "./board.ts";
+import type { CanvasShape } from "./canvas-shapes.ts";
+import type { MarkRecord, MarkTargetRef } from "./mark-record.ts";
 import { NOTE_BOX, type SnapAnchor } from "./board-values.ts";
 import { pointsBounds, shapeBounds } from "./canvas.ts";
 import type { Bounds, Size } from "./geo.ts";

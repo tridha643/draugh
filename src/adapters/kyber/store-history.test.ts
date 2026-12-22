@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { boardKey } from "./database.ts";
 import { decodeHistoryDelta } from "./records.ts";
 import { describe, expect, it } from "vitest";
-import type { CardId } from "../../domain/board.ts";
+import type { CardId } from "../../domain/board-ids.ts";
 import { cid, mid } from "../../../test/fakes.ts";
 import {
   agent,

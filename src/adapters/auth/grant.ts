@@ -1,5 +1,6 @@
 import type { Caller, IssueGrantRequest } from "../../domain/api.ts";
-import type { InstanceId, Scope } from "../../domain/board.ts";
+import type { InstanceId } from "../../domain/board-ids.ts";
+import type { Scope } from "../../domain/board.ts";
 import { AGENT_SCOPES, cardScope, grantScopes } from "../../domain/permissions.ts";
 import type { AgentGrant } from "../../ports/auth.ts";
 

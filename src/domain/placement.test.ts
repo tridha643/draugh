@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentCaller, cid, DEFAULT_FRAME, makeCard, makeMark } from "../../test/fakes.ts";
-import type { AgentPrimitive, CanvasShape } from "./board.ts";
+import type { AgentPrimitive, CanvasShape } from "./canvas-shapes.ts";
 import {
   autoCardOrigin,
   grownBounds,

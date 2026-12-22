@@ -1,6 +1,6 @@
 import { Data, Predicate } from "effect";
 import { apiError, type ApiErrorCode, type ApiErrorEnvelope, type ValidationIssue } from "../domain/api.ts";
-import type { BaseVersion } from "../domain/board.ts";
+import type { BaseVersion } from "../domain/board-ids.ts";
 
 export class BadRequestError extends Data.TaggedError("BadRequestError")<{
   readonly message: string;

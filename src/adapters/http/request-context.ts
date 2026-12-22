@@ -3,7 +3,7 @@ import type { Caller, DeskApiHandlers } from "../../domain/api.ts";
 import type { PublicReadMode } from "../../domain/env.ts";
 import type { BoardId, WorkspaceHandlers } from "../../domain/workspace.ts";
 import type { AuthHandlers } from "../../ports/auth.ts";
-import type { OAuthConfig } from "../auth/oauth.ts";
+import type { OAuthConfig } from "../auth/oauth-client.ts";
 import type { AgentConnections, HoldGate } from "./held-connections.ts";
 import type { RenderTokenScope } from "./render-token.ts";
 import type { ParsedUrl } from "./request-url.ts";

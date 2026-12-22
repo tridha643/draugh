@@ -18,16 +18,11 @@ import {
   makeMark,
 } from "../../../test/fakes.ts";
 import { MAX_STDIO_LINE_BYTES } from "../../domain/limits.ts";
-import {
-  MCP_PROTOCOL_VERSION,
-  TOOL_LIST,
-  handleMcpLineJson,
-  localMcpHandler,
-  runStdioMcp,
-  serveLines,
-  withMcpBoard,
-  type JsonRpcResponse,
-} from "./server.ts";
+import { MCP_PROTOCOL_VERSION } from "./initialize.ts";
+import { TOOL_LIST, handleMcpLineJson, localMcpHandler, runStdioMcp } from "./server.ts";
+import { serveLines } from "./line-reader.ts";
+import { withMcpBoard } from "./board-calls.ts";
+import type { JsonRpcResponse } from "./json-rpc.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
 const card = makeCard("hero");

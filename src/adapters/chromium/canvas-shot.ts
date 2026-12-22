@@ -1,8 +1,11 @@
 import { Schema } from "effect";
-import { HexColor, type AgentPrimitive, type BoardState, type CanvasShape } from "../../domain/board.ts";
+import { HexColor } from "../../domain/card-edges.ts";
+import type { AgentPrimitive, CanvasShape } from "../../domain/canvas-shapes.ts";
+import type { BoardState } from "../../domain/board.ts";
 import { shapeBounds } from "../../domain/canvas.ts";
-import { type Bounds, OUTLINES } from "../../domain/geo.ts";
-import { escapeHtml } from "../../domain/views.ts";
+import type { Bounds } from "../../domain/geo.ts";
+import { OUTLINES } from "../../domain/shape-outlines.ts";
+import { escapeHtml } from "../../domain/html-escape.ts";
 
 type Rough = Extract<CanvasShape, { x1: number }>;
 const isColor = Schema.is(HexColor);

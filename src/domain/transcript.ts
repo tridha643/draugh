@@ -1,5 +1,5 @@
 import { Option, Predicate, Schema } from "effect";
-import { parseCardId, type CardId } from "./board.ts";
+import { parseCardId, type CardId } from "./board-ids.ts";
 import { clipText, coerceTraceStep, type TraceStep } from "./trace.ts";
 
 // why: keeps a 2,000-step sync to a few MiB.

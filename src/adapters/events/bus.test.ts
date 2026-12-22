@@ -7,11 +7,12 @@ import { join } from "node:path";
 import { Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DeskEvent } from "../../domain/api.ts";
-import { CardId, InstanceId, MarkId } from "../../domain/board.ts";
+import { CardId, InstanceId, MarkId } from "../../domain/board-ids.ts";
 import { MAX_FEEDBACK_CURSORS, MAX_WEBHOOKS_PER_BOARD, MAX_WEBHOOK_RESPONSE_BYTES } from "../../domain/limits.ts";
 import type { EventBusShape } from "../../ports/events.ts";
 import { recordingFetch, webhookReg } from "../../../test/fakes.ts";
-import { makeEventBus, signStandardWebhook, signWebhookBody, type EventBusOptions } from "./bus.ts";
+import { makeEventBus, type EventBusOptions } from "./bus.ts";
+import { signStandardWebhook, signWebhookBody } from "./webhook-delivery.ts";
 import { isAllowedWebhookUrl } from "../../domain/webhooks.ts";
 
 const iid = Schema.decodeSync(InstanceId);

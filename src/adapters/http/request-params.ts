@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { type CardId, parseCardId } from "../../domain/board.ts";
+import { type CardId, parseCardId } from "../../domain/board-ids.ts";
 import { parseFieldMask, pickEntries } from "../../domain/projection.ts";
 import { BadRequestError, NotFoundError } from "../../ports/errors.ts";
 import { jsonRecordOf, readJsonRecord } from "./request-body.ts";

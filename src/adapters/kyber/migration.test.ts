@@ -9,7 +9,7 @@ import { expect, it, vi } from "vitest";
 import { agent, human, input, open, run, sql, withTempBoard } from "../../../test/board-store.ts";
 import { commitAndPublish } from "../../control/feedback.ts";
 import { cid, humanCaller, iid, makeFakeEventBus, makeEvent } from "../../../test/fakes.ts";
-import { baseVersionOf } from "../../domain/board.ts";
+import { baseVersionOf } from "../../domain/board-ids.ts";
 import type { EventBusShape } from "../../ports/events.ts";
 import { makeEventBus } from "../events/bus.ts";
 import { boardKey, connectDatabase } from "./database.ts";

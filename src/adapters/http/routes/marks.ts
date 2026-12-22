@@ -5,7 +5,7 @@ import {
   ListMarksQuery,
   UpdateMarkRequest,
 } from "../../../domain/api.ts";
-import { type MarkId, parseMarkId } from "../../../domain/board.ts";
+import { type MarkId, parseMarkId } from "../../../domain/board-ids.ts";
 import { MARK_SUMMARY_FIELDS } from "../../../domain/projection.ts";
 import { BadRequestError } from "../../../ports/errors.ts";
 import { decodeRequestInput, readJsonBody } from "../request-body.ts";

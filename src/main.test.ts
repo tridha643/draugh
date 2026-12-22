@@ -16,8 +16,10 @@ import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
-import { baseVersionOf } from "./domain/board.ts";
-import { parseCliArgs, shellQuote, startCli } from "./main.ts";
+import { baseVersionOf } from "./domain/board-ids.ts";
+import { parseCliArgs } from "./cli/cli-args.ts";
+import { shellQuote } from "./cli/trace-commands.ts";
+import { startCli } from "./main.ts";
 
 const LINT_FAILING_HTML = "<style>h1 { font-weight: 700; }</style><h1>Loud</h1>\n";
 

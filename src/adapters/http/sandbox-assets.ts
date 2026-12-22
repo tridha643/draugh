@@ -1,8 +1,9 @@
 import { hash } from "node:crypto";
-import { HTML_KITS, type HtmlKit } from "../../domain/board.ts";
+import { HTML_KITS, type HtmlKit } from "../../domain/card-meta.ts";
 import { strongEtag, type EncodedCache } from "./http-cache.ts";
-import { RICH_CARD_CSS } from "../card-render/rich-card.ts";
-import { HTML_KIT_CSS, kitAssets } from "../card-render/surface-kit.ts";
+import { RICH_CARD_CSS } from "../card-render/rich-card-css.ts";
+import { HTML_KIT_CSS } from "../card-render/surface-kit.ts";
+import { kitAssets } from "../card-render/kit-assets.ts";
 import { TRACE_CARD_CSS } from "../card-render/trace-card.ts";
 
 export interface SandboxStaticAsset {

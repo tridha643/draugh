@@ -1,0 +1,74 @@
+import { Effect } from "effect";
+import type { BatchCardsView, BoardSnapshotQuery, Caller, CardHistoryQuery, ReadCardOpts } from "../domain/api.ts";
+import { isCommitSha } from "../domain/identifiers.ts";
+import { CardId } from "../domain/board-ids.ts";
+import { boardListView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
+import { CaptureService } from "../ports/capture.ts";
+import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
+import { requireScope } from "./feedback.ts";
+
+const DEFAULT_HISTORY_LIMIT = 20;
+
+const sinceFilter = (view: BoardListView, since: number | undefined): BoardListView =>
+  since === undefined
+    ? view
+    : {
+        ...view,
+        cards: view.cards.filter((card) => card.seq > since),
+        openMarks: view.openMarks.filter((mark) => mark.seq > since),
+      };
+
+export const getBoardSnapshot = Effect.fn(function* (query: typeof BoardSnapshotQuery.Type, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const store = yield* BoardStore;
+  const board = yield* readBoardMeta(store);
+  return sinceFilter(boardListView(board), query.since);
+});
+
+export const readCard = Effect.fn(function* (id: CardId, opts: typeof ReadCardOpts.Type, caller: Caller) {
+  yield* requireScope(caller, "read");
+  const store = yield* BoardStore;
+  const card = yield* store.getCard(id);
+  return card === null ? null : mcpCardDetailView(card, opts);
+});
+
+export const readCards = Effect.fn(function* (
+  ids: ReadonlyArray<CardId>,
+  opts: typeof ReadCardOpts.Type,
+  caller: Caller,
+) {
+  yield* requireScope(caller, "read");
+  const store = yield* BoardStore;
+  const cards = yield* store.getCards === undefined
+    ? Effect.map(store.snapshot(), (board) => board.cards)
+    : store.getCards(ids);
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  const items: Array<ReturnType<typeof mcpCardDetailView>> = [];
+  const missing: Array<CardId> = [];
+  for (const id of new Set(ids)) {
+    const card = byId.get(id);
+    if (card === undefined) missing.push(id);
+    else items.push(mcpCardDetailView(card, opts));
+  }
+  return { items, missing } satisfies BatchCardsView;
+});
+
+export const getCardHistory = Effect.fn(function* (id: CardId, query: typeof CardHistoryQuery.Type) {
+  const store = yield* BoardStore;
+  return yield* store.history(id, query.limit ?? DEFAULT_HISTORY_LIMIT);
+});
+
+export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
+  if (!isCommitSha(sha)) return null;
+  const store = yield* BoardStore;
+  return yield* store.contentAt(id, sha);
+});
+
+export const getCardPng = Effect.fn(function* (id: CardId) {
+  const store = yield* BoardStore;
+  const card = yield* store.getCard(id);
+  if (card === null) return null;
+  const { palette } = yield* readBoardMeta(store);
+  const capture = yield* CaptureService;
+  return yield* capture.renderCard(card, palette);
+});

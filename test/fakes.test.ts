@@ -1,6 +1,6 @@
 import { Effect, Exit, Fiber, Stream } from "effect";
 import { describe, expect, it } from "vitest";
-import { baseVersionOf } from "../src/domain/board.ts";
+import { baseVersionOf } from "../src/domain/board-ids.ts";
 import { AuthStore } from "../src/ports/auth.ts";
 import { CaptureService } from "../src/ports/capture.ts";
 import { EventBus } from "../src/ports/events.ts";

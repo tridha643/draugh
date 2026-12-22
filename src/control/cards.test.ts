@@ -13,7 +13,8 @@ import {
   makeMark,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
-import { baseVersionOf, forkCardId } from "../domain/board.ts";
+import { baseVersionOf } from "../domain/board-ids.ts";
+import { forkCardId } from "../domain/card-meta.ts";
 import { MAX_CARD_BYTES, PART_TEXT_CAP } from "../domain/limits.ts";
 import { toApiErrorEnvelope } from "../ports/errors.ts";
 import { BoardStore } from "../ports/board-store.ts";
@@ -22,17 +23,13 @@ import {
   deleteCard,
   editCard,
   forkCard,
-  getBoardSnapshot,
-  getCardContentAt,
-  getCardHistory,
-  getCardPng,
   placeCard,
-  readCard,
   revertCard,
   sendTestCard,
   setPalette,
   writeCard,
 } from "./cards.ts";
+import { getBoardSnapshot, getCardContentAt, getCardHistory, getCardPng, readCard } from "./card-reads.ts";
 
 const harness = (seed: Parameters<typeof makeFakeBoardStore>[0] = {}) => {
   const git = makeFakeBoardStore(seed);

@@ -24,7 +24,8 @@ import { TEXT_FONT_FAMILIES } from "../../domain/text-fonts.ts";
 import { PART_TEXT_CAP } from "../../domain/limits.ts";
 import { UnauthorizedError } from "../../ports/errors.ts";
 import { EventBus } from "../../ports/events.ts";
-import { SERVER_INSTRUCTIONS, TOOLS, ToolError } from "./tools.ts";
+import { SERVER_INSTRUCTIONS, TOOLS } from "./tools.ts";
+import { ToolError } from "./tool-output.ts";
 
 const harness = (
   seed: Parameters<typeof makeFakeBoardStore>[0] = {},

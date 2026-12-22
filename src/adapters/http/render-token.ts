@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Option, Schema } from "effect";
-import { CardId } from "../../domain/board.ts";
+import { CardId } from "../../domain/board-ids.ts";
 import { BoardId } from "../../domain/workspace.ts";
 
 export const DEFAULT_RENDER_TOKEN_TTL_MS = 10 * 60 * 1000;

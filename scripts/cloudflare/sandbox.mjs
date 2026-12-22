@@ -1,7 +1,9 @@
 // Lightweight Cloudflare Worker /s/:id card sandbox renderer, render-token codec, and /p/:id permalink helper.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { HTML_KIT_CSS, kitAssets, paletteCss } from "../../src/adapters/card-render/surface-kit.ts";
+import { HTML_KIT_CSS } from "../../src/adapters/card-render/surface-kit.ts";
+import { kitAssets } from "../../src/adapters/card-render/kit-assets.ts";
+import { paletteCss } from "../../src/adapters/card-render/palette-tokens.ts";
 import { renderShaderCard } from "../../src/adapters/card-render/shader-card.ts";
 import { TRACE_CARD_CSS, renderTraceCard } from "../../src/adapters/card-render/trace-card.ts";
 import { permalinkCsp, permalinkHtml } from "../../src/adapters/http/permalink.ts";

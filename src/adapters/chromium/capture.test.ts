@@ -3,32 +3,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Fiber, Schema } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  CardId,
-  InstanceId,
-  MarkId,
-  TweetId,
-  baseVersionOf,
-  type CardRecord,
-  type MarkRecord,
-} from "../../domain/board.ts";
+import { CardId, InstanceId, MarkId, baseVersionOf } from "../../domain/board-ids.ts";
+import { TweetId } from "../../domain/tweet-ref.ts";
+import type { CardRecord } from "../../domain/board.ts";
+import type { MarkRecord } from "../../domain/mark-record.ts";
 import { makeFakeBoardStore } from "../../../test/fakes.ts";
 import type { CaptureServiceShape } from "../../ports/capture.ts";
+import { cardMarkup, cropBoxOf, markCropJob, markOverlaySvg, type RenderJob } from "./mark-crop.ts";
 import {
-  cardMarkup,
   createPooledPageRenderer,
-  cropBoxOf,
   installCaptureRouteGuard,
   isAllowedCaptureUrl,
   launchPlaywright,
-  makeCaptureService,
-  markCropJob,
-  markOverlaySvg,
   type CaptureBrowser,
   type CaptureRoute,
   type PageRenderer,
-  type RenderJob,
-} from "./capture.ts";
+} from "./page-renderer.ts";
+import { makeCaptureService } from "./capture.ts";
 import { TRACE_CARD_CSS } from "../card-render/trace-card.ts";
 import { X_PROFILE_FILES, copyXProfile, type XShot } from "./x-snapshot.ts";
 

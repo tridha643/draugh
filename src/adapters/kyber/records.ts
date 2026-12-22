@@ -1,24 +1,11 @@
 import { Schema } from "effect";
 import type { Sql } from "postgres";
-import {
-  AgentPrimitive,
-  BaseVersion,
-  CanvasFrame,
-  CanvasShape,
-  CardId,
-  CardKind,
-  CardMeta,
-  Edge,
-  Frame,
-  HtmlKits,
-  InstanceId,
-  MarkId,
-  MarkRecord,
-  Palette,
-  Seq,
-  replaceIncomingEdges,
-  type CardRecord,
-} from "../../domain/board.ts";
+import { AgentPrimitive, CanvasFrame, CanvasShape } from "../../domain/canvas-shapes.ts";
+import { BaseVersion, CardId, InstanceId, MarkId, Seq } from "../../domain/board-ids.ts";
+import { CardKind, CardMeta, HtmlKits } from "../../domain/card-meta.ts";
+import { Edge, replaceIncomingEdges } from "../../domain/card-edges.ts";
+import { Frame, Palette, type CardRecord } from "../../domain/board.ts";
+import { MarkRecord } from "../../domain/mark-record.ts";
 
 export const KEYFRAME_INTERVAL = 64;
 

@@ -1,6 +1,6 @@
 import { Context, type Effect, type Stream } from "effect";
 import type { DeskEvent, EventReplay, WebhookRecord, WebhookRegistration } from "../domain/api.ts";
-import type { InstanceId } from "../domain/board.ts";
+import type { InstanceId } from "../domain/board-ids.ts";
 import type { BadRequestError } from "./errors.ts";
 
 export interface EventBusShape {

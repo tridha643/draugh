@@ -1,4 +1,4 @@
-import { escapeHtml } from "../../domain/views.ts";
+import { escapeHtml } from "../../domain/html-escape.ts";
 
 const SHADER_CSS = `
 html,body{height:100%;margin:0;overflow:hidden;background:var(--desk-ground)}

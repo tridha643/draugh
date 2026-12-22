@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cid, makeMark, mid } from "../../test/fakes.ts";
-import type { MarkRecord, MarkTargetRef } from "./board.ts";
+import type { MarkRecord, MarkTargetRef } from "./mark-record.ts";
 import { detachRemovedTargets, edgeTargetId, markTargetRef, sceneHasTarget, type TargetScene } from "./mark-targets.ts";
 
 const scene: TargetScene = {

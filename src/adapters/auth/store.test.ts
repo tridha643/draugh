@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Effect, Schema } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
-import { InstanceId } from "../../domain/board.ts";
+import { InstanceId } from "../../domain/board-ids.ts";
 import type { EnrollmentTicket } from "../../ports/auth.ts";
 import { createTicket, oauthDelivery } from "./enrollment.ts";
-import { instanceFromWhois, makeAuthStore, type AuthStoreOptions, type CommandRunner } from "./store.ts";
+import { instanceFromWhois, type CommandRunner } from "./whois.ts";
+import { makeAuthStore, type AuthStoreOptions } from "./store.ts";
 
 const iid = Schema.decodeSync(InstanceId);
 const human = iid("tri@mac");

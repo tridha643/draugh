@@ -24,7 +24,7 @@
       },
       {
         "name": "main",
-        "patterns": ["src/main.ts"]
+        "patterns": ["src/main.ts", "src/cli/**"]
       },
       {
         "name": "config",

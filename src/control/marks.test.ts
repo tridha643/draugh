@@ -17,20 +17,17 @@ import {
   DEFAULT_FRAME,
 } from "../../test/fakes.ts";
 import type { Caller } from "../domain/api.ts";
-import type { AgentPrimitive, CanvasFrame, CanvasShape, CardRecord, Edge, MarkRecord } from "../domain/board.ts";
+import type { AgentPrimitive, CanvasFrame, CanvasShape } from "../domain/canvas-shapes.ts";
+import type { CardRecord } from "../domain/board.ts";
+import type { Edge } from "../domain/card-edges.ts";
+import type { MarkRecord } from "../domain/mark-record.ts";
 import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { BoardStore } from "../ports/board-store.ts";
 import { EventBus } from "../ports/events.ts";
-import {
-  ackMark,
-  createMark,
-  getMarkCropPng,
-  listMarks,
-  resolveMark,
-  submitFeedback,
-  updateMark,
-  waitForFeedback,
-} from "./marks.ts";
+import { ackMark, getMarkCropPng, resolveMark, updateMark } from "./marks.ts";
+import { createMark } from "./create-mark.ts";
+import { listMarks } from "./mark-pages.ts";
+import { submitFeedback, waitForFeedback } from "./submit-feedback.ts";
 
 interface Seed {
   readonly cards?: ReadonlyArray<CardRecord>;

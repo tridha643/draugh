@@ -1,5 +1,5 @@
 import { BoardHistoryQuery, BoardSnapshotQuery, RestoreBoardRequest, SetPaletteRequest } from "../../../domain/api.ts";
-import type { CardId } from "../../../domain/board.ts";
+import type { CardId } from "../../../domain/board-ids.ts";
 import { BOARD_FIELDS } from "../../../domain/projection.ts";
 import type { BoardListView } from "../../../domain/views.ts";
 import type { BoardId } from "../../../domain/workspace.ts";

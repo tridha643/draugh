@@ -1,6 +1,8 @@
 import { Effect, Schema } from "effect";
 import type { Caller, IngestXRequest } from "../domain/api.ts";
-import { CardId, isAllowedXUrl, parseTweetRef, type Frame, type TweetRef } from "../domain/board.ts";
+import { CardId } from "../domain/board-ids.ts";
+import { isAllowedXUrl, parseTweetRef, type TweetRef } from "../domain/tweet-ref.ts";
+import type { Frame } from "../domain/board.ts";
 import type { Bounds } from "../domain/geo.ts";
 import { cardObstacles } from "../domain/placement.ts";
 import { CARD_SIZE_POLICY } from "../domain/card-sizing.ts";

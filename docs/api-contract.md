@@ -13,7 +13,7 @@ schema cannot show.
 | Card authoring, layout, and canvas guide | `GET /guide`, `get_design_guide` | `DESIGN_GUIDE_MARKDOWN` in `src/domain/api.ts` |
 | Paste-ready agent setup snippet | `GET /setup`, `draugh setup` | `AGENT_SETUP_MARKDOWN` in `src/domain/api.ts` |
 | Request, card, mark, and connection limits | error responses | `src/domain/limits.ts` |
-| CLI commands | `draugh --help` | `src/main.ts` |
+| CLI commands | `draugh --help` | `src/main.ts`, `src/cli/` |
 | Push, poll, and webhook events | [agent-events.md](agent-events.md) | `src/adapters/mcp/events.ts`, `src/adapters/mcp/channel.ts` |
 
 HTTP, MCP, and the CLI call one `DeskApiHandlers` interface (`src/domain/api.ts`), so a route and its
@@ -28,7 +28,7 @@ tool cannot disagree about a request or response shape.
   key replays the first result.
 - **No style gate.** A card write is validated for shape and size only. Draugh never rejects HTML or CSS
   for how it looks, and no route answers `422`.
-- **No body echo.** Write and list responses go through the projections in `src/domain/views.ts` and
+- **No body echo.** Write and list responses go through the projections in `src/domain/*views.ts` and
   never return a card body. `read_card` caps text at `PART_TEXT_CAP` characters and sets
   `truncated: true` unless the caller passes `raw`.
 - **Delivered-once feedback.** Each caller instance has a mark watermark. Every write, placement,

@@ -41,7 +41,7 @@ import {
 } from "./api.ts";
 import { DESK_EVENT_TYPES } from "./eventTypes.ts";
 import { isCommitSha } from "./identifiers.ts";
-import { baseVersionOf } from "./board.ts";
+import { baseVersionOf } from "./board-ids.ts";
 import { ARROWHEADS, FILL_STYLES, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT } from "./limits.ts";
 import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
