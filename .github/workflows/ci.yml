@@ -147,6 +147,7 @@ jobs:
     outputs:
       has_mutants: ${{ steps.plan.outputs.has_mutants }}
       shards: ${{ steps.plan.outputs.shards }}
+      cache: ${{ steps.cache.outputs.prefix }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -173,6 +174,15 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/fallow-cli"
           npm install --prefix "$RUNNER_TEMP/fallow-cli" --no-save --no-audit --no-fund "fallow@${FALLOW_VERSION}"
+      - id: cache
+        run: echo "prefix=fallow-mutation-$CONFIG_HASH-" >> "$GITHUB_OUTPUT"
+        env:
+          CONFIG_HASH: ${{ hashFiles('vitest.config.ts', 'test/vitest-setup.ts', 'scripts/kyber.mjs', '.fallowrc.json', 'pnpm-lock.yaml') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .fallow/mutation/results.json
+          key: ${{ steps.cache.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.cache.outputs.prefix }}
       - id: plan
         name: Plan mutation shards
         shell: bash
@@ -200,58 +210,49 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
           postgres: fast
-      - id: mutation-cache-key
-        name: Compute mutation cache key
-        shell: bash
-        env:
-          CONFIG_HASH: ${{ hashFiles('vitest.config.ts', 'test/vitest-setup.ts', 'scripts/kyber.mjs', '.fallowrc.json', 'pnpm-lock.yaml') }}
-          SHARD_INDEX: ${{ strategy.job-index }}
-        run: |
-          prefix="fallow-mutation-${RUNNER_OS}-${CONFIG_HASH}"
-          shard_prefix="${prefix}-shard-${SHARD_INDEX}-"
-          {
-            echo "prefix=${prefix}-"
-            echo "shard_prefix=${shard_prefix}"
-            echo "key=${shard_prefix}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          } >> "$GITHUB_OUTPUT"
-      # Reuse dry-run and mutant results across pushes; each shard saves under its own key.
-      - name: Restore Fallow mutation cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            .fallow/mutation/results.json
-            .fallow/mutation/dry-runs.json
-            .fallow/mutation/shares-modules.json
-          key: ${{ steps.mutation-cache-key.outputs.key }}
-          restore-keys: |
-            ${{ steps.mutation-cache-key.outputs.shard_prefix }}
-            ${{ steps.mutation-cache-key.outputs.prefix }}
-      - name: Run mutation shard
-        run: pnpm mutate:plan --run-shard --concurrency 4
-      - id: mutation-cache-check
-        name: Check Fallow mutation cache
-        if: ${{ !cancelled() && steps.mutation-cache-key.outcome == 'success' }}
-        shell: bash
-        run: |
-          if [ -f .fallow/mutation/results.json ] || [ -f .fallow/mutation/dry-runs.json ] || [ -f .fallow/mutation/shares-modules.json ]; then
-            echo "has_cache=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_cache=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Save Fallow mutation cache
-        if: ${{ !cancelled() && steps.mutation-cache-check.outputs.has_cache == 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+          path: .fallow/mutation/results.json
+          key: ${{ needs.mutate-plan.outputs.cache }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ needs.mutate-plan.outputs.cache }}
+      - run: node scripts/mutation-shards.mjs --run-shard
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: |
-            .fallow/mutation/results.json
-            .fallow/mutation/dry-runs.json
-            .fallow/mutation/shares-modules.json
-          key: ${{ steps.mutation-cache-key.outputs.key }}
+          name: mutation-results-${{ strategy.job-index }}
+          path: .fallow/mutation/results.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
+
+  # The next push reuses results that still hold and balances its shards by the recorded times.
+  mutate-cache:
+    name: Save mutation results
+    needs: [mutate-plan, mutate]
+    if: ${{ !cancelled() && needs.mutate.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          dir: ""
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: mutation-results-*
+          path: ${{ runner.temp }}/mutation-results
+      - run: node scripts/mutation-shards.mjs --merge "$RUNNER_TEMP/mutation-results"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .fallow/mutation/results.json
+          key: ${{ needs.mutate-plan.outputs.cache }}${{ github.run_id }}-${{ github.run_attempt }}
 
   benchmarks:
     name: Benchmarks
