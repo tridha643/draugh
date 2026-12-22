@@ -3350,6 +3350,7 @@ h4.x-md__heading {
   padding: 3px 2px;
 }
 .ws-board[data-active] {
+  --faint: var(--soft);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .ws-board[data-active]::before {
@@ -4060,6 +4061,7 @@ button.trace-step__row {
   cursor: pointer;
 }
 button.trace-step__row:hover {
+  --faint: var(--soft);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 .trace-step__dot {
@@ -4085,7 +4087,7 @@ button.trace-step__row:hover {
   font-weight: 500;
 }
 .trace-step[data-status="error"] .trace-step__kind {
-  color: var(--mark-human);
+  color: color-mix(in srgb, var(--mark-human) 90%, var(--ink));
 }
 .trace-step[data-status="running"] .trace-step__kind {
   color: var(--ink);
@@ -4094,18 +4096,21 @@ button.trace-step__row:hover {
   align-items: flex-start;
   padding-block: 2px 6px;
 }
-.timeline [data-kind="prompt"] .trace-step__row > svg {
+.timeline [data-kind="prompt"] .trace-step__row > :not(.trace-step__title) {
   margin-top: 4px;
 }
-.timeline [data-kind="prompt"] :is(.trace-step__dot, .trace-step__kind) {
+.timeline [data-kind="prompt"]:not([data-status="error"], [data-status="running"]) :is(.trace-step__dot, .trace-step__kind) {
   display: none;
 }
 .timeline [data-kind="prompt"] .trace-step__title {
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.timeline [data-kind="prompt"]:not([data-open]) button .trace-step__title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
-  font-size: 14px;
-  white-space: normal;
 }
 .trace-step[data-open] .trace-step__title {
   white-space: normal;

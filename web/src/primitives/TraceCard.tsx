@@ -54,7 +54,7 @@ export const TraceStepRow = memo(function TraceStepRow({ index, step, open, inte
     <>
       <span className="trace-step__dot" role="img" aria-label={step.status ? STATUS_LABELS[step.status] : "No status"} aria-hidden={outcome !== undefined} />
       <span className="trace-step__kind">{outcome ?? KIND_LABELS[step.kind]}</span>
-      <span className="trace-step__title">{step.title}</span>
+      <span className="trace-step__title">{step.title.trim() || KIND_LABELS[step.kind]}</span>
       {step.durationMs !== undefined && <span className="trace-step__time">{formatDuration(step.durationMs)}</span>}
     </>
   );
