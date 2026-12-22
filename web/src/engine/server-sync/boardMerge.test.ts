@@ -26,10 +26,10 @@ import {
   oldestFirst,
   sandboxUrl,
 } from "./deskClient";
+import { parseStreamMessage } from "./deskEvents";
 import {
   edgeWire,
   normalizeBoard,
-  parseStreamMessage,
   toInkShape,
   toCard,
   toImage,
@@ -37,8 +37,8 @@ import {
   toMark,
 } from "./wireDecode";
 import { toXPost } from "./xPostDecode";
-import { stackRanks } from "./interaction";
-import { parseXUrl } from "../primitives/XPostCard";
+import { stackRanks } from "../interaction";
+import { parseXUrl } from "../../primitives/XPostCard";
 
 const wire = {
   seq: 4,

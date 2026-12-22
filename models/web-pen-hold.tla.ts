@@ -4,7 +4,7 @@
  * Use the real rest detection, recognizer and history. Omit DOM rendering and persistence.
  */
 import { penRest, type PenRest } from "../web/src/engine/gesture.ts";
-import { commitHistory, createHistory, type History, undoHistory } from "../web/src/engine/boardHistory.ts";
+import { commitHistory, createHistory, type History, undoHistory } from "../web/src/engine/boardHistory.reference.ts";
 import { recognizeShape } from "../web/src/engine/shapeRecognizer.ts";
 
 const points = Array.from({ length: 10 }, (_, i) => [i * 10, 0] as const);

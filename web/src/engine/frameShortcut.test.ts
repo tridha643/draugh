@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Board, CanvasFrame, InkShape } from "../types";
 import { moveToFrame, shortcutFrames } from "./frameShortcut";
-import { commitHistory, createHistory, redoHistory, undoHistory } from "./boardHistory";
+import { commitHistory, createHistory, redoHistory, undoHistory } from "./boardHistory.reference";
 import { boundsEnclose } from "./structure";
 
 const target: CanvasFrame = { id: "f", name: "Archive", x: 8000, y: -2000, w: 500, h: 300 };

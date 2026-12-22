@@ -1,7 +1,7 @@
 /** Decodes an X post card's content from untrusted wire JSON. */
-import type { XMedia, XPost, XSnapshot } from "../types";
-import { isSafeMediaUrl } from "./bridge";
-import { isObj, type Loose } from "./loose";
+import type { XMedia, XPost, XSnapshot } from "../../types";
+import { isSafeMediaUrl } from "../bridge";
+import { isObj, type Loose } from "../loose";
 import { optionalString, readNumber, readString, toArray } from "./wireFields";
 
 function isHttpUrl(value: unknown): value is string {

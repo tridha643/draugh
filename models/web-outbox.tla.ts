@@ -1,6 +1,6 @@
 /**
  * Models one human moving and restacking a card while the network drops (`sendFrame`, `performRequest`, `replay` and
- * `loadBoard` in `web/src/engine/deskClient.ts`). A card's frame PATCHes go out one at a time. A waiting PATCH gives
+ * `loadBoard` in `web/src/engine/server-sync/deskClient.ts`). A card's frame PATCHes go out one at a time. A waiting PATCH gives
  * way to a newer one that sets the same fields. One that fails goes to the outbox, which replays in order, and the
  * PATCH waiting behind it goes next. A client that isn't online drops every write. The first good board read puts it
  * online, and a later failed read leaves it there.

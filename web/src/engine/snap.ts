@@ -198,11 +198,6 @@ export function snapTargets(board: Pick<Board, "cards" | "frames" | "ink">): Sna
   return out;
 }
 
-/** Targets whose key is in `moved`, translated by (dx, dy): where they sit mid-drag. */
-export function shiftTargets(targets: readonly SnapTarget[], moved: ReadonlySet<string>, dx: number, dy: number): SnapTarget[] {
-  return targets.map((t) => (moved.has(keyOf(t)) ? { ...t, bounds: { ...t.bounds, x: t.bounds.x + dx, y: t.bounds.y + dy } } : t));
-}
-
 export const targetMap = (targets: readonly SnapTarget[]): ReadonlyMap<string, SnapTarget> => new Map(targets.map((t) => [keyOf(t), t]));
 
 export const bindingFor = (hit: SnapHit): ArrowBinding => ({ targetKind: hit.target.kind, targetId: hit.target.id, anchor: hit.anchor });

@@ -175,6 +175,10 @@ export function createSnapIndex(targets: readonly Bounds[]): SnapIndex {
   return { count, xs, xMinY, xMaxY, ys, yMinX, yMaxX };
 }
 
+/**
+ * Snap a moving box's edges/centers to the nearest target edge/center within `threshold` world units.
+ * Pass SNAP_THRESHOLD_PX / camera.z so the snap distance stays 6 screen pixels at any zoom.
+ */
 export function snapMoveIndexed(moving: Bounds, index: SnapIndex, threshold: number): SnapResult {
   const snapX = findBestAxisSnap(
     moving.x,
@@ -215,15 +219,6 @@ export function snapMoveIndexed(moving: Bounds, index: SnapIndex, threshold: num
   }
 
   return { dx: snapX.delta, dy: snapY.delta, guides };
-}
-
-/**
- * Snap a moving box's edges/centers to the nearest target edge/center within `threshold` world units.
- * Pass SNAP_THRESHOLD_PX / camera.z so the snap distance stays 6 screen pixels at any zoom.
- */
-export function snapMove(moving: Bounds, targets: readonly Bounds[], threshold: number): SnapResult {
-  if (targets.length === 0) return { dx: 0, dy: 0, guides: [] };
-  return snapMoveIndexed(moving, createSnapIndex(targets), threshold);
 }
 
 // ── ink hit-testing & scrub eraser ──────────────────────────────────────────

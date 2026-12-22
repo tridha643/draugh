@@ -24,7 +24,7 @@ import type {
   XAuthor,
   XMedia,
   XPost,
-} from "../types";
+} from "../../types";
 
 /** Equal length and pairwise `same`, where two absent lists also match. */
 export function sameList<T>(

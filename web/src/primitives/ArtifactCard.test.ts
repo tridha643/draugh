@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { DeskClient } from "../engine/deskClient";
+import { DeskClient } from "../engine/server-sync/deskClient";
 import type { Card } from "../types";
 import { ArtifactCard, cardScrollState, resolveCardAnchor } from "./ArtifactCard";
 

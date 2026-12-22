@@ -1,19 +1,9 @@
 import { sameCanvasFrame, sameCard, sameEdge, sameFrame, sameImage, sameInkShape, sameList, sameMark, samePrimitive, sameXPost } from "./boardEquality";
-import { isObj, type Loose } from "./loose";
+import { isObj, type Loose } from "../loose";
 import { readString } from "./wireFields";
-import {
-  CARD_EVENTS,
-  edgeWire,
-  FRAME_EVENTS,
-  MARK_EVENTS,
-  markShapes,
-  toCanvasFrame,
-  toCard,
-  toInkShape,
-  toMark,
-  type DeskEvent,
-} from "./wireDecode";
-import type { Board, Card, Edge, Mark } from "../types";
+import { CARD_EVENTS, FRAME_EVENTS, MARK_EVENTS, type DeskEvent } from "./deskEvents";
+import { edgeWire, markShapes, toCanvasFrame, toCard, toInkShape, toMark } from "./wireDecode";
+import type { Board, Card, Edge, Mark } from "../../types";
 
 /**
  * Merge a freshly fetched server snapshot into local board state. Card stack order follows the server's integer
@@ -139,28 +129,14 @@ function remoteItems<T extends { readonly id: string }>(base: readonly T[], inco
   return (items: readonly T[]): readonly T[] => {
     if (!writes.size && !removed.size) return items;
     const pending = new Map(writes);
-    let changed = false;
-    const kept: T[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i]!;
-      if (removed.has(item.id)) {
-        changed = true;
-        continue;
-      }
-      const replacement = pending.get(item.id);
-      if (replacement !== undefined) {
-        pending.delete(item.id);
-        if (replacement !== item) changed = true;
-        kept.push(replacement);
-      } else {
-        kept.push(item);
-      }
-    }
-    for (const item of pending.values()) {
-      changed = true;
-      kept.push(item);
-    }
-    return changed ? kept : items;
+    const kept = items.flatMap((item) => {
+      if (removed.has(item.id)) return [];
+      const replacement = pending.get(item.id) ?? item;
+      pending.delete(item.id);
+      return [replacement];
+    });
+    const next = [...kept, ...pending.values()];
+    return next.length === items.length && next.every((item, i) => item === items[i]) ? items : next;
   };
 }
 
@@ -337,19 +313,22 @@ function mergeServerCards(
   const nextCards: Card[] = [];
   for (const previous of localCards) {
     const card = remaining.get(previous.id);
-    if (!card) {
-      // Still fetching: only this browser knows this card, and removes it once the post arrives or fails.
-      if (previous.id.startsWith("x-pending-") && previous.x?.pending) nextCards.push(previous);
-      continue;
-    }
     remaining.delete(previous.id);
-    const hydrated = card.image || !previous.image ? card : { ...card, image: previous.image };
-    nextCards.push(reuseCard(previous, guardDrag(hydrated, previous, dragging)));
+    if (card) nextCards.push(mergeServerCard(previous, card, dragging));
+    else if (isStillFetching(previous)) nextCards.push(previous);
   }
   for (const card of remaining.values()) nextCards.push(card);
   return nextCards.length === localCards.length && nextCards.every((card, i) => card === localCards[i])
     ? localCards
     : nextCards;
+}
+
+/** Only this browser knows a pending X card, and removes it once the post arrives or fails. */
+const isStillFetching = (card: Card): boolean => card.id.startsWith("x-pending-") && card.x?.pending === true;
+
+function mergeServerCard(previous: Card, card: Card, dragging: ReadonlySet<string>): Card {
+  const hydrated = card.image || !previous.image ? card : { ...card, image: previous.image };
+  return reuseCard(previous, guardDrag(hydrated, previous, dragging));
 }
 
 /** Keep the local x/y of a card the human is dragging right now; everything else follows the server. */
@@ -395,22 +374,13 @@ function reuseById<T extends { readonly id: string }>(
   isSame: (left: T, right: T) => boolean,
 ): readonly T[] {
   if (previous === next) return previous;
-  if (previous.length === 0) return next.length === 0 ? previous : next;
-  const byId = new Map<string, T>();
-  for (let index = 0; index < previous.length; index++) {
-    const item = previous[index]!;
-    byId.set(item.id, item);
-  }
-  let allSame = previous.length === next.length;
-  const output: T[] = new Array(next.length);
-  for (let index = 0; index < next.length; index++) {
-    const item = next[index]!;
+  if (previous.length === 0 && next.length > 0) return next;
+  const byId = new Map(previous.map((item) => [item.id, item]));
+  const output = next.map((item) => {
     const existing = byId.get(item.id);
-    const kept = existing !== undefined && isSame(existing, item) ? existing : item;
-    output[index] = kept;
-    if (allSame && kept !== previous[index]) allSame = false;
-  }
-  return allSame ? previous : output;
+    return existing !== undefined && isSame(existing, item) ? existing : item;
+  });
+  return output.length === previous.length && output.every((item, i) => item === previous[i]) ? previous : output;
 }
 
 function reuseCard(previous: Card | undefined, next: Card): Card {

@@ -2,18 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   canRedo,
   canUndo,
-  commitHistory,
   commitVersioned,
-  createHistory,
   createVersionedHistory,
   mapVersioned,
-  rebaseHistory,
   rebaseVersioned,
-  redoHistory,
   replacePresent,
   stepVersioned,
-  undoHistory,
 } from "./boardHistory";
+import { commitHistory, createHistory, rebaseHistory, redoHistory, undoHistory } from "./boardHistory.reference";
 
 describe("⌘Z / ⌘⇧Z command stack", () => {
   it("undoes and redoes snapshots", () => {

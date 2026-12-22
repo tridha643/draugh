@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, cameraKey, flingDistance, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_SPEED, PAN_DECELERATION, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBounds, WHEEL_LOCK_MS, worldToScreen, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_SPEED, PAN_DECELERATION, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBounds, WHEEL_LOCK_MS, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
+import { flingDistance, worldToScreen } from "./camera.reference";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
 const close = (a: { x: number; y: number }, b: { x: number; y: number }) => {

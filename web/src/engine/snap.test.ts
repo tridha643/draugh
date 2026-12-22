@@ -12,7 +12,6 @@ import {
   rebindMovedLines,
   resolveBindings,
   resolveBindingsFrom,
-  shiftTargets,
   snapLineEnds,
   snapPorts,
   snapTargets,
@@ -20,6 +19,7 @@ import {
   targetMap,
   type SnapTarget,
 } from "./snap";
+import { shiftTargets } from "./snap.reference";
 
 const box = (over: Partial<SnapTarget> = {}): SnapTarget => ({ kind: "shape", id: "r", bounds: { x: 0, y: 0, w: 100, h: 50 }, rotation: 0, outline: "rect", ...over });
 const card = (id: string, x: number, y: number, w = 200, h = 100): Card => ({ id, kind: "html", title: id, rev: 1, order: 0, frame: { x, y, w, h } });

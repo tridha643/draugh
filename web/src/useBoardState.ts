@@ -6,7 +6,7 @@ import {
   isAgentEvent,
   mergeServerBoard,
   removeCards,
-} from "./engine/boardMerge";
+} from "./engine/server-sync/boardMerge";
 import {
   EMPTY_REMOTE_REBASE,
   reconcileBoard,
@@ -14,9 +14,9 @@ import {
   recordRemoteRefresh,
   needsFullRebase,
   type RemoteRebaseState,
-} from "./engine/boardRebase";
-import { DeskClient, type SubmitFeedbackRequest } from "./engine/deskClient";
-import { CARD_EVENTS, focusTargetOf, type DeskEvent, type FocusTarget } from "./engine/wireDecode";
+} from "./engine/server-sync/boardRebase";
+import { DeskClient, type SubmitFeedbackRequest } from "./engine/server-sync/deskClient";
+import { CARD_EVENTS, focusTargetOf, type DeskEvent, type FocusTarget } from "./engine/server-sync/deskEvents";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import {
   canRedo,

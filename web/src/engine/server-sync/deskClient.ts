@@ -1,4 +1,4 @@
-import { apiBase, hostSandboxOrigin, websocketUrl, type LiveTransport } from "../host";
+import { apiBase, hostSandboxOrigin, websocketUrl, type LiveTransport } from "../../host";
 import type {
   Board,
   Bounds,
@@ -9,23 +9,17 @@ import type {
   Frame,
   Mark,
   Palette,
-} from "../types";
-import { toSnapshots, type BoardSnapshot } from "./activity";
-import { FALLBACK_BOARD } from "./fallbackBoard";
-import type { RegionMark } from "./generate";
-import { updateProps, type CardProps, type PropValues } from "./cardProps";
-import { isObj } from "./loose";
-import { noteSizeWire, noteWire } from "./notes";
-import { toTraceSteps, type TraceStep } from "./trace";
+} from "../../types";
+import { toSnapshots, type BoardSnapshot } from "../activity";
+import { FALLBACK_BOARD } from "../fallbackBoard";
+import type { RegionMark } from "../generate";
+import { updateProps, type CardProps, type PropValues } from "../cardProps";
+import { isObj } from "../loose";
+import { noteSizeWire, noteWire } from "../notes";
+import { toTraceSteps, type TraceStep } from "../trace";
 import { optionalString, readNumber, readString, toArray } from "./wireFields";
-import {
-  edgeWire,
-  normalizeBoard,
-  parseStreamMessage,
-  STREAM_EVENT_TYPES,
-  toMark,
-  type DeskEvent,
-} from "./wireDecode";
+import { parseStreamMessage, STREAM_EVENT_TYPES, type DeskEvent } from "./deskEvents";
+import { edgeWire, normalizeBoard, toMark } from "./wireDecode";
 
 export const DEFAULT_BOARD_ID = "main";
 
@@ -694,26 +688,21 @@ export class DeskClient {
     headers?: Record<string, string>,
   ): Promise<unknown> {
     if (!this.online || (this.readonly && method !== "GET")) return null;
+    const request = { method, body, headers, ...(keepalive ? { keepalive } : {}) };
     // Conditional and idempotency-keyed writes report their own failure; replaying them later could contradict it.
-    if (headers !== undefined || !REPLAYABLE_METHODS.has(method)) {
-      try {
-        return await this.json(path, {
-          method,
-          body,
-          headers,
-          ...(keepalive ? { keepalive } : {}),
-        });
-      } catch {
-        return null;
-      }
-    }
+    const replayable = headers === undefined && REPLAYABLE_METHODS.has(method);
+    return replayable ? this.performReplayable(path, request) : this.json(path, request).catch(() => null);
+  }
+
+  private async performReplayable(path: string, request: { method: string; body: string | undefined; keepalive?: boolean }): Promise<unknown> {
+    const { method, body } = request;
     const resourceKey = `${method} ${path}`;
     const seq = ++this.writeSeq;
     this.sent.set(resourceKey, seq);
     // Whatever already waits must land first, or the replay would overwrite this newer edit.
     if (this.owed.length > 0) return this.enqueueOutbox(path, method, body);
     try {
-      return await this.json(path, { method, body, ...(keepalive ? { keepalive } : {}) });
+      return await this.json(path, request);
     } catch (error) {
       const isLatestOutage = error instanceof UnreachableError && this.sent.get(resourceKey) === seq;
       return isLatestOutage ? this.enqueueOutbox(path, method, body) : null;

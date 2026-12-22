@@ -1,9 +1,9 @@
-import { parsePropView } from "./cardProps";
-import { DESK_EVENT_TYPES } from "../../../src/domain/eventTypes";
-import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../../src/domain/geo";
-import { cappedStyles, isSafeMediaUrl, toRect } from "./bridge";
-import { isObj, type Loose } from "./loose";
-import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, type NoteSize } from "./notes";
+import { parsePropView } from "../cardProps";
+import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../../../src/domain/geo";
+import { cappedStyles, isSafeMediaUrl, toRect } from "../bridge";
+import { edgeId } from "../bindings";
+import { isObj, isPalette, type Loose } from "../loose";
+import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, type NoteSize } from "../notes";
 import { isFiniteNumber, isInkPoint, isPoint, optionalNumberField, optionalString, optionalStringField, pickFrom, readNumber, readString, toArray } from "./wireFields";
 import { toXPost } from "./xPostDecode";
 import type {
@@ -12,7 +12,6 @@ import type {
   ArrowBinding,
   ArrowStyle,
   Board,
-  Bounds,
   CanvasFrame,
   Card,
   CardKind,
@@ -38,46 +37,10 @@ import type {
   LineStyle,
   SectionAnchor,
   SnapAnchor,
-} from "../types";
-import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from "../types";
+} from "../../types";
+import { BIND_TARGET_KINDS, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from "../../types";
 
 const AGENT_COBALT = "#2f3cff";
-
-export interface DeskEvent {
-  readonly seq: number;
-  readonly type: string;
-  readonly data: Loose;
-}
-
-export interface FocusTarget {
-  readonly cardId: string | null;
-  readonly bounds: Bounds | null;
-}
-
-export const CARD_EVENTS: ReadonlySet<string> = new Set([
-  "card.created",
-  "card.updated",
-  "card.written",
-  "card.reverted",
-]);
-export const FRAME_EVENTS: ReadonlySet<string> = new Set(["card.frame", "card.placed"]);
-export const MARK_EVENTS: ReadonlySet<string> = new Set([
-  "mark.created",
-  "mark.updated",
-  "mark.acked",
-  "mark.replied",
-  "mark.resolved",
-]);
-
-/** Subscribe to the server catalog plus names used by older streams. */
-export const STREAM_EVENT_TYPES = [
-  ...DESK_EVENT_TYPES,
-  "card.created",
-  "card.updated",
-  "card.frame",
-  "mark.replied",
-  "board.palette",
-];
 
 const CARD_KINDS: readonly CardKind[] = [
   "html",
@@ -98,15 +61,6 @@ const TARGET_KINDS: readonly MarkTargetKind[] = ["card", "shape", "frame", "edge
 const ROUTINGS: readonly LineRouting[] = ["straight", "curved", "elbow"];
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-
-export function isPalette(value: unknown): value is Palette {
-  return PALETTES.includes(value as Palette);
-}
-
-/** Stable client id for a server edge, which is identified only by its endpoints. */
-export function edgeId(from: string, to: string): string {
-  return `${from}->${to}`;
-}
 
 /** Server edge body: endpoints plus whichever look fields are set. */
 export function edgeWire(edge: Edge): Record<string, unknown> {
@@ -155,32 +109,6 @@ export function normalizeBoard(json: unknown): { board: Board; palette: Palette 
   return { board, palette: isPalette(payload.palette) ? payload.palette : null };
 }
 
-/** `viewport.focus` payload, or null when the event names neither a card nor a region. */
-export function focusTargetOf(event: DeskEvent): FocusTarget | null {
-  if (event.type !== "viewport.focus") return null;
-  const focus = isObj(event.data.focus) ? event.data.focus : event.data;
-  const cardId = readString(focus.cardId, "") || null;
-  const bounds = toBounds(focus.bounds);
-  return cardId || bounds ? { cardId, bounds } : null;
-}
-
-export function parseStreamMessage(
-  type: string,
-  data: string,
-  lastEventId: string,
-): DeskEvent | null {
-  try {
-    const parsed: unknown = JSON.parse(data);
-    if (!isObj(parsed)) return null;
-    const seq = readNumber(parsed.seq, Number(lastEventId) || 0);
-    const eventType = readString(parsed.type, type);
-    const eventData = isObj(parsed.data) ? parsed.data : parsed;
-    return { seq, type: eventType, data: eventData };
-  } catch {
-    return null;
-  }
-}
-
 /** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
 export function toImage(value: unknown): ImageContent | undefined {
   if (!isObj(value) || typeof value.url !== "string" || !isSafeMediaUrl(value.url)) return undefined;
@@ -195,21 +123,36 @@ export function toImage(value: unknown): ImageContent | undefined {
   };
 }
 
+const blankCard = (id: string): Card => ({
+  id,
+  kind: "html",
+  title: id,
+  rev: 1,
+  frame: { x: 0, y: 0, w: 480, h: 320 },
+  order: 0,
+});
+
 /** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local order. */
 export function toCard(value: unknown, previous?: Card): Card | null {
   if (!isObj(value) || typeof value.id !== "string") return null;
-  const frameSource = isObj(value.frame) ? value.frame : value;
+  const known = previous ?? blankCard(value.id);
   return {
     id: value.id,
-    kind: pickFrom(value.kind, CARD_KINDS, previous?.kind ?? "html"),
-    title: readString(value.title ?? value.name, previous?.title ?? value.id),
-    rev: readNumber(value.rev, previous?.rev ?? 1),
-    frame: toFrame(frameSource, previous?.frame),
-    order: previous?.order ?? 0,
-    url: optionalString(value.url) ?? previous?.url,
-    pngUrl: optionalString(value.pngUrl) ?? previous?.pngUrl,
-    x: toXPost(value.x ?? value.post) ?? previous?.x,
-    image: toImage(value.image) ?? previous?.image,
+    kind: pickFrom(value.kind, CARD_KINDS, known.kind),
+    title: readString(value.title ?? value.name, known.title),
+    rev: readNumber(value.rev, known.rev),
+    frame: toFrame(isObj(value.frame) ? value.frame : value, known.frame),
+    order: known.order,
+    ...cardMedia(value, known),
+  };
+}
+
+function cardMedia(value: Loose, known: Card): Pick<Card, "url" | "pngUrl" | "x" | "image"> {
+  return {
+    url: optionalString(value.url) ?? known.url,
+    pngUrl: optionalString(value.pngUrl) ?? known.pngUrl,
+    x: toXPost(value.x ?? value.post) ?? known.x,
+    image: toImage(value.image) ?? known.image,
   };
 }
 
@@ -234,14 +177,6 @@ export function toMark(value: unknown): Mark | null {
   const target = isObj(value.target) ? value.target : {};
   const cardId = readString(value.cardId ?? target.cardId, "") || null;
   const targetRef = toTargetRef(target.ref ?? value.targetRef, cardId);
-  const element = toElement(target.element ?? value.element);
-  const replies = toReplies(value);
-  const lineRange = toLineRange(value.lineRange);
-  const submittedAtField =
-    typeof value.submittedAt === "string" || value.submittedAt === null
-      ? { submittedAt: value.submittedAt }
-      : {};
-
   return {
     id: value.id,
     label: readString(value.label, `#${value.id}`),
@@ -250,12 +185,25 @@ export function toMark(value: unknown): Mark | null {
     note: toNote(value, targetRef),
     // Always present, so merging a detached server mark over a pinned local one clears the stale ref.
     targetRef: targetRef ?? undefined,
+    ...markDetails(value, target),
+    ...submittedAtField(value.submittedAt),
+    ...agentAuthor(value),
+  };
+}
+
+function markDetails(value: Loose, target: Loose): Pick<Mark, "replies" | "element" | "lineRange"> {
+  const replies = toReplies(value);
+  const element = toElement(target.element ?? value.element);
+  const lineRange = toLineRange(value.lineRange);
+  return {
     ...(replies.length > 0 ? { replies } : {}),
     ...(element ? { element } : {}),
     ...(lineRange ? { lineRange } : {}),
-    ...submittedAtField,
-    ...agentAuthor(value),
   };
+}
+
+function submittedAtField(submittedAt: unknown): Pick<Mark, "submittedAt"> {
+  return typeof submittedAt === "string" || submittedAt === null ? { submittedAt } : {};
 }
 
 export function toPrimitive(value: unknown): AgentPrimitive | null {
@@ -299,6 +247,12 @@ export function toInkShape(value: unknown): InkShape | null {
     return null;
   }
   const base = { id: value.id, seed: value.seed, ...inkExtras(value), ...membership(value) };
+  return toStroke(value, base) ?? toTextShape(value, base) ?? toRoughShape(value, base);
+}
+
+type InkBase = Pick<InkShape, "id" | "seed"> & ReturnType<typeof inkExtras> & ReturnType<typeof membership>;
+
+function toStroke(value: Loose, base: InkBase): InkShape | null {
   if (
     value.kind === "stroke" &&
     Array.isArray(value.points) &&
@@ -313,6 +267,10 @@ export function toInkShape(value: unknown): InkShape | null {
       size: value.size,
     };
   }
+  return null;
+}
+
+function toTextShape(value: Loose, base: InkBase): InkShape | null {
   if (
     value.kind === "text" &&
     isFiniteNumber(value.x) &&
@@ -330,6 +288,10 @@ export function toInkShape(value: unknown): InkShape | null {
       ...textStyle(value),
     };
   }
+  return null;
+}
+
+function toRoughShape(value: Loose, base: InkBase): InkShape | null {
   const { x1, y1, x2, y2 } = value;
   if (
     !ROUGH_KINDS.includes(value.kind as RoughKind) ||
@@ -408,28 +370,25 @@ function optionalFontFamily(value: unknown) {
   return fontFamily ? { fontFamily } : {};
 }
 
-function toFrame(value: unknown, fallback?: Frame): Frame {
-  const rawFrame = isObj(value) ? value : {};
+function toFrame(rawFrame: Loose, fallback: Frame): Frame {
   const frame = {
-    x: readNumber(rawFrame.x, fallback?.x ?? 0),
-    y: readNumber(rawFrame.y, fallback?.y ?? 0),
-    w: readNumber(rawFrame.w, fallback?.w ?? 480),
-    h: readNumber(rawFrame.h, fallback?.h ?? 320),
+    x: readNumber(rawFrame.x, fallback.x),
+    y: readNumber(rawFrame.y, fallback.y),
+    w: readNumber(rawFrame.w, fallback.w),
+    h: readNumber(rawFrame.h, fallback.h),
   };
   const heightMode =
-    HEIGHT_MODES.find((mode) => mode === rawFrame.heightMode) ?? fallback?.heightMode;
+    HEIGHT_MODES.find((mode) => mode === rawFrame.heightMode) ?? fallback.heightMode;
   return heightMode ? { ...frame, heightMode } : frame;
 }
 
-function toBounds(value: unknown): Bounds | null {
-  if (!isObj(value)) return null;
-  const w = readNumber(value.w, 0);
-  const h = readNumber(value.h, 0);
-  if (w <= 0 || h <= 0) return null;
-  return { x: readNumber(value.x, 0), y: readNumber(value.y, 0), w, h };
+/** Server marks carry a world `anchor` + `target` box; local/fallback marks carry `note: { dx, dy }` directly. */
+function noteOffset(value: Loose, note: Loose | null, targetRef: MarkTargetRef | null): { dx: number; dy: number } {
+  return note && typeof note.dx === "number"
+    ? { dx: readNumber(note.dx, 32), dy: readNumber(note.dy, 0) }
+    : wireOffset(value, targetRef);
 }
 
-/** Server marks carry a world `anchor` + `target` box; local/fallback marks carry `note: { dx, dy }` directly. */
 function wireOffset(value: Loose, targetRef: MarkTargetRef | null): { dx: number; dy: number } {
   const anchor = isObj(value.anchor) ? value.anchor : {};
   const target = isObj(value.target) ? value.target : {};
@@ -456,13 +415,9 @@ function toNote(value: Loose, targetRef: MarkTargetRef | null): MarkNoteData | u
   if (text === undefined) return undefined;
   const rawTone = noteObj?.tone ?? value.tone;
   const tone = isTone(rawTone) ? (rawTone as MarkNoteData["tone"]) : undefined;
-  const offset =
-    noteObj && typeof noteObj.dx === "number"
-      ? { dx: readNumber(noteObj.dx, 32), dy: readNumber(noteObj.dy, 0) }
-      : wireOffset(value, targetRef);
   return {
     text,
-    ...offset,
+    ...noteOffset(value, noteObj, targetRef),
     ...(tone ? { tone } : {}),
     ...noteSizeField(toNoteSize(value, noteObj)),
   };

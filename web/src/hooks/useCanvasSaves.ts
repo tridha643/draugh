@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef } from "react";
-import { canvasChanges, sameCanvas } from "../engine/boardMerge";
-import { type DeskClient } from "../engine/deskClient";
+import { canvasChanges, sameCanvas } from "../engine/server-sync/boardMerge";
+import { type DeskClient } from "../engine/server-sync/deskClient";
 import type { Board } from "../types";
 
 type Canvas = Pick<Board, "ink" | "frames">;

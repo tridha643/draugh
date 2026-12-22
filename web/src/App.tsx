@@ -8,7 +8,7 @@ import type { RiggingBoxHandle } from "./components/RiggingBox";
 import type { SelectionOverlayHandle } from "./components/WorldOverlays";
 import { loadArrowPrefs, saveArrowPrefs, type ArrowPrefs } from "./engine/arrowPrefs";
 import { primitiveFrames } from "./engine/agentCanvas";
-import type { FocusTarget } from "./engine/wireDecode";
+import type { FocusTarget } from "./engine/server-sync/deskEvents";
 import { GLIDE_OMEGA_AUTO } from "./engine/camera";
 import { orderCards } from "./engine/cardOrder";
 import { liveDiveId } from "./engine/diveInk";
