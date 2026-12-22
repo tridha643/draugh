@@ -147,15 +147,39 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/setup
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - id: fallow-version
+        name: Read Fallow version
+        shell: bash
+        run: |
+          version=$(node -e 'const v = require("./package.json").devDependencies?.fallow; if (!v) process.exit(1); console.log(v);')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: fallow-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/fallow-cli
+          key: fallow-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.fallow-version.outputs.version }}
+      - name: Install Fallow CLI
+        if: steps.fallow-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          FALLOW_VERSION: ${{ steps.fallow-version.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/fallow-cli"
+          npm install --prefix "$RUNNER_TEMP/fallow-cli" --no-save --no-audit --no-fund "fallow@${FALLOW_VERSION}"
       - id: plan
         name: Plan mutation shards
         shell: bash
+        env:
+          NODE_PATH: ${{ runner.temp }}/fallow-cli/node_modules
         run: |
           if [ "${{ inputs.full_mutations }}" = "true" ]; then
-            pnpm mutate:plan --all --github-output
+            node scripts/mutation-shards.mjs --all --github-output
           else
-            pnpm mutate:plan --changed-since origin/main --github-output
+            node scripts/mutation-shards.mjs --changed-since origin/main --github-output
           fi
 
   mutate:
