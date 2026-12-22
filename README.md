@@ -95,6 +95,12 @@ The watcher refreshes one Card as files change and keeps the last good view if e
 
 </details>
 
+## 3D marquee
+
+![Draugh Card snapshots moving along the Arc, Wave and Orbit paths](docs/draugh-marquee.webp)
+
+Card snapshots in [Daniel Petho’s 3D Marquee](https://github.com/danielpetho/3d-path-carousel). This is a concept and isn’t part of the Board.
+
 ## Architecture
 
 `draugh serve` runs two local servers. The main server streams Board updates over SSE or WebSocket. The sandbox serves each HTML Card in an isolated iframe.
