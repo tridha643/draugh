@@ -39,6 +39,7 @@ import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import { SIDES } from "./placement.ts";
+import type { SnapshotScale } from "./snapshot-scale.ts";
 import type { ReadTraceQuery, SyncTraceRequest, TraceSyncView, TraceView } from "./trace.ts";
 import type { AnnotationView, AnnotationsView } from "./annotation-views.ts";
 import type {
@@ -422,7 +423,13 @@ export const SubmitFeedbackRequest = Schema.Struct({
 export type SubmitFeedbackRequest = typeof SubmitFeedbackRequest.Type;
 
 const LogText = Schema.String.pipe(Schema.check(Schema.isMaxLength(2_000)));
-const PageActivity = Schema.Struct({ doing: LogText, cards: Schema.Number, build: LogText });
+const PageActivity = Schema.Struct({
+  doing: LogText,
+  cards: Schema.Number,
+  livePages: Schema.optionalKey(Schema.Number),
+  zoom: Schema.optionalKey(Schema.Number),
+  build: LogText,
+});
 const EndedPage = Schema.Struct({ ...PageActivity.fields, secondsAgo: Schema.Number, killedByBrowser: Schema.Boolean });
 
 export const BrowserLogEntry = Schema.Struct({
@@ -634,7 +641,7 @@ export interface DeskApiHandlers {
   readonly snapshot: (query: BoardSnapshotQuery, caller: Caller) => Promise<BoardListView>;
   readonly getCards: (ids: ReadonlyArray<CardId>, opts: ReadCardOpts, caller: Caller) => Promise<BatchCardsView>;
   readonly getCard: (id: CardId, opts: ReadCardOpts, caller: Caller) => Promise<CardDetailView | null>;
-  readonly getCardPng: (id: CardId) => Promise<Uint8Array | null>;
+  readonly getCardPng: (id: CardId, scale?: SnapshotScale) => Promise<Uint8Array | null>;
   readonly putCard: (
     id: CardId,
     req: PutCardRequest,
@@ -821,7 +828,12 @@ export const API_ROUTES = [
     "read",
     "Batch fetch up to 50 cards by comma-separated ?ids= (supports ?raw=1, ?fields=, and NDJSON)",
   ),
-  route("GET", "/v1/cards/:id", "read", "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG"),
+  route(
+    "GET",
+    "/v1/cards/:id",
+    "read",
+    "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG, or a smaller one with ?scale=1, 0.5 or 0.3",
+  ),
   route(
     "PUT",
     "/v1/cards/:id",

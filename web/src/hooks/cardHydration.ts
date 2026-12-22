@@ -6,6 +6,7 @@ export const LARGE_BOARD_CARDS = 20;
 const HYDRATE_BATCH = 12;
 export const HYDRATE_IDLE_BATCH = 2;
 const HYDRATE_WARM_MAX = 60;
+const MAX_IDLE_LIVE_PAGES = 4;
 const HYDRATE_OVERSCAN_RATIO = 0.3;
 
 const hydratesOnSight = (card: Card): boolean =>
@@ -37,4 +38,14 @@ export function nextHydrationBatch(
   const pending = visible.concat(nearby);
   const warmRoom = warm ? Math.max(0, HYDRATE_WARM_MAX - ids.size - pending.length) : 0;
   return mountNext(ids, pending.concat(distant.slice(0, warmRoom)), size);
+}
+
+export function livePagesInView(
+  cards: readonly Card[], mounted: ReadonlySet<string>, view: Bounds, focused: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const pages = cards.filter(hydratesOnSight);
+  const wanted = pages.filter((card) => focused.has(card.id) || boundsIntersect(card.frame, view)).map((card) => card.id);
+  const onBoard = new Set(pages.map((card) => card.id));
+  const idle = [...mounted].filter((id) => onBoard.has(id) && !wanted.includes(id));
+  return new Set([...idle.slice(-MAX_IDLE_LIVE_PAGES), ...wanted]);
 }

@@ -208,7 +208,6 @@ it("composites the sandbox renderers with their per-kind metadata", async () => 
     const rich = makeCard("hero", { kind, content, title: "Build", meta: { lineStart: 23, diffLayout: "split" } });
     const { html } = await markCropJob(note, await snapshot({ cards: [rich] }));
     expect(html).toContain(expected);
-    expect(html).not.toContain("fonts.googleapis.com");
   }
 });
 

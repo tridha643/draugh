@@ -17,8 +17,10 @@ import { LaserOverlay } from "./LaserOverlay";
 import { LineageLayer, SelectionOverlay, SnapOverlay } from "./WorldOverlays";
 import { NotesLayer } from "./NotesLayer";
 import type { CanvasStageProps } from "./canvasStageProps";
+import { isSafari } from "./motion";
 import { useBranchHighlight } from "./useBranchHighlight";
 import { useCardHydration } from "./useCardHydration";
+import { useSafariSnapshots } from "./useSafariSnapshots";
 
 export const loadRiggingBox = () =>
   import("./RiggingBox").then((mod) => ({ default: mod.RiggingBox }));
@@ -78,6 +80,7 @@ export function CanvasStage({
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
   const hydratedIds = useCardHydration(board.cards, cam, sel, diveId, interacting);
+  const snapshots = useSafariSnapshots(palette, cam, hydratedIds, engaged);
 
   const liveSnap =
     tool === "arrow" ||
@@ -141,6 +144,8 @@ export function CanvasStage({
           : undefined}
         dimmed={dimmed}
         hydrated={hydratedIds.has(card.id)}
+        snapshot={snapshots.view}
+        asSnapshot={snapshots.replacesLive(card.id)}
         client={client}
         onExpand={onExpandCard}
         onInspect={sel.setInspectId}
@@ -173,6 +178,7 @@ export function CanvasStage({
       <div
         ref={refs.worldRef}
         className="world"
+        data-safari={isSafari() || undefined}
         style={{ transform: cameraTransform(camera), "--z": camera.z } as CSSProperties}
       >
         <FrameLayer

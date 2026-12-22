@@ -117,7 +117,7 @@ export function applyFrameMove(
   gesture.dy = dy;
   flushNoteDom(journal, gesture.notes, dx, dy);
   for (const { el, base, clip } of gesture.frameEls) {
-    journal.style(el, "transform", `translate3d(${base.x + dx}px, ${base.y + dy}px, 0)`);
+    journal.style(el, "transform", `translate(${base.x + dx}px, ${base.y + dy}px)`);
     if (clip) journal.attr(clip, "transform", `translate(${dx} ${dy})`);
   }
   for (const element of gesture.inkEls) {

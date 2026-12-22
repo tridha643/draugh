@@ -61,7 +61,7 @@ export function startTidyTree(
     for (const entry of entries) {
       const x = entry.fromX + (entry.toX - entry.fromX) * eased;
       const y = entry.fromY + (entry.toY - entry.fromY) * eased;
-      entry.element.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      entry.element.style.transform = `translate(${x}px, ${y}px)`;
     }
     if (progress >= 1) {
       finish();

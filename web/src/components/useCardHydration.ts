@@ -1,10 +1,12 @@
 import { useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { screenToWorld } from "../engine/camera";
 import { normalizeRect } from "../engine/planeGeometry";
-import { HYDRATE_IDLE_BATCH, nextHydrationBatch } from "../hooks/cardHydration";
+import { HYDRATE_IDLE_BATCH, livePagesInView, nextHydrationBatch } from "../hooks/cardHydration";
+import { ZOOM_FAR } from "../hooks/screenScale";
 import type { CameraController } from "../hooks/useCameraController";
 import type { SelectionController } from "../hooks/useSelectionState";
 import type { Card } from "../types";
+import { isSafari } from "./motion";
 
 export function useCardHydration(cards: readonly Card[], { camera, viewport }: CameraController, { selection, engaged, inspectId }: SelectionController, diveId: string | null, interacting: boolean): ReadonlySet<string> {
   const mounted = useRef<ReadonlySet<string>>(new Set());
@@ -13,6 +15,8 @@ export function useCardHydration(cards: readonly Card[], { camera, viewport }: C
     const view = normalizeRect(screenToWorld(camera, { x: 0, y: 0 }), screenToWorld(camera, { x: viewport.w, y: viewport.h }));
     const focused = new Set(selection);
     for (const id of [diveId, engaged, inspectId]) if (id) focused.add(id);
+    // why: each live page costs Safari several MB, so a Board with hundreds of Cards keeps only a few and shows snapshots for the rest.
+    if (isSafari()) return { ids: camera.z < ZOOM_FAR ? focused : livePagesInView(cards, mounted.current, view, focused), more: false };
     const size = mounted.current.size === 0 ? undefined : HYDRATE_IDLE_BATCH;
     return nextHydrationBatch(cards, mounted.current, view, focused, size, true);
   }, [cards, camera, viewport, diveId, engaged, inspectId, selection, batch]);

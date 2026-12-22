@@ -10,6 +10,7 @@ import {
 import { type CardId, parseCardId } from "../../../domain/board-ids.ts";
 import { cardMarkdown } from "../../../domain/markdown-export.ts";
 import { CARD_DETAIL_FIELDS, splitCsv } from "../../../domain/projection.ts";
+import { SNAPSHOT_SCALES } from "../../../domain/snapshot-scale.ts";
 import type { CardDetailView } from "../../../domain/views.ts";
 import { BadRequestError } from "../../../ports/errors.ts";
 import { publicOrigin } from "../access.ts";
@@ -95,10 +96,19 @@ const getCards = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, { items, missing: batch.missing });
 };
 
+const snapshotScale = (ctx: AuthedCtx) => {
+  const raw = ctx.url.searchParams().get("scale");
+  if (raw === null) return undefined;
+  const scale = SNAPSHOT_SCALES.find((allowed) => allowed === Number(raw));
+  if (scale === undefined)
+    throw new BadRequestError({ message: `scale must be one of ${SNAPSHOT_SCALES.join(", ")}`, issues: [] });
+  return scale;
+};
+
 const getCard = async (ctx: AuthedCtx): Promise<void> => {
   const id = cardIdParam(ctx);
   if (queryFlag(ctx.url, "png"))
-    return sendPng(ctx.res, orNotFound(await ctx.handlers.getCardPng(id), `card ${id} has no PNG`));
+    return sendPng(ctx.res, orNotFound(await ctx.handlers.getCardPng(id, snapshotScale(ctx)), `card ${id} has no PNG`));
   const fields = queryFieldMask(ctx.url, CARD_DETAIL_FIELDS);
   const opts = queryFlag(ctx.url, "raw") ? RAW_CARD_OPTS : EMPTY_CARD_OPTS;
   const detail = orNotFound(await ctx.handlers.getCard(id, opts, ctx.caller), `card ${id} not found`);

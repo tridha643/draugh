@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { BatchCardsView, BoardSnapshotQuery, Caller, CardHistoryQuery, ReadCardOpts } from "../domain/api.ts";
 import { isCommitSha } from "../domain/identifiers.ts";
 import { CardId } from "../domain/board-ids.ts";
+import type { SnapshotScale } from "../domain/snapshot-scale.ts";
 import { boardListView, mcpCardDetailView, type BoardListView } from "../domain/views.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
@@ -64,11 +65,11 @@ export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
   return yield* store.contentAt(id, sha);
 });
 
-export const getCardPng = Effect.fn(function* (id: CardId) {
+export const getCardPng = Effect.fn(function* (id: CardId, scale?: SnapshotScale) {
   const store = yield* BoardStore;
   const card = yield* store.getCard(id);
   if (card === null) return null;
   const { palette } = yield* readBoardMeta(store);
   const capture = yield* CaptureService;
-  return yield* capture.renderCard(card, palette);
+  return yield* capture.renderCard(card, palette, scale);
 });

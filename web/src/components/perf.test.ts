@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, Edge, Mark } from "../types";
 import { createLiveZoom } from "../engine/liveZoom";
 import { edgePaths } from "../engine/edgePaths";
-import { nextHydrationBatch } from "../hooks/cardHydration";
+import { livePagesInView, nextHydrationBatch } from "../hooks/cardHydration";
 import { useBoardState } from "../useBoardState";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -51,6 +51,18 @@ it("warms distant cards a few at a time, up to 60 live frames", () => {
   let batch = first;
   while (batch.more) batch = nextHydrationBatch(cards, batch.ids, view, new Set(), 2, true);
   expect(batch.ids.size).toBe(60);
+});
+
+it("keeps live only the Cards in view, the focused one and the last four used, however many Cards the Board has", () => {
+  const cards: Card[] = Array.from({ length: 500 }, (_, i) => ({
+    id: String(i), kind: i === 1 ? "image" : "html", title: "", rev: 1, order: i,
+    frame: { x: i * 100, y: 0, w: 90, h: 90, heightMode: "auto" },
+  }));
+  const at = (x: number) => ({ x, y: 0, w: 290, h: 100 });
+  let live = livePagesInView(cards, new Set(["removed"]), at(0), new Set(["400"]));
+  expect([...live]).toEqual(["0", "2", "400"]);
+  for (let x = 300; x <= 1500; x += 300) live = livePagesInView(cards, live, at(x), new Set());
+  expect([...live]).toEqual(["11", "12", "13", "14", "15", "16", "17"]);
 });
 
 describe("frontend render isolation invariants", () => {

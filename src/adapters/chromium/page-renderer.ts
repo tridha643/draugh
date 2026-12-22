@@ -4,17 +4,14 @@ import { join } from "node:path";
 import type { Page as PlaywrightPage } from "playwright";
 import { isAssetName } from "../../domain/assets.ts";
 import { assetMimeForFilename, isSafeInlineMime, MAX_BODY_BYTES } from "../../domain/limits.ts";
+import { type CardFonts, createCardFonts } from "./card-fonts.ts";
 import { type RenderJob, ASSET_ORIGIN, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
 
 export const POOL_SIZE = 2;
 
-const MAX_VIEWPORT = 4_096;
-
 export interface PageRenderer {
   readonly render: (job: RenderJob) => Promise<Uint8Array>;
 }
-
-export const viewportSize = (px: number): number => Math.min(MAX_VIEWPORT, Math.max(1, Math.ceil(px)));
 
 const ALLOWED_ABOUT_URLS: ReadonlySet<string> = new Set(["about:blank", "about:srcdoc"]);
 
@@ -29,7 +26,11 @@ export const isAllowedCaptureUrl = (rawUrl: string, allowedOrigins: ReadonlySet<
 
 export interface CaptureRoute {
   readonly request: () => { readonly url: () => string; readonly resourceType: () => string };
-  readonly fulfill: (options: { readonly body: Buffer; readonly contentType: string }) => Promise<void>;
+  readonly fulfill: (options: {
+    readonly body: Buffer;
+    readonly contentType: string;
+    readonly headers?: Record<string, string>;
+  }) => Promise<void>;
   readonly continue: () => Promise<void>;
   readonly abort: (errorCode?: string) => Promise<void>;
 }
@@ -71,15 +72,20 @@ const localImage = async (dir: string, name: string) => {
   return { contentType, body: await file.readFile() };
 };
 
+const sharedFonts = createCardFonts();
+
 export const installCaptureRouteGuard = async (
   page: Pick<CapturePage, "route">,
   allowedOrigins: ReadonlySet<string>,
   assetsDir?: string,
+  cardFont: CardFonts = sharedFonts,
 ): Promise<void> => {
   const origins = new Set([...allowedOrigins, ASSET_ORIGIN]);
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = request.url();
+    const font = await cardFont(url);
+    if (font) return route.fulfill(font);
     if (!isAllowedCaptureUrl(url, origins)) return route.abort("blockedbyclient");
     const { protocol, pathname } = new URL(url);
     if (protocol !== "http:" && protocol !== "https:") return route.continue();

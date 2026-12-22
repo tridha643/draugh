@@ -192,7 +192,7 @@ export function flushDragDom(
     journal.style(
       card.el,
       "transform",
-      `translate3d(${card.base.x + dx}px, ${card.base.y + dy}px, 0)`,
+      `translate(${card.base.x + dx}px, ${card.base.y + dy}px)`,
     );
   }
   flushNoteDom(journal, session.notes, dx, dy);

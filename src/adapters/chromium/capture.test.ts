@@ -19,6 +19,7 @@ import {
   type CaptureRoute,
   type PageRenderer,
 } from "./page-renderer.ts";
+import { createCardFonts } from "./card-fonts.ts";
 import { makeCaptureService } from "./capture.ts";
 import { TRACE_CARD_CSS } from "../card-render/trace-card.ts";
 import { X_PROFILE_FILES, copyXProfile, type XShot } from "./x-snapshot.ts";
@@ -111,6 +112,19 @@ describe("adapters/chromium/capture", () => {
     expect(launches).toHaveLength(1);
   });
 
+  it("shrinks the whole page for a smaller snapshot instead of narrowing its layout", async () => {
+    const jobs: RenderJob[] = [];
+    const capture = await run(
+      makeCaptureService({ launch: async () => ({ render: async (job) => (jobs.push(job), bytes("png")) }) }),
+    );
+    await run(capture.renderCard(card(), "night", 0.5));
+    expect(jobs).toMatchObject([{ width: 81, height: 60 }]);
+    expect(jobs[0]?.html).toContain("transform:scale(0.25)");
+    expect(jobs[0]?.html).toContain("width:320.5px;height:240px");
+    await run(capture.renderCard(card(), "night", 2));
+    expect(jobs[1]).toMatchObject({ width: 321, height: 240, html: await cardMarkup(card(), "night") });
+  });
+
   it("runs at most two renders at once and reports busy while the pool is full", async () => {
     const gate = gatedRenderer();
     const capture = await run(makeCaptureService({ launch: async () => gate.renderer }));
@@ -199,7 +213,7 @@ describe("adapters/chromium/capture", () => {
       '<style id="desk-kit">',
     );
     expect(await cardMarkup(card({ content: "<main>bare</main>" }), "night")).toMatch(
-      /^<style id="desk-palette">.*<\/style><style id="desk-kit">.*<\/style><svg .*<\/svg><main>bare<\/main>$/s,
+      /^<style id="desk-palette">.*<\/style><style>.*<\/style><style id="desk-kit">.*<\/style><svg .*<\/svg><main>bare<\/main>$/s,
     );
     const md = await cardMarkup(card({ kind: "md", content: "# <script>x</script> & 'q'" }), "black");
     expect(md).toContain('<article class="desk-md"><h1');
@@ -214,7 +228,7 @@ describe("adapters/chromium/capture", () => {
       "black",
     );
     expect(trace).toMatch(
-      /^<!doctype html><html><head><meta charset="utf-8"><style id="desk-palette">.*<\/style><style id="desk-trace">.*<\/style><\/head><body><section class="desk-trace">.*<\/section><\/body><\/html>$/s,
+      /^<!doctype html><html><head><meta charset="utf-8"><style id="desk-palette">.*<\/style><style>.*<\/style><link .*><style id="desk-trace">.*<\/style><\/head><body><section class="desk-trace">.*<\/section><\/body><\/html>$/s,
     );
     expect(trace).toContain(TRACE_CARD_CSS);
     expect(trace).toContain('<span class="desk-trace__label">Bash &lt;ls&gt;</span>');
@@ -301,6 +315,50 @@ describe("adapters/chromium/capture", () => {
       ["abort:blockedbyclient", "http://169.254.169.254/latest/meta-data/"],
       ["abort:blockedbyclient", "https://evil.example/tracker.gif"],
     ]);
+  });
+
+  it("downloads each Google font once and lets the page load it, but nothing else on those hosts", async () => {
+    const requested: string[] = [];
+    let online = false;
+    const fonts = createCardFonts(async (url) => {
+      requested.push(url);
+      return online
+        ? new Response("woff", { headers: { "content-type": "font/woff2" } })
+        : new Response("", { status: 503 });
+    });
+    const guards: Array<(route: CaptureRoute) => Promise<void>> = [];
+    await installCaptureRouteGuard(
+      { route: async (_pattern, handler) => void guards.push(handler) },
+      new Set(),
+      undefined,
+      fonts,
+    );
+    const load = async (url: string) => {
+      const outcome: unknown[] = [];
+      await guards[0]?.({
+        request: () => ({ url: () => url, resourceType: () => "font" }),
+        fulfill: async ({ body, ...rest }) => void outcome.push(body.toString(), rest),
+        continue: async () => void outcome.push("continue"),
+        abort: async () => void outcome.push("abort"),
+      });
+      return outcome;
+    };
+    const font = "https://fonts.gstatic.com/s/inter/v21/a.woff2";
+    const sent = ["woff", { contentType: "font/woff2", headers: { "access-control-allow-origin": "*" } }];
+    expect(await load(font)).toEqual(["abort"]);
+    online = true;
+    expect(await load(font)).toEqual(sent);
+    expect(await load(font)).toEqual(sent);
+    expect(await load("https://fonts.googleapis.com/css2?family=Inter")).toEqual(sent);
+    expect(requested).toEqual([font, font, "https://fonts.googleapis.com/css2?family=Inter"]);
+    for (const url of [
+      "http://fonts.gstatic.com/s/a.woff2",
+      "https://fonts.gstatic.com/other",
+      "https://fonts.gstatic.com.evil.example/s/a.woff2",
+      "https://evil.example/?https://fonts.gstatic.com/s/a.woff2",
+    ])
+      expect(await load(url)).toEqual(["abort"]);
+    expect(requested).toHaveLength(3);
   });
 
   it("installs the SSRF route guard on every pooled page and recycles, resizes, and cleans up contexts", async () => {

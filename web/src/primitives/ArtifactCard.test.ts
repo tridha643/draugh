@@ -207,3 +207,39 @@ it("hands each bridge message from its own frame to the matching card callback",
   send(reply);
   await expect(resolved).resolves.toMatchObject({ kind: "anchor-resolved", requestId, selector: "h2" });
 });
+
+it("swaps the live page for a downloaded snapshot and back without a blank Card", () => {
+  const card = (asSnapshot: boolean, extra: object = {}) =>
+    flushSync(() => root.render(createElement(ArtifactCard, {
+      ...renderCard(new DeskClient("", "snap"), "snap", 1).props,
+      card: { ...PLAN, id: "snap", srcdoc: undefined },
+      snapshot: { palette: "night", scale: 0.5 },
+      asSnapshot,
+      ...extra,
+    })));
+  const picture = () => host.querySelector<HTMLImageElement>(".card-png");
+  const page = () => host.querySelector("iframe");
+
+  card(true);
+  expect(page()).toBeNull();
+  expect(picture()?.style.visibility).toBe("visible");
+  expect(picture()?.getAttribute("src")).toContain("palette=night&scale=0.5");
+
+  card(false);
+  expect(picture()?.style.visibility).toBe("visible");
+  flushSync(() => page()!.dispatchEvent(new Event("load")));
+  expect(picture()?.style.visibility).toBe("hidden");
+
+  card(true);
+  expect(page()).toBeNull();
+  expect(picture()?.style.visibility).toBe("visible");
+  card(false);
+  expect(picture()?.style.visibility).toBe("visible");
+
+  card(true, { inspecting: true });
+  expect(page()).not.toBeNull();
+  card(true);
+  flushSync(() => picture()!.dispatchEvent(new Event("error")));
+  expect(picture()).toBeNull();
+  expect(page()).not.toBeNull();
+});

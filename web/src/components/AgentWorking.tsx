@@ -170,7 +170,7 @@ export const AgentWorkingLayer = memo(function AgentWorkingLayer({ cards, states
               className="agent-working"
               data-agent-working={id}
               data-agent-state={mode}
-              style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: ranks.get(id) ?? 0 }}
+              style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: ranks.get(id) ?? 0 }}
             >
               {mode === "working" ? (
                 <DitherCanvas w={w} h={h} palette={palette} />

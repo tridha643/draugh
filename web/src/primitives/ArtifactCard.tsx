@@ -3,7 +3,7 @@ import { CardPropsPanel } from "../components/CardPropsPanel";
 import type { CardProps, PropValues } from "../engine/cardProps";
 import { memo, useCallback, useEffect, useState, type ReactElement } from "react";
 import type { PickedElement } from "../engine/bridge";
-import { cardPngUrl, sandboxUrl } from "../engine/server-sync/cardUrls";
+import { sandboxUrl, type SnapshotView } from "../engine/server-sync/cardUrls";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import type { Revision } from "../engine/server-sync/cardRevisions";
 import type { CardAnchorLayout } from "../engine/anchoredInk";
@@ -12,6 +12,7 @@ import type { Card } from "../types";
 import { RevisionMenu, ShareMenu } from "../components/CardMenus";
 import { IconButton } from "../components/icons";
 import { heightKey, contentHeights, propsDrafts, scrollStates, watchedAnchorsByCard, anchorRectsByCard, livePalette } from "./liveCardFrames";
+import { useCardSnapshot } from "./useCardSnapshot";
 import { useLiveFrame } from "./useLiveFrame";
 
 interface ArtifactCardProps {
@@ -34,6 +35,8 @@ interface ArtifactCardProps {
   readonly onAnchorLayout?: (id: string, layout: CardAnchorLayout) => void;
   readonly dimmed?: "branch" | "search";
   readonly hydrated?: boolean;
+  readonly snapshot?: SnapshotView;
+  readonly asSnapshot?: boolean;
 }
 
 export const LOD_ZOOM = 0.3;
@@ -58,11 +61,10 @@ export const ArtifactCard = memo(function ArtifactCard({
   onAnchorLayout,
   dimmed,
   hydrated = true,
+  snapshot,
+  asSnapshot = false,
 }: ArtifactCardProps): ReactElement {
   const key = heightKey(client.board, card.id);
-  const [forcePng, setForcePng] = useState(false);
-  const [pngFailed, setPngFailed] = useState(false);
-  const [pngLoaded, setPngLoaded] = useState(false);
   const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(key));
   const [atBottom, setAtBottom] = useState(false);
   const [preview, setPreview] = useState<{ rev: number; revision: Revision } | null>(null);
@@ -70,7 +72,11 @@ export const ArtifactCard = memo(function ArtifactCard({
   const previewSha = past?.sha ?? null;
   const [manifest, setManifest] = useState<{ rev: number; declaration: string; spec: CardProps } | null>(null);
   const props = manifest?.rev === card.rev && previewSha === null ? manifest : null;
-  const { hostRef, frameRef } = useLiveFrame(card, previewSha, hydrated, {
+  const png = useCardSnapshot(card, {
+    view: snapshot, replacesLive: asSnapshot, allowed: !inspecting && previewSha === null, hydrated,
+  });
+  const { hostRef, frameRef } = useLiveFrame(card, previewSha, png.live, {
+    onLoaded: png.onLiveLoaded,
     onProps: (declaration, spec) => {
       if (previewSha !== null || card.kind !== "html") return;
       setManifest({ rev: card.rev, declaration, spec });
@@ -112,15 +118,8 @@ export const ArtifactCard = memo(function ArtifactCard({
     frameRef.current?.contentWindow?.postMessage({ type: "desk:props", declaration, values }, "*");
   }, [card.id, frameRef, props]);
   const panelHost = propsRoom !== undefined && props ? hostRef.current?.closest(".app") : null;
-  const hasPng = !card.srcdoc && !pngFailed;
-  const showPng = hasPng && !inspecting && forcePng && previewSha === null;
-  const hideLive = showPng && pngLoaded;
   const canInspect = card.kind === "html";
   const { x, y, w, h } = card.frame;
-
-  useEffect(() => {
-    setPngLoaded(false);
-  }, [card.rev, forcePng]);
 
   useEffect(() => {
     frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
@@ -140,7 +139,7 @@ export const ArtifactCard = memo(function ArtifactCard({
     if (last !== undefined) onContentHeight(card.id, last);
   }, [card.id, card.frame.w, card.frame.h, card.frame.heightMode, key, onContentHeight]);
 
-  const overflow = isOverflowing(h, measuredH) && !showPng;
+  const overflow = isOverflowing(h, measuredH) && !png.shown;
 
   return (
     <div
@@ -151,9 +150,9 @@ export const ArtifactCard = memo(function ArtifactCard({
       data-inspecting={inspecting || undefined}
       data-overflow={overflow || undefined}
       data-dim={dimmed}
-      style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
+      style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
     >
-      {panelHost && props && propsRoom !== undefined && !showPng && createPortal(
+      {panelHost && props && propsRoom !== undefined && !png.shown && createPortal(
         <CardPropsPanel key={card.rev} room={propsRoom} card={card} spec={props.spec} client={client} preview={previewProps} onApplied={onApplied} onNotify={onNotify} />,
         panelHost,
       )}
@@ -168,11 +167,11 @@ export const ArtifactCard = memo(function ArtifactCard({
           )}
         </span>
         <span className="card-tools">
-          {hasPng && (
+          {png.available && (
             <IconButton
-              icon={showPng ? "live" : "image"}
-              label={showPng ? "Show live artifact" : "Show 2× snapshot"}
-              onClick={() => setForcePng((v) => !v)}
+              icon={png.chosen ? "live" : "image"}
+              label={png.chosen ? "Show live artifact" : "Show 2× snapshot"}
+              onClick={png.toggle}
             />
           )}
           {canInspect && (
@@ -183,23 +182,14 @@ export const ArtifactCard = memo(function ArtifactCard({
               onClick={() => onInspect(inspecting ? null : card.id)}
             />
           )}
-          <ShareMenu card={card} client={client} getShareUrl={() => sandboxUrl(card, livePalette(), previewSha ?? undefined)} png={hasPng} onNotify={onNotify} />
+          <ShareMenu card={card} client={client} getShareUrl={() => sandboxUrl(card, livePalette(), previewSha ?? undefined)} png={png.available} onNotify={onNotify} />
           <IconButton icon="fork" label="Fork variant" onClick={() => onFork(card.id)} />
           <IconButton icon="expand" label="Deep dive" onClick={() => onExpand(card.id)} />
         </span>
       </div>
       <div className="card-body">
-        <div ref={hostRef} className="card-live" style={{ visibility: hideLive ? "hidden" : "visible" }} />
-        {showPng && (
-          <img
-            className="card-png"
-            src={cardPngUrl(card)}
-            alt={`${card.title} snapshot`}
-            draggable={false}
-            onLoad={() => setPngLoaded(true)}
-            onError={() => setPngFailed(true)}
-          />
-        )}
+        <div ref={hostRef} className="card-live" style={{ visibility: png.hidesLive ? "hidden" : "visible" }} />
+        {png.image && <img className="card-png" {...png.image} />}
         {overflow && !atBottom && <div className="card-overflow-fade" aria-hidden="true" />}
       </div>
     </div>

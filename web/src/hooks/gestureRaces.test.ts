@@ -356,10 +356,10 @@ describe("one finger on the Board", () => {
       flushSync(() => find(".canvas").dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 2, pointerType: "touch", clientX: x, clientY: 150 })));
     touch(cardA, "pointerdown", 150, 150);
     touch(".canvas", "pointermove", 180, 150);
-    await vi.waitFor(() => expect(worldTransform()).toContain("translate3d(30px"));
+    await vi.waitFor(() => expect(worldTransform()).toContain("translate(30px"));
     other("pointermove", 900);
     await new Promise((painted) => requestAnimationFrame(painted));
-    expect(worldTransform()).toContain("translate3d(30px");
+    expect(worldTransform()).toContain("translate(30px");
     other("pointerup", 900);
     expect(find(".canvas").getAttribute("data-gesture")).toBe("pan");
     touch(".canvas", "pointerup", 180, 150);
@@ -402,4 +402,24 @@ it("pans over an overflowing card until the card is selected", () => {
   point(".canvas", "pointerup", 150, 150);
   wheel(2000);
   expect(scrollStates.get("a")?.top).toBe(40);
+});
+
+it("in Safari shows snapshots when zoomed out, and live pages only for the Cards in view when zoomed in", async () => {
+  vi.stubGlobal("GestureEvent", class {});
+  const mount = async (z: number) => {
+    flushSync(() => root.unmount());
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ x: 0, y: 0, zoom: z }), setItem: () => undefined, removeItem: () => undefined });
+    root = createRoot(host);
+    flushSync(() => root.render(createElement(App, { boardId: "main", toasts })));
+    await vi.waitFor(() => find('.card[data-card-id="a"]'));
+    return {
+      live: Array.from(host.querySelectorAll("iframe"), (el) => el.title),
+      scales: Array.from(host.querySelectorAll(".card-png"), (el) => /scale=([\d.]+)/.exec(el.getAttribute("src") ?? "")?.[1]),
+      safari: find(".world").hasAttribute("data-safari"),
+    };
+  };
+  vi.stubGlobal("devicePixelRatio", 2);
+  expect(await mount(0.2)).toEqual({ live: [], scales: ["0.5", "0.5", "0.5"], safari: true });
+  expect(await mount(0.4)).toEqual({ live: [], scales: ["1", "1", "1"], safari: true });
+  expect(await mount(4)).toEqual({ live: ["a"], scales: ["0.5", "0.5", "0.5"], safari: true });
 });

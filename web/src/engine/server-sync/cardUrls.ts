@@ -1,6 +1,7 @@
 import { apiBase, hostSandboxOrigin } from "../../host";
 import type { Card } from "../../types";
 import type { Palette } from "../../../../src/domain/board-values";
+import type { SnapshotScale } from "../../../../src/domain/snapshot-scale";
 import { DEFAULT_BOARD_SLUG } from "../../../../src/domain/identifiers";
 
 const env = import.meta.env as Record<string, string | undefined>;
@@ -87,9 +88,14 @@ export function cardMarkdownUrl(card: Pick<Card, "id" | "url">): string {
   return cardApiUrl(card.id, "/markdown", cardBoard(card));
 }
 
-export function cardPngUrl(card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string {
+export interface SnapshotView {
+  readonly palette: Palette;
+  readonly scale: SnapshotScale;
+}
+
+export function cardPngUrl(card: Pick<Card, "id" | "rev" | "pngUrl" | "url">, view?: SnapshotView): string {
   if (card.pngUrl) return card.pngUrl;
-  return cardApiUrl(card.id, `?png=1&rev=${card.rev}`, cardBoard(card));
+  return cardApiUrl(card.id, `?png=1&rev=${card.rev}${view ? `&palette=${view.palette}&scale=${view.scale}` : ""}`, cardBoard(card));
 }
 
 export function cardPermalink(serverBase: string, board: string, card: Pick<Card, "id" | "url">): string {

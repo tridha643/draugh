@@ -44,6 +44,7 @@ function stableCardUrlKey(url: string | undefined): string {
 }
 
 interface FrameHandlers {
+  readonly onLoaded: () => void;
   readonly onProps: (declaration: string, spec: CardProps) => void;
   readonly onHeight: (h: number) => void;
   readonly onScrollState: (top: number, max: number) => void;
@@ -108,6 +109,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, hydrated: bo
       if (isAboutBlankLoad) return;
       switching.current = false;
       reveal();
+      handlersRef.current.onLoaded();
       const top = restoreTop.current;
       restoreTop.current = 0;
       if (top > 0) {

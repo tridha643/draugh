@@ -496,7 +496,7 @@ describe("adapters/http/server auth", () => {
   it("logs a browser report for a human, with the browser it came from, and refuses agents", async () => {
     const logged = vi.spyOn(console, "error");
     const { base } = await harness({ authOptions: {} });
-    const page = { doing: "touch from 200,142", cards: 5, build: "index-a.js" };
+    const page = { doing: "touch from 200,142", cards: 5, livePages: 1, zoom: 0.12, build: "index-a.js" };
     const entry = {
       event: "error",
       message: "boom",
@@ -1256,6 +1256,13 @@ describe("adapters/http/server cards", () => {
         .subarray(1, 4)
         .toString(),
     ).toBe("PNG");
+    const small = await call(base, "/v1/cards/hero?png=1&scale=0.3");
+    expect(Buffer.from(await small.arrayBuffer()).toString()).toContain("@0.3");
+    for (const scale of ["3", "", "big"]) {
+      const refused = await call(base, `/v1/cards/hero?png=1&scale=${scale}`);
+      expect(refused.status).toBe(400);
+      expect(await refused.text()).toContain("scale must be one of 0.3, 0.5, 1, 2");
+    }
     expect(await body(await call(base, "/v1/cards/hero/history"))).toMatchObject({
       id: "hero",
       revisions: [{ rev: 1 }],
