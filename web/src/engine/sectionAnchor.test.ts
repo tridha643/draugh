@@ -2,22 +2,24 @@ import { describe, expect, it } from "vitest";
 import type { Card, Frame, InkShape } from "../types";
 import {
   anchorKey,
-  anchorSamplePoint,
-  buildDocumentAnchor,
-  buildSectionAnchor,
   fitSectionShape,
   fitSectionShapes,
-  reconcileMovedAnchors,
   resolveAnchoredShape,
   resolveBoardInk,
   resolveShapeForDeepDive,
+  type CardAnchorLayout,
+} from "./anchoredInk";
+import {
+  anchorSamplePoint,
+  buildDocumentAnchor,
+  buildSectionAnchor,
+  reconcileMovedAnchors,
   shapeLivesInsideCard,
   shiftSectionAnchor,
   supportsSectionAnchor,
   watchListsByCard,
-  type CardAnchorLayout,
 } from "./sectionAnchor";
-import { cardAt } from "./interaction";
+import { cardAt } from "./cardMoves";
 
 const makeCard = (id: string, frame: Frame, kind: Card["kind"] = "html"): Card => ({
   id,

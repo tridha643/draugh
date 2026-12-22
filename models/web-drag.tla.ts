@@ -9,7 +9,7 @@
  * frame moves and Tidy tree also finish on the current Board. Canvas and notes follow the cards.
  */
 import { commitHistory, createHistory, type History, rebaseHistory } from "../web/src/engine/boardHistory.reference.ts";
-import { changedFrames, moveCards } from "../web/src/engine/interaction.ts";
+import { changedFrames, moveCards } from "../web/src/engine/cardMoves.ts";
 import type { Board, Card } from "../web/src/types.ts";
 
 const card = (id: "a" | "b" | "c", x: number, order: number): Card => ({

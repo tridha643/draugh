@@ -1,28 +1,18 @@
 import { frameDescendants, editableInk, parentState } from "../engine/structure";
-import { edgeBendAt, edgePaths } from "../engine/bindings";
+import { edgeBendAt } from "../engine/edgeGeometry";
+import { edgePaths } from "../engine/edgePaths";
 import { withoutCarried } from "../engine/gesture";
-import {
-  eraseAt,
-  itemsInFrame,
-  normalizeRect,
-  snapMoveIndexed,
-  SNAP_THRESHOLD_PX,
-} from "../engine/interaction";
-import { notesInRect, openNoteBoxes } from "../engine/notes";
-import { moveEndpoint } from "../engine/rigging";
-import { rotatedShapeBounds, selectInMarquee } from "../engine/riggingGeometry";
-import {
-  findSnapIndexed,
-  lineEnd,
-  otherEndKey,
-  placeEndpoint,
-  SNAP_RADIUS_PX,
-  targetKey,
-  type LineEnd,
-  type LineInk,
-  type SnapHit,
-  type SnapTargetIndex,
-} from "../engine/snap";
+import { eraseAt } from "../engine/eraseInk";
+import { itemsInFrame } from "../engine/canvasFrames";
+import { normalizeRect } from "../engine/planeGeometry";
+import { snapMoveIndexed, SNAP_THRESHOLD_PX } from "../engine/alignmentGuides";
+import { notesInRect, openNoteBoxes } from "../engine/noteTargetBounds";
+import { moveEndpoint } from "../engine/lineHandles";
+import { rotatedShapeBounds } from "../engine/inkShapeBounds";
+import { selectInMarquee } from "../engine/areaSelection";
+import { findSnapIndexed, SNAP_RADIUS_PX, type SnapHit, type SnapTargetIndex } from "../engine/snap";
+import { lineEnd, otherEndKey, placeEndpoint, type LineEnd, type LineInk } from "../engine/lineBindings";
+import { targetKey } from "../engine/snapTargets";
 import type { Card, Frame } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import {

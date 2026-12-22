@@ -1,21 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { AgentPrimitive, Board, Card, Mark, MarkTargetRef } from "../types";
-import { edgeGeometry } from "./bindings";
-import { toMark } from "./server-sync/wireDecode";
-import { inkShapeBounds } from "./riggingGeometry";
+import { edgeGeometry } from "./edgeGeometry";
+import { toMark } from "./server-sync/markDecode";
+import { inkShapeBounds } from "./inkShapeBounds";
 import { cardNear, noteTargetAt } from "./noteTargets";
-import {
-  adoptServerMark,
-  detachOrphanNotes,
-  movedTargetNotes,
-  noteFollower,
-  noteOffsetFromWire,
-  notePosition,
-  noteWire,
-  primitiveBounds,
-  targetLookup,
-} from "./notes";
-import { targetBoundsOf } from "./notes.reference";
+import { adoptServerMark } from "./notes";
+import { detachOrphanNotes, movedTargetNotes, noteFollower } from "./noteFollowing";
+import { noteOffsetFromWire, noteWire } from "./noteWire";
+import { notePosition, primitiveBounds, targetLookup } from "./noteTargetBounds";
+import { targetBoundsOf } from "./noteTargetBounds.reference";
 
 const card = (id: string, x: number, y: number, order = 0): Card => ({
   id,

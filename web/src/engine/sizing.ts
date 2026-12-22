@@ -2,8 +2,9 @@ import { AUTOFIT_HYSTERESIS_PX, CARD_SIZE_POLICY, clampAutoHeight } from "../../
 import type { Board, Card } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 import type { CardKind, HeightMode } from "../../../src/domain/board-values";
-import { rotatedShapeBounds, type RigHandle } from "./riggingGeometry";
-import { primitiveBounds } from "./notes";
+import { rotatedShapeBounds } from "./inkShapeBounds";
+import type { RigHandle } from "./rigHandles";
+import { primitiveBounds } from "./noteTargetBounds";
 
 export const AUTOFIT_SYNC_MS = 500;
 export const CARD_CHROME_PX = 34;

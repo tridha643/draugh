@@ -73,10 +73,10 @@ export default {
     {
       name: "wire-decoders-stay-in-server-sync",
       comment:
-        "Server JSON becomes typed board data only inside src/engine/server-sync, so everything outside can trust its types. Add a DeskClient method that returns the decoded value, or a parser in cardContent.ts for a card's stored content, and call that. Event types and names are in deskEvents.ts. tldrImport.ts is exempt because it checks a foreign file with the same guards.",
+        "Server JSON becomes typed board data only inside src/engine/server-sync, so everything outside can trust its types. Add a DeskClient method that returns the decoded value, or a parser in cardContent.ts for a card's stored content, and call that. Event types and names are in deskEvents.ts. The tldrImport files are exempt because they check a foreign file with the same guards.",
       severity: "error",
-      from: { path: "^src/", pathNot: `^src/engine/server-sync/|^src/engine/tldrImport\\.ts$|${TESTS}` },
-      to: { path: "^src/engine/server-sync/(wireDecode|wireFields|xPostDecode)\\.ts$" },
+      from: { path: "^src/", pathNot: `^src/engine/server-sync/|^src/engine/tldrImport\\w*\\.ts$|${TESTS}` },
+      to: { path: "^src/engine/server-sync/(\\w+Decode|wireFields)\\.ts$" },
     },
     {
       name: "references-only-in-tests",

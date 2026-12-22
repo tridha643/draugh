@@ -1,57 +1,15 @@
-import { portReach, type Outline, type Bounds, type Point } from "../../../src/domain/geo";
-import type { ArrowBinding, Board, CanvasFrame, Card, InkShape } from "../types";
-import { type BindTargetKind, type SnapAnchor, SNAP_ANCHORS } from "../../../src/domain/board-values";
-import { moveEndpoint } from "./rigging";
-import { boundsCenter, isClosedShape, lineEndpoints, rotatePoint, inkShapeBounds } from "./riggingGeometry";
+import type { Point } from "../../../src/domain/geo";
+import { type SnapAnchor, SNAP_ANCHORS } from "../../../src/domain/board-values";
+import { boundsCenter, rotatePoint } from "./planeGeometry";
+import { type SnapTarget, targetKeyOf, portPoint } from "./snapTargets";
 
 export const SNAP_RADIUS_PX = 28;
-
-export interface SnapTarget {
-  readonly kind: BindTargetKind;
-  readonly id: string;
-  readonly bounds: Bounds;
-  readonly rotation: number;
-  readonly outline: Outline;
-}
 
 export interface SnapHit {
   readonly target: SnapTarget;
   readonly anchor: SnapAnchor;
   readonly point: Point;
 }
-
-export type LineInk = Extract<InkShape, { x1: number }> & { readonly kind: "line" | "arrow" };
-export type LineEnd = "start" | "end";
-
-export const isLineInk = (s: InkShape): s is LineInk => s.kind === "line" || s.kind === "arrow";
-
-const BINDING_KEY = { start: "startBinding", end: "endBinding" } as const;
-
-const ANCHOR_DIR: Readonly<Record<SnapAnchor, Point>> = {
-  n: { x: 0, y: -1 },
-  ne: { x: 1, y: -1 },
-  e: { x: 1, y: 0 },
-  se: { x: 1, y: 1 },
-  s: { x: 0, y: 1 },
-  sw: { x: -1, y: 1 },
-  w: { x: -1, y: 0 },
-  nw: { x: -1, y: -1 },
-};
-
-export const targetKey = (kind: BindTargetKind, id: string): string => `${kind}:${id}`;
-const keyOf = (t: Pick<SnapTarget, "kind" | "id">): string => targetKey(t.kind, t.id);
-const bindingKey = (b: ArrowBinding): string => targetKey(b.targetKind, b.targetId);
-
-export function portPoint(t: SnapTarget, anchor: SnapAnchor): Point {
-  const dir = ANCHOR_DIR[anchor];
-  const reach = portReach(t.outline, dir);
-  const c = boundsCenter(t.bounds);
-  const p = { x: c.x + (dir.x * reach * t.bounds.w) / 2, y: c.y + (dir.y * reach * t.bounds.h) / 2 };
-  return rotatePoint(p, c, t.rotation);
-}
-
-export const snapPorts = (t: SnapTarget): readonly { readonly anchor: SnapAnchor; readonly point: Point }[] =>
-  SNAP_ANCHORS.map((anchor) => ({ anchor, point: portPoint(t, anchor) }));
 
 function distanceTo(t: SnapTarget, p: Point): number {
   const b = t.bounds;
@@ -109,7 +67,7 @@ export function createSnapTargetIndex(targets: readonly SnapTarget[]): SnapTarge
   for (let i = 0; i < n; i++) {
     const t = targets[i]!;
     const b = t.bounds;
-    const key = keyOf(t);
+    const key = targetKeyOf(t);
     keys[i] = key;
     byKey.set(key, t);
     area[i] = b.w * b.h;
@@ -158,7 +116,7 @@ export function findSnap(p: Point, targets: readonly SnapTarget[], threshold: nu
   let bestD = Infinity;
   let bestArea = Infinity;
   for (const t of targets) {
-    if (exclude !== null && keyOf(t) === exclude) continue;
+    if (exclude !== null && targetKeyOf(t) === exclude) continue;
     if (t.rotation === 0) {
       const reach = bestD < threshold ? bestD : threshold;
       const b = t.bounds;
@@ -172,227 +130,4 @@ export function findSnap(p: Point, targets: readonly SnapTarget[], threshold: nu
     bestArea = area;
   }
   return best ? nearestPort(best, p) : null;
-}
-
-export function snapTargets(board: Pick<Board, "cards" | "frames" | "ink">): SnapTarget[] {
-  const out: SnapTarget[] = board.cards.map((c) => ({ kind: "card", id: c.id, bounds: c.frame, rotation: 0, outline: "rect" }));
-  for (const f of board.frames) out.push({ kind: "frame", id: f.id, bounds: f, rotation: 0, outline: "rect" });
-  for (const s of board.ink) {
-    if (isClosedShape(s)) out.push({ kind: "shape", id: s.id, bounds: inkShapeBounds(s), rotation: s.rotation ?? 0, outline: s.kind });
-    else if (s.kind === "text" && s.text.trim().length > 0) {
-      out.push({ kind: "shape", id: s.id, bounds: inkShapeBounds(s), rotation: s.rotation ?? 0, outline: "rect" });
-    }
-  }
-  return out;
-}
-
-export const targetMap = (targets: readonly SnapTarget[]): ReadonlyMap<string, SnapTarget> => new Map(targets.map((t) => [keyOf(t), t]));
-
-export const bindingFor = (hit: SnapHit): ArrowBinding => ({ targetKind: hit.target.kind, targetId: hit.target.id, anchor: hit.anchor });
-
-export const lineEnd = (line: LineInk, end: LineEnd): Point => lineEndpoints(line)[end];
-
-export function placeEndpoint<S extends LineInk>(line: S, end: LineEnd, p: Point, hit: SnapHit | null): S {
-  const placed: LineInk = moveEndpoint(line, end, hit ? hit.point : p);
-  const { [BINDING_KEY[end]]: _old, ...moved } = placed;
-  return (hit ? { ...moved, [BINDING_KEY[end]]: bindingFor(hit) } : moved) as S;
-}
-
-export const otherEndKey = (line: LineInk, end: LineEnd): string | null => {
-  const other = line[BINDING_KEY[end === "start" ? "end" : "start"]];
-  return other ? bindingKey(other) : null;
-};
-
-export function snapLineEnds<S extends LineInk>(
-  line: S,
-  targets: readonly SnapTarget[] | SnapTargetIndex,
-  threshold: number,
-  carried: ReadonlySet<string>,
-): { line: S; hits: SnapHit[] } {
-  let out = line;
-  const hits: SnapHit[] = [];
-  const indexed = !Array.isArray(targets);
-  for (const end of ["start", "end"] as const) {
-    const held = out[BINDING_KEY[end]];
-    if (held && carried.has(bindingKey(held))) continue;
-    const p = lineEnd(out, end);
-    const hit = indexed
-      ? findSnapIndexed(p, targets as SnapTargetIndex, threshold, otherEndKey(out, end))
-      : findSnap(p, targets as readonly SnapTarget[], threshold, otherEndKey(out, end));
-    if (hit) hits.push(hit);
-    out = placeEndpoint(out, end, p, hit);
-  }
-  return { line: out, hits };
-}
-
-interface EndState {
-  readonly point: Point;
-  readonly binding?: ArrowBinding;
-}
-
-type BindingTargetGetter = (binding: ArrowBinding) => SnapTarget | undefined;
-
-function followEndLookup(binding: ArrowBinding | undefined, getTarget: BindingTargetGetter, current: Point): EndState {
-  const t = binding ? getTarget(binding) : undefined;
-  return t && binding ? { point: portPoint(t, binding.anchor), binding } : { point: current };
-}
-
-const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
-
-function followLineLookup(s: LineInk, getTarget: BindingTargetGetter): LineInk {
-  if (!s.startBinding && !s.endBinding) return s;
-  const ends = lineEndpoints(s);
-  const a = followEndLookup(s.startBinding, getTarget, ends.start);
-  const b = followEndLookup(s.endBinding, getTarget, ends.end);
-  if (a.binding === s.startBinding && b.binding === s.endBinding && samePoint(a.point, ends.start) && samePoint(b.point, ends.end)) return s;
-  const unrotated: LineInk = s.rotation ? moveEndpoint(s, "start", ends.start) : s;
-  const { startBinding: _a, endBinding: _b, ...baked } = unrotated;
-  const shift = { x: (a.point.x - ends.start.x + b.point.x - ends.end.x) / 2, y: (a.point.y - ends.start.y + b.point.y - ends.end.y) / 2 };
-  return {
-    ...baked,
-    x1: a.point.x,
-    y1: a.point.y,
-    x2: b.point.x,
-    y2: b.point.y,
-    ...(baked.waypoints ? { waypoints: baked.waypoints.map(({ x, y }) => ({ x: x + shift.x, y: y + shift.y })) } : {}),
-    ...(baked.curve ? { curve: { x: baked.curve.x + shift.x, y: baked.curve.y + shift.y } } : {}),
-    ...(a.binding ? { startBinding: a.binding } : {}),
-    ...(b.binding ? { endBinding: b.binding } : {}),
-  };
-}
-
-export function followLinesShifted(
-  lines: readonly LineInk[],
-  baseMap: ReadonlyMap<string, SnapTarget>,
-  carried: ReadonlySet<string>,
-  dx: number,
-  dy: number,
-): LineInk[] {
-  const getTarget: BindingTargetGetter = (binding) => {
-    const key = bindingKey(binding);
-    const t = baseMap.get(key);
-    if (!t) return undefined;
-    if (!carried.has(key) || (dx === 0 && dy === 0)) return t;
-    return { ...t, bounds: { x: t.bounds.x + dx, y: t.bounds.y + dy, w: t.bounds.w, h: t.bounds.h } };
-  };
-  return lines.map((line) => followLineLookup(line, getTarget));
-}
-
-export function followLinesWithOverrides(
-  lines: readonly LineInk[],
-  baseMap: ReadonlyMap<string, SnapTarget>,
-  overrides: ReadonlyMap<string, SnapTarget>,
-): LineInk[] {
-  const getTarget: BindingTargetGetter = (binding) => {
-    const key = bindingKey(binding);
-    return overrides.get(key) ?? baseMap.get(key);
-  };
-  return lines.map((line) => followLineLookup(line, getTarget));
-}
-
-function followInk(ink: readonly InkShape[], getTarget: BindingTargetGetter, skip?: ReadonlySet<string>): readonly InkShape[] {
-  let out: InkShape[] | null = null;
-  for (let i = 0; i < ink.length; i++) {
-    const s = ink[i]!;
-    if (!isLineInk(s) || skip?.has(s.id)) {
-      if (out) out.push(s);
-      continue;
-    }
-    const next = followLineLookup(s, getTarget);
-    if (next !== s) {
-      if (!out) out = ink.slice(0, i);
-      out.push(next);
-    } else if (out) {
-      out.push(s);
-    }
-  }
-  return out ?? ink;
-}
-
-export function followInkBindings(ink: readonly InkShape[], targets: ReadonlyMap<string, SnapTarget>, skip?: ReadonlySet<string>): readonly InkShape[] {
-  return followInk(ink, (binding) => targets.get(bindingKey(binding)), skip);
-}
-
-const isBound = (s: InkShape): boolean => isLineInk(s) && (s.startBinding !== undefined || s.endBinding !== undefined);
-
-export function boundFollowers(ink: readonly InkShape[], carried: ReadonlySet<string>, skip: ReadonlySet<string>): string[] {
-  return ink.flatMap((s) => {
-    if (!isLineInk(s) || skip.has(s.id)) return [];
-    const glued = [s.startBinding, s.endBinding].some((b) => b !== undefined && carried.has(bindingKey(b)));
-    return glued ? [s.id] : [];
-  });
-}
-
-function lazyTargetGetter(board: Pick<Board, "cards" | "frames" | "ink">): BindingTargetGetter {
-  let cards: Map<string, Card> | undefined;
-  let frames: Map<string, CanvasFrame> | undefined;
-  let shapes: Map<string, InkShape> | undefined;
-  return (binding) => {
-    if (binding.targetKind === "card") {
-      if (!cards) {
-        cards = new Map();
-        for (const c of board.cards) cards.set(c.id, c);
-      }
-      const c = cards.get(binding.targetId);
-      return c ? { kind: "card", id: c.id, bounds: c.frame, rotation: 0, outline: "rect" } : undefined;
-    }
-    if (binding.targetKind === "frame") {
-      if (!frames) {
-        frames = new Map();
-        for (const f of board.frames) frames.set(f.id, f);
-      }
-      const f = frames.get(binding.targetId);
-      return f ? { kind: "frame", id: f.id, bounds: f, rotation: 0, outline: "rect" } : undefined;
-    }
-    if (!shapes) {
-      shapes = new Map();
-      for (const s of board.ink) {
-        if (isClosedShape(s) || (s.kind === "text" && s.text.trim().length > 0)) shapes.set(s.id, s);
-      }
-    }
-    const s = shapes.get(binding.targetId);
-    if (!s) return undefined;
-    return {
-      kind: "shape",
-      id: s.id,
-      bounds: inkShapeBounds(s),
-      rotation: s.rotation ?? 0,
-      outline: isClosedShape(s) ? s.kind : "rect",
-    };
-  };
-}
-
-export function resolveBindings(board: Board): Board {
-  if (!board.ink.some(isBound)) return board;
-  const ink = followInk(board.ink, lazyTargetGetter(board));
-  return ink === board.ink ? board : { ...board, ink };
-}
-
-const cardMoved = ({ frame: a }: Card, { frame: b }: Card): boolean =>
-  a !== b && (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h);
-
-function cardTargetsChanged(prev: readonly Card[], next: readonly Card[]): boolean {
-  if (prev === next) return false;
-  if (next.length < prev.length) return true;
-  if (prev.every((card, i) => card.id === next[i]!.id)) return prev.some((card, i) => cardMoved(card, next[i]!));
-  const nextById = new Map(next.map((card) => [card.id, card]));
-  return prev.some((card) => {
-    const now = nextById.get(card.id);
-    return !now || cardMoved(card, now);
-  });
-}
-
-export function resolveBindingsFrom(prev: Board, next: Board): Board {
-  if (prev === next) return next;
-  if (next.ink === prev.ink && next.frames === prev.frames && !cardTargetsChanged(prev.cards, next.cards)) {
-    return next;
-  }
-  return resolveBindings(next);
-}
-
-export function rebindMovedLines(board: Board, lineIds: ReadonlySet<string>, carried: ReadonlySet<string>, threshold: number): Board {
-  if (lineIds.size === 0) return board;
-  const targets = snapTargets(board);
-  const ink = board.ink.map((s) => (lineIds.has(s.id) && isLineInk(s) ? snapLineEnds(s, targets, threshold, carried).line : s));
-  return { ...board, ink };
 }

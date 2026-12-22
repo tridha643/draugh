@@ -6,7 +6,7 @@ import stylesCss from "./styles.css?inline";
 
 export type { DraughHost, HostRouter, LiveTransport, Route, ThemeTokenName, ThemeTokens } from "./host";
 export { THEME_TOKEN_NAMES, createDefaultRouter, hostSandboxOrigin } from "./host";
-export { findTrustedSourceFrame, isTrustedBridgeEvent, isTrustedBridgeOrigin } from "./engine/bridge";
+export { findTrustedSourceFrame, isTrustedBridgeEvent, isTrustedBridgeOrigin } from "./engine/frameTrust";
 
 export interface ViewerHandle {
   unmount(): void;

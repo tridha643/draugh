@@ -1,20 +1,17 @@
 import { changeStructure, editableInk, relinkCopies, type StructureAction } from "../engine/structure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { edgeLookFromPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
-import { deleteFrame, deleteInk, renameFrame } from "../engine/interaction";
-import { noteKey, openNoteBoxes, resolveNotes, targetLookup } from "../engine/notes";
-import {
-  alignSelection,
-  distributeSelection,
-  duplicateInkShapes,
-  nudgeSelection,
-  reorderInkShapes,
-  type AlignMode,
-  type DistributeAxis,
-  type ReorderDirection,
-} from "../engine/rigging";
-import { isLineShape, restyleShape, setLineRouting, type RigStylePatch } from "../engine/riggingGeometry";
-import { resolveBindings } from "../engine/snap";
+import { deleteFrame, renameFrame } from "../engine/canvasFrames";
+import { deleteInk } from "../engine/eraseInk";
+import { noteKey, resolveNotes } from "../engine/notes";
+import { openNoteBoxes, targetLookup } from "../engine/noteTargetBounds";
+import { alignSelection, distributeSelection, type AlignMode, type DistributeAxis } from "../engine/alignSelection";
+import { duplicateInkShapes, nudgeSelection } from "../engine/translateSelection";
+import { reorderInkShapes, type ReorderDirection } from "../engine/reorderInkShapes";
+import { isLineShape } from "../engine/rigShapes";
+import { restyleShape, type RigStylePatch } from "../engine/inkStyle";
+import { setLineRouting } from "../engine/lineRouting";
+import { resolveBindings } from "../engine/followBindings";
 import type { ToastStore } from "../engine/toasts";
 import type { ArrowStyle, Board, Edge } from "../types";
 import type { LineRouting } from "../../../src/domain/board-values";

@@ -4,9 +4,10 @@ import type { WorkspaceNav } from "./hooks/canvasHelpers";
 import { Presence } from "./components/motion";
 import { Toaster } from "./components/Toaster";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { sandboxOrigin } from "./engine/server-sync/deskClient";
+import { sandboxOrigin } from "./engine/server-sync/cardUrls";
 import { DEFAULT_BOARD_SLUG } from "../../src/domain/identifiers";
-import { findTrustedSourceFrame, parseBridgeMessage, sendCardAsset } from "./engine/bridge";
+import { findTrustedSourceFrame } from "./engine/frameTrust";
+import { parseBridgeMessage, sendCardAsset } from "./engine/bridge";
 import { ToastStore } from "./engine/toasts";
 import { activeHost, createDefaultRouter, portalTarget } from "./host";
 import type { Palette } from "../../src/domain/board-values";
@@ -15,7 +16,6 @@ import {
   DRAWER_MAX_PX,
   SEED_WORKSPACE,
   SIDEBAR_KEY,
-  WorkspaceClient,
   adjacentBoardId,
   boardJumpIndex,
   boardOrder,
@@ -29,6 +29,7 @@ import {
   type BoardActivity,
   type Workspace,
 } from "./engine/workspace";
+import { WorkspaceClient } from "./engine/workspaceClient";
 
 const FeedPanel = lazy(() => import("./components/FeedPanel").then((m) => ({ default: m.FeedPanel })));
 

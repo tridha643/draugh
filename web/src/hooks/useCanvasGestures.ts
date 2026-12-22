@@ -12,14 +12,18 @@ import { prefersReducedMotion } from "../components/motion";
 import type { RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import type { ArrowPrefs } from "../engine/arrowPrefs";
-import { MIN_FLING_PX_PER_S, panBy, pinchCamera, screenToWorld } from "../engine/camera";
+import { MIN_FLING_PX_PER_S } from "../engine/cameraMotion";
+import { panBy, pinchCamera, screenToWorld } from "../engine/camera";
 import { createFrameBatch } from "../engine/frameBatch";
 import { moveToFrame } from "../engine/frameShortcut";
 import { cancelGesture, createDomJournal, penRest, type PenRest } from "../engine/gesture";
-import { bucketFill, eraseAt, normalizeRect } from "../engine/interaction";
-import type { NoteResizeEdge, TargetLookup } from "../engine/notes";
-import type { RigHandle } from "../engine/riggingGeometry";
-import { resolveBoardInk } from "../engine/sectionAnchor";
+import { bucketFill } from "../engine/bucketFill";
+import { eraseAt } from "../engine/eraseInk";
+import { normalizeRect } from "../engine/planeGeometry";
+import type { NoteResizeEdge } from "../engine/notePlacement";
+import type { TargetLookup } from "../engine/noteTargetBounds";
+import type { RigHandle } from "../engine/rigHandles";
+import { resolveBoardInk } from "../engine/anchoredInk";
 import {
   findSnapIndexed,
   SNAP_RADIUS_PX,

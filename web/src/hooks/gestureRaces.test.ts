@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { saveCamera } from "../engine/camera";
+import { saveCamera } from "../engine/savedCamera";
 import { ToastStore } from "../engine/toasts";
 import { savedCanvas } from "../testCanvas";
 

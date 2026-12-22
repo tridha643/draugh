@@ -1,5 +1,5 @@
 import type { ArrowBinding, Board, Card, Edge, InkShape } from "../types";
-import { removeCards } from "./server-sync/boardMerge";
+import { removeCards } from "./server-sync/applyDeskEvent";
 
 export interface CardStash {
   readonly ids: ReadonlySet<string>;

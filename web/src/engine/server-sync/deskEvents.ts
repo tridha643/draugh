@@ -70,3 +70,11 @@ function toBounds(value: unknown): Bounds | null {
   if (w <= 0 || h <= 0) return null;
   return { x: readNumber(value.x, 0), y: readNumber(value.y, 0), w, h };
 }
+
+export function isAgentEvent(event: DeskEvent): boolean {
+  if (event.data.authorKind === "agent") return true;
+  if (event.data.authorKind === "human") return false;
+  return typeof event.data.instance === "string"
+    ? event.data.instance !== "local@loopback"
+    : true;
+}

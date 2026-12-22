@@ -13,16 +13,14 @@ import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView } from "../
 import type { InkShape } from "../types";
 import { shapeLivesInsideCard } from "./sectionAnchor";
 import { minimapInk } from "./minimap";
-import { edgePaths } from "./bindings";
-import { normalizeBoard } from "./server-sync/wireDecode";
-import {
-  editWaypoint,
-  moveEndpoint,
-  resizeSelection,
-  translateShape,
-  worldWaypoints,
-} from "./rigging";
-import { arrowTangentFrom, hitTestInkShape, lineEndpoints, lineMidpoint, linePolyline, setLineRouting, inkShapeBounds, smoothLinePaths } from "./riggingGeometry";
+import { edgePaths } from "./edgePaths";
+import { normalizeBoard } from "./server-sync/boardDecode";
+import { editWaypoint, moveEndpoint, worldWaypoints, lineEndpoints, lineMidpoint } from "./lineHandles";
+import { resizeSelection } from "./resizeSelection";
+import { translateShape } from "./translateSelection";
+import { arrowTangentFrom, linePolyline, setLineRouting, smoothLinePaths } from "./lineRouting";
+import { hitTestInkShape } from "./inkHitTest";
+import { inkShapeBounds } from "./inkShapeBounds";
 
 const base = { id: "edge", kind: "line", seed: 4, x1: 0, y1: 0, x2: 100, y2: 0, strokeStyle: "smooth" } as const;
 const middle = { x: 50, y: 80 };

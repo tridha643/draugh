@@ -1,18 +1,16 @@
 import type { DialogMode } from "../components/GenerateDialog";
 import { primitiveFrames, primitiveToInk } from "../engine/agentCanvas";
-import { type Camera, unionBoundsOrNull } from "../engine/camera";
+import type { Camera } from "../engine/camera";
+import { unionBoundsOrNull, containsPoint, boundsIntersect } from "../engine/planeGeometry";
 import type { FrameClock } from "../engine/frameBatch";
-import { containsPoint } from "../engine/interaction";
-import {
-  clearNoteSpot,
-  notePosition,
-  noteSizeOf,
-  targetLookup,
-  type TargetBoard,
-} from "../engine/notes";
-import { boundsIntersect, inkShapeBounds, type RigHandle } from "../engine/riggingGeometry";
+import { clearNoteSpot, noteSizeOf } from "../engine/notePlacement";
+import { notePosition, targetLookup, type TargetBoard } from "../engine/noteTargetBounds";
+import { inkShapeBounds } from "../engine/inkShapeBounds";
+import type { RigHandle } from "../engine/rigHandles";
 import { isApplePlatform, keyLabel } from "../engine/shortcuts";
-import { isLineInk, targetKey, type SnapHit } from "../engine/snap";
+import { isLineInk } from "../engine/lineBindings";
+import { targetKey } from "../engine/snapTargets";
+import type { SnapHit } from "../engine/snap";
 import type {
   AgentPrimitive,
   Board,

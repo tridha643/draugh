@@ -1,25 +1,13 @@
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import type { Camera } from "../engine/camera";
 import type { DomJournal } from "../engine/gesture";
-import {
-  createSnapIndex,
-  snapMoveIndexed,
-  SNAP_THRESHOLD_PX,
-} from "../engine/interaction";
-import {
-  leaderPath,
-  noteKey,
-  noteOffsetAt,
-  notePosition,
-  noteSizeOf,
-  noteTargetBounds,
-  openNoteBoxes,
-  resizeNote,
-  targetLookup,
-  type NoteResizeEdge,
-  type TargetLookup,
-} from "../engine/notes";
-import { isClosedShape, rotatedShapeBounds } from "../engine/riggingGeometry";
+import { createSnapIndex, snapMoveIndexed, SNAP_THRESHOLD_PX } from "../engine/alignmentGuides";
+import { leaderPath } from "../engine/noteLeader";
+import { noteKey } from "../engine/notes";
+import { noteOffsetAt, noteSizeOf, resizeNote, type NoteResizeEdge } from "../engine/notePlacement";
+import { notePosition, noteTargetBounds, openNoteBoxes, targetLookup, type TargetLookup } from "../engine/noteTargetBounds";
+import { isClosedShape } from "../engine/rigShapes";
+import { rotatedShapeBounds } from "../engine/inkShapeBounds";
 import { autoGrow } from "../primitives/MarkNote";
 import type { Board } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
