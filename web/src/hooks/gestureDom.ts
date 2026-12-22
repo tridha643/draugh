@@ -1,8 +1,7 @@
-import type { RigReadout } from "../components/RiggingBox";
+import type { RigReadout, RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import { edgeGeometry, edgePaths, noteAnchor } from "../engine/bindings";
-import type { Camera } from "../engine/camera";
-import { unionBounds } from "../engine/camera";
+import { type Camera, unionBounds } from "../engine/camera";
 import type { DomJournal } from "../engine/gesture";
 import { bringToFront, createSnapIndex, stackRanks, type Guide } from "../engine/interaction";
 import {
@@ -43,8 +42,8 @@ import {
   type SnapTargetIndex,
 } from "../engine/snap";
 import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
-import type { RiggingBoxHandle } from "../components/RiggingBox";
-import type { Board, Bounds, Card, Frame, InkShape, Point } from "../types";
+import type { Board, Card, Frame, InkShape } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import { carriedKeys, withRig } from "./canvasHelpers";
 import {
   collectEdgeBindings,

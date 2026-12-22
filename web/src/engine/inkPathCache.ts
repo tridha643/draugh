@@ -1,4 +1,5 @@
-import type { InkShape, Point } from "../types";
+import type { InkShape } from "../types";
+import type { Point } from "../../../src/domain/geo";
 
 /** Top-level fields that never change a shape's path data: identity, ownership, paint, and the rotate transform. */
 const NON_GEOMETRY_KEYS: ReadonlySet<string> = new Set(["id", "markId", "cardId", "sectionAnchor", "startBinding", "endBinding", "rotation", "color", "opacity"]);

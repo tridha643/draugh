@@ -1,14 +1,15 @@
-import type { AgentPrimitive, Board, Bounds, Edge, InkShape, LineRange, Mark, MarkElement, MarkNoteData, MarkTargetRef, MarkTone, Point } from "../types";
-import { MARK_TONES } from "../types";
+import type { AgentPrimitive, Board, Edge, InkShape, LineRange, Mark, MarkElement, MarkNoteData, MarkTargetRef } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
+import { MARK_TONES, NOTE_BOX, NOTE_SIZE_BOUNDS, type MarkTone } from "../../../src/domain/board-values";
 import { edgeGeometry, noteAnchor, noteLeader } from "./bindings";
 import { pointInPolygon } from "./interaction";
 import { boundsIntersect, isLineShape, lineEndpoints, shapeBounds, type RigLineShape } from "./rigging";
 
 /** Sticky-note width in world units; Tab spawns the next note one width + `NOTE_GAP` to the right. */
-export const NOTE_W = 208;
+export const NOTE_W = NOTE_BOX.w;
 export const NOTE_GAP = 16;
 /** Height of a one-line sticky note; the footprint a fresh note claims when it looks for a free spot. */
-export const NOTE_H = 72;
+export const NOTE_H = NOTE_BOX.h;
 /** How far down a new note may be nudged before it gives up and lands where it was aimed. */
 const NUDGE_STEPS = 24;
 /** Leader lands on the note header's vertical center. */
@@ -513,8 +514,8 @@ export function arrowNoteSpot(arrow: RigLineShape, taken: readonly Bounds[], gap
 }
 
 /** Drag-to-resize bounds in world units; the server's `NoteSize` schema enforces the same box. */
-export const NOTE_MIN = { w: 140, h: 64 } as const;
-export const NOTE_MAX = { w: 720, h: 900 } as const;
+export const NOTE_MIN = { w: NOTE_SIZE_BOUNDS.w.minimum, h: NOTE_SIZE_BOUNDS.h.minimum } as const;
+export const NOTE_MAX = { w: NOTE_SIZE_BOUNDS.w.maximum, h: NOTE_SIZE_BOUNDS.h.maximum } as const;
 
 export interface NoteSize {
   readonly w: number;

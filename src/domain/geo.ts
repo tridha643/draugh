@@ -234,3 +234,15 @@ export const portReach = (kind: Outline, { x, y }: { readonly x: number; readonl
   if (kind === "diamond") return x && y ? 0.5 : 1;
   return polygonReach(OUTLINES[kind], x, y);
 };
+
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface Size {
+  readonly w: number;
+  readonly h: number;
+}
+
+export interface Bounds extends Point, Size {}

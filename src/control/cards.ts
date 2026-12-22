@@ -13,7 +13,7 @@ import type {
   RevertCardRequest,
   SetPaletteRequest,
 } from "../domain/api.ts";
-import { isCommitSha } from "../domain/api.ts";
+import { isCommitSha } from "../domain/identifiers.ts";
 import { CardId, forkCardId, type CardRecord, type Frame } from "../domain/board.ts";
 import { MAX_CARD_BYTES } from "../domain/limits.ts";
 import { autoCardOrigin, cardObstacles, type Scene } from "../domain/placement.ts";

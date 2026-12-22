@@ -1,45 +1,16 @@
-import type { Board, Bounds, Card, CardKind, HeightMode } from "../types";
+import { AUTOFIT_HYSTERESIS_PX, CARD_SIZE_POLICY, clampAutoHeight } from "../../../src/domain/card-sizing";
+import type { Board, Card } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
+import type { CardKind, HeightMode } from "../../../src/domain/board-values";
 import { rotatedShapeBounds, type RigHandle } from "./rigging";
 import { primitiveBounds } from "./notes";
 
-/**
- * Per-kind card size envelope, mirrored from the server's `src/domain/sizing.ts`. `auto` cards keep their
- * height inside `[minH, maxH]`; width never changes on its own.
- */
-interface SizePolicy {
-  readonly w: number;
-  readonly minH: number;
-  readonly maxH: number;
-}
-
-export const CARD_SIZE_POLICY: Readonly<Record<CardKind, SizePolicy>> = {
-  md: { w: 560, minH: 140, maxH: 880 },
-  diff: { w: 680, minH: 140, maxH: 760 },
-  html: { w: 640, minH: 160, maxH: 1400 },
-  "x-post": { w: 440, minH: 180, maxH: 680 },
-  image: { w: 560, minH: 48, maxH: 560 },
-  shader: { w: 520, minH: 360, maxH: 360 },
-  code: { w: 640, minH: 96, maxH: 900 },
-  terminal: { w: 680, minH: 96, maxH: 760 },
-  json: { w: 560, minH: 96, maxH: 880 },
-  trace: { w: 520, minH: 120, maxH: 720 },
-};
-
-/** Height changes smaller than this are noise (1-2px font reflow); auto-fit and the server both ignore them. */
-export const AUTOFIT_HYSTERESIS_PX = 4;
 /** A settled auto-fit height reaches the server this long after the last change. */
 export const AUTOFIT_SYNC_MS = 500;
 /** World height of a card's title row and tools (24px tools over a 10px gap). */
 export const CARD_CHROME_PX = 34;
 /** Content taller than the card by more than this shows the overflow fade. */
 const OVERFLOW_SLACK_PX = 8;
-
-export const snapHeight = (h: number): number => Math.ceil(h / 4) * 4;
-
-export const clampAutoHeight = (kind: CardKind, h: number): number => {
-  const { minH, maxH } = CARD_SIZE_POLICY[kind];
-  return Math.min(maxH, Math.max(minH, snapHeight(h)));
-};
 
 /** Card kinds whose height can follow their content. */
 const AUTO_FIT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(["md", "diff", "html", "x-post", "code", "terminal", "json", "trace"]);

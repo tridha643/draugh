@@ -3,7 +3,8 @@ import { boundsIntersect, nudgeSelection, rotatedShapeBounds, selectionBounds } 
 import { resolveBoardInk, type CardAnchorLayout } from "./sectionAnchor";
 import { isLineInk, resolveBindings } from "./snap";
 import { editableInk, boundsEnclose, boundsIntersection, isItemLocked, parentState } from "./structure";
-import type { Board, Bounds, CanvasFrame, Point } from "../types";
+import type { Board, CanvasFrame } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 
 export function shortcutFrames(frames: readonly CanvasFrame[]): CanvasFrame[] {
   return frames.filter((frame) => frame.name.trim() && !isItemLocked(frames, frame));

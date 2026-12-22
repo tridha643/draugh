@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import type { AgentCardState } from "../engine/agentWorking";
-import type { Card, Palette } from "../types";
+import type { Card } from "../types";
+import type { Palette } from "../../../src/domain/board-values";
 import { prefersReducedMotion } from "./motion";
 
 /** Classic 8×8 ordered-dither threshold matrix (values 0–63). */

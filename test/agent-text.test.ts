@@ -6,7 +6,8 @@ import { CHANNEL_INSTRUCTIONS } from "../src/adapters/mcp/channel.ts";
 import { TOOL_LIST } from "../src/adapters/mcp/server.ts";
 import { SERVER_INSTRUCTIONS } from "../src/adapters/mcp/tools.ts";
 import { AGENT_SETUP_MARKDOWN, DESIGN_GUIDE_MARKDOWN, LLMS_TXT_CONTENT } from "../src/domain/api.ts";
-import { CARD_KINDS, EDGE_STYLES, PALETTES } from "../src/domain/board.ts";
+import { EDGE_STYLES } from "../src/domain/board.ts";
+import { CARD_KINDS, PALETTES } from "../src/domain/board-values.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const read = (path: string): string => readFileSync(resolve(root, path), "utf8");

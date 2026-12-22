@@ -1,4 +1,5 @@
-import type { Arrowhead, Point } from "../types";
+import type { Arrowhead } from "../types";
+import type { Point } from "../../../src/domain/geo";
 import { arrowHead } from "./bindings";
 
 const fmt = (n: number) => Math.round(n * 100) / 100;

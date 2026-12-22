@@ -10,10 +10,12 @@ import { bringToFront } from "../engine/interaction";
 import type { RegionMark } from "../engine/generate";
 import type { DiagramGraph } from "../engine/mermaid";
 import { shapeBounds } from "../engine/rigging";
-import { CARD_SIZE_POLICY } from "../engine/sizing";
+import { CARD_SIZE_POLICY } from "../../../src/domain/card-sizing";
 import { clipboardRecords, isTldrCopy } from "../engine/tldrClipboard";
 import { parseXUrl, xUrlParts } from "../engine/xUrl";
-import type { Card, CardKind, Frame, ImageContent, Point } from "../types";
+import type { Card, Frame, ImageContent } from "../types";
+import type { CardKind } from "../../../src/domain/board-values";
+import type { Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../useBoardState";
 import {
   EMBED_PX,

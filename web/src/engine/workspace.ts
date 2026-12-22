@@ -1,7 +1,7 @@
-import type { Palette } from "../types";
+import type { Palette } from "../../../src/domain/board-values";
 import { apiBase } from "../host";
 import { isAgentEvent } from "./boardMerge";
-import { DEFAULT_BOARD_ID } from "./deskClient";
+import { DEFAULT_BOARD_SLUG, DEFAULT_PROJECT_SLUG } from "../../../src/domain/identifiers";
 import { isPalette, type DeskEvent } from "./wireDecode";
 import { isObj } from "./loose";
 
@@ -31,12 +31,10 @@ export interface ProjectGroup {
   readonly settled: readonly BoardSummary[];
 }
 
-export const DEFAULT_PROJECT_ID = "default";
-
 /** What the sidebar shows before `GET /v1/workspace` answers, and in standalone dev with no daemon. */
 export const SEED_WORKSPACE: Workspace = {
-  projects: [{ id: DEFAULT_PROJECT_ID, name: "Default" }],
-  boards: [{ id: DEFAULT_BOARD_ID, projectId: DEFAULT_PROJECT_ID, name: "Main", settled: false, cardCount: 0, openMarks: 0 }],
+  projects: [{ id: DEFAULT_PROJECT_SLUG, name: "Default" }],
+  boards: [{ id: DEFAULT_BOARD_SLUG, projectId: DEFAULT_PROJECT_SLUG, name: "Main", settled: false, cardCount: 0, openMarks: 0 }],
 };
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -113,7 +111,7 @@ function toFeedItem(v: unknown): FeedItem[] {
     {
       boardId,
       boardName: str(v.boardName) ?? boardId,
-      projectId: str(v.projectId) ?? DEFAULT_PROJECT_ID,
+      projectId: str(v.projectId) ?? DEFAULT_PROJECT_SLUG,
       cardId,
       title: str(v.title) ?? cardId,
       kind: str(v.kind) ?? "html",

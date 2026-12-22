@@ -39,7 +39,8 @@ import { useNoteActions } from "./hooks/useNoteActions";
 import { useSectionAnchors } from "./hooks/useSectionAnchors";
 import { useSelectionState } from "./hooks/useSelectionState";
 import type { ActiveInkOverlayHandle } from "./primitives/InkLayer";
-import type { Palette, Tool } from "./types";
+import type { Tool } from "./types";
+import type { Palette } from "../../src/domain/board-values";
 import { useBoardState } from "./useBoardState";
 
 export type { WorkspaceNav };

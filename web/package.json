@@ -8,7 +8,7 @@
     "build": "node -e 'import(\"node:child_process\").then(async ({spawn}) => { const run = (args) => new Promise((res) => spawn(\"pnpm\", args, {stdio:\"inherit\"}).on(\"close\", (c) => res(c ?? 1))); const codes = await Promise.all([run([\"exec\", \"vite\", \"build\"]), run([\"exec\", \"vite\", \"build\", \"--config\", \"vite.embed.config.ts\"])]); process.exit(codes.find((c) => c !== 0) ?? 0); })'",
     "preview": "vite preview",
     "typecheck": "tsrs --noEmit",
-    "imports": "depcruise src vite.config.ts vite.embed.config.ts",
+    "imports": "depcruise --output-type err-long src vite.config.ts vite.embed.config.ts",
     "complexity": "fallow health --complexity --baseline-mode identity",
     "test": "vitest run"
   },

@@ -2,7 +2,8 @@ import rough from "roughjs";
 import { pathDashes, pathLength, type PathDashes } from "./dashes";
 import type { Options } from "roughjs/bin/core";
 import type { RoughGenerator } from "roughjs/bin/generator";
-import type { Edge, Frame, MarkNoteData, Point } from "../types";
+import type { Edge, Frame, MarkNoteData } from "../types";
+import type { Point } from "../../../src/domain/geo";
 
 export type Side = "left" | "right" | "top" | "bottom";
 

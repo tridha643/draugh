@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Card, Frame } from "../types";
-import { AUTOFIT_HYSTERESIS_PX, AUTOFIT_SYNC_MS, CARD_SIZE_POLICY, autoFitTarget, clampAutoHeight, fitToContent, isAutoFitKind, isAutoHeight, isOverflowing, lockResizedHeights, snapHeight } from "./sizing";
+import { AUTOFIT_SYNC_MS, autoFitTarget, fitToContent, isAutoFitKind, isAutoHeight, isOverflowing, lockResizedHeights } from "./sizing";
+import { AUTOFIT_HYSTERESIS_PX, CARD_SIZE_POLICY, clampAutoHeight, snapHeight } from "../../../src/domain/card-sizing";
 
 const card = (id: string, frame: Partial<Frame> = {}, kind: Card["kind"] = "md"): Card => ({
   id,
@@ -14,14 +15,14 @@ const board = (cards: Card[]): Board => ({ cards, frames: [], edges: [], marks: 
 
 describe("sizing envelopes", () => {
   it("mirrors the server's per-kind widths and height envelopes", () => {
-    expect(CARD_SIZE_POLICY.md).toEqual({ w: 560, minH: 140, maxH: 880 });
-    expect(CARD_SIZE_POLICY.diff).toEqual({ w: 680, minH: 140, maxH: 760 });
-    expect(CARD_SIZE_POLICY.html).toEqual({ w: 640, minH: 160, maxH: 1400 });
-    expect(CARD_SIZE_POLICY["x-post"]).toEqual({ w: 440, minH: 180, maxH: 680 });
-    expect(CARD_SIZE_POLICY.code).toEqual({ w: 640, minH: 96, maxH: 900 });
-    expect(CARD_SIZE_POLICY.terminal).toEqual({ w: 680, minH: 96, maxH: 760 });
-    expect(CARD_SIZE_POLICY.json).toEqual({ w: 560, minH: 96, maxH: 880 });
-    expect(CARD_SIZE_POLICY.trace).toEqual({ w: 520, minH: 120, maxH: 720 });
+    expect(CARD_SIZE_POLICY.md).toMatchObject({ w: 560, minH: 140, maxH: 880 });
+    expect(CARD_SIZE_POLICY.diff).toMatchObject({ w: 680, minH: 140, maxH: 760 });
+    expect(CARD_SIZE_POLICY.html).toMatchObject({ w: 640, minH: 160, maxH: 1400 });
+    expect(CARD_SIZE_POLICY["x-post"]).toMatchObject({ w: 440, minH: 180, maxH: 680 });
+    expect(CARD_SIZE_POLICY.code).toMatchObject({ w: 640, minH: 96, maxH: 900 });
+    expect(CARD_SIZE_POLICY.terminal).toMatchObject({ w: 680, minH: 96, maxH: 760 });
+    expect(CARD_SIZE_POLICY.json).toMatchObject({ w: 560, minH: 96, maxH: 880 });
+    expect(CARD_SIZE_POLICY.trace).toMatchObject({ w: 520, minH: 120, maxH: 720 });
     expect(AUTOFIT_HYSTERESIS_PX).toBe(4);
     expect(AUTOFIT_SYNC_MS).toBe(500);
   });

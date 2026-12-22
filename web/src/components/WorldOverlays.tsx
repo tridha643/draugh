@@ -4,7 +4,8 @@ import { edgeHead, edgeShaft } from "../engine/bindings";
 import type { Guide } from "../engine/interaction";
 import type { LiveZoom } from "../engine/liveZoom";
 import { snapPorts, type SnapHit } from "../engine/snap";
-import type { Bounds, Card, Edge, Frame, Point } from "../types";
+import type { Card, Edge, Frame } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 
 /** Bend handle radius in screen px. */
 const MID_HANDLE_PX = 5;

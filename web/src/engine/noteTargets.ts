@@ -1,4 +1,5 @@
-import type { AgentPrimitive, Bounds, Card, CanvasFrame, InkShape, MarkTargetRef, Point } from "../types";
+import type { AgentPrimitive, Card, CanvasFrame, InkShape, MarkTargetRef } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import { primitiveFrames, primitiveToInk } from "./agentCanvas";
 import { edgeAt } from "./bindings";
 import { cardAt, containsPoint, frameEdgeAt, hitTestShape } from "./interaction";

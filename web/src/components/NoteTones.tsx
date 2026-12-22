@@ -1,5 +1,5 @@
 import { memo, useRef, type ReactElement } from "react";
-import { MARK_TONES, type MarkTone } from "../types";
+import { MARK_TONES, type MarkTone } from "../../../src/domain/board-values";
 import { useOriginToward } from "./motion";
 
 const TONE_LABELS: Record<MarkTone, string> = { default: "Paper", butter: "Butter", rose: "Rose", mist: "Mist", sage: "Sage" };

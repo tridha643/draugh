@@ -34,7 +34,6 @@ import {
   MarkTone,
   NoteSize,
   Palette,
-  LINE_ROUTINGS,
   Point,
   RoughShape,
   Scope,
@@ -42,7 +41,9 @@ import {
   Seq,
   ShapeId,
 } from "./board.ts";
+import { LINE_ROUTINGS } from "./board-values.ts";
 import { DESK_EVENT_TYPES } from "./eventTypes.ts";
+import { COMMIT_SHA_RE } from "./identifiers.ts";
 import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
@@ -70,9 +71,7 @@ const Title = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_TITLE_CHARS
 const MarkText = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MARK_TEXT)));
 const IdempotencyKey = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
 const PageLimit = Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 50 })));
-const CommitSha = Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{7,64}$/)));
-/** Guards a commit SHA from an untrusted URL before revision lookup. */
-export const isCommitSha = Schema.is(CommitSha);
+const CommitSha = Schema.String.pipe(Schema.check(Schema.isPattern(COMMIT_SHA_RE)));
 const InstancePart = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,31}$/)));
 
 export const BoardSnapshotQuery = Schema.Struct({ since: Schema.optionalKey(Seq) });

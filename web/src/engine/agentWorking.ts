@@ -1,5 +1,6 @@
 import { shapeBounds } from "./rigging";
-import type { Bounds, Card, Edge, InkShape, Mark } from "../types";
+import type { Card, Edge, InkShape, Mark } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
 
 /** How long a card shimmers after an agent writes, creates, or reverts it over SSE. */
 export const AGENT_WRITE_GLOW_MS = 3200;

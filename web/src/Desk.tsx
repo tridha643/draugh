@@ -3,11 +3,12 @@ import { App, type WorkspaceNav } from "./App";
 import { Presence } from "./components/motion";
 import { Toaster } from "./components/Toaster";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { DEFAULT_BOARD_ID, sandboxOrigin } from "./engine/deskClient";
+import { sandboxOrigin } from "./engine/deskClient";
+import { DEFAULT_BOARD_SLUG } from "../../src/domain/identifiers";
 import { findTrustedSourceFrame, parseBridgeMessage, sendCardAsset } from "./engine/bridge";
 import { ToastStore } from "./engine/toasts";
 import { activeHost, createDefaultRouter, portalTarget } from "./host";
-import type { Palette } from "./types";
+import type { Palette } from "../../src/domain/board-values";
 import {
   ACTIVE_BOARD_KEY,
   DRAWER_MAX_PX,
@@ -70,7 +71,7 @@ export function Desk(): ReactElement {
   const [workspace, setWorkspace] = useState<Workspace>(SEED_WORKSPACE);
   const [loaded, setLoaded] = useState(false);
   const [chosenBoard, setChosenBoard] = useState(
-    () => router.get().boardId || readStored(ACTIVE_BOARD_KEY) || DEFAULT_BOARD_ID,
+    () => router.get().boardId || readStored(ACTIVE_BOARD_KEY) || DEFAULT_BOARD_SLUG,
   );
   const [open, setOpen] = useState(() => sidebarOpenDefault(readStored(SIDEBAR_KEY), innerWidth));
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
@@ -89,7 +90,7 @@ export function Desk(): ReactElement {
 
   const groups = useMemo(() => projectGroups(workspace, hidden), [workspace, hidden]);
   const listed = groups.some((g) => g.active.some((b) => b.id === chosenBoard) || g.settled.some((b) => b.id === chosenBoard));
-  const boardId = loaded && !listed ? DEFAULT_BOARD_ID : chosenBoard;
+  const boardId = loaded && !listed ? DEFAULT_BOARD_SLUG : chosenBoard;
 
   const refresh = useCallback(async () => {
     const version = ++refreshVersion.current;
@@ -139,12 +140,12 @@ export function Desk(): ReactElement {
   const standIn = boardId !== chosenBoard;
   useEffect(() => {
     writeStored(ACTIVE_BOARD_KEY, boardId);
-    const arrived = (router.get().boardId || DEFAULT_BOARD_ID) === boardId;
+    const arrived = (router.get().boardId || DEFAULT_BOARD_SLUG) === boardId;
     router.navigate({ boardId }, { replace: !routedRef.current || arrived || standIn });
     routedRef.current = true;
   }, [boardId, router, standIn]);
 
-  useEffect(() => router.subscribe((route) => setChosenBoard(route.boardId || DEFAULT_BOARD_ID)), [router]);
+  useEffect(() => router.subscribe((route) => setChosenBoard(route.boardId || DEFAULT_BOARD_SLUG)), [router]);
 
   // A docked sidebar would cover the board when it turns into a drawer.
   useEffect(() => {

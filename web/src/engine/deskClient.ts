@@ -1,15 +1,15 @@
+import { DEFAULT_BOARD_SLUG } from "../../../src/domain/identifiers";
 import { apiBase, hostSandboxOrigin, websocketUrl, type LiveTransport } from "../host";
 import type {
   Board,
-  Bounds,
   Card,
-  CardKind,
   ConnectionStatus,
   Edge,
   Frame,
   Mark,
-  Palette,
 } from "../types";
+import type { Bounds } from "../../../src/domain/geo";
+import type { CardKind, Palette } from "../../../src/domain/board-values";
 import { toSnapshots, type BoardSnapshot } from "./activity";
 import { FALLBACK_BOARD } from "./fallbackBoard";
 import type { RegionMark } from "./generate";
@@ -26,8 +26,6 @@ import {
   toMark,
   type DeskEvent,
 } from "./wireDecode";
-
-export const DEFAULT_BOARD_ID = "main";
 
 export interface SubmitFeedbackRequest {
   readonly markIds?: readonly string[];
@@ -62,15 +60,15 @@ export function sandboxOrigin(): string {
 
 /** `path` scoped to `board` with `?board=` (or `&board=`); board `main` keeps the bare path. */
 export function boardPath(path: string, board: string): string {
-  if (board === DEFAULT_BOARD_ID) return path;
+  if (board === DEFAULT_BOARD_SLUG) return path;
   const separator = path.includes("?") ? "&" : "?";
   return `${path}${separator}board=${encodeURIComponent(board)}`;
 }
 
 /** The board a card belongs to, read off the `?board=` the server puts on non-main card render URLs. */
 export function cardBoard(card: Pick<Card, "url">): string {
-  if (!card.url) return DEFAULT_BOARD_ID;
-  return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") || DEFAULT_BOARD_ID;
+  if (!card.url) return DEFAULT_BOARD_SLUG;
+  return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") || DEFAULT_BOARD_SLUG;
 }
 
 /** The signed `?rt=` render token the server placed on a card's render URL when `publicRead === "off"`, if any. */
@@ -141,11 +139,6 @@ export function cardPngUrl(card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): s
     cardBoard(card),
   );
   return `${apiBase()}${path}`;
-}
-
-/** Only a real commit SHA can be reverted to; the offline fallback numbers its revisions `1 … N`. */
-export function isCommitSha(sha: string): boolean {
-  return /^[0-9a-f]{7,64}$/.test(sha);
 }
 
 /** History arrives newest-first; the Deep Dive lists `v1 … vN` so the last pill is the latest revision. */
@@ -234,7 +227,7 @@ export class DeskClient {
   /** Every board route goes to `board`; assets stay shared across boards. */
   constructor(
     private readonly base = apiBase(),
-    readonly board = DEFAULT_BOARD_ID,
+    readonly board = DEFAULT_BOARD_SLUG,
   ) {}
 
   /** Live board, or the realistic fallback when the Desk daemon is unreachable (standalone dev). */

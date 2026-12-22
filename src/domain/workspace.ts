@@ -2,6 +2,7 @@ import { Option, Schema } from "effect";
 import type { Caller, DeskApiHandlers } from "./api.ts";
 import type { AssetContent, AssetUpload, AssetView } from "./assets.ts";
 import { Palette, type BoardSummary, type CardId, type CardKind, type InstanceId } from "./board.ts";
+import { DEFAULT_BOARD_SLUG, DEFAULT_PROJECT_SLUG } from "./identifiers.ts";
 import { decodeFeedCursor, encodeFeedCursor, type FeedCursor } from "./projection.ts";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -13,9 +14,8 @@ export type ProjectId = typeof ProjectId.Type;
 export const BoardId = Schema.String.pipe(Schema.check(Schema.isPattern(SLUG_RE)), Schema.brand("BoardId"));
 export type BoardId = typeof BoardId.Type;
 
-export const DEFAULT_PROJECT_ID: ProjectId = Schema.decodeSync(ProjectId)("default");
-/** The main board uses the workspace directory as its database key source, including for legacy imports. */
-export const DEFAULT_BOARD_ID: BoardId = Schema.decodeSync(BoardId)("main");
+export const DEFAULT_PROJECT_ID: ProjectId = Schema.decodeSync(ProjectId)(DEFAULT_PROJECT_SLUG);
+export const DEFAULT_BOARD_ID: BoardId = Schema.decodeSync(BoardId)(DEFAULT_BOARD_SLUG);
 
 export const parseProjectId = (raw: string): ProjectId | null =>
   Option.getOrNull(Schema.decodeUnknownOption(ProjectId)(raw));

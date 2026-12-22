@@ -1,4 +1,5 @@
-import type { ArrowStyle, Board, Bounds, CanvasFrame, InkShape, Point, RichTextRun, TextStyle } from "../types";
+import type { ArrowStyle, Board, CanvasFrame, InkShape, RichTextRun, TextStyle } from "../types";
+import type { Bounds, Point } from "../../../src/domain/geo";
 import { primitiveFrames, primitiveToInk } from "./agentCanvas";
 import type { Loose } from "./loose";
 import { boundsCenter, linePolyline, lineRouting, rotatePoint, shapeBounds, strokeStyleOf } from "./rigging";

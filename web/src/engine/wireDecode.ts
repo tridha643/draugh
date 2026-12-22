@@ -1,6 +1,21 @@
 import { parsePropView } from "./cardProps";
 import { DESK_EVENT_TYPES } from "../../../src/domain/eventTypes";
-import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../../src/domain/geo";
+import {
+  AGENT_COLOR,
+  BIND_TARGET_KINDS,
+  CARD_KINDS,
+  HEIGHT_MODES,
+  HEX_COLOR_RE,
+  LINE_ROUTINGS,
+  MARK_TARGET_KINDS,
+  PALETTES,
+  SNAP_ANCHORS,
+  type LineRouting,
+  type MarkTargetKind,
+  type Palette,
+  type SnapAnchor,
+} from "../../../src/domain/board-values";
+import { ARROWHEADS, FILL_STYLES, TEXT_ALIGNS, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES, type Bounds } from "../../../src/domain/geo";
 import { cappedStyles, isSafeMediaUrl, toRect } from "./bridge";
 import { isObj, type Loose } from "./loose";
 import { clampNoteSize, isTone, noteOffsetFromWire, noteSizeField, type NoteSize } from "./notes";
@@ -12,36 +27,27 @@ import type {
   ArrowBinding,
   ArrowStyle,
   Board,
-  Bounds,
   CanvasFrame,
   Card,
-  CardKind,
   Edge,
   FillStyle,
   Frame,
-  HeightMode,
   ImageContent,
   InkShape,
   LineRange,
-  LineRouting,
   Mark,
   MarkElement,
   MarkNoteData,
   MarkReply,
-  MarkStatus,
-  MarkTargetKind,
+  MarkDisplayStatus,
   MarkTargetRef,
-  Palette,
   RoughKind,
   RichTextRun,
   TextStyle,
   LineStyle,
   SectionAnchor,
-  SnapAnchor,
 } from "../types";
-import { BIND_TARGET_KINDS, PALETTES, SNAP_ANCHORS, TEXT_FONT_FAMILIES } from "../types";
-
-const AGENT_COBALT = "#2f3cff";
+import { TEXT_FONT_FAMILIES } from "../types";
 
 export interface DeskEvent {
   readonly seq: number;
@@ -79,26 +85,8 @@ export const STREAM_EVENT_TYPES = [
   "board.palette",
 ];
 
-const CARD_KINDS: readonly CardKind[] = [
-  "html",
-  "md",
-  "diff",
-  "shader",
-  "x-post",
-  "image",
-  "code",
-  "terminal",
-  "json",
-  "trace",
-];
-const MARK_STATUSES: readonly MarkStatus[] = ["open", "seen", "working", "addressed", "resolved"];
-const ACK_PRECEDENCE: readonly MarkStatus[] = ["seen", "working", "addressed"];
-const HEIGHT_MODES: readonly HeightMode[] = ["auto", "fixed"];
-const TARGET_KINDS: readonly MarkTargetKind[] = ["card", "shape", "frame", "edge", "primitive"];
-const ROUTINGS: readonly LineRouting[] = ["straight", "curved", "elbow"];
-
-const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-
+const DISPLAY_STATUSES: readonly MarkDisplayStatus[] = ["open", "seen", "working", "addressed", "resolved"];
+const ACK_PRECEDENCE: readonly MarkDisplayStatus[] = ["seen", "working", "addressed"];
 export function isPalette(value: unknown): value is Palette {
   return PALETTES.includes(value as Palette);
 }
@@ -262,7 +250,7 @@ export function toPrimitive(value: unknown): AgentPrimitive | null {
   if (!isObj(value) || typeof value.id !== "string") return null;
   if (!PRIMITIVE_KINDS.includes(value.kind as AgentPrimitiveKind)) return null;
   const color =
-    typeof value.color === "string" && HEX_COLOR.test(value.color) ? value.color : AGENT_COBALT;
+    typeof value.color === "string" && HEX_COLOR_RE.test(value.color) ? value.color : AGENT_COLOR;
   return {
     id: value.id,
     kind: value.kind as AgentPrimitiveKind,
@@ -273,7 +261,7 @@ export function toPrimitive(value: unknown): AgentPrimitive | null {
     color,
     ...(typeof value.text === "string" ? { text: value.text } : {}),
     ...strokeStyleField(value.strokeStyle),
-    ...(ROUTINGS.includes(value.routing as LineRouting)
+    ...(LINE_ROUTINGS.includes(value.routing as LineRouting)
       ? { routing: value.routing as LineRouting }
       : {}),
     ...(FILL_STYLES.includes(value.fillStyle as FillStyle)
@@ -398,7 +386,7 @@ function textStyle(value: Loose): TextStyle {
     ...(align && { align }),
     ...(verticalAlign && { verticalAlign }),
     ...(typeof value.autoSize === "boolean" ? { autoSize: value.autoSize } : {}),
-    ...(typeof value.labelColor === "string" && HEX_COLOR.test(value.labelColor) ? { labelColor: value.labelColor } : {}),
+    ...(typeof value.labelColor === "string" && HEX_COLOR_RE.test(value.labelColor) ? { labelColor: value.labelColor } : {}),
     ...(Array.isArray(value.richText) && value.richText.every(isRun) ? { richText: value.richText } : {}),
   };
 }
@@ -484,8 +472,8 @@ function toElement(value: unknown): MarkElement | undefined {
 }
 
 /** An open mark shows its furthest agent ack (`seenBy`): addressed > working > seen > open. */
-function displayedStatus(value: Loose): MarkStatus {
-  const status = pickFrom(value.status, MARK_STATUSES, "open");
+function displayedStatus(value: Loose): MarkDisplayStatus {
+  const status = pickFrom(value.status, DISPLAY_STATUSES, "open");
   if (status !== "open" || !isObj(value.seenBy)) return status;
   const acknowledgements = Object.values(value.seenBy);
   return ACK_PRECEDENCE.findLast((candidate) => acknowledgements.includes(candidate)) ?? "open";
@@ -495,7 +483,7 @@ function displayedStatus(value: Loose): MarkStatus {
 function toTargetRef(raw: unknown, cardId: string | null): MarkTargetRef | null {
   if (
     isObj(raw) &&
-    TARGET_KINDS.includes(raw.kind as MarkTargetKind) &&
+    MARK_TARGET_KINDS.includes(raw.kind as MarkTargetKind) &&
     typeof raw.id === "string" &&
     raw.id
   ) {
@@ -600,7 +588,7 @@ function roughExtras(value: Loose) {
   return {
     ...(fillStyle ? { fillStyle } : {}),
     ...(isPoint(value.curve) ? { curve: { x: value.curve.x, y: value.curve.y } } : {}),
-    ...(ROUTINGS.includes(value.routing as LineRouting)
+    ...(LINE_ROUTINGS.includes(value.routing as LineRouting)
       ? { routing: value.routing as LineRouting }
       : {}),
     ...strokeStyleField(value.strokeStyle),
@@ -640,10 +628,10 @@ function edgeLook(
     ...(STROKE_STYLES.includes(rawEdge.style as ArrowStyle)
       ? { style: rawEdge.style as ArrowStyle }
       : {}),
-    ...(ROUTINGS.includes(rawEdge.routing as LineRouting)
+    ...(LINE_ROUTINGS.includes(rawEdge.routing as LineRouting)
       ? { routing: rawEdge.routing as LineRouting }
       : {}),
-    ...(typeof rawEdge.color === "string" && HEX_COLOR.test(rawEdge.color)
+    ...(typeof rawEdge.color === "string" && HEX_COLOR_RE.test(rawEdge.color)
       ? { color: rawEdge.color }
       : {}),
     ...(rawBend && isFiniteNumber(rawBend.dx) && isFiniteNumber(rawBend.dy)

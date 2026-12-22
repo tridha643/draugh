@@ -1,7 +1,9 @@
 /** Deep Dive's revision history: picking a version, comparing one with the latest, and offering a revert. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
-import { isCommitSha, sandboxUrl, type DeskClient, type Revision } from "../engine/deskClient";
-import type { Card, Palette } from "../types";
+import { sandboxUrl, type DeskClient, type Revision } from "../engine/deskClient";
+import { isCommitSha } from "../../../src/domain/identifiers";
+import type { Card } from "../types";
+import type { Palette } from "../../../src/domain/board-values";
 import { Icon } from "./icons";
 
 /** Revisions oldest → newest (`v1 … vN`), keyed by `card.id:card.rev` so switching cards never flashes stale pills. */

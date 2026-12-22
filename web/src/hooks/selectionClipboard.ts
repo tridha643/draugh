@@ -1,4 +1,5 @@
-import { cardRawUrl, DEFAULT_BOARD_ID } from "../engine/deskClient";
+import { cardRawUrl } from "../engine/deskClient";
+import { DEFAULT_BOARD_SLUG } from "../../../src/domain/identifiers";
 import { apiBase } from "../host";
 import { frameContents } from "../engine/interaction";
 import { selectionBounds, translateShape } from "../engine/rigging";
@@ -23,7 +24,7 @@ export function captureSelection(
   board: Board,
   { selection, inkSelection, selectedFrame }: SelectionController["selectionRef"]["current"],
   online: boolean,
-  boardId = DEFAULT_BOARD_ID,
+  boardId = DEFAULT_BOARD_SLUG,
 ) {
   const frameIds = selectedFrame ? frameDescendants(board.frames, selectedFrame) : new Set<string>();
   const frames = board.frames.filter((frame) => frameIds.has(frame.id));
