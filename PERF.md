@@ -1,6 +1,6 @@
 # Draugh API Performance Report (`PERF.md`)
 
-Optimization log for Draugh's HTTP API (`src/adapters/http/server.ts`) and isolated sandbox server (`src/adapters/http/sandbox.ts`), running on Node `v26.15.1`, Effect `4.0.0-rc.112`, `postgres` `3.4.7`, and PostgreSQL 18 + Kyber (`ghcr.io/reylosql/kyber:18`).
+Optimization log for Draugh's HTTP API (`src/adapters/http/route-table.ts`) and isolated sandbox server (`src/adapters/http/sandbox.ts`), running on Node `v26.15.1`, Effect `4.0.0-rc.112`, `postgres` `3.4.7`, and PostgreSQL 18 + Kyber (`ghcr.io/reylosql/kyber:18`).
 
 All measurements use a production web bundle (`pnpm web:build`), a temporary isolated Kyber Postgres instance (never live `.board/` data), realistic seeded data (3 projects, 8 active boards + 1 settled board, 128 cards across 7 card kinds with multi-revision history, 128 marks with strokes/shapes/replies/resolutions, 160 canvas shapes, 32 frames, 48 agent primitives, and 800 trace steps), and k6 `constant-arrival-rate` at **3,500 req/s for 15s** (52,500 measured requests per run after a 3s warmup at 1,000 req/s) rotating across all boards, cards, palettes, query filters, and two distinct bearer identities (`agent-rw@perf` and `agent-ro@perf`).
 
@@ -59,19 +59,19 @@ Two consecutive runs on unmodified code established the baseline and run-to-run 
    - **Predicted**: `/s/:id` p99 `-45%` to `-55%`, overall p99 `17.90 ms -> 10–13 ms`.
    - **Actual**: Overall p99 `17.90 ms -> 13.77 ms` (**-23.1%**), `/s/:id` p99 `21.87 ms -> 17.86 ms` (**-18.3%**), `/v1/workspace` p99 `26.26 ms -> 18.98 ms` (**-27.7%**). CPU profile confirmed `renderDiffCard` and `renderCodeCard` dropped from `5.2% -> 0%` of server CPU.
 
-2. **Iteration 3 — Hash-gated `readTrace` + WeakMap-memoized `TraceView` & pre-serialized `Buffer`** (`src/adapters/kyber/store.ts`, `src/domain/trace.ts`, `src/adapters/http/server.ts`)
+2. **Iteration 3 — Hash-gated `readTrace` + WeakMap-memoized `TraceView` & pre-serialized `Buffer`** (`src/adapters/kyber/store.ts`, `src/domain/trace.ts`, `src/adapters/http/routes/trace.ts`)
    - **Trace finding**: Every `GET /v1/trace` fetched the entire ~25 KB `trace` JSON column from Postgres and ran `parseTraceContent` / `coerceTraceStep` over 100 steps (`5.9%` of total server CPU).
    - **Fix**: Query `select md5(trace) as hash, case when md5(trace) is distinct from $priorHash then trace end as trace` to skip wire transfer and parsing when unchanged; memoize `traceView` in a `WeakMap<ReadonlyArray<TraceStep>, Map<number, TraceView>>` and pre-serialize to UTF-8 `Buffer` via `sendJsonRaw`.
    - **Predicted**: `/v1/trace` p50 `0.71 ms -> ~0.40 ms`, ~6–10% server CPU drop.
    - **Actual**: `parseTraceContent` dropped from `5.9% -> 0%` of server CPU in the V8 profile, and `/v1/trace` p50 dropped from `0.71 ms -> 0.55 ms` (and to `0.38–0.40 ms` once PG contention lifted).
 
-3. **Iteration 4 — Head-keyed LRU cache for `GET /v1/cards/:id/history`** (`src/adapters/http/server.ts`)
+3. **Iteration 4 — Head-keyed LRU cache for `GET /v1/cards/:id/history`** (`src/adapters/http/routes/cards.ts`)
    - **Trace finding**: Every `GET /v1/cards/:id/history` ran two sequential Postgres queries (`snapshot()` then `SELECT ... FROM draugh_history`) + `JSON.stringify` (`3,217` `draugh_history` index scans per run).
    - **Fix**: Added `cardHistory` LRU (`256` entries / `4 MiB`) keyed by `(boardId, cardId, head, limit)`, returning pre-serialized JSON `Buffer` via `sendJsonRaw` without changing headers or status codes.
    - **Predicted**: `card_history` p50 drops ~40% to match `board_history`; `pgHistoryIdxScans` drops ~99%.
    - **Actual**: `pgHistoryIdxScans` plunged `3,217 -> 56` (**-98.3%**), and `card_history` latency dropped to match `board_history` (`0.33 ms` vs `0.33 ms` p50, `8.25 ms` vs `8.09 ms` p99).
 
-4. **Iteration 5 — Single-round-trip `boardVersions` freshness probe + memoized `WorkspaceView` / `FeedView` `Buffer`s** (`src/ports/workspace.ts`, `src/adapters/kyber/workspace.ts`, `src/control/workspace.ts`, `src/adapters/http/server.ts`)
+4. **Iteration 5 — Single-round-trip `boardVersions` freshness probe + memoized `WorkspaceView` / `FeedView` `Buffer`s** (`src/ports/workspace.ts`, `src/adapters/kyber/workspace.ts`, `src/control/workspace.ts`, `src/adapters/http/routes/workspace.ts`)
    - **Trace finding**: `GET /v1/workspace` and `GET /v1/feed` each fired 8 separate Postgres `snapshot()` queries in parallel (accounting for 56% of all DB transactions across the entire server) and recomputed `boardSummaryView` / `recentFeed` + `JSON.stringify` every request.
    - **Fix**: Added an optional `boardVersions(ids)` probe (`select board, seq, head from draugh_boards where board = any($keys)`) to validate all warm boards in 1 Postgres round trip (reloading only boards whose `(seq, head)` moved), memoized `WorkspaceView` and `FeedView` by `(registry, boardStates[])` object identity, and pre-serialized responses via `WeakMap` `Buffer`s.
    - **Predicted**: ~50% fewer total Postgres queries, `/v1/workspace` p50 `-70%`, `/v1/feed` p50 `-60%`, overall p99 `-35%` to `-50%`.
@@ -83,7 +83,7 @@ Two consecutive runs on unmodified code established the baseline and run-to-run 
    - **Predicted**: `/s/:id` p99 `-20%` to `-30%`, overall p99 `-11%` to `-20%`.
    - **Actual**: `/s/:id` p99 dropped `9.32 ms -> 6.17 ms` (**-33.8%**), overall p99 dropped `6.53 ms -> 4.78 ms` (**-26.8%**), server CPU dropped `14,230 ms -> 13,160 ms`, and dropped iterations hit **`0`**.
 
-6. **Iteration 8 — WeakMap-memoized projections & pre-serialized `Buffer`s for `/v1/marks`, `/v1/annotations`, and `/v1/cards/:id/markdown`** (`src/domain/views.ts`, `src/control/marks.ts`, `src/adapters/http/server.ts`)
+6. **Iteration 8 — WeakMap-memoized projections & pre-serialized `Buffer`s for `/v1/marks`, `/v1/annotations`, and `/v1/cards/:id/markdown`** (`src/domain/views.ts`, `src/control/marks.ts`, `src/adapters/http/routes/marks.ts`, `src/adapters/http/routes/canvas.ts`, `src/adapters/http/routes/cards.ts`)
    - **Trace finding**: `sendJson` + `writeUtf8String` + `byteLengthUtf8` + GC accounted for ~11%+ of active CPU, led by `listMarks` (3.8%) and `annotations` (2.6%) rebuilding views and re-stringifying JSON on every request.
    - **Fix**: Memoized `listMarks` pages and `annotationsView` projections per immutable `BoardState` (bounded to 32 filter keys per state, automatically GC'd when `BoardState` changes) and cached UTF-8 `Buffer`s for marks, annotations, and card markdown.
    - **Predicted**: ~8–10% server CPU reduction, overall p99 `4.78 ms -> 3.8–4.3 ms`.
@@ -123,7 +123,7 @@ Approved after the initial pass, implemented with zero changes to default respon
 - **`draugh_boards.trace_hash`** (idempotent `ADD COLUMN IF NOT EXISTS` + backfill + `NOT NULL DEFAULT md5('[]')`): `readTrace` compares the indexed/inline `trace_hash` column instead of running `md5(trace)` (eliminating TOAST detoasting on unchanged trace reads), cutting server CPU further to **`12,355 ms`** (`-27.2%` vs baseline) and Postgres commits to **`49,317`** (`-60.0%`) at 3,500 req/s (`p50 = 0.38 ms`, `p95 = 2.69 ms`, `p99 = 9.09 ms`, `0.00%` errors, 140/140 contract cases idle & under load).
 - **Covering indexes on `draugh_history`**: `draugh_activity_cover(board, ordinal desc) INCLUDE (sha, author, message, at) WHERE author IS NOT NULL` and `draugh_revisions_cover(board, card, kind, ordinal desc) INCLUDE (sha, rev, version, author, message, at) WHERE card IS NOT NULL AND author IS NOT NULL` turn cold `boardHistory` and `cardHistory` reads into Index-Only Scans without touching wide `state` heap pages.
 
-### 2. Opt-In API Enhancements (`src/domain/projection.ts`, `src/adapters/http/server.ts`, `sandbox.ts`, `sandbox-assets.ts`)
+### 2. Opt-In API Enhancements (`src/domain/projection.ts`, `src/adapters/http/request-params.ts`, `sandbox.ts`, `sandbox-assets.ts`)
 - **Batch card fetches**: `GET /v1/cards?ids=a,b,c` fetches up to 50 cards in a single board snapshot, preserving deduplicated order and returning `{ items, missing }` (supports `?raw=1`, `?fields=`, NDJSON, and `publicRead: "board"`).
 - **Opt-in field projection (`?fields=...`)**: supported on `/v1/board`, `/v1/cards/:id`, `/v1/cards`, `/v1/workspace`, `/v1/feed`, `/v1/marks`, and `/v1/trace`; validated against compile-time checked wire field sets (`400` on unknown/empty fields). Omitted `?fields=` runs the unmodified cached `Buffer` path.
 - **Opt-in keyset pagination (`?cursor=...`)**: supported on `/v1/feed`, `/v1/marks`, and `/v1/trace` (`?cursor=` starts cursor mode, returning `nextCursor: string | null`; default responses without `cursor` omit `nextCursor` and keep existing page sizes unchanged).

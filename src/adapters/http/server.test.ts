@@ -38,15 +38,10 @@ import { kitSummaries } from "./surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
-import {
-  createAgentConnections,
-  createDeskHttpServer,
-  formatSseFrame,
-  formatWsFrame,
-  pumpEvents,
-  type DeskHttpServer,
-  type DeskHttpServerOptions,
-} from "./server.ts";
+import { createAgentConnections } from "./held-connections.ts";
+import { formatSseFrame, formatWsFrame, pumpEvents } from "./live-events.ts";
+import type { DeskHttpServerOptions } from "./request-context.ts";
+import { createDeskHttpServer, type DeskHttpServer } from "./server.ts";
 
 const SANDBOX_ORIGIN = "http://127.0.0.1:4243";
 const LOOPBACK_HUMAN = new Map([["127.0.0.1", iid("tri@mac")]]);
