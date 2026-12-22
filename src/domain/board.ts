@@ -20,17 +20,14 @@ import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 export const CardKind = Schema.Literals(CARD_KINDS);
 export type CardKind = typeof CardKind.Type;
 
-/** Opt-in Sideshow HTML component kits (`issues`, `slides`); ignored for non-HTML cards. */
 export const HTML_KITS = ["issues", "slides"] as const;
 const HtmlKit = Schema.Literals(HTML_KITS);
 export type HtmlKit = typeof HtmlKit.Type;
 export const HtmlKits = Schema.Array(HtmlKit);
 
-/** A write without a title keeps the card's current one; a new card is named after its id. */
 export const resolveCardTitle = (id: CardId, title: string | undefined, current: string | undefined): string =>
   title ?? current ?? id;
 
-/** Resolves effective HTML kits on a write: deduplicated for HTML, preserved when omitted, cleared when empty or non-HTML. */
 export const resolveCardKits = (
   kind: CardKind,
   next: ReadonlyArray<HtmlKit> | undefined,
@@ -42,29 +39,21 @@ export const resolveCardKits = (
   return [...new Set(chosen)];
 };
 
-/** `unified` (default) interleaves removals and additions; `split` shows before and after side by side. */
 export const DIFF_LAYOUTS = ["unified", "split"] as const;
 export type DiffLayout = (typeof DIFF_LAYOUTS)[number];
 
 const LANGUAGE_RE = /^[a-z0-9][a-z0-9+#._-]{0,39}$/i;
 const metaFields = {
-  /** `code`: `@pierre/highlights` language id (`ts`, `python`, ...); inferred from `filename` when absent. */
   language: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isPattern(LANGUAGE_RE)))),
-  /** `code`: path shown in the header, e.g. `src/app.ts`. */
   filename: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 240)))),
-  /** `code`: 1-based number of the first line, so an excerpt keeps its source line numbers; absent means 1. */
   lineStart: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 })))),
-  /** `terminal`: render width hint in columns. */
   cols: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 20, maximum: 400 })))),
-  /** `diff`: `unified` (default) or `split`. */
   diffLayout: Schema.optionalKey(Schema.Literals(DIFF_LAYOUTS)),
 };
 
-/** Per-kind render hints (`code`: language, filename, lineStart; `terminal`: cols; `diff`: diffLayout). */
 export const CardMeta = Schema.Struct(metaFields);
 export type CardMeta = typeof CardMeta.Type;
 
-/** Decoding through a kind's struct keeps only that kind's fields. */
 const META_BY_KIND: ReadonlyMap<CardKind, (meta: CardMeta) => CardMeta> = new Map<
   CardKind,
   (meta: CardMeta) => CardMeta
@@ -79,7 +68,6 @@ const META_BY_KIND: ReadonlyMap<CardKind, (meta: CardMeta) => CardMeta> = new Ma
   ["diff", Schema.decodeUnknownSync(Schema.Struct({ diffLayout: metaFields.diffLayout }))],
 ]);
 
-/** Effective render hints on a write: the kind's fields only, preserved when omitted, cleared when empty. */
 export const resolveCardMeta = (
   kind: CardKind,
   next: CardMeta | undefined,
@@ -98,7 +86,6 @@ export const SCOPES = [...AGENT_SCOPES, "ingest", "webhooks"] as const;
 export const Scope = Schema.Literals(SCOPES);
 export type Scope = typeof Scope.Type;
 
-/** Only humans move a mark from `open` to `resolved`. */
 export const MARK_STATUSES = ["open", "resolved"] as const;
 const MarkStatus = Schema.Literals(MARK_STATUSES);
 export type MarkStatus = typeof MarkStatus.Type;
@@ -106,12 +93,10 @@ export type MarkStatus = typeof MarkStatus.Type;
 export const MarkTone = Schema.Literals(MARK_TONES);
 export type MarkTone = typeof MarkTone.Type;
 
-/** Who wrote a mark: the human's red pen, or an agent's cobalt sticky note. Absent on older marks means `human`. */
 const AUTHOR_KINDS = ["human", "agent"] as const;
 export const AuthorKind = Schema.Literals(AUTHOR_KINDS);
 export type AuthorKind = typeof AuthorKind.Type;
 
-/** Agent `seen_by` acknowledgements; agents never resolve human marks. */
 export const ACK_STATUSES = ["seen", "working", "addressed"] as const;
 export const AckStatus = Schema.Literals(ACK_STATUSES);
 export type AckStatus = typeof AckStatus.Type;
@@ -122,15 +107,12 @@ const INSTANCE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,31}@[a-z0-9][a-z0-9._-]{0,63}$/;
 const TWEET_ID_RE = /^\d{1,25}$/;
 const BASE_VERSION_RE = /^sha256:[0-9a-f]{64}$/;
 
-/** Board-local identifier for a card. */
 export const CardId = Schema.String.pipe(Schema.check(Schema.isPattern(CARD_ID_RE)), Schema.brand("CardId"));
 export type CardId = typeof CardId.Type;
 
-/** Human mark handle, rendered as `#m1` in margin notes. */
 export const MarkId = Schema.String.pipe(Schema.check(Schema.isPattern(MARK_ID_RE)), Schema.brand("MarkId"));
 export type MarkId = typeof MarkId.Type;
 
-/** Caller identity `name@label`, e.g. `tri@mac` or `codex@vps-1`. */
 export const InstanceId = Schema.String.pipe(
   Schema.check(Schema.isPattern(INSTANCE_ID_RE)),
   Schema.brand("InstanceId"),
@@ -140,14 +122,12 @@ export type InstanceId = typeof InstanceId.Type;
 export const TweetId = Schema.String.pipe(Schema.check(Schema.isPattern(TWEET_ID_RE)), Schema.brand("TweetId"));
 export type TweetId = typeof TweetId.Type;
 
-/** Content hash used as the card `If-Match` precondition: `sha256:<hex>`. */
 export const BaseVersion = Schema.String.pipe(
   Schema.check(Schema.isPattern(BASE_VERSION_RE)),
   Schema.brand("BaseVersion"),
 );
 export type BaseVersion = typeof BaseVersion.Type;
 
-/** Monotonic board event counter. */
 export const Seq = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
 
 const Extent = Schema.Finite.pipe(Schema.check(Schema.isGreaterThan(0)));
@@ -168,11 +148,6 @@ export const EDGE_STYLES = STROKE_STYLES;
 
 export const HexColor = Schema.String.pipe(Schema.check(Schema.isPattern(HEX_COLOR_RE)));
 
-/**
- * Lineage connector drawn under cards from `from` to `to`. Absent `style` is `smooth`, absent `routing` is
- * `curved`. `bend` offsets the curve's midpoint from the straight midpoint of its two card anchors, so a
- * bent edge keeps its shape while either card moves.
- */
 export const Edge = Schema.Struct({
   from: CardId,
   to: CardId,
@@ -185,7 +160,6 @@ export type Edge = typeof Edge.Type;
 
 const EDGE_LOOK_KEYS = ["style", "routing", "color", "bend"] as const;
 
-/** An edge as a caller sends it: `bend: null` clears a manual bend back to the auto shape; an absent `bend` keeps it. */
 export type EdgeChange = Omit<Edge, "bend"> & { readonly bend?: Edge["bend"] | null };
 
 const withoutNullBend = ({ bend, ...rest }: EdgeChange): Edge =>
@@ -196,10 +170,6 @@ const sameEndpoints = (a: Pick<Edge, "from" | "to">, b: Pick<Edge, "from" | "to"
 const sameLook = (a: Edge, b: Edge): boolean =>
   EDGE_LOOK_KEYS.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 
-/**
- * Edge list after connecting or disconnecting `edge`, or `null` when nothing changes. Connecting an edge that
- * already exists merges only the look fields `edge` sets, so a bare re-connect never wipes a human's styling.
- */
 export const toggledEdges = (
   edges: ReadonlyArray<Edge>,
   edge: EdgeChange,
@@ -212,10 +182,6 @@ export const toggledEdges = (
   return sameLook(current, merged) ? null : edges.map((e) => (e === current ? merged : e));
 };
 
-/**
- * Edge list after a write or place of card `id` that sends `next`: `id`'s inbound edges become `next`, and an
- * edge whose endpoints are already listed replaces that entry instead of duplicating it. `undefined` keeps `edges`.
- */
 export const replaceIncomingEdges = (
   edges: ReadonlyArray<Edge>,
   id: CardId,
@@ -281,11 +247,6 @@ const checkTreeEdge = (parents: Map<CardId, CardId[]>, edge: Pick<Edge, "from" |
   return null;
 };
 
-/**
- * Checks that adding `added` onto `base` keeps lineage edges a forest (tree per component):
- * no self-loops, at most one parent per card, and no cycles or backlinks.
- * Restyling an already-present `from -> to` edge is always permitted.
- */
 export const validateTreeEdgeAdditions = (
   base: ReadonlyArray<Pick<Edge, "from" | "to">>,
   added: ReadonlyArray<Pick<Edge, "from" | "to">>,
@@ -301,7 +262,6 @@ export const validateTreeEdgeAdditions = (
 
 export const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 
-/** Manually resized sticky-note box; absent means the note keeps its default width and grows with its text. */
 export const NoteSize = Schema.Struct({
   w: Schema.Finite.pipe(Schema.check(Schema.isBetween(NOTE_SIZE_BOUNDS.w))),
   h: Schema.Finite.pipe(Schema.check(Schema.isBetween(NOTE_SIZE_BOUNDS.h))),
@@ -314,10 +274,8 @@ const StrokePoint = Schema.Struct({
   pressure: Schema.Finite.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
 });
 
-/** `perfect-freehand` crimson brush stroke in world coordinates. */
 export const InkStroke = Schema.Struct({ id: Schema.String, points: Schema.Array(StrokePoint), size: Extent });
 
-/** `roughjs` sketch shape; the stored `seed` keeps re-renders identical. */
 export const RoughShape = Schema.Struct({
   id: Schema.String,
   shape: Schema.Literals(["rect", "ellipse", "line", "arrow"]),
@@ -331,10 +289,8 @@ export const RoughShape = Schema.Struct({
 
 const cappedText = (max: number) => Schema.String.pipe(Schema.check(Schema.isMaxLength(max)));
 
-/** Most computed-style entries a picked element carries. */
 const MAX_ELEMENT_STYLES = 24;
 
-/** Card revision and visible props at pick time, including an unapplied preview. */
 export const PickedView = Schema.Struct({
   rev: Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0))),
   props: Schema.Record(cappedText(40), Schema.Union([Schema.Boolean, Schema.Finite, cappedText(80)])).pipe(
@@ -342,10 +298,6 @@ export const PickedView = Schema.Struct({
   ),
 });
 
-/**
- * DOM element picked inside a live `/s/:id` card with the inspect tool. `styles` holds a few of its live
- * computed CSS properties (`fontFamily`, `padding`, `color`, ...) and `rect` its box in the card's CSS px.
- */
 export const MarkElement = Schema.Struct({
   selector: cappedText(240),
   tag: cappedText(40),
@@ -361,18 +313,12 @@ export const MarkElement = Schema.Struct({
 export const MarkTargetKind = Schema.Literals(MARK_TARGET_KINDS);
 export type MarkTargetKind = typeof MarkTargetKind.Type;
 
-/** Canvas object a sticky note pins to; an `edge` id is `<from>-><to>`. */
 export const MarkTargetRef = Schema.Struct({
   kind: MarkTargetKind,
   id: Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 140))),
 });
 export type MarkTargetRef = typeof MarkTargetRef.Type;
 
-/**
- * World-space bounding box of a mark, optionally attached to one canvas object and one picked element.
- * `ref` names the object (absent on older marks, which pin to `cardId` alone); `cardId` is set only for
- * `card` refs, and the box is the object's bounds at write time.
- */
 export const MarkTarget = Schema.Struct({
   cardId: Schema.NullOr(CardId),
   x: Schema.Finite,
@@ -394,16 +340,13 @@ const MarkReply = Schema.Struct({
 
 const LineNumber = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)));
 
-/** 1-based inclusive source lines a code or diff review mark points at, shown as `L12–L24`. */
 export const LineRange = Schema.Struct({ start: LineNumber, end: LineNumber });
 export type LineRange = typeof LineRange.Type;
 
 export const MarkRecord = Schema.Struct({
   id: MarkId,
-  /** The create request's key, so a retry finds this mark. */
   idempotencyKey: Schema.optionalKey(Schema.String),
   seq: Seq,
-  /** The `seq` of the last human change, set once a reply or a deleted target moves `seq` past it. */
   feedbackSeq: Schema.optionalKey(Seq),
   author: InstanceId,
   authorKind: Schema.optionalKey(AuthorKind),
@@ -412,7 +355,6 @@ export const MarkRecord = Schema.Struct({
   tone: Schema.optionalKey(MarkTone),
   noteSize: Schema.optionalKey(NoteSize),
   target: MarkTarget,
-  /** The target card's `rev` when the mark was saved or re-pinned; absent off cards and on older marks. */
   cardRev: Schema.optionalKey(Schema.Int),
   lineRange: Schema.optionalKey(LineRange),
   anchor: Point,
@@ -425,7 +367,6 @@ export const MarkRecord = Schema.Struct({
 });
 export type MarkRecord = typeof MarkRecord.Type;
 
-/** What delivery cursors compare, so only a human's change delivers a mark again. */
 export const markFeedbackSeq = (mark: Pick<MarkRecord, "seq" | "feedbackSeq">): number => mark.feedbackSeq ?? mark.seq;
 
 export const markAuthorKind = (mark: Pick<MarkRecord, "authorKind">): AuthorKind => mark.authorKind ?? "human";
@@ -446,7 +387,6 @@ export const CardRecord = Schema.Struct({
 });
 export type CardRecord = typeof CardRecord.Type;
 
-/** Canvas text typefaces; absent means `excalidraw` (the hand-drawn Excalifont). */
 const OptionalFlag = Schema.optionalKey(Schema.Boolean);
 const RichTextRun = Schema.Struct({
   text: cappedText(8000),
@@ -472,14 +412,9 @@ export const LineStyleFields = {
 };
 
 const HUMAN_COLORS: ReadonlySet<string> = new Set(["#f43f5e", "#d62839"]);
-/** Requested color, or agent cobalt when absent or when it would impersonate the human's crimson pen. */
 export const agentColorOf = (color: string | undefined): string =>
   color === undefined || HUMAN_COLORS.has(color.toLowerCase()) ? AGENT_COLOR : color.toLowerCase();
 
-/**
- * Structured agent canvas primitive in world units. Boxes span `x, y, w, h`; lines and arrows run
- * from `(x, y)` to `(x + w, y + h)`; `text` labels the primitive.
- */
 export const AgentPrimitive = Schema.Struct({
   id: Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/i))),
   kind: Schema.Literals(PRIMITIVE_KINDS),
@@ -500,11 +435,6 @@ export type AgentPrimitive = typeof AgentPrimitive.Type;
 
 export const ShapeId = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, 128)));
 
-/**
- * DOM section inside a card's sandboxed document that a canvas shape is anchored to.
- * `offsetX`/`offsetY` place the shape's bounds top-left relative to the element's top-left;
- * `fallbackDocX`/`fallbackDocY` preserve document-space position if the element is removed.
- */
 export const SectionAnchor = Schema.Struct({
   selector: cappedText(240),
   textSnippet: Schema.optionalKey(cappedText(160)),
@@ -512,14 +442,9 @@ export const SectionAnchor = Schema.Struct({
   offsetY: Schema.Finite,
   fallbackDocX: Schema.Finite,
   fallbackDocY: Schema.Finite,
-  /**
-   * Set on an anchor whose element has not been measured yet: the browser sizes the closed shape to the
-   * element's live rect grown by this many units on each side, stores the measured offsets, and drops the key.
-   */
   fitPadding: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 200 })))),
 });
 
-/** Fields every human canvas shape shares (`web/src/types.ts` `InkBase`). */
 const Membership = {
   groupId: Schema.optionalKey(ShapeId),
   parentId: Schema.optionalKey(ShapeId),
@@ -538,7 +463,6 @@ export const CanvasShapeBase = {
   opacity: Schema.optionalKey(Schema.Finite),
 };
 
-/** Freehand pen stroke: `[x, y, pressure]` world points. */
 export const CanvasStroke = Schema.Struct({
   ...CanvasShapeBase,
   kind: Schema.Literal("stroke"),
@@ -547,7 +471,6 @@ export const CanvasStroke = Schema.Struct({
   size: Schema.Finite,
 });
 
-/** Line / arrow endpoint glued to one of the eight perimeter ports of a card, frame, or closed shape. */
 export const ArrowBinding = Schema.Struct({
   targetKind: Schema.Literals(BIND_TARGET_KINDS),
   targetId: ShapeId,
@@ -555,7 +478,6 @@ export const ArrowBinding = Schema.Struct({
 });
 export type ArrowBinding = typeof ArrowBinding.Type;
 
-/** Closed shape or connector spanning `(x1, y1)` to `(x2, y2)`. Only connectors use `curve` and `routing`. */
 export const CanvasRough = Schema.Struct({
   ...CanvasShapeBase,
   ...TextStyleFields,
@@ -585,11 +507,9 @@ export const CanvasText = Schema.Struct({
   ...TextStyleFields,
 });
 
-/** Human canvas shape drawn in the web UI; stored in the board state so it survives reloads. */
 export const CanvasShape = Schema.Union([CanvasStroke, CanvasRough, CanvasText]);
 export type CanvasShape = typeof CanvasShape.Type;
 
-/** Human-named architectural grouping frame drawn under cards and ink. */
 export const CanvasFrame = Schema.Struct({
   ...Membership,
   clip: OptionalFlag,
@@ -615,10 +535,8 @@ export const BoardState = Schema.Struct({
 });
 export type BoardState = typeof BoardState.Type;
 
-/** Card metadata stored in the board row without its `draugh_bodies` content. */
 type CardSummary = Omit<CardRecord, "content">;
 
-/** Board state without card bodies: everything needed for lists, marks, annotations, workspace, and feed views. */
 export interface BoardSummary extends Omit<BoardState, "cards"> {
   readonly cards: ReadonlyArray<CardSummary>;
 }
@@ -637,7 +555,6 @@ const parseTweetId = (raw: string): TweetId | null => Option.getOrNull(Schema.de
 export const baseVersionOf = (content: string): BaseVersion =>
   Schema.decodeSync(BaseVersion)(`sha256:${createHash("sha256").update(content).digest("hex")}`);
 
-/** Allowlisted HTTPS hosts for X-post ingestion and browser capture. */
 const ALLOWED_X_HOSTS: ReadonlySet<string> = new Set([
   "x.com",
   "twitter.com",
@@ -655,7 +572,6 @@ const parseAllowedXUrl = (raw: string): URL | null => {
   return ALLOWED_X_HOSTS.has(url.hostname.toLowerCase()) ? url : null;
 };
 
-/** True only for `https:` URLs on an allowlisted X/Twitter host with no userinfo or custom port. */
 export const isAllowedXUrl = (raw: string): boolean => parseAllowedXUrl(raw) !== null;
 
 const TWEET_STATUS_PATH_RE = /^\/([A-Za-z0-9_]{1,64})\/status\/(\d+)(?:\/.*)?$/i;
@@ -666,7 +582,6 @@ export interface TweetRef {
   readonly authorHandle: string | null;
 }
 
-/** Accepts an allowlisted `https:` X/Twitter status URL or a bare numeric snowflake. */
 export const parseTweetRef = (input: string): TweetRef | null => {
   const trimmed = input.trim();
   const bare = parseTweetId(trimmed);
@@ -694,7 +609,6 @@ const CARD_EXTENSIONS = {
 
 const FORK_SUFFIX_CHARS = 6;
 
-/** Deterministic fork id (`<source>-<hash>`) so a retried `fork_card` with the same key replays instead of duplicating. */
 export const forkCardId = (source: CardId, author: InstanceId, idempotencyKey: string): CardId => {
   const hash = createHash("sha256")
     .update(`${author}\u0000${idempotencyKey}`)
@@ -704,5 +618,4 @@ export const forkCardId = (source: CardId, author: InstanceId, idempotencyKey: s
   return Schema.decodeSync(CardId)(`${stem}-${hash}`);
 };
 
-/** Legacy import extension for `.board/cards/<id>.<ext>`; image cards store asset metadata, and trace cards a `TraceDocument`. */
 export const cardExtensionForKind = (kind: CardKind): string => CARD_EXTENSIONS[kind];

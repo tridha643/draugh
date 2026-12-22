@@ -1,4 +1,3 @@
-/** Additional closed shapes. Names follow tldraw's geo styles, with a separate sticky note. */
 export const GEO_KINDS = [
   "triangle",
   "hexagon",
@@ -41,7 +40,6 @@ export const PRIMITIVE_KINDS = ["frame", ...ROUGH_KINDS, "text"] as const;
 type Vertex = readonly [number, number];
 type Polygon = ReadonlyArray<Vertex>;
 
-/** Coordinates in a 100 × 100 box, scaled to the shape's actual bounds by the renderer. */
 const box: Polygon = [
   [0, 0],
   [100, 0],
@@ -208,7 +206,6 @@ export const OUTLINES = {
   ],
 } satisfies Record<GeoKind, Polygon>;
 
-/** Intersect the ray from the center with each edge, including indented edges such as a star's. */
 const polygonReach = (points: Polygon, dx: number, dy: number): number => {
   let [ax, ay] = points.at(-1) ?? [0, 0];
   let reach = 1;
@@ -227,7 +224,6 @@ const polygonReach = (points: Polygon, dx: number, dy: number): number => {
   return reach;
 };
 
-/** Distance to a port as a fraction of the box's half-extents, shared by server and browser. */
 export const portReach = (kind: Outline, { x, y }: { readonly x: number; readonly y: number }): number => {
   if (kind === "rect") return 1;
   if (kind === "ellipse") return x && y ? Math.SQRT1_2 : 1;

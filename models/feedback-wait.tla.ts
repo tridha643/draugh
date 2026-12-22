@@ -1,12 +1,4 @@
-/**
- * Models one agent's `wait_for_feedback`: `waitForFeedback` in `src/control/marks.ts` reached through
- * `src/adapters/http/routes/marks.ts`, or over stdio through `serveLines` in `src/adapters/mcp/server.ts`. A timeout or a
- * cancellation only ends the wait for a mark. `takeUserFeedback` moves the in-memory cursor and returns the marks without
- * yielding, and the cursor is saved in the background, so taking marks is one step.
- *
- * Left out: several marks, several waits at once, a second process (see `feedback-cursor-file.tla.ts`), replies lost on the
- * network, and a mark taken while the cancellation is still on its way to the server.
- */
+// why: `takeUserFeedback` moves the in-memory cursor and returns the marks without yielding, so taking marks is one step. Not checked: several marks or waits, a second process, lost replies and a cancellation in transit.
 type Wait = "idle" | "waiting" | "timedOut";
 
 let markExists = false;
@@ -34,10 +26,7 @@ export const cancel = () => {
   wait = "idle";
 };
 
-/**
- * A waiting call takes the mark once it arrives. A timed-out call looks one last time.
- * @strongFair
- */
+/** @strongFair */
 export const takeMarks = () => {
   if (wait === "idle" || (wait === "waiting" && (!markExists || cursorPastMark))) return;
   if (markExists && !cursorPastMark) {

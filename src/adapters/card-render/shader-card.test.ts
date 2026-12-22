@@ -13,7 +13,6 @@ interface GlOptions {
   readonly linkError?: string;
 }
 
-/** Records shader sources and uniform writes; compiles everything unless told otherwise. */
 const fakeGl = (opts: GlOptions) => {
   const sources: string[] = [];
   const uniforms = new Map<string, number[]>();
@@ -61,7 +60,6 @@ interface RunOptions extends GlOptions {
   readonly hidden?: boolean;
 }
 
-/** Runs the card's inline script against a tiny DOM: one canvas, toggle, status, and the JSON source. */
 const runShader = (source: string, opts: RunOptions = {}) => {
   const html = renderShaderCard(source);
   const json = /<script type="application\/json" id="desk-shader-source">(.*?)<\/script>/s.exec(html)?.[1] ?? "";
@@ -268,7 +266,6 @@ describe("adapters/card-render/shader-card renderShaderCard", () => {
     expect(run.frames.size).toBe(0);
     run.setHidden(true);
     run.setHidden(false);
-    // Still offscreen, so visibilitychange must not resume rAF yet.
     expect(run.frames.size).toBe(0);
     run.setIntersecting(true);
     expect(run.frames.size).toBe(1);
@@ -305,7 +302,6 @@ describe("adapters/card-render/shader-card renderShaderCard", () => {
     expect(run.frames.size).toBe(1);
     run.tick(9200);
     expect(run.draws()).toBe(3);
-    // A reduced-motion shader loaded in a background tab draws its single frame once visible.
     const hiddenStill = runShader(SHADERTOY, { reducedMotion: true, hidden: true });
     expect(hiddenStill.frames.size).toBe(0);
     hiddenStill.setHidden(false);

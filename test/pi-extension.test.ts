@@ -47,7 +47,6 @@ afterEach(async () => {
 
 const tempDir = (): string => mkdtempSync(join(tmpdir(), "draugh-pi-"));
 
-/** A real Draugh HTTP server over in-memory fakes, with a temp assets directory. */
 const startDraugh = async () => {
   const assetsDir = tempDir();
   const layer = Layer.mergeAll(
@@ -79,7 +78,6 @@ interface SeenRequest {
   readonly body: Buffer;
 }
 
-/** A stand-in Draugh that records each request verbatim and answers every one with `reply`. */
 const startEcho = async (reply: { readonly status: number; readonly body: string } = { status: 200, body: "{}" }) => {
   const seen: Array<SeenRequest> = [];
   const server = createServer((req, res) => {
@@ -95,7 +93,6 @@ const startEcho = async (reply: { readonly status: number; readonly body: string
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const { ctx } = makeContext(tempDir());
-  /** Runs one tool against the echo and returns the single request it made. */
   const sent = async (env: Record<string, string>, name: string, params: Record<string, unknown> = {}) => {
     seen.length = 0;
     await loadExtension({ DRAUGH_URL: url, ...env }).run(`draugh_${name}`, params, ctx);
@@ -108,14 +105,12 @@ const startEcho = async (reply: { readonly status: number; readonly body: string
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** `METHOD /path?query {json body}` for one recorded request. */
 const requestLine = (request: SeenRequest): string =>
   `${request.method} ${request.url}${request.body.byteLength === 0 ? "" : ` ${request.body.toString("utf8")}`}`;
 
 const postJson = (url: string, json: unknown): Promise<Response> =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(json) });
 
-/** The Pi integration fixture includes the specialized ingest scope. */
 const enrollAgent = async (auth: Awaited<ReturnType<typeof startDraugh>>["auth"]) => {
   const scopes = ["read", "write", "edit", "ingest"] as const;
   const ticket = await auth.enroll({ name: "pi", label: "test", host: "test", requestedScopes: scopes });
@@ -125,7 +120,6 @@ const enrollAgent = async (auth: Awaited<ReturnType<typeof startDraugh>>["auth"]
   return claimed.token;
 };
 
-/** The human's red pen, drawn from the browser on loopback. */
 const leaveMark = async (url: string, cardId: string, text: string): Promise<string> => {
   const res = await postJson(`${url}/v1/marks`, {
     text,
@@ -151,7 +145,6 @@ const makeContext = (cwd: string, branch: ReadonlyArray<unknown> = []) => {
   return { ctx, statuses, notices };
 };
 
-/** Loads the extension into a recording Pi API, the way Pi does at startup. */
 const loadExtension = (env: Record<string, string | undefined>) => {
   const tools = new Map<string, PiTool>();
   const commands = new Map<string, PiCommand>();
@@ -190,10 +183,8 @@ interface CardView {
   readonly frame: { readonly x: number; readonly y: number };
 }
 
-/** The JSON a tool printed, read back the way the model does. */
 const jsonOf = <T>(result: PiToolResult): T => JSON.parse(textOf(result).split("\n\nNew human marks")[0] ?? "") as T;
 
-/** A connected extension: enrolled token, temp working directory, session started. */
 const connect = async (extraEnv: Record<string, string> = {}) => {
   const draugh = await startDraugh();
   const token = await enrollAgent(draugh.auth);
@@ -378,7 +369,6 @@ describe("extensions/draugh HTTP wiring", () => {
     const session = makeContext("/work");
     pi.startSession(session.ctx);
 
-    // Pi runs one message's calls together unless a tool is sequential, then saves the results in call order.
     const creating = pi.run("draugh_create_board", { name: "Retro" }, session.ctx);
     if (pi.tools.get("draugh_create_board")?.executionMode === "sequential") {
       finishRead();
@@ -606,7 +596,6 @@ describe("extensions/draugh HTTP wiring", () => {
     expect(readdirSync(assetsDir).filter((file) => file.endsWith(".mp4"))).toHaveLength(1);
     await expect(run("upload_asset", { path: "clip.bin" })).rejects.toThrow("Draugh assets must be");
 
-    // Security guards: path traversal, symlink escape, directories, empty files, and oversized files are rejected.
     const outside = tempDir();
     const secret = join(outside, "secret.png");
     writeFileSync(secret, bytes);
@@ -637,7 +626,6 @@ describe("extensions/draugh HTTP wiring", () => {
     truncateSync(join(cwd, "huge.mp4"), 64 * 1024 * 1024 + 1);
     await expect(run("upload_asset", { path: "huge.mp4" })).rejects.toThrow("Asset file exceeds");
 
-    // Exact 16 MiB image boundary and >16 MiB video pass the size check against an echo server.
     const { sent, ctx } = await startEcho();
     writeFileSync(join(ctx.cwd, "exact.png"), "");
     truncateSync(join(ctx.cwd, "exact.png"), 16 * 1024 * 1024);

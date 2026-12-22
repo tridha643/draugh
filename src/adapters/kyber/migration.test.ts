@@ -141,7 +141,6 @@ it("loads multiple bodies per historical snapshot and aborts on a missing Git ob
     try {
       const store = await run(makeBoardStore(db, dir));
       expect((await run(store.snapshot())).cards.map((c) => c.content)).toEqual(["🌎\n", "other", "third"]);
-      // Four distinct historical bodies and three validated working-tree cards.
       expect(inserts).toBe(7);
     } finally {
       await db.end();
@@ -172,7 +171,6 @@ it("does not infer a card revision from a layout commit or silently reset a miss
       const store = await open(dir);
       expect(await run(store.boardHistory(5))).toHaveLength(3);
       expect(await run(store.history(last.card.id, 5))).toHaveLength(2);
-      // A layout change must not launch a third blob reader for unchanged content.
       expect(readFileSync(trace, "utf8").match(/git cat-file --batch/g)).toHaveLength(2);
     } finally {
       vi.unstubAllEnvs();
@@ -415,12 +413,10 @@ it("maintains draugh_boards.trace_hash and covering indexes on draugh_history", 
     const [updated] = await sql<{ trace_hash: string }[]>`select trace_hash from draugh_boards where board=${key}`;
     expect(updated?.trace_hash).toBe(createHash("md5").update(JSON.stringify(steps)).digest("hex"));
 
-    // Repeated read hits the in-process cache via trace_hash without re-parsing.
     const firstRead = await run(store.readTrace());
     const secondRead = await run(store.readTrace());
     expect(secondRead).toBe(firstRead);
 
-    // Covering indexes exist for cold boardHistory and cardHistory reads.
     const indexes = await sql<{ indexname: string }[]>`
       select indexname from pg_indexes where tablename = 'draugh_history' order by indexname`;
     const names = indexes.map((r) => r.indexname);
@@ -527,14 +523,12 @@ it("upgrades legacy monolithic draugh_boards rows into normalized tables and pre
       expect(snap.cards.map((c) => c.id)).toEqual(["welcome", "child"]);
       expect(snap.marks).toEqual([mark]);
 
-      // Legacy idempotency replay and conflict detection survive upgrade.
       expect(await run(store.commitCard(reqInput))).toEqual({ ...card, content });
       expect(await run(Effect.flip(store.commitCard({ ...reqInput, content: "<main>other</main>" })))).toMatchObject({
         _tag: "ConflictError",
         currentBaseVersion: version,
       });
 
-      // Next commit writes a keyframe, and the one after writes a delta.
       await run(store.setPalette("light", human));
       await run(store.setPalette("night", human));
       const hist = await upgraded<{ is_keyframe: boolean; state: string | null; delta: string | null }[]>`
@@ -545,7 +539,6 @@ it("upgrades legacy monolithic draugh_boards rows into normalized tables and pre
         [false, false, true],
       ]);
 
-      // Running connectDatabase again is an idempotent no-op.
       const again = await connectDatabase(process.env["DRAUGH_TEST_DATABASE_URL"]);
       try {
         expect((await run((await run(makeBoardStore(again, dir))).snapshot())).seq).toBe(6);

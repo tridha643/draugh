@@ -1,8 +1,16 @@
-import { defineRule } from "@oxlint/plugins";
+import { defineRule, type Comment } from "@oxlint/plugins";
 
 const WHY = /^ why: \S/;
 const DIRECTIVE = /^\/\s*<(?:reference|amd-)|^\*?\s*(?:@(?:vitest-environment|ts-(?:expect-error|ignore|nocheck|check)|public|vite-ignore|jsx\w*)\b|(?:oxlint|eslint|fallow)-|[#@]__(?:PURE|NO_SIDE_EFFECTS)__)/;
+const TLA_TAG = /^\* @(?:fair|strongFair|always|eventually|alwaysEventually|leadsTo \w+) $/;
 const LICENSE = /^!|@license\b|\bSPDX-License-Identifier:|\bCopyright\b/;
+
+const isAllowed = ({ type, value, loc }: Comment): boolean =>
+  type === "Shebang" ||
+  (type === "Line" && WHY.test(value)) ||
+  (type === "Block" && TLA_TAG.test(value)) ||
+  (loc.start.line === loc.end.line && DIRECTIVE.test(value)) ||
+  LICENSE.test(value);
 
 export const noCommentsRule = defineRule({
   meta: {
@@ -15,11 +23,7 @@ export const noCommentsRule = defineRule({
     return {
       Program() {
         for (const comment of context.sourceCode.getAllComments()) {
-          const { type, value, loc } = comment;
-          const isWhy = type === "Line" && WHY.test(value);
-          const isDirective = loc.start.line === loc.end.line && DIRECTIVE.test(value);
-          if (type === "Shebang" || isWhy || isDirective || LICENSE.test(value)) continue;
-          context.report({ node: comment, messageId: "comment" });
+          if (!isAllowed(comment)) context.report({ node: comment, messageId: "comment" });
         }
       },
     };

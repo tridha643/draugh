@@ -83,7 +83,6 @@ describe("domain/article", () => {
         "https://x.com/i/status/999888",
       ]);
 
-      // Edge cases: block without text, entities with null data / missing markdown / missing tweetId
       const edgeArticle = renderArticleMarkdown({
         title: "Edges",
         content: {

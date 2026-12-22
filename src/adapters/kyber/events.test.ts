@@ -102,7 +102,6 @@ describe("adapters/kyber/events shared watcher", () => {
         );
         await waitUntil(watch.counter.events, "next", () => watch.counter.nexts >= 2);
 
-        // API pool serves concurrent reads without any Kyber traffic on it.
         const replays = await Promise.all(Array.from({ length: 8 }, () => run(log.replay(0))));
         expect(replays.every((r) => r.head === 1 && r.events.length === 1)).toBe(true);
         expect(api.counter.subscribes).toBe(0);
@@ -128,11 +127,9 @@ describe("adapters/kyber/events shared watcher", () => {
         const log = eventLog(sql, dir, watch.db);
         for (const seq of [1, 2, 3]) await run(log.append(makeEvent(seq)));
 
-        // First subscriber is caught up at seq 3 and parks in kyber.next.
         const caughtUp = run(log.subscribe(3).pipe(Stream.take(1), Stream.runCollect, Effect.timeout(5000)));
         await waitUntil(watch.counter.events, "next", () => watch.counter.nexts >= 2);
 
-        // Late joiners attach to the active watcher and immediately drain their own durable replay.
         const lateAllDone = Effect.runSync(Deferred.make<void>());
         const latePartialDone = Effect.runSync(Deferred.make<void>());
         const lateAll = run(
@@ -179,7 +176,6 @@ describe("adapters/kyber/events shared watcher", () => {
         const resumeSlow = Effect.runSync(Deferred.make<void>());
         const fastGot2 = Effect.runSync(Deferred.make<void>());
 
-        // Slow subscriber pauses after reading event 1, so it is not in waiters when event 2 commits.
         const slow = run(
           log.subscribe(0).pipe(
             Stream.tap((e) =>
@@ -193,7 +189,6 @@ describe("adapters/kyber/events shared watcher", () => {
           ),
         );
 
-        // Fast subscriber finishes event 1, re-enters wait(), and advances the shared version on event 2.
         const fast = run(
           log.subscribe(0).pipe(
             Stream.tap((e) => (e.seq === 2 ? Deferred.succeed(fastGot2, undefined) : Effect.void)),
@@ -208,7 +203,6 @@ describe("adapters/kyber/events shared watcher", () => {
         await run(log.append(makeEvent(2)));
         await run(Deferred.await(fastGot2).pipe(Effect.timeout(3000)));
 
-        // Releasing slow must observe version > seen immediately and read event 2 without another write.
         await run(Deferred.succeed(resumeSlow, undefined));
         expect(await fast).toEqual([makeEvent(1), makeEvent(2)]);
         expect(await slow).toEqual([makeEvent(1), makeEvent(2)]);
@@ -256,12 +250,10 @@ describe("adapters/kyber/events shared watcher", () => {
       try {
         const log = eventLog(sql, dir, watch.db);
 
-        // Cancelling before first pull never opens a Kyber subscription.
         expect(await run(log.subscribe(0).pipe(Stream.take(0), Stream.runCollect))).toEqual([]);
         expect(watch.counter.subscribes).toBe(0);
         expect(watch.counter.unsubscribes).toBe(0);
 
-        // Interrupting the sole idle subscriber removes its waiter and unsubscribes promptly.
         const sole = Effect.runFork(log.subscribe(0).pipe(Stream.runDrain));
         await waitUntil(watch.counter.events, "next", () => watch.counter.nexts >= 1);
         await run(Fiber.interrupt(sole).pipe(Effect.timeout(3000)));
@@ -273,7 +265,6 @@ describe("adapters/kyber/events shared watcher", () => {
         await waitUntil(watch.counter.events, "next", () => watch.counter.subscribes === 2);
         expect(watch.counter.subscribes).toBe(2);
 
-        // Interrupting one subscriber must not tear down the shared subscription.
         await run(Fiber.interrupt(fiberA));
         expect(watch.counter.unsubscribes).toBe(1);
 
@@ -281,7 +272,6 @@ describe("adapters/kyber/events shared watcher", () => {
         expect(await subB).toEqual([makeEvent(1)]);
         expect(watch.counter.unsubscribes).toBe(2);
 
-        // Events written while idle (0 subscribers) are picked up by the next fresh session.
         await run(log.append(makeEvent(2)));
         const subC = run(log.subscribe(1).pipe(Stream.take(2), Stream.runCollect, Effect.timeout(5000)));
         await waitUntil(watch.counter.events, "next", () => watch.counter.subscribes === 3);
@@ -298,14 +288,12 @@ describe("adapters/kyber/events shared watcher", () => {
     withTempBoard(async (dir) => {
       await open(dir);
 
-      // Failure during kyber.subscribe cleans up without crashing.
       const closedWatch = connectWatchDatabase(testUrl());
       await closedWatch.end();
       const deadLog = eventLog(sql, dir, closedWatch);
       const deadExit = await Effect.runPromiseExit(deadLog.subscribe(0).pipe(Stream.take(1), Stream.runCollect));
       expect(Exit.isFailure(deadExit)).toBe(true);
 
-      // Failure mid-poll fails both waiting and mid-read subscribers and detaches the broken session.
       const watch = instrumentedDb(2);
       const log = eventLog(sql, dir, watch.db);
       await run(log.append(makeEvent(1)));
@@ -329,7 +317,6 @@ describe("adapters/kyber/events shared watcher", () => {
       await run(Deferred.succeed(resume, undefined));
       expect(Exit.isFailure(await midReadExit)).toBe(true);
 
-      // Re-attaching creates a fresh session (which also fails on the closed pool, proving detachment).
       const afterDetach = await Effect.runPromiseExit(log.subscribe(1).pipe(Stream.take(1), Stream.runCollect));
       expect(Exit.isFailure(afterDetach)).toBe(true);
     }));
@@ -357,17 +344,14 @@ describe("adapters/kyber/events shared watcher", () => {
         await run(Deferred.await(paused).pipe(Effect.timeout(3000)));
         await waitUntil(watch.counter.events, "next", () => watch.counter.nexts >= 2);
 
-        // Cancel only the active kyber.next statement on this watch pool (simulating a transient server error).
         await sql`
           select pg_cancel_backend(pid) from pg_stat_activity
           where application_name = ${appName} and state = 'active' and query like '%kyber.next%'`;
         expect(Exit.isFailure(await waitingExit)).toBe(true);
 
-        // A new subscriber reconnects before the stale mid-read subscriber finishes releasing.
         const fresh1 = run(log.subscribe(1).pipe(Stream.take(1), Stream.runCollect, Effect.timeout(5000)));
         await waitUntil(watch.counter.events, "subscribe", () => watch.counter.subscribes === 2);
 
-        // Releasing the stale session must not detach the active replacement session.
         await run(Deferred.succeed(resume, undefined));
         expect(Exit.isFailure(await midReadExit)).toBe(true);
 
@@ -401,7 +385,6 @@ describe("adapters/kyber/events shared watcher", () => {
         const sub2 = run(bus.subscribe(0, null).pipe(Stream.take(1), Stream.runCollect, Effect.timeout(5000)));
         await waitUntil(watch.counter.events, "next", () => watch.counter.nexts >= 1);
 
-        // Simulate a second process writing directly to Postgres for the same board.
         const boardDir = `${dir}/boards/cross-proc`;
         await run(eventLog(remoteDb, boardDir).append(makeEvent(1)));
 

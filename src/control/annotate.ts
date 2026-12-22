@@ -22,7 +22,6 @@ const LABEL_SIZE = 16;
 const BOX_PAD = 12;
 const TITLE_GAP = 8;
 const DEFAULT_PADDING = 16;
-/** Size a section highlight starts at until the browser measures its element and fits it. */
 const SECTION_START = { w: 160, h: 48 } as const;
 
 type Callout = Extract<AnnotateRequest, { readonly kind: "callout" }>;
@@ -38,7 +37,6 @@ interface Plan {
   readonly side?: Side;
 }
 
-/** What a callout points at: its world bounds, the binding its arrow ends on, and any part it adds first. */
 interface Pointee {
   readonly bounds: Bounds;
   readonly bind: { readonly targetKind: ObjectRef["kind"]; readonly targetId: string };
@@ -61,10 +59,6 @@ const objectBounds = (board: Scene, ref: ObjectRef): Effect.Effect<Bounds, NotFo
     : Effect.succeed(bounds);
 };
 
-/**
- * A box pinned to a DOM section of `card`: it starts in the card's top-left corner, and the browser sizes it to the
- * element's live rect grown by `padding` (`fitPadding`) and keeps it there as the card scrolls and reflows.
- */
 const sectionShape = (
   id: string,
   card: PlacedCard,
@@ -110,7 +104,6 @@ const pointee = Effect.fn(function* (board: Scene, target: AnnotationTarget, sec
 
 const isPartOf = (id: string, base: string): boolean => id === base || id.startsWith(`${base}-`);
 
-/** Obstacles a re-laid annotation avoids, without its own previous parts. */
 const obstaclesFor = (board: Scene, base: string) =>
   placementObstacles({ ...board, canvasShapes: board.canvasShapes.filter((s) => !isPartOf(s.id, base)) });
 
@@ -134,7 +127,6 @@ const boxShape = (id: string, kind: "rect" | "ellipse", b: Bounds): PlannedShape
 
 const padded = (size: Size, pad: number): Size => ({ w: size.w + pad * 2, h: size.h + pad * 2 });
 
-/** Text beside the target (boxed for `style: "box"`) and a sketchy arrow bound from it to the target's facing port. */
 const planCallout = Effect.fn(function* (board: Scene, req: Callout, base: string) {
   const target = yield* pointee(board, req.target, `${base}-section`);
   const inset = req.style === "box" ? BOX_PAD : 0;
@@ -142,7 +134,6 @@ const planCallout = Effect.fn(function* (board: Scene, req: Callout, base: strin
   const { side, box } = placeBeside(target.bounds, size, obstaclesFor(board, base), req.side);
   const label = textShape(`${base}-label`, box.x + inset, box.y + inset, req.text);
   const holder = inset === 0 ? [] : [boxShape(`${base}-box`, "rect", box)];
-  /** Both ends are bound, so `followBindings` re-glues these placeholder endpoints to the ports. */
   const arrow: PlannedShape = {
     id: `${base}-arrow`,
     kind: "arrow",
@@ -161,7 +152,6 @@ const planCallout = Effect.fn(function* (board: Scene, req: Callout, base: strin
 
 const highlightError = (message: string, path: string) => new BadRequestError({ message, issues: [{ path, message }] });
 
-/** A section highlight stands alone: one target, drawn as a box or ellipse, labeled with a callout instead of a title. */
 const requireLoneSection = (req: Highlight): Effect.Effect<void, BadRequestError> => {
   if (req.targets.length > 1) return Effect.fail(highlightError("a section highlight takes one target", "targets"));
   if (req.shape === "frame") return Effect.fail(highlightError("a section highlight is a rect or ellipse", "shape"));
@@ -188,7 +178,6 @@ const requireObjects = (
     : Effect.fail(highlightError("a section highlight takes one target", "targets"));
 };
 
-/** A padded box, ellipse (with an optional title above it), or titled grouping frame around every target. */
 const planObjectHighlight = Effect.fn(function* (board: Scene, req: Highlight, base: string) {
   const refs = yield* requireObjects(req.targets);
   const bounds = yield* Effect.forEach(refs, (ref) => objectBounds(board, ref));
@@ -220,10 +209,6 @@ const annotate = Effect.fn(function* (board: Scene, req: AnnotateRequest, caller
   return { ...edit, base, plan };
 });
 
-/**
- * Lays out one callout or highlight from the board's current bounds and commits it as a `mutate_canvas` edit, so
- * agents name what they annotate instead of computing coordinates. Reusing `id` re-lays the same parts.
- */
 export const annotateBoard = Effect.fn(function* (req: AnnotateRequest, caller: Caller) {
   yield* requireScope(caller, "edit");
   const {

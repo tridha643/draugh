@@ -33,10 +33,8 @@ const markIdParam = (ctx: RequestCtx): MarkId => {
 
 const marksBuf = memoJsonBuf<Awaited<ReturnType<DeskApiHandlers["listMarks"]>>>();
 
-/** Fractional seconds clamped to `0..max`; anything unparseable means no wait. */
 const waitSecondsOf = (raw: string, max: number): number => Math.min(Math.max(Number(raw) || 0, 0), max);
 
-/** `?wait=N` long-polls for undelivered marks, holding a connection slot until it settles or the client leaves. */
 const waitForFeedback = async ({ res, handlers, caller, gate }: AuthedCtx, raw: string): Promise<void> => {
   if (res.destroyed) return;
   const release = gate.acquire();

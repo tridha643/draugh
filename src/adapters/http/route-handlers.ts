@@ -12,7 +12,6 @@ export type OpenRouteHandlers = Partial<Record<OpenRoute["key"], (ctx: RequestCt
 
 export type AuthedRouteHandlers = Partial<Record<AuthedRoute["key"], (ctx: AuthedCtx) => Promise<void>>>;
 
-/** The common handler shape: decode the JSON body, call the API with it, answer with the result as JSON. */
 export const jsonBodyRoute =
   <Ctx extends RequestCtx, A, B>(
     status: number,

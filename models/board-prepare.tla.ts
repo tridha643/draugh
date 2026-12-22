@@ -1,14 +1,8 @@
-/**
- * Models `withMcpBoard` in `src/adapters/mcp/server.ts`: the first scoped call creates the thread's board, and calls that
- * arrive meanwhile share that promise. Creation is an await that can fail, and each caller resumes in its own step.
- *
- * Left out: a board deleted after it was prepared, whose intended behavior isn't documented.
- */
+// why: creating the Board is an await that can fail, so each caller resumes in its own step. Not checked: a Board deleted after it was prepared.
 type Call = "first" | "second" | "third";
 type Phase = "idle" | "waiting" | "forwarded" | "failed";
 type Attempt = "none" | "running" | "succeeded" | "failed";
 
-/** The memoized promise; `attempt` counts which one a caller awaits. */
 let ready: 0 | 1 | 2 | 3 = 0;
 let attempts: Attempt[] = [];
 let phase: Record<Call, Phase> = { first: "idle", second: "idle", third: "idle" };
@@ -47,6 +41,5 @@ export const boardExistsBeforeForwarding = () => boardExists || (!ran("first") &
 
 const settled = (id: Call) => phase[id] !== "waiting";
 
-/** Once every caller has seen the failure, the next call tries again. */
 export const failureIsNotRemembered = () =>
   ready === 0 || attempts[ready - 1] !== "failed" || !settled("first") || !settled("second") || !settled("third");

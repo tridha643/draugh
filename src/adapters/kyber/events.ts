@@ -49,11 +49,6 @@ const changes = async (sql: Sql, key: string): Promise<ChangeFeed> => {
   };
 };
 
-/**
- * One shared Kyber watch session for a board. Demand-driven polling ensures at most one `kyber.next`
- * runs at a time, stops polling when no subscriber is waiting, and preserves a monotonic `version` so
- * notifications arriving while a subscriber is reading `draugh_events` are never missed.
- */
 const openWatchSession = (watchSql: Sql, key: string, onDetach: () => void): WatchSession => {
   let version = 0;
   let polling = false;
@@ -128,7 +123,6 @@ const openWatchSession = (watchSql: Sql, key: string, onDetach: () => void): Wat
   return { wait, close, subscribers: 0 };
 };
 
-/** Shares one active Kyber watch session per board across all live subscribers and tears it down at zero. */
 const sharedWatcher = (watchSql: Sql, key: string) => {
   let active: WatchSession | null = null;
   return {
@@ -152,12 +146,11 @@ const sharedWatcher = (watchSql: Sql, key: string) => {
   };
 };
 
-/** Kyber signals a changed head. Drain durable rows in board sequence order even if several edits coalesced. */
 export const eventLog = (sql: Sql, dir: string, watchSql: Sql = sql) => {
   const key = boardKey(dir);
   const watcher = sharedWatcher(watchSql, key);
   const reviews = async (since: number) => {
-    // Read the page and its high-water mark in one database snapshot.
+    // why: one statement reads the page and its head from one database snapshot.
     const [row] = await sql<[{ head: string; items: string[] }]>`select
       (select coalesce(max(seq),0) from draugh_events where board=${key}) as head,
       array(select event from draugh_events where board=${key} and seq>${since}
@@ -180,7 +173,6 @@ export const eventLog = (sql: Sql, dir: string, watchSql: Sql = sql) => {
       >`select instance,seq from draugh_cursors where board=${key} order by seq`;
       return rows.map((row) => [row.instance, Number(row.seq)] as const);
     }),
-    /** Another process may share the board, so a save touches one agent and never moves its cursor back. */
     saveCursor: async (instance: InstanceId, seq: number) => {
       await sql`insert into draugh_cursors(board,instance,seq) values(${key},${instance},${seq})
         on conflict(board,instance) do update set seq=greatest(draugh_cursors.seq,excluded.seq)`;
@@ -192,7 +184,6 @@ export const eventLog = (sql: Sql, dir: string, watchSql: Sql = sql) => {
     replay: (since: number, mode?: "reviews") =>
       Effect.promise(async () => {
         if (mode === "reviews") return reviews(since);
-        // The cursor filters payloads only. Even a caught-up reader needs the full window's bounds.
         const rows = await sql<{ seq: string; event: string | null }[]>`
           with recent as (
             select seq, case when seq > ${since}::float8 then event end as event

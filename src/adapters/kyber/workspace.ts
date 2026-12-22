@@ -16,16 +16,11 @@ const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceR
 
 interface WorkspaceStoreOptions {
   readonly sql: Sql;
-  /** Dedicated pool for blocking Kyber watches; falls back to `sql` when omitted. */
   readonly watchSql?: Sql | undefined;
-  /** The main board's directory (`.board/`); other boards live under `<boardDir>/boards/<id>/`. */
   readonly boardDir: string;
   readonly fetchImpl: typeof fetch;
-  /** `DESK_WEBHOOK_ALLOWED_HOSTS`, shared by every board's event bus. */
   readonly allowedWebhookHosts: ReadonlySet<string>;
-  /** Draugh's own listening ports, refused as loopback webhook targets. */
   readonly blockedWebhookPorts?: ReadonlySet<number>;
-  /** Injected in tests so DNS lookups for board webhooks stay offline. */
   readonly lookupIp?: HostLookup;
 }
 

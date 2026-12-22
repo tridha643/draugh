@@ -28,7 +28,6 @@ const DEFAULT_HISTORY_LIMIT = 20;
 
 const WELCOME_CARD_ID = Schema.decodeSync(CardId)("welcome");
 
-/** Connection smoke card using the shared Sideshow semantic theme tokens. */
 export const WELCOME_CARD_HTML = `<style>
   main { display: grid; gap: 12px; padding: 24px; margin: 0; max-width: 1120px; color: var(--color-text-primary); background: var(--color-background-secondary); border: 1px solid var(--color-border-tertiary); border-radius: var(--border-radius-md); }
   h1 { margin: 0; font-family: var(--font-sans); font-size: 20px; font-weight: 500; text-wrap: balance; }
@@ -49,7 +48,6 @@ const sinceFilter = (view: BoardListView, since: number | undefined): BoardListV
         openMarks: view.openMarks.filter((mark) => mark.seq > since),
       };
 
-/** Card metadata, edges, and open marks; bodies stay out because `/s/:id` serves its own bytes. */
 export const getBoardSnapshot = Effect.fn(function* (query: typeof BoardSnapshotQuery.Type, caller: Caller) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
@@ -64,7 +62,6 @@ export const readCard = Effect.fn(function* (id: CardId, opts: typeof ReadCardOp
   return card === null ? null : mcpCardDetailView(card, opts);
 });
 
-/** Reads multiple cards in a single board snapshot, preserving requested order (deduplicated) and reporting missing ids. */
 export const readCards = Effect.fn(function* (
   ids: ReadonlyArray<CardId>,
   opts: typeof ReadCardOpts.Type,
@@ -95,17 +92,14 @@ const cardSizeError = (content: string) => {
       });
 };
 
-// commitAndPublish checks the transaction's next sequence to suppress idempotent replays.
 const cardEvent = (card: CardRecord | null) => card && { seq: card.seq, cardId: card.id, markId: null };
 
-/** Commit → `card.written` (fresh writes only) → piggybacked feedback. */
 const commitWritten = Effect.fn(function* (input: CommitCardInput, caller: Caller) {
   const store = yield* BoardStore;
   const card = yield* commitAndPublish(store.commitCard, [input], "card.written", caller, cardEvent);
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-/** Puts `size` in `parentId`'s fan-out column, or at the end of the top row when it has no parent on the board. */
 const autoPlacement = (board: Scene, parentId: CardId | undefined, size: Frame): Frame => {
   const parent = board.cards.find((card) => card.id === parentId)?.frame ?? null;
   return { ...size, ...autoCardOrigin(cardObstacles(board), parent, size) };
@@ -146,7 +140,6 @@ export const writeCard = Effect.fn(function* (
   return yield* commitWritten(writeInput(id, req, caller), caller);
 });
 
-/** Match under the board lock, after replay lookup. Count overlapping matches too. */
 export const editCard = Effect.fn(function* (id: CardId, req: EditCardRequest, caller: Caller) {
   yield* requireScope(caller, "edit");
   yield* requireScope(caller, "read");
@@ -179,7 +172,6 @@ export const editCard = Effect.fn(function* (id: CardId, req: EditCardRequest, c
   return { view: cardWriteView(card, yield* drainUserFeedback(caller)), content: card.content };
 });
 
-/** A browser's settled content height: no Activity entry; an event only when the height moved. */
 const syncAutoFit = Effect.fn(function* (id: CardId, h: number | undefined, caller: Caller) {
   const store = yield* BoardStore;
   const synced = yield* commitAndPublish(store.syncAutoFitHeight, [id, h], "card.placed", caller, (s) =>
@@ -199,7 +191,6 @@ export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-/** Copies a card (or uses `content`) beside its source, links `source -> fork`, and commits once. */
 export const forkCard = Effect.fn(function* (req: typeof ForkCardRequest.Type, caller: Caller) {
   yield* requireScope(caller, "write");
   if (req.content !== undefined) {
@@ -237,7 +228,6 @@ export const getCardHistory = Effect.fn(function* (id: CardId, query: typeof Car
   return yield* store.history(id, query.limit ?? DEFAULT_HISTORY_LIMIT);
 });
 
-/** `sha` arrives from a sandbox URL, so it is checked before the revision lookup. */
 export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
   if (!isCommitSha(sha)) return null;
   const store = yield* BoardStore;
@@ -269,7 +259,6 @@ export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Typ
   return cardWriteView(card, yield* drainUserFeedback(caller));
 });
 
-/** Human-only: drops the card and its lineage edges; unknown ids fail with `NotFoundError` (404). */
 export const deleteCard = Effect.fn(function* (id: CardId, caller: Caller) {
   yield* requireHuman(caller, "delete cards");
   const store = yield* BoardStore;
@@ -284,7 +273,6 @@ export const deleteCard = Effect.fn(function* (id: CardId, caller: Caller) {
   return { deleted, seq };
 });
 
-/** Connection check: returns the `welcome` card, or creates it. Looks again if another agent created it first. */
 export const sendTestCard = Effect.fn(
   function* (caller: Caller) {
     yield* requireScope(caller, "write");
@@ -324,7 +312,6 @@ export const setPalette = Effect.fn(function* (req: typeof SetPaletteRequest.Typ
   return { palette: req.palette, seq };
 });
 
-/** Lazy 2x PNG in the active palette; `UnavailableError` (503) when the Chromium pool is offline. */
 export const getCardPng = Effect.fn(function* (id: CardId) {
   const store = yield* BoardStore;
   const card = yield* store.getCard(id);

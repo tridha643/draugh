@@ -27,11 +27,9 @@ interface DaemonPlistOptions {
   readonly nodeBin: string;
   readonly projectRoot: string;
   readonly logPath: string;
-  /** Extra `DESK_*` settings read by `decodeDeskEnv`, e.g. `DESK_HOST` for the tailnet IP. */
   readonly env: ReadonlyArray<readonly [string, string]>;
 }
 
-/** Keep-alive LaunchAgent that runs `draugh serve` from the project root at login. */
 export const buildDaemonPlist = (opts: DaemonPlistOptions): string => {
   const args = [opts.nodeBin, resolve(opts.projectRoot, "src/main.ts"), "serve"];
   const env: ReadonlyArray<readonly [string, string]> = [["PATH", pathEnv(opts.nodeBin)], ...opts.env];
@@ -112,7 +110,6 @@ const launchdFor = (runtime: LaunchdRuntime): Launchd => {
 
 interface InstallDaemonOptions {
   readonly projectRoot: string;
-  /** Bind host (loopback or the tailnet IP); omitted keeps `decodeDeskEnv`'s `127.0.0.1` default. */
   readonly host?: string;
   readonly port?: number;
   readonly sandboxPort?: number;
@@ -134,7 +131,6 @@ const deskEnv = (opts: InstallDaemonOptions): ReadonlyArray<readonly [string, st
     DESK_TAILSCALE_SERVE: opts.tailscaleServe ? "1" : undefined,
   }).flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const]));
 
-/** Writes the LaunchAgent plist and (re)bootstraps it so the daemon starts now and at every login. */
 export const installDaemon = (opts: InstallDaemonOptions): string => {
   const runtime = opts.runtime ?? {};
   const launchd = launchdFor(runtime);
@@ -172,7 +168,6 @@ export const daemonStatus = (runtime: LaunchdRuntime = {}): string => {
   ].join("\n");
 };
 
-/** Kills and relaunches the running daemon in place (`launchctl kickstart -k`). */
 export const restartDaemon = (runtime: LaunchdRuntime = {}): string => {
   const launchd = launchdFor(runtime);
   if (!existsSync(launchd.plistPath)) throw new Error(`${DAEMON_LABEL} is not installed; run draugh daemon install.`);

@@ -416,26 +416,21 @@ describe("control/workspace", () => {
         Layer.succeed(WorkspaceStore, store.shape),
       );
     const { workspace } = runWorkspace(makeLayer());
-    // Before any setPalette, workspace and newly created boards inherit main's palette.
     expect((await workspace.view(reader)).palette).toBe("peach");
     const first = await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "First" }, humanCaller);
     expect((await (await workspace.board(first.id)).snapshot({}, reader)).palette).toBe("peach");
-    // Agent setPalette is rejected without touching workspace.json.
     await expect(workspace.main.setPalette({ palette: "light" }, agentCaller)).rejects.toMatchObject({
       _tag: "ForbiddenError",
     });
     expect(store.registry().palette).toBeUndefined();
-    // Human setPalette persists to workspace.json and applies across existing + newly created boards.
     const firstBoard = await workspace.board(first.id);
     await firstBoard.setPalette({ palette: "black" }, humanCaller);
     expect(store.registry().palette).toBe("black");
     expect((await workspace.view(reader)).palette).toBe("black");
     expect((await workspace.main.snapshot({}, reader)).palette).toBe("black");
-    // Project delete preserves persisted palette.
     const proj = await workspace.createProject({ name: "Temp" }, humanCaller);
     await workspace.deleteProject(proj.id, humanCaller);
     expect(store.registry().palette).toBe("black");
-    // New board created after restart inherits the persisted workspace palette.
     const restarted = runWorkspace(makeLayer()).workspace;
     const second = await restarted.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Second" }, agentCaller);
     expect((await (await restarted.board(second.id)).snapshot({}, reader)).palette).toBe("black");
@@ -455,26 +450,21 @@ describe("control/workspace", () => {
     );
     const { workspace } = runWorkspace(layer);
     const rawMain = await Effect.runPromise(mainGit.shape.snapshot());
-    // Without a workspace palette override, repeated snapshots reuse the underlying BoardState and BoardListView.
     const initialA = await workspace.main.snapshot({}, reader);
     const initialB = await workspace.main.snapshot({}, reader);
     expect(initialA).toBe(initialB);
     expect(initialA).toBe(boardListView(rawMain));
-    // Changing palette on another board overrides main's palette while memoizing the overridden BoardState.
     const first = await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "First" }, humanCaller);
     const firstBoard = await workspace.board(first.id);
     await firstBoard.setPalette({ palette: "black" }, humanCaller);
     const firstPorts = store.boards.get(first.id);
     if (firstPorts === undefined) throw new Error("expected board ports");
-    // When a board's own palette already matches the workspace palette, state passes through unchanged.
     const rawFirst = await Effect.runPromise(firstPorts.store.snapshot());
     expect(await firstBoard.snapshot({}, reader)).toBe(boardListView(rawFirst));
-    // When overridden (main has peach, workspace has black), repeated snapshots return the exact same view identity.
     const overA = await workspace.main.snapshot({}, reader);
     const overB = await workspace.main.snapshot({}, reader);
     expect(overA.palette).toBe("black");
     expect(overA).toBe(overB);
-    // Changing the workspace palette again produces a fresh view identity and memoizes it.
     await firstBoard.setPalette({ palette: "light" }, humanCaller);
     const overC = await workspace.main.snapshot({}, reader);
     const overD = await workspace.main.snapshot({}, reader);
@@ -653,7 +643,6 @@ describe("control/workspace assets", () => {
     expect(f2).toBe(f1);
     expect(mainSnapshots).toBe(snapCountAfterFirst);
 
-    // Writing invalidates cached board state, view, and feed.
     await write(workspace.main, "c1");
     const v3 = await workspace.view(reader);
     expect(v3).not.toBe(v1);
@@ -661,13 +650,11 @@ describe("control/workspace assets", () => {
     const f3 = await workspace.feed({ limit: 1 }, reader);
     expect(f3).not.toBe(f1);
 
-    // Changing palette invalidates cached WorkspaceView.
     await workspace.main.setPalette({ palette: "light" }, humanCaller);
     const v4 = await workspace.view(reader);
     expect(v4.palette).toBe("light");
     expect(v4).not.toBe(v3);
 
-    // Feed limit cache holds 16 distinct limits; 17th is not cached.
     const cachedLimits = await Promise.all(
       Array.from({ length: 16 }, (_, i) => workspace.feed({ limit: i + 1 }, reader)),
     );
@@ -676,13 +663,11 @@ describe("control/workspace assets", () => {
     const extraB = await workspace.feed({ limit: 17 }, reader);
     expect(extraB).not.toBe(extraA);
 
-    // Invalid cursor rejects with BadRequestError message.
     await expect(workspace.feed({ cursor: "not-valid" }, reader)).rejects.toMatchObject({
       _tag: "BadRequestError",
       message: "invalid pagination cursor",
     });
 
-    // Empty active boards (all boards settled) short-circuits readBoards without calling boardVersions.
     const b = await workspace.createBoard({ projectId: DEFAULT_PROJECT_ID, name: "Temp" }, humanCaller);
     const vWithB = await workspace.view(reader);
     expect(vWithB.boards).toHaveLength(2);
@@ -698,7 +683,6 @@ describe("control/workspace assets", () => {
     await workspace.deleteBoard(b.id, humanCaller);
     const vAfterDel = await workspace.view(reader);
     expect(vAfterDel.boards).toHaveLength(1);
-    // Recreating the same board id starts with a fresh BoardState (never serves the deleted board's cached state).
     const recreated = await workspace.createBoard(
       { projectId: DEFAULT_PROJECT_ID, name: "Temp", id: b.id },
       humanCaller,

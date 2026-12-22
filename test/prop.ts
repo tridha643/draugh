@@ -1,16 +1,8 @@
-/**
- * Tiny seeded property runner: a mulberry32 PRNG, shrinkable arbitraries, and `forAll`, which
- * shrinks a failing case to a minimal counterexample and report it with the seed that replays it.
- */
-
 interface Rng {
-  /** Uniform float in `[0, 1)`. */
   readonly next: () => number;
-  /** Uniform integer in `[lo, hi]`. */
   readonly int: (lo: number, hi: number) => number;
 }
 
-/** mulberry32: fast, 32-bit state, identical sequences for identical seeds. */
 const makeRng = (seed: number): Rng => {
   let state = seed >>> 0;
   const next = (): number => {
@@ -23,7 +15,6 @@ const makeRng = (seed: number): Rng => {
   return { next, int: (lo, hi) => lo + Math.floor(next() * (hi - lo + 1)) };
 };
 
-/** A generator plus a shrinker that yields strictly simpler candidates first. */
 export interface Arb<T> {
   readonly gen: (rng: Rng) => T;
   readonly shrink: (value: T) => Iterable<T>;
@@ -36,7 +27,6 @@ export const arb = <T>(gen: (rng: Rng) => T, shrink: (value: T) => Iterable<T> =
   shrink,
 });
 
-/** Integers in `[lo, hi]`, shrinking toward `lo`. */
 export const int = (lo: number, hi: number): Arb<number> =>
   arb(
     (rng) => rng.int(lo, hi),
@@ -47,7 +37,6 @@ export const int = (lo: number, hi: number): Arb<number> =>
     },
   );
 
-/** One of `options`, shrinking toward earlier entries. */
 export const oneOf = <T>(options: ReadonlyArray<T>): Arb<T> =>
   arb(
     (rng) => options[rng.int(0, options.length - 1)] as T,
@@ -57,7 +46,6 @@ export const oneOf = <T>(options: ReadonlyArray<T>): Arb<T> =>
     },
   );
 
-/** Arrays of `item` with `0..maxLength` entries, shrinking by dropping halves, single entries, then shrinking entries. */
 export const array = <T>(item: Arb<T>, maxLength: number): Arb<ReadonlyArray<T>> =>
   arb<ReadonlyArray<T>>(
     (rng) => Array.from({ length: rng.int(0, maxLength) }, () => item.gen(rng)),
@@ -73,7 +61,6 @@ export const array = <T>(item: Arb<T>, maxLength: number): Arb<ReadonlyArray<T>>
     },
   );
 
-/** Pairs, shrinking the left side, then the right. */
 export const pair = <A, B>(left: Arb<A>, right: Arb<B>): Arb<readonly [A, B]> =>
   arb(
     (rng) => [left.gen(rng), right.gen(rng)] as const,
@@ -110,7 +97,6 @@ const attempt = async <T>(prop: (value: T) => unknown, value: T): Promise<Outcom
   }
 };
 
-/** Greedy shrink: keep taking the first simpler candidate that still fails. */
 const shrink = async <T>(a: Arb<T>, prop: (value: T) => unknown, value: T, error: unknown) => {
   let best = { value, error };
   for (let steps = 0; steps < MAX_SHRINK_STEPS; steps += 1) {
@@ -128,7 +114,6 @@ const shrink = async <T>(a: Arb<T>, prop: (value: T) => unknown, value: T, error
   return best;
 };
 
-/** Runs `prop` on `runs` seeded cases; rejects with the shrunk counterexample on the first failure. */
 export const forAll = async <T>(
   name: string,
   a: Arb<T>,

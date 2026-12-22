@@ -700,7 +700,6 @@ describe("control/marks submitFeedback", () => {
     expect((await run(git.shape.getMark(mid("m1"))))?.submittedAt).toBe(out.submittedAt);
     expect((await run(git.shape.getMark(mid("m2"))))?.submittedAt).toBe(out.submittedAt);
 
-    // Repeating submit with no new unsubmitted marks and no message is a quiet no-op.
     const repeat = await run(submitFeedback({ message: "   " }, humanCaller));
     expect(repeat).toMatchObject({ seq: out.seq, markIds: [], count: 0 });
     expect(bus.log).toHaveLength(1);
@@ -777,7 +776,6 @@ describe("control/marks submitFeedback", () => {
     expect(resolved).not.toBe(openA);
     expect(byAuthor).not.toBe(resolved);
     expect(byCard).not.toBe(openA);
-    // Fill remaining 28 of 32 slots; 33rd distinct query is not cached.
     const filled = await Promise.all(
       Array.from({ length: 28 }, (_, i) => run(listMarks({ since: i + 1 }, agentCaller))),
     );

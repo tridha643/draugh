@@ -1,15 +1,4 @@
-/**
- * Models Claude editing a card without sending a title, its client sending that same request twice, and Codex renaming
- * the card (`src/control/cards.ts`). `writeCard` reads the board's seq first. `commitCard`
- * (`src/adapters/kyber/store.ts`) then checks the idempotency key and `baseVersion` under the board's row lock and
- * saves with the title the card has by then, and publishes only the event recorded by that transaction.
- * That makes a write two steps. Codex's rename is one step. Filling in the title in the first step instead undoes the
- * rename and refuses the retry.
- *
- * For an exact replacement, 1 is the matching base, 2 the edited body and 3 a concurrent revision.
- * A duplicate must return its original receipt even when the old passage is gone.
- * Left out: edges, kits and forks.
- */
+// why: `writeCard` reads the Board before `commitCard` takes the row lock, so a write is two steps. Content 1 is the base the edit matches. Not checked: edges, kits and forks.
 type Attempt = 1 | 2;
 
 let card = { content: 1, title: "Old" as "Old" | "New", seq: 1 };

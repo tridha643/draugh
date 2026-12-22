@@ -43,9 +43,8 @@ const outline = (s: Rough, b: Bounds, cx: number, cy: number): string => {
   return `<polygon points="${points.join(" ")}"/>`;
 };
 
-/** One canvas shape as SVG markup, for board screenshots. */
 export const canvasShapeSvg = (s: CanvasShape): string => {
-  // Canvas colors can contain arbitrary CSS, including external SVG paint servers.
+  // why: a canvas color can hold any CSS, including an external SVG paint server.
   const color = isColor(s.color) ? s.color : "var(--desk-ink)";
   const group = `<g color="${color}" opacity="${s.opacity ?? 1}">`;
   if (s.kind === "text") return group + label(s.text, s.x, s.y, s.size) + "</g>";
@@ -76,7 +75,6 @@ const primitive = (p: AgentPrimitive): string => {
   });
 };
 
-/** Static SVG only. Card contents, arbitrary CSS and executable markup never enter the overview. */
 export const canvasSvg = (board: BoardState, b: Bounds): string =>
   [
     `<svg width="${b.w}" height="${b.h}" viewBox="${b.x} ${b.y} ${b.w} ${b.h}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" font-family="system-ui">`,

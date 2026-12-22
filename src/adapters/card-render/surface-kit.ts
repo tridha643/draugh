@@ -1,6 +1,5 @@
 import type { HtmlKit, Palette } from "../../domain/board.ts";
 
-/** Raw Draugh palette tokens exposed inside `/s/:id` and Chromium captures. */
 export const PALETTE_TOKENS = {
   "--void": "#09090b",
   "--void-surface": "#111114",
@@ -147,7 +146,6 @@ const KIT_ACCENTS = {
   },
 } as const;
 
-/** Static Sideshow typography and radius tokens. */
 const STATIC_TOKENS = {
   "--font-sans": '"Instrument Sans", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
   "--font-serif": '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
@@ -196,10 +194,6 @@ const deskRoleDecls = (role: PaletteRoles): ReadonlyArray<string> =>
     "--desk-mark": `var(${role.mark})`,
   });
 
-/**
- * Full `:root` token sheet for one Draugh palette: raw palette tokens, `--desk-*` roles, Sideshow
- * `--color-*` + `--c-teal-*`/`--c-coral-*` + `--font-*`/`--border-radius-*` tokens.
- */
 export const paletteCss = (palette: Palette): string => {
   const role = PALETTE_ROLES[palette];
   const vars = [
@@ -212,12 +206,11 @@ export const paletteCss = (palette: Palette): string => {
   ].join(";");
   return [
     `:root{${vars}}`,
-    // `height:auto` + `flow-root` lets the body report its true content height, so auto cards shrink as well as grow.
+    // why: without `height:auto` and `flow-root` the body hides its content height, and auto cards can't shrink.
     "html,body{margin:0;height:auto;background:var(--desk-ground);color:var(--desk-ink);overscroll-behavior:contain}body{display:flow-root}",
   ].join("\n");
 };
 
-/** Built-in Sideshow HTML kit: box-sizing, body rhythm, pre-styled form controls, and SVG utility classes. */
 export const HTML_KIT_CSS = `
 html{box-sizing:border-box;scrollbar-width:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}
@@ -259,7 +252,6 @@ svg{font-family:var(--font-sans);fill:var(--color-text-primary)}
 .c-gray text,text.c-gray{fill:var(--color-text-secondary);stroke:none}
 `;
 
-/** Shared `<defs>` so card SVGs can use `marker-end="url(#arrow)"`. */
 export const ARROW_DEFS =
   '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
   '<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">' +
@@ -367,13 +359,11 @@ const KIT_BUNDLES = {
 
 const EMPTY_KIT_ASSETS: KitAssets = { css: "", js: "" };
 
-/** Discovery descriptor for one HTML kit (no CSS or JS payload), the shape of Sideshow's `GET /api/kits`. */
 interface KitSummary {
   readonly id: "builtin" | HtmlKit;
   readonly label: string;
   readonly summary: string;
   readonly classes: string;
-  /** `false` for the built-in kit every html card gets; `true` for kits a card lists in `kits`. */
   readonly optIn: boolean;
 }
 
@@ -401,10 +391,8 @@ const KIT_SUMMARIES: ReadonlyArray<KitSummary> = [
   },
 ];
 
-/** `GET /v1/kits`: the built-in kit plus each opt-in kit (`issues`, `slides`), without their CSS/JS payloads. */
 export const kitSummaries = (): ReadonlyArray<KitSummary> => KIT_SUMMARIES;
 
-/** Resolves opt-in Sideshow kits (`issues`, `slides`) into combined CSS and inline JS; empty when none requested. */
 export const kitAssets = (kits: ReadonlyArray<HtmlKit> | undefined): KitAssets => {
   if (kits === undefined || kits.length === 0) return EMPTY_KIT_ASSETS;
   const unique = [...new Set(kits)];

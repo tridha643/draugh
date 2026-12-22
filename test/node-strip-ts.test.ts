@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
 
-/** Every module `node src/main.ts` can load; vitest's esbuild transform accepts syntax Node's strip-only mode rejects. */
 const PRODUCT_MODULES = globSync("src/**/*.ts", { cwd: ROOT }).filter((path) => !path.endsWith(".test.ts"));
 
 const strip = (source: string): string => stripTypeScriptTypes(source, { mode: "strip" });

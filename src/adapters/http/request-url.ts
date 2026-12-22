@@ -37,7 +37,6 @@ const requestUrl = (req: IncomingMessage): ParsedUrl => {
   return makeParsedUrl(url.pathname, url.search.slice(1));
 };
 
-/** The request URL with the public `basePath` prefix removed, so routes match below a mount point. */
 export const routedUrl = (req: IncomingMessage, basePath: string): ParsedUrl => {
   const url = requestUrl(req);
   return { ...url, pathname: stripBasePath(url.pathname, basePath) };

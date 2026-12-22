@@ -20,7 +20,6 @@ interface DraughOptions {
   readonly marks?: ReadonlyArray<MarkRecord>;
 }
 
-/** A real Draugh HTTP server over in-memory ports on an ephemeral loopback port; loopback callers are `tri@mac`. */
 export const startDraugh = async (opts: DraughOptions = {}) => {
   const bus = makeFakeEventBus();
   const workspaceStore = makeFakeWorkspaceStore();

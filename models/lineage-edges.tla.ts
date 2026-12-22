@@ -1,14 +1,4 @@
-/**
- * Models two `connect_cards` calls and a human deleting cards (`src/control/canvas.ts`, `src/control/cards.ts`).
- *
- * The store (`src/adapters/kyber/store.ts`) checks both cards and the tree rule in the transaction that adds the edge,
- * so a connect is one step. Checking a snapshot in an earlier step instead allows cycles, second parents and edges to
- * deleted cards. A delete drops the card and its edges in one step.
- *
- * `writeCard`, `placeCard` and `forkCard` apply the same tree rule. Left out: disconnects, edge styles, restores, a
- * second delete, and `write_card` edges from a card that isn't on the board yet, which are accepted.
- * The tree check restates `validateTreeEdgeAdditions`, because TLA-ts can't load `board.ts` (it imports node:crypto).
- */
+// why: the store checks both cards and the tree rule in the transaction that adds the edge, so a connect is one step. TLA-ts can't load `board.ts` (it imports node:crypto), so the tree check is restated. Not checked: disconnects, edge styles, restores, a second delete and `write_card` edges from a card that isn't on the Board yet.
 type Agent = "claude" | "codex";
 type Card = "a" | "b" | "c";
 interface Edge {
@@ -22,7 +12,7 @@ let connected = { claude: false, codex: false };
 
 const parentsOf = (card: Card) => edges.filter((edge) => edge.to === card).map((edge) => edge.from);
 
-/** Each agent adds one edge, so no path is longer than two. */
+// why: each agent adds one edge, so no path is longer than two.
 const hasAncestor = (start: Card, target: Card) =>
   start === target ||
   edges.some(

@@ -27,7 +27,6 @@ describe("adapters/auth/grant", () => {
     expect(reviewedGrant(bot, ["read", "edit"], ["read", "edit"], owner)?.scopes).toEqual(["read", "edit"]);
     for (const scopes of [[], ["write"], ["read", "edit"], ["read", "ingest"]] as const)
       expect(grant(scopes)).toBeNull();
-    // Worker callers pass unchecked JSON.
     expect(reviewedGrant(bot, ["read"], "read" as never, owner)).toBeNull();
   });
 

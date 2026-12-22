@@ -108,7 +108,6 @@ const cachedMarkPage = (board: BoardSummary, query: MarkQuery, since: number, li
   return result;
 };
 
-/** `nextSeq` sits just below the first mark left off a truncated page (else the board seq), so `since=nextSeq` never skips one. */
 export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) {
   yield* requireScope(caller, "read");
   const since = yield* resolveMarkSince(query);
@@ -120,10 +119,6 @@ export const listMarks = Effect.fn(function* (query: MarkQuery, caller: Caller) 
     : computeMarkPage(board, query, since, limit);
 });
 
-/**
- * Undelivered human marks (the delivered-once `userFeedback[]` cursor) right away, else the first ones any later
- * board event brings within `waitSeconds`. Times out with `items: []`.
- */
 export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller: Caller) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
@@ -138,7 +133,7 @@ export const waitForFeedback = Effect.fn(function* (waitSeconds: number, caller:
       Effect.timeoutOption(Duration.seconds(waitSeconds)),
     );
   }
-  // The timeout only ends the wait. Taking the marks moves the cursor, so it must never be cut short.
+  // why: taking the marks moves the cursor, so the timeout must never cut it short.
   const board = yield* readBoardMeta(store);
   return { items: yield* takeUserFeedback(board, caller), nextSeq: board.seq };
 });
@@ -153,7 +148,6 @@ const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
         }),
       );
 
-/** A review `lineRange` runs forward: `end` is at or after `start`. */
 const requireLineRange = (range: LineRange | undefined): Effect.Effect<void, BadRequestError> =>
   range === undefined || range.end >= range.start
     ? Effect.void
@@ -164,7 +158,6 @@ const requireLineRange = (range: LineRange | undefined): Effect.Effect<void, Bad
         }),
       );
 
-/** A `ref` must name an object on the board, and `cardId` must be its id for a `card` ref and `null` otherwise. */
 const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
   if (ref === undefined) return;
   const expected = ref.kind === "card" ? ref.id : null;
@@ -185,7 +178,6 @@ const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget) {
 type CreateRequest = typeof CreateMarkRequest.Type;
 type TargetInput = NonNullable<CreateRequest["target"]>;
 
-/** Mark ink renders in the human's reserved crimson, so agents write notes and draw with `mutate_canvas`. */
 const requireNoAgentInk = (req: CreateRequest, caller: Caller): Effect.Effect<void, ForbiddenError> =>
   caller.kind === "agent" && (req.strokes ?? []).length + (req.shapes ?? []).length > 0
     ? Effect.fail(
@@ -195,7 +187,6 @@ const requireNoAgentInk = (req: CreateRequest, caller: Caller): Effect.Effect<vo
       )
     : Effect.void;
 
-/** A `{ ref }` pin filled in with its object's `cardId` and current world bounds. */
 const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarget["element"]) {
   const store = yield* BoardStore;
   const board = yield* readBoardMeta(store);
@@ -210,7 +201,6 @@ const pinnedTarget = Effect.fn(function* (ref: MarkTargetRef, element: MarkTarge
   return { target, board };
 });
 
-/** The stored target: a full box as sent, a `{ ref }` pin filled in from the board, or the floor at `anchor`. */
 const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anchor: Point | undefined) {
   if (target !== undefined && "cardId" in target) {
     return { target, board: yield* requireTargetRef(target) };
@@ -226,7 +216,6 @@ const resolveTarget = Effect.fn(function* (target: TargetInput | undefined, anch
   return { target: floor, board: undefined };
 });
 
-/** The note's world top-left: as sent, or beside its target clear of cards, shapes, and open notes. */
 const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateRequest, board: BoardSummary | undefined) {
   if (req.anchor !== undefined) return req.anchor;
   const store = yield* BoardStore;
@@ -239,7 +228,6 @@ const resolveAnchor = Effect.fn(function* (target: MarkTarget, req: CreateReques
   return anchor;
 });
 
-/** The target card's version: the one an element was picked at, else the current one. */
 const cardRevOf = Effect.fn(function* ({ cardId, element }: MarkTarget, board?: BoardSummary) {
   if (cardId === null) return undefined;
   if (element?.view !== undefined) return element.view.rev;
@@ -249,7 +237,6 @@ const cardRevOf = Effect.fn(function* ({ cardId, element }: MarkTarget, board?: 
 
 const markEvent = (saved: MarkRecord) => ({ seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });
 
-/** Applies `change` to the latest mark and publishes `type` when it changed something; `null` when the mark is unknown. */
 const changeMark = Effect.fn(function* (
   id: MarkId,
   change: (latest: MarkRecord) => MarkRecord,
@@ -263,7 +250,6 @@ const changeMark = Effect.fn(function* (
   return update && markSummaryView(update.mark);
 });
 
-/** Humans post red-pen marks; `write` agents post cobalt sticky notes that never come back as `userFeedback[]`. */
 export const createMark = Effect.fn(function* (req: CreateRequest, caller: Caller) {
   yield* requireScope(caller, "write");
   yield* requireNoAgentInk(req, caller);
@@ -301,27 +287,20 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
 
 type MarkEdit = typeof UpdateMarkRequest.Type;
 
-/**
- * `req` merged onto `mark`: omitted keys keep their value and `noteSize: null` drops a manual resize. Dropping
- * `feedbackSeq` delivers the edited mark again.
- */
 const mergeMarkUpdate = (mark: MarkRecord, { noteSize, ...rest }: MarkEdit): MarkRecord => {
   const { noteSize: current, feedbackSeq: _feedbackSeq, ...base } = { ...mark, ...rest };
   const size = noteSize === undefined ? current : noteSize;
   return size == null ? base : { ...base, noteSize: size };
 };
 
-/** Note edits resend the target with a fresh box, so only another card or element counts as a new pin. */
 const isRepin = (from: MarkTarget, to: MarkTarget): boolean =>
   from.cardId !== to.cardId ||
   from.element?.selector !== to.element?.selector ||
   from.element?.view?.rev !== to.element?.view?.rev;
 
-/** `mark` stamped with its target card's version, or with none off a card. */
 const withCardRev = ({ cardRev: _cardRev, ...mark }: MarkRecord, cardRev: number | undefined): MarkRecord =>
   cardRev === undefined ? mark : { ...mark, cardRev };
 
-/** Humans edit and resolve any mark; an agent only the sticky notes it wrote itself. */
 const requireEditor = (mark: MarkRecord, caller: Caller, action: string): Effect.Effect<void, ForbiddenError> =>
   caller.kind === "human" || (markAuthorKind(mark) === "agent" && mark.author === caller.instance)
     ? Effect.void
@@ -331,7 +310,6 @@ const requireEditor = (mark: MarkRecord, caller: Caller, action: string): Effect
         }),
       );
 
-/** Merges a sticky-note edit onto the stored mark; omitted keys keep their current value. */
 export const updateMark = Effect.fn(function* (id: MarkId, req: MarkEdit, caller: Caller) {
   yield* requireScope(caller, "edit");
   if (req.text !== undefined) yield* requireMarkText(req.text);
@@ -349,13 +327,11 @@ export const updateMark = Effect.fn(function* (id: MarkId, req: MarkEdit, caller
 
 type AckRequest = typeof AckMarkRequest.Type;
 
-/** A bare status ack that repeats the caller's latest status changes nothing; replies with a body or SHA always land. */
 const isRepeatAck = (mark: MarkRecord, req: AckRequest, caller: Caller): boolean =>
   req.body === undefined &&
   req.commitSha === undefined &&
   mark.replies.findLast((reply) => reply.instance === caller.instance)?.status === req.status;
 
-/** Records `seen_by` for the caller; agents never resolve, so the mark's own status is untouched. */
 export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller: Caller) {
   yield* requireScope(caller, "write");
   const reply = {
@@ -377,7 +353,6 @@ export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller:
   return mark && { mark, userFeedback: yield* drainUserFeedback(caller) };
 });
 
-/** Humans resolve any mark; agents resolve only their own notes and ack human marks with `addressed`. */
 export const resolveMark = Effect.fn(function* (id: MarkId, caller: Caller) {
   yield* requireScope(caller, "edit");
   const store = yield* BoardStore;
@@ -444,10 +419,6 @@ const commonCardId = (marks: ReadonlyArray<MarkRecord>) => {
   return cards.size === 1 ? (marks[0]?.target.cardId ?? null) : null;
 };
 
-/**
- * Human-only explicit handoff: batches unsubmitted open human marks (or explicit `markIds`) and an optional cover
- * message into one `review.submitted` event so channels, SEP-3415, and routine webhooks fire once per review pass.
- */
 export const submitFeedback = Effect.fn(function* (req: SubmitFeedbackRequest, caller: Caller) {
   yield* requireHuman(caller, "submit feedback");
   const store = yield* BoardStore;

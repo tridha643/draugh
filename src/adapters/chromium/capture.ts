@@ -27,19 +27,15 @@ import { CARD_FONT_LINK } from "../card-render/rich-card.ts";
 import { canvasSvg, canvasShapeSvg } from "./canvas-shot.ts";
 import { shootXPost, type XShot } from "./x-snapshot.ts";
 
-/** Concurrent Chromium pages. */
 const POOL_SIZE = 2;
 const DEVICE_SCALE_FACTOR = 2;
-/** World-space margin kept around a mark's target box in its crop. */
 const CROP_PADDING = 24;
 const SHOT_SIDE = 1_568;
 const ASSET_ORIGIN = "https://capture.invalid";
 const MAX_VIEWPORT = 4_096;
 const RETRY_AFTER_SECONDS = 10;
-/** Whole X capture budget; ingestion continues without a snapshot past it. */
 const X_CAPTURE_BUDGET = Duration.seconds(30);
 
-/** One page render at `width` x `height` CSS px; the renderer captures it at 2x DPR. */
 export interface RenderJob {
   readonly html: string;
   readonly width: number;
@@ -51,19 +47,13 @@ export interface PageRenderer {
 }
 
 interface CaptureServiceOptions {
-  /** Starts the renderer on first use, and again after `onExit`; tests inject one so vitest never spawns Chromium. */
   readonly launch?: (onExit: () => void) => Promise<PageRenderer>;
-  /** Local Draugh origins whose absolute /a/ image URLs may resolve from disk. */
   readonly allowedOrigins?: ReadonlySet<string>;
-  /** Signed-in Chromium profile used (read-only) for X.com shots; `null` disables them. */
   readonly xProfileDir?: string | null;
-  /** Where X shots land as `x-<id>.png`, served at `/a/x-<id>.png`. */
   readonly assetsDir?: string;
-  /** Takes the X shot; tests inject one so vitest never opens x.com. */
   readonly shootX?: (profileDir: string, url: string, palette: Palette) => Promise<XShot>;
 }
 
-/** Saves the shot as a board asset and returns its served URL and CSS-px size. */
 const saveXShot = async (assetsDir: string, id: TweetId, shot: XShot): Promise<XSnapshotImage> => {
   const name = `x-${id}.png`;
   await mkdir(assetsDir, { recursive: true });
@@ -71,7 +61,6 @@ const saveXShot = async (assetsDir: string, id: TweetId, shot: XShot): Promise<X
   return { url: `/a/${name}`, width: shot.width, height: shot.height };
 };
 
-/** Never fails: no profile, no assets dir, a capture error, or a timeout all yield `null`. */
 const makeXCapture = (options: CaptureServiceOptions): CaptureServiceShape["captureXPost"] => {
   const { xProfileDir = null, assetsDir, shootX = shootXPost } = options;
   return (id, url, palette) => {
@@ -117,7 +106,6 @@ const mediaBody = (card: CardRecord): string => {
   return `<img style="width:100%;height:100vh;object-fit:contain" src="${ASSET_ORIGIN}${escapeHtml(url)}" alt="${alt}">`;
 };
 
-/** Same renderer and style sheets as the sandbox, without the parent bridge or remote font request. */
 export const cardMarkup = async (card: CardRecord, palette: Palette): Promise<string> => {
   const style = `<style id="desk-palette">${paletteCss(palette)}</style>`;
   const body =
@@ -155,7 +143,6 @@ const strokeMarkup = (stroke: Stroke): string => {
   return `<path d="${d}" fill="none" stroke-width="${stroke.size}"/>`;
 };
 
-/** World-space crop around the mark target, padded so the ink has context. */
 export const cropBoxOf = (target: MarkTarget): MarkTarget => ({
   cardId: target.cardId,
   x: target.x - CROP_PADDING,
@@ -164,7 +151,6 @@ export const cropBoxOf = (target: MarkTarget): MarkTarget => ({
   h: Math.max(target.h, 1) + CROP_PADDING * 2,
 });
 
-/** Crimson SVG overlay of a mark's strokes and shapes, in world coordinates clipped to `box`. */
 export const markOverlaySvg = (mark: MarkRecord, palette: Palette, box: MarkTarget): string => {
   const color = MARK_COLOR[palette];
   const fill = (s: Shape) => (s.hachure ? color : "none");
@@ -182,7 +168,6 @@ export const markOverlaySvg = (mark: MarkRecord, palette: Palette, box: MarkTarg
   ].join("");
 };
 
-/** Picks are card-local. Whole-object pins follow their current frame. Ink regions are already in world space. */
 const cropTarget = (mark: MarkRecord, card: CardRecord | null, board: BoardState): MarkTarget => {
   const { target } = mark;
   const rect = target.element?.rect;
@@ -193,7 +178,6 @@ const cropTarget = (mark: MarkRecord, card: CardRecord | null, board: BoardState
   return target;
 };
 
-/** Scale the entire scene together, keeping the original card layout and the top-left world origin. */
 const sceneSize = (bounds: Bounds) => {
   const max = SHOT_SIDE / DEVICE_SCALE_FACTOR;
   const scale = Math.min(1, max / Math.max(bounds.w, bounds.h));
@@ -209,7 +193,6 @@ const sceneJob = (size: ReturnType<typeof sceneSize>, palette: Palette, content:
   return { html, width: size.width, height: size.height };
 };
 
-/** Deep Dive persists the editable ink separately. Its document offset follows the card after a move. */
 const linkedInk = (shape: CanvasShape, frame: Bounds, color: string) => {
   const bounds = shapeBounds(shape);
   const anchor = shape.sectionAnchor;
@@ -248,11 +231,6 @@ const viewportSize = (px: number): number => Math.min(MAX_VIEWPORT, Math.max(1, 
 
 const ALLOWED_ABOUT_URLS: ReadonlySet<string> = new Set(["about:blank", "about:srcdoc"]);
 
-/**
- * Capture network allowlist: allows only `about:blank`/`about:srcdoc`, inline `data:`/`blob:` URLs,
- * and `http:`/`https:` requests to the local Draugh origins in `allowedOrigins`. Every external host,
- * private/metadata IP, `file:` URI, or other scheme is blocked to prevent headless Chromium SSRF.
- */
 export const isAllowedCaptureUrl = (rawUrl: string, allowedOrigins: ReadonlySet<string>): boolean => {
   const parsed = URL.parse(rawUrl);
   if (parsed === null) return false;
@@ -297,7 +275,6 @@ export interface CaptureBrowser {
   readonly once: (event: "disconnected", listener: () => void) => void;
 }
 
-/** Only raster image subresources may read a regular file directly under the asset directory. */
 const localImage = async (dir: string, name: string) => {
   const contentType = assetMimeForFilename(name);
   if (!isAssetName(name) || !contentType?.startsWith("image/") || !isSafeInlineMime(contentType)) return;
@@ -307,7 +284,6 @@ const localImage = async (dir: string, name: string) => {
   return { contentType, body: await file.readFile() };
 };
 
-/** HTTP is never continued, including requests to Draugh's own write endpoints. */
 export const installCaptureRouteGuard = async (
   page: Pick<CapturePage, "route">,
   allowedOrigins: ReadonlySet<string>,
@@ -328,7 +304,6 @@ export const installCaptureRouteGuard = async (
   });
 };
 
-/** Reuses up to `POOL_SIZE` guarded pages from `browser`, installing the SSRF route guard on every new page. */
 export const createPooledPageRenderer = (
   browser: CaptureBrowser,
   allowedOrigins: ReadonlySet<string>,
@@ -400,7 +375,6 @@ interface PlaywrightLoader {
   };
 }
 
-/** Lazily launches headless Chromium through Playwright, reusing up to `POOL_SIZE` SSRF-guarded pages across jobs. */
 export const launchPlaywright = async (
   allowedOrigins: ReadonlySet<string>,
   onExit: () => void,
@@ -418,7 +392,6 @@ const EMPTY_ORIGINS: ReadonlySet<string> = new Set();
 const unavailable = (message: string) => () =>
   new UnavailableError({ message, retryAfterSeconds: RETRY_AFTER_SECONDS });
 
-/** `Pool(2)` Chromium capture: 2x card PNGs and crimson mark crops; `offline` until a launch succeeds. */
 export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.Effect<CaptureServiceShape> =>
   Effect.gen(function* () {
     const allowedOrigins = options.allowedOrigins ?? EMPTY_ORIGINS;
@@ -448,7 +421,7 @@ export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.
       return renderer;
     };
 
-    // Prepare the document inside the pool as well, so highlighting and image jobs share its limit.
+    // why: prepare the document inside the pool, so highlighting and image jobs share its limit.
     const render = (prepare: () => RenderJob | Promise<RenderJob>): Effect.Effect<Uint8Array, UnavailableError> =>
       Effect.acquireUseRelease(
         Effect.sync(() => {

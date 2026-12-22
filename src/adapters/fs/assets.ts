@@ -7,7 +7,6 @@ import { AssetStore, type AssetStoreShape } from "../../ports/assets.ts";
 import { InternalError } from "../../ports/errors.ts";
 import { writeAtomicFile } from "./atomic.ts";
 
-/** Minimum interval between LRU `utimes()` bumps on repeated reads of the same asset. */
 const DEFAULT_TOUCH_DEBOUNCE_MS = 60_000;
 
 interface AssetStoreOptions {
@@ -20,7 +19,6 @@ const attempt = <A>(message: string, run: () => Promise<A>): Effect.Effect<A, In
 
 const isMissing = (err: unknown): boolean => Predicate.hasProperty(err, "code") && err.code === "ENOENT";
 
-/** `fallback` when the path does not exist; every other filesystem error still fails. */
 const unlessMissing = async <A>(run: () => Promise<A>, fallback: A): Promise<A> => {
   try {
     return await run();
@@ -30,7 +28,6 @@ const unlessMissing = async <A>(run: () => Promise<A>, fallback: A): Promise<A> 
   }
 };
 
-/** Resolves `name` as a direct child of `dir`, refusing traversal (`..`), nested paths, or root itself. */
 const resolveAssetPath = (dir: string, name: string): string => {
   const root = resolve(dir);
   const target = resolve(root, name);
@@ -64,7 +61,6 @@ const writeAtomicAsset = async (dir: string, name: string, bytes: Uint8Array): P
 const openAssetStream = (target: string, range?: AssetByteRange): NodeJS.ReadableStream =>
   createReadStream(target, range === undefined ? undefined : { start: range.start, end: range.end });
 
-/** Files under `dir`; the mtime doubles as the last-served time that LRU eviction orders by. */
 export const makeAssetStore = (dir: string, options: AssetStoreOptions = {}): AssetStoreShape => {
   const now = options.now ?? Date.now;
   const touchDebounceMs = options.touchDebounceMs ?? DEFAULT_TOUCH_DEBOUNCE_MS;

@@ -6,10 +6,7 @@ const HOLD_RETRY_AFTER_SECONDS = 5;
 
 export interface HoldGate {
   readonly count: () => number;
-  /**
-   * Takes a slot or throws `UnavailableError`; the returned release is idempotent. Check that the client is still
-   * connected first: once its `close` event has fired, nothing would release the slot.
-   */
+  // why: check that the client is still connected first, or nothing releases the slot after its `close` event.
   readonly acquire: () => () => void;
 }
 
@@ -40,7 +37,6 @@ export interface AgentConnections {
   readonly close: (instance: InstanceId) => void;
 }
 
-/** Tokens are checked when a request starts, so a revoke has to cut off whatever the agent still has open. */
 export const createAgentConnections = (): AgentConnections => {
   const open = new Map<Writable, InstanceId>();
   return {

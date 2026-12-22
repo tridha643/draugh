@@ -53,7 +53,6 @@ describe("adapters/http/render-token", () => {
     expect(codec.verify(`${body}.${flipped}`, scope)).toBe(false);
     expect(other.verify(valid, scope)).toBe(false);
 
-    // Valid HMAC over a malformed JSON payload still fails schema decoding.
     const badBody = Buffer.from(JSON.stringify({ b: "BAD BOARD", c: "hero", exp: 9_999 }), "utf8").toString(
       "base64url",
     );

@@ -62,7 +62,6 @@ const detach = (before: BoardFile, after: BoardFile): BoardFile => {
   return { ...after, marks: after.marks.map((m) => freed.get(m.id) ?? m) };
 };
 
-/** Returned instead of a result to fail the mutation with `error`. */
 export class Refusal<E> {
   readonly error: E;
   constructor(error: E) {
@@ -70,7 +69,6 @@ export class Refusal<E> {
   }
 }
 
-/** Whether a mutation returned a `Refusal`, so it fails instead of writing. */
 export const isRefusal = <A, E>(value: A | Refusal<E>): value is Refusal<E> => value instanceof Refusal;
 
 export interface Replay {
@@ -112,7 +110,6 @@ const updateBoardHeader = async (
     where board=${key}`;
 };
 
-// Autofit writes change card order without creating history. Fold them into the next delta in current order.
 const foldAutofit = async (
   tx: Sql,
   key: string,
@@ -169,7 +166,6 @@ const lockBoard = async (tx: Sql, key: string) => {
 };
 export type Mutation = Awaited<ReturnType<typeof lockBoard>>;
 
-// Lock before reading the version precondition, including across independent CLI and server processes.
 export const makeMutate =
   (sql: Sql, key: string, requireOpen: () => void) =>
   <A, E = never>(
@@ -193,7 +189,6 @@ export const makeMutate =
 
 export type Mutate = ReturnType<typeof makeMutate>;
 
-/** Gives each card that a restore changes a new `seq` and `rev`, as any other write would. */
 const restoredCards = async (tx: Sql, key: string, board: BoardFile, seq: number, cards: ReadonlyArray<StoredCard>) => {
   const rows = await tx<{ card: string; rev: number }[]>`
     select card,max(rev) rev from draugh_history where board=${key} and card is not null group by card`;

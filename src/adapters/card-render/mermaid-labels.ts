@@ -1,4 +1,3 @@
-/** Leave compound node shapes such as [(database)] and [[subroutine]] intact. */
 const FLOW_LABEL = /"[^"]*"|(?<!\[)\[(?![(/\\])[^[\]]+\]|(?<![{@])\{[^{}]+\}|\|[^|]+\|/g;
 
 const quoteLabel = (token: string): string => {
@@ -18,7 +17,6 @@ const STATEMENT =
 
 const prose = (text: string) => text !== "" && !STATEMENT.test(text);
 
-/** An entity already owns its semicolon. A separator before another statement still ends the message. */
 const escapeSeparators = (line: string): string =>
   line.replace(/#\w+;|;(?=([^;]*))/g, (token: string, next: string | undefined) =>
     next !== undefined && prose(next.trim()) ? "#59;" : token,
@@ -41,7 +39,6 @@ const sequenceLines = (lines: string[]): string[] => {
   return result;
 };
 
-/** Only called after Pele rejects the original fence. Never guess missing delimiters or rename nodes. */
 export const repairMermaidLabels = (source: string) => {
   const lines = source.split("\n");
   const header = lines.find((line) => !/^\s*(?:%%|$)/.test(line))?.trim();

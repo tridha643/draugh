@@ -2,8 +2,8 @@ import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Palette } from "../../domain/board.ts";
+import type { CssPx } from "../../ports/capture.ts";
 
-/** Only the sign-in state; caches, history, and the `SingletonLock` of the live profile stay behind. */
 export const X_PROFILE_FILES = [
   "Local State",
   "Default/Cookies",
@@ -13,7 +13,6 @@ export const X_PROFILE_FILES = [
   "Default/IndexedDB",
 ] as const;
 
-/** CSS-px viewport; the shot is taken at 2x DPR. */
 const X_VIEWPORT = { width: 600, height: 960 } as const;
 const MAX_SHOT_HEIGHT = 860;
 const TWEET_TIMEOUT_MS = 12_000;
@@ -23,12 +22,10 @@ const DARK_PALETTES: ReadonlySet<Palette> = new Set(["night", "black"]);
 
 export interface XShot {
   readonly png: Uint8Array;
-  /** CSS px of the captured tweet; the PNG is twice this size. */
-  readonly width: number;
-  readonly height: number;
+  readonly width: CssPx;
+  readonly height: CssPx;
 }
 
-/** Copies the sign-in files of a Chromium profile into a fresh temp dir; the live profile is only read. */
 export const copyXProfile = (profileDir: string): string => {
   const dir = mkdtempSync(join(tmpdir(), "desk-x-profile-"));
   for (const rel of X_PROFILE_FILES) {
@@ -38,7 +35,7 @@ export const copyXProfile = (profileDir: string): string => {
   return dir;
 };
 
-/** Off-screen headed Chromium (X blocks headless) on a throwaway copy of the signed-in profile. */
+// why: X blocks headless Chromium, so this opens a real window off screen.
 export const shootXPost = async (profileDir: string, url: string, palette: Palette): Promise<XShot> => {
   const { chromium } = await import("playwright");
   const dir = copyXProfile(profileDir);
@@ -55,8 +52,6 @@ export const shootXPost = async (profileDir: string, url: string, palette: Palet
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
       const tweet = page.locator('article[data-testid="tweet"]').first();
       await tweet.waitFor({ timeout: TWEET_TIMEOUT_MS });
-      // Every sticky / fixed layer outside the tweet (top bar, "See new posts", bottom bar, scrims) would
-      // otherwise overlap the crop.
       await tweet.evaluate((article) => {
         for (const el of document.querySelectorAll<HTMLElement>("body *")) {
           const { position } = getComputedStyle(el);

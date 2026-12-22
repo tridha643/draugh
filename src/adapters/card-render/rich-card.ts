@@ -6,7 +6,6 @@ import type { CardDiagnostic, CardWriteView } from "../../domain/views.ts";
 import { escapeHtml } from "../../domain/views.ts";
 import { repairMermaidLabels } from "./mermaid-labels.ts";
 
-/** Runs `load` on first call and hands every later caller the same promise. */
 export const loadOnce = <A>(load: () => Promise<A>): (() => Promise<A>) => {
   let pending: Promise<A> | null = null;
   return () => {
@@ -15,13 +14,8 @@ export const loadOnce = <A>(load: () => Promise<A>): (() => Promise<A>) => {
   };
 };
 
-/** `@pierre/highlights` loads on the first `md`, `code`, or `terminal` card render. */
 const loadHighlights = loadOnce(() => import("@pierre/highlights"));
 
-/**
- * The Markdown stack (`@pierre/words`, `@pierre/highlights`, Pele) loads on the first `md` card render, so a
- * board that only serves HTML, image, and X-post cards never pays its boot memory or startup time.
- */
 const loadMarkdownStack = loadOnce(async () => {
   const [highlights, wordsHighlights, wordsHtml, pele] = await Promise.all([
     loadHighlights(),
@@ -32,10 +26,8 @@ const loadMarkdownStack = loadOnce(async () => {
   return { highlights, wordsHighlights, wordsHtml, pele };
 });
 
-/** `@pierre/diffs` server rendering loads on the first `diff` card render. */
 const loadDiffStack = loadOnce(() => import("@pierre/diffs/ssr"));
 
-/** Card typography: prose, inline code, fenced code, diagrams, and diff lines all share one sans stack. */
 export const CARD_FONT = '"Instrument Sans", "Geist", system-ui, sans-serif';
 
 export const CARD_FONT_LINK =
@@ -43,7 +35,6 @@ export const CARD_FONT_LINK =
 
 const SAFE_IMAGE_RE = /^(?:https:\/\/|\/a\/)/i;
 
-/** Images load only over `https://` or from Draugh's own `/a/:id` assets on the main origin. */
 const imageUrl = (url: string, mainOrigin: string): string | null => {
   if (!SAFE_IMAGE_RE.test(url)) return null;
   return url.startsWith("/a/") ? `${mainOrigin}${url}` : url;
@@ -53,12 +44,10 @@ type MarkdownStack = Awaited<ReturnType<typeof loadMarkdownStack>>;
 type HighlightsModule = Awaited<ReturnType<typeof loadHighlights>>;
 type DiffStack = Awaited<ReturnType<typeof loadDiffStack>>;
 
-/** Longest fence echoed back in a `CardDiagnostic.source`. */
 const MAX_DIAGNOSTIC_SOURCE = 240;
 
 const PelePosition = Schema.decodeUnknownOption(Schema.Struct({ line: Schema.Number, column: Schema.Number }));
 
-/** Where and why Pele rejected a fence; errors without line/column sit at line 0. */
 export const mermaidProblem = (error: unknown, source: string): CardDiagnostic => {
   const pos = Option.getOrUndefined(PelePosition(error));
   return {
@@ -93,14 +82,12 @@ const drawMermaid = (pele: MarkdownStack["pele"], code: string): MermaidOutcome 
 
 const placeOf = ({ line, column }: CardDiagnostic): string => (line === 0 ? "" : ` · line ${line}, column ${column}`);
 
-/** A fence Pele cannot draw: the parse error and the fence's own source, in place of the diagram. */
 const mermaidErrorHtml = (problem: CardDiagnostic, code: string): string =>
   `<div data-markdown="mermaid-error" class="desk-mermaid-error" role="note">` +
   `<p class="desk-mermaid-error__title">Mermaid diagram did not render${placeOf(problem)}</p>` +
   `<pre class="desk-mermaid-error__message">${escapeHtml(problem.message)}</pre>` +
   `<pre class="desk-mermaid-error__source"><code>${escapeHtml(code)}</code></pre></div>`;
 
-/** Pele SVG for each ```` ```mermaid ```` fence; a fence Pele rejects shows its error and source inline. */
 const mermaidPlugin = (pele: MarkdownStack["pele"]): MermaidPlugin => ({
   render: ({ code }) => {
     const outcome = drawMermaid(pele, code);
@@ -113,10 +100,6 @@ const mermaidPlugin = (pele: MarkdownStack["pele"]): MermaidPlugin => ({
 const highlightThemes = (highlights: HighlightsModule) =>
   ({ themes: { light: highlights.pierreLight, dark: highlights.pierreDark }, defaultColor: false }) as const;
 
-/**
- * `@pierre/highlights` token colors as `--hls-light` / `--hls-dark` per span; CSS picks one with `light-dark()`,
- * so the live `desk:palette` swap (which flips `color-scheme`) recolors code without a re-render.
- */
 const markdownRenderer = ({ highlights, wordsHighlights, wordsHtml, pele }: MarkdownStack, mainOrigin: string) =>
   wordsHtml.createHtmlRenderer({
     controls: false,
@@ -129,22 +112,15 @@ const markdownRenderer = ({ highlights, wordsHighlights, wordsHtml, pele }: Mark
     urlTransform: (url, key) => (key === "src" ? imageUrl(url, mainOrigin) : url),
   });
 
-/**
- * GFM Markdown card body via `@pierre/words`: raw HTML is dropped, unsafe link schemes are rejected, fenced
- * code is tokenized by `@pierre/highlights`, and ```` ```mermaid ```` fences become Pele SVG (an invalid
- * diagram shows its parse error and source instead). A complete render releases its live highlighter itself.
- */
 export const renderMarkdownCard = async (markdown: string, mainOrigin: string): Promise<string> =>
   `<article class="desk-md">${markdownRenderer(await loadMarkdownStack(), mainOrigin).render(markdown, false).html}</article>`;
 
 const MERMAID_FENCE_RE = /(?:```|~~~)[ \t]*mermaid\b/i;
 
-/** Fast pre-check for fenced mermaid blocks so plain Markdown writes skip loading the Markdown + Pele stack. */
 export const hasMermaidFence = (markdown: string): boolean => MERMAID_FENCE_RE.test(markdown);
 
 type MermaidStack = Pick<MarkdownStack, "wordsHtml" | "pele">;
 
-/** Every distinct ```` ```mermaid ```` fence in `markdown` that needed repair or failed, in document order. */
 export const mermaidDiagnostics = async (
   markdown: string,
   loadStack: () => Promise<MermaidStack> = loadMarkdownStack,
@@ -163,10 +139,6 @@ export const mermaidDiagnostics = async (
   return problems;
 };
 
-/**
- * Adds non-blocking `diagnostics` to a Markdown card's write view when a fence needed repair or failed; the write has
- * already landed, and every other kind (or a clean card) returns `view` untouched.
- */
 export const withCardDiagnostics = async (
   view: CardWriteView,
   card: { readonly kind: CardKind; readonly content: string },
@@ -186,7 +158,6 @@ const diffOptions = (layout: DiffLayout) =>
 
 type DiffOptions = ReturnType<typeof diffOptions>;
 
-/** One declarative shadow root per file, the shape `@pierre/diffs` hydrates; no script is needed to show it. */
 const diffFile = (html: string): string =>
   `<diffs-container class="desk-diff__file"><template shadowrootmode="open">${html}</template></diffs-container>`;
 
@@ -200,7 +171,6 @@ const DiffFile = Schema.Struct({
 });
 type DiffFile = typeof DiffFile.Type;
 
-/** Structured diff input: `{ files: [{ filename, before, after, language? }] }` instead of a unified patch. */
 const decodeDiffFiles = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ files: Schema.Array(DiffFile) })),
 );
@@ -228,11 +198,6 @@ const diffHtml = (stack: DiffStack, content: string, options: DiffOptions): Prom
     onSome: ({ files }) => Promise.all(files.map((file) => beforeAfterHtml(stack, file, options))),
   });
 
-/**
- * Diff card body via `@pierre/diffs` server rendering with the `@pierre/highlights` backend: a unified or git
- * patch, or structured `{ files: [{ filename, before, after, language? }] }`, in the `unified` or `split`
- * layout. A body that renders to no files, or fails to render, shows as escaped text.
- */
 export const renderDiffCard = async (content: string, layout: DiffLayout = "unified"): Promise<string> => {
   const stack = await loadDiffStack();
   const files = await diffHtml(stack, content, diffOptions(layout)).catch(() => []);
@@ -245,16 +210,13 @@ const tokenStyle = (token: ThemedToken): string =>
     .map(([name, value]) => `${name}:${value}`)
     .join(";");
 
-/** One highlighted line: token text escaped, token colors as inline styles from `@pierre/highlights`. */
 const tokenLine = (tokens: ReadonlyArray<ThemedToken>): string =>
   tokens.map((token) => `<span style="${escapeHtml(tokenStyle(token))}">${escapeHtml(token.content)}</span>`).join("");
 
-/** Text as lines: CRLF folded to LF and one trailing newline dropped, so a file ending in `\n` has no blank row. */
 const textLines = (text: string): string => text.replace(/\r\n/g, "\n").replace(/\n$/, "");
 
 const FILE_EXT_RE = /\.([a-z0-9+#_-]+)$/i;
 
-/** `meta.language`, else the filename extension, when `@pierre/highlights` knows it; `null` renders plain text. */
 const extensionOf = (filename: string | undefined): string | undefined =>
   filename === undefined ? undefined : FILE_EXT_RE.exec(filename)?.[1];
 
@@ -268,7 +230,6 @@ const codeLineHtml = (highlights: HighlightsModule, code: string, lang: string |
     ? code.split("\n").map(escapeHtml)
     : highlights.codeToTokens(code, { lang, ...highlightThemes(highlights) }).tokens.map(tokenLine);
 
-/** `src/app.ts:12-40`, or `lines 12-40` without a filename. */
 const codeRange = (filename: string | undefined, start: number, end: number): string =>
   filename === undefined
     ? `<span class="desk-code__range">lines ${start}-${end}</span>`
@@ -276,15 +237,9 @@ const codeRange = (filename: string | undefined, start: number, end: number): st
 
 const scriptJson = (value: string): string => JSON.stringify(value).replaceAll("<", "\\u003c");
 
-/** Copy hands the exact source to the trusted host via `window.desk.copyToClipboard` (the sandbox has no clipboard). */
 const copyScript = (code: string): string =>
   `<script>(() => {const code = ${scriptJson(code)};const button = document.querySelector(".desk-code__copy");if (!button) return;button.addEventListener("click", () => {window.desk.copyToClipboard(code);button.textContent = "Copied";setTimeout(() => {button.textContent = "Copy";}, 1500);});})();</script>`;
 
-/**
- * Code card body: a header with filename, `:start-end` range, and language, a Copy button, and
- * `@pierre/highlights` tokens on numbered rows starting at `meta.lineStart`. Token colors carry
- * `--hls-light` / `--hls-dark`, so the live `desk:palette` swap recolors them without a re-render.
- */
 export const renderCodeCard = async (content: string, meta: CardMeta | undefined): Promise<string> => {
   const highlights = await loadHighlights();
   const code = textLines(content);
@@ -304,10 +259,6 @@ export const renderCodeCard = async (content: string, meta: CardMeta | undefined
   return `<section class="desk-code" style="--desk-code-gutter:${gutter}ch">${head}<pre class="desk-code__body"><code>${rows}</code></pre>${copyScript(code)}</section>`;
 };
 
-/**
- * Resolves carriage-return overwrites the way a terminal shows them: within a line, the last non-empty
- * segment after a `\r` wins (progress bars and spinners), and `\r\n` stays a plain newline.
- */
 export const resolveCarriageReturns = (text: string): string =>
   text
     .replace(/\r\n/g, "\n")
@@ -315,11 +266,6 @@ export const resolveCarriageReturns = (text: string): string =>
     .map((line) => line.split("\r").findLast((segment) => segment !== "") ?? "")
     .join("\n");
 
-/**
- * Terminal card body: ANSI SGR colors and styles via `@pierre/highlights`' `ansi` language (other escape
- * sequences are dropped), carriage returns resolved, inside always-dark window chrome tinted by the palette
- * accent. `meta.cols` wraps output at that many columns.
- */
 export const renderTerminalCard = async (
   content: string,
   meta: CardMeta | undefined,
@@ -340,9 +286,8 @@ type JsonContainer = Schema.JsonArray | Schema.JsonObject;
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
-/** Containers nested deeper than this render as one compact JSON leaf, so a hostile body cannot blow the stack. */
+// why: a hostile body nested deeper would overflow the stack.
 const MAX_JSON_DEPTH = 48;
-/** Containers shallower than this start expanded. */
 const OPEN_JSON_DEPTH = 2;
 
 const isJsonArray = (value: Json): value is Schema.JsonArray => Array.isArray(value);
@@ -361,7 +306,6 @@ const primitiveType = (value: Json): string => {
 const jsonLeaf = (value: Json, type: string): string =>
   `<span class="desk-json__v desk-json__v--${type}">${escapeHtml(JSON.stringify(value))}</span>`;
 
-/** `3 keys`, `1 item`. */
 const countLabel = (value: JsonContainer): string => {
   const count = jsonEntries(value).length;
   return `${count} ${isJsonArray(value) ? "item" : "key"}${count === 1 ? "" : "s"}`;
@@ -387,7 +331,6 @@ function jsonNode(value: Json, label: string, depth: number): string {
   return `<details class="desk-json__node"${depth < OPEN_JSON_DEPTH ? " open" : ""}>${summary}<div class="desk-json__children">${children}</div><span class="desk-json__p">${close}</span></details>`;
 }
 
-/** `object · 3 keys`, `array · 1 item`, or the primitive's type. */
 const jsonSummary = (value: Json): string =>
   isJsonContainer(value) ? `${isJsonArray(value) ? "array" : "object"} · ${countLabel(value)}` : primitiveType(value);
 
@@ -396,11 +339,6 @@ const JSON_TOGGLE_JS = `(() => {for (const button of document.querySelectorAll("
 const jsonToolbar = (summary: string): string =>
   `<header class="desk-json__bar"><span class="desk-json__summary">${escapeHtml(summary)}</span><span class="desk-json__actions"><button type="button" data-json-toggle="expand">Expand all</button><button type="button" data-json-toggle="collapse">Collapse all</button></span></header>`;
 
-/**
- * JSON card body: a collapsible `<details>` tree (no script needed to expand or collapse a node) with
- * item/key counts, typed value colors on the palette's semantic tokens, and Expand all / Collapse all.
- * A body that is not valid JSON shows a notice above its raw text.
- */
 export const renderJsonCard = (content: string): string =>
   Option.match(decodeJson(content), {
     onNone: () =>
@@ -409,20 +347,12 @@ export const renderJsonCard = (content: string): string =>
       `<section class="desk-json">${jsonToolbar(jsonSummary(value))}<div class="desk-json__tree">${jsonNode(value, "", 0)}</div><script>${JSON_TOGGLE_JS}</script></section>`,
   });
 
-/**
- * Pele draws edge labels after the edges as `<g class="pele-edge-label"><rect/><text/></g>`, but the pill's
- * fill is `--pele-bg` (transparent on cards), so strokes cut through the words. A solid ground pill plus a
- * ground-colored text halo knocks the arrow out behind every label.
- */
+// why: Pele draws edges under labels whose pill is transparent, so strokes would cut through the words.
 const PELE_EDGE_LABEL_CSS =
   ".pele-edge-label rect{fill:var(--desk-ground)}.pele-edge-label text{paint-order:stroke;stroke:var(--desk-ground);stroke-width:6px;stroke-linejoin:round}";
 
 const MONO = "var(--font-mono,ui-monospace,SFMono-Regular,Menlo,monospace)";
 
-/**
- * Code, terminal, and JSON surfaces. Code colors pick `--hls-light` / `--hls-dark` with `light-dark()`; the
- * terminal stays dark in every palette, its chrome tinted toward the palette accent.
- */
 const SURFACE_CSS = `
 .desk-code{box-sizing:border-box;overflow:hidden;background:var(--desk-surface)}
 .desk-code__head{display:flex;align-items:center;gap:10px;padding:7px 10px 7px 14px;border-bottom:1px solid var(--desk-rule);font:500 12px/1.4 var(--desk-font);color:var(--desk-soft)}
@@ -475,7 +405,6 @@ html:has(.desk-term),html:has(.desk-term) body{background:var(--desk-term-bg)}
 .desk-json__raw{margin:0;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 `;
 
-/** Editorial Markdown and diff styling on the live `--desk-*` palette roles. */
 export const RICH_CARD_CSS = `
 :root{--desk-font:${CARD_FONT};--pele-bg:transparent;--pele-fg:var(--desk-ink);--pele-muted:var(--desk-soft);--pele-line:var(--desk-soft);--pele-surface:var(--desk-surface);--pele-surface-alt:color-mix(in srgb,var(--desk-rule) 55%,var(--desk-surface));--pele-border:var(--desk-rule);--pele-accent:var(--desk-accent);--pele-font:var(--desk-font);--pele-font-mono:var(--desk-font);--pele-radius:6px}
 body{font-family:var(--desk-font)}

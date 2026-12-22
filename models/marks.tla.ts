@@ -1,14 +1,4 @@
-/**
- * Two agents and a human changing one open human mark (`src/control/marks.ts`), and each agent reading its review
- * feedback (`src/control/feedback.ts`).
- *
- * Every write takes two steps, because `resolveMark` and `updateMark` read the mark to check who may change it, then
- * write in a later transaction. The write must start from the latest mark, as the store's `updateMark` does. Starting
- * from `read` instead loses replies and reopens resolved marks. Reading feedback moves the cursor without yielding in
- * between, so it's one step.
- *
- * Left out: agent notes, several marks, repeat acks, deleted targets, and board restores.
- */
+// why: `resolveMark` and `updateMark` check the mark before their transaction, so a write is two steps, but reading feedback never yields and is one. Not checked: agent notes, several marks, repeat acks, deleted targets and restores.
 type Agent = "claude" | "codex";
 type Writer = Agent | "resolver" | "editor";
 interface Mark {
@@ -60,7 +50,6 @@ export const resolvedMarkStaysResolved = () => !done.resolver || mark.resolved;
 
 export const everyEditIsKept = () => !done.editor || mark.edited;
 
-/** Once when the mark is left, and once more after a human edits it. */
 export const feedbackArrivesOnce = () => {
   const allowed = mark.edited ? 2 : 1;
   return deliveries.claude <= allowed && deliveries.codex <= allowed;

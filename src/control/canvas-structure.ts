@@ -10,7 +10,6 @@ type Item = CanvasShape | CanvasFrame;
 const invalid = (id: string, reason: string) =>
   new BadRequestError({ message: `${id}: ${reason}`, issues: [{ path: id, message: reason }] });
 
-/** Containment is explicit. Absolute coordinates keep old, unparented boards unchanged. */
 export const validateParents = Effect.fn(function* (frames: readonly CanvasFrame[], ink: readonly CanvasShape[]) {
   const parents = new Map(frames.map((f) => [f.id, f.parentId]));
   for (const item of [...frames, ...ink]) {
@@ -45,7 +44,6 @@ const lockedItem = <T extends Item>(
   });
 };
 
-/** Removing a container lifts its children to the nearest surviving ancestor. */
 function lift<T extends Item>(item: T, removed: ReadonlyMap<string, CanvasFrame>): T {
   if (!item.parentId || !removed.has(item.parentId)) return item;
   const copy = { ...item };

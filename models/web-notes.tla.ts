@@ -1,12 +1,4 @@
-/**
- * Models one new sticky note from typing to the server (`persistNote`, `syncNote` and `onReconnect` in
- * `web/src/useBoardState.ts`, `postNote` and `updateNote` in `web/src/engine/server-sync/noteWriteQueue.ts`). Saving waits on the
- * network, so a create is sent, then lands, then is answered or loses its reply. PATCHes queue per note, so one
- * runs at a time. Each retry sends the note's local id as `Idempotency-Key`, so the server answers it with the mark
- * it already made, whose text may be older. The text is a version number.
- *
- * Left out: notes pinned to unsaved ink, position, tone, Send, undo, and board reads that bring the lost note back.
- */
+// why: saving waits on the network, so a create is sent, then lands, then is answered or loses its reply. Not checked: notes pinned to unsaved ink, position, tone, Send, undo and Board reads.
 type Text = 1 | 2;
 
 let text: Text = 1;
@@ -14,7 +6,6 @@ let onBoard = true;
 let serverId: number | null = null;
 let server: { text: Text; resolved: boolean }[] = [];
 let create: { text: Text; landed: boolean } | null = null;
-/** A create failed, so the server may hold an older text, or a note discarded since. */
 let failed = false;
 let patch: Text | null = null;
 let resolving = false;
@@ -36,7 +27,7 @@ export const humanDiscards = () => {
   if (serverId !== null) resolving = true;
 };
 
-/** The debounce fires. `persistNote` drops it while a create is out, so the create's answer must catch newer text. */
+// why: `persistNote` drops a save while a create is out, so the create's answer must catch newer text.
 export const saveStarts = () => {
   if (!owed || patch !== null) return;
   owed = false;
@@ -60,7 +51,6 @@ export const createIsAnswered = () => {
   failed = false;
 };
 
-/** The connection drops after the commit. Reconnecting sends the create again, even if the note was discarded. */
 export const createReplyIsLost = () => {
   if (create === null || !create.landed || lostReplies === 1) return;
   lostReplies = 1;

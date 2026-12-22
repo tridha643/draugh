@@ -1,6 +1,5 @@
 import { escapeHtml } from "../../domain/views.ts";
 
-/** Full-bleed canvas, a compile-error overlay, and a source panel the toggle (or a failure) reveals. */
 const SHADER_CSS = `
 html,body{height:100%;margin:0;overflow:hidden;background:var(--desk-ground)}
 .desk-shader{position:relative;height:100%;font:400 13px/1.5 system-ui,sans-serif;color:var(--desk-ink)}
@@ -14,13 +13,6 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--desk-ground)}
 .desk-shader[data-source=on] .desk-shader__code{display:block}
 `;
 
-/**
- * WebGL2 (else WebGL1) fragment shader runner. Sources with `#version 300 es` compile as written; a
- * Shadertoy `mainImage(out vec4, in vec2)` gets `iResolution` / `iTime` / `iMouse` and `u_resolution` /
- * `u_time` / `u_mouse` declared plus a `main()` that calls it; any other source is a plain GLSL ES 1.00
- * `main()` that declares its own uniforms. A missing context or a compile or link failure shows the error
- * over the source. Reduced motion draws one still frame (redrawn on resize and pointer moves).
- */
 const SHADER_JS = `(() => {
   const root = document.getElementById("desk-shader");
   const source = JSON.parse(document.getElementById("desk-shader-source").textContent || "\\"\\"");
@@ -140,13 +132,8 @@ const SHADER_JS = `(() => {
   schedule();
 })();`;
 
-/** JSON safe inside a `<script>` element: `<` never appears raw, so the source cannot close the tag. */
 const scriptJson = (value: string): string => JSON.stringify(value).replaceAll("<", "\\u003c");
 
-/**
- * `shader` card body: a live WebGL `<canvas>` running the card's GLSL fragment shader, with a Source toggle,
- * and a compile-error overlay plus the source when WebGL is missing or the shader fails to build.
- */
 export const renderShaderCard = (source: string): string =>
   [
     `<style id="desk-shader-css">${SHADER_CSS}</style>`,

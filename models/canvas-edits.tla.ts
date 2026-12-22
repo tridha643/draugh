@@ -1,13 +1,4 @@
-/**
- * Two agents highlighting something at once (`src/control/annotate.ts`) while agents draw and clear primitives
- * (`src/control/canvas.ts`).
- *
- * The store's `updateCanvas` picks the id, builds the next list and saves it while it holds the board row, so each
- * edit is one step. Reading the board in an earlier step instead loses shapes and gives both highlights one id.
- * `freshId` is the real function.
- *
- * Left out: frames, patches, locks, and the browser's saves, which are in `web-canvas-saves.tla.ts`.
- */
+// why: `updateCanvas` picks the id, builds the list and saves it under the Board's row lock, so an edit is one step. Not checked: frames, patches, locks and the browser's saves.
 import { freshId } from "../src/domain/canvas.ts";
 
 type Agent = "claude" | "codex";

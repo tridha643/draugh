@@ -203,7 +203,6 @@ describe("adapters/kyber/store", () => {
       const reopened = await open(dir);
       expect(await run(reopened.commitCard(input()))).toEqual(first);
 
-      // Replaying an older key after the card moved on reads the historical content.
       const v2 = await run(
         reopened.commitCard(
           input({ content: "<main>v2</main>", baseVersion: first.baseVersion, idempotencyKey: "k-v2" }),
@@ -627,7 +626,7 @@ describe("adapters/kyber/store", () => {
       const reader = await open(dir);
       const writer = await open(dir);
       expect(await run(reader.readMarks())).toEqual([]);
-      const mark = await run(writer.saveMark({ ...markDraft("m1"), text: "Edit → here" }));
+      const mark = await run(writer.seedMark({ ...markDraft("m1"), text: "Edit → here" }));
       expect(await run(reader.readMarks())).toEqual([mark]);
       await sql`delete from draugh_boards where board=${boardKey(dir)}`;
       expect(await errorOf(reader.readMarks())).toMatchObject({
@@ -642,7 +641,7 @@ describe("adapters/kyber/store", () => {
       const draft = { ...unkeyed, idempotencyKey: "local-1" };
       const { mark } = await run((await open(dir)).createMark(draft));
       const store = await open(dir);
-      const edited = await run(store.saveMark({ ...mark, text: "edited" }));
+      const edited = await run(store.seedMark({ ...mark, text: "edited" }));
       expect(await run(store.createMark(draft))).toEqual({ mark: edited, replayed: true });
       const others = [{ ...draft, author: agent }, { ...draft, idempotencyKey: "local-2" }, unkeyed, unkeyed];
       for (const other of others) expect((await run(store.createMark(other))).replayed).toBe(false);

@@ -9,10 +9,7 @@ const sseFrameCache = new WeakMap<DeskEvent, Buffer>();
 
 const wsFrameCache = new WeakMap<DeskEvent, Buffer>();
 
-/**
- * Only saved events carry an `id:`. An ephemeral event can overtake the saved event whose `seq` it shares, so it must
- * never move a client's `Last-Event-ID`. Neither may `workspace.updated`, whose `seq` is 0.
- */
+// why: an ephemeral event can overtake the saved event whose `seq` it shares, so its id would skip that one on reconnect.
 export const formatSseFrame = (event: DeskEvent): Buffer => {
   const cached = sseFrameCache.get(event);
   if (cached !== undefined) return cached;
@@ -24,7 +21,6 @@ export const formatSseFrame = (event: DeskEvent): Buffer => {
   return frame;
 };
 
-/** Shared RFC 6455 text frame for one broadcast event, serialized once across every WS subscriber. */
 export const formatWsFrame = (event: DeskEvent): Buffer => {
   const cached = wsFrameCache.get(event);
   if (cached !== undefined) return cached;
@@ -33,11 +29,9 @@ export const formatWsFrame = (event: DeskEvent): Buffer => {
   return frame;
 };
 
-/** `Last-Event-ID` (set by EventSource on reconnect) wins over a stale `?since=` when it is newer. */
 export const streamSince = (ctx: Pick<RequestCtx, "url" | "req">): number =>
   Math.max(nonNegativeInt(ctx.url.searchParams().get("since")), nonNegativeInt(headerValue(ctx.req, "last-event-id")));
 
-/** One live feed (SSE or WebSocket): what it subscribes to and how it writes each event. */
 interface LiveFeed {
   readonly handlers: Pick<DeskApiHandlers, "subscribeEvents">;
   readonly caller: Caller;
@@ -67,7 +61,6 @@ export const pumpEvents = (feed: LiveFeed): Promise<void> =>
           feed.write(next.value);
         }
       } catch {
-        // Stream errored; finally closes the subscription.
       } finally {
         stop();
       }

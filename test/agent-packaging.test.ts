@@ -10,7 +10,6 @@ const readJson = <T>(path: string): T => JSON.parse(read(path)) as T;
 const SKILLS = ["skills/draugh/SKILL.md", "plugin/skills/draugh/SKILL.md"];
 const TOOL_NAMES = new Set(TOOL_LIST.map((tool) => tool.name));
 
-/** Backticked snake_case words are tool names; `tools/call` argument names never contain an underscore. */
 const toolMentions = (markdown: string): ReadonlyArray<string> =>
   [...markdown.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((match) => match[1] ?? "");
 

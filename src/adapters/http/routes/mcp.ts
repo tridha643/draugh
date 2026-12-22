@@ -39,7 +39,6 @@ export const answerMcpRequest = async (
   const abandoned = new AbortController();
   ctx.res.once("close", () => abandoned.abort());
   if (ctx.caller.apiOnly) throw new ForbiddenError({ message: "This token is for the HTTP API only" });
-  // exe.dev has its own MCP sign-in. It adds the owner's email, so an agent using it would act as the owner.
   if (ctx.opts.exeDev && ctx.caller.kind === "human")
     throw new ForbiddenError({ message: "An exe.dev sign-in acts as you. Connect agents with a Draugh token." });
   const handle = (line: string) =>

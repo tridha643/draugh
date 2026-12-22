@@ -48,7 +48,6 @@ const sendStreamed = async (
   await pipeline(source, res).catch(() => undefined);
 };
 
-/** Raster images and web videos render inline with byte-range scrubbing; everything else downloads as attachment. */
 const asset = async (ctx: AuthedCtx): Promise<void> => {
   const name = decodePathParam(ctx.params["id"]);
   const entry = orNotFound(await ctx.opts.workspace.openAsset(name), `asset ${name} not found`);
@@ -90,7 +89,6 @@ const asset = async (ctx: AuthedCtx): Promise<void> => {
 
 const decodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(UploadAssetRequest));
 
-/** A `{ contentType, dataBase64, filename? }` envelope, or `null` when the JSON body is itself the asset. */
 const envelopeUpload = (body: Buffer): AssetUpload | null => {
   const envelope = decodeEnvelope(body.toString("utf8"));
   if (Option.isNone(envelope)) return null;
@@ -112,7 +110,6 @@ const assetUpload = async (req: IncomingMessage): Promise<AssetUpload> => {
   return envelopeUpload(body) ?? { contentType, bytes: body };
 };
 
-/** Raw bytes (their own `Content-Type`) or a base64 JSON envelope in, content-addressed `/a/<id>.<ext>` out. */
 const uploadAsset = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 201, await ctx.opts.workspace.uploadAsset(await assetUpload(ctx.req), ctx.caller));
 

@@ -46,7 +46,6 @@ import { ARROWHEADS, FILL_STYLES, GEO_KINDS, STROKE_STYLES } from "./geo.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT } from "./limits.ts";
 import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 
-/** Every handler shared by HTTP, MCP, and the CLI; adding one without listing it here fails typecheck. */
 const HANDLER_NAMES = [
   "health",
   "designGuide",
@@ -561,7 +560,6 @@ describe("domain/api", () => {
       "## Cards and kinds",
       "## Card budget",
     ];
-    // Some clients clip tool output at 10,000 characters. Keep the card and canvas examples in reach.
     expect(DESIGN_GUIDE_MARKDOWN.length).toBeLessThan(20_000);
     const firstRead = DESIGN_GUIDE_MARKDOWN.slice(0, 10_000);
     expect(firstRead).toContain("Put that answer in the title or");

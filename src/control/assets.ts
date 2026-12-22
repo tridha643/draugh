@@ -20,7 +20,6 @@ export const SUPPORTED_ASSET_TYPES_MESSAGE =
 export interface AssetPolicy {
   readonly store: AssetStoreShape;
   readonly budgetBytes: number;
-  /** Every card body on every board; only read when an upload has to evict. */
   readonly cardContents: () => Effect.Effect<ReadonlyArray<string>, NotFoundError | InternalError>;
 }
 
@@ -49,12 +48,11 @@ const checkUpload = (upload: AssetUpload): Effect.Effect<CheckedType, BadRequest
   return Effect.succeed({ contentType, ext });
 };
 
-/** Evicts unreferenced assets, least recently served first, so `incoming` bytes fit the workspace budget. */
 const makeRoom = Effect.fn(function* (incoming: number, policy: AssetPolicy) {
   const { store } = policy;
   const stored = yield* store.list();
   if (selectEvictions(stored, incoming, policy.budgetBytes, new Set())?.length === 0) return;
-  // The first read may open every board, long enough for an agent to save a card. Decide from a second, quick one.
+  // why: the first read may open every board, long enough for an agent to save a card, so decide from a second one.
   yield* policy.cardContents();
   const referenced = referencedAssetNames(yield* policy.cardContents());
   const evict = selectEvictions(stored, incoming, policy.budgetBytes, referenced);
@@ -66,7 +64,6 @@ const makeRoom = Effect.fn(function* (incoming: number, policy: AssetPolicy) {
   yield* Effect.forEach(evict, store.remove);
 });
 
-/** Content-addressed: re-uploading identical bytes only bumps the existing file's access time. */
 export const uploadAsset = Effect.fn(function* (upload: AssetUpload, caller: Caller, policy: AssetPolicy) {
   yield* requireScope(caller, "write");
   const { contentType, ext } = yield* checkUpload(upload);
@@ -85,10 +82,8 @@ export const uploadAsset = Effect.fn(function* (upload: AssetUpload, caller: Cal
   return view;
 });
 
-/** Bytes for `/a/:id`, bumping the LRU clock; names that could escape `assetsDir` are simply absent. */
 export const readAsset = (store: AssetStoreShape, name: string): Effect.Effect<Uint8Array | null, InternalError> =>
   isAssetName(name) ? store.read(name) : Effect.succeed(null);
 
-/** Streamable metadata + content for `/a/:id`; names that could escape `assetsDir` are simply absent. */
 export const openAsset = (store: AssetStoreShape, name: string): Effect.Effect<AssetContent | null, InternalError> =>
   isAssetName(name) ? store.open(name) : Effect.succeed(null);
