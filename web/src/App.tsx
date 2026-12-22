@@ -60,6 +60,9 @@ interface AppProps {
   readonly toasts: ToastStore;
   /** Absent for read-only viewers, who have no sidebar. */
   readonly nav?: WorkspaceNav;
+  /** A card to select and fly to once the board has loaded. */
+  readonly revealCardId?: string | null;
+  readonly onCardRevealed?: () => void;
 }
 
 export function App({
@@ -71,6 +74,8 @@ export function App({
   onReadonlyChange,
   toasts,
   nav,
+  revealCardId = null,
+  onCardRevealed,
 }: AppProps): ReactElement {
   const appRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -296,6 +301,11 @@ export function App({
     [cameraController, selectionState],
   );
   focusCardRef.current = focusCard;
+  useEffect(() => {
+    if (!state.loaded || revealCardId === null) return;
+    focusCard(revealCardId);
+    onCardRevealed?.();
+  }, [focusCard, onCardRevealed, revealCardId, state.loaded]);
 
   const focusFrame = useCallback(
     (frameId: string) => {

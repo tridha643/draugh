@@ -78,6 +78,8 @@ export function Desk(): ReactElement {
   const [workspacePalette, setWorkspacePalette] = useState<Palette | null>(null);
   const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const [feedOpen, setFeedOpen] = useState(false);
+  /** The card picked in the feed, until its board has loaded and shown it. */
+  const [revealCardId, setRevealCardId] = useState<string | null>(null);
   const [activityTick, setActivityTick] = useState(0);
   /** Deletes waiting out their Undo toast, keyed by board id or `project:<id>`; each value sends the delete. */
   const pendingRef = useRef(new Map<string, () => Promise<void>>());
@@ -174,6 +176,15 @@ export function Desk(): ReactElement {
     setChosenBoard(id);
     if (innerWidth <= DRAWER_MAX_PX) setOpen(false);
   }, []);
+
+  const openFeedCard = useCallback(
+    (id: string, cardId: string) => {
+      selectBoard(id);
+      setRevealCardId(cardId);
+    },
+    [selectBoard],
+  );
+  const onCardRevealed = useCallback(() => setRevealCardId(null), []);
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -384,6 +395,8 @@ export function Desk(): ReactElement {
         onReadonlyChange={setReadonly}
         toasts={toasts}
         nav={readonly ? undefined : nav}
+        revealCardId={revealCardId}
+        onCardRevealed={onCardRevealed}
       />
       {!readonly && (
       <WorkspaceSidebar
@@ -406,7 +419,7 @@ export function Desk(): ReactElement {
       )}
       <Suspense fallback={null}>
         <Presence show={!readonly && feedOpen}>
-          {(leaving) => <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={selectBoard} onClose={closeFeed} leaving={leaving} />}
+          {(leaving) => <FeedPanel client={client} activeBoardId={boardId} unread={unread} refreshKey={activityTick} onSelect={openFeedCard} onClose={closeFeed} leaving={leaving} />}
         </Presence>
       </Suspense>
       <Toaster store={toasts} />
