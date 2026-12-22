@@ -2,9 +2,7 @@ import type { SnapHit } from "../engine/snap";
 import { targetKey } from "../engine/snapTargets";
 import type { Point } from "../../../src/domain/geo";
 
-export const CONNECTION_GRACE_MS = 600;
 export const DIVE_MARK_SETTLE_MS = 320;
-export const TIDY_SPRING_MS = 420;
 export const ARROW_KEYS: Readonly<Record<string, Point>> = {
   ArrowLeft: { x: -1, y: 0 },
   ArrowRight: { x: 1, y: 0 },

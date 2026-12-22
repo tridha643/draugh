@@ -313,13 +313,13 @@
         "count": 1
       },
       "complexity_moderate": {
-        "count": 2
+        "count": 1
       },
       "crap_high": {
         "count": 1
       },
       "crap_moderate": {
-        "count": 2
+        "count": 1
       }
     },
     "src/hooks/useCanvasGestures.ts": {
@@ -839,14 +839,6 @@
     },
     "src/hooks/selectionClipboard.ts\u0000makeCopies": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/hooks/useBoardChrome.ts\u0000canvasFile": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
