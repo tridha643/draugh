@@ -70,6 +70,8 @@ Preserve generated Projection Cards. Annotate them or fork a variant. Opt into `
   next action on the parent. Give siblings distinct titles that make sense in any order.
   Aim for six or fewer cards. Use `create_board` for a separate topic.
 - Revise in place. History keeps old versions. Use `fork_card` for side-by-side comparisons.
+- For a component or variant matrix, publish one `html` card with controls, then call `create_instances`.
+  Instances follow the source and keep their own values.
 - Lineage edges form a tree: each card has at most one parent. `connect_cards` rejects a second parent
   or a cycle with a 400.
 - `mutate_canvas` edits shapes, bound arrows, labels and frames (`upsertFrames`). `place_card` moves or resizes cards.

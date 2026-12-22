@@ -7,7 +7,9 @@ import { listenForServe, listenPrivate } from "../adapters/http/serve-socket.ts"
 import { createDeskHttpServer } from "../adapters/http/server.ts";
 import { makeAuthHandlers } from "../control/handlers.ts";
 import type { DeskApiHandlers } from "../domain/api.ts";
-import type { CardId } from "../domain/board-ids.ts";
+import { parseCardId, type CardId } from "../domain/board-ids.ts";
+import { renderInstance } from "../domain/card-instance.ts";
+import { parseInstance } from "../domain/card-props.ts";
 import type { DeskEnv } from "../domain/env.ts";
 import { BoardId, type WorkspaceHandlers } from "../domain/workspace.ts";
 import { localCaller, type CliIo, envValue, type RuntimeCtx, originOf } from "./cli-context.ts";
@@ -56,9 +58,15 @@ const loadSandboxCard = async (
   const card = await handlers.getCard(id, { raw: true }, SANDBOX_CALLER);
   if (card === null) return null;
   const loaded = await contentAtRev(handlers, card, rev);
-  return loaded === null
-    ? null
-    : { id: card.id, kind: card.kind, title: card.title, ...loaded, kits: card.kits, meta: card.meta };
+  if (loaded === null) return null;
+  const ref = card.kind === "html" ? parseInstance(loaded.content) : null;
+  if (ref !== null) {
+    const mainId = parseCardId(ref.source);
+    const main = mainId && (await handlers.getCard(mainId, { raw: true }, SANDBOX_CALLER));
+    // why: no version, so the render cache hashes the content and a new main revision is never a stale hit.
+    return { id, kind: card.kind, title: card.title, content: renderInstance(ref, main), kits: main?.kits };
+  }
+  return { id: card.id, kind: card.kind, title: card.title, ...loaded, kits: card.kits, meta: card.meta };
 };
 
 const remoteOAuth = (env: DeskEnv, io: CliIo) => {

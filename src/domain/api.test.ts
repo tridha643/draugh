@@ -7,6 +7,7 @@ import {
   BoardSnapshotQuery,
   BoardHistoryQuery,
   CardHistoryQuery,
+  CreateInstancesRequest,
   CreateMarkRequest,
   UpdateMarkRequest,
   AGENT_SETUP_MARKDOWN,
@@ -77,6 +78,7 @@ const HANDLER_NAMES = [
   "subscribeWebhook",
   "deleteWebhook",
   "forkCard",
+  "createInstances",
   "connectCards",
   "drawCanvas",
   "focusViewport",
@@ -101,6 +103,16 @@ describe("domain/api agent notes and annotations", () => {
     const request = { order, upsertShapes: [], upsertFrames: [], deleteShapeIds: [], deleteFrameIds: [] };
     expect(decodes(SetCanvasRequest, request)).toBe(true);
     expect(decodes(SetCanvasRequest, { ...request, order: [...order, "extra"] })).toBe(false);
+  });
+
+  it("refuses instance values with a long key or more than 64 entries instead of dropping them", () => {
+    const place = (values: object) =>
+      decodes(CreateInstancesRequest, { sourceId: "button", instances: [{ values }], idempotencyKey: "i" });
+    expect(place({ ["k".repeat(40)]: true })).toBe(true);
+    expect(place({ ["k".repeat(41)]: true })).toBe(false);
+    const many = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, i]));
+    expect(place(many(64))).toBe(true);
+    expect(place(many(65))).toBe(false);
   });
 
   it("accepts a ref-only pin, a floor anchor, or nothing on CreateMarkRequest", () => {
@@ -155,7 +167,7 @@ describe("domain/api agent notes and annotations", () => {
 describe("domain/api", () => {
   it("locks the shared handler surface, including human createMark and setPalette", () => {
     expect(HANDLERS_EXHAUSTIVE).toBe(true);
-    expect(new Set(HANDLER_NAMES).size).toBe(41);
+    expect(new Set(HANDLER_NAMES).size).toBe(42);
   });
 
   it("builds error envelopes and maps every code to its HTTP status", () => {
@@ -459,6 +471,7 @@ describe("domain/api", () => {
       "GET /v1/cards/{id}/markdown read",
       "POST /v1/cards/revert edit",
       "POST /v1/cards/{id}/fork write",
+      "POST /v1/cards/{id}/instances write",
       "POST /v1/edges edit",
       "DELETE /v1/edges edit",
       "POST /v1/canvas/primitives edit",

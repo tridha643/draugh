@@ -287,6 +287,30 @@ const TOOLS = [
     }),
   },
   {
+    name: "create_instances",
+    label: "Draugh Instances",
+    description:
+      "Place up to 50 live instances of a component card (html with draugh-props controls) as a grid. Each stores only its own values, so editing the source updates them all.",
+    promptSnippet: "Lay out a grid of live variants of one Draugh component.",
+    promptGuidelines: [
+      "Use draugh_create_instances for a variant matrix; use draugh_fork_card when the copies should drift apart.",
+      FEEDBACK_GUIDELINE,
+    ],
+    properties: {
+      sourceId: string("The main component card."),
+      instances: list("One {title?, values?} per cell, row by row. values maps control keys to overrides."),
+      columns: number("Cells per row; defaults to a near-square grid."),
+      frame,
+      idempotencyKey,
+    },
+    required: ["sourceId", "instances"],
+    request: ({ sourceId, idempotencyKey: key, ...rest }) => ({
+      path: `${cardPath(sourceId)}/instances`,
+      method: "POST",
+      json: { ...rest, idempotencyKey: key ?? randomUUID() },
+    }),
+  },
+  {
     name: "connect_cards",
     label: "Draugh Connect",
     description:

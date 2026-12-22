@@ -3,6 +3,7 @@ import { lazy, Suspense, useMemo, type CSSProperties, type ReactElement } from "
 import { primitiveFrames } from "../engine/agentCanvas";
 import { agentCardStates } from "../engine/agentWorking";
 import { cameraTransform } from "../engine/camera";
+import { mainRevOf } from "../engine/cardOrder";
 import { stackRanks } from "../engine/cardMoves";
 import { LARGE_BOARD_CARDS } from "../hooks/cardHydration";
 import { NO_HITS, NO_PRIMITIVES } from "../hooks/emptyCollections";
@@ -24,6 +25,11 @@ import { useSafariSnapshots } from "./useSafariSnapshots";
 
 export const loadRiggingBox = () =>
   import("./RiggingBox").then((mod) => ({ default: mod.RiggingBox }));
+
+const componentLinks = (cards: readonly Card[], card: Card, active: boolean) => ({
+  mainRev: mainRevOf(cards, card),
+  instances: active ? cards.filter(({ component }) => component === card.id).length : 0,
+});
 
 const RiggingBox = lazy(loadRiggingBox);
 
@@ -142,6 +148,7 @@ export function CanvasStage({
         propsRoom={activeCardId === card.id && !readonlyBoard
           ? viewport.w - camera.x - camera.z * (card.frame.x + card.frame.w)
           : undefined}
+        {...componentLinks(board.cards, card, activeCardId === card.id)}
         dimmed={dimmed}
         hydrated={hydratedIds.has(card.id)}
         snapshots={snapshots}

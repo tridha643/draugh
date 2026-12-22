@@ -1721,6 +1721,24 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect((await call(base, "/v1/cards/a")).status).toBe(404);
   });
 
+  it("places instances of a component card and explains a bad request", async () => {
+    const controls = [{ key: "on", label: "On", type: "toggle", default: false }];
+    const content = `<script type="application/json" id="draugh-props">${JSON.stringify({ controls })}</script>`;
+    const { base, bus } = await harness({ cards: [makeCard("switch", { kind: "html", content })] });
+    const place = (json: unknown, id = "switch") => call(base, `/v1/cards/${id}/instances`, { method: "POST", json });
+    const placed = await place({ instances: [{ values: { on: true } }], idempotencyKey: "i1" });
+    expect(placed.status).toBe(200);
+    expect(await body(placed)).toMatchObject({ cards: [{ title: "On true · switch" }] });
+    expect((await place({ instances: [{}], idempotencyKey: "i2" }, "zz")).status).toBe(404);
+    const bad = await place({ instances: [] });
+    expect(bad.status).toBe(400);
+    expect(await bodyAs<ErrorBody>(bad)).toMatchObject({ error: { message: "instances failed validation" } });
+    const written = bus.log.length;
+    const long = { instances: [{}, { values: { ["k".repeat(41)]: true } }], idempotencyKey: "i3" };
+    expect((await place(long)).status).toBe(400);
+    expect(bus.log).toHaveLength(written);
+  });
+
   it("forks, connects, draws, and focuses over the canvas routes", async () => {
     const { base, bus } = await harness({ cards: [makeCard("a"), makeCard("b")] });
     const forked = await call(base, "/v1/cards/a/fork", {
@@ -2098,7 +2116,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(40);
+    expect(listed.result.tools).toHaveLength(41);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",

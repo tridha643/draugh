@@ -380,7 +380,8 @@ export const BRIDGE_TEMPLATE = `(() => {
       declaration = script.textContent;
       const { controls, values = {} } = JSON.parse(declaration);
       const resolved = Object.fromEntries(controls.map(c => [c.key, Object.hasOwn(values, c.key) ? values[c.key] : c.default]));
-      post({ type: "desk:props-ready", declaration });
+      const rev = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("rev");
+      post({ type: "desk:props-ready", declaration, ...(rev ? { rev } : {}) });
       applyProps(resolved);
     } catch {}
   };

@@ -5,6 +5,7 @@ import { MAX_MARK_TEXT } from "../domain/limits.ts";
 import { sceneHasTarget } from "../domain/mark-targets.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
+import { shownState } from "./shown-view.ts";
 
 export const requireMarkText = (text: string): Effect.Effect<void, BadRequestError> =>
   text.length <= MAX_MARK_TEXT
@@ -33,11 +34,16 @@ export const requireTargetRef = Effect.fn(function* ({ ref, cardId }: MarkTarget
   return board;
 });
 
-export const cardRevOf = Effect.fn(function* ({ cardId, element }: MarkTarget, board?: BoardSummary) {
-  if (cardId === null) return undefined;
-  if (element?.view !== undefined) return element.view.rev;
+export const cardStateOf = Effect.fn(function* (
+  { cardId, element }: MarkTarget,
+  board?: BoardSummary,
+  shown?: MarkRecord["view"],
+) {
+  const none: Pick<MarkRecord, "cardRev" | "view"> = {};
+  if (cardId === null) return none;
   const { cards } = board ?? (yield* readBoardMeta(yield* BoardStore));
-  return cards.find((card) => card.id === cardId)?.rev;
+  const card = cards.find((item) => item.id === cardId);
+  return card === undefined ? none : yield* shownState(card, element?.view, shown);
 });
 
 export const markEvent = (saved: MarkRecord) => ({ seq: saved.seq, cardId: saved.target.cardId, markId: saved.id });

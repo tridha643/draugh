@@ -123,6 +123,21 @@ const installMoveBefore = () => {
 };
 
 describe("DeepDiveModal", () => {
+  it("reloads its own frame when an instance's source changes", () => {
+    quietIframes();
+    const { root } = mountEl();
+    const card = { ...CARD, id: "copy", component: "main" };
+    const frame = (rev: number) => {
+      const cards = [card, { ...CARD, id: "main", rev }];
+      const ordered = cards.map((item, index) => ({ card: item, index, depth: 0, parentId: null, childIds: [] }));
+      flushSync(() => root.render(createElement(DeepDiveModal, diveProps({ card, ordered }))));
+      return document.querySelector(".dive-frame-host iframe")!;
+    };
+    const first = frame(1);
+    expect(frame(1)).toBe(first);
+    expect(frame(2)).not.toBe(first);
+  });
+
   it("borrows the card's live iframe without mounting a throwaway fallback iframe", async () => {
     quietIframes();
     installMoveBefore();

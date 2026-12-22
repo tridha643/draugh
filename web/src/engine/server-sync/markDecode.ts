@@ -1,7 +1,7 @@
-import { parsePropView } from "../cardProps";
 import { MARK_TARGET_KINDS, type MarkTargetKind } from "../../../../src/domain/board-values";
 import { cappedStyles, toRect } from "../elementCaps";
 import { isObj, type Loose } from "../loose";
+import { parsePropView } from "../propView";
 import { clampNoteSize, type NoteSize } from "../notePlacement";
 import { isTone } from "../noteTone";
 import { noteOffsetFromWire, noteSizeField } from "../noteWire";

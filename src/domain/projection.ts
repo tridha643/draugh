@@ -64,6 +64,7 @@ export const MARK_SUMMARY_FIELDS: ReadonlySet<string> = new Set([
   "noteSize",
   "target",
   "cardRev",
+  "view",
   "lineRange",
   "anchor",
   "strokeCount",

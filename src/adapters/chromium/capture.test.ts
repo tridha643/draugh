@@ -236,6 +236,12 @@ describe("adapters/chromium/capture", () => {
     expect(trace).not.toContain("<pre");
   });
 
+  it("sends saved props to HTML cards that declare controls", async () => {
+    const props = '<script type="application/json" id="draugh-props">{"controls":[]}</script>';
+    expect(await cardMarkup(card({ content: props }), "night")).toContain('new CustomEvent("draugh:props"');
+    expect(await cardMarkup(card(), "night")).not.toContain("draugh:props");
+  });
+
   it("composites crimson strokes and shapes over the target card in crop space", async () => {
     const box = cropBoxOf(mark.target);
     expect(box).toEqual({ cardId: "welcome", x: 126, y: 226, w: 148, h: 88 });

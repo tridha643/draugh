@@ -61,7 +61,9 @@ For automatic delivery to the owning T3 Code thread, follow the [bridge and rela
 <details>
 <summary>Adjust a prototype with live controls</summary>
 
-Select an HTML Card that declares controls. Change a value to preview it. **Apply** saves a revision, **Cancel** restores the saved view, and **Reset** previews the author’s defaults.
+Select an HTML Card that declares controls. Change a value to preview it. **Apply** saves a revision, **Cancel** restores the saved view, and **Reset** previews the author’s defaults. Controls can be sliders, switches, lists or colours.
+
+An agent can place a grid of live instances of that Card with `create_instances`. Each instance keeps only its own values, so a change to the main Card reaches all of them. **Detach** turns an instance into a normal Card.
 
 To add a slider to a Card, declare a control and listen for its value in the sandbox.
 
@@ -121,14 +123,14 @@ flowchart TD
 <details>
 <summary>MCP tools</summary>
 
-The 40 tools share one handler contract with the HTTP API.
+The 41 tools share one handler contract with the HTTP API.
 
 | Group | Tools |
 |---|---|
 | Board and cards | `board_snapshot`, `read_card`, `write_card`, `place_card`, `card_history`, `revert_card`, `send_test_card`, `get_design_guide`, `delete_card` |
 | Marks and crops | `list_marks`, `wait_for_feedback`, `get_mark_crop`, `ack_mark`, `read_annotations` |
 | Agent notes and annotations | `create_note`, `update_note`, `resolve_note`, `add_callout`, `add_highlight` |
-| Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `focus_viewport` |
+| Canvas, edges, forks and viewport | `get_canvas_shot`, `canvas_draw`, `mutate_canvas`, `connect_cards`, `fork_card`, `create_instances`, `focus_viewport` |
 | Assets | `upload_asset` |
 | Identity, projects and boards | `get_identity`, `list_projects`, `create_project`, `create_board`, `settle_board` |
 | History, feed, Timeline and palette | `board_history`, `restore_board`, `board_feed`, `read_trace`, `sync_trace`, `set_palette` |

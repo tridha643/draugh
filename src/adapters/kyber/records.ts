@@ -21,6 +21,7 @@ const StoredCard = Schema.Struct({
   updatedAt: Schema.String,
   kits: Schema.optionalKey(HtmlKits),
   meta: Schema.optionalKey(CardMeta),
+  component: Schema.optionalKey(CardId),
 });
 export type StoredCard = typeof StoredCard.Type;
 
@@ -44,7 +45,13 @@ export const decodePalette = Schema.decodeUnknownSync(Palette);
 export const decodeBoardFile = Schema.decodeUnknownSync(Schema.fromJsonString(BoardFile));
 
 const IdempotencyEntry = Schema.Struct({ fingerprint: Schema.String, sha: Schema.String, card: StoredCard });
-export type IdempotencyEntry = typeof IdempotencyEntry.Type;
+
+const ReplayedCards = Schema.NonEmptyArray(StoredCard);
+export type ReplayedCards = typeof ReplayedCards.Type;
+
+const decodeCardList = Schema.decodeUnknownSync(Schema.fromJsonString(ReplayedCards));
+// why: rows written before grids existed hold one card rather than a list.
+export const decodeReplayedCards = (json: string) => decodeCardList(json.startsWith("[") ? json : `[${json}]`);
 
 const IdempotencyFile = Schema.Record(Schema.String, IdempotencyEntry);
 export type IdempotencyFile = typeof IdempotencyFile.Type;

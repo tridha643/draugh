@@ -13,7 +13,7 @@ import {
 import { CardId, InstanceId, MarkId, baseVersionOf } from "../src/domain/board-ids.ts";
 import { SCOPES, type CardRecord, type Frame, type Palette, type Scope } from "../src/domain/board.ts";
 import { TweetId } from "../src/domain/tweet-ref.ts";
-import { resolveCardKits, resolveCardMeta, resolveCardTitle } from "../src/domain/card-meta.ts";
+import { resolveCardKits, resolveCardMeta, resolveCardTitle, resolveComponent } from "../src/domain/card-meta.ts";
 import { replaceIncomingEdges, toggledEdges, validateTreeEdgeAdditions, type Edge } from "../src/domain/card-edges.ts";
 import type { AgentPrimitive, CanvasFrame, CanvasShape } from "../src/domain/canvas-shapes.ts";
 import type { MarkRecord } from "../src/domain/mark-record.ts";
@@ -125,7 +125,7 @@ interface StoredRevision {
 
 interface IdempotentResult {
   readonly fingerprint: string;
-  readonly card: CardRecord;
+  readonly cards: ReadonlyArray<CardRecord>;
 }
 
 interface GitState {
@@ -175,6 +175,28 @@ const incomingError = (state: GitState, id: CardId, edges: ReadonlyArray<Edge> |
     edges,
   );
 
+const idempotentCards = <E>(
+  state: GitState,
+  author: InstanceId,
+  key: string,
+  fingerprint: string,
+  run: () => Effect.Effect<ReadonlyArray<CardRecord>, E>,
+): Effect.Effect<ReadonlyArray<CardRecord>, E | ConflictError> => {
+  const slot = `${author}\u0000${key}`;
+  const prior = state.idempotency.get(slot);
+  if (prior === undefined) {
+    return run().pipe(Effect.tap((cards) => Effect.sync(() => state.idempotency.set(slot, { fingerprint, cards }))));
+  }
+  return prior.fingerprint === fingerprint
+    ? Effect.succeed(prior.cards)
+    : Effect.fail(
+        new ConflictError({
+          message: "Idempotency-Key reused with a different payload",
+          currentBaseVersion: prior.cards[0]?.baseVersion ?? null,
+        }),
+      );
+};
+
 const idempotent = <E>(
   state: GitState,
   author: InstanceId,
@@ -183,22 +205,13 @@ const idempotent = <E>(
   eventOf: MutationEvent<CardRecord> | undefined,
   run: () => Effect.Effect<CardRecord, E>,
 ): Effect.Effect<CardRecord, E | ConflictError> => {
-  const slot = `${author}\u0000${key}`;
-  const prior = state.idempotency.get(slot);
-  if (prior === undefined) {
-    return run().pipe(Effect.tap((card) => Effect.sync(() => state.idempotency.set(slot, { fingerprint, card }))));
-  }
-  return prior.fingerprint === fingerprint
-    ? Effect.sync(() => {
-        eventOf?.(prior.card, state.seq + 1);
-        return prior.card;
-      })
-    : Effect.fail(
-        new ConflictError({
-          message: "Idempotency-Key reused with a different payload",
-          currentBaseVersion: prior.card.baseVersion,
-        }),
-      );
+  const replayed = state.idempotency.has(`${author}\u0000${key}`);
+  const cards = idempotentCards(state, author, key, fingerprint, () => Effect.map(run(), (card) => [card]));
+  return Effect.map(cards, ([card]) => {
+    if (card === undefined) throw new Error("Expected a replayed card");
+    if (replayed) eventOf?.(card, state.seq + 1);
+    return card;
+  });
 };
 
 const cardKitsField = (
@@ -215,6 +228,11 @@ const cardMetaField = (
 ): { readonly meta?: NonNullable<CardRecord["meta"]> } => {
   const meta = resolveCardMeta(input.kind, input.meta, current?.meta);
   return meta === undefined ? {} : { meta };
+};
+
+const cardComponentField = (input: Pick<CommitCardInput, "kind" | "content">): Pick<CardRecord, "component"> => {
+  const component = resolveComponent(input.kind, input.content);
+  return component === undefined ? {} : { component };
 };
 
 const sceneOf = (state: GitState): Scene => ({
@@ -258,6 +276,7 @@ const commitCardIn = (
     updatedAt: FIXED_NOW,
     ...cardKitsField(input, current),
     ...cardMetaField(input, current),
+    ...cardComponentField(input),
   };
   return Effect.succeed(commitRevision(state, card, input.message));
 };
@@ -351,6 +370,27 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
           if (input instanceof Error) return Effect.fail(input);
           return detaching(state, () =>
             commitCardIn(state, { ...input, author, idempotencyKey: request.idempotencyKey }),
+          );
+        },
+      ),
+    ),
+  deriveCards: (request, author, build, eventOf) =>
+    Effect.suspend(() =>
+      idempotentCards<BadRequestError | ConflictError | NotFoundError>(
+        state,
+        author,
+        request.idempotencyKey,
+        JSON.stringify(request),
+        () => {
+          const source = state.cards.get(request.sourceId);
+          if (source === undefined)
+            return Effect.fail(new NotFoundError({ message: `card ${request.sourceId} not found` }));
+          const inputs = build(source, sceneOf(state));
+          if (inputs instanceof Error) return Effect.fail(inputs);
+          return Effect.forEach(inputs, (input) =>
+            Effect.tap(commitCardIn(state, { ...input, author, idempotencyKey: request.idempotencyKey }), (card) =>
+              Effect.sync(() => eventOf(card, card.seq)),
+            ),
           );
         },
       ),

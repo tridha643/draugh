@@ -1,3 +1,4 @@
+import type { PropView } from "./engine/propView";
 import type { BindTargetKind, CardKind, HeightMode, LineRouting, MarkTargetKind, MarkTone, SnapAnchor } from "../../src/domain/board-values";
 import type { ARROWHEADS, Bounds, FILL_STYLES, TEXT_ALIGNS, Point, PRIMITIVE_KINDS, ROUGH_KINDS, STROKE_STYLES } from "../../src/domain/geo";
 import type { TextFontFamily } from "../../src/domain/text-fonts";
@@ -57,6 +58,7 @@ export interface Card {
   readonly x?: XPost;
   readonly image?: ImageContent;
   readonly srcdoc?: string;
+  readonly component?: string;
 }
 
 export type ArrowStyle = (typeof STROKE_STYLES)[number];
@@ -83,7 +85,7 @@ export interface MarkNoteData {
 }
 
 export interface MarkElement {
-  readonly view?: { readonly rev: number; readonly props: Readonly<Record<string, number | boolean | string>> };
+  readonly view?: PropView;
   readonly selector: string;
   readonly tag: string;
   readonly textSnippet: string;

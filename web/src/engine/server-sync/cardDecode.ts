@@ -37,6 +37,7 @@ export function toCard(value: unknown, previous?: Card): Card | null {
     rev: readNumber(value.rev, known.rev),
     frame: toFrame(isObj(value.frame) ? value.frame : value, known.frame),
     order: known.order,
+    component: optionalString(value.component),
     ...cardMedia(value, known),
   };
 }

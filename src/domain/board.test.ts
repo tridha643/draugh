@@ -228,7 +228,7 @@ describe("domain/board", () => {
         h: 1,
         element: { selector: "#pg", tag: "g", textSnippet: "", outerHtmlSnippet: "", view: { rev, props } },
       }).element?.view;
-    const many = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`p${i}`, i]));
+    const many = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`p${i}`, i]));
     expect(decode(many)).toEqual({ rev: 1, props: many });
     const props = { ["k".repeat(40)]: "s".repeat(80), labels: false };
     expect(decode({ ...props, ["k".repeat(41)]: "long" })).toEqual({ rev: 1, props });

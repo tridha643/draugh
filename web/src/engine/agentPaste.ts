@@ -17,8 +17,9 @@ export function elementBadge(selector: string): string {
 function elementPasteLines({ selector, textSnippet, view }: MarkElement, cardRev: number | undefined): string[] {
   const lines = [`Element: ${selector}${textSnippet ? ` — “${textSnippet}”` : ""}`];
   if (!view) return lines;
-  const { rev, props } = view;
+  const { rev, props, component } = view;
   lines.push(`Picked at v${rev}${cardRev !== undefined && cardRev !== rev ? `, now v${cardRev}` : ""}`);
+  if (component) lines.push(`Instance of component ${component.id} v${component.rev}`);
   if (Object.keys(props).length) lines.push(`Visible props at v${rev}: ${JSON.stringify(props)}`);
   return lines;
 }

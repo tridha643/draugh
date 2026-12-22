@@ -1,7 +1,7 @@
 import type { Sql } from "postgres";
 import type { InstanceId } from "../../domain/board-ids.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
-import { decodeStoredCard, type IdempotencyEntry, type IdempotencyFile, type StoredCard } from "./records.ts";
+import { decodeReplayedCards, type IdempotencyFile, type ReplayedCards, type StoredCard } from "./records.ts";
 import { textKey, insertBatched } from "./row-values.ts";
 
 export const writeIdempotencyEntries = async (tx: Sql, key: string, retries: IdempotencyFile) => {
@@ -25,7 +25,7 @@ export const writeIdempotencyEntries = async (tx: Sql, key: string, retries: Ide
 
 interface IdempotencyRecord {
   readonly fingerprint: string;
-  readonly card: StoredCard;
+  readonly cards: ReplayedCards;
 }
 
 export const findIdempotencyEntry = async (
@@ -37,7 +37,7 @@ export const findIdempotencyEntry = async (
   const [row] = await tx<{ fingerprint: string; card: string }[]>`
     select fingerprint, card from draugh_idempotency
     where board=${key} and author=${author} and key=${textKey(idempotencyKey)}`;
-  return row ? { fingerprint: row.fingerprint, card: decodeStoredCard(row.card) } : null;
+  return row ? { fingerprint: row.fingerprint, cards: decodeReplayedCards(row.card) } : null;
 };
 
 export const saveIdempotencyEntry = async (
@@ -45,11 +45,11 @@ export const saveIdempotencyEntry = async (
   key: string,
   author: InstanceId,
   idempotencyKey: string,
-  entry: IdempotencyEntry,
+  entry: { readonly fingerprint: string; readonly sha: string; readonly cards: ReadonlyArray<StoredCard> },
 ) => {
   await tx`
     insert into draugh_idempotency(board, author, key, fingerprint, sha, card)
-    values (${key}, ${author}, ${textKey(idempotencyKey)}, ${entry.fingerprint}, ${entry.sha}, ${JSON.stringify(entry.card)})
+    values (${key}, ${author}, ${textKey(idempotencyKey)}, ${entry.fingerprint}, ${entry.sha}, ${JSON.stringify(entry.cards)})
     on conflict (board, author, key) do update set
       ordinal = default,
       fingerprint = excluded.fingerprint,

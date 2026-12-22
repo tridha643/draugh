@@ -58,6 +58,7 @@ describe("domain/views", () => {
       canvasFrames: [{ id: "f1", name: "Frame 1", x: 0, y: 0, w: 10, h: 10 }],
     };
     const view = boardListView(board);
+    expect(view.cards[0]).not.toHaveProperty("component");
     expect(JSON.stringify(view)).not.toContain("secret");
     expect(JSON.stringify(view)).not.toContain("private notes");
     expect(view.head).toBe("abc1234");

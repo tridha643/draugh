@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { portalTarget } from "../host";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import type { Revision } from "../engine/server-sync/cardRevisions";
-import { cardNeighborhood, type OrderedCard } from "../engine/cardOrder";
+import { cardNeighborhood, mainRevOf, type OrderedCard } from "../engine/cardOrder";
 import { canDiveInk, diveImageStroke, diveStroke } from "../engine/diveInk";
 import { anchorSamplePoint, buildSectionAnchor } from "../engine/sectionAnchor";
 import type { CardAnchorLayout } from "../engine/anchoredInk";
@@ -213,7 +213,7 @@ export const DeepDiveModal = memo(function DeepDiveModal({
             split={split}
             ink={ink}
             imageLayout={imageLayout}
-            stage={{ onOwnAnchorLayout: setOwnAnchorLayout, onBorrowedChange: setBorrowedStage, onPrompt: (text) => onPrompt(card.id, text), resolverRef: ownResolverRef }}
+            stage={{ mainRev: mainRevOf(ordered.map((item) => item.card), card), onOwnAnchorLayout: setOwnAnchorLayout, onBorrowedChange: setBorrowedStage, onPrompt: (text) => onPrompt(card.id, text), resolverRef: ownResolverRef }}
             pen={penState}
           />
         </div>

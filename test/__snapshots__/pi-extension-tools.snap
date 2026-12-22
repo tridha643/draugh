@@ -274,6 +274,50 @@
       }
     },
     {
+      "name": "draugh_create_instances",
+      "label": "Draugh Instances",
+      "description": "Place up to 50 live instances of a component card (html with draugh-props controls) as a grid. Each stores only its own values, so editing the source updates them all.",
+      "promptSnippet": "Lay out a grid of live variants of one Draugh component.",
+      "promptGuidelines": [
+        "Use draugh_create_instances for a variant matrix; use draugh_fork_card when the copies should drift apart.",
+        "Draugh writes may carry userFeedback[] with drafts. Treat them as context until the human submits a review or asks you to act. Inspect the selected element and its saved props, or use draugh_get_mark_crop for ink. Reply with draugh_ack_mark. Only humans resolve human marks."
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "description": "The main component card."
+          },
+          "instances": {
+            "type": "array",
+            "description": "One {title?, values?} per cell, row by row. values maps control keys to overrides.",
+            "items": {}
+          },
+          "columns": {
+            "type": "number",
+            "description": "Cells per row; defaults to a near-square grid."
+          },
+          "frame": {
+            "type": "object",
+            "description": "Position and size in world units: {x, y, w?, h?, zIndex?, heightMode?}. Omit w for the kind's default width and h to auto-fit height to content."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Retry key; omit for a fresh one. Reuse the same key only to retry the same write."
+          },
+          "boardId": {
+            "type": "string",
+            "description": "Board to act on, from draugh_list_projects. Omit for the active board."
+          }
+        },
+        "required": [
+          "sourceId",
+          "instances"
+        ]
+      }
+    },
+    {
       "name": "draugh_connect_cards",
       "label": "Draugh Connect",
       "description": "Draw or remove a lineage edge from a parent card to a child card. Edges must form a tree: at most one parent per card, no cycles. Connecting an existing edge restyles it.",

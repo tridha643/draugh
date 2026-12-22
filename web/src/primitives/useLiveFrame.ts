@@ -1,7 +1,6 @@
-import type { CardProps } from "../engine/cardProps";
 import { useEffect, useRef } from "react";
 import { isTrustedBridgeEvent } from "../engine/frameTrust";
-import { parseBridgeMessage, runBridgeMessage, type BridgeMessage, type PickedElement } from "../engine/bridge";
+import { parseBridgeMessage, runBridgeMessage, type BridgeMessage, type PageProps, type PickedElement } from "../engine/bridge";
 import type { AnchorRect } from "../engine/elementCaps";
 import { cardSandboxOrigin, sandboxUrl } from "../engine/server-sync/cardUrls";
 import { withPalette } from "../engine/srcdocPalette";
@@ -50,7 +49,7 @@ interface FrameHandlers {
   readonly onUnloaded: () => void;
   readonly onUnanswered: () => void;
   readonly onLayers: (needed: boolean) => void;
-  readonly onProps: (declaration: string, spec: CardProps) => void;
+  readonly onProps: (props: PageProps) => void;
   readonly onHeight: (h: number) => void;
   readonly onScrollState: (top: number, max: number) => void;
   readonly onAnchorRects: (scrollTop: number, rects: Readonly<Record<string, AnchorRect | null>>) => void;
@@ -69,7 +68,7 @@ function routeFrameMessage(msg: BridgeMessage, frame: HTMLIFrameElement, handler
     case "anchor-rects":
       return handlers.onAnchorRects(msg.scrollTop, msg.rects);
     case "props-ready":
-      return handlers.onProps(msg.declaration, msg.spec);
+      return handlers.onProps(msg);
     case "picked":
       return handlers.onPicked(msg, switching);
     case "inspect-cancel":
@@ -90,13 +89,14 @@ interface FrameUse {
   readonly live: boolean;
   readonly inspecting: boolean;
   readonly still: boolean | undefined;
+  readonly mainRev: number | undefined;
 }
 
 export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUse, handlers: FrameHandlers) {
-  const { live, inspecting, still } = use;
+  const { live, inspecting, still, mainRev } = use;
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const liveRev = useRef<number | null>(null);
+  const liveVersion = useRef<string | null>(null);
   const restoreTop = useRef(0);
   const switching = useRef(false);
   const expectedOriginRef = useRef(cardSandboxOrigin(card));
@@ -163,7 +163,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
       previewingCards.delete(card.id);
       frame.remove();
       frameRef.current = null;
-      liveRev.current = null;
+      liveVersion.current = null;
       restoreTop.current = 0;
     };
   }, [card.id, live]);
@@ -190,9 +190,9 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
     const frame = frameRef.current;
     if (!frame) return;
     switching.current = frame.hasAttribute("src") || frame.hasAttribute("srcdoc");
-    const previous = liveRev.current;
-    liveRev.current = previewSha === null ? card.rev : null;
-    if (previous !== null && liveRev.current !== null && previous !== card.rev) {
+    const previous = liveVersion.current;
+    liveVersion.current = previewSha === null ? `${card.rev}/${mainRev}` : null;
+    if (previous !== null && liveVersion.current !== null && previous !== liveVersion.current) {
       restoreTop.current ||= currentCardScrollTop(card.id);
     } else {
       restoreTop.current = 0;
@@ -202,7 +202,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUs
     }
     markCardPreviewing(card.id, previewSha !== null);
     loadFrameSource(frame, frameSource(latestCardRef.current, livePalette(), previewSha));
-  }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, live]);
+  }, [card.id, card.rev, mainRev, stableUrlKey, card.srcdoc, previewSha, live]);
 
   useEffect(() => {
     const frame = frameRef.current;

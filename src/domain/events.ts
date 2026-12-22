@@ -67,6 +67,7 @@ interface MarkFields {
   readonly status: string;
   readonly author: string;
   readonly cardRev?: number;
+  readonly view?: typeof PickedView.Type;
   readonly target: {
     readonly ref?: MarkTargetRef;
     readonly element?: {
@@ -77,16 +78,19 @@ interface MarkFields {
   };
 }
 
-export const markDigest = (mark: MarkFields): MarkDigest => ({
-  text: mark.text,
-  status: mark.status,
-  author: mark.author,
-  selector: mark.target.element?.selector ?? null,
-  snippet: mark.target.element?.textSnippet ?? null,
-  ...(mark.target.ref ? { ref: mark.target.ref } : {}),
-  ...(mark.target.element?.view ? { view: mark.target.element.view } : {}),
-  ...(mark.cardRev === undefined ? {} : { cardRev: mark.cardRev }),
-});
+export const markDigest = (mark: MarkFields): MarkDigest => {
+  const view = mark.target.element?.view ?? mark.view;
+  return {
+    text: mark.text,
+    status: mark.status,
+    author: mark.author,
+    selector: mark.target.element?.selector ?? null,
+    snippet: mark.target.element?.textSnippet ?? null,
+    ...(mark.target.ref ? { ref: mark.target.ref } : {}),
+    ...(view === undefined ? {} : { view }),
+    ...(mark.cardRev === undefined ? {} : { cardRev: mark.cardRev }),
+  };
+};
 
 export interface CardDigest {
   readonly title: string;

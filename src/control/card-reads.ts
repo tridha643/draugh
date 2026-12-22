@@ -7,6 +7,7 @@ import { boardListView, mcpCardDetailView, type BoardListView } from "../domain/
 import { CaptureService } from "../ports/capture.ts";
 import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import { requireScope } from "./feedback.ts";
+import { renderedCard } from "./instances.ts";
 
 const DEFAULT_HISTORY_LIMIT = 20;
 
@@ -71,5 +72,5 @@ export const getCardPng = Effect.fn(function* (id: CardId, view: SnapshotView = 
   if (card === null) return null;
   const palette = view.palette ?? (yield* readBoardMeta(store)).palette;
   const capture = yield* CaptureService;
-  return yield* capture.renderCard(card, palette, view.scale);
+  return yield* capture.renderCard(yield* renderedCard(card), palette, view.scale);
 });

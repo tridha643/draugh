@@ -8,7 +8,8 @@ import { ForbiddenError } from "../ports/errors.ts";
 import { CaptureService } from "../ports/capture.ts";
 import { BoardStore } from "../ports/board-store.ts";
 import { commitAndPublish, drainUserFeedback, nowIso, requireScope } from "./feedback.ts";
-import { markEvent, requireMarkText, requireTargetRef, cardRevOf } from "./mark-checks.ts";
+import { renderedCard } from "./instances.ts";
+import { markEvent, requireMarkText, requireTargetRef, cardStateOf } from "./mark-checks.ts";
 
 const changeMark = Effect.fn(function* (
   id: MarkId,
@@ -36,8 +37,10 @@ const isRepin = (from: MarkTarget, to: MarkTarget): boolean =>
   from.element?.selector !== to.element?.selector ||
   from.element?.view?.rev !== to.element?.view?.rev;
 
-const withCardRev = ({ cardRev: _cardRev, ...mark }: MarkRecord, cardRev: number | undefined): MarkRecord =>
-  cardRev === undefined ? mark : { ...mark, cardRev };
+const withCardState = (
+  { cardRev: _cardRev, view: _view, ...mark }: MarkRecord,
+  state: Pick<MarkRecord, "cardRev" | "view">,
+): MarkRecord => ({ ...mark, ...state });
 
 const requireEditor = (mark: MarkRecord, caller: Caller, action: string): Effect.Effect<void, ForbiddenError> =>
   caller.kind === "human" || (markAuthorKind(mark) === "agent" && mark.author === caller.instance)
@@ -59,8 +62,8 @@ export const updateMark = Effect.fn(function* (id: MarkId, req: MarkEdit, caller
   if (req.target === undefined || !isRepin(mark.target, req.target)) {
     return yield* changeMark(id, (latest) => mergeMarkUpdate(latest, req), "mark.updated", caller);
   }
-  const cardRev = yield* cardRevOf(req.target);
-  return yield* changeMark(id, (latest) => withCardRev(mergeMarkUpdate(latest, req), cardRev), "mark.updated", caller);
+  const state = yield* cardStateOf(req.target);
+  return yield* changeMark(id, (latest) => withCardState(mergeMarkUpdate(latest, req), state), "mark.updated", caller);
 });
 
 type AckRequest = typeof AckMarkRequest.Type;
@@ -117,5 +120,8 @@ export const getMarkCropPng = Effect.fn(function* (id: MarkId) {
   const mark = board.marks.find((item) => item.id === id);
   if (mark === undefined) return null;
   const capture = yield* CaptureService;
-  return yield* capture.renderMarkCrop(mark, board);
+  const cards = yield* Effect.forEach(board.cards, (card) =>
+    card.id === mark.target.cardId ? renderedCard(card) : Effect.succeed(card),
+  );
+  return yield* capture.renderMarkCrop(mark, { ...board, cards });
 });

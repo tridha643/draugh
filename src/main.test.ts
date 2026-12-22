@@ -17,6 +17,7 @@ import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
 import { eventLog } from "./adapters/kyber/events.ts";
 import { seedRegistry } from "./domain/workspace.ts";
 import { baseVersionOf } from "./domain/board-ids.ts";
+import { instanceContent } from "./domain/card-props.ts";
 import { parseCliArgs } from "./cli/cli-args.ts";
 import { shellQuote } from "./cli/trace-commands.ts";
 import { startCli } from "./main.ts";
@@ -376,7 +377,7 @@ describe("main mcp", () => {
     }
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(40);
+    expect(byId.get(1)?.tools).toHaveLength(41);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 
@@ -1129,6 +1130,36 @@ describe("main serve, enrollment, ack, watch", () => {
         seen["sideOnMain"] = (await fetch(`${sandbox}/s/note?rt=${sideRt}`)).status;
         seen["unknownBoard"] = (await fetch(`${sandbox}/s/welcome?board=nope&rt=${sideRt}`)).status;
 
+        const component = (values: object) =>
+          `<script type="application/json" id="draugh-props">${JSON.stringify({ controls: [{ key: "gap", label: "Gap", type: "range", min: 0, max: 9, default: 1 }], values })}</script><ul class="tree"></ul>${" ".repeat(9_000)}<i>tail</i>`;
+        const putComponent = (content: string, precondition: object) =>
+          fetch(`${api}/v1/cards/list?board=side`, {
+            method: "PUT",
+            headers: {
+              "content-type": "application/json",
+              "idempotency-key": `list-${content.length}`,
+              ...precondition,
+            },
+            body: JSON.stringify({ kind: "html", content, kits: ["issues"] }),
+          });
+        await putComponent(component({}), { "if-none-match": "*" });
+        const placed = await postJson(
+          `${api}/v1/cards/list/instances?board=side`,
+          JSON.stringify({ instances: [{ values: {} }], idempotencyKey: "grid" }),
+        );
+        const instanceUrl = await cardUrl((await placed.json()).cards[0].id, "side");
+        seen["instance"] = await (await fetch(instanceUrl)).text();
+        await fetch(`${api}/v1/cards/quoted?board=side`, {
+          method: "PUT",
+          headers: { "content-type": "application/json", "if-none-match": "*", "idempotency-key": "quoted" },
+          body: JSON.stringify({ kind: "terminal", content: instanceContent({ source: "list", values: {} }) }),
+        });
+        seen["quotedInstance"] = await (await fetch(await cardUrl("quoted", "side"))).text();
+        await putComponent(component({ gap: 7 }), { "if-match": baseVersionOf(component({})) });
+        seen["instanceAfterEdit"] = await (await fetch(instanceUrl)).text();
+        await fetch(`${api}/v1/cards/list?board=side`, { method: "DELETE" });
+        seen["instanceWithoutSource"] = await (await fetch(instanceUrl)).text();
+
         const { token } = await (
           await postJson(api + "/auth/grants", JSON.stringify({ instance: "bot@vps", write: true, edit: true }))
         ).json();
@@ -1196,6 +1227,12 @@ describe("main serve, enrollment, ack, watch", () => {
     expect(seen["kittedCard"]).toContain('<style id="desk-kits">');
     expect(seen["termCard"]).toContain('<span class="desk-term__title">make all</span>');
     expect(seen["termCard"]).toContain('<pre class="desk-term__body" style="width:72ch">');
+    expect(seen["instance"]).toContain('"values":{"gap":1}');
+    expect(seen["instance"]).toContain('<style id="desk-kits">');
+    expect(seen["instance"]).toContain("<i>tail</i>");
+    expect(seen["quotedInstance"]).toContain("draugh-instance");
+    expect(seen["instanceAfterEdit"]).toContain('"values":{"gap":7}');
+    expect(seen["instanceWithoutSource"]).toContain("main component is not on the board");
     expect(seen["sideOnMain"]).toBe(401);
     expect(seen["unknownBoard"]).toBe(401);
 

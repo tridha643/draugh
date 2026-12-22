@@ -12,6 +12,7 @@
 - **Sandbox (`/s/:id`)**: The isolated origin (`:4243`) that serves HTML cards with `sandbox="allow-scripts"` and never `allow-same-origin`. It injects the theme tokens for every palette (`PALETTES` in `src/domain/board-values.ts`), the built-in kit, and opt-in kits. `md` and `diff` cards render server-side instead.
 - **Design Guide (`GET /guide` / `get_design_guide`)**: The on-demand authoring guide: HTML contract, card budget, tree-only layout, canvas drawing, and the review loop. It advises; no server-side linter blocks a write.
 - **Variant (fork)**: A sibling card from `fork_card` with a `source -> fork` edge, placed like any frameless card: right of its parent, below earlier siblings. Its id derives from the source id and the caller's `idempotencyKey`, so retries replay.
+- **Component / Component Instance**: A component is an HTML card with `draugh-props` controls. An instance is an HTML card holding only `{source, values}`; Draugh renders the source with those values. `create_instances` places a grid of them.
 - **Agent Primitive**: An agent-drawn canvas element from `canvas_draw`, rendered in agent cobalt; human crimson is reserved for marks.
 - **Viewport Focus**: An ephemeral `viewport.focus` event from `focus_viewport` that glides connected browsers to a card or region. It is fanned out live but never logged, replayed, or counted in `seq`.
 - **Picked Element**: `MarkTarget.element` (selector, tag, text and HTML snippets) captured by the element picker inside a live card.

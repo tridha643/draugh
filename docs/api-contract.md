@@ -8,7 +8,7 @@ schema cannot show.
 | Part | Served at | Defined in |
 |---|---|---|
 | HTTP routes, scopes, and summaries | `GET /v1/openapi.json` | `openApiDocument()` in `src/domain/api.ts` |
-| The 40 MCP tools, their schemas and hints | `tools/list` on `POST /mcp` | `TOOLS` in `src/adapters/mcp/tools.ts`, pinned by `tools-list.snap` |
+| The 41 MCP tools, their schemas and hints | `tools/list` on `POST /mcp` | `TOOLS` in `src/adapters/mcp/tools.ts`, pinned by `tools-list.snap` |
 | Agent quickstart over plain HTTP | `GET /llms.txt` | `LLMS_TXT_CONTENT` in `src/domain/api.ts` |
 | Card authoring, layout, and canvas guide | `GET /guide`, `get_design_guide` | `DESIGN_GUIDE_MARKDOWN` in `src/domain/api.ts` |
 | Paste-ready agent setup snippet | `GET /setup`, `draugh setup` | `AGENT_SETUP_MARKDOWN` in `src/domain/api.ts` |
@@ -58,6 +58,9 @@ long-polls) share `MAX_HOLD_CONNECTIONS`; past it the server answers `503` with 
   without `allow-same-origin`. The response's own CSP carries the same sandbox, so a card opened in a
   tab is as isolated as one in the board.
 - The CSP allows scripts, styles, and fonts from a fixed CDN allowlist and sets `connect-src 'none'`.
+- An instance card stores `{source, values}`. `/s/:id`, PNGs and crops render the source card's current
+  HTML with those values. A value the source no longer accepts stays stored and falls back to the source's.
+  A grid is written whole or not at all.
 - `/s/:id?rev=<commit sha>` serves the card at that commit. An unknown `rev` answers `404`.
 - `openLink` and `sendPrompt` from a card are untrusted. The web UI confirms each with the human
   before acting, and a declined prompt mutes that card's prompts for a while.

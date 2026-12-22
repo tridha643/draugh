@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import {
   CardHistoryQuery,
+  CreateInstancesRequest,
   ForkCardRequest,
   IngestXRequest,
   PatchFrameRequest,
@@ -251,6 +252,33 @@ export const forkCardTool = defineBoardTool({
   }),
   recover: { conflict: "A card with that id already exists. Pick another id or omit id." },
   run: async (a, h, caller) => jsonResult(await h.forkCard(a, caller)),
+});
+
+export const createInstancesTool = defineBoardTool({
+  name: "create_instances",
+  title: "Create instances",
+  description:
+    "Place up to 50 live instances of a component card as a grid, for a variant matrix. A component is an html card with draugh-props controls. Each instance stores only its own values, so editing the source updates them all. Returns each card's write view plus userFeedback[].",
+  hints: LOCAL_UPDATE,
+  scope: "write",
+  input: Schema.Struct({
+    boardId: OptionalBoardId,
+    sourceId: CardIdArg.annotate({ description: "The main component card, never one of its instances." }),
+    instances: CreateInstancesRequest.fields.instances.annotate({
+      description:
+        "One entry per cell, row by row. values maps control keys to overrides; omitted keys follow the source. title defaults to the values and the source title.",
+      examples: [[{ values: { size: "sm" } }, { values: { size: "lg" } }]],
+    }),
+    columns: CreateInstancesRequest.fields.columns.annotate({
+      description: "Cells per row. Match it to one axis of the matrix; defaults to a near-square grid.",
+    }),
+    frame: CreateInstancesRequest.fields.frame.annotate({
+      description: "First cell's position and size. Omit to place the grid right of the source at the source's size.",
+    }),
+    idempotencyKey: IdempotencyKeyArg,
+  }),
+  recover: { bad_request: "Read the source card for its control keys, ranges and options, then retry." },
+  run: async (a, h, caller) => jsonResult(await h.createInstances(a, caller)),
 });
 
 export const deleteCardTool = defineBoardTool({

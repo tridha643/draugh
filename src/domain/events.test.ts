@@ -108,7 +108,15 @@ describe("domain/events", () => {
       required: ["kind", "id"],
       properties: { kind: { enum: ["card", "shape", "frame", "edge", "primitive"] }, id: { type: "string" } },
     };
-    const view = { type: "object", properties: { rev: { type: "integer" }, props: { type: "object" } } };
+    const view = {
+      type: "object",
+      description: "The card version, visible props and, for an instance, its main component.",
+      properties: {
+        rev: { type: "integer" },
+        props: { type: "object" },
+        component: { type: "object", properties: { id: { type: "string" }, rev: { type: "integer" } } },
+      },
+    };
     const cardRev = { type: "integer", description: "The card's version when the mark was drawn." };
     expect(EVENT_CATALOG[0]).toStrictEqual({
       name: "draugh.review.submitted",
@@ -280,6 +288,26 @@ describe("domain/events", () => {
     const item = { id: "m1", cardId: "hero", cardTitle: null, mark };
     const notice = channelNotice({ event: reviewEvent(), boardId: "main", marks: [item, { ...item, cardRev: 3 }] });
     expect(notice.content.match(/\(picked at v3\)/g)).toHaveLength(2);
+  });
+
+  it("names the component and the values showing on a marked instance", () => {
+    const line = (view: ReturnType<typeof markDigest>["view"] & {}) =>
+      formatMarkItem({ id: "m1", cardId: "hero", cardTitle: null, mark: { ...digest, view } });
+    const view = { rev: 1, props: { tone: "<b>", radius: 4 }, component: { id: cid("button"), rev: 4 } };
+    expect(line(view)).toMatch(/ · Instance of component button v4 showing tone=&lt;b&gt;, radius=4$/);
+    expect(line({ rev: 1, props: {} })).not.toContain("Instance of");
+  });
+
+  it("carries a mark's own view in its digest and prefers the one its element was picked at", () => {
+    const own = { rev: 1, props: {} };
+    const picked = { rev: 2, props: {} };
+    const element = { selector: "b", tag: "b", textSnippet: "", outerHtmlSnippet: "" };
+    const drawn = makeMark("m1", { view: own });
+    expect(markDigest(drawn).view).toEqual(own);
+    expect(markDigest({ ...drawn, target: { ...drawn.target, element: { ...element, view: picked } } }).view).toEqual(
+      picked,
+    );
+    expect(markDigest(makeMark("m1"))).not.toHaveProperty("view");
   });
 
   it("says a card changed after the mark was drawn, and stays quiet otherwise", () => {

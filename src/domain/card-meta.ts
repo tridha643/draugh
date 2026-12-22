@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { Schema } from "effect";
 import { CARD_KINDS } from "./board-values.ts";
-import { CardId, InstanceId } from "./board-ids.ts";
+import { CardId, type InstanceId, parseCardId } from "./board-ids.ts";
+import { parseInstance } from "./card-props.ts";
 
 export const CardKind = Schema.Literals(CARD_KINDS);
 export type CardKind = typeof CardKind.Type;
@@ -13,6 +14,9 @@ export const HtmlKits = Schema.Array(HtmlKit);
 
 export const resolveCardTitle = (id: CardId, title: string | undefined, current: string | undefined): string =>
   title ?? current ?? id;
+
+export const resolveComponent = (kind: CardKind, content: string): CardId | undefined =>
+  kind === "html" ? (parseCardId(parseInstance(content)?.source ?? "") ?? undefined) : undefined;
 
 export const resolveCardKits = (
   kind: CardKind,
@@ -80,7 +84,7 @@ const CARD_EXTENSIONS = {
 
 const FORK_SUFFIX_CHARS = 6;
 
-export const forkCardId = (source: CardId, author: InstanceId, idempotencyKey: string): CardId => {
+export const forkCardId = (source: CardId, author: string, idempotencyKey: string): CardId => {
   const hash = createHash("sha256")
     .update(`${author}\u0000${idempotencyKey}`)
     .digest("hex")

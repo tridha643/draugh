@@ -121,6 +121,7 @@ function useOwnFrameMessages({
 
 export function DiveFrameStage({
   card,
+  mainRev,
   palette,
   revSha,
   latest,
@@ -131,6 +132,7 @@ export function DiveFrameStage({
   resolverRef,
 }: {
   card: Card;
+  mainRev: number | undefined;
   palette: Palette;
   revSha: string | null;
   latest: boolean;
@@ -159,7 +161,7 @@ export function DiveFrameStage({
     <div ref={hostRef} className="dive-frame-host">
       {showOwn && (
         <iframe
-          key={`${card.id}:${latest ? "live" : (revSha ?? "live")}`}
+          key={`${card.id}:${latest ? "live" : (revSha ?? "live")}:${mainRev}`}
           ref={ownRef}
           className="artifact-frame artifact-frame--live"
           title={card.title}

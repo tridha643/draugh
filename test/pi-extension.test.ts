@@ -266,6 +266,7 @@ describe("extensions/draugh registration", () => {
       "draugh_write_card",
       "draugh_place_card",
       "draugh_fork_card",
+      "draugh_create_instances",
       "draugh_connect_cards",
       "draugh_mutate_canvas",
       "draugh_read_annotations",
@@ -778,6 +779,10 @@ describe("extensions/draugh request shape", () => {
     );
     expect(await route("fork_card", { sourceId: "a b", id: "v2", idempotencyKey: "f1" })).toBe(
       'POST /v1/cards/a%20b/fork {"id":"v2","idempotencyKey":"f1"}',
+    );
+    const matrix = { instances: [{ values: { size: "sm" } }], columns: 1, idempotencyKey: "i1" };
+    expect(await route("create_instances", { sourceId: "a b", ...matrix })).toBe(
+      `POST /v1/cards/a%20b/instances ${JSON.stringify(matrix)}`,
     );
     expect((await sent({}, "fork_card", { sourceId: "a" })).json()).toEqual({
       idempotencyKey: expect.stringMatching(UUID),

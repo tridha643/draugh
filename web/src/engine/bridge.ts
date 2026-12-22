@@ -1,6 +1,6 @@
 import { apiBase } from "../host";
 import type { MarkElement } from "../types";
-import { parseCardProps, type CardProps } from "./cardProps";
+import { parseCardProps, type CardProps } from "../../../src/domain/card-props";
 import { type ForwardedGesture, type ForwardedKey, type ForwardedWheel, parseForwardedGesture, parseForwardedKey, parseForwardedWheel } from "./forwardedInput";
 import { isObj } from "./loose";
 import { cleanPrompt } from "./cardPrompts";
@@ -20,8 +20,14 @@ export interface ResolvedAnchor {
   readonly scrollTop: number;
 }
 
+export interface PageProps {
+  readonly declaration: string;
+  readonly spec: CardProps;
+  readonly rev: string | undefined;
+}
+
 export type BridgeMessage =
-  | { readonly kind: "props-ready"; readonly declaration: string; readonly spec: CardProps }
+  | ({ readonly kind: "props-ready" } & PageProps)
   | { readonly kind: "height"; readonly height: number }
   | { readonly kind: "scroll-state"; readonly top: number; readonly max: number }
   | { readonly kind: "open"; readonly href: string }
@@ -110,7 +116,7 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   if (type === "desk:send-prompt") return parsePrompt(d.text);
   if (type === "desk:props-ready" && typeof d.declaration === "string") {
     const spec = parseCardProps(d.declaration);
-    return spec ? { kind: "props-ready", declaration: d.declaration, spec } : null;
+    return spec ? { kind: "props-ready", declaration: d.declaration, spec, rev: typeof d.rev === "string" ? d.rev : undefined } : null;
   }
   if (type === "desk:element-picked") return parsePicked(d);
   if (type === "desk:anchor-resolved") return parseAnchorResolved(d);

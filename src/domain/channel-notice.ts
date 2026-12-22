@@ -1,6 +1,7 @@
 import type { DeskEvent } from "./api.ts";
 import { escapeHtml } from "./html-escape.ts";
 import type { MarkDigest } from "./events.ts";
+import type { PropValues } from "./card-props.ts";
 
 export const isChannelEvent = (event: DeskEvent): boolean =>
   event.type === "review.submitted" && event.authorKind !== "agent";
@@ -31,6 +32,16 @@ export const escapeChannelXml = (value: string): string => escapeHtml(value);
 export const changedSince = (drawnRev: number | undefined, cardRev: number | undefined): boolean =>
   drawnRev !== undefined && cardRev !== undefined && drawnRev !== cardRev;
 
+const formatProps = (props: PropValues): string =>
+  Object.entries(props)
+    .map(([key, value]) => `${key}=${String(value)}`)
+    .join(", ");
+
+const componentNote = ({ view }: MarkDigest): string =>
+  view?.component === undefined
+    ? ""
+    : ` · Instance of component ${view.component.id} v${view.component.rev} showing ${escapeChannelXml(formatProps(view.props))}`;
+
 const targetLine = (mark: MarkDigest, cardRev: number | undefined): string => {
   const drawn = changedSince(mark.cardRev, cardRev) ? ` (drawn at v${mark.cardRev}, now v${cardRev})` : "";
   if (mark.selector === null) {
@@ -54,7 +65,7 @@ const itemPlace = ({ cardId, cardTitle }: ChannelMarkItem): string => {
 export const formatMarkItem = (item: ChannelMarkItem): string => {
   const safeId = escapeChannelXml(item.id);
   if (item.mark === null) return `- ${safeId} (${itemPlace(item)}): could not read back; call list_marks.`;
-  return `- ${safeId} (${itemPlace(item)}): ${JSON.stringify(escapeChannelXml(item.mark.text))} · ${targetLine(item.mark, item.cardRev)}`;
+  return `- ${safeId} (${itemPlace(item)}): ${JSON.stringify(escapeChannelXml(item.mark.text))} · ${targetLine(item.mark, item.cardRev)}${componentNote(item.mark)}`;
 };
 
 export const channelNotice = ({ event, boardId, marks, current }: ChannelInput): ChannelNotice => {

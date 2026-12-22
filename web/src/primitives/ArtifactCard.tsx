@@ -1,8 +1,7 @@
 import { createPortal } from "react-dom";
-import { CardPropsPanel } from "../components/CardPropsPanel";
-import type { CardProps, PropValues } from "../engine/cardProps";
-import { memo, useCallback, useEffect, useState, type ReactElement } from "react";
+import { lazy, memo, Suspense, useEffect, useState, type ReactElement } from "react";
 import type { PickedElement } from "../engine/bridge";
+import { shownView } from "../engine/propView";
 import { sandboxUrl } from "../engine/server-sync/cardUrls";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import type { Revision } from "../engine/server-sync/cardRevisions";
@@ -14,12 +13,17 @@ import { IconButton } from "../components/icons";
 import { heightKey, contentHeights, propsDrafts, scrollStates, watchedAnchorsByCard, anchorRectsByCard, livePalette } from "./liveCardFrames";
 import { useCardSnapshot, type CardSnapshots } from "./useCardSnapshot";
 import { useLiveFrame } from "./useLiveFrame";
+import { useShownProps } from "./useShownProps";
+
+const CardPropsPanel = lazy(() => import("../components/CardPropsPanel").then((mod) => ({ default: mod.CardPropsPanel })));
 
 interface ArtifactCardProps {
   readonly card: Card;
   readonly rank: number;
   readonly selected: boolean;
   readonly propsRoom?: number;
+  readonly mainRev?: number;
+  readonly instances?: number;
   readonly engaged: boolean;
   readonly inspecting: boolean;
   readonly client: DeskClient;
@@ -45,6 +49,8 @@ export const ArtifactCard = memo(function ArtifactCard({
   rank,
   selected,
   propsRoom,
+  mainRev,
+  instances = 0,
   engaged,
   inspecting,
   client,
@@ -68,21 +74,17 @@ export const ArtifactCard = memo(function ArtifactCard({
   const [preview, setPreview] = useState<{ rev: number; revision: Revision } | null>(null);
   const past = preview?.rev === card.rev ? preview.revision : null;
   const previewSha = past?.sha ?? null;
-  const [manifest, setManifest] = useState<{ rev: number; declaration: string; spec: CardProps } | null>(null);
-  const props = manifest?.rev === card.rev && previewSha === null ? manifest : null;
+  const { props, onProps, previewProps } = useShownProps(card, mainRev, previewSha !== null);
   const png = useCardSnapshot(card, {
-    view: snapshots, hydrated, engaged, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || previewSha !== null,
+    view: snapshots, hydrated, engaged, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || previewSha !== null, mainRev,
   });
   const still = snapshots ? !(engaged || inspecting) : undefined;
-  const { hostRef, frameRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, still }, {
+  const { hostRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, still, mainRev }, {
     onLoaded: png.onLiveLoaded,
     onUnloaded: () => onAnchorLayout?.(card.id, null),
     onUnanswered: onApplied,
     onLayers: png.onLayers,
-    onProps: (declaration, spec) => {
-      if (previewSha !== null || card.kind !== "html") return;
-      setManifest({ rev: card.rev, declaration, spec });
-    },
+    onProps,
     onHeight: (h) => {
       setMeasuredH(h);
       if (previewSha !== null || propsDrafts.get(card.id)?.rev === card.rev) return;
@@ -103,23 +105,15 @@ export const ArtifactCard = memo(function ArtifactCard({
     onPicked: (picked, switching) => {
       const rev = past ? past.rev : card.rev;
       if (switching || !rev) return onPicked(card.id, picked);
-      const draft = propsDrafts.get(card.id);
-      const values = props && draft?.rev === rev ? draft.values : props?.spec.values ?? {};
-      const view = { rev, props: values };
+      const view = shownView(rev, props?.spec, propsDrafts.get(card.id));
       onPicked(card.id, { ...picked, element: { ...picked.element, view } });
     },
     onInspectCancel: () => onInspect(null),
     onEscape: () => onEscape(card.id),
     onPrompt: (text) => onPrompt(card.id, text),
   });
-  const previewProps = useCallback((values: PropValues) => {
-    if (!props) return;
-    const { rev, declaration, spec } = props;
-    if (spec.controls.some(c => values[c.key] !== spec.values[c.key])) propsDrafts.set(card.id, { rev, declaration, values });
-    else propsDrafts.delete(card.id);
-    frameRef.current?.contentWindow?.postMessage({ type: "desk:props", declaration, values }, "*");
-  }, [card.id, frameRef, props]);
   const panelHost = propsRoom !== undefined && props ? hostRef.current?.closest(".app") : null;
+  const orphaned = card.component !== undefined && mainRev === undefined;
   const canInspect = card.kind === "html";
   const { x, y, w, h } = card.frame;
 
@@ -151,7 +145,9 @@ export const ArtifactCard = memo(function ArtifactCard({
       style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
     >
       {panelHost && props && propsRoom !== undefined && !png.chosen && createPortal(
-        <CardPropsPanel key={card.rev} room={propsRoom} card={card} spec={props.spec} client={client} preview={previewProps} onApplied={onApplied} onNotify={onNotify} />,
+        <Suspense fallback={null}>
+          <CardPropsPanel key={`${card.rev}/${mainRev}`} room={propsRoom} card={card} spec={props.spec} instances={instances} client={client} preview={previewProps} onApplied={onApplied} onNotify={onNotify} />
+        </Suspense>,
         panelHost,
       )}
       <div className="card-chrome">
@@ -186,9 +182,10 @@ export const ArtifactCard = memo(function ArtifactCard({
         </span>
       </div>
       <div className="card-body">
-        <div ref={hostRef} className="card-live" style={{ visibility: png.hidesLive ? "hidden" : "visible" }} />
-        {png.image && <img className="card-png" {...png.image} />}
-        {png.unavailable && <p className="card-unavailable">Preview unavailable</p>}
+        <div ref={hostRef} className="card-live" style={{ visibility: orphaned || png.hidesLive ? "hidden" : "visible" }} />
+        {png.image && !orphaned && <img className="card-png" {...png.image} />}
+        {png.unavailable && !orphaned && <p className="card-unavailable">Preview unavailable</p>}
+        {orphaned && <p className="card-orphan">Main component “{card.component}” was deleted. Restore it from board history to bring this instance back.</p>}
         {overflow && !atBottom && <div className="card-overflow-fade" aria-hidden="true" />}
       </div>
     </div>

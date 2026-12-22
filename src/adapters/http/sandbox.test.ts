@@ -400,6 +400,7 @@ const runBridge = (
   declaration?: string,
   posterVideos: ReadonlyArray<{ poster: string }> = [],
   page: FakePage = { elements: [], animations: [] },
+  location?: { readonly search: string },
 ): BridgeHarness => {
   const messages: Array<Record<string, unknown>> = [];
   const targetOrigins: Array<string> = [];
@@ -437,6 +438,8 @@ const runBridge = (
   observed.length = 0;
   runInNewContext(bridgeJs(cardId, MAIN_ORIGIN, extraParentOrigins), {
     parent,
+    location,
+    URLSearchParams,
     CustomEvent,
     document: {
       getElementById: (id: string) =>
@@ -681,6 +684,12 @@ describe("adapters/http/sandbox bridge", () => {
     bridge.message(bridge.parent, update);
     expect(dispatch).toHaveBeenCalledTimes(2);
     expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "draugh:props", detail: update.values }));
+  });
+
+  it("names the Card revision its page was asked for beside its controls", () => {
+    const search = "?palette=night&rev=7";
+    const { messages } = runBridge(cid("hero"), null, [], '{"controls":[]}', [], undefined, { search });
+    expect(messages).toContainEqual(expect.objectContaining({ type: "desk:props-ready", rev: "7" }));
   });
 
   it("picks a semantic SVG group from a nested path with a quoted target", () => {
