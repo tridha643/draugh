@@ -163,6 +163,67 @@ it("groups, ungroups and locks a selection with Mod shortcuts only for editors",
   expect(viewer.log).toEqual([]);
 });
 
+describe("Space and Enter on a focused button", () => {
+  const board: Board = { cards: [card("a", "A", 0)], frames: [], ink: [], marks: [], edges: [], seq: 1 };
+
+  function focusedButton() {
+    const harness = mountShortcuts(board);
+    harness.selectionState.selection = new Set(["a"]);
+    const button = document.createElement("button");
+    roots[roots.length - 1]?.el.append(button);
+    const pressed = (key: string, code: string): boolean => {
+      const event = new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      return !event.defaultPrevented;
+    };
+    return { button, pressed };
+  }
+
+  it("presses a button the keyboard moved to", () => {
+    const { button, pressed } = focusedButton();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    button.focus();
+    expect(pressed(" ", "Space")).toBe(true);
+    expect(pressed("Enter", "Enter")).toBe(true);
+  });
+
+  it("still pans and opens the selected card after a button was clicked", () => {
+    const { button, pressed } = focusedButton();
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    button.focus();
+    expect(pressed(" ", "Space")).toBe(false);
+    expect(pressed("Enter", "Enter")).toBe(false);
+  });
+
+  it("presses a menu item that took focus after a click opened the menu", () => {
+    const { button, pressed } = focusedButton();
+    const opener = document.createElement("button");
+    button.before(opener);
+    opener.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    button.focus();
+    expect(pressed("Enter", "Enter")).toBe(true);
+  });
+
+  it("pans from a focused tool that is already armed", () => {
+    const { button, pressed } = focusedButton();
+    const slot = document.createElement("span");
+    slot.dataset.dockTool = "arrow";
+    button.replaceWith(slot);
+    slot.append(button);
+    expect(pressed(" ", "Space")).toBe(true);
+    button.dataset.active = "true";
+    expect(pressed(" ", "Space")).toBe(false);
+  });
+
+  it("hands the keys back to buttons once Tab moves on from a click", () => {
+    const { button, pressed } = focusedButton();
+    window.dispatchEvent(new MouseEvent("mousedown"));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    button.focus();
+    expect(pressed(" ", "Space")).toBe(true);
+  });
+});
+
 describe("useKeyboardShortcuts Excalidraw frame navigation", () => {
   it("steps forward and backward across Excalidraw frames, agent frames, and cards", () => {
     const board: Board = {

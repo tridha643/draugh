@@ -9,6 +9,7 @@ import { navShortcut, type NavShortcut } from "../engine/shortcuts";
 import type { Tool } from "../types";
 import type { useBoardState } from "../useBoardState";
 import { ARROW_KEYS, isEditableTarget, NO_PRIMITIVES, type Drawer } from "./canvasHelpers";
+import { trackFocusOrigin, type FocusOrigin } from "./focusOrigin";
 import type { Gesture } from "./gestureTypes";
 import type { BoardChromeController } from "./useBoardChrome";
 import type { CameraController } from "./useCameraController";
@@ -42,6 +43,13 @@ export interface UseKeyboardShortcutsOptions {
 export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void {
   const optionsRef = useRef(options);
   optionsRef.current = options;
+
+  const focusOriginRef = useRef<FocusOrigin | null>(null);
+  useEffect(() => {
+    const origin = trackFocusOrigin();
+    focusOriginRef.current = origin;
+    return origin.stop;
+  }, []);
 
   useEffect(() => {
     if (options.diveId) return;
@@ -172,6 +180,8 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
         return;
       }
       if (isEditableTarget(event.target)) return;
+      const pressKey = (event.key === "Enter" || event.code === "Space") && !event.metaKey && !event.ctrlKey;
+      if (pressKey && focusOriginRef.current?.presses(event)) return;
       if (ctx.readonlyRef.current) {
         if (nav !== null) runNavShortcut(nav, event);
         return;
