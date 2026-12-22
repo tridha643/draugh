@@ -129,10 +129,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # HEAD^1 is the complexity baseline's base.
+          fetch-depth: 2
       - uses: ./.github/actions/setup
         with:
           dir: web
       - run: pnpm web:check
+      - name: Check that the complexity baseline only shrinks
+        run: pnpm --dir web complexity --fail-on-baseline-growth --baseline-base HEAD^1
 
   mutate-plan:
     name: Plan mutations
