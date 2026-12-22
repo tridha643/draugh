@@ -63,6 +63,24 @@ it("selects the created board immediately and ignores an older load even if the 
   expect(app.boardId).toBe("new");
 });
 
+it("says which workspace change failed and restores the sidebar even when the server can't be read", async () => {
+  vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue(null);
+  vi.spyOn(WorkspaceClient.prototype, "updateBoard").mockResolvedValue(false);
+  vi.spyOn(WorkspaceClient.prototype, "createProject").mockResolvedValue(null);
+  flushSync(() => root.render(createElement(Desk)));
+  const name = () => sidebar.groups[0]?.active[0]?.name;
+  flushSync(() => sidebar.onRenameBoard("main", "Renamed"));
+  expect(name()).toBe("Renamed");
+  await vi.waitFor(() => expect(host.textContent).toContain("Couldn’t rename “Main”"));
+  await vi.waitFor(() => expect(name()).toBe("Main"));
+  sidebar.onSettle("main", true);
+  await vi.waitFor(() => expect(host.textContent).toContain("Couldn’t settle “Main”"));
+  await vi.waitFor(() => expect(host.textContent).not.toContain("Settled “Main”"));
+  expect(sidebar.groups[0]?.active[0]?.settled).toBe(false);
+  sidebar.onCreateProject("Apps");
+  await vi.waitFor(() => expect(host.textContent).toContain("Couldn’t create project"));
+});
+
 it("badges immediately and reloads the workspace and open feed once per burst", async () => {
   const load = vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue(SEED_WORKSPACE);
   const feed = vi.spyOn(WorkspaceClient.prototype, "feed").mockResolvedValue([]);
