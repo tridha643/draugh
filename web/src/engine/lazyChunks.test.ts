@@ -39,6 +39,8 @@ describe("first-paint module graph", () => {
       for (const lazy of [
         "engine/peleMermaid.ts",
         "engine/mermaid.ts",
+        "engine/diagramLayout.ts",
+        "engine/diagramInk.ts",
         "engine/shapeRecognizer.ts",
         "engine/treeLayout.ts",
         "engine/commands.ts",

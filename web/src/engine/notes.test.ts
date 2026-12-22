@@ -1,53 +1,29 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Mark } from "../types";
 import type { MarkTone } from "../../../src/domain/board-values";
+import { adoptServerMark, findNote, isLocalNoteId, keepLocalNotes, noteKey, resolveNotes } from "./notes";
+import { agentBadge, agentPasteBlock } from "./agentPaste";
 import {
-  adoptServerMark,
-  agentBadge,
-  agentPasteBlock,
   arrowNoteSpot,
   clampNoteSize,
   clearNoteSpot,
-  findNote,
-  isLocalNoteId,
-  isTone,
-  keepLocalNotes,
-  loadSentTexts,
-  noteEditOutcome,
-  noteKey,
-  noteSendState,
-  leaderPath,
-  loadNoteTone,
   nextNotePosition,
   NOTE_GAP,
   NOTE_H,
-  NOTE_TONE_KEY,
   NOTE_W,
-  noteKeyAction,
   NOTE_MAX,
   NOTE_MIN,
   noteOffsetAt,
-  noteOffsetFromWire,
-  notePosition,
-  noteSizeField,
   noteSizeOf,
-  noteSizeWire,
-  noteWire,
-  notesInLasso,
-  notesInRect,
-  openNoteBoxes,
   resizeNote,
-  resolveNotes,
-  saveNoteTone,
-  saveSentTexts,
-  sentTextsKey,
-  sharedNoteTone,
-  submitScope,
   tabNoteSpot,
-  toneField,
-  toneNotes,
-  type TargetLookup,
-} from "./notes";
+} from "./notePlacement";
+import { isTone, loadNoteTone, NOTE_TONE_KEY, saveNoteTone, sharedNoteTone, toneField, toneNotes } from "./noteTone";
+import { loadSentTexts, noteSendState, saveSentTexts, sentTextsKey, submitScope } from "./sentNotes";
+import { noteEditOutcome, noteKeyAction } from "./noteEditing";
+import { leaderPath } from "./noteLeader";
+import { noteOffsetFromWire, noteSizeField, noteSizeWire, noteWire } from "./noteWire";
+import { notePosition, notesInLasso, notesInRect, openNoteBoxes, type TargetLookup } from "./noteTargetBounds";
 
 function memoryStorage(): Pick<Storage, "getItem" | "setItem"> & { readonly data: Map<string, string> } {
   const data = new Map<string, string>();

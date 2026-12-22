@@ -3,12 +3,11 @@ import { Icon } from "./icons";
 import { ShapeOptions } from "./ShapeOptions";
 import type { StructureAction } from "../engine/structure";
 import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
-import {
-  type AlignMode,
-  type DistributeAxis,
-  type ReorderDirection,
-} from "../engine/rigging";
-import { isClosedShape, isLineShape, lineRouting, strokeStyleOf, type RigShape, type RigStylePatch } from "../engine/riggingGeometry";
+import type { AlignMode, DistributeAxis } from "../engine/alignSelection";
+import type { ReorderDirection } from "../engine/reorderInkShapes";
+import { isClosedShape, isLineShape, type RigShape } from "../engine/rigShapes";
+import { lineRouting } from "../engine/lineRouting";
+import { strokeStyleOf, type RigStylePatch } from "../engine/inkStyle";
 import { placeToolbar } from "../engine/toolbarPlacement";
 import type { ArrowStyle, Edge, FillStyle } from "../types";
 import type { TextFontFamily } from "../../../src/domain/text-fonts";

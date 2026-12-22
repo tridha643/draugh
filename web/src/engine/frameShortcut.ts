@@ -1,9 +1,11 @@
-import { bringToFront } from "./interaction";
-import { nudgeSelection } from "./rigging";
-import { boundsIntersect, rotatedShapeBounds, selectionBounds } from "./riggingGeometry";
-import { resolveBoardInk, type CardAnchorLayout } from "./sectionAnchor";
-import { isLineInk, resolveBindings } from "./snap";
-import { editableInk, boundsEnclose, boundsIntersection, isItemLocked, parentState } from "./structure";
+import { bringToFront } from "./cardMoves";
+import { nudgeSelection } from "./translateSelection";
+import { boundsIntersect, boundsEnclose, boundsIntersection } from "./planeGeometry";
+import { rotatedShapeBounds, selectionBounds } from "./inkShapeBounds";
+import { resolveBoardInk, type CardAnchorLayout } from "./anchoredInk";
+import { isLineInk } from "./lineBindings";
+import { resolveBindings } from "./followBindings";
+import { editableInk, isItemLocked, parentState } from "./structure";
 import type { Board, CanvasFrame } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 

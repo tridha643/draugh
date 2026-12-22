@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { patchBoard, projectGroups, settledBoards, sidebarOpenDefault, toWorkspace, type Workspace } from "./workspace";
+import { patchBoard, projectGroups, settledBoards, sidebarOpenDefault, type Workspace } from "./workspace";
+import { toWorkspace } from "./workspaceClient";
 
 const board = (id: string, projectId: string, settled = false) => ({ id, projectId, name: id, settled, cardCount: 1, openMarks: 0 });
 

@@ -2,8 +2,12 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent a
 import type { Mark, MarkDisplayStatus } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { Icon, MorphIcon } from "../components/icons";
-import { zoomShortcut } from "../engine/interaction";
-import { agentBadge, elementBadge, isLocalNoteId, lineRangeLabel, markRef, noteKey, noteKeyAction, type NoteCommitVia, type NoteResizeEdge, type NoteSendState } from "../engine/notes";
+import { zoomShortcut } from "../engine/shortcuts";
+import { agentBadge, elementBadge, lineRangeLabel } from "../engine/agentPaste";
+import { isLocalNoteId, markRef, noteKey } from "../engine/notes";
+import { noteKeyAction, type NoteCommitVia } from "../engine/noteEditing";
+import type { NoteResizeEdge } from "../engine/notePlacement";
+import type { NoteSendState } from "../engine/sentNotes";
 
 const panPassesThrough = (e: ReactPointerEvent<HTMLElement>): boolean =>
   e.button === 1 || e.button === 2 || e.currentTarget.closest('.canvas[data-tool="hand"]') !== null;

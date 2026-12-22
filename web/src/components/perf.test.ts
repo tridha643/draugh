@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, Edge, Mark } from "../types";
 import { createLiveZoom } from "../engine/liveZoom";
-import { edgePaths } from "../engine/bindings";
+import { edgePaths } from "../engine/edgePaths";
 import { nextHydrationBatch } from "../hooks/canvasHelpers";
 import { useBoardState } from "../useBoardState";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";

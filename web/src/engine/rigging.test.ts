@@ -1,21 +1,30 @@
 import { describe, expect, it } from "vitest";
 import type { Card, InkShape } from "../types";
 import type { TextFontFamily } from "../../../src/domain/text-fonts";
+import { alignSelection, distributeSelection } from "./alignSelection";
+import { cursorForRigHandle, rigHandlePoint } from "./rigHandles";
+import { duplicateInkShapes, nudgeSelection, translateShape } from "./translateSelection";
+import { moveEndpoint, lineMidpoint, lineEndpoints } from "./lineHandles";
+import { reorderInkShapes } from "./reorderInkShapes";
+import { resizeBounds, locksAspect, clampTextSize, MAX_TEXT_SIZE, MIN_TEXT_SIZE } from "./resizeBounds";
+import { resizeSelection } from "./resizeSelection";
+import { rotateSelection } from "./rotateSelection";
 import {
-  alignSelection,
-  cursorForRigHandle,
-  distributeSelection,
-  duplicateInkShapes,
-  moveEndpoint,
-  nudgeSelection,
-  reorderInkShapes,
-  resizeBounds,
-  locksAspect,
-  resizeSelection,
-  rotateSelection,
-  translateShape,
-} from "./rigging";
-import { arrowHeadLength, arrowTangentFrom, clampTextSize, controlThrough, elbowPoints, findTopInkAt, hitTestInkSegment, hitTestInkShape, segmentToSegmentDistance, lineMidpoint, linePolyline, lineRouting, isFilled, lineEndpoints, MAX_TEXT_SIZE, MIN_TEXT_SIZE, normalizeDegrees, restyleShape, rigFrame, rigHandlePoint, rotatedShapeBounds, selectInMarquee, selectionBounds, setLineRouting, inkShapeBounds, smoothLinePaths, type RigItem, type RigLineShape, type RigShape } from "./riggingGeometry";
+  arrowHeadLength,
+  arrowTangentFrom,
+  controlThrough,
+  elbowPoints,
+  linePolyline,
+  lineRouting,
+  setLineRouting,
+  smoothLinePaths,
+} from "./lineRouting";
+import { findTopInkAt, hitTestInkSegment, hitTestInkShape, segmentToSegmentDistance } from "./inkHitTest";
+import { isFilled, restyleShape } from "./inkStyle";
+import { normalizeDegrees } from "./planeGeometry";
+import { rigFrame, rotatedShapeBounds, selectionBounds, inkShapeBounds } from "./inkShapeBounds";
+import { selectInMarquee } from "./areaSelection";
+import type { RigItem, RigLineShape, RigShape } from "./rigShapes";
 
 const card = (id: string, x: number, y: number, w: number, h: number): RigItem => ({ id, frame: { x, y, w, h } });
 const rect = (id: string, x1: number, y1: number, x2: number, y2: number, extra: Partial<RigShape> = {}): RigShape =>

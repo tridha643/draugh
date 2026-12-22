@@ -7,10 +7,11 @@ import { expect, it } from "vitest";
 import { GEO_KINDS } from "../../../src/domain/geo";
 import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView } from "../primitives/InkLayer";
 import { primitiveToInk } from "./agentCanvas";
-import { toInkShape, toPrimitive } from "./server-sync/wireDecode";
+import { toInkShape, toPrimitive } from "./server-sync/inkDecode";
 import { regionMark } from "./generate";
-import { insideClosedShape, hitTestShape } from "./interaction";
-import { portPoint, snapTargets } from "./snap";
+import { insideClosedShape } from "./bucketFill";
+import { hitTestShape } from "./inkHitTest";
+import { portPoint, snapTargets } from "./snapTargets";
 
 const base = { id: "node", seed: 7, x1: 110, y1: 120, x2: 10, y2: 20 };
 const triangle = { ...base, kind: "triangle", label: "Alert" } as const;

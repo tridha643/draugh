@@ -15,19 +15,16 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { portalTarget } from "../host";
-import { findTrustedSourceFrame, isTrustedBridgeEvent, parseBridgeMessage, runBridgeMessage, type ResolvedAnchor } from "../engine/bridge";
-import { cardSandboxOrigin, sandboxUrl, type DeskClient, type Revision } from "../engine/server-sync/deskClient";
+import { findTrustedSourceFrame, isTrustedBridgeEvent } from "../engine/frameTrust";
+import { parseBridgeMessage, runBridgeMessage, type ResolvedAnchor } from "../engine/bridge";
+import { cardSandboxOrigin, sandboxUrl } from "../engine/server-sync/cardUrls";
+import type { DeskClient } from "../engine/server-sync/deskClient";
+import type { Revision } from "../engine/server-sync/cardRevisions";
 import { cardNeighborhood, type CardNeighborhood, type OrderedCard } from "../engine/cardOrder";
 import { boxTransform, canDiveInk, containBox, diveImageStroke, diveKeyAction, diveStroke, type DiveKeyAction } from "../engine/diveInk";
 import { withPalette } from "../engine/fallbackBoard";
-import {
-  anchorSamplePoint,
-  buildSectionAnchor,
-  resolveShapeForDeepDive,
-  watchListsByCard,
-  type CardAnchorLayout,
-  type WatchedAnchor,
-} from "../engine/sectionAnchor";
+import { anchorSamplePoint, buildSectionAnchor, watchListsByCard, type WatchedAnchor } from "../engine/sectionAnchor";
+import { resolveShapeForDeepDive, type CardAnchorLayout } from "../engine/anchoredInk";
 import type { Card, ImageContent, InkPoint, InkShape, SectionAnchor } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { Palette } from "../../../src/domain/board-values";

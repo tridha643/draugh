@@ -1,9 +1,9 @@
-import { cardRawUrl } from "../engine/server-sync/deskClient";
+import { cardRawUrl } from "../engine/server-sync/cardUrls";
 import { DEFAULT_BOARD_SLUG } from "../../../src/domain/identifiers";
 import { apiBase } from "../host";
-import { itemsInFrame } from "../engine/interaction";
-import { translateShape } from "../engine/rigging";
-import { selectionBounds } from "../engine/riggingGeometry";
+import { itemsInFrame } from "../engine/canvasFrames";
+import { translateShape } from "../engine/translateSelection";
+import { selectionBounds } from "../engine/inkShapeBounds";
 import { frameDescendants, editableInk } from "../engine/structure";
 import type { ArrowBinding, Board, Card, Frame, InkShape } from "../types";
 import { newId, newSeed, visibleInk } from "./canvasHelpers";

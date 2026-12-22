@@ -7,9 +7,9 @@ import { expect, it } from "vitest";
 import { ActiveInkOverlay, type ActiveInkOverlayHandle, InkShapeView } from "../primitives/InkLayer";
 import { primitiveToInk } from "./agentCanvas";
 import { applyArrowPrefs, parseArrowPrefs } from "./arrowPrefs";
-import { edgePaths } from "./bindings";
+import { edgePaths } from "./edgePaths";
 import { mergeServerBoard } from "./server-sync/boardMerge";
-import { normalizeBoard } from "./server-sync/wireDecode";
+import { normalizeBoard } from "./server-sync/boardDecode";
 import { dashLength } from "./dashes";
 
 const arrow = { id: "a", seed: 4, kind: "arrow", strokeStyle: "dashed", x1: 10, y1: 0, x2: 180, y2: 90 } as const;

@@ -1,6 +1,7 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import { type Camera, type Viewport, unionBoundsOrNull } from "../engine/camera";
-import { inkShapeBounds } from "../engine/riggingGeometry";
+import type { Camera, Viewport } from "../engine/camera";
+import { unionBoundsOrNull } from "../engine/planeGeometry";
+import { inkShapeBounds } from "../engine/inkShapeBounds";
 import {
   boundsToMinimap,
   clampViewRect,
@@ -17,7 +18,7 @@ import {
   type MinimapInk,
   type MinimapTransform,
 } from "../engine/minimap";
-import { notePosition, type TargetLookup } from "../engine/notes";
+import { notePosition, type TargetLookup } from "../engine/noteTargetBounds";
 import type { Card, CanvasFrame, InkShape, Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { Icon } from "./icons";

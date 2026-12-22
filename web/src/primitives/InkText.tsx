@@ -1,5 +1,7 @@
 import { wrapLabel } from "../../../src/domain/text-fonts";
-import { isLineShape, lineMidpoint, inkShapeBounds } from "../engine/riggingGeometry";
+import { isLineShape } from "../engine/rigShapes";
+import { lineMidpoint } from "../engine/lineHandles";
+import { inkShapeBounds } from "../engine/inkShapeBounds";
 import type { InkShape, RichTextRun, TextAlign } from "../types";
 
 type Labelled = Exclude<InkShape, { kind: "stroke" }>;

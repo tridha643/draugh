@@ -1,37 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  isPromptMuted,
-  mutePrompts,
-  PROMPT_MUTE_MS,
-  promptConfirmText,
-  promptNoteText,
-  type PickedElement,
-  type PromptMutes,
-} from "../engine/bridge";
+import { isPromptMuted, mutePrompts, PROMPT_MUTE_MS, promptConfirmText, promptNoteText, type PromptMutes } from "../engine/cardPrompts";
+import type { PickedElement } from "../engine/bridge";
 import type { Camera } from "../engine/camera";
 import { writeClipboard } from "../engine/clipboard";
-import {
-  agentPasteBlock,
-  arrowNoteSpot,
-  clearNoteSpot,
-  findNote,
-  isLocalNoteId,
-  loadNoteTone,
-  NOTE_H,
-  noteEditOutcome,
-  noteOffsetAt,
-  notePosition,
-  noteSizeOf,
-  noteTargetBounds,
-  saveNoteTone,
-  tabNoteSpot,
-  targetLookup,
-  toneField,
-  toneNotes,
-  type NoteCommitVia,
-} from "../engine/notes";
+import { agentPasteBlock } from "../engine/agentPaste";
+import { arrowNoteSpot, clearNoteSpot, NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
+import { findNote, isLocalNoteId } from "../engine/notes";
+import { loadNoteTone, saveNoteTone, toneField, toneNotes } from "../engine/noteTone";
+import { noteEditOutcome, type NoteCommitVia } from "../engine/noteEditing";
+import { notePosition, noteTargetBounds, targetLookup } from "../engine/noteTargetBounds";
 import { noteTargetAt } from "../engine/noteTargets";
-import { isLineShape } from "../engine/riggingGeometry";
+import { isLineShape } from "../engine/rigShapes";
 import type { Board, Mark } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { MarkTone } from "../../../src/domain/board-values";

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, type PointerEvent, type ReactElement } from "react";
-import { cardRawUrl } from "../engine/server-sync/deskClient";
+import { cardRawUrl } from "../engine/server-sync/cardUrls";
 import { apiBase } from "../host";
 import { isAutoHeight } from "../engine/sizing";
 import { formatDuration, parseTraceFile, tallyLabel, tallyTrace, traceFile, type TraceContent, type TraceStep } from "../engine/trace";

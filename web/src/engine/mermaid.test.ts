@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { pastedMermaid } from "./docCards";
-import { diagramToInk, layoutDiagram, mermaidCardMarkdown, parseArrowShorthand, parseDiagram, parseMermaid, rankNodes, type DiagramGraph } from "./mermaid";
+import { diagramToInk } from "./diagramInk";
+import { layoutDiagram, rankNodes } from "./diagramLayout";
+import { mermaidCardMarkdown, parseArrowShorthand, parseDiagram, parseMermaid, type DiagramGraph } from "./mermaid";
 
 const factory = () => {
   let n = 0;

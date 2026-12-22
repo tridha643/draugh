@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ToastStore } from "../engine/toasts";
-import { saveCamera } from "../engine/camera";
+import { saveCamera } from "../engine/savedCamera";
 
 let root: Root;
 const toasts = new ToastStore();
