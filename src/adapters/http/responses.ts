@@ -30,13 +30,12 @@ export const sendResponseBody = (
   body: string | Uint8Array,
   headers?: ResponseHeaders,
 ): void => {
-  const length = byteLengthOf(body);
-  res.writeHead(
-    status,
-    headers === undefined
-      ? { ...DEFAULT_SECURITY_HEADERS, "Content-Type": contentType, "Content-Length": length }
-      : { ...DEFAULT_SECURITY_HEADERS, ...headers, "Content-Type": contentType, "Content-Length": length },
-  );
+  res.writeHead(status, {
+    ...DEFAULT_SECURITY_HEADERS,
+    ...headers,
+    "Content-Type": contentType,
+    "Content-Length": byteLengthOf(body),
+  });
   res.end(body);
 };
 

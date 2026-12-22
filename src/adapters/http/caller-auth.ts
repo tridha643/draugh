@@ -19,16 +19,12 @@ import { DEFAULT_SECURITY_HEADERS } from "./responses.ts";
 import type { AuthedRoute } from "./route-handlers.ts";
 import { viaServe } from "./serve-socket.ts";
 
-const BEARER_RE = /^Bearer\s+(\S+)\s*$/i;
-
-const WHITESPACE_RE = /\s/;
+const BEARER_RE = /^Bearer\s+(\S+)$/i;
 
 export const bearerToken = (req: IncomingMessage): string | null => {
   const raw = req.headers["authorization"];
   if (!Predicate.isString(raw)) return null;
-  if (raw.startsWith("Bearer ") && raw.length > 7 && !WHITESPACE_RE.test(raw.slice(7))) return raw.slice(7);
-  const match = BEARER_RE.exec(raw.trim());
-  return match?.[1] ?? null;
+  return BEARER_RE.exec(raw.trim())?.[1] ?? null;
 };
 
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);

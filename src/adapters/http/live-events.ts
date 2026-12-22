@@ -34,10 +34,8 @@ export const formatWsFrame = (event: DeskEvent): Buffer => {
 };
 
 /** `Last-Event-ID` (set by EventSource on reconnect) wins over a stale `?since=` when it is newer. */
-export const streamSince = (ctx: Pick<RequestCtx, "url" | "req">): number => {
-  const querySince = ctx.url.rawQuery === "" ? null : ctx.url.searchParams().get("since");
-  return Math.max(nonNegativeInt(querySince), nonNegativeInt(headerValue(ctx.req, "last-event-id")));
-};
+export const streamSince = (ctx: Pick<RequestCtx, "url" | "req">): number =>
+  Math.max(nonNegativeInt(ctx.url.searchParams().get("since")), nonNegativeInt(headerValue(ctx.req, "last-event-id")));
 
 /** One live feed (SSE or WebSocket): what it subscribes to and how it writes each event. */
 interface LiveFeed {

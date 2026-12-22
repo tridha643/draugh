@@ -46,8 +46,7 @@ export const headerValue = (req: IncomingMessage, name: string): string | null =
 };
 
 export const decodePathParam = (raw: string | undefined): string => {
-  if (raw === undefined || raw === "") return "";
-  if (!raw.includes("%")) return raw;
+  if (raw === undefined) return "";
   try {
     return decodeURIComponent(raw);
   } catch {
@@ -89,8 +88,8 @@ export const queryFlag = (url: ParsedUrl, key: string): boolean => {
 };
 
 export const nonNegativeInt = (raw: string | null): number => {
-  const n = Number(raw ?? 0);
-  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? Math.max(n, 0) : 0;
 };
 
 export const idempotencyFields = (req: IncomingMessage) => {
