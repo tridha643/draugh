@@ -225,6 +225,8 @@ export function Desk(): ReactElement {
             projects: ws.projects.filter((p) => `project:${p.id}` !== key),
             boards: ws.boards.filter((b) => b.id !== key),
           }));
+        } else {
+          toasts.show({ text: `Couldn’t delete “${label}”`, ms: UNDO_MS });
         }
         await refresh();
         unhide(key);
@@ -263,42 +265,67 @@ export function Desk(): ReactElement {
     };
   }, []);
 
+  /** Undoes a change the server didn't take and says so. `restore` covers a server that can't be read either. */
+  const revert = useCallback(
+    (text: string, restore: (ws: Workspace) => Workspace = (ws) => ws) => {
+      setWorkspace(restore);
+      toasts.show({ text, ms: UNDO_MS });
+      void refresh();
+    },
+    [refresh, toasts],
+  );
+
   const nameOf = useCallback((id: string) => workspace.boards.find((b) => b.id === id)?.name ?? id, [workspace]);
 
   const settle = useCallback(
     (id: string, settled: boolean) => {
+      let settledToast: number | null = null;
       const apply = (value: boolean): void => {
         setWorkspace((ws) => patchBoard(ws, id, { settled: value }));
-        void client.updateBoard(id, { settled: value }).then((ok) => (ok ? undefined : refresh()));
+        void client.updateBoard(id, { settled: value }).then((ok) => {
+          if (ok) return;
+          if (value && settledToast !== null) toasts.dismiss(settledToast);
+          revert(`Couldn’t ${value ? "settle" : "reopen"} “${nameOf(id)}”`, (ws) => patchBoard(ws, id, { settled: !value }));
+        });
       };
       apply(settled);
       if (!settled) return;
-      toasts.show({ text: `Settled “${nameOf(id)}”`, key: `settle:${id}`, ms: UNDO_MS, action: { label: UNDO, run: () => apply(false) } });
+      settledToast = toasts.show({ text: `Settled “${nameOf(id)}”`, key: `settle:${id}`, ms: UNDO_MS, action: { label: UNDO, run: () => apply(false) } });
     },
-    [client, nameOf, refresh, toasts],
+    [client, nameOf, revert, toasts],
   );
 
   const renameBoard = useCallback(
     (id: string, name: string) => {
+      const before = nameOf(id);
       setWorkspace((ws) => patchBoard(ws, id, { name }));
-      void client.updateBoard(id, { name }).then((ok) => (ok ? undefined : refresh()));
+      void client.updateBoard(id, { name }).then((ok) => {
+        if (!ok) revert(`Couldn’t rename “${before}”`, (ws) => patchBoard(ws, id, { name: before }));
+      });
     },
-    [client, refresh],
+    [client, nameOf, revert],
   );
 
   const renameProject = useCallback(
     (id: string, name: string) => {
-      setWorkspace((ws) => ({ ...ws, projects: ws.projects.map((p) => (p.id === id ? { ...p, name } : p)) }));
-      void client.renameProject(id, name).then((ok) => (ok ? undefined : refresh()));
+      const before = workspace.projects.find((p) => p.id === id)?.name ?? id;
+      const named = (next: string) => (ws: Workspace): Workspace => ({ ...ws, projects: ws.projects.map((p) => (p.id === id ? { ...p, name: next } : p)) });
+      setWorkspace(named(name));
+      void client.renameProject(id, name).then((ok) => {
+        if (!ok) revert(`Couldn’t rename “${before}”`, named(before));
+      });
     },
-    [client, refresh],
+    [client, revert, workspace],
   );
 
   const createProject = useCallback(
     (name: string) => {
-      void client.createProject(name).then(refresh);
+      void client.createProject(name).then((id) => {
+        if (id === null) revert("Couldn’t create project");
+        else void refresh();
+      });
     },
-    [client, refresh],
+    [client, refresh, revert],
   );
 
   const createBoard = useCallback(
