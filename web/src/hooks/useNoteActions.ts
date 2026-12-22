@@ -1,28 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isPromptMuted, mutePrompts, PROMPT_MUTE_MS, promptConfirmText, promptNoteText, type PromptMutes } from "../engine/cardPrompts";
+import { useCallback, useMemo } from "react";
 import type { PickedElement } from "../engine/bridge";
 import type { Camera } from "../engine/camera";
-import { writeClipboard } from "../engine/clipboard";
-import { agentPasteBlock } from "../engine/agentPaste";
 import { arrowNoteSpot, clearNoteSpot, NOTE_H, noteOffsetAt, noteSizeOf, tabNoteSpot } from "../engine/notePlacement";
 import { findNote, isLocalNoteId } from "../engine/notes";
-import { loadNoteTone, saveNoteTone, toneField, toneNotes } from "../engine/noteTone";
+import { toneField } from "../engine/noteTone";
 import { noteEditOutcome, type NoteCommitVia } from "../engine/noteEditing";
 import { notePosition, noteTargetBounds, targetLookup } from "../engine/noteTargetBounds";
 import { noteTargetAt } from "../engine/noteTargets";
 import { isLineShape } from "../engine/rigShapes";
 import type { Board, Mark } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
-import type { MarkTone } from "../../../src/domain/board-values";
-import type { useBoardState } from "../useBoardState";
 import { queryNoteEl } from "./canvasElements";
 import { NO_NOTES } from "./emptyCollections";
 import { newId } from "./newIds";
 import { nextMarkLabel, NOTE_SNAP_PX, noteObstacles, noteSpotBeside, PICKED_NOTE_DX } from "./newNotes";
 import { visibleInk } from "./visibleInk";
 import type { SelectionController } from "./useSelectionState";
-
-type BoardStateHandle = ReturnType<typeof useBoardState>;
+import type { BoardStateHandle } from "./boardStateHandle";
+import { useNoteTone, type NoteToneController } from "./useNoteTone";
+import { useAgentFeedback, type AgentFeedback } from "./useAgentFeedback";
 
 export interface UseNoteActionsOptions {
   readonly board: Board;
@@ -35,68 +31,25 @@ export interface UseNoteActionsOptions {
   readonly showToast: (text: string) => void;
 }
 
-export interface NoteActionsController {
-  readonly noteTone: MarkTone;
-  readonly sendingReview: boolean;
-  readonly reviewStatus: string | null;
+export interface NoteActionsController
+  extends Omit<NoteToneController, "noteToneRef">, AgentFeedback {
   readonly unsubmittedMarks: readonly Mark[];
   readonly startNote: (world: Point) => void;
   readonly onNoteInput: (id: string, text: string) => void;
   readonly onNoteCommit: (id: string, raw: string, via: NoteCommitVia, touched: boolean) => void;
   readonly onNoteEditing: (key: string, editing: boolean) => void;
-  readonly onNoteTonePick: (tone: MarkTone) => void;
-  readonly onNoteBarTone: (tone: MarkTone) => void;
   readonly onResolve: (id: string) => void;
   readonly onResolveSelectedNote: () => void;
   readonly onPicked: (cardId: string, picked: PickedElement) => void;
-  readonly onCardPrompt: (cardId: string, text: string) => void;
-  readonly onSubmitReview: () => Promise<void>;
-  readonly onSendMark: (id: string) => Promise<boolean>;
-  readonly onCopyForAgent: (id: string) => Promise<boolean>;
 }
 
 export function useNoteActions(options: UseNoteActionsOptions): NoteActionsController {
   const { board, stateRef, worldRef, cameraRef, revealFrame, selectionState, afterCreate, showToast } = options;
   const { setEditingNote, setFocusMark, setInspectId, setSelectedNotes, selectionRef } = selectionState;
 
-  const [noteTone, setNoteTone] = useState<MarkTone>(loadNoteTone);
-  const noteToneRef = useRef(noteTone);
-  const rememberNoteTone = useCallback((tone: MarkTone) => {
-    noteToneRef.current = tone;
-    setNoteTone(tone);
-    saveNoteTone(tone);
-  }, []);
+  const { noteToneRef, ...noteToneState } = useNoteTone(stateRef, selectionRef);
 
-  const [sendingReview, setSendingReview] = useState(false);
-  const [receipt, setReceipt] = useState<{ seq: number; board: string } | null>(null);
-  const [reviewStatus, setReviewStatus] = useState<string | null>(null);
-  const client = stateRef.current.client;
-  useEffect(() => {
-    if (!receipt || receipt.board !== client.board) {
-      setReviewStatus(null);
-      return;
-    }
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const started = Date.now();
-    const poll = async () => {
-      const status = await client.reviewStatus(receipt.seq);
-      if (stopped) return;
-      if (status) setReviewStatus({
-        saved: "Review saved", checking: "Checking delivery", blocked: "Delivery blocked",
-        accepted: "Accepted by T3", read: "Read by agent",
-      }[status]);
-      if (status === "read" || Date.now() - started > 120000) {
-        timer = setTimeout(() => setReviewStatus(null), 5000);
-      } else {
-        timer = setTimeout(poll, 3000);
-      }
-    };
-    setReviewStatus("Review saved");
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [client, receipt]);
-  const promptMutesRef = useRef<PromptMutes>(new Map());
+  const agentFeedback = useAgentFeedback(stateRef, showToast);
 
   const unsubmittedMarks = useMemo(
     () =>
@@ -141,7 +94,7 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       setFocusMark(mark.id);
       afterCreate();
     },
-    [afterCreate, cameraRef, setFocusMark, setSelectedNotes, stateRef],
+    [afterCreate, cameraRef, noteToneRef, setFocusMark, setSelectedNotes, stateRef],
   );
 
   const onNoteInput = useCallback(
@@ -208,32 +161,6 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [setEditingNote],
   );
 
-  const onNoteTonePick = useCallback(
-    (tone: MarkTone) => {
-      rememberNoteTone(tone);
-      const { selectedNotes: keys, editingNote } = selectionRef.current;
-      const boardState = stateRef.current;
-      const present = boardState.present();
-      const targetKeys = editingNote === null ? keys : new Set([editingNote]);
-      const next = toneNotes(present, targetKeys, tone);
-      if (next !== present) boardState.commitBoard(next);
-    },
-    [rememberNoteTone, selectionRef, stateRef],
-  );
-
-  const onNoteBarTone = useCallback(
-    (tone: MarkTone) => {
-      rememberNoteTone(tone);
-      const { editingNote } = selectionRef.current;
-      if (editingNote === null) return;
-      const boardState = stateRef.current;
-      const present = boardState.present();
-      const next = toneNotes(present, new Set([editingNote]), tone);
-      if (next !== present) boardState.commitBoard(next);
-    },
-    [rememberNoteTone, selectionRef, stateRef],
-  );
-
   const onResolve = useCallback(
     (id: string) => {
       const boardState = stateRef.current;
@@ -284,99 +211,17 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
     [revealFrame, setFocusMark, setInspectId, stateRef],
   );
 
-  const onSendMark = useCallback(
-    async (id: string, message?: string): Promise<boolean> => {
-      const boardState = stateRef.current;
-      if (!boardState.client.online) {
-        showToast("Offline — note stays local until reconnected");
-        return false;
-      }
-      const result = await boardState.submitFeedback({ markIds: [id], message });
-      if (!result) showToast("Couldn’t send note to agent");
-      else if (result.count === 0) showToast("Nothing sent — this note isn’t saved yet");
-      else setReceipt({ seq: result.seq, board: boardState.client.board });
-      return result !== null && result.count > 0;
-    },
-    [showToast, stateRef],
-  );
-
-  const onCardPrompt = useCallback(
-    (cardId: string, text: string) => {
-      const boardState = stateRef.current;
-      const present = boardState.present();
-      const card = present.cards.find((candidate) => candidate.id === cardId);
-      const mutes = promptMutesRef.current;
-      if (!card || isPromptMuted(mutes, cardId, Date.now())) return;
-      if (!window.confirm(promptConfirmText(card.title, text))) {
-        mutePrompts(mutes, cardId, Date.now());
-        showToast(`Prompt dismissed · muted “${card.title}” for ${PROMPT_MUTE_MS / 1000}s`);
-        return;
-      }
-      const spot = clearNoteSpot(
-        { x: card.frame.x + card.frame.w + PICKED_NOTE_DX, y: card.frame.y },
-        noteObstacles(present),
-      );
-      const mark: Mark = {
-        id: newId("local"),
-        label: nextMarkLabel(present.marks),
-        cardId,
-        status: "open",
-        note: { text: promptNoteText(card.title, text), ...noteOffsetAt(card.frame, spot) },
-      };
-      boardState.commitBoard({ ...present, marks: [...present.marks, mark] });
-      void onSendMark(mark.id, text);
-    },
-    [onSendMark, showToast, stateRef],
-  );
-
-  const onSubmitReview = useCallback(async () => {
-    const boardState = stateRef.current;
-    if (!boardState.client.online) {
-      showToast("Offline — notes stay local until reconnected");
-      return;
-    }
-    setSendingReview(true);
-    try {
-      const result = await boardState.submitFeedback();
-      if (!result) showToast("Couldn’t send review to agent");
-      else if (result.count === 0) showToast("No new notes to send");
-      else setReceipt({ seq: result.seq, board: boardState.client.board });
-    } finally {
-      setSendingReview(false);
-    }
-  }, [showToast, stateRef]);
-
-  const onCopyForAgent = useCallback(
-    async (id: string): Promise<boolean> => {
-      const present = stateRef.current.present();
-      const mark = findNote(present.marks, id);
-      if (!mark) return false;
-      const card = present.cards.find((card) => card.id === mark.cardId);
-      const copied = await writeClipboard(agentPasteBlock(mark, card?.title ?? null, card?.rev));
-      showToast(copied ? "Copied — paste it to your agent" : "Couldn’t copy to clipboard");
-      return copied;
-    },
-    [showToast, stateRef],
-  );
-
   return {
-    noteTone,
-    sendingReview,
-    reviewStatus,
+    ...noteToneState,
+    ...agentFeedback,
     unsubmittedMarks,
     startNote,
     onNoteInput,
     onNoteCommit,
     onNoteEditing,
-    onNoteTonePick,
-    onNoteBarTone,
     onResolve,
     onResolveSelectedNote,
     onPicked,
-    onCardPrompt,
-    onSubmitReview,
-    onSendMark,
-    onCopyForAgent,
   };
 }
 

@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Board, CanvasFrame, Card } from "../types";
 import { boardBounds } from "./boardBounds";
-import { useKeyboardShortcuts, type UseKeyboardShortcutsOptions } from "./useKeyboardShortcuts";
+import type { UseKeyboardShortcutsOptions } from "./keyboardShortcutOptions";
+import { useKeyboardShortcuts } from "./useKeyboardShortcuts";
 
 const roots: Array<{ root: Root; el: HTMLElement }> = [];
 
