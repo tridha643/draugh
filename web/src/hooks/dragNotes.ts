@@ -39,7 +39,7 @@ export function moveNoteDom(
   box: Bounds,
 ): void {
   const anchor = noteAnchor(box, note);
-  if (binding.el) journal.style(binding.el, "transform", `translate3d(${anchor.x}px, ${anchor.y}px, 0)`);
+  if (binding.el) journal.style(binding.el, "transform", `translate(${anchor.x}px, ${anchor.y}px)`);
   if (binding.leaderEl) journal.attr(binding.leaderEl, "d", leaderPath(box, note));
 }
 

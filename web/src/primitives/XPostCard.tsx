@@ -95,7 +95,7 @@ export const XPostCard = memo(function XPostCard({ card, rank, selected, onExpan
       data-x-mode={mode}
       data-auto-height={autoReader || undefined}
       data-dim={dimmed}
-      style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
+      style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
         <span className="card-label">

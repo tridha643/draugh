@@ -119,7 +119,7 @@ export const MarkNote = memo(function MarkNote({
   return (
     <div
       className="mark-note"
-      style={{ transform: `translate3d(${at.x}px, ${at.y}px, 0)`, width: w, minHeight: h }}
+      style={{ transform: `translate(${at.x}px, ${at.y}px)`, width: w, minHeight: h }}
       data-mark-id={mark.id}
       data-status={mark.status}
       data-tone={tone}

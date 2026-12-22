@@ -31,6 +31,7 @@ export type BridgeMessage =
   | ({ readonly kind: "picked" } & PickedElement)
   | ({ readonly kind: "anchor-resolved" } & ResolvedAnchor)
   | { readonly kind: "anchor-rects"; readonly scrollTop: number; readonly rects: Readonly<Record<string, AnchorRect | null>> }
+  | { readonly kind: "layers"; readonly needed: boolean }
   | { readonly kind: "inspect-cancel" }
   | { readonly kind: "escape" }
   | { readonly kind: "switch-board"; readonly step: -1 | 1 }
@@ -114,6 +115,7 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   if (type === "desk:element-picked") return parsePicked(d);
   if (type === "desk:anchor-resolved") return parseAnchorResolved(d);
   if (type === "desk:anchor-rects") return parseAnchorRects(d);
+  if (type === "desk:layers" && typeof d.needed === "boolean") return { kind: "layers", needed: d.needed };
   if (type === "desk:inspect-cancel") return { kind: "inspect-cancel" };
   if (type === "desk:escape") return { kind: "escape" };
   if (type === "desk:switch-board" && (d.step === -1 || d.step === 1)) return { kind: "switch-board", step: d.step };

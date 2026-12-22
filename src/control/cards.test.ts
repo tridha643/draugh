@@ -602,6 +602,8 @@ describe("control/cards getCardPng", () => {
   it("renders the card in the active palette, null when missing, 503 when capture is offline", async () => {
     const { run, fail, capture } = harness({ cards: [makeCard("a")] });
     expect(await run(getCardPng(cid("a")))).toEqual(fakePng("card:a:night"));
+    expect(await run(getCardPng(cid("a"), { scale: 0.5 }))).toEqual(fakePng("card:a:night@0.5"));
+    expect(await run(getCardPng(cid("a"), { palette: "peach" }))).toEqual(fakePng("card:a:peach"));
     expect(await run(getCardPng(cid("nope")))).toBeNull();
     capture.status = "offline";
     expect((await fail(getCardPng(cid("a"))))._tag).toBe("UnavailableError");

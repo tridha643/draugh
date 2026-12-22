@@ -151,7 +151,7 @@ export const TraceCard = memo(function TraceCard({ card, rank, selected, onExpan
       data-card-kind="trace"
       data-selected={selected || undefined}
       data-dim={dimmed}
-      style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
+      style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
         <span className="card-label">

@@ -46,7 +46,7 @@ export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, 
             className="canvas-frame"
             data-frame-id={f.id}
             data-selected={selected === f.id || undefined}
-            style={{ clipPath, transform: `translate3d(${f.x}px, ${f.y}px, 0)`, width: f.w, height: f.h }}
+            style={{ clipPath, transform: `translate(${f.x}px, ${f.y}px)`, width: f.w, height: f.h }}
           >
             <div className="canvas-frame__title">
               {editing === f.id ? (

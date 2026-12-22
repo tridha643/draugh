@@ -47,6 +47,14 @@ it("reports a page the browser killed mid-drag when the tab opens again", async 
   expect(await openPage()).toMatchObject({ previousPage: { doing: "touch from 200,142", killedByBrowser: true, secondsAgo: 0 } });
 });
 
+it("reports how far the Board was zoomed out and how many live pages it held", async () => {
+  document.body.innerHTML = '<div class="world" style="transform: translate(3px, 4px) scale(0.125)"><div class="card"><iframe class="artifact-frame"></iframe></div><div class="card"></div></div>';
+  await openPage();
+  press();
+  document.body.replaceChildren();
+  expect(await openPage()).toMatchObject({ page: { zoom: 1 }, previousPage: { zoom: 0.125, cards: 2, livePages: 1 } });
+});
+
 it("reports a page that closed normally as closed, even mid-drag", async () => {
   await openPage();
   press();

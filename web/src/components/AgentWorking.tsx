@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import type { AgentCardState } from "../engine/agentWorking";
 import type { Card } from "../types";
 import type { Palette } from "../../../src/domain/board-values";
-import { prefersReducedMotion } from "./motion";
+import { isSafari, prefersReducedMotion } from "./motion";
 
 const BAYER8: readonly number[] = [
   0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41,
@@ -170,13 +170,10 @@ export const AgentWorkingLayer = memo(function AgentWorkingLayer({ cards, states
               className="agent-working"
               data-agent-working={id}
               data-agent-state={mode}
-              style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: ranks.get(id) ?? 0 }}
+              style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: ranks.get(id) ?? 0 }}
             >
-              {mode === "working" ? (
-                <DitherCanvas w={w} h={h} palette={palette} />
-              ) : (
-                <div className="agent-working__arrival" aria-hidden="true" />
-              )}
+              {mode !== "working" && <div className="agent-working__arrival" aria-hidden="true" />}
+              {mode === "working" && !isSafari() && <DitherCanvas w={w} h={h} palette={palette} />}
               <span className="agent-working__pill">
                 <span className="agent-working__dot" aria-hidden="true" />
                 {mode === "working" ? "Working" : "Updated"}

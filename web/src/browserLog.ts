@@ -9,9 +9,14 @@ let doing = "idle";
 let notedAt = 0;
 let closing = false;
 
+const liveZoom = (): number =>
+  Number(/scale\(([\d.]+)/.exec(document.querySelector<HTMLElement>(".world")?.style.transform ?? "")?.[1] ?? 1);
+
 const pageState = () => ({
   doing,
   cards: document.querySelectorAll(".card").length,
+  livePages: document.querySelectorAll(".artifact-frame").length,
+  zoom: liveZoom(),
   build: new URL(import.meta.url).pathname.split("/").at(-1) ?? "",
 });
 

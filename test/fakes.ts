@@ -596,7 +596,7 @@ export const makeFakeCapture = (
     });
   const shape: CaptureServiceShape = {
     status: () => Effect.sync(() => state.status),
-    renderCard: (card, palette) => render(`card:${card.id}:${palette}`),
+    renderCard: (card, palette, scale) => render(`card:${card.id}:${palette}${scale ? `@${scale}` : ""}`),
     renderCanvas: (board, bounds) =>
       render(`canvas:${board.seq}:${board.palette}:${bounds.x},${bounds.y}`).pipe(
         Effect.map((png) => ({ png, width: bounds.w, height: bounds.h, pixelsPerUnit: 1 })),

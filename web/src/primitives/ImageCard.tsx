@@ -59,7 +59,7 @@ export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed 
       data-selected={selected || undefined}
       data-dim={dimmed}
       data-captioned={image?.caption ? true : undefined}
-      style={{ transform: `translate3d(${x}px, ${y}px, 0)`, width: w, height: h, zIndex: rank }}
+      style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
     >
       <div className="card-chrome">
         <span className="card-label">

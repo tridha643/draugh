@@ -116,7 +116,7 @@ export function snapCameraToDpr(cam: Camera, dpr = 1): Camera {
   return { x: Math.round(cam.x * scale) / scale, y: Math.round(cam.y * scale) / scale, z: cam.z };
 }
 
-export const cameraTransform = (cam: Camera): string => `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.z})`;
+export const cameraTransform = (cam: Camera): string => `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`;
 
 export const zoomLabel = (cam: Camera): string => `${Math.round(cam.z * 100)}%`;
 

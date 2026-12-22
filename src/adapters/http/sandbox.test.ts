@@ -368,12 +368,38 @@ interface FakeBody {
   boxHeight: number;
 }
 
+interface FakePage {
+  readonly elements: ReadonlyArray<Record<string, unknown>>;
+  readonly animations: ReadonlyArray<Record<string, unknown>>;
+}
+
+const PLAIN_STYLE = {
+  position: "static",
+  overflowX: "visible",
+  overflowY: "visible",
+  transform: "none",
+  transformStyle: "flat",
+  willChange: "auto",
+};
+
+const pageElement = (style: Record<string, string>, extra: Record<string, unknown> = {}) => ({
+  tagName: "DIV",
+  style,
+  clientWidth: 10,
+  scrollWidth: 10,
+  clientHeight: 10,
+  scrollHeight: 10,
+  getClientRects: () => [{}],
+  ...extra,
+});
+
 const runBridge = (
   cardId: CardId,
   body: FakeBody | null = null,
   extraParentOrigins: ReadonlyArray<string> = [],
   declaration?: string,
   posterVideos: ReadonlyArray<{ poster: string }> = [],
+  page: FakePage = { elements: [], animations: [] },
 ): BridgeHarness => {
   const messages: Array<Record<string, unknown>> = [];
   const targetOrigins: Array<string> = [];
@@ -406,6 +432,7 @@ const runBridge = (
             return body.scrollHeight;
           },
           getBoundingClientRect: () => ({ height: body.boxHeight }),
+          querySelectorAll: () => page.elements,
         };
   observed.length = 0;
   runInNewContext(bridgeJs(cardId, MAIN_ORIGIN, extraParentOrigins), {
@@ -415,6 +442,7 @@ const runBridge = (
       getElementById: (id: string) =>
         id === "draugh-props" && declaration ? { type: "application/json", textContent: declaration } : null,
       querySelectorAll: () => posterVideos,
+      getAnimations: () => page.animations,
       documentElement: root,
       body: bodyEl,
       readyState: "complete",
@@ -428,7 +456,8 @@ const runBridge = (
       else windowEvents.set(type, fn);
     },
     CSS: { escape: (value: string) => value.replace(/[^\w-]/g, (ch) => `\\${ch}`) },
-    getComputedStyle: () => computedStyle,
+    getComputedStyle: (el: { style?: Record<string, string> }) =>
+      page.elements.length > 0 ? { ...PLAIN_STYLE, ...el.style } : computedStyle,
     window,
     ResizeObserver: class {
       constructor(callback: () => void) {
@@ -507,6 +536,68 @@ describe("adapters/http/sandbox paletteSwitchJs", () => {
 });
 
 describe("adapters/http/sandbox bridge", () => {
+  it("stops the page from scrolling on request and says whether it needs its own layer", () => {
+    vi.useFakeTimers();
+    const layered = (elements: FakePage["elements"], animations: FakePage["animations"] = []) => {
+      const bridge = runBridge(cid("hero"), { scrollHeight: 10, boxHeight: 10 }, [], undefined, [], {
+        elements,
+        animations,
+      });
+      const overflow: string[] = [];
+      Object.assign(bridge.root.style, {
+        setProperty: (...args: string[]) => void overflow.push(args.join(" ")),
+        removeProperty: (name: string) => void overflow.push(`remove ${name}`),
+      });
+      const layers = () => bridge.messages.filter((m) => m["type"] === "desk:layers").map((m) => m["needed"]);
+      bridge.message(bridge.parent, { type: "desk:still", on: true });
+      expect(layers()).toEqual([]);
+      vi.advanceTimersByTime(400);
+      expect(layers()).toHaveLength(1);
+      vi.advanceTimersByTime(2_600);
+      expect(layers()).toHaveLength(2);
+      bridge.message(bridge.parent, { type: "desk:still", on: true });
+      bridge.message(bridge.parent, { type: "desk:still", on: false });
+      vi.advanceTimersByTime(5_000);
+      expect(layers()).toHaveLength(2);
+      expect(overflow).toEqual(["overflow hidden important", "overflow hidden important", "remove overflow"]);
+      return layers()[0];
+    };
+    const plain = pageElement({});
+    const hidden = { getClientRects: () => [] };
+    const transform = (is2D: boolean) => ({ computedStyleMap: () => ({ get: () => ({ is2D }) }) });
+    const moving = (playState: string, frame: object) => ({ playState, effect: { getKeyframes: () => [frame] } });
+    expect(layered([plain])).toBe(false);
+    expect(layered([pageElement({ overflowY: "auto", overflowX: "scroll" })])).toBe(false);
+    expect(layered([pageElement({ transform: "matrix(1, 0, 0, 1, 5, 0)" }, transform(true))])).toBe(false);
+    expect(layered([pageElement({ transform: "matrix(1, 0, 0, 1, 5, 0)" })])).toBe(false);
+    expect(layered([pageElement({ willChange: "scroll-position, contents" })])).toBe(false);
+    expect(layered([pageElement({ position: "fixed" }, hidden)])).toBe(false);
+    expect(layered([plain], [moving("finished", { opacity: "0" }), moving("running", { color: "red" })])).toBe(false);
+
+    for (const tagName of ["VIDEO", "CANVAS", "IFRAME", "EMBED", "OBJECT"])
+      expect(layered([plain, pageElement({}, { tagName })])).toBe(true);
+    for (const style of [
+      { position: "fixed" },
+      { backdropFilter: "blur(4px)" },
+      { webkitBackdropFilter: "blur(4px)" },
+      { transformStyle: "preserve-3d" },
+      { transform: "matrix3d(1)" },
+      { willChange: "color, transform" },
+      { willChange: "-webkit-backdrop-filter" },
+    ])
+      expect(layered([pageElement(style)])).toBe(true);
+    expect(layered([pageElement({ transform: "matrix(1, 0, 0, 1, 0, 0)" }, transform(false))])).toBe(true);
+    expect(layered([pageElement({ overflowX: "auto" }, { scrollWidth: 11 })])).toBe(true);
+    expect(layered([pageElement({ overflowY: "scroll" }, { scrollHeight: 11 })])).toBe(true);
+    expect(layered([pageElement({}, { scrollHeight: 11, scrollWidth: 11 })])).toBe(false);
+    expect(layered([plain], [moving("running", { transform: "none" })])).toBe(true);
+    const inShadow = pageElement({ position: "fixed" });
+    expect(layered([pageElement({}, { shadowRoot: { querySelectorAll: () => [inShadow] } })])).toBe(true);
+    expect(layered(Array.from({ length: 3_000 }, () => plain))).toBe(false);
+    expect(layered(Array.from({ length: 3_001 }, () => plain))).toBe(true);
+    vi.useRealTimers();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
   });

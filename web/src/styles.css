@@ -197,6 +197,15 @@ button {
   position: fixed;
   inset: 0;
 }
+/* why: on an iPhone, position: fixed gives the Board a second full-screen layer of about 10 MB. */
+@supports (-webkit-touch-callout: none) {
+  .app {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 100dvh;
+    isolation: isolate;
+  }
+}
 
 .desk {
   display: contents;
@@ -313,6 +322,22 @@ button {
 /* why: a permanent layer would show text and card iframes as a blurry scaled bitmap at 150–250% zoom. */
 .world[data-moving="true"] {
   will-change: transform;
+}
+/* why: in Safari one layer or fade inside the Board makes the whole Board a full-size layer, and the tab runs out of memory. */
+.world[data-safari],
+.world[data-safari] *,
+.world[data-safari] *::before,
+.world[data-safari] *::after {
+  animation: none !important;
+  transition: none !important;
+  will-change: auto !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* why: Safari gives every scrolling area its own layer. */
+.world[data-safari] :is(.x-md__code, .trace-step__detail) {
+  overflow: hidden;
 }
 
 .layer {
@@ -676,6 +701,12 @@ button {
   position: absolute;
   inset: 0;
 }
+/* why: Safari sends touches into a page even with pointer-events off, so a drag that starts on a Card would not move the Board. */
+.card:not([data-engaged], [data-inspecting]) .card-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
 .artifact-frame {
   display: block;
   width: 100%;
@@ -781,6 +812,17 @@ button {
   height: 100%;
   object-fit: cover;
   object-position: top left;
+}
+
+.card-unavailable {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--soft);
+  font-size: calc(13px / max(var(--z, 1), 0.1));
+  text-align: center;
 }
 
 .x-post {

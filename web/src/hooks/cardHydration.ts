@@ -6,6 +6,7 @@ export const LARGE_BOARD_CARDS = 20;
 const HYDRATE_BATCH = 12;
 export const HYDRATE_IDLE_BATCH = 2;
 const HYDRATE_WARM_MAX = 60;
+const MAX_IDLE_LIVE_PAGES = 4;
 const HYDRATE_OVERSCAN_RATIO = 0.3;
 
 const hydratesOnSight = (card: Card): boolean =>
@@ -37,4 +38,22 @@ export function nextHydrationBatch(
   const pending = visible.concat(nearby);
   const warmRoom = warm ? Math.max(0, HYDRATE_WARM_MAX - ids.size - pending.length) : 0;
   return mountNext(ids, pending.concat(distant.slice(0, warmRoom)), size);
+}
+
+// why: a Card whose snapshot can't be drawn would stay blank, but turning a whole zoomed-out Board live would use up the memory.
+export function livePagesZoomedOut(
+  cards: readonly Card[], missing: ReadonlySet<string>, view: Bounds, focused: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const blank = cards.filter((card) => missing.has(card.id) && boundsIntersect(card.frame, view));
+  return new Set([...focused, ...blank.slice(0, MAX_IDLE_LIVE_PAGES).map((card) => card.id)]);
+}
+
+export function livePagesInView(
+  cards: readonly Card[], mounted: ReadonlySet<string>, view: Bounds, focused: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const pages = cards.filter(hydratesOnSight);
+  const wanted = pages.filter((card) => focused.has(card.id) || boundsIntersect(card.frame, view)).map((card) => card.id);
+  const onBoard = new Set(pages.map((card) => card.id));
+  const idle = [...mounted].filter((id) => onBoard.has(id) && !wanted.includes(id));
+  return new Set([...idle.slice(-MAX_IDLE_LIVE_PAGES), ...wanted]);
 }

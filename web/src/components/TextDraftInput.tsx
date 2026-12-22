@@ -57,7 +57,7 @@ export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactEle
       data-font={at.fontFamily ?? "excalidraw"}
       style={
         {
-          transform: `translate3d(${at.x}px, ${at.y}px, 0)`,
+          transform: `translate(${at.x}px, ${at.y}px)`,
           fontSize: at.size ?? clampTextSize(TEXT_PX / z),
           "--z": z,
         } as CSSProperties

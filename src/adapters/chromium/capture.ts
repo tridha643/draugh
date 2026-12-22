@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { Duration, Effect, Layer, Semaphore } from "effect";
 import type { CaptureStatus } from "../../domain/api.ts";
 import type { Palette } from "../../domain/board.ts";
+import { FULL_SNAPSHOT_SCALE } from "../../domain/snapshot-scale.ts";
 import type { TweetId } from "../../domain/tweet-ref.ts";
 import { CaptureService, type CaptureServiceShape, type XSnapshotImage } from "../../ports/capture.ts";
 import { UnavailableError } from "../../ports/errors.ts";
 import { canvasSvg } from "./canvas-shot.ts";
 import { shootXPost, type XShot } from "./x-snapshot.ts";
-import { type PageRenderer, EMPTY_ORIGINS, launchPlaywright, POOL_SIZE, viewportSize } from "./page-renderer.ts";
-import { type RenderJob, cardMarkup, markCropJob, sceneSize, sceneJob, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
+import { type PageRenderer, EMPTY_ORIGINS, launchPlaywright, POOL_SIZE } from "./page-renderer.ts";
+import { type RenderJob, cardJob, markCropJob, sceneSize, sceneJob, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
 
 const RETRY_AFTER_SECONDS = 10;
 const X_CAPTURE_BUDGET = Duration.seconds(30);
@@ -102,12 +103,7 @@ export const makeCaptureService = (options: CaptureServiceOptions = {}): Effect.
 
     return {
       status: () => Effect.sync(status),
-      renderCard: (card, palette) =>
-        render(async () => ({
-          html: await cardMarkup(card, palette),
-          width: viewportSize(card.frame.w),
-          height: viewportSize(card.frame.h),
-        })),
+      renderCard: (card, palette, scale = FULL_SNAPSHOT_SCALE) => render(() => cardJob(card, palette, scale)),
       renderMarkCrop: (mark, board) => render(() => markCropJob(mark, board)),
       renderCanvas: (board, bounds) => {
         const size = sceneSize(bounds);

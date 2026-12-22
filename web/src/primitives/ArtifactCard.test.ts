@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeskClient } from "../engine/server-sync/deskClient";
 import type { Card } from "../types";
 import { ArtifactCard } from "./ArtifactCard";
@@ -206,4 +206,187 @@ it("hands each bridge message from its own frame to the matching card callback",
   send(reply);
   send(reply);
   await expect(resolved).resolves.toMatchObject({ kind: "anchor-resolved", requestId, selector: "h2" });
+});
+
+describe("Card pictures in Safari", () => {
+  const client = new DeskClient("", "snap");
+  const view = { palette: "night", zoomedOut: false, scale: 2, idleScale: 0.5 } as const;
+  const far = { ...view, zoomedOut: true, scale: 0.3, idleScale: 0.3 } as const;
+  const base: Card = { ...PLAN, id: "snap", srcdoc: undefined, url: "http://desk.test/s/snap?rt=old" };
+  const show = (extra: Partial<ComponentProps<typeof ArtifactCard>> = {}) =>
+    flushSync(() => root.render(createElement(ArtifactCard, { ...renderCard(client, "snap", 1).props, card: base, snapshots: view, ...extra })));
+  const picture = () => host.querySelector<HTMLImageElement>(".card-png");
+  const src = () => picture()?.getAttribute("src");
+  const page = () => host.querySelector("iframe");
+  const shown = () => picture()?.style.visibility === "visible";
+  const pictureEvent = (type: "load" | "error") => flushSync(() => picture()!.dispatchEvent(new Event(type)));
+  const answer = (data: object = { type: "desk:height", height: 200 }) => bridge(data);
+  const wait = (ms: number) => flushSync(() => vi.advanceTimersByTime(ms));
+  const posted = () => {
+    const calls = vi.spyOn(page()!.contentWindow!, "postMessage").mock.calls;
+    return (type: string) => calls.map(([msg]) => msg).filter((msg) => msg.type === type);
+  };
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("covers the page until it answers, so an error page or a blank one never shows", () => {
+    show({ snapshots: far });
+    expect([page(), shown()]).toEqual([null, true]);
+    expect(src()).toContain("palette=night&scale=0.3&size=640x300");
+
+    show();
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    expect(shown()).toBe(true);
+    answer();
+    expect(shown()).toBe(false);
+    expect(src()).toContain("scale=0.5");
+
+    show({ hydrated: false });
+    expect([page(), shown()]).toEqual([null, true]);
+    show();
+    expect(shown()).toBe(true);
+  });
+
+  it("asks once for a fresh address when the page never answers, then loads it", () => {
+    const onApplied = vi.fn();
+    show({ onApplied });
+    const load = () => flushSync(() => page()!.dispatchEvent(new Event("load")));
+    load();
+    wait(1_499);
+    expect(onApplied).not.toHaveBeenCalled();
+    wait(1);
+    expect(onApplied).toHaveBeenCalledOnce();
+    show({ onApplied, card: { ...base, url: "http://desk.test/s/snap?rt=new" } });
+    expect(page()!.src).toContain("rt=new");
+    load();
+    wait(5_000);
+    expect(onApplied).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a page alone once it has answered, however late", () => {
+    const onApplied = vi.fn();
+    show({ onApplied });
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    wait(1_500);
+    answer();
+    show({ onApplied, card: { ...base, url: "http://desk.test/s/snap?rt=new" } });
+    expect(page()!.src).toContain("rt=old");
+    show({ onApplied, hydrated: false });
+    show({ onApplied });
+    answer();
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    wait(5_000);
+    expect(onApplied).toHaveBeenCalledOnce();
+  });
+
+  it("keeps trying a picture that failed, and says so while there is nothing to show", () => {
+    show({ snapshots: far, hydrated: false });
+    expect(host.textContent).not.toContain("Preview unavailable");
+    pictureEvent("error");
+    expect([shown(), page()]).toEqual([false, null]);
+    expect(host.textContent).toContain("Preview unavailable");
+    expect(src()).not.toContain("attempt");
+    show({ snapshots: far });
+    expect(page()).not.toBeNull();
+    expect(host.textContent).not.toContain("Preview unavailable");
+    wait(3_000);
+    expect(src()).toContain("attempt=1");
+    pictureEvent("error");
+    wait(9_999);
+    expect(src()).toContain("attempt=1");
+    wait(1);
+    expect(src()).toContain("attempt=2");
+    pictureEvent("load");
+    expect([shown(), page()]).toEqual([true, null]);
+  });
+
+  it("shows the picture of a page that needs its own layer, until someone uses it", () => {
+    show();
+    answer({ type: "desk:layers", needed: true });
+    expect([shown(), page()]).toEqual([true, null]);
+    expect(src()).toContain("scale=2");
+    show({ engaged: true });
+    expect(page()).not.toBeNull();
+    show();
+    expect(page()).not.toBeNull();
+    show({ snapshots: far, engaged: true });
+    expect(page()).toBeNull();
+    show();
+    expect(page()).toBeNull();
+    show({ card: { ...base, rev: 2 } });
+    expect(page()).not.toBeNull();
+    answer({ type: "desk:layers", needed: false });
+    expect(page()).not.toBeNull();
+  });
+
+  it("holds the page still while nobody uses it", () => {
+    show();
+    const sent = posted();
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    show({ engaged: true });
+    show({ inspecting: true });
+    show();
+    expect(sent("desk:still").map((msg) => msg.on)).toEqual([true, false, true]);
+    show({ snapshots: undefined });
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    expect(sent("desk:still")).toHaveLength(3);
+  });
+
+  it("opens the page to inspect it or look at an older revision, and turns inspection on once it has loaded", async () => {
+    vi.useRealTimers();
+    vi.stubGlobal("fetch", async () => Response.json({ revisions: [{ label: "v2", rev: 2, sha: "aaaaaaaa" }, { label: "v1", rev: 1, sha: "bbbbbbbb" }] }));
+    client.online = true;
+    const idle = { snapshots: far, hydrated: false, card: { ...base, rev: 2 } };
+    show({ ...idle, inspecting: true });
+    const sent = posted();
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    expect(sent("desk:inspect")).toEqual([{ type: "desk:inspect", enabled: true }]);
+    show(idle);
+    expect(page()).toBeNull();
+    flushSync(() => host.querySelector<HTMLButtonElement>(".card-rev--btn")!.click());
+    await vi.waitFor(() => expect(host.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2));
+    flushSync(() => host.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[1]!.click());
+    expect(page()!.src).toContain("rev=bbbbbbbb");
+    expect(picture()).toBeNull();
+  });
+
+  it("asks for a new picture once a resize has settled", () => {
+    show({ hydrated: false });
+    const narrower = (w: number) => show({ hydrated: false, card: { ...base, frame: { ...base.frame, w } } });
+    narrower(500.4);
+    wait(200);
+    narrower(420.4);
+    wait(299);
+    expect(src()).toContain("size=640x300");
+    wait(1);
+    expect(src()).toContain("size=420x300");
+  });
+
+  it("keeps unsaved props and watched sections while the Card shows its picture", () => {
+    host.className = "app";
+    const declaration = JSON.stringify({ controls: [{ key: "on", type: "toggle", label: "On", default: false }] });
+    const anchors = [{ key: "h2", selector: "h2", textSnippet: "Plan" }];
+    const onAnchorLayout = vi.fn();
+    const active = { selected: true, propsRoom: 400, onAnchorLayout };
+    show(active);
+    watchCardAnchors("snap", anchors);
+    answer({ type: "desk:props-ready", declaration });
+    const toggle = () => host.querySelector<HTMLInputElement>('input[aria-label="On"]');
+    flushSync(() => toggle()!.click());
+    wait(50);
+    show({ ...active, snapshots: far });
+    expect(page()).not.toBeNull();
+    answer({ type: "desk:layers", needed: true });
+    expect(page()).toBeNull();
+    expect(onAnchorLayout).toHaveBeenLastCalledWith("snap", null);
+    expect(toggle()!.checked).toBe(true);
+    show(active);
+    const sent = posted();
+    flushSync(() => page()!.dispatchEvent(new Event("load")));
+    answer({ type: "desk:props-ready", declaration });
+    wait(50);
+    expect(sent("desk:watch-anchors")).toEqual([{ type: "desk:watch-anchors", anchors }]);
+    expect(sent("desk:props").at(-1)?.values).toEqual({ on: true });
+    expect(toggle()!.checked).toBe(true);
+  });
 });

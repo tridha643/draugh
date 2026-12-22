@@ -6,16 +6,20 @@ import type { BoardState, CardRecord, Palette } from "../../domain/board.ts";
 import type { CanvasShape } from "../../domain/canvas-shapes.ts";
 import type { MarkRecord, MarkTarget } from "../../domain/mark-record.ts";
 import { escapeHtml } from "../../domain/html-escape.ts";
+import { FULL_SNAPSHOT_SCALE, type SnapshotScale } from "../../domain/snapshot-scale.ts";
 import { ARROW_DEFS } from "../card-render/surface-kit.ts";
 import { paletteCss } from "../card-render/palette-tokens.ts";
 import { cardBody, htmlKitHead, richHead } from "../card-render/card-html.ts";
-import { CARD_FONT_LINK } from "../card-render/rich-card-css.ts";
+import { APPLE_FONT_STAND_IN } from "./card-fonts.ts";
 import { canvasSvg, canvasShapeSvg } from "./canvas-shot.ts";
 
 export const DEVICE_SCALE_FACTOR = 2;
 const CROP_PADDING = 24;
 const SHOT_SIDE = 1_568;
 export const ASSET_ORIGIN = "https://capture.invalid";
+const MAX_VIEWPORT = 4_096;
+
+const viewportSize = (px: number): number => Math.min(MAX_VIEWPORT, Math.max(1, Math.ceil(px)));
 
 export interface RenderJob {
   readonly html: string;
@@ -57,7 +61,7 @@ const mediaBody = (card: CardRecord): string => {
 };
 
 export const cardMarkup = async (card: CardRecord, palette: Palette): Promise<string> => {
-  const style = `<style id="desk-palette">${paletteCss(palette)}</style>`;
+  const style = `<style id="desk-palette">${paletteCss(palette)}</style>${APPLE_FONT_STAND_IN}`;
   const body =
     card.kind === "image" || card.kind === "x-post"
       ? mediaBody(card)
@@ -69,8 +73,7 @@ export const cardMarkup = async (card: CardRecord, palette: Palette): Promise<st
     }
     return `${prelude}${ARROW_DEFS}${body}`;
   }
-  const css = richHead(card.kind).replace(CARD_FONT_LINK, "");
-  return `<!doctype html><html><head><meta charset="utf-8">${style}${css}</head><body>${body}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${style}${richHead(card.kind)}</head><body>${body}</body></html>`;
 };
 
 type Shape = MarkRecord["shapes"][number];
@@ -143,6 +146,18 @@ export const sceneJob = (size: ReturnType<typeof sceneSize>, palette: Palette, c
   return { html, width: size.width, height: size.height };
 };
 
+const cardFrameHtml = async (card: CardRecord, palette: Palette, left: number, top: number): Promise<string> =>
+  `<iframe sandbox="allow-scripts" srcdoc="${escapeHtml(await cardMarkup(card, palette))}" style="left:${left}px;top:${top}px;width:${card.frame.w}px;height:${card.frame.h}px"></iframe>`;
+
+export const cardJob = async (card: CardRecord, palette: Palette, snapshotScale: SnapshotScale): Promise<RenderJob> => {
+  const { w, h } = card.frame;
+  if (snapshotScale === FULL_SNAPSHOT_SCALE)
+    return { html: await cardMarkup(card, palette), width: viewportSize(w), height: viewportSize(h) };
+  const scale = snapshotScale / DEVICE_SCALE_FACTOR;
+  const size = { width: viewportSize(w * scale), height: viewportSize(h * scale), scale };
+  return sceneJob(size, palette, await cardFrameHtml(card, palette, 0, 0));
+};
+
 const linkedInk = (shape: CanvasShape, frame: Bounds, color: string) => {
   const bounds = shapeBounds(shape);
   const anchor = shape.sectionAnchor;
@@ -170,7 +185,7 @@ export const markCropJob = async (mark: MarkRecord, board: BoardState): Promise<
   const background =
     card === null
       ? canvasSvg(board, box)
-      : `<iframe sandbox="allow-scripts" srcdoc="${escapeHtml(await cardMarkup(card, palette))}" style="left:${card.frame.x - box.x}px;top:${card.frame.y - box.y}px;width:${card.frame.w}px;height:${card.frame.h}px"></iframe>`;
+      : await cardFrameHtml(card, palette, card.frame.x - box.x, card.frame.y - box.y);
   const overlay = linked.length
     ? `<svg width="${box.w}" height="${box.h}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}" fill="none" stroke="currentColor" stroke-linecap="round">${linked.map((s) => s.svg).join("")}</svg>`
     : markOverlaySvg({ ...mark, target }, palette, box);

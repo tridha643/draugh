@@ -1,6 +1,7 @@
 import { apiBase, hostSandboxOrigin } from "../../host";
 import type { Card } from "../../types";
 import type { Palette } from "../../../../src/domain/board-values";
+import type { SnapshotScale } from "../../../../src/domain/snapshot-scale";
 import { DEFAULT_BOARD_SLUG } from "../../../../src/domain/identifiers";
 
 const env = import.meta.env as Record<string, string | undefined>;
@@ -87,9 +88,23 @@ export function cardMarkdownUrl(card: Pick<Card, "id" | "url">): string {
   return cardApiUrl(card.id, "/markdown", cardBoard(card));
 }
 
-export function cardPngUrl(card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string {
+export interface SnapshotView {
+  readonly palette: Palette;
+  readonly scale: SnapshotScale;
+}
+
+export function cardPngUrl(
+  card: Pick<Card, "id" | "rev" | "pngUrl" | "url">, view?: SnapshotView & { readonly size: string; readonly attempt: number },
+): string {
   if (card.pngUrl) return card.pngUrl;
-  return cardApiUrl(card.id, `?png=1&rev=${card.rev}`, cardBoard(card));
+  const query = new URLSearchParams({ png: "1", rev: String(card.rev) });
+  if (view) {
+    query.set("palette", view.palette);
+    query.set("scale", String(view.scale));
+    query.set("size", view.size);
+    if (view.attempt > 0) query.set("attempt", String(view.attempt));
+  }
+  return cardApiUrl(card.id, `?${query}`, cardBoard(card));
 }
 
 export function cardPermalink(serverBase: string, board: string, card: Pick<Card, "id" | "url">): string {

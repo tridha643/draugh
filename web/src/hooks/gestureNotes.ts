@@ -80,7 +80,7 @@ export function applyNoteMoveFrame(
       );
   gesture.at = { x: rawX + snap.dx, y: rawY + snap.dy };
   if (gesture.el) {
-    journal.style(gesture.el, "transform", `translate3d(${gesture.at.x}px, ${gesture.at.y}px, 0)`);
+    journal.style(gesture.el, "transform", `translate(${gesture.at.x}px, ${gesture.at.y}px)`);
   }
   if (gesture.frame && gesture.leaderEl) {
     journal.attr(

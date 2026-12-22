@@ -101,7 +101,7 @@ export function computeRigStep(
 
 function placeRigCard(journal: DomJournal, element: HTMLElement | undefined, frame: Frame): void {
   if (!element) return;
-  journal.style(element, "transform", `translate3d(${frame.x}px, ${frame.y}px, 0)`);
+  journal.style(element, "transform", `translate(${frame.x}px, ${frame.y}px)`);
   journal.style(element, "width", `${frame.w}px`);
   journal.style(element, "height", `${frame.h}px`);
 }
