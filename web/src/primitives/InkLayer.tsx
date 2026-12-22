@@ -1,5 +1,6 @@
 import { frameIndex } from "../engine/structure";
 import { memo, useId, useMemo, type ReactElement } from "react";
+import { isTouchScreen } from "../components/motion";
 import { primitiveToInk } from "../engine/agentCanvas";
 import { leaderPath } from "../engine/noteLeader";
 import { noteTargetBounds, type TargetLookup } from "../engine/noteTargetBounds";
@@ -15,7 +16,8 @@ const WORLD_SVG = {
 } as const;
 
 // why: Safari allocates tiles for both world-sized SVGs as the Board pans, even when there's no ink, until the tab crashes.
-const inkViewport = () => "GestureEvent" in window ? undefined : WORLD_SVG;
+const isSafari = () => "GestureEvent" in window;
+const inkViewport = () => isSafari() || isTouchScreen() ? undefined : WORLD_SVG;
 
 interface InkLayerProps {
   readonly frames?: readonly CanvasFrame[];
