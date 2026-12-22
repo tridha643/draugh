@@ -4,11 +4,21 @@
  * Fallow's results cache, which `--merge <dir>` rebuilds from the caches of all shards.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { changedLines } from "./changed-lines.mjs";
 import { mergeResults, planShards, shardDiff } from "./mutation-shards-lib.mjs";
 
 const RESULTS = ".fallow/mutation/results.json";
@@ -22,8 +32,9 @@ function readResults(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function plan(scope) {
+function plan(scope, diff) {
   const raw = runFallow([...scope, "--plan", "--allow-side-effects", "--format", "json"], {
+    input: diff,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -67,8 +78,9 @@ if (values["run-shard"]) {
   mkdirSync(dirname(RESULTS), { recursive: true });
   writeFileSync(RESULTS, JSON.stringify(mergeResults(caches)));
 } else {
-  const scope = values.all ? ["src"] : ["--changed-since", values["changed-since"]];
-  const shards = plan(scope);
+  const shards = values.all
+    ? plan(["src"])
+    : plan(["--diff-stdin"], shardDiff({ lines: changedLines(values["changed-since"], ".") }));
   if (values["github-output"]) {
     appendFileSync(process.env.GITHUB_OUTPUT, `has_mutants=${shards.length > 0}\nshards=${JSON.stringify(shards)}\n`);
   }
