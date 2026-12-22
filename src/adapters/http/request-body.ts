@@ -34,7 +34,10 @@ export const readBodyBytes = (req: IncomingMessage, maxBytes = MAX_BODY_BYTES): 
     };
     req.on("data", onData);
     req.once("error", rejectBody);
-    req.once("end", () => resolveBody(rest === null ? (first ?? EMPTY_BYTES) : Buffer.concat(rest)));
+    req.once("end", () => {
+      if (size > maxBytes) return;
+      resolveBody(rest === null ? (first ?? EMPTY_BYTES) : Buffer.concat(rest, size));
+    });
   });
 };
 
@@ -42,7 +45,7 @@ export const readBodyText = async (req: IncomingMessage): Promise<string> =>
   (await readBodyBytes(req)).toString("utf8");
 
 export const jsonRecordOf = (value: unknown): Readonly<Record<string, unknown>> =>
-  Predicate.isObject(value) && !Array.isArray(value) ? value : {};
+  Predicate.isObject(value) ? value : {};
 
 export const readJsonRecord = async (req: IncomingMessage): Promise<Readonly<Record<string, unknown>>> => {
   const text = await readBodyText(req);

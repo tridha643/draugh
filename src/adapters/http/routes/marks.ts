@@ -55,7 +55,7 @@ const waitForFeedback = async ({ res, handlers, caller, gate }: AuthedCtx, raw: 
 
 const listMarks = async (ctx: AuthedCtx): Promise<void> => {
   const { url, res, handlers, caller } = ctx;
-  const wait = url.rawQuery === "" ? null : url.searchParams().get("wait");
+  const wait = url.searchParams().get("wait");
   if (wait !== null) return waitForFeedback(ctx, wait);
   const query = decodeRequestInput(
     ListMarksQuery,
