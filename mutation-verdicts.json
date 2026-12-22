@@ -520,6 +520,11 @@
       "review_key": "6cc0605b61c44aaf",
       "verdict": "equivalent",
       "note": "decodePathParam: every caller runs on a route whose pattern has a named :id group that matches one or more characters, so the default is only for TypeScript narrowing."
+    },
+    {
+      "review_key": "f5681d2f5f111f86",
+      "verdict": "equivalent",
+      "note": "oauthEndpoint: returning false after the OAuth reply was sent falls through to a 'route not found' error, which sendErrorResponse drops because the headers are already sent. An OAuth path never reaches the /mcp branch."
     }
   ]
 }
