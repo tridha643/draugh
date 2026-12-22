@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeskClient } from "../engine/deskClient";
 import type { Card } from "../types";
-import { ArtifactCard, cardScrollState } from "./ArtifactCard";
+import { ArtifactCard, cardScrollState, resolveCardAnchor } from "./ArtifactCard";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -143,4 +143,53 @@ it("keeps the live pick revision without props and uses only the history revisio
   expect(pick()).toEqual({ rev: 5, props: {} });
   expect(cardScrollState("plan")?.top).toBe(0);
   expect(post.mock.calls.some(([msg]) => msg.type === "desk:scroll")).toBe(false);
+});
+
+it("hands each bridge message from its own frame to the matching card callback", async () => {
+  const calls: unknown[][] = [];
+  const record = (name: string) => (...args: unknown[]) => void calls.push([name, ...args]);
+  flushSync(() => root.render(createElement(ArtifactCard, {
+    card: { ...PLAN, id: "kinds" },
+    rank: 0,
+    selected: false,
+    engaged: false,
+    inspecting: true,
+    client: new DeskClient("", "kinds"),
+    onExpand: noop,
+    onInspect: record("inspect"),
+    onPicked: record("picked"),
+    onFork: noop,
+    onEscape: record("escape"),
+    onPrompt: record("prompt"),
+    onNotify: noop,
+    onApplied: noop,
+    onContentHeight: record("height"),
+    onAnchorLayout: record("layout"),
+  })));
+  const frame = host.querySelector("iframe")!;
+  const send = (data: unknown, origin = "null") => flushSync(() => window.dispatchEvent(new MessageEvent("message", { data, source: frame.contentWindow, origin })));
+  const rects = { a: { x: 1, y: 2, w: 3, h: 4 } };
+  send({ type: "desk:escape" }, "https://unrelated.example");
+  send({ type: "desk:unknown" });
+  send(null);
+  expect(calls).toEqual([]);
+  expect(frame.hasAttribute("data-loading")).toBe(true);
+  send({ type: "desk:anchor-rects", scrollTop: 5, rects });
+  send({ type: "desk:inspect-cancel" });
+  send({ type: "desk:escape" });
+  send({ type: "desk:send-prompt", text: "Ship it" });
+  send({ type: "desk:element-picked", selector: "h1" });
+  send({ type: "desk:height", height: 420 });
+  expect(calls.map(([name]) => name)).toEqual(["layout", "inspect", "escape", "prompt", "picked", "height"]);
+  expect(calls.slice(0, 4)).toEqual([["layout", "kinds", { scrollTop: 5, rects }], ["inspect", null], ["escape", "kinds"], ["prompt", "kinds", "Ship it"]]);
+  expect(frame.hasAttribute("data-loading")).toBe(false);
+
+  const post = vi.spyOn(frame.contentWindow!, "postMessage");
+  const resolved = resolveCardAnchor("kinds", { x: 1, y: 2 }, 1000);
+  const requestId = post.mock.calls[0]?.[0].requestId;
+  const reply = { type: "desk:anchor-resolved", requestId, selector: "h2", rect: { x: 0, y: 0, w: 1, h: 1 }, scrollTop: 3 };
+  send(reply, "https://unrelated.example");
+  send(reply);
+  send(reply);
+  await expect(resolved).resolves.toMatchObject({ kind: "anchor-resolved", requestId, selector: "h2" });
 });

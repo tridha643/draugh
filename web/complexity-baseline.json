@@ -7,13 +7,7 @@
       }
     },
     "src/components/BoardHud.tsx": {
-      "complexity_critical": {
-        "count": 1
-      },
       "complexity_high": {
-        "count": 1
-      },
-      "crap_critical": {
         "count": 1
       },
       "crap_high": {
@@ -45,23 +39,11 @@
       }
     },
     "src/components/DeepDiveModal.tsx": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "complexity_high": {
-        "count": 1
-      },
       "complexity_moderate": {
-        "count": 2
-      },
-      "crap_critical": {
-        "count": 1
-      },
-      "crap_high": {
         "count": 1
       },
       "crap_moderate": {
-        "count": 3
+        "count": 2
       }
     },
     "src/components/FrameShortcut.tsx": {
@@ -93,20 +75,6 @@
         "count": 1
       }
     },
-    "src/components/SelectionToolbar.tsx": {
-      "complexity_critical": {
-        "count": 2
-      },
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 2
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/components/ShapeOptions.tsx": {
       "complexity_high": {
         "count": 1
@@ -119,13 +87,7 @@
       }
     },
     "src/components/WorkspaceSidebar.tsx": {
-      "complexity_critical": {
-        "count": 2
-      },
       "complexity_moderate": {
-        "count": 2
-      },
-      "crap_critical": {
         "count": 2
       },
       "crap_moderate": {
@@ -542,14 +504,8 @@
       }
     },
     "src/primitives/ArtifactCard.tsx": {
-      "complexity_critical": {
-        "count": 1
-      },
       "complexity_high": {
         "count": 2
-      },
-      "crap_critical": {
-        "count": 1
       },
       "crap_high": {
         "count": 2
@@ -561,17 +517,11 @@
       }
     },
     "src/primitives/InkLayer.tsx": {
-      "complexity_critical": {
-        "count": 2
-      },
       "complexity_high": {
         "count": 1
       },
       "complexity_moderate": {
         "count": 3
-      },
-      "crap_critical": {
-        "count": 2
       },
       "crap_high": {
         "count": 1
@@ -632,14 +582,6 @@
         "count": 1
       }
     },
-    "src/components/BoardHud.tsx\u0000buildActiveToolbar": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/components/CanvasStage.tsx\u0000CanvasStage": {
       "complexity_moderate": {
         "count": 1
@@ -666,14 +608,6 @@
         "count": 1
       }
     },
-    "src/components/DeepDiveModal.tsx\u0000DeepDiveModal": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/components/DeepDiveModal.tsx\u0000Stage": {
       "complexity_moderate": {
         "count": 1
@@ -682,20 +616,9 @@
         "count": 1
       }
     },
-    "src/components/DeepDiveModal.tsx\u0000addStroke": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
     "src/components/DeepDiveModal.tsx\u0000onKey": {
-      "complexity_moderate": {
-        "count": 1
-      },
       "crap_moderate": {
-        "count": 2
+        "count": 1
       }
     },
     "src/components/FrameShortcut.tsx\u0000FrameShortcut": {
@@ -729,30 +652,6 @@
         "count": 1
       }
     },
-    "src/components/SelectionToolbar.tsx\u0000<arrow>": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/SelectionToolbar.tsx\u0000SelectionToolbar": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "src/components/SelectionToolbar.tsx\u0000selectionToolbarPropsEqual": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/components/ShapeOptions.tsx\u0000ShapeOptions": {
       "complexity_moderate": {
         "count": 1
@@ -774,24 +673,8 @@
         "count": 1
       }
     },
-    "src/components/WorkspaceSidebar.tsx\u0000ProjectSection": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/components/WorkspaceSidebar.tsx\u0000WorkspaceSidebar": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/components/WorkspaceSidebar.tsx\u0000onRailKeyDown": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
         "count": 1
       }
     },
@@ -1576,14 +1459,6 @@
         "count": 1
       }
     },
-    "src/primitives/ArtifactCard.tsx\u0000onMessage": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/primitives/ImageCard.tsx\u0000ImageCard": {
       "complexity_moderate": {
         "count": 1
@@ -1599,14 +1474,6 @@
         "count": 1
       }
     },
-    "src/primitives/InkLayer.tsx\u0000computeRoughPaths": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      }
-    },
     "src/primitives/InkLayer.tsx\u0000outlinePath": {
       "complexity_moderate": {
         "count": 1
@@ -1617,14 +1484,6 @@
         "count": 1
       },
       "crap_high": {
-        "count": 1
-      }
-    },
-    "src/primitives/InkLayer.tsx\u0000setDraft": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
         "count": 1
       }
     },

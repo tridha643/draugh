@@ -3,7 +3,7 @@ import { CardPropsPanel } from "../components/CardPropsPanel";
 import type { CardProps, PropValues } from "../engine/cardProps";
 import { memo, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { paletteTarget } from "../host";
-import { isTrustedBridgeEvent, moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
+import { isTrustedBridgeEvent, moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type BridgeMessage, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
 import { cardPngUrl, cardSandboxOrigin, sandboxUrl, type DeskClient, type Revision } from "../engine/boardSync";
 import { withPalette } from "../engine/fallbackBoard";
 import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
@@ -68,6 +68,15 @@ export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400)
     });
     win.postMessage({ type: "desk:resolve-anchor", requestId, x: point.x, y: point.y }, "*");
   });
+}
+
+/** Answers the `resolveCardAnchor` call waiting on this request, once; unknown or settled ids are ignored. */
+function settleAnchorRequest(msg: ResolvedAnchor): void {
+  const done = pendingAnchorResolvers.get(msg.requestId);
+  if (done) {
+    pendingAnchorResolvers.delete(msg.requestId);
+    done(msg);
+  }
 }
 
 /** Registers the DOM section selectors a live card iframe should track on scroll, resize, and reload. */
@@ -140,6 +149,33 @@ interface FrameHandlers {
   readonly onEscape: () => void;
   /** `sendPrompt(text)` called by the card's script. */
   readonly onPrompt: (text: string) => void;
+}
+
+/** Hands a trusted message from a live card frame to its handler; kinds the card does not own go to `runBridgeMessage`. */
+function routeFrameMessage(msg: BridgeMessage, frame: HTMLIFrameElement, handlers: FrameHandlers, switching: boolean): void {
+  switch (msg.kind) {
+    case "scroll-state":
+      return handlers.onScrollState(msg.top, msg.max);
+    case "anchor-resolved":
+      return settleAnchorRequest(msg);
+    case "anchor-rects":
+      return handlers.onAnchorRects(msg.scrollTop, msg.rects);
+    case "props-ready":
+      return handlers.onProps(msg.declaration, msg.spec);
+    case "picked":
+      return handlers.onPicked(msg, switching);
+    case "inspect-cancel":
+      return handlers.onInspectCancel();
+    case "escape":
+      return handlers.onEscape();
+    case "prompt":
+      return handlers.onPrompt(msg.text);
+    default:
+      runBridgeMessage(msg, (h) => {
+        frame.removeAttribute("data-loading");
+        handlers.onHeight(h);
+      });
+  }
 }
 
 function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, handlers: FrameHandlers) {
@@ -240,24 +276,7 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     const onMessage = (e: MessageEvent): void => {
       if (!isTrustedBridgeEvent(e, frame, expectedOriginRef.current)) return;
       const msg = parseBridgeMessage(e.data);
-      if (msg?.kind === "scroll-state") handlersRef.current.onScrollState(msg.top, msg.max);
-      else if (msg?.kind === "anchor-resolved") {
-        const done = pendingAnchorResolvers.get(msg.requestId);
-        if (done) {
-          pendingAnchorResolvers.delete(msg.requestId);
-          done(msg);
-        }
-      } else if (msg?.kind === "anchor-rects") handlersRef.current.onAnchorRects(msg.scrollTop, msg.rects);
-      else if (msg?.kind === "props-ready") handlersRef.current.onProps(msg.declaration, msg.spec);
-      else if (msg?.kind === "picked") handlersRef.current.onPicked(msg, switching.current);
-      else if (msg?.kind === "inspect-cancel") handlersRef.current.onInspectCancel();
-      else if (msg?.kind === "escape") handlersRef.current.onEscape();
-      else if (msg?.kind === "prompt") handlersRef.current.onPrompt(msg.text);
-      else if (msg)
-        runBridgeMessage(msg, (h) => {
-          frame.removeAttribute("data-loading");
-          handlersRef.current.onHeight(h);
-        });
+      if (msg) routeFrameMessage(msg, frame, handlersRef.current, switching.current);
     };
     const source = frame.contentWindow;
     if (source) {

@@ -54,6 +54,27 @@ const renameTarget = (row: HTMLElement): Editing | null => {
   return null;
 };
 
+/** The focused row a rail shortcut acts on, or null when focus is elsewhere or a modifier is held. */
+const shortcutRow = (e: KeyboardEvent<HTMLElement>): HTMLElement | null =>
+  e.target instanceof HTMLElement && e.target.matches(FOCUS_ROWS) && !e.altKey && !e.metaKey && !e.ctrlKey ? e.target : null;
+
+/** Left / Right: a board row's Left jumps to its header; a header's arrows collapse or expand it. */
+function stepRow(row: HTMLElement, key: "ArrowLeft" | "ArrowRight"): void {
+  if (row.matches(".ws-board__open")) {
+    if (key === "ArrowLeft") row.closest("section")?.querySelector<HTMLElement>(".ws-project__toggle, .ws-settled__toggle")?.focus();
+    return;
+  }
+  const expanded = row.getAttribute("aria-expanded") === "true";
+  const wantExpanded = key === "ArrowRight";
+  if (expanded !== wantExpanded) row.click();
+}
+
+/** Up / Down move focus one row. */
+const ROW_STEP = new Map<string, 1 | -1>([
+  ["ArrowDown", 1],
+  ["ArrowUp", -1],
+]);
+
 /** One-line name field: Enter (or blur) commits a changed, non-empty name; Escape cancels. */
 function InlineName({
   initial = "",
@@ -339,6 +360,126 @@ interface ProjectSectionProps
   readonly setOpenMenu: (next: OpenMenu | null) => void;
 }
 
+/** The project or board an edit is about: `id`, or `projectId` for a new board. */
+const editTarget = (editing: Editing): string | undefined =>
+  editing.kind === "new-project" ? undefined : editing.kind === "new-board" ? editing.projectId : editing.id;
+const isEditing = (editing: Editing | null, kind: Editing["kind"], id: string): boolean =>
+  editing !== null && editing.kind === kind && editTarget(editing) === id;
+const isMenuOpen = (openMenu: OpenMenu | null, kind: OpenMenu["kind"], id: string): boolean =>
+  openMenu !== null && openMenu.kind === kind && openMenu.id === id;
+
+interface ProjectHeaderProps {
+  readonly project: ProjectGroup["project"];
+  readonly activeCount: number;
+  readonly collapsed: boolean;
+  readonly renaming: boolean;
+  readonly menuOpen: boolean;
+  readonly setEditing: (next: Editing | null) => void;
+  readonly setOpenMenu: (next: OpenMenu | null) => void;
+  readonly onToggle: () => void;
+  readonly onNewBoard: () => void;
+  readonly onRenameProject: (id: string, name: string) => void;
+  readonly onDeleteProject: (id: string) => void;
+}
+
+/** A project's header row: collapse toggle, board count, ⋯ menu and New board, or its inline rename field. */
+function ProjectHeader({
+  project,
+  activeCount,
+  collapsed,
+  renaming,
+  menuOpen,
+  setEditing,
+  setOpenMenu,
+  onToggle,
+  onNewBoard,
+  onRenameProject,
+  onDeleteProject,
+}: ProjectHeaderProps): ReactElement {
+  const done = (): void => setEditing(null);
+  const closeMenu = (): void => setOpenMenu(null);
+  if (renaming) {
+    return (
+      <div className="ws-project__row" data-editing="">
+        <InlineName
+          initial={project.name}
+          label="Project name"
+          onCommit={(name) => {
+            done();
+            onRenameProject(project.id, name);
+          }}
+          onCancel={done}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="ws-project__row">
+      <button
+        type="button"
+        className="ws-project__toggle"
+        aria-expanded={!collapsed}
+        onClick={onToggle}
+        onDoubleClick={() => setEditing({ kind: "rename-project", id: project.id })}
+      >
+        <span className="ws-chevron" data-collapsed={collapsed || undefined}>
+          <Icon name="tuck" size={11} />
+        </span>
+        <span className="ws-project__name">{project.name}</span>
+        {activeCount > 0 && <span className="ws-project__count">{activeCount}</span>}
+      </button>
+      <span className="ws-project__actions">
+        <RowButton
+          icon="more"
+          label={`Actions for ${project.name}`}
+          expanded={menuOpen}
+          onClick={() => setOpenMenu(menuOpen ? null : { kind: "project", id: project.id })}
+        />
+        <RowButton
+          icon="plus"
+          label={`New board in ${project.name} (${NEW_BOARD_HINT})`}
+          onClick={onNewBoard}
+        />
+      </span>
+      {menuOpen && (
+        <ActionMenu
+          label={`Actions for ${project.name}`}
+          onRename={() => setEditing({ kind: "rename-project", id: project.id })}
+          onDelete={project.id !== DEFAULT_PROJECT_ID ? () => onDeleteProject(project.id) : undefined}
+          onClose={closeMenu}
+        />
+      )}
+    </div>
+  );
+}
+
+/** An expanded project's active boards, its inline New board field, or its empty-state line. */
+function ProjectBoards({
+  boards,
+  adding,
+  renderRow,
+  onCreate,
+  onCancel,
+}: {
+  readonly boards: readonly BoardSummary[];
+  readonly adding: boolean;
+  readonly renderRow: (board: BoardSummary) => ReactElement;
+  readonly onCreate: (name: string) => void;
+  readonly onCancel: () => void;
+}): ReactElement {
+  return (
+    <>
+      <ul className="ws-boards">{boards.map(renderRow)}</ul>
+      {adding && (
+        <div className="ws-board" data-editing="">
+          <InlineName label="Board name" onCommit={onCreate} onCancel={onCancel} />
+        </div>
+      )}
+      {boards.length === 0 && !adding && <p className="ws-empty">No active boards</p>}
+    </>
+  );
+}
+
 function ProjectSection({
   group,
   defaultCollapsed,
@@ -360,23 +501,21 @@ function ProjectSection({
   const { project, active } = group;
   const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null);
   const collapsed = userCollapsed ?? defaultCollapsed;
-  const renamingProject = editing?.kind === "rename-project" && editing.id === project.id;
-  const addingBoard = editing?.kind === "new-board" && editing.projectId === project.id;
+  const addingBoard = isEditing(editing, "new-board", project.id);
   const effectiveCollapsed = filtering || addingBoard ? false : collapsed;
-  const renamingBoard = editing?.kind === "rename-board" ? editing.id : null;
-  const projectMenuOpen = openMenu?.kind === "project" && openMenu.id === project.id;
+  const projectMenuOpen = isMenuOpen(openMenu, "project", project.id);
   const done = (): void => setEditing(null);
   const closeMenu = (): void => setOpenMenu(null);
 
   const row = (board: BoardSummary): ReactElement => {
-    const isBoardMenuOpen = openMenu?.kind === "board" && openMenu.id === board.id;
+    const isBoardMenuOpen = isMenuOpen(openMenu, "board", board.id);
     return (
       <BoardRow
         key={board.id}
         board={board}
         active={board.id === activeBoardId}
         unread={unread.has(board.id)}
-        renaming={renamingBoard === board.id}
+        renaming={isEditing(editing, "rename-board", board.id)}
         menuOpen={isBoardMenuOpen}
         onToggleMenu={() => setOpenMenu(isBoardMenuOpen ? null : { kind: "board", id: board.id })}
         onCloseMenu={closeMenu}
@@ -394,77 +533,34 @@ function ProjectSection({
 
   return (
     <section className="ws-project" data-project-id={project.id} data-menu-open={projectMenuOpen || undefined}>
-      {renamingProject ? (
-        <div className="ws-project__row" data-editing="">
-          <InlineName
-            initial={project.name}
-            label="Project name"
-            onCommit={(name) => {
-              done();
-              onRenameProject(project.id, name);
-            }}
-            onCancel={done}
-          />
-        </div>
-      ) : (
-        <div className="ws-project__row">
-          <button
-            type="button"
-            className="ws-project__toggle"
-            aria-expanded={!effectiveCollapsed}
-            onClick={() => setUserCollapsed(!collapsed)}
-            onDoubleClick={() => setEditing({ kind: "rename-project", id: project.id })}
-          >
-            <span className="ws-chevron" data-collapsed={effectiveCollapsed || undefined}>
-              <Icon name="tuck" size={11} />
-            </span>
-            <span className="ws-project__name">{project.name}</span>
-            {active.length > 0 && <span className="ws-project__count">{active.length}</span>}
-          </button>
-          <span className="ws-project__actions">
-            <RowButton
-              icon="more"
-              label={`Actions for ${project.name}`}
-              expanded={projectMenuOpen}
-              onClick={() => setOpenMenu(projectMenuOpen ? null : { kind: "project", id: project.id })}
-            />
-            <RowButton
-              icon="plus"
-              label={`New board in ${project.name} (${NEW_BOARD_HINT})`}
-              onClick={() => {
-                closeMenu();
-                setUserCollapsed(false);
-                setEditing({ kind: "new-board", projectId: project.id });
-              }}
-            />
-          </span>
-          {projectMenuOpen && (
-            <ActionMenu
-              label={`Actions for ${project.name}`}
-              onRename={() => setEditing({ kind: "rename-project", id: project.id })}
-              onDelete={project.id !== DEFAULT_PROJECT_ID ? () => onDeleteProject(project.id) : undefined}
-              onClose={closeMenu}
-            />
-          )}
-        </div>
-      )}
+      <ProjectHeader
+        project={project}
+        activeCount={active.length}
+        collapsed={effectiveCollapsed}
+        renaming={isEditing(editing, "rename-project", project.id)}
+        menuOpen={projectMenuOpen}
+        setEditing={setEditing}
+        setOpenMenu={setOpenMenu}
+        onToggle={() => setUserCollapsed(!collapsed)}
+        onNewBoard={() => {
+          closeMenu();
+          setUserCollapsed(false);
+          setEditing({ kind: "new-board", projectId: project.id });
+        }}
+        onRenameProject={onRenameProject}
+        onDeleteProject={onDeleteProject}
+      />
       {!effectiveCollapsed && (
-        <>
-          <ul className="ws-boards">{active.map(row)}</ul>
-          {addingBoard && (
-            <div className="ws-board" data-editing="">
-              <InlineName
-                label="Board name"
-                onCommit={(name) => {
-                  done();
-                  onCreateBoard(project.id, name);
-                }}
-                onCancel={done}
-              />
-            </div>
-          )}
-          {active.length === 0 && !addingBoard && <p className="ws-empty">No active boards</p>}
-        </>
+        <ProjectBoards
+          boards={active}
+          adding={addingBoard}
+          renderRow={row}
+          onCreate={(name) => {
+            done();
+            onCreateBoard(project.id, name);
+          }}
+          onCancel={done}
+        />
       )}
     </section>
   );
@@ -580,23 +676,16 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
     buttons[next]?.focus();
   };
 
-  const onRailKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
-    if (e.key === "Escape") {
-      if (openMenu) {
-        e.stopPropagation();
-        setOpenMenu(null);
-      } else if (filtering) {
-        e.stopPropagation();
-        setQuery("");
-      } else {
-        e.stopPropagation();
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      }
-      return;
-    }
-    if (editing) return;
-    const row = e.target instanceof HTMLElement && e.target.matches(FOCUS_ROWS) && !e.altKey && !e.metaKey && !e.ctrlKey ? e.target : null;
-    if (row && e.key === "F2") {
+  /** Escape closes the open row menu, else clears the filter, else hands focus back to the canvas. */
+  const dismissTop = (): void => {
+    if (openMenu) setOpenMenu(null);
+    else if (filtering) setQuery("");
+    else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  };
+
+  /** F2 renames the row's board or project; Left / Right step it. True when the key was the row's. */
+  const onRowKey = (e: KeyboardEvent<HTMLElement>, row: HTMLElement): boolean => {
+    if (e.key === "F2") {
       const next = renameTarget(row);
       if (next) {
         e.preventDefault();
@@ -604,25 +693,29 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar(props: WorkspaceS
         setOpenMenu(null);
         setEditing(next);
       }
+      return true;
+    }
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return false;
+    e.preventDefault();
+    e.stopPropagation();
+    stepRow(row, e.key);
+    return true;
+  };
+
+  const onRailKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      dismissTop();
       return;
     }
-    if (row && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (row.matches(".ws-board__open")) {
-        if (e.key === "ArrowLeft") row.closest("section")?.querySelector<HTMLElement>(".ws-project__toggle, .ws-settled__toggle")?.focus();
-        return;
-      }
-      const expanded = row.getAttribute("aria-expanded") === "true";
-      const wantExpanded = e.key === "ArrowRight";
-      if (expanded !== wantExpanded) row.click();
-      return;
-    }
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      e.stopPropagation();
-      moveFocus(e.key === "ArrowDown" ? 1 : -1);
-    }
+    if (editing) return;
+    const row = shortcutRow(e);
+    if (row && onRowKey(e, row)) return;
+    const delta = ROW_STEP.get(e.key);
+    if (delta === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    moveFocus(delta);
   };
 
   const toggle = (

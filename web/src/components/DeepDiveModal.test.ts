@@ -392,3 +392,58 @@ it("compares the previous and latest sandbox renders, then returns to a single r
   flushSync(() => document.querySelector<HTMLButtonElement>(".dive-head [aria-pressed=true].dive-revert")!.click());
   expect(document.querySelectorAll(".dive iframe")).toHaveLength(1);
 });
+
+it("keeps one artifact iframe through header controls, closes the card menu before the modal, and steps back through visited cards", () => {
+  const next: Card = { ...CARD, id: "pricing", title: "Pricing" };
+  const ordered = [CARD, next].map((card, index) => ({ card, index, depth: 0, parentId: null, childIds: [] }));
+  const onNavigate = vi.fn();
+  const onClose = vi.fn();
+  const host = openDive({ ordered, onNavigate, onClose });
+  const frame = document.querySelector(".dive-frame-host iframe");
+  expect(frame).not.toBeNull();
+  expect(document.querySelector(".dive-title-btn__count")?.textContent).toBe("1/2");
+  expect(button("Previous card")?.disabled).toBe(true);
+
+  flushSync(() => button("Mobile viewport")?.click());
+  expect(document.querySelector(".dive-panel")?.getAttribute("data-viewport")).toBe("mobile");
+  flushSync(() => button("Red pen")?.click());
+  expect(document.querySelector(".dive-ink")?.hasAttribute("data-pen")).toBe(true);
+  expect(button("Undo stroke")?.disabled).toBe(true);
+  flushSync(() => document.querySelector<HTMLButtonElement>(".dive-title-btn")?.click());
+  expect(document.querySelector(".dive-title-btn")?.getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelector(".dive-frame-host iframe")).toBe(frame);
+
+  key({ key: "Escape" });
+  expect(document.querySelector(".dive-title-btn")?.getAttribute("aria-expanded")).toBe("false");
+  expect(onClose).not.toHaveBeenCalled();
+
+  flushSync(() => button("Next card")?.click());
+  expect(onNavigate).toHaveBeenLastCalledWith("pricing");
+  flushSync(() => host.root.render(createElement(DeepDiveModal, diveProps({ card: next, ordered, onNavigate, onClose }))));
+  expect(document.querySelector(".dive-title-btn__count")?.textContent).toBe("2/2");
+  expect(button("Back to previous card")).not.toBeNull();
+  expect(key({ key: "ArrowLeft", altKey: true }).defaultPrevented).toBe(true);
+  expect(onNavigate).toHaveBeenLastCalledWith("hero");
+  expect(button("Back to previous card")).toBeNull();
+});
+
+it("reverts to a picked older revision after confirmation and reports the outcome", async () => {
+  const onNotify = vi.fn();
+  const onReverted = vi.fn();
+  const client = fakeClient();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  openDive({ client, onNotify, onReverted, ordered: ORDERED });
+  await vi.waitFor(() => expect(document.querySelectorAll(".rev-pill")).toHaveLength(2));
+  expect(document.querySelector("h2.dive-title")?.textContent).toBe("Hero");
+  const revert = () => [...document.querySelectorAll<HTMLButtonElement>(".dive-revert")].find((b) => b.textContent === "Revert to this version");
+  expect(revert()).toBeUndefined();
+  flushSync(() => document.querySelector<HTMLButtonElement>(".rev-pill")?.click());
+  expect(document.querySelector(".rev-pill")?.getAttribute("aria-pressed")).toBe("true");
+  flushSync(() => revert()?.click());
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(revert()?.disabled).toBe(true);
+  await vi.waitFor(() => expect(onReverted).toHaveBeenCalledTimes(1));
+  expect(client.revertCard).toHaveBeenCalledWith("hero", REVS[0]?.sha);
+  expect(onNotify).toHaveBeenCalledWith("Reverted Hero to v1");
+  expect(revert()?.disabled).toBe(false);
+});
