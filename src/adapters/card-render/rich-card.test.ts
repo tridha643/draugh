@@ -5,7 +5,6 @@ import { makeCard } from "../../../test/fakes.ts";
 import {
   CARD_FONT,
   RICH_CARD_CSS,
-  codeLanguage,
   hasMermaidFence,
   loadOnce,
   mermaidDiagnostics,
@@ -194,8 +193,10 @@ describe("adapters/card-render/rich-card renderDiffCard", () => {
   });
 });
 
-describe("adapters/card-render/rich-card codeLanguage", () => {
+describe("adapters/card-render/rich-card code language", () => {
   it("uses meta.language, else the filename extension, when @pierre/highlights knows it", async () => {
+    const codeLanguage = async (meta: Parameters<typeof renderCodeCard>[1]) =>
+      /desk-code__lang">([^<]*)/.exec(await renderCodeCard("x", meta))?.[1] ?? null;
     expect(await codeLanguage(undefined)).toBeNull();
     expect(await codeLanguage({})).toBeNull();
     expect(await codeLanguage({ language: "TS" })).toBe("ts");
