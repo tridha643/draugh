@@ -181,6 +181,8 @@ export type Gesture =
       size: NoteSize;
     };
 
+export type GestureOf = { readonly [K in Gesture["kind"]]: Extract<Gesture, { kind: K }> };
+
 export interface PendingMove {
   readonly world: Point;
   readonly altKey: boolean;

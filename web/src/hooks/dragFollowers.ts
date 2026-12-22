@@ -74,6 +74,7 @@ export function planFollow(
     pinnedNotes: pinnedShapeNotes(world, base.marks, hiddenIds),
   };
 }
+
 function previewPinnedNotes(
   journal: DomJournal,
   pinnedNotes: readonly PinnedShapeNote[],

@@ -1,5 +1,5 @@
 /**
- * One pen stroke in useCanvasGestures. A timer can fire before the recognizer finishes loading.
+ * One pen stroke in useStrokeHold. A timer can fire before the recognizer finishes loading.
  * Start at eight samples, allow a little jitter and a move, then release or cancel and undo.
  * Use the real rest detection, recognizer and history. Omit DOM rendering and persistence.
  */
