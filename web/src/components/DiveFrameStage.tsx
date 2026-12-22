@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, ty
 import { isTrustedBridgeEvent } from "../engine/frameTrust";
 import { parseBridgeMessage, runBridgeMessage, type ResolvedAnchor } from "../engine/bridge";
 import { cardSandboxOrigin, sandboxUrl } from "../engine/server-sync/cardUrls";
-import { withPalette } from "../engine/fallbackBoard";
+import { withPalette } from "../engine/srcdocPalette";
 import type { WatchedAnchor } from "../engine/sectionAnchor";
 import type { CardAnchorLayout } from "../engine/anchoredInk";
 import type { Card } from "../types";

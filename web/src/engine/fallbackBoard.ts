@@ -1,6 +1,5 @@
 import type { Board, Card, InkPoint, InkShape } from "../types";
-
-const PALETTE_TOKEN = "__PALETTE__";
+import { PALETTE_TOKEN } from "./srcdocPalette";
 
 const DOC_TOKENS = `
 html[data-palette="light"]{--ground:#ffffff;--surface:#f6f6f7;--ink:#111113;--soft:#52525b;--faint:#8e8e93;--rule:#e5e5ea;--blue:#2f3cff;--blue-soft:#6366f1}
@@ -25,8 +24,6 @@ document.addEventListener("click",function(e){var a=e.target.closest&&e.target.c
 function doc(css: string, body: string): string {
   return `<!doctype html><html data-palette="${PALETTE_TOKEN}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&family=Instrument+Sans:wght@400;500&family=Newsreader:opsz,wght@6..72,400&display=swap"><style>${DOC_TOKENS}${css}</style></head><body>${body}<script>${DOC_BRIDGE}</script></body></html>`;
 }
-
-export const withPalette = (srcdoc: string, palette: string): string => srcdoc.split(PALETTE_TOKEN).join(palette);
 
 const HERO_DOC = doc(
   `main{padding:48px 48px 40px;display:grid;gap:20px;min-height:100vh;align-content:center}
