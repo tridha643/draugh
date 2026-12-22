@@ -54,6 +54,10 @@ describe("connectionNotice", () => {
     expect(connectionNotice("live", 2)).toEqual({ tone: "retry", text: "Saving 2 edits…" });
   });
 
+  it("tells a refused reader about access, not the network", () => {
+    expect(connectionNotice("denied", 0)?.text).toContain("No access");
+  });
+
   it("says plainly when the board never loaded", () => {
     expect(connectionNotice("offline", 0)?.tone).toBe("offline");
     expect(connectionNotice("offline", 4)?.text).toContain("not saved");

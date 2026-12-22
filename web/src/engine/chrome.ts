@@ -42,6 +42,7 @@ const edits = (n: number): string => (n === 1 ? "1 edit" : `${n} edits`);
 
 /** What the connection pill says, or null while the board is in sync. `pending` counts writes waiting to be sent. */
 export function connectionNotice(status: ConnectionStatus, pending: number): ConnectionNotice | null {
+  if (status === "denied") return { tone: "offline", text: "No access · sample board, edits are not saved" };
   if (status === "offline") return { tone: "offline", text: "Offline · sample board, edits are not saved" };
   if (status === "reconnecting") return { tone: "retry", text: pending > 0 ? `Reconnecting · ${edits(pending)} waiting` : "Reconnecting…" };
   if (pending > 0) return { tone: "retry", text: `Saving ${edits(pending)}…` };

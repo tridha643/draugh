@@ -45,6 +45,7 @@ export interface Revision {
 }
 
 const env = import.meta.env as Record<string, string | undefined>;
+const DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 /** Replaying one of these twice leaves the same state, so a write that could not be sent is safe to send later. */
 const REPLAYABLE_METHODS: ReadonlySet<string> = new Set(["PUT", "PATCH", "DELETE"]);
@@ -160,20 +161,24 @@ export function oldestFirst(revisions: readonly Revision[]): Revision[] {
 
 /**
  * The status after the live link opens or drops. A link that was live, or whose board loaded over HTTP, is
- * `reconnecting` while it retries; one that never reached the server at all is `offline`.
+ * `reconnecting` while it retries; one that never reached the server at all is `offline`, or `denied` if it answered 401 or 403.
  */
 export function linkStatus(
   previous: ConnectionStatus,
   signal: "open" | "drop",
   boardLoaded: boolean,
+  denied = false,
 ): ConnectionStatus {
   if (signal === "open") return "live";
   const wasReachable = previous === "live" || previous === "reconnecting" || boardLoaded;
-  return wasReachable ? "reconnecting" : "offline";
+  if (wasReachable) return "reconnecting";
+  return denied ? "denied" : "offline";
 }
 
 /** The request never reached Draugh: the network failed, or a gateway in front of it answered for it. */
 class UnreachableError extends Error {}
+/** Draugh answered that this browser may not read the board. */
+class DeniedError extends Error {}
 
 interface LiveFeed {
   readonly since: number;
@@ -207,6 +212,8 @@ interface FrameWrite {
 
 export class DeskClient {
   online = false;
+  /** The board read was refused, so the sample board is showing for lack of access rather than a lost connection. */
+  private denied = false;
   /** Set by `GET /v1/board` (`readonly: true`) or the host; every write becomes a no-op returning null. */
   readonly = false;
   /** Called with the number of writes waiting in the outbox whenever it changes. */
@@ -245,9 +252,11 @@ export class DeskClient {
       signal?.throwIfAborted();
       const { board, palette } = normalizeBoard(raw);
       this.online = true;
+      this.denied = false;
       this.readonly = this.readonly || (isObj(raw) && raw.readonly === true);
       return { board, palette, live: true, readonly: this.readonly };
-    } catch {
+    } catch (error) {
+      this.denied = error instanceof DeniedError;
       return { board: FALLBACK_BOARD, palette: null, live: false, readonly: this.readonly };
     }
   }
@@ -640,6 +649,7 @@ export class DeskClient {
     if (GATEWAY_STATUSES.has(response.status)) {
       throw new UnreachableError(`${method} ${path} → ${response.status}`);
     }
+    if (DENIED_STATUSES.has(response.status)) throw new DeniedError(`${method} ${path} → ${response.status}`);
     if (!response.ok) throw new Error(`${method} ${path} → ${response.status}`);
     const text = await response.text();
     return text ? (JSON.parse(text) as unknown) : null;
@@ -749,7 +759,7 @@ export class DeskClient {
   }
 
   private noLiveFeed(onStatus: (status: ConnectionStatus) => void): () => void {
-    onStatus(this.online ? "live" : "offline");
+    onStatus(linkStatus("connecting", this.online ? "open" : "drop", this.online, this.denied));
     return () => undefined;
   }
 
@@ -772,7 +782,7 @@ export class DeskClient {
     let status: ConnectionStatus = "connecting";
 
     const reportStatus = (signal: "open" | "drop"): void => {
-      status = linkStatus(status, signal, this.online);
+      status = linkStatus(status, signal, this.online, this.denied);
       feed.onStatus(status);
     };
 

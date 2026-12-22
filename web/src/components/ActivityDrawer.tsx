@@ -77,7 +77,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
         </button>
       </header>
       {feed.status === "loading" && <p className="activity__empty">Loading…</p>}
-      {feed.status === "offline" && <p className="activity__empty">History is unavailable offline.</p>}
+      {feed.status === "offline" && <p className="activity__empty">Couldn’t load the history.</p>}
       {feed.status === "ready" && feed.snapshots.length === 0 && <p className="activity__empty">No snapshots yet.</p>}
       {feed.status === "ready" && feed.snapshots.length > 0 && (
         <ol className="activity__list">
