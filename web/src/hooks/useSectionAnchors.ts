@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { anchorSamplePoint, buildSectionAnchor, supportsSectionAnchor, watchListsByCard } from "../engine/sectionAnchor";
 import { fitSectionShapes, resolveBoardInk, type CardAnchorLayout } from "../engine/anchoredInk";
-import { resolveCardAnchor, watchCardAnchors } from "../primitives/ArtifactCard";
+import { resolveCardAnchor, watchCardAnchors } from "../primitives/liveCardFrames";
 import type { Board, Card, InkShape, SectionAnchor } from "../types";
 import type { useBoardState } from "../useBoardState";
 import { DIVE_MARK_SETTLE_MS } from "./canvasHelpers";

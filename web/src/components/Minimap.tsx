@@ -1,4 +1,15 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
+import {
+  forwardRef,
+  memo,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+} from "react";
 import type { Camera, Viewport } from "../engine/camera";
 import { unionBoundsOrNull } from "../engine/planeGeometry";
 import { inkShapeBounds } from "../engine/inkShapeBounds";
@@ -15,38 +26,16 @@ import {
   viewCenterOffset,
   viewportWorldRect,
   worldToMinimap,
-  type MinimapInk,
   type MinimapTransform,
 } from "../engine/minimap";
 import { notePosition, type TargetLookup } from "../engine/noteTargetBounds";
 import type { Card, CanvasFrame, InkShape, Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { Icon } from "./icons";
+import { MinimapInkGlyph } from "./MinimapInkGlyph";
+import { useMinimapOpen } from "./useMinimapOpen";
 
-const OPEN_KEY = "desk.minimap.open";
-const WIDE_VIEWPORT_PX = 900;
 const VIEW_RADIUS = 3.5;
-
-function storedOpen(): boolean {
-  try {
-    const v = localStorage.getItem(OPEN_KEY);
-    if (v !== null) return v === "1";
-  } catch {}
-  return typeof window !== "undefined" && window.innerWidth >= WIDE_VIEWPORT_PX;
-}
-
-function useMinimapOpen() {
-  const [open, setOpen] = useState(storedOpen);
-  const toggle = (): void => {
-    setOpen((v) => {
-      try {
-        localStorage.setItem(OPEN_KEY, v ? "0" : "1");
-      } catch {}
-      return !v;
-    });
-  };
-  return { open, toggle };
-}
 
 export interface MinimapHandle {
   syncCamera: (cam: Camera) => void;
@@ -85,13 +74,6 @@ interface MinimapDrag {
   grab: Point | null;
   last: Camera;
   jumped: boolean;
-}
-
-function MinimapInkGlyph({ ink }: { readonly ink: MinimapInk }): ReactElement {
-  if (ink.kind === "segment") return <line className="minimap__ink" x1={ink.x1} y1={ink.y1} x2={ink.x2} y2={ink.y2} />;
-  if (ink.kind === "path") return <polyline className="minimap__ink" points={ink.points} />;
-  if (ink.kind === "ellipse") return <ellipse className="minimap__ink" cx={ink.cx} cy={ink.cy} rx={Math.max(0.75, ink.rx)} ry={Math.max(0.75, ink.ry)} />;
-  return <rect className="minimap__ink" x={ink.x} y={ink.y} width={Math.max(1.5, ink.w)} height={Math.max(1.5, ink.h)} rx={1} />;
 }
 
 export const Minimap = memo(

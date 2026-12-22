@@ -21,7 +21,7 @@ import { resolveBoardInk } from "../engine/anchoredInk";
 import { fitToContent, isAutoFitKind } from "../engine/sizing";
 import { rebindMovedLines } from "../engine/lineBindings";
 import { SNAP_RADIUS_PX } from "../engine/snap";
-import { contentHeights, currentCardScrollTop, heightKey } from "../primitives/ArtifactCard";
+import { contentHeights, currentCardScrollTop, heightKey } from "../primitives/liveCardFrames";
 import type { Board, InkShape } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import {

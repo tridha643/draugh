@@ -1,49 +1,19 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import type { Mark, MarkDisplayStatus } from "../types";
+import type { Mark } from "../types";
 import type { Point } from "../../../src/domain/geo";
-import { Icon, MorphIcon } from "../components/icons";
+import { Icon } from "../components/icons";
 import { zoomShortcut } from "../engine/shortcuts";
-import { agentBadge, elementBadge, lineRangeLabel } from "../engine/agentPaste";
 import { isLocalNoteId, markRef, noteKey } from "../engine/notes";
 import { noteKeyAction, type NoteCommitVia } from "../engine/noteEditing";
 import type { NoteResizeEdge } from "../engine/notePlacement";
 import type { NoteSendState } from "../engine/sentNotes";
+import { type NoteSendProgress, MarkNoteSendButton, MarkNoteCopyButton } from "./MarkNoteAgentButtons";
+import { NOTE_SEND_TEXT, MarkNoteBadges } from "./MarkNoteBadges";
+import { MarkNoteReplies } from "./MarkNoteReplies";
+import { useNoteConfirmTimers } from "./useNoteConfirmTimers";
 
 const panPassesThrough = (e: ReactPointerEvent<HTMLElement>): boolean =>
   e.button === 1 || e.button === 2 || e.currentTarget.closest('.canvas[data-tool="hand"]') !== null;
-
-const NOTE_STATUS_TEXT: Record<MarkDisplayStatus, string> = {
-  open: "Open — waiting on an agent",
-  seen: "Seen by an agent",
-  working: "An agent is working on it",
-  addressed: "Addressed — ready for your review",
-  resolved: "Resolved",
-};
-
-const NOTE_SEND_TEXT: Record<NoteSendState, { readonly chip: string; readonly title: string }> = {
-  draft: { chip: "Draft", title: "Draft · not sent to an agent yet" },
-  sent: { chip: "Sent", title: "Sent to agent · click to send again" },
-  edited: { chip: "Edited", title: "Edited since it was sent · click to send the new text" },
-};
-const CONFIRM_MS = 1400;
-
-function useNoteConfirmTimers() {
-  const confirmTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
-  useEffect(() => {
-    const timers = confirmTimersRef.current;
-    return () => {
-      for (const t of timers) clearTimeout(t);
-    };
-  }, []);
-  const afterConfirm = (after: () => void): void => {
-    const timer = setTimeout(() => {
-      confirmTimersRef.current.delete(timer);
-      after();
-    }, CONFIRM_MS);
-    confirmTimersRef.current.add(timer);
-  };
-  return afterConfirm;
-}
 
 interface MarkNoteProps {
   readonly mark: Mark;
@@ -59,118 +29,6 @@ interface MarkNoteProps {
   readonly onSend?: (id: string) => Promise<boolean>;
   readonly onHeadPointerDown: (id: string, e: ReactPointerEvent<HTMLDivElement>) => void;
   readonly onResizePointerDown: (id: string, edge: NoteResizeEdge, e: ReactPointerEvent<HTMLDivElement>) => void;
-}
-
-function MarkNoteBadges({ mark, send }: { readonly mark: Mark; readonly send: (typeof NOTE_SEND_TEXT)[NoteSendState] | undefined }): ReactElement {
-  return (
-    <>
-      <span className={`mark-dot mark-dot--${mark.status}`} title={NOTE_STATUS_TEXT[mark.status]} aria-label={NOTE_STATUS_TEXT[mark.status]} role="img" />
-      <span className="mark-note__label">{mark.label}</span>
-      {send && mark.status === "open" && (
-        <span className="mark-note__sendstate" title={send.title}>
-          {send.chip}
-        </span>
-      )}
-      {mark.authorKind === "agent" && (
-        <span className="mark-note__agent" title={mark.author ? `Agent note from ${mark.author}` : "Agent note"}>
-          {agentBadge(mark.author)}
-        </span>
-      )}
-      {(mark.status === "addressed" || mark.status === "working") && (
-        <span className={`mark-note__status mark-note__status--${mark.status}`}>{mark.status}</span>
-      )}
-      {mark.lineRange && (
-        <span className="mark-note__lines" title={`Source lines ${mark.lineRange.start} to ${mark.lineRange.end}`}>
-          {lineRangeLabel(mark.lineRange)}
-        </span>
-      )}
-      {mark.element && (
-        <span className="mark-note__element" title={mark.element.selector}>
-          {elementBadge(mark.element.selector)}
-        </span>
-      )}
-    </>
-  );
-}
-
-type NoteSendProgress = "idle" | "busy" | "done";
-
-function MarkNoteSendButton({
-  label,
-  sendState,
-  title,
-  sending,
-  disabled,
-  onSend,
-}: {
-  readonly label: string;
-  readonly sendState: NoteSendState | undefined;
-  readonly title: string;
-  readonly sending: NoteSendProgress;
-  readonly disabled: boolean;
-  readonly onSend: () => void;
-}): ReactElement {
-  const sendIcon = sending === "busy" ? "spinner" : sending === "done" ? "check" : "send";
-  return (
-    <button
-      type="button"
-      className="mark-note__resolve mark-note__send"
-      data-mark-send=""
-      data-sent={sendState === "sent" ? "true" : undefined}
-      data-busy={sending === "busy" || undefined}
-      disabled={disabled}
-      title={title}
-      aria-label={sendState === "draft" || !sendState ? `Send ${label} to agent` : `Re-send ${label} to agent`}
-      aria-busy={sending === "busy"}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={onSend}
-    >
-      <MorphIcon name={sendIcon} names={["send", "spinner", "check"]} size={14} />
-    </button>
-  );
-}
-
-function MarkNoteCopyButton({
-  label,
-  copied,
-  disabled,
-  onCopy,
-}: {
-  readonly label: string;
-  readonly copied: boolean;
-  readonly disabled: boolean;
-  readonly onCopy: () => void;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      className="mark-note__resolve mark-note__copy"
-      data-copied={copied || undefined}
-      disabled={disabled}
-      title={copied ? "Copied" : "Copy for agent"}
-      aria-label={`Copy ${label} for agent`}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={onCopy}
-    >
-      <MorphIcon name={copied ? "check" : "copy"} names={["copy", "check"]} size={14} />
-    </button>
-  );
-}
-
-function MarkNoteReplies({ label, replies }: { readonly label: string; readonly replies: NonNullable<Mark["replies"]> }): ReactElement {
-  return (
-    <div className="mark-note__thread" role="log" aria-label={`${label} replies`}>
-      {replies.map((reply, i) => (
-        <div key={`${reply.at ?? ""}:${i}`} className="mark-note__reply">
-          <span className="mark-note__reply-by">
-            {reply.instance}
-            {reply.status && <span className="mark-note__reply-status"> · {reply.status}</span>}
-          </span>
-          <p className="mark-note__reply-body">{reply.body}</p>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 const RESIZE_EDGES: readonly NoteResizeEdge[] = ["e", "s", "se"];

@@ -1,6 +1,6 @@
 import { getStroke } from "perfect-freehand";
 import { forwardRef, memo, useEffect, useImperativeHandle, useRef, type ReactElement } from "react";
-import { outlinePath } from "../primitives/InkLayer";
+import { outlinePath } from "../primitives/inkStrokePath";
 
 export const LASER_LIFE_MS = 650;
 

@@ -16,7 +16,7 @@ import { boundFollowers } from "../engine/followBindings";
 import { createSnapTargetIndex, type SnapHit, type SnapTargetIndex } from "../engine/snap";
 import { snapTargets } from "../engine/snapTargets";
 import type { PointerSample } from "../engine/spring";
-import type { ActiveInkOverlayHandle } from "../primitives/InkLayer";
+import type { ActiveInkOverlayHandle } from "../primitives/ActiveInkOverlay";
 import type {
   Board,
   Card,

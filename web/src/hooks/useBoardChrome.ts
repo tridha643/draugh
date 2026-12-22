@@ -3,7 +3,7 @@ import { loadCommandPalette, loadSearchBar, loadSelectionToolbar } from "../comp
 import { prefersReducedMotion } from "../components/motion";
 import { loadRiggingBox } from "../components/CanvasStage";
 import type { WelcomeAction } from "../components/BoardWelcome";
-import { PALETTE_LABELS } from "../components/CollapsibleDock";
+import { PALETTE_LABELS } from "../components/PaletteSwitcher";
 import type { BoardSnapshot } from "../engine/activity";
 import { primitiveFrames } from "../engine/agentCanvas";
 import { criticallyDampedGlide, GLIDE_OMEGA_AUTO } from "../engine/cameraMotion";
