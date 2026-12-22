@@ -214,6 +214,7 @@ describe("domain/views", () => {
     expect(longReply.replies?.map((reply) => reply.body.length)).toEqual([MAX_MARK_TEXT]);
 
     expect(markSummaryView(makeMark("m9")).textTruncated).toBe(false);
+    expect(markSummaryView(makeMark("m9"))).not.toHaveProperty("cardRev");
     expect("noteSize" in view).toBe(false);
     expect("lineRange" in view).toBe(false);
     expect(markSummaryView(makeMark("m7", { lineRange: { start: 3, end: 9 } })).lineRange).toEqual({

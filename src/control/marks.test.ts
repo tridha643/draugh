@@ -322,6 +322,43 @@ describe("control/marks updateMark", () => {
   });
 });
 
+describe("control/marks cardRev", () => {
+  const element = { selector: "h1", tag: "h1", textSnippet: "Hi", outerHtmlSnippet: "<h1>Hi</h1>" };
+  const cards = [makeCard("a", { rev: 4 }), makeCard("b", { rev: 9 })];
+
+  it("saves the card version a mark was drawn on, preferring the one its element was picked at", async () => {
+    const { run } = harness({ cards });
+    const revOf = async (target: MarkRecord["target"]) =>
+      (await run(createMark({ ...newMark, target }, humanCaller))).cardRev;
+    expect(await revOf(onCard("a"))).toBe(4);
+    expect(await revOf({ ...onCard("a"), element })).toBe(4);
+    expect(await revOf({ ...onCard("a"), element: { ...element, view: { rev: 2, props: {} } } })).toBe(2);
+    expect(await revOf(onCard("gone"))).toBeUndefined();
+    const picked = { ...element, view: { rev: 2, props: {} } };
+    expect(await revOf({ ...onCard("a"), cardId: null, element: picked })).toBeUndefined();
+  });
+
+  it("keeps the version through note edits and moves, and restamps only a new pin", async () => {
+    const { run } = harness({ cards, marks: [makeMark("m1", { seq: 1, target: onCard("a"), cardRev: 3 })] });
+    const revAfter = async (edit: Parameters<typeof updateMark>[1]) =>
+      (await run(updateMark(mid("m1"), edit, humanCaller)))?.cardRev;
+    expect(await revAfter({ text: "new" })).toBe(3);
+    expect(await revAfter({ text: "moved", target: { ...onCard("a"), x: 90 } })).toBe(3);
+    expect(await revAfter({ target: { ...onCard("a"), element } })).toBe(4);
+    expect(await revAfter({ target: { ...onCard("a"), element: { ...element, view: { rev: 2, props: {} } } } })).toBe(
+      2,
+    );
+    expect(await revAfter({ target: onCard("b") })).toBe(9);
+    expect(await revAfter({ target: { ...onCard("b"), cardId: null } })).toBeUndefined();
+  });
+
+  it("sends the drawn version with the review", async () => {
+    const { run, bus } = harness({ cards, marks: [makeMark("m1", { seq: 1, target: onCard("a"), cardRev: 3 })] });
+    await run(submitFeedback({}, humanCaller));
+    expect(bus.log.at(-1)?.marks).toMatchObject([{ id: "m1", cardRev: 3 }]);
+  });
+});
+
 describe("control/marks resolveMark", () => {
   it("lets humans resolve a mark once and publishes mark.resolved", async () => {
     const { run, bus } = harness({ marks: [makeMark("m1", { seq: 1, target: onCard("a") })] });

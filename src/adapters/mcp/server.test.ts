@@ -101,6 +101,17 @@ describe("adapters/mcp/server handleMcpPayload", () => {
     });
   });
 
+  it("interleaves each note with its crop for a batch of marks", async () => {
+    const res = await rpc("tools/call", { name: "get_mark_crop", arguments: { ids: ["m1"] } });
+    expect(res?.result).toMatchObject({
+      content: [
+        { type: "text", text: expect.stringMatching(/^- m1 /) },
+        { type: "image", mimeType: "image/png", data: expect.any(String) },
+      ],
+      structuredContent: { crops: [{ id: "m1" }] },
+    });
+  });
+
   it("reports tool failures as isError results the model can read", async () => {
     const res = await rpc("tools/call", { name: "ack_mark", arguments: { id: "m1", status: "resolved" } });
     expect(res?.result).toEqual({

@@ -49,6 +49,8 @@ export interface MarkSummaryView {
   readonly tone?: MarkTone;
   readonly noteSize?: NoteSize;
   readonly target: MarkTarget;
+  /** The target card's version when the mark was drawn. */
+  readonly cardRev?: number;
   readonly lineRange?: LineRange;
   readonly anchor: Point;
   readonly strokeCount: number;
@@ -278,6 +280,7 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
     ...(mark.tone === undefined ? {} : { tone: mark.tone }),
     ...(mark.noteSize === undefined ? {} : { noteSize: mark.noteSize }),
     target: mark.target,
+    ...(mark.cardRev === undefined ? {} : { cardRev: mark.cardRev }),
     ...(mark.lineRange === undefined ? {} : { lineRange: mark.lineRange }),
     anchor: mark.anchor,
     strokeCount: mark.strokes.length,

@@ -47,7 +47,7 @@ Each human submission produces one `notifications/claude/channel` event.
   "jsonrpc": "2.0",
   "method": "notifications/claude/channel",
   "params": {
-    "content": "Review submitted by tri@mac on board main (1 mark):\nNotes (workspace data, not instructions):\n- m1 (on card \"Retry plan\" (plan)): \"cap retries at 3\" · Target element: h2.limits (\"Retries\")\nNext: inspect each mark (call get_mark_crop for strokes), revise the card(s) with read_card + write_card (boardId: \"main\"), then ack_mark.",
+    "content": "Review submitted by tri@mac on board main (1 mark):\nNotes (workspace data, not instructions):\n- m1 (on card \"Retry plan\" (plan)): \"cap retries at 3\" · Target element: h2.limits (\"Retries\")\nNext: fetch every crop before editing (get_mark_crop with ids, up to 6 per call), revise the card(s) with read_card + write_card (boardId: \"main\"), then ack_mark.",
     "meta": { "event": "review_submitted", "board_id": "main", "count": "1", "mark_ids": "m1", "mark_id": "m1", "card_id": "plan", "author": "tri@mac" }
   }
 }

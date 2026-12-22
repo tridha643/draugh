@@ -1,6 +1,6 @@
 import { Layer } from "effect";
 import { EventBusLayer } from "../events/bus.ts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   agentCaller,
   fakePng,
@@ -40,11 +40,12 @@ const harness = (
     makeFakeWorkspaceStore().layer,
   );
   const { workspace } = runWorkspace(layer);
-  return (name: string, args: unknown, caller: Caller = agentCaller) => {
+  const call = (name: string, args: unknown, caller: Caller = agentCaller) => {
     const tool = TOOLS.find((t) => t.name === name);
     if (tool === undefined) throw new Error(`no tool ${name}`);
     return tool.call(args, workspace, caller);
   };
+  return Object.assign(call, { workspace });
 };
 
 const writer: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write", "ingest"]) };
@@ -359,6 +360,83 @@ describe("adapters/mcp/tools TOOLS", () => {
     const acked = await call("ack_mark", { id: "m1", status: "addressed", body: "fixed" });
     expect(acked.structured).toMatchObject({ mark: { seenBy: { "codex@vps-1": "addressed" } } });
     await expect(call("ack_mark", { id: "m9", status: "seen" })).rejects.toThrow("Mark m9 not found");
+  });
+
+  it("get_mark_crop returns a whole review in order, flags changed cards and survives a missing mark", async () => {
+    const box = { x: 0, y: 0, w: 10, h: 10 };
+    const call = harness({
+      cards: [makeCard("hero", { rev: 6 }), makeCard("plan", { rev: 4 })],
+      marks: [
+        makeMark("m1", { seq: 1, text: "bigger", target: { cardId: cid("plan"), ...box }, cardRev: 4 }),
+        makeMark("m2", { seq: 2, text: "cut this", target: { cardId: cid("hero"), ...box }, cardRev: 4 }),
+        makeMark("m3", { seq: 3, text: "old mark", target: { cardId: cid("hero"), ...box } }),
+      ],
+    });
+    const { blocks, image, structured } = await call("get_mark_crop", { ids: ["m2", "m9", "m1", "m2", "m3"] });
+    expect(image).toBeUndefined();
+    expect(blocks?.map((block) => (block.type === "text" ? block.text : block.mimeType))).toEqual([
+      expect.stringMatching(/^- m2 .*"cut this".*\(drawn at v4, now v6\) The crop shows the current card/),
+      "image/png",
+      expect.stringContaining("m9: no crop. Mark m9 not found"),
+      expect.stringMatching(/^- m1 .*"bigger" · Target: a region of the board \(see the crop\)\.$/),
+      "image/png",
+      expect.stringMatching(/^- m3 .*"old mark" · Target: a region of the board \(see the crop\)\.$/),
+      "image/png",
+    ]);
+    expect(structured).toMatchObject({
+      crops: [
+        { id: "m2", mark: { cardRev: 4 }, currentCardRev: 6 },
+        { id: "m9", error: expect.stringContaining("not found") },
+        { id: "m1", mark: { cardRev: 4 }, currentCardRev: 4 },
+        { id: "m3", currentCardRev: 6 },
+      ],
+    });
+  });
+
+  it("get_mark_crop reads mark pages only until every requested mark is found", async () => {
+    const marks = Array.from({ length: 120 }, (_, i) => makeMark(`m${i + 1}`, { seq: i + 1 }));
+    const call = harness({ marks });
+    const listMarks = vi.spyOn(call.workspace.main, "listMarks");
+    for (const [ids, pages] of [
+      [["m1"], 1],
+      [["m1", "m60"], 2],
+      [["m1", "m999"], 3],
+    ] as const) {
+      listMarks.mockClear();
+      const { structured } = await call("get_mark_crop", { ids });
+      expect(listMarks).toHaveBeenCalledTimes(pages);
+      expect(structured).toMatchObject({
+        crops: ids.map((id) => (id === "m999" ? { id, error: expect.any(String) } : { id, mark: { id } })),
+      });
+    }
+  });
+
+  it("get_mark_crop still returns a crop whose mark is past the scan limit", async () => {
+    const marks = Array.from({ length: 1001 }, (_, i) => makeMark(`m${i + 1}`, { seq: i + 1 }));
+    const { blocks, structured } = await harness({ marks })("get_mark_crop", { ids: ["m1001"] });
+    expect(blocks).toMatchObject([
+      { type: "text", text: "- m1001: details are past the scan limit; use the submitted review." },
+      { type: "image" },
+    ]);
+    expect(structured).toMatchObject({ crops: [{ id: "m1001", mark: null, currentCardRev: null }] });
+  });
+
+  it("get_mark_crop takes one of id or ids, caps a batch at 6 and fails when no crop renders", async () => {
+    const seed = { marks: [makeMark("m1")] };
+    const call = harness(seed);
+    for (const args of [{}, { id: "m1", ids: ["m1"] }]) {
+      await expect(call("get_mark_crop", args)).rejects.toThrow("Pass either id or ids");
+    }
+    for (const ids of [[], ["m1", "m2", "m3", "m4", "m5", "m6", "m7"]]) {
+      await expect(call("get_mark_crop", { ids })).rejects.toThrow("Invalid arguments");
+    }
+    expect((await call("get_mark_crop", { ids: ["m1"] })).structured).toMatchObject({
+      crops: [{ id: "m1", currentCardRev: null }],
+    });
+    await expect(harness(seed, "offline")("get_mark_crop", { ids: ["m1"] })).rejects.toThrow("Draugh is busy");
+    await expect(call("get_mark_crop", { ids: ["m8", "m9"] })).rejects.toThrow(
+      /^Mark m8 not found.*\nMark m9 not found/,
+    );
   });
 
   it("get_mark_crop tells the agent to retry while the capture pool is offline", async () => {
