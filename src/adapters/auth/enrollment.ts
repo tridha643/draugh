@@ -16,9 +16,12 @@ export const oauthDelivery = (key: string) => OAUTH_PREFIX + key;
 export const agentToken = (enrollmentId = "") =>
   (isOAuthDelivery(enrollmentId) ? MCP_PREFIX : "") + "drg_" + randomBytes(32).toString("hex");
 
-const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const LETTERS_WITHOUT_I_OR_O = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const createTicket = (base: string, now: number): EnrollmentTicket => {
-  const letters = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join("");
+  const letters = Array.from(
+    { length: 4 },
+    () => LETTERS_WITHOUT_I_OR_O[randomInt(LETTERS_WITHOUT_I_OR_O.length)],
+  ).join("");
   const userCode = `${letters}-${String(randomInt(10_000)).padStart(4, "0")}`;
   return {
     enrollmentId: randomBytes(16).toString("hex"),

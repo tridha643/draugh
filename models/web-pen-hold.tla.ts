@@ -4,6 +4,7 @@ import { commitHistory, createHistory, type History, undoHistory } from "../web/
 import { recognizeShape } from "../web/src/engine/shapeRecognizer.ts";
 
 const points = Array.from({ length: 10 }, (_, i) => [i * 10, 0] as const);
+const RAW_STROKE = 0;
 let samples = 8;
 let rest: PenRest | null = penRest(null, { x: 70, y: 0 }, samples);
 let loading: PenRest | null = null;
@@ -37,7 +38,7 @@ export const endGesture = (cancel: boolean) => {
   if (cancel) phase = "cancelled";
   else {
     phase = "released";
-    released = preview ?? 0;
+    released = preview ?? RAW_STROKE;
     history = commitHistory(history, released);
   }
   rest = null;

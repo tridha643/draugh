@@ -466,7 +466,7 @@ const makeGitShape = (state: GitState, snapshot = memoSnapshot(state)): BoardSto
       state.marks.set(saved.id, saved);
       return { mark: saved, replayed: false };
     }),
-  saveMark: (mark) =>
+  seedMark: (mark) =>
     Effect.sync(() => {
       state.seq += 1;
       const saved: MarkRecord = { ...mark, seq: state.seq };

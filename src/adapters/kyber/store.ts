@@ -264,7 +264,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         await commit({ upsertMarks: [saved] }, `mark ${saved.id}`, mark.author, { markCounter: nextCounter });
         return { mark: saved, replayed: false };
       }, eventOf),
-    saveMark: (mark, eventOf) =>
+    seedMark: (mark, eventOf) =>
       mutate(async ({ seq, tx, commit }) => {
         const saved = { ...mark, seq };
         await upsertMarkRow(tx, key, saved);

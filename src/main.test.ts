@@ -377,6 +377,13 @@ describe("main mcp", () => {
     expect(byId.get(1)?.tools).toHaveLength(40);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
+
+  it("calls tools as an agent on stdio, never as the human", async () => {
+    const cli = makeCli();
+    await cli.run(["test"]);
+    const reply = await rpc(cli, { method: "tools/call", params: { name: "get_identity", arguments: {} } });
+    expect(reply.result.structuredContent).toMatchObject({ instance: "local@mcp", kind: "agent" });
+  });
 });
 
 const fromServe = (socketPath: string, path: string, headers: Record<string, string>, body?: unknown) =>

@@ -101,7 +101,7 @@ const seedBoard = async (dir: string, count: number) => {
       ),
     );
   }
-  await run(store.saveMark(markDraft("m1")));
+  await run(store.seedMark(markDraft("m1")));
   return store;
 };
 

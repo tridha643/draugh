@@ -2,6 +2,7 @@ import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Palette } from "../../domain/board.ts";
+import type { CssPx } from "../../ports/capture.ts";
 
 export const X_PROFILE_FILES = [
   "Local State",
@@ -21,8 +22,8 @@ const DARK_PALETTES: ReadonlySet<Palette> = new Set(["night", "black"]);
 
 export interface XShot {
   readonly png: Uint8Array;
-  readonly width: number;
-  readonly height: number;
+  readonly width: CssPx;
+  readonly height: CssPx;
 }
 
 export const copyXProfile = (profileDir: string): string => {

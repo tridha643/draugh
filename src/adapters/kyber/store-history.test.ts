@@ -116,7 +116,7 @@ describe("adapters/kyber/store history", () => {
     withTempBoard(async (dir) => {
       const store = await open(dir);
       const v1 = await run(store.commitCard(input()));
-      await run(store.saveMark(markDraft(await run(store.nextMarkId()))));
+      await run(store.seedMark(markDraft(await run(store.nextMarkId()))));
       const target = (await run(store.boardHistory(1)))[0]?.sha ?? "";
       await run(
         store.commitCard(input({ kind: "md", content: "# v2", baseVersion: v1.baseVersion, idempotencyKey: "k2" })),
@@ -266,8 +266,8 @@ describe("adapters/kyber/store history", () => {
       for (const edge of [ab, ac, cd, be]) await run(store.setEdge(edge, true, agent));
       await run(store.setEdge({ ...ab, style: "sketchy" }, true, agent));
       const mark = markDraft("m1");
-      await run(store.saveMark({ ...mark, target: { ...mark.target, cardId: cid("c") } }));
-      await run(store.saveMark(markDraft("m2")));
+      await run(store.seedMark({ ...mark, target: { ...mark.target, cardId: cid("c") } }));
+      await run(store.seedMark(markDraft("m2")));
       await run(store.updateMark(mid("m2"), (m) => ({ ...m, text: "updated" })));
       await run(store.submitMarks([mid("m2")], "2026-01-01T01:00:00.000Z", human, {}));
       await run(store.setEdge(ab, false, agent));

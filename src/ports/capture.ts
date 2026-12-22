@@ -4,10 +4,12 @@ import type { Bounds } from "../domain/geo.ts";
 import type { BoardState, CardRecord, MarkRecord, Palette, TweetId } from "../domain/board.ts";
 import type { UnavailableError } from "./errors.ts";
 
+export type CssPx = number;
+
 export interface XSnapshotImage {
   readonly url: string;
-  readonly width: number;
-  readonly height: number;
+  readonly width: CssPx;
+  readonly height: CssPx;
 }
 
 export interface CaptureServiceShape {

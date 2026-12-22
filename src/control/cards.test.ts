@@ -280,7 +280,7 @@ describe("control/cards writeCard", () => {
     const reads = vi.spyOn(git.shape, "snapshot");
     const request = put("initial");
     expect((await run(writeCard(cid("doc"), request, agentCaller))).userFeedback).toMatchObject([{ id: "m1" }]);
-    await run(git.shape.saveMark(makeMark("m2")));
+    await run(git.shape.seedMark(makeMark("m2")));
     expect((await run(writeCard(cid("doc"), request, agentCaller))).userFeedback).toMatchObject([{ id: "m2" }]);
     expect(bus.log.map((e) => e.type)).toEqual(["card.written"]);
     expect(reads).not.toHaveBeenCalled();
@@ -349,7 +349,7 @@ describe("control/cards delivered-once userFeedback", () => {
     expect(await run(bus.shape.feedbackCursor(agentCaller.instance))).toBe(1);
     const second = await run(writeCard(cid("b"), put("2", { idempotencyKey: "w2" }), agentCaller));
     expect(second.userFeedback).toEqual([]);
-    await run(git.shape.saveMark(makeMark("m2")));
+    await run(git.shape.seedMark(makeMark("m2")));
     const third = await run(writeCard(cid("c"), put("3", { idempotencyKey: "w3" }), agentCaller));
     expect(third.userFeedback?.map((m) => m.id)).toEqual(["m2"]);
     const other = await run(writeCard(cid("d"), put("4"), { ...agentCaller, instance: iid("claude@mac") }));

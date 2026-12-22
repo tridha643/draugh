@@ -25,6 +25,7 @@ import {
 } from "./sandbox.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
 import { TRACE_CARD_CSS } from "../card-render/trace-card.ts";
+import { WHEEL_LOCK_MS as BOARD_WHEEL_LOCK_MS } from "../../../web/src/engine/wheelTarget.ts";
 
 const MAIN_ORIGIN = "http://desk.tail1234.ts.net:4242";
 
@@ -809,6 +810,10 @@ describe("adapters/http/sandbox bridge", () => {
           clientY: 34,
         },
       ]);
+    });
+
+    it("ends a wheel gesture after the same pause as the board", () => {
+      expect(WHEEL_LOCK_MS).toBe(BOARD_WHEEL_LOCK_MS);
     });
 
     it("lets the card scroll while it has room, then hands a fresh gesture past the edge to the board", () => {

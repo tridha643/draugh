@@ -129,7 +129,7 @@ export interface BoardStoreShape {
     mark: Omit<MarkRecord, "id" | "seq">,
     eventOf?: MutationEvent<{ readonly mark: MarkRecord; readonly replayed: boolean }>,
   ) => Effect.Effect<{ readonly mark: MarkRecord; readonly replayed: boolean }, InternalError>;
-  readonly saveMark: (
+  readonly seedMark: (
     mark: Omit<MarkRecord, "seq">,
     eventOf?: MutationEvent<MarkRecord>,
   ) => Effect.Effect<MarkRecord, InternalError>;

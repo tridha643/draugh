@@ -4,7 +4,7 @@ type Pages = 0 | 1 | 2;
 
 let threadPages: 1 | 2 = 1;
 let pagesRead: Pages = 0;
-let notificationPage: Pages = 0;
+let notificationPageFromNewest: Pages = 0;
 let receipt: Receipt = "none";
 let send: "idle" | "started" | "landed" = "idle";
 let messagesSent = 0;
@@ -23,7 +23,7 @@ export const sendLands = () => {
   if (send !== "started") return;
   send = "landed";
   messagesSent += 1;
-  notificationPage = 1;
+  notificationPageFromNewest = 1;
 };
 
 /** @fair */
@@ -43,7 +43,7 @@ export const sendIsInterrupted = () => {
 export const recover = () => {
   if (send !== "idle" || receipt !== "checking") return;
   pagesRead = pagesRead === 0 ? 1 : 2;
-  if (notificationPage !== 0 && notificationPage <= pagesRead) receipt = "accepted";
+  if (notificationPageFromNewest !== 0 && notificationPageFromNewest <= pagesRead) receipt = "accepted";
   else if (threadPages <= pagesRead) receipt = "blocked";
   else return;
   pagesRead = 0;
@@ -52,7 +52,7 @@ export const recover = () => {
 export const threadGrows = () => {
   if (threadPages === 2) return;
   threadPages = 2;
-  if (notificationPage === 1) notificationPage = 2;
+  if (notificationPageFromNewest === 1) notificationPageFromNewest = 2;
 };
 
 export const agentReads = () => {

@@ -107,7 +107,7 @@ describe("test/fakes", () => {
     const nextId = await run(git.shape.nextMarkId());
     expect(nextId).toBe("m2");
     const { seq: _seq, ...draft } = makeMark("m2");
-    const saved = await run(git.shape.saveMark(draft));
+    const saved = await run(git.shape.seedMark(draft));
     expect(saved.seq).toBe(9);
     expect(await run(git.shape.getMark(mid("m2")))).toEqual(saved);
     expect(await run(git.shape.getMark(mid("m9")))).toBeNull();
