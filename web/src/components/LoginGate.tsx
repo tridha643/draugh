@@ -1,10 +1,11 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiBase } from "../host";
-import { authRequest, type Identity } from "./accountApi";
+import type { Identity } from "./accountApi";
 import "./account.css";
 
 const AccountPanel = lazy(() => import("./Account").then((m) => ({ default: m.AccountPanel })));
 const OAuthReview = lazy(() => import("./OAuthReview").then((m) => ({ default: m.OAuthReview })));
+const IDENTITY_TIMEOUT_MS = 10_000;
 const loading = <p role="status">Loading…</p>;
 const Session = createContext<Identity | null>(null);
 
@@ -24,36 +25,50 @@ function exeLoginUrl() {
   return `/__exe.dev/login?redirect=${encodeURIComponent(target)}`;
 }
 
+async function fetchIdentity(): Promise<Identity | "refused" | "unreachable"> {
+  try {
+    const response = await fetch(`${apiBase()}/auth/me`, { cache: "no-store", signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS) });
+    if (response.status === 401) return "refused";
+    return response.ok ? await response.json() : "unreachable";
+  } catch {
+    return "unreachable";
+  }
+}
+
 function useLoginSession(enabled: boolean) {
   const [user, setUser] = useState<Identity | null>(null);
   const [error, setError] = useState("");
+  const [refused, setRefused] = useState(false);
   const current = useRef<string | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
+    let checking = false;
     const stop = (message: string) => {
-      if (!active) return;
       active = false;
+      setRefused(true);
       setError(message);
     };
+    // why: any refused request asks again here, so the Board stays up until the server says it no longer knows this person.
     const check = async () => {
+      if (!active || checking) return;
+      checking = true;
+      const next = await fetchIdentity();
+      checking = false;
       if (!active) return;
-      try {
-        const next: Identity = await authRequest("me");
-        if (!active) return;
-        if (current.current && current.current !== next.instance) {
-          stop("Your account changed. Reload to continue with the new account.");
-          return;
-        }
+      if (next === "refused") {
+        stop("Check that you’re signed in with an allowed account, then reopen this link.");
+      } else if (next === "unreachable") {
+        if (!current.current) setError("Draugh couldn’t verify your connection. Reconnect and try again.");
+      } else if (current.current && current.current !== next.instance) {
+        stop("Your account changed. Reload to continue with the new account.");
+      } else {
         current.current = next.instance;
         setUser(next);
         setError("");
-      } catch {
-        if (active && !current.current) setError("Draugh couldn’t verify your connection. Reconnect and try again.");
       }
     };
-    const expired = () => stop("Check that you’re signed in with an allowed account, then reopen this link.");
-    window.addEventListener("draugh:unauthorized", expired);
+    window.addEventListener("draugh:unauthorized", check);
     window.addEventListener("focus", check);
     const timer = window.setInterval(check, 60000);
     void check();
@@ -61,10 +76,10 @@ function useLoginSession(enabled: boolean) {
       active = false;
       window.clearInterval(timer);
       window.removeEventListener("focus", check);
-      window.removeEventListener("draugh:unauthorized", expired);
+      window.removeEventListener("draugh:unauthorized", check);
     };
   }, [enabled]);
-  return { user, error };
+  return { user, error, refused };
 }
 
 function AccessRecovery({ error }: { error: string }) {
@@ -99,25 +114,24 @@ export function LoginGate({ children }: { children: ReactNode }) {
   const path = location.pathname.replace(/\/$/, "");
   const account = path === `${apiBase()}/login` || path === `${apiBase()}/approve`;
   const enabled = account || !!document.querySelector('meta[name="draugh-login"]');
-  const { user, error } = useLoginSession(enabled);
+  const { user, error, refused } = useLoginSession(enabled);
   if (!enabled) return children;
+  if (refused) return <AccessRecovery error={error} />;
+  if (!account) return <Session.Provider value={user}>{children}</Session.Provider>;
   if (error || !user) return <AccessRecovery error={error} />;
   const params = new URLSearchParams(location.search);
   const oauth = params.get("oauth");
-  if (account) {
-    return (
-      <main className="account-page">
-        <Suspense fallback={loading}>
-          {oauth ? (
-            <OAuthReview request={oauth} user={user} />
-          ) : (
-            <AccountPanel user={user} code={params.get("code") ?? undefined} />
-          )}
-        </Suspense>
-      </main>
-    );
-  }
-  return <Session.Provider value={user}>{children}</Session.Provider>;
+  return (
+    <main className="account-page">
+      <Suspense fallback={loading}>
+        {oauth ? (
+          <OAuthReview request={oauth} user={user} />
+        ) : (
+          <AccountPanel user={user} code={params.get("code") ?? undefined} />
+        )}
+      </Suspense>
+    </main>
+  );
 }
 
 export function AccountButton() {

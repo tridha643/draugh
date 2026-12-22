@@ -92,17 +92,49 @@ it("returns from exe.dev passkey sign-in to the same approval without forwarding
   expect(host.textContent).not.toContain("Board contents");
 });
 
-it("hides the Board before authentication and after a session expires", async () => {
+function openBoard(respond: () => Promise<Response>) {
   const tag = document.createElement("meta");
   tag.name = "draugh-login";
   document.head.append(tag);
-  vi.stubGlobal("fetch", async () => Response.json(identity));
+  const fetch = vi.fn(respond);
+  vi.stubGlobal("fetch", fetch);
   open("/");
-  expect(host.textContent).not.toContain("Board contents");
-  await vi.waitFor(() => expect(host.textContent).toContain("Board contents"));
+  return fetch;
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+it("shows the Board at once, without waiting for the identity check", async () => {
+  openBoard(() => new Promise(() => {}));
+  expect(host.textContent).toBe("Board contents");
+});
+
+it("keeps the Board when the identity check drops or one request is refused", async () => {
+  const fetch = openBoard(async () => Promise.reject(new TypeError("offline")));
+  await settle();
+  window.dispatchEvent(new Event("draugh:unauthorized"));
+  await settle();
+  expect(host.textContent).toBe("Board contents");
+  fetch.mockImplementation(async () => Response.json(identity));
+  window.dispatchEvent(new Event("draugh:unauthorized"));
+  await settle();
+  expect(host.textContent).toBe("Board contents");
+});
+
+it("replaces the Board once the server confirms the session is gone", async () => {
+  const fetch = openBoard(async () => Response.json(identity));
+  await settle();
+  fetch.mockImplementation(async () => new Response(null, { status: 401 }));
   window.dispatchEvent(new Event("draugh:unauthorized"));
   await vi.waitFor(() => expect(host.textContent).toContain("Check your Draugh access"));
   expect(host.textContent).not.toContain("Board contents");
+});
+
+it("notices an account switch as soon as a request is refused", async () => {
+  const fetch = openBoard(async () => Response.json(identity));
+  await settle();
+  fetch.mockImplementation(async () => Response.json({ ...identity, instance: "sam@desk" }));
+  window.dispatchEvent(new Event("draugh:unauthorized"));
+  await vi.waitFor(() => expect(host.textContent).toContain("Your account changed"));
 });
 
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
