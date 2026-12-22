@@ -20,7 +20,7 @@
       },
       {
         "name": "adapters",
-        "patterns": ["src/adapters/**"]
+        "autoDiscover": ["src/adapters"]
       },
       {
         "name": "main",
@@ -44,6 +44,10 @@
       { "from": "ports", "allow": ["domain"] },
       { "from": "control", "allow": ["domain", "ports"] },
       { "from": "adapters", "allow": ["domain", "ports"] },
+      { "from": "adapters/chromium", "allow": ["adapters/card-render", "domain", "ports"] },
+      { "from": "adapters/http", "allow": ["adapters/auth", "adapters/card-render", "adapters/mcp", "domain", "ports"] },
+      { "from": "adapters/kyber", "allow": ["adapters/events", "domain", "ports"] },
+      { "from": "adapters/mcp", "allow": ["adapters/auth", "adapters/card-render", "domain", "ports"] },
       { "from": "main", "allow": ["adapters", "control", "domain", "ports"] },
       { "from": "testing", "allow": ["adapters", "control", "domain", "extensions", "main", "ports"] },
       { "from": "config", "allow": [] },
