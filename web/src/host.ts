@@ -139,16 +139,18 @@ export function readThemeTokens(el: Element): ThemeTokens {
   return Object.fromEntries(THEME_TOKEN_NAMES.map((name) => [name, style.getPropertyValue(name).trim()])) as ThemeTokens;
 }
 
-/** The self-hosted router: `?board=` in the location, kept current with `history.replaceState`. */
+/** The self-hosted router: `?board=` in the location, with one history entry per board opened. */
 export function createDefaultRouter(): HostRouter {
   return {
     get: () => ({ boardId: new URLSearchParams(location.search).get("board") }),
-    navigate: ({ boardId }) => {
+    navigate: ({ boardId }, opts) => {
       const params = new URLSearchParams(location.search);
       if (boardId === null || boardId === "main") params.delete("board");
       else params.set("board", boardId);
       const search = params.toString();
-      history.replaceState(history.state, "", `${location.pathname}${search ? `?${search}` : ""}${location.hash}`);
+      const url = `${location.pathname}${search ? `?${search}` : ""}${location.hash}`;
+      if (opts?.replace) history.replaceState(history.state, "", url);
+      else history.pushState(history.state, "", url);
     },
     subscribe: (cb) => {
       const onPop = (): void => cb({ boardId: new URLSearchParams(location.search).get("board") });

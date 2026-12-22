@@ -108,3 +108,34 @@ it.each([true, false])("keeps a deleted Board's row hidden while a newer workspa
   await vi.advanceTimersByTimeAsync(1);
   expect(hasOld()).toBe(!accepted);
 });
+
+it("names the board in the tab title and gives each opened board its own history entry", async () => {
+  const side = { ...SEED_WORKSPACE.boards[0]!, id: "side", name: "Checkout review" };
+  vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue({ ...SEED_WORKSPACE, boards: [...SEED_WORKSPACE.boards, side] });
+  const push = vi.spyOn(window.history, "pushState");
+  flushSync(() => root.render(createElement(Desk)));
+  await vi.waitFor(() => expect(document.title).toBe("Main · Draugh"));
+  expect(push).not.toHaveBeenCalled();
+
+  flushSync(() => sidebar.onSelect("side"));
+  await vi.waitFor(() => expect(document.title).toBe("Checkout review · Draugh"));
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(window.location.search).toBe("?board=side");
+
+  // Going back lands on the board without adding an entry that would trap Back.
+  window.history.replaceState(null, "", "/");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await vi.waitFor(() => expect(app.boardId).toBe("main"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it("replaces the address of a board that no longer exists", async () => {
+  window.history.replaceState(null, "", "/?board=gone");
+  vi.spyOn(WorkspaceClient.prototype, "load").mockResolvedValue(SEED_WORKSPACE);
+  const push = vi.spyOn(window.history, "pushState");
+  flushSync(() => root.render(createElement(Desk)));
+  await vi.waitFor(() => expect(window.location.search).toBe(""));
+  expect(app.boardId).toBe("main");
+  expect(push).not.toHaveBeenCalled();
+});
