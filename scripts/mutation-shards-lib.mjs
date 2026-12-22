@@ -1,179 +1,77 @@
-/** Pure helpers for planning and invoking balanced Fallow mutation shards. */
+/** Pure helpers for planning Fallow mutation shards of equal expected run time and merging their results. */
 
-/** Bin-packs weighted `[key, count]` items into balanced buckets (LPT). */
-function packBuckets(entries, shardCount) {
-  const sorted = [...entries].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const buckets = Array.from({ length: shardCount }, () => ({ items: [], count: 0 }));
-  for (const [key, count] of sorted) {
-    const bucket = buckets.reduce((best, cur) => (cur.count < best.count ? cur : best));
-    bucket.items.push(key);
-    bucket.count += count;
+/**
+ * Expected run time of a mutant that no earlier run timed. A mutant outside a function runs at module load, so every
+ * test that imports the module covers it. The constants fit the timings of 2,205 mutants of this repository.
+ */
+function estimateMs(mutant, testFileCount) {
+  return (mutant.function ? 600 : 4500) * (1 + testFileCount / 15);
+}
+
+/** Run time of each mutant beyond its recorded test time, mostly loading its test files. */
+const OVERHEAD_MS = 800;
+
+/** GitHub runs at most 20 jobs at once on a Free account. More shards would only wait for a runner. */
+const MAX_SHARDS = 20;
+
+/** Mutant time per shard, which four workers share. Setup takes about 25 seconds, so smaller shards gain little. */
+const TARGET_MS = 30_000;
+
+/**
+ * Splits the planned mutants of a `fallow mutation --plan --format json` payload into shards of equal expected run
+ * time. Mutants of one file, and of files in one directory, share test files, so each shard takes a contiguous run of
+ * lines in path order. Mutants on one line stay together. `durations` maps mutant ids to their milliseconds in an
+ * earlier run.
+ */
+export function planShards(plan, { durations = new Map(), maxShards = MAX_SHARDS, targetMs = TARGET_MS } = {}) {
+  const testFileCounts = new Map(plan.files.map((file) => [file.path, file.static_test_files.length]));
+  const lines = new Map();
+  for (const mutant of plan.mutants) {
+    if (mutant.disposition !== "planned") continue;
+    const key = `${mutant.file}:${mutant.line}`;
+    const line = lines.get(key) ?? { file: mutant.file, line: mutant.line, count: 0, ms: 0 };
+    line.count += 1;
+    line.ms +=
+      OVERHEAD_MS + (durations.get(mutant.mutant_id) ?? estimateMs(mutant, testFileCounts.get(mutant.file) ?? 0));
+    lines.set(key, line);
   }
-  return buckets;
-}
+  const inOrder = [...lines.values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+  const total = inOrder.reduce((sum, line) => sum + line.ms, 0);
+  const shardMs = total / Math.min(maxShards, Math.ceil(total / targetMs));
 
-function shardLimit(mode, maxShards, targetPerShard) {
-  return {
-    limit: maxShards ?? (mode === "all" ? 16 : 10),
-    target: targetPerShard ?? (mode === "all" ? 80 : 20),
-  };
-}
-
-function groupByFile(mutants) {
-  const files = new Map();
-  for (const mutant of mutants) {
-    let entry = files.get(mutant.file);
-    if (!entry) {
-      entry = { file: mutant.file, count: 0, operators: new Map() };
-      files.set(mutant.file, entry);
-    }
-    entry.count += 1;
-    entry.operators.set(mutant.operator, (entry.operators.get(mutant.operator) ?? 0) + 1);
+  const shards = [];
+  let done = 0;
+  for (const { file, line, count, ms } of inOrder) {
+    const shard = (shards[Math.floor((done + ms / 2) / shardMs)] ??= { count: 0, lines: {} });
+    shard.count += count;
+    (shard.lines[file] ??= []).push(line);
+    done += ms;
   }
-  return [...files.values()];
+  const used = shards.filter(Boolean);
+  return used.map(({ count, lines: files }, index) => ({ id: `${index + 1}/${used.length}`, count, lines: files }));
 }
 
-function collectWholeCandidates(wholeFiles, wholeSlots, byPath, target) {
-  const buckets = packBuckets(
-    wholeFiles.map((entry) => [entry.file, entry.count]),
-    wholeSlots,
-  );
-  const candidates = [];
-  for (const bucket of buckets) {
-    if (bucket.count <= target) continue;
-    if (bucket.items.length !== 1) {
-      candidates.push({ count: bucket.count, tieKey: bucket.items[0] });
-    } else if (byPath.get(bucket.items[0]).operators.size !== 1) {
-      candidates.push({ count: bucket.count, file: bucket.items[0], tieKey: bucket.items[0] });
-    }
-  }
-  return candidates;
+/** Writes a shard as a unified diff that adds its lines, which limits `fallow mutation --diff-file` to them. */
+export function shardDiff(shard) {
+  return Object.entries(shard.lines)
+    .map(([file, lines]) => {
+      const hunks = [...lines].sort((a, b) => a - b).map((line) => `@@ -0,0 +${line} @@\n+\n`);
+      return `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n${hunks.join("")}`;
+    })
+    .join("");
 }
 
-function collectSplitCandidates(splitFiles, target) {
-  const candidates = [];
-  for (const split of splitFiles) {
-    const buckets = packBuckets(split.entry.operators.entries(), split.slots);
-    for (const bucket of buckets) {
-      if (bucket.count > target && bucket.items.length !== 1) {
-        candidates.push({ count: bucket.count, split, tieKey: split.entry.file });
-      }
-    }
-  }
-  return candidates;
-}
-
-function pickHeaviestCandidate(candidates) {
-  candidates.sort((a, b) => b.count - a.count || a.tieKey.localeCompare(b.tieKey));
-  return candidates[0];
-}
-
-function buildChangedShards(wholeFiles, wholeSlots, splitFiles) {
-  const raw = [];
-  const wholeBuckets = packBuckets(
-    wholeFiles.map((entry) => [entry.file, entry.count]),
-    wholeSlots,
-  );
-  for (const bucket of wholeBuckets) {
-    raw.push({ mode: "changed", operators: "", paths: bucket.items, count: bucket.count });
-  }
-  for (const split of splitFiles) {
-    const buckets = packBuckets(split.entry.operators.entries(), split.slots);
-    for (const bucket of buckets) {
-      raw.push({
-        mode: "changed",
-        operators: bucket.items.join(","),
-        paths: [split.entry.file],
-        count: bucket.count,
-      });
+/**
+ * Merges the parsed `results.json` caches of all shards. Each run stamps the entries it used with a new `generation`,
+ * so the shard that ran a mutant wins over shards that only carried its earlier result.
+ */
+export function mergeResults(caches) {
+  const merged = { ...caches[0], entries: {} };
+  for (const { generation, entries } of caches) {
+    merged.generation = Math.max(merged.generation, generation);
+    for (const [id, entry] of Object.entries(entries)) {
+      if (entry.generation > (merged.entries[id]?.generation ?? 0)) merged.entries[id] = entry;
     }
   }
-  raw.sort(
-    (a, b) =>
-      b.count - a.count || a.paths[0].localeCompare(b.paths[0]) || a.operators.localeCompare(b.operators),
-  );
-  return raw.map((shard, index) => ({ id: `${index + 1}/${raw.length}`, ...shard }));
-}
-
-function planChangedShards(planned, { limit, target }) {
-  const wholeFiles = groupByFile(planned);
-  const byPath = new Map(wholeFiles.map((entry) => [entry.file, entry]));
-  const splitFiles = [];
-  let wholeSlots = 1;
-  let totalShards = 1;
-
-  while (totalShards !== limit) {
-    const next = pickHeaviestCandidate([
-      ...collectWholeCandidates(wholeFiles, wholeSlots, byPath, target),
-      ...collectSplitCandidates(splitFiles, target),
-    ]);
-    if (!next) break;
-    if (next.split) {
-      next.split.slots += 1;
-    } else if (next.file) {
-      const idx = wholeFiles.findIndex((entry) => entry.file === next.file);
-      const [entry] = wholeFiles.splice(idx, 1);
-      splitFiles.push({ entry, slots: 2 });
-      wholeSlots -= 1;
-    } else {
-      wholeSlots += 1;
-    }
-    totalShards += 1;
-  }
-
-  if (totalShards === 1) {
-    return [{ id: "1/1", mode: "changed", operators: "", paths: [], count: planned.length }];
-  }
-  return buildChangedShards(wholeFiles, wholeSlots, splitFiles);
-}
-
-function planAllShards(planned, { limit, target }) {
-  const counts = new Map();
-  for (const mutant of planned) {
-    counts.set(mutant.file, (counts.get(mutant.file) ?? 0) + 1);
-  }
-  const shardCount = Math.min(limit, counts.size, Math.ceil(planned.length / target));
-  const buckets = packBuckets(counts.entries(), shardCount);
-  return buckets.map((bucket, index) => ({
-    id: `${index + 1}/${buckets.length}`,
-    mode: "all",
-    operators: "",
-    paths: bucket.items,
-    count: bucket.count,
-  }));
-}
-
-/** Turns a `fallow mutation --plan --format json` payload into balanced CI shards. */
-export function planShards(plan, { mode, maxShards, targetPerShard } = {}) {
-  const planned = plan.mutants.filter((mutant) => mutant.disposition === "planned");
-  const total = planned.length;
-  if (total === 0) return { hasMutants: false, total: 0, shards: [] };
-
-  const limits = shardLimit(mode, maxShards, targetPerShard);
-  const shards = mode === "all" ? planAllShards(planned, limits) : planChangedShards(planned, limits);
-  return { hasMutants: true, total, shards };
-}
-
-/** Builds the `fallow mutation` argument list for one shard. */
-export function shardArgs(shard, { changedSince = "origin/main", concurrency = 4, diffFile } = {}) {
-  const args = ["mutation"];
-  if (shard.mode === "all") {
-    args.push(...shard.paths);
-  } else {
-    if (diffFile) {
-      args.push("--diff-file", diffFile);
-    } else {
-      args.push("--changed-since", changedSince);
-    }
-    if (shard.operators) args.push("--operators", shard.operators);
-  }
-  args.push(
-    "--allow-side-effects",
-    "--typecheck",
-    "--verdicts",
-    "mutation-verdicts.json",
-    "--concurrency",
-    String(concurrency),
-  );
-  return args;
+  return merged;
 }

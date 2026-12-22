@@ -1,84 +1,76 @@
 #!/usr/bin/env node
 /**
- * Plans and runs balanced Fallow mutation shards for GitHub Actions matrix execution.
+ * Plans and runs balanced Fallow mutation shards for GitHub Actions matrix execution. Mutant timings come from
+ * Fallow's results cache, which `--merge <dir>` rebuilds from the caches of all shards.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { planShards, shardArgs } from "./mutation-shards-lib.mjs";
+import { mergeResults, planShards, shardDiff } from "./mutation-shards-lib.mjs";
 
-const require = createRequire(import.meta.url);
-const fallowBin = join(dirname(require.resolve("fallow/package.json")), "bin", "fallow");
+const RESULTS = ".fallow/mutation/results.json";
 
-function runFallowPlan(mode, changedSince) {
-  const args =
-    mode === "all"
-      ? ["mutation", "src", "--plan", "--allow-side-effects", "--format", "json"]
-      : ["mutation", "--plan", "--changed-since", changedSince, "--allow-side-effects", "--format", "json"];
-  const raw = execFileSync(process.execPath, [fallowBin, ...args], {
+function runFallow(args, options) {
+  const fallow = dirname(createRequire(import.meta.url).resolve("fallow/package.json"));
+  return execFileSync(process.execPath, [join(fallow, "bin", "fallow"), "mutation", ...args], options);
+}
+
+function readResults(path) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+function plan(scope) {
+  const raw = runFallow([...scope, "--plan", "--allow-side-effects", "--format", "json"], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
-  return JSON.parse(raw);
+  const entries = existsSync(RESULTS) ? Object.entries(readResults(RESULTS).entries) : [];
+  // Fallow runs a survivor or a timeout a second time to confirm it.
+  const runs = ({ status }) => (status === "survived" || status === "timeout" ? 2 : 1);
+  const durations = new Map(entries.map(([id, entry]) => [id, runs(entry) * entry.duration_ms]));
+  return planShards(JSON.parse(raw), { durations });
 }
 
-function runShard(shard, { changedSince, concurrency }) {
-  if (shard.mode === "changed" && shard.paths.length > 0) {
-    const dir = mkdtempSync(join(tmpdir(), "fallow-shard-"));
-    const diffFile = join(dir, "shard.diff");
-    try {
-      const diff = execFileSync("git", ["diff", `${changedSince}...HEAD`, "--", ...shard.paths], {
-        encoding: "utf8",
-        maxBuffer: 64 * 1024 * 1024,
-      });
-      if (!diff.trim()) {
-        throw new Error(`Empty git diff for ${changedSince}...HEAD -- ${shard.paths.join(" ")}`);
-      }
-      writeFileSync(diffFile, diff);
-      const args = shardArgs(shard, { changedSince, concurrency, diffFile });
-      execFileSync(process.execPath, [fallowBin, ...args], { stdio: "inherit" });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-    return;
+function runShard(shard, concurrency) {
+  const dir = mkdtempSync(join(tmpdir(), "fallow-shard-"));
+  const diffFile = join(dir, "shard.diff");
+  try {
+    writeFileSync(diffFile, shardDiff(shard));
+    const verdicts = ["--verdicts", "mutation-verdicts.json"];
+    runFallow(
+      ["--diff-file", diffFile, "--allow-side-effects", "--typecheck", ...verdicts, "--concurrency", concurrency],
+      { stdio: "inherit" },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  const args = shardArgs(shard, { changedSince, concurrency });
-  execFileSync(process.execPath, [fallowBin, ...args], { stdio: "inherit" });
 }
 
 const { values } = parseArgs({
   options: {
     all: { type: "boolean", default: false },
     "changed-since": { type: "string", default: "origin/main" },
-    "max-shards": { type: "string" },
-    "target-per-shard": { type: "string" },
     "github-output": { type: "boolean", default: false },
     "run-shard": { type: "boolean", default: false },
+    merge: { type: "string" },
     concurrency: { type: "string", default: "4" },
   },
 });
 
 if (values["run-shard"]) {
-  const shard = JSON.parse(process.env.SHARD_JSON);
-  runShard(shard, {
-    changedSince: values["changed-since"],
-    concurrency: Number(values.concurrency),
-  });
+  runShard(JSON.parse(process.env.SHARD_JSON), values.concurrency);
+} else if (values.merge) {
+  const caches = globSync(join(values.merge, "**/results.json")).map(readResults);
+  mkdirSync(dirname(RESULTS), { recursive: true });
+  writeFileSync(RESULTS, JSON.stringify(mergeResults(caches)));
 } else {
-  const mode = values.all ? "all" : "changed";
-  const result = planShards(runFallowPlan(mode, values["changed-since"]), {
-    mode,
-    maxShards: values["max-shards"] ? Number(values["max-shards"]) : undefined,
-    targetPerShard: values["target-per-shard"] ? Number(values["target-per-shard"]) : undefined,
-  });
-  if (values["github-output"] && process.env.GITHUB_OUTPUT) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `has_mutants=${result.hasMutants}\ntotal=${result.total}\nshards=${JSON.stringify(result.shards)}\n`,
-    );
+  const scope = values.all ? ["src"] : ["--changed-since", values["changed-since"]];
+  const shards = plan(scope);
+  if (values["github-output"]) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `has_mutants=${shards.length > 0}\nshards=${JSON.stringify(shards)}\n`);
   }
-  console.log(JSON.stringify(result));
+  console.log(JSON.stringify(shards));
 }
