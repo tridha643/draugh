@@ -361,6 +361,32 @@ describe("adapters/chromium/capture", () => {
     expect(requested).toHaveLength(3);
   });
 
+  it("serves fonts from both Google Fonts URLs, and none when the download breaks", async () => {
+    const fonts = createCardFonts(async (url) => {
+      if (url.endsWith("broken")) throw new Error("offline");
+      return new Response(new Uint8Array([1]));
+    });
+    const font = { body: Buffer.from([1]), contentType: "", headers: { "access-control-allow-origin": "*" } };
+    expect(await fonts("https://fonts.googleapis.com/css?family=Inter")).toEqual(font);
+    expect(await fonts("https://fonts.googleapis.com/css2?family=Inter")).toEqual(font);
+    expect(await fonts("https://fonts.gstatic.com/s/broken")).toBeUndefined();
+  });
+
+  it("keeps 100 fonts and starts over when another one arrives", async () => {
+    const requested: string[] = [];
+    const fonts = createCardFonts(async (url) => (requested.push(url), new Response("woff")));
+    const load = async (count: number) => {
+      for (let i = 0; i < count; i++) await fonts(`https://fonts.gstatic.com/s/${i}.woff2`);
+    };
+    await load(100);
+    await load(100);
+    expect(requested).toHaveLength(100);
+    await load(101);
+    expect(requested).toHaveLength(101);
+    await load(1);
+    expect(requested).toHaveLength(102);
+  });
+
   it("installs the SSRF route guard on every pooled page and recycles, resizes, and cleans up contexts", async () => {
     const allowed = new Set(["http://127.0.0.1:4242"]);
     const events: string[] = [];
