@@ -28,7 +28,7 @@ import { eventLog } from "../kyber/events.ts";
 import { boardKey } from "../kyber/database.ts";
 import { makeEventBus } from "../events/bus.ts";
 import { outcomeOf } from "./events.ts";
-import { handleMcpLineJson, handleMcpPayload, type JsonRpcResponse } from "./server.ts";
+import { handleMcpLineJson, type JsonRpcResponse } from "./server.ts";
 
 const NOW = Date.parse("2026-01-15T12:00:00.000Z");
 const SECRET = `whsec_${Buffer.alloc(32, 1).toString("base64")}`;
@@ -81,8 +81,15 @@ const code = (res: JsonRpcResponse | null): number | undefined => res?.error?.co
 const field = (res: JsonRpcResponse | null, key: string): string =>
   String((res?.result as Record<string, unknown> | undefined)?.[key]);
 
-const rpc = (h: Harness, method: string, params: unknown, caller: Caller = agentCaller) =>
-  handleMcpPayload({ jsonrpc: "2.0", id: 9, method, params }, h.workspace, caller);
+const rpc = async (
+  h: Harness,
+  method: string,
+  params: unknown,
+  caller: Caller = agentCaller,
+): Promise<JsonRpcResponse | null> => {
+  const line = JSON.stringify({ jsonrpc: "2.0", id: 9, method, params });
+  return JSON.parse((await handleMcpLineJson(line, h.workspace, caller)) ?? "null");
+};
 
 const humanMark = (seq: number, overrides: Partial<DeskEvent> = {}): DeskEvent =>
   makeEvent(seq, {

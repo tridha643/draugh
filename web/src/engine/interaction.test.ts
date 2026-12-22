@@ -30,15 +30,12 @@ import {
   historyShortcut,
   zoomShortcut,
   mapVersioned,
-  marqueeSelect,
-  MIN_CARD_SIZE,
   moveCards,
   normalizeRect,
   rebase,
   rebaseVersioned,
   redo,
   replacePresent,
-  resizeFrame,
   snapMove,
   snapMoveIndexed,
   stackRanks,
@@ -56,11 +53,6 @@ const C = card("c", 0, 300, 100, 100, 2);
 describe("marquee box-select", () => {
   it("normalizes a rectangle dragged in any direction", () => {
     expect(normalizeRect({ x: 50, y: 80 }, { x: 10, y: 20 })).toEqual({ x: 10, y: 20, w: 40, h: 60 });
-  });
-
-  it("selects every card the marquee touches", () => {
-    expect(marqueeSelect([A, B, C], { x: 50, y: 50, w: 200, h: 10 })).toEqual(["a", "b"]);
-    expect(marqueeSelect([A, B, C], { x: 120, y: 120, w: 40, h: 40 })).toEqual([]);
   });
 
   it("cardAt picks the topmost card", () => {
@@ -91,25 +83,6 @@ describe("multi-select drag", () => {
     expect(raised.cards.map((c) => c.id)).toEqual(["a", "b", "c"]);
     expect(stackRanks(raised.cards).get("a")).toBe(3);
     expect(bringToFront(raised, new Set(["a"]))).toBe(raised);
-  });
-});
-
-describe("4-corner resize", () => {
-  const f = { x: 100, y: 100, w: 200, h: 100 };
-
-  it("pins the opposite corner", () => {
-    expect(resizeFrame(f, "se", 20, 10)).toEqual({ x: 100, y: 100, w: 220, h: 110 });
-    expect(resizeFrame(f, "nw", 20, 10)).toEqual({ x: 120, y: 110, w: 180, h: 90 });
-    expect(resizeFrame(f, "ne", 20, -10)).toEqual({ x: 100, y: 90, w: 220, h: 110 });
-    expect(resizeFrame(f, "sw", -20, 10)).toEqual({ x: 80, y: 100, w: 220, h: 110 });
-  });
-
-  it("never collapses below the minimum size or flips", () => {
-    const tiny = resizeFrame(f, "nw", 1000, 1000);
-    expect(tiny.w).toBe(MIN_CARD_SIZE);
-    expect(tiny.h).toBe(MIN_CARD_SIZE);
-    expect(tiny.x + tiny.w).toBe(300);
-    expect(tiny.y + tiny.h).toBe(200);
   });
 });
 

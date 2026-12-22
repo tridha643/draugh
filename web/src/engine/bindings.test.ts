@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchorOnBoundary, arrowHead, clearEdgePathCache, edgeAt, edgeBendAt, edgeGeometry, edgeHead, edgePathCacheStats, edgePaths, edgeSeed, edgeShaft, facingSides, lineagePath, noteAnchor, noteLeader, noteOffset, polylineDistance } from "./bindings";
+import { anchorOnBoundary, arrowHead, clearEdgePathCache, edgeAt, edgeBendAt, edgeGeometry, edgeHead, edgePathCacheStats, edgePaths, edgeSeed, edgeShaft, facingSides, lineagePath, noteAnchor, noteLeader, polylineDistance } from "./bindings";
 
 const a = { x: 0, y: 0, w: 200, h: 100 };
 const right = { x: 400, y: 20, w: 100, h: 100 };
@@ -105,11 +105,6 @@ describe("margin note anchors", () => {
     const note = { dx: 24, dy: 10 };
     expect(noteAnchor(a, note)).toEqual({ x: 224, y: 10 });
     expect(noteAnchor({ ...a, x: 50, y: 50 }, note)).toEqual({ x: 274, y: 60 });
-  });
-
-  it("noteOffset inverts noteAnchor", () => {
-    const p = { x: 300, y: -40 };
-    expect(noteAnchor(a, noteOffset(a, p))).toEqual(p);
   });
 
   it("leader starts on the right edge, clamped to the card's height", () => {

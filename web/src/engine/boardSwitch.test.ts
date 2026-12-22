@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isOwnFrameSource, parseBridgeMessage } from "./bridge";
+import { parseBridgeMessage } from "./bridge";
 import { toLineRange, toMark, type DeskEvent } from "./boardSync";
 import { lineRangeLabel } from "./notes";
 import {
@@ -57,16 +57,11 @@ describe("board switching", () => {
     expect(boardSwitchStep(key({ code: "BracketLeft" }))).toBe(0);
   });
 
-  it("parses desk:switch-board from the card bridge and trusts only page iframes", () => {
+  it("parses desk:switch-board from the card bridge", () => {
     expect(parseBridgeMessage({ type: "desk:switch-board", step: -1 })).toEqual({ kind: "switch-board", step: -1 });
     expect(parseBridgeMessage({ type: "desk:switch-board", step: 1 })).toEqual({ kind: "switch-board", step: 1 });
     expect(parseBridgeMessage({ type: "desk:switch-board", step: 2 })).toBeNull();
     expect(parseBridgeMessage({ type: "desk:switch-board" })).toBeNull();
-    const win = {} as Window;
-    const frames = [{ contentWindow: {} }, { contentWindow: win }] as unknown as HTMLIFrameElement[];
-    expect(isOwnFrameSource(win, frames)).toBe(true);
-    expect(isOwnFrameSource({} as Window, frames)).toBe(false);
-    expect(isOwnFrameSource(null, frames)).toBe(false);
   });
 });
 

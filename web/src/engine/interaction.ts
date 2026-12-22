@@ -1,9 +1,8 @@
 import { descendants, editableInk, encloses, inside, locked, parentAt, parentState } from "./structure";
-import type { Board, Bounds, CanvasFrame, Card, FillStyle, Frame, InkShape, Point } from "../types";
+import type { Board, Bounds, CanvasFrame, Card, FillStyle, InkShape, Point } from "../types";
 import {
   boundsCenter,
   hitTestInkSegment,
-  intersects,
   isClosedShape,
   rotatePoint,
   rotatedShapeBounds,
@@ -13,7 +12,6 @@ import {
 } from "./rigging";
 
 export const SNAP_THRESHOLD_PX = 6;
-export const MIN_CARD_SIZE = 48;
 export const HISTORY_LIMIT = 200;
 /** World-space title band above a frame's top edge: one 11px mono line, a 6px gap, ~7px per character. */
 export const FRAME_LABEL_H = 17;
@@ -21,8 +19,6 @@ export const MIN_FRAME_SIZE = 24;
 export const FILL_CYCLE: readonly FillStyle[] = ["none", "hachure", "cross-hatch", "solid"];
 
 const FRAME_LABEL_CHAR_W = 7;
-
-export type Corner = "nw" | "ne" | "sw" | "se";
 
 export interface Guide {
   readonly axis: "x" | "y";
@@ -115,11 +111,6 @@ export function containsPoint(bounds: Bounds, point: Point): boolean {
 
 // ── selection & move ────────────────────────────────────────────────────────
 
-/** Ids of every card the marquee rectangle touches. */
-export function marqueeSelect(cards: readonly Card[], rect: Bounds): string[] {
-  return cards.filter((card) => intersects(card.frame, rect)).map((card) => card.id);
-}
-
 /** Topmost card whose frame contains the point. */
 export function cardAt(cards: readonly Card[], point: Point): Card | null {
   let topCard: Card | null = null;
@@ -171,26 +162,6 @@ export function stackRanks(cards: readonly Card[]): Map<string, number> {
 }
 
 // ── resize ──────────────────────────────────────────────────────────────────
-
-/** Drag one corner by (dx, dy) while the opposite corner stays pinned. */
-export function resizeFrame(
-  frame: Frame,
-  corner: Corner,
-  dx: number,
-  dy: number,
-  minSize = MIN_CARD_SIZE,
-): Frame {
-  const isWest = corner === "nw" || corner === "sw";
-  const isNorth = corner === "nw" || corner === "ne";
-  const width = Math.max(minSize, frame.w + (isWest ? -dx : dx));
-  const height = Math.max(minSize, frame.h + (isNorth ? -dy : dy));
-  return {
-    x: isWest ? frame.x + frame.w - width : frame.x,
-    y: isNorth ? frame.y + frame.h - height : frame.y,
-    w: width,
-    h: height,
-  };
-}
 
 // ── alignment snapping ──────────────────────────────────────────────────────
 

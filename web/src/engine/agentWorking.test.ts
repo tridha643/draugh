@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Card, Edge, InkShape, Mark } from "../types";
-import { agentCardStates, agentWorkingIds } from "./agentWorking";
+import { agentCardStates } from "./agentWorking";
 
 const card = (id: string, x = 0, extra: Partial<Card> = {}): Card =>
   ({ id, kind: "md", title: id, rev: 1, frame: { x, y: 0, w: 100, h: 100 }, ...extra }) as Card;
@@ -12,7 +12,7 @@ const mark = (cardId: string | null, status: Mark["status"], extra: Partial<Mark
   ...extra,
 });
 
-describe("agentWorkingIds & agentCardStates", () => {
+describe("agentCardStates", () => {
   it("lights cards with a working mark, a hydrating X post, or a fresh agent write", () => {
     const cards = [
       card("a"),
@@ -22,7 +22,7 @@ describe("agentWorkingIds & agentCardStates", () => {
       card("idle", 800),
     ];
     const marks = [mark("a", "working"), mark("b", "seen"), mark("idle", "addressed"), mark(null, "working"), mark("gone", "working")];
-    expect([...agentWorkingIds(cards, marks, new Set(["w", "gone"]))]).toEqual(["a", "x", "w"]);
+    expect([...agentCardStates(cards, marks, new Set(["w", "gone"])).keys()]).toEqual(["a", "x", "w"]);
     expect(Object.fromEntries(agentCardStates(cards, marks, new Set(["a", "w"])))).toEqual({
       a: "working",
       x: "working",
@@ -63,10 +63,10 @@ describe("agentWorkingIds & agentCardStates", () => {
       mark(null, "working", { id: "m3", targetRef: { kind: "shape", id: "sh-arrow-to-shape" } }),
       mark(null, "working", { id: "m4", targetRef: { kind: "edge", id: "c1->c4" } }),
     ];
-    expect([...agentWorkingIds(cards, marks, new Set(), ink, edges)]).toEqual(["c1", "c2", "c3", "c4"]);
+    expect([...agentCardStates(cards, marks, new Set(), ink, edges).keys()]).toEqual(["c1", "c2", "c3", "c4"]);
   });
 
   it("is empty on an idle board", () => {
-    expect(agentWorkingIds([card("a")], [mark("a", "addressed")], new Set()).size).toBe(0);
+    expect(agentCardStates([card("a")], [mark("a", "addressed")], new Set()).size).toBe(0);
   });
 });

@@ -92,16 +92,6 @@
       "note": "auth/store persist: tmp uses a fresh 64-bit randomBytes(8) hex suffix, so no file exists at tmp and O_EXCL (flag: 'wx') behaves identically to default 'w' outside a concurrent TOCTOU symlink race."
     },
     {
-      "review_key": "e3871fb1f474ff7d",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in handleMcpLineJson: skipping handleToolCallJson falls straight through to dispatchCall + JSON.stringify, which runs the identical tool with callCtx and serializes the exact same JSON-RPC response."
-    },
-    {
-      "review_key": "70f0d00949c32a7a",
-      "verdict": "equivalent",
-      "note": "Performance fast-path in handleMcpLineJson: comparing method against '' falls straight through to dispatchCall + JSON.stringify, which runs the identical tool with callCtx and serializes the exact same JSON-RPC response."
-    },
-    {
       "review_key": "e7a8e318a00a6921",
       "verdict": "equivalent",
       "note": "parseBatchBlob: nl < offset vs nl <= offset only differs when nl === offset (an empty header line ''), which splits into [''] and is still rejected as null by parts.length !== 3."

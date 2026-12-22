@@ -86,16 +86,3 @@ export function agentCardStates(
   return states;
 }
 
-/**
- * Cards an agent is busy with right now: an open mark on (or targeting) the card acked "working", an X post
- * still hydrating, or an agent write in the last {@link AGENT_WRITE_GLOW_MS}.
- */
-export function agentWorkingIds(
-  cards: readonly Card[],
-  marks: readonly Mark[],
-  recentWrites: ReadonlySet<string>,
-  ink: readonly InkShape[] = [],
-  edges: readonly Edge[] = [],
-): ReadonlySet<string> {
-  return new Set(agentCardStates(cards, marks, recentWrites, ink, edges).keys());
-}

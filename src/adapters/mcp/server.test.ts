@@ -21,13 +21,12 @@ import { MAX_STDIO_LINE_BYTES } from "../../domain/limits.ts";
 import {
   MCP_PROTOCOL_VERSION,
   TOOL_LIST,
-  handleMcpLine,
   handleMcpLineJson,
-  handleMcpPayload,
   localMcpHandler,
   runStdioMcp,
   serveLines,
   withMcpBoard,
+  type JsonRpcResponse,
 } from "./server.ts";
 import { SERVER_INSTRUCTIONS } from "./tools.ts";
 
@@ -46,12 +45,14 @@ const { workspace } = runWorkspace(
   ),
 );
 
-const rpc = (method: string, params?: unknown) =>
-  handleMcpPayload({ jsonrpc: "2.0", id: 1, method, params }, workspace, agentCaller);
+const send = async (message: unknown): Promise<JsonRpcResponse | null> =>
+  JSON.parse((await handleMcpLineJson(JSON.stringify(message), workspace, agentCaller)) ?? "null");
 
-const notify = (method: string) => handleMcpPayload({ jsonrpc: "2.0", method }, workspace, agentCaller);
+const rpc = (method: string, params?: unknown) => send({ jsonrpc: "2.0", id: 1, method, params });
 
-describe("adapters/mcp/server handleMcpPayload", () => {
+const notify = (method: string) => send({ jsonrpc: "2.0", method });
+
+describe("adapters/mcp/server JSON-RPC messages", () => {
   it("initializes with the negotiated protocol version and server instructions", async () => {
     const res = await rpc("initialize", { protocolVersion: "2025-03-26" });
     expect(res?.result).toEqual({
@@ -128,23 +129,16 @@ describe("adapters/mcp/server handleMcpPayload", () => {
     expect((await rpc("tools/call", { arguments: {} }))?.error?.code).toBe(-32602);
     expect((await rpc("resources/list"))?.error).toEqual({ code: -32601, message: "Method not found: resources/list" });
     expect(await notify("resources/list")).toBeNull();
-    expect((await handleMcpPayload([1, 2], workspace, agentCaller))?.error?.code).toBe(-32600);
+    expect((await send([1, 2]))?.error?.code).toBe(-32600);
   });
 });
 
-describe("adapters/mcp/server handleMcpLine", () => {
+describe("adapters/mcp/server handleMcpLineJson", () => {
   it("maps unparseable JSON to a parse error", async () => {
-    expect((await handleMcpLine("{nope", workspace, agentCaller))?.error).toEqual({
-      code: -32700,
-      message: "Parse error",
-    });
-  });
-
-  it("answers a parsed request", async () => {
-    expect(await handleMcpLine('{"jsonrpc":"2.0","id":1,"method":"ping"}', workspace, agentCaller)).toEqual({
+    expect(JSON.parse((await handleMcpLineJson("{nope", workspace, agentCaller)) ?? "")).toEqual({
       jsonrpc: "2.0",
-      id: 1,
-      result: {},
+      id: null,
+      error: { code: -32700, message: "Parse error" },
     });
   });
 

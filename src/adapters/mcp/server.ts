@@ -91,9 +91,7 @@ export const TOOL_LIST: ReadonlyArray<ToolListEntry> = TOOLS.map(
   ({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }),
 );
 
-const TOOL_LIST_RESULT = { tools: TOOL_LIST };
-const TOOL_LIST_RESULT_JSON = JSON.stringify(TOOL_LIST_RESULT);
-const PING_RESULT: Readonly<Record<string, never>> = {};
+const TOOL_LIST_RESULT_JSON = JSON.stringify({ tools: TOOL_LIST });
 const PING_RESULT_JSON = "{}";
 
 const EVENTS_SETTINGS = { [EVENTS_EXTENSION]: {} } satisfies ExtensionSettings;
@@ -164,21 +162,6 @@ const serializeToolOutput = (out: ToolOutput): string => {
   return json;
 };
 
-const runTool = async (
-  tool: McpTool,
-  args: unknown,
-  workspace: WorkspaceHandlers,
-  caller: Caller,
-  callCtx?: McpCallContext,
-) => {
-  try {
-    const out = await tool.call(args, workspace, caller, callCtx);
-    return { content: toContent(out), structuredContent: out.structured } satisfies ToolCallResult;
-  } catch (err) {
-    return { isError: true, content: [{ type: "text", text: toolFailure(tool.name, err) }] } satisfies ToolCallResult;
-  }
-};
-
 const runToolJson = async (
   tool: McpTool,
   args: unknown,
@@ -206,18 +189,6 @@ const resolveToolCall = (params: unknown) => {
   return { tool, args: call.value.arguments ?? {} } as const;
 };
 
-const handleToolCall = async (
-  id: JsonRpcId,
-  params: unknown,
-  workspace: WorkspaceHandlers,
-  caller: Caller,
-  callCtx?: McpCallContext,
-): Promise<JsonRpcResponse> => {
-  const resolved = resolveToolCall(params);
-  if ("error" in resolved) return rpcError(id, -32602, resolved.error);
-  return ok(id, await runTool(resolved.tool, resolved.args, workspace, caller, callCtx));
-};
-
 const handleToolCallJson = async (
   id: JsonRpcId,
   params: unknown,
@@ -238,51 +209,12 @@ const initializeResultJson = (params: unknown): string =>
 
 const EVENTS_LIST_RESULT_JSON = JSON.stringify(EVENTS_LIST_RESULT);
 
-const SIMPLE_METHODS = new Map<string, (params: unknown) => McpResult>([
-  ["initialize", initializeResult],
-  ["ping", () => PING_RESULT],
-  ["tools/list", () => TOOL_LIST_RESULT],
-  ["events/list", () => EVENTS_LIST_RESULT],
-]);
-
 const SIMPLE_METHODS_JSON = new Map<string, (params: unknown) => string>([
   ["initialize", initializeResultJson],
   ["ping", () => PING_RESULT_JSON],
   ["tools/list", () => TOOL_LIST_RESULT_JSON],
   ["events/list", () => EVENTS_LIST_RESULT_JSON],
 ]);
-
-/** `tools/call` and the workspace-backed `events/*` methods; `null` for an unknown method. */
-const dispatchCall = async (
-  id: JsonRpcId,
-  method: string,
-  params: unknown,
-  workspace: WorkspaceHandlers,
-  caller: Caller,
-  callCtx?: McpCallContext,
-): Promise<JsonRpcResponse | null> => {
-  if (method === "tools/call") return handleToolCall(id, params, workspace, caller, callCtx);
-  const events = EVENTS_METHODS.get(method);
-  return events === undefined ? null : fromOutcome(id, await events(params, workspace, caller));
-};
-
-/** One JSON-RPC message for Streamable HTTP `POST /mcp` and stdio alike; `null` means no response (notification). */
-export const handleMcpPayload = async (
-  raw: unknown,
-  workspace: WorkspaceHandlers,
-  caller: Caller,
-  callCtx?: McpCallContext,
-): Promise<JsonRpcResponse | null> => {
-  const request = decodeJsonRpcRequest(raw);
-  if (Option.isNone(request)) return rpcError(null, -32600, "Invalid Request");
-  const { id, method, params } = request.value;
-  if (method.startsWith("notifications/")) return null;
-  const simple = SIMPLE_METHODS.get(method);
-  if (simple !== undefined) return ok(id, simple(params));
-  const called = await dispatchCall(id, method, params, workspace, caller, callCtx);
-  if (called !== null) return called;
-  return id === undefined ? null : rpcError(id, -32601, `Method not found: ${method}`);
-};
 
 const parseLine = (line: string): Option.Option<unknown> => {
   try {
@@ -292,17 +224,7 @@ const parseLine = (line: string): Option.Option<unknown> => {
   }
 };
 
-export const handleMcpLine = async (
-  line: string,
-  workspace: WorkspaceHandlers,
-  caller: Caller,
-): Promise<JsonRpcResponse | null> => {
-  const parsed = parseLine(line);
-  if (Option.isNone(parsed)) return rpcError(null, -32700, "Parse error");
-  return handleMcpPayload(parsed.value, workspace, caller);
-};
-
-/** Fast pre-serialized JSON path for Streamable HTTP `POST /mcp` and stdio transports. */
+/** One JSON-RPC line for Streamable HTTP `POST /mcp` and stdio alike; `null` means no response (notification). */
 export const handleMcpLineJson = async (
   line: string,
   workspace: WorkspaceHandlers,
@@ -318,8 +240,8 @@ export const handleMcpLineJson = async (
   const simple = SIMPLE_METHODS_JSON.get(method);
   if (simple !== undefined) return wrapOkJson(id, simple(params));
   if (method === "tools/call") return handleToolCallJson(id, params, workspace, caller, callCtx);
-  const called = await dispatchCall(id, method, params, workspace, caller, callCtx);
-  if (called !== null) return JSON.stringify(called);
+  const events = EVENTS_METHODS.get(method);
+  if (events !== undefined) return JSON.stringify(fromOutcome(id, await events(params, workspace, caller)));
   return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
 };
 
