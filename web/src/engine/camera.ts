@@ -33,8 +33,8 @@ export const MAX_ZOOM = 8;
 export const ZOOM_STEP = 1.25;
 export const FIT_PADDING = 80;
 const FIT_PADDING_RATIO = 0.08;
-const PINCH_SENSITIVITY = 0.0075;
-const PINCH_DELTA_CAP = 40;
+const PINCH_SENSITIVITY = 0.01;
+const PINCH_DELTA_CAP = 30;
 const LINE_HEIGHT_PX = 16;
 const PAGE_HEIGHT_PX = 400;
 
@@ -91,6 +91,24 @@ export function fitBounds(bounds: Bounds, viewport: Viewport, padding = Math.min
   const centerX = left + innerW / 2;
   const centerY = top + innerH / 2;
   return { x: centerX - cx * z, y: centerY - cy * z, z };
+}
+
+const PHONE_MAX_W = 640;
+const PHONE_MAX_H = 500;
+export const PHONE_FIT_PADDING = 16;
+
+export function phoneInsets(viewport: Viewport): ViewportInsets | null {
+  if (viewport.w <= PHONE_MAX_W) return { top: 60, bottom: 84 };
+  if (viewport.h <= PHONE_MAX_H) return { top: 52, bottom: 84 };
+  return null;
+}
+
+const NOTE_WRITING_ZOOM = 1.2;
+
+// why: a phone keyboard covers the bottom half of the screen.
+export function noteWritingCamera(box: Bounds, cam: Camera, viewport: Viewport): Camera {
+  const z = Math.min(Math.max(cam.z, NOTE_WRITING_ZOOM), (viewport.w - 2 * PHONE_FIT_PADDING) / box.w);
+  return { x: viewport.w / 2 - (box.x + box.w / 2) * z, y: viewport.h * 0.22 - box.y * z, z };
 }
 
 export function snapCameraToDpr(cam: Camera, dpr = 1): Camera {

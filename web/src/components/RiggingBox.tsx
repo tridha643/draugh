@@ -2,23 +2,18 @@ import { forwardRef, memo, useImperativeHandle, useRef, useState, useSyncExterna
 import type { LiveZoom } from "../engine/liveZoom";
 import {
   cursorForRigHandle,
-  CORNER_HANDLES,
-  EDGE_HANDLES,
   isWaypoint,
   rigHandlePoint,
   type BoxHandle,
   type RigHandle,
 } from "../engine/rigHandles";
+import { handleHitOffset, MOUSE_HANDLES, shownBoxHandles, TOUCH_HANDLES, type RigHandleSizes } from "../engine/rigHandleSizes";
 import { worldWaypoints, lineEndpoints, lineMidpoint } from "../engine/lineHandles";
 import { isLineShape, type RigItem, type RigShape } from "../engine/rigShapes";
 import { normalizeDegrees } from "../engine/planeGeometry";
 import { rigFrame, selectionBounds } from "../engine/inkShapeBounds";
+import { isTouchScreen } from "./motion";
 
-const HANDLE_PX = 8;
-const GRABBER_PX = 9;
-const HIT_PX = 18;
-const STEM_PX = 22;
-const EDGE_MIN_PX = 48;
 const READOUT_GAP_PX = 12;
 const READOUT_H_PX = 20;
 const MONO_CHAR_PX = 6.6;
@@ -68,14 +63,16 @@ interface HandleProps {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  readonly sizes: RigHandleSizes;
   readonly round: boolean;
   readonly rotation: number;
   readonly onPointerDown?: RiggingBoxProps["onHandlePointerDown"];
 }
 
-function Handle({ handle, x, y, z, round, rotation, onPointerDown }: HandleProps): ReactElement {
-  const s = (round ? GRABBER_PX : HANDLE_PX) / z;
-  const hit = HIT_PX / z;
+function Handle({ handle, x, y, z, sizes, round, rotation, onPointerDown }: HandleProps): ReactElement {
+  const s = (round ? sizes.grabberPx : sizes.markPx) / z;
+  const hit = sizes.hitPx / z;
+  const offset = handleHitOffset(handle, sizes);
   return (
     <g
       className="rig-handle"
@@ -85,7 +82,7 @@ function Handle({ handle, x, y, z, round, rotation, onPointerDown }: HandleProps
     >
       {isWaypoint(handle) && <title>Alt-drag to add a point · Double-click to remove</title>}
       {handle === "mid" && <title>Drag to bend · Alt-drag to add a point · Double-click to straighten</title>}
-      <rect className="rig-handle__hit" x={x - hit / 2} y={y - hit / 2} width={hit} height={hit} />
+      <rect className="rig-handle__hit" x={x + offset.x / z} y={y + offset.y / z} width={hit} height={hit} />
       {round ? (
         <circle className="rig-handle__mark" cx={x} cy={y} r={s / 2} />
       ) : (
@@ -110,6 +107,7 @@ function Readout({ text, x, y, z }: { readonly text: string; readonly x: number;
 export const RiggingBox = memo(
   forwardRef<RiggingBoxHandle, RiggingBoxProps>(function RiggingBox({ cards, shapes, zoom, activeReadout = null, onHandlePointerDown }, ref): ReactElement | null {
   const z = useSyncExternalStore(zoom.subscribe, zoom.get);
+  const [sizes] = useState(() => (isTouchScreen() ? TOUCH_HANDLES : MOUSE_HANDLES));
   const svgRef = useRef<SVGSVGElement>(null);
   const [live, setLive] = useState<LiveRigState | null>(null);
   useImperativeHandle(
@@ -158,11 +156,11 @@ export const RiggingBox = memo(
     return wrap(
       "line",
       <>
-        <Handle handle="start" x={start.x} y={start.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />
-        <Handle handle="end" x={end.x} y={end.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />
-        {mid && <Handle handle="mid" x={mid.x} y={mid.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />}
+        <Handle handle="start" x={start.x} y={start.y} z={z} sizes={sizes} round rotation={0} onPointerDown={onHandlePointerDown} />
+        <Handle handle="end" x={end.x} y={end.y} z={z} sizes={sizes} round rotation={0} onPointerDown={onHandlePointerDown} />
+        {mid && <Handle handle="mid" x={mid.x} y={mid.y} z={z} sizes={sizes} round rotation={0} onPointerDown={onHandlePointerDown} />}
         {knots.map((p, i) => (
-          <Handle key={i} handle={`waypoint-${i}`} x={p.x} y={p.y} z={z} round rotation={0} onPointerDown={onHandlePointerDown} />
+          <Handle key={i} handle={`waypoint-${i}`} x={p.x} y={p.y} z={z} sizes={sizes} round rotation={0} onPointerDown={onHandlePointerDown} />
         ))}
         {readoutText && <Readout text={readoutText} x={(start.x + end.x) / 2} y={outer.y + outer.h + READOUT_GAP_PX / z} z={z} />}
       </>,
@@ -172,16 +170,13 @@ export const RiggingBox = memo(
   const { bounds: b, rotation } = frame;
   const cx = b.x + b.w / 2;
   const cy = b.y + b.h / 2;
-  const showNS = b.w * z >= EDGE_MIN_PX;
-  const showEW = b.h * z >= EDGE_MIN_PX;
-  const edges = EDGE_HANDLES.filter((h) => (h === "n" || h === "s" ? showNS : showEW));
   const rotatable = shownShapes.length > 0;
-  const stemTop = b.y - STEM_PX / z;
+  const stemTop = b.y - sizes.stemPx / z;
   const deg = (rotation * 180) / Math.PI;
   const flat = { bounds: b, rotation: 0 };
   const handle = (h: BoxHandle): ReactElement => {
     const p = rigHandlePoint(flat, h);
-    return <Handle key={h} handle={h} x={p.x} y={p.y} z={z} round={false} rotation={rotation} onPointerDown={onHandlePointerDown} />;
+    return <Handle key={h} handle={h} x={p.x} y={p.y} z={z} sizes={sizes} round={false} rotation={rotation} onPointerDown={onHandlePointerDown} />;
   };
   const rotating = shownReadout?.kind === "angle";
 
@@ -191,13 +186,12 @@ export const RiggingBox = memo(
       <g transform={rotation === 0 ? undefined : `rotate(${deg} ${cx} ${cy})`}>
         <rect className="rig-box" x={b.x} y={b.y} width={b.w} height={b.h} rx={3 / z} />
         {rotatable && <line className="rig-stem" x1={cx} y1={b.y} x2={cx} y2={stemTop} />}
-        {edges.map(handle)}
-        {CORNER_HANDLES.map(handle)}
-        {rotatable && <Handle handle="rotate" x={cx} y={stemTop} z={z} round rotation={rotation} onPointerDown={onHandlePointerDown} />}
+        {shownBoxHandles(b.w * z, b.h * z, sizes).map(handle)}
+        {rotatable && <Handle handle="rotate" x={cx} y={stemTop} z={z} sizes={sizes} round rotation={rotation} onPointerDown={onHandlePointerDown} />}
       </g>
       {readoutText &&
         (rotating ? (
-          <Readout text={readoutText} x={outer.x + outer.w / 2} y={outer.y - (STEM_PX + GRABBER_PX + READOUT_GAP_PX + READOUT_H_PX) / z} z={z} />
+          <Readout text={readoutText} x={outer.x + outer.w / 2} y={outer.y - (sizes.stemPx + sizes.grabberPx + READOUT_GAP_PX + READOUT_H_PX) / z} z={z} />
         ) : (
           <Readout text={readoutText} x={outer.x + outer.w / 2} y={outer.y + outer.h + READOUT_GAP_PX / z} z={z} />
         ))}

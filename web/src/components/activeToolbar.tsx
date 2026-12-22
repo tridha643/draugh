@@ -23,6 +23,7 @@ import { loadSelectionToolbar } from "./panelLoaders";
 const SelectionToolbar = lazy(loadSelectionToolbar);
 
 interface ActiveToolbarInput {
+  readonly onOpen: (() => void) | undefined;
   readonly onAsk: () => void;
   readonly board: ReturnType<typeof useBoardState>["board"];
   readonly camera: CameraController["camera"];
@@ -72,6 +73,7 @@ function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
       viewport={viewport}
       interacting={interacting || rigActive !== null}
       cardCount={selectedCards.length}
+      onOpen={input.onOpen}
       onAsk={selectedCards.length ? input.onAsk : undefined}
       chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
       shapes={selectedShapes}

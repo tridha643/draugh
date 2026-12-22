@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <script>
+      // iOS zooms the page into any focused field under 16px. It ignores this limit for pinches; Android does not.
+      if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1))
+        document.querySelector('meta[name="viewport"]').content += ", maximum-scale=1";
+    </script>
+    <script>
       try {
         var p = localStorage.getItem("desk.palette");
         if (p === "light" || p === "peach" || p === "black" || p === "night") document.documentElement.dataset.palette = p;

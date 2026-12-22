@@ -51,6 +51,13 @@ export const SELECTION_TOOLBAR_CSS = `
   .rig-tb__btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
   .rig-tb__btn--danger:hover { background: color-mix(in srgb, var(--mark-human) 14%, transparent); color: var(--mark-human); }
 }
+.rig-tb__open { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; font: 500 13px/1 var(--sans); }
+@media (hover: hover) {
+  .rig-tb__controls > .rig-tb__group--touch { display: none; }
+}
+@media (hover: none) {
+  .rig-tb__btn, .rig-tb__controls .rig-tb__btn { min-width: 36px; height: 40px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .rig-tb, .rig-tb__btn { transition-property: opacity, background-color, color; transition-duration: 120ms; transition-timing-function: ease; }
   .rig-tb-anchor { transition-duration: 0ms; }

@@ -2422,6 +2422,9 @@ h4.x-md__heading {
 .dive-revs::-webkit-scrollbar {
   display: none;
 }
+.dive-viewport {
+  display: contents;
+}
 .dive-tools {
   display: flex;
   flex: none;
@@ -2780,6 +2783,11 @@ h4.x-md__heading {
   stroke: var(--blue);
   pointer-events: all;
   cursor: grab;
+}
+.layer--lineage .edge-mid--touch {
+  display: none;
+  fill: transparent;
+  stroke: none;
 }
 .layer--snap {
   z-index: var(--z-selection);
@@ -4300,19 +4308,62 @@ button.trace-step__row:hover {
     width: 40px;
     height: 40px;
   }
+  /* why: cards pass under these buttons, and bare icons vanish into them. */
+  .ws-toggle,
+  .activity-toggle {
+    background: var(--glass);
+    backdrop-filter: var(--glass-filter);
+    -webkit-backdrop-filter: var(--glass-filter);
+    box-shadow: var(--overlay-shadow);
+  }
+  .activity-toggle[aria-expanded="true"] {
+    background: var(--surface);
+  }
+  .ws-toggle {
+    left: calc(10px + env(safe-area-inset-left));
+  }
   .activity-toggle {
     top: calc(10px + env(safe-area-inset-top));
+    right: calc(10px + env(safe-area-inset-right));
   }
   .timeline-toggle {
-    right: 52px;
+    right: calc(52px + env(safe-area-inset-right));
   }
   .send-agent-btn {
     top: calc(12px + env(safe-area-inset-top));
-    right: 100px;
+    right: calc(100px + env(safe-area-inset-right));
     height: 36px;
   }
   .activity {
     top: calc(54px + env(safe-area-inset-top));
+    right: calc(10px + env(safe-area-inset-right));
+  }
+  .ws-rail {
+    left: calc(16px + env(safe-area-inset-left));
+  }
+  .palette-switcher {
+    padding: 4px 12px 4px 4px;
+  }
+  .palette-dots {
+    gap: 0;
+  }
+  .palette-dots .dock-slot {
+    width: 30px;
+    height: 36px;
+  }
+  .palette-dot::after {
+    inset: -16px -9px;
+  }
+  /* why: a zoomed-out title is a few pixels tall, and a finger cannot hover it for more. */
+  .cards-layer[data-zoom-far] .card-chrome {
+    padding-bottom: calc(5px / var(--z, 1));
+  }
+  .cards-layer[data-zoom-far] .card-label {
+    font: 500 calc(12px / var(--z, 1)) / 1.2 var(--sans);
+    letter-spacing: normal;
+  }
+  .cards-layer[data-zoom-far] :is(.card-tools, .card-menu--rev) {
+    display: none;
   }
   .dock-key,
   .overflow-item__kbd,
@@ -4355,6 +4406,75 @@ button.trace-step__row:hover {
   .desk:has(> .app[data-stacked]) {
     --hud-side-bottom: calc(70px + env(safe-area-inset-bottom));
     --hud-lift: 54px;
+  }
+}
+/* why: the toolbars leave no room for a minimap, and Fit does its job. */
+@media (hover: none) and (max-width: 640px), (hover: none) and (max-height: 500px) {
+  .minimap {
+    display: none;
+  }
+  .desk,
+  .desk:has(> .app > .minimap[data-open]) {
+    --minimap-h: 0px;
+    --minimap-inset: 8px;
+  }
+}
+@media (hover: none) {
+  .layer--lineage .edge-mid--touch {
+    display: inline;
+  }
+}
+@media (hover: none) and (max-width: 640px) {
+  .activity {
+    left: 10px;
+    width: auto;
+  }
+  .desk:has(> .app:not([data-stacked])) {
+    --hud-side-bottom: calc(16px + env(safe-area-inset-bottom));
+    --hud-lift: 0px;
+  }
+  .desk:has(> .app .overflow-menu) {
+    --hud-lift: 54px;
+  }
+  .dock-anchor {
+    left: calc(10px + env(safe-area-inset-left));
+    right: calc(10px + env(safe-area-inset-right));
+    place-items: end;
+  }
+  .view-controls {
+    left: calc(10px + env(safe-area-inset-left));
+  }
+  .overflow-menu {
+    --stage-left: 0px;
+    --pop-right: 0px;
+  }
+  .view-controls > .dock-rule,
+  .view-controls > .dock-slot:has(> .zoom-readout),
+  .dock > .dock-slot:has(> [aria-label="Tuck dock away"]) {
+    display: none;
+  }
+  /* why: the theme dots do not fit beside the tools, so they open with the All tools menu. */
+  .app:has(> .dock-anchor) > .palette-switcher {
+    bottom: calc(70px + env(safe-area-inset-bottom));
+    right: calc(10px + env(safe-area-inset-right));
+    z-index: var(--z-popover);
+  }
+  .app:has(> .dock-anchor):not(:has(.overflow-menu)) > .palette-switcher {
+    display: none;
+  }
+}
+@media (hover: none) and (max-height: 500px) {
+  .dive {
+    padding: 0;
+  }
+  .dive-panel {
+    border-radius: 0;
+  }
+  .dive-head {
+    padding: 0 calc(6px + env(safe-area-inset-right)) 0 calc(6px + env(safe-area-inset-left));
+  }
+  .dive-stage {
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
   }
 }
 @media (hover: none) and (max-width: 1000px) {
@@ -4425,13 +4545,33 @@ button.trace-step__row:hover {
     min-height: 44px;
     padding: calc(4px + env(safe-area-inset-top)) calc(6px + env(safe-area-inset-right)) 4px calc(6px + env(safe-area-inset-left));
   }
+  .dive-panel {
+    border-radius: 0;
+  }
   .dive-switcher,
   .dive-title {
-    flex: 1 1 calc(100% - 48px);
+    flex: 1 1 45%;
     max-width: none;
   }
+  .dive-switcher {
+    min-width: 0;
+  }
+  /* why: the phone already shows the mobile width. */
+  .dive-tools > .dive-viewport {
+    display: none;
+  }
+  .dive-revs,
+  .dive-head > .dive-revert {
+    order: 1;
+  }
+  .dive-revs:not(:has(> :nth-child(2))) {
+    display: none;
+  }
+  .dive-stage {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
   .dive-revs {
-    flex: 1 1 auto;
+    flex: 1 1 60%;
     min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
@@ -4553,7 +4693,7 @@ button.trace-step__row:hover {
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 480px), (hover: none) and (max-height: 500px) {
   .view-controls > [data-zoom-step] {
     display: none;
   }
@@ -5232,6 +5372,10 @@ button.trace-step__row:hover {
 }
 @media (pointer: coarse) {
   .dive-compare button, .dive-toggle, .gen-dialog--references .gen-btn { min-height: 44px; }
+  .dive-toggle.dive-revert { min-height: 30px; }
+  .rev-pill { height: 32px; min-width: 40px; }
+  .dive-toggle.dive-revert { position: relative; }
+  .dive-toggle.dive-revert::after { content: ""; position: absolute; inset: -7px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dive-toggle, .gen-dialog--references, .gen-dialog--references .gen-btn { transition: none; }

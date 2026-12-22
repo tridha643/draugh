@@ -12,6 +12,7 @@ import {
 import type { ForwardedKey, ForwardedWheel } from "../engine/forwardedInput";
 import { createFrameBatch } from "../engine/frameBatch";
 import type { Board } from "../types";
+import type { Gesture } from "./gestureTypes";
 import type { Point } from "../../../src/domain/geo";
 import { ANIMATION_FRAMES } from "./animationFrames";
 import { createCardWheel } from "./cardWheel";
@@ -27,6 +28,7 @@ interface UseViewportInputOptions {
   readonly rootRef: React.RefObject<HTMLDivElement | null>;
   readonly rootRectRef: React.RefObject<RootRect>;
   readonly cameraRef: React.RefObject<Camera>;
+  readonly gestureRef: React.RefObject<Gesture | null>;
   readonly minimapWheelRef: React.RefObject<(event: WheelEvent) => void>;
   readonly setViewport: (viewport: Viewport) => void;
   readonly getPresentBoard: () => Board;
@@ -64,6 +66,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
     rootRef,
     rootRectRef,
     cameraRef,
+    gestureRef,
     minimapWheelRef,
     setViewport,
     getPresentBoard,
@@ -115,6 +118,8 @@ export function useViewportInput(options: UseViewportInputOptions): void {
 
     const onGesture = (phase: "start" | "change" | "end", scale: number, anchor: Point): void => {
       if (phase === "start") {
+        // why: iOS sends gesture events and pointer events for one touch pinch.
+        if (gestureRef.current) return;
         cancelCameraMotion();
         safariPinch = { start: cameraRef.current, anchor };
         return;
@@ -220,5 +225,5 @@ export function useViewportInput(options: UseViewportInputOptions): void {
       window.removeEventListener("message", onFrameMessage);
       window.removeEventListener("resize", syncRect);
     };
-  }, [applyCamera, cancelCameraMotion, rootRef, wheelCamera]);
+  }, [applyCamera, cancelCameraMotion, gestureRef, rootRef, wheelCamera]);
 }

@@ -48,4 +48,5 @@ export interface UseCanvasGesturesOptions {
   readonly afterCreate: () => boolean;
   readonly startNote: (world: Point) => void;
   readonly connectCards: (from: string, to: string) => void;
+  readonly openCard: (id: string) => void;
 }

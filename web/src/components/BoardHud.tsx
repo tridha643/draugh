@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, type ReactElement } from "react";
+import { lazy, Suspense, useCallback, useMemo, type ReactElement } from "react";
 import { zoomLabel } from "../engine/camera";
 import { isBoardEmpty } from "../engine/chrome";
 import { IMAGE_ACCEPT } from "../hooks/mediaFiles";
@@ -6,7 +6,6 @@ import { MOD_KEY } from "../hooks/shortcutLabels";
 import { CollapsibleDock } from "./CollapsibleDock";
 import { PaletteSwitcher } from "./PaletteSwitcher";
 import { ViewControls } from "./ViewControls";
-import { Minimap } from "./Minimap";
 import { Presence } from "./motion";
 import { loadCommandPalette, loadSearchBar } from "./panelLoaders";
 import { BoardDeepDive } from "./BoardDeepDive";
@@ -20,6 +19,7 @@ const NoteToneBar = lazy(() =>
   import("./NoteTones").then((mod) => ({ default: mod.NoteToneBar })),
 );
 
+const Minimap = lazy(() => import("./Minimap").then((mod) => ({ default: mod.Minimap })));
 const BoardCommandPalette = lazy(loadCommandPalette);
 const BoardWelcome = lazy(() =>
   import("./BoardWelcome").then((mod) => ({ default: mod.BoardWelcome })),
@@ -57,6 +57,7 @@ export function BoardHud({
   orderedCards,
   onTool,
   onFocusCard,
+  onExpandCard,
   onUndo,
   onRedo,
   onNavigateDive,
@@ -70,6 +71,8 @@ export function BoardHud({
   const menuOpen = popover === "overflow";
   const dialog = popover === "search" || popover === "overflow" ? null : popover;
   const onAsk = useCallback(() => chrome.setPopover("ask"), [chrome.setPopover]);
+  const openId = selectedCards.length === 1 && selectedShapes.length === 0 ? selectedCards[0]?.id : undefined;
+  const onOpen = useMemo(() => (openId === undefined ? undefined : () => onExpandCard(openId)), [openId, onExpandCard]);
   const welcome =
     loaded &&
     overlay === null &&
@@ -80,6 +83,7 @@ export function BoardHud({
     isBoardEmpty(board);
 
   const activeToolbar = buildActiveToolbar({
+    onOpen,
     onAsk,
     board,
     camera,
@@ -168,20 +172,22 @@ export function BoardHud({
         canRedo={state.canRedo}
       />
 
-      <Minimap
-        ref={refs.minimapRef}
-        cards={board.cards}
-        frames={board.frames}
-        ink={anchors.anchored.ink}
-        marks={board.marks}
-        targets={targets}
-        selection={sel.selection}
-        camera={camera}
-        viewport={viewport}
-        onCamera={cam.onMinimapCamera}
-        onGlide={cam.glideCamera}
-        onWheel={cam.onMinimapWheel}
-      />
+      <Suspense fallback={null}>
+        <Minimap
+          ref={refs.minimapRef}
+          cards={board.cards}
+          frames={board.frames}
+          ink={anchors.anchored.ink}
+          marks={board.marks}
+          targets={targets}
+          selection={sel.selection}
+          camera={camera}
+          viewport={viewport}
+          onCamera={cam.onMinimapCamera}
+          onGlide={cam.glideCamera}
+          onWheel={cam.onMinimapWheel}
+        />
+      </Suspense>
 
       <PaletteSwitcher palette={palette} onPalette={state.choosePalette} status={status} />
 

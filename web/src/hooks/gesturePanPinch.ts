@@ -8,6 +8,7 @@ import { NO_HITS } from "./emptyCollections";
 import { PINCH_PREEMPTS, type GestureOf } from "./gestureTypes";
 import { FLING_STALE_MS } from "./pointerThresholds";
 import type { GestureRuntime } from "./gestureRuntime";
+import { withinTapSlop } from "./gestureTouch";
 
 export function startPinch(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>): boolean {
   const {
@@ -43,8 +44,10 @@ export function startPinch(run: GestureRuntime, event: ReactPointerEvent<HTMLDiv
   return true;
 }
 
-export function startPan(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>, screen: Point): void {
-  event.preventDefault();
+export function startPan(run: GestureRuntime, event: ReactPointerEvent<HTMLDivElement>, screen: Point, tapAt?: Point): void {
+  const isTouch = event.pointerType === "touch";
+  // why: cancelling a touch keeps focus, so tapping the Board would not finish a note.
+  if (!isTouch) event.preventDefault();
   run.beginGesture({
     kind: "pan",
     last: screen,
@@ -52,6 +55,7 @@ export function startPan(run: GestureRuntime, event: ReactPointerEvent<HTMLDivEl
     ys: [{ t: event.timeStamp, x: screen.y }],
     velocity: { x: 0, y: 0 },
     at: event.timeStamp,
+    ...(isTouch && tapAt ? { tapUntilMoved: { event, world: tapAt } } : {}),
   });
 }
 
@@ -71,6 +75,8 @@ export function movePan(
   event: ReactPointerEvent<HTMLDivElement>,
   screen: Point,
 ): void {
+  if (gesture.tapUntilMoved && withinTapSlop(screen, gesture.last)) return;
+  gesture.tapUntilMoved = undefined;
   const { cameraRef } = run;
   cameraRef.current = panBy(
     cameraRef.current,

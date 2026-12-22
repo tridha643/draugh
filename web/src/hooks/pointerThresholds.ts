@@ -1,5 +1,6 @@
 export const ERASE_PX = 8;
 export const DRAG_SLOP_PX = 3;
+export const TAP_SLOP_PX = 8;
 export const DOUBLE_TAP_MS = 350;
 export const INK_HIT_PX = 6;
 export const EDGE_HIT_PX = 6;

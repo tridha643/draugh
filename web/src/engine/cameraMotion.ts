@@ -59,7 +59,7 @@ export function stepSpringCamera(
 }
 
 export const ZOOM_SPRING_OMEGA = (2 * Math.PI) / 0.18;
-export const PAN_SPEED_KEPT_PER_MS = 0.994;
+export const PAN_SPEED_KEPT_PER_MS = 0.997;
 export const MIN_FLING_PX_PER_S = 60;
 const LN_MIN_ZOOM = Math.log(MIN_ZOOM);
 const LN_MAX_ZOOM = Math.log(MAX_ZOOM);

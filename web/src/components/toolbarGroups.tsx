@@ -207,6 +207,11 @@ function arrangeGroup({ reorder, duplicate, delete: onDelete }: SectionHandlers)
 
 export function controlGroups(p: SelectionToolbarProps, m: ToolbarModel, onToggleOptions: () => void): ReactNode[] {
   const groups: ReactNode[] = specialGroups(p) ?? [];
+  if (p.onOpen) groups.push(
+    <div key="open" className="rig-tb__group rig-tb__group--touch">
+      <ToolbarButton label="Open card" onClick={p.onOpen}><span className="rig-tb__open"><Icon name="expand" size={18} />Open</span></ToolbarButton>
+    </div>,
+  );
   if (p.onAsk) groups.push(
     <div key="ask" className="rig-tb__group">
       <ToolbarButton label="Ask about selection" onClick={p.onAsk}><Icon name="ask" size={20} /></ToolbarButton>

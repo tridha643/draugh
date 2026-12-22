@@ -18,6 +18,8 @@ export function useOriginToward(ref: RefObject<HTMLElement | null>, trigger: str
 
 export const EXIT_MS = 160;
 
+export const isTouchScreen = (): boolean => typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+
 export const prefersReducedMotion = (): boolean => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function usePresence(show: boolean): boolean {

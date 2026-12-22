@@ -45,6 +45,7 @@ export interface BoardHudProps {
   readonly orderedCards: readonly OrderedCard[];
   readonly onTool: (tool: Tool) => void;
   readonly onFocusCard: (cardId: string) => void;
+  readonly onExpandCard: (cardId: string) => void;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onNavigateDive: (cardId: string) => void;

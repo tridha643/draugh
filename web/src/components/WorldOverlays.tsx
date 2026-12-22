@@ -9,6 +9,7 @@ import type { Card, Edge, Frame } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 
 const MID_HANDLE_PX = 5;
+const MID_TOUCH_PX = 22;
 
 const EdgeView = memo(function EdgeView({
   edge,
@@ -49,6 +50,7 @@ const EdgeView = memo(function EdgeView({
       <path data-edge-shaft="" d={shaft.shaft} strokeDasharray={head.dash} strokeDashoffset={head.dashOffset} />
       <path data-edge-arrow="" d={head.head} />
       {selected && <circle data-edge-mid={edge.id} className="edge-mid" cx={shaft.mid.x} cy={shaft.mid.y} r={MID_HANDLE_PX / z} strokeWidth={1.25 / z} />}
+      {selected && <circle data-edge-mid={edge.id} className="edge-mid edge-mid--touch" cx={shaft.mid.x} cy={shaft.mid.y} r={MID_TOUCH_PX / z} />}
     </g>
   );
 });

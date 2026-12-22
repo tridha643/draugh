@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { primitiveFrames } from "./engine/agentCanvas";
+import { noteWritingCamera, phoneInsets, type Camera } from "./engine/camera";
+import { openNoteBoxes, type TargetLookup } from "./engine/noteTargetBounds";
 import type { FocusTarget } from "./engine/server-sync/deskEvents";
 import { GLIDE_OMEGA_AUTO } from "./engine/cameraMotion";
 import { FRAME_LABEL_H } from "./engine/canvasFrames";
@@ -10,6 +12,8 @@ import type { CameraController } from "./hooks/useCameraController";
 import type { SelectionController } from "./hooks/useSelectionState";
 import type { useBoardState } from "./useBoardState";
 
+const isSameCamera = (a: Camera, b: Camera): boolean => Math.hypot(a.x - b.x, a.y - b.y) < 1 && Math.abs(a.z - b.z) < 0.001;
+
 export function useBoardFocus({
   stateRef,
   cameraController,
@@ -19,6 +23,7 @@ export function useBoardFocus({
   diveId,
   textDraft,
   state,
+  targets,
   revealCardId,
   onCardRevealed,
 }: {
@@ -30,6 +35,7 @@ export function useBoardFocus({
   readonly diveId: string | null;
   readonly textDraft: TextDraft | null;
   readonly state: ReturnType<typeof useBoardState>;
+  readonly targets: TargetLookup;
   readonly revealCardId: string | null;
   readonly onCardRevealed: (() => void) | undefined;
 }) {
@@ -51,6 +57,25 @@ export function useBoardFocus({
     focusCard(revealCardId);
     onCardRevealed?.();
   }, [focusCard, onCardRevealed, revealCardId, state.loaded]);
+
+  const { editingNote } = selectionState;
+  const noteVisitRef = useRef<{ readonly from: Camera; readonly to: Camera } | null>(null);
+  // why: only starting and ending a note move the camera, so typing or panning in between never fights it.
+  useEffect(() => {
+    const { cameraRef, glideCamera, viewport } = cameraController;
+    const visit = noteVisitRef.current;
+    if (editingNote === null) {
+      noteVisitRef.current = null;
+      if (visit && isSameCamera(cameraRef.current, visit.to)) glideCamera(visit.from);
+      return;
+    }
+    if (!phoneInsets(viewport)) return;
+    const note = openNoteBoxes(state.board.marks, targets).find(({ key }) => key === editingNote);
+    if (!note) return;
+    const to = noteWritingCamera(note.box, cameraRef.current, viewport);
+    noteVisitRef.current = { from: visit?.from ?? cameraRef.current, to };
+    glideCamera(to);
+  }, [editingNote]);
 
   const focusFrame = useCallback(
     (frameId: string) => {

@@ -96,11 +96,11 @@ export function DiveTools({
   return (
     <div className="dive-tools">
       {kind === "frame" && (
-        <>
+        <span className="dive-viewport">
           <IconButton icon="desktop" label="Desktop viewport" active={viewport === "desktop"} onClick={() => setViewport("desktop")} />
           <IconButton icon="mobile" label="Mobile viewport" active={viewport === "mobile"} onClick={() => setViewport("mobile")} />
           <span className="dock-rule" aria-hidden="true" />
-        </>
+        </span>
       )}
       {pen && (pen.on || pen.undoable > 0) && <IconButton icon="undo" label="Undo stroke (⌘Z)" disabled={pen.undoable === 0} onClick={pen.onUndo} />}
       {pen && <IconButton icon="redpen" label={pen.on ? "Stop drawing" : "Red pen"} active={pen.on} className="icon-btn--pen" onClick={pen.onToggle} />}

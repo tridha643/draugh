@@ -1,3 +1,4 @@
+import type { PointerEvent as ReactPointerEvent } from "react";
 import type { RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import type { Guide, SnapIndex } from "../engine/alignmentGuides";
@@ -52,6 +53,11 @@ export interface GestureContext {
   readonly resolveAndPatchAnchor: (shape: InkShape, card: Card) => void;
 }
 
+export interface TouchPress {
+  readonly event: ReactPointerEvent<HTMLDivElement>;
+  readonly world: Point;
+}
+
 export type Gesture =
   | {
       kind: "pan";
@@ -60,6 +66,7 @@ export type Gesture =
       ys: readonly PointerSample[];
       velocity: PanVelocity;
       at: number;
+      tapUntilMoved?: TouchPress;
     }
   | { kind: "pinch"; start: Camera; ids: readonly [number, number]; from: readonly [Point, Point] }
   | {

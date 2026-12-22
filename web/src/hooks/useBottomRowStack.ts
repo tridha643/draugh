@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import { bottomRowStacks } from "../engine/chrome";
+import { bottomRowStacks, PHONE_ROW_QUERY, phoneRowStacks } from "../engine/chrome";
 
 export function useBottomRowStack(
   appRef: React.RefObject<HTMLDivElement | null>,
@@ -14,7 +14,8 @@ export function useBottomRowStack(
     );
     const measure = (): void => {
       const [dock = 0, left = 0, right = 0] = parts.map((element) => element?.offsetWidth ?? 0);
-      setStacked(bottomRowStacks(app.clientWidth, dock, left, right));
+      const isPhone = typeof matchMedia === "function" && matchMedia(PHONE_ROW_QUERY).matches;
+      setStacked(isPhone ? phoneRowStacks(app.clientWidth, dock, left) : bottomRowStacks(app.clientWidth, dock, left, right, parts[1]?.offsetLeft));
     };
     const resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(app);

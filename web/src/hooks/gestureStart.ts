@@ -11,6 +11,7 @@ import { NO_NOTES } from "./emptyCollections";
 import { startEdgeBend } from "./gestureEdgeBend";
 import { startFrameDrag } from "./gestureFrames";
 import { beginMove } from "./gestureMove";
+import { cardIdAt } from "./gestureTouch";
 import type { GestureContext } from "./gestureTypes";
 import { newId } from "./newIds";
 import { EDGE_HIT_PX, FRAME_EDGE_HIT_PX, INK_HIT_PX } from "./pointerThresholds";
@@ -72,7 +73,8 @@ function handleSelectCard(
   world: Point,
 ): void {
   const { selection: sel } = ctx;
-  if (ctx.isDoubleTap(cardId)) {
+  // why: a touch double tap opens the card on release instead, so a quick second press can still drag it.
+  if (event.pointerType !== "touch" && ctx.isDoubleTap(cardId)) {
     const kind = ctx.board.cards.find((card) => card.id === cardId)?.kind;
     if (kind !== "x-post" && kind !== "image" && kind !== "trace") sel.setEngaged(cardId);
     return;
@@ -120,7 +122,7 @@ export function startSelectGesture(
     handleSelectInk(ctx, event, hitInk, world);
     return;
   }
-  const cardId = target?.closest<HTMLElement>("[data-card-id]")?.dataset.cardId;
+  const cardId = cardIdAt(target);
   if (cardId) {
     handleSelectCard(ctx, event, cardId, world);
     return;

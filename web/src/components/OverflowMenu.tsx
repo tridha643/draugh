@@ -87,7 +87,7 @@ export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, cus
     };
     const onDown = (e: PointerEvent): void => {
       const el = e.target instanceof Element ? e.target : null;
-      if (!ref.current?.contains(el) && !el?.closest("[data-overflow-toggle]")) onClose();
+      if (!ref.current?.contains(el) && !el?.closest("[data-overflow-toggle], .palette-switcher")) onClose();
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onDown, true);

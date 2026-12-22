@@ -32,6 +32,12 @@ function scrollReader(reader: HTMLElement, deltaWorld: number): void {
 const cardUnderWheel = (event: WheelEvent): HTMLElement | null =>
   event.target instanceof Element ? event.target.closest<HTMLElement>(".card[data-card-id]") : null;
 
+const readerIn = (cardEl: HTMLElement | null): HTMLElement | null =>
+  cardEl?.querySelector<HTMLElement>(".card-body.x-post, .trace-card__scroll") ?? null;
+
+// why: cards cover most of a Board, so only a card you picked may take the wheel from panning.
+const isPicked = (cardEl: HTMLElement | null): boolean => cardEl?.matches("[data-selected], [data-engaged]") ?? false;
+
 export function createCardWheel(
   cameraRef: React.RefObject<Camera>,
   rootRectRef: React.RefObject<RootRect>,
@@ -43,8 +49,8 @@ export function createCardWheel(
     if (event.ctrlKey || event.metaKey || zoom < LOD_ZOOM) return false;
     const cardEl = cardUnderWheel(event);
     const cardId = cardEl?.dataset.cardId ?? null;
-    const reader = cardEl?.querySelector<HTMLElement>(".card-body.x-post, .trace-card__scroll") ?? null;
-    const scrollable = hasRoomAhead(reader, cardId, event.deltaY);
+    const reader = readerIn(cardEl);
+    const scrollable = isPicked(cardEl) && hasRoomAhead(reader, cardId, event.deltaY);
     const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
     const decision = resolveWheelTarget(wheelLock, event.timeStamp, { cardId, scrollable, vertical });
     wheelLock = decision.next;
