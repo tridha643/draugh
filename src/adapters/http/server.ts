@@ -20,17 +20,13 @@ import { createIndexRewriter, serveStaticFile } from "./static-files.ts";
 export interface DeskHttpServer {
   readonly server: Server;
   readonly remoteMcp: Server | undefined;
-  /** Open SSE streams plus enrollment long-polls, capped at `MAX_HOLD_CONNECTIONS`. */
   readonly getHeldConnections: () => number;
 }
 
-/** Write and read-only variants of up to 32 boards, capped at 32 MiB of JSON. */
 const BOARD_CACHE_LIMITS: LruLimits = { maxEntries: 64, maxBytes: 32 * 1024 * 1024 };
 
-/** Up to 64 `(boardId, head, limit)` history JSON bodies, capped at 4 MiB. */
 const HISTORY_CACHE_LIMITS: LruLimits = { maxEntries: 64, maxBytes: 4 * 1024 * 1024 };
 
-/** Up to 256 `(boardId, cardId, head, limit)` card history JSON bodies, capped at 4 MiB. */
 const CARD_HISTORY_CACHE_LIMITS: LruLimits = { maxEntries: 256, maxBytes: 4 * 1024 * 1024 };
 
 const dispatch = async (base: BaseCtx): Promise<void> => {
@@ -49,10 +45,6 @@ const dispatch = async (base: BaseCtx): Promise<void> => {
   return route.run({ ...ctx, ...(await boardScope(ctx)), caller });
 };
 
-/**
- * Pure `node:http` Draugh API: `/health`, `/llms.txt`, `/setup`, `/guide`, `/mcp`, `/auth/*`, `/v1/*`, `/a/:id`,
- * `/p/:id`, the `/v1/ws` WebSocket upgrade, and the web UI.
- */
 export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServer => {
   const gate = createHoldGate(MAX_HOLD_CONNECTIONS);
   const agents = createAgentConnections();

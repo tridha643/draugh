@@ -367,7 +367,6 @@ describe("domain/views", () => {
       expect(annotationsView({ ...board }, { cardId: cid("hero") })).not.toBe(
         annotationsView(board, { cardId: cid("hero") }),
       );
-      // Distinct keys for board-wide vs card-scoped and resolved vs open, bounded at 32 entries per cache.
       const freshBoard: BoardState = { ...board };
       const allOpen = annotationsView(freshBoard, {});
       const allResolved = annotationsView(freshBoard, { includeResolved: true });

@@ -29,7 +29,6 @@ interface Run {
 
 const tempDir = (): string => mkdtempSync(join(tmpdir(), "desk-main-"));
 
-/** A fresh board dir per CLI; every `run` reuses it, as separate `desk` invocations would. */
 const makeCli = (extraEnv: Record<string, string> = {}) => {
   const root = tempDir();
   const env = {
@@ -70,7 +69,6 @@ interface Sent {
   readonly body: { readonly steps: ReadonlyArray<{ readonly title: string }>; readonly source: string };
 }
 
-/** A fetch that records each request and answers every one with `reply`. */
 const recordingFetch = (reply: () => Response = () => Response.json({ added: 2, count: 2 })) => {
   const sent: Array<Sent> = [];
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -85,7 +83,7 @@ const recordingFetch = (reply: () => Response = () => Response.json({ added: 2, 
   return { sent, fetchImpl };
 };
 
-/** 100 ports per process, below the range the kernel hands out, so parallel test runs never race for one. */
+// why: 100 ports per process below the kernel's own range, so parallel test runs never race for one.
 const FIRST_PORT = 10_000 + (process.pid % 200) * 100;
 let portsTried = 0;
 
@@ -169,7 +167,7 @@ describe("main startCli", () => {
     const name = randomUUID();
     url.searchParams.set("application_name", name);
     const sessions = () => observer`select pid from pg_stat_activity where application_name=${name}`;
-    // Postgres drops a session shortly after its client disconnects.
+    // why: Postgres drops a session shortly after its client disconnects.
     const expectNoSessions = () => vi.waitFor(async () => expect(await sessions()).toHaveLength(0));
     try {
       expect((await makeCli({ DESK_DATABASE_URL: url.href }).run(["migrate"])).code).toBe(0);
@@ -378,6 +376,13 @@ describe("main mcp", () => {
     const byId = new Map(lines.map((line) => [line.id, line.result]));
     expect(byId.get(1)?.tools).toHaveLength(40);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
+  });
+
+  it("calls tools as an agent on stdio, never as the human", async () => {
+    const cli = makeCli();
+    await cli.run(["test"]);
+    const reply = await rpc(cli, { method: "tools/call", params: { name: "get_identity", arguments: {} } });
+    expect(reply.result.structuredContent).toMatchObject({ instance: "local@mcp", kind: "agent" });
   });
 });
 
@@ -1219,7 +1224,7 @@ describe("main serve, enrollment, ack, watch", () => {
     expect(reply.seenBy).toEqual({ "local@cli": "addressed" });
     expect(reply.replyCount).toBe(1);
 
-    // Check replay before opening a stream that would otherwise wait forever for a missing review.
+    // why: check the replay first, or the stream waits forever for a missing review.
     const replay = await rpc(cli, { method: "events/poll", params: { name: "draugh.review.submitted", cursor: "0" } });
     expect(replay.result.events).toMatchObject([{ data: { markIds: [markId] } }]);
     const stop = new AbortController();
@@ -1387,7 +1392,6 @@ describe("main install-hook", () => {
   });
 });
 
-/** A running Draugh as seen by remote commands: records each request and answers by path. */
 const fakeDraugh = (routes: Readonly<Record<string, (init?: RequestInit) => Response>>) => {
   const requests: Array<{ readonly url: string; readonly authorization: string | null }> = [];
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -1410,7 +1414,6 @@ const eventJson = (seq: number, type: string, fields: Record<string, unknown> = 
     ...fields,
   });
 
-/** An `events/poll` page and the board and cursor it was asked for. */
 const reviewPage = (events: ReadonlyArray<Record<string, unknown>>, cursor: string): Response =>
   Response.json({ result: { events: events.map((data) => ({ data })), cursor, hasMore: false } });
 const polled = (init?: RequestInit): { readonly boardId: string; readonly cursor: string | null } => {
@@ -1421,7 +1424,6 @@ const polled = (init?: RequestInit): { readonly boardId: string; readonly cursor
 const sseEvent = (seq: number, type: string, fields: Record<string, unknown> = {}): string =>
   `id: ${seq}\nevent: ${type}\ndata: ${eventJson(seq, type, fields)}\n\n`;
 
-/** One response body whose chunks end exactly where `chunks` do. */
 const chunked = (chunks: ReadonlyArray<Uint8Array>): Response =>
   new Response(
     new ReadableStream<Uint8Array>({
@@ -1598,7 +1600,6 @@ describe("Tern mark output", () => {
 
 describe("main watch against a running Draugh", () => {
   it("follows the SSE stream as NDJSON from --since, across chunk boundaries, with the bearer token", async () => {
-    // The first chunk ends right after a data line; a later one ends in the middle of the two-byte "é".
     const head = utf8(`data: ${eventJson(3, "card.placed")}\n`);
     const rest = utf8(
       `\n: connected\n:note ${eventJson(99, "card.deleted")}\n\n${sseEvent(4, "card.written", { at: "café" })}data: not json\n\n${sseEvent(5, "mark.created", { markId: "m2" })}`,
@@ -1731,7 +1732,6 @@ describe("main channel", () => {
     for (const close of closers.splice(0)) await close();
   });
 
-  /** Runs `draugh channel` against a live Draugh, sends `requests`, and collects `expected` output lines. */
   const runChannel = async (
     argv: ReadonlyArray<string>,
     env: Record<string, string>,

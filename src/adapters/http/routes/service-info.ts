@@ -19,17 +19,12 @@ const KITS_JSON_BUF = Buffer.from(JSON.stringify(kitSummaries()), "utf8");
 const health = async ({ res, handlers, gate }: RequestCtx): Promise<void> =>
   sendJson(res, 200, { ...(await handlers.health()), heldConnections: gate.count() });
 
-/**
- * Origin the client reached Draugh at: validated `Host`, plus `X-Forwarded-Proto` / `X-Forwarded-Host` only when
- * `trustProxy` is explicitly enabled. Rejects malformed hosts so crafted headers cannot inject paths or markup.
- */
 const requestOrigin = (req: IncomingMessage, trustProxy = false): string => {
   const forwarded = trustProxy ? validatedHost(req.headers["x-forwarded-host"]) : null;
   const host = forwarded ?? validatedHost(req.headers.host);
   return host === null ? DEFAULT_DRAUGH_ORIGIN : `${requestScheme(req, trustProxy)}://${host}`;
 };
 
-/** Agent docs are written against `DEFAULT_DRAUGH_ORIGIN`; serve them with the origin this request used. */
 const agentDoc =
   (contentType: string, text: string) =>
   async ({ req, res, opts }: RequestCtx): Promise<void> =>

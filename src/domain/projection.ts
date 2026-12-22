@@ -2,7 +2,6 @@ import type { TraceStep } from "./trace.ts";
 import type { BoardListView, CardDetailView, MarkSummaryView } from "./views.ts";
 import type { FeedItem, WorkspaceView } from "./workspace.ts";
 
-/** Allowed `?fields=` keys per read endpoint, compile-time checked against the wire views. */
 export const BOARD_FIELDS: ReadonlySet<string> = new Set([
   ...([
     "head",
@@ -94,14 +93,12 @@ type FieldMaskResult =
   | { readonly ok: true; readonly fields: ReadonlyArray<string> }
   | { readonly ok: false; readonly message: string };
 
-/** Splits a comma-separated query value into trimmed non-empty tokens. */
 export const splitCsv = (raw: string): Array<string> =>
   raw
     .split(",")
     .map((part) => part.trim())
     .filter((part) => part !== "");
 
-/** Parses comma-separated `?fields=` names and rejects empty or unknown field names. */
 export const parseFieldMask = (raw: string, allowed: ReadonlySet<string>): FieldMaskResult => {
   const parts = splitCsv(raw);
   if (parts.length === 0) return { ok: false, message: "fields must list at least one field name" };
@@ -113,7 +110,6 @@ export const parseFieldMask = (raw: string, allowed: ReadonlySet<string>): Field
   return { ok: true, fields: unique };
 };
 
-/** Projects own defined properties of an object onto `fields`, preserving requested field order. */
 export const pickEntries = (entries: ReadonlyArray<readonly [string, unknown]>, fields: ReadonlyArray<string>) => {
   const map = new Map(entries);
   return Object.fromEntries(

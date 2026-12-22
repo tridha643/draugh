@@ -15,13 +15,13 @@ import {
   type StoredCard,
 } from "./records.ts";
 
-// Bound parameters per statement even on large restores and canvas edits.
+// why: Postgres accepts at most 65,535 bound parameters per statement.
 export function* rowBatches<T>(rows: readonly T[]) {
   const size = 1000;
   for (let i = 0; i < rows.length; i += size) yield rows.slice(i, i + size);
 }
 
-// These keys accept arbitrary JSON strings, including NUL, which Postgres text cannot store.
+// why: these keys may hold NUL, which Postgres text cannot store.
 export const textKey = (value: string) => JSON.stringify(value).slice(1, -1);
 
 const insertBatched = async (tx: Sql, table: string, rows: ReadonlyArray<Record<string, string | number | null>>) => {
@@ -44,7 +44,6 @@ const markRowOf = (key: string, mark: MarkRecord) => {
   };
 };
 
-/** Replaces all six normalized per-record tables for `key` with the contents of `board`. */
 export const writeBoardRecords = async (tx: Sql, key: string, board: BoardFile) => {
   await tx`delete from draugh_cards where board=${key}`;
   await tx`delete from draugh_edges where board=${key}`;
@@ -97,7 +96,6 @@ export const writeBoardRecords = async (tx: Sql, key: string, board: BoardFile) 
   }
 };
 
-/** Populates `draugh_idempotency` from a legacy `IdempotencyFile`, preserving insertion order and cap. */
 export const writeIdempotencyEntries = async (tx: Sql, key: string, retries: IdempotencyFile) => {
   const entries = Object.entries(retries).slice(-MAX_IDEMPOTENCY_ENTRIES);
   const rows = entries.flatMap(([slot, entry]) => {
@@ -139,10 +137,6 @@ const assembleBoardStateSql = (db: Sql) => db`
   '],"agentPrimitives":[', coalesce((select string_agg(data, ',' order by ord) from draugh_agent_primitives where board = b.board), ''),
   ']}')`;
 
-/**
- * Reads the entire board state in one MVCC snapshot (lock-free outside a transaction).
- * When `unchanged` is provided and both `seq` and `head` match, returns `null` without scanning child tables.
- */
 export const readBoardAtomic = async (
   db: Sql,
   key: string,
@@ -183,7 +177,6 @@ export const saveRevision = async (
   { sha, author, message, at, card }: Revision,
   data: { readonly state: BoardFile | "current" } | { readonly delta: HistoryDelta },
 ) => {
-  // Assemble periodic keyframes in SQL. Imports and restores already have the complete Board.
   const state =
     "delta" in data
       ? null
@@ -201,7 +194,6 @@ export const readCardRow = async (db: Sql, key: string, id: CardId): Promise<Sto
   return row ? decodeStoredCard(row.data) : null;
 };
 
-/** Single lock-free lookup that still verifies the board exists. */
 export const readCardChecked = async (db: Sql, key: string, id: CardId): Promise<StoredCard | null> => {
   const [row] = await db<{ board: string; data: string | null }[]>`
     select b.board, c.data
@@ -212,7 +204,6 @@ export const readCardChecked = async (db: Sql, key: string, id: CardId): Promise
   return row.data === null ? null : decodeStoredCard(row.data);
 };
 
-/** Single lock-free lookup that still verifies the board exists. */
 export const readMarkChecked = async (db: Sql, key: string, id: MarkId): Promise<MarkRecord | null> => {
   const [row] = await db<{ board: string; data: string | null }[]>`
     select b.board, m.data
@@ -265,7 +256,6 @@ export const readEdgeRows = async (tx: Sql, key: string): Promise<ReadonlyArray<
   return rows.map((r) => ({ ord: r.ord, edge: decodeEdge(r.data) }));
 };
 
-// Edge and canvas queries return rows in ascending ordinal order.
 export const lastOrdinal = (rows: readonly { readonly ord: number }[]) => rows.at(-1)?.ord ?? -1;
 
 const edgeKeyOf = (from: string, to: string) => `${from}\u0000${to}`;
@@ -276,7 +266,6 @@ const dedupeEdges = (edges: ReadonlyArray<Edge>): ReadonlyArray<Edge> => {
   return [...seen.values()];
 };
 
-/** Applies `replaceIncomingEdges` in `draugh_edges` and returns targets of any removed edges. */
 export const replaceIncomingEdgeRows = async (
   tx: Sql,
   key: string,
@@ -400,7 +389,6 @@ export const stampSubmittedMarks = async (tx: Sql, key: string, ids: ReadonlyArr
   }
 };
 
-/** Frees marks pinned to any of `targets` in place (preserving `ord`) and returns the freed records. */
 export const detachMarkTargets = async (
   tx: Sql,
   key: string,

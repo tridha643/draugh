@@ -1,11 +1,4 @@
-/**
- * Models the shared grant policy and the two stores. A tab can hold a stale version while a different
- * tab issues, revokes or approves a device. Two distinct token generations per identity cover creation,
- * replacement and recreation. A token number represents the secret and its version, never its value.
- * One request at a time stands for a device code or an OAuth approval. Approving it only permits a collection.
- * The client may never collect it, or may collect it after another tab changed the grant.
- * The server checks each request independently. HTTPS, hashing and storage internals are outside this model.
- */
+// why: a token number stands for a secret and its version, never its value. Not checked: HTTPS, hashing and storage internals.
 import { callerIdentity, directGrant, hasScope, reviewedGrant } from "../src/adapters/auth/grant.ts";
 import { grantScopes } from "../src/domain/permissions.ts";
 import type { InstanceId } from "../src/domain/board.ts";
@@ -23,14 +16,12 @@ let leakedScope = false;
 let staleAccepted = false;
 let wrongIdentity = false;
 let ticket: "pending" | "approved" | "claimed" | "denied" | "expired" = "pending";
-// The grant the owner saw when approving, and who holds the token for each grant.
 let seen: Version = 0;
 let held: Record<Agent, Version> = { "grok@review": 0, "grok@author": 0 };
 let deliveries = 0;
 
 const version = (n: Version) => (n === 0 ? undefined : n === 1 ? "one" : "two");
 
-// Any grant change for an identity closes its open request.
 const retire = (id: Agent) => {
   if (id === "grok@review" && (ticket === "pending" || ticket === "approved")) ticket = "denied";
 };
@@ -42,7 +33,6 @@ const save = (id: Agent, write: boolean, edit: boolean, remote: boolean) => {
   grants[id] = { version: next, write, edit, remote };
 };
 
-/** Each reviewed version represents a request that may have waited for the transaction. */
 export const issue = (id: Agent, reviewed: Version, write: boolean, edit: boolean, remote: boolean) => {
   if (issued[id] === 2 || reviewed > issued[id]) return;
   const before = grants[id].version;
@@ -98,7 +88,6 @@ export const approveDevice = () => {
   approved();
 };
 
-/** OAuth skips the pending queue. A tab that missed a change cannot replace the newer grant. */
 export const approveOAuth = (reviewed: Version) => {
   if (reviewed > issued["grok@review"]) return;
   const before = grants["grok@review"].version;
@@ -132,7 +121,6 @@ export const revoke = (id: Agent) => {
   retire(id);
 };
 
-// Trace metadata can name another bot. The authenticated grant is authoritative.
 export const identify = (id: Agent, reported: Agent) => {
   const grant = grants[id];
   if (grant.version === 0) return;
@@ -159,7 +147,6 @@ export const onlyCurrentTokensWork = () =>
   (grants["grok@review"].version === 0 || grants["grok@review"].version === issued["grok@review"]) &&
   (grants["grok@author"].version === 0 || grants["grok@author"].version === issued["grok@author"]);
 export const approvalIsCollectedOnce = () => deliveries <= 1 && (ticket !== "approved" || deliveries === 0);
-/** An abandoned approval leaves nothing to revoke, and never blocks its name. */
 export const everyGrantHasAHolder = () =>
   (grants["grok@review"].version === 0 || grants["grok@review"].version === held["grok@review"]) &&
   (grants["grok@author"].version === 0 || grants["grok@author"].version === held["grok@author"]);

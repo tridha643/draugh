@@ -49,7 +49,6 @@ const makeAsset = (
 
 const BOOT_EXPR = 'JSON.parse(document.getElementById("desk-boot").textContent)';
 
-/** Builds immutable content-hashed `/s/_assets/*` bundles directly from the canonical inline templates. */
 export const createSandboxAssetCatalog = (
   bridgeTemplate: string,
   paletteSwitchTemplate: string,

@@ -1,11 +1,4 @@
-/**
- * Models `draugh projections --watch` refreshing one Card while a human applies new control values: `projections`,
- * `run` and `markStale` in `scripts/projections-runner.mjs`, and `publish` in `scripts/projections-card.mjs`. `publish`
- * reads the Card, then writes it with `If-Match`, so it is two steps and the human can save in between. The human's
- * Apply (`applyCardProps` in `web/src/engine/server-sync/deskClient.ts`) is also a guarded write, so it is one step here.
- *
- * Left out: the comparison itself, generations and cancelled jobs, a second watcher, and a Board that is down.
- */
+// why: `publish` reads the Card and then writes it with `If-Match`, so the human can save in between. Not checked: the comparison, generations, cancelled jobs, a second watcher and a Board that is down.
 let version = 0;
 let cardValues = 0;
 let appliedValues = 0;
@@ -27,7 +20,6 @@ export const startRefresh = () => {
   watcher = "refreshing";
 };
 
-/** The repository changes mid-comparison, extraction fails, or the runner exits. */
 export const comparisonFails = () => {
   if (watcher !== "refreshing" || read !== null || runnerFailures === 2) return;
   runnerFailures += 1;
@@ -47,7 +39,6 @@ export const writeCard = () => {
   read = null;
   const stale = watcher === "marking stale";
   if (before.version !== version) {
-    // 409. `run` then marks the Card stale, and `markStale` leaves it for the next refresh.
     watcher = stale ? "waiting" : "marking stale";
     return;
   }

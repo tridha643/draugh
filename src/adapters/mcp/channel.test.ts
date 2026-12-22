@@ -38,7 +38,6 @@ const options = (baseUrl: string, overrides: Partial<ChannelOptions> = {}): Chan
   ...overrides,
 });
 
-/** Runs a channel and yields each line it writes, parsed. */
 const openChannel = (baseUrl: string, overrides: Partial<ChannelOptions> = {}): Channel => {
   const input = new PassThrough();
   const output = new PassThrough();
@@ -66,7 +65,7 @@ const openChannel = (baseUrl: string, overrides: Partial<ChannelOptions> = {}): 
   return { next, stop, input };
 };
 
-/** A JSON request; retried once because a dropped keep-alive socket fails the first write after the server resets. */
+// why: after the server resets, a dropped keep-alive socket fails the first write.
 const post = async (
   base: string,
   path: string,
@@ -197,7 +196,6 @@ describe("adapters/mcp/channel runChannel", () => {
     await post(base, "/v1/cards/hero/frame", { x: 40 }, "PATCH");
     const loose = await (await post(base, "/v1/marks", markBody("canvas note", null))).json();
 
-    // Drafting and editing stay silent; submitting sends one batched notification.
     await post(base, "/v1/feedback/submit", { message: "first pass" });
     const notice = await channel.next();
     expect(notice).toEqual({
@@ -223,7 +221,6 @@ describe("adapters/mcp/channel runChannel", () => {
       },
     });
 
-    // Message-only submit with zero marks also lands cleanly without mark lookups.
     await post(base, "/v1/feedback/submit", { message: "ping" });
     const msgOnly = await channel.next();
     expect(msgOnly.params?.meta).toEqual({
@@ -311,7 +308,7 @@ describe("adapters/mcp/channel runChannel", () => {
     const channel = openChannel(desk.base, { boardId: null, boardRefreshMs: 5 });
     await desk.seen("side@5");
     boards = ["main"];
-    // A pass that listed the old boards may still be running, so wait for two more.
+    // why: a pass that listed the old boards may still be running, so wait for two more.
     await desk.seen("main@5");
     await desk.seen("main@5");
     boards = ["main", "side"];
@@ -359,7 +356,6 @@ describe("adapters/mcp/channel runChannel", () => {
     const desk = await reviewDesk({});
     const channel = openChannel(desk.base, { boardRefreshMs: 3_600_000, reconnectMs: 50 });
     await desk.seen("main@1");
-    // The stream ends after each ignored signal, so the next poll must come from the new stream.
     for (const ignored of [{ authorKind: "agent" }, { marksOnly: false }, { type: "card.written" }] as const) {
       desk.lastSignal(signal(ignored));
       await desk.seen("main@1");
@@ -540,7 +536,6 @@ describe("adapters/mcp/channel runChannel", () => {
     );
     await channel.stop();
 
-    // Oversized SSE chunk without frame delimiter triggers reconnect instead of unbounded memory growth.
     let connections = 0;
     const oversized = await reviewDesk({
       poll: () => ({ events: connections < 2 ? [] : [review(1, { message: "recovered" })], cursor: "1" }),
@@ -556,7 +551,6 @@ describe("adapters/mcp/channel runChannel", () => {
   });
 });
 
-/** A throwaway HTTP server answering every request with `handle`. */
 const scripted = async (handle: (req: IncomingMessage, res: ServerResponse) => void): Promise<string> => {
   const server = createServer(handle);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -588,7 +582,6 @@ interface ReviewDesk {
   readonly board?: (res: ServerResponse) => void;
 }
 
-/** A scripted Draugh whose `requests` names each poll `<board>@<cursor>`; a `null` answer is a 503. */
 const reviewDesk = async (desk: ReviewDesk) => {
   const requests: string[] = [];
   const arrivals = new EventEmitter();
@@ -625,10 +618,8 @@ const reviewDesk = async (desk: ReviewDesk) => {
   return {
     base,
     requests,
-    /** The next poll with this name. */
     seen: (request: string) => once(arrivals, request, { signal: AbortSignal.timeout(1_000) }),
     stream: (frame: string) => streams.at(-1)?.write(frame),
-    /** Sends one frame and ends the stream. */
     lastSignal: (frame: string) => streams.at(-1)?.end(frame),
   };
 };

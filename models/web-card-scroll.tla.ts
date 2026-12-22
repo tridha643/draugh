@@ -1,8 +1,4 @@
-/**
- * One live iframe in ArtifactCard. A second write can replace a loading document after its bridge
- * reports zero. Preview changes cancel the pending restore. A load and its scroll reply are one
- * step here. The two offsets stand for the top and a point that fits in every revision.
- */
+// why: a load and its scroll reply are one step here. The two offsets stand for the top and a point that fits in every revision.
 let preview = false;
 let loading = true;
 let top = 0;

@@ -5,18 +5,14 @@ import type { CreateBoardRequest } from "../../domain/workspace.ts";
 import { CliAck, CliAsset, CliBoard, CliCard, CliMarkPage, CliRecord, type BoardClient } from "../../ports/client.ts";
 
 export interface HttpClientOptions {
-  /** A running Draugh's origin, e.g. `http://127.0.0.1:4242`. */
   readonly url: string;
-  /** Agent bearer token from Account or MCP enrollment; without one, loopback and tailnet callers act as the human. */
   readonly token: string | null;
-  /** Sent as `X-Desk-Board`; `null` means board `main`. */
   readonly board: string | null;
   readonly fetchImpl: typeof fetch;
 }
 
 const ErrorEnvelope = Schema.Struct({ error: Schema.Struct({ code: Schema.String, message: Schema.String }) });
 
-/** `code: message` from a Draugh error envelope, else the bare HTTP status. */
 export const failureMessage = (status: number, payload: unknown): string =>
   Option.match(Schema.decodeUnknownOption(ErrorEnvelope)(payload), {
     onNone: () => `HTTP ${status}`,
@@ -47,7 +43,6 @@ const jsonBody = (method: string, body: unknown): RequestInit => ({
 
 type Send = (path: string, init?: RequestInit) => Promise<Response>;
 
-/** Bearer token and board header on every request to `opts.url`. */
 const makeSend = (opts: HttpClientOptions): Send => {
   const base = opts.url.replace(/\/+$/, "");
   const auth = {
@@ -62,7 +57,7 @@ const makeSend = (opts: HttpClientOptions): Send => {
     });
 };
 
-/** Concurrent bridges may already have created this thread's board. */
+// why: a 409 means a concurrent bridge already created this thread's board.
 export const ensureRemoteBoard = async (
   opts: HttpClientOptions,
   board: typeof CreateBoardRequest.Type,
@@ -74,14 +69,12 @@ export const ensureRemoteBoard = async (
 
 const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(DeskEvent));
 
-/** The event in one SSE frame's `data:` line; comments, heartbeats, and unparseable frames carry none. */
 const frameEvent = (frame: string): ReadonlyArray<DeskEvent> =>
   frame
     .split("\n")
     .filter((line) => line.startsWith("data: "))
     .flatMap((line) => Option.match(decodeEvent(line.slice(6)), { onNone: () => [], onSome: (e) => [e] }));
 
-/** Ends quietly once `signal` aborts, whether before the response arrives or mid-stream. */
 async function* sseEvents(response: Promise<Response>, signal: AbortSignal): AsyncGenerator<DeskEvent> {
   const decoder = new TextDecoder();
   let buffer = "";
@@ -99,7 +92,6 @@ async function* sseEvents(response: Promise<Response>, signal: AbortSignal): Asy
   }
 }
 
-/** A running Draugh's `/v1/*` API: board commands share its live event bus and feedback cursors. */
 export const httpBoardClient = (opts: HttpClientOptions): BoardClient => {
   const send = makeSend(opts);
   return {
@@ -130,10 +122,6 @@ export const httpBoardClient = (opts: HttpClientOptions): BoardClient => {
 
 const RpcId = Schema.fromJsonString(Schema.Struct({ id: Schema.Union([Schema.String, Schema.Number]) }));
 
-/**
- * Forwards one stdio JSON-RPC line to `<url>/mcp`, so a stdio MCP client shares the daemon's event bus.
- * Transport failures become JSON-RPC errors; notifications get no reply either way.
- */
 export const forwardMcpLine = (
   opts: HttpClientOptions,
 ): ((line: string, signal?: AbortSignal) => Promise<string | null>) => {

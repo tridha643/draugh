@@ -9,7 +9,6 @@ import { idempotencyFields, nonNegativeInt } from "../request-params.ts";
 import { NO_STORE_HEADERS, sendJson } from "../responses.ts";
 import { type AuthedRouteHandlers, jsonBodyRoute } from "../route-handlers.ts";
 
-/** The local T3 relay is the only writer. Never expose a thread id, binding, or delivery marker. */
 const relayStatus = ({ opts, boardId, handlers }: AuthedCtx, seq: number) => {
   if (opts.relayDir === undefined) return "saved";
   const generation = boardId === DEFAULT_BOARD_ID ? DEFAULT_BOARD_ID : (handlers.boardGeneration ?? null);

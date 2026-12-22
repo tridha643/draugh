@@ -4,7 +4,6 @@ import { MARK_TARGET_KINDS } from "./board-values.ts";
 import { MAX_SSE_FRAME_BYTES } from "./limits.ts";
 import { escapeHtml } from "./views.ts";
 
-/** Which public event a logged board event surfaces as; events missing here never leave the board. */
 const WEBHOOK_EVENT_BY_TYPE: ReadonlyMap<DeskEvent["type"], WebhookEvent> = new Map([
   ["review.submitted", "review.submitted"],
   ["mark.created", "mark.created"],
@@ -19,20 +18,14 @@ const WEBHOOK_EVENT_BY_TYPE: ReadonlyMap<DeskEvent["type"], WebhookEvent> = new 
   ["board.restored", "board.updated"],
 ]);
 
-/** A review covering several Cards has no single top-level cardId. */
 export const matchesEventCard = (event: DeskEvent, cardId: string | null | undefined): boolean =>
   cardId == null || event.cardId === cardId || event.marks?.some((mark) => mark.cardId === cardId) === true;
 
 export const webhookEventOf = (type: DeskEvent["type"]): WebhookEvent | null => WEBHOOK_EVENT_BY_TYPE.get(type) ?? null;
 
-/**
- * The public event a board event surfaces as on webhooks and `events/poll`, or `null` when it stays on the board.
- * Agents only create, edit, and resolve their own sticky notes, so every agent-authored `mark.*` event stays put.
- */
 export const publicEventOf = (event: Pick<DeskEvent, "type" | "authorKind">): WebhookEvent | null =>
   event.authorKind === "agent" && event.type.startsWith("mark.") ? null : webhookEventOf(event.type);
 
-/** SEP-3415 event names are the webhook event types under the `draugh.` namespace. */
 export const eventNameOf = (event: WebhookEvent): string => `draugh.${event}`;
 
 const EVENT_BY_NAME: ReadonlyMap<string, WebhookEvent> = new Map(
@@ -131,7 +124,6 @@ const PAYLOAD_SCHEMA = {
   },
 } as const;
 
-/** `events/list` entries: every event supports poll and webhook delivery and filters by board and card. */
 export const EVENT_CATALOG = WEBHOOK_EVENTS.map((event) => ({
   name: eventNameOf(event),
   description: DESCRIPTIONS[event],
@@ -148,7 +140,6 @@ const reviewSummary = (event: DeskEvent, boardId: string): string => {
   return `${event.instance} submitted ${what}${card} (board ${boardId})`;
 };
 
-/** One line for logs, routine triggers, and event payloads. */
 export const eventSummary = (event: DeskEvent, boardId: string): string => {
   if (event.type === "review.submitted") return reviewSummary(event, boardId);
   const mark = event.markId === null ? "" : ` mark ${event.markId}`;
@@ -172,7 +163,6 @@ export interface ReviewMarkDigest extends MarkDigest {
   readonly cardId: string | null;
 }
 
-/** The fields of a `MarkSummaryView` (or its wire JSON) that `markDigest` reads. */
 interface MarkFields {
   readonly text: string;
   readonly status: string;
@@ -188,7 +178,6 @@ interface MarkFields {
   };
 }
 
-/** The parts of a mark an agent needs to act on it without a follow-up fetch. */
 export const markDigest = (mark: MarkFields): MarkDigest => ({
   text: mark.text,
   status: mark.status,
@@ -235,7 +224,6 @@ export const eventData = (event: DeskEvent, boardId: string): EventData => ({
   summary: eventSummary(event, boardId),
 });
 
-/** SEP-3415 `EventOccurrence`; `eventId` is stable across poll and webhook delivery of the same board event. */
 export const occurrenceOf = (event: DeskEvent, name: WebhookEvent, data: EventData) => ({
   eventId: `${data.boardId}:${event.seq}`,
   name: eventNameOf(name),
@@ -243,7 +231,6 @@ export const occurrenceOf = (event: DeskEvent, name: WebhookEvent, data: EventDa
   data,
 });
 
-/** Grok Bot / Cursor routine trigger body. */
 export const routinePayloadOf = (event: DeskEvent, name: WebhookEvent, boardId: string) => ({
   event: name,
   boardId,
@@ -254,13 +241,12 @@ export const routinePayloadOf = (event: DeskEvent, name: WebhookEvent, boardId: 
   payload: event,
 });
 
-/** Only explicit human review handoffs wake a Claude Code channel; drafting/dragging marks stays silent. */
 export const isChannelEvent = (event: DeskEvent): boolean =>
   event.type === "review.submitted" && event.authorKind !== "agent";
 
 export interface ChannelNotice {
   readonly content: string;
-  /** Claude Code drops `meta` keys outside `/^[A-Za-z0-9_]+$/` and needs string values. */
+  // why: Claude Code drops `meta` keys outside `/^[A-Za-z0-9_]+$/`.
   readonly meta: Readonly<Record<string, string>>;
 }
 
@@ -279,10 +265,8 @@ interface ChannelInput {
   readonly current?: boolean;
 }
 
-/** Escapes XML-special characters (`&`, `<`, `>`, `"`, `'`) to prevent `<channel>` tag/attribute breakout. */
 export const escapeChannelXml = (value: string): string => escapeHtml(value);
 
-/** True when a card is no longer at the version a mark was drawn on; unknown versions never count. */
 export const changedSince = (drawnRev: number | undefined, cardRev: number | undefined): boolean =>
   drawnRev !== undefined && cardRev !== undefined && drawnRev !== cardRev;
 
@@ -306,14 +290,12 @@ const itemPlace = ({ cardId, cardTitle }: ChannelMarkItem): string => {
   return cardTitle === null ? `on card ${safeId}` : `on card "${escapeChannelXml(cardTitle)}" (${safeId})`;
 };
 
-/** One mark as a line of agent-facing text: where it is, its note, its target, and any newer card version. */
 export const formatMarkItem = (item: ChannelMarkItem): string => {
   const safeId = escapeChannelXml(item.id);
   if (item.mark === null) return `- ${safeId} (${itemPlace(item)}): could not read back; call list_marks.`;
   return `- ${safeId} (${itemPlace(item)}): ${JSON.stringify(escapeChannelXml(item.mark.text))} · ${targetLine(item.mark, item.cardRev)}`;
 };
 
-/** `notifications/claude/channel` params for one submitted human review batch, XML-escaped against tag breakout. */
 export const channelNotice = ({ event, boardId, marks, current }: ChannelInput): ChannelNotice => {
   const ids = event.markIds ?? marks.map((item) => item.id);
   const count = ids.length;
@@ -359,7 +341,6 @@ interface SseChunkSplit {
   readonly pending: string;
 }
 
-/** Splits an incoming SSE chunk against `pending`, rejecting any frame or unterminated buffer past `maxBytes`. */
 export const splitSseChunk = (
   pending: string,
   chunk: string,

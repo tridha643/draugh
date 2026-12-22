@@ -20,7 +20,6 @@ import {
   type CardRecord,
 } from "../../domain/board.ts";
 
-/** Number of commits between full board keyframes in `draugh_history`. */
 export const KEYFRAME_INTERVAL = 64;
 
 const StoredCard = Schema.Struct({
@@ -45,9 +44,7 @@ const BoardFile = Schema.Struct({
   cards: Schema.Array(StoredCard),
   edges: Schema.Array(Edge),
   marks: Schema.Array(MarkRecord),
-  /** Absent in boards written before `canvas_draw` existed. */
   agentPrimitives: Schema.optionalKey(Schema.Array(AgentPrimitive)),
-  /** Absent in boards written before human canvas shapes persisted. */
   canvasShapes: Schema.optionalKey(Schema.Array(CanvasShape)),
   canvasFrames: Schema.optionalKey(Schema.Array(CanvasFrame)),
 });
@@ -59,7 +56,6 @@ export const decodeMarkRecord = Schema.decodeUnknownSync(Schema.fromJsonString(M
 export const decodePalette = Schema.decodeUnknownSync(Palette);
 export const decodeBoardFile = Schema.decodeUnknownSync(Schema.fromJsonString(BoardFile));
 
-/** Replay record: the card as committed by `sha`; the body is addressed by its SHA-256 version. */
 const IdempotencyEntry = Schema.Struct({ fingerprint: Schema.String, sha: Schema.String, card: StoredCard });
 export type IdempotencyEntry = typeof IdempotencyEntry.Type;
 
@@ -205,7 +201,6 @@ const loadBodies = async (
   cards: ReadonlyArray<StoredCard>,
   previous?: Iterable<CardRecord>,
 ): Promise<Map<BaseVersion, string>> => {
-  // Bodies are immutable by hash. Always take metadata and ordering from the new snapshot.
   const bodies = new Map<BaseVersion, string>();
   for (const card of previous ?? []) bodies.set(card.baseVersion, card.content);
   const missing = new Set<BaseVersion>();

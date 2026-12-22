@@ -1,11 +1,4 @@
-/**
- * Models an agent following a card with `board_snapshot`'s `since` while others revise it and a human restores an
- * older snapshot (`sinceFilter` in `src/control/cards.ts`, `restoreBoard` in `src/adapters/kyber/store.ts`). Each
- * write is one transaction, and a snapshot is one query. A restore puts back the old card under the board's new
- * seq and the card's next revision number, unless the card hasn't changed since.
- *
- * Left out: deletes, which `since` never reports, and marks, which a restore puts back the same way.
- */
+// why: each write is one transaction and a snapshot is one query, so each is one step. Not checked: deletes, which `since` never reports, and marks.
 interface Card {
   content: number;
   seq: number;
@@ -16,7 +9,6 @@ const FIRST: Card = { content: 1, seq: 1, rev: 1 };
 
 let card: Card = FIRST;
 let seq = 1;
-/** Every snapshot in Activity, oldest first. */
 let history: Card[] = [FIRST];
 let labels: number[] = [1];
 let reader = { seq: 1, content: 1 };

@@ -1,11 +1,4 @@
-/**
- * Models listing the workspace while a board is being deleted (`src/control/workspace.ts`,
- * `src/adapters/kyber/workspace.ts`). `view` and `feed` copy the board list without the lock and read each
- * board later, so they are two steps. A delete removes the board from the list first, so a board that can't be read
- * is left out if the list no longer has it.
- *
- * Left out: projects, which drop their boards the same way, and other boards.
- */
+// why: `view` and `feed` copy the Board list without the lock and read each Board later, so they are two steps. Not checked: projects and other Boards.
 let isListed = true;
 let isViewing = false;
 let isDropped = false;

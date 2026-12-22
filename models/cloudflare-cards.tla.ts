@@ -1,12 +1,4 @@
-/**
- * Models two clients saving one Card on the Cloudflare host, plus a Board restore, a delete and a retried fork:
- * `putCard`, `restoreBoard`, `deleteCard` and `forkCard` in `scripts/cloudflare/board-storage.mjs`, and
- * `handleCardWrite` in `scripts/cloudflare/router.mjs`. `commitBoard` runs in `transactionSync`, so each save is one
- * step. A client reads the Card in an earlier request, so another save can land in between.
- *
- * The rules come from `docs/api-contract.md` (Preconditions) and `CONTEXT.md` (Card, Variant). Each save has its own
- * content number. Left out: frames, edges, kits, marks, and clients that send `baseVersion` in the body, which works.
- */
+// why: `commitBoard` runs in `transactionSync`, so a save is one step, but the client read the Card in an earlier request. Not checked: frames, edges, kits, marks and `baseVersion` in the body.
 type Client = "browser" | "agent";
 interface Card {
   rev: number;
@@ -15,14 +7,10 @@ interface Card {
 
 let card: Card | null = null;
 let saves = 0;
-/** `card_revisions`, keyed by `rev`: the content saved under each revision number. */
 let history: Record<1 | 2 | 3, number> = { 1: 0, 2: 0, 3: 0 };
-/** The Board snapshot taken by the first save. */
 let snapshot: Card | null = null;
-/** What each client last read, sent as `If-Match`, or `If-None-Match: *` when there was no Card. */
 let seen: Record<Client, number | null> = { browser: null, agent: null };
 let forkedFrom = 0;
-/** The content that the retried fork answered with. */
 let forkRetry: number | null = null;
 let lastSaver: Client = "agent";
 
@@ -52,13 +40,11 @@ export const deleteCard = () => {
   card = null;
 };
 
-/** The first fork succeeds, but its response is lost. */
 export const forkCard = () => {
   if (card === null || forkedFrom !== 0) return;
   forkedFrom = card.content;
 };
 
-/** The retry sends the same request with the same key, so it replays the saved result. */
 export const retryFork = () => {
   if (card === null || forkedFrom === 0 || forkRetry !== null) return;
   forkRetry = forkedFrom;

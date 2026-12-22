@@ -40,7 +40,6 @@ const harness = (cards: ReadonlyArray<CardRecord> = []) => {
   return { handlers, capture, bus };
 };
 
-/** Maps a rejected handler call to its wire status and envelope, as the HTTP adapter does. */
 const wireError = async (promise: Promise<unknown>) => {
   const error: DeskError = await promise.then(
     () => {

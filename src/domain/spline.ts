@@ -6,7 +6,6 @@ interface Line {
   readonly waypoints?: readonly { readonly x: number; readonly y: number }[];
 }
 
-/** Cubic tangents stay within each segment's bounds, so its knots determine the extents. */
 export function waypointBounds(line: Line) {
   const points = line.waypoints ?? [];
   const xs = points.map((p) => p.x);

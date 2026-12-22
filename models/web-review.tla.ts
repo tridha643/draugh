@@ -1,12 +1,4 @@
-/**
- * Models a human sending a review while an agent writes a card (`submitFeedback` and `onEvent` in
- * `web/src/useBoardState.ts`, `applyEvent` in `web/src/engine/server-sync/applyDeskEvent.ts`). The reply and the event stream use
- * separate connections, so the reply can land before older events. `applyEvent` skips any event at or below the
- * browser's `seq`, so only events and board reads raise it, never the reply. A board read is one step here, because
- * only a skipped event matters.
- *
- * Left out: note saves before the review, retries, and slow board reads (see `web-board-reads.tla.ts`).
- */
+// why: the reply and the event stream use separate connections, so the reply can land before older events. Not checked: note saves before the review, retries and slow Board reads.
 let serverSeq = 1;
 let agentWrote = false;
 let events: number[] = [];

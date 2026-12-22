@@ -611,7 +611,6 @@ describe("domain/board", () => {
         message: "lineage edges must form a tree: adding c -> a creates a cycle",
         issue: { path: "to", message: "backlink or cycle detected: a is already an ancestor of c" },
       });
-      // Legacy board with an existing cycle + multi-parent terminates cleanly and detects cycles through secondary parents.
       expect(
         validateTreeEdgeAdditions(
           [

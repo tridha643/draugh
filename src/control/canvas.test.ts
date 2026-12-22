@@ -208,11 +208,9 @@ describe("control/canvas connectCards", () => {
       message: "lineage edges must form a tree: adding b -> a creates a cycle",
       issues: [{ path: "to", message: "backlink or cycle detected: a is already an ancestor of b" }],
     });
-    // Disconnecting an absent reverse edge never triggers cycle validation.
     expect(await run(connectCards({ from: cid("b"), to: cid("a"), action: "disconnect" }, agentCaller))).toMatchObject({
       edges: [{ from: "a", to: "b" }],
     });
-    // Disconnecting a -> b succeeds, then reversing b -> a becomes a valid tree.
     await run(connectCards({ from: cid("a"), to: cid("b"), action: "disconnect" }, agentCaller));
     expect(await run(connectCards({ from: cid("b"), to: cid("a") }, agentCaller))).toMatchObject({
       edges: [{ from: "b", to: "a" }],

@@ -80,7 +80,6 @@ interface HarnessOptions extends Partial<
   >
 > {
   readonly authOptions?: AuthStoreOptions;
-  /** Real files under this directory; an in-memory asset store when omitted. */
   readonly assetsDir?: string;
   readonly assetBudgetBytes?: number;
   readonly cards?: ReadonlyArray<CardRecord>;
@@ -163,7 +162,6 @@ const call = (base: string, path: string, init: CallInit = {}): Promise<Response
 
 const body = async (res: Response): Promise<unknown> => res.json();
 
-/** Typed view of a JSON response for property reads in assertions. */
 const bodyAs = async <T>(res: Response): Promise<T> => (await res.json()) as T;
 
 interface ErrorBody {
@@ -214,7 +212,6 @@ const enrollAgent = async (base: string, scopes: ReadonlyArray<Scope>, name = "c
   return claimed.token;
 };
 
-/** Legacy service grants can carry specialized scopes that aren't offered by MCP enrollment. */
 const serviceGrant = async (
   auth: Awaited<ReturnType<typeof harness>>["auth"],
   scopes: ReadonlyArray<Scope>,
@@ -227,7 +224,6 @@ const serviceGrant = async (
   return claimed.token;
 };
 
-/** Sends raw request bytes over an in-memory socket that reports `remoteAddress`. */
 const rawBytes = async (server: Server, remoteAddress: string | undefined, request: string): Promise<string> => {
   const [socket, client] = duplexPair();
   Object.defineProperty(socket, "remoteAddress", { value: remoteAddress });
@@ -239,7 +235,6 @@ const rawBytes = async (server: Server, remoteAddress: string | undefined, reque
   return raw;
 };
 
-/** Raw request with any method and headers over an in-memory socket that reports `remoteAddress`. */
 const rawRequest = (
   server: Server,
   remoteAddress: string,
@@ -260,7 +255,6 @@ const rawRequest = (
 const rawFrom = (server: Server, remoteAddress: string, path: string): Promise<string> =>
   rawBytes(server, remoteAddress, `GET ${path} HTTP/1.1\r\nHost: desk\r\nConnection: close\r\n\r\n`);
 
-/** A loopback `GET` with exactly these header lines, so tests control `Host` and proxy headers. */
 const rawGet = (server: Server, path: string, headers: ReadonlyArray<string>): Promise<string> =>
   rawBytes(server, "127.0.0.1", [`GET ${path} HTTP/1.0`, ...headers, "", ""].join("\r\n"));
 
@@ -1874,7 +1868,7 @@ describe("adapters/http/server edge bounds", () => {
   it("caps held SSE streams and enrollment long-polls at MAX_HOLD_CONNECTIONS with 503 + Retry-After", async () => {
     const { base, desk } = await harness();
     const controllers = Array.from({ length: MAX_HOLD_CONNECTIONS }, () => new AbortController());
-    // Held in scope: undici cancels an unreferenced streaming Response when it is garbage collected.
+    // why: undici cancels a streaming Response once it is garbage collected, so hold on to them.
     const streams = await Promise.all(controllers.map((c) => call(base, "/v1/stream", { signal: c.signal })));
     expect(streams.every((res) => res.status === 200)).toBe(true);
     expect(desk.getHeldConnections()).toBe(MAX_HOLD_CONNECTIONS);
@@ -2566,7 +2560,6 @@ describe("adapters/http/server assets and static UI", () => {
     expect(br.headers["vary"]).toBe("Accept-Encoding");
     expect(br.body.byteLength).toBeLessThan(Buffer.byteLength(js));
     expect(brotliDecompressSync(br.body).toString("utf8")).toBe(js);
-    // Repeat request serves the cached brotli bytes identically.
     const brAgain = await rawGet("/u/tri/assets/bundle-12345678.js", { "accept-encoding": "br" });
     expect(brAgain.body.equals(br.body)).toBe(true);
     const gz = await rawGet("/u/tri/assets/bundle-12345678.js", { "accept-encoding": "gzip" });
@@ -2585,11 +2578,9 @@ describe("adapters/http/server assets and static UI", () => {
     expect(notMod.status).toBe(304);
     expect(notMod.headers["content-encoding"]).toBeUndefined();
     expect(notMod.headers["vary"]).toBe("Accept-Encoding");
-    // Base-path rewritten index.html is also compressed cleanly.
     const indexBr = await rawGet("/u/tri/", { "accept-encoding": "br" });
     expect(indexBr.headers["content-encoding"]).toBe("br");
     expect(brotliDecompressSync(indexBr.body).toString("utf8")).toContain('window.__DRAUGH_BASE_PATH__="/u/tri";');
-    // Binary images stay uncompressed without Vary.
     const img = await rawGet("/u/tri/assets/logo.png", { "accept-encoding": "br, gzip" });
     expect(img.headers["content-encoding"]).toBeUndefined();
     expect(img.headers["vary"]).toBeUndefined();
@@ -2841,24 +2832,20 @@ describe("adapters/http/server workspace and boards", () => {
       const res = await call(base, path);
       return [res.status, res.headers.get("x-desk-cache"), await res.text()] as const;
     };
-    // Empty board (head === null): miss then hit.
     const [, emptyFirst, emptyBody] = await fetchHistory("/v1/board/history");
     expect([emptyFirst, JSON.parse(emptyBody)]).toEqual(["miss", { snapshots: [] }]);
     expect(await fetchHistory("/v1/board/history")).toEqual([200, "hit", emptyBody]);
-    // Writing a card advances head and invalidates the cache.
     expect((await putMd(base, "/v1/cards/home")).status).toBe(200);
     expect((await putMd(base, "/v1/cards/plan?board=retry-flow")).status).toBe(200);
     const [, mainMiss, mainBody] = await fetchHistory("/v1/board/history");
     expect(mainMiss).toBe("miss");
     expect(await fetchHistory("/v1/board/history")).toEqual([200, "hit", mainBody]);
-    // Different limit and different board get independent entries.
     const [, limMiss, limBody] = await fetchHistory("/v1/board/history?limit=1");
     expect(limMiss).toBe("miss");
     expect(await fetchHistory("/v1/board/history?limit=1")).toEqual([200, "hit", limBody]);
     const [, flowMiss, flowBody] = await fetchHistory("/v1/board/history?board=retry-flow");
     expect(flowMiss).toBe("miss");
     expect(await fetchHistory("/v1/board/history?board=retry-flow")).toEqual([200, "hit", flowBody]);
-    // Another commit on main misses main while retry-flow stays warm, and distinct limits stay separate.
     expect((await putMd(base, "/v1/cards/second")).status).toBe(200);
     const [, mainNext, mainNextBody] = await fetchHistory("/v1/board/history");
     expect(mainNext).toBe("miss");
@@ -2906,8 +2893,6 @@ describe("adapters/http/server workspace and boards", () => {
     expect(text).not.toContain("id: 0");
   });
 });
-
-// ── public read, ?key= cookies, auth hook, base path, permalinks ────────────
 
 const KEY_COOKIE_ATTRS = "Path=/; Max-Age=7776000; HttpOnly; SameSite=Lax";
 
@@ -2978,7 +2963,6 @@ describe("adapters/http/server ?key= cookie sessions", () => {
       headers: { "x-forwarded-proto": "https" },
     });
     expect(secure.headers.get("location")).toBe("/");
-    // Without trustProxy, spoofed X-Forwarded-Proto is ignored.
     expect(secure.headers.get("set-cookie")).toBe(`draugh_key=${token}; ${KEY_COOKIE_ATTRS}`);
 
     const proxied = await harness({ trustProxy: true });
@@ -3190,8 +3174,6 @@ describe("adapters/http/server /p/:id permalinks", () => {
   });
 });
 
-// ── WebSocket live transport ────────────────────────────────────────────────
-
 const WS_KEY = "dGhlIHNhbXBsZSBub25jZQ==";
 const WS_HEADERS: Readonly<Record<string, string>> = {
   upgrade: "websocket",
@@ -3200,7 +3182,6 @@ const WS_HEADERS: Readonly<Record<string, string>> = {
   "sec-websocket-version": "13",
 };
 
-/** Opens a raw upgrade over an in-memory socket; reads until `done` says enough or the server hangs up. */
 const rawUpgrade = async (
   server: Server,
   path: string,
@@ -3527,7 +3508,6 @@ describe("adapters/http/server security hardening", () => {
     expect(rt).not.toBeNull();
     expect(codec.verify(rt!, { boardId: "main" as never, cardId: "hero" as never, rev: null })).toBe(true);
 
-    // Cached board snapshot stays hot before ttlMs / 2, then refreshes at and past ttlMs / 2.
     nowMs = 10_499;
     expect((await call(base, "/v1/board")).headers.get("x-desk-cache")).toBe("hit");
     nowMs = 10_500;
@@ -3556,7 +3536,6 @@ describe("adapters/http/server security hardening", () => {
     const pubFirst = await call(pub.base, "/v1/board");
     const pubBoard = await bodyAs<{ readonly cards: ReadonlyArray<{ readonly url: string }> }>(pubFirst);
     expect(pubBoard.cards[0]!.url).toBe(`${SANDBOX_ORIGIN}/s/hero`);
-    // Unsigned public board snapshots never expire by token TTL.
     nowMs += 10_000_000;
     expect((await call(pub.base, "/v1/board")).headers.get("x-desk-cache")).toBe("hit");
   });
@@ -3600,7 +3579,6 @@ describe("adapters/http/server security hardening", () => {
     expect(authErr.status).toBe(404);
     expect(authErr.headers.get("cache-control")).toBe("no-store");
 
-    // Non-/auth errors do not force no-store.
     const apiErr = await call(base, "/v2/nope");
     expect(apiErr.status).toBe(404);
     expect(apiErr.headers.get("cache-control")).toBeNull();
@@ -3630,7 +3608,6 @@ describe("adapters/http/server security hardening", () => {
     const waiters = aborts.map((c) => mcpWait(60, c.signal).catch(() => null));
     await expect.poll(() => desk.getHeldConnections()).toBe(MAX_HOLD_CONNECTIONS);
 
-    // Even when HoldGate is full, timeoutSec: 0 succeeds without acquiring a slot.
     const instantFull = await bodyAs<{ readonly result: { readonly isError?: boolean } }>(await mcpWait(0));
     expect(instantFull.result.isError).toBeUndefined();
 
@@ -3696,7 +3673,6 @@ describe("adapters/http/server security hardening", () => {
 
     const { base } = await harness({ webDistDir: webDir, assetsDir });
 
-    // /a/:id returns ETag, private immutable Cache-Control, streams bytes, and answers 304 on weak/listed If-None-Match.
     const first = await call(base, "/a/shot.png");
     expect(first.status).toBe(200);
     expect(first.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
@@ -3712,7 +3688,6 @@ describe("adapters/http/server security hardening", () => {
     expect(notModAsset.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect(await notModAsset.text()).toBe("");
 
-    // /assets/* sets public immutable Cache-Control, handles weak comma-separated If-None-Match, and skips stat() on hits.
     const bundle = await call(base, "/assets/bundle-abc123.js");
     expect(bundle.status).toBe(200);
     expect(bundle.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
@@ -3725,13 +3700,11 @@ describe("adapters/http/server security hardening", () => {
     expect(notModBundle.status).toBe(304);
     expect(notModBundle.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 
-    // Removing the hashed asset on disk still serves the cached immutable entry without statting disk.
     rmSync(join(webDir, "assets", "bundle-abc123.js"));
     const cachedBundle = await call(base, "/assets/bundle-abc123.js");
     expect(cachedBundle.status).toBe(200);
     expect(await cachedBundle.text()).toContain("export const v = 1;");
 
-    // index.html is NOT immutable and does not set public immutable Cache-Control.
     const index = await call(base, "/");
     expect(index.headers.get("cache-control")).toBeNull();
     expect(await index.text()).toBe("<title>v1</title>");
@@ -3869,14 +3842,12 @@ describe("adapters/http/server security hardening", () => {
     await pumping;
     expect(returnCalls).toBe(1);
 
-    // Late event arriving after close is ignored and never calls return() a second time.
     resolvePending({ done: false, value: makeEvent(2) });
     await Promise.resolve();
     await Promise.resolve();
     expect(written).toEqual([1]);
     expect(returnCalls).toBe(1);
 
-    // A finite stream stops on { done: true } without invoking write(undefined).
     const finiteWritten: Array<unknown> = [];
     await pumpEvents({
       handlers: {
@@ -3958,7 +3929,6 @@ describe("adapters/http/server opt-in batch, projection, cursor pagination, and 
     const tooMany = Array.from({ length: 51 }, (_, i) => `c${i}`).join(",");
     expect((await call(base, `/v1/cards?ids=${tooMany}`)).status).toBe(400);
 
-    // Explicit ?format=json overrides Accept: application/x-ndjson.
     const forcedJson = await call(base, "/v1/cards?ids=alpha&format=json", {
       headers: { accept: "application/x-ndjson" },
     });
@@ -4013,7 +3983,6 @@ describe("adapters/http/server opt-in batch, projection, cursor pagination, and 
       },
     });
 
-    // Feed default omits nextCursor; ?cursor= enables keyset walking.
     const defaultFeed = await bodyAs<Record<string, unknown>>(await call(base, "/v1/feed?limit=2"));
     expect("nextCursor" in defaultFeed).toBe(false);
     const f1 = await bodyAs<{ items: Array<{ cardId: string }>; nextCursor: string | null }>(
@@ -4028,7 +3997,6 @@ describe("adapters/http/server opt-in batch, projection, cursor pagination, and 
     expect(f2.nextCursor).toBeNull();
     expect((await call(base, "/v1/feed?cursor=not-valid")).status).toBe(400);
 
-    // Marks keyset cursor + NDJSON via Accept header.
     const m1 = await bodyAs<{ items: Array<Record<string, unknown>>; nextCursor: string | null }>(
       await call(base, "/v1/marks?limit=2&cursor=&fields=text"),
     );
@@ -4061,7 +4029,6 @@ describe("adapters/http/server opt-in batch, projection, cursor pagination, and 
         .map((l) => JSON.parse(l)),
     ).toEqual([{ cardId: "c3" }, { cardId: "c2" }, { cardId: "c1" }]);
 
-    // Trace keyset cursor + NDJSON.
     const t1 = await bodyAs<{ steps: Array<{ title: string }>; nextCursor: string | null }>(
       await call(base, "/v1/trace?limit=2&cursor=&fields=title"),
     );
@@ -4087,7 +4054,6 @@ describe("adapters/http/server opt-in batch, projection, cursor pagination, and 
         .map((l) => JSON.parse(l)),
     ).toEqual([{ title: "t1" }, { title: "t2" }, { title: "t3" }]);
 
-    // Unsupported ?format= fails with 400.
     const badFmt = await call(base, "/v1/feed?format=xml");
     expect(badFmt.status).toBe(400);
     expect(await bodyAs<ErrorBody>(badFmt)).toMatchObject({
@@ -4097,7 +4063,6 @@ describe("adapters/http/server opt-in batch, projection, cursor pagination, and 
       },
     });
 
-    // Board & card history NDJSON + head-keyed cache invalidation on write.
     const put1 = await call(base, "/v1/cards/hist-card", {
       method: "PUT",
       headers: { "if-none-match": "*", "idempotency-key": "hc-1" },

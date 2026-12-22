@@ -1,18 +1,10 @@
-/**
- * Models webhook registrations in `src/adapters/events/bus.ts`: register, refresh by id, expire, delete and fan-out.
- * Each touches one in-memory map without yielding, so each is one step. `mine` and `theirs` are ids derived from the
- * caller, as `subscriptionIdOf` in `src/adapters/mcp/events.ts` does.
- *
- * Left out: the HTTP delivery, which is sent once and never retried, and registrations lost on restart, both documented.
- */
+// why: each call touches one in-memory map without yielding, so each is one step. `CAP` scales down `MAX_WEBHOOKS_PER_BOARD`. Not checked: the HTTP delivery and registrations lost on restart.
 type Id = "mine" | "theirs" | "third";
 
-/** `MAX_WEBHOOKS_PER_BOARD`, scaled down. */
 const CAP = 2;
 const LAST_TICK = 3;
 
 let now = 0;
-/** Expiry tick per registered hook, or `null` when the map has no such id. */
 let expiresAt: Record<Id, number | null> = { mine: null, theirs: null, third: null };
 let firedExpired = false;
 let refusedWithRoom = false;

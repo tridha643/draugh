@@ -33,7 +33,6 @@ const sandboxCardUrl = (
   return `${url}${query ? "&" : "?"}rt=${encodeURIComponent(token)}`;
 };
 
-/** Web UI shape: cards point at their `/s/:id` render URL (`apiUrl` keeps the API path) and `marks` mirrors `openMarks`. */
 const boardForWeb = (
   view: BoardListView,
   sandboxOrigin: string,
@@ -56,7 +55,6 @@ const webBoard = (view: BoardListView, opts: DeskHttpServerOptions, boardId: Boa
   return readonly ? { ...body, readonly: true } : body;
 };
 
-/** The store memoizes `view` per board state, so reference equality is exact invalidation until render tokens age. */
 const boardSnapshot = (
   { caches, opts, boardId }: AuthedCtx,
   view: BoardListView,
@@ -76,10 +74,8 @@ const boardSnapshot = (
   return [entry, "miss"];
 };
 
-/** `private`: the body depends on the caller's scopes; `no-cache`: revalidate with `If-None-Match` every load. */
 const BOARD_CACHE_CONTROL = "private, no-cache";
 
-/** Incremental reads still include the canvas. Compress large replies without retaining per-cursor bodies. */
 const sendPartialBoard = async ({ req, res }: AuthedCtx, payload: unknown) => {
   const body = Buffer.from(JSON.stringify(payload));
   const headers = { "Cache-Control": BOARD_CACHE_CONTROL, Vary: "Accept-Encoding" };

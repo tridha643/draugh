@@ -1,12 +1,4 @@
-/**
- * Models installing Draugh, interrupting it, replacing the install folder and starting Postgres: `install_draugh` in
- * `scripts/install.sh`, and `startKyber` in `scripts/kyber.mjs`. `data/kyber.url` lives in the install folder. The
- * container and its volume are shared by every folder on the machine, and the volume keeps the password it was set up
- * with. The user runs these commands one at a time, so each is one step.
- *
- * Left out: downloads, checksums, ports (read back from the container on every start), volumes from before the password
- * was kept there, and two installs at once, where `mkdir` lets only one through.
- */
+// why: the user runs these commands one at a time, so each is one step. Every install folder shares the container and its volume. Not checked: downloads, checksums, ports, volumes from before the password was kept there and two installs at once.
 type Password = 0 | 1 | 2 | 3;
 
 let installing = false;
@@ -15,7 +7,6 @@ let passwordFile: Password = 0;
 let volume: Password = 0;
 let passwordsMade: Password = 0;
 let container = false;
-/** `kyber.mjs` printed that Postgres is ready, for the current password file. */
 let saidReady = false;
 
 export const startInstall = () => {
@@ -30,14 +21,14 @@ export const finishInstall = () => {
   folder = "installed";
 };
 
-/** The signal traps exit, which runs the EXIT trap in every shell. */
+// why: the signal traps exit, which runs the EXIT trap in every shell.
 export const installIsInterrupted = () => {
   if (!installing) return;
   installing = false;
   folder = "missing";
 };
 
-/** Existing installations are never overwritten, so an upgrade starts by removing the folder. */
+// why: an install never overwrites another, so an upgrade starts by removing the folder.
 export const removeInstall = () => {
   if (folder !== "installed") return;
   folder = "missing";

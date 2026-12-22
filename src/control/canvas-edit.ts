@@ -12,7 +12,6 @@ import type { Point } from "../domain/geo.ts";
 import { freshId, shapeSeed } from "../domain/canvas.ts";
 import { BadRequestError, NotFoundError } from "../ports/errors.ts";
 
-/** Items in `current` order with same-id `items` swapped in place, then the new ids appended (last duplicate wins). */
 const upsertById = <T extends { readonly id: string }>(current: ReadonlyArray<T>, items: ReadonlyArray<T>): T[] => {
   const byId = new Map(items.map((item) => [item.id, item]));
   const existing = new Set(current.map((item) => item.id));
@@ -22,7 +21,6 @@ const upsertById = <T extends { readonly id: string }>(current: ReadonlyArray<T>
   ];
 };
 
-/** Each input with its own id, or the next free `<prefix><n>`; ids stay unique across the batch. */
 export const withIds = <T extends { readonly id?: string }>(
   inputs: ReadonlyArray<T>,
   current: ReadonlyArray<{ readonly id: string }>,
@@ -36,7 +34,6 @@ export const withIds = <T extends { readonly id?: string }>(
   });
 };
 
-/** Index only requested ids. Validate the whole batch before applying patches in request order. */
 const patchTargets = <P extends { readonly id: string }>(
   current: ReadonlyArray<{ readonly id: string }>,
   patches: ReadonlyArray<P>,
@@ -62,10 +59,6 @@ const without = <T extends { readonly id: string }>(current: ReadonlyArray<T>, i
   return current.filter((item) => !drop.has(item.id));
 };
 
-/**
- * `current` after a browser's upserts and deletes. With `order`, items follow it, and an item the browser does not
- * know stays right after the one it followed.
- */
 export const changeItems = <T extends { readonly id: string }>(
   current: ReadonlyArray<T>,
   upserts: ReadonlyArray<T>,
@@ -80,7 +73,6 @@ export const changeItems = <T extends { readonly id: string }>(
     .map(({ item }) => item);
 };
 
-/** Frames after the request's upserts (`fr-<n>` ids when absent), patches, and deletes. */
 export const editFrames = Effect.fn(function* (current: ReadonlyArray<CanvasFrame>, req: MutateCanvasRequest) {
   const inputs = withIds<CanvasFrameInput>(req.upsertFrames ?? [], current, "fr-");
   const upserted = upsertById(
@@ -138,7 +130,6 @@ const FAMILY_PATCH_KEYS = {
 
 const shift = (p: Point, dx: number, dy: number): Point => ({ x: p.x + dx, y: p.y + dy });
 
-/** The shape moved by `dx`, `dy` in world units. */
 export const translatedShape = (shape: CanvasShape, dx: number, dy: number): CanvasShape => {
   if (shape.kind === "stroke")
     return { ...shape, points: shape.points.map(([x, y, p]) => [x + dx, y + dy, p] as const) };
@@ -158,7 +149,6 @@ export const translatedShape = (shape: CanvasShape, dx: number, dy: number): Can
 const movesAny = (patch: ShapePatch, keys: ReadonlyArray<keyof ShapePatch>): boolean =>
   keys.some((key) => patch[key] !== undefined);
 
-/** A translated or re-placed endpoint comes loose from its port, unless the same patch re-binds it. */
 const detached = (patch: ShapePatch) => ({
   ...(movesAny(patch, ["dx", "dy", "x1", "y1"]) ? { startBinding: null } : {}),
   ...(movesAny(patch, ["dx", "dy", "x2", "y2"]) ? { endBinding: null } : {}),
@@ -167,7 +157,6 @@ const detached = (patch: ShapePatch) => ({
 const withoutNulls = (value: Readonly<Record<string, unknown>>) =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== null));
 
-/** The patch's fields over the moved shape; `null` drops the key. */
 const overlaid = (shape: CanvasShape, patch: ShapePatch, caller: Caller): Readonly<Record<string, unknown>> => {
   const { id: _id, dx = 0, dy = 0, ...fields } = patch;
   const color = caller.kind === "agent" && fields.color !== undefined ? { color: agentColorOf(fields.color) } : {};
@@ -175,7 +164,6 @@ const overlaid = (shape: CanvasShape, patch: ShapePatch, caller: Caller): Readon
   return withoutNulls({ ...translatedShape(shape, dx, dy), ...detached(patch), ...clearRuns, ...fields, ...color });
 };
 
-/** Every patch field is decoded with its shape field's own schema, so the merged shape always decodes. */
 const decodeShape = Schema.decodeUnknownSync(CanvasShape);
 
 const patchShape = (
@@ -195,13 +183,11 @@ const patchShape = (
   );
 };
 
-/** A shape input with its id and seed filled in; agent colors default to cobalt and never take the human's crimson. */
 const toShape = (input: CanvasShapeInput, id: string, caller: Caller): CanvasShape => {
   const seed = input.seed ?? shapeSeed(id);
   return caller.kind === "agent" ? { ...input, id, seed, color: agentColorOf(input.color) } : { ...input, id, seed };
 };
 
-/** Shapes after the request's upserts (`sh-<n>` ids when absent), patches, and deletes. */
 export const editShapes = Effect.fn(function* (
   current: ReadonlyArray<CanvasShape>,
   req: MutateCanvasRequest,

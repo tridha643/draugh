@@ -35,7 +35,6 @@ const requireCard = (board: BoardSummary, id: CardId): Effect.Effect<void, NotFo
     ? Effect.void
     : Effect.fail(new NotFoundError({ message: `card ${id} not found` }));
 
-/** Adds, restyles, or removes the `from -> to` tree lineage edge; both cards must exist and keep the board a forest. */
 export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest.Type, caller: Caller) {
   yield* requireScope(caller, "edit");
   if (req.from === req.to) {
@@ -57,7 +56,6 @@ export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest
   return view;
 });
 
-/** Commits `change` to the latest canvas and broadcasts it as `canvas.updated`. */
 export const commitCanvas = Effect.fn(function* <A extends CanvasEdit>(
   change: (latest: Scene) => Effect.Effect<A, BadRequestError | NotFoundError>,
   message: string,
@@ -78,7 +76,6 @@ const toPrimitive = (input: AgentPrimitiveInput, id: string, caller: Caller): Ag
   return { ...rest, id, color: agentColorOf(color), author: caller.instance };
 };
 
-/** Upserts by id; inputs without one get the next free `p<n>`. */
 const addPrimitives = (
   current: ReadonlyArray<AgentPrimitive>,
   inputs: ReadonlyArray<AgentPrimitiveInput>,
@@ -101,7 +98,6 @@ const clearPrimitives = (
 const nextPrimitives = (current: ReadonlyArray<AgentPrimitive>, req: typeof CanvasDrawRequest.Type, caller: Caller) =>
   req.action === "clear" ? clearPrimitives(current, req.ids) : addPrimitives(current, req.primitives ?? [], caller);
 
-/** Agent frames, shapes, arrows, and labels in cobalt. */
 export const drawCanvas = Effect.fn(function* (req: typeof CanvasDrawRequest.Type, caller: Caller) {
   yield* requireScope(caller, "edit");
   const { agentPrimitives: primitives, seq } = yield* commitCanvas(
@@ -123,7 +119,6 @@ const requireWithin = (count: number, max: number, noun: string): Effect.Effect<
         }),
       );
 
-/** The browser's changes on top of `latest`. An item whose parent frame someone deleted meanwhile is freed. */
 const applyChanges = Effect.fn(function* (latest: Scene, req: CanvasChanges) {
   const canvasFrames = changeItems(latest.canvasFrames, req.upsertFrames, req.deleteFrameIds, req.order);
   const kept = new Set(canvasFrames.map((f) => f.id));
@@ -139,7 +134,6 @@ const applyChanges = Effect.fn(function* (latest: Scene, req: CanvasChanges) {
   return edit;
 });
 
-/** Human-only: the web UI's pen, shapes, arrows, text, and grouping frames, committed and broadcast as `canvas.updated`. */
 export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.Type, caller: Caller) {
   yield* requireHuman(caller, "edit the human canvas");
   if ("upsertShapes" in req) {
@@ -158,7 +152,6 @@ export const setHumanCanvas = Effect.fn(function* (req: typeof SetCanvasRequest.
   return { seq };
 });
 
-/** `req` applied to `board`: frames, then shapes, then every bound arrow endpoint re-snapped to its target's port. */
 export const editCanvas = Effect.fn(function* (board: Scene, req: MutateCanvasRequest, caller: Caller) {
   const nextFrames = yield* editFrames(board.canvasFrames, req);
   const shapes = yield* editShapes(board.canvasShapes, req, caller);
@@ -179,7 +172,6 @@ const differences = <T extends { readonly id: string }>(before: readonly T[], af
   return { changed, deleted: [...prior.keys()] };
 };
 
-/** Compute the report under the same board lock as the edit. Only the full canvas goes to storage. */
 const canvasReport = (before: Scene, edit: Pick<Scene, "canvasShapes" | "canvasFrames">, req: MutateCanvasRequest) => {
   const { canvasShapes: ink, canvasFrames: frames } = edit;
   const shapes = differences(before.canvasShapes, ink);
@@ -196,7 +188,6 @@ const canvasReport = (before: Scene, edit: Pick<Scene, "canvasShapes" | "canvasF
   };
 };
 
-/** One atomic edit of the human canvas by any `edit` caller. */
 export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, caller: Caller) {
   yield* requireScope(caller, "edit");
   const { report, seq } = yield* commitCanvas(
@@ -209,7 +200,6 @@ export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, calle
   return view;
 });
 
-/** Scope the cached annotation view without changing its per-card cache or its feedback. */
 export const readAnnotations = Effect.fn(function* (query: typeof ReadAnnotationsQuery.Type, caller: Caller) {
   yield* requireScope(caller, "read");
   const store = yield* BoardStore;
@@ -224,7 +214,6 @@ export const readAnnotations = Effect.fn(function* (query: typeof ReadAnnotation
   return { ...view, shapes: page, frames, moreShapes: shapes.length - page.length };
 });
 
-/** Ephemeral camera hint: fanned out to live browsers, never logged or counted in `seq`. */
 export const focusViewport = Effect.fn(function* (req: typeof FocusViewportRequest.Type, caller: Caller) {
   yield* requireScope(caller, "read");
   const cardId = req.cardId ?? null;

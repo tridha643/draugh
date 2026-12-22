@@ -12,21 +12,16 @@ const MAX_TIMESTAMP_CHARS = 40;
 const capped = (max: number) => Schema.String.pipe(Schema.check(Schema.isMaxLength(max)));
 
 const TraceTitle = capped(MAX_TRACE_TITLE_CHARS);
-/** Transcript or session a step was synced from; a re-sync replaces that source's steps. */
 export const TraceSource = Schema.String.pipe(Schema.check(Schema.isLengthBetween(1, MAX_TRACE_SOURCE_CHARS)));
 
-/** One step of an agent trace: `title` is the one-line summary, `detail` the expandable body. */
 export const TraceStep = Schema.Struct({
   kind: Schema.Literals(TRACE_STEP_KINDS),
   title: TraceTitle,
   detail: Schema.optionalKey(capped(MAX_TRACE_DETAIL_CHARS)),
-  /** ISO 8601 time the step happened. */
   timestamp: Schema.optionalKey(capped(MAX_TIMESTAMP_CHARS)),
   status: Schema.optionalKey(Schema.Literals(TRACE_STEP_STATUSES)),
-  /** Tool name for `tool` steps, e.g. `Bash` or `mcp__draugh__write_card`. */
   tool: Schema.optionalKey(capped(MAX_TRACE_TOOL_CHARS)),
   durationMs: Schema.optionalKey(Schema.Finite.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)))),
-  /** Card the step created or updated; the Timeline links to it. */
   cardId: Schema.optionalKey(CardId),
   source: Schema.optionalKey(TraceSource),
 });
@@ -34,24 +29,18 @@ export type TraceStep = typeof TraceStep.Type;
 
 const TraceAssetUrl = Schema.String.pipe(Schema.check(Schema.isPattern(TRACE_ASSET_URL_RE)));
 
-/**
- * `trace` card content: inline `steps`, an `assetUrl` pointing at the full
- * JSON / JSONL trace, or both.
- */
 export const TraceDocument = Schema.Struct({
   title: Schema.optionalKey(TraceTitle),
   steps: Schema.optionalKey(Schema.Array(TraceStep)),
   assetUrl: Schema.optionalKey(TraceAssetUrl),
 });
 
-/** A `trace` card's content as read for rendering: absent or malformed fields are `null` or empty. */
 interface TraceContent {
   readonly title: string | null;
   readonly steps: ReadonlyArray<TraceStep>;
   readonly assetUrl: string | null;
 }
 
-/** `text` cut to `max` chars, ending in an ellipsis when it was longer. */
 export const clipText = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
@@ -63,7 +52,6 @@ const TEXT_CAPS = [
 
 const decodeStep = Schema.decodeUnknownOption(TraceStep);
 
-/** One step from untrusted JSON: over-long text is clipped, and anything else malformed drops the step. */
 export const coerceTraceStep = (raw: unknown): ReadonlyArray<TraceStep> => {
   if (!Predicate.isObject(raw)) return [];
   const clipped = TEXT_CAPS.flatMap(([key, cap]) => {
@@ -98,7 +86,6 @@ const documentOf = (raw: unknown): TraceContent =>
     }),
   });
 
-/** A step array, a lone step object, or a `TraceDocument`. */
 const fromJson = (raw: unknown): TraceContent => {
   const steps = [...stepsOf(raw), ...coerceTraceStep(raw)];
   return steps.length > 0 ? { ...EMPTY_TRACE, steps } : documentOf(raw);
@@ -107,10 +94,6 @@ const fromJson = (raw: unknown): TraceContent => {
 const lineStep = (line: string): ReadonlyArray<TraceStep> =>
   Option.match(decodeJson(line), { onNone: () => [], onSome: coerceTraceStep });
 
-/**
- * Reads a `trace` card body without ever failing: a `TraceDocument`, a bare JSON array of steps, or JSONL with
- * one step per line. Steps that do not fit `TraceStep` are dropped.
- */
 export const parseTraceContent = (content: string): TraceContent =>
   Option.match(decodeJson(content), {
     onNone: () => ({ ...EMPTY_TRACE, steps: content.split("\n").flatMap(lineStep) }),
@@ -119,24 +102,18 @@ export const parseTraceContent = (content: string): TraceContent =>
 
 const TraceLimit = Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: MAX_TRACE_STEPS })));
 
-/** `GET /v1/trace`: the newest `limit` steps of the board's agent trace (default 200); optional keyset `cursor`. */
 export const ReadTraceQuery = Schema.Struct({
   limit: Schema.optionalKey(TraceLimit),
   cursor: Schema.optionalKey(Schema.String),
 });
 export type ReadTraceQuery = typeof ReadTraceQuery.Type;
 
-/**
- * `POST /v1/trace`: appends `steps` to the board's agent trace. With `source`, the steps previously synced from
- * that source are replaced first, so re-syncing a growing transcript never duplicates.
- */
 export const SyncTraceRequest = Schema.Struct({
   steps: Schema.Array(TraceStep).pipe(Schema.check(Schema.isMaxLength(MAX_TRACE_STEPS))),
   source: Schema.optionalKey(TraceSource),
 });
 export type SyncTraceRequest = typeof SyncTraceRequest.Type;
 
-/** The board's trace after a sync: other sources' steps, then `req.steps` stamped with `req.source`, newest kept. */
 export const mergeTraceSteps = (prior: ReadonlyArray<TraceStep>, req: SyncTraceRequest): ReadonlyArray<TraceStep> => {
   const { source, steps } = req;
   if (source === undefined) return [...prior, ...steps].slice(-MAX_TRACE_STEPS);
@@ -146,7 +123,6 @@ export const mergeTraceSteps = (prior: ReadonlyArray<TraceStep>, req: SyncTraceR
 
 const DEFAULT_TRACE_LIMIT = 200;
 
-/** `GET /v1/trace` result: `steps` oldest first, `count` the board's total. */
 export interface TraceView {
   readonly steps: ReadonlyArray<TraceStep>;
   readonly count: number;
@@ -180,7 +156,6 @@ export const traceView = (steps: ReadonlyArray<TraceStep>, query: ReadTraceQuery
   return view;
 };
 
-/** `POST /v1/trace` result: steps accepted from this request and the board's new total. */
 export interface TraceSyncView {
   readonly added: number;
   readonly count: number;

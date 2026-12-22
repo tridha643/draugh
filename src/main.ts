@@ -114,8 +114,6 @@ Board commands (board, ls, marks, read, put, ack, watch, wait, upload) talk to a
 --url or DRAUGH_URL is set (with --token / DRAUGH_TOKEN, plus DRAUGH_EXE_DEV_TOKEN for an exe.dev VM),
 else open the board directly; --board / DRAUGH_BOARD picks the board (default main). T3 Code uses a board per thread unless you pick one.`;
 
-// ── argv ─────────────────────────────────────────────────────────────────────
-
 interface ParsedCli {
   readonly values: ReadonlyMap<string, string>;
   readonly booleans: ReadonlySet<string>;
@@ -140,7 +138,6 @@ const SHORT_FLAGS: ReadonlyMap<string, string> = new Map([["-m", "message"]]);
 const flagKey = (tok: string): string | null =>
   SHORT_FLAGS.get(tok) ?? (tok.startsWith("--") && tok.length > 2 ? tok.slice(2) : null);
 
-/** Boolean flags never take a value; every other flag consumes the next token. */
 export const parseCliArgs = (argv: ReadonlyArray<string>): ParsedCli => {
   const values = new Map<string, string>();
   const booleans = new Set<string>();
@@ -171,9 +168,6 @@ const optional = <V>(key: string, value: V | undefined): Record<string, V> =>
 
 const usageError = (message: string): BadRequestError => new BadRequestError({ message, issues: [] });
 
-// ── wiring ───────────────────────────────────────────────────────────────────
-
-/** Everything a command touches outside the process; tests swap in temp dirs, streams, and fetch servers. */
 interface CliIo {
   readonly env: Record<string, string | undefined>;
   readonly log: (line: string) => void;
@@ -182,12 +176,9 @@ interface CliIo {
   readonly launchd: LaunchdRuntime;
   readonly stdin: NodeJS.ReadableStream;
   readonly stdout: NodeJS.WritableStream;
-  /** `install-hook` writes project settings under `cwd` and user settings under `home`. */
   readonly cwd: string;
   readonly home: string;
-  /** `watch` stops after the event that sees this aborted. */
   readonly signal: AbortSignal;
-  /** `serve` keeps both servers up until this settles. */
   readonly untilShutdown: (urls: ServeUrls) => Promise<void>;
 }
 
@@ -196,7 +187,6 @@ interface ServeUrls {
   readonly sandbox: string;
 }
 
-/** Every board's handlers; runtime disposal closes the non-main boards' stores and event logs. */
 class DeskWorkspace extends Context.Service<DeskWorkspace, WorkspaceHandlers>()("draugh/main/DeskWorkspace") {}
 
 type DeskServices =
@@ -258,11 +248,8 @@ const localCaller = (instance: string, kind: Caller["kind"], scopes: ReadonlyArr
   scopes: new Set(scopes),
 });
 
-/** The human at this machine's terminal. */
 const CLI_CALLER = localCaller("local@cli", "human", SCOPES);
-/** A local agent attached over stdio; agent kind so human-only tools stay human-only. */
 const MCP_CALLER = localCaller("local@mcp", "agent", SCOPES);
-/** The sandbox server reads card bytes on behalf of the board UI. */
 const SANDBOX_CALLER = localCaller("sandbox@desk", "agent", ["read"]);
 
 const originOf = (host: string, port: number): string => `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
@@ -273,9 +260,7 @@ interface RuntimeCtx {
   readonly io: CliIo;
   readonly runtime: DeskRuntime;
   readonly workspace: WorkspaceHandlers;
-  /** Board `main`, which every CLI board command reads and writes. */
   readonly handlers: DeskApiHandlers;
-  /** `serve` points this at the HTTP server's held-connection count. */
   readonly held: { count: () => number };
 }
 
@@ -295,8 +280,6 @@ const printJson = (io: CliIo, value: unknown): number => {
   return 0;
 };
 
-// ── serve / mcp ──────────────────────────────────────────────────────────────
-
 const listen = async (server: Server, port: number | string, host: string): Promise<void> => {
   if (Predicate.isString(port)) {
     await listenPrivate(server, port);
@@ -315,7 +298,6 @@ const close = (server: Server | undefined): Promise<void> =>
     server.close(() => done());
   });
 
-/** The latest bytes + version when `rev` is omitted or current; otherwise the bytes at commit `rev`. */
 const contentAtRev = async (
   handlers: DeskApiHandlers,
   card: { readonly id: CardId; readonly rev: number; readonly baseVersion: string; readonly content: string },
@@ -326,7 +308,6 @@ const contentAtRev = async (
   return content === null ? null : { content, version: rev };
 };
 
-/** A board that is unknown or cannot be opened renders as a missing card. */
 const boardHandlers = (workspace: WorkspaceHandlers, board: BoardId): Promise<DeskApiHandlers | null> =>
   workspace.board(board).catch(() => null);
 
@@ -409,7 +390,6 @@ const serveStdio = async (io: CliIo, handle: Parameters<typeof runStdioMcp>[0]):
   return 0;
 };
 
-/** The one board a follower is pinned to, or `null` to follow every board. */
 const pinnedBoard = (raw: string | null): BoardId | null => {
   if (raw === null) return null;
   const id = parseBoardId(raw);
@@ -417,10 +397,6 @@ const pinnedBoard = (raw: string | null): BoardId | null => {
   return id;
 };
 
-/**
- * Claude Code channel bridge to a running Draugh (`--url`, `DRAUGH_URL`, or this machine's daemon): relays MCP calls
- * to its `/mcp` and pushes each Send to agent review from every board (or `--board`) until stdin closes.
- */
 const channel = async (ctx: LocalCtx): Promise<number> => {
   const { cli, io, env } = ctx;
   const baseUrl = remoteBase(ctx) ?? originOf(env.host, env.port);
@@ -445,8 +421,6 @@ const localMcp = async (ctx: RuntimeCtx): Promise<number> => {
   const target = boardTarget(ctx, ctx.workspace);
   return serveStdio(ctx.io, withMcpBoard(localMcpHandler(ctx.workspace, MCP_CALLER), target.pin, target.prepare));
 };
-
-// ── board commands ───────────────────────────────────────────────────────────
 
 const markLine = (mark: typeof CliMark.Type): string =>
   `${mark.id}  ${mark.status}  ${mark.target.cardId ?? "-"}  ${mark.text.replace(/\s+/g, " ")}`;
@@ -530,11 +504,9 @@ const KIND_BY_EXT: ReadonlyMap<string, CardKind> = new Map([
   [".frag", "shader"],
 ]);
 
-/** Without `--base`, writes over the card's current version, or creates it when absent. */
 const currentBase = async (client: BoardClient, id: CardId): Promise<string | null> =>
   (await client.getCard(id))?.baseVersion ?? null;
 
-/** `-` reads the card body from stdin. */
 const cardContent = (io: CliIo, file: string): Promise<string> =>
   file === "-" ? text(io.stdin) : Promise.resolve(readFileSync(file, "utf8"));
 
@@ -579,10 +551,9 @@ const ack = async ({ cli, io, client }: BoardCtx): Promise<number> => {
   return printJson(io, res);
 };
 
-/** A review notice on one line, since each line a background monitor prints becomes one notification. */
+// why: a background monitor turns every printed line into a notification.
 const reviewLine = (notice: ChannelNotice): string => notice.content.replaceAll("\n", " ");
 
-/** `#m3 mark.created "Hero" tri@mac: tighten this` for a still-open mark; `null` for every non-mark event. */
 const compactLine = async (client: BoardClient, event: DeskEvent): Promise<string | null> => {
   if (event.markId === null) return null;
   const view = await client.snapshot();
@@ -618,7 +589,6 @@ const watch = async (ctx: BoardCtx): Promise<number> => {
   return 0;
 };
 
-/** `watch --marks` over HTTP: one line per submitted review on every board, or only the pinned one. */
 const watchReviews = async (ctx: LocalCtx, url: string): Promise<number> => {
   const target = boardTarget(ctx, url);
   await target.prepare?.();
@@ -641,7 +611,6 @@ const watchCommand = (ctx: LocalCtx): Promise<number> => {
   return url !== null && ctx.cli.booleans.has("marks") ? watchReviews(ctx, url) : withBoard(watch)(ctx);
 };
 
-/** `--type`, else the file extension's MIME type; `""` lets the server name what it cannot accept. */
 const assetTypeOf = (cli: ParsedCli, file: string): string =>
   cli.values.get("type") ?? assetMimeForFilename(file) ?? "";
 
@@ -656,7 +625,6 @@ const upload = async ({ cli, io, client }: BoardCtx): Promise<number> => {
   return printJson(io, await client.uploadAsset({ contentType: assetTypeOf(cli, file), bytes: readFileSync(file) }));
 };
 
-/** Asset ids hash the bytes, so the URL is known before (or without) uploading. */
 const assetUrl = async (ctx: LocalCtx): Promise<number> => {
   const file = requireFile(ctx.cli, "Usage: draugh asset-url <file> [--type mime]");
   const contentType = assetTypeOf(ctx.cli, file);
@@ -679,8 +647,6 @@ const migrate = async ({ io, workspace }: RuntimeCtx): Promise<number> => {
 const sendTestCard = async ({ io, handlers }: RuntimeCtx): Promise<number> =>
   printJson(io, await handlers.sendTestCard(CLI_CALLER));
 
-// ── remote requests ──────────────────
-
 const requestJson = async <S extends Schema.Decoder<unknown>>(
   io: CliIo,
   schema: S,
@@ -702,13 +668,11 @@ const requestJson = async <S extends Schema.Decoder<unknown>>(
   return Schema.decodeUnknownSync(schema)(payload);
 };
 
-/** Plugin and shell configs export unset options as empty strings, so blank means unset. */
 const envValue = (io: CliIo, key: string): string | undefined => {
   const value = io.env[key]?.trim() ?? "";
   return value === "" ? undefined : value;
 };
 
-/** `--url`, else `DRAUGH_URL`: the running Draugh a remote command talks to. */
 const remoteBase = ({ cli, io }: Pick<LocalCtx, "cli" | "io">): string | undefined =>
   (cli.values.get("url") ?? envValue(io, "DRAUGH_URL"))?.replace(/\/+$/, "");
 
@@ -717,11 +681,8 @@ const setup = async (ctx: LocalCtx): Promise<number> => {
   return 0;
 };
 
-// ── trace ────────────────────────────────────────────────────────────────────
-
 const TraceSynced = Schema.Struct({ added: Schema.Number, count: Schema.Number });
 
-/** The trace lives in the daemon's memory, so a sync goes through `POST /v1/trace`; re-syncs replace by file name. */
 const syncTranscript = ({ cli, io, env }: LocalCtx, path: string): Promise<typeof TraceSynced.Type> => {
   const steps = parseClaudeTranscript(readFileSync(path, "utf8")).slice(-MAX_TRACE_STEPS);
   const base = remoteBase({ cli, io }) ?? originOf(env.host, env.port);
@@ -743,7 +704,6 @@ const syncFromHook = async (ctx: LocalCtx): Promise<void> => {
   await syncTranscript(ctx, input.transcript_path);
 };
 
-/** As a Claude Code Stop hook (`--hook`) a failed sync must never surface: no output, exit 0. */
 const traceSync = async (ctx: LocalCtx): Promise<number> => {
   if (ctx.cli.booleans.has("hook")) {
     await syncFromHook(ctx).catch(() => null);
@@ -756,13 +716,11 @@ const traceSync = async (ctx: LocalCtx): Promise<number> => {
   return printJson(ctx.io, await syncTranscript(ctx, path));
 };
 
-/** Project-local by default; `--shared` is the committed project file and `--user` every project's. */
 const hookSettingsPath = ({ cli, io }: LocalCtx): string => {
   if (cli.booleans.has("user")) return join(io.home, ".claude", "settings.json");
   return join(io.cwd, ".claude", cli.booleans.has("shared") ? "settings.json" : "settings.local.json");
 };
 
-/** Wraps one shell argument in POSIX single quotes so `$`, `` ` ``, `\`, and `"` are never expanded. */
 export const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
 
 const installHook = async (ctx: LocalCtx): Promise<number> => {
@@ -781,8 +739,6 @@ const installHook = async (ctx: LocalCtx): Promise<number> => {
   }
   return printJson(ctx.io, { path, status, dryRun, settings });
 };
-
-// ── daemon ───────────────────────────────────────────────────────────────────
 
 const DAEMON_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => string> = new Map([
   [
@@ -812,16 +768,12 @@ const daemon = async (ctx: LocalCtx): Promise<number> => {
   return 0;
 };
 
-// ── entry ────────────────────────────────────────────────────────────────────
-
-/** `--host` / `--port` override `DESK_HOST` / `DESK_PORT` for `serve` and `daemon install`. */
 const envWithFlags = (cli: ParsedCli, raw: CliIo["env"]): CliIo["env"] => ({
   ...raw,
   ...optional("DESK_HOST", cli.values.get("host")),
   ...optional("DESK_PORT", cli.values.get("port")),
 });
 
-/** Builds the layer stack for one command and disposes it (closing Chromium and flushing state) afterwards. */
 const withRuntime =
   (command: (ctx: RuntimeCtx) => Promise<number>) =>
   async (ctx: LocalCtx): Promise<number> => {
@@ -838,9 +790,6 @@ const withRuntime =
     }
   };
 
-// ── remote: board commands, mcp, and version against a running Draugh ───────
-
-/** `--<flag>` wins over its `DRAUGH_*` variable; blank env strings count as unset. */
 const setting = ({ cli, io }: Pick<LocalCtx, "cli" | "io">, flag: string, envKey: string): string | null =>
   cli.values.get(flag) ?? envValue(io, envKey) ?? null;
 
@@ -853,7 +802,7 @@ const httpOptions = (ctx: LocalCtx, url: string, board: BoardId | null): HttpCli
   fetchImpl: ctx.io.fetchImpl,
 });
 
-/** T3 supplies an opaque thread id to stdio children. Never infer it from the shared daemon process. */
+// why: only a stdio child knows its thread. The shared daemon process serves many.
 const boardTarget = (ctx: LocalCtx, backend: string | WorkspaceHandlers) => {
   const pinned = pinnedBoard(setting(ctx, "board", "DRAUGH_BOARD"));
   const thread = envValue(ctx.io, "T3CODE_THREAD_ID");
@@ -872,7 +821,6 @@ const boardTarget = (ctx: LocalCtx, backend: string | WorkspaceHandlers) => {
   return { pin: id, boardId: id, prepare };
 };
 
-/** Over HTTP when a Draugh URL is configured, so writes reach its live event bus; else straight to the board. */
 const withBoard =
   (command: (ctx: BoardCtx) => Promise<number>) =>
   async (ctx: LocalCtx): Promise<number> => {
@@ -898,7 +846,6 @@ const withBoard =
     })(ctx);
   };
 
-/** Forwarded to `<url>/mcp` so stdio clients share the daemon's SSE stream and `focus_viewport`. */
 const mcp = async (ctx: LocalCtx): Promise<number> => {
   const url = remoteUrl(ctx);
   if (url === null) return withRuntime(localMcp)(ctx);
@@ -951,10 +898,7 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
   ["upload", withBoard(upload)],
 ]);
 
-/**
- * exe.dev's proxy wants its own token on every request to a private VM. It gets a separate header, so `Authorization`
- * still carries the Draugh token. Only the remote Draugh receives it, and a redirect can't carry it elsewhere.
- */
+// why: exe.dev's proxy reads a header of its own, so `Authorization` still carries the Draugh token.
 const withExeDevToken = (cli: ParsedCli, io: CliIo): CliIo => {
   const token = envValue(io, "DRAUGH_EXE_DEV_TOKEN");
   const base = remoteBase({ cli, io });

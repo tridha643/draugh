@@ -3,10 +3,6 @@ import type { AckMarkRequest, DeskEvent, ListMarksQuery, PutCardRequest } from "
 import type { AssetUpload } from "../domain/assets.ts";
 import type { CardId, MarkId } from "../domain/board.ts";
 
-/**
- * Only the fields the CLI prints; HTTP replies decode with `onExcessProperty: "preserve"`, so `--json` still
- * prints every field the server sent.
- */
 export const CliMark = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
@@ -34,12 +30,10 @@ export const CliCard = Schema.Struct({
   totalBytes: Schema.Number,
 });
 
-/** A card write or mark reply: printed whole, identified by its `id`. */
 export const CliRecord = Schema.Struct({ id: Schema.String });
 export const CliAsset = Schema.Struct({ id: Schema.String, url: Schema.String });
 export const CliAck = Schema.Struct({ mark: CliRecord });
 
-/** What board CLI commands need from a board: in-process handlers, or a running Draugh over HTTP. */
 export interface BoardClient {
   readonly snapshot: () => Promise<typeof CliBoard.Type>;
   readonly listMarks: (query: typeof ListMarksQuery.Type) => Promise<typeof CliMarkPage.Type>;
@@ -48,6 +42,5 @@ export interface BoardClient {
   readonly putCard: (id: CardId, req: typeof PutCardRequest.Type) => Promise<typeof CliRecord.Type>;
   readonly ackMark: (id: MarkId, req: typeof AckMarkRequest.Type) => Promise<typeof CliAck.Type | null>;
   readonly uploadAsset: (upload: AssetUpload) => Promise<typeof CliAsset.Type>;
-  /** Backlog after `since`, then live events until `signal` aborts. */
   readonly events: (since: number, signal: AbortSignal) => AsyncIterable<DeskEvent>;
 }

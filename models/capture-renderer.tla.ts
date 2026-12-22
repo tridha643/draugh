@@ -1,10 +1,4 @@
-/**
- * Models `makeCaptureService` in `src/adapters/chromium/capture.ts`: the first capture launches Chromium, later ones
- * share that promise, and a failed launch or a disconnected browser clears it. Launching and rendering are awaits, so
- * each ends in its own step. Chromium can crash or be killed at any time after it starts.
- *
- * Left out: page reuse, the two-permit pool, and X.com shots, which start their own browser.
- */
+// why: launching and rendering are awaits, so each ends in its own step. Not checked: page reuse, the two-permit pool and X.com shots.
 type Renderer = "none" | "launching" | "memoized";
 
 let renderer: Renderer = "none";
@@ -52,8 +46,5 @@ export const launchesOneBrowserAtATime = () => launches <= 1;
 
 const worksAgain = () => lastCapture === "png";
 
-/**
- * A failed capture answers `503` with `Retry-After`, so retrying has to work sooner or later.
- * @leadsTo worksAgain
- */
+/** @leadsTo worksAgain */
 export const captureFailed = () => lastCapture === "failed";

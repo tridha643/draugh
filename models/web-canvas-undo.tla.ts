@@ -1,8 +1,4 @@
-/**
- * One local shape and one remote shape, after each save settles (see web-canvas-saves for in-flight writes).
- * Model each id as absent, original or revised. Replay the real history operations and check every position
- * against a local-only history. Remote edits of a shared id must win even across undo and redo.
- */
+// why: every save has settled here. `web-canvas-saves.tla.ts` checks writes in flight.
 import { commitHistory, createHistory, rebaseHistory, redoHistory, undoHistory } from "../web/src/engine/boardHistory.reference.ts";
 
 type Canvas = { mine: number; theirs: number; shared: number };

@@ -34,7 +34,6 @@ const putStaticCache = (
   return entry;
 };
 
-/** `index.html` learns its public prefix, and that cards share its origin when `sandbox` is mounted there. */
 export const createIndexRewriter =
   (basePath: string, sharedOrigin: boolean, login: boolean) =>
   (html: string): string => {
@@ -88,7 +87,6 @@ const loadStaticCached = async (
 
 const IMMUTABLE_PUBLIC_CACHE = "public, max-age=31536000, immutable";
 
-/** The trusted web UI never renders inside another origin's frame, so a hostile page cannot clickjack it. */
 const UI_FRAME_HEADERS = {
   "Content-Security-Policy": "frame-ancestors 'self'",
   "X-Frame-Options": "SAMEORIGIN",

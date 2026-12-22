@@ -13,7 +13,6 @@ import { JSON_CONTENT_TYPE, NO_STORE_HEADERS, sendJson, sendResponseBody } from 
 import { type AuthedRouteHandlers, jsonBodyRoute } from "../route-handlers.ts";
 import { viaServe } from "../serve-socket.ts";
 
-/** Collecting an approval replaces the identity's previous token, so its open connections end here. */
 export const collectAgentGrant = async (ctx: BaseCtx, ...args: Parameters<AuthHandlers["pollEnrollment"]>) => {
   const reply = await ctx.opts.auth.pollEnrollment(...args);
   if (reply.status === "approved") ctx.agents.close(reply.instance);
@@ -30,7 +29,6 @@ const loginProvider = ({ req, opts, caller }: AuthedCtx): string => {
 const grants = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, { grants: await ctx.opts.auth.listGrants(ctx.caller) }, NO_STORE_HEADERS);
 
-/** A revoke that can't be saved still stops the token, so the agent is cut off either way. */
 const revokeAgent = (req: typeof RevokeRequest.Type, { opts, agents, caller }: AuthedCtx) =>
   opts.auth.revoke(req, caller).finally(() => {
     agents.close(req.instance);

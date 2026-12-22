@@ -1,16 +1,4 @@
-/**
- * Models one human shape that is drawn, changed and changed back, and one agent shape, on one Board (`flushCanvas`,
- * `scheduleCanvas` and `refreshRemote` in `web/src/useBoardState.ts`, `setHumanCanvas` in `src/control/canvas.ts`).
- * The browser sends what changed since the canvas it last synced, and the server changes only that. A save is dirty,
- * then sent, then landed, then answered, or it lands and is reported as failed. Saves go one at a time. When the tab
- * hides during a save, the changes also go out at once, and again when both have been answered. A shape whose last
- * save failed or went out early is sent again even if it looks unchanged.
- *
- * A board read is two steps, like in `web-board-reads.tla.ts`. If a save ran beside it, it keeps the local canvas and
- * the Board is read again once saves are done.
- *
- * Left out: undo history, deletes, stacking order, frames, and more than one browser.
- */
+// why: saves go one at a time, but hiding the tab sends the changes at once, so two requests can overlap. Not checked: undo history, deletes, stacking order, frames and a second browser.
 type Version = 0 | 1 | 2;
 type Canvas = { mine: Version; agent: boolean };
 type Save = { mine: Version | null; landed: boolean };
@@ -21,7 +9,6 @@ const apply = (mine: Version | null, to: Canvas): Canvas => (mine === null ? to 
 let server: Canvas = { mine: 0, agent: false };
 let local: Canvas = { mine: 0, agent: false };
 let synced: Canvas = { mine: 0, agent: false };
-/** The local canvas when the save in flight went out. */
 let sent: Canvas = { mine: 0, agent: false };
 let steps: 0 | 1 | 2 | 3 = 0;
 let dirty = false;
@@ -29,7 +16,6 @@ let failed = false;
 let resend = false;
 let save: Save | null = null;
 let early: Save | null = null;
-/** The save that repeats `early`, once both are answered. */
 let queued = false;
 let failures: 0 | 1 = 0;
 let agentDrew = false;
@@ -100,7 +86,6 @@ export const saveIsAnswered = () => {
   savesMove();
 };
 
-/** The save landed, but the browser is told otherwise. The human's next change or Send tries again. */
 export const saveFails = () => {
   if (save === null || !save.landed || failures === 1) return;
   failures = 1;

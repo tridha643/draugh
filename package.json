@@ -16,7 +16,7 @@
     "kyber": "node scripts/kyber.mjs",
     "test": "vitest run",
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "lint": "oxlint -c oxlint.config.ts src test && oxlint -c web/oxlint.config.ts web/src",
+    "lint": "oxlint -c oxlint.config.ts src test models && oxlint -c web/oxlint.config.ts web/src",
     "fmt": "oxfmt src test",
     "fmt:check": "oxfmt --check src test",
     "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && fallow && fallow architecture && pnpm fta && pnpm test && pnpm tla && git diff HEAD --check",

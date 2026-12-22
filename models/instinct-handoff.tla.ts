@@ -1,8 +1,4 @@
-/**
- * Two token generations, a delayed or lost owner response, a stale Vault entry, and a
- * competing MCP enrollment for the same identity. Versions stand for distinct secrets.
- * A Vault save is a manual action. Network security and Vault internals are outside this model.
- */
+// why: versions stand for distinct secrets, and a Vault save is a manual action. Not checked: network security and Vault internals.
 import { directGrant, reviewedGrant, hasScope } from "../src/adapters/auth/grant.ts";
 import { grantScopes } from "../src/domain/permissions.ts";
 import type { InstanceId } from "../src/domain/board.ts";
@@ -77,7 +73,6 @@ export const review = (approve: boolean, create: boolean, revise: boolean) => {
   approved = true;
 };
 
-/** The Vault token keeps working until the MCP client collects its replacement. */
 export const claim = () => {
   if (!approved) return;
   latest = latest === 0 ? 1 : 2;

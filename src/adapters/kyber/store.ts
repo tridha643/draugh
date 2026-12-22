@@ -41,10 +41,7 @@ interface Waiter<A> {
   readonly reject: (error: unknown) => void;
 }
 
-/**
- * Serializes reads into waves: the first caller starts immediately, and any callers arriving while it is in flight
- * share a single follow-up read that starts after the active wave settles so every caller sees earlier commits.
- */
+// why: a read in flight may miss a caller's commit, so later callers share the next read instead.
 const coalesceReads = <A>(read: () => Promise<A>): (() => Promise<A>) => {
   let running = false;
   let waiting: Array<Waiter<A>> = [];
@@ -191,7 +188,7 @@ const makeSnapshotReader = (sql: Sql, key: string) => {
 };
 
 const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape => {
-  /** Call with the row locked: a write that outlives its Board must not land in a new Board with the same ID. */
+  // why: call with the row locked, or a write that outlives its Board lands in a new Board with the same ID.
   const requireOpen = () => {
     if (closed?.aborted) throw new Error("Board closed");
   };
@@ -267,7 +264,7 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
         await commit({ upsertMarks: [saved] }, `mark ${saved.id}`, mark.author, { markCounter: nextCounter });
         return { mark: saved, replayed: false };
       }, eventOf),
-    saveMark: (mark, eventOf) =>
+    seedMark: (mark, eventOf) =>
       mutate(async ({ seq, tx, commit }) => {
         const saved = { ...mark, seq };
         await upsertMarkRow(tx, key, saved);
@@ -358,7 +355,6 @@ const openBoard = (sql: Sql, key: string, closed?: AbortSignal): BoardStoreShape
   };
 };
 
-/** Once `closed` aborts, the store refuses writes. */
 export const makeBoardStore = (sql: Sql, dir: string, palette: Palette = "night", closed?: AbortSignal) =>
   runDatabaseCall(async () => {
     const key = boardKey(dir);

@@ -1,9 +1,8 @@
-/** Wire values shared by the canvas schema and the browser. Omitted fonts use Excalifont. */
 export const TEXT_FONT_FAMILIES = ["excalidraw", "sans", "mono", "tldraw", "serif"] as const;
 /** @public Imported by web/src/types.ts (web/** is excluded from Fallow's graph). */
 export type TextFontFamily = (typeof TEXT_FONT_FAMILIES)[number];
 
-/** Approximate glyph widths in em. Selection and bound arrows must agree even before fonts load. */
+// why: approximate widths in em, so selection and bound arrows agree even before fonts load.
 export const TEXT_ADVANCE = {
   excalidraw: 0.5,
   sans: 0.5,
@@ -12,7 +11,6 @@ export const TEXT_ADVANCE = {
   tldraw: 0.55,
 } as const satisfies Record<TextFontFamily, number>;
 
-/** Keep the string offsets stable so a formatted run can span a line break. */
 export const wrapLabel = (text: string, width: number): string => {
   const columns = Math.max(8, Math.floor(width / 14));
   return text
@@ -41,7 +39,6 @@ interface LabelBox {
   readonly autoSize?: boolean;
 }
 
-/** Opt-in growth preserves the fixed top edge, even for boxes drawn bottom to top. */
 export function growLabel<T extends LabelBox>(box: T): T {
   if (!box.autoSize || !box.label) return box;
   const lines = wrapLabel(box.label, Math.abs(box.x2 - box.x1)).split("\n").length;

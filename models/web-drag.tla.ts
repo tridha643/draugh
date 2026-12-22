@@ -1,13 +1,4 @@
-/**
- * Models a human dragging card `a` while an agent moves card `b` and adds card `c` (`commitMoveGesture` in
- * `web/src/hooks/gestureMove.ts`, `commitBoard` and `syncFrames` in `web/src/useBoardState.ts`). On release, the
- * gesture moves `a` on the Board as it is then, so it keeps what Board reads brought in since the pickup. Picking up,
- * each remote change and dropping each run without yielding, so each is one step. `moveCards`, `commitHistory`, `rebaseHistory` and
- * `changedFrames` are the real functions. The drop PATCHes every card `changedFrames` reports.
- *
- * Left out: snapping, bindings, and network order, because the PATCH lands in the same step. Resize, erase, edge bend,
- * frame moves and Tidy tree also finish on the current Board. Canvas and notes follow the cards.
- */
+// why: picking up, each remote change and dropping all run without yielding, so each is one step. Not checked: snapping, bindings and network order.
 import { commitHistory, createHistory, type History, rebaseHistory } from "../web/src/engine/boardHistory.reference.ts";
 import { changedFrames, moveCards } from "../web/src/engine/cardMoves.ts";
 import type { Board, Card } from "../web/src/types.ts";

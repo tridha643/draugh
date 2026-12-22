@@ -12,12 +12,10 @@ import { CLOSE_FRAME, PING_FRAME, handshakeResponse, hasCloseFrame, isWebSocketU
 
 const LIVE_SOCKET_PATH = "/v1/ws";
 
-/** Everything an upgrade needs: the raw socket replaces `ServerResponse`. */
 interface UpgradeCtx extends Pick<RequestCtx, "req" | "url" | "opts" | "gate" | "agents"> {
   readonly socket: Duplex;
 }
 
-/** Same JSON events as `/v1/stream`, one text frame each, with ping frames as the heartbeat. */
 const pumpSocket = async (ctx: UpgradeCtx, handlers: DeskApiHandlers, caller: Caller): Promise<void> => {
   const { socket } = ctx;
   socket.on("data", (chunk: Buffer) => {
@@ -40,7 +38,6 @@ const pumpSocket = async (ctx: UpgradeCtx, handlers: DeskApiHandlers, caller: Ca
   }
 };
 
-/** `GET /v1/ws` upgrade: the `/v1/stream` auth, board scope, and hold-slot rules over RFC 6455 frames. */
 export const openLiveSocket = async (ctx: UpgradeCtx): Promise<void> => {
   rejectForeignClient(ctx);
   if (ctx.url.pathname !== LIVE_SOCKET_PATH || !isWebSocketUpgrade(ctx.req))
@@ -69,10 +66,7 @@ export const rejectSocket = (socket: Duplex, err: unknown): void => {
   socket.end(rejectResponse(status, JSON.stringify(envelope), errorResponseHeaders(deskError)));
 };
 
-/**
- * Upgraded sockets leave the HTTP server's connection list, so `closeAllConnections()` (what shutdown calls before
- * `close()`) is extended to end live WebSockets too; a socket error just drops its socket.
- */
+// why: upgraded sockets leave the server's connection list, so `closeAllConnections()` would miss them.
 export const trackLiveSockets = (server: Server): ((socket: Duplex) => void) => {
   const live = new Set<Duplex>();
   const closeHttp = server.closeAllConnections.bind(server);

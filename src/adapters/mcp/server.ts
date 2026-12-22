@@ -40,7 +40,6 @@ interface JsonRpcError {
   readonly data?: Readonly<Record<string, string>>;
 }
 
-/** One JSON-RPC 2.0 response; `result` and `error` are mutually exclusive. */
 export interface JsonRpcResponse {
   readonly jsonrpc: "2.0";
   readonly id: JsonRpcId;
@@ -68,9 +67,7 @@ interface InitializeResult {
   readonly protocolVersion: string;
   readonly capabilities: {
     readonly tools: { readonly listChanged: false };
-    /** SEP-3415 extension negotiation. */
     readonly extensions: ExtensionSettings;
-    /** The same flags for clients that predate `extensions`, plus `claude/channel` on the channel bridge. */
     readonly experimental: ExtensionSettings;
   };
   readonly serverInfo: { readonly name: string; readonly title: string; readonly version: string };
@@ -224,7 +221,6 @@ const parseLine = (line: string): Option.Option<unknown> => {
   }
 };
 
-/** One JSON-RPC line for Streamable HTTP `POST /mcp` and stdio alike; `null` means no response (notification). */
 export const handleMcpLineJson = async (
   line: string,
   workspace: WorkspaceHandlers,
@@ -245,7 +241,6 @@ export const handleMcpLineJson = async (
   return id === undefined ? null : JSON.stringify(rpcError(id, -32601, `Method not found: ${method}`));
 };
 
-/** One JSON-RPC line in, its serialized response (or `null` for a notification) out. */
 type McpLineHandler = (line: string, signal?: AbortSignal) => Promise<string | null>;
 
 interface LineReaderState {
@@ -307,11 +302,6 @@ const consumeLineChunk = (
   bufferTail(state, rest, onOversized);
 };
 
-/**
- * Calls `respond` with each non-empty newline-delimited line of `input`, writing any non-null answer to `output`.
- * `notifications/cancelled` aborts the request it names, which then gets no answer.
- * Lines exceeding `MAX_STDIO_LINE_BYTES` are discarded cleanly and answered with a structured JSON-RPC `-32600` error.
- */
 export const serveLines = (
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
@@ -340,7 +330,6 @@ export const serveLines = (
   input.on("data", (chunk: string) => consumeLineChunk(state, chunk, onLine, onOversized));
 };
 
-/** Only tools with an optional board selector can inherit the transport's board. */
 const boardTools = new Set(
   TOOL_LIST.filter(({ inputSchema }) => {
     const required = inputSchema["required"];
@@ -364,7 +353,6 @@ const decodeBoardCall = Schema.decodeUnknownOption(
   { onExcessProperty: "preserve" },
 );
 
-/** Preserve explicit targets, event filters, metadata and invalid requests for the normal decoder. */
 const scopedRequest = (line: string, boardId: BoardId) => {
   const req = Option.getOrNull(decodeBoardCall(line));
   if (req === null) return null;
@@ -375,7 +363,6 @@ const scopedRequest = (line: string, boardId: BoardId) => {
   return { ...req, params: { ...params, arguments: { ...params.arguments, boardId } } };
 };
 
-/** Apply the board before forwarding so older stateless daemons also receive an explicit target. */
 export const withMcpBoard = (
   handle: McpLineHandler,
   boardId: BoardId | null,
@@ -398,13 +385,11 @@ export const withMcpBoard = (
   };
 };
 
-/** Answers stdio lines in-process against `workspace` as `caller`. */
 export const localMcpHandler =
   (workspace: WorkspaceHandlers, caller: Caller): McpLineHandler =>
   (line, signal) =>
     handleMcpLineJson(line, workspace, caller, signal && { signal });
 
-/** Newline-delimited JSON-RPC over stdio for `draugh mcp`, answered in-process or forwarded to a running Draugh. */
 export const runStdioMcp = (
   handle: McpLineHandler,
   input: NodeJS.ReadableStream = process.stdin,

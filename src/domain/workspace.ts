@@ -39,11 +39,9 @@ const BoardRecord = Schema.Struct({
 });
 export type BoardRecord = typeof BoardRecord.Type;
 
-/** Workspace registry with every project, board, and the persisted workspace palette. */
 export const WorkspaceRegistry = Schema.Struct({
   projects: Schema.Array(ProjectRecord),
   boards: Schema.Array(BoardRecord),
-  /** Last palette chosen by a human; absent in registries written before workspace-wide palette sync. */
   palette: Schema.optionalKey(Palette),
 });
 export type WorkspaceRegistry = typeof WorkspaceRegistry.Type;
@@ -66,15 +64,12 @@ export interface WorkspaceView {
   readonly palette: Palette;
 }
 
-/** `POST /v1/projects` / `create_project`. */
 export const CreateProjectRequest = Schema.Struct({ name: Name, id: Schema.optionalKey(ProjectId) });
 type CreateProjectRequest = typeof CreateProjectRequest.Type;
 
-/** `PATCH /v1/projects/:id`. */
 export const UpdateProjectRequest = Schema.Struct({ name: Name });
 type UpdateProjectRequest = typeof UpdateProjectRequest.Type;
 
-/** `POST /v1/boards` / `create_board`. */
 export const CreateBoardRequest = Schema.Struct({
   projectId: ProjectId,
   name: Name,
@@ -82,7 +77,6 @@ export const CreateBoardRequest = Schema.Struct({
 });
 type CreateBoardRequest = typeof CreateBoardRequest.Type;
 
-/** `PATCH /v1/boards/:id` / `settle_board`: rename, move to another project, settle (`true`) or reopen (`false`). */
 export const UpdateBoardRequest = Schema.Struct({
   name: Schema.optionalKey(Name),
   projectId: Schema.optionalKey(ProjectId),
@@ -107,7 +101,6 @@ export const seedRegistry = (now: string): WorkspaceRegistry => ({
 
 const MAX_SLUG_STEM = 48;
 
-/** A free slug derived from `name`: lowercase words joined by '-', suffixed `-2`, `-3`, ... when taken. */
 const slugFor = (name: string, fallback: string, taken: ReadonlySet<string>): string => {
   const words = name.toLowerCase().match(/[a-z0-9]+/g) ?? [];
   const stem = words.join("-").slice(0, MAX_SLUG_STEM).replace(/-+$/, "") || fallback;
@@ -150,14 +143,12 @@ export const boardSummaryView = (board: BoardRecord, state: BoardSummary): Board
 const FEED_LIMIT_BOUNDS = { minimum: 1, maximum: 100 } as const;
 const DEFAULT_FEED_LIMIT = 30;
 
-/** `GET /v1/feed`: newest cards across every active board (default 30, max 100); optional keyset `cursor`. */
 export const FeedQuery = Schema.Struct({
   limit: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween(FEED_LIMIT_BOUNDS)))),
   cursor: Schema.optionalKey(Schema.String),
 });
 export type FeedQuery = typeof FeedQuery.Type;
 
-/** One recently written card and the board it lives on. */
 export interface FeedItem {
   readonly boardId: BoardId;
   readonly boardName: string;
@@ -174,7 +165,6 @@ export interface FeedView {
   readonly nextCursor?: string | null;
 }
 
-/** A board and its current state, as the feed reads them. */
 export interface FeedSource {
   readonly board: BoardRecord;
   readonly state: BoardSummary;
@@ -199,7 +189,6 @@ const feedItemsOf = (sources: ReadonlyArray<FeedSource>): Array<FeedItem> =>
     })),
   );
 
-/** Cards from every source board, newest `updatedAt` first, capped at `limit` (default 30). */
 export const recentFeed = (sources: ReadonlyArray<FeedSource>, query: FeedQuery): FeedView => {
   const limit = query.limit ?? DEFAULT_FEED_LIMIT;
   if (query.cursor === undefined) {
@@ -222,28 +211,19 @@ interface DeletedView {
   readonly deleted: true;
 }
 
-/** Projects and boards over per-board `DeskApiHandlers`. */
 export interface WorkspaceHandlers {
   readonly main: DeskApiHandlers;
-  /** Rejects with `NotFoundError` for a board the registry does not list. */
   readonly board: (id: BoardId) => Promise<DeskApiHandlers & { readonly boardGeneration: string | undefined }>;
   readonly view: (caller: Caller) => Promise<WorkspaceView>;
-  /** Newest cards across every active board. */
   readonly feed: (query: FeedQuery, caller: Caller) => Promise<FeedView>;
   readonly createProject: (req: CreateProjectRequest, caller: Caller) => Promise<ProjectRecord>;
   readonly updateProject: (id: ProjectId, req: UpdateProjectRequest, caller: Caller) => Promise<ProjectRecord>;
-  /** Human-only; also deletes the project's boards. */
   readonly deleteProject: (id: ProjectId, caller: Caller) => Promise<DeletedView>;
   readonly createBoard: (req: CreateBoardRequest, caller: Caller) => Promise<BoardSummaryView>;
   readonly updateBoard: (id: BoardId, req: UpdateBoardRequest, caller: Caller) => Promise<BoardSummaryView>;
-  /** Human-only. */
   readonly deleteBoard: (id: BoardId, caller: Caller) => Promise<DeletedView>;
-  /** Deletes a revoked agent's webhooks on every board. */
   readonly dropWebhooks: (instance: InstanceId) => Promise<void>;
-  /** Workspace-wide, content-addressed; evicts unreferenced assets to stay within the asset budget. */
   readonly uploadAsset: (upload: AssetUpload, caller: Caller) => Promise<AssetView>;
-  /** `/a/:id` bytes by `<id>.<ext>` name, bumping the asset's LRU clock; `null` when absent. */
   readonly readAsset: (name: string) => Promise<Uint8Array | null>;
-  /** Streamable `/a/:id` descriptor by `<id>.<ext>` name; `null` when absent. */
   readonly openAsset: (name: string) => Promise<AssetContent | null>;
 }

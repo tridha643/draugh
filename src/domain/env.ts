@@ -10,7 +10,6 @@ const Port = Schema.NumberFromString.pipe(
 
 const WILDCARD_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::", "[::]"]);
 
-/** Draugh binds loopback + tailnet only; wildcard binds would expose the board to every interface. */
 const BindHost = Schema.String.pipe(
   Schema.check(Schema.makeFilter((host: string) => !WILDCARD_HOSTS.has(host.trim()) || "refusing wildcard bind host")),
 );
@@ -38,13 +37,8 @@ const RawEnvSchema = Schema.Struct({
   DESK_ALLOWED_ORIGINS: Schema.optional(Schema.String),
 });
 
-/**
- * Unauthenticated `GET` access: `off` (default) answers `401`; `board` serves board, card, asset, permalink,
- * and live-stream reads; `full` serves every `read`-scope `GET`. Writes stay gated in every mode.
- */
 export type PublicReadMode = "off" | "board" | "full";
 
-/** The x-bookmarks signed-in Chromium profile, used when `DESK_X_PROFILE_DIR` is unset and it exists. */
 export const DEFAULT_X_PROFILE_DIR = "/Users/composio/x-bookmarks/data/browser-profile";
 
 const Identities = Schema.fromJsonString(
@@ -57,7 +51,6 @@ const Identities = Schema.fromJsonString(
   ),
 );
 
-/** A full login either uses its provider identity or maps to a shared Board instance. */
 export type LoginAllowlist = ReadonlySet<string> | ReadonlyMap<string, InstanceId>;
 
 const addLogin = (map: Map<string, InstanceId>, raw: string, instance: InstanceId) => {
@@ -107,7 +100,6 @@ const mcpAddress = (listen: string, serveSocket?: string) => {
   return resolve(listen);
 };
 
-/** A separate, bearer-only endpoint behind a dedicated HTTPS proxy. */
 const remoteMcp = (raw: typeof RawEnvSchema.Type) => {
   const listen = raw.DESK_MCP_LISTEN;
   const url = raw.DESK_MCP_URL;
@@ -129,20 +121,14 @@ export interface DeskEnv {
   readonly boardDir: string;
   readonly tailnetOnly: boolean;
   readonly webDistDir: string;
-  /** Signed-in Chromium profile for 2x X.com shots; `null` disables them. */
   readonly xProfileDir: string | null;
-  /** External HTTPS webhook hosts (Grok Bot, Cursor routines) from the comma-separated `DESK_WEBHOOK_ALLOWED_HOSTS`. */
   readonly webhookAllowedHosts: ReadonlySet<string>;
   readonly publicRead: PublicReadMode;
-  /** Public path prefix (`/draugh`) for deployments mounted below an origin root; `""` at the root. */
   readonly basePath: string;
-  /** Whether to trust `X-Forwarded-Proto` / `X-Forwarded-Host` from a reverse proxy (default `false`, or `true` on exe.dev). */
   readonly trustProxy: boolean;
   readonly tailscaleLogins: LoginAllowlist;
   readonly tailscaleServe: boolean;
-  /** exe.dev accounts allowed human access; non-empty trusts the `X-ExeDev-Email` its HTTPS proxy sets. */
   readonly exeDevEmails: LoginAllowlist;
-  /** Additional origins allowed to embed `/s/:id` cards and open cross-origin streams/WebSockets. */
   readonly allowedOrigins: ReadonlyArray<string>;
 }
 
@@ -167,14 +153,12 @@ const originList = (raw: string | undefined): ReadonlyArray<string> => {
   ];
 };
 
-/** `draugh/`, `/draugh/`, and `/draugh` all become `/draugh`; empty and `/` become `""`. */
 export const normalizeBasePath = (raw: string | undefined): string => {
   const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
   if (trimmed === "") return "";
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 };
 
-/** An empty `DESK_X_PROFILE_DIR` opts out; unset falls back to the x-bookmarks profile when it exists. */
 const xProfileDirOf = (raw: string | undefined, projectRoot: string, exists: (path: string) => boolean) => {
   if (raw === undefined) return exists(DEFAULT_X_PROFILE_DIR) ? DEFAULT_X_PROFILE_DIR : null;
   return raw.trim() === "" ? null : resolve(projectRoot, raw);
@@ -225,13 +209,11 @@ export const decodeDeskEnv = (
 const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "::1"]);
 const TAILNET_V6_PREFIX = /^fd7a:115c:a1e0:/i;
 
-/** Tailscale CGNAT range `100.64.0.0/10`: first octet 100, second octet 64-127. */
 const isTailnetV4 = (ip: string): boolean => {
   const [first, second] = ip.split(".").map(Number);
   return first === 100 && second !== undefined && second >= 64 && second <= 127;
 };
 
-/** Source-IP gate: loopback, `100.64.0.0/10`, or the Tailscale ULA `fd7a:115c:a1e0::/48`. */
 export const isTailnetOrLoopbackIp = (rawIp: string): boolean => {
   const ip = rawIp
     .trim()

@@ -19,7 +19,6 @@ import { DEFAULT_BOARD_ID } from "../../domain/workspace.ts";
 import { BadRequestError } from "../../ports/errors.ts";
 import { EventBus, type EventBusShape } from "../../ports/events.ts";
 
-/** Default in-memory backlog served to `subscribe(since)`. */
 const DEFAULT_BUFFER_SIZE = 1_000;
 const MIN_PUBSUB_CAPACITY = 64;
 const WEBHOOK_TIMEOUT_MS = 5_000;
@@ -42,24 +41,16 @@ export interface EventBusOptions {
     readonly cursors: Effect.Effect<ReadonlyArray<readonly [instance: string, seq: number]>>;
     readonly saveCursor: (instance: InstanceId, seq: number) => Promise<void>;
   };
-  /** Persists `events.ndjson` here without an `eventLog`, and holds an older version's `cursors.json`. */
   readonly boardDir?: string;
   readonly bufferSize?: number;
-  /** Injected in tests so webhook delivery never touches the network. */
   readonly fetchImpl?: typeof fetch;
-  /** Names this board in `grok-routine` and `mcp-events` payloads. */
   readonly boardId?: string;
-  /** `DESK_WEBHOOK_ALLOWED_HOSTS`: external HTTPS hosts (or explicitly allowed loopback hosts) trusted for webhooks. */
   readonly allowedWebhookHosts?: ReadonlySet<string>;
-  /** Ports owned by Draugh itself; loopback webhooks targeting these ports are always refused. */
   readonly blockedWebhookPorts?: ReadonlySet<number> | undefined;
-  /** Injected in tests so DNS resolution checks never depend on external resolvers. */
   readonly lookupIp?: HostLookup | undefined;
-  /** Injected in tests to pin webhook timestamps and expiry. */
   readonly now?: () => number;
 }
 
-/** Drains at most `maxBytes` of a response body and cancels the stream past the cap so connections close cleanly. */
 const drainBoundedBody = async (res: Response, maxBytes: number): Promise<void> => {
   const reader = res.body?.getReader();
   if (reader === undefined) return;
@@ -76,7 +67,6 @@ const drainBoundedBody = async (res: Response, maxBytes: number): Promise<void> 
   }
 };
 
-/** Verifies all DNS-resolved IPs for a hostname destination before firing a webhook fetch. */
 const verifyWebhookTarget = async (
   rawUrl: string,
   allowedHosts: ReadonlySet<string>,
@@ -88,11 +78,9 @@ const verifyWebhookTarget = async (
   return addresses.length !== 0 && addresses.every((ip) => isAllowedResolvedWebhookIp(host, ip, allowedHosts));
 };
 
-/** `sha256=<hex>` HMAC of the exact request body, sent as `X-Desk-Signature-256`. */
 export const signWebhookBody = (secret: string, body: string): string =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
-/** Standard Webhooks `v1,<base64>` HMAC over `id.timestamp.body`, keyed by the base64 bytes after `whsec_`. */
 export const signStandardWebhook = (secret: string, id: string, timestamp: number, body: string): string => {
   const key = Buffer.from(secret.slice("whsec_".length), "base64");
   return `v1,${createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
@@ -112,7 +100,6 @@ const deskDelivery = (hook: WebhookRecord, event: DeskEvent, body: string): Deli
   },
 });
 
-/** SEP-3415 webhook delivery: an `EventOccurrence` without replay (`cursor: null`), Standard Webhooks signed. */
 const mcpDelivery = (hook: WebhookRecord, event: DeskEvent, name: WebhookEvent, boardId: string, nowMs: number) => {
   const body = JSON.stringify({ ...occurrenceOf(event, name, eventData(event, boardId)), cursor: null });
   const id = `msg_${randomBytes(12).toString("hex")}`;
@@ -149,10 +136,6 @@ const isExpired = (hook: WebhookRecord, nowMs: number): boolean =>
 const wantsEvent = (hook: WebhookRecord, name: WebhookEvent, event: DeskEvent): boolean =>
   hook.events.includes(name) && matchesEventCard(event, hook.cardId);
 
-/**
- * Coalesces concurrent NDJSON appends onto one persistent async `FileHandle` while preserving durability.
- * `close` waits for in-flight writes, then releases the handle.
- */
 const createLineAppender = (path: string) => {
   let pending: string[] = [];
   let handle: FileHandle | null = null;
@@ -192,14 +175,12 @@ export const parseBacklog = (text: string, size: number): DeskEvent[] =>
     .flatMap((line) => Option.toArray(decodeEventLine(line)))
     .slice(-size);
 
-/** Cursors written by versions that kept them in a file. */
 const legacyCursors = (boardDir: string | null): ReadonlyArray<readonly [string, number]> => {
   const path = boardDir === null ? null : join(boardDir, "cursors.json");
   if (path === null || !existsSync(path)) return [];
   return Object.entries(Schema.decodeUnknownSync(Schema.fromJsonString(Cursors))(readFileSync(path, "utf8")));
 };
 
-/** O(1)-amortized ring buffer storing the newest `capacity` events in seq order. */
 const createRingBuffer = (initial: DeskEvent[], capacity: number) => {
   let items = initial;
   let head = 0;
@@ -224,10 +205,8 @@ const createRingBuffer = (initial: DeskEvent[], capacity: number) => {
     return out;
   };
 
-  /** Newest retained seq, or 0 when nothing is retained. */
   const last = (): number => items.at(-1)?.seq ?? 0;
 
-  /** Just below the oldest retained event: anything at or before it may be gone. */
   const floor = (): number => (items[head]?.seq ?? 1) - 1;
 
   return { push, after, last, floor };
@@ -252,7 +231,6 @@ const openLog = (logPath: string | null) =>
         (appender) => Effect.promise(appender.close),
       );
 
-/** The board's cursors and a background `save`. A failed save is dropped, and closing the bus waits for the rest. */
 const openCursors = Effect.fn(function* ({ boardDir, eventLog }: EventBusOptions) {
   const cursors = new Map(legacyCursors(boardDir ?? null));
   if (eventLog === undefined) return { cursors, save: () => undefined };
@@ -300,14 +278,12 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
         await drainBoundedBody(res, MAX_WEBHOOK_RESPONSE_BYTES);
       }).pipe(Effect.ignore);
 
-    /** Live hooks; expired ones are dropped on the way. */
     const liveHooks = (): ReadonlyArray<WebhookRecord> => {
       const nowMs = now();
       for (const hook of webhooks.values()) if (isExpired(hook, nowMs)) webhooks.delete(hook.id);
       return [...webhooks.values()];
     };
 
-    /** Agent sticky notes must never wake webhooks or start another agent's loop. */
     const dispatch = (event: DeskEvent): Effect.Effect<void> => {
       const name = publicEventOf(event);
       if (name === null) return Effect.void;
@@ -323,7 +299,7 @@ export const makeEventBus = (options: EventBusOptions = {}): Effect.Effect<Event
     const local = (since: number): Stream.Stream<DeskEvent> =>
       Stream.unwrap(
         Effect.gen(function* () {
-          // Subscribe before reading the backlog so nothing published in between is lost.
+          // why: subscribe before reading the backlog, or an event published in between is lost.
           const live = yield* PubSub.subscribe(pubsub);
           const backlog = ring.after(since);
           const lastSeq = backlog.at(-1)?.seq ?? since;
