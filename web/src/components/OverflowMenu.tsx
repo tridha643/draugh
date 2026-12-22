@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
 import { FILE_PINS, GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
 import type { Tool } from "../types";
-import { shortcutLabel } from "../hooks/canvasHelpers";
+import { shortcutLabel } from "../hooks/shortcutLabels";
 import { Icon } from "./icons";
 import { useOriginToward } from "./motion";
 import { useRovingMenu } from "./useRovingMenu";

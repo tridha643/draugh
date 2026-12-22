@@ -4,7 +4,7 @@ import { PALETTES, type Palette } from "../../../src/domain/board-values";
 import { Icon, IconButton } from "./icons";
 import type { IconName } from "../engine/iconPaths";
 import { ALL_PINS, CORE_PINS, DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
-import { shortcutLabel } from "../hooks/canvasHelpers";
+import { shortcutLabel } from "../hooks/shortcutLabels";
 import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
 import { prefersReducedMotion } from "./motion";
 import { TooltipBubble, useTooltipGroup, type TooltipGroup } from "./Tooltip";

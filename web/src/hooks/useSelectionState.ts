@@ -16,16 +16,12 @@ import type { ToastStore } from "../engine/toasts";
 import type { ArrowStyle, Board, Edge } from "../types";
 import type { LineRouting } from "../../../src/domain/board-values";
 import { CARD_UNDO_MS, type useBoardState } from "../useBoardState";
-import {
-  newId,
-  newSeed,
-  NO_NOTES,
-  patchEdge,
-  visibleInk,
-  withRig,
-  type SelectAllSnapshot,
-  type SelectionSnapshot,
-} from "./canvasHelpers";
+import { withRig } from "./carriedItems";
+import { patchEdge } from "./edgePatch";
+import { NO_NOTES } from "./emptyCollections";
+import { newId, newSeed } from "./newIds";
+import type { SelectAllSnapshot, SelectionSnapshot } from "./selectionSnapshot";
+import { visibleInk } from "./visibleInk";
 
 type BoardStateHandle = ReturnType<typeof useBoardState>;
 

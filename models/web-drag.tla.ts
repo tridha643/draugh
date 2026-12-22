@@ -1,6 +1,6 @@
 /**
  * Models a human dragging card `a` while an agent moves card `b` and adds card `c` (`commitMoveGesture` in
- * `web/src/hooks/gestureFinish.ts`, `commitBoard` and `syncFrames` in `web/src/useBoardState.ts`). On release, the
+ * `web/src/hooks/gestureMove.ts`, `commitBoard` and `syncFrames` in `web/src/useBoardState.ts`). On release, the
  * gesture moves `a` on the Board as it is then, so it keeps what Board reads brought in since the pickup. Picking up,
  * each remote change and dropping each run without yielding, so each is one step. `moveCards`, `commitHistory`, `rebaseHistory` and
  * `changedFrames` are the real functions. The drop PATCHes every card `changedFrames` reports.

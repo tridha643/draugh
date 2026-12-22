@@ -37,61 +37,42 @@ import { autoGrow } from "../primitives/MarkNote";
 import type { Board, Card, Frame, InkShape, Tool } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../useBoardState";
-import {
-  ANIMATION_FRAMES,
-  DOUBLE_TAP_MS,
-  ERASE_PX,
-  FLING_STALE_MS,
-  HOVER_INTENT_MS,
-  isEditableTarget,
-  isShapeBigEnough,
-  newId,
-  NO_HITS,
-  NO_NOTES,
-  patchEdge,
-  snapHitsKey,
-  visibleInk,
-  type TextDraft,
-} from "./canvasHelpers";
-import {
-  applyDrawFrame,
-  applyEdgeBend,
-  applyEraseFrame,
-  applyFrameMove,
-  applyMarqueeFrame,
-  applyMoveFrame,
-  applyRigFrame,
-} from "./gestureActive";
-import { buildRigDomBindings } from "./gestureDom";
-import {
-  commitDrawGesture,
-  commitEraseGesture,
-  commitFrameDrawGesture,
-  commitFrameMoveGesture,
-  commitLassoGesture,
-  commitMarqueeGesture,
-  commitMoveGesture,
-  commitNoteMoveGesture,
-  commitRigGesture,
-  commitTextDraft,
-  tryDoubleTapRigHandle,
-} from "./gestureFinish";
-import {
-  applyNoteMoveFrame,
-  applyNoteResizeFrame,
-  buildNoteMoveGesture,
-  buildNoteResizeGesture,
-  commitNoteResize,
-} from "./gestureNotes";
-import { startDrawGesture, startSelectGesture } from "./gestureStart";
+import { ANIMATION_FRAMES } from "./animationFrames";
+import { snapHitsKey } from "./canvasHelpers";
+import { patchEdge } from "./edgePatch";
+import { isEditableTarget } from "./editableTarget";
+import { NO_HITS, NO_NOTES } from "./emptyCollections";
+import { applyMarqueeFrame, commitLassoGesture, commitMarqueeGesture } from "./gestureAreaSelect";
+import { applyDrawFrame, commitDrawGesture, isShapeBigEnough, startDrawGesture } from "./gestureDraw";
+import { applyEdgeBend } from "./gestureEdgeBend";
+import { applyEraseFrame, commitEraseGesture } from "./gestureErase";
+import { applyFrameMove, commitFrameDrawGesture, commitFrameMoveGesture } from "./gestureFrames";
+import { applyMoveFrame, commitMoveGesture } from "./gestureMove";
+import { applyRigFrame, commitRigGesture } from "./gestureRig";
+import { startSelectGesture } from "./gestureStart";
 import {
   INSTANT_GESTURES,
   PINCH_PREEMPTS,
   type Gesture,
   type GestureContext,
-  type MoveSession,
   type PendingMove,
 } from "./gestureTypes";
+import type { MoveSession } from "./moveSession";
+import { newId } from "./newIds";
+import { DOUBLE_TAP_MS, ERASE_PX, FLING_STALE_MS, HOVER_INTENT_MS } from "./pointerThresholds";
+import { buildRigDomBindings } from "./rigDomBindings";
+import { tryDoubleTapRigHandle } from "./rigDoubleTap";
+import type { TextDraft } from "./textDraft";
+import { commitTextDraft } from "./textDraftCommit";
+import { visibleInk } from "./visibleInk";
+import {
+  applyNoteMoveFrame,
+  applyNoteResizeFrame,
+  buildNoteMoveGesture,
+  buildNoteResizeGesture,
+  commitNoteMoveGesture,
+  commitNoteResize,
+} from "./gestureNotes";
 import type { CameraController } from "./useCameraController";
 import type { SectionAnchorsController } from "./useSectionAnchors";
 import type { SelectionController } from "./useSelectionState";

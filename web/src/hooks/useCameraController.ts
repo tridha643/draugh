@@ -42,14 +42,9 @@ import { DRAWER_MAX_PX } from "../engine/workspace";
 import { cardScrollState, LOD_ZOOM, scrollCard } from "../primitives/ArtifactCard";
 import type { Board } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
-import {
-  ACTIVITY_INSET_PX,
-  ANIMATION_FRAMES,
-  boardBounds,
-  CAMERA_SAVE_MS,
-  CAMERA_SETTLE_MS,
-  SIDEBAR_INSET_PX,
-} from "./canvasHelpers";
+import { ANIMATION_FRAMES } from "./animationFrames";
+import { boardBounds } from "./boardBounds";
+import { ACTIVITY_INSET_PX, CAMERA_SAVE_MS, CAMERA_SETTLE_MS, SIDEBAR_INSET_PX } from "./canvasHelpers";
 import type { Gesture } from "./gestureTypes";
 
 export type CameraMotion =

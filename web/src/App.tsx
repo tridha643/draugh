@@ -18,19 +18,12 @@ import { createSnapTargetIndex } from "./engine/snap";
 import { snapTargets } from "./engine/snapTargets";
 import type { ToastStore } from "./engine/toasts";
 import type { BoardActivity } from "./engine/workspace";
-import {
-  AUTO_SELECT,
-  ENGAGED_HINT,
-  INSPECT_HINT,
-  NO_PRIMITIVES,
-  RESIZE_HINT,
-  RIG_HINTS,
-  TOOL_HINTS,
-  type Drawer,
-  type TextDraft,
-  type WorkspaceNav,
-} from "./hooks/canvasHelpers";
+import type { Drawer, WorkspaceNav } from "./hooks/boardPanels";
+import { AUTO_SELECT } from "./hooks/drawingTools";
+import { NO_PRIMITIVES } from "./hooks/emptyCollections";
 import type { Gesture } from "./hooks/gestureTypes";
+import type { TextDraft } from "./hooks/textDraft";
+import { ENGAGED_HINT, INSPECT_HINT, RESIZE_HINT, RIG_HINTS, TOOL_HINTS } from "./hooks/toolHints";
 import { useBoardChrome } from "./hooks/useBoardChrome";
 import { useCameraController } from "./hooks/useCameraController";
 import { useCanvasGestures, type CanvasRefs } from "./hooks/useCanvasGestures";

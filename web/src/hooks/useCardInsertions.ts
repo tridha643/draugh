@@ -18,22 +18,17 @@ import type { Card, Frame, ImageContent } from "../types";
 import type { CardKind } from "../../../src/domain/board-values";
 import type { Point } from "../../../src/domain/geo";
 import type { useBoardState } from "../useBoardState";
+import { isEditableTarget } from "./editableTarget";
+import { IMAGE_MAX_PX, imageFiles, imageSize, readDataUrl, videoFiles } from "./mediaFiles";
 import {
   EMBED_PX,
   findFreeCardFrame,
-  IMAGE_MAX_PX,
-  imageFiles,
-  imageSize,
-  isEditableTarget,
-  newId,
-  newSeed,
-  readDataUrl,
+  SERVER_X_CARD_SLOT,
   SNIPPET_GAP_PX,
   SNIPPET_H_PX,
   SNIPPET_W_PX,
-  videoFiles,
-  SERVER_X_CARD_SLOT,
-} from "./canvasHelpers";
+} from "./newCardFrames";
+import { newId, newSeed } from "./newIds";
 import type { CameraController } from "./useCameraController";
 import { captureSelection, findSelection, makeCopies, rememberSelection } from "./selectionClipboard";
 import type { SelectionController } from "./useSelectionState";

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactElement } from "react";
 import { clampTextSize } from "../engine/resizeBounds";
-import { TEXT_PX, type TextDraft } from "../hooks/canvasHelpers";
+import { TEXT_PX, type TextDraft } from "../hooks/textDraft";
 
 interface TextDraftInputProps {
   readonly at: TextDraft;

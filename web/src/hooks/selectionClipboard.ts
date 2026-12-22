@@ -6,7 +6,8 @@ import { translateShape } from "../engine/translateSelection";
 import { selectionBounds } from "../engine/inkShapeBounds";
 import { frameDescendants, editableInk } from "../engine/structure";
 import type { ArrowBinding, Board, Card, Frame, InkShape } from "../types";
-import { newId, newSeed, visibleInk } from "./canvasHelpers";
+import { newId, newSeed } from "./newIds";
+import { visibleInk } from "./visibleInk";
 import type { SelectionController } from "./useSelectionState";
 
 async function readContent(card: Card, boardId: string) {

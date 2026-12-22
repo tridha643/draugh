@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_SHAPES } from "../hooks/canvasHelpers";
+import { NO_SHAPES } from "../hooks/emptyCollections";
 import { buildActiveToolbar } from "./BoardHud";
 
 type Input = Parameters<typeof buildActiveToolbar>[0];

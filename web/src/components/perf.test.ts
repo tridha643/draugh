@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, Edge, Mark } from "../types";
 import { createLiveZoom } from "../engine/liveZoom";
 import { edgePaths } from "../engine/edgePaths";
-import { nextHydrationBatch } from "../hooks/canvasHelpers";
+import { nextHydrationBatch } from "../hooks/cardHydration";
 import { useBoardState } from "../useBoardState";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { SelectionToolbar } from "./SelectionToolbar";

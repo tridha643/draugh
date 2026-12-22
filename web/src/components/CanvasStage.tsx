@@ -9,14 +9,10 @@ import { stackRanks } from "../engine/cardMoves";
 import { noteKey } from "../engine/notes";
 import { notePosition, type TargetLookup } from "../engine/noteTargetBounds";
 import { noteSendState } from "../engine/sentNotes";
-import {
-  LARGE_BOARD_CARDS,
-  nextHydrationBatch,
-  NO_HITS,
-  NO_PRIMITIVES,
-  ZOOM_FAR,
-  type TextDraft,
-} from "../hooks/canvasHelpers";
+import { LARGE_BOARD_CARDS, nextHydrationBatch } from "../hooks/cardHydration";
+import { NO_HITS, NO_PRIMITIVES } from "../hooks/emptyCollections";
+import { ZOOM_FAR } from "../hooks/screenScale";
+import type { TextDraft } from "../hooks/textDraft";
 import type { CameraController } from "../hooks/useCameraController";
 import type { CanvasGesturesController, CanvasRefs } from "../hooks/useCanvasGestures";
 import type { CardInsertionsController } from "../hooks/useCardInsertions";

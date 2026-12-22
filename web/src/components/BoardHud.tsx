@@ -11,16 +11,12 @@ import { notePosition, openNoteBoxes, type TargetLookup } from "../engine/noteTa
 import { noteSizeOf } from "../engine/notePlacement";
 import { sharedNoteTone } from "../engine/noteTone";
 import { selectionBounds } from "../engine/inkShapeBounds";
-import {
-  EDGE_TOOLBAR_GAP_PX,
-  IMAGE_ACCEPT,
-  shortcutLabel,
-  MOD_KEY,
-  NO_SHAPES,
-  worldToScreenBox,
-  type Drawer,
-  type TextDraft,
-} from "../hooks/canvasHelpers";
+import type { Drawer } from "../hooks/boardPanels";
+import { NO_SHAPES } from "../hooks/emptyCollections";
+import { IMAGE_ACCEPT } from "../hooks/mediaFiles";
+import { EDGE_TOOLBAR_GAP_PX, worldToScreenBox } from "../hooks/screenScale";
+import { MOD_KEY, shortcutLabel } from "../hooks/shortcutLabels";
+import type { TextDraft } from "../hooks/textDraft";
 import { CARD_CHROME_PX } from "../engine/sizing";
 import type { BoardChromeController } from "../hooks/useBoardChrome";
 import type { CameraController } from "../hooks/useCameraController";

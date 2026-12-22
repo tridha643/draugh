@@ -21,21 +21,15 @@ import {
 import type { CommandAction, CommandContext } from "../engine/commands";
 import type { OverflowAction } from "../engine/dockPins";
 import type { ToastStore } from "../engine/toasts";
-import { queryCardEl } from "./gestureDom";
+import type { Drawer, OverlayModal, Popover, WorkspaceNav } from "./boardPanels";
+import { queryCardEl } from "./canvasElements";
+import { CONNECTION_GRACE_MS, TIDY_SPRING_MS } from "./canvasHelpers";
+import { NO_PRIMITIVES } from "./emptyCollections";
+import { newId } from "./newIds";
+import { MOD_KEY } from "./shortcutLabels";
 import { type Tool } from "../types";
 import { PALETTES } from "../../../src/domain/board-values";
 import type { useBoardState } from "../useBoardState";
-import {
-  CONNECTION_GRACE_MS,
-  MOD_KEY,
-  newId,
-  NO_PRIMITIVES,
-  TIDY_SPRING_MS,
-  type Drawer,
-  type OverlayModal,
-  type Popover,
-  type WorkspaceNav,
-} from "./canvasHelpers";
 import type { CameraController } from "./useCameraController";
 import type { CardInsertionsController } from "./useCardInsertions";
 import type { SelectionController } from "./useSelectionState";

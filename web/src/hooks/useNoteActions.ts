@@ -15,17 +15,11 @@ import type { Board, Mark } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import type { MarkTone } from "../../../src/domain/board-values";
 import type { useBoardState } from "../useBoardState";
-import {
-  newId,
-  nextMarkLabel,
-  NO_NOTES,
-  NOTE_SNAP_PX,
-  noteObstacles,
-  noteSpotBeside,
-  PICKED_NOTE_DX,
-  visibleInk,
-} from "./canvasHelpers";
-import { queryNoteEl } from "./gestureDom";
+import { queryNoteEl } from "./canvasElements";
+import { NO_NOTES } from "./emptyCollections";
+import { newId } from "./newIds";
+import { nextMarkLabel, NOTE_SNAP_PX, noteObstacles, noteSpotBeside, PICKED_NOTE_DX } from "./newNotes";
+import { visibleInk } from "./visibleInk";
 import type { SelectionController } from "./useSelectionState";
 
 type BoardStateHandle = ReturnType<typeof useBoardState>;
