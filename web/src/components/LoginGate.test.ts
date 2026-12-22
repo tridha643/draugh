@@ -129,6 +129,14 @@ it("replaces the Board once the server confirms the session is gone", async () =
   expect(host.textContent).not.toContain("Board contents");
 });
 
+it("notices an account switch as soon as a request is refused", async () => {
+  const fetch = openBoard(async () => Response.json(identity));
+  await settle();
+  fetch.mockImplementation(async () => Response.json({ ...identity, instance: "sam@desk" }));
+  window.dispatchEvent(new Event("draugh:unauthorized"));
+  await vi.waitFor(() => expect(host.textContent).toContain("Your account changed"));
+});
+
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
 const url = "https://desk.ts.net:8443/mcp";
 

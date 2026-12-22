@@ -13,7 +13,7 @@ it("reloads a tab whose files a deploy replaced, without looping when the file s
   missingFile();
   missingFile();
   expect(reload).toHaveBeenCalledOnce();
-  vi.advanceTimersByTime(60_000);
+  vi.advanceTimersByTime(10_000);
   missingFile();
   expect(reload).toHaveBeenCalledTimes(2);
 });

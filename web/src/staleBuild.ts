@@ -1,5 +1,5 @@
 const RELOADED_AT_KEY = "draugh.stale-build-reload";
-const RELOAD_GAP_MS = 60_000;
+const RELOAD_GAP_MS = 10_000;
 
 // why: a deploy replaces the hashed files, so a tab opened before it blanks when it first needs one. Reload once to get the new build.
 export function reloadOnStaleBuild(reload: () => void = () => location.reload()): void {
