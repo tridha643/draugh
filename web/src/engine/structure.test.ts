@@ -21,12 +21,12 @@ import { duplicateInkShapes } from "./rigging";
 import { targetLookup } from "./notes";
 import {
   changeStructure,
-  descendants,
+  frameDescendants,
   editableInk,
   expandGroups,
   frameIndex,
   inkParent,
-  inside,
+  isInsideBox,
   parentAt,
   relinkCopies,
 } from "./structure";
@@ -69,7 +69,7 @@ it("selects, locks, unlocks and ungroups the whole ink group", () => {
 it("computes ancestor clipping in either paint order and renders the intersection in world coordinates", () => {
   const clip = frameIndex(board.frames).get("inner")?.clip;
   expect(clip).toEqual({ x: 80, y: 10, w: 30, h: 70 });
-  expect(inside(clip, { x: 115, y: 25 })).toBe(false);
+  expect(isInsideBox(clip, { x: 115, y: 25 })).toBe(false);
   expect(bucketFill(board, { x: 140, y: 45 })).toBe(board);
   expect(bucketFill(board, { x: 96, y: 45 })).not.toBe(board);
   expect(eraseAt(board, { x: 140, y: 45 }, 2)).toBe(board);
@@ -108,7 +108,7 @@ it("chooses the deepest visible unlocked frame and never parents to a descendant
   expect(parentAt(board.frames, { x: 135, y: 25 })).toBeUndefined();
   const next = addFrame(board, "nested", { x: 83, y: 21, w: 12, h: 8 });
   expect(next.frames.at(-1)?.parentId).toBe("inner");
-  expect(descendants(next.frames, "outer")).toEqual(new Set(["inner", "outer", "nested"]));
+  expect(frameDescendants(next.frames, "outer")).toEqual(new Set(["inner", "outer", "nested"]));
   const locked = changeStructure(next, a, "outer", "lock", fresh);
   expect(parentAt(locked.frames, { x: 85, y: 25 })).toBeUndefined();
   expect(moveFrame(locked, "inner", 5, 5)).toBe(locked);
@@ -118,7 +118,7 @@ it("chooses the deepest visible unlocked frame and never parents to a descendant
   expect(editableInk(locked, pair)).toEqual(new Set(["b"]));
   const cycle = [{ ...outer, parentId: inner.id }, inner];
   expect(frameIndex(cycle).size).toBe(2);
-  expect(descendants(cycle, inner.id).size).toBe(2);
+  expect(frameDescendants(cycle, inner.id).size).toBe(2);
 });
 
 it("parents enclosed frame children without cropping connectors that cross the boundary", () => {

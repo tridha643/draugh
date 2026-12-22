@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetEngine, setEngine } from "../host";
-import { DeskClient, linkStatus, type DeskEvent } from "./boardSync";
+import { DeskClient, linkStatus } from "./deskClient";
+import { type DeskEvent } from "./wireDecode";
 
 class FakeSocket {
   static opened: FakeSocket[] = [];

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeskClient } from "./boardSync";
+import { DeskClient } from "./deskClient";
 import { MAX_TRACE_STEPS, formatDuration, groupTurns, parseTraceContent, tallyLabel, tallyTrace, toTraceSteps, traceFile, type TraceStep } from "./trace";
 
 const step = (title: string, extra: Partial<TraceStep> = {}): TraceStep => ({ kind: "tool", title, ...extra });

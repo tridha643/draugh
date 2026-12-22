@@ -15,7 +15,7 @@ import { edgeTargetId } from "../../domain/mark-targets.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../../domain/sizing.ts";
 import type { BoardStoreShape, CommitCardInput, EdgeUpdate } from "../../ports/board-store.ts";
 import { BadRequestError, ConflictError, NotFoundError, type PayloadTooLargeError } from "../../ports/errors.ts";
-import { contentAt, Refusal, refused, type Mutate, type Mutation, type Replay } from "./history.ts";
+import { contentAt, Refusal, isRefusal, type Mutate, type Mutation, type Replay } from "./history.ts";
 import { loadCard, saveBody, type StoredCard } from "./records.ts";
 import {
   deleteCardRow,
@@ -98,7 +98,7 @@ const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) =>
     );
   }
   const applyEdges = await prepareIncomingEdges(m, input.id, input.edges);
-  if (refused(applyEdges)) return applyEdges;
+  if (isRefusal(applyEdges)) return applyEdges;
   const card = await createRevision(m, input, current);
   await saveBody(tx, key, card.baseVersion, input.content);
   await upsertCardRow(tx, key, card);
@@ -187,7 +187,7 @@ export const cardWrites = (
       if (!current) return null;
       const { edges, ...framePatch } = patch;
       const applyEdges = await prepareIncomingEdges(m, id, edges);
-      if (refused(applyEdges)) return applyEdges;
+      if (isRefusal(applyEdges)) return applyEdges;
       const lock =
         framePatch.h !== undefined && framePatch.heightMode === undefined ? { heightMode: "fixed" as const } : {};
       const card = { ...current, frame: { ...current.frame, ...framePatch, ...lock }, seq: m.seq, author };

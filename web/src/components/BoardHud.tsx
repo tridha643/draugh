@@ -1,4 +1,4 @@
-import { locked } from "../engine/structure";
+import { isItemLocked } from "../engine/structure";
 import { lazy, Suspense, useCallback, useMemo, type ReactElement } from "react";
 import { edgeGeometry } from "../engine/bindings";
 import { unionBounds, zoomLabel } from "../engine/camera";
@@ -18,7 +18,7 @@ import {
   CARD_CHROME_PX,
   EDGE_TOOLBAR_GAP_PX,
   IMAGE_ACCEPT,
-  keys,
+  shortcutLabel,
   MOD_KEY,
   NO_SHAPES,
   worldToScreenBox,
@@ -248,7 +248,7 @@ export function BoardHud({
         hidden={readonlyBoard}
         className="activity-toggle"
         data-activity-toggle=""
-        title={`Activity (${keys("⌘⇧H")})`}
+        title={`Activity (${shortcutLabel("⌘⇧H")})`}
         aria-label="Activity"
         aria-expanded={activityOpen}
         onPointerDown={(event) => event.stopPropagation()}
@@ -482,7 +482,7 @@ function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
       chromePx={selectedCards.length > 0 ? CARD_CHROME_PX * camera.z : 0}
       shapes={selectedShapes}
       onStructure={inkOnly ? sel.onStructure : undefined}
-      locked={selectedShapes.some((s) => locked(board.frames, s))}
+      locked={selectedShapes.some((s) => isItemLocked(board.frames, s))}
       grouped={isOneGroup(selectedShapes)}
       onStyle={sel.onStyle}
       onAlign={sel.onAlign}
@@ -610,7 +610,7 @@ function frameToolbar(input: ActiveToolbarInput): ReactElement | null {
       frame
       onAsk={input.onAsk}
       onStructure={sel.onStructure}
-      locked={locked(board.frames, frameSel)}
+      locked={isItemLocked(board.frames, frameSel)}
       clip={frameSel.clip !== false}
       onDelete={sel.deleteSelection}
     />

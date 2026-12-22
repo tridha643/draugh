@@ -17,7 +17,7 @@ import {
   type HistoryDelta,
   type StoredCard,
 } from "./records.ts";
-import { query } from "./database.ts";
+import { runDatabaseCall } from "./database.ts";
 import { readBoardAtomic, readCardsByIds, saveIdempotencyEntry, saveRevision, writeBoardRecords } from "./tables.ts";
 
 export const isValidSha = (sha: string) => /^[0-9a-f]{7,40}$/.test(sha);
@@ -70,7 +70,8 @@ export class Refusal<E> {
   }
 }
 
-export const refused = <A, E>(value: A | Refusal<E>): value is Refusal<E> => value instanceof Refusal;
+/** Whether a mutation returned a `Refusal`, so it fails instead of writing. */
+export const isRefusal = <A, E>(value: A | Refusal<E>): value is Refusal<E> => value instanceof Refusal;
 
 export interface Replay {
   readonly idempotencyKey: string;
@@ -175,12 +176,12 @@ export const makeMutate =
     fn: (m: Mutation) => Promise<A | Refusal<E>>,
     eventOf?: MutationEvent<NoInfer<A>>,
   ): Effect.Effect<A, E | InternalError> =>
-    query(async () => {
+    runDatabaseCall(async () => {
       const result = await sql.begin(async (tx) => {
         const mutation = await lockBoard(tx, key);
         requireOpen();
         const value = await fn(mutation);
-        if (eventOf && !refused(value)) {
+        if (eventOf && !isRefusal(value)) {
           const event = eventOf(value, mutation.seq);
           if (event && event.seq === mutation.seq)
             await tx`insert into draugh_events(board,seq,event) values(${key},${event.seq},${JSON.stringify(event)})`;
@@ -188,7 +189,7 @@ export const makeMutate =
         return { value };
       });
       return result.value;
-    }).pipe(Effect.flatMap((value) => (refused(value) ? Effect.fail(value.error) : Effect.succeed(value))));
+    }).pipe(Effect.flatMap((value) => (isRefusal(value) ? Effect.fail(value.error) : Effect.succeed(value))));
 
 export type Mutate = ReturnType<typeof makeMutate>;
 

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
-import { DEFAULT_BOARD_ID } from "../engine/boardSync";
+import { DEFAULT_BOARD_ID } from "../engine/deskClient";
 import { isEditableTarget, MOD_KEY } from "../hooks/canvasHelpers";
 import { DEFAULT_PROJECT_ID, isNewBoardKey, settledBoards, type BoardSummary, type ProjectGroup } from "../engine/workspace";
 import { Icon, type IconName } from "./icons";

@@ -1,10 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { relativeTime } from "../engine/activity";
-import type { DeskClient } from "../engine/boardSync";
+import type { DeskClient } from "../engine/deskClient";
 import { groupTurns, tallyLabel, tallyTrace, type TraceStep } from "../engine/trace";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { Icon } from "./icons";
-import { stagger } from "./motion";
+import { staggerStyle } from "./motion";
 
 interface TraceTimelineProps {
   readonly client: DeskClient;
@@ -96,7 +96,7 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
         <div ref={listRef} className="timeline__list" onScroll={onScroll}>
           {turns.map((turn, t) => (
             // Pinned to the newest turn at the bottom, so the stagger runs upward from it.
-            <section key={t} className="timeline__turn" style={stagger(turns.length - 1 - t)}>
+            <section key={t} className="timeline__turn" style={staggerStyle(turns.length - 1 - t)}>
               {turn.prompt && (
                 <header className="timeline__prompt">
                   <span className="timeline__who">You</span>

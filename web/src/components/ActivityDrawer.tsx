@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { relativeTime, snapshotLabel, type BoardSnapshot } from "../engine/activity";
-import type { DeskClient } from "../engine/boardSync";
+import type { DeskClient } from "../engine/deskClient";
 import { Icon } from "./icons";
-import { stagger } from "./motion";
+import { staggerStyle } from "./motion";
 
 interface ActivityDrawerProps {
   readonly client: DeskClient;
@@ -82,7 +82,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
       {feed.status === "ready" && feed.snapshots.length > 0 && (
         <ol className="activity__list">
           {feed.snapshots.map((s, i) => (
-            <li key={s.sha} className="activity__item" style={stagger(i)} data-snapshot={s.sha} data-head={s.isHead || undefined}>
+            <li key={s.sha} className="activity__item" style={staggerStyle(i)} data-snapshot={s.sha} data-head={s.isHead || undefined}>
               <span className="activity__label">{snapshotLabel(s.message)}</span>
               <span className="activity__meta">
                 <span>{relativeTime(s.at, now)}</span>

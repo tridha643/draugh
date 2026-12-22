@@ -3,11 +3,11 @@
  * `patchShapeAnchor` in `web/src/useBoardState.ts`). After each move the page asks the card's iframe which element
  * sits under the shape. The answer arrives later, or never, and stores an anchor built from the shape as it was when
  * asked, unless the shape has another anchor by then. The anchor decides where the shape is drawn. Answers from one
- * iframe keep their order. `commit` and `undo` are the real functions, and a spot is a position number.
+ * iframe keep their order. `commitHistory` and `undoHistory` are the real functions, and a spot is a position number.
  *
  * Left out: scrolling, reflow, other cards, and the canvas save, which sends whatever the Board holds.
  */
-import { commit, createHistory, type History, undo } from "../web/src/engine/boardHistory.ts";
+import { commitHistory, createHistory, type History, undoHistory } from "../web/src/engine/boardHistory.ts";
 
 type Spot = 0 | 1 | 2;
 
@@ -19,14 +19,14 @@ let undone = false;
 export const humanMoves = () => {
   if (moves === 2 || undone) return;
   moves = moves === 0 ? 1 : 2;
-  history = commit(history, { spot: moves, anchor: moves });
+  history = commitHistory(history, { spot: moves, anchor: moves });
   asked = [...asked, moves];
 };
 
 export const humanUndoes = () => {
   if (moves === 0 || undone) return;
   undone = true;
-  history = undo(history);
+  history = undoHistory(history);
 };
 
 export const iframeAnswers = () => {

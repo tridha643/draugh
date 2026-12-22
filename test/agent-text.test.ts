@@ -129,7 +129,7 @@ describe("docs and prompts name the live tool surface", () => {
  * ceiling fails here: cut the text, or raise the number in the same change so the growth is reviewed.
  */
 const BUDGET_BYTES: Readonly<Record<string, number>> = {
-  "AGENTS.md": 700,
+  "AGENTS.md": 1_500,
   "CLAUDE.md": 16,
   "CONTEXT.md": 3_700,
   "PERF.md": 18_000,

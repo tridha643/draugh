@@ -3,7 +3,7 @@ import type { MutateCanvasRequest } from "../domain/api.ts";
 import type { CanvasFrame, CanvasShape, Point } from "../domain/board.ts";
 import type { Scene } from "../domain/placement.ts";
 import { BadRequestError } from "../ports/errors.ts";
-import { translated } from "./canvas-edit.ts";
+import { translatedShape } from "./canvas-edit.ts";
 
 type Item = CanvasShape | CanvasFrame;
 const invalid = (id: string, reason: string) =>
@@ -115,7 +115,7 @@ export const arrangeCanvas = Effect.fn(function* (
     }),
     ink: ink.map((s) => {
       const d = shapeMoves.has(s.id) ? undefined : deltaFor(s);
-      return d ? translated(s, d.x, d.y) : s;
+      return d ? translatedShape(s, d.x, d.y) : s;
     }),
   };
   const blocked = lockedItem(board.canvasFrames, result.frames, old) ?? lockedItem(board.canvasShapes, result.ink, old);

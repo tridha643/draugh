@@ -1,4 +1,4 @@
-import { descendants, editableInk, encloses, inside, locked, parentAt, parentState } from "./structure";
+import { frameDescendants, editableInk, boundsEnclose, isInsideBox, isItemLocked, parentAt, parentState } from "./structure";
 import { mapPreservingIdentity } from "./mapPreservingIdentity";
 import type { Board, Bounds, CanvasFrame, Card, FillStyle, InkShape, Point } from "../types";
 import {
@@ -269,7 +269,7 @@ export function frameEdgeAt(
   point: Point,
   tolerance: number,
 ): string | null {
-  return frames.findLast((frame) => inside(parentState(frames, frame).clip, point) && isOnFrameEdge(frame, point, tolerance))?.id ?? null;
+  return frames.findLast((frame) => isInsideBox(parentState(frames, frame).clip, point) && isOnFrameEdge(frame, point, tolerance))?.id ?? null;
 }
 
 /** A fast eraser swipe can cross a clipped child with both samples outside the frame. */
@@ -322,10 +322,10 @@ export function bucketFill(
   point: Point,
   visual: readonly InkShape[] = board.ink,
 ): Board {
-  const target = visual.findLast((shape) => isClosedShape(shape) && inside(parentState(board.frames, shape).clip, point) && insideClosedShape(shape, point));
+  const target = visual.findLast((shape) => isClosedShape(shape) && isInsideBox(parentState(board.frames, shape).clip, point) && insideClosedShape(shape, point));
   const targetIndex = target ? board.ink.findIndex((shape) => shape.id === target.id) : -1;
   const shape = board.ink[targetIndex];
-  if (!shape || !isClosedShape(shape) || locked(board.frames, shape)) return board;
+  if (!shape || !isClosedShape(shape) || isItemLocked(board.frames, shape)) return board;
   const filledShape: InkShape = { ...shape, fillStyle: nextFillStyle(fillStyleOf(shape)) };
   return {
     ...board,
@@ -361,7 +361,7 @@ export function lassoSelect(board: Board, polygon: readonly Point[]): LassoHit {
     ink: board.ink
       .filter((shape) => {
         const center = boundsCenter(shapeBounds(shape));
-        return inside(parentState(board.frames, shape).clip, center) && pointInPolygon(center, polygon);
+        return isInsideBox(parentState(board.frames, shape).clip, center) && pointInPolygon(center, polygon);
       })
       .map((shape) => shape.id),
   };
@@ -387,7 +387,7 @@ export function addFrame(board: Board, id: string, rect: Bounds): Board {
   const parentId = parentAt(board.frames, boundsCenter(rect), { enclose: rect });
   const frame = { id, name: nextFrameName(board.frames), ...rect, ...(parentId ? { parentId } : {}) };
   const adopt = (item: CanvasFrame | InkShape, box: Bounds) =>
-    item.parentId === parentId && !locked(board.frames, item) && encloses(rect, box);
+    item.parentId === parentId && !isItemLocked(board.frames, item) && boundsEnclose(rect, box);
   const frames = board.frames.map((f) => adopt(f, f) ? { ...f, parentId: id } : f);
   const ink = mapPreservingIdentity(board.ink, (s) =>
     !s.cardId && adopt(s, rotatedShapeBounds(s)) ? { ...s, parentId: id } : s,
@@ -398,7 +398,7 @@ export function addFrame(board: Board, id: string, rect: Bounds): Board {
 export function renameFrame(board: Board, id: string, name: string): Board {
   const trimmed = name.trim();
   const existing = board.frames.find((frame) => frame.id === id);
-  if (!existing || locked(board.frames, existing) || !trimmed || trimmed === existing.name) return board;
+  if (!existing || isItemLocked(board.frames, existing) || !trimmed || trimmed === existing.name) return board;
   return {
     ...board,
     frames: board.frames.map((frame) => (frame.id === id ? { ...frame, name: trimmed } : frame)),
@@ -407,7 +407,7 @@ export function renameFrame(board: Board, id: string, name: string): Board {
 
 export function deleteFrame(board: Board, id: string): Board {
   const frame = board.frames.find((f) => f.id === id);
-  if (!frame || locked(board.frames, frame)) return board;
+  if (!frame || isItemLocked(board.frames, frame)) return board;
   const detach = <T extends InkShape | CanvasFrame>(item: T): T =>
     item.parentId === id ? { ...item, parentId: frame.parentId } : item;
   return {
@@ -418,7 +418,7 @@ export function deleteFrame(board: Board, id: string): Board {
 }
 
 /** Explicit parentage takes priority over the center test used by legacy boards. */
-export function frameContents(board: Board, frame: Bounds & { id?: string }, moving = frame.id ? descendants(board.frames, frame.id) : new Set<string>()): LassoHit {
+export function frameContents(board: Board, frame: Bounds & { id?: string }, moving = frame.id ? frameDescendants(board.frames, frame.id) : new Set<string>()): LassoHit {
   const ids: string[] = [];
   for (const shape of board.ink) {
     const carried = shape.parentId
@@ -434,8 +434,8 @@ export function frameContents(board: Board, frame: Bounds & { id?: string }, mov
 
 export function moveFrame(board: Board, id: string, dx: number, dy: number): Board {
   const targetFrame = board.frames.find((frame) => frame.id === id);
-  if (!targetFrame || locked(board.frames, targetFrame) || (dx === 0 && dy === 0)) return board;
-  const moving = descendants(board.frames, id);
+  if (!targetFrame || isItemLocked(board.frames, targetFrame) || (dx === 0 && dy === 0)) return board;
+  const moving = frameDescendants(board.frames, id);
   const contents = frameContents(board, targetFrame, moving);
   const groupedInkIds = new Set(contents.ink);
   const moved = { ...targetFrame, x: targetFrame.x + dx, y: targetFrame.y + dy };
@@ -610,7 +610,7 @@ function frameEdgeAlong(
         return true;
       }
     }
-    return inside(clip, to) && isOnFrameEdge(frame, to, tolerance);
+    return isInsideBox(clip, to) && isOnFrameEdge(frame, to, tolerance);
   });
   return hitFrame?.id ?? null;
 }

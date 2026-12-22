@@ -3,7 +3,7 @@ import { cid } from "../../test/fakes.ts";
 import type { CanvasFrame, CanvasShape } from "./board.ts";
 import {
   connectorWarnings,
-  touches,
+  boundsTouch,
   followBindings,
   frameContents,
   freshId,
@@ -283,9 +283,9 @@ it("tracks interior knots through rotated and translated bindings", () => {
 
 it("includes every boundary and excludes boxes beyond each edge", () => {
   const b = { x: 10, y: 12, w: 3, h: 5 };
-  for (const x of [7, 13]) for (const y of [7, 17]) expect(touches(b, { ...b, x, y })).toBe(true);
-  for (const x of [6, 14]) expect(touches(b, { ...b, x })).toBe(false);
-  for (const y of [6, 18]) expect(touches(b, { ...b, y })).toBe(false);
+  for (const x of [7, 13]) for (const y of [7, 17]) expect(boundsTouch(b, { ...b, x, y })).toBe(true);
+  for (const x of [6, 14]) expect(boundsTouch(b, { ...b, x })).toBe(false);
+  for (const y of [6, 18]) expect(boundsTouch(b, { ...b, y })).toBe(false);
 });
 
 it("ignores stale and single-ended bindings in connector diagnostics", () => {

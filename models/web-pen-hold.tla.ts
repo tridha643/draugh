@@ -4,7 +4,7 @@
  * Use the real rest detection, recognizer and history. Omit DOM rendering and persistence.
  */
 import { penRest, type PenRest } from "../web/src/engine/gesture.ts";
-import { commit, createHistory, type History, undo } from "../web/src/engine/boardHistory.ts";
+import { commitHistory, createHistory, type History, undoHistory } from "../web/src/engine/boardHistory.ts";
 import { recognizeShape } from "../web/src/engine/shapeRecognizer.ts";
 
 const points = Array.from({ length: 10 }, (_, i) => [i * 10, 0] as const);
@@ -42,7 +42,7 @@ export const endGesture = (cancel: boolean) => {
   else {
     phase = "released";
     released = preview ?? 0; // zero represents a raw stroke
-    history = commit(history, released);
+    history = commitHistory(history, released);
   }
   rest = null;
   preview = null;
@@ -50,7 +50,7 @@ export const endGesture = (cancel: boolean) => {
 
 export const undoStroke = () => {
   if (phase !== "released") return;
-  history = undo(history);
+  history = undoHistory(history);
   phase = "undone";
 };
 

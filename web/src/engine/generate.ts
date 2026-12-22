@@ -1,7 +1,7 @@
 import { geoPoints } from "./geo";
 import type { Board, Bounds, Card, InkShape } from "../types";
 import { diamondPoints, fillStyleOf } from "./interaction";
-import { intersects, selectionBounds, shapeBounds } from "./rigging";
+import { boundsIntersect, selectionBounds, shapeBounds } from "./rigging";
 
 type RoughShape = Extract<InkShape, { x1: number }>;
 
@@ -81,7 +81,7 @@ export function penMark(cardId: string, ink: readonly InkShape[]): RegionMark {
   };
 }
 
-export const inkInRegion = (board: Board, region: Bounds): InkShape[] => board.ink.filter((s) => intersects(shapeBounds(s), region));
+export const inkInRegion = (board: Board, region: Bounds): InkShape[] => board.ink.filter((s) => boundsIntersect(shapeBounds(s), region));
 
 export const TEXT_TO_DIAGRAM_TAG = "[text-to-diagram]";
 export const WIREFRAME_TAG = "[wireframe-to-code]";

@@ -218,7 +218,7 @@ export const followBindings = (scene: BindingScene): ReadonlyArray<CanvasShape> 
 };
 
 /** Include the boundary so a zero-length connector and a line on the edge both count. */
-export const touches = (a: Bounds, b: Bounds): boolean =>
+export const boundsTouch = (a: Bounds, b: Bounds): boolean =>
   a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
 
 /** Check the final positions, including endpoints that followed moved targets. */
@@ -229,7 +229,7 @@ export const connectorWarnings = (scene: BindingScene, changed: ReadonlyArray<Ca
     if (!isLine(s) || !s.startBinding || !s.endBinding) continue;
     const a = resolve(s.startBinding);
     const b = resolve(s.endBinding);
-    if (a && b && touches(a.bounds, b.bounds)) {
+    if (a && b && boundsTouch(a.bounds, b.bounds)) {
       warnings.push(
         `Connector ${s.id} may be hidden. Leave a gap between ${s.startBinding.targetId} and ${s.endBinding.targetId}.`,
       );

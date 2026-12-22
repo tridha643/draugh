@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
-import { cardRawUrl, toXPost } from "../engine/boardSync";
+import { cardRawUrl } from "../engine/deskClient";
+import { toXPost } from "../engine/xPostDecode";
 import { isSafeHref, isSafeMediaUrl } from "../engine/bridge";
 import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
 import { isAutoHeight } from "../engine/sizing";

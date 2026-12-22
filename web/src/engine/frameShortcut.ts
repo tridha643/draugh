@@ -1,12 +1,12 @@
 import { bringToFront } from "./interaction";
-import { intersects, nudgeSelection, rotatedShapeBounds, selectionBounds } from "./rigging";
+import { boundsIntersect, nudgeSelection, rotatedShapeBounds, selectionBounds } from "./rigging";
 import { resolveBoardInk, type CardAnchorLayout } from "./sectionAnchor";
 import { isLineInk, resolveBindings } from "./snap";
-import { editableInk, encloses, intersection, locked, parentState } from "./structure";
+import { editableInk, boundsEnclose, boundsIntersection, isItemLocked, parentState } from "./structure";
 import type { Board, Bounds, CanvasFrame, Point } from "../types";
 
 export function shortcutFrames(frames: readonly CanvasFrame[]): CanvasFrame[] {
-  return frames.filter((frame) => frame.name.trim() && !locked(frames, frame));
+  return frames.filter((frame) => frame.name.trim() && !isItemLocked(frames, frame));
 }
 
 // Try the top of the frame and the first row below each obstacle, sliding right on collision.
@@ -56,7 +56,7 @@ export function moveToFrame(
   }
 
   const clip = parentState(board.frames, frame).clip;
-  const area = clip ? intersection(frame, clip) : frame;
+  const area = clip ? boundsIntersection(frame, clip) : frame;
   const carried = new Set(inkIds);
   for (const shape of board.ink) {
     if (shape.cardId && cardIds.has(shape.cardId)) carried.add(shape.id);
@@ -65,7 +65,7 @@ export function moveToFrame(
     ...board.cards.filter((card) => !cardIds.has(card.id)).map((card) => card.frame),
     ...visual.filter((s) => !carried.has(s.id) && !isLineInk(s)).map(rotatedShapeBounds),
     ...board.frames.filter((f) => f.parentId === frame.id),
-  ].filter((box) => intersects(area, box));
+  ].filter((box) => boundsIntersect(area, box));
   const slot = area.w > 0 && area.h > 0 ? freeSlot(area, bounds, occupied) : null;
   if (!slot) return { board, message: `No room in ${frame.name}. Enlarge the frame or move fewer items.` };
 
@@ -89,7 +89,7 @@ export function moveToFrame(
   const connected = next.ink.map((shape, index) => {
     if (!shape.parentId || shape === board.ink[index] || !isLineInk(shape)) return shape;
     const clip = parentState(board.frames, shape).clip;
-    return clip && !encloses(clip, rotatedShapeBounds(shape)) ? { ...shape, parentId: undefined } : shape;
+    return clip && !boundsEnclose(clip, rotatedShapeBounds(shape)) ? { ...shape, parentId: undefined } : shape;
   });
   return { board: { ...next, ink: connected }, message: `Moved to ${frame.name}` };
 }

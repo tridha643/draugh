@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentPrimitive } from "../types";
 import { primitiveFrames, primitiveToInk, seedOf } from "./agentCanvas";
-import { focusTargetOf, normalizeBoard, toPrimitive } from "./boardSync";
+import { focusTargetOf, normalizeBoard, toPrimitive } from "./wireDecode";
 import { parseBridgeMessage } from "./bridge";
 import { elementBadge, noteWire } from "./notes";
 import { availableXModes, readerImages } from "../primitives/XPostCard";
@@ -43,7 +43,7 @@ describe("agentCanvas", () => {
   });
 });
 
-describe("boardSync agent canvas wire", () => {
+describe("agent canvas over the wire", () => {
   it("reads primitives from the board, defaulting color and dropping junk", () => {
     const { board } = normalizeBoard({
       primitives: [

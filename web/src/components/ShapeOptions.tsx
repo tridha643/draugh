@@ -4,7 +4,7 @@ import { isClosedShape, isLineShape, type RigShape, type RigStylePatch } from ".
 import { TLDRAW_COLORS } from "../engine/tldrawColors";
 import { TEXT_FONT_FAMILIES } from "../types";
 
-import { marks, toggleFormat, editRuns } from "../engine/richText";
+import { richTextMarks, toggleFormat, editRuns } from "../engine/richText";
 
 function Choice<T extends string>({
   name,
@@ -50,7 +50,7 @@ function Typography({ shape, onPick }: { shape: Exclude<RigShape, { kind: "strok
         onChange={(e) => onPick({ label: e.target.value, richText: editRuns(shape.richText, e.target.value) ?? [] })}
       />
       <div className="rig-tb__group">
-        {marks.map((mark) => (
+        {richTextMarks.map((mark) => (
           <button
             key={mark}
             type="button"

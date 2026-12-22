@@ -23,7 +23,7 @@ import { UnavailableError } from "../../ports/errors.ts";
 import { ARROW_DEFS, paletteCss } from "../http/surface-kit.ts";
 import { cardBody, htmlKitHead, richHead } from "../http/sandbox.ts";
 import { CARD_FONT_LINK } from "../http/rich-card.ts";
-import { canvasSvg, ink } from "./canvas-shot.ts";
+import { canvasSvg, canvasShapeSvg } from "./canvas-shot.ts";
 import { shootXPost, type XShot } from "./x-snapshot.ts";
 
 /** Concurrent Chromium pages. */
@@ -216,7 +216,7 @@ const linkedInk = (shape: CanvasShape, frame: Bounds, color: string) => {
   const y = anchor ? frame.y + anchor.fallbackDocY : bounds.y;
   return {
     bounds: { ...bounds, x, y },
-    svg: `<g transform="translate(${x - bounds.x} ${y - bounds.y})">${ink({ ...shape, color })}</g>`,
+    svg: `<g transform="translate(${x - bounds.x} ${y - bounds.y})">${canvasShapeSvg({ ...shape, color })}</g>`,
   };
 };
 

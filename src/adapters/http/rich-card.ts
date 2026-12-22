@@ -7,7 +7,7 @@ import { escapeHtml } from "../../domain/views.ts";
 import { repairMermaidLabels } from "./mermaid-labels.ts";
 
 /** Runs `load` on first call and hands every later caller the same promise. */
-export const lazy = <A>(load: () => Promise<A>): (() => Promise<A>) => {
+export const loadOnce = <A>(load: () => Promise<A>): (() => Promise<A>) => {
   let pending: Promise<A> | null = null;
   return () => {
     pending ??= load();
@@ -16,13 +16,13 @@ export const lazy = <A>(load: () => Promise<A>): (() => Promise<A>) => {
 };
 
 /** `@pierre/highlights` loads on the first `md`, `code`, or `terminal` card render. */
-const loadHighlights = lazy(() => import("@pierre/highlights"));
+const loadHighlights = loadOnce(() => import("@pierre/highlights"));
 
 /**
  * The Markdown stack (`@pierre/words`, `@pierre/highlights`, Pele) loads on the first `md` card render, so a
  * board that only serves HTML, image, and X-post cards never pays its boot memory or startup time.
  */
-const loadMarkdownStack = lazy(async () => {
+const loadMarkdownStack = loadOnce(async () => {
   const [highlights, wordsHighlights, wordsHtml, pele] = await Promise.all([
     loadHighlights(),
     import("@pierre/words/highlights"),
@@ -33,7 +33,7 @@ const loadMarkdownStack = lazy(async () => {
 });
 
 /** `@pierre/diffs` server rendering loads on the first `diff` card render. */
-const loadDiffStack = lazy(() => import("@pierre/diffs/ssr"));
+const loadDiffStack = loadOnce(() => import("@pierre/diffs/ssr"));
 
 /** Card typography: prose, inline code, fenced code, diagrams, and diff lines all share one sans stack. */
 export const CARD_FONT = '"Instrument Sans", "Geist", system-ui, sans-serif';

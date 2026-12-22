@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type ChangeEvent, type DragEvent as ReactDragEvent } from "react";
 import { edgeLookFromPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
-import { edgeId, type DeskClient } from "../engine/boardSync";
+import { type DeskClient } from "../engine/deskClient";
+import { edgeId } from "../engine/wireDecode";
 import { screenToWorld, unionBounds } from "../engine/camera";
 import { docCardId, docFileKind, docTitle, pastedDocKind, pastedMermaid, type DocKind } from "../engine/docCards";
 import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "../engine/snippet";

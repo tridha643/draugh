@@ -1,4 +1,4 @@
-import { locked } from "../engine/structure";
+import { isItemLocked } from "../engine/structure";
 import { lazy, Suspense, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type ReactElement } from "react";
 import { primitiveFrames } from "../engine/agentCanvas";
 import { agentCardStates } from "../engine/agentWorking";
@@ -338,7 +338,7 @@ export function CanvasStage({
         <SelectionOverlay ref={refs.selectionOverlayRef} zoom={liveZoom} />
         <SnapOverlay hits={liveSnap} zoom={liveZoom} />
         <div className="rig-wrap">
-          {rigging && !selectedShapes.some((s) => locked(board.frames, s)) && (
+          {rigging && !selectedShapes.some((s) => isItemLocked(board.frames, s)) && (
             <Suspense fallback={null}>
               <RiggingBox
                 ref={refs.rigRef}

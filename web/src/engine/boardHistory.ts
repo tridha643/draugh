@@ -28,12 +28,12 @@ export function createHistory<T>(present: T): History<T> {
   return { past: [], present, future: [] };
 }
 
-export function commit<T>(history: History<T>, next: T, limit = HISTORY_LIMIT): History<T> {
+export function commitHistory<T>(history: History<T>, next: T, limit = HISTORY_LIMIT): History<T> {
   if (next === history.present) return history;
   return { past: [...history.past, history.present].slice(-limit), present: next, future: [] };
 }
 
-export function undo<T>(history: History<T>): History<T> {
+export function undoHistory<T>(history: History<T>): History<T> {
   const previous = history.past[history.past.length - 1];
   if (previous === undefined) return history;
   return {
@@ -43,7 +43,7 @@ export function undo<T>(history: History<T>): History<T> {
   };
 }
 
-export function redo<T>(history: History<T>): History<T> {
+export function redoHistory<T>(history: History<T>): History<T> {
   const [next, ...remainingFuture] = history.future;
   if (next === undefined) return history;
   return {
@@ -54,7 +54,7 @@ export function redo<T>(history: History<T>): History<T> {
 }
 
 /** Apply a remote (non-undoable) change to every snapshot so undo never reverts someone else's edit. */
-export function rebase<T>(history: History<T>, transform: (snapshot: T) => T): History<T> {
+export function rebaseHistory<T>(history: History<T>, transform: (snapshot: T) => T): History<T> {
   const present = transform(history.present);
   const past = mapPreservingIdentity(history.past, transform);
   const future = mapPreservingIdentity(history.future, transform);

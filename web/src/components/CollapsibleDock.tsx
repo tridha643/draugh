@@ -2,7 +2,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import { PALETTES, type ConnectionStatus, type Palette, type Tool } from "../types";
 import { Icon, IconButton, type IconName } from "./icons";
 import { ALL_PINS, CORE_PINS, DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
-import { keys } from "../hooks/canvasHelpers";
+import { shortcutLabel } from "../hooks/canvasHelpers";
 import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
 import { prefersReducedMotion } from "./motion";
 import { TooltipBubble, useTooltipGroup, type TooltipGroup } from "./Tooltip";
@@ -94,7 +94,7 @@ const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onT
     <span className="dock-slot" data-dock-tool={spec.tool} data-locked={locked || undefined}>
       <IconButton
         icon={spec.icon}
-        label={`${spec.label} (${keys(spec.key)})`}
+        label={`${spec.label} (${shortcutLabel(spec.key)})`}
         active={active}
         instant={instant}
         suppressTitle
@@ -102,7 +102,7 @@ const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onT
           tip.dismiss();
           onTool(spec.tool);
         }}
-        onTooltipEnter={() => (locked ? tip.enter(spec.tool, `${spec.label} · locked`, "Q unlocks") : tip.enter(spec.tool, spec.label, keys(spec.key)))}
+        onTooltipEnter={() => (locked ? tip.enter(spec.tool, `${spec.label} · locked`, "Q unlocks") : tip.enter(spec.tool, spec.label, shortcutLabel(spec.key)))}
         onTooltipLeave={() => tip.leave(spec.tool)}
       />
       {locked ? <LockBadge /> : <KeyHint shortcut={spec.key} />}
@@ -117,13 +117,13 @@ const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { reado
     <span className="dock-slot" data-pinned-action={spec.id}>
       <IconButton
         icon={spec.icon}
-        label={spec.key ? `${spec.label} (${keys(spec.key)})` : spec.label}
+        label={spec.key ? `${spec.label} (${shortcutLabel(spec.key)})` : spec.label}
         suppressTitle
         onClick={() => {
           tip.dismiss();
           onAction(spec.id as OverflowAction);
         }}
-        onTooltipEnter={() => tip.enter(spec.id, spec.label, spec.key && keys(spec.key))}
+        onTooltipEnter={() => tip.enter(spec.id, spec.label, spec.key && shortcutLabel(spec.key))}
         onTooltipLeave={() => tip.leave(spec.id)}
       />
       <TooltipBubble id={spec.id} />
@@ -240,7 +240,7 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
                 tip.dismiss();
                 onMenuOpenChange(true);
               }}
-              onTooltipEnter={() => (locked ? tip.enter("armed", `${armed.label} · locked`, "Q unlocks") : tip.enter("armed", armed.label, keys(armed.key) || undefined))}
+              onTooltipEnter={() => (locked ? tip.enter("armed", `${armed.label} · locked`, "Q unlocks") : tip.enter("armed", armed.label, shortcutLabel(armed.key) || undefined))}
               onTooltipLeave={() => tip.leave("armed")}
             />
             {locked ? <LockBadge /> : <KeyHint shortcut={armed.key} />}
@@ -358,10 +358,10 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
       <span className="dock-slot" data-zoom-step="">
         <IconButton
           icon="minus"
-          label={`Zoom out (${keys("⌘−")})`}
+          label={`Zoom out (${shortcutLabel("⌘−")})`}
           suppressTitle
           onClick={p.onZoomOut}
-          onTooltipEnter={() => tip.enter("zoom-out", "Zoom out", keys("⌘−"))}
+          onTooltipEnter={() => tip.enter("zoom-out", "Zoom out", shortcutLabel("⌘−"))}
           onTooltipLeave={() => tip.leave("zoom-out")}
         />
         <TooltipBubble id="zoom-out" />
@@ -377,9 +377,9 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
             tip.dismiss();
             p.onZoomReset();
           }}
-          onPointerEnter={() => tip.enter("zoom-reset", "Reset zoom", keys("⌘0"))}
+          onPointerEnter={() => tip.enter("zoom-reset", "Reset zoom", shortcutLabel("⌘0"))}
           onPointerLeave={() => tip.leave("zoom-reset")}
-          onFocus={() => tip.enter("zoom-reset", "Reset zoom", keys("⌘0"))}
+          onFocus={() => tip.enter("zoom-reset", "Reset zoom", shortcutLabel("⌘0"))}
           onBlur={() => tip.leave("zoom-reset")}
         >
           {p.zoom}
@@ -389,10 +389,10 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
       <span className="dock-slot" data-zoom-step="">
         <IconButton
           icon="plus"
-          label={`Zoom in (${keys("⌘=")})`}
+          label={`Zoom in (${shortcutLabel("⌘=")})`}
           suppressTitle
           onClick={p.onZoomIn}
-          onTooltipEnter={() => tip.enter("zoom-in", "Zoom in", keys("⌘+"))}
+          onTooltipEnter={() => tip.enter("zoom-in", "Zoom in", shortcutLabel("⌘+"))}
           onTooltipLeave={() => tip.leave("zoom-in")}
         />
         <TooltipBubble id="zoom-in" />
@@ -400,10 +400,10 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
       <span className="dock-slot">
         <IconButton
           icon="fit"
-          label={`Fit board (${keys("⇧1")})`}
+          label={`Fit board (${shortcutLabel("⇧1")})`}
           suppressTitle
           onClick={p.onFit}
-          onTooltipEnter={() => tip.enter("fit", "Fit board", keys("⇧1"))}
+          onTooltipEnter={() => tip.enter("fit", "Fit board", shortcutLabel("⇧1"))}
           onTooltipLeave={() => tip.leave("fit")}
         />
         <TooltipBubble id="fit" />
@@ -412,12 +412,12 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
       <span className="dock-slot">
         <IconButton
           icon="undo"
-          label={`Undo (${keys("⌘Z")})`}
+          label={`Undo (${shortcutLabel("⌘Z")})`}
           instant={p.instant}
           suppressTitle
           onClick={p.onUndo}
           disabled={!p.canUndo}
-          onTooltipEnter={() => tip.enter("undo", "Undo", keys("⌘Z"))}
+          onTooltipEnter={() => tip.enter("undo", "Undo", shortcutLabel("⌘Z"))}
           onTooltipLeave={() => tip.leave("undo")}
         />
         <TooltipBubble id="undo" />
@@ -425,12 +425,12 @@ export const ViewControls = memo(function ViewControls(p: ViewControlsProps): Re
       <span className="dock-slot">
         <IconButton
           icon="redo"
-          label={`Redo (${keys("⌘⇧Z")})`}
+          label={`Redo (${shortcutLabel("⌘⇧Z")})`}
           instant={p.instant}
           suppressTitle
           onClick={p.onRedo}
           disabled={!p.canRedo}
-          onTooltipEnter={() => tip.enter("redo", "Redo", keys("⌘⇧Z"))}
+          onTooltipEnter={() => tip.enter("redo", "Redo", shortcutLabel("⌘⇧Z"))}
           onTooltipLeave={() => tip.leave("redo")}
         />
         <TooltipBubble id="redo" />

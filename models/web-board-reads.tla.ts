@@ -4,11 +4,11 @@
  * steps, because the server takes its snapshot and the reply lands later. Reads are single-flight, and one more
  * runs if an event arrived meanwhile. A read waits for the browser's own card writes, and runs again when a card write
  * or a newer event overtook it. `card.deleted` applies without a read. A move is a local commit, then a PATCH that
- * lands later. `rebase`, `commit` and `undo` run the real code on the card's position, or `null` once it is gone.
+ * lands later. `rebaseHistory`, `commitHistory` and `undoHistory` run the real code on the card's position, or `null` once it is gone.
  *
  * Left out: the merge of other fields, failed requests, notes, canvas saves, and drags (see the other `web-*` models).
  */
-import { commit, createHistory, type History, rebase, undo } from "../web/src/engine/boardHistory.ts";
+import { commitHistory, createHistory, type History, rebaseHistory, undoHistory } from "../web/src/engine/boardHistory.ts";
 
 type Position = 0 | 100 | null;
 type BoardEvent = { seq: number; type: "changed" | "deleted" };
@@ -43,7 +43,7 @@ export const agentDeletesCard = () => {
 
 export const humanMoves = () => {
   if (patch !== "unsent" || history.present.x === null) return;
-  history = commit(history, { x: 100 });
+  history = commitHistory(history, { x: 100 });
   patch = "sent";
 };
 
@@ -65,7 +65,7 @@ export const eventArrives = () => {
     return;
   }
   localSeq = event.seq;
-  history = rebase(history, (card) => (card.x === null ? card : { x: null }));
+  history = rebaseHistory(history, (card) => (card.x === null ? card : { x: null }));
 };
 
 export const readStarts = () => {
@@ -84,7 +84,7 @@ export const readLands = () => {
     return;
   }
   // `keepPositions`: an unchanged position leaves every undo step alone.
-  if (snapshot.card.x !== history.present.x) history = rebase(history, () => ({ x: snapshot.card.x }));
+  if (snapshot.card.x !== history.present.x) history = rebaseHistory(history, () => ({ x: snapshot.card.x }));
   localNote = snapshot.note;
   localSeq = Math.max(localSeq, snapshot.seq);
 };
@@ -96,4 +96,4 @@ export const browserCatchesUp = () => !settled() || (history.present.x === serve
 export const ownMoveNeverJumpsBack = () => patch === "unsent" || history.present.x !== 0;
 
 export const ownMoveCanBeUndone = () =>
-  !settled() || patch !== "landed" || server.card.x === null || undo(history).present.x === 0;
+  !settled() || patch !== "landed" || server.card.x === null || undoHistory(history).present.x === 0;

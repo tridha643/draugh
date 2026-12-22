@@ -1,4 +1,4 @@
-import { editableInk, expandGroups, inside, parentState } from "../engine/structure";
+import { editableInk, expandGroups, isInsideBox, parentState } from "../engine/structure";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { edgeAt } from "../engine/bindings";
 import { containsPoint, frameEdgeAt } from "../engine/interaction";
@@ -207,7 +207,7 @@ export function startSelectGesture(
 
   const zoom = ctx.camera.z;
   const { anchored, resolvedBoard } = ctx.sectionAnchors;
-  const hitPool = visibleInk(resolvedBoard).filter((shape) => !anchored.hiddenIds.has(shape.id) && inside(parentState(resolvedBoard.frames, shape).clip, world));
+  const hitPool = visibleInk(resolvedBoard).filter((shape) => !anchored.hiddenIds.has(shape.id) && isInsideBox(parentState(resolvedBoard.frames, shape).clip, world));
   const hitInk = findTopInkAt(hitPool, world, INK_HIT_PX / zoom);
   if (hitInk) {
     handleSelectInk(ctx, event, hitInk, world);
@@ -234,7 +234,7 @@ export function startSelectGesture(
   const rigBox = event.shiftKey ? null : selectionBounds(ctx.selectedCards, ctx.selectedShapes);
   if (
     rigBox && containsPoint(rigBox, world) &&
-    (ctx.selectedCards.length || ctx.selectedShapes.some((s) => inside(parentState(ctx.board.frames, s).clip, world)))
+    (ctx.selectedCards.length || ctx.selectedShapes.some((s) => isInsideBox(parentState(ctx.board.frames, s).clip, world)))
   ) {
     beginMove(ctx, sel.selection, sel.inkSelection, world);
     return;

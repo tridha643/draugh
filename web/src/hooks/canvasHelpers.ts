@@ -11,7 +11,7 @@ import {
   targetLookup,
   type TargetBoard,
 } from "../engine/notes";
-import { intersects, shapeBounds, type RigHandle } from "../engine/rigging";
+import { boundsIntersect, shapeBounds, type RigHandle } from "../engine/rigging";
 import { isApplePlatform, keyLabel } from "../engine/shortcuts";
 import { isLineInk, targetKey, type SnapHit } from "../engine/snap";
 import type {
@@ -87,8 +87,8 @@ export function nextHydrationBatch(
   for (const card of cards) {
     if (card.kind === "x-post" || card.kind === "image" || card.kind === "trace") continue;
     if (cards.length < LARGE_BOARD_CARDS || mounted.has(card.id) || focused.has(card.id)) ids.add(card.id);
-    else if (intersects(card.frame, view)) visible.push(card.id);
-    else if (intersects(card.frame, overscan)) nearby.push(card.id);
+    else if (boundsIntersect(card.frame, view)) visible.push(card.id);
+    else if (boundsIntersect(card.frame, overscan)) nearby.push(card.id);
   }
   const pending = visible.concat(nearby);
   for (const id of pending.slice(0, HYDRATE_BATCH)) ids.add(id);
@@ -149,7 +149,7 @@ export const IMAGE_MAX_PX = 480;
 export const CONNECTION_GRACE_MS = 600;
 export const MOD_KEY = isApplePlatform(navigator.platform) ? "⌘" : "Ctrl";
 /** A Mac-style shortcut (`⌘⇧Z`) as this keyboard prints it. */
-export const keys = (mac: string): string => keyLabel(mac, MOD_KEY === "⌘");
+export const shortcutLabel = (mac: string): string => keyLabel(mac, MOD_KEY === "⌘");
 export { CARD_CHROME_PX } from "../engine/sizing";
 /** Wait after Deep Dive hands a card its document back before reading where its ink sits on the board. */
 export const DIVE_MARK_SETTLE_MS = 320;
@@ -371,7 +371,7 @@ export function findFreeCardFrame(
 ): Frame {
   let frame: Frame = { x: center.x - width / 2, y: center.y - height / 2, w: width, h: height, heightMode };
   for (let attempt = 0; attempt < 8; attempt++) {
-    if (!cards.some((other) => intersects(other.frame, frame))) break;
+    if (!cards.some((other) => boundsIntersect(other.frame, frame))) break;
     frame = { ...frame, x: frame.x + width + gap };
   }
   return frame;

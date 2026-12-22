@@ -1,29 +1,27 @@
 import { describe, expect, it } from "vitest";
 import type { Board, Card, InkShape, Mark } from "../types";
+import { applyEvent, boardRefresh, mergeServerBoard } from "./boardMerge";
 import {
-  applyEvent,
-  boardRefresh,
   EMPTY_REMOTE_REBASE,
-  mergeServerBoard,
   needsFullRebase,
   reconcileBoard,
   recordRemoteBoardDiff,
   recordRemoteRefresh,
-  type DeskEvent,
   type RemoteRebaseState,
-} from "./boardSync";
+} from "./boardRebase";
+import { type DeskEvent } from "./wireDecode";
 import {
-  commit,
+  commitHistory,
   commitVersioned,
   createHistory,
   createVersionedHistory,
   type History,
-  rebase,
+  rebaseHistory,
   rebaseVersioned,
-  redo,
+  redoHistory,
   replacePresent,
   stepVersioned,
-  undo,
+  undoHistory,
 } from "./boardHistory";
 import { moveCards } from "./interaction";
 import { adoptServerMark, detachOrphanNotes, noteKey, resolveNotes } from "./notes";
@@ -85,7 +83,7 @@ const emptyBoard = (): Board => ({ cards: IDS.map(card), frames: [], edges: [], 
 const snapshots = <T>(h: History<T>): readonly T[] => [...h.past, h.present, ...h.future];
 
 /** What `useBoardState.applyRemote` does to every snapshot for one SSE event. */
-const applyRemote = (h: History<Board>, ev: DeskEvent): History<Board> => rebase(h, (b) => detachOrphanNotes(b, applyEvent(b, ev, new Set()) ?? b));
+const applyRemote = (h: History<Board>, ev: DeskEvent): History<Board> => rebaseHistory(h, (b) => detachOrphanNotes(b, applyEvent(b, ev, new Set()) ?? b));
 
 // ── Agent card writes survive local undo / redo ─────────────────────────────
 
@@ -109,9 +107,9 @@ describe("invariant: undo / redo never lose an agent's card write", () => {
       /** Latest remote rev per card id; `null` once remotely deleted. */
       const remote = new Map<string, number | null>();
       for (const op of ops) {
-        if (op.op === "undo") h = undo(h);
-        else if (op.op === "redo") h = redo(h);
-        else if (op.op === "move") h = commit(h, moveCards(h.present, new Set([op.id]), 7, 3));
+        if (op.op === "undo") h = undoHistory(h);
+        else if (op.op === "redo") h = redoHistory(h);
+        else if (op.op === "move") h = commitHistory(h, moveCards(h.present, new Set([op.id]), 7, 3));
         else {
           seq += 1;
           const rev = seq + 1;
@@ -178,7 +176,7 @@ const createNote = (world: NoteWorld, on: string | null): void => {
   const id = `local-${world.local}`;
   const mark: Mark = { id, label: `#${id}`, cardId: on, status: "open", note: { text: `n${world.local}`, dx: 4, dy: 4 } };
   const ink: InkShape = { id: `ink-${id}`, kind: "rect", seed: 1, x1: 0, y1: 0, x2: 1, y2: 1, markId: id };
-  world.h = commit(world.h, { ...world.h.present, marks: [...world.h.present.marks, mark], ink: [...world.h.present.ink, ink] });
+  world.h = commitHistory(world.h, { ...world.h.present, marks: [...world.h.present.marks, mark], ink: [...world.h.present.ink, ink] });
   world.server.push({ localId: id, mark: { ...mark, id: `m${world.server.length + 1}` } });
 };
 
@@ -194,7 +192,7 @@ const respond = (world: NoteWorld, i: number): void => {
   if (note === undefined) return;
   world.responded.add(note.localId);
   // The reply is the mark as committed, so it may still pin a card another tab deleted before the reply landed.
-  world.h = rebase(world.h, (b) => adoptServerMark(b, note.localId, new Set(), note.mark));
+  world.h = rebaseHistory(world.h, (b) => adoptServerMark(b, note.localId, new Set(), note.mark));
 };
 
 const echo = (world: NoteWorld, i: number): void => {
@@ -213,7 +211,7 @@ const refetch = (world: NoteWorld): void => {
     marks: world.server.map((n) => serverMark(n, world)),
     seq: world.seq,
   };
-  world.h = rebase(world.h, (b) => detachOrphanNotes(b, mergeServerBoard(b, server, new Set())));
+  world.h = rebaseHistory(world.h, (b) => detachOrphanNotes(b, mergeServerBoard(b, server, new Set())));
 };
 
 const runNoteOp = (world: NoteWorld, op: NoteOp): void => {
@@ -221,12 +219,12 @@ const runNoteOp = (world: NoteWorld, op: NoteOp): void => {
   else if (op.op === "respond") respond(world, op.pick);
   else if (op.op === "echo") echo(world, op.pick);
   else if (op.op === "refetch") refetch(world);
-  else if (op.op === "undo") world.h = undo(world.h);
-  else if (op.op === "redo") world.h = redo(world.h);
+  else if (op.op === "undo") world.h = undoHistory(world.h);
+  else if (op.op === "redo") world.h = redoHistory(world.h);
   else if (op.op === "resolve") {
     const open = world.h.present.marks.filter((m) => m.status === "open");
     const target = open[op.pick % Math.max(1, open.length)];
-    if (target !== undefined) world.h = commit(world.h, resolveNotes(world.h.present, new Set([noteKey(target)])));
+    if (target !== undefined) world.h = commitHistory(world.h, resolveNotes(world.h.present, new Set([noteKey(target)])));
   } else {
     world.deleted.add(op.id);
     world.seq += 1;
@@ -380,13 +378,13 @@ const NONE: ReadonlySet<string> = new Set();
 const settle = (prev: Board, next: Board): Board => resolveBindingsFrom(prev, detachOrphanNotes(prev, next));
 
 const step = (world: TwinWorld, dir: "undo" | "redo"): void => {
-  world.eager = dir === "undo" ? undo(world.eager) : redo(world.eager);
+  world.eager = dir === "undo" ? undoHistory(world.eager) : redoHistory(world.eager);
   world.versioned = stepVersioned(world.versioned, dir, reconcileBoard);
 };
 
 const commitLocal = (world: TwinWorld, edited: Board): void => {
   const next = settle(world.eager.present, edited);
-  world.eager = commit(world.eager, next);
+  world.eager = commitHistory(world.eager, next);
   world.versioned = commitVersioned(world.versioned, next);
   world.syncedCanvas = { ink: world.versioned.present.ink, frames: world.versioned.present.frames };
 };
@@ -417,7 +415,7 @@ const receiveEvent = (world: TwinWorld, op: RemoteEventOp): void => {
   world.seq += 1;
   const ev = remoteEvent(op, world.seq);
   const apply = (b: Board): Board => applyEvent(b, ev, NONE) ?? b;
-  world.eager = rebase(world.eager, (b) => settle(b, apply(b)));
+  world.eager = rebaseHistory(world.eager, (b) => settle(b, apply(b)));
   const { present } = world.versioned;
   const applied = apply(present);
   if (needsFullRebase(present, applied, ev, NONE)) {
@@ -436,7 +434,7 @@ const refresh = (world: TwinWorld, addInk: string | null): void => {
     addInk === null || synced.ink.some((s) => s.id === addInk) ? [] : [{ id: addInk, seed: 3, kind: "rect", x1: 10, y1: 10, x2: 50, y2: 50 }];
   const server: Board = { ...present, seq: world.seq, ink: [...synced.ink, ...extra] };
   const replay = boardRefresh(world.eager.present, synced, server, keepCanvas, NONE, NONE);
-  world.eager = rebase(world.eager, (b) => settle(b, replay(b)));
+  world.eager = rebaseHistory(world.eager, (b) => settle(b, replay(b)));
   const merged = mergeServerBoard(present, server, NONE, keepCanvas ? "local" : "server", NONE);
   landRemote(world, merged, (remote, version) => recordRemoteRefresh(remote, version, present, synced, server, merged, keepCanvas, NONE));
   if (!keepCanvas) world.syncedCanvas = { ink: server.ink, frames: server.frames };

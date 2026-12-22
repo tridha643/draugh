@@ -161,4 +161,4 @@ export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: (
 const STAGGER_CAP = 8;
 
 /** Inline `--i` for a list row's staggered entrance (`animation-delay: calc(var(--i) * var(--stagger))`). */
-export const stagger = (i: number): CSSProperties => ({ "--i": Math.min(i, STAGGER_CAP) }) as CSSProperties;
+export const staggerStyle = (i: number): CSSProperties => ({ "--i": Math.min(i, STAGGER_CAP) }) as CSSProperties;

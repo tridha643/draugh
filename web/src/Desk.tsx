@@ -3,7 +3,7 @@ import { App, type WorkspaceNav } from "./App";
 import { Presence } from "./components/motion";
 import { Toaster } from "./components/Toaster";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { DEFAULT_BOARD_ID, sandboxOrigin } from "./engine/boardSync";
+import { DEFAULT_BOARD_ID, sandboxOrigin } from "./engine/deskClient";
 import { findTrustedSourceFrame, parseBridgeMessage, sendCardAsset } from "./engine/bridge";
 import { ToastStore } from "./engine/toasts";
 import { activeHost, createDefaultRouter, portalTarget } from "./host";
