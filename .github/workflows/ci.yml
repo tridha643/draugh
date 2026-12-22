@@ -202,8 +202,53 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           postgres: fast
+      - id: mutation-cache-key
+        name: Compute mutation cache key
+        shell: bash
+        env:
+          CONFIG_HASH: ${{ hashFiles('vitest.config.ts', 'test/vitest-setup.ts', 'scripts/kyber.mjs', '.fallowrc.json', 'pnpm-lock.yaml') }}
+          SHARD_INDEX: ${{ strategy.job-index }}
+        run: |
+          prefix="fallow-mutation-${RUNNER_OS}-${CONFIG_HASH}"
+          shard_prefix="${prefix}-shard-${SHARD_INDEX}-"
+          {
+            echo "prefix=${prefix}-"
+            echo "shard_prefix=${shard_prefix}"
+            echo "key=${shard_prefix}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
+      # Reuse dry-run and mutant results across pushes; each shard saves under its own key.
+      - name: Restore Fallow mutation cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            .fallow/mutation/results.json
+            .fallow/mutation/dry-runs.json
+            .fallow/mutation/shares-modules.json
+          key: ${{ steps.mutation-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.mutation-cache-key.outputs.shard_prefix }}
+            ${{ steps.mutation-cache-key.outputs.prefix }}
       - name: Run mutation shard
         run: pnpm mutate:plan --run-shard --concurrency 4
+      - id: mutation-cache-check
+        name: Check Fallow mutation cache
+        if: ${{ !cancelled() && steps.mutation-cache-key.outcome == 'success' }}
+        shell: bash
+        run: |
+          if [ -f .fallow/mutation/results.json ] || [ -f .fallow/mutation/dry-runs.json ] || [ -f .fallow/mutation/shares-modules.json ]; then
+            echo "has_cache=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_cache=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save Fallow mutation cache
+        if: ${{ !cancelled() && steps.mutation-cache-check.outputs.has_cache == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            .fallow/mutation/results.json
+            .fallow/mutation/dry-runs.json
+            .fallow/mutation/shares-modules.json
+          key: ${{ steps.mutation-cache-key.outputs.key }}
 
   benchmarks:
     name: Benchmarks
