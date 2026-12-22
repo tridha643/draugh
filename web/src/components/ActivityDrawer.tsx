@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { relativeTime, snapshotLabel, type BoardSnapshot } from "../engine/activity";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import { Icon } from "./icons";
-import { staggerStyle } from "./motion";
+import { staggerStyle, useSwipeDismiss } from "./motion";
 
 interface ActivityDrawerProps {
   readonly client: DeskClient;
@@ -21,6 +21,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
   const [feed, setFeed] = useState<Feed>({ status: "loading" });
   const [restoring, setRestoring] = useState<string | null>(null);
   const rootRef = useRef<HTMLElement>(null);
+  const swipe = useSwipeDismiss(rootRef, onClose, "right");
   const now = Date.now();
 
   const seqRef = useRef<number | null>(null);
@@ -63,7 +64,20 @@ export const ActivityDrawer = memo(function ActivityDrawer({ client, seq, revisi
   };
 
   return (
-    <aside ref={rootRef} className="activity" data-toolbar-avoid="" data-activity-drawer="" data-leaving={leaving || undefined} inert={leaving} aria-label="Board activity" onPointerDown={(e) => e.stopPropagation()}>
+    <aside
+      ref={rootRef}
+      className="activity"
+      data-toolbar-avoid=""
+      data-activity-drawer=""
+      data-leaving={leaving || undefined}
+      inert={leaving}
+      aria-label="Board activity"
+      {...swipe}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        swipe.onPointerDown(e);
+      }}
+    >
       <header className="activity__head">
         <span className="activity__title">Activity</span>
         <button type="button" className="activity__close" aria-label="Close activity" title="Close (Esc)" onClick={onClose}>

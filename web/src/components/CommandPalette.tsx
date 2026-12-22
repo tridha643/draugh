@@ -76,6 +76,9 @@ export function CommandPalette({ commands, onClose }: CommandPaletteProps): Reac
             aria-label="Search cards, boards, and actions"
             placeholder="Jump to a card, board, or action…"
             autoComplete="off"
+            enterKeyHint="go"
+            autoCapitalize="off"
+            autoCorrect="off"
             spellCheck={false}
             value={query}
             onChange={(e) => {

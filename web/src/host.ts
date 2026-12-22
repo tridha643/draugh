@@ -62,9 +62,19 @@ export function notifyReady(): void {
   engine.host.onReady?.();
 }
 
+// why: Safari tints its bars, and a Home Screen app its status bar, from this tag. An embedded Board leaves the host page's alone.
+function syncThemeColor(): void {
+  const tag = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  const ground = readThemeTokens(document.documentElement)["--ground"];
+  if (tag && ground) tag.content = ground;
+  // why: WebKit can run this before the stylesheet arrives.
+  else if (document.readyState !== "complete") window.addEventListener("load", syncThemeColor, { once: true });
+}
+
 export function applyPalette(palette: Palette): void {
   const target = paletteTarget();
   target.dataset.palette = palette;
+  if (!engine.root) syncThemeColor();
   engine.host.onThemeChange?.(readThemeTokens(target), { palette });
 }
 

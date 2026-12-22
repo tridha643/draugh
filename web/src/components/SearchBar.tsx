@@ -24,6 +24,9 @@ export const SearchBar = memo(function SearchBar({ query, matchCount, totalCount
       <input
         ref={inputRef}
         type="text"
+        enterKeyHint="search"
+        autoCapitalize="off"
+        autoCorrect="off"
         className="search-bar__input"
         value={query}
         placeholder="Find card…"

@@ -6,7 +6,7 @@ import { MAX_MARK_TEXT } from "../../../src/domain/limits";
 import { normalizeEmbedUrl, selectionMark, type RegionMark } from "../engine/generate";
 import { parseDiagram, parseMermaid, type DiagramGraph } from "../engine/mermaid";
 import { parseXUrl } from "../engine/xUrl";
-import { useOriginToward } from "./motion";
+import { isTouchScreen, useOriginToward } from "./motion";
 import { useMermaidPreview } from "./useMermaidPreview";
 
 export type DialogMode = "ask" | "moodboard" | "mermaid" | "text-to-diagram" | "embed";
@@ -21,6 +21,9 @@ interface GenerateDialogProps {
   readonly onRequest: (request: RegionMark) => Promise<boolean>;
   readonly onEmbed: (url: string) => void;
 }
+
+// why: iOS capitalises "flowchart" and joins "--" into a dash, and either one breaks a diagram.
+const EXACT_TYPING = { autoCapitalize: "off", autoCorrect: "off" };
 
 const TITLES: Record<DialogMode, string> = { ask: "Ask about selection", moodboard: "Moodboard", mermaid: "Mermaid", "text-to-diagram": "Text to diagram", embed: "Web Embed" };
 
@@ -144,7 +147,7 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
       <div className="gen-dialog__head">
         <span className="gen-dialog__title">{withReferences && <Icon name={mode} size={18} />}{TITLES[mode]}</span>
         <button type="button" className="gen-dialog__close" aria-label="Close" onClick={onClose}>
-          Esc
+          {isTouchScreen() ? <Icon name="close" size={14} /> : "Esc"}
         </button>
       </div>
       {withReferences && (
@@ -171,9 +174,9 @@ export const GenerateDialog = memo(function GenerateDialog(props: GenerateDialog
         </>
       )}
       {mode === "embed" ? (
-        <input ref={fieldRef} className="gen-dialog__field gen-dialog__field--line" value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
+        <input ref={fieldRef} className="gen-dialog__field gen-dialog__field--line" value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} inputMode="url" enterKeyHint="go" {...EXACT_TYPING} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
       ) : (
-        <textarea ref={fieldRef} className="gen-dialog__field" rows={withReferences ? 2 : 6} readOnly={sending} aria-label={TITLES[mode]} value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
+        <textarea ref={fieldRef} className="gen-dialog__field" rows={withReferences ? 2 : 6} readOnly={sending} aria-label={TITLES[mode]} value={text} placeholder={PLACEHOLDERS[mode]} spellCheck={false} {...(withReferences ? {} : EXACT_TYPING)} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
       )}
       {preview && <div className="gen-dialog__preview" data-pele-preview="" dangerouslySetInnerHTML={{ __html: preview }} />}
       <div className="gen-dialog__foot">

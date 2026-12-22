@@ -61,6 +61,16 @@ function dispatchForwardedKey({ phase, key, code, metaKey, ctrlKey, shiftKey, al
   );
 }
 
+const BACK_SWIPE_EDGE_PX = 24;
+
+// why: Safari turns a drag from the screen edge into Back or Forward, which would leave the Board halfway through a pan.
+function keepPanFromEdge(event: TouchEvent): void {
+  const touch = event.touches[0];
+  const control = event.target instanceof Element && event.target.closest("button, a, summary, label, input, textarea, select, video, [contenteditable]");
+  if (!touch || control) return;
+  if (touch.clientX < BACK_SWIPE_EDGE_PX || touch.clientX > window.innerWidth - BACK_SWIPE_EDGE_PX) event.preventDefault();
+}
+
 export function useViewportInput(options: UseViewportInputOptions): void {
   const {
     rootRef,
@@ -209,6 +219,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
     };
 
     root.addEventListener("wheel", onWheel, { passive: false });
+    root.addEventListener("touchstart", keepPanFromEdge, { passive: false });
     for (const [type, handler] of gestureListeners) {
       root.addEventListener(type, handler, { passive: false });
     }
@@ -219,6 +230,7 @@ export function useViewportInput(options: UseViewportInputOptions): void {
       wheelFrame.cancel();
       resizeObserver.disconnect();
       root.removeEventListener("wheel", onWheel);
+      root.removeEventListener("touchstart", keepPanFromEdge);
       for (const [type, handler] of gestureListeners) {
         root.removeEventListener(type, handler);
       }

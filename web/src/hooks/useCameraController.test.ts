@@ -278,4 +278,18 @@ describe("useCameraController zoom DOM updates", () => {
     expect(h.getZVarWrites()).toEqual(["2.2"]);
     expect(h.getController().camera.z).toBe(2.2);
   });
+
+  it("keeps Safari's back swipe off a pan from the screen edge, but leaves controls alone", () => {
+    const h = mountCameraController();
+    const link = h.rootEl.appendChild(document.createElement("a"));
+    const touchAt = (target: Element, clientX: number) => {
+      const event = Object.assign(new Event("touchstart", { bubbles: true, cancelable: true }), { touches: [{ clientX }] });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(touchAt(h.rootEl, 6)).toBe(true);
+    expect(touchAt(h.rootEl, window.innerWidth - 6)).toBe(true);
+    expect(touchAt(h.rootEl, window.innerWidth / 2)).toBe(false);
+    expect(touchAt(link, 6)).toBe(false);
+  });
 });
