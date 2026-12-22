@@ -604,6 +604,9 @@ describe("control/cards getCardPng", () => {
     expect(await run(getCardPng(cid("a")))).toEqual(fakePng("card:a:night"));
     expect(await run(getCardPng(cid("a"), { scale: 0.5 }))).toEqual(fakePng("card:a:night@0.5"));
     expect(await run(getCardPng(cid("a"), { palette: "peach" }))).toEqual(fakePng("card:a:peach"));
+    await run(getCardPng(cid("a"), { size: { w: 123, h: 456 } }));
+    const { w, h } = makeCard("a").frame;
+    expect(capture.cardSizes).toEqual([...Array.from({ length: 3 }, () => `${w}x${h}`), "123x456"]);
     expect(await run(getCardPng(cid("nope")))).toBeNull();
     capture.status = "offline";
     expect((await fail(getCardPng(cid("a"))))._tag).toBe("UnavailableError");

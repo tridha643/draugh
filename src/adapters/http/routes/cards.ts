@@ -107,7 +107,18 @@ const oneOf = <T extends string | number>(ctx: AuthedCtx, name: string, allowed:
   return value;
 };
 
+// why: a Card that has just grown on screen asks for its new picture before its new size is saved.
+const snapshotSize = (ctx: AuthedCtx) => {
+  const raw = ctx.url.searchParams().get("size");
+  if (raw === null) return undefined;
+  const match = /^(\d{1,6})x(\d{1,6})$/.exec(raw);
+  if (match === null)
+    throw new BadRequestError({ message: "size must be a width and height like 640x480", issues: [] });
+  return { w: Number(match[1]), h: Number(match[2]) };
+};
+
 const snapshotView = (ctx: AuthedCtx) => ({
+  size: snapshotSize(ctx),
   palette: oneOf(ctx, "palette", PALETTES),
   scale: oneOf(ctx, "scale", SNAPSHOT_SCALES),
 });

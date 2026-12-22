@@ -9,7 +9,8 @@ export const TRAILING_MEASURE_MS = 350;
 export const WHEEL_LOCK_MS = 350;
 
 // why: Safari gives scrolling, 3D, blurred, fixed and animated content its own layer, and one inside the Board makes the whole Board a full-size layer.
-const LAYER_CHECK_DELAYS_MS = [400, 3_000];
+const LAYER_CHECK_FIRST_MS = 400;
+const LAYER_CHECK_EVERY_MS = 3_000;
 const MAX_LAYER_CHECKS = 3_000;
 
 const INSPECT_COLOR = "#2f3cff";
@@ -78,14 +79,19 @@ export const BRIDGE_TEMPLATE = `(() => {
   const LAYER_PROPS = /^(transform|translate|scale|rotate|perspective|opacity|filter|offset|backdropFilter|[wW]ebkitBackdropFilter)/;
   const scrolls = (style, el) =>
     (/auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth) || (/auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight);
-  const is3d = (style, el) =>
-    style.transformStyle === "preserve-3d" || (style.transform !== "none" && (style.transform.startsWith("matrix3d") || el.computedStyleMap?.().get("transform")?.is2D === false));
+  const isLayered = (style) =>
+    style.position === "fixed" || (style.backdropFilter || style.webkitBackdropFilter || "none") !== "none"
+      || style.transformStyle === "preserve-3d" || style.transform.startsWith("matrix3d")
+      || style.willChange.split(", ").some((name) => LAYER_PROPS.test(name.replace(/-(.)/g, (_, c) => c.toUpperCase())));
+  const isFlat3d = (style, el) => style.transform !== "none" && el.computedStyleMap?.().get("transform")?.is2D === false;
+  const hasLayeredPseudo = (el) => ["::before", "::after"].some((pseudo) => {
+    const style = getComputedStyle(el, pseudo);
+    return style.content !== "none" && isLayered(style);
+  });
   const needsLayer = (el) => {
     if (/^(VIDEO|CANVAS|IFRAME|EMBED|OBJECT)$/.test(el.tagName)) return true;
     const style = getComputedStyle(el);
-    const blur = style.backdropFilter || style.webkitBackdropFilter || "none";
-    return style.position === "fixed" || blur !== "none" || scrolls(style, el) || is3d(style, el)
-      || style.willChange.split(", ").some((name) => LAYER_PROPS.test(name.replace(/-(.)/g, (_, c) => c.toUpperCase())));
+    return isLayered(style) || scrolls(style, el) || isFlat3d(style, el) || hasLayeredPseudo(el);
   };
   const animates = (animation) =>
     animation.playState === "running" && animation.effect.getKeyframes().some((frame) => Object.keys(frame).some((name) => LAYER_PROPS.test(name)));
@@ -96,12 +102,16 @@ export const BRIDGE_TEMPLATE = `(() => {
   });
   const reportLayers = () => {
     unchecked = ${MAX_LAYER_CHECKS};
-    post({ type: "desk:layers", needed: document.getAnimations().some(animates) || anyNeedsLayer(document.body) });
+    post({ type: "desk:layers", needed: document.getAnimations().some(animates) || needsLayer(document.body) || anyNeedsLayer(document.body) });
   };
-  let layerChecks = [];
+  let layerCheck = 0;
+  const checkLayers = () => {
+    reportLayers();
+    layerCheck = setTimeout(checkLayers, ${LAYER_CHECK_EVERY_MS});
+  };
   const setStill = (on) => {
-    for (const timer of layerChecks) clearTimeout(timer);
-    layerChecks = on ? ${JSON.stringify(LAYER_CHECK_DELAYS_MS)}.map((delay) => setTimeout(reportLayers, delay)) : [];
+    clearTimeout(layerCheck);
+    if (on) layerCheck = setTimeout(checkLayers, ${LAYER_CHECK_FIRST_MS});
     if (on) document.documentElement.style.setProperty("overflow", "hidden", "important");
     else document.documentElement.style.removeProperty("overflow");
   };

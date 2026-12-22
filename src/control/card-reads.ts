@@ -72,5 +72,6 @@ export const getCardPng = Effect.fn(function* (id: CardId, view: SnapshotView = 
   if (card === null) return null;
   const palette = view.palette ?? (yield* readBoardMeta(store)).palette;
   const capture = yield* CaptureService;
-  return yield* capture.renderCard(yield* renderedCard(card), palette, view.scale);
+  const rendered = yield* renderedCard(card);
+  return yield* capture.renderCard({ ...rendered, frame: { ...card.frame, ...view.size } }, palette, view.scale);
 });

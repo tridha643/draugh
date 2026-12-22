@@ -371,9 +371,11 @@ interface FakeBody {
 interface FakePage {
   readonly elements: ReadonlyArray<Record<string, unknown>>;
   readonly animations: ReadonlyArray<Record<string, unknown>>;
+  readonly bodyStyle?: Record<string, string>;
 }
 
 const PLAIN_STYLE = {
+  content: "normal",
   position: "static",
   overflowX: "visible",
   overflowY: "visible",
@@ -433,6 +435,7 @@ const runBridge = (
             return body.scrollHeight;
           },
           getBoundingClientRect: () => ({ height: body.boxHeight }),
+          style: page.bodyStyle,
           querySelectorAll: () => page.elements,
         };
   observed.length = 0;
@@ -459,8 +462,10 @@ const runBridge = (
       else windowEvents.set(type, fn);
     },
     CSS: { escape: (value: string) => value.replace(/[^\w-]/g, (ch) => `\\${ch}`) },
-    getComputedStyle: (el: { style?: Record<string, string> }) =>
-      page.elements.length > 0 ? { ...PLAIN_STYLE, ...el.style } : computedStyle,
+    getComputedStyle: (el: { style?: Record<string, string>; pseudo?: Record<string, object> }, pseudo?: string) => {
+      if (page.elements.length === 0) return computedStyle;
+      return { ...PLAIN_STYLE, ...(pseudo ? { content: "none", ...el.pseudo?.[pseudo] } : el.style) };
+    },
     window,
     ResizeObserver: class {
       constructor(callback: () => void) {
@@ -541,10 +546,11 @@ describe("adapters/http/sandbox paletteSwitchJs", () => {
 describe("adapters/http/sandbox bridge", () => {
   it("stops the page from scrolling on request and says whether it needs its own layer", () => {
     vi.useFakeTimers();
-    const layered = (elements: FakePage["elements"], animations: FakePage["animations"] = []) => {
+    const layered = (elements: FakePage["elements"], animations: FakePage["animations"] = [], bodyStyle = {}) => {
       const bridge = runBridge(cid("hero"), { scrollHeight: 10, boxHeight: 10 }, [], undefined, [], {
         elements,
         animations,
+        bodyStyle,
       });
       const overflow: string[] = [];
       Object.assign(bridge.root.style, {
@@ -557,11 +563,15 @@ describe("adapters/http/sandbox bridge", () => {
       vi.advanceTimersByTime(400);
       expect(layers()).toHaveLength(1);
       vi.advanceTimersByTime(2_600);
+      expect(layers()).toHaveLength(1);
+      vi.advanceTimersByTime(400);
       expect(layers()).toHaveLength(2);
+      vi.advanceTimersByTime(3_000);
+      expect(layers()).toHaveLength(3);
       bridge.message(bridge.parent, { type: "desk:still", on: true });
       bridge.message(bridge.parent, { type: "desk:still", on: false });
       vi.advanceTimersByTime(5_000);
-      expect(layers()).toHaveLength(2);
+      expect(layers()).toHaveLength(3);
       expect(overflow).toEqual(["overflow hidden important", "overflow hidden important", "remove overflow"]);
       return layers()[0];
     };
@@ -575,6 +585,7 @@ describe("adapters/http/sandbox bridge", () => {
     expect(layered([pageElement({ transform: "matrix(1, 0, 0, 1, 5, 0)" })])).toBe(false);
     expect(layered([pageElement({ willChange: "scroll-position, contents" })])).toBe(false);
     expect(layered([pageElement({ position: "fixed" }, hidden)])).toBe(false);
+    expect(layered([pageElement({}, { pseudo: { "::before": { willChange: "transform" } } })])).toBe(false);
     expect(layered([plain], [moving("finished", { opacity: "0" }), moving("running", { color: "red" })])).toBe(false);
 
     for (const tagName of ["VIDEO", "CANVAS", "IFRAME", "EMBED", "OBJECT"])
@@ -594,6 +605,11 @@ describe("adapters/http/sandbox bridge", () => {
     expect(layered([pageElement({ overflowY: "scroll" }, { scrollHeight: 11 })])).toBe(true);
     expect(layered([pageElement({}, { scrollHeight: 11, scrollWidth: 11 })])).toBe(false);
     expect(layered([plain], [moving("running", { transform: "none" })])).toBe(true);
+    for (const pseudo of ["::before", "::after"])
+      expect(layered([pageElement({}, { pseudo: { [pseudo]: { content: '""', willChange: "transform" } } })])).toBe(
+        true,
+      );
+    expect(layered([plain], [], { willChange: "transform" })).toBe(true);
     const inShadow = pageElement({ position: "fixed" });
     expect(layered([pageElement({}, { shadowRoot: { querySelectorAll: () => [inShadow] } })])).toBe(true);
     expect(layered(Array.from({ length: 3_000 }, () => plain))).toBe(false);

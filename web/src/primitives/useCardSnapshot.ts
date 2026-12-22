@@ -36,20 +36,19 @@ function replacesLive({ view, hydrated, engaged, editing }: CardUse, { needsLaye
 }
 
 function snapshotMode(use: CardUse, page: PageState) {
-  const usable = page.available && !use.liveOnly;
-  const chosen = usable && page.forced;
-  const replacing = usable && replacesLive(use, page);
-  const shown = chosen || replacing;
-  return { chosen, shown, live: !replacing && (use.hydrated || use.liveOnly) };
+  const wanted = !use.liveOnly && replacesLive(use, page);
+  const chosen = page.available && !use.liveOnly && page.forced;
+  const replacing = page.available && wanted;
+  return { chosen, wanted, shown: chosen || replacing, live: !replacing && (use.hydrated || use.liveOnly) };
 }
 
 // why: with the picture already loaded, changing between it and the live page never leaves the Card blank.
 const standsBy = ({ view, liveOnly }: CardUse, drawable: boolean) => drawable && !liveOnly && view !== undefined;
 
-function pictureView(use: CardUse, shown: boolean, size: string, attempt: number) {
+function pictureView(use: CardUse, wanted: boolean, size: string, attempt: number) {
   if (!use.view) return undefined;
   const { palette, scale, idleScale } = use.view;
-  return { palette, scale: shown && use.hydrated ? scale : idleScale, size, attempt };
+  return { palette, scale: wanted && use.hydrated ? scale : idleScale, size, attempt };
 }
 
 function useSettled<T>(value: T, delay: number): T {
@@ -97,7 +96,7 @@ export function useCardSnapshot(card: Card, use: CardUse) {
   const { failed, missing, setFailed, setFailures, attempt } = useSnapshotRetry(card, version, view !== undefined);
   const drawable = !card.srcdoc;
   const available = drawable && !failed;
-  const { chosen, shown, live } = snapshotMode(use, { forced, available, needsLayer: layeredVersion === version, used });
+  const { chosen, wanted, shown, live } = snapshotMode(use, { forced, available, needsLayer: layeredVersion === version, used });
 
   useEffect(() => {
     if (!live) setLiveLoaded(false);
@@ -108,7 +107,7 @@ export function useCardSnapshot(card: Card, use: CardUse) {
   }, [version, forced]);
 
   const image: ComponentProps<"img"> = {
-    src: cardPngUrl(card, chosen ? undefined : pictureView(use, shown, size, attempt), mainRev),
+    src: cardPngUrl(card, chosen ? undefined : pictureView(use, wanted, size, attempt), mainRev),
     alt: `${card.title} snapshot`,
     draggable: false,
     loading: "lazy",
