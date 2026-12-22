@@ -2,15 +2,17 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import type { Tool } from "../types";
 import { Icon, IconButton } from "./icons";
 import { DEFAULT_PINS, loadPins, MAX_PINS, PIN_IDS, savePins, togglePin, type OverflowAction, type PinId, type PinSpec } from "../engine/dockPins";
-import { shortcutLabel } from "../hooks/shortcutLabels";
 import { runSpring, SPRINGS, type SpringState } from "../engine/spring";
 import { prefersReducedMotion } from "./motion";
 import { TooltipBubble, useTooltipGroup } from "./Tooltip";
-import { DockToolButton, DockActionButton, DockLockBadge, DockKeyHint } from "./DockButtons";
-import { CORE_IDS, PIN_BY_ID, TOOL_SPECS, SELECT_SPEC, CORE_TOOLS, dockToolOf } from "./dockTools";
+import { DockTools } from "./DockTools";
+import { CORE_IDS, PIN_BY_ID, TOOL_SPECS, SELECT_SPEC, CORE_TOOLS } from "./dockTools";
+import type { OverflowMenuProps } from "./OverflowMenu";
+import { useIsPhone } from "./useIsPhone";
 
 const loadOverflowMenu = () => import("./OverflowMenu").then((m) => ({ default: m.OverflowMenu }));
 const OverflowMenu = lazy(loadOverflowMenu);
+const PhoneTools = lazy(() => import("./PhoneTools").then((m) => ({ default: m.PhoneTools })));
 
 const pinStorage = (): Storage | null => {
   try {
@@ -90,7 +92,8 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
   const current = TOOL_SPECS.find((s) => s.tool === tool) ?? SELECT_SPEC;
   const onBar = CORE_TOOLS.some((s) => s.tool === tool) || extras.some((p) => p.tool === tool);
   const armed = onBar ? null : current;
-  const layoutKey = `${pins.join(",")}|${armed?.tool ?? ""}|${+tucked}`;
+  const isPhone = useIsPhone();
+  const layoutKey = `${pins.join(",")}|${armed?.tool ?? ""}|${+tucked}|${+isPhone}`;
   const onPick = useCallback((spec: PinSpec) => (spec.tool ? onTool(spec.tool) : onAction(spec.id as OverflowAction)), [onAction, onTool]);
   useToolGlide(dockRef, pillRef, tool, instant, layoutKey);
 
@@ -103,57 +106,53 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
     setMenuRight((prev) => (prev === next ? prev : next));
   }, [menuOpen, tucked, layoutKey]);
 
+  const menu: OverflowMenuProps = {
+    tool,
+    pins,
+    canPin: pins.length < MAX_PINS,
+    customized: extras.length > 0,
+    locked,
+    right: menuRight,
+    onPick,
+    onTogglePin: togglePinned,
+    onToggleLock,
+    onReset: resetPins,
+    onClose: closeMenu,
+  };
+
   return (
     <div ref={anchorRef} className="dock-anchor" data-instant={instant || undefined}>
       <div ref={dockRef} className={`dock${tucked ? " dock--hidden" : ""}`} role="toolbar" aria-label="Tools" aria-hidden={tucked || undefined} inert={tucked}>
         <span ref={pillRef} className="dock-indicator" data-tone={tool === "pen" ? "pen" : undefined} aria-hidden="true" />
-        {CORE_TOOLS.map((spec) => (
-          <DockToolButton key={spec.tool} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />
-        ))}
-        {extras.map((pin) => {
-          const spec = dockToolOf(pin);
-          if (!spec) return <DockActionButton key={pin.id} spec={pin} onAction={onAction} tip={tip} />;
-          return <DockToolButton key={pin.id} spec={spec} active={tool === spec.tool} locked={locked && tool === spec.tool} instant={instant} onTool={onTool} tip={tip} />;
-        })}
-        {armed && (
-          <span className="dock-slot dock-slot--armed" data-armed-tool={armed.tool} data-dock-tool={armed.tool} data-locked={locked || undefined}>
-            <IconButton
-              icon={armed.icon}
-              label={`${armed.label} armed`}
-              active
-              instant={instant}
-              suppressTitle
-              onClick={() => {
-                tip.dismiss();
-                onMenuOpenChange(true);
-              }}
-              onTooltipEnter={() => (locked ? tip.enter("armed", `${armed.label} · locked`, "Q unlocks") : tip.enter("armed", armed.label, shortcutLabel(armed.key) || undefined))}
-              onTooltipLeave={() => tip.leave("armed")}
-            />
-            {locked ? <DockLockBadge /> : <DockKeyHint shortcut={armed.key} />}
-            <TooltipBubble id="armed" />
-          </span>
+        {isPhone ? (
+          <Suspense fallback={null}>
+            <PhoneTools menu={menu} menuOpen={menuOpen && !tucked} hint={hint} extras={extras} instant={instant} anchorRef={anchorRef} moreRef={moreRef} tip={tip} onTool={onTool} onAction={onAction} onMenuOpenChange={onMenuOpenChange} />
+          </Suspense>
+        ) : (
+          <>
+            <DockTools tool={tool} extras={extras} armed={armed} locked={locked} instant={instant} tip={tip} onTool={onTool} onAction={onAction} onOpenMenu={() => onMenuOpenChange(true)} />
+            <span className="dock-rule" aria-hidden="true" />
+            <span ref={moreRef} className="dock-slot" data-overflow-toggle="">
+              <IconButton
+                icon="more"
+                label="All tools"
+                active={menuOpen}
+                instant={instant}
+                suppressTitle
+                onClick={() => {
+                  tip.dismiss();
+                  onMenuOpenChange(!menuOpen);
+                }}
+                onTooltipEnter={() => {
+                  void loadOverflowMenu();
+                  tip.enter("overflow", "All tools");
+                }}
+                onTooltipLeave={() => tip.leave("overflow")}
+              />
+              {!menuOpen && <TooltipBubble id="overflow" />}
+            </span>
+          </>
         )}
-        <span className="dock-rule" aria-hidden="true" />
-        <span ref={moreRef} className="dock-slot" data-overflow-toggle="">
-          <IconButton
-            icon="more"
-            label="All tools"
-            active={menuOpen}
-            instant={instant}
-            suppressTitle
-            onClick={() => {
-              tip.dismiss();
-              onMenuOpenChange(!menuOpen);
-            }}
-            onTooltipEnter={() => {
-              void loadOverflowMenu();
-              tip.enter("overflow", "All tools");
-            }}
-            onTooltipLeave={() => tip.leave("overflow")}
-          />
-          {!menuOpen && <TooltipBubble id="overflow" />}
-        </span>
         <span className="dock-slot">
           <IconButton
             icon="tuck"
@@ -171,24 +170,12 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
         </span>
       </div>
 
-      {menuOpen && !tucked && (
+      {menuOpen && !tucked && !isPhone && (
         <Suspense fallback={null}>
-          <OverflowMenu
-            tool={tool}
-            pins={pins}
-            canPin={pins.length < MAX_PINS}
-            customized={extras.length > 0}
-            locked={locked}
-            right={menuRight}
-            onPick={onPick}
-            onTogglePin={togglePinned}
-            onToggleLock={onToggleLock}
-            onReset={resetPins}
-            onClose={closeMenu}
-          />
+          <OverflowMenu {...menu} />
         </Suspense>
       )}
-      {hint && !tucked && (
+      {hint && !tucked && !isPhone && (
         <span key={hint} className="dock-hint" role="status">
           {hint}
         </span>
