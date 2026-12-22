@@ -3237,7 +3237,7 @@ h4.x-md__heading {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
-/* Shared high-opacity glass panels (skip full-height backdrop-filter readbacks on every pan frame). */
+/* Solid, not glass: these hold small text, and without a blur a card's heading reads straight through. */
 .ws-rail,
 .activity,
 .feed__panel,
@@ -3246,7 +3246,7 @@ h4.x-md__heading {
   display: flex;
   flex-direction: column;
   border-radius: var(--overlay-radius);
-  background: var(--glass-strong);
+  background: var(--surface);
   box-shadow: var(--overlay-shadow);
   color: var(--ink);
 }
@@ -3571,7 +3571,7 @@ h4.x-md__heading {
   padding: 4px;
   border: 1px solid var(--rule);
   border-radius: var(--overlay-inner-radius);
-  background: var(--glass-strong);
+  background: var(--surface);
   box-shadow: var(--overlay-shadow);
   display: flex;
   flex-direction: column;
@@ -4977,6 +4977,8 @@ button.trace-step__row:hover {
   z-index: var(--z-cmdk);
   display: grid;
   place-items: center;
+  /* Bounded by the window, or the sheet's full list sizes the row and pushes it off the bottom. */
+  grid-template-rows: minmax(0, 1fr);
   padding: 16px;
 }
 .shortcuts__scrim {
