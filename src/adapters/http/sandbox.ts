@@ -1,30 +1,14 @@
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import {
-  PALETTES,
-  parseCardId,
-  type CardId,
-  type CardKind,
-  type CardMeta,
-  type HtmlKit,
-  type Palette,
-} from "../../domain/board.ts";
+import { PALETTES, parseCardId, type CardId, type CardKind, type Palette } from "../../domain/board.ts";
 import { DEFAULT_BOARD_ID, parseBoardId, type BoardId } from "../../domain/workspace.ts";
 import { viaServe } from "./serve-socket.ts";
 import { isTailnetOrLoopbackIp, type PublicReadMode } from "../../domain/env.ts";
-import { escapeHtml } from "../../domain/views.ts";
 import { publicOrigin, validatedHost } from "./access.ts";
 import type { RenderTokenScope } from "./render-token.ts";
 import { createSandboxAssetCatalog, type SandboxStaticAsset } from "./sandbox-assets.ts";
-import {
-  CARD_FONT_LINK,
-  RICH_CARD_CSS,
-  renderCodeCard,
-  renderDiffCard,
-  renderJsonCard,
-  renderMarkdownCard,
-  renderTerminalCard,
-} from "../card-render/rich-card.ts";
+import { cardBody, htmlKitHead, richHead, type SandboxCard } from "../card-render/card-html.ts";
+import { CARD_FONT_LINK } from "../card-render/rich-card.ts";
 import {
   compressCached,
   createLruCache,
@@ -36,11 +20,7 @@ import {
   type LruCache,
   type LruLimits,
 } from "./http-cache.ts";
-import { renderShaderCard } from "../card-render/shader-card.ts";
-import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "../card-render/surface-kit.ts";
-import { TRACE_CARD_CSS, renderTraceCard } from "../card-render/trace-card.ts";
-
-export { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss };
+import { ARROW_DEFS, paletteCss } from "../card-render/surface-kit.ts";
 
 /** Script, style, and font CDNs an `/s/:id` card may load from; matches Sideshow's allowlist. */
 export const CDN_ALLOWLIST = [
@@ -544,19 +524,6 @@ export const paletteSwitchJs = (mainOrigin: string, extraParentOrigins: Readonly
 /** Immutable content-hashed `/s/_assets/*` bundles served when a caller opts in via `?assets=external`. */
 const SANDBOX_ASSETS = createSandboxAssetCatalog(BRIDGE_TEMPLATE, PALETTE_SWITCH_TEMPLATE);
 
-export interface SandboxCard {
-  readonly id: CardId;
-  readonly kind: CardKind;
-  readonly content: string;
-  /** Content version (`baseVersion` or commit SHA) for O(1) render-cache keys without hashing `content`. */
-  readonly version?: string | undefined;
-  readonly kits?: ReadonlyArray<HtmlKit> | undefined;
-  /** Render hints for `code`, `terminal`, and `diff` cards. */
-  readonly meta?: CardMeta | undefined;
-  /** Card title, shown in the terminal window chrome. */
-  readonly title?: string | undefined;
-}
-
 const insertAfter = (html: string, pattern: RegExp, insert: string): string | null => {
   const match = pattern.exec(html);
   if (match === null) return null;
@@ -575,55 +542,6 @@ const injectIntoDocument = (html: string, head: string, body: string): string =>
   return insertAfter(doc, BODY_OPEN_RE, body) ?? `${doc}${body}`;
 };
 
-const RICH_HEAD = `${CARD_FONT_LINK}<style id="desk-rich">${RICH_CARD_CSS}</style>`;
-
-/** Instrument Sans and the sheet for each kind Draugh renders itself: editorial rich cards, or trace rows. */
-const HEAD_BY_KIND: ReadonlyMap<CardKind, string> = new Map([
-  ["md", RICH_HEAD],
-  ["diff", RICH_HEAD],
-  ["code", RICH_HEAD],
-  ["terminal", RICH_HEAD],
-  ["json", RICH_HEAD],
-  ["trace", `${CARD_FONT_LINK}<style id="desk-trace">${TRACE_CARD_CSS}</style>`],
-]);
-
-const HTML_ASSET_ATTR_RE = /\b(src|poster)\s*=\s*(["'])(\/a\/[a-z0-9][a-z0-9_.-]{0,136})\2/gi;
-
-/** Rewrites root-relative `/a/:id` `src` and `poster` attributes in HTML cards onto Draugh's main origin. */
-const rewriteHtmlAssetUrls = (html: string, mainOrigin: string): string =>
-  html.replace(
-    HTML_ASSET_ATTR_RE,
-    (_match, attr: string, quote: string, path: string) => `${attr}=${quote}${mainOrigin}${path}${quote}`,
-  );
-
-type BodyRenderer = (card: SandboxCard, mainOrigin: string) => string | Promise<string>;
-
-/** Kinds Draugh renders itself; any other non-HTML kind shows as escaped text. */
-const BODY_RENDERERS: ReadonlyMap<CardKind, BodyRenderer> = new Map<CardKind, BodyRenderer>([
-  ["html", (card, mainOrigin) => rewriteHtmlAssetUrls(card.content, mainOrigin)],
-  ["md", (card, mainOrigin) => renderMarkdownCard(card.content, mainOrigin)],
-  ["diff", (card) => renderDiffCard(card.content, card.meta?.diffLayout)],
-  ["code", (card) => renderCodeCard(card.content, card.meta)],
-  ["terminal", (card) => renderTerminalCard(card.content, card.meta, card.title ?? "terminal")],
-  ["json", (card) => renderJsonCard(card.content)],
-  ["shader", (card) => renderShaderCard(card.content)],
-  ["trace", (card, mainOrigin) => renderTraceCard(card.content, mainOrigin)],
-]);
-
-export const cardBody = (card: SandboxCard, mainOrigin: string): string | Promise<string> =>
-  BODY_RENDERERS.get(card.kind)?.(card, mainOrigin) ?? `<pre class="desk-text">${escapeHtml(card.content)}</pre>`;
-
-export const richHead = (kind: CardKind): string => HEAD_BY_KIND.get(kind) ?? "";
-
-/** Built-in Sideshow kit plus any requested opt-in kits, injected for HTML cards only. */
-export const htmlKitHead = (card: SandboxCard): string => {
-  if (card.kind !== "html") return "";
-  const kit = kitAssets(card.kits);
-  const optInCss = kit.css === "" ? "" : `<style id="desk-kits">${kit.css}</style>`;
-  const optInJs = kit.js === "" ? "" : `<script>${kit.js}</script>`;
-  return `<style id="desk-kit">${HTML_KIT_CSS}</style>${optInCss}${optInJs}`;
-};
-
 const stylesheetLink = (origin: string, asset: SandboxStaticAsset): string =>
   `<link rel="stylesheet" href="${origin}${asset.path}">`;
 
@@ -632,7 +550,7 @@ const scriptTag = (origin: string, asset: SandboxStaticAsset): string =>
 
 const externalRichHead = (kind: CardKind, origin: string): string => {
   if (kind === "trace") return `${CARD_FONT_LINK}${stylesheetLink(origin, SANDBOX_ASSETS.traceCardCss)}`;
-  return HEAD_BY_KIND.has(kind) ? `${CARD_FONT_LINK}${stylesheetLink(origin, SANDBOX_ASSETS.richCardCss)}` : "";
+  return richHead(kind) === "" ? "" : `${CARD_FONT_LINK}${stylesheetLink(origin, SANDBOX_ASSETS.richCardCss)}`;
 };
 
 const externalHtmlKitHead = (card: SandboxCard, origin: string): string => {

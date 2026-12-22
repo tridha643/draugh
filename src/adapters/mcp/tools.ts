@@ -66,7 +66,7 @@ import {
   type WorkspaceHandlers,
   type WorkspaceView,
 } from "../../domain/workspace.ts";
-import { toApiErrorEnvelope, type DeskError } from "../../ports/errors.ts";
+import { isDeskError, toApiErrorEnvelope, type DeskError } from "../../ports/errors.ts";
 import { withCardDiagnostics } from "../card-render/rich-card.ts";
 
 /** A tool failure the calling model can act on; its message is returned verbatim with `isError: true`. */
@@ -224,21 +224,6 @@ interface ToolSpec<A, R = A> {
     callCtx?: McpCallContext,
   ) => Promise<ToolOutput>;
 }
-
-const DESK_ERROR_TAGS: ReadonlySet<string> = new Set<DeskError["_tag"]>([
-  "BadRequestError",
-  "UnauthorizedError",
-  "ForbiddenError",
-  "NotFoundError",
-  "ConflictError",
-  "PayloadTooLargeError",
-  "UnavailableError",
-  "InternalError",
-]);
-
-/** True for any tagged port error from `src/ports/errors.ts`. */
-export const isDeskError = (err: unknown): err is DeskError =>
-  Predicate.hasProperty(err, "_tag") && Predicate.isString(err._tag) && DESK_ERROR_TAGS.has(err._tag);
 
 const DEFAULT_RECOVERY = {
   bad_request: "Fix the arguments named in issues[] and retry.",

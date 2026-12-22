@@ -1,8 +1,7 @@
 import type { Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { type Caller, type DeskApiHandlers, httpStatusForError } from "../../domain/api.ts";
-import { BadRequestError, InternalError, NotFoundError, toApiErrorEnvelope } from "../../ports/errors.ts";
-import { isDeskError } from "../mcp/tools.ts";
+import { BadRequestError, InternalError, NotFoundError, isDeskError, toApiErrorEnvelope } from "../../ports/errors.ts";
 import { boardScope } from "./board-scope.ts";
 import { authenticateCaller, authorizeCaller, rejectCrossOriginStream, rejectForeignClient } from "./caller-auth.ts";
 import { DEFAULT_HEARTBEAT_MS, formatWsFrame, pumpEvents, streamSince } from "./live-events.ts";
