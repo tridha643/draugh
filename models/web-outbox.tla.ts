@@ -1,4 +1,4 @@
-// why: a card's PATCHes go out one at a time, and one that fails moves to the outbox while the next goes out. Not checked: refused writes, the outbox limit, page unload, other cards and other people's edits.
+// why: a card's PATCHes go out one at a time, and one that fails moves to the outbox while the next goes out. Not checked: refused writes, the outbox limit, other cards and other people's edits.
 type Write = { field: "x" | "z"; value: number };
 
 let network: "up" | "down" = "up";
@@ -51,6 +51,11 @@ export const writeSettles = () => {
     outbox = [...outbox, flying];
     flying = null;
   }
+};
+
+// why: the copies a closing page sends may be lost, and the originals stay in line in case it survives.
+export const pageCloses = (arrives: boolean) => {
+  if (arrives && network === "up") waiting.forEach(save);
 };
 
 export const outboxReplays = () => {
