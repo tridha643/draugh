@@ -3,6 +3,7 @@ import { geoPoints } from "./geo";
 import { growLabel, TEXT_ADVANCE } from "../../../src/domain/text-fonts";
 import type {
   ArrowStyle,
+  ClockwiseRadians,
   FillStyle,
   InkPoint,
   LineStyle,
@@ -24,7 +25,7 @@ export const CORNER_HANDLES: readonly BoxHandle[] = ["nw", "ne", "se", "sw"];
 export const EDGE_HANDLES: readonly BoxHandle[] = ["n", "e", "s", "w"];
 
 export interface RigStyle {
-  readonly rotation?: number;
+  readonly rotation?: ClockwiseRadians;
   readonly color?: string;
   readonly strokeWidth?: number;
   readonly fillStyle?: FillStyle;
@@ -80,7 +81,7 @@ export interface RigItem {
 
 export interface RigFrame {
   readonly bounds: Bounds;
-  readonly rotation: number;
+  readonly rotation: ClockwiseRadians;
 }
 
 export const MIN_SHAPE_SIZE = 24;

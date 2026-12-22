@@ -31,7 +31,7 @@ import {
   SNIPPET_H_PX,
   SNIPPET_W_PX,
   videoFiles,
-  X_SLOT,
+  SERVER_X_CARD_SLOT,
 } from "./canvasHelpers";
 import type { CameraController } from "./useCameraController";
 import { captureSelection, findSelection, makeCopies, rememberSelection } from "./selectionClipboard";
@@ -104,8 +104,8 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
           : Math.max(...existingCards.map((card) => card.frame.x + card.frame.w));
       const frame =
         rightmostX === null
-          ? { x: 60, y: 60, w: X_SLOT.w, h: X_SLOT.h }
-          : { x: rightmostX + X_SLOT.gap, y: 40, w: X_SLOT.w, h: X_SLOT.h };
+          ? { x: 60, y: 60, w: SERVER_X_CARD_SLOT.w, h: SERVER_X_CARD_SLOT.h }
+          : { x: rightmostX + SERVER_X_CARD_SLOT.gap, y: 40, w: SERVER_X_CARD_SLOT.w, h: SERVER_X_CARD_SLOT.h };
       const pendingId = newId("x-pending");
       const handle = parts?.handle ?? "x";
       const placeholder: Card = {

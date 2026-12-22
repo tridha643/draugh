@@ -12,7 +12,7 @@ import { prefersReducedMotion } from "../components/motion";
 import type { RiggingBoxHandle } from "../components/RiggingBox";
 import type { SelectionOverlayHandle } from "../components/WorldOverlays";
 import type { ArrowPrefs } from "../engine/arrowPrefs";
-import { MIN_FLING_SPEED, panBy, pinchCamera, screenToWorld } from "../engine/camera";
+import { MIN_FLING_PX_PER_S, panBy, pinchCamera, screenToWorld } from "../engine/camera";
 import { createFrameBatch } from "../engine/frameBatch";
 import { moveToFrame } from "../engine/frameShortcut";
 import { cancelGesture, createDomJournal, penRest, type PenRest } from "../engine/gesture";
@@ -157,6 +157,8 @@ export interface CanvasGesturesController {
   ) => void;
   readonly onTextDone: (raw: string | null) => void;
 }
+
+const keepFreehandInk = (): void => {};
 
 export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGesturesController {
   const {
@@ -532,7 +534,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
         if (!isShapeBigEnough(shape, cameraRef.current.z)) return;
         gesture.snapped = shape;
         activeInkRef.current?.setDraft(shape);
-      }, () => {});
+      }, keepFreehandInk);
     }, 500);
   };
 
@@ -705,7 +707,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     panFrame.cancel();
     const shouldCoast =
       event.timeStamp - gesture.at <= FLING_STALE_MS &&
-      Math.hypot(gesture.velocity.x, gesture.velocity.y) >= MIN_FLING_SPEED &&
+      Math.hypot(gesture.velocity.x, gesture.velocity.y) >= MIN_FLING_PX_PER_S &&
       !prefersReducedMotion();
     if (shouldCoast) {
       applyCamera(cameraRef.current, "hold");

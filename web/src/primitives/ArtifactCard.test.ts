@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeskClient } from "../engine/server-sync/deskClient";
 import type { Card } from "../types";
-import { ArtifactCard, cardScrollState, resolveCardAnchor } from "./ArtifactCard";
+import { ArtifactCard, cardScrollState, resolveCardAnchor, watchCardAnchors } from "./ArtifactCard";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -103,6 +103,19 @@ it("restores once across consecutive revisions and accepts the new document's sh
   load();
   expect(scrolls()).toEqual([[{ type: "desk:scroll", dy: 150 }, "*"]]);
   expect(cardScrollState("plan")).toEqual({ top: 75, max: 75 });
+});
+
+it("sends the palette and watched anchors again once its document loads, since a loading document misses them", () => {
+  open("reload");
+  const frame = host.querySelector("iframe")!;
+  const anchors = [{ key: "h2", selector: "h2", textSnippet: "Plan" }];
+  watchCardAnchors("plan", anchors);
+  const post = vi.spyOn(frame.contentWindow!, "postMessage");
+  frame.dispatchEvent(new Event("load"));
+  expect(post.mock.calls).toEqual([
+    [{ type: "desk:palette", palette: expect.any(String) }, "*"],
+    [{ type: "desk:watch-anchors", anchors }, "*"],
+  ]);
 });
 
 it("keeps the live pick revision without props and uses only the history revision for a preview", async () => {

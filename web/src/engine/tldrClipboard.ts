@@ -3,7 +3,7 @@ import { isObj, type Loose } from "./loose";
 
 const MAX_UNITS = 2 * 1024 * 1024;
 const MAX_ENTRIES = 256 * 1024;
-const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const LZ_STRING_BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 function invalid(): never {
   throw Error("Invalid tldraw selection");
@@ -16,7 +16,7 @@ function unpack(input: string): string {
     for (let i = 0; i < width; i++) {
       if (!mask) {
         if (cursor >= input.length) invalid();
-        word = alphabet.indexOf(input[cursor++]!);
+        word = LZ_STRING_BASE64_ALPHABET.indexOf(input[cursor++]!);
         if (word < 0) invalid();
         mask = 32;
       }

@@ -295,12 +295,14 @@ function shareUrlOf(card: Card, kind: DiveKind, image: ImageContent | undefined,
 
 type ImageLayout = { readonly from: Bounds; readonly to: Bounds };
 
+const unscaledBoxOf = (el: HTMLElement): Bounds => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
+
 function useImageLayout(card: Card, isImage: boolean, imgRef: RefObject<HTMLImageElement | null>) {
   const [imageLayout, setImageLayout] = useState<ImageLayout | null>(null);
   const measureImage = useCallback((): ImageLayout | null => {
     const img = imgRef.current;
     const to = img && img.naturalWidth > 0 ? cardImageWorldBox(card) : null;
-    const next = img && to ? { from: containBox({ x: img.offsetLeft, y: img.offsetTop, w: img.offsetWidth, h: img.offsetHeight }, { w: img.naturalWidth, h: img.naturalHeight }), to } : null;
+    const next = img && to ? { from: containBox(unscaledBoxOf(img), { w: img.naturalWidth, h: img.naturalHeight }), to } : null;
     setImageLayout(next);
     return next;
   }, [card]);

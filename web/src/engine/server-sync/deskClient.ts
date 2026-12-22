@@ -36,7 +36,7 @@ export interface Revision {
 const env = import.meta.env as Record<string, string | undefined>;
 const DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
-const REPLAYABLE_METHODS: ReadonlySet<string> = new Set(["PUT", "PATCH", "DELETE"]);
+const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set(["PUT", "PATCH", "DELETE"]);
 const REPLAY_RETRY_MS = 2000;
 const OUTBOX_MAX = 200;
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -158,7 +158,7 @@ interface LiveFeed {
 interface LiveLink {
   readonly opened: () => void;
   readonly message: (type: string, data: string, lastEventId: string) => void;
-  readonly lost: (closed: boolean) => void;
+  readonly lost: (closedForGood: boolean) => void;
 }
 
 interface OwedWrite {
@@ -604,7 +604,8 @@ export class DeskClient {
   ): Promise<unknown> {
     if (!this.online || (this.readonly && method !== "GET")) return null;
     const request = { method, body, headers, ...(keepalive ? { keepalive } : {}) };
-    const replayable = headers === undefined && REPLAYABLE_METHODS.has(method);
+    const isConditionalOrKeyed = headers !== undefined;
+    const replayable = !isConditionalOrKeyed && IDEMPOTENT_METHODS.has(method);
     return replayable ? this.performReplayable(path, request) : this.json(path, request).catch(() => null);
   }
 
@@ -702,11 +703,11 @@ export class DeskClient {
           if (event.seq > lastSeq) lastSeq = event.seq;
           feed.onEvent(event);
         },
-        lost: (closed) => {
+        lost: (closedForGood) => {
           if (isStale()) return;
           needsSync = feed.syncFirstOpen;
           reportStatus("drop");
-          if (!closed) return;
+          if (!closedForGood) return;
           currentConnection.close();
           activeSource = null;
           const delay = retryDelayMs;

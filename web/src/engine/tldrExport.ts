@@ -6,7 +6,7 @@ import { boundsCenter, linePolyline, lineRouting, rotatePoint, inkShapeBounds, s
 import { TLDRAW_COLORS } from "./tldrawColors";
 
 // why: draw and highlight stay on their point-array versions, which the receiving editor migrates to its compact pen encoding.
-const sequences = {
+const TLDRAW_5_7_RECORD_VERSIONS = {
   "com.tldraw.store": 5,
   "com.tldraw.asset": 1,
   "com.tldraw.camera": 1,
@@ -58,7 +58,7 @@ function documentText(text: string, runs?: readonly RichTextRun[]) {
   return { type: "doc", content };
 }
 
-const indexKey = (i: number) => "c" + i.toString(36).padStart(3, "0");
+const fractionalIndexKey = (i: number) => "c" + i.toString(36).padStart(3, "0");
 const relative = (p: Point, base: Point) => ({ x: p.x - base.x, y: p.y - base.y });
 
 type Size = "s" | "m" | "l" | "xl";
@@ -200,7 +200,7 @@ function writeLine(s: RoughShape, pen: Pen, richText: Loose, dash: string): Nati
   const pts = vertices ? [{ x: s.x1, y: s.y1 }, ...vertices, { x: s.x2, y: s.y2 }] : linePolyline(s);
   const points = Object.fromEntries(
     pts.map((pt, i) => {
-      const key = indexKey(i);
+      const key = fractionalIndexKey(i);
       return [key, { id: key, index: key, ...relative(pt, bounds) }];
     }),
   );
@@ -290,7 +290,7 @@ function groupWriter(records: Loose[]) {
       x: 0,
       y: 0,
       parentId,
-      index: indexKey(records.length),
+      index: fractionalIndexKey(records.length),
       isLocked: false,
       rotation: 0,
       opacity: 1,
@@ -354,14 +354,14 @@ export function exportTldr(board: Board) {
       ...relative(item, parent ?? { x: 0, y: 0 }),
       id: ids.get(s.id),
       typeName: "shape",
-      index: indexKey(records.length),
+      index: fractionalIndexKey(records.length),
       parentId,
       isLocked: s.locked ?? false,
     });
     if ("kind" in s && (s.kind === "line" || s.kind === "arrow")) writeBindings(s, ids, records, warnings);
   }
   return {
-    json: JSON.stringify({ tldrawFileFormatVersion: 1, schema: { schemaVersion: 2, sequences }, records }),
+    json: JSON.stringify({ tldrawFileFormatVersion: 1, schema: { schemaVersion: 2, sequences: TLDRAW_5_7_RECORD_VERSIONS }, records }),
     warnings: Array.from(warnings),
   };
 }

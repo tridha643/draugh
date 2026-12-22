@@ -24,7 +24,7 @@ export function shadowCss(css: string): string {
     .replace(/(^|\n)html\s*\{/g, "$1:host {");
 }
 
-function installFonts(css: string): void {
+function installFontsInDocument(css: string): void {
   if (document.getElementById(FONT_STYLE_ID)) return;
   const fonts = css.match(FONT_FACE_RE);
   if (!fonts) return;
@@ -41,7 +41,7 @@ const EMBED_BASE_CSS = `
 
 export function mountViewer(el: HTMLElement, host: DraughHost = {}): ViewerHandle {
   const shadow = el.shadowRoot ?? el.attachShadow({ mode: "open" });
-  installFonts(stylesCss);
+  installFontsInDocument(stylesCss);
   const style = document.createElement("style");
   style.textContent = shadowCss(stylesCss) + EMBED_BASE_CSS;
   const mount = document.createElement("div");

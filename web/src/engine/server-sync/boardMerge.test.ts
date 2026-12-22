@@ -321,6 +321,16 @@ describe("board reads, events and merges", () => {
     expect(toMark({ markId: "m6" })).toBeNull();
   });
 
+  it("clears a pinned note's ref when the server's copy is detached", () => {
+    const { board } = normalizeBoard(wire);
+    const note = { id: "m9", text: "hi", anchor: { x: 1, y: 2 } };
+    const event = (seq: number, cardId: string | null) => ({ seq, type: "mark.updated", data: { mark: { ...note, target: { cardId, x: 0, y: 0, w: 0, h: 0 } } } });
+    const pinned = applyEvent(board, event(5, "hero"), new Set())!;
+    const refOf = (b: typeof board | null) => b?.marks.find((m) => m.id === "m9")?.targetRef;
+    expect(refOf(pinned)).toEqual({ kind: "card", id: "hero" });
+    expect(refOf(applyEvent(pinned, event(6, null), new Set()))).toBeUndefined();
+  });
+
   it("skips x/y for a card being dragged but keeps w/h", () => {
     const { board } = normalizeBoard(wire);
     const ev = { seq: 5, type: "card.frame", data: { cardId: "hero", frame: { x: 999, y: 999, w: 320 } } };

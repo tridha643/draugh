@@ -546,7 +546,8 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
       const zooming = event.ctrlKey || event.metaKey;
-      if (zooming && safariPinch) return;
+      const isSafariPinchEcho = zooming && safariPinch !== null;
+      if (isSafariPinchEcho) return;
       if (handleCardWheel(event)) return;
       const anchor = toLocal(event.clientX, event.clientY);
       wheelCamera(

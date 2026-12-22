@@ -9,10 +9,10 @@ export function useOriginToward(ref: RefObject<HTMLElement | null>, trigger: str
     const target = app?.querySelector(trigger);
     if (!el || !app || !target) return;
     const base = (el.offsetParent ?? app).getBoundingClientRect().left;
-    const width = el.offsetWidth;
-    const center = base + el.offsetLeft + (centered ? 0 : width / 2);
+    const unscaledWidth = el.offsetWidth;
+    const unscaledCenter = base + el.offsetLeft + (centered ? 0 : unscaledWidth / 2);
     const to = target.getBoundingClientRect();
-    el.style.setProperty("--origin-x", `${originTowardTrigger(width, center, to.left + to.width / 2)}px`);
+    el.style.setProperty("--origin-x", `${originTowardTrigger(unscaledWidth, unscaledCenter, to.left + to.width / 2)}px`);
   }, [ref, trigger, centered, placement]);
 }
 

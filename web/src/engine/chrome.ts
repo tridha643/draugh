@@ -7,14 +7,14 @@ export function bottomRowStacks(viewportW: number, dockW: number, leftW: number,
   return (viewportW - dockW) / 2 < HUD_EDGE_PX + Math.max(leftW, rightW) + HUD_GAP_PX;
 }
 
-const STAGE_EDGE_PX = 8;
-const SIDEBAR_STAGE_PX = 261;
-const DRAWER_STAGE_PX = { activity: 298, timeline: 338 } as const;
+const CSS_STAGE_LEFT_PX = 8;
+const CSS_STAGE_LEFT_WITH_SIDEBAR_PX = 261;
+const CSS_STAGE_RIGHT_PX = { activity: 298, timeline: 338 } as const;
 const POPOVER_MIN_STAGE_PX = 300;
 
-export function stageCramped(viewportW: number, sidebarDocked: boolean, drawer: keyof typeof DRAWER_STAGE_PX | null): boolean {
+export function stageCramped(viewportW: number, sidebarDocked: boolean, drawer: keyof typeof CSS_STAGE_RIGHT_PX | null): boolean {
   if (drawer === null) return false;
-  return viewportW - (sidebarDocked ? SIDEBAR_STAGE_PX : STAGE_EDGE_PX) - DRAWER_STAGE_PX[drawer] < POPOVER_MIN_STAGE_PX;
+  return viewportW - (sidebarDocked ? CSS_STAGE_LEFT_WITH_SIDEBAR_PX : CSS_STAGE_LEFT_PX) - CSS_STAGE_RIGHT_PX[drawer] < POPOVER_MIN_STAGE_PX;
 }
 
 export function isBoardEmpty(board: Board): boolean {

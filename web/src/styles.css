@@ -140,7 +140,7 @@
   --ease-breathe: cubic-bezier(0.42, 0, 0.58, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-exit: var(--ease-out);
-  /* why: sampled from engine/spring.ts at stiffness 400 and damping 30, so regenerate it instead of editing points. */
+  /* why: these points sample the engine/spring.ts curve for stiffness 400 and damping 30. */
   --ease-spring: linear(0, 0.071, 0.229, 0.412, 0.586, 0.732, 0.844, 0.924, 0.976, 1.007, 1.023, 1.028, 1.027, 1.023, 1.018, 1.013, 1.009, 1.005, 1);
   --dur-micro: 140ms;
   --dur-panel: 240ms;

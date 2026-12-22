@@ -99,19 +99,19 @@ export const mutePrompts = (mutes: PromptMutes, cardId: string, now: number): vo
   mutes.set(cardId, now + PROMPT_MUTE_MS);
 };
 
-const ELEMENT_CAPS = { selector: 240, tag: 40, textSnippet: 240, outerHtmlSnippet: 600 } as const;
+const SERVER_ELEMENT_CAPS = { selector: 240, tag: 40, textSnippet: 240, outerHtmlSnippet: 600 } as const;
 
 const capped = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
 const finite = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-const STYLE_CAPS = { entries: 24, key: 40, value: 160 } as const;
+const SERVER_STYLE_CAPS = { entries: 24, key: 40, value: 160 } as const;
 
 export function cappedStyles(v: unknown): Readonly<Record<string, string>> | undefined {
   if (typeof v !== "object" || v === null) return undefined;
   const entries = Object.entries(v)
-    .filter((e): e is [string, string] => typeof e[1] === "string" && e[0].length <= STYLE_CAPS.key)
-    .slice(0, STYLE_CAPS.entries)
-    .map(([k, value]) => [k, value.slice(0, STYLE_CAPS.value)] as const);
+    .filter((e): e is [string, string] => typeof e[1] === "string" && e[0].length <= SERVER_STYLE_CAPS.key)
+    .slice(0, SERVER_STYLE_CAPS.entries)
+    .map(([k, value]) => [k, value.slice(0, SERVER_STYLE_CAPS.value)] as const);
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
@@ -121,7 +121,7 @@ export function toRect(v: unknown): PickedElement["rect"] {
 }
 
 function parsePicked(d: Record<string, unknown>): BridgeMessage | null {
-  const selector = capped(d.selector, ELEMENT_CAPS.selector);
+  const selector = capped(d.selector, SERVER_ELEMENT_CAPS.selector);
   if (!selector) return null;
   const rect = toRect(d.rect);
   const styles = cappedStyles(d.styles);
@@ -129,9 +129,9 @@ function parsePicked(d: Record<string, unknown>): BridgeMessage | null {
     kind: "picked",
     element: {
       selector,
-      tag: capped(d.tag, ELEMENT_CAPS.tag),
-      textSnippet: capped(d.textSnippet, ELEMENT_CAPS.textSnippet),
-      outerHtmlSnippet: capped(d.outerHtmlSnippet, ELEMENT_CAPS.outerHtmlSnippet),
+      tag: capped(d.tag, SERVER_ELEMENT_CAPS.tag),
+      textSnippet: capped(d.textSnippet, SERVER_ELEMENT_CAPS.textSnippet),
+      outerHtmlSnippet: capped(d.outerHtmlSnippet, SERVER_ELEMENT_CAPS.outerHtmlSnippet),
       ...(styles ? { styles } : {}),
       rect,
     },
@@ -141,7 +141,7 @@ function parsePicked(d: Record<string, unknown>): BridgeMessage | null {
 
 function parseAnchorResolved(d: Record<string, unknown>): BridgeMessage | null {
   if (typeof d.requestId !== "string" || !d.requestId) return null;
-  const selector = typeof d.selector === "string" && d.selector ? capped(d.selector, ELEMENT_CAPS.selector) : null;
+  const selector = typeof d.selector === "string" && d.selector ? capped(d.selector, SERVER_ELEMENT_CAPS.selector) : null;
   const rect = selector && isObj(d.rect) ? toRect(d.rect) : null;
   return {
     kind: "anchor-resolved",

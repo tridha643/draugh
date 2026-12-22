@@ -220,7 +220,8 @@ function useReaderHeight(card: Card, active: boolean, onContentHeight: XPostCard
     if (!active || !body || !reader || !onContentHeight) return;
     const measure = (): void => {
       const style = getComputedStyle(body);
-      onContentHeight(card.id, reader.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
+      const unzoomedHeight = reader.offsetHeight;
+      onContentHeight(card.id, unzoomedHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(reader);

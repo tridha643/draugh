@@ -8,6 +8,8 @@ import { primitiveBounds } from "./notes";
 export const AUTOFIT_SYNC_MS = 500;
 export const CARD_CHROME_PX = 34;
 const OVERFLOW_SLACK_PX = 8;
+const GROWTH_GAP_PX = 8;
+const SERVER_HEIGHT_SNAP_PX = 4;
 
 const AUTO_FIT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(["md", "diff", "html", "x-post", "code", "terminal", "json", "trace"]);
 export const isAutoFitKind = (kind: CardKind): boolean => AUTO_FIT_KINDS.has(kind);
@@ -30,7 +32,7 @@ function fitHeight({ kind, frame }: Pick<Card, "kind" | "frame">, measuredH: num
   if (!board || target <= frame.h) return target;
   for (const next of growthObstacles(board)) {
     if (next.y < frame.y + frame.h || next.x >= frame.x + frame.w || next.x + next.w <= frame.x) continue;
-    const room = Math.floor((next.y - frame.y - CARD_CHROME_PX - 8) / 4) * 4;
+    const room = Math.floor((next.y - frame.y - CARD_CHROME_PX - GROWTH_GAP_PX) / SERVER_HEIGHT_SNAP_PX) * SERVER_HEIGHT_SNAP_PX;
     if (room < CARD_SIZE_POLICY[kind].minH) return frame.h;
     target = Math.min(target, Math.max(frame.h, room));
   }

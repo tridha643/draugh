@@ -160,7 +160,7 @@ function sketchOptions(opts: RoughPen["opts"], style: FillStyle) {
 type BasicKind = "rect" | "diamond" | "ellipse";
 const isBasicKind = (kind: Outline): kind is BasicKind => kind === "rect" || kind === "diamond" || kind === "ellipse";
 
-function roughPrimitivePaths(kind: BasicKind, b: Bounds, sketch: RoughOptions): RoughPath[] {
+function legacySeededPrimitivePaths(kind: BasicKind, b: Bounds, sketch: RoughOptions): RoughPath[] {
   const g = roughGen();
   const drawable = kind === "rect" ? g.rectangle(b.x, b.y, b.w, b.h, sketch)
     : kind === "diamond" ? g.polygon(diamondPoints(b).map((p): [number, number] => [p.x, p.y]), sketch)
@@ -190,7 +190,7 @@ function closedShapePaths(shape: RoughShape, kind: Outline, pen: RoughPen): Roug
   const style = pen.oversized && HATCH_FILLS.has(fill) ? "solid" : fill;
   const b = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
   const sketch = sketchOptions(pen.opts, style);
-  if (isBasicKind(kind) && !pen.oversized && pen.stroke === "sketchy" && PRIMITIVE_FILLS.has(style)) return roughPrimitivePaths(kind, b, sketch);
+  if (isBasicKind(kind) && !pen.oversized && pen.stroke === "sketchy" && PRIMITIVE_FILLS.has(style)) return legacySeededPrimitivePaths(kind, b, sketch);
 
   const { outline, detail } = geoPaths(kind, b);
   const paths = fillPaths(style, outline, sketch);

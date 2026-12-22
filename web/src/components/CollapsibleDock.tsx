@@ -300,7 +300,8 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
             onClick={(e) => {
               tip.dismiss();
               setTucked(false);
-              if (e.detail === 0) requestAnimationFrame(() => dockRef.current?.querySelector("button")?.focus());
+              const pressedByKeyboard = e.detail === 0;
+              if (pressedByKeyboard) requestAnimationFrame(() => dockRef.current?.querySelector("button")?.focus());
             }}
             onPointerEnter={() => tip.enter("untuck", "Show tools")}
             onPointerLeave={() => tip.leave("untuck")}

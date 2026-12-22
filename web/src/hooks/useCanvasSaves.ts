@@ -6,7 +6,8 @@ import type { Board } from "../types";
 type Canvas = Pick<Board, "ink" | "frames">;
 const EMPTY_CANVAS: Canvas = { ink: [], frames: [] };
 const CANVAS_SYNC_MS = 200;
-const KEEPALIVE_MAX_BYTES = 60 * 1024;
+const SHARED_KEEPALIVE_QUOTA_BYTES = 64 * 1024;
+const KEEPALIVE_BODY_LIMIT_BYTES = SHARED_KEEPALIVE_QUOTA_BYTES - 4 * 1024;
 
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
@@ -44,7 +45,7 @@ export function useCanvasSaves(client: DeskClient, rereadBoard: () => void) {
       if (!changes) return { latest, ids: [], saved: Promise.resolve(true) };
       const body = JSON.stringify(changes);
       const ids = [...changes.upsertShapes, ...changes.upsertFrames].map((item) => item.id).concat(changes.deleteShapeIds, changes.deleteFrameIds);
-      return { latest, ids, saved: client.saveCanvas(body, keepalive && byteLength(body) < KEEPALIVE_MAX_BYTES) };
+      return { latest, ids, saved: client.saveCanvas(body, keepalive && byteLength(body) < KEEPALIVE_BODY_LIMIT_BYTES) };
     };
     const send = async (resend: readonly string[] = []): Promise<void> => {
       for (const id of resend) resendRef.current.add(id);

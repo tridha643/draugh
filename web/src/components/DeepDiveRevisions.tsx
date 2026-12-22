@@ -106,7 +106,8 @@ function RevisionStrip({ view }: { readonly view: RevisionView }): ReactElement 
       className="dive-revs"
       aria-label="Revisions"
       onWheel={(e) => {
-        if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
+        const isPlainMouseWheel = e.deltaX === 0;
+        if (isPlainMouseWheel) e.currentTarget.scrollLeft += e.deltaY;
       }}
     >
       {revisions.map((r, i) => {

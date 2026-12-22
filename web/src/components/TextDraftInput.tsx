@@ -20,7 +20,7 @@ function growTextarea(element: HTMLTextAreaElement): void {
 
 export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactElement {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const readyRef = useRef(false);
+  const openingPressOverRef = useRef(false);
   const doneRef = useRef(false);
 
   const finish = (text: string | null): void => {
@@ -41,7 +41,7 @@ export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactEle
     let secondFrame = 0;
     const firstFrame = requestAnimationFrame(() => {
       secondFrame = requestAnimationFrame(() => {
-        readyRef.current = true;
+        openingPressOverRef.current = true;
       });
     });
     return () => {
@@ -71,7 +71,7 @@ export function TextDraftInput({ at, z, onDone }: TextDraftInputProps): ReactEle
       onInput={nativeSizing ? undefined : (event) => growTextarea(event.currentTarget)}
       onBlur={(event) => {
         const element = event.currentTarget;
-        if (readyRef.current) {
+        if (openingPressOverRef.current) {
           finish(element.value);
           return;
         }

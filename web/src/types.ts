@@ -167,13 +167,15 @@ export interface LineStyle {
   readonly spline?: "line" | "cubic";
 }
 
+export type ClockwiseRadians = number;
+
 interface InkBase extends CanvasMembership {
   readonly id: string;
   readonly seed: number;
   readonly markId?: string;
   readonly cardId?: string;
   readonly sectionAnchor?: SectionAnchor;
-  readonly rotation?: number;
+  readonly rotation?: ClockwiseRadians;
   readonly color?: string;
   readonly strokeWidth?: number;
   readonly opacity?: number;

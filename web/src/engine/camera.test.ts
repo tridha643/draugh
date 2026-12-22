@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyWheel, cameraKey, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_SPEED, PAN_DECELERATION, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBoundsOrNull, WHEEL_LOCK_MS, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
+import { applyWheel, cameraKey, frameToHostPoint, gestureCamera, hasScrollRoom, isDiscreteWheel, MIN_FLING_PX_PER_S, PAN_SPEED_KEPT_PER_MS, pinchCamera, retargetZoomSpring, stepPanInertia, stepZoomSpring, wheelZoomFactor, ZOOM_STEP, type ZoomSpring, clampZoom, criticallyDampedGlide, fitBounds, GLIDE_OMEGA_KEY, MAX_ZOOM, MIN_ZOOM, panBy, parseSavedCamera, resolveWheelTarget, screenToWorld, snapCameraToDpr, stepSpringCamera, unionBoundsOrNull, WHEEL_LOCK_MS, ZERO_GLIDE_VELOCITY, zoomAt, zoomStep, type Camera } from "./camera";
 import { flingDistance, worldToScreen } from "./camera.reference";
 
 const cam: Camera = { x: 120, y: -40, z: 1.5 };
@@ -236,7 +236,7 @@ describe("pan inertia", () => {
     let cam: Camera = { x: 0, y: 0, z: 1 };
     let v = { x: 1200, y: -600 };
     const first = stepPanInertia(cam, v, 16);
-    expect(first.velocity.x).toBeCloseTo(1200 * PAN_DECELERATION ** 16, 6);
+    expect(first.velocity.x).toBeCloseTo(1200 * PAN_SPEED_KEPT_PER_MS ** 16, 6);
     expect(first.camera.x).toBeGreaterThan(0);
     expect(first.camera.y).toBeLessThan(0);
     let frames = 0;
@@ -264,7 +264,7 @@ describe("pan inertia", () => {
   });
 
   it("settles a slow release immediately", () => {
-    const r = stepPanInertia({ x: 5, y: 5, z: 2 }, { x: MIN_FLING_SPEED / 8, y: 0 }, 16);
+    const r = stepPanInertia({ x: 5, y: 5, z: 2 }, { x: MIN_FLING_PX_PER_S / 8, y: 0 }, 16);
     expect(r.settled).toBe(true);
     expect(r.velocity).toEqual({ x: 0, y: 0 });
   });

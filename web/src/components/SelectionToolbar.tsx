@@ -497,12 +497,12 @@ function useToolbarMeasure(
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
-    const host = el.parentElement?.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const untranslatedContainer = el.parentElement?.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const nodes = document.querySelectorAll(AVOID_SELECTOR);
     const rects: Bounds[] = [];
     for (let i = 0; i < nodes.length; i++) {
       const r = nodes[i]!.getBoundingClientRect();
-      rects.push({ x: r.left - host.left, y: r.top - host.top, w: r.width, h: r.height });
+      rects.push({ x: r.left - untranslatedContainer.left, y: r.top - untranslatedContainer.top, w: r.width, h: r.height });
     }
     setAvoid((prev) => (sameBoundsList(prev, rects) ? prev : rects));
   }, []);

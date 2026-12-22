@@ -191,7 +191,8 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     frame.dataset.loading = "";
     const reveal = (): void => frame.removeAttribute("data-loading");
     frame.addEventListener("load", () => {
-      if (frameRef.current !== frame) return;
+      const isAboutBlankLoad = frameRef.current !== frame;
+      if (isAboutBlankLoad) return;
       switching.current = false;
       reveal();
       const top = restoreTop.current;

@@ -37,7 +37,7 @@ function point(v: unknown): Point {
 }
 
 // why: older webviews have no `DataView.getFloat16`.
-function half(bits: number): number {
+function float16FromBits(bits: number): number {
   const e = (bits >> 10) & 31;
   const m = bits & 1023;
   return (bits & 32768 ? -1 : 1) * (e === 31 ? NaN : e === 0 ? m * 2 ** -24 : (1024 + m) * 2 ** (e - 25));
@@ -57,7 +57,7 @@ function strokePoints(segment: Loose): InkPoint[] {
     const first = delta && cursor === 0;
     for (let i = 0; i < dim; i++) {
       values[i] = number(
-        first ? view.getFloat32(cursor, true) : (delta ? values[i]! : 0) + half(view.getUint16(cursor, true)),
+        first ? view.getFloat32(cursor, true) : (delta ? values[i]! : 0) + float16FromBits(view.getUint16(cursor, true)),
       );
       cursor += first ? 4 : 2;
     }

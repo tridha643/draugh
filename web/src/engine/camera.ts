@@ -237,8 +237,8 @@ export function hasScrollRoom(top: number, max: number, dy: number): boolean {
 }
 
 export const ZOOM_SPRING_OMEGA = (2 * Math.PI) / 0.18;
-export const PAN_DECELERATION = 0.994;
-export const MIN_FLING_SPEED = 60;
+export const PAN_SPEED_KEPT_PER_MS = 0.994;
+export const MIN_FLING_PX_PER_S = 60;
 const LN_MIN_ZOOM = Math.log(MIN_ZOOM);
 const LN_MAX_ZOOM = Math.log(MAX_ZOOM);
 const NOTCH_PX = 100;
@@ -289,12 +289,12 @@ export interface PanVelocity {
   readonly y: number;
 }
 
-export function stepPanInertia(cam: Camera, velocity: PanVelocity, dtMs: number, rate = PAN_DECELERATION): { readonly camera: Camera; readonly velocity: PanVelocity; readonly settled: boolean } {
+export function stepPanInertia(cam: Camera, velocity: PanVelocity, dtMs: number, rate = PAN_SPEED_KEPT_PER_MS): { readonly camera: Camera; readonly velocity: PanVelocity; readonly settled: boolean } {
   const dt = Math.max(0, Math.min(64, dtMs));
   const decay = rate ** dt;
   const travel = (decay - 1) / Math.log(rate) / 1000;
   const next = { x: velocity.x * decay, y: velocity.y * decay };
-  const settled = Math.hypot(next.x, next.y) < MIN_FLING_SPEED / 4;
+  const settled = Math.hypot(next.x, next.y) < MIN_FLING_PX_PER_S / 4;
   return { camera: panBy(cam, velocity.x * travel, velocity.y * travel), velocity: settled ? { x: 0, y: 0 } : next, settled };
 }
 

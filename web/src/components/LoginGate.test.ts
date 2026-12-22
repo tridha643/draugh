@@ -299,7 +299,7 @@ it("reviews the registered callback and scopes, then returns only the authorizat
   expect(requests).toEqual([{ action: "review", request: "signed" }]);
   expect(host.textContent).toContain("connector.example wants access");
   expect(host.textContent).toContain("suggests “review”");
-  expect(host.querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("grok@");
+  expect(host.querySelector<HTMLInputElement>('input[type="text"]')?.value, "a prefilled identity would make a phishing link one click").toBe("grok@");
   button("Approve").click();
   expect(requests).toHaveLength(1);
   name("grok@review");
