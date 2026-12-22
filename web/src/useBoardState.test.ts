@@ -886,3 +886,95 @@ describe("live updates with deep undo history and active draft", () => {
     expect(now().present().ink[0]).toMatchObject({ x1: 600, y1: 50 });
   });
 });
+
+describe("refreshing from the server", () => {
+  const card = (id: string): Card => ({ id, title: id, kind: "html", rev: 1, order: 0, frame: { x: 0, y: 0, w: 480, h: 380 } });
+
+  it("ignores a failed read and hands a live read's palette to the page", async () => {
+    let reply: () => Response = () => Response.json({ cards: [card("a")], seq: 1 });
+    vi.stubGlobal("fetch", async () => reply());
+    const onPaletteChange = vi.fn();
+    let latest: BoardState | null = null;
+    function Harness(): null {
+      latest = useBoardState("main", () => undefined, undefined, undefined, undefined, onPaletteChange);
+      return null;
+    }
+    root = createRoot(document.createElement("div"));
+    flushSync(() => root?.render(createElement(Harness)));
+    const now = (): BoardState => latest!;
+    await vi.waitFor(() => expect(now().present().cards.map((c) => c.id)).toEqual(["a"]));
+    reply = () => {
+      throw new TypeError("offline");
+    };
+    await now().refresh();
+    expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+    expect(onPaletteChange).not.toHaveBeenCalled();
+    reply = () => Response.json({ cards: [card("a"), card("b")], seq: 2, palette: "peach" });
+    await now().refresh();
+    await settle();
+    expect(now().present().cards.map((c) => c.id)).toEqual(["a", "b"]);
+    expect(onPaletteChange).toHaveBeenCalledWith("peach");
+    expect(now().palette).toBe("peach");
+  });
+
+  it("drops a card deleted elsewhere from undo history too", async () => {
+    let cards = [card("a"), card("b")];
+    vi.stubGlobal("fetch", async () => Response.json({ cards, seq: 1 }));
+    const { now } = await mountBoard();
+    flushSync(() => now().commitBoard({ ...now().present(), ink: [SHAPE] }));
+    cards = [card("a")];
+    await now().refresh();
+    expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+    flushSync(() => now().undo());
+    expect(now().present().ink).toEqual([]);
+    expect(now().present().cards.map((c) => c.id)).toEqual(["a"]);
+  });
+
+  it("never shows a read that a newer event overtook, and reads again", async () => {
+    const server = liveServer("a", "b");
+    const serve = globalThis.fetch;
+    const reads: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!init?.method) reads.push(url);
+      return serve(url, init);
+    });
+    const seen: string[][] = [];
+    function Harness(): null {
+      const state = useBoardState("main", () => undefined);
+      seen.push(state.board.cards.map((c) => c.id));
+      return null;
+    }
+    root = createRoot(document.createElement("div"));
+    flushSync(() => root?.render(createElement(Harness)));
+    await vi.waitFor(() => expect(seen.at(-1)).toEqual(["a", "b"]));
+    const answer = server.slowRead();
+    await settle();
+    server.deleted("a");
+    await settle();
+    const from = seen.length;
+    const readsBefore = reads.length;
+    answer();
+    await settle();
+    expect(seen.slice(from).every((ids) => !ids.includes("a"))).toBe(true);
+    expect(reads.slice(readsBefore)).toEqual(["/v1/board"]);
+  });
+
+  it("restarts an agent write's glow when the read showing it lands", async () => {
+    const server = liveServer("a");
+    const { now } = await mountBoard();
+    await settle();
+    const glows = vi.spyOn(globalThis, "setTimeout");
+    const glowTimers = () => glows.mock.calls.filter(([, ms]) => ms === 3200).length;
+    try {
+      const answer = server.slowRead();
+      await vi.waitFor(() => expect(now().agentWrites.has("other")).toBe(true));
+      expect(glowTimers()).toBe(1);
+      answer();
+      await vi.waitFor(() => expect(glowTimers()).toBe(2));
+      await settle();
+      expect(glowTimers()).toBe(2);
+    } finally {
+      glows.mockRestore();
+    }
+  });
+});

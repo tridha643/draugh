@@ -36,6 +36,10 @@ import type { SelectionController } from "./useSelectionState";
 
 type BoardStateHandle = ReturnType<typeof useBoardState>;
 
+/** A tldraw copy, from the clipboard's HTML first, then its plain text. */
+const tldrCopy = (html: string, text: string): string | null =>
+  isTldrCopy(html) ? html : isTldrCopy(text) ? text : null;
+
 export interface UseCardInsertionsOptions {
   readonly stateRef: React.RefObject<BoardStateHandle>;
   readonly readonlyRef: React.RefObject<boolean>;
@@ -389,57 +393,52 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
         showToast(error instanceof Error && !(error instanceof SyntaxError) ? error.message : "Invalid tldraw selection");
       }
     }
-    const onPaste = (event: ClipboardEvent): void => {
-      if (event.defaultPrevented || isEditableTarget(event.composedPath()[0] ?? event.target) || readonlyRef.current) return;
-      const token = event.clipboardData?.getData("application/x-draugh");
-      const selection = token && findSelection(token);
-      if (selection) {
-        event.preventDefault();
-        void selection.then(pasteSelection);
-        return;
-      }
-      const html = event.clipboardData?.getData("text/html") ?? "";
-      const text = event.clipboardData?.getData("text/plain") ?? "";
-      const copy = isTldrCopy(html) ? html : isTldrCopy(text) ? text : null;
-      if (copy) {
-        event.preventDefault();
-        void pasteTldr(copy);
-        return;
-      }
-      const images = imageFiles(event.clipboardData?.files);
-      const videos = videoFiles(event.clipboardData?.files);
-      if (images.length > 0 || videos.length > 0) {
-        event.preventDefault();
-        for (const file of images) void insertImage(file);
-        for (const video of videos) void insertVideo(video.file, video.mimeType);
-        return;
-      }
+    /** Pasted text in priority order: Mermaid, X post, HTML/SVG snippet, diff or Markdown. */
+    const textPaste = (text: string): (() => void) | null => {
       const source = pastedMermaid(text);
       if (source) {
-        event.preventDefault();
-        void import("../engine/mermaid").then(({ parseMermaid }) => {
+        return () => void import("../engine/mermaid").then(({ parseMermaid }) => {
           const graph = parseMermaid(source, true);
           return graph ? placeDiagram(graph) : placeMermaidCard(source);
         }).catch(() => showToast("Couldn’t paste the diagram"));
-        return;
       }
       const xUrl = parseXUrl(text);
-      if (xUrl) {
-        event.preventDefault();
-        ingestXUrl(xUrl);
-        return;
-      }
+      if (xUrl) return () => ingestXUrl(xUrl);
       if (looksLikeHtmlSnippet(text)) {
-        event.preventDefault();
         const html = text.trim();
-        void placeTextCard({ id: snippetId(), kind: "html", title: snippetTitle(html), content: html });
-        return;
+        return () => void placeTextCard({ id: snippetId(), kind: "html", title: snippetTitle(html), content: html });
       }
       const docKind = pastedDocKind(text);
-      if (docKind) {
-        event.preventDefault();
-        void placeDocCard(docKind, text.trim(), docKind === "md" ? "Notes" : "Diff");
-      }
+      if (!docKind) return null;
+      return () => void placeDocCard(docKind, text.trim(), docKind === "md" ? "Notes" : "Diff");
+    };
+    /** Pasted images and videos, each inserted as its own card. */
+    const mediaPaste = (files: FileList | undefined): (() => void) | null => {
+      const images = imageFiles(files);
+      const videos = videoFiles(files);
+      if (images.length === 0 && videos.length === 0) return null;
+      return () => {
+        for (const file of images) void insertImage(file);
+        for (const video of videos) void insertVideo(video.file, video.mimeType);
+      };
+    };
+    /** What a paste inserts, or null to leave it to the browser: a Draugh selection, a tldraw copy, media, then text. */
+    const clipboardPaste = (data: DataTransfer | null): (() => void) | null => {
+      const token = data?.getData("application/x-draugh");
+      const selection = token && findSelection(token);
+      if (selection) return () => void selection.then(pasteSelection);
+      const html = data?.getData("text/html") ?? "";
+      const text = data?.getData("text/plain") ?? "";
+      const copy = tldrCopy(html, text);
+      if (copy) return () => void pasteTldr(copy);
+      return mediaPaste(data?.files) ?? textPaste(text);
+    };
+    const onPaste = (event: ClipboardEvent): void => {
+      if (event.defaultPrevented || isEditableTarget(event.composedPath()[0] ?? event.target) || readonlyRef.current) return;
+      const paste = clipboardPaste(event.clipboardData);
+      if (!paste) return;
+      event.preventDefault();
+      paste();
     };
     window.addEventListener("paste", onPaste);
     return () => {

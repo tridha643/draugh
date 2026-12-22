@@ -92,6 +92,14 @@ import type { SectionAnchorsController } from "./useSectionAnchors";
 import type { SelectionController } from "./useSelectionState";
 
 type BoardStateHandle = ReturnType<typeof useBoardState>;
+type GestureOf = { readonly [K in Gesture["kind"]]: Extract<Gesture, { kind: K }> };
+type GestureFinishers = {
+  readonly [K in Gesture["kind"]]: (
+    gesture: GestureOf[K],
+    event: ReactPointerEvent<HTMLDivElement>,
+    notify: (text: string) => void,
+  ) => void;
+};
 
 export interface CanvasRefs {
   readonly rootRef: React.RefObject<HTMLDivElement | null>;
@@ -396,6 +404,75 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
 
   // ── pointer lifecycle ─────────────────────────────────────────────────────
 
+  /** Middle or right button, a held Space or the hand tool pans instead of using the tool. */
+  const pansOnPress = (event: ReactPointerEvent<HTMLDivElement>): boolean =>
+    event.button === 1 || event.button === 2 || spaceHeld || tool === "hand";
+
+  const startPan = (event: ReactPointerEvent<HTMLDivElement>, screen: Point): void => {
+    event.preventDefault();
+    beginGesture({
+      kind: "pan",
+      last: screen,
+      xs: [{ t: event.timeStamp, x: screen.x }],
+      ys: [{ t: event.timeStamp, x: screen.y }],
+      velocity: { x: 0, y: 0 },
+      at: event.timeStamp,
+    });
+  };
+
+  const startTextDraft = (event: ReactPointerEvent<HTMLDivElement>, world: Point): void => {
+    event.preventDefault();
+    if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
+    setTextDraft({ key: newId("text"), x: world.x, y: world.y });
+  };
+
+  const startErase = (world: Point): void => {
+    const present = state.present();
+    const visual = drawnInk(present);
+    const result = eraseAt(present, world, ERASE_PX / cameraRef.current.z, { visual });
+    state.setDraft(result);
+    beginGesture({ kind: "erase", base: present, result, last: world, trail: [], visual });
+  };
+
+  const startLasso = (world: Point): void => {
+    if (selectedEdge !== null) setSelectedEdge(null);
+    if (selection.size > 0) setSelection(new Set());
+    if (inkSelection.size > 0) setInkSelection(new Set());
+    beginGesture({ kind: "lasso", points: [world] });
+  };
+
+  /** Starts the active tool once panning is ruled out; the drawing tools fall through to a stroke or shape. */
+  const startToolGesture = (event: ReactPointerEvent<HTMLDivElement>, world: Point, screen: Point): void => {
+    switch (tool) {
+      case "select":
+        return startSelectGesture(gestureContext(), event, world);
+      case "note":
+        event.preventDefault();
+        startNote(world);
+        return;
+      case "text":
+        return startTextDraft(event, world);
+      case "erase":
+        return startErase(world);
+      case "bucket": {
+        const present = state.present();
+        state.commitBoard(bucketFill(present, world, drawnInk(present)));
+        return;
+      }
+      case "laser":
+        laserRef.current?.push(screen.x, screen.y);
+        beginGesture({ kind: "laser" });
+        return;
+      case "lasso":
+        return startLasso(world);
+      case "frame":
+        beginGesture({ kind: "frame-draw", origin: world });
+        return;
+      default:
+        startDrawGesture(gestureContext(), event, world);
+    }
+  };
+
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (diveId) return;
     stopCameraMotion();
@@ -409,63 +486,10 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     }
     if (selectedNotes.size > 0 && !event.shiftKey) setSelectedNotes(NO_NOTES);
     const world = screenToWorld(cameraRef.current, screen);
-    const isPanning = event.button === 1 || event.button === 2 || spaceHeld || tool === "hand";
+    const isPanning = pansOnPress(event);
     if (isPanning || tool !== "text") capturePointer(event.pointerId);
-
-    if (isPanning) {
-      event.preventDefault();
-      beginGesture({
-        kind: "pan",
-        last: screen,
-        xs: [{ t: event.timeStamp, x: screen.x }],
-        ys: [{ t: event.timeStamp, x: screen.y }],
-        velocity: { x: 0, y: 0 },
-        at: event.timeStamp,
-      });
-      return;
-    }
-    if (tool === "select") return startSelectGesture(gestureContext(), event, world);
-    if (tool === "note") {
-      event.preventDefault();
-      startNote(world);
-      return;
-    }
-    if (tool === "text") {
-      event.preventDefault();
-      if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
-      setTextDraft({ key: newId("text"), x: world.x, y: world.y });
-      return;
-    }
-    if (tool === "erase") {
-      const present = state.present();
-      const visual = drawnInk(present);
-      const result = eraseAt(present, world, ERASE_PX / cameraRef.current.z, { visual });
-      state.setDraft(result);
-      beginGesture({ kind: "erase", base: present, result, last: world, trail: [], visual });
-      return;
-    }
-    if (tool === "bucket") {
-      const present = state.present();
-      state.commitBoard(bucketFill(present, world, drawnInk(present)));
-      return;
-    }
-    if (tool === "laser") {
-      laserRef.current?.push(screen.x, screen.y);
-      beginGesture({ kind: "laser" });
-      return;
-    }
-    if (tool === "lasso") {
-      if (selectedEdge !== null) setSelectedEdge(null);
-      if (selection.size > 0) setSelection(new Set());
-      if (inkSelection.size > 0) setInkSelection(new Set());
-      beginGesture({ kind: "lasso", points: [world] });
-      return;
-    }
-    if (tool === "frame") {
-      beginGesture({ kind: "frame-draw", origin: world });
-      return;
-    }
-    startDrawGesture(gestureContext(), event, world);
+    if (isPanning) startPan(event, screen);
+    else startToolGesture(event, world, screen);
   };
 
   const updateIdleHover = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -683,6 +707,110 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     abortGesture();
   };
 
+  /** A pan that was still moving when released coasts on, unless the user prefers reduced motion. */
+  const finishPan = (gesture: GestureOf["pan"], event: ReactPointerEvent<HTMLDivElement>): void => {
+    panFrame.cancel();
+    const shouldCoast =
+      event.timeStamp - gesture.at <= FLING_STALE_MS &&
+      Math.hypot(gesture.velocity.x, gesture.velocity.y) >= MIN_FLING_SPEED &&
+      !prefersReducedMotion();
+    if (shouldCoast) {
+      applyCamera(cameraRef.current, "hold");
+      runCameraMotion({ kind: "inertia", velocity: gesture.velocity });
+    } else {
+      applyCamera(cameraRef.current, true);
+    }
+  };
+
+  /** A drag released over the frame shortcut moves the selection into that frame; anywhere else it commits in place. */
+  const finishMove = (
+    gesture: GestureOf["move"],
+    event: ReactPointerEvent<HTMLDivElement>,
+    notify: (text: string) => void,
+  ): void => {
+    endMoveDom(gesture.session);
+    selectionOverlayRef.current?.setGuides([]);
+    showSnap(NO_HITS);
+    if (gesture.moved && gesture.session && overShortcut(event)) {
+      const id = shortcutRef.current?.dataset.frameShortcut;
+      if (!id || state.readonly) return notify("Frame shortcut unavailable");
+      const current = state.present();
+      const result = moveToFrame(current, id, gesture.ids, gesture.inkIds, anchorLayoutsRef.current);
+      if (result.board !== current) {
+        state.commitBoard(result.board);
+        selectionState.clearAllSelections({ includeEngaged: true });
+      }
+      notify(result.message);
+      return;
+    }
+    commitMoveGesture(gestureContext(), gesture);
+  };
+
+  const finishRig = (gesture: GestureOf["rig"]): void => {
+    journal.rewind();
+    activeInkRef.current?.setPreviewShapes(null);
+    rigRef.current?.setLive(null);
+    showSnap(NO_HITS);
+    setRigActive(null);
+    commitRigGesture(gestureContext(), gesture);
+    for (const id of gesture.cardIds) {
+      const measured = contentHeights.get(heightKey(state.client.board, id));
+      if (measured !== undefined) state.applyAutoFitHeight(id, measured);
+    }
+  };
+
+  /** Commits or settles each gesture kind on release, after the shared teardown in `onPointerUp`. */
+  const gestureFinishers: GestureFinishers = {
+    pinch: () => {
+      panFrame.cancel();
+      applyCamera(cameraRef.current, true);
+    },
+    "frame-move": (gesture) => {
+      endMoveDom(gesture.session);
+      commitFrameMoveGesture(gestureContext(), gesture);
+    },
+    "frame-draw": (gesture, event) =>
+      commitFrameDrawGesture(
+        gestureContext(),
+        gesture,
+        screenToWorld(cameraRef.current, localPoint(event)),
+      ),
+    lasso: (gesture) => commitLassoGesture(gestureContext(), gesture),
+    laser: () => {},
+    "note-move": (gesture) => {
+      journal.rewind();
+      commitNoteMoveGesture(gestureContext(), gesture);
+    },
+    "note-resize": (gesture) => {
+      journal.rewind();
+      const next = commitNoteResize(state.present(), gesture);
+      if (next) state.commitBoard(next);
+    },
+    "edge-bend": (gesture) => {
+      journal.rewind();
+      const next = gesture.patch && patchEdge(state.present(), gesture.id, gesture.patch);
+      if (next) commitEdge(next, gesture.id);
+    },
+    pan: finishPan,
+    move: finishMove,
+    rig: finishRig,
+    erase: (gesture) => {
+      commitEraseGesture(gestureContext(), gesture);
+      state.setDraft(null);
+    },
+    marquee: (gesture) => commitMarqueeGesture(gestureContext(), gesture),
+    draw: (gesture) => {
+      showSnap(NO_HITS);
+      commitDrawGesture(gestureContext(), gesture);
+    },
+  };
+  const finishGesture = <K extends Gesture["kind"]>(
+    kind: K,
+    gesture: GestureOf[K],
+    event: ReactPointerEvent<HTMLDivElement>,
+    notify: (text: string) => void,
+  ): void => gestureFinishers[kind](gesture, event, notify);
+
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>, notify: (text: string) => void): void => {
     touchesRef.current.delete(event.pointerId);
     const gesture = gestureRef.current;
@@ -692,100 +820,7 @@ export function useCanvasGestures(options: UseCanvasGesturesOptions): CanvasGest
     gestureFrame.cancel();
     capturedPointerRef.current = null;
     beginGesture(null);
-
-    switch (gesture.kind) {
-      case "pinch":
-        panFrame.cancel();
-        applyCamera(cameraRef.current, true);
-        return;
-      case "frame-move":
-        endMoveDom(gesture.session);
-        commitFrameMoveGesture(gestureContext(), gesture);
-        return;
-      case "frame-draw":
-        commitFrameDrawGesture(
-          gestureContext(),
-          gesture,
-          screenToWorld(cameraRef.current, localPoint(event)),
-        );
-        return;
-      case "lasso":
-        commitLassoGesture(gestureContext(), gesture);
-        return;
-      case "laser":
-        return;
-      case "note-move":
-        journal.rewind();
-        commitNoteMoveGesture(gestureContext(), gesture);
-        return;
-      case "note-resize": {
-        journal.rewind();
-        const next = commitNoteResize(state.present(), gesture);
-        if (next) state.commitBoard(next);
-        return;
-      }
-      case "edge-bend": {
-        journal.rewind();
-        const next = gesture.patch && patchEdge(state.present(), gesture.id, gesture.patch);
-        if (next) commitEdge(next, gesture.id);
-        return;
-      }
-      case "pan": {
-        panFrame.cancel();
-        const shouldCoast =
-          event.timeStamp - gesture.at <= FLING_STALE_MS &&
-          Math.hypot(gesture.velocity.x, gesture.velocity.y) >= MIN_FLING_SPEED &&
-          !prefersReducedMotion();
-        if (shouldCoast) {
-          applyCamera(cameraRef.current, "hold");
-          runCameraMotion({ kind: "inertia", velocity: gesture.velocity });
-        } else {
-          applyCamera(cameraRef.current, true);
-        }
-        return;
-      }
-      case "move":
-        endMoveDom(gesture.session);
-        selectionOverlayRef.current?.setGuides([]);
-        showSnap(NO_HITS);
-        if (gesture.moved && gesture.session && overShortcut(event)) {
-          const id = shortcutRef.current?.dataset.frameShortcut;
-          if (!id || state.readonly) return notify("Frame shortcut unavailable");
-          const current = state.present();
-          const result = moveToFrame(current, id, gesture.ids, gesture.inkIds, anchorLayoutsRef.current);
-          if (result.board !== current) {
-            state.commitBoard(result.board);
-            selectionState.clearAllSelections({ includeEngaged: true });
-          }
-          notify(result.message);
-          return;
-        }
-        commitMoveGesture(gestureContext(), gesture);
-        return;
-      case "rig":
-        journal.rewind();
-        activeInkRef.current?.setPreviewShapes(null);
-        rigRef.current?.setLive(null);
-        showSnap(NO_HITS);
-        setRigActive(null);
-        commitRigGesture(gestureContext(), gesture);
-        for (const id of gesture.cardIds) {
-          const measured = contentHeights.get(heightKey(state.client.board, id));
-          if (measured !== undefined) state.applyAutoFitHeight(id, measured);
-        }
-        return;
-      case "erase":
-        commitEraseGesture(gestureContext(), gesture);
-        state.setDraft(null);
-        return;
-      case "marquee":
-        commitMarqueeGesture(gestureContext(), gesture);
-        return;
-      case "draw":
-        showSnap(NO_HITS);
-        commitDrawGesture(gestureContext(), gesture);
-        return;
-    }
+    finishGesture(gesture.kind, gesture, event, notify);
   };
 
   // ── sticky-note drag/resize & text draft ──────────────────────────────────

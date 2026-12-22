@@ -276,3 +276,53 @@ it("ignores a late recognizer after pointer cancellation even at the same next r
   find('[data-ink-kind="stroke"]');
   expect(host.querySelectorAll("[data-ink-id]")).toHaveLength(2);
 });
+
+it.each([
+  ["select", "v", {}, "marquee", [1, 1, 0, 0]],
+  ["pen", "p", {}, "draw", [2, 1, 0, 0]],
+  ["rect", "r", {}, "draw", [2, 1, 0, 0]],
+  ["arrow", "a", {}, "draw", [2, 1, 0, 0]],
+  ["note", "n", {}, null, [1, 1, 1, 1]],
+  ["text", "t", {}, null, [1, 1, 0, 1]],
+  ["erase", "e", {}, "erase", [1, 1, 0, 0]],
+  ["bucket", "b", {}, null, [1, 1, 0, 0]],
+  ["laser", "k", {}, "laser", [1, 1, 0, 0]],
+  ["frame", "f", {}, "frame-draw", [1, 2, 0, 0]],
+  ["hand", "h", {}, "pan", [1, 1, 0, 0]],
+  ["middle button", "p", { button: 1 }, "pan", [1, 1, 0, 0]],
+  ["right button", "p", { button: 2 }, "pan", [1, 1, 0, 0]],
+] as const)("starts and ends the %s gesture from an empty spot", async (_, key, init, during, after) => {
+  press(key);
+  const canvas = find(".canvas");
+  const fire = (type: string, x: number, y: number) =>
+    flushSync(() => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x, clientY: y, ...init })));
+  fire("pointerdown", 900, 500);
+  expect(canvas.getAttribute("data-gesture")).toBe(during);
+  fire("pointermove", 1000, 600);
+  fire("pointerup", 1000, 600);
+  expect(canvas.getAttribute("data-gesture")).toBeNull();
+  await vi.dynamicImportSettled();
+  await vi.waitFor(() => expect([
+    host.querySelectorAll("[data-ink-id]").length,
+    host.querySelectorAll("[data-frame-id]").length,
+    host.querySelectorAll(".mark-note").length,
+    host.querySelectorAll("textarea").length,
+  ]).toEqual(after));
+});
+
+it("pinches with two touches and ignores a third finger lifting", () => {
+  const canvas = find(".canvas");
+  const world = find(".world");
+  const before = world.getAttribute("style");
+  const touch = (type: string, pointerId: number, x: number) =>
+    flushSync(() => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId, pointerType: "touch", clientX: x, clientY: 500 })));
+  touch("pointerdown", 1, 800);
+  touch("pointerdown", 2, 900);
+  expect(canvas.getAttribute("data-gesture")).toBe("pinch");
+  touch("pointermove", 2, 1000);
+  touch("pointerup", 3, 1000);
+  expect(canvas.getAttribute("data-gesture")).toBe("pinch");
+  touch("pointerup", 2, 1000);
+  expect(canvas.getAttribute("data-gesture")).toBeNull();
+  expect(world.getAttribute("style")).not.toBe(before);
+});

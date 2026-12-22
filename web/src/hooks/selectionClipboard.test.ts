@@ -208,3 +208,54 @@ it("pastes an editable tldraw selection in view as one edit, with fresh IDs and 
     input.remove();
   }
 });
+
+it.each<[string, Record<string, string>, File[], boolean, string[]]>([
+  ["plain prose", { "text/plain": "just some words" }, [], false, []],
+  ["nothing", {}, [], false, []],
+  ["a tldraw copy as plain text", { "text/plain": "<div data-tldraw>bad</div>" }, [], true, ["toast Invalid tldraw selection"]],
+  ["an image file", { "text/plain": "<p>ignored</p>" }, [new File(["x"], "a.png", { type: "image/png" })], true, ["upload a.png"]],
+  ["a video file", {}, [new File(["x"], "clip.mp4", { type: "video/mp4" })], true, ["toast Offline — video not uploaded"]],
+  ["a Mermaid diagram", { "text/plain": "graph TD\nA-->B" }, [], true, ["commit ink 5", "toast Placed 2 nodes · 1 edges"]],
+  ["unsupported Mermaid", { "text/plain": "pie\n\"a\": 1" }, [], true, ["reveal", "toast Offline — card not created"]],
+  ["an X post link", { "text/plain": "https://x.com/user/status/1234567" }, [], true, ["reveal", "commit x-post"]],
+  ["an HTML snippet", { "text/plain": "  <div>Hi</div> " }, [], true, ["reveal", "commit html"]],
+  ["Markdown", { "text/plain": "# Title\n\n- one\n- two" }, [], true, ["reveal", "toast Offline — card not created"]],
+  ["a diff", { "text/plain": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b" }, [], true, ["reveal", "toast Offline — card not created"]],
+])("routes a paste of %s", async (_, types, files, prevented, effects) => {
+  const log: string[] = [];
+  let current: Board = { ...board, ink: [], frames: [] };
+  const options = {
+    client: { online: false, uploadAsset: async (file: File) => (log.push(`upload ${file.name}`), null) },
+    readonlyRef: { current: false },
+    showToast: (text: string) => log.push(`toast ${text}`),
+    stateRef: { current: { loaded: true, present: () => current, commitBoard: (next: Board) => {
+      const added = next.cards.length > current.cards.length ? next.cards.at(-1)!.kind : `ink ${next.ink.length}`;
+      log.push(`commit ${added}`);
+      current = next;
+    } } },
+    selectionState: { restoreSelectionSnapshot: vi.fn(), setEngaged: vi.fn(), setSelection: vi.fn(), selectionRef: { current: selection } },
+    cameraController: {
+      cameraRef: { current: { x: 0, y: 0, z: 1 } },
+      viewCenter: () => ({ x: 400, y: 300 }),
+      viewportWorld: () => view,
+      revealFrame: () => log.push("reveal"),
+    },
+  } as unknown as UseCardInsertionsOptions;
+  function Editor() {
+    useCardInsertions(options);
+    return null;
+  }
+  const data = new DataTransfer();
+  for (const [type, value] of Object.entries(types)) data.setData(type, value);
+  for (const file of files) data.items.add(file);
+  const root = createRoot(document.createElement("div"));
+  try {
+    flushSync(() => root.render(createElement(Editor)));
+    const event = new ClipboardEvent("paste", { clipboardData: data, cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(prevented);
+    await vi.waitFor(() => expect(log).toEqual(effects));
+  } finally {
+    flushSync(() => root.unmount());
+  }
+});
