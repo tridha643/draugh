@@ -82,6 +82,12 @@ describe("fit to board", () => {
     expect(tl.x).toBeGreaterThanOrEqual(50 - 1e-9);
   });
 
+  it("keeps an 80px margin on a desktop and a narrower one on a phone", () => {
+    const wide = { x: 0, y: 0, w: 2000, h: 100 };
+    expect(fitBounds(wide, { w: 1440, h: 900 }).z).toBeCloseTo((1440 - 160) / 2000);
+    expect(fitBounds(wide, { w: 390, h: 844 }).z).toBeCloseTo((390 * 0.84) / 2000);
+  });
+
   it("never zooms in past 100% for a small board", () => {
     expect(fitBounds({ x: 0, y: 0, w: 10, h: 10 }, { w: 1000, h: 800 }).z).toBe(1);
   });
