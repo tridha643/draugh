@@ -9,6 +9,7 @@ import {
   revertCardTool,
   ingestXPostsTool,
   forkCardTool,
+  createInstancesTool,
   deleteCardTool,
 } from "./card-tools.ts";
 import {
@@ -67,6 +68,7 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   updateNoteTool,
   resolveNoteTool,
   forkCardTool,
+  createInstancesTool,
   connectCardsTool,
   readAnnotationsTool,
   mutateCanvasTool,

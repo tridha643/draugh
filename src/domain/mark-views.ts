@@ -8,6 +8,7 @@ import {
   type MarkTarget,
   type MarkTone,
   type NoteSize,
+  type PickedView,
 } from "./mark-record.ts";
 import type { InstanceId, MarkId } from "./board-ids.ts";
 import type { Point } from "./geo.ts";
@@ -32,6 +33,7 @@ export interface MarkSummaryView {
   readonly noteSize?: NoteSize;
   readonly target: MarkTarget;
   readonly cardRev?: number;
+  readonly view?: typeof PickedView.Type;
   readonly lineRange?: LineRange;
   readonly anchor: Point;
   readonly strokeCount: number;
@@ -98,6 +100,7 @@ export const markSummaryView = (mark: MarkRecord): MarkSummaryView => {
     ...(mark.noteSize === undefined ? {} : { noteSize: mark.noteSize }),
     target: mark.target,
     ...(mark.cardRev === undefined ? {} : { cardRev: mark.cardRev }),
+    ...(mark.view === undefined ? {} : { view: mark.view }),
     ...(mark.lineRange === undefined ? {} : { lineRange: mark.lineRange }),
     anchor: mark.anchor,
     strokeCount: mark.strokes.length,

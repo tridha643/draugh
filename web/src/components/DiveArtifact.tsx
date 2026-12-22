@@ -41,7 +41,7 @@ export function DiveArtifact({
   readonly split: CompareSplit;
   readonly ink: AnchoredInk;
   readonly imageLayout: DiveImageLayout | null;
-  readonly stage: Pick<Parameters<typeof DiveFrameStage>[0], "onOwnAnchorLayout" | "onBorrowedChange" | "onPrompt" | "resolverRef">;
+  readonly stage: Pick<Parameters<typeof DiveFrameStage>[0], "mainRev" | "onOwnAnchorLayout" | "onBorrowedChange" | "onPrompt" | "resolverRef">;
   readonly pen: PenState | null;
 }): ReactElement {
   const { compare } = view;
@@ -60,7 +60,7 @@ export function DiveArtifact({
           {...stage}
         />
       )}
-      {compare && <CompareLayers card={card} palette={palette} baseline={compare.baseline} split={split} />}
+      {compare && <CompareLayers key={stage.mainRev} card={card} palette={palette} baseline={compare.baseline} split={split} />}
       <AnchoredInkLayers ink={ink} imageLayout={imageLayout} />
       <PenSurface pen={pen} />
     </div>

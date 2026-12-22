@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeskClient } from "../engine/server-sync/deskClient";
 import type { Card } from "../types";
 import { ArtifactCard } from "./ArtifactCard";
-import { cardScrollState, resolveCardAnchor, watchCardAnchors } from "./liveCardFrames";
+import { cardScrollState, noteView, propsDrafts, resolveCardAnchor, watchCardAnchors } from "./liveCardFrames";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -350,6 +350,18 @@ describe("Card pictures in Safari", () => {
     expect(picture()).toBeNull();
   });
 
+  it("tries an instance's picture again when its source changes", async () => {
+    const instance = { ...base, component: "main" };
+    show({ card: instance, mainRev: 1, snapshots: far, engaged: true });
+    pictureEvent("error");
+    answer({ type: "desk:layers", needed: true });
+    expect(page()).not.toBeNull();
+    show({ card: instance, mainRev: 2, snapshots: far, engaged: true });
+    expect(src()).toContain("main=2");
+    await vi.waitFor(() => expect(host.querySelector('[aria-label="Show 2× snapshot"]')).not.toBeNull());
+    expect(page()).not.toBeNull();
+  });
+
   it("asks for a new picture once a resize has settled", () => {
     show({ hydrated: false });
     const narrower = (w: number) => show({ hydrated: false, card: { ...base, frame: { ...base.frame, w } } });
@@ -362,7 +374,7 @@ describe("Card pictures in Safari", () => {
     expect(src()).toContain("size=420x300");
   });
 
-  it("keeps unsaved props and watched sections while the Card shows its picture", () => {
+  it("keeps unsaved props and watched sections while the Card shows its picture", async () => {
     host.className = "app";
     const declaration = JSON.stringify({ controls: [{ key: "on", type: "toggle", label: "On", default: false }] });
     const anchors = [{ key: "h2", selector: "h2", textSnippet: "Plan" }];
@@ -372,6 +384,7 @@ describe("Card pictures in Safari", () => {
     watchCardAnchors("snap", anchors);
     answer({ type: "desk:props-ready", declaration });
     const toggle = () => host.querySelector<HTMLInputElement>('input[aria-label="On"]');
+    await vi.waitFor(() => expect(toggle()).not.toBeNull());
     flushSync(() => toggle()!.click());
     wait(50);
     show({ ...active, snapshots: far });
@@ -389,4 +402,91 @@ describe("Card pictures in Safari", () => {
     expect(sent("desk:props").at(-1)?.values).toEqual({ on: true });
     expect(toggle()!.checked).toBe(true);
   });
+});
+
+const TOGGLE = { key: "on", type: "toggle", label: "On", default: true };
+const resolved = (rev: number, on = true, overrides = {}) => JSON.stringify({
+  controls: [TOGGLE], values: { on, ...overrides }, component: { id: "main", title: "Main", rev, values: { on }, overrides },
+});
+const instance = (client: DeskClient, mainRev: number | undefined, extra: Partial<Card> = {}) => {
+  const { props } = renderCard(client, "copy", extra.rev ?? 1);
+  flushSync(() => root.render(createElement(ArtifactCard, { ...props, card: { ...props.card, component: "main", ...extra }, mainRev, propsRoom: 300, hydrated: !("srcdoc" in extra) })));
+};
+const toggle = () => host.querySelector<HTMLInputElement>('[role="switch"]');
+const showProps = async (declaration: string, rev = "1") => {
+  bridge({ type: "desk:props-ready", declaration, rev });
+  await vi.waitFor(() => expect(toggle()).not.toBeNull());
+};
+
+it.each([["edited to plain HTML", 2], ["deleted", undefined]])("drops an instance's controls and unsaved values when its source is %s", async (_name, mainRev) => {
+  host.className = "app";
+  const client = new DeskClient("", "links");
+  instance(client, 1);
+  await showProps(resolved(1));
+  flushSync(() => toggle()!.click());
+  await vi.waitFor(() => expect(propsDrafts.get("copy")?.values).toEqual({ on: false }));
+  instance(client, mainRev);
+  expect(toggle()).toBeNull();
+  await vi.waitFor(() => expect(propsDrafts.has("copy")).toBe(false));
+  bridge({ type: "desk:props-ready", declaration: resolved(1) });
+  expect(toggle()).toBeNull();
+  host.querySelector("iframe")!.dispatchEvent(new Event("load"));
+  bridge({ type: "desk:element-picked", selector: "h1" });
+  expect(onPicked.mock.lastCall?.[1].element.view).toEqual({ rev: 1, props: {} });
+});
+
+it("shows the edited source's values in place of unsaved ones", async () => {
+  host.className = "app";
+  const client = new DeskClient("", "edits");
+  instance(client, 1);
+  await showProps(resolved(1, false));
+  flushSync(() => toggle()!.click());
+  await vi.waitFor(() => expect(propsDrafts.get("copy")?.values).toEqual({ on: true }));
+  instance(client, 2);
+  await showProps(resolved(2, false));
+  expect(toggle()!.checked).toBe(false);
+  await vi.waitFor(() => expect(propsDrafts.has("copy")).toBe(false));
+});
+
+it("ignores the controls of an older revision's page that arrive late", async () => {
+  host.className = "app";
+  const client = new DeskClient("", "late");
+  const own = (on: boolean) => resolved(1, false, { on });
+  instance(client, 1, { rev: 2 });
+  bridge({ type: "desk:props-ready", declaration: resolved(1, false), rev: "1" });
+  await showProps(own(true), "2");
+  expect(toggle()!.checked).toBe(true);
+  expect(host.querySelector("[data-own]")).not.toBeNull();
+  bridge({ type: "desk:props-ready", declaration: own(false), rev: "1" });
+  expect(toggle()!.checked).toBe(true);
+});
+
+it("tells a note which component revision and values its instance is showing", async () => {
+  host.className = "app";
+  const client = new DeskClient("", "notes");
+  const shown = (on: boolean) => ({ rev: 1, props: { on }, component: { id: "main", rev: 1 } });
+  instance(client, 1);
+  await showProps(resolved(1));
+  await vi.waitFor(() => expect(noteView({ cardId: "copy" })).toEqual(shown(true)));
+  flushSync(() => toggle()!.click());
+  await vi.waitFor(() => expect(noteView({ cardId: "copy" })).toEqual(shown(false)));
+  instance(client, 2);
+  await vi.waitFor(() => expect(noteView({ cardId: "copy" })).toBeUndefined());
+});
+
+it("loads a new snapshot when an instance's source changes", async () => {
+  const client = new DeskClient("", "pngs");
+  const card = { srcdoc: undefined };
+  const png = () => host.querySelector<HTMLImageElement>(".card-png")!;
+  const live = () => host.querySelector<HTMLElement>(".card-live")!.style.visibility;
+  instance(client, 1, card);
+  flushSync(() => host.querySelector<HTMLButtonElement>('[aria-label="Show 2× snapshot"]')!.click());
+  flushSync(() => png().dispatchEvent(new Event("load")));
+  expect(live()).toBe("hidden");
+  const before = png().src;
+  instance(client, 2, card);
+  expect(png().src).not.toBe(before);
+  await vi.waitFor(() => expect(live()).toBe("visible"));
+  flushSync(() => png().dispatchEvent(new Event("load")));
+  expect(live()).toBe("hidden");
 });

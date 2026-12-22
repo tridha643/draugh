@@ -31,7 +31,12 @@ const REF_SCHEMA = {
 
 const VIEW_SCHEMA = {
   type: "object",
-  properties: { rev: { type: "integer" }, props: { type: "object" } },
+  description: "The card version, visible props and, for an instance, its main component.",
+  properties: {
+    rev: { type: "integer" },
+    props: { type: "object" },
+    component: { type: "object", properties: { id: { type: "string" }, rev: { type: "integer" } } },
+  },
 } as const;
 
 const CARD_REV_SCHEMA = { type: "integer", description: "The card's version when the mark was drawn." } as const;

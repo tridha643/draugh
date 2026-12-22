@@ -83,7 +83,7 @@ describe("adapters/mcp/tools TOOLS", () => {
     expect(mentioned.filter((name) => !names.has(name))).toEqual([]);
   });
 
-  it("defines the 39 canonical tools in order with object input schemas and hints", () => {
+  it("defines the 41 canonical tools in order with object input schemas and hints", () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       "get_design_guide",
       "send_test_card",
@@ -103,6 +103,7 @@ describe("adapters/mcp/tools TOOLS", () => {
       "update_note",
       "resolve_note",
       "fork_card",
+      "create_instances",
       "connect_cards",
       "read_annotations",
       "mutate_canvas",
@@ -572,6 +573,26 @@ describe("adapters/mcp/tools canvas control", () => {
       /^conflict: .*Pick another id or omit id\./,
     );
     await expect(call("fork_card", { sourceId: "ghost", idempotencyKey: "f3" })).rejects.toThrow(/^not_found:/);
+  });
+
+  it("create_instances places a variant matrix and lists each instance's component", async () => {
+    const controls = [{ key: "size", label: "Size", type: "select", options: ["sm", "lg"], default: "sm" }];
+    const content = `<script type="application/json" id="draugh-props">${JSON.stringify({ controls })}</script>`;
+    const call = harness({ cards: [makeCard("button", { kind: "html", content })] });
+    const instances = [{ values: { size: "sm" } }, { values: { size: "lg" } }];
+    const out = await call("create_instances", { sourceId: "button", instances, idempotencyKey: "i1" });
+    expect(out.structured).toMatchObject({
+      cards: [{ title: "sm · button" }, { title: "lg · button" }],
+      userFeedback: [],
+    });
+    const snapshot = (await call("board_snapshot", {})).structured as { cards: ReadonlyArray<{ component?: string }> };
+    expect(snapshot.cards.map(({ component }) => component)).toEqual([undefined, "button", "button"]);
+    await expect(
+      call("create_instances", { sourceId: "button", instances: [{ values: { size: "xl" } }], idempotencyKey: "i2" }),
+    ).rejects.toThrow(/^bad_request: .*Read the source card for its control keys/s);
+    await expect(call("create_instances", { sourceId: "button", instances: [], idempotencyKey: "i3" })).rejects.toThrow(
+      /^Invalid arguments for create_instances: Expected a value with a length between 1 and 50/,
+    );
   });
 
   it("connect_cards adds and removes an edge", async () => {

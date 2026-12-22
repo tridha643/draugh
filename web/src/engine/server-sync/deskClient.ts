@@ -6,7 +6,8 @@ import { DEFAULT_BOARD_SLUG } from "../../../../src/domain/identifiers";
 import type { BoardSnapshot } from "../activity";
 import { loadSampleBoard } from "../sampleBoard";
 import type { RegionMark } from "../generate";
-import { updateProps, type CardProps, type PropValues } from "../cardProps";
+import type { CardProps, PropValues } from "../../../../src/domain/card-props";
+import type { PropView } from "../propView";
 import { isObj } from "../loose";
 import type { TraceStep } from "../trace";
 import { readNumber, toArray } from "./wireFields";
@@ -19,6 +20,7 @@ import { createIdempotencyKey, DeniedError, requestJson, uploadBoardAsset } from
 import { WriteOutbox } from "./writeOutbox";
 import { FrameWriteQueue } from "./frameWriteQueue";
 import { openLiveFeed } from "./liveFeed";
+import { CardPropsWriter } from "./cardPropsWriter";
 import { NoteWriteQueue } from "./noteWriteQueue";
 import { ReviewSubmitter } from "./reviewSubmitter";
 
@@ -44,6 +46,7 @@ export class DeskClient {
   );
   readonly #frames = new FrameWriteQueue(this.#outbox);
   readonly #notes = new NoteWriteQueue(this.#outbox);
+  readonly #props = new CardPropsWriter(this.#outbox);
   readonly #reviews = new ReviewSubmitter(this.#outbox);
 
   constructor(
@@ -115,18 +118,12 @@ export class DeskClient {
     return result !== null;
   }
 
-  async applyCardProps(card: Card, spec: CardProps, values: PropValues): Promise<boolean> {
-    if (!this.#mayRequest("PUT")) return false;
-    const path = cardApiPath(card.id);
-    const current = await this.#outbox.send(path + "?raw=1", "GET");
-    if (!isObj(current) || current.kind !== "html" || current.rev !== card.rev ||
-        typeof current.content !== "string" || typeof current.baseVersion !== "string") return false;
-    const content = updateProps(current.content, spec, values);
-    if (content === null) return false;
-    const result = await this.#outbox.send(path, "PUT", { kind: "html", content }, {
-      "If-Match": current.baseVersion, "Idempotency-Key": createIdempotencyKey(),
-    });
-    return result !== null;
+  applyCardProps(card: Card, spec: CardProps, values: PropValues): Promise<boolean> {
+    return this.#mayRequest("PUT") ? this.#props.apply(card, spec, values) : Promise.resolve(false);
+  }
+
+  detachInstance(card: Card, component: NonNullable<CardProps["component"]>, values: PropValues): Promise<boolean> {
+    return this.#mayRequest("PUT") ? this.#props.detach(card, component, values) : Promise.resolve(false);
   }
 
   async forkCard(id: string): Promise<string | null> {
@@ -140,8 +137,8 @@ export class DeskClient {
     return this.#mayRequest("POST") ? uploadBoardAsset(this.#base, file, mimeType) : Promise.resolve(null);
   }
 
-  postNote(mark: Mark, frame: Bounds | null, keepalive = false): Promise<Mark | null> {
-    return this.#notes.postNote(mark, frame, keepalive);
+  postNote(mark: Mark, frame: Bounds | null, keepalive = false, view?: PropView): Promise<Mark | null> {
+    return this.#notes.postNote(mark, frame, keepalive, view);
   }
 
   updateNote(mark: Mark, frame: Bounds | null, keepalive = false): Promise<boolean> {

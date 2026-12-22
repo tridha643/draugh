@@ -13,7 +13,9 @@ import {
   NoteSize,
   Point,
   RoughShape,
+  cappedString,
 } from "./mark-record.ts";
+import { MAX_CONTROLS } from "./card-props.ts";
 import {
   AgentPrimitive,
   ArrowBinding,
@@ -143,6 +145,22 @@ export const ForkCardRequest = Schema.Struct({
 });
 type ForkCardRequest = typeof ForkCardRequest.Type;
 
+// why: a record drops the keys its key schema rejects, so this one takes any key and then checks its length.
+const InstanceValues = Schema.Record(Schema.String, PickedView.fields.props.value).pipe(
+  Schema.check(Schema.isMaxProperties(MAX_CONTROLS), Schema.isPropertyNames(cappedString(40))),
+);
+
+export const CreateInstancesRequest = Schema.Struct({
+  sourceId: CardId,
+  instances: Schema.Array(
+    Schema.Struct({ title: Schema.optionalKey(Title), values: Schema.optionalKey(InstanceValues) }),
+  ).pipe(Schema.check(Schema.isLengthBetween(1, 50))),
+  columns: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 50 })))),
+  frame: Schema.optionalKey(PutFrameInput),
+  idempotencyKey: IdempotencyKey,
+});
+type CreateInstancesRequest = typeof CreateInstancesRequest.Type;
+
 const EDGE_ACTIONS = ["connect", "disconnect"] as const;
 
 export const ConnectCardsRequest = Schema.Struct({
@@ -234,6 +252,7 @@ export const CreateMarkRequest = Schema.Struct({
   anchor: Schema.optionalKey(Point),
   strokes: Schema.optionalKey(Schema.Array(InkStroke)),
   shapes: Schema.optionalKey(Schema.Array(RoughShape)),
+  view: Schema.optionalKey(PickedView),
 });
 type CreateMarkRequest = typeof CreateMarkRequest.Type;
 
@@ -551,6 +570,11 @@ export interface CardRevision {
   readonly at: string;
 }
 
+interface CreateInstancesResponse {
+  readonly cards: ReadonlyArray<CardWriteView>;
+  readonly userFeedback: ReadonlyArray<MarkSummaryView>;
+}
+
 interface IngestXResponse {
   readonly cards: ReadonlyArray<CardWriteView>;
   readonly skippedInvalid: ReadonlyArray<string>;
@@ -654,6 +678,7 @@ export interface DeskApiHandlers {
   readonly revertCard: (req: RevertCardRequest, caller: Caller) => Promise<CardWriteView>;
   readonly deleteCard: (id: CardId, caller: Caller) => Promise<DeleteCardResponse>;
   readonly forkCard: (req: ForkCardRequest, caller: Caller) => Promise<CardWriteView>;
+  readonly createInstances: (req: CreateInstancesRequest, caller: Caller) => Promise<CreateInstancesResponse>;
   readonly connectCards: (req: ConnectCardsRequest, caller: Caller) => Promise<EdgesView>;
   readonly drawCanvas: (req: CanvasDrawRequest, caller: Caller) => Promise<CanvasView>;
   readonly focusViewport: (req: FocusViewportRequest, caller: Caller) => Promise<FocusView>;
@@ -856,6 +881,7 @@ export const API_ROUTES = [
   ),
   route("POST", "/v1/cards/revert", "edit", "Idempotent revert of a card to a prior commit"),
   route("POST", "/v1/cards/:id/fork", "write", "Fork a card into a sibling variant with a lineage edge"),
+  route("POST", "/v1/cards/:id/instances", "write", "Place a grid of live instances of a component card"),
   route("POST", "/v1/edges", "edit", "Connect two cards with a lineage edge"),
   route("DELETE", "/v1/edges", "edit", "Remove the lineage edge between two cards"),
   route("POST", "/v1/canvas/primitives", "edit", "Add or clear agent canvas primitives (frames, shapes, labels)"),
@@ -999,6 +1025,7 @@ Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable
 
 ## Canvas
 - POST /v1/cards/{id}/fork {idempotencyKey} places a variant to the right with a lineage edge.
+- POST /v1/cards/{id}/instances {instances:[{values}],columns?,idempotencyKey} places a grid.
 - GET /v1/annotations?cardId=&includeResolved= reads every mark, edge, canvas shape (with bounds), frame (with the cards and shapes inside), and agent primitive.
 - POST /v1/edges {from,to,style?,routing?,color?,bend?} connects (or restyles) two cards as a tree edge (at most one parent per card, no cycles/backlinks; violations return 400); bend {dx,dy} bends the curve, bend null clears it; DELETE /v1/edges {from,to} disconnects them.
 - PATCH /v1/board/canvas {upsertShapes?,patchShapes?,deleteShapeIds?,upsertFrames?,patchFrames?,deleteFrameIds?} edits canvas shapes, arrows (startBinding/endBinding snap to card, shape, or frame ports), text, and frames in one commit.
@@ -1051,12 +1078,11 @@ Everyone starts with “Hold Friday’s release”. The next card, “Exports ti
   \`edges: [{from: "rollout", to: "timeout-patch"}]\`. Attach source context to the patch.
 - Did it work? Link the \`terminal\` run to \`rollout\` too. Update it after each rerun.
 
-Focus the decision. If the diagnosis fits in one sentence, include it on the decision card
-and branch directly from that card.
+Focus the decision. A one-sentence diagnosis can sit on the decision card.
 
 ### A Markdown flow
 
-Illustrative retry policy. Call \`write_card\` on a fresh board.
+Illustrative retry policy. Call \`write_card\`.
 
 \`\`\`json
 {
@@ -1111,8 +1137,6 @@ Illustrative bar chart. Label the exact count so it works without color.
 }
 \`\`\`
 
-Finish with \`focus_viewport({ cardId: "workshop" })\`. Use your own IDs and a fresh key.
-
 ## Editable diagrams
 
 Check \`read_annotations\` for room. Aim for 4–8 nodes per frame. Start around 800×560
@@ -1121,7 +1145,7 @@ Number walkthrough frames. Focus the first at a readable size. It should stand a
 
 ### Arrows, annotations and fills
 
-Follow the board's conventions. Distinguish routes by stroke.
+Distinguish routes by stroke.
 
 | Route | \`strokeStyle\` | Example label |
 | --- | --- | --- |
@@ -1170,7 +1194,6 @@ Try \`mutate_canvas\` on an empty board.
 
 Highlight an active path with \`strokeStyle: "flow"\` on lines and arrows in
 \`mutate_canvas\` or \`canvas_draw\`. Dashes run from start to end. A lone start marker reverses them.
-Reduced motion keeps them still.
 For card links use \`connect_cards({from:"a",to:"b",style:"flow"})\`. Use \`smooth\` to stop.
 
 Animate the bound arrow with \`mutate_canvas\`.
@@ -1251,9 +1274,7 @@ Aim for <= 6 cards per board. Use a new board for a separate topic. Preserve exi
 
 - Omit \`frame\` for placement and sizing. Children go right of their parent and stack vertically.
 - Name the branch and finding in each title (“Closed · Signatures block valid events”).
-  Keep sibling titles distinct. Refer to cards by name. Number only ordered steps.
-- In interactive trees, keep branches in place. Show the path back. Reserve the accent
-  for the selected path and use a neutral hover.
+  Keep sibling titles distinct.
 - Use \`fork_card\` for alternatives. Each card has at most one parent. Avoid cycles.
   Disconnect the old parent before reparenting.
 - Revise in place. Omit \`frame\` to keep positions. Use \`place_card\` to move a card on request.
@@ -1321,8 +1342,15 @@ Live controls on selection. Apply saves a revision. Preserve values on edits.
 <script>addEventListener("draugh:props", e => document.body.style.gap = e.detail.gap + "px")</script>
 \`\`\`
 
-Use up to 16 controls. Also supported: toggle (boolean), select (string options).
+Use up to 64 controls. Also supported: toggle (boolean), select (string options), color (#rrggbb).
 Use unique \`data-draugh-target\` IDs to pin reviews.
+
+### Components
+
+An HTML card with controls is a component. Give it a fixed \`frame\`, then place a grid of live
+instances with \`create_instances\`. Editing it updates them all. Each stores only its own values:
+\`<script type="application/json" id="draugh-instance">{"source":"button","values":{"tone":"danger"}}</script>\`.
+A mark's \`view\` names the component and values.
 
 ## The feedback loop
 
@@ -1364,7 +1392,7 @@ Identical bytes have the same id. At 512 MiB, unreferenced assets go first.
 Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_snapshot\`, \`read_card\`,
 \`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`ingest_x_posts\`, \`list_marks\`,
 \`wait_for_feedback\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
-\`fork_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
+\`fork_card\`, \`create_instances\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
 \`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
 \`create_project\`, \`create_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
 \`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,

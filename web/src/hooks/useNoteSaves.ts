@@ -5,6 +5,7 @@ import { adoptServerMark, isLocalNoteId as isLocalId, markRef } from "../engine/
 import type { Bounds } from "../../../src/domain/geo";
 import { targetLookup } from "../engine/noteTargetBounds";
 import type { CanvasSaves } from "./useCanvasSaves";
+import { noteView } from "../primitives/liveCardFrames";
 import type { Board, Mark } from "../types";
 import type { LiveBoard } from "./useVersionedBoard";
 
@@ -72,7 +73,7 @@ export function useNoteSaves(client: DeskClient, liveBoard: LiveBoard, canvas: C
     const mark = withDraftText(found, draft);
     if (!force && !mark.note?.text.trim()) return Promise.resolve();
     creatingRef.current.add(id);
-    const create = client.postNote(mark, noteFrame(historyRef.current.present, mark), keepalive).then((saved) => {
+    const create = client.postNote(mark, noteFrame(historyRef.current.present, mark), keepalive, noteView(mark)).then((saved) => {
       creatingRef.current.delete(id);
       if (saved) return adoptCreatedNote(found, draft, saved);
       failedNotesRef.current.add(id);

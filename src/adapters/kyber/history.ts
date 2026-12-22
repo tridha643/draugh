@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
+import type { DeskEvent } from "../../domain/api.ts";
 import type { MutationEvent } from "../../ports/board-store.ts";
 import type { InternalError } from "../../ports/errors.ts";
 import type { Sql } from "postgres";
@@ -77,6 +78,7 @@ export const isRefusal = <A, E>(value: A | Refusal<E>): value is Refusal<E> => v
 export interface Replay {
   readonly idempotencyKey: string;
   readonly fingerprint: string;
+  readonly written: StoredCard[];
 }
 
 interface BoardRow {
@@ -124,7 +126,7 @@ const foldAutofit = async (
   return { ...delta, upsertCards: await readCardsByIds(tx, key, ids) };
 };
 
-const lockBoard = async (tx: Sql, key: string) => {
+export const lockBoard = async (tx: Sql, key: string) => {
   const [row] = await tx<BoardRow[]>`
     select head,seq,palette,mark_counter,commits_since_keyframe,uncommitted_cards
     from draugh_boards where board=${key} for update`;
@@ -157,10 +159,11 @@ const lockBoard = async (tx: Sql, key: string) => {
     );
     if (opts.revision) {
       const { replay, card } = opts.revision;
+      replay.written.push(card);
       await saveIdempotencyEntry(tx, key, author, replay.idempotencyKey, {
         fingerprint: replay.fingerprint,
         sha,
-        card,
+        cards: replay.written,
       });
     }
   };
@@ -169,6 +172,11 @@ const lockBoard = async (tx: Sql, key: string) => {
 };
 export type Mutation = Awaited<ReturnType<typeof lockBoard>>;
 
+export const saveEvent = async ({ tx, key, seq }: Mutation, event: DeskEvent | null) => {
+  if (event?.seq === seq)
+    await tx`insert into draugh_events(board,seq,event) values(${key},${seq},${JSON.stringify(event)})`;
+};
+
 export const makeMutate =
   (sql: Sql, key: string, requireOpen: () => void) =>
   <A, E = never>(
@@ -176,18 +184,20 @@ export const makeMutate =
     eventOf?: MutationEvent<NoInfer<A>>,
   ): Effect.Effect<A, E | InternalError> =>
     runDatabaseCall(async () => {
-      const result = await sql.begin(async (tx) => {
-        const mutation = await lockBoard(tx, key);
-        requireOpen();
-        const value = await fn(mutation);
-        if (eventOf && !isRefusal(value)) {
-          const event = eventOf(value, mutation.seq);
-          if (event && event.seq === mutation.seq)
-            await tx`insert into draugh_events(board,seq,event) values(${key},${event.seq},${JSON.stringify(event)})`;
-        }
-        return { value };
-      });
-      return result.value;
+      try {
+        const result = await sql.begin(async (tx) => {
+          const mutation = await lockBoard(tx, key);
+          requireOpen();
+          const value = await fn(mutation);
+          if (isRefusal(value)) throw value;
+          if (eventOf) await saveEvent(mutation, eventOf(value, mutation.seq));
+          return { value };
+        });
+        return result.value;
+      } catch (cause) {
+        if (isRefusal<unknown, E>(cause)) return cause;
+        throw cause;
+      }
     }).pipe(Effect.flatMap((value) => (isRefusal(value) ? Effect.fail(value.error) : Effect.succeed(value))));
 
 export type Mutate = ReturnType<typeof makeMutate>;

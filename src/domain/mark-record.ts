@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { MARK_TARGET_KINDS, MARK_TONES, NOTE_SIZE_BOUNDS } from "./board-values.ts";
+import { MAX_CONTROLS } from "./card-props.ts";
 import { CardId, InstanceId, MarkId, Seq } from "./board-ids.ts";
 
 export const MARK_STATUSES = ["open", "resolved"] as const;
@@ -53,7 +54,10 @@ const MAX_ELEMENT_STYLES = 24;
 export const PickedView = Schema.Struct({
   rev: Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0))),
   props: Schema.Record(cappedString(40), Schema.Union([Schema.Boolean, Schema.Finite, cappedString(80)])).pipe(
-    Schema.check(Schema.isMaxProperties(16)),
+    Schema.check(Schema.isMaxProperties(MAX_CONTROLS)),
+  ),
+  component: Schema.optionalKey(
+    Schema.Struct({ id: CardId, rev: Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0))) }),
   ),
 });
 
@@ -115,6 +119,7 @@ export const MarkRecord = Schema.Struct({
   noteSize: Schema.optionalKey(NoteSize),
   target: MarkTarget,
   cardRev: Schema.optionalKey(Schema.Int),
+  view: Schema.optionalKey(PickedView),
   lineRange: Schema.optionalKey(LineRange),
   anchor: Point,
   strokes: Schema.Array(InkStroke),

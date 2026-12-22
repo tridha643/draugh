@@ -23,6 +23,7 @@ import { requireScope } from "./feedback.ts";
 import { getBoardHistory, restoreBoard } from "./history.ts";
 import { ingestXPosts } from "./ingest.ts";
 import { ackMark, getCanvasShot, getMarkCropPng, resolveMark, updateMark } from "./marks.ts";
+import { createInstances } from "./instances.ts";
 import { createMark } from "./create-mark.ts";
 import { listMarks } from "./mark-pages.ts";
 import { submitFeedback, waitForFeedback } from "./submit-feedback.ts";
@@ -108,6 +109,7 @@ export const makeDeskApiHandlers = (opts: DeskApiHandlerOptions): Effect.Effect<
       revertCard: (req, caller) => run(revertCard(req, caller)),
       deleteCard: (id, caller) => run(deleteCard(id, caller)),
       forkCard: (req, caller) => run(forkCard(req, caller)),
+      createInstances: (req, caller) => run(createInstances(req, caller)),
       connectCards: (req, caller) => run(connectCards(req, caller)),
       drawCanvas: (req, caller) => run(drawCanvas(req, caller)),
       focusViewport: (req, caller) => run(focusViewport(req, caller)),

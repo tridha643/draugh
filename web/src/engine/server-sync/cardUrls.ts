@@ -94,10 +94,11 @@ export interface SnapshotView {
 }
 
 export function cardPngUrl(
-  card: Pick<Card, "id" | "rev" | "pngUrl" | "url">, view?: SnapshotView & { readonly size: string; readonly attempt: number },
+  card: Pick<Card, "id" | "rev" | "pngUrl" | "url">, view?: SnapshotView & { readonly size: string; readonly attempt: number }, mainRev?: number,
 ): string {
   if (card.pngUrl) return card.pngUrl;
   const query = new URLSearchParams({ png: "1", rev: String(card.rev) });
+  if (mainRev !== undefined) query.set("main", String(mainRev));
   if (view) {
     query.set("palette", view.palette);
     query.set("scale", String(view.scale));

@@ -33,6 +33,7 @@ import {
 export class ToolError extends Error {}
 
 type DesignGuideDoc = Awaited<ReturnType<DeskApiHandlers["designGuide"]>>;
+type CreateInstancesResponse = Awaited<ReturnType<DeskApiHandlers["createInstances"]>>;
 type IngestXResponse = Awaited<ReturnType<DeskApiHandlers["ingestX"]>>;
 type MarkPage = Awaited<ReturnType<DeskApiHandlers["listMarks"]>>;
 type AckMarkResponse = NonNullable<Awaited<ReturnType<DeskApiHandlers["ackMark"]>>>;
@@ -69,6 +70,7 @@ type StructuredResult =
   | (BoardListView & { readonly boardId?: BoardId })
   | CardDetailView
   | CardHistoryResult
+  | CreateInstancesResponse
   | IngestXResponse
   | MarkPage
   | CanvasShotResult

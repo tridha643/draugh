@@ -10,7 +10,7 @@ import { markSummaryView } from "../domain/mark-views.ts";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../ports/errors.ts";
 import { BoardStore, readBoardMeta } from "../ports/board-store.ts";
 import { commitAndPublish, nowIso, requireScope } from "./feedback.ts";
-import { requireTargetRef, requireMarkText, cardRevOf, markEvent } from "./mark-checks.ts";
+import { requireTargetRef, requireMarkText, cardStateOf, markEvent } from "./mark-checks.ts";
 
 const requireLineRange = (range: LineRange | undefined): Effect.Effect<void, BadRequestError> =>
   range === undefined || range.end >= range.start
@@ -84,7 +84,7 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
   const anchor = yield* resolveAnchor(target, req, board);
   const store = yield* BoardStore;
   const createdAt = yield* nowIso;
-  const cardRev = yield* cardRevOf(target, board);
+  const state = yield* cardStateOf(target, board, req.view);
   const saved = yield* commitAndPublish(
     store.createMark,
     [
@@ -94,7 +94,7 @@ export const createMark = Effect.fn(function* (req: CreateRequest, caller: Calle
         authorKind: caller.kind,
         status: "open",
         target,
-        ...(cardRev === undefined ? {} : { cardRev }),
+        ...state,
         anchor,
         strokes: req.strokes ?? [],
         shapes: req.shapes ?? [],

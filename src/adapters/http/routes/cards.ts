@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import {
   CardHistoryQuery,
+  CreateInstancesRequest,
   ForkCardRequest,
   IngestXRequest,
   PatchFrameRequest,
@@ -191,6 +192,12 @@ const forkCard = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, await ctx.handlers.forkCard(decodeRequestInput(ForkCardRequest, body, "fork"), ctx.caller));
 };
 
+const createInstances = async (ctx: AuthedCtx): Promise<void> => {
+  const body = { ...(await withIdempotencyHeader(ctx)), sourceId: cardIdParam(ctx) };
+  const req = decodeRequestInput(CreateInstancesRequest, body, "instances");
+  sendJson(ctx.res, 200, await ctx.handlers.createInstances(req, ctx.caller));
+};
+
 const ingestX = async (ctx: AuthedCtx): Promise<void> => {
   const req = decodeRequestInput(IngestXRequest, await withIdempotencyHeader(ctx), "ingest");
   sendJson(ctx.res, 200, await ctx.handlers.ingestX(req, ctx.caller));
@@ -228,6 +235,7 @@ export const cardRoutes = {
   "GET /v1/cards/:id/markdown": getCardMarkdown,
   "POST /v1/cards/revert": revertCard,
   "POST /v1/cards/:id/fork": forkCard,
+  "POST /v1/cards/:id/instances": createInstances,
   "POST /v1/ingest/x": ingestX,
   "GET /p/:id": permalink,
 } satisfies AuthedRouteHandlers;

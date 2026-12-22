@@ -39,6 +39,7 @@ interface CardListItem {
   readonly rev: number;
   readonly seq: number;
   readonly openMarks: number;
+  readonly component?: CardId;
 }
 
 export interface BoardListView {
@@ -161,6 +162,7 @@ export const boardListView = (board: BoardSummary): BoardListView => {
       rev: card.rev,
       seq: card.seq,
       openMarks: openCounts.get(card.id) ?? 0,
+      ...(card.component === undefined ? {} : { component: card.component }),
     })),
     edges: board.edges,
     openMarks: board.marks.filter((mark) => mark.status === "open").map(markSummaryView),

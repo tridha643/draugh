@@ -5521,11 +5521,21 @@ button.trace-step__row:hover {
   .dive-toggle, .gen-dialog--references, .gen-dialog--references .gen-btn { transition: none; }
 }
 
+.card-orphan {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  color: var(--soft);
+  font: 400 13px/1.4 var(--sans);
+}
 .card-props {
   position: fixed;
   z-index: var(--z-rail);
   right: calc(var(--stage-right) + 8px);
   top: max(62px, calc(var(--hud-top) + 16px));
+  width: var(--props-w);
   max-width: calc(100% - 32px);
   container-type: inline-size;
   max-height: calc(100% - var(--hud-side-bottom) - var(--minimap-h) - 130px);
@@ -5533,7 +5543,7 @@ button.trace-step__row:hover {
   overscroll-behavior: contain;
   border: 1px solid var(--rule);
   border-radius: var(--overlay-radius);
-  background: var(--glass-strong);
+  background: var(--surface);
   box-shadow: var(--overlay-shadow);
   color: var(--ink);
   font: 400 13px/1.4 var(--sans);
@@ -5541,31 +5551,60 @@ button.trace-step__row:hover {
 .app:has(.mark-note:focus-within, .mark-note[data-selected]) .card-props {
   display: none;
 }
+.card-props summary,
+.card-props footer {
+  position: sticky;
+  z-index: 1;
+  background: var(--surface);
+}
 .card-props summary {
+  top: 0;
   padding: 12px 14px;
   font-weight: 500;
   cursor: pointer;
 }
+.card-props small {
+  display: block;
+  color: var(--soft);
+  font: 400 12px/1.4 var(--sans);
+}
 .card-props fieldset {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
   margin: 0;
-  padding: 2px 14px 12px;
+  padding: 2px 14px 0;
   border: 0;
+}
+.card-props p {
+  margin: 0;
+  color: var(--soft);
+  text-wrap: pretty;
 }
 .card-props label,
 .card-props footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 4px 6px;
   flex-wrap: wrap;
+}
+.card-props label > span:first-child {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
-.card-props output {
-  font: 400 12px var(--mono);
-  color: var(--soft);
+.card-props label[data-own] > span:first-child {
+  font-weight: 500;
+}
+.card-props label[data-own] > span:first-child::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 1px;
 }
 .card-props input {
   cursor: pointer;
@@ -5573,30 +5612,64 @@ button.trace-step__row:hover {
   margin: 0;
 }
 .card-props input[type="range"] {
+  flex: 0 0 100%;
   width: 100%;
+}
+.card-props input:is([type="number"], :not([type])) {
+  width: 76px;
+  cursor: text;
+  font: 400 12px var(--mono);
+}
+.card-props__color {
+  display: flex;
+  gap: 6px;
+}
+.card-props input[type="color"] {
+  width: 30px;
+  height: 28px;
+  padding: 2px;
+}
+.card-props button,
+.card-props select,
+.card-props input:is([type="number"], [type="color"], :not([type])) {
+  color: inherit;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--ground);
 }
 .card-props button,
 .card-props select {
   font: inherit;
-  color: inherit;
-  border: 1px solid var(--rule);
-  border-radius: 7px;
   padding: 5px 8px;
-  background: var(--surface);
   cursor: pointer;
   max-width: 100%;
 }
-.card-props footer {
-  border-top: 1px solid var(--rule);
-  padding-top: 10px;
+.card-props input:is([type="number"], :not([type])) {
+  padding: 5px 6px;
 }
-.card-props button:first-child {
+.card-props label button {
+  padding: 2px 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--soft);
+}
+.card-props footer {
+  bottom: 0;
+  gap: 4px;
+  margin: 0 -14px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--rule);
+}
+.card-props footer button {
+  padding: 5px 6px;
+}
+.card-props footer button:first-child {
   background: transparent;
   border-color: transparent;
   padding-left: 0;
   margin-right: auto;
 }
-.card-props button:last-child {
+.card-props footer button:last-child {
   background: var(--ink);
   color: var(--ground);
 }
@@ -5606,7 +5679,28 @@ button.trace-step__row:hover {
 }
 @container (max-width: 209px) {
   .card-props summary { padding: 10px; }
-  .card-props fieldset { padding: 2px 10px 10px; }
-  .card-props footer { gap: 4px; }
+  .card-props fieldset { padding: 2px 10px 0; }
+  .card-props footer { margin: 0 -10px; padding: 8px 10px; }
   .card-props button { font-size: 12px; padding: 5px 3px; }
+}
+@media (hover: none) {
+  .card-props :is(select, input:is([type="number"], :not([type]))) { font-size: 16px; }
+  .card-props :is(footer button, p button, select, input:is([type="number"], [type="color"], :not([type]))) { min-height: 40px; }
+  .card-props label button { min-width: 40px; min-height: 40px; }
+  .card-props input[type="checkbox"] { width: 24px; height: 24px; }
+  .card-props input[type="range"] { height: 32px; }
+}
+@media (max-width: 640px) {
+  .card-props {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--hud-side-bottom) + 56px);
+    width: auto;
+    max-width: none;
+    max-height: 45dvh;
+  }
+  .card-props label[data-type="range"] > span:first-child { flex: 0 0 34%; }
+  .card-props input[type="range"] { flex: 1 1 0; min-width: 0; }
+  .card-props input[type="number"] { order: 1; }
 }

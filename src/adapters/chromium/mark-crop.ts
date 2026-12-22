@@ -60,6 +60,14 @@ const mediaBody = (card: CardRecord): string => {
   return `<img style="width:100%;height:100vh;object-fit:contain" src="${ASSET_ORIGIN}${escapeHtml(url)}" alt="${alt}">`;
 };
 
+const APPLY_PROPS = `<script>addEventListener("DOMContentLoaded", () => {
+  try {
+    const { controls, values = {} } = JSON.parse(document.getElementById("draugh-props").textContent);
+    const detail = Object.fromEntries(controls.map((c) => [c.key, Object.hasOwn(values, c.key) ? values[c.key] : c.default]));
+    dispatchEvent(new CustomEvent("draugh:props", { detail }));
+  } catch {}
+});</script>`;
+
 export const cardMarkup = async (card: CardRecord, palette: Palette): Promise<string> => {
   const style = `<style id="desk-palette">${paletteCss(palette)}</style>${APPLE_FONT_STAND_IN}`;
   const body =
@@ -67,7 +75,7 @@ export const cardMarkup = async (card: CardRecord, palette: Palette): Promise<st
       ? mediaBody(card)
       : await cardBody(card, card.kind === "trace" ? "" : ASSET_ORIGIN);
   if (card.kind === "html") {
-    const prelude = style + htmlKitHead(card);
+    const prelude = style + htmlKitHead(card) + (card.content.includes("draugh-props") ? APPLY_PROPS : "");
     if (HEAD_RE.test(body)) {
       return body.replace(HEAD_RE, (head) => `${head}${prelude}`).replace(BODY_RE, (tag) => `${tag}${ARROW_DEFS}`);
     }

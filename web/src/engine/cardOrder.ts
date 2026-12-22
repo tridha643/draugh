@@ -58,6 +58,10 @@ export function compareSortable(a: SortableStop, b: SortableStop): number {
   return a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
 }
 
+export function mainRevOf(cards: readonly Card[], { component }: Card): number | undefined {
+  return component ? cards.find(({ id }) => id === component)?.rev : undefined;
+}
+
 export function compareCards(a: Card, b: Card): number {
   return compareSortable(
     { id: a.id, title: a.title, bounds: a.frame },

@@ -39,6 +39,7 @@ export const CardRecord = Schema.Struct({
   updatedAt: Schema.String,
   kits: Schema.optionalKey(HtmlKits),
   meta: Schema.optionalKey(CardMeta),
+  component: Schema.optionalKey(CardId),
 });
 export type CardRecord = typeof CardRecord.Type;
 

@@ -17,6 +17,7 @@ interface CardUse {
   readonly engaged: boolean;
   readonly editing: boolean;
   readonly liveOnly: boolean;
+  readonly mainRev: number | undefined;
 }
 
 interface PageState {
@@ -60,7 +61,7 @@ function useSettled<T>(value: T, delay: number): T {
   return settled;
 }
 
-function useSnapshotRetry(card: Card, wanted: boolean) {
+function useSnapshotRetry(card: Card, version: string, wanted: boolean) {
   const [failures, setFailures] = useState(0);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -69,7 +70,7 @@ function useSnapshotRetry(card: Card, wanted: boolean) {
   useEffect(() => {
     setFailed(false);
     setFailures(0);
-  }, [card.rev]);
+  }, [version]);
   useEffect(() => {
     const delay = RETRY_MS[failures - 1];
     if (delay === undefined) return;
@@ -85,17 +86,18 @@ function useSnapshotRetry(card: Card, wanted: boolean) {
 }
 
 export function useCardSnapshot(card: Card, use: CardUse) {
-  const { view, engaged } = use;
+  const { view, engaged, mainRev } = use;
+  const version = `${card.rev}/${mainRev}`;
   const [forced, setForced] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [liveLoaded, setLiveLoaded] = useState(false);
   const [used, setUsed] = useState(false);
-  const [layeredRev, setLayeredRev] = useState<number | null>(null);
+  const [layeredVersion, setLayeredVersion] = useState<string | null>(null);
   const size = useSettled(`${Math.round(card.frame.w)}x${Math.round(card.frame.h)}`, RESIZE_SETTLE_MS);
-  const { failed, missing, setFailed, setFailures, attempt } = useSnapshotRetry(card, view !== undefined);
+  const { failed, missing, setFailed, setFailures, attempt } = useSnapshotRetry(card, version, view !== undefined);
   const drawable = !card.srcdoc;
   const available = drawable && !failed;
-  const { chosen, shown, live } = snapshotMode(use, { forced, available, needsLayer: layeredRev === card.rev, used });
+  const { chosen, shown, live } = snapshotMode(use, { forced, available, needsLayer: layeredVersion === version, used });
 
   useEffect(() => {
     if (!live) setLiveLoaded(false);
@@ -103,10 +105,10 @@ export function useCardSnapshot(card: Card, use: CardUse) {
   }, [live, engaged]);
   useEffect(() => {
     setLoaded(false);
-  }, [card.rev, forced]);
+  }, [version, forced]);
 
   const image: ComponentProps<"img"> = {
-    src: cardPngUrl(card, chosen ? undefined : pictureView(use, shown, size, attempt)),
+    src: cardPngUrl(card, chosen ? undefined : pictureView(use, shown, size, attempt), mainRev),
     alt: `${card.title} snapshot`,
     draggable: false,
     loading: "lazy",
@@ -128,6 +130,6 @@ export function useCardSnapshot(card: Card, use: CardUse) {
     hidesLive: shown && loaded,
     toggle: () => setForced((on) => !on),
     onLiveLoaded: () => setLiveLoaded(true),
-    onLayers: (needed: boolean) => setLayeredRev(needed ? card.rev : null),
+    onLayers: (needed: boolean) => setLayeredVersion(needed ? version : null),
   };
 }

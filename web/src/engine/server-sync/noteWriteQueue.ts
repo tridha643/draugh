@@ -1,6 +1,7 @@
 import type { Mark } from "../../types";
 import type { Bounds } from "../../../../src/domain/geo";
 import { noteSizeWire, noteWire } from "../noteWire";
+import type { PropView } from "../propView";
 import { toMark } from "./markDecode";
 import type { WriteOutbox } from "./writeOutbox";
 
@@ -16,7 +17,7 @@ export class NoteWriteQueue {
     return [...this.#outbox.unsettledWrites(), ...this.#noteUpdates.values()];
   }
 
-  async postNote(mark: Mark, frame: Bounds | null, keepalive: boolean): Promise<Mark | null> {
+  async postNote(mark: Mark, frame: Bounds | null, keepalive: boolean, view?: PropView): Promise<Mark | null> {
     const note = mark.note;
     if (!note) return null;
     const size = noteSizeWire(note);
@@ -27,6 +28,7 @@ export class NoteWriteQueue {
       ...noteWire(mark, frame),
       strokes: [],
       shapes: [],
+      ...(view ? { view } : {}),
     };
     const response = await this.#outbox.send(
       "/v1/marks",

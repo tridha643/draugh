@@ -525,6 +525,11 @@
       "review_key": "f5681d2f5f111f86",
       "verdict": "equivalent",
       "note": "oauthEndpoint: returning false after the OAuth reply was sent falls through to a 'route not found' error, which sendErrorResponse drops because the headers are already sent. An OAuth path never reaches the /mcp branch."
+    },
+    {
+      "review_key": "ebe30d774d9a1ece",
+      "verdict": "equivalent",
+      "note": "isSpan: a zero step divides by zero in fitsRange, so the tick distance is NaN and no default fits. isControls rejects the control either way."
     }
   ]
 }

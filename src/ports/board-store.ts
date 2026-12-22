@@ -1,6 +1,7 @@
 import { Context, type Effect } from "effect";
 import type {
   CardRevision,
+  CreateInstancesRequest,
   DeskEvent,
   ForkCardRequest,
   EditCardRequest,
@@ -84,6 +85,15 @@ export interface BoardStoreShape {
     CardRecord,
     BadRequestError | ConflictError | NotFoundError | PayloadTooLargeError | InternalError
   >;
+  readonly deriveCards: (
+    request: typeof CreateInstancesRequest.Type,
+    author: InstanceId,
+    build: (
+      source: CardRecord,
+      latest: Scene,
+    ) => ReadonlyArray<Omit<CommitCardInput, "author" | "idempotencyKey">> | BadRequestError,
+    eventOf: MutationEvent<CardRecord>,
+  ) => Effect.Effect<ReadonlyArray<CardRecord>, BadRequestError | ConflictError | NotFoundError | InternalError>;
   readonly placeCard: (
     id: CardId,
     patch: PatchFrameRequest,

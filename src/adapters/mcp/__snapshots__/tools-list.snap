@@ -1346,6 +1346,167 @@
     }
   },
   {
+    "name": "create_instances",
+    "title": "Create instances",
+    "description": "Place up to 50 live instances of a component card as a grid, for a variant matrix. A component is an html card with draugh-props controls. Each instance stores only its own values, so editing the source updates them all. Returns each card's write view plus userFeedback[].",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Omit for the session board. Set a board ID from list_projects for this call only.",
+          "examples": [
+            "main"
+          ]
+        },
+        "sourceId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "The main component card, never one of its instances.",
+          "examples": [
+            "welcome"
+          ]
+        },
+        "instances": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "maxLength": 80
+                    }
+                  ]
+                },
+                "maxProperties": 64,
+                "propertyNames": {
+                  "type": "string",
+                  "maxLength": 40
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minItems": 1
+                },
+                {
+                  "maxItems": 50
+                }
+              ],
+              "description": "One entry per cell, row by row. values maps control keys to overrides; omitted keys follow the source. title defaults to the values and the source title.",
+              "examples": [
+                [
+                  {
+                    "values": {
+                      "size": "sm"
+                    }
+                  },
+                  {
+                    "values": {
+                      "size": "lg"
+                    }
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Cells per row. Match it to one axis of the matrix; defaults to a near-square grid."
+        },
+        "frame": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "zIndex": {
+              "type": "integer"
+            },
+            "heightMode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "fixed"
+              ]
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false,
+          "description": "First cell's position and size. Omit to place the grid right of the source at the source's size."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "allOf": [
+            {
+              "allOf": [
+                {
+                  "minLength": 1
+                },
+                {
+                  "maxLength": 128
+                }
+              ],
+              "description": "Unique key per intended change (1-128 chars). Retrying with the same key and payload is a no-op.",
+              "examples": [
+                "write-hero-2026-01-15T10:00"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "sourceId",
+        "instances",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Create instances",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "connect_cards",
     "title": "Connect cards",
     "description": "Draw (connect) or remove (disconnect) a tree lineage edge from parent card to child card. Lineage edges must form a forest (at most one parent per card, no cycles or backlinks; violations return 400). Connecting an existing edge restyles it with any style, routing, color, or bend you pass. Returns every edge after the change plus userFeedback[].",

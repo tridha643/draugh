@@ -34,6 +34,7 @@ import type { EventBus } from "../../ports/events.ts";
 import { ingestXPosts } from "../../control/ingest.ts";
 import { baseVersionOf, type BaseVersion } from "../../domain/board-ids.ts";
 import type { Edge } from "../../domain/card-edges.ts";
+import { instanceContent } from "../../domain/card-props.ts";
 import { MAX_IDEMPOTENCY_ENTRIES } from "../../domain/limits.ts";
 import { isValidSha } from "./history.ts";
 import { makeBoardStore } from "./store.ts";
@@ -319,6 +320,28 @@ describe("adapters/kyber/store", () => {
       expect(await run(store.getCard(first.id))).toBeNull();
       expect(bus.log.map((e) => e.type)).toEqual(["card.written"]);
     }));
+  it("indexes an instance's component from its content through a reload and a rewrite", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const content = instanceContent({ source: "button", values: {} });
+      const first = await run(store.commitCard(input({ id: cid("copy"), kind: "html", content })));
+      const saved = async () => (await run((await open(dir)).snapshot())).cards.find((card) => card.id === "copy");
+      expect(await saved()).toMatchObject({ component: "button" });
+      const rewrite = { id: cid("copy"), kind: "html", content: "<p>own</p>", idempotencyKey: "own" } as const;
+      await run(store.commitCard(input({ ...rewrite, baseVersion: first.baseVersion })));
+      expect(await saved()).not.toHaveProperty("component");
+    }));
+
+  it("replays a write that was saved as one card rather than a list", () =>
+    withTempBoard(async (dir) => {
+      const store = await open(dir);
+      const first = await run(store.commitCard(input()));
+      const one =
+        await sql`update draugh_idempotency set card=(card::json->0)::text where board=${boardKey(dir)} returning card`;
+      expect(one[0]?.["card"]).toMatch(/^\{/);
+      expect(await run(store.commitCard(input()))).toEqual(first);
+    }));
+
   it("replays a write, fork, and revert after the cards they read changed or went away", () =>
     withTempBoard(async (dir) => {
       const store = await openWithCards(dir, ["a"]);

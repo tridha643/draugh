@@ -1,11 +1,12 @@
-import type { PropValues } from "../engine/cardProps";
+import type { PropValues } from "../../../src/domain/card-props";
 import { isSafari } from "../components/motion";
 import { paletteTarget } from "../host";
 import { moveNodePreserving, supportsMoveBefore } from "../engine/moveNode";
 import type { ResolvedAnchor } from "../engine/bridge";
+import { propView, type PropView } from "../engine/propView";
 import type { AnchorRect } from "../engine/elementCaps";
 import type { WatchedAnchor } from "../engine/sectionAnchor";
-import type { Card } from "../types";
+import type { Card, Mark } from "../types";
 import type { Palette } from "../../../src/domain/board-values";
 import type { Point } from "../../../src/domain/geo";
 
@@ -19,11 +20,20 @@ export const anchorRectsByCard = new Map<string, Readonly<Record<string, AnchorR
 export const watchedAnchorsByCard = new Map<string, readonly WatchedAnchor[]>();
 const pendingAnchorResolvers = new Map<string, (res: ResolvedAnchor | null) => void>();
 export const previewingCards = new Set<string>();
-export const propsDrafts = new Map<string, { rev: number; declaration: string; values: PropValues }>();
+export const propsDrafts = new Map<string, { rev: number; declaration: string; values: PropValues; component?: PropView["component"] }>();
+export const shownInstances = new Map<string, PropView>();
+
+export function noteView({ cardId, element }: Pick<Mark, "cardId" | "element">): PropView | undefined {
+  if (cardId === null || element) return undefined;
+  const draft = propsDrafts.get(cardId);
+  return draft ? propView(draft.rev, draft.values, draft.component) : shownInstances.get(cardId);
+}
 
 export function restorePropsPreview(card: Card, frame: HTMLIFrameElement | null) {
   const draft = propsDrafts.get(card.id);
-  if (draft?.rev === card.rev) frame?.contentWindow?.postMessage({ type: "desk:props", ...draft }, "*");
+  if (draft?.rev !== card.rev) return;
+  const { declaration, values } = draft;
+  frame?.contentWindow?.postMessage({ type: "desk:props", declaration, values }, "*");
 }
 let nextAnchorReqId = 1;
 

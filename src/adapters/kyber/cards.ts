@@ -1,19 +1,27 @@
-import { createHash } from "node:crypto";
 import { baseVersionOf, type InstanceId } from "../../domain/board-ids.ts";
-import { resolveCardKits, resolveCardMeta, resolveCardTitle } from "../../domain/card-meta.ts";
+import { resolveCardKits, resolveCardMeta, resolveCardTitle, resolveComponent } from "../../domain/card-meta.ts";
 import { toggledEdges } from "../../domain/card-edges.ts";
 import type { CardRecord } from "../../domain/board.ts";
 import { edgeTargetId } from "../../domain/mark-targets.ts";
 import { resolveFrame } from "../../domain/sizing.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight } from "../../domain/card-sizing.ts";
-import type { BoardStoreShape, CommitCardInput, EdgeUpdate } from "../../ports/board-store.ts";
+import type { BoardStoreShape, CommitCardInput, EdgeUpdate, MutationEvent } from "../../ports/board-store.ts";
 import { BadRequestError, ConflictError, NotFoundError, type PayloadTooLargeError } from "../../ports/errors.ts";
-import { contentAt, Refusal, isRefusal, type Mutate, type Mutation, type Replay } from "./history.ts";
-import { loadCard, saveBody, type StoredCard } from "./records.ts";
+import {
+  contentAt,
+  lockBoard,
+  saveEvent,
+  Refusal,
+  isRefusal,
+  type Mutate,
+  type Mutation,
+  type Replay,
+} from "./history.ts";
+import { loadCard, loadCards, saveBody, type ReplayedCards, type StoredCard } from "./records.ts";
 import { deleteCardRow, readCardIdSet, readCardRow, upsertCardRow } from "./card-rows.ts";
 import { deleteEdgeRow, deleteTouchingEdgeRows, readEdgeRows, upsertEdgeRow } from "./edge-rows.ts";
 import { detachMarkTargets } from "./mark-rows.ts";
-import { findIdempotencyEntry } from "./idempotency-rows.ts";
+import { withReplay, withReplayedCards } from "./replay.ts";
 import { readScene } from "./tables.ts";
 import { prepareIncomingEdges, checkTree } from "./incoming-edges.ts";
 
@@ -28,6 +36,7 @@ const createRevision = async (m: Mutation, input: CommitCardInput, current?: Sto
   const { id, kind, content, author } = input;
   const kits = resolveCardKits(kind, input.kits, current?.kits);
   const meta = resolveCardMeta(kind, input.meta, current?.meta);
+  const component = resolveComponent(kind, content);
   return {
     id,
     kind,
@@ -40,10 +49,15 @@ const createRevision = async (m: Mutation, input: CommitCardInput, current?: Sto
     frame: await revisionFrame(m, input, current),
     ...(kits === undefined ? {} : { kits }),
     ...(meta === undefined ? {} : { meta }),
+    ...(component === undefined ? {} : { component }),
   };
 };
 
-const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) => {
+const writeCard = async (
+  m: Mutation,
+  input: CommitCardInput,
+  replay: Replay,
+): Promise<CardRecord | Refusal<BadRequestError | ConflictError>> => {
   const { key, tx } = m;
   const current = (await readCardRow(tx, key, input.id)) ?? undefined;
   const currentBaseVersion = current?.baseVersion ?? null;
@@ -69,33 +83,35 @@ const writeCard = async (m: Mutation, input: CommitCardInput, replay: Replay) =>
   return { ...card, content: input.content };
 };
 
-const withReplay = async <A>(
+const writeCards = async (
   m: Mutation,
-  author: InstanceId,
-  idempotencyKey: string,
-  payload: unknown,
-  fresh: (replay: Replay) => Promise<A>,
+  inputs: ReadonlyArray<CommitCardInput>,
+  replay: Replay,
+  eventOf: MutationEvent<CardRecord>,
 ) => {
-  const fingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
-  const prior = await findIdempotencyEntry(m.tx, m.key, author, idempotencyKey);
-  if (!prior) return fresh({ idempotencyKey, fingerprint });
-  if (prior.fingerprint !== fingerprint) {
-    const current = await readCardRow(m.tx, m.key, prior.card.id);
-    return new Refusal(
-      new ConflictError({
-        message: "Idempotency-Key reused with a different payload",
-        currentBaseVersion: current?.baseVersion ?? null,
-      }),
-    );
+  const written: CardRecord[] = [];
+  for (const input of inputs) {
+    const step = await lockBoard(m.tx, m.key);
+    const card = await writeCard(step, input, replay);
+    if (isRefusal(card)) return card;
+    await saveEvent(step, eventOf(card, step.seq));
+    written.push(card);
   }
-  return loadCard(m.tx, m.key, prior.card);
+  return written;
 };
 
 export const cardWrites = (
   mutate: Mutate,
 ): Pick<
   BoardStoreShape,
-  "commitCard" | "deriveCard" | "revertCard" | "placeCard" | "syncAutoFitHeight" | "deleteCard" | "setEdge"
+  | "commitCard"
+  | "deriveCard"
+  | "deriveCards"
+  | "revertCard"
+  | "placeCard"
+  | "syncAutoFitHeight"
+  | "deleteCard"
+  | "setEdge"
 > => ({
   commitCard: (input, eventOf) =>
     mutate<CardRecord, BadRequestError | ConflictError>((m) => {
@@ -115,6 +131,19 @@ export const cardWrites = (
         return writeCard(m, { ...input, author, idempotencyKey }, replay);
       });
     }, eventOf),
+  deriveCards: (request, author, build, eventOf) =>
+    mutate<ReadonlyArray<CardRecord>, BadRequestError | ConflictError | NotFoundError>((m) => {
+      const { sourceId, idempotencyKey } = request;
+      const load = (cards: ReplayedCards) => loadCards(m.tx, m.key, cards);
+      return withReplayedCards(m, author, idempotencyKey, ["instances", request], load, async (replay) => {
+        const stored = await readCardRow(m.tx, m.key, sourceId);
+        if (!stored) return new Refusal(new NotFoundError({ message: `card ${sourceId} not found` }));
+        const built = build(await loadCard(m.tx, m.key, stored), await readScene(m.tx, m.key));
+        if (built instanceof Error) return new Refusal(built);
+        const inputs = built.map((input) => ({ ...input, author, idempotencyKey }));
+        return writeCards(m, inputs, replay, eventOf);
+      });
+    }),
   revertCard: ({ cardId, targetSha, author, idempotencyKey }, eventOf) =>
     mutate<CardRecord | null, BadRequestError | ConflictError>(
       (m) =>
