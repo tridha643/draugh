@@ -336,20 +336,6 @@
         "count": 1
       }
     },
-    "src/hooks/useCardInsertions.ts": {
-      "complexity_high": {
-        "count": 1
-      },
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/hooks/useKeyboardShortcuts.ts": {
       "crap_moderate": {
         "count": 1
@@ -909,22 +895,6 @@
         "count": 1
       },
       "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCardInsertions.ts\u0000pasteSelection": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "src/hooks/useCardInsertions.ts\u0000pasteTldr": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },

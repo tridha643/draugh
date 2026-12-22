@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vitest";
 import type { Board } from "../types";
-import { useCardInsertions, type UseCardInsertionsOptions } from "./useCardInsertions";
+import type { CardInsertionOptions } from "./cardInsertionOptions";
+import { useCardInsertions } from "./useCardInsertions";
 import { captureSelection, findSelection, makeCopies, rememberSelection } from "./selectionClipboard";
 
 const view = { x: 0, y: 0, w: 800, h: 600 };
@@ -50,7 +51,7 @@ it.each([false, true])("pastes mixed selections twice and leaves text inputs alo
     readonlyRef: { current: false },
     selectionState: { selectionRef: { current: selection }, restoreSelectionSnapshot, setEngaged: vi.fn() },
     cameraController: { viewportWorld: () => view },
-  } as unknown as UseCardInsertionsOptions;
+  } as unknown as CardInsertionOptions;
   function Harness() {
     useCardInsertions(options);
     return null;
@@ -112,7 +113,7 @@ it("copies a frame across editor remounts and centers it in the destination with
         restoreSelectionSnapshot, setEngaged: vi.fn(),
       },
       cameraController: { viewportWorld: () => view, revealFrame: vi.fn() },
-    } as unknown as UseCardInsertionsOptions);
+    } as unknown as CardInsertionOptions);
     return null;
   }
   try {
@@ -166,7 +167,7 @@ it("pastes an editable tldraw selection in view as one edit, with fresh IDs and 
       stateRef: { current: { loaded: true, present: () => board, commitBoard } },
       selectionState: { restoreSelectionSnapshot, setEngaged: vi.fn() },
       cameraController: { viewCenter: () => ({ x: 400, y: 300 }) },
-    } as unknown as UseCardInsertionsOptions);
+    } as unknown as CardInsertionOptions);
     return null;
   }
   const shape = { type: "geo", id: "b", parentId: "outside", x: 0, y: 0,
@@ -239,7 +240,7 @@ it.each<[string, Record<string, string>, File[], boolean, string[]]>([
       viewportWorld: () => view,
       revealFrame: () => log.push("reveal"),
     },
-  } as unknown as UseCardInsertionsOptions;
+  } as unknown as CardInsertionOptions;
   function Editor() {
     useCardInsertions(options);
     return null;
