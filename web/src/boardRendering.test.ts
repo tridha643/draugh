@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Minimap } from "./components/Minimap";
-import * as geometry from "./engine/riggingGeometry";
+import * as inkBounds from "./engine/inkShapeBounds";
 import * as minimap from "./engine/minimap";
 import { TraceCard } from "./primitives/TraceCard";
 import { XPostCard } from "./primitives/XPostCard";
@@ -26,7 +26,7 @@ afterEach(() => {
 
 it("skips collapsed minimap geometry and reopens at the latest camera", () => {
   vi.stubGlobal("localStorage", { getItem: () => "0", setItem: vi.fn() });
-  const bounds = vi.spyOn(geometry, "inkShapeBounds");
+  const bounds = vi.spyOn(inkBounds, "inkShapeBounds");
   const glyphs = vi.spyOn(minimap, "minimapInk");
   const render = (x: number) => {
     const ink = Array.from({ length: 100 }, (_, i): InkShape => ({

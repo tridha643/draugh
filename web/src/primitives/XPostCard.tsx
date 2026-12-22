@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
-import { cardRawUrl } from "../engine/server-sync/deskClient";
+import { cardRawUrl } from "../engine/server-sync/cardUrls";
 import { parseXPostContent } from "../engine/server-sync/cardContent";
-import { isSafeHref, isSafeMediaUrl } from "../engine/bridge";
+import { isSafeHref, isSafeMediaUrl } from "../engine/safeLinks";
 import { parseMarkdown, type Block, type Inline } from "../engine/markdown";
 import { isAutoHeight } from "../engine/sizing";
 import type { Card, XAuthor, XMedia, XPost } from "../types";

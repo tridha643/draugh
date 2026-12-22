@@ -1,5 +1,5 @@
 import type { XMedia, XPost, XSnapshot } from "../../types";
-import { isSafeMediaUrl } from "../bridge";
+import { isSafeMediaUrl } from "../safeLinks";
 import { isObj, type Loose } from "../loose";
 import { optionalString, readNumber, readString, toArray } from "./wireFields";
 

@@ -1,4 +1,4 @@
-import { inkShapeBounds } from "./riggingGeometry";
+import { inkShapeBounds } from "./inkShapeBounds";
 import type { Card, Edge, InkShape, Mark } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 

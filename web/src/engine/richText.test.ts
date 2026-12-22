@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { InkShapeView } from "../primitives/InkLayer";
 import { editRuns, toggleFormat } from "./richText";
-import { restyleShape } from "./riggingGeometry";
+import { restyleShape } from "./inkStyle";
 
 it("preserves the unaffected styles when typing, replacing across runs, or deleting", () => {
   const runs = [

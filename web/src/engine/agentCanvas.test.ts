@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { AgentPrimitive } from "../types";
 import { primitiveFrames, primitiveToInk, seedOf } from "./agentCanvas";
 import { focusTargetOf } from "./server-sync/deskEvents";
-import { normalizeBoard, toPrimitive } from "./server-sync/wireDecode";
+import { normalizeBoard } from "./server-sync/boardDecode";
+import { toPrimitive } from "./server-sync/inkDecode";
 import { parseBridgeMessage } from "./bridge";
-import { elementBadge, noteWire } from "./notes";
+import { elementBadge } from "./agentPaste";
+import { noteWire } from "./noteWire";
 import { availableXModes, readerImages } from "../primitives/XPostCard";
 
 const prim = (over: Partial<AgentPrimitive>): AgentPrimitive => ({ id: "p1", kind: "rect", x: 10, y: 20, w: 100, h: 50, color: "#2f3cff", ...over });

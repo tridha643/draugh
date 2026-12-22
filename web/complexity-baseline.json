@@ -126,17 +126,9 @@
         "count": 1
       }
     },
-    "src/engine/bindings.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
     "src/engine/bridge.ts": {
       "complexity_high": {
         "count": 1
-      },
-      "complexity_moderate": {
-        "count": 2
       },
       "crap_high": {
         "count": 1
@@ -144,10 +136,7 @@
     },
     "src/engine/cardOrder.ts": {
       "complexity_moderate": {
-        "count": 4
-      },
-      "crap_moderate": {
-        "count": 1
+        "count": 3
       }
     },
     "src/engine/cardProps.ts": {
@@ -215,14 +204,6 @@
         "count": 1
       }
     },
-    "src/engine/interaction.ts": {
-      "complexity_moderate": {
-        "count": 4
-      },
-      "crap_moderate": {
-        "count": 3
-      }
-    },
     "src/engine/invariants.test.ts": {
       "complexity_high": {
         "count": 1
@@ -248,9 +229,6 @@
       }
     },
     "src/engine/mermaid.ts": {
-      "complexity_high": {
-        "count": 1
-      },
       "complexity_moderate": {
         "count": 1
       },
@@ -261,19 +239,6 @@
     "src/engine/notes.ts": {
       "complexity_high": {
         "count": 1
-      },
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/rigging.ts": {
-      "complexity_moderate": {
-        "count": 6
-      }
-    },
-    "src/engine/riggingGeometry.ts": {
-      "complexity_moderate": {
-        "count": 4
       }
     },
     "src/engine/sectionAnchor.ts": {
@@ -298,17 +263,8 @@
       }
     },
     "src/engine/snap.ts": {
-      "complexity_high": {
-        "count": 1
-      },
       "complexity_moderate": {
-        "count": 4
-      },
-      "crap_high": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
+        "count": 2
       }
     },
     "src/engine/structure.ts": {
@@ -328,10 +284,7 @@
     },
     "src/engine/tldrImport.ts": {
       "complexity_moderate": {
-        "count": 6
-      },
-      "crap_moderate": {
-        "count": 5
+        "count": 1
       }
     },
     "src/engine/workspace.ts": {
@@ -696,21 +649,6 @@
         "count": 1
       }
     },
-    "src/engine/bindings.ts\u0000edgeShaft": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/engine/bridge.ts\u0000frameExpectedOrigin": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/bridge.ts\u0000isForwardedShortcut": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
     "src/engine/bridge.ts\u0000parseBridgeMessage": {
       "complexity_high": {
         "count": 1
@@ -725,14 +663,6 @@
       }
     },
     "src/engine/cardOrder.ts\u0000compareSortable": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/cardOrder.ts\u0000findDirectionalStop": {
       "complexity_moderate": {
         "count": 1
       }
@@ -826,39 +756,6 @@
         "count": 1
       }
     },
-    "src/engine/interaction.ts\u0000<arrow>": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/interaction.ts\u0000eraseAt": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/interaction.ts\u0000findBestAxisSnap": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/interaction.ts\u0000hitFrame": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/interaction.ts\u0000visibleSegment": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/interaction.ts\u0000zoomShortcut": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
     "src/engine/invariants.test.ts\u0000assertNotes": {
       "complexity_moderate": {
         "count": 1
@@ -895,11 +792,6 @@
         "count": 1
       }
     },
-    "src/engine/mermaid.ts\u0000diagramToInk": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
     "src/engine/mermaid.ts\u0000parseMermaid": {
       "complexity_moderate": {
         "count": 1
@@ -912,61 +804,6 @@
     },
     "src/engine/notes.ts\u0000adoptServerMark": {
       "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/engine/notes.ts\u0000agentPasteBlock": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/rigging.ts\u0000distributeSelection": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/rigging.ts\u0000editWaypoint": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/rigging.ts\u0000moveEndpoint": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/rigging.ts\u0000reorderInkShapes": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/rigging.ts\u0000resizeSelection": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/rigging.ts\u0000rotateSelection": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/riggingGeometry.ts\u0000hitTestInkSegment": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/riggingGeometry.ts\u0000restyleShape": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/riggingGeometry.ts\u0000smoothLinePaths": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/riggingGeometry.ts\u0000strokeBounds": {
-      "complexity_moderate": {
         "count": 1
       }
     },
@@ -991,14 +828,6 @@
         "count": 1
       }
     },
-    "src/engine/snap.ts\u0000<arrow>": {
-      "complexity_high": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      }
-    },
     "src/engine/snap.ts\u0000findSnap": {
       "complexity_moderate": {
         "count": 1
@@ -1006,19 +835,6 @@
     },
     "src/engine/snap.ts\u0000findSnapIndexed": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/snap.ts\u0000followInk": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/snap.ts\u0000followLineLookup": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
         "count": 1
       }
     },
@@ -1052,41 +868,9 @@
         "count": 1
       }
     },
-    "src/engine/tldrImport.ts\u0000<arrow>": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrImport.ts\u0000bind": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/engine/tldrImport.ts\u0000importRecords": {
       "complexity_moderate": {
         "count": 1
-      }
-    },
-    "src/engine/tldrImport.ts\u0000strokePoints": {
-      "complexity_moderate": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
-    "src/engine/tldrImport.ts\u0000visit": {
-      "complexity_moderate": {
-        "count": 2
-      },
-      "crap_moderate": {
-        "count": 2
       }
     },
     "src/engine/workspace.ts\u0000boardSwitchStep": {

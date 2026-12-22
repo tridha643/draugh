@@ -3,16 +3,16 @@ import { CardPropsPanel } from "../components/CardPropsPanel";
 import type { CardProps, PropValues } from "../engine/cardProps";
 import { memo, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { paletteTarget } from "../host";
-import { isTrustedBridgeEvent, moveNodePreserving, parseBridgeMessage, runBridgeMessage, supportsMoveBefore, type AnchorRect, type BridgeMessage, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
-import {
-  cardPngUrl,
-  cardSandboxOrigin,
-  sandboxUrl,
-  type DeskClient,
-  type Revision,
-} from "../engine/server-sync/deskClient";
+import { isTrustedBridgeEvent } from "../engine/frameTrust";
+import { moveNodePreserving, supportsMoveBefore } from "../engine/moveNode";
+import { parseBridgeMessage, runBridgeMessage, type BridgeMessage, type PickedElement, type ResolvedAnchor } from "../engine/bridge";
+import type { AnchorRect } from "../engine/elementCaps";
+import { cardPngUrl, cardSandboxOrigin, sandboxUrl } from "../engine/server-sync/cardUrls";
+import type { DeskClient } from "../engine/server-sync/deskClient";
+import type { Revision } from "../engine/server-sync/cardRevisions";
 import { withPalette } from "../engine/fallbackBoard";
-import type { CardAnchorLayout, WatchedAnchor } from "../engine/sectionAnchor";
+import type { CardAnchorLayout } from "../engine/anchoredInk";
+import type { WatchedAnchor } from "../engine/sectionAnchor";
 import { isOverflowing } from "../engine/sizing";
 import type { Card } from "../types";
 import type { Palette } from "../../../src/domain/board-values";

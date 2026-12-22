@@ -1,14 +1,12 @@
-import { editableInk, expandGroups, isInsideBox, parentState } from "../engine/structure";
+import { editableInk, expandGroups, parentState } from "../engine/structure";
+import { isInsideBox, containsPoint } from "../engine/planeGeometry";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { edgeAt } from "../engine/bindings";
-import { containsPoint, frameEdgeAt } from "../engine/interaction";
-import { findTopInkAt, selectionBounds } from "../engine/riggingGeometry";
-import {
-  createSnapTargetIndex,
-  findSnapIndexed,
-  SNAP_RADIUS_PX,
-  snapTargets,
-} from "../engine/snap";
+import { edgeAt } from "../engine/edgeGeometry";
+import { frameEdgeAt } from "../engine/canvasFrames";
+import { findTopInkAt } from "../engine/inkHitTest";
+import { selectionBounds } from "../engine/inkShapeBounds";
+import { createSnapTargetIndex, findSnapIndexed, SNAP_RADIUS_PX } from "../engine/snap";
+import { snapTargets } from "../engine/snapTargets";
 import type { InkShape } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import {

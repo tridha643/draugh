@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
-import { sandboxUrl, type DeskClient, type Revision } from "../engine/server-sync/deskClient";
+import { sandboxUrl } from "../engine/server-sync/cardUrls";
+import type { DeskClient } from "../engine/server-sync/deskClient";
+import type { Revision } from "../engine/server-sync/cardRevisions";
 import { isCommitSha } from "../../../src/domain/identifiers";
 import type { Card } from "../types";
 import type { Palette } from "../../../src/domain/board-values";

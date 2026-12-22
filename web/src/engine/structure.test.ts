@@ -6,30 +6,13 @@ import { SelectionToolbar } from "../components/SelectionToolbar";
 import { FrameLayer } from "../components/FrameLayer";
 import { InkLayer } from "../primitives/InkLayer";
 import type { Board, CanvasFrame, InkShape } from "../types";
-import {
-  addFrame,
-  bucketFill,
-  deleteFrame,
-  deleteInk,
-  eraseAt,
-  itemsInFrame,
-  frameEdgeAt,
-  moveFrame,
-  renameFrame,
-} from "./interaction";
-import { duplicateInkShapes } from "./rigging";
-import { targetLookup } from "./notes";
-import {
-  changeStructure,
-  frameDescendants,
-  editableInk,
-  expandGroups,
-  frameIndex,
-  inkParent,
-  isInsideBox,
-  parentAt,
-  relinkCopies,
-} from "./structure";
+import { addFrame, deleteFrame, itemsInFrame, frameEdgeAt, moveFrame, renameFrame } from "./canvasFrames";
+import { bucketFill } from "./bucketFill";
+import { deleteInk, eraseAt } from "./eraseInk";
+import { duplicateInkShapes } from "./translateSelection";
+import { targetLookup } from "./noteTargetBounds";
+import { changeStructure, frameDescendants, editableInk, expandGroups, frameIndex, inkParent, parentAt, relinkCopies } from "./structure";
+import { isInsideBox } from "./planeGeometry";
 
 const outer: CanvasFrame = { id: "outer", name: "Outer", x: 10, y: 0, w: 100, h: 80 };
 const inner: CanvasFrame = { id: "inner", name: "Inner", x: 80, y: 10, w: 80, h: 80, parentId: "outer" };

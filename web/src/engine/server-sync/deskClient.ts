@@ -1,12 +1,5 @@
-import { apiBase, hostSandboxOrigin, websocketUrl, type LiveTransport } from "../../host";
-import type {
-  Board,
-  Card,
-  ConnectionStatus,
-  Edge,
-  Frame,
-  Mark,
-} from "../../types";
+import { apiBase, type LiveTransport } from "../../host";
+import type { Board, Card, ConnectionStatus, Edge, Frame, Mark } from "../../types";
 import type { CardKind, Palette } from "../../../../src/domain/board-values";
 import type { Bounds } from "../../../../src/domain/geo";
 import { DEFAULT_BOARD_SLUG } from "../../../../src/domain/identifiers";
@@ -15,151 +8,26 @@ import { FALLBACK_BOARD } from "../fallbackBoard";
 import type { RegionMark } from "../generate";
 import { updateProps, type CardProps, type PropValues } from "../cardProps";
 import { isObj } from "../loose";
-import { noteSizeWire, noteWire } from "../notes";
+import { noteSizeWire, noteWire } from "../noteWire";
 import { toTraceSteps, type TraceStep } from "../trace";
-import { optionalString, readNumber, readString, toArray } from "./wireFields";
-import { parseStreamMessage, STREAM_EVENT_TYPES, type DeskEvent } from "./deskEvents";
-import { edgeWire, normalizeBoard, toMark } from "./wireDecode";
+import { readNumber, toArray } from "./wireFields";
+import type { DeskEvent } from "./deskEvents";
+import { edgeWire } from "./edgeDecode";
+import { normalizeBoard } from "./boardDecode";
+import { toMark } from "./markDecode";
+import { type Revision, numberedRevisions, oldestFirst, toRevisions } from "./cardRevisions";
+import { boardPath, cardBoard, cardMarkdownUrl } from "./cardUrls";
+import { createIdempotencyKey, DeniedError, requestJson, UnreachableError } from "./deskRequest";
+import { openLiveFeed } from "./liveFeed";
 
 export interface SubmitFeedbackRequest {
   readonly markIds?: readonly string[];
   readonly message?: string;
 }
 
-export interface Revision {
-  readonly rev?: number;
-  readonly label: string;
-  readonly sha: string;
-  readonly at?: string;
-}
-
-const env = import.meta.env as Record<string, string | undefined>;
-const DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403]);
-const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set(["PUT", "PATCH", "DELETE"]);
 const REPLAY_RETRY_MS = 2000;
 const OUTBOX_MAX = 200;
-const JSON_HEADERS = { "content-type": "application/json" };
-
-export function sandboxOrigin(): string {
-  const hostOrigin = hostSandboxOrigin();
-  if (hostOrigin) return hostOrigin;
-  if (env.VITE_DESK_SANDBOX) return env.VITE_DESK_SANDBOX.replace(/\/+$/, "");
-  if (typeof location === "undefined") return "";
-  return `${location.protocol}//${location.hostname}:4243`;
-}
-
-export function boardPath(path: string, board: string): string {
-  if (board === DEFAULT_BOARD_SLUG) return path;
-  const separator = path.includes("?") ? "&" : "?";
-  return `${path}${separator}board=${encodeURIComponent(board)}`;
-}
-
-export function cardBoard(card: Pick<Card, "url">): string {
-  if (!card.url) return DEFAULT_BOARD_SLUG;
-  return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("board") || DEFAULT_BOARD_SLUG;
-}
-
-function cardRenderToken(card: Pick<Card, "url">): string | null {
-  if (!card.url) return null;
-  return URL.parse(card.url, "http://desk.invalid")?.searchParams.get("rt") || null;
-}
-
-function isLoopbackCardUrl(url: string): boolean {
-  return /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(url);
-}
-
-function shouldUseBrowserOrigin(cardUrl: string | undefined): boolean {
-  const isRemoteBrowser =
-    typeof location !== "undefined" &&
-    location.hostname !== "127.0.0.1" &&
-    location.hostname !== "localhost";
-  return isRemoteBrowser && (!cardUrl || isLoopbackCardUrl(cardUrl));
-}
-
-export function cardSandboxOrigin(card: Pick<Card, "url">): string {
-  const hostOrigin = hostSandboxOrigin();
-  if (hostOrigin) return hostOrigin;
-  if (!shouldUseBrowserOrigin(card.url) && card.url) {
-    const parsed = URL.parse(card.url);
-    if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) return parsed.origin;
-  }
-  return sandboxOrigin();
-}
-
-export function cardRawUrl(card: Pick<Card, "id" | "url">, board = cardBoard(card)): string {
-  const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}?raw=1`, board);
-  return `${apiBase()}${path}`;
-}
-
-export function sandboxUrl(
-  card: Pick<Card, "id" | "rev" | "url">,
-  palette: Palette,
-  revSha?: string,
-): string {
-  const useBrowserOrigin = shouldUseBrowserOrigin(card.url);
-  const fallbackBase = boardPath(
-    `${sandboxOrigin()}/s/${encodeURIComponent(card.id)}`,
-    cardBoard(card),
-  );
-  const base = !useBrowserOrigin && card.url ? card.url : fallbackBase;
-  const params = new URLSearchParams({ palette, rev: revSha ?? String(card.rev) });
-  if (useBrowserOrigin) {
-    const rt = cardRenderToken(card);
-    if (rt) params.set("rt", rt);
-  }
-  const separator = base.includes("?") ? "&" : "?";
-  return `${base}${separator}${params.toString()}`;
-}
-
-export function cardMarkdownUrl(card: Pick<Card, "id" | "url">): string {
-  const path = boardPath(`/v1/cards/${encodeURIComponent(card.id)}/markdown`, cardBoard(card));
-  return `${apiBase()}${path}`;
-}
-
-export function cardPngUrl(card: Pick<Card, "id" | "rev" | "pngUrl" | "url">): string {
-  if (card.pngUrl) return card.pngUrl;
-  const path = boardPath(
-    `/v1/cards/${encodeURIComponent(card.id)}?png=1&rev=${card.rev}`,
-    cardBoard(card),
-  );
-  return `${apiBase()}${path}`;
-}
-
-export function oldestFirst(revisions: readonly Revision[]): Revision[] {
-  const reversed = revisions.toReversed();
-  const allNumbered = reversed.every((revision) => Number.isFinite(revisionNumber(revision)));
-  if (!allNumbered) return reversed;
-  return reversed.toSorted((left, right) => revisionNumber(left) - revisionNumber(right));
-}
-
-export function linkStatus(
-  previous: ConnectionStatus,
-  signal: "open" | "drop",
-  boardLoaded: boolean,
-  denied = false,
-): ConnectionStatus {
-  if (signal === "open") return "live";
-  const wasReachable = previous === "live" || previous === "reconnecting" || boardLoaded;
-  if (wasReachable) return "reconnecting";
-  return denied ? "denied" : "offline";
-}
-
-class UnreachableError extends Error {}
-class DeniedError extends Error {}
-
-interface LiveFeed {
-  readonly since: number;
-  readonly onEvent: (event: DeskEvent) => void;
-  readonly onStatus: (status: ConnectionStatus) => void;
-  readonly onReconnect?: () => void;
-}
-
-interface LiveLink {
-  readonly opened: () => void;
-  readonly message: (type: string, data: string, lastEventId: string) => void;
-  readonly lost: (closedForGood: boolean) => void;
-}
 
 interface OwedWrite {
   readonly path: string;
@@ -473,18 +341,8 @@ export class DeskClient {
     const raw = this.online
       ? await this.send(`/v1/cards/${encodeURIComponent(card.id)}/history`, "GET")
       : null;
-    const list = isObj(raw) ? toArray(raw.revisions ?? raw.history) : toArray(raw);
-    const revisions = list.filter(isObj).map((entry, index) => ({
-      rev: typeof entry.rev === "number" && Number.isSafeInteger(entry.rev) && entry.rev > 0 ? entry.rev : undefined,
-      label: readString(entry.label, `v${list.length - index}`),
-      sha: readString(entry.sha ?? entry.commit, String(index + 1)),
-      at: optionalString(entry.at ?? entry.timestamp),
-    }));
-    if (revisions.length > 0) return oldestFirst(revisions);
-    return Array.from({ length: Math.max(1, card.rev) }, (_, index) => ({
-      label: `v${index + 1}`,
-      sha: String(index + 1),
-    }));
+    const revisions = toRevisions(raw);
+    return revisions.length > 0 ? oldestFirst(revisions) : numberedRevisions(card.rev);
   }
 
   subscribe(
@@ -494,22 +352,18 @@ export class DeskClient {
     onReconnect?: () => void,
     transport: LiveTransport = "sse",
   ): () => void {
-    const feed: LiveFeed = { since, onEvent, onStatus, onReconnect };
-    if (transport === "ws") return this.subscribeSocket(feed);
-    if (typeof EventSource === "undefined") return this.noLiveFeed(onStatus);
-    return this.liveFeed({ ...feed, syncFirstOpen: true }, (fromSeq, link) => {
-      const eventSource = new EventSource(
-        `${this.base}${boardPath(`/v1/stream?since=${fromSeq}`, this.board)}`,
-      );
-      const handleMessage = (message: MessageEvent<string>): void =>
-        link.message(message.type, message.data, message.lastEventId);
-      eventSource.onopen = link.opened;
-      eventSource.onerror = () => link.lost(eventSource.readyState === EventSource.CLOSED);
-      eventSource.onmessage = handleMessage;
-      for (const eventType of STREAM_EVENT_TYPES) {
-        eventSource.addEventListener(eventType, handleMessage);
-      }
-      return eventSource;
+    return openLiveFeed(transport, { since, onEvent, onStatus, onReconnect }, {
+      base: this.base,
+      board: this.board,
+      isOnline: () => this.online,
+      isDenied: () => this.denied,
+      markOnline: () => {
+        this.online = true;
+      },
+      afterOwedWrites: (run) => {
+        if (this.owed.length === 0) run();
+        else void this.replay().then(run);
+      },
     });
   }
 
@@ -548,23 +402,8 @@ export class DeskClient {
     }
   }
 
-  private async json(path: string, init?: RequestInit): Promise<unknown> {
-    const url = `${this.base}${boardPath(path, this.board)}`;
-    const method = init?.method ?? "GET";
-    const response = await fetch(url, {
-      ...init,
-      headers: { ...JSON_HEADERS, ...init?.headers },
-    }).catch(() => {
-      throw new UnreachableError(`${method} ${path}`);
-    });
-    if (response.status === 401) window.dispatchEvent(new Event("draugh:unauthorized"));
-    if (GATEWAY_STATUSES.has(response.status)) {
-      throw new UnreachableError(`${method} ${path} → ${response.status}`);
-    }
-    if (DENIED_STATUSES.has(response.status)) throw new DeniedError(`${method} ${path} → ${response.status}`);
-    if (!response.ok) throw new Error(`${method} ${path} → ${response.status}`);
-    const text = await response.text();
-    return text ? (JSON.parse(text) as unknown) : null;
+  private json(path: string, init?: RequestInit): Promise<unknown> {
+    return requestJson(`${this.base}${boardPath(path, this.board)}`, path, init);
   }
 
   private send(
@@ -643,113 +482,4 @@ export class DeskClient {
       void this.replay();
     }, REPLAY_RETRY_MS);
   }
-
-  private subscribeSocket(feed: LiveFeed): () => void {
-    if (typeof WebSocket === "undefined") return this.noLiveFeed(feed.onStatus);
-    return this.liveFeed({ ...feed, syncFirstOpen: false }, (fromSeq, link) => {
-      const socket = new WebSocket(websocketUrl(boardPath(`/v1/ws?since=${fromSeq}`, this.board)));
-      socket.onopen = link.opened;
-      socket.onmessage = (message: MessageEvent) => link.message("message", String(message.data), "");
-      socket.onclose = () => link.lost(true);
-      return socket;
-    });
-  }
-
-  private noLiveFeed(onStatus: (status: ConnectionStatus) => void): () => void {
-    onStatus(linkStatus("connecting", this.online ? "open" : "drop", this.online, this.denied));
-    return () => undefined;
-  }
-
-  private liveFeed(
-    feed: LiveFeed & { readonly syncFirstOpen: boolean },
-    openConnection: (since: number, link: LiveLink) => { close(): void },
-  ): () => void {
-    let activeSource: { close(): void } | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let retryDelayMs = 1000;
-    let lastSeq = feed.since;
-    let openedOnce = false;
-    let needsSync = feed.syncFirstOpen && !this.online;
-    let disposed = false;
-    let status: ConnectionStatus = "connecting";
-
-    const reportStatus = (signal: "open" | "drop"): void => {
-      status = linkStatus(status, signal, this.online, this.denied);
-      feed.onStatus(status);
-    };
-
-    const connect = (): void => {
-      if (disposed) return;
-      retryTimer = null;
-      const isStale = (): boolean => disposed || activeSource !== currentConnection;
-      const currentConnection = openConnection(lastSeq, {
-        opened: () => {
-          if (isStale()) return;
-          this.online = true;
-          retryDelayMs = 1000;
-          reportStatus("open");
-          const shouldResync = openedOnce || needsSync;
-          openedOnce = true;
-          needsSync = false;
-          const runSync = (): void => {
-            if (shouldResync && !isStale()) feed.onReconnect?.();
-          };
-          if (this.owed.length === 0) runSync();
-          else void this.replay().then(runSync);
-        },
-        message: (type, data, lastEventId) => {
-          const event = parseStreamMessage(type, data, lastEventId);
-          if (!event) return;
-          if (event.seq > lastSeq) lastSeq = event.seq;
-          feed.onEvent(event);
-        },
-        lost: (closedForGood) => {
-          if (isStale()) return;
-          needsSync = feed.syncFirstOpen;
-          reportStatus("drop");
-          if (!closedForGood) return;
-          currentConnection.close();
-          activeSource = null;
-          const delay = retryDelayMs;
-          retryDelayMs = Math.min(retryDelayMs * 2, 5000);
-          retryTimer = setTimeout(connect, delay);
-        },
-      });
-      activeSource = currentConnection;
-    };
-
-    const handleOffline = (): void => {
-      if (status === "live") reportStatus("drop");
-    };
-    const handleOnline = (): void => {
-      if (retryTimer === null) return;
-      clearTimeout(retryTimer);
-      connect();
-    };
-    const page = typeof window === "undefined" ? null : window;
-    page?.addEventListener("offline", handleOffline);
-    page?.addEventListener("online", handleOnline);
-
-    feed.onStatus(status);
-    connect();
-    return () => {
-      disposed = true;
-      page?.removeEventListener("offline", handleOffline);
-      page?.removeEventListener("online", handleOnline);
-      if (retryTimer !== null) clearTimeout(retryTimer);
-      activeSource?.close();
-      activeSource = null;
-    };
-  }
-}
-
-function revisionNumber(revision: Revision): number {
-  return Number(/\d+/.exec(revision.label)?.[0] ?? Number.NaN);
-}
-
-function createIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `k-${Date.now()}-${Math.random()}`;
 }

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseBridgeMessage } from "./bridge";
 import { parseCardProps, updateProps } from "./cardProps";
 import { DeskClient } from "./server-sync/deskClient";
-import { toCard, toMark } from "./server-sync/wireDecode";
+import { toCard } from "./server-sync/cardDecode";
+import { toMark } from "./server-sync/markDecode";
 
 const gap = { key: "gap", type: "range", label: "Gap", min: -3, max: 8, step: 0.5, default: 2 };
 const controls = [

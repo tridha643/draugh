@@ -1,43 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  applyEvent,
-  boardRefresh,
-  canvasKey,
-  changedIncomingEdges,
-  isAgentEvent,
-  mergeServerBoard,
-  removeCards,
-  sameCanvas,
-} from "./boardMerge";
-import {
-  EMPTY_REMOTE_REBASE,
-  reconcileBoard,
-  recordRemoteBoardDiff,
-  recordRemoteRefresh,
-} from "./boardRebase";
-import {
-  boardPath,
-  cardBoard,
-  cardMarkdownUrl,
-  cardPngUrl,
-  cardRawUrl,
-  DeskClient,
-  oldestFirst,
-  sandboxUrl,
-} from "./deskClient";
+import { applyEvent, removeCards } from "./applyDeskEvent";
+import { boardRefresh, changedIncomingEdges } from "./boardRefresh";
+import { canvasKey, sameCanvas } from "./canvasChanges";
+import { isAgentEvent, parseStreamMessage } from "./deskEvents";
+import { mergeServerBoard } from "./boardMerge";
+import { EMPTY_REMOTE_REBASE, recordRemoteBoardDiff, recordRemoteRefresh } from "./remoteEpochs";
+import { reconcileBoard } from "./boardRebase";
+import { boardPath, cardBoard, cardMarkdownUrl, cardPngUrl, cardRawUrl, sandboxUrl } from "./cardUrls";
+import { DeskClient } from "./deskClient";
+import { oldestFirst } from "./cardRevisions";
 import { isCommitSha } from "../../../../src/domain/identifiers";
-import { parseStreamMessage } from "./deskEvents";
-import {
-  edgeWire,
-  normalizeBoard,
-  toInkShape,
-  toCard,
-  toImage,
-  toPrimitive,
-  toMark,
-} from "./wireDecode";
+import { edgeWire } from "./edgeDecode";
+import { normalizeBoard } from "./boardDecode";
+import { toInkShape, toPrimitive } from "./inkDecode";
+import { toCard, toImage } from "./cardDecode";
+import { toMark } from "./markDecode";
 import { toXPost } from "./xPostDecode";
-import { stackRanks } from "../interaction";
+import { stackRanks } from "../cardMoves";
 import { parseXUrl } from "../xUrl";
 
 const wire = {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseBridgeMessage } from "./bridge";
 import type { DeskEvent } from "./server-sync/deskEvents";
-import { toLineRange, toMark } from "./server-sync/wireDecode";
-import { lineRangeLabel } from "./notes";
+import { toLineRange, toMark } from "./server-sync/markDecode";
+import { lineRangeLabel } from "./agentPaste";
 import {
   adjacentBoardId,
   isNewBoardKey,
@@ -14,10 +14,10 @@ import {
   nextUnread,
   projectGroups,
   relativeAge,
-  toFeed,
   unreadTitle,
   type Workspace,
 } from "./workspace";
+import { toFeed } from "./workspaceClient";
 
 const board = (id: string, projectId: string, settled = false) => ({ id, projectId, name: id, settled, cardCount: 1, openMarks: 0 });
 const ws: Workspace = {

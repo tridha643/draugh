@@ -2,9 +2,17 @@ import { forwardRef, memo, useImperativeHandle, useRef, useState, useSyncExterna
 import type { LiveZoom } from "../engine/liveZoom";
 import {
   cursorForRigHandle,
-  worldWaypoints,
-} from "../engine/rigging";
-import { CORNER_HANDLES, EDGE_HANDLES, isLineShape, isWaypoint, lineEndpoints, lineMidpoint, normalizeDegrees, rigFrame, rigHandlePoint, selectionBounds, type BoxHandle, type RigHandle, type RigItem, type RigShape } from "../engine/riggingGeometry";
+  CORNER_HANDLES,
+  EDGE_HANDLES,
+  isWaypoint,
+  rigHandlePoint,
+  type BoxHandle,
+  type RigHandle,
+} from "../engine/rigHandles";
+import { worldWaypoints, lineEndpoints, lineMidpoint } from "../engine/lineHandles";
+import { isLineShape, type RigItem, type RigShape } from "../engine/rigShapes";
+import { normalizeDegrees } from "../engine/planeGeometry";
+import { rigFrame, selectionBounds } from "../engine/inkShapeBounds";
 
 const HANDLE_PX = 8;
 const GRABBER_PX = 9;

@@ -1,33 +1,26 @@
 import { editRuns } from "../engine/richText";
-import { editableInk, inkParent, isInsideBox, isItemLocked, parentState } from "../engine/structure";
-import { edgeId } from "../engine/bindings";
-import {
-  addFrame,
-  bringToFront,
-  cardAt,
-  containsPoint,
-  deleteFrame,
-  deleteInk,
-  lassoSelect,
-  MIN_FRAME_SIZE,
-  moveFrame,
-  normalizeRect,
-} from "../engine/interaction";
-import { noteKey, noteOffsetAt, notesInLasso, targetLookup } from "../engine/notes";
-import {
-  editWaypoint,
-  nudgeSelection,
-} from "../engine/rigging";
-import { clampTextSize, boundsIntersect, isLineShape, isWaypoint, setLineRouting, inkShapeBounds, type RigHandle } from "../engine/riggingGeometry";
-import {
-  buildDocumentAnchor,
-  reconcileMovedAnchors,
-  resolveBoardInk,
-  shapeLivesInsideCard,
-  supportsSectionAnchor,
-} from "../engine/sectionAnchor";
+import { editableInk, inkParent, isItemLocked, parentState } from "../engine/structure";
+import { isInsideBox, containsPoint, normalizeRect, boundsIntersect } from "../engine/planeGeometry";
+import { edgeId } from "../engine/edgeGeometry";
+import { addFrame, deleteFrame, MIN_FRAME_SIZE, moveFrame } from "../engine/canvasFrames";
+import { bringToFront, cardAt } from "../engine/cardMoves";
+import { deleteInk } from "../engine/eraseInk";
+import { lassoSelect } from "../engine/areaSelection";
+import { noteKey } from "../engine/notes";
+import { noteOffsetAt } from "../engine/notePlacement";
+import { notesInLasso, targetLookup } from "../engine/noteTargetBounds";
+import { editWaypoint } from "../engine/lineHandles";
+import { nudgeSelection } from "../engine/translateSelection";
+import { clampTextSize } from "../engine/resizeBounds";
+import { isLineShape } from "../engine/rigShapes";
+import { isWaypoint, type RigHandle } from "../engine/rigHandles";
+import { setLineRouting } from "../engine/lineRouting";
+import { inkShapeBounds } from "../engine/inkShapeBounds";
+import { buildDocumentAnchor, reconcileMovedAnchors, shapeLivesInsideCard, supportsSectionAnchor } from "../engine/sectionAnchor";
+import { resolveBoardInk } from "../engine/anchoredInk";
 import { fitToContent, isAutoFitKind } from "../engine/sizing";
-import { rebindMovedLines, SNAP_RADIUS_PX } from "../engine/snap";
+import { rebindMovedLines } from "../engine/lineBindings";
+import { SNAP_RADIUS_PX } from "../engine/snap";
 import { contentHeights, currentCardScrollTop, heightKey } from "../primitives/ArtifactCard";
 import type { Board, InkShape } from "../types";
 import type { Point } from "../../../src/domain/geo";

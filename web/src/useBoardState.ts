@@ -1,22 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  applyEvent,
-  boardRefresh,
-  changedIncomingEdges,
-  isAgentEvent,
-  mergeServerBoard,
-  removeCards,
-} from "./engine/server-sync/boardMerge";
-import {
-  EMPTY_REMOTE_REBASE,
-  reconcileBoard,
-  recordRemoteBoardDiff,
-  recordRemoteRefresh,
-  needsFullRebase,
-  type RemoteRebaseState,
-} from "./engine/server-sync/boardRebase";
+import { applyEvent, removeCards } from "./engine/server-sync/applyDeskEvent";
+import { boardRefresh, changedIncomingEdges } from "./engine/server-sync/boardRefresh";
+import { isAgentEvent, CARD_EVENTS, focusTargetOf, type DeskEvent, type FocusTarget } from "./engine/server-sync/deskEvents";
+import { mergeServerBoard } from "./engine/server-sync/boardMerge";
+import { EMPTY_REMOTE_REBASE, recordRemoteBoardDiff, recordRemoteRefresh, type RemoteRebaseState } from "./engine/server-sync/remoteEpochs";
+import { reconcileBoard, needsFullRebase } from "./engine/server-sync/boardRebase";
 import { DeskClient, type SubmitFeedbackRequest } from "./engine/server-sync/deskClient";
-import { CARD_EVENTS, focusTargetOf, type DeskEvent, type FocusTarget } from "./engine/server-sync/deskEvents";
 import { hideStash, restoreStash, stashCards, type CardStash } from "./engine/cardStash";
 import {
   canRedo,
@@ -29,21 +18,13 @@ import {
   stepVersioned,
   type VersionedHistory,
 } from "./engine/boardHistory";
-import { changedFrames } from "./engine/interaction";
+import { changedFrames } from "./engine/cardMoves";
 import { AUTOFIT_SYNC_MS, autoFitTarget, isAutoHeight } from "./engine/sizing";
-import {
-  adoptServerMark,
-  detachOrphanNotes,
-  isLocalNoteId as isLocalId,
-  keepLocalNotes,
-  loadSentTexts,
-  markRef,
-  movedTargetNotes,
-  saveSentTexts,
-  submitScope,
-  targetLookup,
-} from "./engine/notes";
-import { resolveBindings, resolveBindingsFrom } from "./engine/snap";
+import { adoptServerMark, isLocalNoteId as isLocalId, keepLocalNotes, markRef } from "./engine/notes";
+import { detachOrphanNotes, movedTargetNotes } from "./engine/noteFollowing";
+import { loadSentTexts, saveSentTexts, submitScope } from "./engine/sentNotes";
+import { targetLookup } from "./engine/noteTargetBounds";
+import { resolveBindings, resolveBindingsFrom } from "./engine/followBindings";
 import { boardActivityOf, type BoardActivity } from "./engine/workspace";
 import { useAgentWriteGlow } from "./hooks/useAgentWriteGlow";
 import { useBoardPalette } from "./hooks/useBoardPalette";

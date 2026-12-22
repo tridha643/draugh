@@ -5,12 +5,14 @@ import rough from "roughjs";
 import type { RoughGenerator } from "roughjs/bin/generator";
 import { forwardRef, memo, useId, useImperativeHandle, useMemo, useRef, type ReactElement } from "react";
 import { pathDashes, type PathDashes } from "../engine/dashes";
-import { geoPaths } from "../engine/geo";
+import { geoPaths, diamondPoints } from "../engine/geo";
 import { primitiveToInk } from "../engine/agentCanvas";
 import { createInkPathCache, inkPathOrigin, localizeInkShape } from "../engine/inkPathCache";
-import { leaderPath, noteTargetBounds, type TargetLookup } from "../engine/notes";
-import { diamondPoints, fillStyleOf } from "../engine/interaction";
-import { lineRouting, inkShapeBounds as rigShapeBounds, smoothLinePaths, strokeStyleOf } from "../engine/riggingGeometry";
+import { leaderPath } from "../engine/noteLeader";
+import { noteTargetBounds, type TargetLookup } from "../engine/noteTargetBounds";
+import { fillStyleOf, strokeStyleOf } from "../engine/inkStyle";
+import { lineRouting, smoothLinePaths } from "../engine/lineRouting";
+import { inkShapeBounds as rigShapeBounds } from "../engine/inkShapeBounds";
 import type { Outline, Bounds, Point } from "../../../src/domain/geo";
 import type { AgentPrimitive, ArrowStyle, CanvasFrame, FillStyle, Frame, InkPoint, InkShape, Mark } from "../types";
 

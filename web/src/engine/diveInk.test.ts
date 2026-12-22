@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Card, InkPoint } from "../types";
 import { boxTransform, canDiveInk, containBox, diveImageStroke, diveKeyAction, diveStroke, liveDiveId } from "./diveInk";
-import { inkShapeBounds } from "./riggingGeometry";
-import { anchorKey, resolveAnchoredShape, resolveShapeForDeepDive } from "./sectionAnchor";
+import { inkShapeBounds } from "./inkShapeBounds";
+import { anchorKey, resolveAnchoredShape, resolveShapeForDeepDive } from "./anchoredInk";
 
 const card = (id: string, kind: Card["kind"] = "html"): Card => ({ id, kind, title: id, order: 0, url: `/s/${id}`, frame: { x: 1000, y: 500, w: 480, h: 320 }, rev: 1 });
 const key = (over: Partial<Parameters<typeof diveKeyAction>[0]>) => ({ key: "", altKey: false, metaKey: false, ctrlKey: false, shiftKey: false, ...over });

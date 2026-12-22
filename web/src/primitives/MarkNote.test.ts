@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NoteSendState } from "../engine/notes";
+import type { NoteSendState } from "../engine/sentNotes";
 import type { Mark } from "../types";
 import { MarkNote } from "./MarkNote";
 

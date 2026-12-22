@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, type ChangeEvent, type DragEvent as ReactDragEvent } from "react";
 import { edgeLookFromPrefs, type ArrowPrefs } from "../engine/arrowPrefs";
 import { type DeskClient } from "../engine/server-sync/deskClient";
-import { edgeId } from "../engine/bindings";
-import { screenToWorld, unionBoundsOrNull } from "../engine/camera";
+import { edgeId } from "../engine/edgeGeometry";
+import { screenToWorld } from "../engine/camera";
+import { unionBoundsOrNull } from "../engine/planeGeometry";
 import { docCardId, docFileKind, docTitle, pastedDocKind, pastedMermaid, type DocKind } from "../engine/docCards";
 import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "../engine/snippet";
 import { droppedImageUrl } from "../engine/floatingCanvas";
-import { bringToFront } from "../engine/interaction";
+import { bringToFront } from "../engine/cardMoves";
 import type { RegionMark } from "../engine/generate";
 import type { DiagramGraph } from "../engine/mermaid";
-import { inkShapeBounds } from "../engine/riggingGeometry";
+import { inkShapeBounds } from "../engine/inkShapeBounds";
 import { CARD_SIZE_POLICY } from "../../../src/domain/card-sizing";
 import { clipboardRecords, isTldrCopy } from "../engine/tldrClipboard";
 import { parseXUrl, xUrlParts } from "../engine/xUrl";
@@ -330,7 +331,7 @@ export function useCardInsertions(options: UseCardInsertionsOptions): CardInsert
 
   const placeDiagram = useCallback(
     async (graph: DiagramGraph) => {
-      const { diagramToInk } = await import("../engine/mermaid");
+      const { diagramToInk } = await import("../engine/diagramInk");
       const boardState = stateRef.current;
       const present = boardState.present();
       const ink = diagramToInk(
