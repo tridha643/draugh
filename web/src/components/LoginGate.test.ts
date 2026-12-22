@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { LoginGate } from "./LoginGate";
+import { AccountButton, LoginGate } from "./LoginGate";
 
 const identity = { instance: "tri@desk", kind: "human", provider: "tailscale" };
 const pending = {
@@ -16,11 +16,11 @@ const pending = {
 const host = document.createElement("main");
 let root: ReturnType<typeof createRoot>;
 
-function open(path: string) {
+function open(path: string, board: ReactNode = "Board contents") {
   window.history.replaceState(null, "", path);
   document.body.append(host);
   root = createRoot(host);
-  flushSync(() => root.render(createElement(LoginGate, { children: "Board contents" })));
+  flushSync(() => root.render(createElement(LoginGate, { children: board })));
 }
 
 afterEach(() => {
@@ -92,49 +92,31 @@ it("returns from exe.dev passkey sign-in to the same approval without forwarding
   expect(host.textContent).not.toContain("Board contents");
 });
 
-function openBoard(respond: () => Promise<Response>) {
+it("opens the Board without asking who is signed in, and asks only when Account opens", async () => {
   const tag = document.createElement("meta");
   tag.name = "draugh-login";
   document.head.append(tag);
-  const fetch = vi.fn(respond);
+  const fetch = vi.fn(async (path: string) =>
+    path === "/auth/me" ? Response.json(identity) : Response.json({ pending: [], grants: [] }),
+  );
   vi.stubGlobal("fetch", fetch);
-  open("/");
-  return fetch;
-}
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-it("shows the Board at once, without waiting for the identity check", async () => {
-  openBoard(() => new Promise(() => {}));
-  expect(host.textContent).toBe("Board contents");
+  open("/", createElement(AccountButton));
+  window.dispatchEvent(new Event("focus"));
+  expect(fetch).not.toHaveBeenCalled();
+  button("Account").click();
+  await vi.waitFor(() => expect(host.textContent).toContain("tri@desk via Tailscale"));
 });
 
-it("keeps the Board when the identity check drops or one request is refused", async () => {
-  const fetch = openBoard(async () => Promise.reject(new TypeError("offline")));
-  await settle();
-  window.dispatchEvent(new Event("draugh:unauthorized"));
-  await settle();
-  expect(host.textContent).toBe("Board contents");
-  fetch.mockImplementation(async () => Response.json(identity));
-  window.dispatchEvent(new Event("draugh:unauthorized"));
-  await settle();
-  expect(host.textContent).toBe("Board contents");
-});
-
-it("replaces the Board once the server confirms the session is gone", async () => {
-  const fetch = openBoard(async () => Response.json(identity));
-  await settle();
-  fetch.mockImplementation(async () => new Response(null, { status: 401 }));
-  window.dispatchEvent(new Event("draugh:unauthorized"));
+it("explains a refused account inside the Account dialog and lets you close it", async () => {
+  const tag = document.createElement("meta");
+  tag.name = "draugh-login";
+  document.head.append(tag);
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+  open("/", createElement(AccountButton));
+  button("Account").click();
   await vi.waitFor(() => expect(host.textContent).toContain("Check your Draugh access"));
-  expect(host.textContent).not.toContain("Board contents");
-});
-
-it("notices an account switch as soon as a request is refused", async () => {
-  const fetch = openBoard(async () => Response.json(identity));
-  await settle();
-  fetch.mockImplementation(async () => Response.json({ ...identity, instance: "sam@desk" }));
-  window.dispatchEvent(new Event("draugh:unauthorized"));
-  await vi.waitFor(() => expect(host.textContent).toContain("Your account changed"));
+  button("Close").click();
+  await vi.waitFor(() => expect(host.textContent).toBe("Account"));
 });
 
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
