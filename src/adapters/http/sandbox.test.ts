@@ -28,7 +28,7 @@ import {
   type SandboxCard,
 } from "./sandbox.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
-import { TRACE_CARD_CSS } from "./trace-card.ts";
+import { TRACE_CARD_CSS } from "../card-render/trace-card.ts";
 
 const MAIN_ORIGIN = "http://desk.tail1234.ts.net:4242";
 

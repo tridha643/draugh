@@ -67,7 +67,7 @@ import {
   type WorkspaceView,
 } from "../../domain/workspace.ts";
 import { toApiErrorEnvelope, type DeskError } from "../../ports/errors.ts";
-import { withCardDiagnostics } from "../http/rich-card.ts";
+import { withCardDiagnostics } from "../card-render/rich-card.ts";
 
 /** A tool failure the calling model can act on; its message is returned verbatim with `isError: true`. */
 export class ToolError extends Error {}

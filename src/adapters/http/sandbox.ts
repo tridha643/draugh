@@ -24,7 +24,7 @@ import {
   renderJsonCard,
   renderMarkdownCard,
   renderTerminalCard,
-} from "./rich-card.ts";
+} from "../card-render/rich-card.ts";
 import {
   compressCached,
   createLruCache,
@@ -36,9 +36,9 @@ import {
   type LruCache,
   type LruLimits,
 } from "./http-cache.ts";
-import { renderShaderCard } from "./shader-card.ts";
-import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "./surface-kit.ts";
-import { TRACE_CARD_CSS, renderTraceCard } from "./trace-card.ts";
+import { renderShaderCard } from "../card-render/shader-card.ts";
+import { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss } from "../card-render/surface-kit.ts";
+import { TRACE_CARD_CSS, renderTraceCard } from "../card-render/trace-card.ts";
 
 export { ARROW_DEFS, HTML_KIT_CSS, PALETTE_TOKENS, kitAssets, paletteCss };
 

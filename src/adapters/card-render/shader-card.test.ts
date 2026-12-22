@@ -199,7 +199,7 @@ const runShader = (source: string, opts: RunOptions = {}) => {
   };
 };
 
-describe("adapters/http/shader-card renderShaderCard", () => {
+describe("adapters/card-render/shader-card renderShaderCard", () => {
   it("lays out the canvas, toggle, status, escaped source, and script-safe JSON", () => {
     const html = renderShaderCard('// </script><b>"x"</b>\nvoid main() {}');
     expect(html.startsWith('<style id="desk-shader-css">\nhtml,body{height:100%;')).toBe(true);

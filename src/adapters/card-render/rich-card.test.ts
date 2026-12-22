@@ -46,7 +46,7 @@ flowchart TD
 \`\`\`
 `;
 
-describe("adapters/http/rich-card renderMarkdownCard", () => {
+describe("adapters/card-render/rich-card renderMarkdownCard", () => {
   let html = "";
   beforeAll(async () => {
     html = await renderMarkdownCard(DOC, MAIN);
@@ -127,7 +127,7 @@ index 1111111..2222222 100644
  export { a, b };
 `;
 
-describe("adapters/http/rich-card renderDiffCard", () => {
+describe("adapters/card-render/rich-card renderDiffCard", () => {
   it("renders each file as a declarative shadow root with highlighted unified lines", async () => {
     const html = await renderDiffCard(PATCH);
     expect(
@@ -194,7 +194,7 @@ describe("adapters/http/rich-card renderDiffCard", () => {
   });
 });
 
-describe("adapters/http/rich-card codeLanguage", () => {
+describe("adapters/card-render/rich-card codeLanguage", () => {
   it("uses meta.language, else the filename extension, when @pierre/highlights knows it", async () => {
     expect(await codeLanguage(undefined)).toBeNull();
     expect(await codeLanguage({})).toBeNull();
@@ -208,7 +208,7 @@ describe("adapters/http/rich-card codeLanguage", () => {
   });
 });
 
-describe("adapters/http/rich-card renderCodeCard", () => {
+describe("adapters/card-render/rich-card renderCodeCard", () => {
   it("numbers highlighted rows from lineStart under a filename:range and language header", async () => {
     const html = await renderCodeCard("const a = 1;\nconst b = 2;\n", { filename: "src/a.ts", lineStart: 9 });
     expect(html).toContain('<section class="desk-code" style="--desk-code-gutter:2ch">');
@@ -250,7 +250,7 @@ describe("adapters/http/rich-card renderCodeCard", () => {
   });
 });
 
-describe("adapters/http/rich-card renderTerminalCard", () => {
+describe("adapters/card-render/rich-card renderTerminalCard", () => {
   it("resolves carriage returns: the last non-empty segment of a line wins", () => {
     expect(resolveCarriageReturns("a\r\nb")).toBe("a\nb");
     expect(resolveCarriageReturns("10%\r50%\r100%\ndone")).toBe("100%\ndone");
@@ -282,7 +282,7 @@ describe("adapters/http/rich-card renderTerminalCard", () => {
   });
 });
 
-describe("adapters/http/rich-card renderJsonCard", () => {
+describe("adapters/card-render/rich-card renderJsonCard", () => {
   const value = { name: "a<b", n: 1.5, ok: false, none: null, tags: ["x"], deep: { more: { most: [1] } }, empty: [] };
   const html = renderJsonCard(JSON.stringify(value));
 
@@ -350,7 +350,7 @@ describe("adapters/http/rich-card renderJsonCard", () => {
   });
 });
 
-describe("adapters/http/rich-card RICH_CARD_CSS", () => {
+describe("adapters/card-render/rich-card RICH_CARD_CSS", () => {
   it("sets Instrument Sans on prose, code, diagrams, and diff lines", () => {
     expect(CARD_FONT.startsWith('"Instrument Sans"')).toBe(true);
     expect(RICH_CARD_CSS).toContain(`--desk-font:${CARD_FONT}`);
@@ -403,7 +403,7 @@ describe("adapters/http/rich-card RICH_CARD_CSS", () => {
   });
 });
 
-describe("adapters/http/rich-card lazy", () => {
+describe("adapters/card-render/rich-card lazy", () => {
   it("runs the loader once, on first use, and shares its promise", async () => {
     let calls = 0;
     const load = loadOnce(async () => {
@@ -419,7 +419,7 @@ describe("adapters/http/rich-card lazy", () => {
   });
 });
 
-describe("adapters/http/rich-card mermaid diagnostics", () => {
+describe("adapters/card-render/rich-card mermaid diagnostics", () => {
   const BROKEN = "flowchart TD\n  A[x] --> B{\n";
   const doc = `# Plan\n\n\`\`\`mermaid\nflowchart TD\n  A --> B\n\`\`\`\n\n\`\`\`mermaid\n${BROKEN}\`\`\`\n\n\`\`\`mermaid\nnope\n\`\`\`\n`;
 

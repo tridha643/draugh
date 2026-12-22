@@ -34,7 +34,7 @@ import { API_ROUTES, openApiDocument } from "../../domain/api.ts";
 import { makeAuthHandlers } from "../../control/handlers.ts";
 import { AuthStoreLayer, type AuthStoreOptions } from "../auth/store.ts";
 import { AssetStoreLayer } from "../fs/assets.ts";
-import { kitSummaries } from "./surface-kit.ts";
+import { kitSummaries } from "../card-render/surface-kit.ts";
 import type { CardRecord, MarkRecord, Scope } from "../../domain/board.ts";
 import { MAX_BODY_BYTES, MAX_HOLD_CONNECTIONS, MAX_VIDEO_ASSET_BYTES } from "../../domain/limits.ts";
 import { createRenderTokenCodec } from "./render-token.ts";
