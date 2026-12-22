@@ -8,7 +8,7 @@ export interface Revision {
   readonly at?: string;
 }
 
-export function toRevisions(raw: unknown): Revision[] {
+function toRevisions(raw: unknown): Revision[] {
   const list = isObj(raw) ? toArray(raw.revisions ?? raw.history) : toArray(raw);
   return list.filter(isObj).map((entry, index) => ({
     rev: typeof entry.rev === "number" && Number.isSafeInteger(entry.rev) && entry.rev > 0 ? entry.rev : undefined,
@@ -18,7 +18,7 @@ export function toRevisions(raw: unknown): Revision[] {
   }));
 }
 
-export function numberedRevisions(count: number): Revision[] {
+function numberedRevisions(count: number): Revision[] {
   return Array.from({ length: Math.max(1, count) }, (_, index) => ({
     label: `v${index + 1}`,
     sha: String(index + 1),
@@ -34,4 +34,9 @@ export function oldestFirst(revisions: readonly Revision[]): Revision[] {
 
 function revisionNumber(revision: Revision): number {
   return Number(/\d+/.exec(revision.label)?.[0] ?? Number.NaN);
+}
+
+export function revisionHistory(raw: unknown, latestRev: number): Revision[] {
+  const revisions = toRevisions(raw);
+  return revisions.length > 0 ? oldestFirst(revisions) : numberedRevisions(latestRev);
 }
