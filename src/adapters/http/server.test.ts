@@ -510,12 +510,14 @@ describe("adapters/http/server auth", () => {
     expect([accepted.status, await body(accepted)]).toEqual([202, { logged: true }]);
     const line = String(logged.mock.calls[0]?.[0]);
     expect(JSON.parse(line.replace("browser ", ""))).toMatchObject({ ...entry, userAgent: "iPhone Safari" });
+    const stale = { ...report, json: { ...entry, event: "stale-build" } };
+    expect((await call(base, "/v1/browser-log", stale)).status).toBe(202);
     const grant = { method: "POST", json: { instance: "codex@vm", scopes: ["read"] } };
     const { token } = await (await call(base, "/auth/grants", grant)).json();
     expect((await call(base, "/v1/browser-log", { ...report, token })).status).toBe(403);
     const tooLong = { ...entry, message: "x".repeat(2_001) };
     expect((await call(base, "/v1/browser-log", { ...report, json: tooLong })).status).toBe(400);
-    expect(logged).toHaveBeenCalledOnce();
+    expect(logged).toHaveBeenCalledTimes(2);
     logged.mockRestore();
   });
   it("logs an unexpected failure without its query, and stays quiet about expected ones", async () => {
