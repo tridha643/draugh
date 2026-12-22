@@ -8,6 +8,7 @@ export function bottomRowStacks(viewportW: number, dockW: number, leftW: number,
 }
 
 export const PHONE_ROW_QUERY = "(hover: none) and (max-width: 640px)";
+export const PHONE_TOOLS_QUERY = `${PHONE_ROW_QUERY}, (hover: none) and (max-height: 500px)`;
 const PHONE_EDGE_PX = 10;
 
 export function phoneRowStacks(viewportW: number, dockW: number, viewControlsW: number): boolean {

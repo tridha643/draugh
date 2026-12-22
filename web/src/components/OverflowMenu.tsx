@@ -1,9 +1,10 @@
-import { memo, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
+import { memo, useRef, type CSSProperties, type ReactElement } from "react";
 import { FILE_PINS, GENERATE_PINS, INSERT_PINS, TOOL_PINS, type PinId, type PinSpec } from "../engine/dockPins";
 import type { Tool } from "../types";
 import { shortcutLabel } from "../hooks/shortcutLabels";
 import { Icon } from "./icons";
 import { useOriginToward } from "./motion";
+import { useMenuDismiss } from "./useMenuDismiss";
 import { useRovingMenu } from "./useRovingMenu";
 
 const SECTIONS: readonly { readonly title: string; readonly pins: readonly PinSpec[] }[] = [
@@ -13,7 +14,7 @@ const SECTIONS: readonly { readonly title: string; readonly pins: readonly PinSp
   { title: "Canvas", pins: FILE_PINS },
 ];
 
-interface OverflowMenuProps {
+export interface OverflowMenuProps {
   readonly tool: Tool;
   readonly pins: readonly PinId[];
   readonly canPin: boolean;
@@ -78,24 +79,7 @@ export const OverflowMenu = memo(function OverflowMenu({ tool, pins, canPin, cus
   const ref = useRef<HTMLDivElement>(null);
   const onMenuKey = useRovingMenu(ref, '[role="menuitemradio"][aria-checked="true"]');
   useOriginToward(ref, "[data-overflow-toggle]", false, right);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    const onDown = (e: PointerEvent): void => {
-      const el = e.target instanceof Element ? e.target : null;
-      if (!ref.current?.contains(el) && !el?.closest("[data-overflow-toggle], .palette-switcher")) onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("pointerdown", onDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("pointerdown", onDown, true);
-    };
-  }, [onClose]);
+  useMenuDismiss(ref, onClose);
 
   const pick = (spec: PinSpec): void => {
     onClose();

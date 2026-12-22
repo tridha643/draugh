@@ -14,7 +14,6 @@ import { AgentInkLayer, InkLayer } from "../primitives/InkLayer";
 import type { Card } from "../types";
 import { FrameLayer } from "./FrameLayer";
 import { FrameShortcut } from "./FrameShortcut";
-import { LaserOverlay } from "./LaserOverlay";
 import { LineageLayer, SelectionOverlay, SnapOverlay } from "./WorldOverlays";
 import { NotesLayer } from "./NotesLayer";
 import type { CanvasStageProps } from "./canvasStageProps";
@@ -33,6 +32,7 @@ const componentLinks = (cards: readonly Card[], card: Card, active: boolean) => 
 
 const RiggingBox = lazy(loadRiggingBox);
 
+const LaserOverlay = lazy(() => import("./LaserOverlay").then((mod) => ({ default: mod.LaserOverlay })));
 const AgentWorkingLayer = lazy(() =>
   import("./AgentWorking").then((mod) => ({ default: mod.AgentWorkingLayer })),
 );
@@ -254,7 +254,9 @@ export function CanvasStage({
           )}
         </div>
       </div>
-      <LaserOverlay ref={refs.laserRef} />
+      <Suspense fallback={null}>
+        <LaserOverlay ref={refs.laserRef} />
+      </Suspense>
       {!readonlyBoard && !diveId && tool === "select" && (
         <FrameShortcut boardId={client.board} frames={board.frames} targetRef={gestures.shortcutRef} />
       )}
