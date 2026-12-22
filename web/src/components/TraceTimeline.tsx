@@ -4,7 +4,7 @@ import type { DeskClient } from "../engine/server-sync/deskClient";
 import { groupTurns, tallyLabel, tallyTrace, type TraceStep } from "../engine/trace";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { Icon } from "./icons";
-import { staggerStyle } from "./motion";
+import { staggerStyle, useSwipeDismiss } from "./motion";
 
 interface TraceTimelineProps {
   readonly client: DeskClient;
@@ -24,6 +24,8 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
   const [open, toggle] = useOpenRows();
   const listRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
+  const rootRef = useRef<HTMLElement>(null);
+  const swipe = useSwipeDismiss(rootRef, onClose, "right");
   const now = Date.now();
 
   useEffect(() => {
@@ -67,7 +69,20 @@ export const TraceTimeline = memo(function TraceTimeline({ client, rev, cardIds,
   };
 
   return (
-    <aside className="activity timeline" data-toolbar-avoid="" data-timeline-drawer="" data-leaving={leaving || undefined} inert={leaving} aria-label="Agent timeline" onPointerDown={(e) => e.stopPropagation()}>
+    <aside
+      ref={rootRef}
+      className="activity timeline"
+      data-toolbar-avoid=""
+      data-timeline-drawer=""
+      data-leaving={leaving || undefined}
+      inert={leaving}
+      aria-label="Agent timeline"
+      {...swipe}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        swipe.onPointerDown(e);
+      }}
+    >
       <header className="activity__head">
         <span className="activity__title">
           Timeline

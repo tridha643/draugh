@@ -62,7 +62,7 @@ const NARROW = "(max-width: 768px)";
 
 interface Swipe {
   readonly id: number;
-  readonly x0: number;
+  x0: number;
   readonly y0: number;
   active: boolean;
   dx: number;
@@ -73,14 +73,21 @@ const translate = (el: HTMLElement, x: number): void => {
   el.style.transform = `translate3d(${x}px, 0, 0)`;
 };
 
-export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: () => void) {
+function swipeIntent(outwardDx: number, dy: number): "undecided" | "scroll" | "swipe" {
+  if (Math.max(Math.abs(outwardDx), Math.abs(dy)) < SWIPE_SLOP_PX) return "undecided";
+  return outwardDx > Math.abs(dy) ? "swipe" : "scroll";
+}
+
+export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: () => void, side: "left" | "right" = "left") {
+  const outward = side === "left" ? -1 : 1;
+  const canSwipe = (): boolean => (side === "right" ? isTouchScreen() : matchMedia(NARROW).matches);
   const swipeRef = useRef<Swipe | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
+  const settlingRef = useRef(0);
   useEffect(() => () => cancelRef.current?.(), []);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLElement>): void => {
-    if (e.pointerType !== "touch" || !matchMedia(NARROW).matches) return;
-    cancelRef.current?.();
+    if (e.pointerType !== "touch" || !canSwipe()) return;
     swipeRef.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false, dx: 0, samples: [{ t: e.timeStamp, x: e.clientX }] };
   };
 
@@ -88,19 +95,19 @@ export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: (
     const swipe = swipeRef.current;
     const el = ref.current;
     if (!swipe || swipe.id !== e.pointerId || !el) return;
-    const rawDx = e.clientX - swipe.x0;
     if (!swipe.active) {
-      const dy = e.clientY - swipe.y0;
-      if (Math.max(Math.abs(rawDx), Math.abs(dy)) < SWIPE_SLOP_PX) return;
-      if (rawDx > 0 || Math.abs(rawDx) <= Math.abs(dy)) {
-        swipeRef.current = null;
-        return;
-      }
+      const intent = swipeIntent((e.clientX - swipe.x0) * outward, e.clientY - swipe.y0);
+      if (intent === "scroll") swipeRef.current = null;
+      if (intent !== "swipe") return;
       swipe.active = true;
+      // why: a drawer grabbed while it springs back keeps moving from where it is.
+      cancelRef.current?.();
+      swipe.x0 -= settlingRef.current;
+      settlingRef.current = 0;
     }
     if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
     el.dataset.swiping = "";
-    swipe.dx = Math.min(0, rawDx);
+    swipe.dx = outward * Math.max(0, (e.clientX - swipe.x0) * outward);
     swipe.samples = trackVelocity(swipe.samples, { t: e.timeStamp, x: e.clientX }).samples;
     translate(el, swipe.dx);
   };
@@ -111,7 +118,7 @@ export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: (
     swipeRef.current = null;
     if (!swipe?.active || swipe.id !== e.pointerId || !el) return;
     const velocity = canDismiss ? trackVelocity(swipe.samples, { t: e.timeStamp, x: e.clientX }).velocity : 0;
-    if (canDismiss && (swipe.dx < -el.offsetWidth * DISMISS_FRACTION || velocity < -FLICK_PX_PER_S)) {
+    if (canDismiss && (swipe.dx * outward > el.offsetWidth * DISMISS_FRACTION || velocity * outward > FLICK_PX_PER_S)) {
       delete el.dataset.swiping;
       el.style.transform = "";
       onDismiss();
@@ -124,6 +131,7 @@ export function useSwipeDismiss(ref: RefObject<HTMLElement | null>, onDismiss: (
     }
     cancelRef.current = runSpring({ position: swipe.dx, velocity }, 0, SPRINGS.settle, (s) => {
       translate(el, s.position);
+      settlingRef.current = s.position;
       if (s.position !== 0 || s.velocity !== 0) return;
       el.style.transform = "";
       delete el.dataset.swiping;

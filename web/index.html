@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a1e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="color-scheme" content="light dark" />
     <script>
       // iOS zooms the page into any focused field under 16px. It ignores this limit for pinches; Android does not.
@@ -12,12 +14,16 @@
     <script>
       try {
         var p = localStorage.getItem("desk.palette");
-        if (p === "light" || p === "peach" || p === "black" || p === "night") document.documentElement.dataset.palette = p;
+        if (p === "light" || p === "peach" || p === "black" || p === "night") {
+          document.documentElement.dataset.palette = p;
+          document.querySelector('meta[name="theme-color"]').content = { night: "#0a0a1e", black: "#09090b", light: "#f6f6f7", peach: "#faf2e9" }[p];
+        }
       } catch {}
     </script>
     <!-- X media (video.twimg.com) 403s any foreign Referer; the board never needs to send one. -->
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" type="image/png" href="/src/favicon.png" />
+    <link rel="apple-touch-icon" href="/src/touch-icon.png" />
     <meta name="application-name" content="Draugh" />
     <meta name="description" content="Draugh — a shared canvas where you and your agents sketch, review and iterate on live artifacts." />
     <title>Draugh</title>
