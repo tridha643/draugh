@@ -19,8 +19,10 @@ import {
   currentCardScrollTop,
   markCardPreviewing,
   livePalette,
+  holdStill,
 } from "./liveCardFrames";
 
+const ANSWER_MS = 1_500;
 const frameMessages = new Map<MessageEventSource, (event: MessageEvent) => void>();
 function dispatchFrameMessage(event: MessageEvent) {
   if (event.source) frameMessages.get(event.source)?.(event);
@@ -45,6 +47,9 @@ function stableCardUrlKey(url: string | undefined): string {
 
 interface FrameHandlers {
   readonly onLoaded: () => void;
+  readonly onUnloaded: () => void;
+  readonly onUnanswered: () => void;
+  readonly onLayers: (needed: boolean) => void;
   readonly onProps: (declaration: string, spec: CardProps) => void;
   readonly onHeight: (h: number) => void;
   readonly onScrollState: (top: number, max: number) => void;
@@ -81,7 +86,14 @@ function routeFrameMessage(msg: BridgeMessage, frame: HTMLIFrameElement, handler
   }
 }
 
-export function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, handlers: FrameHandlers) {
+interface FrameUse {
+  readonly live: boolean;
+  readonly inspecting: boolean;
+  readonly still: boolean | undefined;
+}
+
+export function useLiveFrame(card: Card, previewSha: string | null, use: FrameUse, handlers: FrameHandlers) {
+  const { live, inspecting, still } = use;
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const liveRev = useRef<number | null>(null);
@@ -91,9 +103,15 @@ export function useLiveFrame(card: Card, previewSha: string | null, hydrated: bo
   expectedOriginRef.current = cardSandboxOrigin(card);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
+  const latestUse = useRef(use);
+  latestUse.current = use;
+  const latestCardRef = useRef(card);
+  latestCardRef.current = card;
+  const answered = useRef(false);
+  const askedForUrl = useRef(false);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!live) return;
     const host = hostRef.current;
     if (!host) return;
     const frame = document.createElement("iframe");
@@ -103,13 +121,22 @@ export function useLiveFrame(card: Card, previewSha: string | null, hydrated: bo
     frame.title = card.title;
     frame.className = "artifact-frame";
     frame.dataset.loading = "";
+    answered.current = false;
+    askedForUrl.current = false;
+    let answerTimer: ReturnType<typeof setTimeout> | undefined;
     const reveal = (): void => frame.removeAttribute("data-loading");
     frame.addEventListener("load", () => {
       const isAboutBlankLoad = frameRef.current !== frame;
       if (isAboutBlankLoad) return;
       switching.current = false;
       reveal();
-      handlersRef.current.onLoaded();
+      clearTimeout(answerTimer);
+      // why: the address of a private Card stops working after ten minutes, and the error page never answers.
+      answerTimer = setTimeout(() => {
+        if (answered.current || askedForUrl.current) return;
+        askedForUrl.current = true;
+        handlersRef.current.onUnanswered();
+      }, ANSWER_MS);
       const top = restoreTop.current;
       restoreTop.current = 0;
       if (top > 0) {
@@ -118,6 +145,9 @@ export function useLiveFrame(card: Card, previewSha: string | null, hydrated: bo
         frame.contentWindow?.postMessage({ type: "desk:scroll", dy: top }, "*");
       }
       frame.contentWindow?.postMessage({ type: "desk:palette", palette: currentPalette }, "*");
+      const { inspecting: inspect, still: hold } = latestUse.current;
+      if (inspect) frame.contentWindow?.postMessage({ type: "desk:inspect", enabled: true }, "*");
+      if (hold !== undefined) holdStill(frame, hold);
       const watched = watchedAnchorsByCard.get(card.id);
       if (watched && watched.length > 0) frame.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors: watched }, "*");
     });
@@ -128,21 +158,33 @@ export function useLiveFrame(card: Card, previewSha: string | null, hydrated: bo
       liveFrames.delete(card.id);
       scrollStates.delete(card.id);
       anchorRectsByCard.delete(card.id);
-      watchedAnchorsByCard.delete(card.id);
+      clearTimeout(answerTimer);
+      handlersRef.current.onUnloaded();
       previewingCards.delete(card.id);
       frame.remove();
       frameRef.current = null;
       liveRev.current = null;
       restoreTop.current = 0;
     };
-  }, [card.id, hydrated]);
+  }, [card.id, live]);
 
   useEffect(() => {
     if (frameRef.current) frameRef.current.title = card.title;
-  }, [card.title, hydrated]);
+  }, [card.title, live]);
 
-  const latestCardRef = useRef(card);
-  latestCardRef.current = card;
+  useEffect(() => {
+    frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
+  }, [inspecting]);
+
+  useEffect(() => {
+    if (frameRef.current && still !== undefined) holdStill(frameRef.current, still);
+  }, [still]);
+
+  useEffect(() => {
+    if (!frameRef.current || !askedForUrl.current || answered.current) return;
+    loadFrameSource(frameRef.current, frameSource(latestCardRef.current, livePalette(), previewSha));
+  }, [card.url, previewSha]);
+
   const stableUrlKey = stableCardUrlKey(card.url);
   useEffect(() => {
     const frame = frameRef.current;
@@ -160,7 +202,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, hydrated: bo
     }
     markCardPreviewing(card.id, previewSha !== null);
     loadFrameSource(frame, frameSource(latestCardRef.current, livePalette(), previewSha));
-  }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, hydrated]);
+  }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, live]);
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -168,7 +210,11 @@ export function useLiveFrame(card: Card, previewSha: string | null, hydrated: bo
     const onMessage = (e: MessageEvent): void => {
       if (!isTrustedBridgeEvent(e, frame, expectedOriginRef.current)) return;
       const msg = parseBridgeMessage(e.data);
-      if (msg) routeFrameMessage(msg, frame, handlersRef.current, switching.current);
+      if (!msg) return;
+      if (!answered.current) handlersRef.current.onLoaded();
+      answered.current = true;
+      if (msg.kind === "layers") handlersRef.current.onLayers(msg.needed);
+      else routeFrameMessage(msg, frame, handlersRef.current, switching.current);
     };
     const source = frame.contentWindow;
     if (source) {
@@ -179,7 +225,7 @@ export function useLiveFrame(card: Card, previewSha: string | null, hydrated: bo
       if (source) frameMessages.delete(source);
       if (frameMessages.size === 0) window.removeEventListener("message", dispatchFrameMessage);
     };
-  }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, hydrated]);
+  }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, live]);
 
   return { hostRef, frameRef };
 }

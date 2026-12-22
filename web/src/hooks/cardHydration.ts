@@ -40,6 +40,14 @@ export function nextHydrationBatch(
   return mountNext(ids, pending.concat(distant.slice(0, warmRoom)), size);
 }
 
+// why: a Card whose snapshot can't be drawn would stay blank, but turning a whole zoomed-out Board live would use up the memory.
+export function livePagesZoomedOut(
+  cards: readonly Card[], missing: ReadonlySet<string>, view: Bounds, focused: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const blank = cards.filter((card) => missing.has(card.id) && boundsIntersect(card.frame, view));
+  return new Set([...focused, ...blank.slice(0, MAX_IDLE_LIVE_PAGES).map((card) => card.id)]);
+}
+
 export function livePagesInView(
   cards: readonly Card[], mounted: ReadonlySet<string>, view: Bounds, focused: ReadonlySet<string>,
 ): ReadonlySet<string> {

@@ -422,4 +422,8 @@ it("in Safari shows snapshots when zoomed out, and live pages only for the Cards
   expect(await mount(0.2)).toEqual({ live: [], scales: ["0.5", "0.5", "0.5"], safari: true });
   expect(await mount(0.4)).toEqual({ live: [], scales: ["1", "1", "1"], safari: true });
   expect(await mount(4)).toEqual({ live: ["a"], scales: ["0.5", "0.5", "0.5"], safari: true });
+
+  await mount(0.2);
+  for (const card of host.querySelectorAll(".card-png")) flushSync(() => card.dispatchEvent(new Event("error")));
+  expect(host.querySelectorAll("iframe")).toHaveLength(3);
 });

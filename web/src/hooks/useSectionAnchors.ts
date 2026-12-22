@@ -12,7 +12,7 @@ export interface SectionAnchorsController {
   readonly anchorLayoutsRef: React.RefObject<ReadonlyMap<string, CardAnchorLayout>>;
   readonly anchored: ReturnType<typeof resolveBoardInk>;
   readonly resolvedBoard: Board;
-  readonly onAnchorLayout: (cardId: string, layout: CardAnchorLayout) => void;
+  readonly onAnchorLayout: (cardId: string, layout: CardAnchorLayout | null) => void;
   readonly resolveAndPatchAnchor: (shape: InkShape, card: Card) => void;
   readonly onDiveStroke: (shape: InkShape) => void;
   readonly onDiveStrokeAnchor: (shapeId: string, cardId: string, anchor: SectionAnchor) => void;
@@ -31,10 +31,12 @@ export function useSectionAnchors(state: BoardStateHandle): SectionAnchorsContro
   const anchorLayoutsRef = useRef<ReadonlyMap<string, CardAnchorLayout>>(anchorLayouts);
   anchorLayoutsRef.current = anchorLayouts;
 
-  const onAnchorLayout = useCallback((cardId: string, layout: CardAnchorLayout) => {
+  const onAnchorLayout = useCallback((cardId: string, layout: CardAnchorLayout | null) => {
     setAnchorLayouts((previous) => {
+      if (layout === null && !previous.has(cardId)) return previous;
       const next = new Map(previous);
-      next.set(cardId, layout);
+      if (layout) next.set(cardId, layout);
+      else next.delete(cardId);
       anchorLayoutsRef.current = next;
       return next;
     });

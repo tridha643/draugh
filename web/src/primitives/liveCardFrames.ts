@@ -1,4 +1,5 @@
 import type { PropValues } from "../engine/cardProps";
+import { isSafari } from "../components/motion";
 import { paletteTarget } from "../host";
 import { moveNodePreserving, supportsMoveBefore } from "../engine/moveNode";
 import type { ResolvedAnchor } from "../engine/bridge";
@@ -88,6 +89,10 @@ export function markCardPreviewing(cardId: string, previewing: boolean): void {
   else previewingCards.delete(cardId);
 }
 
+export function holdStill(frame: HTMLIFrameElement, on: boolean): void {
+  frame.contentWindow?.postMessage({ type: "desk:still", on }, "*");
+}
+
 export function canBorrowLiveFrame(cardId: string): boolean {
   const frame = liveFrames.get(cardId);
   return Boolean(frame && frame.parentElement && supportsMoveBefore() && !previewingCards.has(cardId));
@@ -100,8 +105,10 @@ export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void)
   const pointer = frame.style.pointerEvents;
   moveNodePreserving(host, frame, null);
   frame.style.pointerEvents = "auto";
+  if (isSafari()) holdStill(frame, false);
   return () => {
     frame.style.pointerEvents = pointer;
+    if (isSafari()) holdStill(frame, true);
     if (home.isConnected && frame.isConnected) moveNodePreserving(home, frame, home.firstChild);
   };
 }

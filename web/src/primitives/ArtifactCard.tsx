@@ -3,7 +3,7 @@ import { CardPropsPanel } from "../components/CardPropsPanel";
 import type { CardProps, PropValues } from "../engine/cardProps";
 import { memo, useCallback, useEffect, useState, type ReactElement } from "react";
 import type { PickedElement } from "../engine/bridge";
-import { sandboxUrl, type SnapshotView } from "../engine/server-sync/cardUrls";
+import { sandboxUrl } from "../engine/server-sync/cardUrls";
 import type { DeskClient } from "../engine/server-sync/deskClient";
 import type { Revision } from "../engine/server-sync/cardRevisions";
 import type { CardAnchorLayout } from "../engine/anchoredInk";
@@ -12,7 +12,7 @@ import type { Card } from "../types";
 import { RevisionMenu, ShareMenu } from "../components/CardMenus";
 import { IconButton } from "../components/icons";
 import { heightKey, contentHeights, propsDrafts, scrollStates, watchedAnchorsByCard, anchorRectsByCard, livePalette } from "./liveCardFrames";
-import { useCardSnapshot } from "./useCardSnapshot";
+import { useCardSnapshot, type CardSnapshots } from "./useCardSnapshot";
 import { useLiveFrame } from "./useLiveFrame";
 
 interface ArtifactCardProps {
@@ -32,11 +32,10 @@ interface ArtifactCardProps {
   readonly onNotify: (text: string) => void;
   readonly onApplied: () => void;
   readonly onContentHeight: (id: string, h: number) => void;
-  readonly onAnchorLayout?: (id: string, layout: CardAnchorLayout) => void;
+  readonly onAnchorLayout?: (id: string, layout: CardAnchorLayout | null) => void;
   readonly dimmed?: "branch" | "search";
   readonly hydrated?: boolean;
-  readonly snapshot?: SnapshotView;
-  readonly asSnapshot?: boolean;
+  readonly snapshots?: CardSnapshots;
 }
 
 export const LOD_ZOOM = 0.3;
@@ -61,8 +60,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   onAnchorLayout,
   dimmed,
   hydrated = true,
-  snapshot,
-  asSnapshot = false,
+  snapshots,
 }: ArtifactCardProps): ReactElement {
   const key = heightKey(client.board, card.id);
   const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(key));
@@ -73,10 +71,14 @@ export const ArtifactCard = memo(function ArtifactCard({
   const [manifest, setManifest] = useState<{ rev: number; declaration: string; spec: CardProps } | null>(null);
   const props = manifest?.rev === card.rev && previewSha === null ? manifest : null;
   const png = useCardSnapshot(card, {
-    view: snapshot, replacesLive: asSnapshot, allowed: !inspecting && previewSha === null, hydrated,
+    view: snapshots, hydrated, engaged, editing: propsRoom !== undefined && props !== null, liveOnly: inspecting || previewSha !== null,
   });
-  const { hostRef, frameRef } = useLiveFrame(card, previewSha, png.live, {
+  const still = snapshots ? !(engaged || inspecting) : undefined;
+  const { hostRef, frameRef } = useLiveFrame(card, previewSha, { live: png.live, inspecting, still }, {
     onLoaded: png.onLiveLoaded,
+    onUnloaded: () => onAnchorLayout?.(card.id, null),
+    onUnanswered: onApplied,
+    onLayers: png.onLayers,
     onProps: (declaration, spec) => {
       if (previewSha !== null || card.kind !== "html") return;
       setManifest({ rev: card.rev, declaration, spec });
@@ -122,10 +124,6 @@ export const ArtifactCard = memo(function ArtifactCard({
   const { x, y, w, h } = card.frame;
 
   useEffect(() => {
-    frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
-  }, [frameRef, inspecting]);
-
-  useEffect(() => {
     const max = measuredH === undefined ? 0 : Math.max(0, Math.ceil(measuredH - h));
     const prev = scrollStates.get(card.id);
     const top = prev ? Math.min(prev.top, max) : 0;
@@ -152,7 +150,7 @@ export const ArtifactCard = memo(function ArtifactCard({
       data-dim={dimmed}
       style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, zIndex: rank }}
     >
-      {panelHost && props && propsRoom !== undefined && !png.shown && createPortal(
+      {panelHost && props && propsRoom !== undefined && !png.chosen && createPortal(
         <CardPropsPanel key={card.rev} room={propsRoom} card={card} spec={props.spec} client={client} preview={previewProps} onApplied={onApplied} onNotify={onNotify} />,
         panelHost,
       )}
@@ -190,6 +188,7 @@ export const ArtifactCard = memo(function ArtifactCard({
       <div className="card-body">
         <div ref={hostRef} className="card-live" style={{ visibility: png.hidesLive ? "hidden" : "visible" }} />
         {png.image && <img className="card-png" {...png.image} />}
+        {png.unavailable && <p className="card-unavailable">Preview unavailable</p>}
         {overflow && !atBottom && <div className="card-overflow-fade" aria-hidden="true" />}
       </div>
     </div>

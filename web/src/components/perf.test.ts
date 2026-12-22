@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, Edge, Mark } from "../types";
 import { createLiveZoom } from "../engine/liveZoom";
 import { edgePaths } from "../engine/edgePaths";
-import { livePagesInView, nextHydrationBatch } from "../hooks/cardHydration";
+import { livePagesInView, livePagesZoomedOut, nextHydrationBatch } from "../hooks/cardHydration";
 import { useBoardState } from "../useBoardState";
 import { TraceStepRow, useOpenRows } from "../primitives/TraceCard";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -63,6 +63,16 @@ it("keeps live only the Cards in view, the focused one and the last four used, h
   expect([...live]).toEqual(["0", "2", "400"]);
   for (let x = 300; x <= 1500; x += 300) live = livePagesInView(cards, live, at(x), new Set());
   expect([...live]).toEqual(["11", "12", "13", "14", "15", "16", "17"]);
+});
+
+it("turns at most four visible Cards live on a zoomed-out Board when their snapshots can't be drawn", () => {
+  const cards: Card[] = Array.from({ length: 200 }, (_, i) => ({
+    id: String(i), kind: "html", title: "", rev: 1, order: i, frame: { x: i * 100, y: 0, w: 90, h: 90, heightMode: "auto" },
+  }));
+  const view = { x: 300, y: 0, w: 2_000, h: 100 };
+  const all = new Set(cards.map((card) => card.id));
+  expect([...livePagesZoomedOut(cards, all, view, new Set(["150"]))]).toEqual(["150", "3", "4", "5", "6"]);
+  expect([...livePagesZoomedOut(cards, new Set(["1", "9"]), view, new Set())]).toEqual(["9"]);
 });
 
 describe("frontend render isolation invariants", () => {

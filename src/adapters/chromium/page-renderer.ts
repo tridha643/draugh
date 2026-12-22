@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Page as PlaywrightPage } from "playwright";
 import { isAssetName } from "../../domain/assets.ts";
 import { assetMimeForFilename, isSafeInlineMime, MAX_BODY_BYTES } from "../../domain/limits.ts";
-import { type CardFonts, createCardFonts } from "./card-fonts.ts";
+import { type CardFonts, createCardFonts, isFontType, MAX_FONTS_PER_RENDER } from "./card-fonts.ts";
 import { type RenderJob, ASSET_ORIGIN, DEVICE_SCALE_FACTOR } from "./mark-crop.ts";
 
 export const POOL_SIZE = 2;
@@ -84,7 +84,7 @@ export const installCaptureRouteGuard = async (
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = request.url();
-    const font = await cardFont(url);
+    const font = await cardFont(url, request.resourceType());
     if (font) return route.fulfill(font);
     if (!isAllowedCaptureUrl(url, origins)) return route.abort("blockedbyclient");
     const { protocol, pathname } = new URL(url);
@@ -101,10 +101,12 @@ export const createPooledPageRenderer = (
   browser: CaptureBrowser,
   allowedOrigins: ReadonlySet<string>,
   assetsDir?: string,
+  cardFont: CardFonts = sharedFonts,
 ): PageRenderer => {
   interface PooledPage {
     readonly context: CaptureBrowserContext;
     readonly page: CapturePage;
+    readonly fonts: { left: number };
     width: number;
     height: number;
   }
@@ -128,8 +130,11 @@ export const createPooledPageRenderer = (
       acceptDownloads: false,
     });
     const page = await context.newPage();
-    await installCaptureRouteGuard(page, allowedOrigins, assetsDir);
-    return { context, page, width: job.width, height: job.height };
+    const fonts = { left: MAX_FONTS_PER_RENDER };
+    await installCaptureRouteGuard(page, allowedOrigins, assetsDir, async (url, resourceType) =>
+      isFontType(resourceType) && fonts.left-- > 0 ? cardFont(url, resourceType) : undefined,
+    );
+    return { context, page, fonts, width: job.width, height: job.height };
   };
 
   const recycleOrClose = async (slot: PooledPage): Promise<void> => {
@@ -149,6 +154,7 @@ export const createPooledPageRenderer = (
   return {
     render: async (job) => {
       const slot = await acquirePage(job);
+      slot.fonts.left = MAX_FONTS_PER_RENDER;
       try {
         await slot.page.setContent(job.html, { waitUntil: "load" });
         const png = new Uint8Array(await slot.page.screenshot({ type: "png" }));

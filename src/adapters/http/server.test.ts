@@ -1258,6 +1258,13 @@ describe("adapters/http/server cards", () => {
     ).toBe("PNG");
     const small = await call(base, "/v1/cards/hero?png=1&scale=0.3");
     expect(Buffer.from(await small.arrayBuffer()).toString()).toContain("@0.3");
+    const recolored = await call(base, "/v1/cards/hero?png=1&palette=peach");
+    expect(Buffer.from(await recolored.arrayBuffer()).toString()).toContain("card:hero:peach");
+    const badPalette = await call(base, "/v1/cards/hero?png=1&palette=beige");
+    expect([badPalette.status, await badPalette.text()]).toEqual([
+      400,
+      expect.stringContaining("palette must be one of light, peach, black, night"),
+    ]);
     for (const scale of ["3", "", "big"]) {
       const refused = await call(base, `/v1/cards/hero?png=1&scale=${scale}`);
       expect(refused.status).toBe(400);

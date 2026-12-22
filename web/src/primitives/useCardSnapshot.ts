@@ -1,63 +1,133 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import { cardPngUrl, type SnapshotView } from "../engine/server-sync/cardUrls";
+import { markSnapshot } from "../hooks/missingSnapshots";
 import type { Card } from "../types";
 
-interface SnapshotOptions {
-  readonly view: SnapshotView | undefined;
-  readonly replacesLive: boolean;
-  readonly allowed: boolean;
+const RETRY_MS = [3_000, 10_000, 30_000, 60_000];
+const RESIZE_SETTLE_MS = 300;
+
+export interface CardSnapshots extends SnapshotView {
+  readonly zoomedOut: boolean;
+  readonly idleScale: SnapshotView["scale"];
+}
+
+interface CardUse {
+  readonly view: CardSnapshots | undefined;
   readonly hydrated: boolean;
+  readonly engaged: boolean;
+  readonly editing: boolean;
+  readonly liveOnly: boolean;
 }
 
-interface SnapshotMode {
-  readonly chosen: boolean;
-  readonly shown: boolean;
-  readonly live: boolean;
-  readonly mounted: boolean;
+interface PageState {
+  readonly forced: boolean;
+  readonly available: boolean;
+  readonly needsLayer: boolean;
+  readonly used: boolean;
 }
 
-function snapshotMode(usable: boolean, forced: boolean, { view, replacesLive, hydrated }: SnapshotOptions): SnapshotMode {
-  const replacing = usable && replacesLive;
-  const shown = replacing || (usable && forced);
-  const live = hydrated && !replacing;
-  // why: with the picture already loaded, changing between it and the live page never leaves the Card blank.
-  const standsBy = usable && live && view !== undefined;
-  return { chosen: usable && forced, shown, live, mounted: shown || standsBy };
+function replacesLive({ view, hydrated, engaged, editing }: CardUse, { needsLayer, used }: PageState): boolean {
+  if (!view) return false;
+  if (!hydrated) return true;
+  const busy = engaged || editing;
+  if (view.zoomedOut) return needsLayer || !busy;
+  return needsLayer && !busy && !used;
 }
 
-export function useCardSnapshot(card: Card, options: SnapshotOptions) {
-  const [forced, setForced] = useState(false);
+function snapshotMode(use: CardUse, page: PageState) {
+  const usable = page.available && !use.liveOnly;
+  const chosen = usable && page.forced;
+  const replacing = usable && replacesLive(use, page);
+  const shown = chosen || replacing;
+  return { chosen, shown, live: !replacing && (use.hydrated || use.liveOnly) };
+}
+
+// why: with the picture already loaded, changing between it and the live page never leaves the Card blank.
+const standsBy = ({ view, liveOnly }: CardUse, drawable: boolean) => drawable && !liveOnly && view !== undefined;
+
+function pictureView(use: CardUse, shown: boolean, size: string, attempt: number) {
+  if (!use.view) return undefined;
+  const { palette, scale, idleScale } = use.view;
+  return { palette, scale: shown && use.hydrated ? scale : idleScale, size, attempt };
+}
+
+function useSettled<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(setSettled, delay, value);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+}
+
+function useSnapshotRetry(card: Card, wanted: boolean) {
+  const [failures, setFailures] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const missing = wanted && (failed || card.srcdoc !== undefined);
+
+  useEffect(() => {
+    setFailed(false);
+    setFailures(0);
+  }, [card.rev]);
+  useEffect(() => {
+    const delay = RETRY_MS[failures - 1];
+    if (delay === undefined) return;
+    const timer = setTimeout(setAttempt, delay, failures);
+    return () => clearTimeout(timer);
+  }, [failures]);
+  useEffect(() => {
+    markSnapshot(card.id, missing);
+    return () => markSnapshot(card.id, false);
+  }, [card.id, missing]);
+
+  return { failed, missing, setFailed, setFailures, attempt };
+}
+
+export function useCardSnapshot(card: Card, use: CardUse) {
+  const { view, engaged } = use;
+  const [forced, setForced] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [liveLoaded, setLiveLoaded] = useState(false);
-  const available = !card.srcdoc && !failed;
-  const { chosen, shown, live, mounted } = snapshotMode(available && options.allowed, forced, options);
+  const [used, setUsed] = useState(false);
+  const [layeredRev, setLayeredRev] = useState<number | null>(null);
+  const size = useSettled(`${Math.round(card.frame.w)}x${Math.round(card.frame.h)}`, RESIZE_SETTLE_MS);
+  const { failed, missing, setFailed, setFailures, attempt } = useSnapshotRetry(card, view !== undefined);
+  const drawable = !card.srcdoc;
+  const available = drawable && !failed;
+  const { chosen, shown, live } = snapshotMode(use, { forced, available, needsLayer: layeredRev === card.rev, used });
 
   useEffect(() => {
     if (!live) setLiveLoaded(false);
-  }, [live]);
+    setUsed((before) => live && (before || engaged));
+  }, [live, engaged]);
   useEffect(() => {
     setLoaded(false);
   }, [card.rev, forced]);
-  useEffect(() => {
-    setFailed(false);
-  }, [card.rev, options.view]);
 
   const image: ComponentProps<"img"> = {
-    src: cardPngUrl(card, chosen ? undefined : options.view),
+    src: cardPngUrl(card, chosen ? undefined : pictureView(use, shown, size, attempt)),
     alt: `${card.title} snapshot`,
     draggable: false,
     loading: "lazy",
-    style: { visibility: shown || !liveLoaded ? "visible" : "hidden" },
-    onLoad: () => setLoaded(true),
-    onError: () => setFailed(true),
+    style: { visibility: shown || (available && !liveLoaded) ? "visible" : "hidden" },
+    onLoad: () => {
+      setLoaded(true);
+      setFailed(false);
+    },
+    onError: () => {
+      setFailed(true);
+      setFailures((count) => count + 1);
+    },
   };
 
   return {
     available, chosen, shown, live,
-    image: mounted ? image : null,
+    image: shown || standsBy(use, drawable) ? image : null,
+    unavailable: missing && !live,
     hidesLive: shown && loaded,
     toggle: () => setForced((on) => !on),
     onLiveLoaded: () => setLiveLoaded(true),
+    onLayers: (needed: boolean) => setLayeredRev(needed ? card.rev : null),
   };
 }

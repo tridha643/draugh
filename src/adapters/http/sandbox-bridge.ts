@@ -8,6 +8,10 @@ export const TRAILING_MEASURE_MS = 350;
 
 export const WHEEL_LOCK_MS = 350;
 
+// why: Safari gives scrolling, 3D, blurred, fixed and animated content its own layer, and one inside the Board makes the whole Board a full-size layer.
+const LAYER_CHECK_DELAYS_MS = [400, 3_000];
+const MAX_LAYER_CHECKS = 3_000;
+
 const INSPECT_COLOR = "#2f3cff";
 const MAX_SELECTOR_CHARS = 240;
 const MAX_TAG_CHARS = 40;
@@ -70,6 +74,36 @@ export const BRIDGE_TEMPLATE = `(() => {
     trailing = setTimeout(settle, ${TRAILING_MEASURE_MS});
     if (!frozen) report();
     reportAnchors();
+  };
+  const LAYER_PROPS = /^(transform|translate|scale|rotate|perspective|opacity|filter|offset|backdropFilter|[wW]ebkitBackdropFilter)/;
+  const scrolls = (style, el) =>
+    (/auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth) || (/auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight);
+  const is3d = (style, el) =>
+    style.transformStyle === "preserve-3d" || (style.transform !== "none" && (style.transform.startsWith("matrix3d") || el.computedStyleMap?.().get("transform")?.is2D === false));
+  const needsLayer = (el) => {
+    if (/^(VIDEO|CANVAS|IFRAME|EMBED|OBJECT)$/.test(el.tagName)) return true;
+    const style = getComputedStyle(el);
+    const blur = style.backdropFilter || style.webkitBackdropFilter || "none";
+    return style.position === "fixed" || blur !== "none" || scrolls(style, el) || is3d(style, el)
+      || style.willChange.split(", ").some((name) => LAYER_PROPS.test(name.replace(/-(.)/g, (_, c) => c.toUpperCase())));
+  };
+  const animates = (animation) =>
+    animation.playState === "running" && animation.effect.getKeyframes().some((frame) => Object.keys(frame).some((name) => LAYER_PROPS.test(name)));
+  let unchecked = 0;
+  const anyNeedsLayer = (root) => [...root.querySelectorAll("*")].some((el) => {
+    if (unchecked-- <= 0) return true;
+    return (el.getClientRects().length > 0 && needsLayer(el)) || (el.shadowRoot && anyNeedsLayer(el.shadowRoot));
+  });
+  const reportLayers = () => {
+    unchecked = ${MAX_LAYER_CHECKS};
+    post({ type: "desk:layers", needed: document.getAnimations().some(animates) || anyNeedsLayer(document.body) });
+  };
+  let layerChecks = [];
+  const setStill = (on) => {
+    for (const timer of layerChecks) clearTimeout(timer);
+    layerChecks = on ? ${JSON.stringify(LAYER_CHECK_DELAYS_MS)}.map((delay) => setTimeout(reportLayers, delay)) : [];
+    if (on) document.documentElement.style.setProperty("overflow", "hidden", "important");
+    else document.documentElement.style.removeProperty("overflow");
   };
   const openLink = (href) => post({ type: "desk:open", href: String(href) });
   const copyToClipboard = (text) => post({ type: "desk:copy", text: String(text) });
@@ -358,6 +392,7 @@ export const BRIDGE_TEMPLATE = `(() => {
     targetOrigin = event.origin;
     if (data.type === "desk:props" && declaration && data.declaration === declaration) applyProps(data.values);
     if (data.type === "desk:asset" && data.blob) receiveAsset(data.path, data.blob);
+    if (data.type === "desk:still") setStill(Boolean(data.on));
     if (data.type === "desk:inspect") setInspect(Boolean(data.enabled));
     if (data.type === "desk:scroll" && typeof data.dy === "number" && isFinite(data.dy)) {
       if (typeof window.scrollBy === "function") window.scrollBy(0, data.dy);

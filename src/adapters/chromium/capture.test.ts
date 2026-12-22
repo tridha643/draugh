@@ -333,10 +333,10 @@ describe("adapters/chromium/capture", () => {
       undefined,
       fonts,
     );
-    const load = async (url: string) => {
+    const load = async (url: string, resourceType = "font") => {
       const outcome: unknown[] = [];
       await guards[0]?.({
-        request: () => ({ url: () => url, resourceType: () => "font" }),
+        request: () => ({ url: () => url, resourceType: () => resourceType }),
         fulfill: async ({ body, ...rest }) => void outcome.push(body.toString(), rest),
         continue: async () => void outcome.push("continue"),
         abort: async () => void outcome.push("abort"),
@@ -349,8 +349,12 @@ describe("adapters/chromium/capture", () => {
     online = true;
     expect(await load(font)).toEqual(sent);
     expect(await load(font)).toEqual(sent);
-    expect(await load("https://fonts.googleapis.com/css2?family=Inter")).toEqual(sent);
-    expect(requested).toEqual([font, font, "https://fonts.googleapis.com/css2?family=Inter"]);
+    const sheet = "https://fonts.googleapis.com/css2?family=Inter";
+    expect(await load(sheet, "stylesheet")).toEqual(sent);
+    expect(requested).toEqual([font, font, sheet]);
+    expect(await load(sheet)).toEqual(["abort"]);
+    expect(await load(font, "stylesheet")).toEqual(["abort"]);
+    expect(await load(font, "image")).toEqual(["abort"]);
     for (const url of [
       "http://fonts.gstatic.com/s/a.woff2",
       "https://fonts.gstatic.com/other",
@@ -358,25 +362,32 @@ describe("adapters/chromium/capture", () => {
       "https://evil.example/?https://fonts.gstatic.com/s/a.woff2",
     ])
       expect(await load(url)).toEqual(["abort"]);
+    expect(await load("https://evil.example/?https://fonts.googleapis.com/css2?family=Inter", "stylesheet")).toEqual([
+      "abort",
+    ]);
     expect(requested).toHaveLength(3);
   });
 
-  it("serves fonts from both Google Fonts URLs, and none when the download breaks", async () => {
+  it("serves fonts from both Google Fonts URLs, and none when the download breaks or is too big", async () => {
     const fonts = createCardFonts(async (url) => {
       if (url.endsWith("broken")) throw new Error("offline");
-      return new Response(new Uint8Array([1]));
+      if (url.endsWith("empty")) return new Response(null);
+      return new Response(new Uint8Array(url.endsWith("huge") ? 1_000_001 : url.endsWith("large") ? 1_000_000 : 1));
     });
-    const font = { body: Buffer.from([1]), contentType: "", headers: { "access-control-allow-origin": "*" } };
-    expect(await fonts("https://fonts.googleapis.com/css?family=Inter")).toEqual(font);
-    expect(await fonts("https://fonts.googleapis.com/css2?family=Inter")).toEqual(font);
-    expect(await fonts("https://fonts.gstatic.com/s/broken")).toBeUndefined();
+    const font = { body: Buffer.from([0]), contentType: "", headers: { "access-control-allow-origin": "*" } };
+    expect(await fonts("https://fonts.googleapis.com/css?family=Inter", "stylesheet")).toEqual(font);
+    expect(await fonts("https://fonts.googleapis.com/css2?family=Inter", "stylesheet")).toEqual(font);
+    expect(await fonts("https://fonts.gstatic.com/s/empty", "font")).toEqual({ ...font, body: Buffer.alloc(0) });
+    expect((await fonts("https://fonts.gstatic.com/s/large", "font"))?.body).toHaveLength(1_000_000);
+    expect(await fonts("https://fonts.gstatic.com/s/huge", "font")).toBeUndefined();
+    expect(await fonts("https://fonts.gstatic.com/s/broken", "font")).toBeUndefined();
   });
 
   it("keeps 100 fonts and starts over when another one arrives", async () => {
     const requested: string[] = [];
     const fonts = createCardFonts(async (url) => (requested.push(url), new Response("woff")));
     const load = async (count: number) => {
-      for (let i = 0; i < count; i++) await fonts(`https://fonts.gstatic.com/s/${i}.woff2`);
+      for (let i = 0; i < count; i++) await fonts(`https://fonts.gstatic.com/s/${i}.woff2`, "font");
     };
     await load(100);
     await load(100);
@@ -385,6 +396,54 @@ describe("adapters/chromium/capture", () => {
     expect(requested).toHaveLength(101);
     await load(1);
     expect(requested).toHaveLength(102);
+  });
+
+  it("downloads six fonts at a time and at most 40 for one render", async () => {
+    let active = 0;
+    let most = 0;
+    const requested: string[] = [];
+    const fonts = createCardFonts(async (url) => {
+      requested.push(url);
+      most = Math.max(most, ++active);
+      await new Promise((done) => setTimeout(done, 1));
+      active -= 1;
+      return new Response("woff");
+    });
+    let load = async (_url: string, _type: string): Promise<void> => undefined;
+    const browser: CaptureBrowser = {
+      newContext: async () => ({
+        newPage: async () => ({
+          route: async (_pattern, handler) => {
+            load = (url, type) =>
+              handler({
+                request: () => ({ url: () => url, resourceType: () => type }),
+                fulfill: async () => undefined,
+                continue: async () => undefined,
+                abort: async () => undefined,
+              });
+          },
+          setViewportSize: async () => undefined,
+          goto: async () => undefined,
+          setContent: async (html) => {
+            await Promise.all(
+              Array.from({ length: 60 }, async (_, i) => {
+                await load(`https://fonts.gstatic.com/s/${html}-${i}.png`, "image");
+                await load(`https://fonts.gstatic.com/s/${html}-${i}.woff2`, "font");
+              }),
+            );
+          },
+          screenshot: async () => bytes("shot"),
+        }),
+        clearCookies: async () => undefined,
+        close: async () => undefined,
+      }),
+      once: () => undefined,
+    };
+    const renderer = createPooledPageRenderer(browser, new Set(), undefined, fonts);
+    await renderer.render({ html: "a", width: 10, height: 10 });
+    expect([most, requested.length]).toEqual([6, 40]);
+    await renderer.render({ html: "b", width: 10, height: 10 });
+    expect(requested).toHaveLength(80);
   });
 
   it("installs the SSRF route guard on every pooled page and recycles, resizes, and cleans up contexts", async () => {

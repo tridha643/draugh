@@ -335,6 +335,11 @@ button {
   -webkit-backdrop-filter: none !important;
 }
 
+/* why: Safari gives every scrolling area its own layer. */
+.world[data-safari] :is(.x-md__code, .trace-step__detail) {
+  overflow: hidden;
+}
+
 .layer {
   position: absolute;
   left: 0;
@@ -807,6 +812,17 @@ button {
   height: 100%;
   object-fit: cover;
   object-position: top left;
+}
+
+.card-unavailable {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--soft);
+  font-size: calc(13px / max(var(--z, 1), 0.1));
+  text-align: center;
 }
 
 .x-post {

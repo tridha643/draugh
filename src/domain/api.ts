@@ -39,7 +39,7 @@ import { TEXT_FONT_FAMILIES } from "./text-fonts.ts";
 import { BoardId } from "./workspace.ts";
 import { MAX_CANVAS_FRAMES, MAX_CANVAS_SHAPES, MAX_MARK_TEXT, MAX_TITLE_CHARS } from "./limits.ts";
 import { SIDES } from "./placement.ts";
-import type { SnapshotScale } from "./snapshot-scale.ts";
+import type { SnapshotView } from "./snapshot-scale.ts";
 import type { ReadTraceQuery, SyncTraceRequest, TraceSyncView, TraceView } from "./trace.ts";
 import type { AnnotationView, AnnotationsView } from "./annotation-views.ts";
 import type {
@@ -641,7 +641,7 @@ export interface DeskApiHandlers {
   readonly snapshot: (query: BoardSnapshotQuery, caller: Caller) => Promise<BoardListView>;
   readonly getCards: (ids: ReadonlyArray<CardId>, opts: ReadCardOpts, caller: Caller) => Promise<BatchCardsView>;
   readonly getCard: (id: CardId, opts: ReadCardOpts, caller: Caller) => Promise<CardDetailView | null>;
-  readonly getCardPng: (id: CardId, scale?: SnapshotScale) => Promise<Uint8Array | null>;
+  readonly getCardPng: (id: CardId, view?: SnapshotView) => Promise<Uint8Array | null>;
   readonly putCard: (
     id: CardId,
     req: PutCardRequest,
@@ -832,7 +832,7 @@ export const API_ROUTES = [
     "GET",
     "/v1/cards/:id",
     "read",
-    "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG, or a smaller one with ?scale=1, 0.5 or 0.3",
+    "Card detail capped at 8000 chars unless ?raw=1; ?png=1 returns the 2x PNG, or a smaller one with ?scale=1, 0.5 or 0.3, in the Board's palette unless ?palette= names another",
   ),
   route(
     "PUT",

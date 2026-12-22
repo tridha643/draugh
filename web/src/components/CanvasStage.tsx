@@ -80,7 +80,7 @@ export function CanvasStage({
 
   const largeBoard = board.cards.length >= LARGE_BOARD_CARDS;
   const hydratedIds = useCardHydration(board.cards, cam, sel, diveId, interacting);
-  const snapshots = useSafariSnapshots(palette, cam, hydratedIds, engaged);
+  const snapshots = useSafariSnapshots(palette, cam);
 
   const liveSnap =
     tool === "arrow" ||
@@ -144,8 +144,7 @@ export function CanvasStage({
           : undefined}
         dimmed={dimmed}
         hydrated={hydratedIds.has(card.id)}
-        snapshot={snapshots.view}
-        asSnapshot={snapshots.replacesLive(card.id)}
+        snapshots={snapshots}
         client={client}
         onExpand={onExpandCard}
         onInspect={sel.setInspectId}
