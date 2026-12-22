@@ -1,6 +1,5 @@
 type Items = readonly { readonly id: string }[];
 
-/** The canvas after a fake server applies a `PUT /v1/board/canvas` body, like `setHumanCanvas` in src/control/canvas.ts. */
 export function savedCanvas<C extends { ink: Items; frames: Items }>(canvas: C, body: Record<string, Items & readonly string[]>): Pick<C, "ink" | "frames"> {
   const change = (items: Items, upserts: Items = [], deletes: readonly string[] = []): Items => {
     const sent = new Map(upserts.map((item) => [item.id, item]));

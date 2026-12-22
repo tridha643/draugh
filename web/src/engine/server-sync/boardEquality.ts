@@ -25,7 +25,6 @@ import type {
 } from "../../types";
 import type { Bounds, Point } from "../../../../src/domain/geo";
 
-/** Equal length and pairwise `same`, where two absent lists also match. */
 export function sameList<T>(
   left: readonly T[] | undefined,
   right: readonly T[] | undefined,
@@ -120,7 +119,6 @@ export function sameImage(left: ImageContent | undefined, right: ImageContent | 
   );
 }
 
-/** What a card shows, apart from where it sits. */
 export function sameCardMeta(left: Card, right: Card): boolean {
   return (
     left.kind === right.kind &&
@@ -336,7 +334,6 @@ function sameInkPaint(left: InkShape, right: InkShape): boolean {
   );
 }
 
-/** Every field all ink kinds share. */
 function sameInkBase(left: InkShape, right: InkShape): boolean {
   return (
     left.kind === right.kind &&

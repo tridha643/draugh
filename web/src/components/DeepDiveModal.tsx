@@ -44,7 +44,6 @@ import { useDeferredClose } from "./motion";
 
 type ViewportMode = "desktop" | "mobile";
 const FOCUSABLE = "button:not([disabled]), input[type=range], a[href], video[controls]";
-/** How far ArrowUp / ArrowDown scroll the artifact. */
 const KEY_SCROLL_PX = 80;
 const ANCHOR_TIMEOUT_MS = 400;
 
@@ -55,10 +54,6 @@ const isTextEntry = (target: EventTarget | null): boolean =>
 
 const newStrokeId = (): string => `ink-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 
-/**
- * Modal focus: moves to Close on open, Tab cycles through the dialog's own controls (never the page behind,
- * never into the artifact, which takes focus by click), and focus returns to whatever opened it on close.
- */
 function useFocusTrap(ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -86,37 +81,26 @@ interface DeepDiveModalProps {
   readonly card: Card;
   readonly ordered: readonly OrderedCard[];
   readonly openMarks?: ReadonlyMap<string, number>;
-  /** Canvas shapes anchored to DOM sections of this card; rendered live over the Deep Dive artifact. */
   readonly anchoredInk?: readonly InkShape[];
-  /** Live anchor layout reported by the borrowed canvas iframe. */
   readonly anchorLayout?: CardAnchorLayout;
   readonly palette: Palette;
   readonly client: DeskClient;
   readonly onNavigate: (cardId: string) => void;
   readonly onClose: () => void;
-  /** A red-pen stroke finished: board ink in world coordinates, to commit as one undoable step. */
   readonly onStroke: (shape: InkShape) => void;
-  /** The DOM section under a stroke resolved, upgrading its document anchor in place. */
   readonly onStrokeAnchor: (shapeId: string, cardId: string, anchor: SectionAnchor) => void;
-  /** Undo in Deep Dive: one stroke of this visit comes back off the board. */
   readonly onUndoStroke: (shapeId: string) => void;
-  /** Leaving a card: the strokes drawn on it this visit go to the agent as one red-pen mark. */
   readonly onMark: (cardId: string, shapeIds: readonly string[]) => void;
-  /** An earlier revision shown in its own iframe called `sendPrompt(text)`. */
   readonly onPrompt: (cardId: string, text: string) => void;
-  /** One-line outcome of a share, export, or revert. */
   readonly onNotify: (text: string) => void;
-  /** A revert landed; our own write is not echoed over SSE, so the board must refetch. */
   readonly onReverted: () => void;
 }
 
-/** Full-stage X reader: byline, full text, media, quote, and the whole X Article as formatted Markdown. */
 function XStage({ card }: { readonly card: Card }): ReactElement {
   const post = useXPost(card);
   return <div className="dive-x">{post ? <XReader post={post} full /> : <p className="x-pending">{post === null ? "Couldn’t load this post." : `Loading ${card.title}…`}</p>}</div>;
 }
 
-/** Full-stage image: the picture at its own size inside the stage, its caption, and a way to the full asset. */
 function ImageStage({
   card,
   image,
@@ -165,7 +149,6 @@ function ImageStage({
   );
 }
 
-/** Latest revision borrows the board's live iframe (state intact); older revisions or no moveBefore get their own. */
 function Stage({
   card,
   palette,
@@ -185,7 +168,6 @@ function Stage({
   onOwnAnchorLayout: (layout: CardAnchorLayout) => void;
   onBorrowedChange: (borrowed: boolean) => void;
   onPrompt: (text: string) => void;
-  /** Asks this Stage's own iframe which DOM section sits under a point; unset while the board's live iframe is borrowed. */
   resolverRef: MutableRefObject<AnchorResolver | null>;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -227,7 +209,6 @@ function Stage({
     };
   }, [resolverRef]);
 
-  // Check synchronously before mount so borrowing a live iframe never mounts and aborts a throwaway fallback iframe.
   const borrowed = latest && (outcome?.key === stageKey ? outcome.borrowed : canBorrowLiveFrame(card.id));
 
   useLayoutEffect(() => {
@@ -306,7 +287,6 @@ type DiveKind = "x-post" | "image" | "frame";
 const diveKindOf = (card: Card): DiveKind => (card.kind === "x-post" ? "x-post" : card.kind === "image" ? "image" : "frame");
 const URL_NOUN = { "x-post": "post", image: "image", frame: "artifact" } as const satisfies Record<DiveKind, string>;
 
-/** What Share hands out: the post on X, an openable image's own URL, else the artifact's sandbox URL at the shown revision. */
 function shareUrlOf(card: Card, kind: DiveKind, image: ImageContent | undefined, palette: Palette, revSha: string | undefined): string {
   const xUrl = kind === "x-post" ? (card.x?.url ?? `https://x.com/i/status/${card.id.replace(/^x-/, "")}`) : undefined;
   const imageUrl = kind === "image" && image && isOpenableImage(image.url) ? image.url : undefined;
@@ -315,13 +295,11 @@ function shareUrlOf(card: Card, kind: DiveKind, image: ImageContent | undefined,
 
 type ImageLayout = { readonly from: Bounds; readonly to: Bounds };
 
-/** The picture as painted in Deep Dive (px inside the artifact) and on the board card (world units). */
 function useImageLayout(card: Card, isImage: boolean, imgRef: RefObject<HTMLImageElement | null>) {
   const [imageLayout, setImageLayout] = useState<ImageLayout | null>(null);
   const measureImage = useCallback((): ImageLayout | null => {
     const img = imgRef.current;
     const to = img && img.naturalWidth > 0 ? cardImageWorldBox(card) : null;
-    // Offsets, not client rects: they ignore the panel's opening scale, so a picture that loads mid-animation still measures true.
     const next = img && to ? { from: containBox({ x: img.offsetLeft, y: img.offsetTop, w: img.offsetWidth, h: img.offsetHeight }, { w: img.naturalWidth, h: img.naturalHeight }), to } : null;
     setImageLayout(next);
     return next;
@@ -337,7 +315,6 @@ function useImageLayout(card: Card, isImage: boolean, imgRef: RefObject<HTMLImag
   return { imageLayout, measureImage };
 }
 
-/** Canvas ink anchored to this card: what the live document watches, and where each shape lands in Deep Dive. */
 function useAnchoredInk({
   anchoredInk,
   card,
@@ -354,7 +331,6 @@ function useAnchoredInk({
   readonly ownAnchorLayout: CardAnchorLayout | undefined;
 }) {
   const watchedAnchors = useMemo(() => (anchoredInk ? watchListsByCard(anchoredInk).get(card.id) ?? [] : []), [anchoredInk, card.id]);
-  // Until the borrowed document reports its first layout, its scroll offset alone keeps fresh strokes where they were drawn.
   const activeAnchorLayout = borrowedStage ? (anchorLayout ?? { scrollTop: currentCardScrollTop(card.id), rects: {} }) : ownAnchorLayout;
   const resolvedDiveInk = useMemo(() => {
     if (!anchoredInk || anchoredInk.length === 0) return [];
@@ -371,7 +347,6 @@ function useAnchoredInk({
 }
 type AnchoredInk = ReturnType<typeof useAnchoredInk>;
 
-/** A pointer down outside the card switcher closes its menu. */
 function useSwitcherDismiss(pickerOpen: boolean, switcherRef: RefObject<HTMLDivElement | null>, setPickerOpen: (open: boolean) => void): void {
   useEffect(() => {
     if (!pickerOpen) return;
@@ -394,7 +369,6 @@ interface DiveActions {
   readonly nav: CardNeighborhood;
 }
 
-/** Back, scroll, or a step to a neighboring card; Undo and Escape are handled before this. */
 function runDiveAction(a: DiveActions, action: Exclude<DiveKeyAction, "undo">): void {
   const step = { prev: a.nav.prev, next: a.nav.next, parent: a.nav.parent, child: a.nav.children[0] ?? null };
   if (action === "back") a.goBack();
@@ -405,7 +379,6 @@ function runDiveAction(a: DiveActions, action: Exclude<DiveKeyAction, "undo">): 
   }
 }
 
-/** Deep Dive's keys: Escape, card steps, back, undo and scrolling; plus Escape forwarded from inside the artifact. */
 function useDiveKeys(actions: DiveActions, rootRef: RefObject<HTMLDivElement | null>, card: Card): void {
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
@@ -420,7 +393,6 @@ function useDiveKeys(actions: DiveActions, rootRef: RefObject<HTMLDivElement | n
         else a.close();
         return;
       }
-      // A text field or the open card menu owns its own arrows and brackets.
       const action = diveKeyAction(e, isTextEntry(e.target) || a.pickerOpen);
       if (action === null) return;
       if (action === "undo") {
@@ -430,7 +402,6 @@ function useDiveKeys(actions: DiveActions, rootRef: RefObject<HTMLDivElement | n
       e.preventDefault();
       runDiveAction(a, action);
     };
-    // Escape pressed inside the artifact never reaches this window; its bridge forwards it as `desk:escape`.
     const onMessage = (e: MessageEvent): void => {
       const frames = [...(rootRef.current?.querySelectorAll("iframe") ?? [])];
       if (findTrustedSourceFrame(e, frames, diveExpectedOriginRef.current) !== null && parseBridgeMessage(e.data)?.kind === "escape") {
@@ -446,7 +417,6 @@ function useDiveKeys(actions: DiveActions, rootRef: RefObject<HTMLDivElement | n
   }, []);
 }
 
-/** Previous / title (opens the card menu) / next when the board has several cards, else the plain title. */
 function DiveTitle({
   card,
   ordered,
@@ -496,7 +466,6 @@ function DiveTitle({
   );
 }
 
-/** Viewport switch (live artifacts), the red pen and its undo, Share, and Close. */
 function DiveTools({
   kind,
   viewport,
@@ -511,7 +480,6 @@ function DiveTools({
   readonly kind: DiveKind;
   readonly viewport: ViewportMode;
   readonly setViewport: (mode: ViewportMode) => void;
-  /** Null when this viewer cannot draw on this card. */
   readonly pen: PenState | null;
   readonly card: Card;
   readonly client: DeskClient;
@@ -538,7 +506,6 @@ function DiveTools({
   );
 }
 
-/** Board ink pinned to the artifact's DOM sections, and ink drawn on the picture mapped back into Deep Dive. */
 function AnchoredInkLayers({ ink, imageLayout }: { readonly ink: AnchoredInk; readonly imageLayout: ImageLayout | null }): ReactElement {
   const { resolvedDiveInk, imageInk } = ink;
   return (
@@ -563,7 +530,6 @@ function AnchoredInkLayers({ ink, imageLayout }: { readonly ink: AnchoredInk; re
   );
 }
 
-/** The card itself (X reader, picture, or live artifact) under its comparison, anchored ink, and red pen. */
 function DiveArtifact({
   artifactRef,
   kind,
@@ -616,7 +582,6 @@ function DiveArtifact({
   );
 }
 
-/** Pure human Artifact Deep Dive: one 44px header (switcher, revisions, tools) over the live artifact and a red pen. */
 export const DeepDiveModal = memo(function DeepDiveModal({
   card,
   ordered,
@@ -662,7 +627,6 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   const { imageLayout, measureImage } = useImageLayout(card, isImage, imgRef);
   const ink = useAnchoredInk({ anchoredInk, card, isImage, borrowedStage, anchorLayout, ownAnchorLayout });
 
-  /** One stroke off the pen: board ink right away, then pinned to the DOM section under it once the document answers. */
   const addStroke = (points: InkPoint[]): void => {
     const id = newStrokeId();
     const seed = Math.floor(Math.random() * 2 ** 31);
@@ -674,7 +638,6 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     strokes.add(id);
     if (shape.sectionAnchor) pinStroke(shape, id);
   };
-  /** Asks the document which DOM section sits under a fresh stroke, and re-anchors the stroke there once it answers. */
   const pinStroke = (shape: InkShape, id: string): void => {
     const host = artifactRef.current;
     const sample = anchorSamplePoint(shape, { ...card.frame, w: host?.clientWidth || card.frame.w, h: host?.clientHeight || card.frame.h });
@@ -710,7 +673,6 @@ export const DeepDiveModal = memo(function DeepDiveModal({
   const [leaving, deferClose] = useDeferredClose();
   const close = (): void => deferClose(onClose);
 
-  /** Scrolls the artifact: a live document scrolls itself over the bridge, the X reader and images scroll the stage. */
   const scrollArtifact = (dy: number): void => {
     if (!isFrame) return stageRef.current?.scrollBy({ top: dy });
     for (const frame of stageRef.current?.querySelectorAll("iframe") ?? []) {
@@ -730,7 +692,6 @@ export const DeepDiveModal = memo(function DeepDiveModal({
     });
   };
 
-  /** Forward wheel events that hit the stage margins (mobile viewport) or red-pen overlay into the iframe. */
   const onStageWheel = (e: ReactWheelEvent<HTMLDivElement>): void => {
     if (!isFrame || e.deltaY === 0) return;
     const pageH = stageRef.current?.clientHeight || window.innerHeight;

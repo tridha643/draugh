@@ -2,7 +2,6 @@ import { inkShapeBounds } from "./riggingGeometry";
 import type { Card, Edge, InkShape, Mark } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 
-/** How long a card shimmers after an agent writes, creates, or reverts it over SSE. */
 export const AGENT_WRITE_GLOW_MS = 3200;
 
 export type AgentCardState = "working" | "updated";
@@ -10,7 +9,6 @@ export type AgentCardState = "working" | "updated";
 const overlaps = (a: Bounds, b: Bounds): boolean =>
   a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
 
-/** Card ids a shape points to or sits on: explicit `cardId`, bound arrow endpoints, or overlapping card frames. */
 function shapeCardIds(shape: InkShape, cards: readonly Card[], byShape: ReadonlyMap<string, InkShape>): string[] {
   const ids = new Set<string>();
   if (shape.cardId) ids.add(shape.cardId);
@@ -67,10 +65,6 @@ function workingCardIds(
   return out;
 }
 
-/**
- * Per-card live agent status: `"working"` while a mark on (or pointing to) the card is acked `"working"`
- * or an X post is hydrating; `"updated"` during the post-write shimmer window after an agent SSE write.
- */
 export function agentCardStates(
   cards: readonly Card[],
   marks: readonly Mark[],

@@ -12,7 +12,6 @@ interface Popover {
   readonly close: () => void;
 }
 
-/** Open state for a small menu that closes on Escape or a press outside `ref`. */
 function usePopover(): Popover {
   const ref = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
@@ -23,7 +22,6 @@ function usePopover(): Popover {
     };
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== "Escape") return;
-      // Escape closes the menu alone, not the Deep Dive or the card selection behind it.
       e.stopPropagation();
       setOpen(false);
     };
@@ -49,16 +47,12 @@ function MenuItem({ icon, onPick, children }: { readonly icon: IconName; readonl
 interface ShareMenuProps {
   readonly card: Card;
   readonly client: DeskClient;
-  /** What "Copy URL" and "Open in new tab" act on, read at click time: the live render, or an X post's link. */
   readonly getShareUrl: () => string;
   readonly urlNoun?: "artifact" | "post" | "image";
-  /** X posts and local-only cards have no 2× PNG render. */
   readonly png: boolean;
-  /** One-line outcome ("Copied as Markdown") for the host's toast. */
   readonly onNotify: (text: string) => void;
 }
 
-/** Share / export: Markdown and URL to the clipboard, the live render in a new tab, and the 2× PNG. */
 export const ShareMenu = memo(function ShareMenu({ card, client, getShareUrl, urlNoun = "artifact", png, onNotify }: ShareMenuProps): ReactElement {
   const { ref, open, toggle, close } = usePopover();
   const copy = (text: string | Promise<string>, what: string): void => {
@@ -79,7 +73,6 @@ export const ShareMenu = memo(function ShareMenu({ card, client, getShareUrl, ur
               Copy link to latest
             </MenuItem>
           )}
-          {/* The fetch starts inside the click so Safari still honors the clipboard write when it resolves. */}
           <MenuItem icon="copy" onPick={() => copy(client.cardMarkdown(card), "as Markdown")}>
             Copy as Markdown
           </MenuItem>
@@ -116,12 +109,10 @@ function revisionWhen(at: string | undefined): string {
 interface RevisionMenuProps {
   readonly card: Card;
   readonly client: DeskClient;
-  /** SHA of the earlier revision the card is showing, or null for the latest. */
   readonly previewSha: string | null;
   readonly onPreview: (revision: Revision | null) => void;
 }
 
-/** `v3 ▾` on a card with history: lists `vN … v1` and previews the picked one in place. */
 export const RevisionMenu = memo(function RevisionMenu({ card, client, previewSha, onPreview }: RevisionMenuProps): ReactElement {
   const { ref, open, toggle, close } = usePopover();
   const [revs, setRevs] = useState<readonly Revision[]>([]);

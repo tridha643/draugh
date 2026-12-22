@@ -9,7 +9,6 @@ function invalid(): never {
   throw Error("Invalid tldraw selection");
 }
 
-/** lz-string's base64 format. Check growth during decoding, before joining the output. */
 function unpack(input: string): string {
   let cursor = 0, word = 0, mask = 0;
   function read(width: number) {
@@ -82,7 +81,6 @@ export function clipboardRecords(text: string): Loose[] {
     bindings.length > 2 * MAX_CANVAS_SHAPES) throw Error("Invalid or oversized tldraw selection");
   if (!shapes.every(isObj) || !bindings.every(isObj)) invalid();
 
-  // A copied root can still point to a page or group outside the selection.
   const ids = new Set(shapes.map((shape) => shape.id));
   const page = { id: "page:clipboard", typeName: "page" };
   if (ids.has(page.id)) invalid();

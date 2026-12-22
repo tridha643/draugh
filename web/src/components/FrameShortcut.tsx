@@ -52,9 +52,7 @@ export function FrameShortcut({ boardId, frames, targetRef }: FrameShortcutProps
           try {
             if (next) localStorage.setItem(key, next);
             else localStorage.removeItem(key);
-          } catch {
-            // The pin still works for this session when storage is unavailable.
-          }
+          } catch {}
         }}
       >
         <option value="">{pinned ? "Unpin frame" : "Pin frame"}</option>

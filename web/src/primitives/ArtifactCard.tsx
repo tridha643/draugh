@@ -20,29 +20,22 @@ import type { Point } from "../../../src/domain/geo";
 import { RevisionMenu, ShareMenu } from "../components/CardMenus";
 import { IconButton } from "../components/icons";
 
-/**
- * Live iframes are created imperatively (React never re-parents them), so zooming, restacking and
- * LOD toggles never reload an artifact. Pointer events stay off (CSS) unless the card is engaged,
- * so drags and pen strokes are never swallowed by an iframe. The Deep Dive borrows the same element via Node.moveBefore.
- */
+// why: an iframe reloads when it is re-parented, so React never owns these and only `moveBefore` may move them.
 const liveFrames = new Map<string, HTMLIFrameElement>();
 const frameMessages = new Map<MessageEventSource, (event: MessageEvent) => void>();
 function dispatchFrameMessage(event: MessageEvent) {
   if (event.source) frameMessages.get(event.source)?.(event);
 }
 
-/** Last measured height of each card, under `heightKey`, since two Boards can hold the same card id. */
 export const contentHeights = new Map<string, number>();
 export const heightKey = (boardId: string, cardId: string): string => `${boardId}/${cardId}`;
 const scrollStates = new Map<string, { top: number; max: number }>();
 const anchorRectsByCard = new Map<string, Readonly<Record<string, AnchorRect | null>>>();
 const watchedAnchorsByCard = new Map<string, readonly WatchedAnchor[]>();
 const pendingAnchorResolvers = new Map<string, (res: ResolvedAnchor | null) => void>();
-/** Cards whose live iframe shows an earlier revision; the Deep Dive must not borrow those as "latest". */
 const previewingCards = new Set<string>();
 const drafts = new Map<string, { rev: number; declaration: string; values: PropValues }>();
 
-/** A separate latest-revision Deep Dive iframe gets the on-canvas preview too. */
 export function restorePropsPreview(card: Card, frame: HTMLIFrameElement | null) {
   const draft = drafts.get(card.id);
   if (draft?.rev === card.rev) frame?.contentWindow?.postMessage({ type: "desk:props", ...draft }, "*");
@@ -51,15 +44,12 @@ let nextAnchorReqId = 1;
 
 let currentPalette: Palette = "night";
 
-/** Current vertical scroll offset of a live card iframe in CSS px (0 when unseen). */
 export function currentCardScrollTop(cardId: string): number {
   return scrollStates.get(cardId)?.top ?? 0;
 }
 
-/** A live card iframe's last reported scroll offset and range in CSS px, or undefined before it reports. */
 export const cardScrollState = (cardId: string): { readonly top: number; readonly max: number } | undefined => scrollStates.get(cardId);
 
-/** Asks a live card's sandbox iframe which semantic DOM element sits under card-local `(point.x, point.y)`. */
 export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400): Promise<ResolvedAnchor | null> {
   const frame = liveFrames.get(cardId);
   const win = frame?.contentWindow;
@@ -78,7 +68,6 @@ export function resolveCardAnchor(cardId: string, point: Point, timeoutMs = 400)
   });
 }
 
-/** Answers the `resolveCardAnchor` call waiting on this request, once; unknown or settled ids are ignored. */
 function settleAnchorRequest(msg: ResolvedAnchor): void {
   const done = pendingAnchorResolvers.get(msg.requestId);
   if (done) {
@@ -87,14 +76,12 @@ function settleAnchorRequest(msg: ResolvedAnchor): void {
   }
 }
 
-/** Registers the DOM section selectors a live card iframe should track on scroll, resize, and reload. */
 export function watchCardAnchors(cardId: string, anchors: readonly WatchedAnchor[]): void {
   if (anchors.length === 0) watchedAnchorsByCard.delete(cardId);
   else watchedAnchorsByCard.set(cardId, anchors);
   liveFrames.get(cardId)?.contentWindow?.postMessage({ type: "desk:watch-anchors", anchors }, "*");
 }
 
-/** Scrolls an overflowing artifact card's iframe vertically by `dy` CSS px, clamping cleanly inside `[0, max]`. */
 export function scrollCard(cardId: string, dy: number): void {
   const frame = liveFrames.get(cardId);
   const state = scrollStates.get(cardId);
@@ -110,13 +97,11 @@ export function postPalette(palette: Palette): void {
   for (const frame of liveFrames.values()) frame.contentWindow?.postMessage({ type: "desk:palette", palette }, "*");
 }
 
-/** Whether `borrowLiveFrame(cardId, host)` can borrow the card's live iframe synchronously right now. */
 export function canBorrowLiveFrame(cardId: string): boolean {
   const frame = liveFrames.get(cardId);
   return Boolean(frame && frame.parentElement && supportsMoveBefore() && !previewingCards.has(cardId));
 }
 
-/** Move a card's live iframe into `host` without reloading it. Returns a restore fn, or null when unsupported. */
 export function borrowLiveFrame(cardId: string, host: HTMLElement): (() => void) | null {
   const frame = liveFrames.get(cardId);
   const home = frame?.parentElement;
@@ -137,7 +122,6 @@ function frameSource(card: Card, palette: Palette, previewSha: string | null): {
   return card.srcdoc ? { srcdoc: withPalette(card.srcdoc, palette) } : { src: sandboxUrl(card, palette, previewSha ?? undefined) };
 }
 
-/** Strips ephemeral `?rt=` render-token expiry so board refreshes with unchanged content never reload iframes. */
 function stableCardUrlKey(url: string | undefined): string {
   if (!url) return "";
   const parsed = URL.parse(url, "http://desk.invalid");
@@ -153,13 +137,10 @@ interface FrameHandlers {
   readonly onAnchorRects: (scrollTop: number, rects: Readonly<Record<string, AnchorRect | null>>) => void;
   readonly onPicked: (picked: PickedElement, switching: boolean) => void;
   readonly onInspectCancel: () => void;
-  /** Escape pressed inside the live document. */
   readonly onEscape: () => void;
-  /** `sendPrompt(text)` called by the card's script. */
   readonly onPrompt: (text: string) => void;
 }
 
-/** Hands a trusted message from a live card frame to its handler; kinds the card does not own go to `runBridgeMessage`. */
 function routeFrameMessage(msg: BridgeMessage, frame: HTMLIFrameElement, handlers: FrameHandlers, switching: boolean): void {
   switch (msg.kind) {
     case "scroll-state":
@@ -203,25 +184,19 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     if (!host) return;
     const frame = document.createElement("iframe");
     frame.setAttribute("sandbox", "allow-scripts");
-    // Delegated to nested players (web embed cards); the sandbox keeps the card itself opaque-origin.
     frame.setAttribute("allow", "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write");
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.title = card.title;
     frame.className = "artifact-frame";
-    // Cold load: the frame stays invisible over the card's palette surface until its document has painted, then
-    // fades in, so no palette ever flashes a blank or mismatched canvas. Revision reloads keep the old paint showing.
     frame.dataset.loading = "";
     const reveal = (): void => frame.removeAttribute("data-loading");
-    // A palette switch or watched-anchor list posted while the frame was loading is lost; re-send on every load.
     frame.addEventListener("load", () => {
-      // Appending the frame loads `about:blank` before the source effect runs; only the card's own document counts.
       if (frameRef.current !== frame) return;
       switching.current = false;
       reveal();
       const top = restoreTop.current;
       restoreTop.current = 0;
       if (top > 0) {
-        // A new document starts at zero. The bridge reports the actual offset if the new page is shorter.
         const max = scrollStates.get(card.id)?.max ?? 0;
         handlersRef.current.onScrollState(Math.min(top, max), max);
         frame.contentWindow?.postMessage({ type: "desk:scroll", dy: top }, "*");
@@ -250,18 +225,15 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     if (frameRef.current) frameRef.current.title = card.title;
   }, [card.title, hydrated]);
 
-  // Only content revisions (or a revision preview) reload; palette changes are pushed over postMessage instead.
   const latestCardRef = useRef(card);
   latestCardRef.current = card;
   const stableUrlKey = stableCardUrlKey(card.url);
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    // A pick queued by the outgoing document cannot be attributed to the incoming revision.
     switching.current = frame.hasAttribute("src") || frame.hasAttribute("srcdoc");
     const previous = liveRev.current;
     liveRev.current = previewSha === null ? card.rev : null;
-    // Keep the original offset across overlapping writes, even if a loading document reports zero.
     if (previous !== null && liveRev.current !== null && previous !== card.rev) {
       restoreTop.current ||= currentCardScrollTop(card.id);
     } else {
@@ -277,7 +249,6 @@ function useLiveFrame(card: Card, previewSha: string | null, hydrated: boolean, 
     else if (source.src) frame.src = source.src;
   }, [card.id, card.rev, stableUrlKey, card.srcdoc, previewSha, hydrated]);
 
-  // Bind after setting src/srcdoc so the handler belongs to the active document's window.
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
@@ -306,33 +277,24 @@ interface ArtifactCardProps {
   readonly selected: boolean;
   readonly propsRoom?: number;
   readonly engaged: boolean;
-  /** The live iframe takes pointer input and answers clicks with `desk:element-picked`. */
   readonly inspecting: boolean;
   readonly client: DeskClient;
   readonly onExpand: (id: string) => void;
   readonly onInspect: (id: string | null) => void;
   readonly onPicked: (id: string, picked: PickedElement) => void;
   readonly onFork: (id: string) => void;
-  /** Escape came from inside the card's iframe, where the board's own key handler never hears it. */
   readonly onEscape: (id: string) => void;
-  /** The card's script called `sendPrompt(text)`; untrusted until the human confirms it. */
   readonly onPrompt: (id: string, text: string) => void;
-  /** One-line outcome of a share or export action. */
   readonly onNotify: (text: string) => void;
   readonly onApplied: () => void;
-  /** The live document's content height (`desk:height`), re-sent whenever the card's frame changes. */
   readonly onContentHeight: (id: string, h: number) => void;
-  /** Live scroll position and watched DOM section rects for section-anchored ink. */
   readonly onAnchorLayout?: (id: string, layout: CardAnchorLayout) => void;
-  /** Softly dim non-matching cards during `/` search or branch focus. */
   readonly dimmed?: "branch" | "search";
-  /** Large boards (20+ cards) defer far-offscreen iframe creation until the card nears the viewport. */
   readonly hydrated?: boolean;
 }
 
 export const LOD_ZOOM = 0.3;
 
-/** Bare floating mono label + sandboxed live artifact; hover reveals Live↔PNG, share, and Deep Dive tools. */
 export const ArtifactCard = memo(function ArtifactCard({
   card,
   rank,
@@ -360,7 +322,6 @@ export const ArtifactCard = memo(function ArtifactCard({
   const [pngLoaded, setPngLoaded] = useState(false);
   const [measuredH, setMeasuredH] = useState<number | undefined>(() => contentHeights.get(key));
   const [atBottom, setAtBottom] = useState(false);
-  // Keyed by `rev`, so a new revision arriving mid-preview shows the latest again without an effect.
   const [preview, setPreview] = useState<{ rev: number; revision: Revision } | null>(null);
   const past = preview?.rev === card.rev ? preview.revision : null;
   const previewSha = past?.sha ?? null;
@@ -373,7 +334,6 @@ export const ArtifactCard = memo(function ArtifactCard({
     },
     onHeight: (h) => {
       setMeasuredH(h);
-      // Neither revision previews nor local props should resize the shared Frame.
       if (previewSha !== null || drafts.get(card.id)?.rev === card.rev) return;
       contentHeights.set(key, h);
       onContentHeight(card.id, h);
@@ -410,7 +370,6 @@ export const ArtifactCard = memo(function ArtifactCard({
   }, [card.id, frameRef, props]);
   const panelHost = propsRoom !== undefined && props ? hostRef.current?.closest(".app") : null;
   const hasPng = !card.srcdoc && !pngFailed;
-  // Keep the live renderer active at every zoom level; PNG mode is explicit opt-in and waits until loaded.
   const showPng = hasPng && !inspecting && forcePng && previewSha === null;
   const hideLive = showPng && pngLoaded;
   const canInspect = card.kind === "html";
@@ -424,7 +383,6 @@ export const ArtifactCard = memo(function ArtifactCard({
     frameRef.current?.contentWindow?.postMessage({ type: "desk:inspect", enabled: inspecting }, "*");
   }, [frameRef, inspecting]);
 
-  // Keep the card's scrollable range in sync whenever its frame height or measured content height changes.
   useEffect(() => {
     const max = measuredH === undefined ? 0 : Math.max(0, Math.ceil(measuredH - h));
     const prev = scrollStates.get(card.id);
@@ -433,8 +391,7 @@ export const ArtifactCard = memo(function ArtifactCard({
     setAtBottom(max <= 0 || top >= max - 2);
   }, [card.id, h, measuredH]);
 
-  // The bridge only reports height changes, so a frame that moved for another reason (a server merge, a
-  // resize gesture ending, a switch back to `auto`) re-checks against the last measured height.
+  // why: the bridge reports only height changes, so a frame that something else resized needs the last height again.
   useEffect(() => {
     const last = contentHeights.get(key);
     if (last !== undefined) onContentHeight(card.id, last);

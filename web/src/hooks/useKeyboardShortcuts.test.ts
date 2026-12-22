@@ -326,7 +326,6 @@ describe("keydown routing", () => {
     readonly target?: "textarea";
   }
 
-  /** Every callback the hook may reach, logged by name with its argument. */
   function route(key: string, init: KeyboardEventInit = {}, setup: Setup = {}): string {
     const calls: string[] = [];
     const rec = (name: string, result?: unknown) => (arg?: unknown) => {

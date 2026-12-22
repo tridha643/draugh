@@ -444,7 +444,6 @@ interface ActiveToolbarInput {
   readonly targets: TargetLookup;
 }
 
-/** The one floating toolbar for the current selection, by priority: rig, one note, several notes, edge, frame. */
 export function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | null {
   const { board, selection: sel } = input;
   const editingMark: Mark | undefined =
@@ -458,7 +457,6 @@ export function buildActiveToolbar(input: ActiveToolbarInput): ReactElement | nu
   );
 }
 
-/** Nothing but sticky notes is selected (no cards, no ink). */
 const onlyNotesSelected = (sel: SelectionController): boolean =>
   sel.selection.size === 0 && sel.inkSelection.size === 0;
 
@@ -497,10 +495,6 @@ function rigToolbar(input: ActiveToolbarInput): ReactElement | null {
   );
 }
 
-/**
- * The open note a one-note toolbar targets: the note being edited, else a lone selected note under the select tool.
- * Resolve and Delete act on the selection, so they show only when the edited note is also the selected one.
- */
 function pickNote(input: ActiveToolbarInput, editingMark: Mark | undefined): { readonly note: Mark; readonly at: Point; readonly actions: boolean } | null {
   const { board, tool, selection: sel, targets } = input;
   const loneNote = loneNoteKey(sel);

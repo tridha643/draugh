@@ -1,4 +1,3 @@
-/** Decodes an X post card's content from untrusted wire JSON. */
 import type { XMedia, XPost, XSnapshot } from "../../types";
 import { isSafeMediaUrl } from "../bridge";
 import { isObj, type Loose } from "../loose";
@@ -12,7 +11,6 @@ function isHttpsUrl(value: unknown): value is string {
   return typeof value === "string" && /^https:\/\//.test(value);
 }
 
-/** First lines of an X Article as plain text: Markdown markers and link targets dropped. */
 function articleExcerpt(markdown: string): string {
   return markdown
     .replace(/^#{1,6}\s+|^[-*>]\s+|^\d+[.)]\s+/gm, "")
@@ -23,7 +21,6 @@ function articleExcerpt(markdown: string): string {
     .slice(0, 240);
 }
 
-/** `snapshotUrl` must be a same-origin `/a/` asset so a hostile card cannot point the board at another origin. */
 function toXSnapshot(value: Loose): XSnapshot | undefined {
   const url = optionalString(value.snapshotUrl);
   const width = readNumber(value.snapshotWidth, 0);
@@ -32,7 +29,6 @@ function toXSnapshot(value: Loose): XSnapshot | undefined {
   return { url, width, height };
 }
 
-/** Typed media: only https URLs, so a hostile card can never point a `<video>` at a script or data URL. */
 function toXMedia(value: unknown): XMedia[] {
   if (!isObj(value) || !isHttpsUrl(value.url)) return [];
   if (value.type === "video") {
@@ -42,7 +38,6 @@ function toXMedia(value: unknown): XMedia[] {
   return value.type === "photo" ? [{ type: "photo", url: value.url }] : [];
 }
 
-/** A post that only carries its X Article reads better without the bare `x.com/i/article/<id>` link. */
 function withoutArticleLink(text: string): string {
   return text.replace(/\s*https?:\/\/(?:x|twitter)\.com\/i\/article\/\d+\s*/g, " ").trim();
 }
@@ -55,7 +50,6 @@ function toXAuthor(value: Loose): XPost["author"] {
   return { name, handle, avatarUrl: avatar !== undefined && isSafeMediaUrl(avatar) ? avatar : undefined };
 }
 
-/** The quoted post, sent nested as `quote` or flat as `quoteText`; undefined without text. */
 function toXQuote(value: Loose): XPost["quote"] {
   const quote = isObj(value.quote) ? value.quote : null;
   const text = quote ? readString(quote.text, "") : optionalString(value.quoteText);
@@ -70,7 +64,6 @@ function toXQuote(value: Loose): XPost["quote"] {
   };
 }
 
-/** The X Article, sent nested as `article` or flat as `articleTitle` / `articleMarkdown`; undefined without a title. */
 function toXArticle(value: Loose): XPost["article"] {
   const article = isObj(value.article) ? value.article : null;
   const title = article ? readString(article.title, "") : optionalString(value.articleTitle);

@@ -95,7 +95,6 @@ describe("frontend render isolation invariants", () => {
     flushSync(() => root?.render(createElement(Harness)));
     await vi.waitFor(() => expect(stateRef?.loaded).toBe(true));
 
-    // Reset counts after initial load, then bump only c-0 on server and refresh.
     cardRenders.clear();
     markRenders.clear();
     rev = 2;
@@ -209,7 +208,6 @@ describe("frontend render isolation invariants", () => {
     );
     gbrSpy.mockClear();
 
-    // Re-render parent with freshly allocated equivalent anchor + viewport objects: 0 forced layout reads.
     flushSync(() =>
       root?.render(
         createElement(SelectionToolbar, {
@@ -239,7 +237,6 @@ describe("frontend render isolation invariants", () => {
       { id: "e-none", from: "c2", to: "c1", style: "none", routing: "curved" },
     ];
 
-    // happy-dom lacks SVGPathElement.getTotalLength by default; stub a deterministic length to count measurements.
     let lengthCalls = 0;
     const origGetTotalLength = SVGPathElement.prototype.getTotalLength;
     Object.defineProperty(SVGPathElement.prototype, "getTotalLength", {
@@ -254,7 +251,6 @@ describe("frontend render isolation invariants", () => {
     root = createRoot(host);
     try {
       flushSync(() => root?.render(createElement(LineageLayer, { cards, edges, z: 1 })));
-      // Only dashed and dotted edges measure SVG path length on initial render.
       expect(lengthCalls).toBe(2);
 
       const initialShafts = new Map(
@@ -264,7 +260,6 @@ describe("frontend render isolation invariants", () => {
         ]),
       );
 
-      // Zoom settle across several zoom levels: 0 path-length re-measurements, identical shafts, accurate heads & dashes.
       for (const z of [0.5, 2, 0.35, 1.5]) {
         const beforeRender = lengthCalls;
         flushSync(() => root?.render(createElement(LineageLayer, { cards, edges, z })));

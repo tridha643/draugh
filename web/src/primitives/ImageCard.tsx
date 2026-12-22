@@ -7,7 +7,6 @@ import { containBox } from "../engine/diveInk";
 import type { Card, ImageContent } from "../types";
 import type { Bounds } from "../../../src/domain/geo";
 
-/** An image card's `{ url, alt, caption? }`: inline when the board carries it, else hydrated from /v1/cards/:id. */
 export function useImageContent(card: Card): ImageContent | undefined {
   const [loaded, setLoaded] = useState<{ readonly key: string; readonly image: ImageContent | undefined } | null>(null);
   const key = `${card.id}:${card.rev}`;
@@ -27,13 +26,8 @@ export function useImageContent(card: Card): ImageContent | undefined {
   return card.image ?? (loaded?.key === key ? loaded.image : undefined);
 }
 
-/** True when `url` is a safe `http(s)` or Draugh `/a/` asset URL. */
 export const isOpenableImage = (url: string): boolean => isSafeMediaUrl(url);
 
-/**
- * World box of the picture a card paints right now (its `object-fit: contain` area), read from the live card so the
- * chrome and caption heights never have to be guessed; `null` while the card or its image is not on screen.
- */
 export function cardImageWorldBox(card: Pick<Card, "id" | "frame">): Bounds | null {
   const el = document.querySelector<HTMLElement>(`.card[data-card-id="${CSS.escape(card.id)}"]`);
   const img = el?.querySelector<HTMLImageElement>(".image-card__img");
@@ -52,11 +46,6 @@ interface ImageCardProps {
   readonly dimmed?: "branch" | "search";
 }
 
-/**
- * Image card: `object-fit: contain` on the 3px card body with an optional caption row underneath; content
- * `{ url, alt, caption? }` hydrates from /v1/cards/:id when not inline. A missing or evicted asset shows a
- * fallback notice instead of a blank frame, and the chrome opens the full asset in a new tab.
- */
 export const ImageCard = memo(function ImageCard({ card, rank, selected, dimmed }: ImageCardProps): ReactElement {
   const image = useImageContent(card);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);

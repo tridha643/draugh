@@ -18,15 +18,10 @@ const MONO_CHAR_PX = 6.6;
 export type RigReadout = { readonly kind: "size"; readonly w: number; readonly h: number } | { readonly kind: "angle"; readonly rad: number };
 
 export interface RiggingBoxProps {
-  /** Selected cards (any object with `id` + `frame`). */
   readonly cards: readonly RigItem[];
-  /** Selected ink shapes. */
   readonly shapes: readonly RigShape[];
-  /** Painted camera zoom; every stroke and handle is divided by it, live through a pinch or wheel zoom, to stay screen-crisp. */
   readonly zoom: LiveZoom;
-  /** Live dimension/angle pill, shown only while a transform gesture is active. */
   readonly activeReadout?: RigReadout | null;
-  /** Fires on pointerdown on any handle. Propagation is left to the caller. */
   readonly onHandlePointerDown?: (handle: RigHandle, e: ReactPointerEvent<SVGGElement>) => void;
 }
 
@@ -37,9 +32,7 @@ export interface LiveRigState {
 }
 
 export interface RiggingBoxHandle {
-  /** Carries the box with a card/group drag on rAF (DOM-only); `active: false` snaps it back for the commit render. */
   setDragOffset(dx: number, dy: number, active: boolean): void;
-  /** Mid-rig live geometry + readout isolated inside RiggingBox so App and the board perform 0 renders per frame. */
   setLive(next: LiveRigState | null): void;
 }
 
@@ -106,10 +99,6 @@ function Readout({ text, x, y, z }: { readonly text: string; readonly x: number;
   );
 }
 
-/**
- * World-space rigging overlay — the one selection box: hairline box, 8 resize handles, rotation grabber, line
- * endpoints + curve midpoint, and a live readout pill. Moves imperatively with drags via `setDragOffset`.
- */
 export const RiggingBox = memo(
   forwardRef<RiggingBoxHandle, RiggingBoxProps>(function RiggingBox({ cards, shapes, zoom, activeReadout = null, onHandlePointerDown }, ref): ReactElement | null {
   const z = useSyncExternalStore(zoom.subscribe, zoom.get);
@@ -181,7 +170,6 @@ export const RiggingBox = memo(
   const rotatable = shownShapes.length > 0;
   const stemTop = b.y - STEM_PX / z;
   const deg = (rotation * 180) / Math.PI;
-  // Handle positions are computed in the unrotated frame; the group transform turns them with the box.
   const flat = { bounds: b, rotation: 0 };
   const handle = (h: BoxHandle): ReactElement => {
     const p = rigHandlePoint(flat, h);

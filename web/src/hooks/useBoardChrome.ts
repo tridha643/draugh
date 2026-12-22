@@ -141,7 +141,6 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     [],
   );
 
-  /** Smoothly animate all cards into a clean horizontal tree layout with a critically damped spring, then commit once. */
   const tidyTree = useCallback(() => {
     void import("../engine/treeLayout").then(({ computeTreeLayout }) => {
       const boardState = stateRef.current;
@@ -326,7 +325,6 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     [selection, showToast, stateRef],
   );
 
-  // Where a drawer leaves no room beside it, the drawer and the popovers above the dock take turns: the newer one stays.
   const cramped = stageCramped(
     camera.viewport.w,
     sidebarOpen && camera.viewport.w > DRAWER_MAX_PX,
@@ -449,7 +447,6 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
 
   const onSearchSubmit = useCallback(() => {
     const hits = filterCardIds(stateRef.current.present().cards, searchQuery);
-    // Enter on a typo keeps the query to fix instead of closing the search.
     if (hits?.size === 0) return;
     const firstCard = hits
       ? orderedCards.find((entry) => hits.has(entry.card.id))?.card
@@ -464,7 +461,6 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     setSearchQuery("");
   }, [setPopover, setSearchQuery]);
 
-  /** The connection pill: shown once trouble outlasts the grace, and a toast marks the recovery. */
   const link = connectionNotice(state.status, state.pendingWrites);
   const [linkShown, setLinkShown] = useState(false);
   const linkShownRef = useRef(false);
@@ -484,7 +480,6 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
   }, [linkDown, toasts]);
   const notice = linkShown ? link : null;
 
-  // The dock grows as tools are pinned, so whether the bottom row fits is measured, not guessed from the viewport.
   useLayoutEffect(() => {
     const app = appRef.current;
     if (!app) return;
@@ -504,7 +499,6 @@ export function useBoardChrome(options: UseBoardChromeOptions): BoardChromeContr
     return () => resizeObserver.disconnect();
   }, [appRef, state.readonly]);
 
-  // Preload interactive on-demand chunks while idle so ⌘K, `/` search, and selection toolbar open instantaneously.
   useEffect(() => {
     if (!state.loaded) return;
     const warm = (): void => {

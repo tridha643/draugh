@@ -99,7 +99,6 @@ export function parsePropView(v: unknown) {
   return { rev: v.rev, props: v.props as PropValues };
 }
 
-// Never write HTML supplied by an iframe. Patch only a single declaration from the versioned Card body.
 export function updateProps(content: string, expected: CardProps, values: PropValues): string | null {
   const script =
     /<script\s+(?:type=["']application\/json["']\s+id=["']draugh-props["']|id=["']draugh-props["']\s+type=["']application\/json["'])\s*>(.*?)<\/script\s*>/gis;

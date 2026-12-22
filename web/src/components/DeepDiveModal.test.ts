@@ -34,7 +34,6 @@ const fakeClient = (): DeskClient =>
 
 const noop = (): undefined => undefined;
 
-/** Every DeepDiveModal prop with inert callbacks; a test overrides the ones it watches. */
 const diveProps = (over: Partial<Parameters<typeof DeepDiveModal>[0]> = {}): Parameters<typeof DeepDiveModal>[0] => ({
   card: CARD,
   ordered: ORDERED,
@@ -74,11 +73,9 @@ const pointer = (el: Element, type: string, x: number, y: number): void => {
   flushSync(() => el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })));
 };
 
-/** Draws one red-pen stroke across the Deep Dive artifact. */
 const drawStroke = (): void => {
   const ink = document.querySelector(".dive-ink");
   if (!ink) throw new Error("no pen surface");
-  // happy-dom has no pointer capture; the pen only needs the call to exist.
   Object.assign(ink, { setPointerCapture: noop });
   pointer(ink, "pointerdown", 100, 240);
   pointer(ink, "pointermove", 140, 270);
@@ -154,7 +151,6 @@ describe("DeepDiveModal", () => {
     expect(liveFrame).not.toBeNull();
     expect(canBorrowLiveFrame(CARD.id)).toBe(true);
 
-    // Track every <iframe> created while DeepDiveModal mounts and switches revisions.
     const createdIframes: HTMLIFrameElement[] = [];
     const origCreateElement = document.createElement.bind(document);
     vi.spyOn(document, "createElement").mockImplementation(((tag: string, opts?: ElementCreationOptions) => {
@@ -183,12 +179,10 @@ describe("DeepDiveModal", () => {
         }),
       );
     });
-    // Zero throwaway iframes mounted on open; the live iframe was borrowed directly into .dive-frame-host.
     expect(createdIframes).toHaveLength(0);
     const diveHost = document.querySelector(".dive-frame-host");
     expect(diveHost?.contains(liveFrame)).toBe(true);
 
-    // Wait for revisions to populate, then pick v1 -> mounts 1 revision iframe and restores the live iframe.
     await new Promise((r) => setTimeout(r, 20));
     const revButtons = [...document.querySelectorAll<HTMLButtonElement>(".rev-pill")];
     expect(revButtons).toHaveLength(2);
@@ -197,7 +191,6 @@ describe("DeepDiveModal", () => {
     expect(createdIframes[0]?.src).toContain(`rev=${REVS[0]?.sha}`);
     expect(cardHost.el.contains(liveFrame)).toBe(true);
 
-    // Switch back to latest (v2) -> borrows live iframe again with zero extra iframes created.
     flushSync(() => revButtons[1]?.click());
     expect(createdIframes).toHaveLength(1);
     expect(diveHost?.contains(liveFrame)).toBe(true);
@@ -293,13 +286,11 @@ describe("DeepDiveModal", () => {
     expect(first).toMatchObject({ kind: "stroke", cardId: "hero", sectionAnchor: { selector: "body", fallbackDocX: 100, fallbackDocY: 240 } });
     expect(first.points[0]).toEqual([100, 240, 0.5]);
 
-    // Undo takes back the newest stroke only; the mark carries what is left.
     flushSync(() => button("Undo stroke")?.click());
     expect(onUndoStroke).toHaveBeenCalledTimes(1);
     expect(onUndoStroke).toHaveBeenCalledWith(onStroke.mock.calls[1]?.[0].id);
     expect(onMark).not.toHaveBeenCalled();
 
-    // The card is deleted while Deep Dive is open: the modal unmounts and the stroke still reaches the agent.
     flushSync(() => host.root.unmount());
     expect(onMark).toHaveBeenCalledTimes(1);
     expect(onMark).toHaveBeenCalledWith("hero", [first.id]);

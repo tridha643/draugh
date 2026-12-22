@@ -3,7 +3,6 @@ import { closedFitErrors, recognizeShape } from "./shapeRecognizer";
 
 type P = [number, number, number];
 
-/** Deterministic hand wobble so tests exercise tolerance, not perfect geometry. */
 const wobble = (i: number, amp: number): number => Math.sin(i * 1.7) * amp;
 
 function circle(cx: number, cy: number, rx: number, ry: number, n = 64, amp = 1.5): P[] {

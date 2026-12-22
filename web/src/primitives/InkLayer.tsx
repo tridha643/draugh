@@ -17,10 +17,7 @@ import type { AgentPrimitive, ArrowStyle, CanvasFrame, FillStyle, Frame, InkPoin
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "currentColor";
 
-/**
- * Committed ink sits in an SVG that spans the world and clips to it. Each shape carries its own `transform`, and
- * under `overflow: visible` Chrome re-layerizes all of them on every pan frame (about 50 ms for 2000 shapes).
- */
+// why: under `overflow: visible` Chrome re-layerizes every shape on each pan frame (about 50 ms for 2000 shapes).
 const WORLD_HALF_PX = 1_000_000;
 const WORLD_SVG = {
   viewBox: `${-WORLD_HALF_PX} ${-WORLD_HALF_PX} ${2 * WORLD_HALF_PX} ${2 * WORLD_HALF_PX}`,
@@ -28,13 +25,11 @@ const WORLD_SVG = {
 } as const;
 
 let generator: RoughGenerator | null = null;
-/** rough.svg's generator, created lazily against a detached <svg> so paths render through React. */
 function roughGen(): RoughGenerator {
   generator ??= rough.svg(document.createElementNS(SVG_NS, "svg")).generator;
   return generator;
 }
 
-/** perfect-freehand outline polygon → closed SVG path using quadratic midpoints. */
 export function outlinePath(outline: readonly (readonly number[])[]): string {
   if (outline.length < 2) return "";
   const first = outline[0];
@@ -52,7 +47,6 @@ export function outlinePath(outline: readonly (readonly number[])[]): string {
   return parts.join(" ");
 }
 
-/** perfect-freehand outline → closed SVG path using quadratic midpoints. */
 export function strokePath(points: readonly InkPoint[], size: number, highlighter = false): string {
   const len = points.length;
   if (len === 0) return "";
@@ -83,7 +77,6 @@ export function strokePath(points: readonly InkPoint[], size: number, highlighte
   return outlinePath(outline);
 }
 
-/** `stroke` = outline, `sketch` = hachure / cross-hatch lines, `solid` = filled wash. */
 interface RoughPath extends PathDashes {
   readonly d: string;
   readonly kind: "stroke" | "sketch" | "solid" | "semi" | "fill" | "detail";
@@ -92,7 +85,6 @@ interface RoughPath extends PathDashes {
 const PATH_KINDS: Readonly<Record<string, RoughPath["kind"]>> = { fillSketch: "sketch", fillPath: "solid" };
 const pathKind = (type: string): RoughPath["kind"] => PATH_KINDS[type] ?? "stroke";
 
-/** SVG presentation per rough path kind: fill washes stay translucent so the work underneath still reads. */
 export const ROUGH_STYLE: Record<RoughPath["kind"], { fill: string; stroke: string; width: string; opacity: string }> = {
   stroke: { fill: "none", stroke: INK, width: "1.6", opacity: "1" },
   detail: { fill: "none", stroke: "var(--ground, white)", width: "1.6", opacity: "1" },
@@ -102,21 +94,14 @@ export const ROUGH_STYLE: Record<RoughPath["kind"], { fill: string; stroke: stri
   fill: { fill: INK, stroke: "none", width: "0", opacity: "1" },
 };
 
-/**
- * Committed shapes' generated paths. Re-rendering 50 shapes after a refresh, undo or one new stroke regenerates
- * only shapes whose geometry changed; the live draft overlay calls `computeRoughPaths` directly and stays out.
- */
 const PATH_CACHE_CAPACITY = 2048;
 const roughCache = createInkPathCache<RoughPath[]>(PATH_CACHE_CAPACITY);
 const strokeCache = createInkPathCache<string>(PATH_CACHE_CAPACITY);
 
-/** Toolbar stroke weight → rough.js width: the default 4 keeps the original 1.6px hand-drawn line. */
 const DEFAULT_STROKE_WIDTH = 4;
 const ROUGH_WIDTH_PER_UNIT = 0.4;
 export const roughStrokeWidth = (shape: InkShape): number => (shape.strokeWidth ?? DEFAULT_STROKE_WIDTH) * ROUGH_WIDTH_PER_UNIT;
 
-// Rough scans every row after rotation, even with a large hatch gap. At extreme
-// coordinates adding one to the scanline can also stop advancing altogether.
 const MAX_ROUGH_DIAGONAL = 4096;
 
 type RoughShape = Extract<InkShape, { x1: number }>;
@@ -124,10 +109,8 @@ type RoughOptions = Parameters<RoughGenerator["path"]>[1];
 
 const HATCH_FILLS: ReadonlySet<FillStyle> = new Set(["hachure", "cross-hatch", "pattern", "lined-fill"]);
 const PRIMITIVE_FILLS: ReadonlySet<FillStyle> = new Set(["none", "hachure", "cross-hatch", "solid"]);
-/** Fill styles painted as one wash under the outline. */
 const WASH_KINDS: Partial<Record<FillStyle, RoughPath["kind"]>> = { solid: "solid", semi: "semi", fill: "fill", "lined-fill": "solid" };
 
-/** How one shape's outlines are inked: rough.js jitter when sketchy, otherwise a plain (maybe dashed) stroke. */
 interface RoughPen {
   readonly oversized: boolean;
   readonly stroke: ArrowStyle;
@@ -163,7 +146,6 @@ function connectorPaths(shape: RoughShape, kind: "line" | "arrow", pen: RoughPen
   return paths;
 }
 
-/** rough.js fill options for a closed shape's fill style. */
 function sketchOptions(opts: RoughPen["opts"], style: FillStyle) {
   return {
     ...opts,
@@ -178,7 +160,6 @@ function sketchOptions(opts: RoughPen["opts"], style: FillStyle) {
 type BasicKind = "rect" | "diamond" | "ellipse";
 const isBasicKind = (kind: Outline): kind is BasicKind => kind === "rect" || kind === "diamond" || kind === "ellipse";
 
-/** The original rect / diamond / ellipse primitives, whose seeded jitter existing boards were drawn with. */
 function roughPrimitivePaths(kind: BasicKind, b: Bounds, sketch: RoughOptions): RoughPath[] {
   const g = roughGen();
   const drawable = kind === "rect" ? g.rectangle(b.x, b.y, b.w, b.h, sketch)
@@ -187,7 +168,6 @@ function roughPrimitivePaths(kind: BasicKind, b: Bounds, sketch: RoughOptions): 
   return drawable.sets.map((set) => ({ d: g.opsToPath(set, 2), kind: pathKind(set.type) }));
 }
 
-/** Wash and hatch layers that sit under a closed outline. */
 function fillPaths(style: FillStyle, outline: string, sketch: ReturnType<typeof sketchOptions>): RoughPath[] {
   const paths: RoughPath[] = [];
   const wash = WASH_KINDS[style];
@@ -210,7 +190,6 @@ function closedShapePaths(shape: RoughShape, kind: Outline, pen: RoughPen): Roug
   const style = pen.oversized && HATCH_FILLS.has(fill) ? "solid" : fill;
   const b = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
   const sketch = sketchOptions(pen.opts, style);
-  // Preserve the original roughjs primitives (and their seeded jitter) for existing boards.
   if (isBasicKind(kind) && !pen.oversized && pen.stroke === "sketchy" && PRIMITIVE_FILLS.has(style)) return roughPrimitivePaths(kind, b, sketch);
 
   const { outline, detail } = geoPaths(kind, b);
@@ -285,7 +264,6 @@ function ShapeBody({ shape }: { readonly shape: InkShape }): ReactElement {
   );
 }
 
-/** SVG `rotate(deg cx cy)` around the shape's own bounds center, or undefined when unrotated. */
 export function inkRotateTransform(shape: InkShape): string | undefined {
   const rad = shape.rotation ?? 0;
   if (rad === 0) return undefined;
@@ -293,10 +271,6 @@ export function inkRotateTransform(shape: InkShape): string | undefined {
   return `rotate(${(rad * 180) / Math.PI} ${b.x + b.w / 2} ${b.y + b.h / 2})`;
 }
 
-/**
- * One committed ink shape. The outer group carries identity, color and opacity and stays free for
- * drag-time `style.transform`; rotation lives on an inner group so the two never fight.
- */
 export const InkShapeView = memo(function InkShapeView({ shape }: { readonly shape: InkShape }): ReactElement | null {
   const color = shape.color && shape.color !== "currentColor" ? shape.color : undefined;
   return (
@@ -320,21 +294,13 @@ interface InkLayerProps {
   readonly frames?: readonly CanvasFrame[];
   readonly ink: readonly InkShape[];
   readonly marks: readonly Mark[];
-  /** Bounds of every object a note can pin to; each anchored note draws a dashed leader to its object. */
   readonly targets: TargetLookup;
-  /** Card frames used to clip section-anchored shapes cleanly to their host card's viewport. */
   readonly cardFrames?: ReadonlyMap<string, Frame>;
-  /** Shape ids that should be clipped to their host card's frame (excludes cross-boundary callout arrows). */
   readonly clippedIds?: ReadonlySet<string>;
 }
 
-/** Stable SVG `<clipPath>` id for one card's anchored ink group. */
 const cardClipId = (cardId: string): string => `ink-clip-${cardId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
-/**
- * Memoized committed human red-pen layer. Lives inside the world transform and stacks above every live card.
- * Completely isolated from the live active stroke overlay so drawing never re-renders or re-diffs existing shapes.
- */
 export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames, clippedIds, frames }: InkLayerProps): ReactElement {
   const prefix = useId();
   const masks = useMemo(() => {
@@ -421,7 +387,6 @@ export const InkLayer = memo(function InkLayer({ ink, marks, targets, cardFrames
   );
 });
 
-/** Agent `canvas_draw` shapes, arrows, and labels: same hand-drawn rendering as the human's ink, in agent cobalt. */
 export const AgentInkLayer = memo(function AgentInkLayer({ primitives }: { readonly primitives: readonly AgentPrimitive[] }): ReactElement {
   const shapes = useMemo(() => primitives.flatMap((p) => primitiveToInk(p) ?? []), [primitives]);
   return (
@@ -435,7 +400,6 @@ export const AgentInkLayer = memo(function AgentInkLayer({ primitives }: { reado
 
 export interface ActiveInkOverlayHandle {
   setDraft(shape: InkShape | null): void;
-  /** Imperative preview for bound follower arrows & mid-rig shapes: updates SVG DOM directly with 0 React renders. */
   setPreviewShapes(shapes: readonly InkShape[] | null): void;
 }
 
@@ -468,7 +432,6 @@ function paintPath(el: SVGPathElement, spec: RoughPath, strokeWidth: number): vo
   else el.setAttribute("stroke-dashoffset", String(spec.dashOffset));
 }
 
-/** Hides pooled draft paths from `start` on, touching only the ones still shown. */
 function hidePooledPaths(pool: readonly SVGPathElement[], start: number): void {
   for (let i = start; i < pool.length; i++) {
     const p = pool[i];
@@ -481,7 +444,6 @@ function clearDraftStroke(strokeEl: SVGPathElement): void {
   strokeEl.removeAttribute("transform");
 }
 
-/** Paints a rough draft into the pooled paths under `roughEl`, growing the pool when the shape needs more. */
 function paintRoughDraft(roughEl: SVGGElement, pool: SVGPathElement[], shape: RoughShape): void {
   setTransformAttr(roughEl, translateTransform(inkPathOrigin(shape)));
   const paths = computeRoughPaths(localizeInkShape(shape));
@@ -564,10 +526,6 @@ function renderPreviewSlot(slot: PreviewSlot, shape: InkShape): void {
   for (let i = paths.length; i < slot.paths.length; i++) slot.paths[i]!.style.display = "none";
 }
 
-/**
- * Zero-React-re-render overlay for the active pen stroke, rough shape being drawn, or mid-drag bound arrows.
- * Mutates persistent pooled SVG elements directly via DOM refs on rAF.
- */
 export const ActiveInkOverlay = memo(
   forwardRef<ActiveInkOverlayHandle>(function ActiveInkOverlay(_props, ref): ReactElement {
     const strokeRef = useRef<SVGPathElement>(null);

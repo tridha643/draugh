@@ -1,11 +1,9 @@
-/** Deep Dive's red pen: the live stroke, the strokes drawn this visit, and the surface that takes the pointer. */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { strokePath } from "../primitives/InkLayer";
 import type { InkPoint } from "../types";
 
 export const PEN_SIZE = 5;
 
-/** The live stroke under the pen: drawn straight into one `<path>`, handed to `onStroke` on release. */
 export function useRedPen(active: boolean, onStroke: (points: InkPoint[]) => void) {
   const draftPathRef = useRef<SVGPathElement>(null);
   const draftPointsRef = useRef<InkPoint[] | null>(null);
@@ -70,13 +68,11 @@ export function useRedPen(active: boolean, onStroke: (points: InkPoint[]) => voi
   return { draftPathRef, handlers };
 }
 
-/** Strokes drawn on this card during this visit and still on the board: what Undo takes back and the mark carries. */
 export function useVisitStrokes(cardId: string, onMark: (cardId: string, shapeIds: readonly string[]) => void, onUndoStroke: (shapeId: string) => void) {
   const sessionRef = useRef<string[]>([]);
   const [undoable, setUndoable] = useState(0);
   const onMarkRef = useRef(onMark);
   onMarkRef.current = onMark;
-  // Leaving the card by any road (another card, Close, Escape, the card being deleted) sends this visit's strokes once.
   useEffect(() => {
     const drawn: string[] = [];
     sessionRef.current = drawn;
@@ -102,7 +98,6 @@ export function useVisitStrokes(cardId: string, onMark: (cardId: string, shapeId
 
 type RedPen = ReturnType<typeof useRedPen>;
 
-/** The red pen for a viewer who may draw: whether it is on, the live stroke, and Undo for this visit. */
 export interface PenState extends RedPen {
   readonly on: boolean;
   readonly undoable: number;

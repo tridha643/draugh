@@ -5,8 +5,7 @@ import type { Loose } from "./loose";
 import { boundsCenter, linePolyline, lineRouting, rotatePoint, inkShapeBounds, strokeStyleOf } from "./riggingGeometry";
 import { TLDRAW_COLORS } from "./tldrawColors";
 
-// Native tldraw v5.7 record versions. Draw and highlight use their portable point-array
-// versions so the receiving editor can migrate them to its own compact pen encoding.
+// why: draw and highlight stay on their point-array versions, which the receiving editor migrates to its compact pen encoding.
 const sequences = {
   "com.tldraw.store": 5,
   "com.tldraw.asset": 1,
@@ -59,7 +58,6 @@ function documentText(text: string, runs?: readonly RichTextRun[]) {
   return { type: "doc", content };
 }
 
-// Fractional indexing: 'c' introduces a three-digit integer. All canvas limits fit.
 const indexKey = (i: number) => "c" + i.toString(36).padStart(3, "0");
 const relative = (p: Point, base: Point) => ({ x: p.x - base.x, y: p.y - base.y });
 
@@ -67,7 +65,6 @@ type Size = "s" | "m" | "l" | "xl";
 type InkOf<Kind extends InkShape["kind"]> = Extract<InkShape, { kind: Kind }>;
 type RoughShape = Extract<InkShape, { x1: number }>;
 
-/** What every writer shares: the shape's bounds, its tldraw color and size, and where Draugh-only details go. */
 interface Pen {
   readonly bounds: Bounds;
   readonly base: { readonly color: string; readonly size: Size; readonly scale: number };
@@ -183,7 +180,6 @@ function fillName(fill: RoughShape["fillStyle"]): string {
 
 const hasArrowhead = (head: RoughShape["arrowheadStart"]): boolean => Boolean(head) && head !== "none";
 
-/** Keep what a native line can't show in its metadata. */
 function writeLineMeta(s: RoughShape, { meta, warnings }: Pen, richText: Loose): void {
   if (hasArrowhead(s.arrowheadStart) || hasArrowhead(s.arrowheadEnd)) {
     meta.draughLineStart = s.arrowheadStart;
@@ -279,7 +275,6 @@ function writeGeo(s: RoughShape, { bounds, base }: Pen, style: Loose): NativeSha
   };
 }
 
-/** Finds or creates the native group record for one Draugh group under one parent. */
 function groupWriter(records: Loose[]) {
   const groups = new Map<string, string>();
   return (parentId: string, groupId: string): string => {
@@ -306,7 +301,6 @@ function groupWriter(records: Loose[]) {
   };
 }
 
-/** Where a side sits along one axis, from 0 to 1. */
 function along(anchor: string, low: string, high: string): number {
   if (anchor.includes(low)) return 0;
   return anchor.includes(high) ? 1 : 0.5;

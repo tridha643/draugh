@@ -42,7 +42,6 @@ export interface RigResult<C extends RigItem, S extends RigShape> {
 }
 
 export interface ResizeSelectionInput<C extends RigItem, S extends RigShape> extends RigModifiers {
-  /** Snapshot of the board at pointerdown; every frame recomputes from it, so error never accumulates. */
   readonly cards: readonly C[];
   readonly shapes: readonly S[];
   readonly selectedCardIds: ReadonlySet<string>;
@@ -54,7 +53,6 @@ export interface ResizeSelectionInput<C extends RigItem, S extends RigShape> ext
 
 export interface ResizeSelectionResult<C extends RigItem, S extends RigShape>
   extends RigResult<C, S> {
-  /** The new (unrotated) box, for the live `w × h` readout. */
   readonly bounds: Bounds;
 }
 
@@ -70,7 +68,6 @@ export interface RotateSelectionInput<C extends RigItem, S extends RigShape> {
 
 export interface RotateSelectionResult<C extends RigItem, S extends RigShape>
   extends RigResult<C, S> {
-  /** Resulting absolute angle for a lone shape, or the group delta, for the angle badge. */
   readonly angle: number;
   readonly center: Point;
 }
@@ -91,9 +88,6 @@ const HANDLE_ANGLE: Readonly<Record<BoxHandle, number>> = {
 };
 const RESIZE_CURSORS = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"] as const;
 
-// ── translation & 8-handle resize ───────────────────────────────────────────
-
-/** Moves a shape without touching its rotation. */
 export function translateShape<S extends RigShape>(shape: S, dx: number, dy: number): S {
   if (dx === 0 && dy === 0) return shape;
   switch (shape.kind) {
@@ -117,11 +111,6 @@ export function translateShape<S extends RigShape>(shape: S, dx: number, dy: num
   }
 }
 
-/**
- * New box for a handle drag of (dx, dy) in box-local units. Never flips; clamps to `min`.
- * Shift locks the aspect ratio on corners, scaling by whichever axis moved more; Alt resizes symmetrically
- * around the start center.
- */
 export function resizeBounds(
   start: Bounds,
   handle: BoxHandle,
@@ -171,7 +160,6 @@ export function resizeBounds(
   return { x, y, w: width, h: height };
 }
 
-/** A lone image card or lone textbox keeps its aspect on corner drags unless Shift frees it; everything else locks only with Shift. */
 export function locksAspect(
   cards: readonly RigItem[],
   shapes: readonly RigShape[],
@@ -182,7 +170,6 @@ export function locksAspect(
   return isLoneImage || isLoneText ? !shiftKey : shiftKey;
 }
 
-/** Proportionally resizes every selected card and ink shape from the pointerdown snapshot. */
 export function resizeSelection<C extends RigItem, S extends RigShape>(
   input: ResizeSelectionInput<C, S>,
 ): ResizeSelectionResult<C, S> {
@@ -247,13 +234,6 @@ export function resizeSelection<C extends RigItem, S extends RigShape>(
   return { cards: nextCards, shapes: nextShapes, bounds: nextBounds };
 }
 
-// ── rotation ────────────────────────────────────────────────────────────────
-
-/**
- * Rotates from the pointerdown snapshot by the angle the pointer swept around the selection center.
- * A lone shape spins in place (Shift snaps its absolute angle to 15°); a group orbits each shape's
- * center around the group center and adds the (snapped) delta to each rotation. Cards orbit without rotating.
- */
 export function rotateSelection<C extends RigItem, S extends RigShape>(
   input: RotateSelectionInput<C, S>,
 ): RotateSelectionResult<C, S> {
@@ -306,13 +286,6 @@ export function rotateSelection<C extends RigItem, S extends RigShape>(
   return { cards: nextCards, shapes: nextShapes, angle: normalizeRadians(delta), center };
 }
 
-// ── line / arrow endpoints ──────────────────────────────────────────────────
-
-/**
- * Drags one endpoint of a line or arrow to `pointer`, or bends it through `pointer` with the `mid` handle.
- * Any rotation is baked into the endpoints (and curve) first, so the result has rotation 0.
- * Shift snaps an endpoint's segment angle to 15° while keeping the pointer's distance.
- */
 export function moveEndpoint<S extends RigLineShape>(
   shape: S,
   handle: EndpointHandle,
@@ -369,7 +342,6 @@ export function lineVertices(shape: RigLineShape): Point[] {
   return [start, ...worldWaypoints(shape), end];
 }
 
-/** An Alt-drag inserts a point after the handle. A double tap removes it. Keep both world endpoints fixed. */
 export function editWaypoint<S extends RigLineShape>(
   shape: S,
   handle: EndpointHandle,
@@ -402,8 +374,6 @@ export function editWaypoint<S extends RigLineShape>(
   };
 }
 
-// ── group actions & cursors ─────────────────────────────────────────────────
-
 export function nudgeSelection<C extends RigItem, S extends RigShape>(
   cards: readonly C[],
   shapes: readonly S[],
@@ -424,7 +394,6 @@ export function nudgeSelection<C extends RigItem, S extends RigShape>(
   return { cards: nextCards, shapes: nextShapes };
 }
 
-/** Copies the selected shapes `offset` down-right, appended on top in their original paint order. */
 export function duplicateInkShapes<S extends RigShape>(
   shapes: readonly S[],
   selectedInkIds: ReadonlySet<string>,
@@ -443,7 +412,6 @@ export function duplicateInkShapes<S extends RigShape>(
   return copies.length === 0 ? { shapes, newIds } : { shapes: [...shapes, ...copies], newIds };
 }
 
-/** Paint-order moves. forward/backward step each selected shape past one unselected neighbour; selected runs keep their order. */
 export function reorderInkShapes<S extends RigShape>(
   shapes: readonly S[],
   selectedInkIds: ReadonlySet<string>,
@@ -478,7 +446,6 @@ export function reorderInkShapes<S extends RigShape>(
   return reordered;
 }
 
-/** Aligns every selected card and shape to an edge or center line of their combined bounds. Needs ≥ 2 items. */
 export function alignSelection<C extends RigItem, S extends RigShape>(
   cards: readonly C[],
   shapes: readonly S[],
@@ -500,7 +467,6 @@ export function alignSelection<C extends RigItem, S extends RigShape>(
   return applyOffsets(cards, shapes, moves);
 }
 
-/** Equalizes the gaps between ≥ 3 selected items along an axis; the outermost items stay put. */
 export function distributeSelection<C extends RigItem, S extends RigShape>(
   cards: readonly C[],
   shapes: readonly S[],
@@ -541,7 +507,6 @@ export function distributeSelection<C extends RigItem, S extends RigShape>(
   return applyOffsets(cards, shapes, moves);
 }
 
-/** CSS cursor for a handle, with resize arrows turned to match the box rotation. */
 export function cursorForRigHandle(handle: RigHandle, rotationRad = 0): string {
   if (handle === "rotate") return "grab";
   if (handle === "start" || handle === "end" || handle === "mid" || isWaypoint(handle)) return "move";
@@ -549,8 +514,6 @@ export function cursorForRigHandle(handle: RigHandle, rotationRad = 0): string {
   const octant = ((Math.round(degrees / 45) % 4) + 4) % 4;
   return RESIZE_CURSORS[octant]!;
 }
-
-// ── private transform helpers ───────────────────────────────────────────────
 
 interface Affine {
   readonly from: Bounds;

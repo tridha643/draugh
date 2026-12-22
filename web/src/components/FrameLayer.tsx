@@ -9,7 +9,6 @@ interface FrameLayerProps {
   readonly z: number;
   readonly onRename: (id: string, name: string) => void;
   readonly onDelete?: (id: string) => void;
-  /** Agent `canvas_draw` frames: cobalt, read-only, never a drag or rename handle. */
   readonly agent?: boolean;
 }
 
@@ -35,7 +34,6 @@ function FrameTitleInput({ frame, onDone }: { readonly frame: CanvasFrame; reado
   );
 }
 
-/** Grouping frames under cards and ink: hairline 3px outline + floating mono title (the drag/rename handle). */
 export const FrameLayer = memo(function FrameLayer({ frames, selected, editing, z, onRename, onDelete, agent = false }: FrameLayerProps): ReactElement {
   return (
     <div className="frames-layer" data-agent={agent || undefined} style={{ "--z": z } as CSSProperties}>

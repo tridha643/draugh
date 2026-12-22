@@ -2,7 +2,6 @@ import { getStroke } from "perfect-freehand";
 import { forwardRef, memo, useEffect, useImperativeHandle, useRef, type ReactElement } from "react";
 import { outlinePath } from "../primitives/InkLayer";
 
-/** Trail lifetime: each sample fades out this long after it was drawn, so a resting pointer clears in ~650ms. */
 export const LASER_LIFE_MS = 650;
 
 interface LaserSample {
@@ -15,10 +14,6 @@ export interface LaserOverlayHandle {
   push(x: number, y: number): void;
 }
 
-/**
- * Screen-space laser pointer. Samples live in a ref and a requestAnimationFrame loop rewrites one SVG path,
- * so movement never commits React. Nothing here touches the board, ink, or undo history.
- */
 export const LaserOverlay = memo(
   forwardRef<LaserOverlayHandle>(function LaserOverlay(_props, ref): ReactElement {
     const svgRef = useRef<SVGSVGElement>(null);

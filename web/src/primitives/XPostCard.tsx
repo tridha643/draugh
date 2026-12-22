@@ -7,7 +7,6 @@ import { isAutoHeight } from "../engine/sizing";
 import type { Card, XAuthor, XMedia, XPost } from "../types";
 import { IconButton } from "../components/icons";
 
-/** The hydrated post: inline on the card when present, else fetched once from `GET /v1/cards/:id?raw=1`. */
 export function useXPost(card: Card): XPost | null | undefined {
   const url = cardRawUrl(card);
   const key = `${url}:${card.rev}`;
@@ -70,7 +69,6 @@ function InlineText({ inline }: { readonly inline: readonly Inline[] }): ReactEl
   );
 }
 
-/** Article headings sit under the card's own title, so `#` renders as `h2`. */
 const HEADING_TAGS = { 1: "h2", 2: "h3", 3: "h4" } as const;
 
 function MarkdownBlock({ block }: { readonly block: Block }): ReactElement {
@@ -120,7 +118,6 @@ function MarkdownBlock({ block }: { readonly block: Block }): ReactElement {
   }
 }
 
-/** Full X Article body as safe React text: headings, lists, quotes, code, images, links. */
 export const XArticleMarkdown = memo(function XArticleMarkdown({ markdown }: { readonly markdown: string }): ReactElement {
   const blocks = parseMarkdown(markdown);
   return (
@@ -132,13 +129,11 @@ export const XArticleMarkdown = memo(function XArticleMarkdown({ markdown }: { r
   );
 });
 
-/** Still images for the reader grid: photos and video posters, never a raw mp4 URL in an `<img>`. */
 export function readerImages(post: XPost): string[] {
   if (post.media) return post.media.flatMap((m) => (m.type === "photo" ? [m.url] : m.poster ? [m.poster] : []));
   return post.mediaUrls.filter((u) => !/\.(?:mp4|m3u8)(?:\?|$)/i.test(u));
 }
 
-/** Native reader: byline, text with line breaks, media grid, quote, and the article (excerpt, or full body when `full`). */
 export function XReader({ post, full = false }: { readonly post: XPost; readonly full?: boolean }): ReactElement {
   const date = formatDate(post.createdAt);
   const media = readerImages(post).filter(isSafeHref).slice(0, 4);
@@ -182,12 +177,10 @@ interface XPostCardProps {
   readonly rank: number;
   readonly selected: boolean;
   readonly onExpand?: (id: string) => void;
-  /** Reader-mode content height for an `auto` card, so it grows and shrinks with the post. */
   readonly onContentHeight?: (id: string, h: number) => void;
   readonly dimmed?: "branch" | "search";
 }
 
-/** Native X post card: the signed-in 2× X.com shot by default, or the hydrated reader text. No embed, no third-party script. */
 type XMode = "video" | "shot" | "reader";
 
 const MODE_BUTTONS: ReadonlyArray<{ readonly mode: XMode; readonly icon: "play" | "image" | "reader"; readonly label: string }> = [
@@ -196,7 +189,6 @@ const MODE_BUTTONS: ReadonlyArray<{ readonly mode: XMode; readonly icon: "play" 
   { mode: "reader", icon: "reader", label: "Reader text" },
 ];
 
-/** Modes this post can show, best first: native video, then the 2× shot, then reader text. */
 export function availableXModes(post: XPost | undefined, shotOk: boolean): XMode[] {
   if (!post || post.pending) return ["reader"];
   const modes: XMode[] = [];
@@ -206,7 +198,6 @@ export function availableXModes(post: XPost | undefined, shotOk: boolean): XMode
   return modes;
 }
 
-/** Native `<video>`: only interactive once the card is selected, so a first press still drags the card. */
 function XVideo({ media, interactive }: { readonly media: XMedia; readonly interactive: boolean }): ReactElement {
   return (
     <video
@@ -221,10 +212,6 @@ function XVideo({ media, interactive }: { readonly media: XMedia; readonly inter
   );
 }
 
-/**
- * Reports the reader's natural height (plus the article's padding) while the card is `auto` in reader mode.
- * Layout px, not `getBoundingClientRect`, so the camera's zoom never skews the measure.
- */
 function useReaderHeight(card: Card, active: boolean, onContentHeight: XPostCardProps["onContentHeight"]) {
   const bodyRef = useRef<HTMLElement>(null);
   useEffect(() => {

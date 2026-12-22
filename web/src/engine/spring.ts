@@ -1,31 +1,21 @@
-/**
- * Damped-spring motion for chrome that must stay interruptible: a closed-form solver (exact for any frame time, so a
- * dropped frame never destabilizes it), a rest check, a requestAnimationFrame driver that hands its live state to the
- * next retarget, and a pointer velocity window so a released flick carries its momentum into the spring.
- */
-
 export interface SpringConfig {
   readonly stiffness: number;
   readonly damping: number;
   readonly mass: number;
 }
 
-/** Position in the caller's units (px), velocity in units per second. */
 export interface SpringState {
   readonly position: number;
   readonly velocity: number;
 }
 
 export const SPRINGS = {
-  /** Dock indicator glide: quick, with a whisper of overshoot (damping ratio ≈ 0.83). */
   snappy: { stiffness: 520, damping: 38, mass: 1 },
-  /** Drawer spring-back after a swipe: critically damped, so it never bounces past its rest edge. */
   settle: { stiffness: 320, damping: 2 * Math.sqrt(320), mass: 1 },
 } as const satisfies Record<string, SpringConfig>;
 
 const CRITICAL_EPSILON = 1e-6;
 
-/** Advances `state` toward `target` by `dtMs` using the exact solution of the damped harmonic oscillator. */
 export function stepSpring(state: SpringState, target: number, config: SpringConfig, dtMs: number): SpringState {
   const t = dtMs / 1000;
   const x0 = state.position - target;
@@ -36,7 +26,6 @@ export function stepSpring(state: SpringState, target: number, config: SpringCon
   return { position: target + x, velocity: v };
 }
 
-/** Offset and velocity `t` seconds on, for the damping regime `zeta` falls in. */
 function oscillate(x0: number, v0: number, w0: number, zeta: number, t: number): readonly [number, number] {
   if (Math.abs(zeta - 1) < CRITICAL_EPSILON) return critical(x0, v0, w0, t);
   if (zeta < 1) return underdamped(x0, v0, w0, zeta, t);
@@ -69,19 +58,13 @@ function overdamped(x0: number, v0: number, w0: number, zeta: number, t: number)
   return [c1 * e1 + c2 * e2, r1 * c1 * e1 + r2 * c2 * e2];
 }
 
-/** Within half a pixel of `target` and slower than 10px/s: snapping there is invisible. */
 export function isSettled(state: SpringState, target: number): boolean {
   return Math.abs(state.position - target) < 0.5 && Math.abs(state.velocity) < 10;
 }
 
-/** Longest frame the driver integrates in one step, so a backgrounded tab resumes mid-motion instead of jumping. */
 const MAX_FRAME_MS = 64;
 const FIRST_FRAME_MS = 16;
 
-/**
- * Drives `from` toward `target` on animation frames, passing every state to `onFrame` (the last one is exactly
- * `{ position: target, velocity: 0 }`). Returns a cancel; the caller keeps the latest state to retarget from.
- */
 export function runSpring(from: SpringState, target: number, config: SpringConfig, onFrame: (state: SpringState) => void): () => void {
   let state = from;
   let last: number | null = null;
@@ -99,16 +82,13 @@ export function runSpring(from: SpringState, target: number, config: SpringConfi
   return () => cancelAnimationFrame(frame);
 }
 
-/** One pointer reading: `t` in ms (event timeStamp), `x` in px. */
 export interface PointerSample {
   readonly t: number;
   readonly x: number;
 }
 
-/** Only the last 100ms of a drag decide a flick, so a slow drag that ends in a quick snap still reads as a flick. */
 export const VELOCITY_WINDOW_MS = 100;
 
-/** Appends `sample`, keeps the samples inside the window, and returns them with the window's velocity in px per second. */
 export function trackVelocity(samples: readonly PointerSample[], sample: PointerSample): { readonly samples: readonly PointerSample[]; readonly velocity: number } {
   const kept = [...samples.filter((s) => sample.t - s.t <= VELOCITY_WINDOW_MS), sample];
   const first = kept[0] ?? sample;

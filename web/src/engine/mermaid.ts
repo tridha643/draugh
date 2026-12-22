@@ -23,16 +23,11 @@ export interface DiagramGraph {
   readonly edges: readonly DiagramEdge[];
 }
 
-/** A `kind: "md"` card body whose single ```` ```mermaid ```` fence the sandbox renders with Pele. */
 export const mermaidCardMarkdown = (source: string): string => `\`\`\`mermaid\n${source.trim()}\n\`\`\`\n`;
-
-// ── Mermaid flowchart parsing ───────────────────────────────────────────────
 
 const HEADER = /^\s*(?:graph|flowchart)(?:\s+(TD|TB|LR|RL|BT))?\s*$/i;
 const IGNORED = /^\s*(?:%%|classDef\b|class\b|style\b|linkStyle\b|click\b|subgraph\b|end\b|direction\b)/i;
-/** Hyphens are allowed inside ids only between word chars, so `A-->B` never swallows the link. */
 const NODE_ID = /^\s*([A-Za-z0-9_](?:\w|-(?=\w))*)/;
-/** Bracket pairs in match-priority order: doubled forms first so `((x))` never reads as `(x)`. */
 const SHAPES: readonly (readonly [string, string, NodeShape])[] = [
   ["((", "))", "ellipse"],
   ["([", "])", "ellipse"],
@@ -83,7 +78,6 @@ function addNode(b: Builder, ref: NodeRef): void {
   if (ref.explicit || !b.nodes.has(ref.node.id)) b.nodes.set(ref.node.id, ref.node);
 }
 
-/** One statement: `A[x] --> B{y} -->|no| C`. Unparseable tails are dropped, never thrown. */
 function parseStatement(b: Builder, statement: string): boolean {
   let ref = readNode(statement);
   if (!ref) return false;
@@ -106,7 +100,6 @@ const normalizeDirection = (raw: string | undefined): Direction => {
   return d === "TB" ? "TD" : (d as Direction);
 };
 
-/** Pure local parser for Mermaid `graph` / `flowchart` (TD/TB/LR/RL/BT). Null when the source is not a flowchart. */
 export function parseMermaid(src: string, strict = false): DiagramGraph | null {
   const statements = src.split(/\r?\n|;/).filter((l) => l.trim() !== "" && !l.trim().startsWith("%%"));
   const header = HEADER.exec(statements[0] ?? "");
@@ -121,13 +114,10 @@ export function parseMermaid(src: string, strict = false): DiagramGraph | null {
   return { direction: normalizeDirection(header[1]), nodes: [...b.nodes.values()], edges: b.edges };
 }
 
-// ── `A -> B -> C` shorthand ─────────────────────────────────────────────────
-
 const SHORTHAND_ARROW = /\s*(?:-+>|=+>|→)\s*/;
 
 const slug = (label: string): string => label.toLowerCase().replace(/\s+/g, " ").trim();
 
-/** Arrow-chain shorthand, one chain per line. Labels ending in `?` become decision diamonds. */
 export function parseArrowShorthand(src: string): DiagramGraph | null {
   const chains = src
     .split(/\r?\n/)
@@ -147,12 +137,9 @@ export function parseArrowShorthand(src: string): DiagramGraph | null {
   return { direction: "LR", nodes: [...nodes.values()], edges };
 }
 
-/** Mermaid first, then arrow shorthand. */
 export function parseDiagram(src: string): DiagramGraph | null {
   return parseMermaid(src) ?? parseArrowShorthand(src);
 }
-
-// ── layered layout ──────────────────────────────────────────────────────────
 
 export interface PlacedNode extends DiagramNode {
   readonly x: number;
@@ -179,7 +166,6 @@ function nodeSize(node: DiagramNode): { w: number; h: number } {
   return { w: Math.max(112, text + 40), h: 56 };
 }
 
-/** Back edges found by DFS are ignored for ranking so cycles still lay out. */
 function forwardEdges(g: DiagramGraph): DiagramEdge[] {
   const out = new Map<string, DiagramEdge[]>();
   for (const e of g.edges) out.set(e.from, [...(out.get(e.from) ?? []), e]);
@@ -199,7 +185,6 @@ function forwardEdges(g: DiagramGraph): DiagramEdge[] {
   return keep.filter((e) => e.from !== e.to);
 }
 
-/** Longest-path layer per node over the acyclic forward edges. */
 export function rankNodes(g: DiagramGraph): Map<string, number> {
   const edges = forwardEdges(g);
   const rank = new Map(g.nodes.map((n) => [n.id, 0]));
@@ -234,7 +219,6 @@ function orderLayers(g: DiagramGraph, rank: Map<string, number>): DiagramNode[][
   return layers.filter((l) => l.length > 0);
 }
 
-/** Layered top-down (TD/BT) or left-to-right (LR/RL) layout centered on (0, 0). */
 export function layoutDiagram(g: DiagramGraph): Layout {
   const layers = orderLayers(g, rankNodes(g));
   const horizontal = g.direction === "LR" || g.direction === "RL";
@@ -265,9 +249,6 @@ export function layoutDiagram(g: DiagramGraph): Layout {
   return { nodes: placed, width: horizontal ? totalDepth : maxBreadth, height: horizontal ? maxBreadth : totalDepth };
 }
 
-// ── ink conversion ──────────────────────────────────────────────────────────
-
-/** Distance from a node's center to its outline along direction (ux, uy). */
 function boundaryReach(n: PlacedNode, ux: number, uy: number): number {
   const hw = n.w / 2;
   const hh = n.h / 2;
@@ -292,10 +273,6 @@ function textShape(f: InkFactory, label: string, c: Point, size: number): InkSha
   return { id: f.id(), seed: f.seed(), kind: "text", x: c.x - (label.length * size * CHAR_W) / 2, y: c.y + size * 0.35, text: label, size };
 }
 
-/**
- * Native rough ink for a parsed diagram, centered on `at` and scaled by `scale` (pass 1/zoom so it reads
- * the same size on screen). Nodes become rect/diamond/ellipse + label, edges become arrows clipped to outlines.
- */
 export function diagramToInk(g: DiagramGraph, at: Point, f: InkFactory, scale = 1): InkShape[] {
   const layout = layoutDiagram(g);
   const nodes = layout.nodes.map((n) => ({ ...n, x: at.x + n.x * scale, y: at.y + n.y * scale, w: n.w * scale, h: n.h * scale }));

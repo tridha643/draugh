@@ -12,7 +12,6 @@ export interface XAuthor {
   readonly avatarUrl?: string;
 }
 
-/** The signed-in 2× X.com screenshot saved at ingest (`/a/x-<id>.png`); `width`/`height` are CSS px. */
 export interface XSnapshot {
   readonly url: string;
   readonly width: number;
@@ -31,13 +30,10 @@ export interface XPost {
   readonly text: string;
   readonly createdAt?: string;
   readonly quote?: { readonly author: XAuthor; readonly text: string };
-  /** `markdown` is the full X Article body when hydrated; `excerpt` is its first lines. */
   readonly article?: { readonly title: string; readonly excerpt: string; readonly markdown?: string };
   readonly mediaUrls: readonly string[];
-  /** Typed photos and playable mp4 videos (FxTwitter); absent on older cards. */
   readonly media?: readonly XMedia[];
   readonly snapshot?: XSnapshot;
-  /** Optimistic paste placeholder shown while `POST /v1/ingest/x` runs. */
   readonly pending?: boolean;
 }
 
@@ -46,7 +42,6 @@ export interface ImageContent {
   readonly alt: string;
   readonly naturalWidth?: number;
   readonly naturalHeight?: number;
-  /** Shown under the picture. */
   readonly caption?: string;
 }
 
@@ -56,14 +51,11 @@ export interface Card {
   readonly title: string;
   readonly rev: number;
   readonly frame: Frame;
-  /** Integer stack order from the wire's `zIndex`; higher sorts in front. */
   readonly order: number;
   readonly url?: string;
   readonly pngUrl?: string;
   readonly x?: XPost;
-  /** Image cards: asset URL + intrinsic size (hydrated from the card's JSON content). */
   readonly image?: ImageContent;
-  /** Standalone-dev fallback only: inline document used when the sandbox origin is unreachable. */
   readonly srcdoc?: string;
 }
 
@@ -73,55 +65,41 @@ export interface Edge {
   readonly id: string;
   readonly from: string;
   readonly to: string;
-  /** Absent means `smooth`. */
   readonly style?: ArrowStyle;
-  /** Absent means `curved`. */
   readonly routing?: LineRouting;
-  /** Hex color override; absent means the palette's lineage color. */
   readonly color?: string;
-  /** Curve midpoint offset from the straight midpoint of the two card anchors; survives either card moving. */
   readonly bend?: Point;
 }
 
-/** The wire's `open | resolved` merged with the agents' latest acknowledgement. */
 export type MarkDisplayStatus = "open" | "seen" | "working" | "addressed" | "resolved";
 
 export interface MarkNoteData {
   readonly text: string;
-  /** Anchored: offset from the target object's top-right corner. Free-floating: world position. */
   readonly dx: number;
   readonly dy: number;
-  /** Sticky-note paper tone; absent means `default`. */
   readonly tone?: MarkTone;
-  /** Manual resize in world units (`noteSize` on the wire); absent means `NOTE_W` wide, growing with its text. */
   readonly w?: number;
   readonly h?: number;
 }
 
-/** DOM element picked inside a live HTML card with the inspect tool. */
 export interface MarkElement {
   readonly view?: { readonly rev: number; readonly props: Readonly<Record<string, number | boolean | string>> };
   readonly selector: string;
   readonly tag: string;
   readonly textSnippet: string;
   readonly outerHtmlSnippet: string;
-  /** A few live computed CSS properties (`fontFamily`, `padding`, `color`, ...), so agents see how it renders. */
   readonly styles?: Readonly<Record<string, string>>;
-  /** Box in the card document's CSS px when it was picked. */
   readonly rect?: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 }
 
-/** The object a sticky note pins to; an `edge` id is `<from>-><to>`. */
 export interface MarkTargetRef {
   readonly kind: MarkTargetKind;
   readonly id: string;
 }
 
-/** One non-empty reply in a mark's thread, shown below the note text. */
 export interface MarkReply {
   readonly instance: string;
   readonly body: string;
-  /** The `seen | working | addressed` ack the reply carried. */
   readonly status?: string;
   readonly at?: string;
 }
@@ -129,24 +107,16 @@ export interface MarkReply {
 export interface Mark {
   readonly id: string;
   readonly label: string;
-  /** `null` for a free-floating sticky note, or one pinned to a non-card object (`targetRef`). */
   readonly cardId: string | null;
-  /** Wire `target.ref`, or `{ kind: "card", id: cardId }` for card notes; absent on free-floating notes. */
   readonly targetRef?: MarkTargetRef;
   readonly status: MarkDisplayStatus;
   readonly note?: MarkNoteData;
-  /** Stable React key that survives the local → server id swap, so a focused note never remounts. */
   readonly clientKey?: string;
-  /** Every non-empty reply, oldest first. */
   readonly replies?: readonly MarkReply[];
   readonly element?: MarkElement;
-  /** `agent` for a cobalt agent sticky note; absent means the human's own mark. */
   readonly authorKind?: "agent";
-  /** ISO timestamp when this human mark was last explicitly sent to an agent (`POST /v1/feedback/submit`). */
   readonly submittedAt?: string | null;
-  /** Instance that wrote an agent note, e.g. `codex@vps-1`. */
   readonly author?: string;
-  /** Code or diff review anchor: 1-based inclusive source lines. */
   readonly lineRange?: LineRange;
 }
 
@@ -157,11 +127,6 @@ export interface LineRange {
 
 export type InkPoint = readonly [number, number, number];
 
-/**
- * DOM section inside a card's sandboxed document that an ink shape is anchored to.
- * `offsetX`/`offsetY` place the shape's bounds top-left relative to the element's top-left;
- * `fallbackDocX`/`fallbackDocY` preserve document-space coordinates if the element is removed.
- */
 export interface SectionAnchor {
   readonly selector: string;
   readonly textSnippet?: string;
@@ -169,7 +134,6 @@ export interface SectionAnchor {
   readonly offsetY: number;
   readonly fallbackDocX: number;
   readonly fallbackDocY: number;
-  /** Agent-pinned anchor not measured yet: fit the box to the element's live rect grown by this many units. */
   readonly fitPadding?: number;
 }
 
@@ -209,18 +173,14 @@ interface InkBase extends CanvasMembership {
   readonly markId?: string;
   readonly cardId?: string;
   readonly sectionAnchor?: SectionAnchor;
-  /** Radians, clockwise, around the shape's own bounds center. */
   readonly rotation?: number;
-  /** CSS color; absent means the layer's red-pen ink. */
   readonly color?: string;
-  /** Toolbar stroke weight (2 / 4 / 7); absent means 4. */
   readonly strokeWidth?: number;
   readonly opacity?: number;
 }
 
 export type RoughKind = (typeof ROUGH_KINDS)[number];
 
-/** A line / arrow endpoint glued to one perimeter port; the endpoint follows the target when it moves or resizes. */
 export interface ArrowBinding {
   readonly targetKind: BindTargetKind;
   readonly targetId: string;
@@ -238,15 +198,10 @@ export type InkShape =
       readonly x2: number;
       readonly y2: number;
       readonly fillStyle?: FillStyle;
-      /** Line / arrow only: quadratic Bezier control point in world units. */
       readonly curve?: Point;
-      /** Line / arrow only: absent means straight, or curved when `curve` is set. */
       readonly routing?: LineRouting;
-      /** Connectors default to sketchy. The additional geo shapes default to smooth. */
       readonly strokeStyle?: ArrowStyle;
-      /** Line / arrow only: the item `(x1, y1)` is glued to. */
       readonly startBinding?: ArrowBinding;
-      /** Line / arrow only: the item `(x2, y2)` is glued to. */
       readonly endBinding?: ArrowBinding;
     })
   | (InkBase & TextStyle & {
@@ -257,7 +212,6 @@ export type InkShape =
       readonly size: number;
     });
 
-/** Architectural grouping frame drawn under cards and ink. */
 export interface CanvasFrame extends CanvasMembership {
   readonly clip?: boolean;
   readonly id: string;
@@ -270,7 +224,6 @@ export interface CanvasFrame extends CanvasMembership {
 
 export type AgentPrimitiveKind = (typeof PRIMITIVE_KINDS)[number];
 
-/** Agent-drawn canvas primitive from `canvas_draw`; lines run from (x, y) to (x + w, y + h). */
 export interface AgentPrimitive extends LineStyle, TextStyle {
   readonly id: string;
   readonly kind: AgentPrimitiveKind;
@@ -291,7 +244,6 @@ export interface Board {
   readonly edges: readonly Edge[];
   readonly marks: readonly Mark[];
   readonly ink: readonly InkShape[];
-  /** Server-owned agent primitives; never part of the human's undo history edits. */
   readonly primitives?: readonly AgentPrimitive[];
   readonly seq: number;
 }
@@ -315,8 +267,4 @@ export type Tool =
   | "bucket"
   | "lasso";
 
-/**
- * `connecting` is the first attempt; `reconnecting` is a link that worked (or a board that loaded) and dropped;
- * `offline` is a board that never loaded and cannot reach the server; `denied` is one the server refused to show.
- */
 export type ConnectionStatus = "connecting" | "live" | "reconnecting" | "offline" | "denied";

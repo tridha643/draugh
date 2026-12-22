@@ -1,11 +1,6 @@
 @import "./components/frameShortcut.css";
 
-/*
- * Draugh — tri-site tokens. Four first-class surface palettes, switched by html[data-palette].
- * One elevation model in all four: `--surface` (cards, overlays) is always lighter than `--ground` (the floor).
- */
-
-/* Excalidraw's open-source Excalifont (OFL-1.1, Latin subset), bundled so canvas text never needs a CDN. */
+/* Excalifont: OFL-1.1, see assets/fonts/Excalifont-OFL.txt */
 @font-face {
   font-family: "Excalifont";
   src: url("./assets/fonts/Excalifont-Regular.woff2") format("woff2");
@@ -15,7 +10,7 @@
   unicode-range: U+20-7E, U+A0-A3, U+A5-A6, U+A8-AB, U+AD-B1, U+B4, U+B6-B8, U+BA-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC, U+304, U+308, U+2013-2014, U+2018-201A, U+201C-201E, U+2020, U+2022, U+2024-2026, U+2030, U+2039-203A, U+20AC, U+2122, U+2212;
 }
 
-/* tldraw handwriting. See public/canvas-fonts-OFL.txt. */
+/* tldraw handwriting: OFL-1.1, see public/canvas-fonts-OFL.txt */
 @font-face {
   font-family: "Shantell Sans Informal";
   src: url("./assets/fonts/Shantell_Sans-Informal_Regular.woff2") format("woff2");
@@ -132,36 +127,28 @@
   --sans: "Instrument Sans", "Geist", system-ui, sans-serif;
   --serif: "Geist Serif", "Newsreader", "Instrument Serif", "Iowan Old Style", Georgia, serif;
   --mono: "IBM Plex Mono", "Geist Mono", ui-monospace, Menlo, monospace;
-  /* Canvas text (human and agent) defaults to Excalidraw's hand-drawn face. */
   --font-excalidraw: "Excalifont", "Virgil", "Segoe Print", "Bradley Hand", cursive;
-  /* Human notes share the calm UI sans; the red-pen color, not a script face, marks them as human. */
   --hand: var(--sans);
   --frame-radius: 3px;
-  /* Floating overlays: concentric radii (outer = inner + padding). */
   --overlay-radius: 6px;
   --overlay-pad: 4px;
   --overlay-inner-radius: 2px;
   --glass-filter: blur(12px) saturate(125%);
   --video-letterbox: #000;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  /* Ambient loops only (status pulses): symmetric so a breath never snaps at either end. */
   --ease-pulse: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-breathe: cubic-bezier(0.42, 0, 0.58, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  /* Exits respond at once and settle: the same strong ease-out, shorter. Nothing accelerates away on UI, and never a spring. */
   --ease-exit: var(--ease-out);
-  /* A real spring (stiffness 400, damping 30) sampled with engine/spring.ts: ~3% overshoot, settled at --dur-spring. */
+  /* why: sampled from engine/spring.ts at stiffness 400 and damping 30, so regenerate it instead of editing points. */
   --ease-spring: linear(0, 0.071, 0.229, 0.412, 0.586, 0.732, 0.844, 0.924, 0.976, 1.007, 1.023, 1.028, 1.027, 1.023, 1.018, 1.013, 1.009, 1.005, 1);
   --dur-micro: 140ms;
   --dur-panel: 240ms;
   --dur-spring: 380ms;
-  /* ~20% under the popover entrances (150–160ms) they reverse. */
   --dur-exit: 130ms;
-  /* Tactile press: every pressable chrome control compresses to 0.96 on the same quick curve. */
   --press-scale: 0.96;
   --dur-press: 120ms;
   --stagger: 24ms;
-  /* Stacking scale — world layers (1–6), HUD & drawers (11–18), popovers (24–35), modals/toasts/cmdk (40–50). */
   --z-frames: 1;
   --z-cards: 2;
   --z-ink: 3;
@@ -207,19 +194,13 @@ button {
   inset: 0;
 }
 
-/* ── chrome layout contract ───────────────────────────────────────────────
-   Every fixed control reads its place from these properties, so no two rules can disagree about where the chrome
-   sits. The stage is the canvas between the side panels: popovers, toasts and the welcome card stay inside it.
-   The numbers mirror the panels: sidebar 16 + 237 + 8, drawers 10 + 280 (or 320) + 8, minimap 16 + 164 + 8. */
 .desk {
   display: contents;
   --stage-left: 8px;
   --stage-right: 8px;
   --minimap-h: 24px;
   --minimap-inset: 48px;
-  /* Bottom edge of the view controls and the palette switcher; the minimap, sidebar and drawers stack on top. */
   --hud-side-bottom: calc(16px + env(safe-area-inset-bottom));
-  /* How far the popovers above the dock rise to clear the side controls once those sit on their own row. */
   --hud-lift: 0px;
   --hud-top: 16px;
   --pop-right: max(var(--stage-right), var(--minimap-inset));
@@ -239,12 +220,10 @@ button {
     --stage-left: 261px;
   }
 }
-/* The dock would touch the side controls (measured in App, `bottomRowStacks`): they move up one row. */
 .desk:has(> .app[data-stacked]) {
   --hud-side-bottom: calc(64px + env(safe-area-inset-bottom));
   --hud-lift: 48px;
 }
-/* The top row of toggles and Send to agent needs the full width here, so toasts drop below it. */
 @media (max-width: 1000px) {
   .desk {
     --hud-top: 44px;
@@ -255,7 +234,6 @@ button {
     --hud-side-bottom: calc(64px + env(safe-area-inset-bottom));
     --hud-lift: 48px;
   }
-  /* No room beside the minimap on a phone: it steps out while something is open above the dock. */
   .desk:has(> .app[data-popover] > .minimap) {
     --minimap-inset: 8px;
   }
@@ -264,7 +242,6 @@ button {
     visibility: hidden;
   }
 }
-/* Popovers above the dock: centered on the board, pushed inside the stage when a panel would cover them. */
 .note-tone-bar,
 .search-bar,
 .gen-dialog {
@@ -272,12 +249,10 @@ button {
   left: clamp(calc(var(--stage-left) + var(--pop-w) / 2), 50%, calc(100% - var(--pop-right) - var(--pop-w) / 2));
 }
 
-/* ── canvas & world ───────────────────────────────────────────────────────── */
-
 .canvas {
   position: absolute;
   inset: 0;
-  /* `clip`, not `hidden`: focusing a note or text field must never scroll the canvas out from under the camera. */
+  /* why: `hidden` would let a focused note or text field scroll the canvas out from under the camera. */
   overflow: clip;
   touch-action: none;
   user-select: none;
@@ -330,8 +305,7 @@ button {
   height: 0;
   transform-origin: 0 0;
 }
-/* Promote the world to its own layer only while the camera moves; at rest it re-rasterizes at the real zoom, so
-   text and card iframes stay sharp at 150–250% instead of showing a scaled bitmap. */
+/* why: a permanent layer would show text and card iframes as a blurry scaled bitmap at 150–250% zoom. */
 .world[data-moving="true"] {
   will-change: transform;
 }
@@ -345,10 +319,6 @@ button {
   overflow: visible;
   pointer-events: none;
 }
-/*
- * Stacking: floor 0 → frames/lineage 1 → cards 2 → ink 3 → sticky notes 4 → selection/rig/ports/laser 5
- * → dock/view controls/minimap/palette 12 → selection toolbar 18 → popovers & tooltips 25 → modals 40.
- */
 .frames-layer {
   position: absolute;
   left: 0;
@@ -367,7 +337,6 @@ button {
 .canvas-frame[data-selected] {
   outline-color: var(--blue);
 }
-/* Frame names live in world space like Excalidraw's: they shrink and grow with the zoom and clip to the frame width. */
 .canvas-frame__title {
   position: absolute;
   left: 0;
@@ -442,7 +411,6 @@ button {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* The shaft's SVG offset sets both the distance and direction of one seamless cycle. */
 @keyframes connector-flow {
   from { stroke-dashoffset: 0; }
 }
@@ -477,8 +445,6 @@ button {
   fill: none;
 }
 
-/* ── cards: bare on the floor, 3px corners, floating 11px mono label ─────── */
-
 .card {
   position: absolute;
   left: 0;
@@ -494,10 +460,8 @@ button {
   border-radius: var(--frame-radius);
   background: var(--surface);
   outline: calc(1px / var(--z, 1)) solid var(--rule);
-  /* One ambient layer lifts the card off the floor in every palette; the hairline stays for crisp edges. */
   box-shadow: 0 1px 3px var(--card-shadow);
   contain: layout style paint;
-  /* Arrival settle on the body only: the card's own transform (position, drag, zoom) is never transitioned. */
   transition: opacity var(--dur-panel) var(--ease-out), transform var(--dur-panel) var(--ease-out);
 
   @starting-style {
@@ -505,12 +469,10 @@ button {
     transform: scale(0.985);
   }
 }
-/* On large boards (20+ cards), skip offscreen card paint/layout while preserving explicit card dimensions. */
 .cards-layer[data-large-board] .card:not([data-selected]):not([data-engaged]) .card-body {
   content-visibility: auto;
   contain-intrinsic-size: auto 480px 320px;
 }
-/* Keeps hover alive across the gap between the card and its title row, so the tools stay put on the way up to them. */
 .card::before {
   content: "";
   position: absolute;
@@ -524,10 +486,6 @@ button {
   pointer-events: auto;
 }
 
-/*
- * World-space title row: it scales with the canvas like the card itself (smaller zoomed out, larger zoomed in)
- * and never spills past the card's width. 10px of clearance keeps the rigging box's n / ne / nw handles off it.
- */
 .card-chrome {
   position: absolute;
   left: 0;
@@ -543,7 +501,6 @@ button {
   pointer-events: none;
 }
 
-/* A ground-colored knockout keeps the title crisp when a lineage curve or arrow passes behind it. */
 .card-label {
   display: inline-flex;
   gap: 8px;
@@ -590,7 +547,6 @@ button {
   min-width: 0;
 }
 
-/* Card menus (share / export, versions): a small popover that drops from its trigger over the card. */
 .card-menu {
   position: relative;
   display: inline-flex;
@@ -692,7 +648,6 @@ button {
   opacity: 1;
   pointer-events: auto;
 }
-/* Zoomed far out the board stays calm: the revision tag fades unless the card is selected or hovered. */
 .cards-layer[data-zoom-far] .card:not([data-selected]) .card-rev:not([aria-expanded="true"]) {
   opacity: 0;
 }
@@ -735,7 +690,6 @@ button {
 .card[data-engaged] .artifact-frame {
   cursor: auto;
 }
-/* Hand tool, Space-pan, and live pan / pinch gestures belong to the canvas: an engaged card's iframe never captures them. */
 .canvas[data-tool="hand"] .artifact-frame,
 .canvas[data-gesture="pan"] .artifact-frame,
 .canvas[data-gesture="pinch"] .artifact-frame,
@@ -748,7 +702,6 @@ button {
 .card[data-inspecting] .card-body {
   outline-color: var(--blue);
 }
-/* Engaged (double-click): the card is live under the pointer. A 2px accent frame with a soft halo, never a rig box. */
 .card[data-engaged] .card-body {
   outline: calc(2px / var(--z, 1)) solid var(--accent);
   box-shadow: 0 0 0 calc(5px / var(--z, 1)) color-mix(in srgb, var(--accent) 18%, transparent);
@@ -756,8 +709,6 @@ button {
 .card[data-engaged] .card-label {
   color: var(--accent);
 }
-/* The <img> fills the body absolutely: as a grid item its percentage size would resolve against an auto row
-   sized by the image itself, so it could never shrink below its natural pixels while the frame resized. */
 .card-body--image {
   display: flex;
   flex-direction: column;
@@ -787,6 +738,7 @@ button {
   color: var(--faint);
 }
 .image-card__img {
+  /* why: as a grid item its percentage size would resolve against its own natural size, so it could never shrink with the frame. */
   position: absolute;
   inset: 0;
   display: block;
@@ -798,7 +750,6 @@ button {
   pointer-events: none;
 }
 
-/* Quiet bottom fade while an overflowing card still has more content below; clears once scrolled to the bottom. */
 .card-overflow-fade {
   position: absolute;
   left: 0;
@@ -812,7 +763,7 @@ button {
 .cards-layer[data-zoom-far] .card-overflow-fade {
   display: none;
 }
-/* Measure the reader at its natural height even when the card below limits growth. */
+/* why: the auto height is measured from this element, so the card's current height must not constrain it. */
 .card--x[data-auto-height] .x-reader {
   flex: none;
   min-height: 0;
@@ -826,8 +777,6 @@ button {
   object-fit: cover;
   object-position: top left;
 }
-
-/* ── X post card ─────────────────────────────────────────────────────────── */
 
 .x-post {
   display: flex;
@@ -992,7 +941,6 @@ button {
   }
 }
 
-/* Full X Article markdown: the Deep Dive reader and expanded cards. */
 .x-md {
   display: grid;
   gap: 12px;
@@ -1052,7 +1000,6 @@ h4.x-md__heading {
   border-top: 1px solid var(--rule);
 }
 
-/* Deep Dive X reader: full-stage column. */
 .dive-x {
   width: min(680px, 100%);
   margin: 0 auto;
@@ -1070,8 +1017,6 @@ h4.x-md__heading {
 .dive-x .x-media img {
   max-height: 420px;
 }
-
-/* ── human marks ─────────────────────────────────────────────────────────── */
 
 .ink-text,
 .ink-text-draft {
@@ -1143,7 +1088,6 @@ h4.x-md__heading {
   opacity: 1;
   transform: none;
   transform-origin: 50% 0;
-  /* Paper settle: a new note drops a few px with a hint of tilt and lands on the spring. */
   transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-spring) var(--ease-spring), border-color 120ms ease, background-color 160ms ease;
 
   @starting-style {
@@ -1151,7 +1095,6 @@ h4.x-md__heading {
     transform: translateY(-6px) rotate(-1deg) scale(0.96);
   }
 }
-/* Hover lift: a soft shadow layer that only fades (opacity is composited; animating box-shadow would repaint). */
 .mark-note__inner::after {
   content: "";
   position: absolute;
@@ -1166,7 +1109,6 @@ h4.x-md__heading {
 .mark-note[data-selected] .mark-note__inner::after {
   opacity: 1;
 }
-/* No transition may trail the pointer while anything on the floor is being dragged or resized. */
 .canvas[data-gesture="move"] .card-body,
 .canvas[data-gesture="rig"] .card-body,
 .canvas[data-gesture="move"] .mark-note__inner,
@@ -1195,7 +1137,6 @@ h4.x-md__heading {
   color: var(--mark-human);
   font: 500 12px/1.2 var(--hand);
 }
-/* Agent sticky notes: cobalt accent rail and label plus an author badge, so crimson stays the human's pen. */
 .mark-note[data-author-kind="agent"] .mark-note__inner {
   border-left: 3px solid var(--accent);
 }
@@ -1215,7 +1156,6 @@ h4.x-md__heading {
   font: 500 10px/1.3 var(--mono);
   white-space: nowrap;
 }
-/* Sticky-note paper tones: picked in the Note tool's sub-bar and in a selected note's toolbar, never on the note. */
 .note-tones {
   display: flex;
   align-items: center;
@@ -1299,7 +1239,6 @@ h4.x-md__heading {
 .cmdk__input::placeholder {
   color: var(--faint);
 }
-/* A manually resized note keeps its box (min-height) and lets the text fill and wrap inside it. */
 .mark-note[data-sized] {
   display: flex;
   flex-direction: column;
@@ -1312,7 +1251,6 @@ h4.x-md__heading {
 .mark-note[data-sized] .mark-note__text {
   flex: 1 0 auto;
 }
-/* Drag-to-resize: invisible hit strips on the right and bottom edges, a diagonal grip in the corner. */
 .mark-note__resize {
   position: absolute;
   z-index: 1;
@@ -1370,7 +1308,6 @@ h4.x-md__heading {
   transform: scale(0.94);
   transition: transform var(--dur-spring) var(--ease-spring), opacity var(--dur-micro) var(--ease-out), background-color 120ms ease;
 }
-/* Actions reveal on hover, focus, or selection, left to right a beat apart (the delay applies only on the way in). */
 .mark-note:focus-within .mark-note__resolve,
 .mark-note[data-selected] .mark-note__resolve,
 .mark-note__resolve:focus-visible {
@@ -1388,14 +1325,12 @@ h4.x-md__heading {
 .mark-note:focus-within .mark-note__resolve:disabled {
   opacity: 0.35;
 }
-/* While it sends, and while it confirms, the button stays in view even if the pointer has left the note. */
 .mark-note .mark-note__send[data-busy],
 .mark-note .mark-note__copy[data-copied] {
   color: var(--accent);
   opacity: 1;
   transform: none;
 }
-/* Draft, Sent, Edited: spelled out beside the label, because a tinted icon alone is easy to miss. */
 .mark-note__sendstate {
   flex: none;
   padding: 2px 5px;
@@ -1417,7 +1352,6 @@ h4.x-md__heading {
   color: var(--mark-human);
   background: color-mix(in srgb, var(--mark-human) 8%, transparent);
 }
-/* Sent vs draft: a sent note keeps its Send icon in view, tinted, with an accent dot; a draft's appears on hover. */
 .mark-note .mark-note__send[data-sent="true"] {
   position: relative;
   color: var(--accent);
@@ -1445,7 +1379,6 @@ h4.x-md__heading {
 .mark-note__copy + .mark-note__resolve {
   margin-left: 0;
 }
-/* Contextual icon swap (Copy → Check, Send → Spinner → Sent): both icons share one cell and trade places. */
 .icon-morph {
   display: inline-grid;
   place-items: center;
@@ -1557,8 +1490,6 @@ h4.x-md__heading {
   color: color-mix(in srgb, var(--mark-human) 45%, transparent);
 }
 
-/* ── selection chrome ────────────────────────────────────────────────────── */
-
 .marquee {
   fill: color-mix(in srgb, var(--blue) 8%, transparent);
   stroke: var(--blue);
@@ -1577,8 +1508,6 @@ h4.x-md__heading {
   stroke-linejoin: round;
 }
 
-/* ── laser pointer: screen-space, rAF-driven, never persisted ────────────── */
-
 .laser {
   position: absolute;
   inset: 0;
@@ -1594,9 +1523,6 @@ h4.x-md__heading {
     drop-shadow(0 0 10px color-mix(in srgb, var(--mark-human) 45%, transparent));
 }
 
-/* ── fixed chrome: dock, view controls, palette switcher ─────────────────── */
-
-/* Spans the board so the ⋮ menu and the hint can be placed against the stage; only the dock takes the pointer. */
 .dock-anchor {
   position: fixed;
   left: 0;
@@ -1637,7 +1563,6 @@ h4.x-md__heading {
   opacity: 1;
   transform: translateY(0) scale(1);
   transform-origin: center bottom;
-  /* Expanding springs up from the bottom edge; tucking (below) settles away on a short ease-out. */
   transition: opacity var(--dur-panel) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
 }
 .dock--hidden {
@@ -1647,7 +1572,6 @@ h4.x-md__heading {
   transition-duration: var(--dur-exit);
   transition-timing-function: var(--ease-exit);
 }
-/* Active-tool pill: one shared highlight the dock glides between slots on a JS spring (useToolGlide). */
 .dock-indicator {
   position: absolute;
   top: 4px;
@@ -1680,7 +1604,6 @@ h4.x-md__heading {
   justify-content: center;
 }
 
-/* An open dock popover or tooltip lifts the whole dock above the selection toolbar (18). */
 .dock-anchor:has(.overflow-menu, .dock-tooltip) {
   z-index: var(--z-popover);
 }
@@ -1741,8 +1664,6 @@ h4.x-md__heading {
   background: var(--rule);
 }
 
-/* ── ⋮ overflow menu, generate dialog, toast ─────────────────────────────── */
-
 .overflow-menu,
 .gen-dialog {
   border: 0;
@@ -1753,7 +1674,6 @@ h4.x-md__heading {
   box-shadow: var(--overlay-shadow);
   color: var(--ink);
   pointer-events: auto;
-  /* Grows out of the control that opened it (`useOriginToward`). */
   transform-origin: var(--origin-x, 50%) bottom;
   transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
 
@@ -1763,7 +1683,6 @@ h4.x-md__heading {
   }
 }
 
-/* Grows from ⋮: its right edge sits on the trigger's unless a panel is in the way, tools run two per line where the stage is wide enough. */
 .overflow-menu {
   --menu-w: min(460px, calc(100% - var(--stage-left) - var(--pop-right)));
   position: absolute;
@@ -1803,7 +1722,6 @@ h4.x-md__heading {
   opacity: 0.5;
   transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
 }
-/* Pinned reads as a filled pin in ink; the outline pin of an unpinned row only shows when the row is in use. */
 .overflow-row:focus-within .overflow-pin,
 .overflow-pin[aria-pressed="true"] {
   opacity: 1;
@@ -1936,7 +1854,6 @@ h4.x-md__heading {
 .gen-dialog__field:focus {
   border-color: var(--blue-soft);
 }
-/* Live Pele preview: diagram colors ride the board palette tokens, so a palette switch restyles it without a re-render. */
 .gen-dialog__preview {
   --pele-bg: transparent;
   --pele-fg: var(--ink);
@@ -1964,7 +1881,7 @@ h4.x-md__heading {
   max-width: 100%;
   height: auto;
 }
-/* Pele's edge-label pill fills with --pele-bg (transparent here), so arrows slice the words; knock them out on the ground. */
+/* why: Pele fills this pill with --pele-bg, which is transparent here, so arrows would slice the words. */
 .gen-dialog__preview .pele-edge-label rect {
   fill: var(--ground);
 }
@@ -2008,7 +1925,6 @@ h4.x-md__heading {
   cursor: default;
 }
 
-/* The toast stack: above the Deep Dive (z-index 40), so share, revert, and prompt outcomes stay visible there. */
 .toaster {
   --toaster-w: min(420px, calc(100% - var(--stage-left) - var(--stage-right)));
   position: fixed;
@@ -2020,11 +1936,9 @@ h4.x-md__heading {
   translate: -50% 0;
   pointer-events: none;
 }
-/* The connection pill takes the first row while it shows. */
 .desk:has(> .app > .conn-pill) > .toaster {
   top: calc(var(--hud-top) + env(safe-area-inset-top) + 36px);
 }
-/* Each toast is placed by its row, so a toast leaving lets the ones below slide up from wherever they are. */
 .toast {
   position: absolute;
   top: 0;
@@ -2065,7 +1979,6 @@ h4.x-md__heading {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A toast that offers a way back (Undo) is the one toast you can click. */
 .toast__action {
   margin: -4px -8px -4px 0;
   padding: 5px 8px;
@@ -2156,7 +2069,6 @@ h4.x-md__heading {
   cursor: pointer;
   transition: transform var(--dur-press) var(--ease-out), border-color 120ms ease, box-shadow 120ms ease;
 }
-/* 12px to look at, 40px tall to hit; sideways it only spans half the 8px gap, so neighbours never overlap. */
 .palette-dot::after {
   content: "";
   position: absolute;
@@ -2174,7 +2086,6 @@ h4.x-md__heading {
 .palette-dot--night {
   background: var(--swatch-night);
 }
-/* The active ring springs in around the dot instead of popping: same 2px gap and 1px ink ring as before. */
 .palette-dot::before {
   content: "";
   position: absolute;
@@ -2194,7 +2105,6 @@ h4.x-md__heading {
   opacity: 1;
   transform: none;
 }
-/* Connection status is a labelled readout behind a rule, so its dot never passes for a fifth palette. */
 .palette-switcher .dock-rule {
   height: 12px;
   margin: 0;
@@ -2228,8 +2138,6 @@ h4.x-md__heading {
   }
 }
 
-/* ── deep dive ───────────────────────────────────────────────────────────── */
-
 .dive {
   position: fixed;
   inset: 0;
@@ -2245,7 +2153,6 @@ h4.x-md__heading {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   opacity: 1;
-  /* Fading the blurred layer eases the blur in and out without animating the filter itself. */
   transition: opacity var(--dur-panel) var(--ease-out);
 
   @starting-style {
@@ -2268,7 +2175,6 @@ h4.x-md__heading {
   opacity: 1;
   transform: none;
   transform-origin: center;
-  /* Elevated zoom-fade: rises a few px as it scales up, settling on the spring. */
   transition: opacity var(--dur-panel) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
 
   @starting-style {
@@ -2306,7 +2212,6 @@ h4.x-md__heading {
   display: flex;
   align-items: center;
   gap: 2px;
-  /* Gives way before the tools do, but never below a readable title. */
   flex: 0 1 auto;
   min-width: 112px;
   max-width: min(520px, 56vw);
@@ -2358,9 +2263,6 @@ h4.x-md__heading {
   white-space: nowrap;
 }
 
-/* ── branch focus highlight, search-to-dim, and Deep Dive card picker ─────── */
-
-/* Gentle editorial recession on explicit single-card focus; 80ms delay prevents branch flicker during rapid taps. */
 .card[data-dim] {
   transition: opacity 180ms var(--ease-out) 80ms;
 }
@@ -2387,7 +2289,6 @@ h4.x-md__heading {
   bottom: calc(72px + env(safe-area-inset-bottom) + var(--hud-lift));
   z-index: calc(var(--z-popover) - 1);
   transform: translateX(-50%);
-  /* ⌘F opens it many times a day, so it appears instantly; the origin still points at the dock it rises from. */
   transform-origin: 50% bottom;
   display: flex;
   align-items: center;
@@ -2506,7 +2407,6 @@ h4.x-md__heading {
   font-variant-numeric: lining-nums tabular-nums;
   text-align: center;
 }
-/* However many revisions a card has, the strip scrolls inside its own slot; the tools beside it never clip. */
 .dive-revs {
   position: relative;
   display: flex;
@@ -2584,7 +2484,6 @@ h4.x-md__heading {
   height: 100%;
   overflow: hidden;
 }
-/* Image card: the picture at its own size (never upscaled), its caption and the way to the full asset underneath. */
 .dive-artifact[data-kind="image"] {
   display: flex;
   flex-direction: column;
@@ -2610,7 +2509,6 @@ h4.x-md__heading {
   min-height: 0;
   border-radius: var(--frame-radius);
   user-select: none;
-  /* A 1px neutral edge at 10% (white on dark palettes, black on light) keeps the picture crisp on any ground. */
   outline: 1px solid var(--image-outline);
   outline-offset: -1px;
 }
@@ -2681,8 +2579,6 @@ h4.x-md__heading {
   touch-action: none;
 }
 
-/* ── minimap ─────────────────────────────────────────────────────────────── */
-
 .minimap {
   position: fixed;
   right: calc(16px + env(safe-area-inset-right));
@@ -2698,7 +2594,7 @@ h4.x-md__heading {
   overflow: hidden;
   border: 0;
   border-radius: var(--overlay-radius);
-  /* High-opacity chrome & always-mounted minimap skip redundant backdrop-filter readbacks during pan/zoom. */
+  /* why: a backdrop-filter here would be read back on every pan and zoom frame. */
   background: var(--glass-strong);
   box-shadow: var(--overlay-shadow);
   cursor: pointer;
@@ -2715,7 +2611,6 @@ h4.x-md__heading {
   stroke-dasharray: 2 2;
   opacity: 0.7;
 }
-/* Drawings read as a light trace under the cards: enough to find them, never louder than a card. */
 .minimap__ink {
   fill: none;
   stroke: color-mix(in srgb, var(--soft) 46%, transparent);
@@ -2733,7 +2628,6 @@ h4.x-md__heading {
 .minimap__mark {
   fill: var(--mark);
 }
-/* A soft lens rather than a hard box: faint ink wash, hairline rule-tinted edge, a touch of accent. */
 .minimap__view {
   position: absolute;
   top: 0;
@@ -2773,7 +2667,6 @@ h4.x-md__heading {
   cursor: pointer;
   transition: color 120ms ease, transform var(--dur-press) var(--ease-out);
 }
-/* Open: a small glass chip in the corner, kept clear of content by the minimap's padded world. */
 .minimap[data-open] .minimap__toggle {
   position: absolute;
   top: 4px;
@@ -2785,8 +2678,6 @@ h4.x-md__heading {
   background: color-mix(in srgb, var(--surface) 70%, transparent);
   color: var(--faint);
 }
-
-/* ── pointer-gated hover states (no sticky hover on touch devices) ───────── */
 
 @media (hover: hover) and (pointer: fine) {
   .mark-note:hover .mark-note__resolve {
@@ -2837,7 +2728,6 @@ h4.x-md__heading {
   .toast__action:hover {
     background: color-mix(in srgb, var(--ink) 16%, transparent);
   }
-  /* Crimson belongs to Resolve alone; Send and Copy lift on a neutral wash. */
   .mark-note__done:hover {
     background: color-mix(in srgb, var(--mark-human) 14%, transparent);
   }
@@ -2854,7 +2744,6 @@ h4.x-md__heading {
     border-color: var(--accent);
     color: var(--ink);
   }
-  /* Hover lift on chrome buttons; a press (below) always wins with its compression. */
   .dock .icon-btn:hover:not(:disabled, :active, [data-active]),
   .view-controls .icon-btn:hover:not(:disabled, :active),
   .dock-pill:hover:not(:active) {
@@ -2867,8 +2756,6 @@ h4.x-md__heading {
     padding: 0;
   }
 }
-
-/* ── rigging box, selection toolbar, connector ports ─────────────────────── */
 
 .rig-wrap {
   position: absolute;
@@ -2912,14 +2799,11 @@ h4.x-md__heading {
   stroke-opacity: 1;
 }
 
-/* ── elevated dock: armed slot, transient hint, direction-aware menu wash ─── */
-
 .dock-slot--armed {
   margin-left: 2px;
   padding-left: 4px;
   border-left: 1px solid var(--rule);
 }
-/* Mode and tool hints: a small pill above the dock that steps aside for the dock's own tooltips and menu. */
 .dock-hint {
   --hint-w: min(360px, calc(100% - var(--stage-left) - var(--pop-right)));
   position: absolute;
@@ -2953,7 +2837,6 @@ h4.x-md__heading {
   opacity: 0;
 }
 
-/* Excalidraw-style key hint: a tiny mono letter in each tool's bottom-right corner that lifts on hover or when armed. */
 .dock-key {
   position: absolute;
   right: 3px;
@@ -2979,7 +2862,6 @@ h4.x-md__heading {
   transition-duration: 0ms;
 }
 
-/* Tool lock (Q): a crisp badge on the corner of the tool it holds. */
 .dock-lock {
   position: absolute;
   right: -1px;
@@ -3018,7 +2900,6 @@ h4.x-md__heading {
   }
 }
 
-/* Reduced motion: preserve subtle opacity/color cues while removing transform motion. */
 @media (prefers-reduced-motion: reduce) {
   .agent-working__dither {
     display: none;
@@ -3071,8 +2952,6 @@ h4.x-md__heading {
   }
 }
 
-/* ── agent canvas: cobalt primitives, read-only frames ────────────────────── */
-
 .layer--agent {
   z-index: var(--z-ink);
   color: var(--accent);
@@ -3091,8 +2970,6 @@ h4.x-md__heading {
   cursor: default;
   pointer-events: none;
 }
-
-/* ── picked element badge, native X video ─────────────────────────────────── */
 
 .mark-note__element {
   flex: 0 1 auto;
@@ -3122,15 +2999,12 @@ h4.x-md__heading {
   background: var(--video-letterbox);
 }
 
-/* ── overlay craft: concentric inner radii & tactile press ────────────────── */
-
 .dock .icon-btn,
 .view-controls .icon-btn,
 .view-controls .zoom-readout {
   border-radius: var(--overlay-inner-radius);
 }
 
-/* Press feedback: every pressable chrome control squeezes to 0.96 on one quick ease-out (never below 0.95). */
 .icon-btn:active:not(:disabled),
 .dock-pill:active,
 .overflow-item:active,
@@ -3157,7 +3031,6 @@ h4.x-md__heading {
   transition-timing-function: var(--ease-out);
 }
 
-/* Neutral inset outlines keep images crisp against any palette. */
 .image-card__img,
 .x-shot,
 .x-media img,
@@ -3198,7 +3071,6 @@ h4.x-md__heading {
   }
 }
 
-/* Borderless 24px chrome icon buttons shared by rail toggles, drawer close, and shortcuts modal close. */
 .ws-toggle,
 .activity-toggle,
 .activity__close,
@@ -3237,7 +3109,6 @@ h4.x-md__heading {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
-/* Solid, not glass: these hold small text, and without a blur a card's heading reads straight through. */
 .ws-rail,
 .activity,
 .feed__panel,
@@ -3273,7 +3144,6 @@ h4.x-md__heading {
   transition-duration: var(--dur-exit);
   transition-timing-function: var(--ease-exit);
 }
-/* A touch swipe drives the transform directly; nothing may lag the finger. */
 .ws-rail[data-swiping] {
   transition: none;
 }
@@ -3516,7 +3386,6 @@ h4.x-md__heading {
   color: var(--faint);
   font: 400 10px/1 var(--mono);
 }
-/* Fixed-width tail slot: count and ⋯ menu trigger swap in place without shifting or truncating the board name. */
 .ws-board__tail {
   flex: none;
   display: grid;
@@ -3692,7 +3561,6 @@ h4.x-md__heading {
   }
 }
 
-/* An agent is busy with or just updated this card: restrained perimeter dither while working, one-shot arrival sheen on update. */
 .agent-working {
   position: absolute;
   left: 0;
@@ -3719,7 +3587,6 @@ h4.x-md__heading {
   height: 100%;
   image-rendering: pixelated;
   opacity: 0.24;
-  /* Feather the center so card typography stays razor-sharp while the perimeter carries the living shimmer. */
   -webkit-mask-image: radial-gradient(ellipse 74% 74% at 50% 50%, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.45) 66%, #000 100%);
   mask-image: radial-gradient(ellipse 74% 74% at 50% 50%, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.45) 66%, #000 100%);
 }
@@ -3867,7 +3734,6 @@ h4.x-md__heading {
   }
 }
 
-/* Activity: a borderless top-right toggle (mirrors .ws-toggle) and a right-side glass drawer of board snapshots. */
 .activity-toggle {
   right: 10px;
 }
@@ -3875,14 +3741,12 @@ h4.x-md__heading {
   position: fixed;
   top: 40px;
   right: 10px;
-  /* Ends above the minimap, open or closed, instead of covering it. */
   bottom: calc(var(--hud-side-bottom) + 48px + var(--minimap-h));
   z-index: var(--z-rail);
   width: 280px;
   font: 400 13px/1.35 var(--sans);
   overflow: hidden;
   transform-origin: top right;
-  /* Slides in from the right edge and settles; rows rise in after it, a beat apart. */
   transition: opacity var(--dur-panel) var(--ease-out), transform var(--dur-panel) var(--ease-drawer);
 
   @starting-style {
@@ -3926,7 +3790,6 @@ h4.x-md__heading {
 .activity__list {
   flex: 1;
   margin: 0;
-  /* Concentric with the drawer: 2px rows + 4px inset = the drawer's 6px corner. */
   padding: 0 var(--overlay-pad) var(--overlay-pad);
   list-style: none;
   overflow-y: auto;
@@ -3999,7 +3862,6 @@ h4.x-md__heading {
   }
 }
 
-/* Timeline: the agent-trace drawer shares the Activity shell; its toggle sits to the left of Activity's. */
 .timeline-toggle {
   right: 38px;
 }
@@ -4021,7 +3883,6 @@ h4.x-md__heading {
   cursor: pointer;
   box-shadow: var(--overlay-shadow);
   transform-origin: top right;
-  /* Pops in when the first unsent note appears. */
   transition: background-color 120ms ease, border-color 120ms ease, opacity var(--dur-micro) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
 
   @starting-style {
@@ -4062,7 +3923,6 @@ h4.x-md__heading {
   color: var(--surface);
   font: 500 11px/1 var(--sans);
   font-variant-numeric: tabular-nums;
-  /* The count updates in place (tabular, no replayed keyframe); the badge only springs in when it first appears. */
   transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-spring) var(--ease-spring);
 
   @starting-style {
@@ -4102,8 +3962,6 @@ h4.x-md__heading {
   font-weight: 500;
   color: var(--soft);
 }
-
-/* ── trace card and shared step rows ─────────────────────────────────────── */
 
 .trace-card__scroll {
   overflow: hidden auto;
@@ -4274,9 +4132,6 @@ button.trace-step__row:hover {
   }
 }
 
-/* ── unread activity, cross-board feed, review-line badge ─────────────────── */
-
-/* A background board an agent touched since you last opened it. */
 .ws-unread-dot {
   display: inline-block;
   flex: none;
@@ -4417,8 +4272,6 @@ button.trace-step__row:hover {
   }
 }
 
-/* ── touch: no hover, so hover-revealed tools stay visible and every target is at least 36px ── */
-
 @media (hover: none) {
   .card-tools {
     opacity: 1;
@@ -4461,7 +4314,6 @@ button.trace-step__row:hover {
   .activity {
     top: calc(54px + env(safe-area-inset-top));
   }
-  /* Key hints mean nothing without a keyboard. */
   .dock-key,
   .overflow-item__kbd,
   .ws-foot__kbd,
@@ -4489,7 +4341,6 @@ button.trace-step__row:hover {
   .feed__item {
     min-height: 44px;
   }
-  /* Hover swaps a board's count for its ⋯ menu on desktop; on touch the open board and project headers stay reachable. */
   .ws-board[data-active] .ws-board__more,
   .ws-project__actions {
     opacity: 1;
@@ -4501,7 +4352,6 @@ button.trace-step__row:hover {
 }
 
 @media (hover: none) {
-  /* Touch controls are taller, so the row above the dock steps up to keep its gap. */
   .desk:has(> .app[data-stacked]) {
     --hud-side-bottom: calc(70px + env(safe-area-inset-bottom));
     --hud-lift: 54px;
@@ -4513,8 +4363,6 @@ button.trace-step__row:hover {
   }
 }
 
-/* ── narrow viewports: the sidebar becomes a slide-out drawer over a scrim, clear of the notch and home bar ── */
-
 .ws-scrim {
   display: none;
 }
@@ -4525,7 +4373,6 @@ button.trace-step__row:hover {
     z-index: calc(var(--z-popover) + 5);
     display: block;
     background: color-mix(in srgb, #000 32%, transparent);
-    /* Paired with the drawer it dims: same 280ms drawer curve in, same 200ms out. */
     transition: opacity 280ms var(--ease-drawer);
 
     @starting-style {
@@ -4541,7 +4388,6 @@ button.trace-step__row:hover {
     padding: calc(var(--overlay-pad) + env(safe-area-inset-top)) var(--overlay-pad) calc(var(--overlay-pad) + env(safe-area-inset-bottom))
       calc(var(--overlay-pad) + env(safe-area-inset-left));
     border-radius: 0 var(--overlay-radius) var(--overlay-radius) 0;
-    /* Horizontal touch moves reach useSwipeDismiss; vertical ones still scroll the list. */
     touch-action: pan-y;
     transition: transform 280ms var(--ease-drawer);
 
@@ -4570,8 +4416,6 @@ button.trace-step__row:hover {
     max-height: 100%;
   }
 }
-
-/* ── phone widths: the Deep Dive header wraps into a title row and a controls row ── */
 
 @media (max-width: 640px) {
   .dive-head {
@@ -4604,8 +4448,6 @@ button.trace-step__row:hover {
     transform: none;
   }
 }
-
-/* ── motion discipline: keyboard focus on every chrome control, and reduced motion everywhere ── */
 
 :is(
     .icon-btn,
@@ -4650,7 +4492,6 @@ button.trace-step__row:hover {
   outline-offset: -2px;
 }
 
-/* Reduced motion keeps every state change visible as a quick fade and drops movement, springs, and staggers. */
 @media (prefers-reduced-motion: reduce) {
   .card-body,
   .mark-note__inner,
@@ -4701,12 +4542,10 @@ button.trace-step__row:hover {
     transition-property: opacity;
     transform: none;
   }
-  /* A still arc keeps the busy state legible without a spinner. */
   .icon-morph__spinner {
     border-color: currentColor;
     border-right-color: transparent;
   }
-  /* Icons still trade places, by a plain fade: no scale or blur. */
   .icon-morph__item {
     transform: none;
     filter: none;
@@ -4714,19 +4553,14 @@ button.trace-step__row:hover {
   }
 }
 
-/* ── phone widths: the view controls and the palette switcher share one row above the dock ── */
-
 @media (max-width: 480px) {
   .view-controls > [data-zoom-step] {
     display: none;
   }
-  /* The dot still tells the connection state; its word comes back with the room. */
   .palette-switcher .status {
     font-size: 0;
   }
 }
-
-/* ── connection pill: reconnecting or offline, said once, never in the way ── */
 
 .conn-pill {
   --pill-w: min(340px, calc(100% - var(--stage-left) - var(--stage-right)));
@@ -4770,9 +4604,6 @@ button.trace-step__row:hover {
   animation: none;
 }
 
-/* ── empty board and loading board ───────────────────────────────────────── */
-
-/* Fills the free stage and centers its card there, so no panel, minimap, or dock ever sits on it. */
 .board-welcome {
   position: fixed;
   top: calc(var(--hud-top) + env(safe-area-inset-top) + 36px);
@@ -4869,13 +4700,11 @@ button.trace-step__row:hover {
   }
 }
 @media (max-width: 640px) {
-  /* A phone has no room beside the minimap, so the welcome card ends above it. */
   .board-welcome {
     right: var(--stage-right);
     bottom: calc(var(--hud-side-bottom) + 56px + var(--minimap-h));
   }
 }
-/* Waits a beat before showing, so a board that loads at once never flashes a spinner. */
 .board-loading {
   position: fixed;
   inset: 0;
@@ -4899,8 +4728,6 @@ button.trace-step__row:hover {
   }
 }
 
-/* ── key caps shared by the Quick Switcher, the shortcut sheet and the welcome card ── */
-
 .cmdk kbd,
 .shortcuts kbd,
 .board-welcome kbd {
@@ -4914,8 +4741,6 @@ button.trace-step__row:hover {
   color: var(--soft);
   font: 400 11px/1 var(--mono);
 }
-
-/* ── ⌘K Quick Switcher: no transition anywhere, it is simply there and then gone ── */
 
 .cmdk {
   position: fixed;
@@ -5003,7 +4828,7 @@ button.trace-step__row:hover {
   text-align: center;
 }
 @media (pointer: coarse) {
-  /* 16px keeps iOS from zooming the page when the field takes focus. */
+  /* why: iOS zooms the page when a focused field is under 16px. */
   .cmdk__input {
     font-size: 16px;
   }
@@ -5012,15 +4837,13 @@ button.trace-step__row:hover {
   }
 }
 
-/* ── ? keyboard shortcuts: opened now and then, so it may take a short fade ── */
-
 .shortcuts {
   position: fixed;
   inset: 0;
   z-index: var(--z-cmdk);
   display: grid;
   place-items: center;
-  /* Bounded by the window, or the sheet's full list sizes the row and pushes it off the bottom. */
+  /* why: an auto row grows to the full list and pushes the sheet off the bottom. */
   grid-template-rows: minmax(0, 1fr);
   padding: 16px;
 }
@@ -5028,7 +4851,6 @@ button.trace-step__row:hover {
   position: absolute;
   inset: 0;
   background: color-mix(in srgb, #000 32%, transparent);
-  /* Paired with the panel: same 150ms ease-out in, same exit out. */
   transition: opacity 150ms var(--ease-out);
 
   @starting-style {
@@ -5127,8 +4949,6 @@ button.trace-step__row:hover {
   }
 }
 
-/* ── hit areas: compact chrome answers a 40px-tall target and only reaches into the gap beside it ───────── */
-
 .card-tools .icon-btn,
 .dock .icon-btn,
 .view-controls .icon-btn,
@@ -5138,13 +4958,11 @@ button.trace-step__row:hover {
 .mark-note__resolve {
   position: relative;
 }
-/* Card header tools: 24px buttons, 2px apart. */
 .card-tools .icon-btn::after {
   content: "";
   position: absolute;
   inset: -8px -1px;
 }
-/* Dock and view controls: 32px buttons in a 4px-padded bar, 2px apart. */
 .dock .icon-btn::after,
 .view-controls .icon-btn::after,
 .view-controls .zoom-readout::after {
@@ -5157,14 +4975,11 @@ button.trace-step__row:hover {
   position: absolute;
   inset: -8px;
 }
-/* Paper-tone swatches: 18px, 6px apart. */
 .tone-swatch::after {
   content: "";
   position: absolute;
   inset: -11px -3px;
 }
-/* Note actions (Send, Copy, Resolve): 24px, 6px apart. The target only takes the pointer while the actions show,
-   so an invisible button never steals a click meant for the note text. */
 .mark-note__resolve::before {
   content: "";
   position: absolute;
@@ -5175,8 +4990,6 @@ button.trace-step__row:hover {
 .mark-note .mark-note__send[data-sent="true"]::before {
   pointer-events: auto;
 }
-
-/* ── typography: tabular figures on every live readout, balanced headings, no orphans in body copy ─────── */
 
 .card-rev,
 .card-menu__meta,
@@ -5205,19 +5018,14 @@ button.trace-step__row:hover {
   text-wrap: pretty;
 }
 
-/* ── card iframe reveal: a cold frame waits invisibly on the card's own palette surface, then fades in ─── */
-
 .artifact-frame[data-loading] {
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  /* The cold-load reveal stays (it is a fade, not movement); it just takes less time. */
   .artifact-frame {
     transition-duration: 120ms;
   }
 }
-
-/* ── reduced transparency: frosted chrome turns solid, with no blur behind it ─────────────────────────── */
 
 @media (prefers-reduced-transparency: reduce) {
   :root,
@@ -5250,8 +5058,6 @@ button.trace-step__row:hover {
     -webkit-backdrop-filter: none;
   }
 }
-
-/* ── more contrast: every floating surface gets a crisp ink hairline, and faint text steps up to soft ──── */
 
 @media (prefers-contrast: more) {
   :root,

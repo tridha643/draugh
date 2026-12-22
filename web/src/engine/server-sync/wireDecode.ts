@@ -51,7 +51,6 @@ import { TEXT_FONT_FAMILIES } from "../../../../src/domain/text-fonts";
 const DISPLAY_STATUSES: readonly MarkDisplayStatus[] = ["open", "seen", "working", "addressed", "resolved"];
 const ACK_PRECEDENCE: readonly MarkDisplayStatus[] = ["seen", "working", "addressed"];
 
-/** Server edge body: endpoints plus whichever look fields are set. */
 export function edgeWire(edge: Edge): Record<string, unknown> {
   const wire: Record<string, unknown> = { from: edge.from, to: edge.to };
   if (edge.style) wire.style = edge.style;
@@ -98,7 +97,6 @@ export function normalizeBoard(json: unknown): { board: Board; palette: Palette 
   return { board, palette: isPalette(payload.palette) ? payload.palette : null };
 }
 
-/** Image card JSON content: `{ url, alt, naturalWidth, naturalHeight, caption? }`. */
 export function toImage(value: unknown): ImageContent | undefined {
   if (!isObj(value) || typeof value.url !== "string" || !isSafeMediaUrl(value.url)) return undefined;
   const naturalWidth = readNumber(value.naturalWidth, 0);
@@ -121,7 +119,6 @@ const blankCard = (id: string): Card => ({
   order: 0,
 });
 
-/** Stack order comes from the wire's integer `zIndex` (see `rankByZIndex`); a known card keeps its local order. */
 export function toCard(value: unknown, previous?: Card): Card | null {
   if (!isObj(value) || typeof value.id !== "string") return null;
   const known = previous ?? blankCard(value.id);
@@ -145,7 +142,6 @@ function cardMedia(value: Loose, known: Card): Pick<Card, "url" | "pngUrl" | "x"
   };
 }
 
-/** A wire `lineRange` with positive integer bounds in order, else undefined. */
 export function toLineRange(value: unknown): LineRange | undefined {
   if (!isObj(value)) return undefined;
   const { start, end } = value;
@@ -160,7 +156,6 @@ export function toLineRange(value: unknown): LineRange | undefined {
   return start >= 1 && end >= start ? { start, end } : undefined;
 }
 
-/** `cardId: null` (or `""`) with no `target.ref` is a free-floating sticky note. */
 export function toMark(value: unknown): Mark | null {
   if (!isObj(value) || typeof value.id !== "string") return null;
   const target = isObj(value.target) ? value.target : {};
@@ -172,7 +167,6 @@ export function toMark(value: unknown): Mark | null {
     cardId,
     status: displayedStatus(value),
     note: toNote(value, targetRef),
-    // Always present, so merging a detached server mark over a pinned local one clears the stale ref.
     targetRef: targetRef ?? undefined,
     ...markDetails(value, target),
     ...submittedAtField(value.submittedAt),
@@ -230,7 +224,6 @@ export function markShapes(value: unknown): InkShape[] {
   });
 }
 
-/** One validated ink shape from the wire (`board.ink` or a mark's shapes), or null when malformed. */
 export function toInkShape(value: unknown): InkShape | null {
   if (!isObj(value) || typeof value.id !== "string" || !value.id || !isFiniteNumber(value.seed)) {
     return null;
@@ -371,7 +364,6 @@ function toFrame(rawFrame: Loose, fallback: Frame): Frame {
   return heightMode ? { ...frame, heightMode } : frame;
 }
 
-/** Server marks carry a world `anchor` + `target` box; local/fallback marks carry `note: { dx, dy }` directly. */
 function noteOffset(value: Loose, note: Loose | null, targetRef: MarkTargetRef | null): { dx: number; dy: number } {
   return note && typeof note.dx === "number"
     ? { dx: readNumber(note.dx, 32), dy: readNumber(note.dy, 0) }
@@ -391,7 +383,6 @@ function wireOffset(value: Loose, targetRef: MarkTargetRef | null): { dx: number
   return noteOffsetFromWire(targetRef, anchorPoint, box);
 }
 
-/** Manual note size: server marks carry `noteSize: { w, h }`, local / fallback notes carry `note.w` / `note.h`. */
 function toNoteSize(value: Loose, note: Loose | null): NoteSize | null {
   const size = isObj(value.noteSize) ? value.noteSize : note;
   if (!size || typeof size.w !== "number" || typeof size.h !== "number") return null;
@@ -427,7 +418,6 @@ function toElement(value: unknown): MarkElement | undefined {
   };
 }
 
-/** An open mark shows its furthest agent ack (`seenBy`): addressed > working > seen > open. */
 function displayedStatus(value: Loose): MarkDisplayStatus {
   const status = pickFrom(value.status, DISPLAY_STATUSES, "open");
   if (status !== "open" || !isObj(value.seenBy)) return status;
@@ -435,7 +425,6 @@ function displayedStatus(value: Loose): MarkDisplayStatus {
   return ACK_PRECEDENCE.findLast((candidate) => acknowledgements.includes(candidate)) ?? "open";
 }
 
-/** Wire `target.ref`, else the card ref of a card note, else `null` for a free-floating note. */
 function toTargetRef(raw: unknown, cardId: string | null): MarkTargetRef | null {
   if (
     isObj(raw) &&
@@ -462,7 +451,6 @@ function toReply(value: unknown): MarkReply | undefined {
   };
 }
 
-/** The wire `replies[]` thread; a server that predates it still sends `latestReply`. */
 function toReplies(value: Loose): MarkReply[] {
   const thread = Array.isArray(value.replies) ? value.replies : [value.latestReply];
   return thread.flatMap((entry) => {
@@ -471,14 +459,12 @@ function toReplies(value: Loose): MarkReply[] {
   });
 }
 
-/** Agent sticky notes carry `authorKind: "agent"` and their author instance; human marks carry neither. */
 function agentAuthor(value: Loose): Pick<Mark, "authorKind" | "author"> {
   if (value.authorKind !== "agent") return {};
   const authorField = typeof value.author === "string" && value.author ? { author: value.author } : {};
   return { authorKind: "agent", ...authorField };
 }
 
-/** A well-formed DOM section anchor, or null when malformed. */
 function toSectionAnchor(value: unknown): SectionAnchor | null {
   if (!isObj(value) || typeof value.selector !== "string" || !value.selector) return null;
   if (![value.offsetX, value.offsetY, value.fallbackDocX, value.fallbackDocY].every(isFiniteNumber)) {
@@ -512,7 +498,6 @@ function inkExtras(value: Loose) {
   };
 }
 
-/** A well-formed endpoint binding, or null; unknown target kinds or anchors are dropped. */
 function toBinding(value: unknown): ArrowBinding | null {
   if (!isObj(value) || typeof value.targetId !== "string" || !value.targetId) return null;
   const targetKind = BIND_TARGET_KINDS.find((kind) => kind === value.targetKind);
@@ -528,7 +513,6 @@ function optionalBindingField<K extends string>(
   return binding ? ({ [key]: binding } as Record<K, ArrowBinding>) : {};
 }
 
-/** `fillStyle` from the wire; a board saved before fill styles carries `fill: true`, which meant hachure. */
 function toFillStyle(value: Loose): FillStyle | undefined {
   if (FILL_STYLES.includes(value.fillStyle as FillStyle)) return value.fillStyle as FillStyle;
   return value.fill === true ? "hachure" : undefined;
@@ -553,7 +537,6 @@ function roughExtras(value: Loose) {
   };
 }
 
-/** First shape per id wins, so a legacy mark-shape echo of a persisted ink shape never duplicates it. */
 function uniqueById<T extends { readonly id: string }>(items: readonly T[]): T[] {
   const seen = new Set<string>();
   return items.filter((item) => {
@@ -563,7 +546,6 @@ function uniqueById<T extends { readonly id: string }>(items: readonly T[]): T[]
   });
 }
 
-/** Sorts cards by the wire's integer `zIndex` (stable for ties) and numbers them densely in that order. */
 function rankByZIndex(rawCards: readonly unknown[]): Card[] {
   const ranked = rawCards.flatMap((rawCard) => {
     const card = toCard(rawCard);

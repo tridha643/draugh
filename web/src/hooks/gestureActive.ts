@@ -301,7 +301,6 @@ export function applyMarqueeFrame(
   if (!gesture.moved) return;
   const rect = normalizeRect(gesture.origin, world);
   ctx.selectionOverlay?.setMarquee(rect);
-  // A remote edit or a new anchor layout can arrive mid-drag.
   if (gesture.geometry?.board !== ctx.board || gesture.geometry.targets !== ctx.targets) {
     gesture.geometry = {
       board: ctx.board,

@@ -31,7 +31,6 @@ describe("treeLayout", () => {
     expect(layout.get("c4")).toMatchObject({ x: TREE_ORIGIN_X, y: TREE_ORIGIN_Y + 400 + TREE_ROW_GAP });
     expect(layout.get("c5")).toMatchObject({ x: TREE_ORIGIN_X + 560 + TREE_COL_GAP, y: TREE_ORIGIN_Y + 400 + TREE_ROW_GAP });
 
-    // Verify pairwise non-overlap across every card.
     const frames = [...layout.values()];
     for (let i = 0; i < frames.length; i++) {
       for (let j = i + 1; j < frames.length; j++) {

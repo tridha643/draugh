@@ -57,7 +57,6 @@ const press = (el: HTMLElement, init: KeyboardEventInit): KeyboardEvent => {
   return event;
 };
 
-/** Runs faked timers for `ms`, then yields one real task so React paints what they set. */
 const advance = async (ms: number): Promise<void> => {
   await vi.advanceTimersByTimeAsync(ms);
   await new Promise<void>((resolve) => setImmediate(resolve));

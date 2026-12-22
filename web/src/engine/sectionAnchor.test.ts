@@ -102,7 +102,6 @@ describe("sectionAnchor", () => {
     const anchored: InkShape = { ...base, sectionAnchor: anchor };
     const key = anchorKey(anchor);
 
-    // Scrolled down 150px + upstream section inserted (+90px) => element now at y = 20
     const scrolled = resolveAnchoredShape(anchored, frame, {
       scrollTop: 150,
       rects: { [key]: { x: 24, y: 20, w: 552, h: 200 } },
@@ -112,7 +111,6 @@ describe("sectionAnchor", () => {
     expect(scrolled.dy).toBe(-60);
     expect(scrolled.shape.kind === "rect" && scrolled.shape.y1).toBe(160);
 
-    // Scrolled completely past the top edge of the card => marked not visible
     const offTop = resolveAnchoredShape(anchored, frame, {
       scrollTop: 500,
       rects: { [key]: { x: 24, y: -320, w: 552, h: 200 } },
@@ -132,7 +130,6 @@ describe("sectionAnchor", () => {
       scrollTop: 220,
       rects: { [anchorKey(anchor)]: null },
     });
-    // localY at capture was 120, scrollTop was 100 => fallbackDocY = 220; at scrollTop 220 => localY = 0 => world y = 100
     expect(out.shape.kind === "rect" && out.shape.y1).toBe(100);
     expect(out.visible).toBe(true);
   });
@@ -149,8 +146,8 @@ describe("sectionAnchor", () => {
       scrollTop: 40,
       rects: { [anchorKey(anchor)]: { x: 80, y: 150, w: 960, h: 120 } },
     });
-    expect(inDive?.kind === "rect" && inDive.x1).toBe(116); // 80 + offsetX(36)
-    expect(inDive?.kind === "rect" && inDive.y1).toBe(190); // 150 + offsetY(40)
+    expect(inDive?.kind === "rect" && inDive.x1).toBe(116);
+    expect(inDive?.kind === "rect" && inDive.y1).toBe(190);
   });
 
   it("deduplicates watch lists per card and resolves board ink with hidden scrolled shapes", () => {
@@ -187,21 +184,17 @@ describe("sectionAnchor", () => {
       ["c1", { scrollTop: 200, rects: { [anchorKey(anchor)]: { x: 20, y: -20, w: 560, h: 120 } } }],
     ]);
 
-    // 1. Dragged along with its own card => anchor unchanged
     const withCard = reconcileMovedAnchors([s1], [s1], [c1, c2], new Set(["c1"]), new Set(["s1"]), 50, 50, layouts, cardAt);
     expect(withCard.shapes[0]?.sectionAnchor).toEqual(anchor);
     expect(withCard.reanchor).toHaveLength(0);
 
-    // 2. Dragged within the same card => anchor shifted and scheduled for reanchor
     const inside = reconcileMovedAnchors([s1], [s1], [c1, c2], new Set(), new Set(["s1"]), 30, 40, layouts, cardAt);
     expect(inside.shapes[0]?.sectionAnchor).toEqual(shiftSectionAnchor(anchor, 30, 40));
     expect(inside.reanchor).toHaveLength(1);
 
-    // 3. Dragged completely off all cards => visual offset baked and cardId/sectionAnchor cleared
     const off = reconcileMovedAnchors([s1], [s1], [c1, c2], new Set(), new Set(["s1"]), 0, 500, layouts, cardAt);
     expect(off.shapes[0]?.cardId).toBeUndefined();
     expect(off.shapes[0]?.sectionAnchor).toBeUndefined();
-    // visual y1 before drag was 100 + (-20) + 40 = 120; +500 drag => 620
     expect(off.shapes[0]?.kind === "rect" && off.shapes[0].y1).toBe(620);
   });
 
@@ -223,7 +216,6 @@ describe("sectionAnchor", () => {
     expect(shapeLivesInsideCard(insideArrow, frame)).toBe(true);
     expect(shapeLivesInsideCard(crossArrow, frame)).toBe(false);
 
-    // Anchored rect inside card + free arrow bound to its south port pointing out into the canvas
     const baseRect = rectShape("r1", 160, 220, 360, 320, { cardId: "c1" });
     const anchor = buildSectionAnchor(baseRect, frame, {
       selector: "#sec-2",
@@ -241,14 +233,12 @@ describe("sectionAnchor", () => {
       y2: 620,
       startBinding: { targetKind: "shape", targetId: "r1", anchor: "s" },
     };
-    // Legacy cross-boundary arrow that previously got saved with a stale sectionAnchor
     const legacyArrow: InkShape = {
       ...crossArrow,
       cardId: "c1",
       sectionAnchor: buildDocumentAnchor(crossArrow, frame, 0),
     };
 
-    // Scroll #sec-2 up by 60px (y: 100 -> 40)
     const layouts = new Map<string, CardAnchorLayout>([
       ["c1", { scrollTop: 60, rects: { [anchorKey(anchor)]: { x: 20, y: 40, w: 560, h: 140 } } }],
     ]);
@@ -257,7 +247,6 @@ describe("sectionAnchor", () => {
     expect(res.clippedIds.has("arrow-callout")).toBe(false);
     expect(res.clippedIds.has("a-out")).toBe(false);
 
-    // Callout arrow's bound start endpoint moved up 60px with r1's south port (320 -> 260), tail stayed at y=620
     const resolvedArrow = res.ink.find((s) => s.id === "arrow-callout");
     expect(resolvedArrow?.kind === "arrow" && resolvedArrow.y1).toBe(260);
     expect(resolvedArrow?.kind === "arrow" && resolvedArrow.y2).toBe(620);

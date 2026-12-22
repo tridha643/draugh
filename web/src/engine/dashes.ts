@@ -1,6 +1,5 @@
 import type { ArrowStyle } from "../types";
 
-/** SVG repeats a single dash length as an equal gap. An odd count ends on ink, an even count closes a loop. */
 export function dashLength(length: number, width: number, closed: boolean): number {
   const target = 4 * width;
   if (!(length > 0) || !(target > 0)) return target;
@@ -31,13 +30,11 @@ export function pathDashes(
   direction: "forward" | "reverse" | "closed" = "forward",
 ): PathDashes {
   if (style === "flow" && direction !== "closed") {
-    // Move exactly one dash and gap per cycle, independent of the route length.
     const dash = 4 * width;
     return { dash, dashOffset: direction === "reverse" ? 2 * dash : -2 * dash };
   }
   if (style === "dashed" || style === "flow") return { dash: dashLength(pathLength(d), width, direction === "closed") };
   if (style !== "dotted" || width <= 0) return {};
-  // Round caps make zero-length strokes into circles. Fit a whole number of gaps to the path.
   const length = pathLength(d);
   const gap = 3 * width;
   return { dash: "0 " + (length ? length / Math.max(1, Math.round(length / gap)) : gap) };

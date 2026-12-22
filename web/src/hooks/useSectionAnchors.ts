@@ -80,7 +80,6 @@ export function useSectionAnchors(state: BoardStateHandle): SectionAnchorsContro
     }
   }, [board.cards, board.ink]);
 
-  // Agent-pinned section boxes carry `fitPadding` until this browser measures their element; fit and persist them once.
   useEffect(() => {
     const fitted = fitSectionShapes(board.ink, board.cards, anchorLayouts);
     if (fitted.length > 0) fitShapes(fitted);
@@ -102,7 +101,6 @@ export function useSectionAnchors(state: BoardStateHandle): SectionAnchorsContro
       const anchorNow = () => stateRef.current.present().ink.find((s) => s.id === shape.id)?.sectionAnchor;
       const asked = anchorNow();
       void resolveCardAnchor(card.id, sample).then((resolved) => {
-        // Every move and undo changes the anchor, so this answer may be for a spot the shape has left.
         if (!resolved?.selector || !resolved.rect || anchorNow() !== asked) return;
         const anchor = buildSectionAnchor(shape, card.frame, {
           selector: resolved.selector,
@@ -116,7 +114,6 @@ export function useSectionAnchors(state: BoardStateHandle): SectionAnchorsContro
     [patchShapeAnchor],
   );
 
-  /** A Deep Dive pen stroke lands on the board as ink: one undoable step, saved with the canvas. */
   const onDiveStroke = useCallback((shape: InkShape) => {
     const boardState = stateRef.current;
     const present = boardState.present();
@@ -150,10 +147,6 @@ export function useSectionAnchors(state: BoardStateHandle): SectionAnchorsContro
     };
   }, []);
 
-  /**
-   * Leaving a card in Deep Dive: the strokes drawn on it go to the agent as one red-pen mark. The mark waits
-   * `DIVE_MARK_SETTLE_MS` so the card's document is back at its board width and each stroke sits where the board shows it.
-   */
   const onDiveMark = useCallback((cardId: string, shapeIds: readonly string[]) => {
     const ids = new Set(shapeIds);
     const timers = diveMarkTimersRef.current;

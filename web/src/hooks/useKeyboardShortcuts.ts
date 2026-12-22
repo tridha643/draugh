@@ -43,18 +43,15 @@ export interface UseKeyboardShortcutsOptions {
 
 type SelectionSnapshot = SelectionController["selectionRef"]["current"];
 
-/** Where arrow-key stepping starts: the engaged card, the only selected card, then the selected frame. */
 function activeStop({ selection, selectedFrame, engaged }: SelectionSnapshot): ActiveNavStop | null {
   const activeCardId = engaged ?? (selection.size === 1 ? ([...selection][0] ?? null) : null);
   if (activeCardId !== null) return { kind: "card", id: activeCardId };
   return selectedFrame !== null ? { kind: "frame", id: selectedFrame } : null;
 }
 
-/** The card Enter opens: the one selected card, with no ink beside it. */
 const onlySelectedCard = ({ selection, inkSelection }: SelectionSnapshot): string | undefined =>
   selection.size === 1 && inkSelection.size === 0 ? [...selection][0] : undefined;
 
-/** ⌘/Ctrl chords that always act, keyed by lower-case key, `shift+` first when Shift is held. */
 const META_ACTIONS: ReadonlyMap<string, (ctx: UseKeyboardShortcutsOptions) => void> = new Map([
   ["a", (ctx) => ctx.selectionState.selectAll()],
   ["shift+h", (ctx) => ctx.setDrawer((current) => (current === "activity" ? null : "activity"))],
@@ -75,7 +72,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
   useEffect(() => {
     if (options.diveId) return;
 
-    /** Steps to the next card or frame in a direction; false when there is none or ink is selected. */
     const stepToward = (ctx: UseKeyboardShortcutsOptions, nav: NavDirection): boolean => {
       const selection = ctx.selectionState.selectionRef.current;
       if (selection.inkSelection.size > 0) return false;
@@ -91,7 +87,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       return true;
     };
 
-    /** Runs a navigation shortcut; false when it had nothing to act on, so the key falls through. */
     const runNavShortcut = (nav: NavShortcut, event: KeyboardEvent): boolean => {
       const ctx = optionsRef.current;
       switch (nav) {
@@ -128,7 +123,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       return true;
     };
 
-    /** ⌘G groups, ⌘⇧G ungroups, ⌘⇧L locks: only for selected ink (or a selected frame, for lock) between gestures. */
     const runStructureShortcut = (ctx: UseKeyboardShortcutsOptions, event: KeyboardEvent, lower: string): void => {
       const { inkSelection, selectedFrame } = ctx.selectionState.selectionRef.current;
       const lock = lower === "l";
@@ -176,15 +170,12 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       if (nextTool) ctx.setToolFromKeyboard(nextTool);
     };
 
-    /** Shortcuts that work even mid-typing: Escape mid-drag, zoom and the Quick Switcher. True when one took the key. */
     const runAnywhereShortcut = (ctx: UseKeyboardShortcutsOptions, event: KeyboardEvent, nav: NavShortcut | null): boolean => {
-      // Escape mid-drag puts everything back where it was and swallows the key (no deselect, no dialog close).
       if (event.key === "Escape" && ctx.abortGestureRef.current()) {
         event.preventDefault();
         event.stopImmediatePropagation();
         return true;
       }
-      // ⌘+ / ⌘- / ⌘0 zoom the canvas from anywhere on the board (even mid-typing) instead of the browser page.
       const zoom = zoomShortcut(event);
       if (zoom !== null) {
         event.preventDefault();
@@ -201,14 +192,12 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       return true;
     };
 
-    /** A focused field keeps every key, and a button the keyboard moved to keeps Space and Enter. */
     const keyBelongsToFocus = (event: KeyboardEvent): boolean => {
       if (isEditableTarget(event.target)) return true;
       const pressKey = (event.key === "Enter" || event.code === "Space") && !event.metaKey && !event.ctrlKey;
       return pressKey && focusOriginRef.current?.presses(event) === true;
     };
 
-    /** Undo and redo, then every other ⌘/Ctrl chord. True when the key was a chord. */
     const runChordShortcut = (ctx: UseKeyboardShortcutsOptions, event: KeyboardEvent): boolean => {
       const historyAction = historyShortcut(event);
       if (historyAction) {
@@ -224,7 +213,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       return true;
     };
 
-    /** Holding Space pans; fit, Escape, find and the shortcut sheet always take their key. True when one ran. */
     const runViewKey = (ctx: UseKeyboardShortcutsOptions, event: KeyboardEvent, nav: NavShortcut | null): boolean => {
       if (event.code === "Space") {
         event.preventDefault();
@@ -236,7 +224,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       return true;
     };
 
-    /** Backspace and Delete remove the selection. True when there was one to remove. */
     const runDelete = (ctx: UseKeyboardShortcutsOptions, event: KeyboardEvent): boolean => {
       if (event.key !== "Backspace" && event.key !== "Delete") return false;
       if (!ctx.selectionState.deleteSelection()) return false;
@@ -244,7 +231,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       return true;
     };
 
-    /** Nudges selected ink (and cards, with Shift) by arrow key between gestures. True when it moved them. */
     const runNudge = (ctx: UseKeyboardShortcutsOptions, event: KeyboardEvent): boolean => {
       const { selection: cardIds, inkSelection: inkIds } = ctx.selectionState.selectionRef.current;
       const step = event.shiftKey ? NUDGE_STEP_SHIFT : NUDGE_STEP;
@@ -260,7 +246,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       return true;
     };
 
-    /** `[` and `]` restack selected ink. True when they did. */
     const runReorder = (ctx: UseKeyboardShortcutsOptions, event: KeyboardEvent): boolean => {
       const { inkSelection: inkIds } = ctx.selectionState.selectionRef.current;
       if ((event.key !== "[" && event.key !== "]") || inkIds.size === 0) return false;
@@ -270,7 +255,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
       return true;
     };
 
-    /** Every key an editor has beyond a viewer's navigation, in priority order. */
     const runEditorShortcut = (ctx: UseKeyboardShortcutsOptions, event: KeyboardEvent, nav: NavShortcut | null): void => {
       if (
         runChordShortcut(ctx, event) ||

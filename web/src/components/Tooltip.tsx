@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactElement } from "react";
 import { createTooltipSession, type ShownTooltip } from "../engine/tooltipSession";
 
-/** One session for the whole chrome, so warmth carries from the dock to the view controls to the selection toolbar. */
 const session = createTooltipSession();
 
 export interface TooltipGroup {
@@ -10,11 +9,6 @@ export interface TooltipGroup {
   readonly dismiss: () => void;
 }
 
-/**
- * A toolbar's write-only handle on the shared tooltip session. Because it never subscribes to active-tooltip
- * changes, hovering across chrome buttons never re-renders the toolbar or its sibling buttons — only the
- * individual `TooltipBubble` whose `id` turned on or off renders. Unmounting mid-hover hides the tooltip it owns.
- */
 export function useTooltipGroup(): TooltipGroup {
   const lastRef = useRef<string | null>(null);
   useEffect(
@@ -40,7 +34,6 @@ function renderBubble(item: ShownTooltip | null): ReactElement | null {
   );
 }
 
-/** Subscribes narrowly to one tooltip id so unrelated chrome buttons perform 0 renders on hover. */
 export const TooltipBubble = memo(function TooltipBubble({ id, item }: { readonly id?: string; readonly item?: ShownTooltip | null }): ReactElement | null {
   const subscribe = useCallback((listener: () => void) => (id !== undefined ? session.subscribeFor(id, listener) : () => undefined), [id]);
   const getSnapshot = useCallback(() => (id !== undefined ? session.currentFor(id) : null), [id]);

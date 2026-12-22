@@ -21,11 +21,9 @@ afterEach(() => {
 
 const VIEWPORT = { w: 1200, h: 800 };
 const cardAt = (id: string, x: number, y: number): Card => ({ id, kind: "html", title: id, order: 0, url: `/s/${id}`, frame: { x, y, w: 600, h: 400 }, rev: 1 });
-/** A board far larger than the viewport, so the view rect is a small part of the map. */
 const FAR_CARDS = [cardAt("a", 0, 0), cardAt("b", 6000, 4000)];
 const T = minimapTransform(minimapWorld(unionBoundsOrNull(FAR_CARDS.map((c) => c.frame)), viewportWorldRect({ x: 0, y: 0, z: 1 }, VIEWPORT)));
 
-/** Where the middle of what `cam` shows sits on the map. */
 function viewCenter(cam: Camera): Point {
   const r = viewportWorldRect(cam, VIEWPORT);
   return worldToMinimap(T, { x: r.x + r.w / 2, y: r.y + r.h / 2 });
@@ -34,9 +32,7 @@ function viewCenter(cam: Camera): Point {
 interface Mounted {
   readonly map: HTMLElement;
   readonly handle: MinimapHandle;
-  /** Every camera the minimap set directly, in order. */
   readonly moves: Array<{ readonly cam: Camera; readonly commit: boolean }>;
-  /** Every camera the minimap asked the board to fly to. */
   readonly flights: Camera[];
 }
 
@@ -120,7 +116,6 @@ describe("Minimap", () => {
     const initialTransform = view?.style.transform ?? "";
     expect(initialTransform).toMatch(/^translate3d\([^)]+\) scale\([^)]+\)$/);
 
-    // Pan and zoom via imperative syncCamera: only style.transform updates, never rect x/y/width/height.
     const initialRectAttrs = ["x", "y", "width", "height"].map((a) => rect?.getAttribute(a));
     ref.current?.syncCamera({ x: -240, y: -120, z: 1 });
     const pannedTransform = view?.style.transform ?? "";
@@ -135,7 +130,6 @@ describe("Minimap", () => {
 
   it("grabs the view where the canvas really is, not where React last committed it", () => {
     const m = mountFar({ x: 0, y: 0, z: 1 });
-    // A wheel pan has moved the canvas; React state has not caught up yet.
     const live: Camera = { x: -3000, y: -2000, z: 1 };
     m.handle.syncCamera(live);
     const at = viewCenter(live);
@@ -159,7 +153,6 @@ describe("Minimap", () => {
     expect(m.flights).toHaveLength(1);
     expect(m.flights[0]?.x).toBeCloseTo(target.x, 6);
     expect(m.flights[0]?.y).toBeCloseTo(target.y, 6);
-    // Nothing set the camera directly: the jitter never turned the click into a drag.
     expect(m.moves).toEqual([]);
   });
 
@@ -167,7 +160,6 @@ describe("Minimap", () => {
     const m = mountFar({ x: 0, y: 0, z: 1 });
     const pressed = viewCenter({ x: -5000, y: -3400, z: 1 });
     pointer(m.map, "pointerdown", pressed);
-    // The flight is partway there when the drag begins.
     const midway: Camera = { x: -2500, y: -1700, z: 1 };
     m.handle.syncCamera(midway);
     pointer(m.map, "pointermove", { x: pressed.x + 10, y: pressed.y });

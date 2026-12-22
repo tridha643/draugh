@@ -22,11 +22,9 @@ interface ToolSpec {
 const SELECT_SPEC: ToolSpec = { tool: "select", icon: "select", label: "Select", key: "V" };
 const toolSpecOf = (pin: PinSpec): ToolSpec | null => (pin.tool ? { tool: pin.tool, icon: pin.icon, label: pin.label, key: pin.key ?? "" } : null);
 const TOOL_SPECS: readonly ToolSpec[] = [SELECT_SPEC, ...ALL_PINS.flatMap((p) => toolSpecOf(p) ?? [])];
-/** Select, Pen, Arrow and Note never leave the dock. */
 const CORE_TOOLS: readonly ToolSpec[] = [SELECT_SPEC, ...CORE_PINS.flatMap((p) => toolSpecOf(p) ?? [])];
 const CORE_IDS: ReadonlySet<string> = new Set(CORE_PINS.map((p) => p.id));
 
-/** Excalidraw number row; `9` opens Insert Image and is handled by the canvas. */
 const NUMBER_TOOL_KEYS: readonly (readonly [string, Tool])[] = [
   ["1", "select"],
   ["2", "rect"],
@@ -39,7 +37,6 @@ const NUMBER_TOOL_KEYS: readonly (readonly [string, Tool])[] = [
   ["0", "erase"],
 ];
 
-/** Single-key shortcuts for every tool, on the dock or not. */
 export const TOOL_KEYS: ReadonlyMap<string, Tool> = new Map([
   ...TOOL_SPECS.filter((t) => t.key.length === 1).map((t) => [t.key.toLowerCase(), t.tool] as const),
   ...NUMBER_TOOL_KEYS,
@@ -55,7 +52,6 @@ const pinStorage = (): Storage | null => {
   }
 };
 
-/** `desk.dock.pins`: what the ⋮ menu added to the dock after the core tools. */
 function useDockPins() {
   const [pins, setPins] = useState<PinId[]>(() => loadPins(pinStorage(), PIN_IDS));
   const update = useCallback((next: PinId[]) => {
@@ -70,7 +66,6 @@ function useDockPins() {
 interface ToolButtonProps {
   readonly spec: ToolSpec;
   readonly active: boolean;
-  /** Tool lock (Q) is on and this is the tool it holds. */
   readonly locked: boolean;
   readonly instant: boolean;
   readonly onTool: (t: Tool) => void;
@@ -83,7 +78,6 @@ const LockBadge = (): ReactElement => (
   </span>
 );
 
-/** Excalidraw-style key hint in the button's corner; only single-key shortcuts get one, and the lock badge replaces it. */
 const KeyHint = ({ shortcut }: { readonly shortcut: string }): ReactElement | null =>
   shortcut.length === 1 ? (
     <span className="dock-key" aria-hidden="true">
@@ -113,7 +107,6 @@ const ToolButton = memo(function ToolButton({ spec, active, locked, instant, onT
   );
 });
 
-/** Pinned one-shot action (insert image, embed, generate) on the hotpath. */
 const ActionButton = memo(function ActionButton({ spec, onAction, tip }: { readonly spec: PinSpec; readonly onAction: (a: OverflowAction) => void; readonly tip: TooltipGroup }): ReactElement {
   return (
     <span className="dock-slot" data-pinned-action={spec.id}>
@@ -139,11 +132,6 @@ interface Glide {
   cancel: (() => void) | null;
 }
 
-/**
- * Glides the active-tool pill to the armed tool's slot on a spring. A retarget mid-glide (tapping through tools, or a
- * pin shifting the bar) starts from the pill's live position and velocity, so it never snaps or restarts. The first
- * placement, keyboard switches (`instant`), and reduced motion jump straight there.
- */
 function useToolGlide(dockRef: RefObject<HTMLDivElement | null>, pillRef: RefObject<HTMLSpanElement | null>, tool: Tool, instant: boolean, layoutKey: string): void {
   const glideRef = useRef<Glide | null>(null);
   useEffect(() => () => glideRef.current?.cancel?.(), []);
@@ -178,17 +166,11 @@ interface CollapsibleDockProps {
   readonly onToggleLock: () => void;
   readonly onAction: (a: OverflowAction) => void;
   readonly instant?: boolean;
-  /** Quiet mono pill above the dock while transforming, armed with a special tool, or inside a card mode; hidden at rest. */
   readonly hint?: string | null;
-  /** The ⋮ menu is one of the board's above-dock popovers, so the board owns whether it is open. */
   readonly menuOpen: boolean;
   readonly onMenuOpenChange: (open: boolean) => void;
 }
 
-/**
- * One calm bar: the core tools, whatever the human pinned, the armed tool when it is neither, then ⋮ and tuck.
- * Tool lock (Q) shows as a badge on the tool it holds.
- */
 export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, locked, onToggleLock, onAction, instant = false, hint = null, menuOpen, onMenuOpenChange }: CollapsibleDockProps): ReactElement {
   const [tucked, setTucked] = useState(false);
   const [menuRight, setMenuRight] = useState(0);
@@ -202,13 +184,11 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
   const extras = useMemo(() => pins.flatMap((id) => (CORE_IDS.has(id) ? [] : (PIN_BY_ID.get(id) ?? []))), [pins]);
   const current = TOOL_SPECS.find((s) => s.tool === tool) ?? SELECT_SPEC;
   const onBar = CORE_TOOLS.some((s) => s.tool === tool) || extras.some((p) => p.tool === tool);
-  // Whatever is armed but not on the bar shows in its own slot, so the armed tool is always visible.
   const armed = onBar ? null : current;
   const layoutKey = `${pins.join(",")}|${armed?.tool ?? ""}|${+tucked}`;
   const onPick = useCallback((spec: PinSpec) => (spec.tool ? onTool(spec.tool) : onAction(spec.id as OverflowAction)), [onAction, onTool]);
   useToolGlide(dockRef, pillRef, tool, instant, layoutKey);
 
-  // The dock grows and shrinks as tools are pinned, so the menu re-anchors to ⋮ only while open and its bar layout changes.
   useLayoutEffect(() => {
     if (!menuOpen || tucked) return;
     const anchor = anchorRef.current?.getBoundingClientRect();
@@ -320,7 +300,6 @@ export const CollapsibleDock = memo(function CollapsibleDock({ tool, onTool, loc
             onClick={(e) => {
               tip.dismiss();
               setTucked(false);
-              // A keyboard untuck (no pointer detail) lands on Select instead of dropping focus to the page.
               if (e.detail === 0) requestAnimationFrame(() => dockRef.current?.querySelector("button")?.focus());
             }}
             onPointerEnter={() => tip.enter("untuck", "Show tools")}

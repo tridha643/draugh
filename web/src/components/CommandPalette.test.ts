@@ -18,7 +18,6 @@ afterEach(() => {
 interface Mounted {
   readonly el: HTMLElement;
   readonly input: HTMLInputElement;
-  /** What happened, in order: a command id when one ran, "close" when the switcher asked to close. */
   readonly log: string[];
 }
 
@@ -37,7 +36,6 @@ function mount(): Mounted {
 }
 
 function type(input: HTMLInputElement, text: string): void {
-  // React tracks the value it last wrote, so the DOM value is set through the native setter.
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
   flushSync(() => {
     input.dispatchEvent(new Event("input", { bubbles: true }));

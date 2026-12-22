@@ -1,10 +1,5 @@
 import type { Board, Card, InkPoint, InkShape } from "../types";
 
-/**
- * Standalone-dev board shown only when GET /v1/board is unreachable.
- * Live cards use inline `srcdoc` documents that speak the same postMessage bridge as /s/:id.
- */
-
 const PALETTE_TOKEN = "__PALETTE__";
 
 const DOC_TOKENS = `

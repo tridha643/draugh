@@ -156,7 +156,6 @@ it("names the board in the tab title and gives each opened board its own history
   expect(push).toHaveBeenCalledTimes(1);
   expect(window.location.search).toBe("?board=side");
 
-  // Going back lands on the board without adding an entry that would trap Back.
   window.history.replaceState(null, "", "/");
   window.dispatchEvent(new PopStateEvent("popstate"));
   await vi.waitFor(() => expect(app.boardId).toBe("main"));

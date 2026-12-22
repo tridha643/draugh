@@ -44,22 +44,15 @@ const TEXT_FONTS: readonly { readonly label: string; readonly value: TextFontFam
 
 const DEFAULT_COLOR = "currentColor";
 const DEFAULT_WIDTH = 4;
-/** Clearance for the rig's rotation stem + grabber above the box. */
 const STEM_CLEARANCE_PX = 32;
-/** Fixed chrome the toolbar slides around (minimap, palette switcher). */
 const AVOID_SELECTOR = "[data-toolbar-avoid]";
 
 export interface SelectionToolbarProps {
-  /** The selection box in toolbar-container (screen) pixels. */
   readonly anchor: Bounds;
-  /** Container size for flip/clamp; defaults to the window. */
   readonly viewport?: { readonly w: number; readonly h: number };
   readonly cardCount: number;
-  /** Screen height of the selected cards' title row, which the toolbar stays above. */
   readonly chromePx?: number;
-  /** True mid-gesture (drag, pan, zoom, resize, rotate, draw): the toolbar fades out and ignores the pointer. */
   readonly interacting?: boolean;
-  /** Selected ink shapes; their shared style drives the pressed states. */
   readonly shapes: readonly RigShape[];
   readonly onStyle?: (patch: RigStylePatch) => void;
   readonly onAlign?: (mode: AlignMode) => void;
@@ -68,14 +61,10 @@ export interface SelectionToolbarProps {
   readonly onAsk?: () => void;
   readonly onDuplicate?: () => void;
   readonly onDelete?: () => void;
-  /** Shown for a lone line or arrow: straight / curved / elbow routing. */
   readonly onRouting?: (routing: LineRouting) => void;
-  /** Stroke style for connectors and closed shapes. */
   readonly onArrowStyle?: (style: ArrowStyle) => void;
-  /** A selected card-to-card edge: the toolbar shows only its style, routing, color and delete. */
   readonly edge?: Pick<Edge, "style" | "routing" | "color">;
   readonly onEdgeLook?: (patch: Partial<Pick<Edge, "style" | "routing" | "color">>) => void;
-  /** Selected sticky notes (or the one being edited): the toolbar shows only paper tone, Resolve and Delete. `tone` is absent when they differ. */
   readonly note?: { readonly tone: MarkTone | undefined };
   readonly onNoteTone?: (tone: MarkTone) => void;
   readonly onResolve?: () => void;
@@ -86,7 +75,6 @@ export interface SelectionToolbarProps {
   readonly frame?: boolean;
 }
 
-/** The shared value of a style field across shapes, or undefined when mixed. */
 function shared<S extends RigShape, T>(shapes: readonly S[], read: (s: S) => T): T | undefined {
   const first = shapes[0];
   if (!first) return undefined;
@@ -97,7 +85,6 @@ function shared<S extends RigShape, T>(shapes: readonly S[], read: (s: S) => T):
 
 const next = <T,>(list: readonly T[], current: T | undefined): T => list[(Math.max(-1, current === undefined ? -1 : list.indexOf(current)) + 1) % list.length]!;
 
-// 20×20 glyphs drawn at 1.5px, matching icons.tsx.
 const GLYPH = {
   alignLeft: "M4 3.5 v13 M7 6.5 h8 M7 13.5 h5",
   alignCenterX: "M10 3.5 v13 M5 6.5 h10 M7 13.5 h6",
@@ -149,7 +136,6 @@ function Glyph({ d, solid = false }: { readonly d: string; readonly solid?: bool
 
 interface BtnProps {
   readonly label: string;
-  /** Tooltip text when it should read shorter than the accessible label. */
   readonly tipText?: string;
   readonly pressed?: boolean;
   readonly onClick: () => void;
@@ -158,7 +144,6 @@ interface BtnProps {
   readonly variant?: "dot" | "danger";
 }
 
-/** Toolbar button with the shared chrome tooltip: the first waits, gliding along the toolbar (or from the dock) is instant. */
 function Btn({ label, tipText = label, pressed, onClick, children, kbd, variant }: BtnProps): ReactElement {
   const tip = useTooltipGroup();
   const id = `rig:${label}`;
@@ -244,7 +229,6 @@ function DeleteBtn({ onClick }: { readonly onClick: () => void }): ReactElement 
   );
 }
 
-/** Card-to-card edge controls: style, routing, color (Ink clears the override), delete. */
 function edgeGroups(edge: NonNullable<SelectionToolbarProps["edge"]>, onLook: NonNullable<SelectionToolbarProps["onEdgeLook"]>, onDelete: (() => void) | undefined): ReactNode[] {
   const groups: ReactNode[] = [
     <StyleGroup key="style" allowFlow value={edge.style ?? "smooth"} onPick={(style) => onLook({ style })} />,
@@ -261,7 +245,6 @@ function edgeGroups(edge: NonNullable<SelectionToolbarProps["edge"]>, onLook: No
   return groups;
 }
 
-/** Sticky-note controls: paper tone, Resolve, Delete. */
 function noteGroups(tone: MarkTone | undefined, onTone: (tone: MarkTone) => void, onResolve: (() => void) | undefined, onDelete: (() => void) | undefined): ReactNode[] {
   const groups: ReactNode[] = [<NoteToneGroup key="tone" value={tone} onPick={onTone} />];
   if (!onResolve && !onDelete) return groups;
@@ -347,7 +330,6 @@ function sameBoundsList(a: readonly Bounds[], b: readonly Bounds[]): boolean {
   return true;
 }
 
-/** Props the memo compares by identity; `anchor`, `viewport` and `note` compare by value. */
 const IDENTITY_PROPS = [
   "cardCount",
   "chromePx",
@@ -387,7 +369,6 @@ function selectionToolbarPropsEqual(a: SelectionToolbarProps, b: SelectionToolba
   );
 }
 
-/** What the selected ink has in common: it decides which style controls show and which read as pressed. */
 function inkFactsOf(shapes: readonly RigShape[], cardCount: number) {
   const closed = shapes.filter(isClosedShape);
   const texts = shapes.filter((s) => s.kind === "text");
@@ -412,7 +393,6 @@ type InkFacts = ReturnType<typeof inkFactsOf>;
 
 const handlerWhen = <Handler,>(shown: boolean, handler: Handler | undefined): Handler | undefined => (shown ? handler : undefined);
 
-/** The handler behind each ordinary control section, or undefined while that section is hidden. */
 function sectionHandlers(p: SelectionToolbarProps, ink: InkFacts) {
   const itemCount = ink.count + p.cardCount;
   const hasInk = ink.count > 0;
@@ -429,7 +409,6 @@ function sectionHandlers(p: SelectionToolbarProps, ink: InkFacts) {
 }
 type SectionHandlers = ReturnType<typeof sectionHandlers>;
 
-/** Sections that show the toolbar on their own; Routing and Distribute only ever join another section. */
 const VISIBLE_SECTIONS = ["arrowStyle", "style", "align", "reorder", "duplicate", "delete"] as const satisfies readonly (keyof SectionHandlers)[];
 
 type EdgeModeProps = SelectionToolbarProps & Required<Pick<SelectionToolbarProps, "edge" | "onEdgeLook">>;
@@ -443,7 +422,6 @@ function toolbarMode(p: SelectionToolbarProps, on: SectionHandlers) {
   return {
     edgeMode,
     noteMode,
-    /** Neither an edge, a note, nor locked: the ink, align and arrange controls apply. */
     plain: !edgeMode && !noteMode && !p.locked,
     visible: !!p.onAsk || !!p.onStructure || edgeMode || noteMode || VISIBLE_SECTIONS.some((key) => on[key] !== undefined),
   };
@@ -455,7 +433,6 @@ function toolbarModel(p: SelectionToolbarProps, optionsFor: string | undefined) 
   const mode = toolbarMode(p, on);
   const selectionKey = p.shapes.map((s) => s.id).join(",");
   const optionsOpen = mode.plain && on.style !== undefined && optionsFor === selectionKey;
-  // The toolbar re-measures when any of these flips: together they decide which buttons it holds.
   const layoutKey = [
     p.onAsk !== undefined,
     optionsOpen,
@@ -480,7 +457,6 @@ function toolbarModel(p: SelectionToolbarProps, optionsFor: string | undefined) 
 }
 type ToolbarModel = ReturnType<typeof toolbarModel>;
 
-/** Container size for flip/clamp: the given viewport, else the window. */
 function viewportSize(viewport: SelectionToolbarProps["viewport"]): { readonly w: number; readonly h: number } {
   return {
     w: viewport?.w ?? (typeof window === "undefined" ? 1e5 : window.innerWidth),
@@ -488,7 +464,6 @@ function viewportSize(viewport: SelectionToolbarProps["viewport"]): { readonly w
   };
 }
 
-/** Calls `measure` when the toolbar or the chrome it avoids resizes, or the app's top-level children change. */
 function observeLayout(el: HTMLElement, measure: () => void): () => void {
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
   if (ro) {
@@ -505,7 +480,6 @@ function observeLayout(el: HTMLElement, measure: () => void): () => void {
   };
 }
 
-/** Measures the toolbar and the fixed chrome it slides around ([data-toolbar-avoid]) for `placeToolbar`. */
 function useToolbarMeasure(
   ref: RefObject<HTMLDivElement | null>,
   visible: boolean,
@@ -523,8 +497,6 @@ function useToolbarMeasure(
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
-    // Measure against the anchor's container, not the translated anchor itself: rects relative to a box that
-    // moves with the toolbar would shift on every placement and make the avoid pass oscillate.
     const host = el.parentElement?.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const nodes = document.querySelectorAll(AVOID_SELECTOR);
     const rects: Bounds[] = [];
@@ -535,8 +507,6 @@ function useToolbarMeasure(
     setAvoid((prev) => (sameBoundsList(prev, rects) ? prev : rects));
   }, []);
 
-  // Measure only when the toolbar's own button set, viewport, or visible state changes — never on every render
-  // or while hidden mid-gesture (`interacting`). Observers catch minimap toggles and drawer mount/unmount.
   useLayoutEffect(() => {
     if (!visible || interacting) return;
     measure();
@@ -548,14 +518,12 @@ function useToolbarMeasure(
   return { size, avoid };
 }
 
-/** Edge or sticky-note controls, which replace the ink controls; null for any other selection. */
 function specialGroups(p: SelectionToolbarProps): ReactNode[] | null {
   if (isEdgeMode(p)) return edgeGroups(p.edge, p.onEdgeLook, p.onDelete);
   if (isNoteMode(p)) return noteGroups(p.note.tone, p.onNoteTone, p.onResolve, p.onDelete);
   return null;
 }
 
-/** More styles, fill (closed shapes only) and opacity. */
 function extrasGroup(ink: InkFacts, onStyle: (patch: RigStylePatch) => void, optionsOpen: boolean, onToggleOptions: () => void): ReactNode {
   const { fill, opacity } = ink;
   const extras: ReactNode[] = [
@@ -582,7 +550,6 @@ function extrasGroup(ink: InkFacts, onStyle: (patch: RigStylePatch) => void, opt
   );
 }
 
-/** Font (text only), color, width, then the extras. */
 function styleGroups(ink: InkFacts, onStyle: (patch: RigStylePatch) => void, optionsOpen: boolean, onToggleOptions: () => void): ReactNode[] {
   const groups: ReactNode[] = [];
   if (ink.texts.length > 0) groups.push(<FontGroup key="font" value={ink.font} onPick={(fontFamily) => onStyle({ fontFamily })} />);
@@ -633,7 +600,6 @@ function alignGroup(onAlign: (mode: AlignMode) => void, onDistribute: ((axis: Di
   );
 }
 
-/** Arrow style, routing, the style groups and align: the controls of a plain, unlocked selection. */
 function inkGroups({ ink, on, optionsOpen }: ToolbarModel, onToggleOptions: () => void): ReactNode[] {
   const groups: ReactNode[] = [];
   if (on.arrowStyle) groups.push(<StyleGroup key="arrow-style" allowFlow={ink.closed.length === 0} allowNone={ink.closed.length === ink.outlines.length} value={ink.arrowStyle} onPick={on.arrowStyle} />);
@@ -695,7 +661,6 @@ function arrangeGroup({ reorder, duplicate, delete: onDelete }: SectionHandlers)
   );
 }
 
-/** The control groups in toolbar order, one flat keyed list so groups keep their identity across modes. */
 function controlGroups(p: SelectionToolbarProps, m: ToolbarModel, onToggleOptions: () => void): ReactNode[] {
   const groups: ReactNode[] = specialGroups(p) ?? [];
   if (p.onAsk) groups.push(
@@ -710,7 +675,6 @@ function controlGroups(p: SelectionToolbarProps, m: ToolbarModel, onToggleOption
   return groups;
 }
 
-/** Floating contextual toolbar above the rigging box: ink style, align/distribute, layer order, duplicate (ink only), delete. */
 export const SelectionToolbar = memo(function SelectionToolbar(props: SelectionToolbarProps): ReactElement | null {
   const { anchor, viewport, chromePx = 0, interacting = false, shapes, onStyle } = props;
   const ref = useRef<HTMLDivElement>(null);

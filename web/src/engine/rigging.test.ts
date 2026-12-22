@@ -139,7 +139,6 @@ describe("hitTestInkShape", () => {
     expect(hitTestInkShape(text("t", 0, 20, "abcd"), { x: 50, y: 10 }, 0)).toBe(false);
   });
   it("un-rotates the point for rotated shapes", () => {
-    // 200×20 bar centered at (100, 10); rotated 90° it becomes a vertical bar through x=100.
     const r = rect("r", 0, 0, 200, 20, { rotation: Math.PI / 2, fillStyle: "hachure" });
     expect(hitTestInkShape(r, { x: 100, y: 90 }, 0)).toBe(true);
     expect(hitTestInkShape(r, { x: 180, y: 10 }, 0)).toBe(false);
@@ -212,7 +211,7 @@ describe("resizeSelection", () => {
     expect(r.shapes[2]).toMatchObject({ x1: 0, y1: 800, x2: 800, y2: 800 });
   });
   it("scales text position and size around the anchor", () => {
-    const shapes = [text("t", 0, 20, "abcd")]; // box 0,0 40×25
+    const shapes = [text("t", 0, 20, "abcd")];
     const r = resizeSelection({ cards: [], shapes, selectedCardIds: NONE, selectedInkIds: ids("t"), handle: "se", startPointer: { x: 40, y: 25 }, pointer: { x: 80, y: 50 } });
     expect(r.shapes[0]).toMatchObject({ x: 0, y: 40, size: 40 });
     nearBounds(inkShapeBounds(r.shapes[0]!), { x: 0, y: 0, w: 80, h: 50 });
@@ -301,7 +300,6 @@ describe("resizeSelection", () => {
     expect(r.shapes[1]).toBe(other);
   });
   it("resizes a rotated lone shape along its own axes, keeping the anchor fixed", () => {
-    // 100×50 rect rotated 90°. Its local east edge points world-down.
     const r0 = rect("r", 0, 0, 100, 50, { rotation: Math.PI / 2 });
     const anchorBefore = rigHandlePoint(rigFrame([], [r0])!, "w");
     const r = resizeSelection({ cards: [], shapes: [r0], selectedCardIds: NONE, selectedInkIds: ids("r"), handle: "e", startPointer: { x: 0, y: 0 }, pointer: { x: 0, y: 50 } });
@@ -334,7 +332,7 @@ describe("rotateSelection", () => {
     expect(normalizeDegrees(r.angle)).toBe(15);
   });
   it("orbits multiple shapes around the group center and spins each", () => {
-    const shapes = [rect("a", 0, 0, 20, 20), rect("b", 180, 0, 200, 20)]; // group center (100, 10)
+    const shapes = [rect("a", 0, 0, 20, 20), rect("b", 180, 0, 200, 20)];
     const r = rotateSelection({ cards: [], shapes, selectedCardIds: NONE, selectedInkIds: ids("a", "b"), startPointer: { x: 200, y: 10 }, pointer: { x: 100, y: 110 } });
     near(r.angle, Math.PI / 2);
     const ca = inkShapeBounds(r.shapes[0]!);
@@ -439,7 +437,7 @@ describe("align / distribute", () => {
     const ss = [rect("s", 400, 0, 500, 10)];
     const r = distributeSelection(xs, ss, ids("a", "b"), ids("s"), "horizontal");
     expect(r.cards[0]!.frame.x).toBe(0);
-    expect(r.cards[1]!.frame.x).toBe(225); // gap = (500 - 250) / 2 = 125
+    expect(r.cards[1]!.frame.x).toBe(225);
     expect(inkShapeBounds(r.shapes[0]!).x).toBe(400);
     const v = distributeSelection([card("a", 0, 0, 10, 10), card("b", 0, 15, 10, 10), card("c", 0, 100, 10, 10)], [], ids("a", "b", "c"), NONE, "vertical");
     expect(v.cards[1]!.frame.y).toBe(50);
@@ -590,18 +588,14 @@ describe("swept hit-testing (eraser path)", () => {
   });
 
   it("un-rotates the probe into the shape's own frame", () => {
-    // 200x20 bar turned 90° around (100, 10): it now stands from y=-90 to y=110 at x≈90..110.
     const bar = rect("r", 0, 0, 200, 20, { rotation: Math.PI / 2 });
     expect(hitTestInkShape(bar, { x: 90, y: -50 }, 2)).toBe(true);
-    // The unrotated top edge (y=0, x=20) is empty canvas after the turn.
     expect(hitTestInkShape(bar, { x: 20, y: 0 }, 2)).toBe(false);
-    // A swipe across the turned bar's long side.
     expect(hitTestInkSegment(bar, { x: 60, y: -50 }, { x: 140, y: -50 }, 2)).toBe(true);
   });
 
   it("follows a curved arrow's bow, not its chord or bounding box", () => {
     const curved: RigShape = { ...line("c", 0, 0, 200, 0, "arrow"), curve: { x: 100, y: 100 }, routing: "curved" };
-    // The quadratic peaks at y = 50 halfway along.
     expect(hitTestInkShape(curved, { x: 100, y: 50 }, 3)).toBe(true);
     expect(hitTestInkShape(curved, { x: 100, y: 0 }, 3)).toBe(false);
     expect(hitTestInkShape(curved, { x: 100, y: 25 }, 3)).toBe(false);
@@ -613,7 +607,6 @@ describe("swept hit-testing (eraser path)", () => {
     expect(hitTestInkShape(elbow, { x: 100, y: 50 }, 2)).toBe(true);
     expect(hitTestInkShape(elbow, { x: 50, y: 0 }, 2)).toBe(true);
     expect(hitTestInkShape(elbow, { x: 150, y: 100 }, 2)).toBe(true);
-    // Straight-chord territory: the diagonal from (0,0) to (200,100) passes (40, 20); the elbow does not.
     expect(hitTestInkShape(elbow, { x: 40, y: 20 }, 2)).toBe(false);
     expect(hitTestInkSegment(elbow, { x: 20, y: 20 }, { x: 80, y: 80 }, 2)).toBe(false);
     expect(hitTestInkSegment(elbow, { x: 60, y: 50 }, { x: 140, y: 50 }, 2)).toBe(true);

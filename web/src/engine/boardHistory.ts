@@ -1,4 +1,3 @@
-/** The ⌘Z / ⌘⇧Z undo stack, with remote updates reconciled when undo or redo activates a snapshot. */
 import { mapPreservingIdentity } from "./mapPreservingIdentity";
 
 export const HISTORY_LIMIT = 200;
@@ -45,10 +44,6 @@ export function commitVersioned<T, R>(
   };
 }
 
-/**
- * Update `present` in place (no undo step) and optionally advance the pure-data remote rebase state
- * without touching dormant `past` or `future` snapshots.
- */
 export function replacePresent<T, R>(
   history: VersionedHistory<T, R>,
   next: T,
@@ -68,7 +63,6 @@ export function replacePresent<T, R>(
   };
 }
 
-/** A stored snapshot's value, reconciled with the remote updates that landed since it was stored. */
 function reconciledValue<T, R>(
   entry: VersionedSnapshot<T>,
   history: VersionedHistory<T, R>,
@@ -78,7 +72,6 @@ function reconciledValue<T, R>(
   return entry.version === history.version ? entry.value : reconcile(entry.value, entry.version, reference, history.remote);
 }
 
-/** Undo or redo one step, reconciling only the newly active snapshot when remote updates landed since it was stored. */
 export function stepVersioned<T, R>(
   history: VersionedHistory<T, R>,
   dir: "undo" | "redo",
@@ -97,7 +90,6 @@ export function stepVersioned<T, R>(
   };
 }
 
-/** Apply a layout-independent transform across all snapshots while keeping each snapshot's remote version intact. */
 export function mapVersioned<T, R>(
   history: VersionedHistory<T, R>,
   transform: (snapshot: T) => T,
@@ -115,7 +107,6 @@ export function mapVersioned<T, R>(
   return { past, present, future, version: history.version, remote: history.remote };
 }
 
-/** Reconciles and transforms the undo or redo side, walking outward from `present`; the same array when nothing changed. */
 function rebaseDormant<T, R>(
   side: "past" | "future",
   history: VersionedHistory<T, R>,
@@ -139,10 +130,6 @@ function rebaseDormant<T, R>(
   return changed ? rebased : entries;
 }
 
-/**
- * Materialize any stale dormant snapshots in stack order against `present`, apply `transform` to every snapshot,
- * and reset `remote` to `emptyRemote`. Used for rare layout-dependent or stash transforms.
- */
 export function rebaseVersioned<T, R>(
   history: VersionedHistory<T, R>,
   transform: (snapshot: T) => T,
