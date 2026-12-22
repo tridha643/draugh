@@ -154,6 +154,69 @@ export interface CreateMoveSessionInput {
   readonly follow?: boolean;
 }
 
+/** A lone line renders through the draft instead of a CSS transform, so its ends can magnet-snap mid-drag. */
+function loneLineOf(base: Board, cardIds: ReadonlySet<string>, inkIds: ReadonlySet<string>): string | null {
+  if (cardIds.size !== 0 || inkIds.size !== 1) return null;
+  return base.ink.find((shape) => inkIds.has(shape.id) && isLineInk(shape))?.id ?? null;
+}
+
+/** Closed shapes and non-empty text are snap targets; open lines and blank text are not. */
+const isSnapOutline = (shape: InkShape): boolean =>
+  isClosedShape(shape) || (shape.kind === "text" && shape.text.trim().length > 0);
+
+/** What a drag snaps to: every card, frame, outlined shape and open note box that stays put. */
+function snapTargetFrames(
+  base: Board,
+  visualInk: readonly InkShape[],
+  cardIds: ReadonlySet<string>,
+  inkIds: ReadonlySet<string>,
+): Bounds[] {
+  const targets: Bounds[] = [];
+  for (const card of base.cards) if (!cardIds.has(card.id)) targets.push(card.frame);
+  for (const frame of base.frames) targets.push(frame);
+  for (const shape of visualInk) {
+    if (!inkIds.has(shape.id) && isSnapOutline(shape)) targets.push(rotatedShapeBounds(shape));
+  }
+  for (const note of openNoteBoxes(base.marks, targetLookup(base))) targets.push(note.box);
+  return targets;
+}
+
+/** Each moving card's group of section-anchored ink, keyed by card id. */
+function cardInkGroups(world: HTMLElement, base: Board, cardIds: ReadonlySet<string>): Map<string, SVGElement> {
+  const groups = new Map<string, SVGElement>();
+  for (const card of base.cards) {
+    if (!cardIds.has(card.id)) continue;
+    const group = world.querySelector<SVGElement>(`[data-card-ink-group="${CSS.escape(card.id)}"]`);
+    if (group) groups.set(card.id, group);
+  }
+  return groups;
+}
+
+/** A moving shape rides its card's ink group when it is section-anchored to a carried card. */
+const ridesCardGroup = (shape: InkShape, groups: ReadonlyMap<string, SVGElement>): boolean =>
+  !!shape.cardId && !!shape.sectionAnchor && groups.has(shape.cardId);
+
+/** Raises each moving card that has an element and readies it for transforms. */
+function bindMovingCards(
+  world: HTMLElement,
+  journal: DomJournal,
+  base: Board,
+  cardIds: ReadonlySet<string>,
+): DragCardBinding[] {
+  const raisedRanks = stackRanks(base.cards);
+  const bindings: DragCardBinding[] = [];
+  for (const card of base.cards) {
+    if (!cardIds.has(card.id)) continue;
+    const element = queryCardEl(world, card.id);
+    if (!element) continue;
+    const rank = raisedRanks.get(card.id);
+    if (rank !== undefined) journal.style(element, "z-index", String(rank));
+    journal.style(element, "will-change", "transform");
+    bindings.push({ id: card.id, el: element, base: card.frame });
+  }
+  return bindings;
+}
+
 export function createMoveSession(input: CreateMoveSessionInput): MoveSession | null {
   const {
     world,
@@ -167,65 +230,26 @@ export function createMoveSession(input: CreateMoveSessionInput): MoveSession | 
   } = input;
   if (!world) return null;
   const base = bringToFront(present, cardIds);
-  // A lone line renders through the draft instead of a CSS transform, so its ends can magnet-snap mid-drag.
-  const loneLineId =
-    cardIds.size === 0 && inkIds.size === 1
-      ? (base.ink.find((shape) => inkIds.has(shape.id) && isLineInk(shape))?.id ?? null)
-      : null;
-
-  const movingFrames: Bounds[] = [];
-  const targetFrames: Bounds[] = [];
-  const frameMap = new Map<string, Frame>();
-  for (const card of base.cards) {
-    frameMap.set(card.id, card.frame);
-    if (cardIds.has(card.id)) movingFrames.push(card.frame);
-    else targetFrames.push(card.frame);
-  }
-  for (const frame of base.frames) targetFrames.push(frame);
-
-  const inkEls: SVGElement[] = [];
-  const carriedCards = new Set<string>();
-  for (const card of base.cards) {
-    if (!cardIds.has(card.id)) continue;
-    const group = world.querySelector<SVGElement>(`[data-card-ink-group="${CSS.escape(card.id)}"]`);
-    if (group) {
-      inkEls.push(group);
-      carriedCards.add(card.id);
-    }
-  }
-
+  const loneLineId = loneLineOf(base, cardIds, inkIds);
   const visualInk = resolveBoardInk(base.ink, base.cards, anchorLayouts, base.frames).ink;
-  for (const shape of visualInk) {
-    if (!inkIds.has(shape.id)) {
-      if (isClosedShape(shape) || (shape.kind === "text" && shape.text.trim().length > 0)) {
-        targetFrames.push(rotatedShapeBounds(shape));
-      }
-      continue;
-    }
-    movingFrames.push(rotatedShapeBounds(shape));
-    if (shape.id === loneLineId) continue;
-    if (shape.cardId && shape.sectionAnchor && carriedCards.has(shape.cardId)) continue;
-    const element = queryInkEl(world, shape.id);
-    if (element) inkEls.push(element);
-  }
 
-  const baseTargets = targetLookup(base);
-  for (const note of openNoteBoxes(base.marks, baseTargets)) targetFrames.push(note.box);
+  const movingInk = visualInk.filter((shape) => inkIds.has(shape.id));
+  const groups = cardInkGroups(world, base, cardIds);
+  const inkEls = [
+    ...groups.values(),
+    ...movingInk
+      .filter((shape) => shape.id !== loneLineId && !ridesCardGroup(shape, groups))
+      .flatMap((shape) => queryInkEl(world, shape.id) ?? []),
+  ];
+  const movingFrames = [
+    ...base.cards.filter((card) => cardIds.has(card.id)).map((card) => card.frame),
+    ...movingInk.map((shape) => rotatedShapeBounds(shape)),
+  ];
+  const targetFrames = snapTargetFrames(base, visualInk, cardIds, inkIds);
   const movingBounds = unionBounds(movingFrames);
   if (!movingBounds) return null;
 
-  const raisedRanks = stackRanks(base.cards);
-  const cardBindings: DragCardBinding[] = [];
-  for (const card of base.cards) {
-    if (!cardIds.has(card.id)) continue;
-    const element = queryCardEl(world, card.id);
-    if (!element) continue;
-    const rank = raisedRanks.get(card.id);
-    if (rank !== undefined) journal.style(element, "z-index", String(rank));
-    journal.style(element, "will-change", "transform");
-    cardBindings.push({ id: card.id, el: element, base: card.frame });
-  }
-
+  const cardBindings = bindMovingCards(world, journal, base, cardIds);
   const carriedInk =
     loneLineId === null ? inkIds : new Set([...inkIds].filter((id) => id !== loneLineId));
   const noteBindings = noteBindingsFor(world, base, {
@@ -233,6 +257,7 @@ export function createMoveSession(input: CreateMoveSessionInput): MoveSession | 
     ink: carriedInk,
     frames: new Set(),
   });
+  const frameMap = new Map<string, Frame>(base.cards.map((card) => [card.id, card.frame]));
   const edgeBindings = collectEdgeBindings(world, base.edges, cardIds, frameMap);
   const followPlan = follow
     ? planFollow(

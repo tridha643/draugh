@@ -312,3 +312,166 @@ describe("boardBounds", () => {
     expect(boardBounds(board)).toEqual({ x: 100, y: 200, w: 1720, h: 560 });
   });
 });
+
+describe("keydown routing", () => {
+  interface Setup {
+    readonly readonly?: boolean;
+    readonly cards?: readonly string[];
+    readonly ink?: readonly string[];
+    readonly frame?: string;
+    readonly gesture?: boolean;
+    readonly aborts?: boolean;
+    readonly deletes?: boolean;
+    readonly undoesDelete?: boolean;
+    readonly target?: "textarea";
+  }
+
+  /** Every callback the hook may reach, logged by name with its argument. */
+  function route(key: string, init: KeyboardEventInit = {}, setup: Setup = {}): string {
+    const calls: string[] = [];
+    const rec = (name: string, result?: unknown) => (arg?: unknown) => {
+      calls.push(arg === undefined ? name : `${name}(${JSON.stringify(arg) ?? "fn"})`);
+      return result;
+    };
+    const board: Board = {
+      cards: [card("c1", "C1", 40), card("c2", "C2", 900)],
+      frames: [frame("fr", "F", 40, 900)],
+      ink: [],
+      marks: [],
+      edges: [],
+      seq: 1,
+    };
+    const options = {
+      diveId: null,
+      stateRef: { current: { present: () => board, undo: rec("undo"), redo: rec("redo") } },
+      readonlyRef: { current: setup.readonly === true },
+      toolLockedRef: { current: false },
+      gestureRef: { current: setup.gesture ? { kind: "move" } : null },
+      abortGestureRef: { current: rec("abortGesture", setup.aborts === true) },
+      focusCardRef: { current: rec("focusCard") },
+      focusFrameRef: { current: rec("focusFrame") },
+      chrome: {
+        setPopover: rec("setPopover"),
+        setSearchQuery: rec("setSearchQuery"),
+        setOverlay: rec("setOverlay"),
+        tidyTreeRef: { current: rec("tidyTree") },
+      },
+      cameraController: {
+        rootRectRef: { current: { left: 0, top: 0, width: 1200, height: 800 } },
+        flightBase: () => ({ x: 0, y: 0, z: 1 }),
+        glideCamera: rec("glideCamera"),
+        fit: rec("fit"),
+      },
+      selectionState: {
+        selectionRef: {
+          current: {
+            selection: new Set(setup.cards ?? []),
+            inkSelection: new Set(setup.ink ?? []),
+            selectedNotes: new Set<string>(),
+            selectedFrame: setup.frame ?? null,
+            selectedEdge: null,
+            engaged: null,
+            editingNote: null,
+          },
+        },
+        clearAllSelections: rec("clearAllSelections"),
+        selectAll: rec("selectAll"),
+        duplicateSelection: rec("duplicateSelection"),
+        onStructure: rec("onStructure"),
+        deleteSelection: rec("deleteSelection", setup.deletes === true),
+        undoCardDelete: rec("undoCardDelete", setup.undoesDelete === true),
+        nudge: (dx: number, dy: number) => calls.push(`nudge(${dx},${dy})`),
+        onReorder: rec("onReorder"),
+      },
+      setSpaceHeld: rec("setSpaceHeld"),
+      setInstantUi: rec("setInstantUi"),
+      setToolFromKeyboard: rec("setToolFromKeyboard"),
+      setLock: rec("setLock"),
+      setDiveId: rec("setDiveId"),
+      setHoverCardId: rec("setHoverCardId"),
+      setDrawer: rec("setDrawer"),
+      openImagePicker: rec("openImagePicker"),
+      preloadCommandPalette: rec("preloadCommandPalette"),
+    } as unknown as UseKeyboardShortcutsOptions;
+    function Host(): ReactElement | null {
+      useKeyboardShortcuts(options);
+      return null;
+    }
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    roots.push({ root, el });
+    flushSync(() => root.render(createElement(Host)));
+    const target = setup.target ? el.appendChild(document.createElement(setup.target)) : window;
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    let laterListener = false;
+    const later = () => (laterListener = true);
+    window.addEventListener("keydown", later);
+    flushSync(() => target.dispatchEvent(event));
+    window.removeEventListener("keydown", later);
+    const flags = `${event.defaultPrevented ? "prevented" : "open"}${laterListener ? "" : " stopped"}`;
+    return `${flags}: ${calls.filter((c) => c !== "abortGesture").join(" ")}`;
+  }
+
+  it.each<[string, KeyboardEventInit, Setup, string]>([
+    ["Escape", {}, { aborts: true }, "prevented stopped: "],
+    ["Escape", {}, {}, "prevented: setPopover(null) setSearchQuery(\"\") setHoverCardId(null) clearAllSelections({\"includeEngaged\":true}) setToolFromKeyboard(\"select\")"],
+    ["Escape", {}, { readonly: true }, "prevented: setPopover(null) setSearchQuery(\"\") setHoverCardId(null) clearAllSelections({\"includeEngaged\":true})"],
+    ["=", { metaKey: true }, {}, "prevented: glideCamera({\"x\":-150,\"y\":-100,\"z\":1.25})"],
+    ["-", { ctrlKey: true }, { target: "textarea" }, "prevented: glideCamera({\"x\":120,\"y\":80,\"z\":0.8})"],
+    ["0", { metaKey: true }, {}, "prevented: glideCamera({\"x\":0,\"y\":0,\"z\":1})"],
+    ["k", { metaKey: true }, { target: "textarea" }, "prevented: preloadCommandPalette setOverlay(fn)"],
+    ["k", { metaKey: true }, { readonly: true }, "prevented: preloadCommandPalette setOverlay(fn)"],
+    ["?", {}, {}, "prevented: setOverlay(\"shortcuts\")"],
+    ["?", {}, { readonly: true }, "prevented: setOverlay(\"shortcuts\")"],
+    ["/", {}, {}, "prevented: setPopover(\"search\")"],
+    ["!", { shiftKey: true, code: "Digit1" }, {}, "prevented: fit"],
+    ["Enter", {}, { cards: ["c1"] }, "prevented: setDiveId(\"c1\")"],
+    ["Enter", {}, { cards: ["c1", "c2"] }, "open: "],
+    ["Enter", {}, { cards: ["c1"], ink: ["s"] }, "open: "],
+    ["ArrowRight", {}, {}, "prevented: focusCard(\"c1\")"],
+    ["ArrowRight", {}, { cards: ["c1"] }, "prevented: focusCard(\"c2\")"],
+    ["ArrowDown", {}, { frame: "fr" }, "open: "],
+    ["ArrowRight", {}, { ink: ["s"] }, "prevented: nudge(1,0)"],
+    ["ArrowRight", { shiftKey: true }, { ink: ["s"] }, "prevented: nudge(10,0)"],
+    ["ArrowRight", { shiftKey: true }, { cards: ["c1"] }, "prevented: nudge(10,0)"],
+    ["ArrowRight", {}, { ink: ["s"], gesture: true }, "open: "],
+    ["ArrowRight", { altKey: true }, { ink: ["s"] }, "open: "],
+    ["ArrowLeft", { altKey: true }, { cards: ["c2"] }, "open: "],
+    ["x", {}, { target: "textarea" }, "open: "],
+    ["z", { metaKey: true }, {}, "prevented: setInstantUi(true) undoCardDelete undo"],
+    ["z", { metaKey: true }, { undoesDelete: true }, "prevented: setInstantUi(true) undoCardDelete"],
+    ["Z", { metaKey: true, shiftKey: true }, {}, "prevented: setInstantUi(true) redo"],
+    ["y", { ctrlKey: true }, {}, "prevented: setInstantUi(true) redo"],
+    ["z", { metaKey: true }, { readonly: true }, "open: "],
+    ["a", { metaKey: true }, {}, "prevented: selectAll"],
+    ["a", { metaKey: true, shiftKey: true }, {}, "open: "],
+    ["H", { metaKey: true, shiftKey: true }, {}, "prevented: setDrawer(fn)"],
+    ["h", { metaKey: true }, {}, "open: "],
+    ["g", { metaKey: true }, {}, "open: "],
+    ["g", { metaKey: true }, { ink: ["s"], gesture: true }, "open: "],
+    ["g", { metaKey: true, altKey: true }, { ink: ["s"] }, "open: "],
+    ["l", { metaKey: true }, { frame: "fr" }, "open: "],
+    ["L", { metaKey: true, shiftKey: true }, { frame: "fr" }, "prevented: onStructure(\"lock\")"],
+    ["d", { ctrlKey: true }, {}, "prevented: duplicateSelection"],
+    ["d", { ctrlKey: true, altKey: true }, {}, "open: "],
+    [" ", { code: "Space" }, {}, "prevented: setSpaceHeld(true)"],
+    [" ", { code: "Space" }, { readonly: true }, "open: "],
+    ["Backspace", {}, { deletes: true }, "prevented: deleteSelection"],
+    ["Delete", {}, {}, "open: deleteSelection"],
+    ["]", {}, { ink: ["s"] }, "prevented: onReorder(\"forward\")"],
+    ["[", {}, { ink: ["s"] }, "prevented: onReorder(\"backward\")"],
+    ["[", {}, {}, "open: "],
+    ["q", {}, {}, "open: setInstantUi(true) setLock(true)"],
+    ["9", {}, {}, "open: openImagePicker"],
+    ["r", {}, {}, "open: setToolFromKeyboard(\"rect\")"],
+    ["r", {}, { readonly: true }, "open: "],
+    ["r", { altKey: true }, {}, "open: "],
+    ["X", { shiftKey: true, code: "KeyX" }, {}, "open: setToolFromKeyboard(\"autoshape\")"],
+    ["L", { shiftKey: true, code: "KeyL" }, {}, "prevented: tidyTree"],
+    ["R", { shiftKey: true, code: "KeyR" }, {}, "open: "],
+    ["w", {}, {}, "open: "],
+  ])("%s %j %j", (key, init, setup, expected) => {
+    expect(route(key, init, setup)).toBe(expected);
+  });
+});

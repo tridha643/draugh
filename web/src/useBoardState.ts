@@ -587,6 +587,53 @@ export function useBoardState(
    * of SSE events never apply an older snapshot over a newer one.
    */
   const refreshRemote = useCallback(async () => {
+    /** A card write or a newer event overtook this read, so it can hold older cards than the browser does. */
+    const overtaken = (writes: number, seq: number, server: Board): boolean => {
+      const latestSeq = historyRef.current.present.seq;
+      return client.cardWriteCount !== writes || (latestSeq !== seq && server.seq < latestSeq);
+    };
+    /** The local canvas wins while a save raced this read (until `readMissedCanvas`) or when the server's matches it. */
+    const keepLocalCanvas = (canvasSaves: number, server: Board): boolean => {
+      if (canvasBusy() || canvasSavesRef.current !== canvasSaves) canvasMissedRef.current = true;
+      return canvasMissedRef.current || sameCanvas(server, syncedCanvasRef.current);
+    };
+    /** Merges a fresh read into the present (and any draft), rebasing all of undo history when ids vanished. */
+    const applyServerBoard = (server: Board, keepCanvas: boolean): void => {
+      const synced = syncedCanvasRef.current;
+      const h = historyRef.current;
+      const dragging = draggingRef.current;
+      const pendingNotes = pendingNoteIds();
+      const stash = stashRef.current;
+      const merged = hideStash(
+        mergeServerBoard(h.present, server, dragging, keepCanvas ? "local" : "server", pendingNotes),
+        stash,
+      );
+      if (!keepCanvas) syncedCanvasRef.current = server;
+      if (needsFullRebase(h.present, merged)) {
+        applyRemoteAll(boardRefresh(h.present, synced, server, keepCanvas, dragging, pendingNotes));
+        return;
+      }
+      const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
+      const hasDormant = h.past.length > 0 || h.future.length > 0;
+      const nextVersion = hasDormant ? h.version + 1 : h.version;
+      const nextRemote = hasDormant
+        ? recordRemoteRefresh(h.remote, nextVersion, h.present, synced, server, merged, keepCanvas, pendingNotes)
+        : h.remote;
+      setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
+      if (draftRef.current) {
+        const d = draftRef.current;
+        const refresh = boardRefresh(h.present, synced, server, keepCanvas, dragging, pendingNotes);
+        setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, hideStash(refresh(d), stash))));
+      }
+    };
+    /** Restarts the glow of agent writes that arrived before this read, now that it shows them. */
+    const glowPending = (): void => {
+      if (pendingGlowRef.current.size === 0) return;
+      const ids = [...pendingGlowRef.current];
+      pendingGlowRef.current.clear();
+      for (const id of ids) glow(id);
+    };
+
     if (refreshInflightRef.current) {
       refreshQueuedRef.current = true;
       return;
@@ -601,50 +648,17 @@ export function useBoardState(
         const { seq } = historyRef.current.present;
         const result = await client.loadBoard();
         if (!result.live) continue;
-        // A card write or a newer event overtook this read, so it can hold older cards than the browser does.
-        const latestSeq = historyRef.current.present.seq;
-        if (client.cardWriteCount !== writes || (latestSeq !== seq && result.board.seq < latestSeq)) {
+        if (overtaken(writes, seq, result.board)) {
           refreshQueuedRef.current = true;
           continue;
         }
-        if (canvasBusy() || canvasSavesRef.current !== canvasSaves) canvasMissedRef.current = true;
-        const synced = syncedCanvasRef.current;
-        const keepCanvas = canvasMissedRef.current || sameCanvas(result.board, synced);
-        const h = historyRef.current;
-        const dragging = draggingRef.current;
-        const pendingNotes = pendingNoteIds();
-        const stash = stashRef.current;
-        const merged = hideStash(
-          mergeServerBoard(h.present, result.board, dragging, keepCanvas ? "local" : "server", pendingNotes),
-          stash,
-        );
-        if (!keepCanvas) syncedCanvasRef.current = result.board;
-        if (needsFullRebase(h.present, merged)) {
-          applyRemoteAll(boardRefresh(h.present, synced, result.board, keepCanvas, dragging, pendingNotes));
-        } else {
-          const nextPresent = resolveBindingsFrom(h.present, detachOrphanNotes(h.present, merged));
-          const hasDormant = h.past.length > 0 || h.future.length > 0;
-          const nextVersion = hasDormant ? h.version + 1 : h.version;
-          const nextRemote = hasDormant
-            ? recordRemoteRefresh(h.remote, nextVersion, h.present, synced, result.board, merged, keepCanvas, pendingNotes)
-            : h.remote;
-          setHistory(replacePresent(h, nextPresent, nextRemote, hasDormant && nextRemote !== h.remote));
-          if (draftRef.current) {
-            const d = draftRef.current;
-            const refresh = boardRefresh(h.present, synced, result.board, keepCanvas, dragging, pendingNotes);
-            setDraft(resolveBindingsFrom(d, detachOrphanNotes(d, hideStash(refresh(d), stash))));
-          }
-        }
+        applyServerBoard(result.board, keepLocalCanvas(canvasSaves, result.board));
         readMissedCanvas();
         if (result.palette) {
           setPaletteState(result.palette);
           paletteChangeRef.current?.(result.palette);
         }
-        if (pendingGlowRef.current.size > 0) {
-          const ids = [...pendingGlowRef.current];
-          pendingGlowRef.current.clear();
-          for (const id of ids) glow(id);
-        }
+        glowPending();
       } while (refreshQueuedRef.current);
     } finally {
       refreshInflightRef.current = false;
