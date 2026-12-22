@@ -17,13 +17,7 @@ export function useAgentRequests(options: CardInsertionOptions): AgentRequests {
 
   const onDialogSend = useCallback(
     (prompt: string) => {
-      void import("../engine/generate").then(({ regionMark, textToDiagramPrompt }) =>
-        client
-          .postRegionMark(regionMark(textToDiagramPrompt(prompt), viewportWorld(), null, []))
-          .then((id) => {
-            showToast(id ? `Sent diagram request to agent (#${id})` : "Offline — diagram request not sent");
-          }),
-      );
+      void import("./agentRegionRequests").then(({ requestDiagram }) => requestDiagram(options, prompt));
     },
     [client, showToast, viewportWorld],
   );
@@ -50,13 +44,8 @@ export function useAgentRequests(options: CardInsertionOptions): AgentRequests {
       ...present.ink.filter((shape) => inkIds.has(shape.id)).map(inkShapeBounds),
     ];
     const region = frame ?? unionBoundsOrNull(pickedBounds) ?? viewportWorld();
-    const { inkInRegion, regionMark, wireframePrompt } = await import("../engine/generate");
-    const ink = inkInRegion(present, region);
-    const cardId = cardIds.size === 1 ? ([...cardIds][0] ?? null) : null;
-    const id = await client.postRegionMark(
-      regionMark(wireframePrompt(region, ink.length), region, cardId, ink),
-    );
-    showToast(id ? `Sent wireframe to agent (#${id})` : "Offline — wireframe not sent");
+    const { requestWireframe } = await import("./agentRegionRequests");
+    await requestWireframe(options, present, region, cardIds);
   }, [client, selectionRef, showToast, stateRef, viewportWorld]);
 
   return { onDialogSend, sendSelectionRequest, sendWireframe };

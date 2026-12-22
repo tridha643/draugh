@@ -12,8 +12,7 @@ import type { Board, Mark } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
 import { queryNoteEl } from "./canvasElements";
 import { NO_NOTES } from "./emptyCollections";
-import { newId } from "./newIds";
-import { nextMarkLabel, NOTE_SNAP_PX, noteObstacles, noteSpotBeside, PICKED_NOTE_DX } from "./newNotes";
+import { NOTE_SNAP_PX, openNoteMark, withNoteMark, noteObstacles, noteSpotBeside, PICKED_NOTE_DX } from "./newNotes";
 import { visibleInk } from "./visibleInk";
 import type { SelectionController } from "./useSelectionState";
 import type { BoardStateHandle } from "./boardStateHandle";
@@ -82,14 +81,14 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
       }
 
       const mark: Mark = {
-        id: newId("local"),
-        label: nextMarkLabel(present.marks),
-        cardId: targetRef?.kind === "card" ? targetRef.id : null,
+        ...openNoteMark(present.marks, targetRef?.kind === "card" ? targetRef.id : null, {
+          text: "",
+          ...noteOffsetAt(targetBox, spot),
+          ...toneField(noteToneRef.current),
+        }),
         ...(targetBox && targetRef ? { targetRef } : {}),
-        status: "open",
-        note: { text: "", ...noteOffsetAt(targetBox, spot), ...toneField(noteToneRef.current) },
       };
-      boardState.commitBoard({ ...present, marks: [...present.marks, mark] });
+      boardState.commitBoard(withNoteMark(present, mark));
       setSelectedNotes(NO_NOTES);
       setFocusMark(mark.id);
       afterCreate();
@@ -196,14 +195,10 @@ export function useNoteActions(options: UseNoteActionsOptions): NoteActionsContr
         noteObstacles(present),
       );
       const mark: Mark = {
-        id: newId("local"),
-        label: nextMarkLabel(present.marks),
-        cardId,
-        status: "open",
-        note: { text: "", ...noteOffsetAt(card.frame, spot) },
+        ...openNoteMark(present.marks, cardId, { text: "", ...noteOffsetAt(card.frame, spot) }),
         element: picked.element,
       };
-      boardState.commitBoard({ ...present, marks: [...present.marks, mark] });
+      boardState.commitBoard(withNoteMark(present, mark));
       setFocusMark(mark.id);
       boardState.persistNoteNow(mark.id);
       revealFrame({ ...spot, ...noteSizeOf(mark.note) });
@@ -246,11 +241,11 @@ function spawnTabFollowerNote(
     noteSizeOf(sourceMark.note).w,
   );
   return {
-    id: newId("local"),
-    label: nextMarkLabel(marks),
-    cardId: targetFrame ? sourceMark.cardId : null,
+    ...openNoteMark(marks, targetFrame ? sourceMark.cardId : null, {
+      text: "",
+      ...noteOffsetAt(targetFrame, spot),
+      ...(tone ? { tone } : {}),
+    }),
     ...(targetFrame && sourceMark.targetRef ? { targetRef: sourceMark.targetRef } : {}),
-    status: "open",
-    note: { text: "", ...noteOffsetAt(targetFrame, spot), ...(tone ? { tone } : {}) },
   };
 }

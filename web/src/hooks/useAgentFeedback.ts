@@ -4,9 +4,7 @@ import { writeClipboard } from "../engine/clipboard";
 import { agentPasteBlock } from "../engine/agentPaste";
 import { clearNoteSpot, noteOffsetAt } from "../engine/notePlacement";
 import { findNote } from "../engine/notes";
-import type { Mark } from "../types";
-import { newId } from "./newIds";
-import { nextMarkLabel, noteObstacles, PICKED_NOTE_DX } from "./newNotes";
+import { openNoteMark, withNoteMark, noteObstacles, PICKED_NOTE_DX } from "./newNotes";
 import type { BoardStateHandle } from "./boardStateHandle";
 
 export interface AgentFeedback {
@@ -85,14 +83,11 @@ export function useAgentFeedback(
         { x: card.frame.x + card.frame.w + PICKED_NOTE_DX, y: card.frame.y },
         noteObstacles(present),
       );
-      const mark: Mark = {
-        id: newId("local"),
-        label: nextMarkLabel(present.marks),
-        cardId,
-        status: "open",
-        note: { text: promptNoteText(card.title, text), ...noteOffsetAt(card.frame, spot) },
-      };
-      boardState.commitBoard({ ...present, marks: [...present.marks, mark] });
+      const mark = openNoteMark(present.marks, cardId, {
+        text: promptNoteText(card.title, text),
+        ...noteOffsetAt(card.frame, spot),
+      });
+      boardState.commitBoard(withNoteMark(present, mark));
       void onSendMark(mark.id, text);
     },
     [onSendMark, showToast, stateRef],

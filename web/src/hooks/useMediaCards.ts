@@ -1,9 +1,7 @@
 import { useCallback } from "react";
-import { CARD_SIZE_POLICY } from "../../../src/domain/card-sizing";
 import type { Card, Frame, ImageContent } from "../types";
 import type { Point } from "../../../src/domain/geo";
 import { IMAGE_MAX_PX, imageSize, readDataUrl } from "./mediaFiles";
-import { findFreeCardFrame, SNIPPET_GAP_PX } from "./newCardFrames";
 import { newId } from "./newIds";
 import type { CardInsertionOptions } from "./cardInsertionOptions";
 
@@ -63,28 +61,8 @@ export function useMediaCards(
       }
       const title = (file.name.replace(/\.[^.]+$/, "") || "Video").slice(0, 80);
       const id = newId("vid");
-      const { videoCardHtml } = await import("../engine/generate");
-      const content = videoCardHtml(uploaded, title);
-      const zoom = cameraRef.current.z;
-      const cards = stateRef.current.present().cards;
-      const frame = findFreeCardFrame(
-        cards,
-        at ?? viewCenter(),
-        CARD_SIZE_POLICY.html.w / zoom,
-        380 / zoom,
-        SNIPPET_GAP_PX / zoom,
-      );
-      revealFrame(frame);
-      const created = await client.createCard(
-        id,
-        { kind: "html", title, content, frame },
-        cards.length,
-      );
-      showToast(created ? `Added ${title}` : "Video card was rejected");
-      if (created) {
-        await stateRef.current.refresh();
-        setSelection(new Set([id]));
-      }
+      const { placeVideoCard } = await import("./videoCardPlacement");
+      await placeVideoCard(options, { id, title, uploaded }, at);
     },
     [cameraRef, client, revealFrame, setSelection, showToast, stateRef, viewCenter],
   );

@@ -3,10 +3,8 @@ import { pastedDocKind, pastedMermaid } from "../engine/docCards";
 import { looksLikeHtmlSnippet, snippetId, snippetTitle } from "../engine/snippet";
 import { isTldrCopy } from "../engine/tldrCopyCheck";
 import { parseXUrl } from "../engine/xUrl";
-import type { Board } from "../types";
 import { isEditableTarget } from "./editableTarget";
 import { imageFiles, videoFiles } from "./mediaFiles";
-import { newId } from "./newIds";
 import { findSelection } from "./selectionClipboard";
 import type { CardInsertionOptions } from "./cardInsertionOptions";
 import type { DiagramCards } from "./useDiagramCards";
@@ -19,12 +17,6 @@ const tldrCopy = (html: string, text: string): string | null =>
 
 const tldrPasteError = (error: unknown): string =>
   error instanceof Error && !(error instanceof SyntaxError) ? error.message : "Invalid tldraw selection";
-
-function soleFrame(frames: Board["frames"], ink: Board["ink"]): string | null {
-  const [frame] = frames;
-  if (!frame || frames.length !== 1) return null;
-  return ink.every((shape) => shape.parentId === frame.id) ? frame.id : null;
-}
 
 interface ClipboardPastes extends MediaCards, TextCards, DiagramCards {
   readonly ingestXUrl: (url: string) => void;
@@ -50,23 +42,10 @@ export function useClipboardPaste(options: CardInsertionOptions, pastes: Clipboa
     let active = true;
     async function pasteTldr(copy: string) {
       try {
-        const [{ importRecords }, { clipboardRecords }] = await Promise.all([
-          import("../engine/tldrImport"),
-          import("../engine/tldrClipboard"),
-        ]);
+        const { pasteTldrCopy } = await import("./tldrPaste");
         const state = stateRef.current;
         if (!active || readonlyRef.current || !state.loaded) return;
-        const board = state.present();
-        const { next, warnings } = importRecords(board, clipboardRecords(copy), newId("tldr"), viewCenter());
-        const ink = next.ink.slice(board.ink.length);
-        const frames = next.frames.slice(board.frames.length);
-        const frame = soleFrame(frames, ink);
-        state.commitBoard(next);
-        setEngaged(null);
-        restoreSelectionSnapshot({
-          ink: new Set(frame ? [] : ink.map((s) => s.id)), frame, cards: new Set(), notes: new Set(), edge: null,
-        });
-        if (warnings.length) showToast(warnings.join(". "));
+        pasteTldrCopy(options, copy);
       } catch (error) {
         showToast(tldrPasteError(error));
       }

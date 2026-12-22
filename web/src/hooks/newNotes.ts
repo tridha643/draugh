@@ -3,6 +3,7 @@ import { notePosition, targetLookup, type TargetBoard } from "../engine/noteTarg
 import { containsPoint } from "../engine/planeGeometry";
 import type { Board, Mark } from "../types";
 import type { Bounds, Point } from "../../../src/domain/geo";
+import { newId } from "./newIds";
 
 export const PICKED_NOTE_DX = 32;
 export const NOTE_SNAP_PX = 24;
@@ -27,10 +28,21 @@ export function noteSpotBeside(box: Bounds, world: Point, taken: readonly Bounds
   return clearNoteSpot({ x: box.x + box.w + MARGIN_NOTE_GAP, y }, taken);
 }
 
-export function nextMarkLabel(marks: readonly Mark[]): string {
+function nextMarkLabel(marks: readonly Mark[]): string {
   const highest = marks.reduce(
     (max, mark) => Math.max(max, Number(/\d+/.exec(mark.label)?.[0] ?? 0)),
     0,
   );
   return `#m${highest + 1}`;
 }
+
+export const openNoteMark = (
+  marks: readonly Mark[],
+  cardId: string | null,
+  note: NonNullable<Mark["note"]>,
+): Mark => ({ id: newId("local"), label: nextMarkLabel(marks), cardId, status: "open", note });
+
+export const withNoteMark = (board: Board, mark: Mark): Board => ({
+  ...board,
+  marks: [...board.marks, mark],
+});

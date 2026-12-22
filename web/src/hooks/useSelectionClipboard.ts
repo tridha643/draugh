@@ -10,7 +10,7 @@ type PastedSelection = NonNullable<Awaited<ReturnType<typeof findSelection>>>;
 type SelectionCopies = ReturnType<typeof makeCopies>;
 
 async function createPastedCards(
-  { stateRef, readonlyRef, client, showToast }: Pick<CardInsertionOptions, "stateRef" | "readonlyRef" | "client" | "showToast">,
+  { stateRef, readonlyRef, client, showToast }: CardInsertionOptions,
   source: PastedSelection,
   cards: readonly Card[],
 ): Promise<boolean> {
@@ -77,7 +77,7 @@ export function useSelectionClipboard(
     lastPaste.current = { token: source.token, count };
     const copies = makeCopies(source, viewportWorld(), count, client.board);
     if (copies.cards.length && client.online) {
-      const created = await createPastedCards({ stateRef, readonlyRef, client, showToast }, source, copies.cards);
+      const created = await createPastedCards(options, source, copies.cards);
       if (!created) return;
     }
     if (readonlyRef.current) return;

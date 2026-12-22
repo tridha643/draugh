@@ -44,20 +44,7 @@ export interface CameraController extends CameraFraming {
 }
 
 export function useCameraController(options: UseCameraControllerOptions): CameraController {
-  const {
-    boardId,
-    sidebarOpen,
-    activityOpen,
-    timelineOpen,
-    rootRef,
-    worldRef,
-    minimapRef,
-    zoomTextRef,
-    gestureRef,
-    onCameraMovingChange,
-    setInstantUi,
-    getPresentBoard,
-  } = options;
+  const { setInstantUi } = options;
 
   const rootRectRef = useRef<RootRect>({
     left: 0,
@@ -72,27 +59,17 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
 
-  const { camera, cameraRef, cameraRestoredRef, liveZoom, applyCamera } = useAppliedCamera({
-    boardId,
-    worldRef,
-    minimapRef,
-    zoomTextRef,
-    onCameraMovingChange,
-  });
+  const { camera, cameraRef, cameraRestoredRef, liveZoom, applyCamera } = useAppliedCamera(options);
   const { cancelCameraMotion, stopCameraMotion, runCameraMotion, glideCamera, flightBase, wheelCamera } =
-    useCameraMotion({ cameraRef, rootRectRef, gestureRef, applyCamera, onCameraMovingChange });
+    useCameraMotion({ ...options, cameraRef, rootRectRef, applyCamera });
   const framing = useCameraFraming({
-    boardId,
-    sidebarOpen,
-    activityOpen,
-    timelineOpen,
+    ...options,
     viewport,
     cameraRef,
     rootRectRef,
     cameraRestoredRef,
     applyCamera,
     glideCamera,
-    getPresentBoard,
   });
 
   const minimapWheelRef = useRef<(event: WheelEvent) => void>(() => undefined);
@@ -122,12 +99,11 @@ export function useCameraController(options: UseCameraControllerOptions): Camera
   }, [flightBase, glideCamera, setInstantUi]);
 
   useViewportInput({
-    rootRef,
+    ...options,
     rootRectRef,
     cameraRef,
     minimapWheelRef,
     setViewport,
-    getPresentBoard,
     applyCamera,
     cancelCameraMotion,
     wheelCamera,

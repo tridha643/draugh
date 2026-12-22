@@ -45,7 +45,7 @@ export interface SelectionController
 }
 
 export function useSelectionState(options: UseSelectionStateOptions): SelectionController {
-  const { stateRef, toasts, rememberArrow } = options;
+  const { stateRef, rememberArrow } = options;
 
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
   const [inkSelection, setInkSelection] = useState<ReadonlySet<string>>(() => new Set());
@@ -78,21 +78,18 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
     editingNote,
   };
 
-  const exclusiveSelection = useExclusiveSelection(
-    {
-      setSelection,
-      setInkSelection,
-      setSelectedNotes,
-      setSelectedFrame,
-      setSelectedEdge,
-      setEngaged,
-      setInspectId,
-    },
-    selectAllRef,
-  );
+  const setters: SelectionSetters = {
+    setSelection,
+    setInkSelection,
+    setSelectedNotes,
+    setSelectedFrame,
+    setSelectedEdge,
+    setEngaged,
+    setInspectId,
+  };
+  const exclusiveSelection = useExclusiveSelection(setters, selectAllRef);
   const selectionDelete = useSelectionDelete({
-    stateRef,
-    toasts,
+    ...options,
     selectionRef,
     selectAllRef,
     setEngaged,
@@ -166,26 +163,20 @@ export function useSelectionState(options: UseSelectionStateOptions): SelectionC
 
   return {
     selection,
-    setSelection,
     inkSelection,
-    setInkSelection,
     selectedNotes,
-    setSelectedNotes,
     selectedFrame,
-    setSelectedFrame,
     editingFrame,
     setEditingFrame,
     selectedEdge,
-    setSelectedEdge,
     engaged,
-    setEngaged,
     inspectId,
-    setInspectId,
     focusMark,
     setFocusMark,
     editingNote,
     setEditingNote,
     selectionRef,
+    ...setters,
     ...exclusiveSelection,
     ...selectionDelete,
     ...selectionEdits,

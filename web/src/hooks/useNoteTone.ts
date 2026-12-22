@@ -11,6 +11,12 @@ export interface NoteToneController {
   readonly onNoteBarTone: (tone: MarkTone) => void;
 }
 
+function toneBoardNotes(boardState: BoardStateHandle, keys: ReadonlySet<string>, tone: MarkTone): void {
+  const present = boardState.present();
+  const next = toneNotes(present, keys, tone);
+  if (next !== present) boardState.commitBoard(next);
+}
+
 export function useNoteTone(
   stateRef: React.RefObject<BoardStateHandle>,
   selectionRef: SelectionController["selectionRef"],
@@ -27,11 +33,8 @@ export function useNoteTone(
     (tone: MarkTone) => {
       rememberNoteTone(tone);
       const { selectedNotes: keys, editingNote } = selectionRef.current;
-      const boardState = stateRef.current;
-      const present = boardState.present();
       const targetKeys = editingNote === null ? keys : new Set([editingNote]);
-      const next = toneNotes(present, targetKeys, tone);
-      if (next !== present) boardState.commitBoard(next);
+      toneBoardNotes(stateRef.current, targetKeys, tone);
     },
     [rememberNoteTone, selectionRef, stateRef],
   );
@@ -41,10 +44,7 @@ export function useNoteTone(
       rememberNoteTone(tone);
       const { editingNote } = selectionRef.current;
       if (editingNote === null) return;
-      const boardState = stateRef.current;
-      const present = boardState.present();
-      const next = toneNotes(present, new Set([editingNote]), tone);
-      if (next !== present) boardState.commitBoard(next);
+      toneBoardNotes(stateRef.current, new Set([editingNote]), tone);
     },
     [rememberNoteTone, selectionRef, stateRef],
   );
