@@ -41,8 +41,8 @@ export const SearchBar = memo(function SearchBar({ query, matchCount, totalCount
           }
         }}
       />
-      <span className="search-bar__count">
-        {query.trim() ? `${matchCount}/${totalCount}` : `${totalCount}`}
+      <span className="search-bar__count" role="status">
+        {!query.trim() ? totalCount : matchCount === 0 ? "No matches" : `${matchCount}/${totalCount}`}
       </span>
     </div>
   );
