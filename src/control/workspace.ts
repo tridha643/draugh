@@ -361,7 +361,7 @@ export const makeWorkspaceHandlers = (
     });
 
     const updateProject = Effect.fn(function* (id: ProjectId, req: { readonly name: string }, caller: Caller) {
-      yield* requireScope(caller, "write");
+      yield* requireScope(caller, "edit");
       const rename = Effect.fn(function* (latest: WorkspaceRegistry) {
         const project = { ...(yield* findIn(latest.projects, id, `Project ${id}`)), name: req.name };
         return [{ ...latest, projects: replaceIn(latest.projects, project) }, project] as const;
@@ -420,7 +420,7 @@ export const makeWorkspaceHandlers = (
       req: Parameters<WorkspaceHandlers["updateBoard"]>[1],
       caller: Caller,
     ) {
-      yield* requireScope(caller, "write");
+      yield* requireScope(caller, "edit");
       const patch = Effect.fn(function* (latest: WorkspaceRegistry) {
         const current = yield* findIn(latest.boards, id, `Board ${id}`);
         if (req.projectId !== undefined) yield* findIn(latest.projects, req.projectId, `Project ${req.projectId}`);

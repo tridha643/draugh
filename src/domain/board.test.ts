@@ -60,7 +60,7 @@ describe("domain/board", () => {
     expect(DIFF_LAYOUTS).toEqual(["unified", "split"]);
     expect(HTML_KITS).toEqual(["issues", "slides"]);
     expect(PALETTES).toEqual(["light", "peach", "black", "night"]);
-    expect(SCOPES).toEqual(["read", "write", "ingest", "webhooks"]);
+    expect(SCOPES).toEqual(["read", "write", "edit", "ingest", "webhooks"]);
     expect(MARK_STATUSES).toEqual(["open", "resolved"]);
     expect(ACK_STATUSES).toEqual(["seen", "working", "addressed"]);
     expect(MARK_TONES).toEqual(["default", "butter", "rose", "mist", "sage"]);

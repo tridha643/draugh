@@ -224,7 +224,7 @@ const annotate = Effect.fn(function* (board: Scene, req: AnnotateRequest, caller
  * agents name what they annotate instead of computing coordinates. Reusing `id` re-lays the same parts.
  */
 export const annotateBoard = Effect.fn(function* (req: AnnotateRequest, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   const {
     canvasShapes: ink,
     canvasFrames: frames,

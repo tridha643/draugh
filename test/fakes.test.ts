@@ -44,9 +44,9 @@ const commitInput = (overrides: Partial<CommitCardInput> = {}): CommitCardInput 
 describe("test/fakes", () => {
   it("exposes human and agent caller fixtures", () => {
     expect(humanCaller.kind).toBe("human");
-    expect([...humanCaller.scopes]).toEqual(["read", "write", "ingest", "webhooks"]);
+    expect([...humanCaller.scopes]).toEqual(["read", "write", "edit", "ingest", "webhooks"]);
     expect(agentCaller).toMatchObject({ kind: "agent", instance: "codex@vps-1" });
-    expect([...agentCaller.scopes]).toEqual(["read", "write"]);
+    expect([...agentCaller.scopes]).toEqual(["read", "write", "edit"]);
   });
 
   it("board store enforces baseVersion preconditions and versions every commit", async () => {
@@ -180,11 +180,11 @@ describe("test/fakes", () => {
     expect(ticket).toEqual({
       enrollmentId: "enr-1",
       userCode: "DESK-0001",
-      approveUrl: "/approve?code=DESK-0001",
+      approveUrl: "/login?code=DESK-0001",
       expiresAt: FIXED_NOW,
     });
     expect(pending).toEqual({ status: "pending" });
-    expect(grant).toEqual({ instance: "codex@vps-1", scopes: ["read"], approvedBy: "tri@mac", approvedAt: FIXED_NOW });
+    expect(grant).toEqual({ instance: "codex@vps-1", scopes: ["read"], approvedBy: "tri@mac" });
     expect(approved).toEqual({ status: "approved", token: "tok-enr-1", instance: "codex@vps-1", scopes: ["read"] });
     expect(claimed).toEqual({ status: "claimed" });
 
@@ -204,13 +204,13 @@ describe("test/fakes", () => {
     expect(await Effect.runPromise(auth.shape.verifyBearer("tok-enr-1"))).toBeNull();
   });
 
-  it("auth store reports a revoked-before-claim enrollment as expired", async () => {
+  it("auth store denies an enrollment revoked before its claim", async () => {
     const auth = makeFakeAuthStore();
     const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
     const ticket = await run(auth.shape.enroll({ name: "pi", label: "box", host: "box", requestedScopes: [] }));
     await run(auth.shape.approve(ticket.userCode, ["read"], humanCaller.instance));
     await run(auth.shape.revoke(iid("pi@box")));
-    expect(await run(auth.shape.pollEnrollment(ticket.enrollmentId))).toEqual({ status: "expired" });
+    expect(await run(auth.shape.pollEnrollment(ticket.enrollmentId))).toEqual({ status: "denied" });
   });
 
   it("event bus replays after since, follows live events, and skips the caller's own", async () => {

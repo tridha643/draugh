@@ -1173,6 +1173,7 @@ describe("adapters/http/sandbox createSandboxServer", () => {
     let raw = "";
     for await (const chunk of client) raw += String(chunk);
     expect(raw).toMatch(/^HTTP\/1\.1 401 /);
+    expect(raw).toContain("tailnet or loopback only");
   });
 
   it("enforces signed render tokens on /s/:id when publicRead is off while keeping /health public", async () => {

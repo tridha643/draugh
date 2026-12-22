@@ -35,7 +35,9 @@ import {
   type Scope,
 } from "../src/domain/board.ts";
 import { isTailnetOrLoopbackIp } from "../src/domain/env.ts";
-import { MAX_PENDING_ENROLLMENTS } from "../src/domain/limits.ts";
+import { directGrant } from "../src/adapters/auth/grant.ts";
+import { grantScopes } from "../src/domain/permissions.ts";
+import { isOAuthDelivery, MAX_PENDING_ENROLLMENTS } from "../src/adapters/auth/enrollment.ts";
 import { detachRemovedTargets } from "../src/domain/mark-targets.ts";
 import type { Scene } from "../src/domain/placement.ts";
 import { AUTOFIT_HYSTERESIS_PX, clampAutoHeight, resolveFrame } from "../src/domain/sizing.ts";
@@ -44,6 +46,7 @@ import { AssetStore, type AssetStoreShape } from "../src/ports/assets.ts";
 import {
   AuthStore,
   type AgentGrant,
+  type Approval,
   type AuthStoreShape,
   type EnrollmentStatus,
   type EnrollmentTicket,
@@ -86,7 +89,11 @@ export const bid = (raw: string): BoardId => Schema.decodeSync(BoardId)(raw);
 export const pid = (raw: string): ProjectId => Schema.decodeSync(ProjectId)(raw);
 
 export const humanCaller: Caller = { kind: "human", instance: iid("tri@mac"), scopes: new Set(SCOPES) };
-export const agentCaller: Caller = { kind: "agent", instance: iid("codex@vps-1"), scopes: new Set(["read", "write"]) };
+export const agentCaller: Caller = {
+  kind: "agent",
+  instance: iid("codex@vps-1"),
+  scopes: new Set(["read", "write", "edit"]),
+};
 
 export const DEFAULT_FRAME: Frame = { x: 0, y: 0, w: 640, h: 480, zIndex: 0 };
 
@@ -674,9 +681,11 @@ export const makeFakeHydrator = (snapshots: ReadonlyArray<XPostSnapshot>): FakeH
 interface Enrollment {
   readonly id: string;
   readonly userCode: string;
+  readonly host: string;
+  requestedScopes: ReadonlyArray<Scope>;
   readonly instance: InstanceId;
   status: EnrollmentStatus["status"];
-  token: string | null;
+  approvedBy?: InstanceId;
 }
 
 interface AuthState {
@@ -695,30 +704,29 @@ interface FakeAuthStore {
 const pollIn = (state: AuthState, enrollmentId: string): Effect.Effect<EnrollmentStatus, NotFoundError> => {
   const enrollment = state.enrollments.get(enrollmentId);
   if (enrollment === undefined) return Effect.fail(new NotFoundError({ message: "unknown enrollment" }));
-  if (enrollment.status !== "approved") return Effect.succeed({ status: enrollment.status });
-  const grant = state.grants.get(enrollment.instance);
-  const token = enrollment.token;
-  enrollment.token = null;
+  const { id, instance, requestedScopes: scopes, status, approvedBy } = enrollment;
+  if (status !== "approved") return Effect.succeed({ status });
+  if (approvedBy === undefined) return Effect.succeed({ status: "denied" });
+  const token = `tok-${id}`;
+  const remote = isOAuthDelivery(id) ? { remoteMcp: true } : {};
+  state.grants.set(instance, { instance, scopes, approvedBy, approvedAt: FIXED_NOW, ...remote });
+  state.tokens.set(token, instance);
   enrollment.status = "claimed";
-  if (grant === undefined || token === null) return Effect.succeed({ status: "expired" });
-  return Effect.succeed({ status: "approved", token, instance: grant.instance, scopes: grant.scopes });
+  return Effect.succeed({ status, token, instance, scopes });
 };
+
+const reviewable = (e: Enrollment) => e.status === "pending";
 
 const approveIn = (
   state: AuthState,
   userCode: string,
   scopes: ReadonlyArray<Scope>,
   approver: InstanceId,
-): Effect.Effect<AgentGrant, NotFoundError> => {
-  const enrollment = [...state.enrollments.values()].find((e) => e.userCode === userCode && e.status === "pending");
+): Effect.Effect<Approval, NotFoundError> => {
+  const enrollment = [...state.enrollments.values()].find((e) => e.userCode === userCode && reviewable(e));
   if (enrollment === undefined) return Effect.fail(new NotFoundError({ message: `no pending code ${userCode}` }));
-  const grant: AgentGrant = { instance: enrollment.instance, scopes, approvedBy: approver, approvedAt: FIXED_NOW };
-  const token = `tok-${enrollment.id}`;
-  state.grants.set(grant.instance, grant);
-  state.tokens.set(token, grant.instance);
-  enrollment.status = "approved";
-  enrollment.token = token;
-  return Effect.succeed(grant);
+  Object.assign(enrollment, { requestedScopes: scopes, approvedBy: approver, status: "approved" });
+  return Effect.succeed({ instance: enrollment.instance, scopes, approvedBy: approver });
 };
 
 /** Device-code flow in memory; `humans` maps tailnet IPs to WhoIs identities. */
@@ -731,16 +739,34 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
     humansByIp: humans,
   };
   const shape: AuthStoreShape = {
+    pending: () =>
+      Effect.sync(() =>
+        [...state.enrollments.values()].filter(reviewable).map(({ instance, userCode, host, requestedScopes }) => ({
+          instance,
+          userCode,
+          host,
+          requestedScopes,
+          expiresAt: FIXED_NOW,
+        })),
+      ),
+    deny: (code) =>
+      Effect.sync(() => {
+        const found = [...state.enrollments.values()].find((e) => e.userCode === code && reviewable(e));
+        if (!found) return false;
+        found.status = "denied";
+        return true;
+      }),
     enroll: (req) =>
       Effect.suspend((): Effect.Effect<EnrollmentTicket, ConflictError | UnavailableError> => {
         const instance = iid(`${req.name}@${req.label}`);
-        if (state.grants.has(instance)) {
+        const pending = [...state.enrollments.values()].filter((e) => e.status === "pending");
+        const former = pending.find((e) => e.instance === instance);
+        if (former || state.grants.has(instance)) {
           return Effect.fail(
             new ConflictError({ message: `${instance} is already enrolled`, currentBaseVersion: null }),
           );
         }
-        const pending = [...state.enrollments.values()].filter((e) => e.status === "pending").length;
-        if (pending >= MAX_PENDING_ENROLLMENTS) {
+        if (pending.length >= MAX_PENDING_ENROLLMENTS) {
           return Effect.fail(
             new UnavailableError({
               message: `pending enrollment cap (${MAX_PENDING_ENROLLMENTS}) reached`,
@@ -751,26 +777,73 @@ export const makeFakeAuthStore = (humans: ReadonlyMap<string, InstanceId> = new 
         state.counter += 1;
         const id = `enr-${state.counter}`;
         const userCode = `DESK-${String(state.counter).padStart(4, "0")}`;
-        state.enrollments.set(id, { id, userCode, instance, status: "pending", token: null });
+        state.enrollments.set(id, {
+          id,
+          userCode,
+          instance,
+          host: req.host,
+          requestedScopes: req.requestedScopes,
+          status: "pending",
+        });
         return Effect.succeed({
           enrollmentId: id,
           userCode,
-          approveUrl: `/approve?code=${userCode}`,
+          approveUrl: `/login?code=${userCode}`,
           expiresAt: FIXED_NOW,
         });
       }),
     pollEnrollment: (enrollmentId) => Effect.suspend(() => pollIn(state, enrollmentId)),
     approve: (userCode, scopes, approver) => Effect.suspend(() => approveIn(state, userCode, scopes, approver)),
+    approveOAuth: (id, { instance, write, edit, replace }, approvedBy) =>
+      Effect.suspend(() => {
+        if (state.grants.get(instance)?.approvedAt !== replace)
+          return Effect.fail(new ConflictError({ message: "Grant changed", currentBaseVersion: null }));
+        const requestedScopes = grantScopes(write, edit);
+        state.enrollments.set(id, {
+          id,
+          userCode: id,
+          host: "",
+          requestedScopes,
+          instance,
+          status: "approved",
+          approvedBy,
+        });
+        return Effect.void;
+      }),
+    issue: (req, approvedBy) =>
+      Effect.suspend(() => {
+        const { instance } = req;
+        const details = directGrant(req, approvedBy, state.grants.get(instance)?.approvedAt);
+        if (!details) return Effect.fail(new ConflictError({ message: "Grant changed", currentBaseVersion: null }));
+        const grant = { ...details, approvedAt: FIXED_NOW };
+        const token = "agent-" + ++state.counter;
+        for (const [key, owner] of state.tokens) if (owner === instance) state.tokens.delete(key);
+        state.grants.set(instance, grant);
+        state.tokens.set(token, instance);
+        return Effect.succeed({ ...grant, token });
+      }),
     revoke: (instance) =>
       Effect.sync(() => {
+        const open = [...state.enrollments.values()].filter(
+          (e) => e.instance === instance && (e.status === "pending" || e.status === "approved"),
+        );
+        for (const enrollment of open) enrollment.status = "denied";
         for (const [token, owner] of state.tokens) if (owner === instance) state.tokens.delete(token);
-        return state.grants.delete(instance);
+        return state.grants.delete(instance) || open.length > 0;
       }),
     listGrants: () => Effect.sync(() => [...state.grants.values()]),
     verifyBearer: (token) =>
       Effect.sync(() => {
         const grant = state.grants.get(state.tokens.get(token) ?? "");
-        return grant === undefined ? null : { kind: "agent", instance: grant.instance, scopes: new Set(grant.scopes) };
+        return grant === undefined
+          ? null
+          : {
+              kind: "agent",
+              instance: grant.instance,
+              scopes: new Set(grant.scopes),
+              ...(grant.apiOnly ? { apiOnly: true } : {}),
+              ...(grant.remoteMcp ? { remoteMcp: true } : {}),
+            };
       }),
     whois: (ip) =>
       Effect.sync(() => {
@@ -869,7 +942,11 @@ export const makeFakeEventBus = (): FakeEventBus => {
         webhooks.set(id, record);
         return Effect.succeed(record);
       }),
-    deleteWebhook: (id, instance) => Effect.sync(() => webhooks.get(id)?.instance === instance && webhooks.delete(id)),
+    deleteWebhook: (id, instance) =>
+      Effect.sync(() => {
+        if (webhooks.get(id)?.instance !== instance) return false;
+        return webhooks.delete(id);
+      }),
     dropWebhooks: (instance) =>
       Effect.sync(() => {
         for (const [id, hook] of webhooks) if (hook.instance === instance) webhooks.delete(id);

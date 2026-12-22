@@ -530,6 +530,16 @@ export type EnrollRequest = typeof EnrollRequest.Type;
 export const ApproveRequest = Schema.Struct({ userCode: Schema.String, scopes: Schema.Array(Scope) });
 type ApproveRequest = typeof ApproveRequest.Type;
 
+export const IssueGrantRequest = Schema.Struct({
+  instance: InstanceId,
+  write: Schema.optionalKey(Schema.Boolean),
+  edit: Schema.optionalKey(Schema.Boolean),
+  apiOnly: Schema.optionalKey(Schema.Boolean),
+  remoteMcp: Schema.optionalKey(Schema.Boolean),
+  replace: Schema.optionalKey(Schema.String),
+});
+export type IssueGrantRequest = typeof IssueGrantRequest.Type;
+
 export const RevokeRequest = Schema.Struct({ instance: InstanceId });
 type RevokeRequest = typeof RevokeRequest.Type;
 
@@ -578,6 +588,8 @@ export const DeskEvent = Schema.Struct({
 export type DeskEvent = typeof DeskEvent.Type;
 
 export interface Caller {
+  readonly apiOnly?: boolean;
+  readonly remoteMcp?: boolean;
   readonly kind: "human" | "agent";
   readonly instance: InstanceId;
   readonly scopes: ReadonlySet<Scope>;
@@ -810,7 +822,7 @@ const ERROR_STATUS = {
 export const httpStatusForError = (code: ApiErrorCode): number => ERROR_STATUS[code];
 
 /** `tailnet` routes need no credential; `human` rejects agent tokens; a scope is what the bearer token must carry. */
-type RouteAuth = "tailnet" | "human" | Scope;
+type RouteAuth = "write-or-edit" | "tailnet" | "human" | "authenticated" | Scope;
 
 interface OpenApiOperation {
   readonly summary: string;
@@ -841,10 +853,14 @@ export const API_ROUTES = [
   route("GET", "/guide", "tailnet", "Authoring guide for focused cards, Sideshow HTML, editable diagrams, and review"),
   route("POST", "/mcp", "read", "Stateless Streamable HTTP MCP JSON-RPC endpoint"),
   route("GET", "/mcp", "tailnet", "Always 405 with Allow: POST; Draugh MCP is stateless and opens no stream"),
-  route("POST", "/auth/enroll", "tailnet", "Start device-code enrollment for an agent name@label"),
-  route("GET", "/auth/enroll/:id", "tailnet", "Long-poll enrollment approval; returns the bearer token once"),
+  route("POST", "/mcp/enroll", "tailnet", "MCP tools for requesting access and claiming a grant once"),
+  route("GET", "/auth/me", "authenticated", "Current caller, login provider and scopes"),
+  route("GET", "/auth/pending", "human", "Review pending device requests without their claim secrets"),
+  route("POST", "/auth/deny", "human", "Deny a pending device request"),
+  route("POST", "/auth/oauth", "human", "Review or decide a signed MCP OAuth request"),
   route("POST", "/auth/approve", "human", "Approve a pending userCode with granted scopes"),
   route("POST", "/auth/revoke", "human", "Revoke an agent instance token"),
+  route("POST", "/auth/grants", "human", "Issue or rotate a named agent token, returned once"),
   route("GET", "/auth/grants", "human", "List every agent grant; agent tokens receive 403"),
   route("GET", "/v1/openapi.json", "read", "OpenAPI 3.1 contract document"),
   route(
@@ -858,10 +874,10 @@ export const API_ROUTES = [
   route("GET", "/v1/workspace", "read", "Projects and boards with settled state, card counts, and open marks"),
   route("GET", "/v1/feed", "read", "Newest cards across every active board, with board and project ids"),
   route("POST", "/v1/projects", "write", "Create a project"),
-  route("PATCH", "/v1/projects/:id", "write", "Rename a project"),
+  route("PATCH", "/v1/projects/:id", "edit", "Rename a project"),
   route("DELETE", "/v1/projects/:id", "human", "Delete a project and its boards; agent tokens receive 403"),
   route("POST", "/v1/boards", "write", "Create a board in a project"),
-  route("PATCH", "/v1/boards/:id", "write", "Rename, move, settle, or reopen a board"),
+  route("PATCH", "/v1/boards/:id", "edit", "Rename, move, settle, or reopen a board"),
   route("DELETE", "/v1/boards/:id", "human", "Delete a board; agent tokens receive 403"),
   route("PUT", "/v1/palette", "human", "Switch the active surface palette (light, peach, black, night)"),
   route("PUT", "/v1/board/palette", "human", "Alias of PUT /v1/palette; the path the web UI calls"),
@@ -874,13 +890,13 @@ export const API_ROUTES = [
   route(
     "PATCH",
     "/v1/board/canvas",
-    "write",
+    "edit",
     "Upsert, patch, or delete canvas shapes, arrows, text, and frames in one commit",
   ),
   route(
     "POST",
     "/v1/canvas/annotate",
-    "write",
+    "edit",
     "Lay out a callout or highlight around cards, shapes, frames, or a card's DOM section",
   ),
   route(
@@ -900,7 +916,7 @@ export const API_ROUTES = [
   route(
     "POST",
     "/v1/trace",
-    "write",
+    "write-or-edit",
     "Append agent trace steps; with source, replace the steps synced from that source",
   ),
   route(
@@ -913,8 +929,8 @@ export const API_ROUTES = [
   route(
     "PUT",
     "/v1/cards/:id",
-    "write",
-    "Write a card with If-Match + Idempotency-Key (optional HTML kits: issues, slides)",
+    "write-or-edit",
+    "Create with write or revise with edit, using preconditions and Idempotency-Key (optional HTML kits: issues, slides)",
   ),
   route(
     "DELETE",
@@ -922,7 +938,7 @@ export const API_ROUTES = [
     "human",
     "Delete a card and every lineage edge touching it; agent tokens receive 403",
   ),
-  route("PATCH", "/v1/cards/:id/frame", "write", "Partial frame and lineage edge update"),
+  route("PATCH", "/v1/cards/:id/frame", "edit", "Partial frame and lineage edge update"),
   route("GET", "/v1/cards/:id/history", "read", "Revisions with SHAs and timestamps"),
   route(
     "GET",
@@ -930,11 +946,11 @@ export const API_ROUTES = [
     "read",
     "Card flattened to portable Markdown (text/markdown); html cards link to their live render",
   ),
-  route("POST", "/v1/cards/revert", "write", "Idempotent revert of a card to a prior commit"),
+  route("POST", "/v1/cards/revert", "edit", "Idempotent revert of a card to a prior commit"),
   route("POST", "/v1/cards/:id/fork", "write", "Fork a card into a sibling variant with a lineage edge"),
-  route("POST", "/v1/edges", "write", "Connect two cards with a lineage edge"),
-  route("DELETE", "/v1/edges", "write", "Remove the lineage edge between two cards"),
-  route("POST", "/v1/canvas/primitives", "write", "Add or clear agent canvas primitives (frames, shapes, labels)"),
+  route("POST", "/v1/edges", "edit", "Connect two cards with a lineage edge"),
+  route("DELETE", "/v1/edges", "edit", "Remove the lineage edge between two cards"),
+  route("POST", "/v1/canvas/primitives", "edit", "Add or clear agent canvas primitives (frames, shapes, labels)"),
   route("POST", "/v1/viewport/focus", "read", "Ask connected browsers to focus the camera on a card or region"),
   route("POST", "/v1/ingest/x", "ingest", "Hydrate x.com posts, articles, or threads into x-post cards"),
   route(
@@ -947,17 +963,12 @@ export const API_ROUTES = [
   route(
     "PATCH",
     "/v1/marks/:id",
-    "write",
+    "edit",
     "Edit a sticky note's text, tone, anchor, or target; agents only their own notes",
   ),
   route("GET", "/v1/marks/:id/crop.png", "read", "2x PNG of the crimson strokes over the target card"),
   route("POST", "/v1/marks/:id/reply", "write", "Record seen_by (seen, working, addressed) with an optional reply"),
-  route(
-    "POST",
-    "/v1/marks/:id/resolve",
-    "write",
-    "Resolve a mark; agents only their own notes, human marks return 403",
-  ),
+  route("POST", "/v1/marks/:id/resolve", "edit", "Resolve a mark; agents only their own notes, human marks return 403"),
   route(
     "POST",
     "/v1/feedback/submit",
@@ -1030,19 +1041,10 @@ A Draugh board is running at ${DEFAULT_DRAUGH_ORIGIN}. The human keeps it open i
 your cards with red-pen marks. Use it to show plans, diagrams, UI sketches, diffs, and images, then revise the
 same card when a mark arrives.
 
-Get a bearer token once. A human approves the device code it prints:
-
-    export DRAUGH_URL=${DEFAULT_DRAUGH_ORIGIN}
-    export DRAUGH_TOKEN=$(draugh enroll claude@mac --url "$DRAUGH_URL")
-
-Connect over MCP (preferred). The server sends its own usage instructions:
-
-    claude mcp add --transport http draugh ${DEFAULT_DRAUGH_ORIGIN}/mcp --header "Authorization: Bearer $DRAUGH_TOKEN"
-
-Any other MCP client: Streamable HTTP at \`${DEFAULT_DRAUGH_ORIGIN}/mcp\` with the header
-\`Authorization: Bearer $DRAUGH_TOKEN\`. Without MCP, read the HTTP quickstart:
-
-    curl -s ${DEFAULT_DRAUGH_ORIGIN}/llms.txt
+Request access over Streamable HTTP at \`${DEFAULT_DRAUGH_ORIGIN}/mcp/enroll\`. Use request_access,
+show the human the code and approval link, then let the host call claim_access and store the token privately.
+Connect at \`${DEFAULT_DRAUGH_ORIGIN}/mcp\` with \`Authorization: Bearer $DRAUGH_TOKEN\`.
+The owner can also issue a token from Account. Never put tokens in chat.
 
 Before publishing a card or drawing, read the design guide once per session (\`get_design_guide\` over MCP):
 
@@ -1060,9 +1062,8 @@ ${UNTRUSTED_CONTENT_FENCE}
 
 ## Connect
 Paths below are relative to ${DEFAULT_DRAUGH_ORIGIN}. MCP clients use Streamable HTTP at ${DEFAULT_DRAUGH_ORIGIN}/mcp with the same bearer token. GET /setup is a copy-pasteable AGENTS.md snippet.
-1. POST /auth/enroll {"name","label","host","requestedScopes":["read","write"]} -> {enrollmentId,userCode,approveUrl}.
-2. Show the userCode to the human, then GET /auth/enroll/{enrollmentId}?wait=60 until it returns your bearer token (once).
-3. POST /v1/test-card to verify the connection. It is idempotent.
+1. Use request_access at /mcp/enroll. Show the code and link to the owner. The host claims the token once via claim_access.
+2. For direct HTTP, use an owner-issued token from your vault. Verify with GET /auth/me.
 
 ## Work loop
 - GET /v1/board for card metadata, edges, and open marks. Bodies are omitted.
@@ -1460,13 +1461,13 @@ Via MCP tools (preferred): \`get_design_guide\`, \`send_test_card\`, \`board_sna
 \`write_card\`, \`place_card\`, \`card_history\`, \`revert_card\`, \`ingest_x_posts\`, \`list_marks\`,
 \`wait_for_feedback\`, \`get_mark_crop\`, \`get_canvas_shot\`, \`ack_mark\`, \`create_note\`, \`update_note\`, \`resolve_note\`,
 \`fork_card\`, \`connect_cards\`, \`read_annotations\`, \`mutate_canvas\`, \`add_callout\`,
-\`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`list_projects\`,
+\`add_highlight\`, \`canvas_draw\`, \`focus_viewport\`, \`upload_asset\`, \`get_identity\`, \`list_projects\`,
 \`create_project\`, \`create_board\`, \`settle_board\`, \`delete_card\`, \`board_feed\`,
 \`board_history\`, \`restore_board\`, \`read_trace\`, \`sync_trace\`, \`set_palette\`,
 \`register_webhook\`, \`delete_webhook\`.
-Via CLI, use \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`,
+CLI: \`draugh board\`, \`draugh read <id>\`, \`draugh put <id> file.html -m "..."\`,
 \`draugh upload <file>\`, \`draugh wait\` and \`draugh guide\`. HTTP paths are
-relative to this Draugh's origin (\`${DEFAULT_DRAUGH_ORIGIN}\`). Read \`/llms.txt\` for routes and authentication.
+relative to this Draugh's origin (\`${DEFAULT_DRAUGH_ORIGIN}\`). Read \`/llms.txt\` for routes and auth.
 
 Create with \`baseVersion: null\`. Read the current \`baseVersion\` before revising a card.
 Use a fresh \`idempotencyKey\` per edit and reuse it only to retry that exact request.

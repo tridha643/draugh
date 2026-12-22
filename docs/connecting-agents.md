@@ -1,29 +1,28 @@
 # Connecting agents
 
-Run the [installer](../README.md#install-and-start) and start the server first. To inspect the setup snippet for your own AGENTS.md or CLAUDE.md, run `draugh setup --url http://127.0.0.1:4242`. MCP clients already receive instructions during initialization.
+Start the [server](../README.md#install-and-start). `draugh setup --url <url>` prints the setup snippet. MCP clients get it.
 
 ## Get a token
 
-Agents authenticate with a bearer token from a device-code enrollment that a human approves:
+**OAuth** — Give an MCP client the URL from **Account**, authenticate and approve it. Needs [`DESK_OAUTH_SECRET`](deploying.md#named-tokens-on-all-three-deployments).
 
-```sh
-export PATH="$HOME/.local/bin:$PATH"  # archive install
-export DRAUGH_URL=http://127.0.0.1:4242
-export DRAUGH_TOKEN=$(draugh enroll claude@mac)     # waits for approval
+**Host integration** — Use Streamable HTTP at `/mcp/enroll` on the private origin or an enabled Worker. Call
+`request_access` with `name`, `label`, `host` and optional `requestedScopes` (default `["read"]`).
+Show the human the link and code. The host keeps `_meta.enrollmentId` private and calls
+`claim_access` with `{enrollmentId}` until approval, denial or expiry. Save `_meta.token` once
+in the host’s secret storage for `/mcp`. If the host cannot handle private metadata, use **Account → Agent tokens**.
 
-# The human runs this in another terminal
-"$HOME/.local/bin/draugh" auth approve YOUR_CODE --url http://127.0.0.1:4242
-```
+**Instinct** — In **Account**, create the Instinct token. Save the API base as username and the token
+as password in [Instinct Vault](https://app.instinct.com/vault) under Draugh. Enable only **Agent’s computer**. Send only the copied message. Instinct uses the HTTP API directly.
 
-`enroll` takes `--url` or `DRAUGH_URL`, and `--scopes read,write,ingest` to request more than the default
-`read,write`. A token is shown once. `draugh auth list` and `draugh auth revoke <name@label>` manage grants.
+Read is on. Write creates cards and replies. Edit revises existing content.
 
 CLI, Pi and Claude monitor settings
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `DRAUGH_URL` | Server origin | CLI uses local storage, others use `http://127.0.0.1:4242` |
-| `DRAUGH_TOKEN` | Bearer token from `draugh enroll` | none (loopback only) |
+| `DRAUGH_TOKEN` | Agent bearer token | none (loopback only) |
 | `DRAUGH_EXE_DEV_TOKEN` | [exe.dev VM token](deploying.md#3-exedev-vm) | none |
 | `DRAUGH_BOARD` | Board | `main`, all Boards for monitor |
 
@@ -70,12 +69,7 @@ It talks to the HTTP API with the variables above. Two things differ from MCP:
 
 ## Codex, Cursor, and other MCP clients
 
-Draugh speaks stateless Streamable HTTP MCP at `POST /mcp`. Point any client at it with the bearer header:
-
-```sh
-claude mcp add --transport http draugh $DRAUGH_URL/mcp --header "Authorization: Bearer $DRAUGH_TOKEN"
-codex mcp add draugh --url $DRAUGH_URL/mcp --bearer-token-env-var DRAUGH_TOKEN
-```
+Draugh speaks stateless Streamable HTTP MCP at `POST /mcp`. Use the bearer header.
 
 Cursor and clients configured by JSON take the same two values:
 

@@ -173,14 +173,18 @@ export const makeAuthHandlers: Effect.Effect<AuthHandlers, never, AuthStore> = E
     const run = Effect.runPromiseWith(context);
     const auth = Context.get(context, AuthStore);
     return {
+      pending: () => run(auth.pending()),
+      deny: (code) => run(auth.deny(code)),
       enroll: (req) => run(enrollAgent(req)),
       pollEnrollment: (enrollmentId, waitSeconds, signal) =>
         run(pollAgentEnrollment(enrollmentId, waitSeconds), { signal }),
       approve: (req, caller) => run(approveAgent(req, caller)),
+      approveOAuth: (deliveryId, req, approver) => run(auth.approveOAuth(deliveryId, req, approver)),
+      issue: (req, approver) => run(auth.issue(req, approver)),
       revoke: (req, caller) => run(revokeAgent(req, caller)),
       listGrants: (caller) => run(listAgentGrants(caller)),
-      verifyBearer: (token) => run(auth.verifyBearer(token)),
-      whois: (ip, proxyLogin) => run(auth.whois(ip, proxyLogin)),
+      verifyBearer: (token, oauthMcp) => run(auth.verifyBearer(token, oauthMcp)),
+      whois: (ip, proxyLogin, viaServeSocket) => run(auth.whois(ip, proxyLogin, viaServeSocket)),
     };
   },
 );

@@ -1,3 +1,4 @@
+import { cardScope } from "../domain/permissions.ts";
 import { Effect, Random, Schema } from "effect";
 import type {
   BatchCardsView,
@@ -139,7 +140,7 @@ export const writeCard = Effect.fn(function* (
   req: typeof PutCardRequest.Type & { content: string },
   caller: Caller,
 ) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, cardScope(req.baseVersion));
   const error = cardSizeError(req.content);
   if (error) return yield* error;
   return yield* commitWritten(writeInput(id, req, caller), caller);
@@ -147,7 +148,7 @@ export const writeCard = Effect.fn(function* (
 
 /** Match under the board lock, after replay lookup. Count overlapping matches too. */
 export const editCard = Effect.fn(function* (id: CardId, req: EditCardRequest, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   yield* requireScope(caller, "read");
   const build = (source: CardRecord) => {
     if (source.baseVersion !== req.baseVersion) {
@@ -189,7 +190,7 @@ const syncAutoFit = Effect.fn(function* (id: CardId, h: number | undefined, call
 });
 
 export const placeCard = Effect.fn(function* (id: CardId, req: PatchFrameRequest, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   const { reason, ...patch } = req;
   if (reason === "autofit") return yield* syncAutoFit(id, patch.h, caller);
   const store = yield* BoardStore;
@@ -244,7 +245,7 @@ export const getCardContentAt = Effect.fn(function* (id: CardId, sha: string) {
 });
 
 export const revertCard = Effect.fn(function* (req: typeof RevertCardRequest.Type, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   const store = yield* BoardStore;
   const card = yield* commitAndPublish(
     store.revertCard,

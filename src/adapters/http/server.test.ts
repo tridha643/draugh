@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request as httpRequest, type Server } from "node:http";
+import { Agent, createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,6 +62,9 @@ interface HarnessOptions extends Partial<
     | "authenticate"
     | "trustProxy"
     | "exeDev"
+    | "mcpUrl"
+    | "oauth"
+    | "proxyLogin"
     | "sandbox"
     | "allowedOrigins"
     | "signRenderToken"
@@ -180,20 +183,40 @@ interface RpcBody {
   readonly result: { readonly tools?: ReadonlyArray<unknown> };
 }
 
-/** Full device-code flow over HTTP: enroll, approve as the loopback human, then claim the token. */
+const enrollmentCall = (base: string, name: string, args: unknown, signal?: AbortSignal) =>
+  call(base, "/mcp/enroll", {
+    method: "POST",
+    json: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+    signal: signal ?? null,
+  });
+const requestAccess = (base: string, args: unknown) => enrollmentCall(base, "request_access", args);
+const claimAccess = (base: string, enrollmentId: string, waitSeconds = 0, signal?: AbortSignal) =>
+  enrollmentCall(base, "claim_access", { enrollmentId, waitSeconds }, signal);
+const enrollmentData = async <T>(res: Response): Promise<T> => {
+  const { result } = await res.json();
+  return { ...result.structuredContent, ...result._meta };
+};
 const enrollAgent = async (base: string, scopes: ReadonlyArray<Scope>, name = "codex"): Promise<string> => {
-  const ticket = await bodyAs<Ticket>(
-    await call(base, "/auth/enroll", {
-      method: "POST",
-      json: { name, label: "vps-1", host: "vps", requestedScopes: scopes },
-    }),
+  const ticket = await enrollmentData<Ticket>(
+    await requestAccess(base, { name, label: "vps-1", host: "vps", requestedScopes: scopes }),
   );
   const approved = await call(base, "/auth/approve", { method: "POST", json: { userCode: ticket.userCode, scopes } });
   expect(approved.status).toBe(200);
-  const claimed = await bodyAs<{ readonly token: string }>(
-    await call(base, `/auth/enroll/${ticket.enrollmentId}?wait=5`),
-  );
+  const claimed = await enrollmentData<{ token: string }>(await claimAccess(base, ticket.enrollmentId, 5));
   expect(claimed).toMatchObject({ status: "approved", instance: `${name}@vps-1` });
+  return claimed.token;
+};
+
+/** Legacy service grants can carry specialized scopes that aren't offered by MCP enrollment. */
+const serviceGrant = async (
+  auth: Awaited<ReturnType<typeof harness>>["auth"],
+  scopes: ReadonlyArray<Scope>,
+  name = "codex",
+) => {
+  const ticket = await auth.enroll({ name, label: "vps-1", host: "vps", requestedScopes: scopes });
+  await auth.approve({ userCode: ticket.userCode, scopes }, humanCaller);
+  const claimed = await auth.pollEnrollment(ticket.enrollmentId);
+  if (claimed.status !== "approved") throw new Error("missing test grant");
   return claimed.token;
 };
 
@@ -271,9 +294,9 @@ describe("adapters/http/server public routes", () => {
     expect(setup.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
     const text = await setup.text();
     expect(text).toContain("## Visual review board (Draugh)");
-    expect(text).toContain(`claude mcp add --transport http draugh ${base}/mcp`);
-    expect(text).toContain('draugh enroll claude@mac --url "$DRAUGH_URL"');
-    expect(text).toContain(`export DRAUGH_URL=${base}\n`);
+    expect(text).toContain(`${base}/mcp/enroll`);
+    expect(text).toContain("request_access");
+    expect(text).toContain("claim_access");
     expect(text).toContain(`curl -s ${base}/guide`);
     expect(text).not.toContain("127.0.0.1:4242");
   });
@@ -291,7 +314,7 @@ describe("adapters/http/server public routes", () => {
   it("derives the origin from validated Host, honors X-Forwarded-* only when trustProxy is enabled, and falls back to default", async () => {
     const untrusted = await harness();
     const untrustedMcpUrl = async (headers: ReadonlyArray<string>): Promise<string | undefined> =>
-      /draugh (\S+)\/mcp --header/.exec(await rawGet(untrusted.desk.server, "/setup", headers))?.[1];
+      /`(\S+)\/mcp\/enroll`/.exec(await rawGet(untrusted.desk.server, "/setup", headers))?.[1];
     expect(await untrustedMcpUrl(["Host: Desk.Tail-Net.ts.net", "X-Forwarded-Proto: HTTPS"])).toBe(
       "http://desk.tail-net.ts.net",
     );
@@ -301,7 +324,7 @@ describe("adapters/http/server public routes", () => {
 
     const { desk } = await harness({ trustProxy: true });
     const mcpUrl = async (headers: ReadonlyArray<string>): Promise<string | undefined> =>
-      /draugh (\S+)\/mcp --header/.exec(await rawGet(desk.server, "/setup", headers))?.[1];
+      /`(\S+)\/mcp\/enroll`/.exec(await rawGet(desk.server, "/setup", headers))?.[1];
 
     expect(await mcpUrl([])).toBe("http://127.0.0.1:4242");
     expect(await mcpUrl(["Host: Desk.Tail-Net.ts.net", "X-Forwarded-Proto: HTTPS"])).toBe(
@@ -365,7 +388,7 @@ describe("adapters/http/server auth", () => {
     const lookup = vi.spyOn(auth, "whois");
     const result = await rawBytes(desk.server, undefined, "GET /v1/board HTTP/1.0\r\nHost: desk\r\n\r\n");
     expect(result).toMatch(/^HTTP\/1\.1 401 /);
-    expect(lookup).toHaveBeenCalledWith("", undefined);
+    expect(lookup).toHaveBeenCalledWith("", undefined, false);
   });
 
   it("checks WhoIs before direct tailnet reads, writes and enrollment approval", async () => {
@@ -384,11 +407,8 @@ describe("adapters/http/server auth", () => {
         },
       },
     });
-    const ticket = await bodyAs<Ticket>(
-      await call(base, "/auth/enroll", {
-        method: "POST",
-        json: { name: "reviewer", host: "test", label: "test", requestedScopes: ["read"] },
-      }),
+    const ticket = await enrollmentData<Ticket>(
+      await requestAccess(base, { name: "reviewer", host: "test", label: "test", requestedScopes: ["read"] }),
     );
     const postFrom = (ip: string, path: string, value: unknown) => {
       const body = JSON.stringify(value);
@@ -411,11 +431,8 @@ describe("adapters/http/server auth", () => {
     const { base } = await harness({
       authOptions: { tailscaleLogins: new Set(["owner@example.org"]), tailscaleServe: true },
     });
-    const ticket = await bodyAs<Ticket>(
-      await call(base, "/auth/enroll", {
-        method: "POST",
-        json: { name: "reviewer", host: "test", label: "test", requestedScopes: ["read"] },
-      }),
+    const ticket = await enrollmentData<Ticket>(
+      await requestAccess(base, { name: "reviewer", host: "test", label: "test", requestedScopes: ["read"] }),
     );
     const approve = { method: "POST", json: { userCode: ticket.userCode, scopes: ["read"] } };
     const create = { method: "POST", json: { projectId: "default", name: "Example" } };
@@ -427,7 +444,7 @@ describe("adapters/http/server auth", () => {
     expect((await call(base, "/v1/board", { headers: owner })).status).toBe(200);
     expect((await call(base, "/v1/boards", { ...create, headers: owner })).ok).toBe(true);
     expect((await call(base, "/auth/approve", { ...approve, headers: owner })).ok).toBe(true);
-    const { token } = await bodyAs<{ token: string }>(await call(base, "/auth/enroll/" + ticket.enrollmentId));
+    const { token } = await enrollmentData<{ token: string }>(await claimAccess(base, ticket.enrollmentId));
     expect((await call(base, "/v1/board", { token })).status).toBe(200);
     expect((await call(base, "/v1/boards", { ...create, token })).status).toBe(403);
     expect((await call(base, "/auth/approve", { ...approve, token })).status).toBe(403);
@@ -446,6 +463,301 @@ describe("adapters/http/server auth", () => {
     expect(await status(onTailscale.base, exe)).toBe(401);
     expect(await status(onTailscale.base, tailscale)).toBe(200);
   });
+  it("refuses an exe.dev sign-in at /mcp but accepts a Draugh token beside it", async () => {
+    const { base } = await harness({
+      exeDev: true,
+      authOptions: { exeDevEmails: new Set(["owner@example.org"]) },
+    });
+    const headers = { "x-exedev-email": "owner@example.org" };
+    const ping = { method: "POST", json: { jsonrpc: "2.0", id: 1, method: "ping" }, headers };
+    const refused = await call(base, "/mcp", ping);
+    expect(refused.status).toBe(403);
+    expect((await bodyAs<ErrorBody>(refused)).error.message).toContain("Connect agents with a Draugh token");
+    const grant = { method: "POST", json: { instance: "codex@vm", scopes: ["read"] }, headers };
+    const { token } = await (await call(base, "/auth/grants", grant)).json();
+    expect((await call(base, "/mcp", { ...ping, token })).status).toBe(200);
+    const apiGrant = { method: "POST", json: { instance: "api@vm", apiOnly: true }, headers };
+    const { token: apiToken } = await (await call(base, "/auth/grants", apiGrant)).json();
+    const apiOnly = await call(base, "/mcp", { ...ping, token: apiToken });
+    expect(apiOnly.status).toBe(403);
+    expect((await bodyAs<ErrorBody>(apiOnly)).error.message).toBe("This token is for the HTTP API only");
+  });
+  it("names the sign-in provider and offers OAuth only to a human", async () => {
+    const emails = new Set(["owner@example.org"]);
+    const oauth = { resource: "https://m.test/mcp", approvalBase: "https://app.test", secret: "s".repeat(32) };
+    const me = async (options: HarnessOptions, headers = {}) => {
+      const { base } = await harness({ authOptions: {}, ...options });
+      const issue = { method: "POST", json: { instance: "codex@vm" }, headers };
+      const { token } = await (await call(base, "/auth/grants", issue)).json();
+      const agent = await (await call(base, "/auth/me", { token })).json();
+      expect(agent).toEqual({ instance: "codex@vm", kind: "agent", scopes: ["read"], provider: "token" });
+      const human = await (await call(base, "/auth/me", { headers })).json();
+      expect(human.kind).toBe("human");
+      return [human.provider, human.oauth, human.mcpUrl];
+    };
+    expect(await me({})).toEqual(["local", undefined, undefined]);
+    expect(await me({ oauth, mcpUrl: oauth.resource })).toEqual(["local", true, oauth.resource]);
+    expect(
+      await me(
+        { authOptions: { tailscaleLogins: emails, tailscaleServe: true } },
+        { "tailscale-user-login": "owner@example.org" },
+      ),
+    ).toEqual(["tailscale", undefined, undefined]);
+    expect(
+      await me({ exeDev: true, authOptions: { exeDevEmails: emails } }, { "x-exedev-email": "owner@example.org" }),
+    ).toEqual(["exe.dev", undefined, undefined]);
+  });
+
+  it("explains why OAuth review and remote tokens are refused", async () => {
+    const oauth = { resource: "https://m.test/mcp", approvalBase: "https://app.test", secret: "s".repeat(32) };
+    const off = await harness({ authOptions: {} });
+    const on = await harness({ authOptions: {}, oauth, mcpUrl: oauth.resource });
+    const refusal = async (base: string, path: string, init: CallInit) => {
+      const res = await call(base, path, { method: "POST", ...init });
+      return [res.status, (await bodyAs<ErrorBody>(res)).error?.message];
+    };
+    expect(await refusal(off.base, "/auth/oauth", { json: {} })).toEqual([404, "OAuth disabled"]);
+    for (const body of ["{}", new TextEncoder().encode("{}")])
+      expect(await refusal(on.base, "/auth/oauth", { body })).toEqual([403, "Expected JSON"]);
+    expect((await call(on.base, "/auth/oauth", { method: "POST", json: {} })).status).toBe(400);
+    const remote = { instance: "pi@vm", remoteMcp: true };
+    expect(await refusal(off.base, "/auth/grants", { json: remote })).toEqual([403, "Remote MCP is disabled"]);
+    expect((await call(on.base, "/auth/grants", { method: "POST", json: remote })).status).toBe(201);
+    expect(off.desk.remoteMcp).toBeUndefined();
+  });
+
+  it("serves scoped agent routes on the remote listener and explains refusals", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-remote-"));
+    const persistPath = join(dir, "auth.json");
+    const grant = (token: string, scopes: ReadonlyArray<string>, extra = {}) => ({
+      instance: `${token}@vm`,
+      scopes,
+      approvedBy: "tri@mac",
+      approvedAt: "2026-01-01T00:00:00.000Z",
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+      ...extra,
+    });
+    const grants = [
+      grant("good", ["read", "write"], { remoteMcp: true }),
+      grant("ro", ["read"], { remoteMcp: true }),
+      grant("wide", ["read", "webhooks"], { remoteMcp: true }),
+      grant("local", ["read"]),
+    ];
+    writeFileSync(persistPath, JSON.stringify({ enrollments: [], grants }));
+    const oauth = { resource: "https://m.test/mcp", approvalBase: "https://app.test", secret: "s".repeat(32) };
+    const { base: app, desk } = await harness({
+      authOptions: { persistPath },
+      oauth,
+      mcpUrl: oauth.resource,
+      cards: [makeCard("hero")],
+      marks: [makeMark("m1")],
+    });
+    const listener = desk.remoteMcp!;
+    listening.push(listener);
+    await new Promise<void>((done) => listener.listen(0, "127.0.0.1", done));
+    const port = (listener.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+    for (const path of ["/auth/me", "/v1/workspace", "/v1/marks", "/v1/cards/hero"])
+      expect((await call(base, `/agent${path}`, { token: "good" })).status, path).toBe(200);
+    const boardRes = await call(base, "/agent/v1/board", { token: "good" });
+    expect(boardRes.status).toBe(200);
+    expect(boardRes.headers.get("cache-control")).toBe("no-store");
+    expect(await boardRes.json()).not.toHaveProperty("sandboxOrigin");
+    const putCard = { kind: "md", title: "Draft", content: "# draft", baseVersion: null, idempotencyKey: "k1" };
+    const roPutBad = await call(base, "/agent/v1/cards/draft", { method: "PUT", json: {}, token: "ro" });
+    expect(roPutBad.status).toBe(403);
+    expect((await bodyAs<ErrorBody>(roPutBad)).error.message).toContain("write-or-edit");
+    expect((await call(base, "/agent/v1/cards/draft", { method: "PUT", json: putCard, token: "ro" })).status).toBe(403);
+    expect((await call(base, "/agent/v1/cards/draft", { method: "PUT", json: putCard, token: "good" })).status).toBe(
+      200,
+    );
+    const roReply = await call(base, "/agent/v1/marks/m1/reply", {
+      method: "POST",
+      json: { status: "working", reply: "nope" },
+      token: "ro",
+    });
+    expect(roReply.status).toBe(403);
+    expect((await bodyAs<ErrorBody>(roReply)).error.message).toContain("lacks the 'write' scope");
+    const marksBeforeReply = await (await call(base, "/agent/v1/marks", { token: "ro" })).json();
+    expect(marksBeforeReply.items.find((m: { id: string }) => m.id === "m1")?.replyCount ?? 0).toBe(0);
+    const reply = { method: "POST", json: { status: "working" }, token: "good" };
+    expect((await call(base, "/agent/v1/marks/m1/reply", reply)).status).toBe(200);
+
+    const refusal = async (path: string, init: CallInit) => {
+      const res = await call(base, path, init);
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      return [res.status, (await bodyAs<ErrorBody>(res)).error.message, res.headers.get("www-authenticate")];
+    };
+    const ping = { method: "POST", json: { jsonrpc: "2.0", id: 1, method: "ping" } };
+    const mcpOk = await call(base, "/mcp", { ...ping, token: "good" });
+    expect(mcpOk.status).toBe(200);
+    expect(mcpOk.headers.get("cache-control")).toBe("no-store");
+    for (const [path, init] of [
+      ["/agent/v1/boards", {}],
+      ["/agent/v1/board?key=good", {}],
+      ["/agent/v1/cards/hero?png=1", {}],
+      ["/other", {}],
+    ] as const)
+      expect(await refusal(path, { token: "good", ...init })).toEqual([404, "route not found", null]);
+    expect(await refusal("/mcp", { ...ping, token: "local" })).toEqual([
+      403,
+      "This grant does not allow remote access",
+      null,
+    ]);
+    expect(await refusal("/mcp", { ...ping, token: "wide" })).toEqual([
+      403,
+      "Only read, write and edit scopes are accepted here",
+      null,
+    ]);
+    expect(await refusal("/mcp", { ...ping, token: "good", headers: { origin: "https://other.test" } })).toEqual([
+      403,
+      "Unexpected agent origin",
+      null,
+    ]);
+    const challenge = 'Bearer resource_metadata="https://m.test/.well-known/oauth-protected-resource/mcp"';
+    expect((await refusal("/mcp", ping))[2]).toBe(challenge);
+    expect((await refusal("/agent/v1/board", {}))[2]).not.toBe(challenge);
+    expect((await call(base, "/.well-known/oauth-protected-resource")).status).toBe(200);
+    const discovery = await call(base, "/.well-known/oauth-authorization-server");
+    expect(discovery.headers.get("referrer-policy")).toBe("no-referrer");
+    const getWithOversizedBody = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: "127.0.0.1",
+          port,
+          method: "GET",
+          path: "/.well-known/oauth-authorization-server",
+          headers: { "content-length": "16385" },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end("x".repeat(16385));
+    });
+    expect(getWithOversizedBody).toBe(200);
+    const foreignOrigin = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(
+        { hostname: "127.0.0.1", port, path: "//evil.test/.well-known/oauth-authorization-server" },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    expect(foreignOrigin).toBe(404);
+    const keepAlive = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const ask = () =>
+        new Promise<{ status: number; reused: boolean }>((resolve, reject) => {
+          const req = httpRequest(
+            { hostname: "127.0.0.1", port, path: "/.well-known/oauth-authorization-server", agent: keepAlive },
+            (res) => {
+              res.resume();
+              res.on("end", () => resolve({ status: res.statusCode ?? 0, reused: req.reusedSocket }));
+            },
+          );
+          req.on("error", reject);
+          req.end();
+        });
+      expect(await ask()).toEqual({ status: 200, reused: false });
+      expect(await ask()).toEqual({ status: 200, reused: true });
+    } finally {
+      keepAlive.destroy();
+    }
+
+    expect((await call(base, "/agent/v1/marks?wait=1", { token: "ro" })).status).toBe(200);
+    const heldApi = call(base, "/agent/v1/marks?wait=30", { token: "ro" });
+    const cutApi = expect(heldApi).rejects.toThrow();
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
+    await call(app, "/auth/revoke", { method: "POST", json: { instance: "ro@vm" } });
+    await cutApi;
+
+    const args = { name: "wait_for_feedback", arguments: { timeoutSec: 30 } };
+    const held = call(base, "/mcp", {
+      ...ping,
+      json: { jsonrpc: "2.0", id: 1, method: "tools/call", params: args },
+      token: "good",
+    });
+    const cut = expect(held).rejects.toThrow();
+    await expect.poll(() => desk.getHeldConnections()).toBe(1);
+    await call(app, "/auth/revoke", { method: "POST", json: { instance: "good@vm" } });
+    await cut;
+
+    const layer = Layer.mergeAll(
+      makeFakeBoardStore().layer,
+      makeFakeCapture("ready").layer,
+      makeFakeEventBus().layer,
+      makeFakeHydrator([]).layer,
+      makeFakeAuthStore().layer,
+      makeFakeWorkspaceStore().layer,
+    );
+    const { workspace } = runWorkspace(layer);
+    const fakeAuth = await Effect.runPromise(makeAuthHandlers.pipe(Effect.provide(AuthStoreLayer({}))));
+    const customDesk = createDeskHttpServer({
+      workspace,
+      tailnetOnly: false,
+      sandboxOrigin: SANDBOX_ORIGIN,
+      mcpUrl: oauth.resource,
+      auth: {
+        ...fakeAuth,
+        verifyBearer: async (token) => {
+          if (token === "human-remote")
+            return { kind: "human", instance: iid("h@vm"), scopes: new Set(["read"]), remoteMcp: true };
+          if (token === "no-read")
+            return { kind: "agent", instance: iid("empty@vm"), scopes: new Set(), remoteMcp: true };
+          return null;
+        },
+      },
+    });
+    const customListener = customDesk.remoteMcp!;
+    listening.push(customListener);
+    await new Promise<void>((done) => customListener.listen(0, "127.0.0.1", done));
+    const customBase = `http://127.0.0.1:${(customListener.address() as AddressInfo).port}`;
+    expect((await call(customBase, "/mcp", { ...ping, token: "human-remote" })).status).toBe(403);
+    expect((await call(customBase, "/mcp", { ...ping, token: "no-read" })).status).toBe(403);
+  });
+
+  it("ends an identity's open connections when a new token replaces its old one", async () => {
+    const { base } = await harness({ authOptions: {} });
+    const access = { name: "codex", label: "vm", host: "vm" };
+    const collect = async () => {
+      const ticket = await enrollmentData<Ticket>(await requestAccess(base, access));
+      const json = { userCode: ticket.userCode, scopes: ["read"] };
+      expect((await call(base, "/auth/approve", { method: "POST", json })).status).toBe(200);
+      return (await enrollmentData<{ token: string }>(await claimAccess(base, ticket.enrollmentId))).token;
+    };
+    const stream = async (token: string) => (await call(base, "/v1/stream", { token })).text();
+    const first = expect(stream(await collect())).rejects.toThrow();
+    const second = await collect();
+    await first;
+    const replaced = expect(stream(second)).rejects.toThrow();
+    const { grants } = await (await call(base, "/auth/grants")).json();
+    const json = { instance: "codex@vm", replace: grants[0].approvedAt };
+    expect((await call(base, "/auth/grants", { method: "POST", json })).status).toBe(201);
+    await replaced;
+  });
+
+  it("serves the app at its sign-in paths and marks pages that need a login", async () => {
+    const webDistDir = mkdtempSync(join(tmpdir(), "desk-login-"));
+    writeFileSync(join(webDistDir, "index.html"), "<head></head>");
+    const page = async (proxyLogin: boolean) => {
+      const { base } = await harness({ webDistDir, proxyLogin });
+      for (const path of ["/x/login", "/login/x"]) expect((await call(base, path)).status).toBe(404);
+      const pages = await Promise.all(
+        ["/", "/login", "/approve/"].map(async (path) => (await call(base, path)).text()),
+      );
+      expect(new Set(pages).size).toBe(1);
+      return pages[0];
+    };
+    expect(await page(false)).toBe("<head></head>");
+    expect(await page(true)).toBe('<head><meta name="draugh-login" content="required"></head>');
+  });
+
   it("serves cards on the Board's own origin when the sandbox is mounted there", async () => {
     const webDistDir = mkdtempSync(join(tmpdir(), "desk-shared-"));
     writeFileSync(join(webDistDir, "index.html"), "<head></head>");
@@ -527,7 +839,7 @@ describe("adapters/http/server auth", () => {
     if (outcome !== "works") Object.assign(auth, { revoke: () => Promise.reject(new Error("disk full")) });
     await call(base, "/v1/boards", { method: "POST", json: { projectId: "default", name: "Side", id: "side" } });
     const connect = async (name: string) => {
-      const token = await enrollAgent(base, ["read", "webhooks"], name);
+      const token = await serviceGrant(auth, ["read", "webhooks"], name);
       const stream = await call(base, "/v1/stream?board=side", { token });
       const socket = await new Promise<Duplex>((done) => {
         const upgrade = httpRequest(`${base}/v1/ws`, { headers: { ...WS_HEADERS, authorization: `Bearer ${token}` } });
@@ -559,18 +871,34 @@ describe("adapters/http/server auth", () => {
     kept.socket.destroy();
   });
 
+  it("discovers only enrollment tools, ignores notifications and rejects cross-origin requests", async () => {
+    const { base } = await harness();
+    const send = (method: string, id?: number, headers?: Record<string, string>) =>
+      call(base, "/mcp/enroll", { method: "POST", headers: headers ?? {}, json: { jsonrpc: "2.0", id, method } });
+    expect(await body(await send("initialize", 1))).toMatchObject({ id: 1, result: { capabilities: { tools: {} } } });
+    expect((await send("notifications/initialized")).status).toBe(202);
+    const { result } = await (await send("tools/list", 2)).json();
+    expect(result.tools.map((t: { name: string }) => t.name)).toEqual(["request_access", "claim_access"]);
+    expect(await body(await send("events/poll", 3))).toMatchObject({ error: { code: -32601 } });
+    expect((await send("initialize", 4, { origin: "https://other.example" })).status).toBe(403);
+  });
+
   it("reports a pending enrollment immediately when wait is 0", async () => {
     const { base } = await harness();
-    const ticket = await bodyAs<Ticket>(
-      await call(base, "/auth/enroll", {
-        method: "POST",
-        json: { name: "pi", label: "mac", host: "mac", requestedScopes: ["read"] },
-      }),
+    const ticket = await enrollmentData<Ticket>(
+      await requestAccess(base, { name: "pi", label: "mac", host: "mac", requestedScopes: ["read"] }),
     );
     expect(ticket).toMatchObject({ userCode: expect.stringMatching(/^DESK-/) });
-    expect(await body(await call(base, `/auth/enroll/${ticket.enrollmentId}`))).toEqual({ status: "pending" });
-    expect((await call(base, "/auth/enroll/enr-404")).status).toBe(404);
-    expect((await call(base, "/auth/enroll", { method: "POST", json: { name: "Bad Name" } })).status).toBe(400);
+    expect(await enrollmentData(await claimAccess(base, ticket.enrollmentId))).toEqual({ status: "pending" });
+    expect((await claimAccess(base, "enr-404")).status).toBe(404);
+    for (const requestedScopes of [["read", "webhooks"], ["admin"], ["write"], ["read", "read"]])
+      expect(
+        await body(await requestAccess(base, { name: "pi", label: "test", host: "host", requestedScopes })),
+      ).toMatchObject({ error: { code: -32602 } });
+    expect(await body(await requestAccess(base, { name: "Bad Name" }))).toMatchObject({ error: { code: -32602 } });
+    expect(await body(await enrollmentCall(base, "board_snapshot", {}))).toMatchObject({ error: { code: -32602 } });
+    for (const path of ["/auth/enroll", "/auth/invite", "/auth/connect"])
+      expect((await call(base, path, { method: "POST", json: {} })).status).toBe(404);
   });
 
   it("refuses cross-origin writes that ride on WhoIs, but not bearer writes", async () => {
@@ -862,7 +1190,7 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     expect(await bodyAs<ErrorBody>(forbidden)).toMatchObject({ error: { code: "forbidden" } });
   });
 
-  it("lets write agents mutate the canvas and anyone with read query annotations", async () => {
+  it("lets edit agents mutate the canvas and anyone with read query annotations", async () => {
     const { base, bus } = await harness({
       cards: [makeCard("hero")],
       marks: [
@@ -870,7 +1198,7 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
         makeMark("m2", { status: "resolved", target: { cardId: cid("hero"), x: 0, y: 0, w: 1, h: 1 } }),
       ],
     });
-    const token = await enrollAgent(base, ["read", "write"]);
+    const token = await enrollAgent(base, ["read", "edit"]);
     const mutated = await call(base, "/v1/board/canvas", {
       method: "PATCH",
       token,
@@ -1115,7 +1443,7 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
     const human = await bodyAs<{ readonly id: string }>(
       await call(base, "/v1/marks", { method: "POST", json: { text: "human", anchor: { x: 0, y: 0 } } }),
     );
-    const token = await enrollAgent(base, ["read", "write"]);
+    const token = await enrollAgent(base, ["read", "write", "edit"]);
     const pinned = await call(base, "/v1/marks", {
       method: "POST",
       token,
@@ -1145,7 +1473,7 @@ describe("adapters/http/server palette, marks, ingest, webhooks", () => {
 
   it("lays out callouts and highlights on POST /v1/canvas/annotate", async () => {
     const { base } = await harness({ cards: [makeCard("a")] });
-    const token = await enrollAgent(base, ["read", "write"]);
+    const token = await enrollAgent(base, ["read", "write", "edit"]);
     const callout = await call(base, "/v1/canvas/annotate", {
       method: "POST",
       token,
@@ -1329,13 +1657,14 @@ describe("adapters/http/server edge bounds", () => {
     expect(overflow.status).toBe(503);
     expect(overflow.headers.get("retry-after")).toBe("5");
     expect(await body(overflow)).toMatchObject({ error: { code: "unavailable" } });
-    const poll = await call(base, "/auth/enroll/enr-1?wait=30");
+    const poll = await claimAccess(base, "enr-1", 30);
     expect(poll.status).toBe(503);
+    expect((await claimAccess(base, "enr-1")).status).not.toBe(503);
 
     expect(streams).toHaveLength(MAX_HOLD_CONNECTIONS);
     for (const c of controllers) c.abort();
     await expect.poll(() => desk.getHeldConnections()).toBe(0);
-    expect((await call(base, "/auth/enroll/enr-404?wait=1")).status).toBe(404);
+    expect((await claimAccess(base, "enr-404", 1)).status).toBe(404);
     expect(desk.getHeldConnections()).toBe(0);
   });
 });
@@ -1431,7 +1760,7 @@ describe("adapters/http/server Streamable HTTP MCP", () => {
     const listed = await bodyAs<RpcBody>(
       await call(base, "/mcp", { method: "POST", token, json: { jsonrpc: "2.0", id: 2, method: "tools/list" } }),
     );
-    expect(listed.result.tools).toHaveLength(39);
+    expect(listed.result.tools).toHaveLength(40);
     const write = await bodyAs<RpcBody>(
       await call(base, "/mcp", {
         method: "POST",
@@ -1464,8 +1793,8 @@ describe("adapters/http/server MCP parity tools", () => {
     );
 
   it("keeps HTTP's human-only and webhook destination rules over POST /mcp", async () => {
-    const { base } = await harness({ cards: [makeCard("a")] });
-    const token = await enrollAgent(base, ["read", "write", "webhooks"]);
+    const { base, auth } = await harness({ cards: [makeCard("a")] });
+    const token = await serviceGrant(auth, ["read", "write", "webhooks"]);
     expect((await toolCall(base, token, "delete_card", { id: "a" })).result).toMatchObject({
       isError: true,
       content: [{ text: expect.stringMatching(/^forbidden: Only humans may delete cards/) }],
@@ -2037,7 +2366,7 @@ describe("adapters/http/server workspace and boards", () => {
   });
 
   it("reads and syncs the board trace per board, scoped to read and write", async () => {
-    const { base } = await harness();
+    const { base, auth } = await harness();
     await createRetryFlow(base);
     const steps = [
       { kind: "prompt", title: "plan it" },
@@ -2061,8 +2390,11 @@ describe("adapters/http/server workspace and boards", () => {
     const reader = await enrollAgent(base, ["read"]);
     expect((await call(base, "/v1/trace", { token: reader })).status).toBe(200);
     expect((await sync("/v1/trace", { token: reader })).status).toBe(403);
-    const writer = await enrollAgent(base, ["write"], "writer");
-    expect((await sync("/v1/trace", { token: writer })).status).toBe(200);
+    const writer = await serviceGrant(auth, ["write"], "writer");
+    expect((await sync("/v1/trace", { token: writer, json: { steps } })).status).toBe(200);
+    expect((await sync("/v1/trace", { token: writer })).status).toBe(403);
+    const editor = await serviceGrant(auth, ["edit"], "editor");
+    expect((await sync("/v1/trace", { token: editor })).status).toBe(200);
     expect((await call(base, "/v1/trace", { token: writer })).status).toBe(403);
   });
 
@@ -2136,7 +2468,7 @@ describe("adapters/http/server workspace and boards", () => {
   it("keeps project and board deletes human-only and enforces write scope", async () => {
     const { base } = await harness();
     await createRetryFlow(base);
-    const token = await enrollAgent(base, ["read", "write"]);
+    const token = await enrollAgent(base, ["read", "write", "edit"]);
     expect((await call(base, "/v1/boards/retry-flow", { method: "DELETE", token })).status).toBe(403);
     expect((await call(base, "/v1/projects/auth", { method: "DELETE", token })).status).toBe(403);
     const settled = await call(base, "/v1/boards/retry-flow", { method: "PATCH", token, json: { settled: true } });
@@ -2202,6 +2534,7 @@ describe("adapters/http/server publicRead", () => {
     const { base } = await harness({ humans: new Map(), cards, publicRead: "full" });
     expect((await call(base, "/v1/workspace")).status).toBe(200);
     expect((await call(base, "/v1/marks")).status).toBe(200);
+    expect((await call(base, "/auth/me")).status).toBe(401);
     expect((await call(base, "/auth/grants")).status).toBe(403);
     expect((await call(base, "/v1/test-card", { method: "POST" })).status).toBe(401);
     expect((await call(base, "/v1/cards/plan", { token: "forged" })).status).toBe(401);
@@ -2390,7 +2723,7 @@ describe("adapters/http/server /p/:id permalinks", () => {
   it("serves the newest revision at the same permalink without granting access", async () => {
     const humans = new Map(LOOPBACK_HUMAN);
     const { base } = await harness({ humans, cards });
-    const token = await enrollAgent(base, ["read", "write"]);
+    const token = await enrollAgent(base, ["read", "edit"]);
     humans.clear();
     const title = async () => (await call(base, "/p/plan", { token })).text();
     expect(await title()).toContain("<title>Plan &lt;v2&gt; · Draugh</title>");
@@ -2550,7 +2883,7 @@ describe("adapters/http/server /v1/ws", () => {
     expect(outside).toContain("Draugh accepts only tailnet and loopback clients");
     const human = await harness();
     expect(await rawUpgrade(human.desk.server, "/v1/ws?board=nope")).toMatch(/^HTTP\/1\.1 404 /);
-    const token = await enrollAgent(human.base, ["write"]);
+    const token = await serviceGrant(human.auth, ["write"]);
     const scopeless = await rawUpgrade(human.desk.server, "/v1/ws", {
       headers: { ...WS_HEADERS, authorization: `Bearer ${token}` },
     });
@@ -2836,15 +3169,12 @@ describe("adapters/http/server security hardening", () => {
     expect(ui.headers.get("referrer-policy")).toBe("no-referrer");
     expect(ui.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
 
-    const enroll = await call(base, "/auth/enroll", {
-      method: "POST",
-      json: { name: "hdr", label: "bot", host: "bot", requestedScopes: ["read"] },
-    });
-    expect(enroll.status).toBe(201);
+    const enroll = await requestAccess(base, { name: "hdr", label: "bot", host: "bot", requestedScopes: ["read"] });
+    expect(enroll.status).toBe(200);
     expect(enroll.headers.get("cache-control")).toBe("no-store");
-    const ticket = await bodyAs<Ticket>(enroll);
+    const ticket = await enrollmentData<Ticket>(enroll);
 
-    const poll = await call(base, `/auth/enroll/${ticket.enrollmentId}`);
+    const poll = await claimAccess(base, ticket.enrollmentId);
     expect(poll.headers.get("cache-control")).toBe("no-store");
 
     const approve = await call(base, "/auth/approve", {
@@ -2859,7 +3189,7 @@ describe("adapters/http/server security hardening", () => {
     const revoke = await call(base, "/auth/revoke", { method: "POST", json: { instance: "hdr@bot" } });
     expect(revoke.headers.get("cache-control")).toBe("no-store");
 
-    const authErr = await call(base, "/auth/enroll/does-not-exist");
+    const authErr = await claimAccess(base, "does-not-exist");
     expect(authErr.status).toBe(404);
     expect(authErr.headers.get("cache-control")).toBe("no-store");
 
@@ -2923,35 +3253,24 @@ describe("adapters/http/server security hardening", () => {
     },
   );
 
-  it("caps pending /auth/enroll tickets and cleans up disconnected enrollment pollers", async () => {
+  it("caps pending MCP enrollment tickets and cleans up disconnected enrollment pollers", async () => {
     const { base, desk } = await harness();
-    const first = await bodyAs<Ticket>(
-      await call(base, "/auth/enroll", {
-        method: "POST",
-        json: { name: "p", label: "0", host: "h", requestedScopes: ["read"] },
-      }),
+    const first = await enrollmentData<Ticket>(
+      await requestAccess(base, { name: "p", label: "0", host: "h", requestedScopes: ["read"] }),
     );
 
     const abort = new AbortController();
-    const polling = call(base, `/auth/enroll/${first.enrollmentId}?wait=60`, { signal: abort.signal }).catch(
-      () => null,
-    );
+    const polling = claimAccess(base, first.enrollmentId, 60, abort.signal).catch(() => null);
     await expect.poll(() => desk.getHeldConnections()).toBe(1);
     abort.abort();
     await polling;
     await expect.poll(() => desk.getHeldConnections()).toBe(0);
 
     for (let i = 1; i < 64; i += 1) {
-      const res = await call(base, "/auth/enroll", {
-        method: "POST",
-        json: { name: "p", label: String(i), host: "h", requestedScopes: ["read"] },
-      });
-      expect(res.status).toBe(201);
+      const res = await requestAccess(base, { name: "p", label: String(i), host: "h", requestedScopes: ["read"] });
+      expect(res.status).toBe(200);
     }
-    const capped = await call(base, "/auth/enroll", {
-      method: "POST",
-      json: { name: "p", label: "64", host: "h", requestedScopes: ["read"] },
-    });
+    const capped = await requestAccess(base, { name: "p", label: "64", host: "h", requestedScopes: ["read"] });
     expect(capped.status).toBe(503);
     expect(capped.headers.get("retry-after")).toBe("60");
     expect(capped.headers.get("cache-control")).toBe("no-store");

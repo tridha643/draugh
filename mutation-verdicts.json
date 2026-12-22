@@ -290,6 +290,176 @@
       "review_key": "1d626772bd7cb603",
       "verdict": "equivalent",
       "note": "A subscriber starts at zero and only receives versions from its own session. The version only increases, so seen can never exceed version and both comparisons detect the same changes."
+    },
+    {
+      "review_key": "0da62f738b7c3813",
+      "verdict": "equivalent",
+      "note": "open in oauth.ts is module-private and only passed into Schema.fromJsonString decoders, which return None identically for null and undefined."
+    },
+    {
+      "review_key": "4f2eeb43474fb0f8",
+      "verdict": "equivalent",
+      "note": "open in oauth.ts is module-private and only passed into Schema.fromJsonString decoders, which return None identically for null and undefined."
+    },
+    {
+      "review_key": "c9f40e341090f1fa",
+      "verdict": "equivalent",
+      "note": "exchange in oauth.ts immediately checks grant?.status !== 'approved', so catching pollEnrollment rejections to undefined or null returns the same invalid_grant error."
+    },
+    {
+      "review_key": "ce1993eb520b594d",
+      "verdict": "equivalent",
+      "note": "grantAccess in oauth.ts is module-private and its only caller checks if (!code), where null and undefined behave identically."
+    },
+    {
+      "review_key": "240e78606c2f4c8d",
+      "verdict": "equivalent",
+      "note": "grantAccess in oauth.ts is module-private and its only caller checks if (!code), where null and undefined behave identically."
+    },
+    {
+      "review_key": "14acb9188b2285f8",
+      "verdict": "equivalent",
+      "note": "requestAccess in mcp/enrollment.ts is module-private and its caller in enrollmentRpc checks reply ? ... : error, where null and undefined behave identically."
+    },
+    {
+      "review_key": "2daa32932518491b",
+      "verdict": "equivalent",
+      "note": "requestAccess in mcp/enrollment.ts is module-private and its caller in enrollmentRpc checks reply ? ... : error, where null and undefined behave identically."
+    },
+    {
+      "review_key": "c6411172135fb02a",
+      "verdict": "equivalent",
+      "note": "call in mcp/enrollment.ts is module-private and its caller in enrollmentRpc checks reply ? ... : error, where null and undefined behave identically."
+    },
+    {
+      "review_key": "0fe3c6598a68d151",
+      "verdict": "equivalent",
+      "note": "agentToken only checks isOAuthDelivery(enrollmentId) (startsWith('oauth:')); both '' and 'fallow' return false and mint the same drg_ token."
+    },
+    {
+      "review_key": "d216178d0e7a0299",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in auth/store verifyBearer: skipping token === '' hashes '' and misses bearerIndex (every stored grant hashes a non-empty token), still returning null."
+    },
+    {
+      "review_key": "e5bcfa18f02a0fe0",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in auth/store verifyBearer: replacing || with && falls through to bearerIndex.get, which returns undefined and null identically for empty tokens or an empty map."
+    },
+    {
+      "review_key": "d899bb20d9d037a0",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in auth/store verifyBearer: skipping bearerIndex.size === 0 still misses the empty Map and returns null."
+    },
+    {
+      "review_key": "66b59097bea1785b",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in auth/store verifyBearer: comparing token === 'fallow' skips the fast-path for '' (which still misses bearerIndex) and no minted Draugh token equals 'fallow'."
+    },
+    {
+      "review_key": "0400d853208d06d8",
+      "verdict": "equivalent",
+      "note": "Set.prototype.size is always a non-negative integer, so exeDevEmails.size > 0 and exeDevEmails.size != 0 agree for every input."
+    },
+    {
+      "review_key": "fbdcea3eb12b4be1",
+      "verdict": "equivalent",
+      "note": "Set.prototype.size is always a non-negative integer, so env.exeDevEmails.size > 0 and != 0 agree for every input."
+    },
+    {
+      "review_key": "b289b35b08a6492b",
+      "verdict": "equivalent",
+      "note": "Set.prototype.size is always a non-negative integer, so env.tailscaleLogins.size > 0 and != 0 agree for every input."
+    },
+    {
+      "review_key": "85a16dd5f7a6ae44",
+      "verdict": "equivalent",
+      "note": "handleSessionPost in worker-core.mjs is module-private and its only caller checks if (response), where null and undefined behave identically."
+    },
+    {
+      "review_key": "fe25b744798ea5ed",
+      "verdict": "equivalent",
+      "note": "requireScope in cloudflare/mcp.mjs is only called inside callTool's try/catch, which converts any thrown Error using error.message alone and never reads error.code."
+    },
+    {
+      "review_key": "07ddc6b6a0905301",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in board-storage verifyGrantToken: skipping !token hashes '' and finds no matching row in auth_grants, still returning null."
+    },
+    {
+      "review_key": "b9c3cdc096eac696",
+      "verdict": "equivalent",
+      "note": "Performance fast-path in board-storage pollEnrollment: skipping the pre-hash status !== 'approved' check repeats the exact same guard inside storage.transactionSync before any DB write."
+    },
+    {
+      "review_key": "20e39f430248c994",
+      "verdict": "equivalent",
+      "note": "approveOAuth only destructures { userCode, expiresAt } from createTicket and discards approveUrl, which is the only field that uses the base argument."
+    },
+    {
+      "review_key": "ae5603e2ec20d7a2",
+      "verdict": "equivalent",
+      "note": "approveOAuth inserts status = 'approved'; the host column is only ever queried by pending() where status = 'pending'."
+    },
+    {
+      "review_key": "cdf82701c1e899ed",
+      "verdict": "equivalent",
+      "note": "publicOAuth only matches contentType against 'application/json' and 'application/x-www-form-urlencoded', so missing Content-Type defaulting to '' or 'fallow' behaves identically."
+    },
+    {
+      "review_key": "9676812d78d995fa",
+      "verdict": "equivalent",
+      "note": "publicOAuth ignores body on all non-POST routes, so passing '' or 'fallow' for non-POST requests behaves identically."
+    },
+    {
+      "review_key": "ec495dde9b6df730",
+      "verdict": "equivalent",
+      "note": "Claim schema restricts waitSeconds to integers in [0, 60] with default 0, so wait is always non-negative and wait > 0 agrees with wait != 0."
+    },
+    {
+      "review_key": "85a4f34d2eef1cb1",
+      "verdict": "equivalent",
+      "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback is only for TypeScript narrowing and is unreachable on HTTP requests."
+    },
+    {
+      "review_key": "69313a624171944e",
+      "verdict": "equivalent",
+      "note": "Node http.Server always populates IncomingMessage.url as a string; the ?? '/' fallback is only for TypeScript narrowing and is unreachable on HTTP requests."
+    },
+    {
+      "review_key": "3ec7d156de397b8d",
+      "verdict": "equivalent",
+      "note": "publicOAuth ignores body on all non-POST routes, so passing '' or 'fallow' for non-POST requests in oauthEndpoint behaves identically."
+    },
+    {
+      "review_key": "9ffdbec10ffe9eea",
+      "verdict": "equivalent",
+      "note": "Node http.Server always populates IncomingMessage.method as a string; the ?? 'GET' fallback in oauthEndpoint is unreachable on HTTP requests."
+    },
+    {
+      "review_key": "d46578aa358bafee",
+      "verdict": "equivalent",
+      "note": "publicOAuth only matches contentType against 'application/json' and 'application/x-www-form-urlencoded', so mimeEssence('') and mimeEssence('fallow') behave identically."
+    },
+    {
+      "review_key": "195aa59fb0250ee5",
+      "verdict": "equivalent",
+      "note": "Neither '' nor 'fallow' is a valid minted bearer token, so bearerToken(req) ?? '' and ?? 'fallow' both fail verifyBearer and return 401."
+    },
+    {
+      "review_key": "b6af65ad6028c717",
+      "verdict": "equivalent",
+      "note": "POST /auth/oauth checks mimeEssence(...) !== 'application/json', so defaulting a missing Content-Type to '' or 'fallow' both throw the same 403 ForbiddenError."
+    },
+    {
+      "review_key": "9817508b8c9e47da",
+      "verdict": "equivalent",
+      "note": "Both isTailnetOrLoopbackIp('') and isTailnetOrLoopbackIp('fallow') return false when socket.remoteAddress is undefined."
+    },
+    {
+      "review_key": "d6a2b8a505ed72ce",
+      "verdict": "equivalent",
+      "note": "The remoteMcp server already calls res.setHeader('Cache-Control', 'no-store') before dispatching, and sendJson preserves it via writeHead merge regardless of sendFailure's noStore flag."
     }
   ]
 }

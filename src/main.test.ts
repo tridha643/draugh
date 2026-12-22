@@ -1,5 +1,6 @@
+import { request, Server } from "node:http";
 import { once } from "node:events";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -8,7 +9,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough, Readable } from "node:stream";
 import { Effect } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { humanCaller, makeCard, makeEvent, makeMark, mid, pid } from "../test/fakes.ts";
 import { startDraugh } from "../test/http.ts";
 import type { LaunchctlResult } from "./adapters/daemon/launchd.ts";
@@ -41,6 +42,7 @@ const makeCli = (extraEnv: Record<string, string> = {}) => {
     const err: Array<string> = [];
     const code = await start(argv, {
       env,
+      home: root,
       log: (line) => out.push(line),
       error: (line) => err.push(line),
       ...overrides,
@@ -363,12 +365,631 @@ describe("main mcp", () => {
     }
     expect((await running).code).toBe(0);
     const byId = new Map(lines.map((line) => [line.id, line.result]));
-    expect(byId.get(1)?.tools).toHaveLength(39);
+    expect(byId.get(1)?.tools).toHaveLength(40);
     expect(byId.get(2)?.structuredContent).toMatchObject({ cards: [expect.objectContaining({ id: "welcome" })] });
   });
 });
 
-describe("main serve, enroll, auth, ack, watch", () => {
+const fromServe = (socketPath: string, path: string, headers: Record<string, string>, body?: unknown) =>
+  new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const req = request(
+      {
+        socketPath,
+        path,
+        headers: { "x-forwarded-host": "desk.ts.net", "content-type": "application/json", ...headers },
+        method: body ? "POST" : "GET",
+        agent: false,
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          text += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode!, text }));
+      },
+    );
+    req.on("error", reject);
+    req.end(JSON.stringify(body));
+  });
+
+const enrollment = async (api: string, name: string, args: unknown) => {
+  const response = await postJson(
+    api + "/mcp/enroll",
+    JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  );
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const { result } = await response.json();
+  const data = JSON.stringify(result.content);
+  expect(data).not.toContain("enrollmentId");
+  expect(data).not.toContain("token");
+  return { ...result.structuredContent, ...result._meta };
+};
+
+describe("main serve, enrollment, ack, watch", () => {
+  it("shares one Board and login across isolated exe.dev and Serve connections", async () => {
+    const socket = join(tempDir(), "serve.sock");
+    const root = tempDir();
+    writeFileSync(join(root, "index.html"), "<head></head>");
+    const cli = makeCli({
+      DESK_PORT: String(await freePort()),
+      DESK_SANDBOX_PORT: String(await freePort()),
+      DESK_WEB_DIST_DIR: root,
+      DESK_IDENTITIES: JSON.stringify([
+        { instance: "owner@desk", exeDev: "tri@example.org", tailscale: "owner@github" },
+      ]),
+      DESK_TAILSCALE_SOCKET: socket,
+      DESK_APPROVE_URL: "https://desk.ts.net",
+    });
+    const exe = { "x-exedev-email": "tri@example.org" };
+    const ts = { "tailscale-user-login": "owner@github", origin: "https://desk.ts.net" };
+    const served = await cli.run(["serve"], {
+      untilShutdown: async ({ api }) => {
+        const get = (path: string, headers: Record<string, string>) => fetch(api + path, { headers });
+        const post = (path: string, body: unknown) =>
+          fetch(api + path, {
+            headers: { ...exe, "content-type": "application/json" },
+            method: "POST",
+            body: JSON.stringify(body),
+          });
+        for (const headers of [{}, ts, { "x-exedev-email": "owner@github" }])
+          expect((await get("/v1/board", headers)).status).toBe(401);
+        for (const headers of [{}, exe, { "tailscale-user-login": "tri@example.org" }])
+          expect((await fromServe(socket, "/v1/board", headers)).status).toBe(401);
+        expect(await (await get("/auth/me", exe)).json()).toMatchObject({
+          instance: "owner@desk",
+          provider: "exe.dev",
+        });
+        expect(JSON.parse((await fromServe(socket, "/auth/me", ts)).text)).toMatchObject({
+          instance: "owner@desk",
+          provider: "tailscale",
+        });
+        for (const path of ["/login", "/login?code=TEST", "/approve?code=TEST"]) {
+          expect((await fromServe(socket, path, ts)).text).toContain("draugh-login");
+          expect(await (await get(path, exe)).text()).toContain("draugh-login");
+        }
+        const named = await fromServe(socket, "/auth/grants", ts, { instance: "pi@vm", write: false });
+        expect(named.status).toBe(201);
+        const pi = { authorization: "Bearer " + JSON.parse(named.text).token };
+        for (const identity of [
+          await (await get("/auth/me", { ...exe, ...pi })).json(),
+          JSON.parse((await fromServe(socket, "/auth/me", { ...ts, ...pi })).text),
+        ])
+          expect(identity).toEqual({ instance: "pi@vm", kind: "agent", scopes: ["read"], provider: "token" });
+        expect((await post("/auth/revoke", { instance: "pi@vm" })).status).toBe(200);
+        expect((await fromServe(socket, "/auth/me", pi)).status).toBe(401);
+        const request = (label: string) => enrollment(api, "request_access", { name: "bot", label, host: label });
+        const claim = (enrollmentId: string) => enrollment(api, "claim_access", { enrollmentId });
+        const ticket = await request("one");
+        expect(ticket.approveUrl).toBe(`https://desk.ts.net/login?code=${ticket.userCode}`);
+        const denial = { userCode: ticket.userCode };
+        expect((await fromServe(socket, "/auth/deny", { ...ts, origin: "https://wrong.org" }, denial)).status).toBe(
+          403,
+        );
+        expect(JSON.parse((await fromServe(socket, "/auth/deny", ts, denial)).text)).toEqual({ denied: true });
+        expect(await claim(ticket.enrollmentId)).toEqual({ status: "denied" });
+        const next = await request("two");
+        const { pending } = await (await get("/auth/pending", exe)).json();
+        expect(next.approveUrl).toBe("https://desk.ts.net/login?code=" + pending[0].userCode);
+        expect(JSON.stringify(pending)).not.toContain(next.enrollmentId);
+        expect(pending[0].requestedScopes).toEqual(["read"]);
+        expect(
+          (await fromServe(socket, "/auth/approve", ts, { userCode: pending[0].userCode, scopes: ["read"] })).status,
+        ).toBe(200);
+        const { token } = await claim(next.enrollmentId);
+        expect(await claim(next.enrollmentId)).toEqual({ status: "claimed" });
+        const headers = { authorization: "Bearer " + token };
+        const snapshot = {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "board_snapshot", arguments: {} },
+        };
+        expect(
+          JSON.parse((await fromServe(socket, "/mcp", headers, snapshot)).text).result.structuredContent,
+        ).toMatchObject({ cards: [] });
+        expect((await fromServe(socket, "/auth/pending", headers)).status).toBe(403);
+        expect((await fromServe(socket, "/v1/board", headers)).status).toBe(200);
+        expect((await post("/auth/revoke", { instance: "bot@two" })).status).toBe(200);
+        expect((await fromServe(socket, "/auth/me", { ...headers, ...ts })).status).toBe(401);
+        expect((await fromServe(socket, "/mcp", headers, snapshot)).status).toBe(401);
+      },
+    });
+    expect(served.err).toBe("");
+    expect(served.code).toBe(0);
+    expect(existsSync(socket)).toBe(false);
+  });
+  it.each(["https://connector.example.com/return", "http://localhost:8787/callback"])(
+    "offers public MCP OAuth discovery and exchanges a human-approved PKCE grant once to %s",
+    async (redirect_uri) => {
+      const port = await freePort();
+      const remote = "http://127.0.0.1:" + port;
+      const issuer = "https://desk.ts.net:8443";
+      const resource = issuer + "/mcp";
+      const cli = makeCli({
+        DESK_PORT: String(await freePort()),
+        DESK_SANDBOX_PORT: String(await freePort()),
+        DESK_MCP_LISTEN: String(port),
+        DESK_MCP_URL: resource,
+        DESK_APPROVE_URL: "https://vm.exe.xyz",
+        DESK_OAUTH_SECRET: randomUUID(),
+        DESK_EXE_DEV_EMAILS: "owner@example.org",
+      });
+      const served = await cli.run(["serve"], {
+        untilShutdown: async ({ api }) => {
+          const post = (path: string, data: unknown, headers: Record<string, string> = {}) =>
+            fetch(path, {
+              method: "POST",
+              headers: { "content-type": "application/json", ...headers },
+              body: JSON.stringify(data),
+            });
+          const owner = { "x-exedev-email": "owner@example.org" };
+          const identify = {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "get_identity", arguments: {} },
+          };
+          const missing = await post(remote + "/mcp", identify);
+          expect(missing.status).toBe(401);
+          expect(missing.headers.get("www-authenticate")).toBe(
+            'Bearer resource_metadata="' + issuer + '/.well-known/oauth-protected-resource/mcp"',
+          );
+          expect(await (await fetch(remote + "/.well-known/oauth-protected-resource/mcp")).json()).toMatchObject({
+            resource,
+            authorization_servers: [issuer],
+          });
+          expect(await (await fetch(remote + "/.well-known/oauth-authorization-server")).json()).toMatchObject({
+            issuer,
+            code_challenge_methods_supported: ["S256"],
+            registration_endpoint: issuer + "/oauth/register",
+          });
+          const register = (uri: string) =>
+            post(remote + "/oauth/register", {
+              client_name: "Grok Bot",
+              redirect_uris: [uri],
+              token_endpoint_auth_method: "none",
+            });
+          for (const bad of [
+            "http://example.org",
+            "http://127.0.0.1.example.org/cb",
+            "http://localhost.example.com:8787/callback",
+            "http://localhost@example.org/cb",
+            "http://user@localhost:8787/callback",
+            "javascript:alert(1)",
+            redirect_uri + "#other",
+            "https://fake@elsewhere.org/",
+            "https://other.org/?code=override",
+          ])
+            expect((await register(bad)).status).toBe(400);
+          const registration = await register(redirect_uri);
+          expect(registration.status).toBe(201);
+          const { client_id } = await registration.json();
+          const verifier = "v".repeat(48);
+          const query = {
+            client_id,
+            redirect_uri,
+            resource,
+            state: "state&x=y",
+            name: "research",
+            scope: "read write",
+            response_type: "code",
+            code_challenge_method: "S256",
+            code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+          };
+          const authorize = (override = {}) =>
+            fetch(remote + "/oauth/authorize?" + new URLSearchParams({ ...query, ...override }), {
+              redirect: "manual",
+            });
+          for (const change of [
+            { client_id: client_id + "x" },
+            { redirect_uri: redirect_uri + "2" },
+            { resource: issuer + "/agent" },
+            { scope: "read admin" },
+            { code_challenge_method: "plain" },
+          ])
+            expect((await authorize(change)).status).toBe(400);
+          for (const [local, status] of [
+            ["http://127.0.0.1:4100/cb", 302],
+            ["http://[::1]:9/cb", 302],
+            ["http://localhost:8787/callback", 400],
+          ] as const) {
+            const { client_id } = await (await register(local)).json();
+            const moved = new URL(local);
+            moved.port = "5200";
+            expect((await authorize({ client_id, redirect_uri: moved.href })).status).toBe(status);
+            for (const other of [local + "2", "https://example.org/cb", "not a url"])
+              expect((await authorize({ client_id, redirect_uri: other })).status).toBe(400);
+          }
+          const start = await authorize();
+          const location = new URL(start.headers.get("location")!);
+          expect(location.origin + location.pathname).toBe("https://vm.exe.xyz/login");
+          const request = location.searchParams.get("oauth")!;
+          const decision = { request, action: "approve", instance: "grok@research", scopes: ["read"] };
+          const decide = (changes = {}) => post(api + "/auth/oauth", { ...decision, ...changes }, owner);
+          expect((await post(remote + "/auth/oauth", decision, owner)).status).toBe(404);
+          expect((await post(remote + "/mcp/enroll", identify)).status).toBe(404);
+          expect((await post(api + "/auth/oauth", decision)).status).toBe(401);
+          expect(
+            (await post(api + "/auth/oauth", decision, { ...owner, origin: "https://attacker.example" })).status,
+          ).toBe(403);
+          expect((await decide({ request: request + "x" })).status).toBe(400);
+          expect((await decide({ scopes: ["read", "edit"] })).status).toBe(400);
+          const preview = await (await decide({ action: "review" })).json();
+          expect(preview).toEqual({
+            name: "Grok Bot",
+            label: "research",
+            redirect: redirect_uri,
+            scopes: ["read", "write"],
+          });
+          const denied = new URL((await (await decide({ action: "deny" })).json()).redirect);
+          expect(denied.searchParams.get("error")).toBe("access_denied");
+          expect(denied.searchParams.has("code")).toBe(false);
+          expect(await (await fetch(api + "/auth/grants", { headers: owner })).json()).toEqual({ grants: [] });
+          const fresh = new URL((await authorize()).headers.get("location")!).searchParams.get("oauth");
+          const answer = await decide({ request: fresh });
+          expect(answer.status).toBe(200);
+          const callback = new URL((await answer.json()).redirect);
+          expect(callback.searchParams.get("state")).toBe(query.state);
+          expect(callback.origin + callback.pathname).toBe(redirect_uri);
+          expect(callback.href).not.toContain("drg_");
+          const code = callback.searchParams.get("code")!;
+          const exchange = (extra = {}) =>
+            fetch(remote + "/oauth/token", {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({
+                grant_type: "authorization_code",
+                client_id,
+                redirect_uri,
+                code,
+                code_verifier: verifier,
+                resource,
+                ...extra,
+              }),
+            });
+          for (const change of [
+            { code_verifier: "w".repeat(48) },
+            { code_verifier: "x" },
+            { code: code + "-" },
+            { client_id: "bad" },
+            { redirect_uri: redirect_uri + "/other" },
+            { resource: issuer + "/agent" },
+          ])
+            expect((await exchange(change)).status).toBe(400);
+          const results = await Promise.all([exchange(), exchange()]);
+          expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+          const success = results.find((r) => r.ok)!;
+          expect(success.headers.get("cache-control")).toContain("no-store");
+          const token = await success.json();
+          expect(token).toMatchObject({ scope: "read", token_type: "Bearer" });
+          const headers = { authorization: "Bearer " + token.access_token };
+          expect((await (await post(remote + "/mcp", identify, headers)).json()).result.structuredContent).toEqual({
+            instance: decision.instance,
+            kind: "agent",
+            scopes: ["read"],
+          });
+          expect((await fetch(remote + "/agent/v1/board", { headers })).status).toBe(401);
+          expect((await fetch(api + "/v1/board", { headers })).status).toBe(401);
+          expect((await post(api + "/auth/revoke", { instance: decision.instance }, owner)).status).toBe(200);
+          expect((await post(remote + "/mcp", identify, headers)).status).toBe(401);
+          expect((await exchange()).status).toBe(400);
+        },
+      });
+      expect(served.code).toBe(0);
+    },
+  );
+
+  it("starts OAuth only with an approval address, a remote listener and a strong secret", async () => {
+    const ports = async () => ({ DESK_PORT: String(await freePort()), DESK_SANDBOX_PORT: String(await freePort()) });
+    const good = {
+      DESK_MCP_LISTEN: String(await freePort()),
+      DESK_MCP_URL: "https://m.test/mcp",
+      DESK_APPROVE_URL: "https://app.test",
+      DESK_OAUTH_SECRET: "s".repeat(32),
+    };
+    const serve = async (change: Record<string, string>) =>
+      makeCli({ ...(await ports()), ...good, ...change }).run(["serve"], { untilShutdown: async () => undefined });
+    expect((await serve({})).code).toBe(0);
+    for (const change of [
+      { DESK_OAUTH_SECRET: "s".repeat(31) },
+      { DESK_APPROVE_URL: undefined },
+      { DESK_MCP_LISTEN: undefined, DESK_MCP_URL: undefined },
+    ]) {
+      const { code, err } = await serve(change as never);
+      expect(code).toBe(1);
+      expect(err).toContain("MCP OAuth needs DESK_APPROVE_URL, a remote listener and a strong DESK_OAUTH_SECRET");
+    }
+  });
+
+  it("asks for a login only where a proxy supplies one", async () => {
+    const webDist = tempDir();
+    writeFileSync(join(webDist, "index.html"), "<head></head>");
+    const page = async (env: Record<string, string>) => {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const cli = makeCli({
+          DESK_PORT: String(await freePort()),
+          DESK_SANDBOX_PORT: String(await freePort()),
+          DESK_WEB_DIST_DIR: webDist,
+          ...env,
+        });
+        let html = "";
+        const { err } = await cli.run(["serve"], {
+          untilShutdown: async ({ api }) => {
+            html = await (await fetch(`${api}/`)).text();
+          },
+        });
+        if (err.includes("EADDRINUSE") && attempt < 4) continue;
+        expect(err).toBe("");
+        return html.includes("draugh-login");
+      }
+      throw new Error("unreachable");
+    };
+    expect(await page({})).toBe(false);
+    expect(await page({ DESK_EXE_DEV_EMAILS: "owner@example.org" })).toBe(true);
+    expect(await page({ DESK_TAILSCALE_SERVE: "1" })).toBe(true);
+    expect(await page({ DESK_TAILSCALE_LOGINS: "owner@example.org" })).toBe(true);
+    expect(await page({ DESK_EXE_DEV_EMAILS: "owner@example.org", DESK_PUBLIC_READ: "board" })).toBe(false);
+  });
+
+  it("binds a TCP remote MCP listener strictly to loopback", async () => {
+    const mcpPort = await freePort();
+    const cli = makeCli({
+      DESK_PORT: String(await freePort()),
+      DESK_SANDBOX_PORT: String(await freePort()),
+      DESK_MCP_LISTEN: String(mcpPort),
+      DESK_MCP_URL: "https://desk.ts.net:8443/mcp",
+    });
+    const spy = vi.spyOn(Server.prototype, "listen");
+    try {
+      const { code, err } = await cli.run(["serve"], {
+        untilShutdown: async () => {
+          expect(
+            spy.mock.calls.some((args: ReadonlyArray<unknown>) => args[0] === mcpPort && args[1] === "127.0.0.1"),
+          ).toBe(true);
+        },
+      });
+      expect(code).toBe(0);
+      expect(err).toBe("");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("serves only approved agent routes on the dedicated socket and checks grants on every call", async () => {
+    const socket = join(tempDir(), "mcp.sock");
+    const mcpUrl = "https://desk.ts.net:8443/mcp";
+    const cli = makeCli({
+      DESK_PORT: String(await freePort()),
+      DESK_SANDBOX_PORT: String(await freePort()),
+      DESK_MCP_LISTEN: socket,
+      DESK_MCP_URL: mcpUrl,
+      DESK_EXE_DEV_EMAILS: "owner@example.org",
+    });
+    const served = await cli.run(["serve"], {
+      untilShutdown: async ({ api }) => {
+        const owner = { "x-exedev-email": "owner@example.org", "content-type": "application/json" };
+        const auth = async (path: string, data?: unknown) => {
+          const res = await fetch(api + "/auth/" + path, {
+            headers: owner,
+            method: data ? "POST" : "GET",
+            body: JSON.stringify(data),
+          });
+          expect(res.ok).toBe(true);
+          return res.json();
+        };
+        expect(await auth("me")).toMatchObject({ mcpUrl });
+        const req = { instance: "instinct@phone", remoteMcp: true, apiOnly: true };
+        const claimed = await auth("grants", req);
+        expect(await auth("pending")).toEqual({ pending: [] });
+        expect(JSON.stringify(await auth("grants"))).not.toContain(claimed.token);
+        expect((await fromServe(socket, "/agent/auth/connect", {}, {})).status).toBe(404);
+        expect((await fromServe(socket, "/mcp/enroll", {}, {})).status).toBe(404);
+        const agent = { authorization: "Bearer " + claimed.token };
+        expect(JSON.parse((await fromServe(socket, "/agent/auth/me", agent)).text)).toMatchObject({
+          instance: req.instance,
+          scopes: ["read"],
+        });
+        expect((await fromServe(socket, "/agent/v1/board", agent)).status).toBe(200);
+        expect((await fromServe(socket, "/agent/v1/board", owner)).status).toBe(401);
+        expect((await fromServe(socket, "/agent/v1/board", { cookie: "draugh_key=" + claimed.token })).status).toBe(
+          401,
+        );
+        expect((await fromServe(socket, "/agent/v1/board", { ...agent, origin: "https://wrong.example" })).status).toBe(
+          403,
+        );
+        for (const path of [
+          "/login",
+          "/auth/grants",
+          "/auth/pending",
+          "/auth/enroll",
+          "/v1/cards/id?png=1",
+          "/v1/board?key=x",
+          "/s/id",
+        ])
+          expect((await fromServe(socket, "/agent" + path, agent)).status).toBe(404);
+        expect((await fromServe(socket, "/agent/auth/approve", agent, {})).status).toBe(404);
+        expect((await fromServe(socket, "/mcp", agent, { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(
+          403,
+        );
+        expect(
+          (
+            await fetch(api + "/auth/grants", {
+              method: "POST",
+              headers: { ...owner, ...agent },
+              body: JSON.stringify(req),
+            })
+          ).status,
+        ).toBe(403);
+        await auth("revoke", { instance: req.instance });
+        expect((await fromServe(socket, "/agent/auth/me", agent)).status).toBe(401);
+        const request = { instance: "pi@tablet", remoteMcp: true, write: false };
+        const first = await auth("grants", request);
+        const read = { authorization: "Bearer " + first.token };
+        const second = await auth("grants", { ...request, instance: "codex@laptop" });
+        const codex = { authorization: "Bearer " + second.token };
+        const status = async (headers: Record<string, string>) =>
+          (
+            await fetch(api + "/auth/grants", {
+              method: "POST",
+              headers: { ...owner, ...headers },
+              body: JSON.stringify(request),
+            })
+          ).status;
+        expect(await status({})).toBe(409);
+        expect(await status(read)).toBe(403);
+        expect(await (await fetch(api + "/auth/me", { headers: { ...owner, ...codex } })).json()).toEqual({
+          kind: "agent",
+          instance: "codex@laptop",
+          provider: "token",
+          scopes: ["read"],
+        });
+        const rpc = (headers: Record<string, string>, method = "tools/list", params = {}) =>
+          fromServe(socket, "/mcp", headers, { jsonrpc: "2.0", id: 1, method, params });
+        for (const path of ["/", "/login", "/auth/enroll", "/auth/me", "/s/test", "/v1/board", "/mcp?key=test"])
+          expect((await fromServe(socket, path, read, {})).status).toBe(404);
+        expect((await fromServe(socket, "/mcp", read)).status).toBe(405);
+        expect(
+          (
+            await rpc({
+              ...owner,
+              "tailscale-user-login": "owner@example.org",
+              cookie: "draugh_key=" + read.authorization.slice(7),
+            })
+          ).status,
+        ).toBe(401);
+        expect((await rpc({ ...read, origin: "https://wrong.example" })).status).toBe(403);
+        expect((await rpc({ ...read, origin: new URL(mcpUrl).origin })).status).toBe(200);
+        const local = { authorization: "Bearer " + (await auth("grants", { instance: "other@tablet" })).token };
+        expect((await rpc(local)).status).toBe(403);
+        expect((await fromServe(socket, "/agent/v1/board", local)).status).toBe(403);
+        expect(JSON.parse((await rpc(read, "initialize")).text).result.serverInfo.title).toBe("Draugh");
+        expect(JSON.parse((await rpc(read)).text).result.tools.length).toBeGreaterThan(0);
+        const call = async (headers: Record<string, string>, name: string, args = {}) =>
+          JSON.parse((await rpc(headers, "tools/call", { name, arguments: args })).text).result;
+        const grok = async (label: string, write: boolean) => {
+          const { token } = await auth("grants", { instance: "grok@" + label, remoteMcp: true, write });
+          return { authorization: "Bearer " + token };
+        };
+        const review = await grok("review", false);
+        const author = await grok("author", true);
+        const who = async (headers: Record<string, string>) =>
+          JSON.parse(
+            (
+              await rpc(headers, "tools/call", {
+                name: "get_identity",
+                arguments: {},
+                _meta: { "gen_ai.conversation.id": "same-conversation", instance: "other@bot" },
+              })
+            ).text,
+          ).result.structuredContent;
+        expect(await who(review)).toEqual({ kind: "agent", instance: "grok@review", scopes: ["read"] });
+        expect(await who(author)).toEqual({ kind: "agent", instance: "grok@author", scopes: ["read", "write"] });
+        const card = {
+          id: "grok-card",
+          kind: "md",
+          title: "Test",
+          content: "one",
+          baseVersion: null,
+          idempotencyKey: "new",
+        };
+        expect((await call(review, "write_card", card)).isError).toBe(true);
+        expect((await call(author, "write_card", card)).isError).toBeUndefined();
+        expect((await call(review, "card_history", { id: card.id })).structuredContent.revisions[0].author).toBe(
+          "grok@author",
+        );
+        await auth("revoke", { instance: "grok@author" });
+        expect((await rpc(author)).status).toBe(401);
+        expect((await who(review)).instance).toBe("grok@review");
+        expect((await call(read, "board_snapshot")).structuredContent.cards).toHaveLength(1);
+        const board = { projectId: "default", name: "Test", id: "example" };
+        expect((await call(read, "create_board", board)).isError).toBe(true);
+        const replaced = await auth("grants", { ...request, replace: first.approvedAt, write: true });
+        const write = { authorization: "Bearer " + replaced.token };
+        expect((await rpc(read)).status).toBe(401);
+        expect((await call(write, "create_board", board)).structuredContent).toMatchObject({ id: "example" });
+        await call(write, "write_card", {
+          id: "notes",
+          kind: "md",
+          content: "# Test",
+          baseVersion: null,
+          idempotencyKey: "test",
+        });
+        expect((await call(codex, "card_history", { id: "notes" })).structuredContent.revisions[0].author).toBe(
+          "pi@tablet",
+        );
+        await auth("revoke", { instance: "pi@tablet" });
+        expect((await rpc(write)).status).toBe(401);
+        expect((await rpc(codex)).status).toBe(200);
+        expect((await rpc(agent)).status).toBe(401);
+      },
+    });
+    expect(served.err).toBe("");
+    expect(served.code).toBe(0);
+    expect(existsSync(socket)).toBe(false);
+  });
+  it("uses a Vault token directly over HTTP and distinguishes creating from editing", async () => {
+    const port = await freePort();
+    const base = "http://127.0.0.1:" + port + "/agent";
+    const cli = makeCli({
+      DESK_PORT: String(await freePort()),
+      DESK_SANDBOX_PORT: String(await freePort()),
+      DESK_MCP_LISTEN: String(port),
+      DESK_MCP_URL: "https://demo.example.org/mcp",
+    });
+    const served = await cli.run(["serve"], {
+      untilShutdown: async ({ api }) => {
+        const post = async (name: string, body: unknown) => {
+          const res = await fetch(api + "/auth/" + name, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          expect(res.ok).toBe(true);
+          return res.json();
+        };
+        const instance = "instinct@phone";
+        const grant = (permissions: object) =>
+          post("grants", { instance, apiOnly: true, remoteMcp: true, ...permissions });
+        const reader = await grant({});
+        const send = (token: string, path: string, body?: unknown) =>
+          fetch(base + path, {
+            method: body ? "PUT" : "GET",
+            headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+        expect(await (await send(reader.token, "/auth/me")).json()).toMatchObject({ instance, scopes: ["read"] });
+        for (const path of ["/v1/marks", "/v1/board"]) expect((await send(reader.token, path)).status).toBe(200);
+        const put = (token: string, baseVersion: string | null) =>
+          send(token, "/v1/cards/notes", {
+            kind: "md",
+            content: "# notes " + String(baseVersion),
+            baseVersion,
+            idempotencyKey: String(baseVersion),
+          });
+        expect((await put(reader.token, null)).status).toBe(403);
+        const writer = await grant({ write: true, replace: reader.approvedAt });
+        expect((await send(reader.token, "/auth/me")).status).toBe(401);
+        expect((await put(writer.token, null)).ok).toBe(true);
+        const { baseVersion } = await (await send(writer.token, "/v1/cards/notes")).json();
+        expect(baseVersion).toBeTruthy();
+        expect((await put(writer.token, baseVersion)).status).toBe(403);
+        const editor = await grant({ edit: true, replace: writer.approvedAt });
+        expect((await put(editor.token, null)).status).toBe(403);
+        expect((await put(editor.token, baseVersion)).ok).toBe(true);
+        await post("revoke", { instance });
+        expect((await send(editor.token, "/auth/me")).status).toBe(401);
+      },
+    });
+    expect(served.code).toBe(0);
+  });
+
+  it("does not enroll or store credentials through the CLI", async () => {
+    const cli = makeCli();
+    for (const cmd of ["login", "whoami", "logout", "enroll", "auth"]) expect((await cli.run([cmd])).code).toBe(1);
+    expect(existsSync(join(cli.root, ".config/draugh/login.json"))).toBe(false);
+  });
+
   it("serves an exe.dev deployment only to the listed account", async () => {
     const [port, sandboxPort] = [await freePort(), await freePort()];
     const ports = { DESK_PORT: String(port), DESK_SANDBOX_PORT: String(sandboxPort) };
@@ -418,7 +1039,7 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect(local.html).toContain(`<img src="${local.api}/a/shot.png">`);
   });
 
-  it("serves API, web UI, and sandbox together, enrolls an agent, then acks and watches the mark it made", async () => {
+  it("serves API, web UI, and sandbox together, issues a grant, then acks and watches the mark it made", async () => {
     const webDist = tempDir();
     writeFileSync(join(webDist, "index.html"), "<!doctype html><title>Draugh UI</title>");
     const [port, sandboxPort] = [await freePort(), await freePort()];
@@ -490,27 +1111,24 @@ describe("main serve, enroll, auth, ack, watch", () => {
         seen["sideOnMain"] = (await fetch(`${sandbox}/s/note?rt=${sideRt}`)).status;
         seen["unknownBoard"] = (await fetch(`${sandbox}/s/welcome?board=nope&rt=${sideRt}`)).status;
 
-        let approve: Promise<Run> | null = null;
-        const enrolled = await cli.run(["enroll", "bot@vps", "--url", `${api}/`], {
-          error: (line) => {
-            const code = /approve code (\S+):/.exec(line)?.[1] ?? "";
-            approve = cli.run(["auth", "approve", code, "--url", api, "--scopes", "read,write"]);
-          },
-        });
-        seen["approve"] = await approve;
-        seen["enrolled"] = enrolled;
+        const { token } = await (
+          await postJson(api + "/auth/grants", JSON.stringify({ instance: "bot@vps", write: true, edit: true }))
+        ).json();
+        seen["token"] = token;
         const transcript = cli.file("session-1.jsonl", TRANSCRIPT);
         seen["traceSync"] = await cli.run(["trace-sync", transcript, "--board", "side"]);
-        seen["traceToken"] = await cli.run(["trace-sync", transcript, "--url", `${api}/`, "--token", enrolled.out]);
+        seen["traceToken"] = await cli.run(["trace-sync", transcript, "--url", `${api}/`, "--token", token]);
         seen["traceBadToken"] = await cli.run(["trace-sync", transcript, "--token", "nope"]);
         seen["traceHook"] = await cli.run(["trace-sync", "--hook", "--board", "side"], {
           stdin: Readable.from([JSON.stringify({ transcript_path: transcript, cwd: "/elsewhere" })]),
         });
         seen["sideTrace"] = await (await fetch(`${api}/v1/trace?board=side`)).json();
         seen["mainTrace"] = await (await fetch(`${api}/v1/trace`)).json();
-        seen["list"] = await cli.run(["auth", "list"]);
-        seen["revoke"] = await cli.run(["auth", "revoke", "bot@vps"]);
-        seen["badAuth"] = await cli.run(["auth", "approve", "WRONG-CODE"]);
+        seen["list"] = await (await fetch(api + "/auth/grants")).json();
+        seen["revoke"] = await (await postJson(api + "/auth/revoke", JSON.stringify({ instance: "bot@vps" }))).json();
+        seen["badAuth"] = (
+          await postJson(api + "/auth/approve", JSON.stringify({ userCode: "WRONG-CODE", scopes: ["read"] }))
+        ).status;
 
         const mark = await fetch(`${api}/v1/marks`, {
           method: "POST",
@@ -563,16 +1181,10 @@ describe("main serve, enroll, auth, ack, watch", () => {
     expect(seen["sideOnMain"]).toBe(401);
     expect(seen["unknownBoard"]).toBe(401);
 
-    expect(seen["approve"]).toMatchObject({ code: 0 });
-    const enrolled = seen["enrolled"] as Run;
-    expect(enrolled.code).toBe(0);
-    expect(enrolled.out).toMatch(/^\S{16,}$/);
-    expect(JSON.parse((seen["list"] as Run).out).grants).toEqual([
-      expect.objectContaining({ instance: "bot@vps", scopes: ["read", "write"] }),
-    ]);
-    expect(JSON.parse((seen["revoke"] as Run).out)).toEqual({ revoked: true });
-    expect((seen["badAuth"] as Run).code).toBe(1);
-    expect((seen["badAuth"] as Run).err).toContain("not_found:");
+    expect(seen["token"]).toMatch(/^drg_[a-f0-9]{64}$/);
+    expect(seen["list"]).toMatchObject({ grants: [{ instance: "bot@vps", scopes: ["read", "write", "edit"] }] });
+    expect(seen["revoke"]).toEqual({ revoked: true });
+    expect(seen["badAuth"]).toBe(404);
 
     expect(JSON.parse((seen["traceSync"] as Run).out)).toEqual({ added: 2, count: 2 });
     expect(JSON.parse((seen["traceToken"] as Run).out)).toEqual({ added: 2, count: 2 });
@@ -625,28 +1237,10 @@ describe("main serve, enroll, auth, ack, watch", () => {
     );
   });
 
-  it("fails enroll without a name@label or url, and on an expired enrollment", async () => {
+  it("reports non-JSON HTTP failures by status", async () => {
     const cli = makeCli();
-    expect((await cli.run(["enroll", "bot"])).err).toContain("Usage: draugh enroll <name@label> --url <draugh-url>");
-    const fetchImpl = async (input: RequestInfo | URL): Promise<Response> =>
-      String(input).endsWith("/auth/enroll")
-        ? Response.json({ enrollmentId: "e1", userCode: "ABCD-EFGH", approveUrl: "http://desk/approve" })
-        : Response.json({ status: "expired" });
-    const expired = await cli.run(["enroll", "bot@vps", "--url", "http://desk.invalid"], { fetchImpl });
-    expect(expired).toMatchObject({ code: 1 });
-    expect(expired.err).toContain("Enrollment expired; run draugh enroll again.");
-  });
-
-  it("reports non-JSON HTTP failures by status and rejects unknown auth subcommands", async () => {
-    const cli = makeCli();
-    const headers: Array<HeadersInit | undefined> = [];
-    const fetchImpl = async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      headers.push(init?.headers);
-      return new Response("boom", { status: 502 });
-    };
-    expect((await cli.run(["auth", "list", "--url", "http://desk.invalid"], { fetchImpl })).err).toBe("HTTP 502");
-    expect(headers).toEqual([{}]);
-    expect((await cli.run(["auth", "nuke"])).err).toContain("Usage: draugh auth list|approve <code>|revoke <instance>");
+    const fetchImpl = async () => new Response("boom", { status: 502 });
+    expect((await cli.run(["board", "--url", "http://desk.invalid"], { fetchImpl })).err).toBe("HTTP 502");
   });
 });
 
@@ -837,30 +1431,16 @@ describe("main setup", () => {
       "https://flag.ts.net//",
     ]);
     expect(flagged.code).toBe(0);
-    expect(flagged.out).toContain("claude mcp add --transport http draugh https://flag.ts.net/mcp --header");
+    expect(flagged.out).toContain("https://flag.ts.net/mcp/enroll");
     expect(flagged.out).not.toContain("env.ts.net");
     expect(flagged.out).not.toContain("127.0.0.1:4242");
 
     const fromEnv = await makeCli({ DRAUGH_URL: " https://env.ts.net/ " }).run(["setup"]);
-    expect(fromEnv.out).toContain("export DRAUGH_URL=https://env.ts.net\n");
+    expect(fromEnv.out).toContain("https://env.ts.net/mcp/enroll");
 
     const local = await makeCli({ DRAUGH_URL: "  ", DESK_PORT: "4300" }).run(["setup"]);
     expect(local.out).toContain("curl -s http://127.0.0.1:4300/guide");
     expect(existsSync(makeCli().env.DESK_BOARD_DIR)).toBe(false);
-  });
-
-  it("enrolls against DRAUGH_URL when --url is omitted", async () => {
-    const draugh = fakeDraugh({
-      "/auth/enroll": () =>
-        Response.json({ enrollmentId: "e1", userCode: "ABCD-EFGH", approveUrl: "http://d/approve" }),
-      "/auth/enroll/e1": () => Response.json({ status: "approved", token: "tok_1234567890abcdef" }),
-    });
-    const enrolled = await makeCli({ DRAUGH_URL: "http://desk.invalid/" }).run(["enroll", "bot@vps"], draugh);
-    expect(enrolled).toMatchObject({ code: 0, out: "tok_1234567890abcdef" });
-    expect(draugh.requests.map((request) => request.url)).toEqual([
-      "http://desk.invalid/auth/enroll",
-      "http://desk.invalid/auth/enroll/e1?wait=60",
-    ]);
   });
 });
 
@@ -885,6 +1465,35 @@ describe("main against a Draugh behind exe.dev's login", () => {
     expect(sent[0]?.init?.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("ignores the exe.dev token when the server address is missing or malformed", async () => {
+    const { sent, fetchImpl } = recordInits();
+    const token = { DRAUGH_EXE_DEV_TOKEN: "exe1.AAA" };
+    expect((await makeCli(token).run(["version"], { fetchImpl })).code).toBe(0);
+    await makeCli({ ...token, DRAUGH_URL: "vm.exe.xyz" }).run(["version"], { fetchImpl });
+    expect(sent).toMatchObject([{ url: "vm.exe.xyz/health", exeDev: null }]);
+  });
+
+  it("sends the Draugh token from the environment or the flag, and never follows a redirect with a body", async () => {
+    const { sent, fetchImpl } = recordInits();
+    const url = "http://desk.invalid//";
+    const file = makeCli().file("s.jsonl", TRANSCRIPT);
+    const inits = async (env: Record<string, string>, argv: ReadonlyArray<string>) => {
+      await makeCli({ DRAUGH_URL: url, ...env }).run(argv, { fetchImpl });
+      const last = sent.at(-1)!;
+      return [last.url, new Headers(last.init?.headers).get("authorization"), last.init?.redirect];
+    };
+    const [health, trace] = ["http://desk.invalid/health", "http://desk.invalid/v1/trace"];
+    expect(await inits({}, ["version"])).toEqual([health, null, undefined]);
+    expect(await inits({ DRAUGH_TOKEN: "env" }, ["version"])).toEqual([health, "Bearer env", undefined]);
+    expect(await inits({ DRAUGH_TOKEN: "env" }, ["version", "--token", "flag"])).toEqual([
+      health,
+      "Bearer flag",
+      undefined,
+    ]);
+    expect(await inits({}, ["trace-sync", file])).toEqual([trace, null, undefined]);
+    expect(await inits({ DRAUGH_TOKEN: "env" }, ["trace-sync", file])).toEqual([trace, "Bearer env", "error"]);
+  });
+
   it("sends no exe.dev header without the token", async () => {
     const { sent, fetchImpl } = recordInits();
     await makeCli({ ...exeDev, DRAUGH_EXE_DEV_TOKEN: " " }).run(["version"], { fetchImpl });
@@ -892,15 +1501,17 @@ describe("main against a Draugh behind exe.dev's login", () => {
     expect(sent[0]?.init).not.toHaveProperty("redirect");
   });
 
+  it("keeps the VM proxy token off Tailscale and Worker deployments", async () => {
+    const { sent, fetchImpl } = recordInits();
+    for (const url of ["https://desk.workers.dev", "https://desk.ts.net"])
+      await makeCli(exeDev).run(["version", "--url", url], { fetchImpl });
+    expect(sent.map((call) => call.exeDev)).toEqual([null, null]);
+  });
+
   it("never sends the exe.dev token to another origin", async () => {
     const { sent, fetchImpl } = recordInits();
-    // Without --url, `auth` talks to this machine's daemon even when DRAUGH_URL is set.
-    await makeCli({ ...exeDev, DESK_PORT: "4300" }).run(["auth", "list"], { fetchImpl });
-    await makeCli({ DRAUGH_EXE_DEV_TOKEN: "exe1.AAA", DESK_PORT: "4300" }).run(["auth", "list"], { fetchImpl });
-    expect(sent.map(({ url, exeDev: header }) => [url, header])).toEqual([
-      ["http://127.0.0.1:4300/auth/grants", null],
-      ["http://127.0.0.1:4300/auth/grants", null],
-    ]);
+    await makeCli(exeDev).run(["version", "--url", "http://127.0.0.1:4300"], { fetchImpl });
+    expect(sent).toMatchObject([{ url: "http://127.0.0.1:4300/health", exeDev: null }]);
   });
 });
 
@@ -1270,20 +1881,20 @@ describe("T3 Code thread routing", () => {
   it("keeps two threads on the same token separate through tools, Send, replay and reconnect", async () => {
     const { base, workspace, close } = await startDraugh({ cards: [makeCard("shared")] });
     try {
-      const scopes = ["read", "write"];
-      const ticket = await (
-        await postJson(
-          `${base}/auth/enroll`,
-          JSON.stringify({ name: "t3", label: "local", host: "local", requestedScopes: scopes }),
-        )
+      const { token } = await (
+        await postJson(base + "/auth/grants", JSON.stringify({ instance: "t3@local", write: true }))
       ).json();
-      await postJson(`${base}/auth/approve`, JSON.stringify({ userCode: ticket.userCode, scopes }));
-      const { token } = await (await fetch(`${base}/auth/enroll/${ticket.enrollmentId}`)).json();
       expect(token).toBeTruthy();
       const thread = (id: string) => makeCli({ DRAUGH_URL: base, DRAUGH_TOKEN: token, T3CODE_THREAD_ID: id });
       const a = thread("thread:delegated-task:one");
       const b = thread("thread:delegated-task:two");
       await rpc(a, { method: "tools/list" });
+      for (const client of [a, b])
+        expect((await rpc(client, call("get_identity"))).result.structuredContent).toEqual({
+          kind: "agent",
+          instance: "t3@local",
+          scopes: ["read", "write"],
+        });
       await rpc(a, call("list_projects"));
       const boards = async () => (await workspace.view(humanCaller)).boards.map((board) => board.id);
       expect(await boards()).toEqual(["main"]);

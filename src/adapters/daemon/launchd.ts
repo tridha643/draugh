@@ -118,6 +118,7 @@ interface InstallDaemonOptions {
   readonly sandboxPort?: number;
   readonly tailscaleLogins?: ReadonlySet<string>;
   readonly tailscaleServe?: boolean;
+  readonly approvalOrigin?: string | undefined;
   readonly relayDir?: string | undefined;
   readonly runtime?: LaunchdRuntime;
 }
@@ -125,6 +126,7 @@ interface InstallDaemonOptions {
 const deskEnv = (opts: InstallDaemonOptions): ReadonlyArray<readonly [string, string]> =>
   Object.entries({
     DESK_HOST: opts.host,
+    DESK_APPROVE_URL: opts.approvalOrigin,
     DRAUGH_RELAY_DIR: opts.relayDir,
     DESK_PORT: opts.port?.toString(),
     DESK_SANDBOX_PORT: opts.sandboxPort?.toString(),

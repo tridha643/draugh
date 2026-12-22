@@ -27,7 +27,7 @@ const BOARD_PUBLIC_TEMPLATES: ReadonlySet<string> = new Set([
 
 /** Whether an unauthenticated request may fall back to `PUBLIC_READER` for this route. */
 export const isPublicReadable = (mode: PublicReadMode, method: string, template: string): boolean => {
-  if (mode === "off" || method !== "GET") return false;
+  if (mode === "off" || method !== "GET" || template === "/auth/me") return false;
   return mode === "full" || BOARD_PUBLIC_TEMPLATES.has(template);
 };
 
@@ -36,22 +36,32 @@ export const KEY_COOKIE = "draugh_key";
 const KEY_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 90;
 
 /** The `draugh_key` value from the `Cookie` header, or null. */
-export const cookieToken = (req: IncomingMessage): string | null => {
-  const header = req.headers.cookie;
-  if (header === undefined) return null;
+export const cookieToken = (header: string | undefined | null): string | null => {
+  if (!header) return null;
   for (const part of header.split(";")) {
     const [name, value] = part.split("=", 2);
-    if (name?.trim() === KEY_COOKIE && value !== undefined && value.trim() !== "") return value.trim();
+    if (name?.trim() === KEY_COOKIE && value?.trim()) {
+      try {
+        return decodeURIComponent(value.trim());
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
 };
 
 /** `HttpOnly; SameSite=Lax` so scripts and cross-site writes never see or send it; `Secure` behind HTTPS. */
-export const keyCookieHeader = (token: string, secure: boolean, basePath: string): string =>
+export const keyCookieHeader = (
+  token: string,
+  secure: boolean,
+  basePath: string,
+  maxAge = KEY_COOKIE_MAX_AGE_SECONDS,
+): string =>
   [
-    `${KEY_COOKIE}=${token}`,
+    `${KEY_COOKIE}=${encodeURIComponent(token)}`,
     `Path=${basePath === "" ? "/" : basePath}`,
-    `Max-Age=${KEY_COOKIE_MAX_AGE_SECONDS}`,
+    `Max-Age=${maxAge}`,
     "HttpOnly",
     "SameSite=Lax",
     ...(secure ? ["Secure"] : []),

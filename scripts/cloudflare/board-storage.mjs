@@ -2,6 +2,9 @@
 // Keeps the original single-board `BoardStorage` class plus `createWorkspaceStorage` for full
 // multi-project, multi-board persistence, revisions, marks, events, auth, and R2 asset LRU tracking.
 
+import { approvalTime, hasScope, directGrant, reviewedGrant } from "../../src/adapters/auth/grant.ts";
+import { agentToken, createTicket, isEnrollment, isMcpToken, isGrantRequest, MAX_PENDING_ENROLLMENTS } from "../../src/adapters/auth/enrollment.ts";
+
 export const DEFAULT_BOARD_ID = "main";
 const DEFAULT_PROJECT_ID = "default";
 const PALETTES = ["light", "peach", "black", "night"];
@@ -228,6 +231,9 @@ function seedRegistry() {
 }
 
 function initWorkspaceSchema(sql) {
+  const hasColumn = (table, name) => [...sql.exec(`PRAGMA table_info(${table})`)].some((col) => col.name === name);
+  // Requests last ten minutes, so an upgrade replaces the table. Agents ask again.
+  if (!hasColumn("auth_enrollments", "approved_by")) sql.exec("DROP TABLE IF EXISTS auth_enrollments");
   const statements = [
     `CREATE TABLE IF NOT EXISTS workspace_meta (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), registry TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS boards (board_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, head TEXT, palette TEXT NOT NULL, state TEXT NOT NULL)`,
@@ -238,10 +244,13 @@ function initWorkspaceSchema(sql) {
     `CREATE TABLE IF NOT EXISTS board_traces (board_id TEXT PRIMARY KEY, steps TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS feedback_cursors (board_id TEXT NOT NULL, instance TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (board_id, instance))`,
     `CREATE TABLE IF NOT EXISTS auth_grants (instance TEXT PRIMARY KEY, token_hash TEXT NOT NULL, scopes TEXT NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT NOT NULL)`,
-    `CREATE TABLE IF NOT EXISTS auth_enrollments (enrollment_id TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, instance TEXT NOT NULL, scopes TEXT NOT NULL, status TEXT NOT NULL, token TEXT, expires_at TEXT NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS auth_enrollments (enrollment_id TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, instance TEXT NOT NULL, scopes TEXT NOT NULL, host TEXT NOT NULL, status TEXT NOT NULL, approved_by TEXT, expires_at TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS asset_index (name TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL, accessed_at INTEGER NOT NULL)`,
   ];
   for (const stmt of statements) sql.exec(stmt);
+  if (!hasColumn("auth_grants", "api_only")) {
+    sql.exec("ALTER TABLE auth_grants ADD COLUMN api_only INTEGER NOT NULL DEFAULT 0");
+  }
 }
 
 function makeEvent(type, seq, now, caller, boardId, extra = {}) {
@@ -307,10 +316,15 @@ function buildCardRecord(cardId, body, existing, baseVersion, rev, frame, nextSe
   };
 }
 
+// Existing Worker cards store the digest without the CLI's sha256 prefix.
+function cardVersion(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? "sha256:" + value : value;
+}
+
 /** A null baseVersion means the card must not exist yet. */
 function checkPrecondition(baseVersion, existing) {
-  const currentBaseVersion = existing?.baseVersion ?? null;
-  if (baseVersion === undefined || baseVersion === currentBaseVersion) return;
+  const currentBaseVersion = cardVersion(existing?.baseVersion ?? null);
+  if (baseVersion === undefined || cardVersion(baseVersion) === currentBaseVersion) return;
   throw new StorageError(409, "conflict", baseVersion === null ? "card already exists" : "stale baseVersion", { currentBaseVersion, currentRev: existing?.rev });
 }
 
@@ -389,6 +403,37 @@ export function createWorkspaceStorage(storage) {
   initWorkspaceSchema(sql);
 
   const queryOne = (q, ...args) => [...sql.exec(q, ...args)][0] ?? null;
+
+  const currentApproval = (instance) => queryOne("SELECT approved_at FROM auth_grants WHERE instance = ?", instance)?.approved_at;
+
+  /** Changing an identity's grant closes its other requests, so none can replace the new one unseen. */
+  function retireRequests(instance) {
+    return [...sql.exec("UPDATE auth_enrollments SET status = 'denied' WHERE instance = ? AND status IN ('pending', 'approved') RETURNING instance", instance)].length > 0;
+  }
+
+  function reviewGrant(body, approver) {
+    if (!isGrantRequest(body)) throw new StorageError(400, "bad_request", "Invalid agent token request");
+    const current = currentApproval(body.instance);
+    const details = directGrant(body, approver, current);
+    if (!details) throw new StorageError(409, "conflict", "Reserved identity or grant changed. Refresh before replacing.");
+    return { details, current };
+  }
+
+  function saveGrant(details, tokenHash, current) {
+    const { instance, scopes, approvedBy } = details;
+    const approvedAt = approvalTime(Date.now(), current);
+    retireRequests(instance);
+    sql.exec(
+      "INSERT INTO auth_grants (instance, token_hash, scopes, approved_by, approved_at, api_only) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(instance) DO UPDATE SET token_hash = excluded.token_hash, scopes = excluded.scopes, approved_by = excluded.approved_by, approved_at = excluded.approved_at, api_only = excluded.api_only",
+      instance,
+      tokenHash,
+      JSON.stringify(scopes),
+      approvedBy,
+      approvedAt,
+      Number(!!details.apiOnly),
+    );
+    return { ...details, approvedAt };
+  }
 
   function ensureBoard(boardId, defaultPalette = "night") {
     const row = queryOne("SELECT state FROM boards WHERE board_id = ?", boardId);
@@ -495,7 +540,8 @@ export function createWorkspaceStorage(storage) {
   }
 
   function getCard(boardId, cardId) {
-    return getBoardState(boardId).cards.find((c) => c.id === cardId) ?? null;
+    const card = getBoardState(boardId).cards.find((c) => c.id === cardId);
+    return card ? { ...card, baseVersion: cardVersion(card.baseVersion) } : null;
   }
 
   function recordCardRevisionAndIdem(boardId, cardId, record, baseVersion, now, author, message, idem, fingerprint) {
@@ -523,6 +569,8 @@ export function createWorkspaceStorage(storage) {
     if (replayed) return { __noop: true, value: replayed };
     const idx = state.cards.findIndex((c) => c.id === cardId);
     const existing = idx === -1 ? null : state.cards[idx];
+    if (caller.kind === "agent" && !hasScope(caller.scopes, "write-or-edit", existing?.baseVersion ?? null))
+      throw new StorageError(403, "forbidden", existing ? "missing edit scope" : "missing write scope");
     checkPrecondition(body.baseVersion, existing);
     // A restored or recreated card is behind its own history, so its rev can't number the next revision.
     const { rev } = queryOne("SELECT COALESCE(MAX(rev), 0) + 1 AS rev FROM card_revisions WHERE board_id = ? AND card_id = ?", boardId, cardId);
@@ -546,7 +594,7 @@ export function createWorkspaceStorage(storage) {
 
   async function prepareCardWrite(cardId, rawBody, idempotencyKey, request) {
     const { body, kind, content } = normalizeCardInput(cardId, rawBody);
-    const baseVersion = await sha256Hex(content);
+    const baseVersion = "sha256:" + await sha256Hex(content);
     const fingerprint = await sha256Hex(JSON.stringify(request ?? { cardId, kind, title: body.title || cardId, content, baseVersion: body.baseVersion ?? null }));
     const idem = idempotencyKey || body.idempotencyKey || "";
     const trimmedMsg = typeof body.message === "string" ? body.message.trim() : "";
@@ -702,7 +750,7 @@ export function createWorkspaceStorage(storage) {
         url: renderCardUrl(sandboxOrigin, boardId, c.id, signRenderToken),
         apiUrl: `/v1/cards/${encodeURIComponent(c.id)}`,
         frame: c.frame,
-        baseVersion: c.baseVersion,
+        baseVersion: cardVersion(c.baseVersion),
         rev: c.rev,
         seq: c.seq,
         openMarks: openCounts.get(c.id) ?? 0,
@@ -1055,93 +1103,135 @@ export function createWorkspaceStorage(storage) {
       return { steps: steps.slice(-Math.max(1, Math.min(2000, Number(limit) || 500))) };
     },
 
-    syncTrace(boardId, body) {
+    syncTrace(boardId, body, caller) {
       getBoardState(boardId);
       const incoming = Array.isArray(body?.steps) ? body.steps : [];
       const source = typeof body?.source === "string" ? body.source : null;
       const row = queryOne("SELECT steps FROM board_traces WHERE board_id = ?", boardId);
       const existing = row ? JSON.parse(row.steps) : [];
-      const merged = [...(source ? existing.filter((s) => s.source !== source) : []), ...incoming].slice(-2000);
+      const scope = source ? "edit" : "write";
+      if (!caller.scopes.has(scope)) throw new StorageError(403, "forbidden", "missing required scope: " + scope);
+      const merged = (source
+        ? [...existing.filter((s) => s.source !== source), ...incoming.map((step) => ({ ...step, source }))]
+        : [...existing, ...incoming]).slice(-2000);
       sql.exec("INSERT INTO board_traces (board_id, steps) VALUES (?, ?) ON CONFLICT(board_id) DO UPDATE SET steps = excluded.steps", boardId, JSON.stringify(merged));
       return { steps: merged, count: merged.length };
     },
 
-    async verifyGrantToken(token) {
-      if (!token) return null;
-      const row = queryOne("SELECT instance, scopes FROM auth_grants WHERE token_hash = ?", await sha256Hex(token));
-      return row ? { kind: "agent", instance: row.instance, scopes: new Set(JSON.parse(row.scopes)) } : null;
+    async verifyGrantToken(token, oauthMcp = false) {
+      if (!token || (!oauthMcp && isMcpToken(token))) return null;
+      const row = queryOne("SELECT instance, scopes, api_only FROM auth_grants WHERE token_hash = ?", await sha256Hex(token));
+      return row ? { kind: "agent", ...(row.api_only ? { apiOnly: true } : {}), instance: row.instance, scopes: new Set(JSON.parse(row.scopes)) } : null;
     },
 
     listGrants() {
-      return [...sql.exec("SELECT instance, scopes, approved_by, approved_at FROM auth_grants ORDER BY approved_at DESC")].map((r) => ({
+      return [...sql.exec("SELECT instance, scopes, approved_by, approved_at, api_only FROM auth_grants ORDER BY approved_at DESC")].map((r) => ({
         instance: r.instance,
         scopes: JSON.parse(r.scopes),
         approvedBy: r.approved_by,
+        ...(r.api_only ? { apiOnly: true } : {}),
         approvedAt: r.approved_at,
       }));
     },
 
-    enrollAgent({ instance, scopes = ["read", "write"] }) {
-      const clean = String(instance ?? "").trim();
-      if (!clean || !clean.includes("@")) throw new StorageError(400, "bad_request", "instance must look like name@label");
-      const enrollmentId = crypto.randomUUID();
-      const userCode = `${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-      sql.exec(
-        "INSERT INTO auth_enrollments (enrollment_id, user_code, instance, scopes, status, token, expires_at) VALUES (?, ?, ?, ?, 'pending', NULL, ?)",
-        enrollmentId,
-        userCode,
-        clean,
-        JSON.stringify(scopes),
-        expiresAt,
-      );
-      return { enrollmentId, userCode, approveUrl: "/auth/approve", expiresAt };
-    },
-
-    pollEnrollment(enrollmentId) {
-      const row = queryOne("SELECT enrollment_id, instance, scopes, status, token, expires_at FROM auth_enrollments WHERE enrollment_id = ?", enrollmentId);
-      if (!row) throw new StorageError(404, "not_found", "enrollment not found");
-      if (row.status === "pending" && Date.parse(row.expires_at) < Date.now()) {
-        sql.exec("UPDATE auth_enrollments SET status = 'expired' WHERE enrollment_id = ?", enrollmentId);
-        return { status: "expired" };
+    enrollAgent(request, origin = "") {
+      if (!isEnrollment(request) || request.host.length > 255) {
+        throw new StorageError(400, "bad_request", "invalid enrollment identity, host or scopes");
       }
-      if (row.status === "approved" && row.token) {
-        sql.exec("UPDATE auth_enrollments SET status = 'claimed', token = NULL WHERE enrollment_id = ?", enrollmentId);
-        return { status: "approved", token: row.token, instance: row.instance, scopes: JSON.parse(row.scopes) };
-      }
-      return { status: row.status };
-    },
-
-    async approveEnrollment(userCode, scopes, approver) {
-      const bytes = new Uint8Array(32);
-      crypto.getRandomValues(bytes);
-      const token = `drg_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-      // Hash before reading the enrollment: a second approval or a revoke can run while this waits.
-      const tokenHash = await sha256Hex(token);
-      const approvedAt = new Date().toISOString();
-      return storage.transactionSync(() => {
-        const row = queryOne("SELECT enrollment_id, instance, scopes, status, expires_at FROM auth_enrollments WHERE user_code = ?", String(userCode).trim().toUpperCase());
-        if (!row || row.status !== "pending" || Date.parse(row.expires_at) < Date.now()) {
-          throw new StorageError(404, "not_found", "pending user code not found or expired");
-        }
-        const finalScopes = Array.isArray(scopes) && scopes.length ? scopes : JSON.parse(row.scopes);
+      const instance = `${request.name}@${request.label}`;
+      const now = Date.now();
+      sql.exec("DELETE FROM auth_enrollments WHERE expires_at <= ?", new Date(now).toISOString());
+      const pending = [...sql.exec("SELECT instance FROM auth_enrollments WHERE status = 'pending'")];
+      if (pending.some((row) => row.instance === instance)) throw new StorageError(409, "conflict", "already pending");
+      if (pending.length >= MAX_PENDING_ENROLLMENTS) throw new StorageError(503, "unavailable", "too many pending enrollments");
+      const ticket = createTicket(origin, now);
+      storage.transactionSync(() => {
         sql.exec(
-          "INSERT INTO auth_grants (instance, token_hash, scopes, approved_by, approved_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(instance) DO UPDATE SET token_hash = excluded.token_hash, scopes = excluded.scopes, approved_by = excluded.approved_by, approved_at = excluded.approved_at",
-          row.instance,
-          tokenHash,
-          JSON.stringify(finalScopes),
-          approver,
-          approvedAt,
+          "INSERT INTO auth_enrollments (enrollment_id, user_code, instance, scopes, host, status, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          ticket.enrollmentId, ticket.userCode, instance, JSON.stringify(request.requestedScopes), request.host, "pending", ticket.expiresAt,
         );
-        sql.exec("UPDATE auth_enrollments SET status = 'approved', scopes = ?, token = ? WHERE enrollment_id = ?", JSON.stringify(finalScopes), token, row.enrollment_id);
-        return { instance: row.instance, scopes: finalScopes, approvedBy: approver, approvedAt };
+      });
+      return ticket;
+    },
+
+    pending() {
+      return [...sql.exec("SELECT user_code, instance, host, scopes, expires_at FROM auth_enrollments WHERE status = 'pending' AND expires_at > ?", new Date(Date.now()).toISOString())]
+        .map((row) => ({ userCode: row.user_code, instance: row.instance, host: row.host, requestedScopes: JSON.parse(row.scopes), expiresAt: row.expires_at }));
+    },
+
+    deny(userCode) {
+      return Boolean(queryOne(
+        "UPDATE auth_enrollments SET status = 'denied' WHERE user_code = ? AND status = 'pending' AND expires_at > ? RETURNING user_code",
+        String(userCode).trim().toUpperCase(), new Date(Date.now()).toISOString(),
+      ));
+    },
+
+    async pollEnrollment(enrollmentId) {
+      const read = () => {
+        const row = queryOne("SELECT instance, scopes, status, approved_by, expires_at FROM auth_enrollments WHERE enrollment_id = ?", enrollmentId);
+        if (!row) throw new StorageError(404, "not_found", "enrollment not found");
+        return Date.parse(row.expires_at) <= Date.now() ? { status: "expired" } : row;
+      };
+      const { status } = read();
+      if (status !== "approved") return { status };
+      const token = agentToken(enrollmentId);
+      // Read again after hashing: another poll or a revoke can run while this waits.
+      const tokenHash = await sha256Hex(token);
+      return storage.transactionSync(() => {
+        const { status, instance, scopes: stored, approved_by: approvedBy } = read();
+        if (status !== "approved") return { status };
+        const scopes = JSON.parse(stored);
+        saveGrant({ instance, scopes, approvedBy }, tokenHash, currentApproval(instance));
+        sql.exec("UPDATE auth_enrollments SET status = 'claimed' WHERE enrollment_id = ?", enrollmentId);
+        return { status, token, instance, scopes };
+      });
+    },
+
+    async issueGrant(body, approver) {
+      if (body?.remoteMcp) throw new StorageError(400, "bad_request", "Invalid agent token request");
+      const token = agentToken();
+      const tokenHash = await sha256Hex(token);
+      return storage.transactionSync(() => {
+        const { details, current } = reviewGrant(body, approver);
+        return { ...saveGrant(details, tokenHash, current), token };
+      });
+    },
+
+    /** Permits one collection. Any current grant keeps working until then. */
+    approveEnrollment(userCode, scopes, approver) {
+      return storage.transactionSync(() => {
+        const row = queryOne(
+          "SELECT enrollment_id, instance, scopes FROM auth_enrollments WHERE user_code = ? AND status = 'pending' AND expires_at > ?",
+          String(userCode).trim().toUpperCase(), new Date(Date.now()).toISOString(),
+        );
+        if (!row) throw new StorageError(404, "not_found", "pending user code not found or expired");
+        const details = reviewedGrant(row.instance, JSON.parse(row.scopes), scopes, approver);
+        if (!details) throw new StorageError(400, "bad_request", "Reserved identity or invalid requested scopes");
+        retireRequests(row.instance);
+        sql.exec(
+          "UPDATE auth_enrollments SET status = 'approved', scopes = ?, approved_by = ? WHERE enrollment_id = ?",
+          JSON.stringify(details.scopes), approver, row.enrollment_id,
+        );
+        return details;
+      });
+    },
+
+    /** Records an approved OAuth delivery in one step, outside the public device-code queue. */
+    approveOAuth(deliveryId, body, approver) {
+      const { userCode, expiresAt } = createTicket("", Date.now());
+      storage.transactionSync(() => {
+        const { details } = reviewGrant(body, approver);
+        retireRequests(details.instance);
+        sql.exec(
+          "INSERT INTO auth_enrollments (enrollment_id, user_code, instance, scopes, host, status, approved_by, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          deliveryId, userCode, details.instance, JSON.stringify(details.scopes), "", "approved", approver, expiresAt,
+        );
       });
     },
 
     revokeGrant(instance) {
-      if (!queryOne("SELECT instance FROM auth_grants WHERE instance = ?", instance)) return false;
-      sql.exec("DELETE FROM auth_grants WHERE instance = ?", instance);
-      return true;
+      const cancelled = retireRequests(instance);
+      return Boolean(queryOne("DELETE FROM auth_grants WHERE instance = ? RETURNING instance", instance)) || cancelled;
     },
 
     listAssetIndex: () => [...sql.exec("SELECT name, mime, size, created_at, accessed_at FROM asset_index ORDER BY accessed_at ASC")],

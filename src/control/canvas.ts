@@ -36,7 +36,7 @@ const requireCard = (board: BoardSummary, id: CardId): Effect.Effect<void, NotFo
 
 /** Adds, restyles, or removes the `from -> to` tree lineage edge; both cards must exist and keep the board a forest. */
 export const connectCards = Effect.fn(function* (req: typeof ConnectCardsRequest.Type, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   if (req.from === req.to) {
     return yield* new BadRequestError({
       message: "a card cannot connect to itself",
@@ -102,7 +102,7 @@ const nextPrimitives = (current: ReadonlyArray<AgentPrimitive>, req: typeof Canv
 
 /** Agent frames, shapes, arrows, and labels in cobalt. */
 export const drawCanvas = Effect.fn(function* (req: typeof CanvasDrawRequest.Type, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   const { agentPrimitives: primitives, seq } = yield* commitCanvas(
     (latest) => Effect.succeed({ agentPrimitives: nextPrimitives(latest.agentPrimitives, req, caller) }),
     "canvas draw",
@@ -195,9 +195,9 @@ const canvasReport = (before: Scene, edit: Pick<Scene, "canvasShapes" | "canvasF
   };
 };
 
-/** One atomic edit of the human canvas by any `write` caller. */
+/** One atomic edit of the human canvas by any `edit` caller. */
 export const mutateCanvas = Effect.fn(function* (req: MutateCanvasRequest, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   const { report, seq } = yield* commitCanvas(
     (latest) =>
       Effect.map(editCanvas(latest, req, caller), (edit) => ({ ...edit, report: canvasReport(latest, edit, req) })),

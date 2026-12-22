@@ -333,7 +333,7 @@ const requireEditor = (mark: MarkRecord, caller: Caller, action: string): Effect
 
 /** Merges a sticky-note edit onto the stored mark; omitted keys keep their current value. */
 export const updateMark = Effect.fn(function* (id: MarkId, req: MarkEdit, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   if (req.text !== undefined) yield* requireMarkText(req.text);
   const store = yield* BoardStore;
   const mark = yield* store.getMark(id);
@@ -379,7 +379,7 @@ export const ackMark = Effect.fn(function* (id: MarkId, req: AckRequest, caller:
 
 /** Humans resolve any mark; agents resolve only their own notes and ack human marks with `addressed`. */
 export const resolveMark = Effect.fn(function* (id: MarkId, caller: Caller) {
-  yield* requireScope(caller, "write");
+  yield* requireScope(caller, "edit");
   const store = yield* BoardStore;
   const mark = yield* store.getMark(id);
   if (mark === null) return null;

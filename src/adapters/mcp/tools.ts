@@ -1,3 +1,4 @@
+import { callerIdentity, hasScope } from "../auth/grant.ts";
 import { type JsonSchema, Predicate, Result, Schema } from "effect";
 import {
   AckMarkRequest,
@@ -134,6 +135,7 @@ interface MarkCropResult {
 }
 
 type StructuredResult =
+  | ReturnType<typeof callerIdentity>
   | DesignGuideDoc
   | CardWriteView
   | (BoardListView & { readonly boardId?: BoardId })
@@ -207,7 +209,7 @@ interface ToolSpec<A, R = A> {
   readonly title: string;
   readonly description: string;
   readonly hints: ToolHints;
-  readonly scope: Scope;
+  readonly scope: Scope | "write-or-edit";
   readonly input: Schema.Decoder<A>;
   /** Recovery advice appended to a `DeskError` of this code, overriding `DEFAULT_RECOVERY`. */
   readonly recover?: Partial<Record<ApiErrorCode, string>>;
@@ -240,7 +242,7 @@ export const isDeskError = (err: unknown): err is DeskError =>
 
 const DEFAULT_RECOVERY = {
   bad_request: "Fix the arguments named in issues[] and retry.",
-  unauthorized: "The bearer token is missing or revoked; enroll again with POST /auth/enroll.",
+  unauthorized: "The bearer token is missing or revoked; request access via /mcp/enroll.",
   forbidden: "This needs a scope you were not granted, or it is human-only. Ask the human.",
   not_found: "Call board_snapshot or list_marks to find valid ids.",
   conflict: "Call read_card for the current baseVersion, re-apply your change, and retry with a new idempotencyKey.",
@@ -256,8 +258,8 @@ const describeDeskError = (err: DeskError, recover: Partial<Record<ApiErrorCode,
   return `${code}: ${message}. ${advice}${extra}`;
 };
 
-const requireScope = (name: string, scope: Scope, caller: Caller): void => {
-  if (caller.scopes.has(scope)) return;
+const requireScope = (name: string, scope: ToolSpec<unknown>["scope"], caller: Caller): void => {
+  if (hasScope(caller.scopes, scope)) return;
   throw new ToolError(
     `${name} needs the '${scope}' scope, which ${caller.instance} was not granted. Ask the human to approve a grant that includes '${scope}'.`,
   );
@@ -414,7 +416,7 @@ const writeCardTool = defineBoardTool({
   description:
     "Write the full body or replace one exact passage. Use baseVersion=null to create, or the baseVersion from read_card to revise in place. Use a fresh idempotencyKey for each change and reuse it for identical retries. Omit frame for automatic placement on create. Give a child one edge from its parent. Returns metadata and userFeedback[].",
   hints: LOCAL_UPDATE,
-  scope: "write",
+  scope: "write-or-edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     id: CardIdArg,
@@ -464,7 +466,7 @@ const placeCardTool = defineBoardTool({
   description:
     "Move or resize a card, change its stacking order, or replace its lineage edges, without touching content. Omitted fields keep their current values. Returns the card write view plus userFeedback[].",
   hints: LOCAL_UPDATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     id: CardIdArg,
@@ -511,7 +513,7 @@ const revertCardTool = defineBoardTool({
   description:
     "Restore a card to the content of an earlier revision as a new commit. Returns the card write view plus userFeedback[].",
   hints: LOCAL_UPDATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     cardId: CardIdArg,
@@ -873,7 +875,7 @@ const updateNoteTool = defineBoardTool({
   description:
     "Edit the text, tone or position of a sticky note created by your agent identity. Omitted fields stay unchanged.",
   hints: LOCAL_UPDATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     id: MarkIdArg,
@@ -894,7 +896,7 @@ const resolveNoteTool = defineBoardTool({
   description:
     "Close one of your own agent sticky notes. For a human mark, call ack_mark with status='addressed' and let the human resolve it.",
   hints: LOCAL_UPDATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({ boardId: OptionalBoardId, id: MarkIdArg }),
   recover: NOTE_RECOVERY,
   run: async ({ id }, h, caller) => jsonResult(requireFound(await h.resolveMark(id, caller), markNotFound(id))),
@@ -915,7 +917,7 @@ const addCalloutTool = defineBoardTool({
   description:
     "Point at a card, shape, frame, or DOM section with a cobalt label and a sketchy arrow bound from the label to the target. The server places the label on the chosen side (or the first clear side) without overlapping cards, shapes, or notes, and the arrow stays glued as things move. Returns the canvas plus the annotation's part ids.",
   hints: LOCAL_CREATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     id: AnnotationIdArg,
@@ -934,7 +936,7 @@ const addHighlightTool = defineBoardTool({
   description:
     "Draw a padded cobalt box or ellipse (with an optional title) or a titled grouping frame around cards, shapes, and frames, sized from their current bounds. A single DOM section takes no title. Use add_callout alone for a caption and outline. Returns the canvas plus the annotation's part ids.",
   hints: LOCAL_CREATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     id: AnnotationIdArg,
@@ -991,7 +993,7 @@ const connectCardsTool = defineBoardTool({
   description:
     "Draw (connect) or remove (disconnect) a tree lineage edge from parent card to child card. Lineage edges must form a forest (at most one parent per card, no cycles or backlinks; violations return 400). Connecting an existing edge restyles it with any style, routing, color, or bend you pass. Returns every edge after the change plus userFeedback[].",
   hints: LOCAL_UPDATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     from: CardIdArg.annotate({ description: "Card the edge starts at." }),
@@ -1023,7 +1025,7 @@ const canvasDrawTool = defineBoardTool({
   description:
     "Place agent frames, shapes, arrows, and labels on the board in world units, drawn in cobalt so the human can tell them from their own red pen. action 'add' upserts primitives by id; 'clear' removes the given ids, or every agent primitive when ids is omitted. Returns all primitives plus userFeedback[].",
   hints: LOCAL_UPDATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     action: CanvasDrawRequest.fields.action.annotate({ description: "Add or clear primitives.", default: "add" }),
@@ -1068,7 +1070,7 @@ const mutateCanvasTool = defineBoardTool({
   description:
     "Edit canvas shapes, arrows, text and frames in one commit. Frames apply first. Bind arrow endpoints to card, shape or frame ports. Use read_annotations for existing IDs. Returns ink, frames and userFeedback[].",
   hints: LOCAL_CREATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     changesOnly: MutateCanvasRequest.fields.changesOnly.annotate({
@@ -1146,6 +1148,16 @@ const uploadAssetTool = defineTool({
   },
 });
 
+const getIdentityTool = defineTool({
+  name: "get_identity",
+  title: "Get identity",
+  description: "Check this connection’s authenticated Draugh instance, caller kind and granted scopes before acting.",
+  hints: READ_ONLY,
+  scope: "read",
+  input: NoArgs,
+  run: async (_args, _h, caller) => jsonResult(callerIdentity(caller)),
+});
+
 const listProjectsTool = defineTool({
   name: "list_projects",
   title: "List projects",
@@ -1193,7 +1205,7 @@ const settleBoardTool = defineBoardTool({
   description:
     "Move the specified board to Settled and remove its cards from board_feed. Pass settled=false to reopen it. The board and its contents remain available.",
   hints: LOCAL_UPDATE,
-  scope: "write",
+  scope: "edit",
   input: Schema.Struct({
     boardId: BoardIdArg,
     settled: Schema.optionalKey(Schema.Boolean).annotate({
@@ -1284,7 +1296,7 @@ const syncTraceTool = defineBoardTool({
   description:
     "Append steps to this board's Timeline. Provide a stable source to replace earlier steps from that source on each sync. Only the newest 2,000 steps are retained.",
   hints: LOCAL_CREATE,
-  scope: "write",
+  scope: "write-or-edit",
   input: Schema.Struct({
     boardId: OptionalBoardId,
     steps: SyncTraceRequest.fields.steps.annotate({
@@ -1379,6 +1391,7 @@ export const TOOLS: ReadonlyArray<McpTool> = [
   canvasDrawTool,
   focusViewportTool,
   uploadAssetTool,
+  getIdentityTool,
   listProjectsTool,
   createProjectTool,
   createBoardTool,

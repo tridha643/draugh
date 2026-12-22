@@ -18,10 +18,10 @@ import {
   ConnectCardsRequest,
   CreateMarkRequest,
   DEFAULT_DRAUGH_ORIGIN,
-  EnrollRequest,
   FocusViewportRequest,
   ForkCardRequest,
   IngestXRequest,
+  IssueGrantRequest,
   LLMS_TXT_CONTENT,
   ListMarksQuery,
   MutateCanvasRequest,
@@ -98,6 +98,9 @@ import {
   toApiErrorEnvelope,
   type DeskError,
 } from "../../ports/errors.ts";
+import { REMOTE_SCOPES, callerIdentity, hasScope } from "../auth/grant.ts";
+import { oauthChallenge, oauthPaths, publicOAuth, reviewOAuth, type OAuthConfig } from "../auth/oauth.ts";
+import { enrollmentRpc } from "../mcp/enrollment.ts";
 import { handleMcpLineJson, withMcpBoard } from "../mcp/server.ts";
 import { withCardDiagnostics } from "./rich-card.ts";
 import { isDeskError } from "../mcp/tools.ts";
@@ -113,6 +116,7 @@ import {
   validatedHost,
   withBasePath,
 } from "./access.ts";
+import { viaServe } from "./serve-socket.ts";
 import { permalinkCsp, permalinkHtml } from "./permalink.ts";
 import { DEFAULT_RENDER_TOKEN_TTL_MS, type RenderTokenScope } from "./render-token.ts";
 import { kitSummaries } from "./surface-kit.ts";
@@ -163,6 +167,9 @@ export interface DeskHttpServerOptions {
   readonly trustProxy?: boolean;
   /** Read the human from exe.dev's `X-ExeDev-Email` instead of Tailscale Serve's `Tailscale-User-Login`. */
   readonly exeDev?: boolean;
+  readonly proxyLogin?: boolean;
+  readonly mcpUrl?: string | undefined;
+  readonly oauth?: OAuthConfig | undefined;
   /** Also answers `/s/:id` on this origin, for proxies like exe.dev that sign visitors in separately on each port. */
   readonly sandbox?: Server;
   /** Extra origins explicitly allowed for cross-origin WebSockets, event streams, and cookie/WhoIs writes. */
@@ -177,13 +184,13 @@ export interface DeskHttpServerOptions {
 
 export interface DeskHttpServer {
   readonly server: Server;
+  readonly remoteMcp: Server | undefined;
   /** Open SSE streams plus enrollment long-polls, capped at `MAX_HOLD_CONNECTIONS`. */
   readonly getHeldConnections: () => number;
 }
 
 const HOLD_RETRY_AFTER_SECONDS = 5;
 const DEFAULT_HEARTBEAT_MS = 15_000;
-const MAX_ENROLL_WAIT_SECONDS = 60;
 const MAX_MARK_WAIT_SECONDS = 60;
 
 interface HoldGate {
@@ -440,14 +447,17 @@ const errorHeaders = (err: DeskError): Headers | undefined => {
   }
 };
 
-const sendFailure = (res: ServerResponse, err: unknown, noStore: boolean): void => {
+const sendFailure = (res: ServerResponse, err: unknown, noStore: boolean, resource?: string): void => {
   if (res.headersSent) {
     res.destroy();
     return;
   }
   const deskError = isDeskError(err) ? err : new InternalError({ message: "unhandled route error", cause: err });
   const envelope = toApiErrorEnvelope(deskError);
-  const extra = errorHeaders(deskError);
+  const extra =
+    resource && deskError._tag === "UnauthorizedError"
+      ? { "WWW-Authenticate": oauthChallenge(resource) }
+      : errorHeaders(deskError);
   const headers = noStore ? { ...NO_STORE_HEADERS, ...extra } : extra;
   sendJson(res, httpStatusForError(envelope.error.code), envelope, headers);
 };
@@ -616,6 +626,7 @@ const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 const isAllowedOrigin = (req: IncomingMessage, origin: string, extraOrigins: ReadonlyArray<string> = []): boolean => {
   const parsed = URL.parse(origin);
   if (parsed === null || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+  if (viaServe(req.socket)) return parsed.origin === `https://${validatedHost(req.headers["x-forwarded-host"])}`;
   if (parsed.host.toLowerCase() === headerValue(req, "host")?.toLowerCase()) return true;
   return extraOrigins.includes(parsed.origin);
 };
@@ -641,8 +652,8 @@ const rejectCrossSite = (req: IncomingMessage, extraOrigins?: ReadonlyArray<stri
 /** What caller resolution reads: the request and the server options. */
 type CallerCtx = Pick<RequestCtx, "req" | "opts">;
 
-const bearerCaller = async (ctx: CallerCtx, token: string): Promise<Caller> => {
-  const agent = await ctx.opts.auth.verifyBearer(token);
+const bearerCaller = async (ctx: CallerCtx, token: string, oauthMcp = false): Promise<Caller> => {
+  const agent = await ctx.opts.auth.verifyBearer(token, oauthMcp);
   if (agent === null) throw new UnauthorizedError({ message: "invalid or revoked bearer token; enroll again" });
   return agent;
 };
@@ -650,13 +661,14 @@ const bearerCaller = async (ctx: CallerCtx, token: string): Promise<Caller> => {
 /** WhoIs and the `draugh_key` cookie both ride along on any browser request, so both get the cross-site check. */
 const ambientCaller = async (ctx: CallerCtx): Promise<Caller | null> => {
   const { headers, socket } = ctx.req;
-  const login = headers[ctx.opts.exeDev ? "x-exedev-email" : "tailscale-user-login"];
+  const serve = viaServe(socket);
+  const login = headers[ctx.opts.exeDev && !serve ? "x-exedev-email" : "tailscale-user-login"];
   const forwarded = Object.keys(headers).some(
     (key) => key.startsWith("tailscale-") || key.startsWith("x-forwarded-") || key === "forwarded",
   );
   const identity = Predicate.isString(login) ? login : forwarded ? null : undefined;
-  const human = await ctx.opts.auth.whois(socket.remoteAddress ?? "", identity);
-  const cookie = human === null ? cookieToken(ctx.req) : null;
+  const human = await ctx.opts.auth.whois(socket.remoteAddress ?? "", identity, serve);
+  const cookie = human === null ? cookieToken(headers.cookie) : null;
   const caller = cookie === null ? human : await ctx.opts.auth.verifyBearer(cookie);
   if (caller !== null) rejectCrossSite(ctx.req, ctx.opts.allowedOrigins);
   return caller;
@@ -674,16 +686,17 @@ const authenticate = async (ctx: CallerCtx, method: string, template: string): P
   const ambient = await ambientCaller(ctx);
   if (ambient !== null) return ambient;
   if (isPublicReadable(ctx.opts.publicRead ?? "off", method, template)) return PUBLIC_READER;
-  throw new UnauthorizedError({ message: "missing bearer token; enroll with POST /auth/enroll" });
+  throw new UnauthorizedError({ message: "missing bearer token; request access via /mcp/enroll" });
 };
 
 const authorize = (auth: AuthedRoute["auth"], caller: Caller): void => {
+  if (auth === "authenticated") return;
   if (auth === "human") {
     if (caller.kind !== "human")
       throw new ForbiddenError({ message: "human-only action; agent tokens cannot do this" });
     return;
   }
-  if (!caller.scopes.has(auth)) throw new ForbiddenError({ message: `this token lacks the '${auth}' scope` });
+  if (!hasScope(caller.scopes, auth)) throw new ForbiddenError({ message: `this token lacks the '${auth}' scope` });
 };
 
 // ── route handlers ──────────────────────────────────────────────────────────
@@ -712,24 +725,31 @@ const guide = async ({ req, res, handlers, opts }: RequestCtx): Promise<void> =>
   sendBody(res, 200, MARKDOWN_CONTENT_TYPE, withOrigin(markdown, requestOrigin(req, opts.trustProxy)));
 };
 
-/** Long-poll holds a slot until the poll settles or the client disconnects, aborting the waiter on disconnect. */
-const pollEnrollment = async (ctx: RequestCtx): Promise<void> => {
-  const enrollmentId = decodeParam(ctx.params["id"]);
-  const waitParam = ctx.url.rawQuery === "" ? null : ctx.url.searchParams().get("wait");
-  const waitSeconds = Math.min(nonNegativeInt(waitParam), MAX_ENROLL_WAIT_SECONDS);
-  const release = waitSeconds > 0 ? ctx.gate.acquire() : () => undefined;
-  const abandoned = new AbortController();
-  ctx.res.once("close", () => abandoned.abort());
-  try {
-    sendJson(
-      ctx.res,
-      200,
-      await ctx.opts.auth.pollEnrollment(enrollmentId, waitSeconds, abandoned.signal),
-      NO_STORE_HEADERS,
-    );
-  } finally {
-    release();
-  }
+/** Collecting an approval replaces the identity's previous token, so its open connections end here. */
+const collectGrant = async (ctx: BaseCtx, ...args: Parameters<AuthHandlers["pollEnrollment"]>) => {
+  const reply = await ctx.opts.auth.pollEnrollment(...args);
+  if (reply.status === "approved") ctx.agents.close(reply.instance);
+  return reply;
+};
+
+const mcpEnrollment = async (ctx: RequestCtx): Promise<void> => {
+  rejectCrossSite(ctx.req, ctx.opts.allowedOrigins);
+  const reply = await enrollmentRpc(await readJsonRecord(ctx.req), {
+    enroll: ctx.opts.auth.enroll,
+    pollEnrollment: async (id, wait = 0) => {
+      const release = wait > 0 ? ctx.gate.acquire() : () => undefined;
+      const abandoned = new AbortController();
+      ctx.res.once("close", () => abandoned.abort());
+      try {
+        return await collectGrant(ctx, id, wait, abandoned.signal);
+      } finally {
+        release();
+      }
+    },
+  });
+  if (reply !== null) return sendJson(ctx.res, 200, reply, NO_STORE_HEADERS);
+  ctx.res.writeHead(202, DEFAULT_SECURITY_HEADERS);
+  ctx.res.end();
 };
 
 /** `?board=<id>` for every board but `main`, so existing URLs stay unchanged. */
@@ -1128,6 +1148,13 @@ const deleteWebhook = async (ctx: AuthedCtx): Promise<void> => {
   sendJson(ctx.res, 200, out);
 };
 
+const loginProvider = ({ req, opts, caller }: AuthedCtx): string => {
+  if (caller.kind === "agent") return "token";
+  if (viaServe(req.socket)) return "tailscale";
+  if (opts.exeDev) return "exe.dev";
+  return caller.instance === "local@loopback" ? "local" : "tailscale";
+};
+
 const grants = async (ctx: AuthedCtx): Promise<void> =>
   sendJson(ctx.res, 200, { grants: await ctx.opts.auth.listGrants(ctx.caller) }, NO_STORE_HEADERS);
 
@@ -1338,9 +1365,13 @@ const rejectSocket = (socket: Duplex, err: unknown): void => {
 
 // ── MCP, assets, static UI ──────────────────────────────────────────────────
 
-const mcp = async (ctx: AuthedCtx): Promise<void> => {
+const mcp = async (ctx: Pick<AuthedCtx, "req" | "res" | "opts" | "gate" | "boardId" | "caller">): Promise<void> => {
   const abandoned = new AbortController();
   ctx.res.once("close", () => abandoned.abort());
+  if (ctx.caller.apiOnly) throw new ForbiddenError({ message: "This token is for the HTTP API only" });
+  // exe.dev has its own MCP sign-in. It adds the owner's email, so an agent using it would act as the owner.
+  if (ctx.opts.exeDev && ctx.caller.kind === "human")
+    throw new ForbiddenError({ message: "An exe.dev sign-in acts as you. Connect agents with a Draugh token." });
   const handle = (line: string) =>
     handleMcpLineJson(line, ctx.opts.workspace, ctx.caller, {
       acquireHold: ctx.gate.acquire,
@@ -1353,8 +1384,87 @@ const mcp = async (ctx: AuthedCtx): Promise<void> => {
   ctx.res.end();
 };
 
-const mcpNoStream = async ({ res }: RequestCtx): Promise<void> =>
+const mcpNoStream = async ({ res }: Pick<RequestCtx, "res">): Promise<void> =>
   sendJsonRaw(res, 405, MCP_NO_STREAM_BUF, { Allow: "POST" });
+
+const remoteCaller = async (ctx: CallerCtx, token: string) => {
+  const caller = await bearerCaller(ctx, token, ctx.req.url === "/mcp");
+  if (caller.kind !== "agent" || !caller.remoteMcp)
+    throw new ForbiddenError({ message: "This grant does not allow remote access" });
+  authorize("read", caller);
+  if ([...caller.scopes].some((s) => !REMOTE_SCOPES.has(s)))
+    throw new ForbiddenError({ message: "Only read, write and edit scopes are accepted here" });
+  return caller;
+};
+
+/** The remote listener never serves the UI or authenticates a cookie, proxy header or URL key. */
+const REMOTE_API = new Set([
+  "GET /auth/me",
+  "GET /v1/board",
+  "GET /v1/workspace",
+  "GET /v1/marks",
+  "GET /v1/cards/:id",
+  "PUT /v1/cards/:id",
+  "POST /v1/marks/:id/reply",
+]);
+
+const remoteApi = async (ctx: BaseCtx, token: string): Promise<void> => {
+  const query = ctx.url.searchParams();
+  if (query.has("key") || query.has("png")) throw new NotFoundError({ message: "route not found" });
+  const method = ctx.req.method ?? "GET";
+  const found = matchRoute(method, ctx.url.pathname);
+  if (!found || found.route.auth === "tailnet" || !REMOTE_API.has(method + " " + found.route.template))
+    throw new NotFoundError({ message: "route not found" });
+  const caller = await remoteCaller(ctx, token);
+  ctx.agents.add(caller.instance, ctx.res);
+  authorize(found.route.auth, caller);
+  const scope = await boardScope(ctx);
+  if (found.route.template === "/v1/board")
+    return sendJson(ctx.res, 200, await scope.handlers.snapshot({}, caller), NO_STORE_HEADERS);
+  return found.route.run({ ...ctx, ...scope, caller, params: found.params });
+};
+
+const sendOAuth = async (res: ServerResponse, reply: Response) => {
+  sendBody(res, reply.status, JSON_CONTENT_TYPE, await reply.text(), {
+    ...NO_STORE_HEADERS,
+    ...Object.fromEntries(reply.headers),
+    "Referrer-Policy": "no-referrer",
+  });
+};
+
+const oauthEndpoint = async (ctx: BaseCtx) => {
+  const config = ctx.opts.oauth;
+  if (!config) return false;
+  const { req, res } = ctx;
+  const url = new URL(req.url ?? "/", config.resource);
+  if (!oauthPaths.has(url.pathname) || url.origin !== new URL(config.resource).origin) return false;
+  const body = req.method === "POST" ? (await readBytes(req, 16384)).toString("utf8") : "";
+  const reply = await publicOAuth(
+    config,
+    { pollEnrollment: (id) => collectGrant(ctx, id) },
+    req.method ?? "GET",
+    url,
+    mimeEssence(headerValue(req, "content-type") ?? ""),
+    body,
+  );
+  await sendOAuth(res, reply);
+  return true;
+};
+
+const remoteAgent = async (ctx: BaseCtx): Promise<void> => {
+  const { req, res } = ctx;
+  const origin = headerValue(req, "origin");
+  if (origin !== null && origin + "/mcp" !== ctx.opts.mcpUrl)
+    throw new ForbiddenError({ message: "Unexpected agent origin" });
+  if (await oauthEndpoint(ctx)) return;
+  const token = bearerToken(req) ?? "";
+  if (req.url?.startsWith("/agent/")) return remoteApi(ctx, token);
+  if (req.url !== "/mcp") throw new NotFoundError({ message: "route not found" });
+  if (req.method !== "POST") return mcpNoStream(ctx);
+  const caller = await remoteCaller(ctx, token);
+  ctx.agents.add(caller.instance, res);
+  return mcp({ ...ctx, caller, boardId: DEFAULT_BOARD_ID });
+};
 
 const MIME_BY_EXT = new Map([
   [".png", "image/png"],
@@ -1405,9 +1515,10 @@ const putStaticCache = (
 
 /** `index.html` learns its public prefix, and that cards share its origin when `sandbox` is mounted there. */
 const indexRewriter =
-  (basePath: string, sharedOrigin: boolean) =>
+  (basePath: string, sharedOrigin: boolean, login: boolean) =>
   (html: string): string => {
-    const based = basePath === "" ? html : withBasePath(html, basePath);
+    const page = login ? html.replace("</head>", '<meta name="draugh-login" content="required"></head>') : html;
+    const based = basePath === "" ? page : withBasePath(page, basePath);
     return sharedOrigin
       ? based.replace("</head>", "<script>window.__DRAUGH_SANDBOX_ORIGIN__=location.origin;</script></head>")
       : based;
@@ -1598,7 +1709,8 @@ const uploadAsset = async (ctx: AuthedCtx): Promise<void> =>
 
 const serveStatic = async (ctx: RequestCtx, method: string): Promise<void> => {
   const root = ctx.caches.webDistRoot;
-  const name = ctx.url.pathname === "/" ? "index.html" : ctx.url.pathname.slice(1);
+  const { pathname } = ctx.url;
+  const name = /^\/(?:(?:login|approve)\/?)?$/.test(pathname) ? "index.html" : pathname.slice(1);
   const entry =
     root === null || method !== "GET"
       ? null
@@ -1625,12 +1737,38 @@ const OPEN_HANDLERS = {
   "GET /setup": agentDoc(MARKDOWN_CONTENT_TYPE, AGENT_SETUP_MARKDOWN),
   "GET /guide": guide,
   "GET /mcp": mcpNoStream,
-  "POST /auth/enroll": jsonRoute(201, EnrollRequest, (req, ctx) => ctx.opts.auth.enroll(req), NO_STORE_HEADERS),
-  "GET /auth/enroll/:id": pollEnrollment,
+  "POST /mcp/enroll": mcpEnrollment,
 } satisfies Record<OpenRoute["key"], (ctx: RequestCtx) => Promise<void>>;
 
 const AUTHED_HANDLERS = {
   "POST /mcp": mcp,
+  "GET /auth/me": async (ctx) =>
+    sendJson(
+      ctx.res,
+      200,
+      {
+        ...callerIdentity(ctx.caller),
+        provider: loginProvider(ctx),
+        mcpUrl: ctx.caller.kind === "human" ? ctx.opts.mcpUrl : undefined,
+        ...(ctx.opts.oauth && ctx.caller.kind === "human" && { oauth: true }),
+      },
+      NO_STORE_HEADERS,
+    ),
+  "GET /auth/pending": async (ctx) =>
+    sendJson(ctx.res, 200, { pending: await ctx.opts.auth.pending() }, NO_STORE_HEADERS),
+  "POST /auth/deny": jsonRoute(
+    200,
+    Schema.Struct({ userCode: Schema.String }),
+    async (req, ctx) => ({ denied: await ctx.opts.auth.deny(req.userCode) }),
+    NO_STORE_HEADERS,
+  ),
+  "POST /auth/oauth": async (ctx) => {
+    if (!ctx.opts.oauth) throw new NotFoundError({ message: "OAuth disabled" });
+    if (mimeEssence(headerValue(ctx.req, "content-type") ?? "") !== "application/json")
+      throw new ForbiddenError({ message: "Expected JSON" });
+    const response = await reviewOAuth(ctx.opts.oauth, ctx.opts.auth, ctx.caller, await readJsonRecord(ctx.req));
+    await sendOAuth(ctx.res, response);
+  },
   "POST /auth/approve": jsonRoute(
     200,
     ApproveRequest,
@@ -1638,6 +1776,17 @@ const AUTHED_HANDLERS = {
     NO_STORE_HEADERS,
   ),
   "POST /auth/revoke": jsonRoute(200, RevokeRequest, revokeAgent, NO_STORE_HEADERS),
+  "POST /auth/grants": jsonRoute(
+    201,
+    IssueGrantRequest,
+    async (req, ctx) => {
+      if (req.remoteMcp && !ctx.opts.mcpUrl) throw new ForbiddenError({ message: "Remote MCP is disabled" });
+      const issued = await ctx.opts.auth.issue(req, ctx.caller.instance);
+      ctx.agents.close(issued.instance);
+      return issued;
+    },
+    NO_STORE_HEADERS,
+  ),
   "GET /auth/grants": grants,
   "GET /v1/openapi.json": async ({ res }) => sendJsonRaw(res, 200, OPENAPI_JSON_BUF),
   "GET /v1/kits": async ({ res }) => sendJsonRaw(res, 200, KITS_JSON_BUF),
@@ -1764,7 +1913,7 @@ const boardScope = async (
 };
 
 const rejectForeignClient = ({ opts, req }: CallerCtx): void => {
-  if (opts.tailnetOnly && !isTailnetOrLoopbackIp(String(req.socket.remoteAddress))) {
+  if (opts.tailnetOnly && !viaServe(req.socket) && !isTailnetOrLoopbackIp(String(req.socket.remoteAddress))) {
     throw new UnauthorizedError({ message: "Draugh accepts only tailnet and loopback clients" });
   }
 };
@@ -1875,7 +2024,7 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
     staticFiles: new Map(),
     webDistRoot: opts.webDistDir === undefined ? null : resolve(opts.webDistDir),
     basePath,
-    rewriteIndex: indexRewriter(basePath, opts.sandbox !== undefined),
+    rewriteIndex: indexRewriter(basePath, opts.sandbox !== undefined, Boolean(opts.proxyLogin)),
   };
   const server = createServer((req, res) => {
     const url = routedUrl(req, basePath);
@@ -1883,7 +2032,7 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
       opts.sandbox.emit("request", req, res);
       return;
     }
-    const noStore = url.pathname.startsWith("/auth/");
+    const noStore = url.pathname.startsWith("/auth/") || url.pathname === "/mcp/enroll";
     dispatch({ req, res, url, opts, gate, agents, caches }).catch((err: unknown) => sendFailure(res, err, noStore));
   });
   const track = trackLiveSockets(server);
@@ -1893,5 +2042,13 @@ export const createDeskHttpServer = (opts: DeskHttpServerOptions): DeskHttpServe
       rejectSocket(socket, err),
     );
   });
-  return { server, getHeldConnections: gate.count };
+  const endpoint = opts.mcpUrl
+    ? createServer((req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        remoteAgent({ req, res, opts, gate, agents, caches, url: routedUrl(req, "/agent") }).catch((err: unknown) =>
+          sendFailure(res, err, true, req.url === "/mcp" ? opts.oauth?.resource : undefined),
+        );
+      })
+    : undefined;
+  return { server, remoteMcp: endpoint, getHeldConnections: gate.count };
 };

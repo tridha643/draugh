@@ -1,12 +1,16 @@
+import { REMOTE_SCOPES, callerIdentity, hasScope } from "../../src/adapters/auth/grant.ts";
 // Runtime-neutral HTTP request router for the Cloudflare Durable Object workspace.
 
+import { oauthChallenge, oauthPaths, publicOAuth, reviewOAuth } from "../../src/adapters/auth/oauth.ts";
+import { enrollmentRpc } from "../../src/adapters/mcp/enrollment.ts";
+import { extractRequestToken } from "./worker-core.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { DEFAULT_BOARD_ID, StorageError, requireHuman } from "./board-storage.mjs";
 import { CF_DESIGN_GUIDE, handleMcpPayload } from "./mcp.mjs";
 import { decodeBase64 } from "./r2-assets.mjs";
 import { createRenderTokenCodec, renderCardPermalink, renderSandboxHtml, sandboxCsp } from "./sandbox.mjs";
 
-const ALL_SCOPES = new Set(["read", "write", "admin", "webhooks"]);
+const ALL_SCOPES = new Set([...REMOTE_SCOPES, "admin", "webhooks"]);
 const PUBLIC_READER = { kind: "agent", instance: "public@viewer", scopes: new Set(["read"]) };
 const NO_STORE = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow", "referrer-policy": "no-referrer" };
 
@@ -16,20 +20,16 @@ const json = (status, body, extra = {}) =>
 const text = (status, body, contentType = "text/plain; charset=utf-8", extra = {}) =>
   new Response(body, { status, headers: { "content-type": contentType, ...extra } });
 
+function privateResponse(response) {
+  for (const [key, value] of Object.entries(NO_STORE)) response.headers.set(key, value);
+  return response;
+}
+
 function errorResponse(error) {
   if (error instanceof StorageError) {
     return json(error.status, { error: { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) } }, NO_STORE);
   }
   return json(500, { error: { code: "internal", message: error instanceof Error ? error.message : String(error) } }, NO_STORE);
-}
-
-function parseCookie(header, name) {
-  if (!header) return null;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq !== -1 && part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim());
-  }
-  return null;
 }
 
 function safeEqualString(a, b) {
@@ -39,18 +39,25 @@ function safeEqualString(a, b) {
   return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
-function extractToken(request) {
-  const auth = request.headers.get("authorization");
-  if (auth && /^bearer\s+/i.test(auth)) return auth.replace(/^bearer\s+/i, "").trim() || null;
-  return parseCookie(request.headers.get("cookie"), "draugh_key");
-}
-
 function requireScope(caller, scope) {
-  if (!caller?.scopes?.has(scope)) throw new StorageError(403, "forbidden", `missing required scope: ${scope}`);
+  if (!hasScope(caller.scopes, scope)) throw new StorageError(403, "forbidden", `missing required scope: ${scope}`);
 }
 
-async function readJson(request) {
-  const raw = await request.text();
+/** Anyone can call the enrollment and OAuth routes, so stop reading before a large body costs memory. */
+async function readPublicText(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.length;
+    if (size > 16384) throw new StorageError(413, "bad_request", "Request too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const readJson = async (request) => parseJson(await request.text());
+
+function parseJson(raw) {
   if (!raw.trim()) return {};
   try {
     return JSON.parse(raw);
@@ -150,13 +157,32 @@ const EXACT_ROUTES = {
   "GET /setup": (c) => (requireScope(c.caller, "read"), text(200, `## Draugh (Cloudflare)\n\n\`\`\`sh\nexport DRAUGH_URL=${c.origin}\n\`\`\`\n`, "text/markdown; charset=utf-8")),
   "GET /mcp": () => json(405, { error: { code: "bad_request", message: "Draugh MCP is stateless; use POST /mcp" } }),
   "POST /mcp": async (c) => {
+    if (c.caller.apiOnly) throw new StorageError(403, "forbidden", "This token is for the HTTP API only");
     const reply = await handleMcpPayload(await readJson(c.request), c);
     return reply === null ? new Response(null, { status: 202 }) : json(200, reply, NO_STORE);
+  },
+  "POST /auth/oauth": async (c) => {
+    requireHuman(c.caller);
+    if (!c.oauth) throw new StorageError(404, "not_found", "OAuth disabled");
+    const origin = c.request.headers.get("origin");
+    if ((origin && origin !== c.origin) || c.request.headers.get("content-type")?.split(";")[0] !== "application/json")
+      throw new StorageError(403, "forbidden", "Expected same-origin JSON");
+    const result = await reviewOAuth(c.oauth, c.enrollment, c.caller, await readJson(c.request));
+    return privateResponse(result);
+  },
+  "GET /auth/me": ({ caller, oauth }) => json(200, {
+    ...(oauth && caller.kind === "human" && {oauth:true}),
+    ...callerIdentity(caller), provider: caller.kind === "human" ? "cloudflare" : "token",
+  }, NO_STORE),
+  "GET /auth/pending": (c) => (requireHuman(c.caller), json(200, { pending: c.store.pending() }, NO_STORE)),
+  "POST /auth/deny": async (c) => {
+    requireHuman(c.caller);
+    return json(200, { denied: c.store.deny((await readJson(c.request)).userCode) }, NO_STORE);
   },
   "POST /auth/approve": async (c) => {
     requireHuman(c.caller);
     const body = await readJson(c.request);
-    return json(200, await c.store.approveEnrollment(body.userCode ?? body.code, body.scopes, c.caller.instance), NO_STORE);
+    return json(200, c.store.approveEnrollment(body.userCode, body.scopes, c.caller.instance), NO_STORE);
   },
   "POST /auth/revoke": async (c) => {
     requireHuman(c.caller);
@@ -164,6 +190,12 @@ const EXACT_ROUTES = {
     const revoked = c.store.revokeGrant(instance);
     c.closeSockets(instance);
     return json(200, { revoked }, NO_STORE);
+  },
+  "POST /auth/grants": async (c) => {
+    requireHuman(c.caller);
+    const grant = await c.store.issueGrant(await readJson(c.request), c.caller.instance);
+    c.closeSockets(grant.instance);
+    return json(201, grant, NO_STORE);
   },
   "GET /auth/grants": (c) => (requireHuman(c.caller), json(200, { grants: c.store.listGrants() }, NO_STORE)),
   "GET /v1/workspace": (c) => (requireScope(c.caller, "read"), json(200, c.store.workspaceView(), NO_STORE)),
@@ -193,10 +225,10 @@ const EXACT_ROUTES = {
     return json(200, { sha: res.state.head, seq: res.state.seq });
   },
   "PUT /v1/board/canvas": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.setHumanCanvas(c.boardId, await readJson(c.request), c.caller)).value)),
-  "PATCH /v1/board/canvas": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.mutateCanvas(c.boardId, await readJson(c.request), c.caller)).value)),
-  "POST /v1/canvas/primitives": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.setAgentPrimitives(c.boardId, await readJson(c.request), c.caller)).value)),
-  "POST /v1/edges": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.setEdge(c.boardId, await readJson(c.request), true, c.caller)).value)),
-  "DELETE /v1/edges": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.setEdge(c.boardId, await readJson(c.request), false, c.caller)).value)),
+  "PATCH /v1/board/canvas": async (c) => (requireScope(c.caller, "edit"), json(200, emit(c, c.store.mutateCanvas(c.boardId, await readJson(c.request), c.caller)).value)),
+  "POST /v1/canvas/primitives": async (c) => (requireScope(c.caller, "edit"), json(200, emit(c, c.store.setAgentPrimitives(c.boardId, await readJson(c.request), c.caller)).value)),
+  "POST /v1/edges": async (c) => (requireScope(c.caller, "edit"), json(200, emit(c, c.store.setEdge(c.boardId, await readJson(c.request), true, c.caller)).value)),
+  "DELETE /v1/edges": async (c) => (requireScope(c.caller, "edit"), json(200, emit(c, c.store.setEdge(c.boardId, await readJson(c.request), false, c.caller)).value)),
   "POST /v1/viewport/focus": async (c) => {
     requireScope(c.caller, "write");
     const body = await readJson(c.request);
@@ -206,14 +238,18 @@ const EXACT_ROUTES = {
   },
   "GET /v1/trace": (c) => (requireScope(c.caller, "read"), json(200, c.store.readTrace(c.boardId, c.url.searchParams.get("limit")), NO_STORE)),
   "POST /v1/trace": async (c) => {
-    requireScope(c.caller, "write");
-    const res = c.store.syncTrace(c.boardId, await readJson(c.request));
+    requireScope(c.caller, "write-or-edit");
+    const res = c.store.syncTrace(c.boardId, await readJson(c.request), c.caller);
     c.broadcast(c.boardId, { seq: 0, type: "trace.updated", at: new Date().toISOString(), instance: c.caller.instance, authorKind: c.caller.kind, boardId: c.boardId, cardId: null, markId: null });
     return json(200, res);
   },
   "POST /v1/test-card": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, await c.store.sendTestCard(c.boardId, c.caller), false).view)),
-  "POST /v1/cards/revert": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, await c.store.revertCard(c.boardId, await readJson(c.request), c.caller)).view)),
-  "GET /v1/marks": (c) => (requireScope(c.caller, "read"), json(200, c.store.listMarks(c.boardId, { status: c.url.searchParams.get("status") ?? "open", cardId: c.url.searchParams.get("cardId"), limit: c.url.searchParams.get("limit") }), NO_STORE)),
+  "POST /v1/cards/revert": async (c) => (requireScope(c.caller, "edit"), json(200, emit(c, await c.store.revertCard(c.boardId, await readJson(c.request), c.caller)).view)),
+  "GET /v1/marks": (c) => {
+    requireScope(c.caller, "read");
+    const page = c.store.listMarks(c.boardId, { status: c.url.searchParams.get("status") ?? "open", cardId: c.url.searchParams.get("cardId"), limit: c.url.searchParams.get("limit") });
+    return json(200, c.request.headers.get("accept") === "application/json" ? { items: page.marks, nextSeq: page.seq } : page, NO_STORE);
+  },
   "POST /v1/marks": async (c) => (requireScope(c.caller, "write"), json(201, emit(c, c.store.createMark(c.boardId, { idempotencyKey: c.request.headers.get("idempotency-key"), ...(await readJson(c.request)) }, c.caller), true).value)),
   "POST /v1/feedback/submit": async (c) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.submitFeedback(c.boardId, await readJson(c.request), c.caller)).value)),
   "POST /v1/assets": handleAssetUpload,
@@ -235,18 +271,18 @@ function preconditionFields(headers) {
 }
 
 async function handleCardWrite(c, id, status, op, precondition = {}) {
-  requireScope(c.caller, "write");
+  requireScope(c.caller, op === "putCard" ? "write-or-edit" : "write");
   const body = { ...(await readJson(c.request)), ...precondition };
   const idem = c.request.headers.get("idempotency-key") ?? body.idempotencyKey ?? "";
   return json(status, emit(c, await c.store[op](c.boardId, id, body, c.caller, idem), false).view);
 }
 
 const PATTERN_ROUTES = [
-  { method: "PATCH", re: /^\/v1\/projects\/([^/]+)$/, run: async (c, id) => { requireScope(c.caller, "write"); const p = c.store.updateProject(id, await readJson(c.request)); c.broadcastWorkspace(c.caller, null, false); return json(200, p); } },
+  { method: "PATCH", re: /^\/v1\/projects\/([^/]+)$/, run: async (c, id) => { requireScope(c.caller, "edit"); const p = c.store.updateProject(id, await readJson(c.request)); c.broadcastWorkspace(c.caller, null, false); return json(200, p); } },
   { method: "DELETE", re: /^\/v1\/projects\/([^/]+)$/, run: (c, id) => { requireHuman(c.caller); const r = c.store.deleteProject(id); c.broadcastWorkspace(c.caller, null, false); return json(200, r); } },
-  { method: "PATCH", re: /^\/v1\/boards\/([^/]+)$/, run: async (c, id) => { requireScope(c.caller, "write"); const b = c.store.updateBoard(id, await readJson(c.request)); c.broadcastWorkspace(c.caller, b.id, false); return json(200, b); } },
+  { method: "PATCH", re: /^\/v1\/boards\/([^/]+)$/, run: async (c, id) => { requireScope(c.caller, "edit"); const b = c.store.updateBoard(id, await readJson(c.request)); c.broadcastWorkspace(c.caller, b.id, false); return json(200, b); } },
   { method: "DELETE", re: /^\/v1\/boards\/([^/]+)$/, run: (c, id) => { requireHuman(c.caller); const r = c.store.deleteBoard(id); c.broadcastWorkspace(c.caller, id, false); return json(200, r); } },
-  { method: "PATCH", re: /^\/v1\/cards\/([^/]+)\/frame$/, run: async (c, id) => { requireScope(c.caller, "write"); const card = emit(c, c.store.patchCardFrame(c.boardId, id, await readJson(c.request), c.caller)).value; return json(200, { id: card.id, frame: card.frame, seq: card.seq }); } },
+  { method: "PATCH", re: /^\/v1\/cards\/([^/]+)\/frame$/, run: async (c, id) => { requireScope(c.caller, "edit"); const card = emit(c, c.store.patchCardFrame(c.boardId, id, await readJson(c.request), c.caller)).value; return json(200, { id: card.id, frame: card.frame, seq: card.seq }); } },
   { method: "GET", re: /^\/v1\/cards\/([^/]+)\/history$/, run: (c, id) => (requireScope(c.caller, "read"), json(200, { revisions: c.store.cardHistory(c.boardId, id, c.url.searchParams.get("limit")) }, NO_STORE)) },
   { method: "GET", re: /^\/v1\/cards\/([^/]+)\/markdown$/, run: (c, id) => text(200, cardToMarkdown(requireCard(c, id), c.origin, c.boardId), "text/markdown; charset=utf-8") },
   { method: "POST", re: /^\/v1\/cards\/([^/]+)\/fork$/, run: (c, id) => handleCardWrite(c, id, 201, "forkCard") },
@@ -255,15 +291,19 @@ const PATTERN_ROUTES = [
     re: /^\/v1\/cards\/([^/]+)$/,
     run: (c, id) => {
       const card = requireCard(c, id);
-      if (c.url.searchParams.get("raw") === "1") return text(200, card.content, "text/plain; charset=utf-8");
-      return json(200, { id: card.id, kind: card.kind, title: card.title, frame: card.frame, baseVersion: card.baseVersion, rev: card.rev, seq: card.seq, content: card.content, truncated: false, rawUrl: `/v1/cards/${encodeURIComponent(card.id)}?raw=1` });
+      if (c.url.searchParams.get("raw") === "1" && c.request.headers.get("accept") !== "application/json") return text(200, card.content, "text/plain; charset=utf-8");
+      return json(200, { id: card.id, kind: card.kind, title: card.title, frame: card.frame, baseVersion: card.baseVersion, rev: card.rev, seq: card.seq, content: card.content, totalBytes: Buffer.byteLength(card.content), truncated: false, rawUrl: `/v1/cards/${encodeURIComponent(card.id)}?raw=1` });
     },
   },
   { method: "PUT", re: /^\/v1\/cards\/([^/]+)$/, run: (c, id) => handleCardWrite(c, id, 200, "putCard", preconditionFields(c.request.headers)) },
   { method: "DELETE", re: /^\/v1\/cards\/([^/]+)$/, run: (c, id) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.deleteCard(c.boardId, id, c.caller), false).value)) },
-  { method: "POST", re: /^\/v1\/marks\/([^/]+)\/reply$/, run: async (c, id) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.replyMark(c.boardId, id, await readJson(c.request), c.caller)).value)) },
-  { method: "POST", re: /^\/v1\/marks\/([^/]+)\/resolve$/, run: (c, id) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.resolveMark(c.boardId, id, c.caller), true).value)) },
-  { method: "PATCH", re: /^\/v1\/marks\/([^/]+)$/, run: async (c, id) => (requireScope(c.caller, "write"), json(200, emit(c, c.store.updateMark(c.boardId, id, await readJson(c.request), c.caller)).value)) },
+  { method: "POST", re: /^\/v1\/marks\/([^/]+)\/reply$/, run: async (c, id) => {
+    requireScope(c.caller, "write");
+    const mark = emit(c, c.store.replyMark(c.boardId, id, await readJson(c.request), c.caller)).value;
+    return json(200, c.request.headers.get("accept") === "application/json" ? { mark } : mark);
+  } },
+  { method: "POST", re: /^\/v1\/marks\/([^/]+)\/resolve$/, run: (c, id) => (requireScope(c.caller, "edit"), json(200, emit(c, c.store.resolveMark(c.boardId, id, c.caller), true).value)) },
+  { method: "PATCH", re: /^\/v1\/marks\/([^/]+)$/, run: async (c, id) => (requireScope(c.caller, "edit"), json(200, emit(c, c.store.updateMark(c.boardId, id, await readJson(c.request), c.caller)).value)) },
   { method: "GET", re: /^\/a\/([^/]+)$/, run: (c, id) => (requireScope(c.caller, "read"), c.assets.serve(id, c.request)) },
   { method: "HEAD", re: /^\/a\/([^/]+)$/, run: (c, id) => (requireScope(c.caller, "read"), c.assets.serve(id, c.request)) },
   {
@@ -299,51 +339,78 @@ export function createWorkspaceRouter({
   const renderTokens = createRenderTokenCodec(env.DRAUGH_RENDER_SECRET || env.DRAUGH_OWNER_TOKEN || "draugh-cf-render-secret");
   const publicRead = env.DESK_PUBLIC_READ === "board" || env.DESK_PUBLIC_READ === "full" ? env.DESK_PUBLIC_READ : "off";
 
-  async function resolveToken(token) {
+  async function resolveToken(token, oauthMcp = false) {
     if (!token) return null;
     if (env.DRAUGH_OWNER_TOKEN && safeEqualString(token, env.DRAUGH_OWNER_TOKEN)) {
       return { kind: "human", instance: "owner@cloudflare", scopes: ALL_SCOPES };
     }
-    return store.verifyGrantToken(token);
+    return store.verifyGrantToken(token, oauthMcp);
   }
 
   async function resolveCaller(request, pathname) {
-    const caller = await resolveToken(extractToken(request));
-    if (caller) return caller;
+    const caller = await resolveToken(extractRequestToken(request), pathname === "/mcp");
+    if (caller || pathname.startsWith("/auth/")) return caller;
     if (publicRead === "full" && (request.method === "GET" || request.method === "HEAD")) return PUBLIC_READER;
     if (publicRead === "board" && isBoardPublicPath(request.method, pathname)) return PUBLIC_READER;
     return null;
   }
 
-  async function handleEnrollmentPreAuth(method, pathname, request) {
-    if (env.CF_ALLOW_ENROLLMENT !== "true") return null;
-    if (method === "POST" && pathname === "/auth/enroll") return json(201, store.enrollAgent(await readJson(request)), NO_STORE);
-    const poll = method === "GET" ? /^\/auth\/enroll\/([^/]+)$/.exec(pathname) : null;
-    return poll ? json(200, store.pollEnrollment(decodeURIComponent(poll[1])), NO_STORE) : null;
+  async function enrollMcp({ request, enrollment }) {
+    if (env.CF_ALLOW_ENROLLMENT !== "true") throw new StorageError(401, "unauthorized", "MCP enrollment disabled");
+    const reply = await enrollmentRpc(parseJson(await readPublicText(request)), enrollment);
+    return reply === null ? new Response(null, { status: 202 }) : json(200, reply, NO_STORE);
+  }
+
+  async function oauthResponse({request, method, url, oauth, enrollment}) {
+    const type = request.headers.get("content-type")?.split(";")[0] ?? "";
+    const body = method === "POST" ? await readPublicText(request) : "";
+    return privateResponse(await publicOAuth(oauth, enrollment, method, url, type, body));
+  }
+
+  async function verifyToken(request) {
+    const caller = await resolveToken((await readJson(request)).token);
+    return caller ? json(200, { valid: true, kind: caller.kind, instance: caller.instance }, NO_STORE) : json(401, { valid: false }, NO_STORE);
   }
 
   async function handlePreAuth(ctx) {
     const { method, url, request } = ctx;
-    if (method === "POST" && url.pathname === "/internal/verify-token") {
-      const caller = await resolveToken((await readJson(request)).token);
-      return caller ? json(200, { valid: true, kind: caller.kind, instance: caller.instance }, NO_STORE) : json(401, { valid: false }, NO_STORE);
-    }
-    const enrolled = await handleEnrollmentPreAuth(method, url.pathname, request);
-    if (enrolled) return enrolled;
-    const isRead = method === "GET" || method === "HEAD";
+    if (ctx.oauth && oauthPaths.has(url.pathname)) return oauthResponse(ctx);
+    if (method === "POST" && url.pathname === "/internal/verify-token") return verifyToken(request);
+    if (method === "POST" && url.pathname === "/mcp/enroll") return enrollMcp(ctx);
+    const isRead = ["GET", "HEAD"].includes(method);
     const sandboxMatch = isRead ? /^\/s\/([^/]+)$/.exec(url.pathname) : null;
     return sandboxMatch ? handleSandboxRoute(ctx, decodeURIComponent(sandboxMatch[1]), resolveCaller, renderTokens) : null;
   }
 
+  function unauthorized({oauth, url}) {
+    if (oauth && url.pathname === "/mcp")
+      return json(401, {error:{code:"unauthorized",message:"MCP authentication required"}}, {...NO_STORE,"www-authenticate":oauthChallenge(oauth.resource)});
+    throw new StorageError(401, "unauthorized", "missing bearer token or session cookie");
+  }
+
+  const boardFor = (url, request) => url.searchParams.get("board")?.trim() || request.headers.get("x-desk-board")?.trim() || DEFAULT_BOARD_ID;
+  const secret = env.DESK_OAUTH_SECRET;
+  if (secret && secret.length < 32) throw new Error("DESK_OAUTH_SECRET needs 32 or more characters");
   return async function handleRequest(request) {
     const url = new URL(request.url);
-    const boardId = url.searchParams.get("board")?.trim() || request.headers.get("x-desk-board")?.trim() || DEFAULT_BOARD_ID;
-    const baseCtx = { request, url, method: request.method, origin: url.origin, boardId, store, assets, broadcast, broadcastWorkspace, acceptWebSocket, closeSockets, getSocketCount };
+    const boardId = boardFor(url, request);
+    const oauth = secret ? { resource: url.origin + "/mcp", approvalBase: url.origin, secret } : undefined;
+    const enrollment = {
+      enroll: async (req) => store.enrollAgent(req, url.origin),
+      approveOAuth: async (...args) => store.approveOAuth(...args),
+      pollEnrollment: async (id) => {
+        const reply = await store.pollEnrollment(id);
+        // Collecting an approval replaces the identity's previous token, so its open sockets end here.
+        if (reply.status === "approved") closeSockets(reply.instance);
+        return reply;
+      },
+    };
+    const baseCtx = { oauth, enrollment, request, url, method: request.method, origin: url.origin, boardId, store, assets, broadcast, broadcastWorkspace, acceptWebSocket, closeSockets, getSocketCount };
     try {
       const pre = await handlePreAuth(baseCtx);
       if (pre) return pre;
       const caller = await resolveCaller(request, url.pathname);
-      if (!caller) throw new StorageError(401, "unauthorized", "missing bearer token or session cookie");
+      if (!caller) return unauthorized(baseCtx);
       const ctx = { ...baseCtx, caller, signRenderToken: publicRead === "off" ? (bId, cId) => renderTokens.sign(bId, cId) : null };
       const exact = EXACT_ROUTES[`${request.method} ${url.pathname}`];
       if (exact) return await exact(ctx);

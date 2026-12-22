@@ -1,30 +1,28 @@
 import { execFile } from "node:child_process";
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { Effect, Layer, Option, Schema } from "effect";
 import type { Caller } from "../../domain/api.ts";
 import { InstanceId, SCOPES, Scope, parseInstanceId } from "../../domain/board.ts";
-import { isTailnetOrLoopbackIp } from "../../domain/env.ts";
-import { MAX_PENDING_ENROLLMENTS } from "../../domain/limits.ts";
+import { isTailnetOrLoopbackIp, type LoginAllowlist } from "../../domain/env.ts";
+import { approvalTime, directGrant, reviewedGrant } from "./grant.ts";
+import { agentToken, createTicket, isMcpToken, isOAuthDelivery, MAX_PENDING_ENROLLMENTS } from "./enrollment.ts";
 import {
   AuthStore,
   type AgentGrant,
+  type Approval,
   type AuthStoreShape,
   type EnrollmentStatus,
   type EnrollmentTicket,
 } from "../../ports/auth.ts";
-import { ConflictError, NotFoundError, UnavailableError } from "../../ports/errors.ts";
+import { BadRequestError, ConflictError, NotFoundError, UnavailableError } from "../../ports/errors.ts";
 
 const execFileAsync = promisify(execFile);
 
-/** Device codes stay valid for ten minutes. */
-const ENROLLMENT_TTL_MS = 10 * 60 * 1000;
 const ENROLL_RETRY_AFTER_SECONDS = 60;
 /** Tailscale WhoIs identity cache TTL for positive lookups. */
 const WHOIS_CACHE_TTL_MS = 30 * 1000;
-/** No 0/O or 1/I so codes survive being read aloud. */
-const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 const HUMAN_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
 
@@ -38,13 +36,17 @@ const Enrollment = Schema.Struct({
   enrollmentId: Schema.String,
   userCode: Schema.String,
   instance: InstanceId,
-  status: Schema.Literals(["pending", "approved", "claimed"]),
-  token: Schema.NullOr(Schema.String),
+  host: Schema.optionalKey(Schema.String),
+  requestedScopes: Schema.optionalKey(Schema.Array(Scope)),
+  status: Schema.Literals(["pending", "approved", "claimed", "denied"]),
+  approvedBy: Schema.optionalKey(InstanceId),
   expiresAt: Schema.String,
 });
 type Enrollment = typeof Enrollment.Type;
 
 const StoredGrant = Schema.Struct({
+  apiOnly: Schema.optionalKey(Schema.Boolean),
+  remoteMcp: Schema.optionalKey(Schema.Boolean),
   instance: InstanceId,
   scopes: Schema.Array(Scope),
   approvedBy: InstanceId,
@@ -55,6 +57,9 @@ type StoredGrant = typeof StoredGrant.Type;
 
 const AuthFile = Schema.Struct({ enrollments: Schema.Array(Enrollment), grants: Schema.Array(StoredGrant) });
 type AuthFile = typeof AuthFile.Type;
+/** Requests last ten minutes, so an upgrade drops any the current shape cannot read. Grants must always load. */
+const StoredFile = Schema.Struct({ enrollments: Schema.Array(Schema.Unknown), grants: Schema.Array(StoredGrant) });
+const isStoredEnrollment = Schema.is(Enrollment);
 
 const WhoisPayload = Schema.Struct({
   Node: Schema.optional(
@@ -73,28 +78,31 @@ export type CommandRunner = (file: string, args: ReadonlyArray<string>) => Promi
 export interface AuthStoreOptions {
   /** `<boardDir>/auth.json`; omit to keep enrollments and grants in memory only. */
   readonly persistPath?: string;
-  /** Origin prefixed to `/approve?code=...`, e.g. `http://desk.tailnet.ts.net:4242`. */
+  /** Origin prefixed to `/login?code=...`, e.g. `http://desk.tailnet.ts.net:4242`. */
   readonly approveBaseUrl?: string;
   /** Maximum active pending enrollments kept in memory / `auth.json` (default `MAX_PENDING_ENROLLMENTS`). */
   readonly maxPendingEnrollments?: number;
-  readonly tailscaleLogins?: ReadonlySet<string>;
+  readonly tailscaleLogins?: LoginAllowlist;
   readonly tailscaleServe?: boolean;
   /** exe.dev accounts accepted from its HTTPS proxy; non-empty makes loopback require one, like `tailscaleServe`. */
-  readonly exeDevEmails?: ReadonlySet<string>;
+  readonly exeDevEmails?: LoginAllowlist;
   readonly runCommand?: CommandRunner;
   readonly now?: () => number;
 }
 
 const defaultRunner: CommandRunner = async (file, args) => (await execFileAsync(file, [...args])).stdout;
 
+const grantChanged = () =>
+  new ConflictError({
+    message: "Reserved identity or grant changed. Refresh before replacing.",
+    currentBaseVersion: null,
+  });
+
 const sha256 = (text: string): Buffer => createHash("sha256").update(text).digest();
 
-const makeUserCode = (): string => {
-  const letters = Array.from({ length: 4 }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join("");
-  return `${letters}-${String(randomInt(10_000)).padStart(4, "0")}`;
-};
-
 const toAgentGrant = (grant: StoredGrant): AgentGrant => ({
+  ...(grant.apiOnly ? { apiOnly: true } : {}),
+  ...(grant.remoteMcp ? { remoteMcp: true } : {}),
   instance: grant.instance,
   scopes: grant.scopes,
   approvedBy: grant.approvedBy,
@@ -108,7 +116,13 @@ interface IndexedGrant {
 
 const toIndexedGrant = (grant: StoredGrant): IndexedGrant => ({
   hashBuf: Buffer.from(grant.tokenHash, "hex"),
-  caller: { kind: "agent", instance: grant.instance, scopes: new Set(grant.scopes) },
+  caller: {
+    kind: "agent",
+    instance: grant.instance,
+    scopes: new Set(grant.scopes),
+    ...(grant.apiOnly ? { apiOnly: true } : {}),
+    ...(grant.remoteMcp ? { remoteMcp: true } : {}),
+  },
 });
 
 const hashMatches = (stored: Buffer, presented: Buffer): boolean =>
@@ -140,10 +154,11 @@ const normalizeIp = (raw: string): string =>
     .toLowerCase()
     .replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
 
-const loadFile = (path: string | undefined): AuthFile =>
-  path !== undefined && existsSync(path)
-    ? Schema.decodeUnknownSync(Schema.fromJsonString(AuthFile))(readFileSync(path, "utf8"))
-    : { enrollments: [], grants: [] };
+const loadFile = (path: string | undefined): AuthFile => {
+  if (path === undefined || !existsSync(path)) return { enrollments: [], grants: [] };
+  const file = Schema.decodeUnknownSync(Schema.fromJsonString(StoredFile))(readFileSync(path, "utf8"));
+  return { grants: file.grants, enrollments: file.enrollments.filter(isStoredEnrollment) };
+};
 
 /** Device-code enrollment, one-time token delivery, hashed bearer grants, and Tailscale WhoIs humans. */
 export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape => {
@@ -152,7 +167,7 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   const approveBase = options.approveBaseUrl ?? "";
   const maxPending = options.maxPendingEnrollments ?? MAX_PENDING_ENROLLMENTS;
   const loaded = loadFile(options.persistPath);
-  const enrollments = new Map(loaded.enrollments.map((e) => [e.enrollmentId, e]));
+  let enrollments = new Map(loaded.enrollments.map((e) => [e.enrollmentId, e]));
   const grants = new Map(loaded.grants.map((g) => [g.instance, g]));
   const bearerIndex = new Map(loaded.grants.map((g) => [g.tokenHash, toIndexedGrant(g)]));
   const whoisCache = new Map<string, { readonly caller: Caller; readonly expiresAt: number }>();
@@ -171,21 +186,41 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     }
   };
 
-  const setGrant = (grant: StoredGrant): void => {
-    const previous = grants.get(grant.instance);
+  const isOpenFor = (instance: InstanceId) => (e: Enrollment) =>
+    e.instance === instance && (e.status === "approved" || e.status === "pending");
+
+  /** Changing an identity's grant closes its other requests, so none can replace the new one unseen. */
+  const retireRequests = (instance: InstanceId) => {
+    const next = new Map(enrollments);
+    for (const entry of [...next.values()].filter(isOpenFor(instance)))
+      next.set(entry.enrollmentId, { ...entry, status: "denied" });
+    return next;
+  };
+
+  const saveGrant = (details: Omit<AgentGrant, "approvedAt">, token: string, claimed?: Enrollment): AgentGrant => {
+    const previous = grants.get(details.instance);
+    const approvedAt = approvalTime(now(), previous?.approvedAt);
+    const grant = { ...details, approvedAt, tokenHash: sha256(token).toString("hex") };
+    const next = retireRequests(grant.instance);
+    if (claimed) next.set(claimed.enrollmentId, { ...claimed, status: "claimed" });
+    persist(next, new Map(grants).set(grant.instance, grant));
+    enrollments = next;
     if (previous !== undefined) bearerIndex.delete(previous.tokenHash);
     grants.set(grant.instance, grant);
     bearerIndex.set(grant.tokenHash, toIndexedGrant(grant));
+    return toAgentGrant(grant);
   };
 
-  /** The token stops working at once. The grant stays listed until the save lands, so a failed revoke can be retried. */
+  /** Also cancels an approval nobody collected. The token stops working at once. The grant stays listed until the save lands, so a failed revoke can be retried. */
   const deleteGrant = (instance: InstanceId): boolean => {
     const existing = grants.get(instance);
-    if (existing === undefined) return false;
-    bearerIndex.delete(existing.tokenHash);
+    if (existing === undefined && ![...enrollments.values()].some(isOpenFor(instance))) return false;
+    if (existing) bearerIndex.delete(existing.tokenHash);
     const remaining = new Map(grants);
     remaining.delete(instance);
-    persist(enrollments, remaining);
+    const next = retireRequests(instance);
+    persist(next, remaining);
+    enrollments = next;
     grants.delete(instance);
     return true;
   };
@@ -201,30 +236,44 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
     }
   };
 
-  const pendingCount = (): number => [...enrollments.values()].filter(isActivePending).length;
-
   const update = (enrollment: Enrollment): void => {
-    persist(new Map(enrollments).set(enrollment.enrollmentId, enrollment));
-    enrollments.set(enrollment.enrollmentId, enrollment);
+    const next = new Map(enrollments);
+    next.set(enrollment.enrollmentId, enrollment);
+    persist(next);
+    enrollments = next;
   };
 
-  const claim = (enrollment: Enrollment): EnrollmentStatus => {
-    const grant = grants.get(enrollment.instance);
-    update({ ...enrollment, status: "claimed", token: null });
-    if (grant === undefined || enrollment.token === null) return { status: "claimed" };
-    return { status: "approved", token: enrollment.token, instance: grant.instance, scopes: grant.scopes };
+  const claim = (enrollment: Enrollment, approvedBy: InstanceId): EnrollmentStatus => {
+    const { enrollmentId, instance, requestedScopes: scopes = [] } = enrollment;
+    const token = agentToken(enrollmentId);
+    const remote = isOAuthDelivery(enrollmentId) ? { remoteMcp: true } : {};
+    saveGrant({ instance, scopes, approvedBy, ...remote }, token, enrollment);
+    return { status: "approved", token, instance, scopes };
+  };
+
+  /** Only the latest approval for an identity can be collected. */
+  const approveDelivery = (enrollment: Enrollment, { scopes, approvedBy }: Approval) => {
+    const next = retireRequests(enrollment.instance);
+    next.set(enrollment.enrollmentId, { ...enrollment, requestedScopes: scopes, approvedBy, status: "approved" });
+    persist(next);
+    enrollments = next;
+  };
+
+  const pendingByCode = (raw: string) => {
+    const code = raw.trim().toUpperCase();
+    return [...enrollments.values()].find((e) => e.userCode === code && isActivePending(e));
   };
 
   const statusOf = (enrollment: Enrollment): EnrollmentStatus => {
-    if (enrollment.status === "approved") return claim(enrollment);
-    if (enrollment.status === "pending" && isExpired(enrollment)) return { status: "expired" };
-    return { status: enrollment.status };
+    if (isExpired(enrollment)) return { status: "expired" };
+    if (enrollment.status !== "approved") return { status: enrollment.status };
+    return enrollment.approvedBy ? claim(enrollment, enrollment.approvedBy) : { status: "denied" };
   };
 
   const allowedHuman = (payload: WhoisPayload, allowed = options.tailscaleLogins): Caller | null => {
-    const login = payload.UserProfile?.LoginName;
-    if (!login || !allowed?.has(login.toLowerCase())) return null;
-    const instance = instanceFromWhois(payload);
+    const login = payload.UserProfile?.LoginName?.toLowerCase();
+    if (!login || !allowed?.has(login) || payload.Node?.Tags?.length) return null;
+    const instance = "get" in allowed ? (allowed.get(login) ?? null) : instanceFromWhois(payload);
     return instance === null ? null : { kind: "human", instance, scopes: HUMAN_SCOPES };
   };
 
@@ -254,16 +303,36 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
   };
 
   return {
+    pending: () =>
+      Effect.sync(() =>
+        [...enrollments.values()]
+          .filter(isActivePending)
+          .map(({ instance, userCode, host, requestedScopes, expiresAt }) => ({
+            instance,
+            userCode,
+            host: host ?? "unknown",
+            requestedScopes: requestedScopes ?? [],
+            expiresAt,
+          })),
+      ),
+    deny: (code) =>
+      Effect.sync(() => {
+        const enrollment = pendingByCode(code);
+        if (enrollment === undefined) return false;
+        update({ ...enrollment, status: "denied" });
+        return true;
+      }),
     enroll: (req) =>
       Effect.suspend((): Effect.Effect<EnrollmentTicket, ConflictError | UnavailableError> => {
         pruneExpired();
         const instance = Schema.decodeSync(InstanceId)(`${req.name}@${req.label}`);
-        if ([...enrollments.values()].some((e) => e.instance === instance && isActivePending(e))) {
+        const pending = [...enrollments.values()].filter(isActivePending);
+        if (pending.some((e) => e.instance === instance)) {
           return Effect.fail(
             new ConflictError({ message: `${instance} already has a pending enrollment`, currentBaseVersion: null }),
           );
         }
-        if (pendingCount() >= maxPending) {
+        if (pending.length >= maxPending) {
           return Effect.fail(
             new UnavailableError({
               message: `pending enrollment cap (${maxPending}) reached`,
@@ -271,64 +340,75 @@ export const makeAuthStore = (options: AuthStoreOptions = {}): AuthStoreShape =>
             }),
           );
         }
-        const enrollment: Enrollment = {
-          enrollmentId: randomBytes(16).toString("hex"),
-          userCode: makeUserCode(),
+        const ticket = createTicket(approveBase, now());
+        const { enrollmentId, userCode, expiresAt } = ticket;
+        update({
+          enrollmentId,
+          userCode,
+          expiresAt,
           instance,
+          host: req.host,
+          requestedScopes: req.requestedScopes,
           status: "pending",
-          token: null,
-          expiresAt: new Date(now() + ENROLLMENT_TTL_MS).toISOString(),
-        };
-        update(enrollment);
-        return Effect.succeed({
-          enrollmentId: enrollment.enrollmentId,
-          userCode: enrollment.userCode,
-          approveUrl: `${approveBase}/approve?code=${enrollment.userCode}`,
-          expiresAt: enrollment.expiresAt,
         });
+        return Effect.succeed(ticket);
       }),
     pollEnrollment: (enrollmentId) =>
       Effect.suspend(() => {
         const enrollment = enrollments.get(enrollmentId);
         return enrollment === undefined
-          ? Effect.fail(new NotFoundError({ message: `unknown enrollment ${enrollmentId}` }))
+          ? Effect.fail(new NotFoundError({ message: "Unknown or expired enrollment" }))
           : Effect.succeed(statusOf(enrollment));
       }),
     approve: (userCode, scopes, approver) =>
+      Effect.suspend((): Effect.Effect<Approval, BadRequestError | NotFoundError> => {
+        pruneExpired();
+        const enrollment = pendingByCode(userCode);
+        if (enrollment === undefined) {
+          return Effect.fail(
+            new NotFoundError({ message: `no pending enrollment for code ${userCode.trim().toUpperCase()}` }),
+          );
+        }
+        const details = reviewedGrant(enrollment.instance, enrollment.requestedScopes ?? [], scopes, approver);
+        if (!details)
+          return Effect.fail(
+            new BadRequestError({ message: "Reserved identity or invalid requested scopes", issues: [] }),
+          );
+        approveDelivery(enrollment, details);
+        return Effect.succeed(details);
+      }),
+    approveOAuth: (enrollmentId, req, approver) =>
       Effect.suspend(() => {
         pruneExpired();
-        const code = userCode.trim().toUpperCase();
-        const enrollment = [...enrollments.values()].find((e) => e.userCode === code && isActivePending(e));
-        if (enrollment === undefined) {
-          return Effect.fail(new NotFoundError({ message: `no pending enrollment for code ${code}` }));
-        }
-        const token = randomBytes(32).toString("hex");
-        const grant: StoredGrant = {
-          instance: enrollment.instance,
-          scopes: [...new Set(scopes)],
-          approvedBy: approver,
-          approvedAt: new Date(now()).toISOString(),
-          tokenHash: sha256(token).toString("hex"),
-        };
-        setGrant(grant);
-        update({ ...enrollment, status: "approved", token });
-        return Effect.succeed(toAgentGrant(grant));
+        const details = directGrant(req, approver, grants.get(req.instance)?.approvedAt);
+        if (!details) return Effect.fail(grantChanged());
+        const ticket = createTicket(approveBase, now());
+        approveDelivery({ ...ticket, enrollmentId, instance: req.instance, status: "pending" }, details);
+        return Effect.void;
+      }),
+    issue: (req, approver) =>
+      Effect.suspend(() => {
+        const details = directGrant(req, approver, grants.get(req.instance)?.approvedAt);
+        if (!details) return Effect.fail(grantChanged());
+        const token = agentToken();
+        return Effect.succeed({ ...saveGrant(details, token), token });
       }),
     revoke: (instance) => Effect.sync(() => deleteGrant(instance)),
     listGrants: () => Effect.sync(() => [...grants.values()].map(toAgentGrant)),
-    verifyBearer: (token) =>
+    verifyBearer: (token, oauthMcp) =>
       Effect.sync(() => {
-        if (token === "" || bearerIndex.size === 0) return null;
+        if (token === "" || bearerIndex.size === 0 || (!oauthMcp && isMcpToken(token))) return null;
         const presented = sha256(token);
         const entry = bearerIndex.get(presented.toString("hex"));
         return entry !== undefined && hashMatches(entry.hashBuf, presented) ? entry.caller : null;
       }),
-    whois: (rawIp, proxyLogin) =>
+    whois: (rawIp, proxyLogin, viaServeSocket) =>
       Effect.suspend(() => {
         const ip = normalizeIp(rawIp);
+        const UserProfile = { LoginName: proxyLogin?.trim() };
+        if (viaServeSocket) return Effect.succeed(allowedHuman({ UserProfile }));
         if (ip !== "127.0.0.1" && ip !== "::1")
           return isTailnetOrLoopbackIp(ip) ? whoisTailnet(ip) : Effect.succeed(null);
-        const UserProfile = { LoginName: proxyLogin?.trim() };
         if (options.exeDevEmails?.size)
           return Effect.succeed(allowedHuman({ UserProfile, Node: { ComputedName: "exe-dev" } }, options.exeDevEmails));
         if (options.tailscaleServe) return Effect.succeed(allowedHuman({ UserProfile }));

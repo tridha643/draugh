@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
-import { homedir, hostname } from "node:os";
+import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { Context, Effect, Layer, ManagedRuntime, Option, Predicate, Schema } from "effect";
@@ -32,6 +32,7 @@ import {
   httpBoardClient,
   type HttpClientOptions,
 } from "./adapters/http/client.ts";
+import { listenForServe, listenPrivate } from "./adapters/http/serve-socket.ts";
 import { createDeskHttpServer } from "./adapters/http/server.ts";
 import { followReviews, runChannel } from "./adapters/mcp/channel.ts";
 import { localMcpHandler, runStdioMcp, withMcpBoard } from "./adapters/mcp/server.ts";
@@ -90,9 +91,7 @@ const USAGE = `Usage: draugh <command>
                                           from every board, or only --board [--since seq]
   version | --version                     CLI version (and the --url server's health)
   daemon install|status|restart|uninstall macOS launchd daemon
-  enroll <name@label> --url <draugh-url>  Device-code enrollment against a running Draugh
   setup [--url <draugh-url>]              Print the agent setup snippet for AGENTS.md / CLAUDE.md
-  auth list|approve <code>|revoke <inst>  Manage agent grants on the running Draugh [--url] [--scopes a,b]
   test                                    Idempotent welcome card connection check
   guide                                   Print the HTML card design guide
   board | ls [--json]                     Board snapshot without card bodies
@@ -225,7 +224,7 @@ const buildPortsLayer = (sql: Sql, watchSql: Sql, env: DeskEnv, fetchImpl: typeo
       tailscaleServe: env.tailscaleServe,
       exeDevEmails: env.exeDevEmails,
       persistPath: join(env.boardDir, "auth.json"),
-      approveBaseUrl: originOf(env.host, env.port),
+      approveBaseUrl: (env.approvalOrigin ?? originOf(env.host, env.port)) + env.basePath,
     }),
     XHydratorLayer({ fetchImpl }),
     EventBusLayer({
@@ -297,14 +296,20 @@ const printJson = (io: CliIo, value: unknown): number => {
 
 // ── serve / mcp ──────────────────────────────────────────────────────────────
 
-const listen = (server: Server, port: number, host: string): Promise<void> =>
-  new Promise((done, fail) => {
+const listen = async (server: Server, port: number | string, host: string): Promise<void> => {
+  if (Predicate.isString(port)) {
+    await listenPrivate(server, port);
+    return;
+  }
+  await new Promise<void>((done, fail) => {
     server.once("error", fail);
     server.listen(port, host, () => done());
   });
+};
 
-const close = (server: Server): Promise<void> =>
+const close = (server: Server | undefined): Promise<void> =>
   new Promise((done) => {
+    if (!server) return done();
     server.closeAllConnections();
     server.close(() => done());
   });
@@ -340,13 +345,24 @@ const loadSandboxCard = async (
     : { id: card.id, kind: card.kind, title: card.title, ...loaded, kits: card.kits, meta: card.meta };
 };
 
+const remoteOAuth = (env: DeskEnv, io: CliIo) => {
+  const secret = envValue(io, "DESK_OAUTH_SECRET");
+  if (!secret) return undefined;
+  if (!env.remoteMcp || !env.approvalOrigin || secret.length < 32)
+    throw new Error(
+      "MCP OAuth needs DESK_APPROVE_URL, a remote listener and a strong DESK_OAUTH_SECRET (32+ characters)",
+    );
+  return { resource: env.remoteMcp.url, approvalBase: env.approvalOrigin + env.basePath, secret };
+};
+
 const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise<number> => {
   const urls = { api: originOf(env.host, env.port), sandbox: originOf(env.host, env.sandboxPort) };
+  const exeDev = env.exeDevEmails.size > 0;
   const renderTokens = createRenderTokenCodec();
   const sandbox = createSandboxServer({
     loadCard: (id, rev, board) => loadSandboxCard(workspace, id, rev, board),
     mainOrigin: urls.api,
-    assetOrigin: env.exeDevEmails.size ? "" : urls.api,
+    assetOrigin: exeDev ? "" : urls.api,
     tailnetOnly: env.tailnetOnly,
     allowedParentOrigins: env.allowedOrigins,
     trustProxy: env.trustProxy,
@@ -357,24 +373,30 @@ const serve = async ({ env, io, runtime, workspace, held }: RuntimeCtx): Promise
     workspace,
     relayDir: envValue(io, "DRAUGH_RELAY_DIR"),
     auth: await runtime.runPromise(makeAuthHandlers),
+    mcpUrl: env.remoteMcp?.url,
+    oauth: remoteOAuth(env, io),
     webDistDir: env.webDistDir,
     tailnetOnly: env.tailnetOnly,
     sandboxOrigin: urls.sandbox,
     publicRead: env.publicRead,
     basePath: env.basePath,
     trustProxy: env.trustProxy,
-    ...(env.exeDevEmails.size ? { exeDev: true, sandbox } : {}),
+    ...(exeDev ? { exeDev: true, sandbox } : {}),
+    proxyLogin: (exeDev || env.tailscaleServe || env.tailscaleLogins.size > 0) && env.publicRead === "off",
     allowedOrigins: env.allowedOrigins,
     signRenderToken: renderTokens.sign,
     renderTokenTtlMs: renderTokens.ttlMs,
   });
   held.count = desk.getHeldConnections;
+  const serveSocket = await listenForServe(desk.server, env.tailscaleSocket);
   try {
     await listen(desk.server, env.port, env.host);
     await listen(sandbox, env.sandboxPort, env.host);
+    if (desk.remoteMcp && env.remoteMcp) await listen(desk.remoteMcp, env.remoteMcp.listen, "127.0.0.1");
     await io.untilShutdown(urls);
   } finally {
-    await Promise.all([close(desk.server), close(sandbox)]);
+    serveSocket?.close();
+    await Promise.all([close(desk.server), close(sandbox), close(desk.remoteMcp)]);
   }
   return 0;
 };
@@ -656,7 +678,7 @@ const migrate = async ({ io, workspace }: RuntimeCtx): Promise<number> => {
 const sendTestCard = async ({ io, handlers }: RuntimeCtx): Promise<number> =>
   printJson(io, await handlers.sendTestCard(CLI_CALLER));
 
-// ── remote: enroll + auth talk to a running Draugh over HTTP ──────────────────
+// ── remote requests ──────────────────
 
 const requestJson = async <S extends Schema.Decoder<unknown>>(
   io: CliIo,
@@ -666,6 +688,7 @@ const requestJson = async <S extends Schema.Decoder<unknown>>(
   token?: string,
 ): Promise<S["Type"]> => {
   const res = await io.fetchImpl(url, {
+    ...(body !== undefined && token !== undefined ? { redirect: "error" } : {}),
     method: body === undefined ? "GET" : "POST",
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -678,19 +701,6 @@ const requestJson = async <S extends Schema.Decoder<unknown>>(
   return Schema.decodeUnknownSync(schema)(payload);
 };
 
-const Ticket = Schema.Struct({ enrollmentId: Schema.String, userCode: Schema.String, approveUrl: Schema.String });
-const PollStatus = Schema.Struct({ status: Schema.String, token: Schema.optionalKey(Schema.String) });
-
-const decodeScopes = (raw: string | undefined, fallback: ReadonlyArray<Scope>): ReadonlyArray<Scope> =>
-  raw === undefined ? fallback : Schema.decodeUnknownSync(Schema.Array(Scope))(raw.split(","));
-
-const DEFAULT_AGENT_SCOPES: ReadonlyArray<Scope> = ["read", "write"];
-
-const pollUntilSettled = async (io: CliIo, url: string): Promise<typeof PollStatus.Type> => {
-  const status = await requestJson(io, PollStatus, url);
-  return status.status === "pending" ? pollUntilSettled(io, url) : status;
-};
-
 /** Plugin and shell configs export unset options as empty strings, so blank means unset. */
 const envValue = (io: CliIo, key: string): string | undefined => {
   const value = io.env[key]?.trim() ?? "";
@@ -701,69 +711,9 @@ const envValue = (io: CliIo, key: string): string | undefined => {
 const remoteBase = ({ cli, io }: Pick<LocalCtx, "cli" | "io">): string | undefined =>
   (cli.values.get("url") ?? envValue(io, "DRAUGH_URL"))?.replace(/\/+$/, "");
 
-const enroll = async (ctx: LocalCtx): Promise<number> => {
-  const { cli, io } = ctx;
-  const [name, label] = (cli.pos[0] ?? "").split("@");
-  const base = remoteBase(ctx);
-  if (name === undefined || label === undefined || base === undefined) {
-    throw usageError("Usage: draugh enroll <name@label> --url <draugh-url>");
-  }
-  const requestedScopes = decodeScopes(cli.values.get("scopes"), DEFAULT_AGENT_SCOPES);
-  const ticket = await requestJson(io, Ticket, `${base}/auth/enroll`, {
-    name,
-    label,
-    host: hostname(),
-    requestedScopes,
-  });
-  io.error(`Ask the human to approve code ${ticket.userCode}: ${ticket.approveUrl}`);
-  const status = await pollUntilSettled(io, `${base}/auth/enroll/${ticket.enrollmentId}?wait=60`);
-  if (status.token === undefined) throw new Error(`Enrollment ${status.status}; run draugh enroll again.`);
-  io.log(status.token);
-  return 0;
-};
-
-const Grant = Schema.Struct({
-  instance: Schema.String,
-  scopes: Schema.Array(Schema.String),
-  approvedBy: Schema.String,
-  approvedAt: Schema.String,
-});
-
-const GrantList = Schema.Struct({ grants: Schema.Array(Grant) });
-const Revoked = Schema.Struct({ revoked: Schema.Boolean });
-
-const AUTH_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx, base: string) => Promise<number>> = new Map([
-  [
-    "list",
-    async ({ io }: LocalCtx, base: string) => printJson(io, await requestJson(io, GrantList, `${base}/auth/grants`)),
-  ],
-  [
-    "approve",
-    async ({ cli, io }: LocalCtx, base: string) => {
-      const scopes = decodeScopes(cli.values.get("scopes"), DEFAULT_AGENT_SCOPES);
-      return printJson(
-        io,
-        await requestJson(io, Grant, `${base}/auth/approve`, { userCode: cli.pos[1] ?? "", scopes }),
-      );
-    },
-  ],
-  [
-    "revoke",
-    async ({ cli, io }: LocalCtx, base: string) =>
-      printJson(io, await requestJson(io, Revoked, `${base}/auth/revoke`, { instance: cli.pos[1] ?? "" })),
-  ],
-]);
-
 const setup = async (ctx: LocalCtx): Promise<number> => {
   ctx.io.log(withOrigin(AGENT_SETUP_MARKDOWN, remoteBase(ctx) ?? originOf(ctx.env.host, ctx.env.port)));
   return 0;
-};
-
-/** Grants live in the daemon's memory, so `auth` goes through its `/auth/*` routes as the loopback human. */
-const auth = async (ctx: LocalCtx): Promise<number> => {
-  const run = AUTH_SUBCOMMANDS.get(ctx.cli.pos[0] ?? "");
-  if (run === undefined) throw usageError("Usage: draugh auth list|approve <code>|revoke <instance>");
-  return run(ctx, ctx.cli.values.get("url") ?? originOf(ctx.env.host, ctx.env.port));
 };
 
 // ── trace ────────────────────────────────────────────────────────────────────
@@ -773,10 +723,16 @@ const TraceSynced = Schema.Struct({ added: Schema.Number, count: Schema.Number }
 /** The trace lives in the daemon's memory, so a sync goes through `POST /v1/trace`; re-syncs replace by file name. */
 const syncTranscript = ({ cli, io, env }: LocalCtx, path: string): Promise<typeof TraceSynced.Type> => {
   const steps = parseClaudeTranscript(readFileSync(path, "utf8")).slice(-MAX_TRACE_STEPS);
-  const base = (cli.values.get("url") ?? originOf(env.host, env.port)).replace(/\/+$/, "");
+  const base = remoteBase({ cli, io }) ?? originOf(env.host, env.port);
   const board = cli.values.get("board");
   const url = `${base}/v1/trace${board === undefined ? "" : `?board=${encodeURIComponent(board)}`}`;
-  return requestJson(io, TraceSynced, url, { steps, source: basename(path) }, cli.values.get("token"));
+  return requestJson(
+    io,
+    TraceSynced,
+    url,
+    { steps, source: basename(path) },
+    setting({ cli, io }, "token", "DRAUGH_TOKEN") ?? undefined,
+  );
 };
 
 const StopHookInput = Schema.fromJsonString(Schema.Struct({ transcript_path: Schema.String }));
@@ -836,7 +792,8 @@ const DAEMON_SUBCOMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => string> = new M
         host: env.host,
         port: env.port,
         sandboxPort: env.sandboxPort,
-        tailscaleLogins: env.tailscaleLogins,
+        tailscaleLogins: new Set(env.tailscaleLogins.keys()),
+        approvalOrigin: env.approvalOrigin,
         tailscaleServe: env.tailscaleServe,
         runtime: io.launchd,
         relayDir: envValue(io, "DRAUGH_RELAY_DIR"),
@@ -856,7 +813,7 @@ const daemon = async (ctx: LocalCtx): Promise<number> => {
 
 // ── entry ────────────────────────────────────────────────────────────────────
 
-/** `--host` / `--port` override `DESK_HOST` / `DESK_PORT` for `serve`, `daemon install`, and `auth`. */
+/** `--host` / `--port` override `DESK_HOST` / `DESK_PORT` for `serve` and `daemon install`. */
 const envWithFlags = (cli: ParsedCli, raw: CliIo["env"]): CliIo["env"] => ({
   ...raw,
   ...optional("DESK_HOST", cli.values.get("host")),
@@ -956,16 +913,20 @@ const version = async (ctx: LocalCtx): Promise<number> => {
   ctx.io.log(`draugh ${pkg.version}`);
   const url = remoteUrl(ctx);
   if (url === null) return 0;
-  const health = await requestJson(ctx.io, Health, `${url.replace(/\/+$/, "")}/health`);
+  const health = await requestJson(
+    ctx.io,
+    Health,
+    `${url.replace(/\/+$/, "")}/health`,
+    undefined,
+    setting(ctx, "token", "DRAUGH_TOKEN") ?? undefined,
+  );
   ctx.io.log(`server ${url} ${health.status} · seq ${health.seq}`);
   return 0;
 };
 
 const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Map([
   ["daemon", daemon],
-  ["enroll", enroll],
   ["setup", setup],
-  ["auth", auth],
   ["trace-sync", traceSync],
   ["install-hook", installHook],
   ["version", version],
@@ -996,7 +957,7 @@ const COMMANDS: ReadonlyMap<string, (ctx: LocalCtx) => Promise<number>> = new Ma
 const withExeDevToken = (cli: ParsedCli, io: CliIo): CliIo => {
   const token = envValue(io, "DRAUGH_EXE_DEV_TOKEN");
   const base = remoteBase({ cli, io });
-  if (token === undefined || base === undefined) return io;
+  if (token === undefined || base === undefined || !URL.parse(base)?.hostname.endsWith(".exe.xyz")) return io;
   const fetchImpl: typeof fetch = (input, init) => {
     if (!String(input).startsWith(`${base}/`)) return io.fetchImpl(input, init);
     const headers = new Headers(init?.headers);

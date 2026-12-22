@@ -8,7 +8,7 @@ schema cannot show.
 | Part | Served at | Defined in |
 |---|---|---|
 | HTTP routes, scopes, and summaries | `GET /v1/openapi.json` | `openApiDocument()` in `src/domain/api.ts` |
-| The 39 MCP tools, their schemas and hints | `tools/list` on `POST /mcp` | `TOOLS` in `src/adapters/mcp/tools.ts`, pinned by `tools-list.snap` |
+| The 40 MCP tools, their schemas and hints | `tools/list` on `POST /mcp` | `TOOLS` in `src/adapters/mcp/tools.ts`, pinned by `tools-list.snap` |
 | Agent quickstart over plain HTTP | `GET /llms.txt` | `LLMS_TXT_CONTENT` in `src/domain/api.ts` |
 | Card authoring, layout, and canvas guide | `GET /guide`, `get_design_guide` | `DESIGN_GUIDE_MARKDOWN` in `src/domain/api.ts` |
 | Paste-ready agent setup snippet | `GET /setup`, `draugh setup` | `AGENT_SETUP_MARKDOWN` in `src/domain/api.ts` |
@@ -79,7 +79,8 @@ content anywhere but the configured Draugh origin.
 
 ## Callers and access
 
-Remote humans need a full login in `DESK_TAILSCALE_LOGINS`. With `DESK_TAILSCALE_SERVE=1` or `DESK_EXE_DEV_EMAILS`, loopback needs proxy identity or a token.
+`GET /auth/me` returns identity and scopes. Allowlist full logins via `DESK_TAILSCALE_LOGINS`,
+`DESK_EXE_DEV_EMAILS` or `DESK_IDENTITIES` for both routes.
 
 - **Caller resolution order.** The `authenticate(req)` hook, then `Authorization: Bearer`, then a
   WhoIs human, then the `draugh_key` cookie, then the anonymous reader when `publicRead` allows the

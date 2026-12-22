@@ -161,7 +161,7 @@ describe("mountViewer", () => {
     expect(document.body.querySelector(".app")).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(`${BASE_URL}/v1/board?board=side`, expect.anything());
     expect(navigate).toHaveBeenCalledWith({ boardId: "side" }, { replace: true });
-    expect(el.dataset.palette).toBe("light");
+    await vi.waitFor(() => expect(el.dataset.palette).toBe("light"));
     expect(onThemeChange).toHaveBeenLastCalledWith(expect.objectContaining({ "--ground": expect.any(String) }), {
       palette: "light",
     });
