@@ -31,7 +31,7 @@
   --surface: #101028;
   --ink: #f2f2f2;
   --soft: #adb0d0;
-  --faint: #7275a0;
+  --faint: #8285b0;
   --rule: #2a2c57;
   --blue: #2f3cff;
   --blue-soft: #98a0ff;
@@ -53,7 +53,7 @@
   --surface: #111114;
   --ink: #f2f2f2;
   --soft: #a1a1aa;
-  --faint: #71717a;
+  --faint: #83838c;
   --rule: #232329;
   --blue: #2f3cff;
   --blue-soft: #98a0ff;
@@ -75,7 +75,7 @@
   --surface: #ffffff;
   --ink: #111113;
   --soft: #52525b;
-  --faint: #8e8e93;
+  --faint: #707075;
   --rule: #e5e5ea;
   --blue: #2f3cff;
   --blue-soft: #6366f1;
@@ -97,7 +97,7 @@
   --surface: #fff9f2;
   --ink: #1f1915;
   --soft: #64574d;
-  --faint: #9b8c80;
+  --faint: #7a6c61;
   --rule: #e8dacb;
   --blue: #2f3cff;
   --blue-soft: #4f5bff;
@@ -3376,6 +3376,7 @@ h4.x-md__heading {
   padding: 3px 2px;
 }
 .ws-board[data-active] {
+  --faint: var(--soft);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .ws-board[data-active]::before {
@@ -3569,13 +3570,6 @@ h4.x-md__heading {
 .ws-foot__new:hover {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);
-}
-.ws-foot__kbd {
-  padding: 2px 5px;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  color: var(--faint);
-  font: 400 10.5px/1 var(--mono);
 }
 @media (hover: hover) {
   .ws-icon-btn:hover:not(:disabled) {
@@ -4093,6 +4087,7 @@ button.trace-step__row {
   cursor: pointer;
 }
 button.trace-step__row:hover {
+  --faint: var(--soft);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 .trace-step__dot {
@@ -4102,7 +4097,8 @@ button.trace-step__row:hover {
   border-radius: 50%;
   background: var(--trace-status);
 }
-.trace-step[data-status="running"] .trace-step__dot {
+/* why: only in the drawer; an animation on a Card gives the Board its own browser layer on iPhone. */
+.timeline [data-status="running"] .trace-step__dot {
   animation: trace-pulse 1.2s var(--ease-breathe) infinite;
 }
 .trace-step__kind {
@@ -4116,8 +4112,31 @@ button.trace-step__row:hover {
 .trace-step[data-kind="prompt"] .trace-step__title {
   font-weight: 500;
 }
-.trace-step[data-status="error"] .trace-step__title {
-  color: var(--mark-human);
+.trace-step[data-status="error"] .trace-step__kind {
+  color: color-mix(in srgb, var(--mark-human) 90%, var(--ink));
+}
+.trace-step[data-status="running"] .trace-step__kind {
+  color: var(--ink);
+}
+.timeline [data-kind="prompt"] .trace-step__row {
+  align-items: flex-start;
+  padding-block: 2px 6px;
+}
+.timeline [data-kind="prompt"] .trace-step__row > :not(.trace-step__title) {
+  margin-top: 4px;
+}
+.timeline [data-kind="prompt"]:not([data-status="error"], [data-status="running"]) :is(.trace-step__dot, .trace-step__kind) {
+  display: none;
+}
+.timeline [data-kind="prompt"] .trace-step__title {
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.timeline [data-kind="prompt"]:not([data-open]) button .trace-step__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .trace-step[data-open] .trace-step__title {
   white-space: normal;
@@ -4166,7 +4185,7 @@ button.trace-step__row:hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .trace-step[data-status="running"] .trace-step__dot {
+  .timeline [data-status="running"] .trace-step__dot {
     animation: none;
   }
 }
@@ -4398,7 +4417,6 @@ button.trace-step__row:hover {
   }
   .dock-key,
   .overflow-item__kbd,
-  .ws-foot__kbd,
   .app .board-welcome kbd,
   .board-welcome__hint[data-welcome-action="shortcuts"] {
     display: none;
